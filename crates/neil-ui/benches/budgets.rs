@@ -435,8 +435,8 @@ fn main() {
         st.relevance = None;
     }
     // The lens (PLAN 10.5, stage-spec §9.3): `lens_window` alone, and a frame whose pane is
-    // the Sessions lens, 4 and 3 columns of 40 lines with a peek, cached rows (a key, then
-    // `lens_vm`). Own cases: the frame budget is 2 ms for the model of the pane.
+    // the Sessions lens, 2 and 1 columns of 40 lines with a peek, cached rows (a key, then
+    // `lens_vm`; at 2 columns also with the loaded detail and Changed of the peek). Own cases: the frame budget is 2 ms for the model of the pane.
     {
         use neil_ui::stage::{Input, LensId, event, lens};
         let lines: Vec<u8> = (0..2000)
@@ -564,6 +564,46 @@ fn main() {
                 ),
                 ms(2),
             ));
+            if cols == 2 {
+                // The peek with what the window loaded off the thread (PLAN 10b.9): the
+                // detail and Changed of the selected session.
+                let detail = neil_ui::model::SessionDetail::default();
+                let lists = neil_ui::brief::Lists {
+                    commits: (0..3)
+                        .map(|i| {
+                            (
+                                "3m".into(),
+                                format!("Move routes {i}"),
+                                format!("a41f9c{i}"),
+                            )
+                        })
+                        .collect(),
+                    ahead: Some(4),
+                    files: (0..3)
+                        .map(|i| (format!("src/router/f{i}.rs"), 148, 6))
+                        .collect(),
+                    files_total: Some(4),
+                    ..neil_ui::brief::Lists::default()
+                };
+                let src = neil_ui::stage::peek::PeekSrc {
+                    detail: Some(&detail),
+                    lists: Some(&lists),
+                    checks_error: None,
+                };
+                checks.push((
+                    "frame view-model, lens 2 columns + loaded peek @2000",
+                    median(
+                        || {
+                            std::hint::black_box((
+                                lens::lens_vm_with(&st, LensId::Sessions, &ctx, 0, false, &src),
+                                line(&st),
+                            ));
+                        },
+                        50,
+                    ),
+                    ms(2),
+                ));
+            }
         }
     }
     let mut bad = false;

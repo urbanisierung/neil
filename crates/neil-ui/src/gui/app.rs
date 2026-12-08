@@ -563,6 +563,152 @@ fn detail_pass(
     loader.due_at()
 }
 
+/// What the peek of the lens in focus loaded for the session of its selected row (10b.9):
+/// its detail (events and pull requests) and Changed (commits and files). Written to a
+/// signal only when it differs.
+#[derive(Clone, Default, PartialEq)]
+struct LensSrc {
+    id: Option<SessionId>,
+    detail: SessionDetail,
+    lists: Option<crate::brief::Lists>,
+}
+
+/// The session of the selected row of the lens in focus: the one whose peek is shown.
+fn lens_session(st: &UiState) -> Option<SessionId> {
+    use crate::stage::{ObjectRef, lens};
+    if st.layout != crate::model::LayoutKind::Stage {
+        return None;
+    }
+    let l = lens::lens_in_focus(st)?;
+    match lens::selected(st, l)? {
+        lens::RowId::Object(ObjectRef::Session(id)) => Some(id),
+        _ => None,
+    }
+}
+
+/// The detail loader of the lens peek: the detail of the selected session is read on the
+/// blocking pool once per selection (and on a data change), then one load of Changed per
+/// rest of the selection ([`crate::stage::peek::PeekLoader`], 120 ms, a generation so a
+/// late result is dropped, the last 32 kept). Nothing here runs on the UI thread but the
+/// bookkeeping, and nothing runs while no lens row of a session is selected.
+struct LensPeekLoader {
+    loader: crate::stage::peek::PeekLoader,
+    want: Option<SessionId>,
+    job: Bg<(SessionId, SessionDetail)>,
+    detail: Option<(SessionId, SessionDetail)>,
+    target: Option<crate::brief::DetailTarget>,
+    changed: bool,
+    tx: tokio::sync::mpsc::UnboundedSender<(
+        neil_core::detail::Request,
+        neil_core::detail::Outcome,
+    )>,
+    rx: tokio::sync::mpsc::UnboundedReceiver<(
+        neil_core::detail::Request,
+        neil_core::detail::Outcome,
+    )>,
+}
+
+impl LensPeekLoader {
+    fn new() -> Self {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        Self {
+            loader: crate::stage::peek::PeekLoader::default(),
+            want: None,
+            job: Bg::new(),
+            detail: None,
+            target: None,
+            changed: false,
+            tx,
+            rx,
+        }
+    }
+
+    /// One loop pass: store finished loads, follow the selection, start at most one read,
+    /// publish what changed. Returns the ms clock of the next rest deadline.
+    #[allow(clippy::too_many_arguments)]
+    async fn pass(
+        &mut self,
+        want: Option<SessionId>,
+        (ms, now): (u64, i64),
+        data_due: bool,
+        hook: Option<Arc<super::ListsFn>>,
+        h: &'static super::GuiHandle,
+        views: &[SessionView],
+        mut out: Signal<LensSrc>,
+    ) -> Option<u64> {
+        use crate::stage::lens::RowId;
+        while let Ok((req, o)) = self.rx.try_recv() {
+            self.changed |= self.loader.finish(&req, o, ms);
+        }
+        if want != self.want {
+            self.want = want;
+            self.detail = None;
+            self.target = None;
+            self.loader.rest(None, 0, ms);
+            self.changed = true;
+            if self.want.is_some() {
+                self.job.ask();
+            }
+        } else if data_due && self.want.is_some() {
+            self.job.ask();
+        }
+        if self.job.ready() {
+            match self.want.clone() {
+                Some(id) => self.job.run(h.rt.spawn_blocking(move || {
+                    let d = (h.detail)(&id);
+                    (id, d)
+                })),
+                None => self.job = Bg::new(),
+            }
+        }
+        if let Some((id, d)) = self.job.take().await {
+            if self.want.as_ref() == Some(&id) {
+                let v = views.iter().find(|v| v.facts.id == id);
+                let target = v
+                    .filter(|v| crate::brief::applies(v, d.live, false))
+                    .and_then(|v| crate::brief::detail_target(v, &d).map(|t| (v.last_change, t)));
+                match &target {
+                    Some((lc, _)) => {
+                        let row = RowId::Object(crate::stage::ObjectRef::Session(id.clone()));
+                        self.loader.rest(Some(&row), *lc, ms);
+                    }
+                    None => self.loader.rest(None, 0, ms),
+                }
+                self.target = target.map(|t| t.1);
+                self.detail = Some((id, d));
+                self.changed = true;
+            } else {
+                self.job.ask();
+            }
+        }
+        if let (Some(hook), Some(t)) = (hook, self.target.clone())
+            && let Some(req) = self.loader.due(ms)
+        {
+            let tx = self.tx.clone();
+            h.rt.spawn_blocking(move || {
+                let o = hook(&t, req.etag.as_deref());
+                let _ = tx.send((req, o));
+                LOOP_WAKE.notify_one();
+            });
+            self.changed = true;
+        }
+        if std::mem::take(&mut self.changed) {
+            let src = match &self.detail {
+                Some((id, d)) => LensSrc {
+                    id: Some(id.clone()),
+                    detail: d.clone(),
+                    lists: self.target.is_some().then(|| self.loader.lists(id, now)),
+                },
+                None => LensSrc::default(),
+            };
+            if *out.peek() != src {
+                out.set(src);
+            }
+        }
+        self.loader.due_at()
+    }
+}
+
 fn read_board(
     h: &super::GuiHandle,
     narrow: &UiState,
@@ -770,6 +916,8 @@ fn Main() -> Element {
     let mut detail = use_signal(|| (None::<SessionId>, SessionDetail::default()));
     // WP6: commits and files of the briefed selection, with the session they belong to.
     let lists_sig = use_signal(|| (None::<SessionId>, neil_core::detail::Block::Loading));
+    // 10b.9: what the peek of the lens in focus loaded for its selected session.
+    let lens_sig = use_signal(LensSrc::default);
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
     // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
@@ -848,6 +996,7 @@ fn Main() -> Element {
             // time each; the pace is real time, so the idle loop may sleep longer.
             let mut board_job = Bg::<BoardRead>::new();
             let mut detail_job = Bg::new();
+            let mut lens_peek = LensPeekLoader::new();
             let mut search_job = Bg::new();
             let mut term_job = Bg::new();
             let mut status_job = Bg::new();
@@ -1337,7 +1486,9 @@ fn Main() -> Element {
                     crate::stage::lens::fit_page(&mut st, win_w, hh);
                     crate::textfield::sync(&mut st, &h.cfg);
                 }
-                if *win_h_px.peek() != win_h.round() {
+                // The state's height too: its first value is 0, and the signal may already be
+                // at the window's height (the lens page is made from it).
+                if *win_h_px.peek() != win_h.round() || (ui.peek().win_h - win_h).abs() > 0.5 {
                     win_h_px.set(win_h.round());
                     ui.write().win_h = win_h;
                     crate::stage::lens::fit_page(&mut ui.write(), win_w, win_h);
@@ -1775,6 +1926,19 @@ fn Main() -> Element {
                     &ui.peek(),
                     lists_sig,
                 );
+                // 10b.9: the peek of the lens in focus (detail read and Changed load, off the
+                // UI thread; nothing while no session row is selected).
+                let lens_due = lens_peek
+                    .pass(
+                        lens_session(&ui.peek()),
+                        (det_t0.elapsed().as_millis() as u64, now()),
+                        data_due,
+                        super::hub().and_then(|x| x.detail.clone()),
+                        h,
+                        &views.peek(),
+                        lens_sig,
+                    )
+                    .await;
                 // The inbox lists waiting cloud rows that ask to run something locally: each is
                 // read once per opening (off the UI thread, at most a few), never polled.
                 if matches!(ui.peek().mode, Mode::Inbox) {
@@ -1866,6 +2030,7 @@ fn Main() -> Element {
                         typed_due,
                         query_due,
                         det_due.map(|ms| det_t0 + Duration::from_millis(ms)),
+                        lens_due.map(|ms| det_t0 + Duration::from_millis(ms)),
                         clock_shown
                             .then(|| clock_at.map(|t| t + CLOCK_EVERY))
                             .flatten(),
@@ -1901,6 +2066,7 @@ fn Main() -> Element {
                             let mut any = false;
                             any |= board_job.poll_done(cx).is_ready();
                             any |= detail_job.poll_done(cx).is_ready();
+                            any |= lens_peek.job.poll_done(cx).is_ready();
                             any |= search_job.poll_done(cx).is_ready();
                             any |= term_job.poll_done(cx).is_ready();
                             any |= status_job.poll_done(cx).is_ready();
@@ -3534,9 +3700,20 @@ fn Main() -> Element {
             st.stage_vm.pane().map(|p| &p.object),
             Some(crate::stage::ObjectRef::Session(id)) if Some(id) == sel.as_ref()
         );
+        // A lens in focus: the detail and Changed of the session of its selected row.
+        let lens_src = lens_sig.read();
+        let lens_mine = lens_src.id.is_some() && lens_src.id == lens_session(&st);
         let src = crate::stage::pane::PaneSrc {
-            detail: mine.then_some(&det),
-            lists: mine.then_some(&brief_lists),
+            detail: if mine {
+                Some(&det)
+            } else {
+                lens_mine.then_some(&lens_src.detail)
+            },
+            lists: if mine {
+                Some(&brief_lists)
+            } else {
+                lens_src.lists.as_ref().filter(|_| lens_mine)
+            },
         };
         let off = h.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60;
         let notice = st
@@ -3668,6 +3845,9 @@ fn Main() -> Element {
                                             if let Ok(c) = k.parse::<KeyChord>() {
                                                 stage_in.call(StageIn::Chip(c));
                                             }
+                                        }
+                                        super::lens::LensEvent::Word(w) => {
+                                            stage_in.call(StageIn::Click(crate::stage::Click::FilterWord(w)))
                                         }
                                     },
                                 }

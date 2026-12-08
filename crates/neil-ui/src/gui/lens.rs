@@ -1,12 +1,20 @@
 //! The lens frame (docs/design/redesign/stage-spec.md §9.1, §9.3, §9.4, §9.7): head, the
-//! page in columns, the peek, the action row, the lock bar, the archive confirm. Mapping
-//! only: every word, row, key and fact comes from [`crate::stage::lens::LensVm`].
+//! page in columns, the peek or the foot, the action row, the lock bar, the archive
+//! confirm. Mapping only: every word, row, key and fact comes from
+//! [`crate::stage::lens::LensVm`]. The target is `mockups/lens-r1` (12, 26, 63, 64).
 //!
-//! One `LensPane` component for every lens (PLAN.md rule 4): rows, folds and heads are
-//! branches of one row, the peek is one block with a hosted and a watched branch. It draws
-//! the page the model made (`LensVm.columns`), never the list; nothing here runs per frame.
-//! Node budget (§9.3, 1,400 at 4 × 40 lines and a peek): a session row is 7 nodes
-//! (row, check box, mark, title and its text, end cell and its text).
+//! One `LensPane` component for every lens (PLAN.md rule 4): the head, the column page,
+//! the peek and the foot are branches of it; one `LensLine` is every kind of row (an enum
+//! of [`RowKind`] inside), one `Peek` is every peek (hosted, watched, ended, table). It
+//! draws the page the model made (`LensVm.columns`), never the list; nothing here runs per
+//! frame. Parts of the head are dropped by [`LensHead::drops`] from the width the page
+//! has (columns and peek), in the order of [`crate::stage::lens::HEAD_DROP`].
+//!
+//! Node budget (§9.3, 1,500 at 2 × 40 lines with a peek; the static render of the mockup
+//! has 1,405): a session row is 6 nodes (row, mark, title and its text, end cell and its
+//! text), a title row about 16, a needs-you row 11 for its two lines. The check box is
+//! drawn on a fold line that `Space` can mark and on a marked row only (mockup 12), the
+//! unread dot and the parts a row does not have are not drawn.
 //!
 //! The pane frame (phase 7) renders it for an `ObjectRef::Lens` pane, sets the page of
 //! the lens from the pane size on a resize ([`crate::stage::lens::set_page`]), builds the
@@ -14,8 +22,9 @@
 //! or a click.
 use crate::rail::Mark;
 use crate::stage::lens::{
-    LensRowVm, LensVm, PeekFollow, PeekVm, Pointer, RowId, RowKind, STATES, row_aria,
+    HeadPart, LensHead, LensRowVm, LensVm, PeekFollow, PeekVm, Pointer, RowId, RowKind, row_aria,
 };
+use crate::stage::peek::{ChangedVm, ChecksVm, PeekBlock, PeekKind, PeekTable};
 use dioxus::prelude::*;
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
@@ -25,12 +34,23 @@ pub enum LensEvent {
     /// A click on a row or a fold line, with what the pointer did (§12.4). The model
     /// ([`crate::stage::Click::Lens`]) decides what it means.
     Row(RowId, Pointer),
-    /// A click on a chip of the action row: its first key, as the registry writes it.
+    /// A click on a chip of the action row (or on the filter field: `/`): its first key,
+    /// as the registry writes it.
     Key(String),
+    /// A click on a state count of the head: its word goes into the filter or out of it
+    /// ([`crate::stage::Click::FilterWord`]).
+    Word(&'static str),
 }
 
+/// The class of a mark: one node, a different shape for each state (§15).
 fn mark_class(m: Mark) -> &'static str {
-    m.class()
+    match m {
+        Mark::Blocked => "lm m-blocked",
+        Mark::Stuck => "lm m-stuck",
+        Mark::Ready => "lm m-ready",
+        Mark::Flowing => "lm m-flow",
+        Mark::Rest => "lm m-rest",
+    }
 }
 
 /// The peek follows the selection after 120 ms; the timer of one change of the selection
@@ -71,34 +91,118 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
     let peek_on = vm.peek.is_some();
     let show = vm.peek.as_ref().filter(|p| p.id == settled);
     let h = &vm.head;
-    let filter_text = if vm.filter.open {
-        format!("/ {}  {}", vm.filter.text, vm.filter.words.join(" · "))
-    } else if vm.filter.text.is_empty() {
-        String::new()
-    } else {
-        format!("/ {}", vm.filter.text)
+    // The room of the head: the columns and the peek. A list with no side peek is compact
+    // (§9.3): the head keeps the field (160), the count, asks, stuck and the page.
+    let compact = vm.peek_w == 0;
+    let width = vm.columns.len() as u32 * vm.col_w + vm.peek_w;
+    let drops = match vm.col_w {
+        0 => 0,
+        _ => h.drops(width as f32),
     };
-    let note = format!("{} · {}", vm.sort.word(), vm.layout.word());
+    let keeps = |p: HeadPart| LensHead::keeps(p, drops) && !compact;
+    let right = {
+        let mut v: Vec<&str> = vec![];
+        if keeps(HeadPart::Order) {
+            v.push(&h.order);
+        }
+        if keeps(HeadPart::Rows) {
+            v.push(&h.rows);
+        }
+        v.push(&h.page);
+        v.retain(|s| !s.is_empty());
+        v.join(" · ")
+    };
+    let ages = if keeps(HeadPart::Ages) {
+        h.right.clone()
+    } else {
+        String::new()
+    };
     let marked_note = (vm.marked > 0).then(|| format!("{} marked", vm.marked));
+    let empty = vm.columns.iter().all(Vec::is_empty);
+    let field_cls = format!(
+        "lens-field{}{}",
+        if h.field.accent || h.field.open {
+            " acc"
+        } else {
+            ""
+        },
+        if compact { " compact" } else { "" }
+    );
     rsx! {
         div { class: "lens",
             div { class: "lens-head",
                 span { class: "lens-title", "{h.title}" }
-                span { class: "lens-sum", "{h.summary}" }
-                for (m , n) in h.states.iter().copied() {
-                    span { key: "{mark_class(m)}", class: "mk {mark_class(m)}" }
-                    span { class: "lens-n", "{n}" }
+                if h.field.key.is_empty() {
+                    span { class: "lens-sum", "{h.summary}" }
+                } else {
+                    div {
+                        class: "{field_cls}",
+                        role: "textbox",
+                        aria_label: "{h.field.label}",
+                        onclick: move |_| onevent.call(LensEvent::Key("/".into())),
+                        span { class: "kbd", "{h.field.key}" }
+                        if h.field.value.is_empty() {
+                            span { class: "lf-ph", "{h.field.placeholder}" }
+                        } else {
+                            span { class: "lf-val", "{h.field.value}" }
+                        }
+                        if h.field.open {
+                            span { class: "lf-caret" }
+                            span { class: "lf-words", {vm.filter.words.join(" · ")} }
+                        }
+                    }
+                    span { class: "lens-count", "{h.count}" }
+                    for b in h.buttons.iter().filter(|b| !(compact && b.word_drops)) {
+                        span {
+                            key: "{b.word}",
+                            class: if b.active { "lsb click on" } else if b.count == 0 { "lsb click zero" } else { "lsb click" },
+                            role: "button",
+                            aria_label: "{b.label}",
+                            onclick: {
+                                let w = b.word;
+                                move |_| onevent.call(LensEvent::Word(w))
+                            },
+                            span { class: mark_class(b.mark) }
+                            b { "{b.text}" }
+                            if !b.word_drops || LensHead::keeps(HeadPart::StateWords, drops) {
+                                span { {if b.count == 1 && b.word == "asks" { "ask" } else { b.word }} }
+                            }
+                        }
+                    }
+                    if keeps(HeadPart::Places) {
+                        span { class: "lens-places", "{h.places}" }
+                    }
                 }
-                if !filter_text.is_empty() { span { class: "lens-filter", "{filter_text}" } }
                 if let Some(n) = marked_note { span { class: "lens-marked", "{n}" } }
                 span { class: "spacer" }
-                span { class: "lens-note", "{note}" }
-                span { class: "lens-src", "{h.right}" }
+                if !right.is_empty() { span { class: "lens-note", "{right}" } }
+                if !ages.is_empty() { span { class: "lens-note", "{ages}" } }
             }
             div { class: "lens-body",
-                div { class: "lens-cols",
+                div { class: "lens-cols", role: "listbox", aria_label: "{h.title}",
                     for (c , col) in vm.columns.iter().enumerate() {
-                        div { key: "{c}", class: "lens-col", style: "width: {vm.col_w}px",
+                        div { key: "{c}", class: "lcol", style: "width: {vm.col_w}px",
+                            if c == 0 && !vm.table.is_empty() {
+                                div { class: "lthead",
+                                    span { class: "lt-m" }
+                                    for (i , name) in vm.table.iter().enumerate().skip(1).take(5) {
+                                        span { key: "{i}", class: "lt lt{i}", "{name}" }
+                                    }
+                                    span { class: "lt-end",
+                                        span { {vm.table.get(6).copied().unwrap_or("")} }
+                                        span { {vm.table.get(7).copied().unwrap_or("")} }
+                                    }
+                                }
+                            }
+                            if let Some(Some(name)) = vm.continued.get(c) {
+                                LensLine { key: "cont:{name}", row: LensRowVm::continued(name), onevent }
+                            }
+                            if c == 0 && !vm.needs_none.is_empty() {
+                                div { class: "lens-empty", "{vm.needs_none}" }
+                            }
+                            if c == 0 && empty && !vm.empty.is_empty() {
+                                div { class: "lens-empty", role: "status", "{vm.empty}" }
+                            }
                             for r in col.iter() {
                                 LensLine { key: "{r.key()}", row: r.clone(), onevent }
                             }
@@ -106,7 +210,11 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                     }
                 }
                 if peek_on {
-                    div { class: "lens-peek", style: if vm.peek_w > 0 { "width: {vm.peek_w}px" } else { "" },
+                    div {
+                        class: "lens-peek",
+                        role: "region",
+                        aria_label: "Peek",
+                        style: if vm.peek_w > 0 { "width: {vm.peek_w}px; flex: none" } else { "" },
                         if let Some(p) = show {
                             Peek { peek: p.clone() }
                         } else {
@@ -115,6 +223,18 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                             div { class: "lpk-skel short" }
                         }
                     }
+                }
+            }
+            if let Some(f) = vm.foot.as_ref() {
+                div { class: "lens-foot", role: "region", aria_label: "Selected row",
+                    div { class: "lf1",
+                        if let Some(m) = f.mark { span { class: mark_class(m) } }
+                        span { class: "lf-t", "{f.title}" }
+                        if !f.state.is_empty() { span { class: "lf-s", "{f.state}" } }
+                    }
+                    if !f.verdict.is_empty() { div { class: "lf2", "{f.verdict}" } }
+                    if !f.facts.is_empty() { div { class: "lf3", "{f.facts}" } }
+                    if !f.last.is_empty() { div { class: "lf4", "{f.last}" } }
                 }
             }
             if let Some(l) = vm.lock.as_ref() {
@@ -147,6 +267,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                         span {
                             key: "{a.keys[0]}{a.label}",
                             class: "lact click",
+                            role: "button",
                             onclick: {
                                 let k = a.keys[0].clone();
                                 move |_| onevent.call(LensEvent::Key(k.clone()))
@@ -161,21 +282,12 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
     }
 }
 
-/// One line of the page: a group head, a fold or a row. Equal rows are skipped by the
-/// window (`PartialEq` props).
+/// One line of the page: a group head, a continued head, a fold, a needs-you row (two
+/// lines) or a row. Equal rows are skipped by the window (`PartialEq` props).
 #[component]
 fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
     let label = row_aria(&row);
-    let cls = format!(
-        "lrow{}{}{}",
-        match row.kind {
-            RowKind::Head => " head",
-            RowKind::Fold | RowKind::More | RowKind::Title => " fold",
-            _ => "",
-        },
-        if row.selected { " sel" } else { "" },
-        if row.marked { " marked" } else { "" },
-    );
+    let expanded = row.expanded.map(|e| e.to_string());
     // Mapping only: the modifier, the box and the second click go to the model.
     let send = move |id: Option<RowId>, p: Pointer| {
         if let Some(id) = id {
@@ -222,70 +334,361 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
             );
         }
     };
-    let box_label = if row.marked { "marked" } else { "not marked" };
-    if row.kind == RowKind::Head {
-        let counts = row.counts.unwrap_or_default();
-        return rsx! {
-            div { class: "{cls}", role: "group", aria_label: "{label}",
-                span { class: "ltitle", "{row.title}" }
-                for (i , (_ , m , _ , word)) in STATES.iter().enumerate() {
-                    if counts[i] > 0 {
-                        span { key: "m{i}", class: "mk {m.class()}", title: "{word}" }
-                        span { class: "lcnt", "{counts[i]}" }
+    let cls = |base: &str| {
+        format!(
+            "{base}{}{}{}{}",
+            if row.selected { " sel" } else { "" },
+            if row.marked { " marked" } else { "" },
+            if row.dim { " dim" } else { "" },
+            if row.indent > 0 { " in" } else { "" },
+        )
+    };
+    // A group head and the continued head: one line, no row to select.
+    match row.kind {
+        RowKind::Head => {
+            let needs = row.counts.is_none();
+            return rsx! {
+                div {
+                    class: if needs { "lhd nh" } else { "lhd" },
+                    role: "option",
+                    aria_label: "{label}",
+                    aria_expanded: expanded,
+                    if needs {
+                        span { class: "lh-n", {head_words(&row)} }
+                    } else {
+                        span { class: "chev chev-down" }
+                        span { class: "lh-n", "{row.title}" }
+                        span { class: "lh-c", "{row.count}" }
+                        span { class: "spacer" }
+                        for (m , n) in row.states.iter().copied() {
+                            span { key: "{n}{m:?}", class: "lhs",
+                                span { class: mark_class(m) }
+                                "{n}"
+                            }
+                        }
                     }
                 }
-            }
-        };
+            };
+        }
+        RowKind::Continued => {
+            return rsx! {
+                div { class: "lhd cont", role: "option", aria_label: "{label}",
+                    span { "{row.title}" }
+                    span { class: "lh-x", "· {row.note}" }
+                }
+            };
+        }
+        _ => {}
     }
-    let end = row.end();
-    // The parts of a title row in one text until the list draws them apart (task 10b.9).
-    let title = match row.times.is_empty() {
-        true => row.title.clone(),
-        false => format!("{} {}", row.title, row.times),
-    };
-    rsx! {
-        div { class: "{cls}", role: "treeitem", aria_label: "{label}", onclick: pick, ondoubleclick: open,
+    let box_label = crate::stage::lens::box_label(&row);
+    let boxed = row.marked || (row.can_mark && row.kind == RowKind::Fold);
+    let check = rsx! {
+        if boxed {
             span {
-                class: if row.marked { "check on" } else { "check" },
+                class: if row.marked { "lcb on" } else { "lcb" },
                 role: "checkbox",
                 aria_checked: "{row.marked}",
                 aria_label: "{box_label}",
                 onclick: toggle,
                 ondoubleclick: |e: MouseEvent| e.stop_propagation(),
             }
-            if matches!(row.kind, RowKind::Fold | RowKind::More | RowKind::Title) {
+        }
+    };
+    if row.kind == RowKind::Needs {
+        let c_needs = cls("lnr");
+        return rsx! {
+            div {
+                class: "{c_needs}",
+                role: "option",
+                aria_label: "{label}",
+                aria_selected: "{row.selected}",
+                onclick: pick,
+                ondoubleclick: open,
+                div { class: "l1",
+                    {check}
+                    if let Some(m) = row.mark { span { class: mark_class(m) } }
+                    span { class: "ltitle b", "{row.title}" }
+                    if row.unread { span { class: "lud" } }
+                    span { class: "lend", {row.end()} }
+                }
+                div { class: if row.mark == Some(Mark::Stuck) { "l2 yel" } else { "l2" },
+                    span { class: "ltitle", "{row.sub}" }
+                }
+            }
+        };
+    }
+    let folds = matches!(row.kind, RowKind::Fold | RowKind::More | RowKind::Title);
+    let c_row = cls(if folds { "lrow fold" } else { "lrow" });
+    let ends = !matches!(row.kind, RowKind::Fold | RowKind::More);
+    let key_word = (row.kind == RowKind::More)
+        .then(|| row.note.split_once(' '))
+        .flatten();
+    rsx! {
+        div {
+            class: "{c_row}",
+            role: "option",
+            aria_label: "{label}",
+            aria_selected: "{row.selected}",
+            aria_expanded: expanded,
+            onclick: pick,
+            ondoubleclick: open,
+            if row.indent > 0 { span { class: if row.rule { "lind rule" } else { "lind" } } }
+            {check}
+            if folds {
                 span { class: if row.open { "chev chev-down" } else { "chev chev-right" } }
             } else if let Some(m) = row.mark {
-                span { class: "mk {m.class()}" }
+                span { class: mark_class(m) }
             }
-            span { class: "ltitle", "{title}" }
+            span { class: "ltitle", "{row.title}" }
+            if row.kind == RowKind::Title {
+                span { class: "lx", "{row.times}" }
+                for slot in [Mark::Ready , Mark::Flowing , Mark::Rest] {
+                    span { key: "{slot:?}", class: "lsl",
+                        for (m , n) in row.states.iter().copied().filter(|s| s.0 == slot) {
+                            span { class: mark_class(m) }
+                            "{n}"
+                        }
+                    }
+                }
+                span { class: "labove", "{row.above}" }
+            }
+            if row.kind == RowKind::Parent {
+                span { class: "lpar",
+                    span { class: if row.open { "chev chev-down" } else { "chev chev-right" } }
+                    "{row.children}"
+                }
+            }
+            if !row.branch.is_empty() { span { class: "lbr", "{row.branch}" } }
+            if let Some(c) = row.cells.as_ref() {
+                span { class: "lc lc1", "{c.repository}" }
+                span { class: "lc lc2", "{c.branch}" }
+                span { class: "lc lc3", "{c.pr}" }
+                span { class: "lc lc4", "{c.reason}" }
+            }
             if let Some(l) = row.last_line.as_ref() { span { class: "llast", "{l}" } }
-            span { class: "lend", "{end}" }
+            if row.unread { span { class: "lud" } }
+            if let Some((k , w)) = key_word {
+                span { class: "lkl",
+                    span { class: "kbd", "{k}" }
+                    "{w}"
+                }
+            }
+            if ends { span { class: "lend", {row.end()} } }
         }
     }
 }
 
-/// The peek of the selected row: verdict, the terminal lines above the open question
-/// (hosted) and the facts of the state block. Nothing else; never the question (I10).
+/// The words of the head of Needs you: `Needs you · 312 · oldest ≥ 2d`.
+fn head_words(r: &LensRowVm) -> String {
+    [r.title.as_str(), r.count.as_str(), r.note.as_str()]
+        .iter()
+        .filter(|s| !s.is_empty())
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// The peek of the selected row (§9.1, §9.3), blocks top down. A block without data is not
+/// drawn; one that loads is static skeleton rows; one that failed is a warn line. With two
+/// inner columns the title, the verdict and the terminal lines are on the left, Changed,
+/// Checks and Facts on the right. Never the question, an option or the last message (I10).
 #[component]
 fn Peek(peek: PeekVm) -> Element {
-    rsx! {
+    let watched = peek.cloud || peek.kind == PeekKind::Watched;
+    let tone = match (watched, peek.mark) {
+        (true, Some(Mark::Blocked)) => " ask",
+        (true, Some(Mark::Stuck)) => " stuck",
+        _ => "",
+    };
+    let (cap, lines_where) = match peek.lines_head.split_once(' ') {
+        Some((c, w)) => (c.to_string(), w.to_string()),
+        None => (peek.lines_head.clone(), String::new()),
+    };
+    let left = rsx! {
         div { class: "lpk-head",
-            if let Some(m) = peek.mark { span { class: "mk {m.class()}" } }
+            if let Some(m) = peek.mark { span { class: mark_class(m) } }
             span { class: "lpk-title", "{peek.title}" }
+            if !peek.state.is_empty() { span { class: "lpk-state", "{peek.state}" } }
+            if peek.cloud { span { class: "lpk-cloud", "CLOUD" } }
         }
-        if !peek.verdict.is_empty() { div { class: "lpk-verdict", "{peek.verdict}" } }
-        if !peek.lines.is_empty() {
-            div { class: "lpk-lines",
-                for (i , l) in peek.lines.iter().enumerate() {
-                    div { key: "{i}", class: "lpk-line", "{l}" }
+        if !peek.sub.is_empty() { div { class: "lpk-sub", "{peek.sub}" } }
+        if !peek.verdict.is_empty() { div { class: "lpk-blk{tone}", "{peek.verdict}" } }
+        if !peek.reason.is_empty() { div { class: "lpk-reason", "{peek.reason}" } }
+        if !peek.reason_words.is_empty() { div { class: "lpk-sub", "{peek.reason_words}" } }
+        if !peek.next_steps.is_empty() {
+            div { class: "lpk-sec",
+                for (k , w) in peek.next_steps.iter() {
+                    div { key: "{k}", class: "lpk-r",
+                        span { class: "kbd", "{k}" }
+                        span { class: "lpk-g", "{w}" }
+                    }
                 }
             }
         }
-        div { class: "lpk-facts",
-            for (k , v) in peek.facts.iter() {
-                div { key: "{k}", class: "lpk-fact", "{k}  {v}" }
+        if !peek.counts.is_empty() {
+            div { class: "lpk-counts",
+                for (m , n , w) in peek.counts.iter().copied() {
+                    span { key: "{w}", class: "lpk-cn",
+                        span { class: mark_class(m) }
+                        b { "{n}" }
+                        span { "{w}" }
+                    }
+                }
             }
+        }
+        if let Some(t) = peek.table.as_ref() { {table_el(t)} }
+        if !peek.note.is_empty() { div { class: "lpk-sub", "{peek.note}" } }
+        if !peek.lines.is_empty() {
+            div { class: "lpk-term",
+                div { class: "lpk-th",
+                    span { class: "lpk-cap", "{cap}" }
+                    span { class: "lpk-faint", "{lines_where}" }
+                }
+                div { class: "lpk-tb",
+                    for (i , l) in peek.lines.iter().enumerate() {
+                        div { key: "{i}", class: "lpk-line", "{l}" }
+                    }
+                }
+            }
+        }
+    };
+    let right = rsx! {
+        {block_el("Changed", peek.changed.as_ref(), changed_el)}
+        {block_el("Checks", peek.checks.as_ref(), checks_el)}
+        if !peek.facts.is_empty() {
+            div { class: "lpk-sec",
+                div { class: "lpk-sh", span { class: "lpk-cap", "Facts" } }
+                for (i , (k , v)) in peek.facts.iter().enumerate() {
+                    div { key: "{k}", class: if i == 0 { "lpk-kv first" } else { "lpk-kv" },
+                        span { class: "k", "{k}" }
+                        span { class: if *k == "Branch" { "v mono" } else { "v" }, "{v}" }
+                    }
+                }
+            }
+        }
+    };
+    rsx! {
+        if peek.two_columns {
+            div { class: "lpk-cols",
+                div { class: "lpk-l", {left} }
+                div { class: "lpk-rc", {right} }
+            }
+        } else {
+            div { class: "lpk-one", {left} {right} }
+        }
+    }
+}
+
+/// A loaded block: skeleton rows while it loads, one warn line when it failed.
+fn block_el<T>(cap: &str, b: Option<&PeekBlock<T>>, ready: fn(&T) -> Element) -> Element {
+    match b {
+        None => rsx! {},
+        Some(PeekBlock::Ready(t)) => ready(t),
+        Some(PeekBlock::Loading) => rsx! {
+            div { class: "lpk-sec",
+                div { class: "lpk-sh", span { class: "lpk-cap", "{cap}" } }
+                div { class: "lpk-skel" }
+                div { class: "lpk-skel" }
+                div { class: "lpk-skel short" }
+            }
+        },
+        Some(PeekBlock::Failed(why)) => rsx! { div { class: "lpk-warn", role: "alert", "{why}" } },
+    }
+}
+
+/// `4 files · +299 −292` with the two totals in their colours.
+fn diff_words(s: &str) -> Element {
+    rsx! {
+        for (i , w) in s.split(' ').enumerate() {
+            span {
+                key: "{i}",
+                class: if w.starts_with('+') { "stage-add" } else if w.starts_with('−') { "stage-del" } else { "" },
+                "{w} "
+            }
+        }
+    }
+}
+
+fn changed_el(c: &ChangedVm) -> Element {
+    rsx! {
+        div { class: "lpk-sec",
+            div { class: "lpk-sh",
+                span { class: "lpk-cap", "Changed" }
+                span { class: "spacer" }
+                span { class: "lpk-faint", {diff_words(&c.head)} }
+            }
+            for (i , (sha , subject)) in c.commits.iter().enumerate() {
+                div { key: "{sha}", class: if i == 0 { "lpk-r first" } else { "lpk-r" },
+                    span { class: "lpk-sha", "{sha}" }
+                    span { class: "lpk-g", "{subject}" }
+                }
+            }
+            for (path , a , d) in c.files.iter() {
+                div { key: "{path}", class: "lpk-r",
+                    span { class: "lpk-g lpk-path", "{path}" }
+                    span { class: "lpk-pm stage-add", "{a}" }
+                    span { class: "lpk-pm stage-del", "{d}" }
+                }
+            }
+            if !c.foot.is_empty() { div { class: "lpk-r", span { class: "lpk-faint", "{c.foot}" } } }
+        }
+    }
+}
+
+fn checks_el(c: &ChecksVm) -> Element {
+    rsx! {
+        div { class: "lpk-sec",
+            div { class: "lpk-sh",
+                span { class: "lpk-cap", "Checks" }
+                span { class: "spacer" }
+                span { class: "lpk-faint", "{c.head}" }
+            }
+            for (i , (name , word)) in c.rows.iter().enumerate() {
+                div { key: "{name}", class: if i == 0 { "lpk-r first" } else { "lpk-r" },
+                    span { class: "lpk-g", "{name}" }
+                    span { class: "lpk-res {word}", "{word}" }
+                }
+            }
+        }
+    }
+}
+
+/// The width class of a column of a table in the peek by its name; the first named column
+/// takes the room that is left.
+fn cell_class(name: &str, first: bool) -> &'static str {
+    match (first, name) {
+        (true, _) => "lpk-g",
+        (_, "Age") => "lpk-tc age",
+        (_, "Where") => "lpk-tc where",
+        (_, "PR") => "lpk-tc pr",
+        _ => "lpk-tc wide",
+    }
+}
+
+fn table_el(t: &PeekTable) -> Element {
+    rsx! {
+        div { class: "lpk-sec",
+            div { class: "lpk-r first",
+                span { class: "lpk-tm" }
+                for (i , name) in t.columns.iter().enumerate().skip(1) {
+                    span { key: "{i}", class: "lpk-cap {cell_class(name, i == 1)}", "{name}" }
+                }
+            }
+            for (n , r) in t.rows.iter().enumerate() {
+                div { key: "{n}", class: "lpk-r",
+                    span { class: "lpk-tm",
+                        if let Some(m) = r.mark { span { class: mark_class(m) } }
+                    }
+                    for (i , c) in r.cells.iter().enumerate() {
+                        span {
+                            key: "{i}",
+                            class: cell_class(t.columns.get(i + 1).copied().unwrap_or(""), i == 0),
+                            "{c}"
+                        }
+                    }
+                }
+            }
+            if !t.more.is_empty() { div { class: "lpk-r", span { class: "lpk-faint", "{t.more}" } } }
         }
     }
 }
@@ -295,42 +698,215 @@ mod tests {
     use super::*;
     use crate::stage::{
         ObjectRef,
-        lens::{LensHead, LensRowVm, PeekVm},
+        lens::{CountButton, HeadField, LensHead, LensRowVm, PeekVm, STATES},
+        peek::{ChangedVm, ChecksVm, PeekBlock},
     };
     use dioxus_native::{DioxusDocument, DocumentConfig};
     use neil_core::SessionId;
 
+    /// The worst page of mockup 26: column 1 is Needs you (two-line rows, the more line, the
+    /// stale fold), the next columns are a group of title rows with three state counts, a
+    /// line above, an unread dot, a marked row, an open title row with its members. 40
+    /// lines a column; the peek has two inner columns, 32 terminal lines, every block.
     fn page(cols: usize, lines: usize) -> LensVm {
-        let row = |n: usize| LensRowVm {
-            kind: RowKind::Session,
-            id: Some(RowId::Object(ObjectRef::Session(SessionId::new()))),
-            mark: Some(Mark::Flowing),
-            title: format!("Demo session {n} with a title"),
+        let id = || Some(RowId::Object(ObjectRef::Session(SessionId::new())));
+        let needs = |n: usize| LensRowVm {
+            kind: RowKind::Needs,
+            id: id(),
+            mark: Some(if n % 5 == 4 {
+                Mark::Stuck
+            } else {
+                Mark::Blocked
+            }),
+            title: format!("Rotate the auth tokens {n}"),
+            sub: "asks a question · on claude.ai · acme/api · Work".into(),
             place: "cl",
-            age: "3h".into(),
-            marked: n.is_multiple_of(9),
-            selected: n == 5,
+            age: "≥ 2d".into(),
+            unread: n % 4 == 1,
+            lines: 2,
             ..LensRowVm::default()
+        };
+        let title = |n: usize| LensRowVm {
+            kind: RowKind::Title,
+            id: id(),
+            title: format!("Add the CSV import {n}"),
+            times: "× 12".into(),
+            states: vec![(Mark::Ready, 2), (Mark::Flowing, 3), (Mark::Rest, 7)],
+            above: "+2 above".into(),
+            place: "mix",
+            age: "57s".into(),
+            expanded: Some(false),
+            selected: n == 5,
+            marked: n == 9,
+            can_mark: true,
+            lines: 1,
+            ..LensRowVm::default()
+        };
+        let member = |n: usize| LensRowVm {
+            kind: RowKind::Member,
+            id: id(),
+            mark: Some(Mark::Flowing),
+            title: format!("Document the audit log ({n})"),
+            branch: "claude/document-the-audit-log".into(),
+            unread: n == 2,
+            place: "cl",
+            age: "14m".into(),
+            indent: 16,
+            rule: true,
+            lines: 1,
+            ..LensRowVm::default()
+        };
+        let head = |name: &str| LensRowVm {
+            kind: RowKind::Head,
+            title: name.into(),
+            count: "951".into(),
+            counts: Some([112, 28, 71, 120, 620]),
+            states: vec![
+                (Mark::Blocked, 112),
+                (Mark::Stuck, 28),
+                (Mark::Ready, 71),
+                (Mark::Flowing, 120),
+                (Mark::Rest, 620),
+            ],
+            expanded: Some(true),
+            lines: 1,
+            ..LensRowVm::default()
+        };
+        let column = |c: usize| -> Vec<LensRowVm> {
+            let mut v = vec![];
+            if c == 0 {
+                v.push(LensRowVm {
+                    kind: RowKind::Head,
+                    title: "Needs you".into(),
+                    count: "312".into(),
+                    note: "oldest ≥ 2d".into(),
+                    lines: 1,
+                    ..LensRowVm::default()
+                });
+                v.extend((0..(lines - 3) / 2).map(needs));
+                v.push(LensRowVm {
+                    kind: RowKind::More,
+                    id: id(),
+                    title: "+294 more need you · oldest 3h".into(),
+                    note: "l unfold".into(),
+                    expanded: Some(false),
+                    lines: 1,
+                    ..LensRowVm::default()
+                });
+                v.push(LensRowVm {
+                    kind: RowKind::Fold,
+                    id: id(),
+                    title: "412 stale · no event for 14d or more".into(),
+                    can_mark: true,
+                    expanded: Some(false),
+                    lines: 1,
+                    ..LensRowVm::default()
+                });
+            } else {
+                v.push(head("acme/api"));
+                let mut n = 0;
+                while v.len() < lines {
+                    if n == 6 {
+                        v.push(LensRowVm {
+                            open: true,
+                            expanded: Some(true),
+                            ..title(n)
+                        });
+                        v.extend((0..4).map(member));
+                    } else {
+                        v.push(title(n));
+                    }
+                    n += 1;
+                }
+                v.truncate(lines);
+            }
+            v
         };
         LensVm {
             head: LensHead {
                 title: "Sessions",
-                summary: "2,000 · 1,760 cloud (cl)".into(),
+                summary: "2,015 · 1,614 cloud (cl)".into(),
                 states: vec![(Mark::Blocked, 3), (Mark::Flowing, 40)],
                 right: "cloud 12s ago · age = last event".into(),
-                ..LensHead::default()
+                order: "by repository · name".into(),
+                rows: "rows 1–61 of 388".into(),
+                page: "page 1 of 7".into(),
+                count: "2,015".into(),
+                places: "1,614 cloud (cl) · 401 local (lo)".into(),
+                field: HeadField {
+                    key: "/",
+                    placeholder: "filter: title, repo, branch, state",
+                    label: "Filter sessions".into(),
+                    ..HeadField::default()
+                },
+                buttons: STATES
+                    .iter()
+                    .map(|s| CountButton {
+                        word: s.3,
+                        mark: s.1,
+                        count: 247,
+                        text: "247".into(),
+                        active: false,
+                        word_drops: !matches!(
+                            s.0,
+                            crate::rail::Bucket::Needs | crate::rail::Bucket::Stuck
+                        ),
+                        label: format!("247 {}, filter", s.3),
+                    })
+                    .collect(),
             },
-            columns: (0..cols)
-                .map(|c| (0..lines).map(|l| row(c * lines + l)).collect())
-                .collect(),
+            columns: (0..cols).map(column).collect(),
+            continued: vec![None; cols],
+            col_w: 640,
+            peek_w: 640,
             peek: Some(PeekVm {
                 id: None,
-                title: "Demo session 5".into(),
-                mark: Some(Mark::Blocked),
-                verdict: "asks you · 3h".into(),
-                lines: (0..14).map(|i| format!("Compiling demo {i}")).collect(),
-                facts: vec![("where", "local".into()); 5],
+                title: "Add the CSV import".into(),
+                mark: Some(Mark::Flowing),
+                state: "moving · 55s ago".into(),
+                sub: "acme/api · lo · split-router-module · Work".into(),
+                verdict: "Working. 4 commits in the last hour.".into(),
+                lines_head: "Terminal lo · last 32 lines".into(),
+                lines: (0..32).map(|i| format!("Compiling demo {i}")).collect(),
+                changed: Some(PeekBlock::Ready(ChangedVm {
+                    head: "4 files · +299 −292".into(),
+                    commits: vec![
+                        (
+                            "a41f9c2".into(),
+                            "Move read routes into router/read.rs".into(),
+                        ),
+                        (
+                            "7be03d1".into(),
+                            "Move write routes into router/write.rs".into(),
+                        ),
+                        (
+                            "c90e5a8".into(),
+                            "Mount nested routers under the prefix".into(),
+                        ),
+                    ],
+                    files: vec![
+                        ("src/router/read.rs".into(), "+148".into(), "−0".into()),
+                        ("src/router/write.rs".into(), "+131".into(), "−0".into()),
+                        ("src/router/mod.rs".into(), "+14".into(), "−286".into()),
+                    ],
+                    foot: "+1 more file · 4 commits ahead of main".into(),
+                })),
+                checks: Some(PeekBlock::Ready(ChecksVm {
+                    head: "#489 · 3 of 5 passed".into(),
+                    rows: [
+                        "lint",
+                        "build",
+                        "unit tests",
+                        "integration tests",
+                        "docs check",
+                    ]
+                    .iter()
+                    .map(|n| (n.to_string(), "passed"))
+                    .collect(),
+                })),
+                facts: vec![("Repository", "acme/api".into()); 8],
                 hosted: true,
+                two_columns: true,
                 ..PeekVm::default()
             }),
             ..LensVm::default()
@@ -363,12 +939,14 @@ mod tests {
         (n, html)
     }
 
-    /// Node budget (§9.3): at most 1,400 nodes at 4 columns × 40 lines with a peek.
+    /// Node budget (§9.3, 10b.11): at most 1,500 nodes at 2 columns × 40 lines with a peek
+    /// of two inner columns (the static render of mockup 26 has 1,405).
     #[test]
-    fn four_columns_of_forty_lines_and_a_peek_stay_in_the_node_budget() {
-        let (n, html) = nodes(page(4, 40));
-        assert!(n <= 1_400, "{n} nodes");
-        assert!(html.contains("lens-peek") && html.contains("treeitem"));
+    fn two_columns_of_forty_lines_and_a_peek_stay_in_the_node_budget() {
+        let (n, html) = nodes(page(2, 40));
+        eprintln!("lens nodes at 2 x 40 lines with a peek: {n}");
+        assert!(n <= 1_500, "{n} nodes");
+        assert!(html.contains("lens-peek") && html.contains("lpk-cols") && html.contains("option"));
         // The page is the window: rows are drawn as the model made them, and a marked one
         // says so in its label (§16).
         assert!(html.contains("marked"));
@@ -560,7 +1138,7 @@ mod tests {
     /// (the model of a key). Layout and paint are the toolkit's and are not in it. The
     /// two columns at most lives in `fit::lens_page`.
     #[test]
-    fn renderer_probe_three_and_four_columns() {
+    fn renderer_probe_one_and_two_columns() {
         use blitz_dom::Document as _;
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_time()
