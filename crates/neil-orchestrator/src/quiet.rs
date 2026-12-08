@@ -31,6 +31,8 @@ pub(crate) struct Quiet {
     recheck: AtomicU64,
     /// A hook asked for the next read.
     hook: AtomicBool,
+    /// When a hook said a permission prompt is up, until a read settles it; 0 = none.
+    hint: AtomicU64,
 }
 
 impl Quiet {
@@ -52,15 +54,32 @@ impl Quiet {
     }
 
     /// Read the screen again at `at` even if no output comes.
+    /// The earliest time asked for since the last read wins.
     pub(crate) fn recheck_at(&self, at: u64) {
-        self.recheck.store(at, Relaxed);
+        let _ = self
+            .recheck
+            .fetch_update(Relaxed, Relaxed, |cur| (cur == 0 || at < cur).then_some(at));
     }
 
     /// A hook of the session's claude fired (`event`, one of `crate::hooks::EVENTS`): read
     /// the screen now, or as soon as [`MIN_GAP`] allows. A hint, never a state.
-    pub(crate) fn hook_wake(&self, now: u64, _event: &'static str) {
+    pub(crate) fn hook_wake(&self, now: u64, event: &'static str) {
+        if event == "permission" {
+            // The first hint stands until a read settles it.
+            let _ = self.hint.compare_exchange(0, now, Relaxed, Relaxed);
+        }
         self.hook.store(true, Relaxed);
         self.recheck.store(now, Relaxed);
+    }
+
+    /// When the pending permission hint came.
+    pub(crate) fn hint(&self) -> Option<u64> {
+        Some(self.hint.load(Relaxed)).filter(|t| *t != 0)
+    }
+
+    /// The hint of time `at` is settled (a newer one stays).
+    pub(crate) fn clear_hint(&self, at: u64) {
+        let _ = self.hint.compare_exchange(at, 0, Relaxed, Relaxed);
     }
 
     /// Whether a hook asked for the read that starts now (taken before the screen is read).
@@ -156,6 +175,25 @@ mod tests {
         }
         assert!((5..=6).contains(&reads), "{reads} reads in 3 s");
         assert!(!q.take_hook() || q.due().is_some());
+    }
+
+    #[test]
+    fn permission_hint_stands_until_settled_and_rechecks_merge() {
+        let q = Quiet::default();
+        q.hook_wake(1000, "stop");
+        assert_eq!(q.hint(), None);
+        q.hook_wake(1100, "permission");
+        q.hook_wake(1200, "permission");
+        assert_eq!(q.hint(), Some(1100), "the first one");
+        q.clear_hint(1200);
+        assert_eq!(q.hint(), Some(1100));
+        q.clear_hint(1100);
+        assert_eq!(q.hint(), None);
+        q.probed(1300, q.mark());
+        q.recheck_at(3100);
+        q.recheck_at(2020);
+        q.recheck_at(2500);
+        assert_eq!(q.due(), Some(2020), "the earliest");
     }
 
     #[test]

@@ -28,6 +28,8 @@ pub struct WatchState {
     pub idle_since: Option<Duration>,
     /// `vt.idle` was reported: the last turn finished and nothing ran since.
     pub idle: bool,
+    /// `detect.unknown_screen` was reported and the screen has not changed since.
+    pub unknown_screen: bool,
 }
 
 impl WatchState {
@@ -54,6 +56,41 @@ pub enum WatchEvent {
     Idle {
         turn_done: Option<String>,
     },
+    /// A hook said a permission prompt is up and the screen shows none Neil can read.
+    UnknownScreen,
+}
+
+/// How long the screen may take to show the prompt a permission hook announced.
+pub const HOOK_SCRAPE_WAIT: Duration = Duration::from_secs(2);
+
+/// What a pending permission hint means at one read of the screen ([`assess_hint`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hint {
+    /// The screen shows an ask: hook and scrape agree.
+    Agree,
+    /// Nothing readable yet: read again at this (monotonic) time.
+    Wait(Duration),
+    /// A turn runs again: the prompt was answered before the screen was judged.
+    Stale,
+    /// [`HOOK_SCRAPE_WAIT`] passed with no ask on screen: one Neil cannot read.
+    Unknown,
+}
+
+/// Pure. A hook of the session's claude said at `hint_at` that a permission prompt is up.
+/// `asking`: the screen read at `now` shows a prompt or a blocking screen; `spinner`: it
+/// shows a running turn. The hook alone decides nothing: the screen gets
+/// [`HOOK_SCRAPE_WAIT`] to show the ask, and only then is the session reported as an
+/// unknown screen (needs the person; never answered by Neil).
+pub fn assess_hint(asking: bool, spinner: bool, hint_at: Duration, now: Duration) -> Hint {
+    if asking {
+        Hint::Agree
+    } else if now.saturating_sub(hint_at) < HOOK_SCRAPE_WAIT {
+        Hint::Wait(hint_at + HOOK_SCRAPE_WAIT)
+    } else if spinner {
+        Hint::Stale
+    } else {
+        Hint::Unknown
+    }
 }
 
 /// How long the input box must stay idle after a turn before `vt.idle` is reported, seen on
@@ -127,8 +164,8 @@ pub fn assess_screen(
     (s, ev)
 }
 
-/// Pure, edge-triggered (a decision fires on every change of prompt). A pending decision or
-/// blocking screen suppresses stall (the person matters more), as does an idle input box
+/// Pure, edge-triggered (a decision fires on every change of prompt). A pending decision,
+/// blocking screen or unknown screen suppresses stall (the person matters more), as does an idle input box
 /// after a finished turn (nothing is running, so nothing is stuck).
 /// `now`: seconds on a monotonic clock (a wall clock that steps would fake a stall).
 pub fn assess(
@@ -155,6 +192,7 @@ pub fn assess_at(
     if prev.stall_fp != Some(stall_fp) {
         s.stall_fp = Some(stall_fp);
         s.last_change = now;
+        s.unknown_screen = false;
         if prev.stalled {
             s.stalled = false;
             ev.push(WatchEvent::Resumed);
@@ -174,6 +212,7 @@ pub fn assess_at(
         && s.decision.is_none()
         && s.blocked.is_none()
         && !s.idle
+        && !s.unknown_screen
         && prev.stall_fp.is_some()
         && quiet >= th.watchdog_secs
     {

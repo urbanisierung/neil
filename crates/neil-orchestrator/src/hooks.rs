@@ -2,7 +2,12 @@
 //! per-session settings file whose hooks run `neil hook-event <event>`; that helper sends
 //! one datagram here. A datagram never sets a state and never answers anything: with the
 //! session's nonce it asks for one read of that session's screen, nothing more.
-use crate::{Orchestrator, orchestrator::lock, quiet::now_ms};
+use crate::{
+    Orchestrator,
+    orchestrator::lock,
+    quiet::{Quiet, now_ms},
+    watchdog::{Hint, assess_hint},
+};
 use neil_core::SessionId;
 use std::{
     path::{Path, PathBuf},
@@ -10,6 +15,7 @@ use std::{
         OnceLock,
         atomic::{AtomicU64, Ordering::Relaxed},
     },
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -51,6 +57,9 @@ pub(crate) struct Counters {
     accepted: AtomicU64,
     dropped: AtomicU64,
     hook_reads: AtomicU64,
+    agree: AtomicU64,
+    hook_only: AtomicU64,
+    stale: AtomicU64,
 }
 
 /// A copy of the counters.
@@ -62,6 +71,13 @@ pub struct Snapshot {
     pub dropped: u64,
     /// Screen reads a hook asked for.
     pub hook_reads: u64,
+    /// Permission hints the screen confirmed (a prompt or blocking screen was read).
+    pub agree: u64,
+    /// Hook-vs-scrape disagreements: a permission hint, no readable prompt within
+    /// [`crate::watchdog::HOOK_SCRAPE_WAIT`] (`detect.unknown_screen`).
+    pub hook_only: u64,
+    /// Permission hints dropped because a turn was running again.
+    pub stale: u64,
 }
 
 impl Counters {
@@ -73,8 +89,32 @@ impl Counters {
             accepted: self.accepted.load(Relaxed),
             dropped: self.dropped.load(Relaxed),
             hook_reads: self.hook_reads.load(Relaxed),
+            agree: self.agree.load(Relaxed),
+            hook_only: self.hook_only.load(Relaxed),
+            stale: self.stale.load(Relaxed),
         }
     }
+}
+
+/// Settles a session's pending permission hint against the screen just read (after
+/// `Quiet::probed`): `asking` / `spinner` as in [`assess_hint`]. `true` when the session
+/// is now an unknown screen (to report once); otherwise the hint is confirmed, dropped as
+/// stale, or the screen is read again at the deadline.
+pub(crate) fn settle_hint(q: &Quiet, asking: bool, spinner: bool, c: &Counters) -> bool {
+    let Some(at) = q.hint() else { return false };
+    let ms = Duration::from_millis;
+    let (n, unknown) = match assess_hint(asking, spinner, ms(at), ms(now_ms())) {
+        Hint::Wait(until) => {
+            q.recheck_at(until.as_millis() as u64);
+            return false;
+        }
+        Hint::Agree => (&c.agree, false),
+        Hint::Stale => (&c.stale, false),
+        Hint::Unknown => (&c.hook_only, true),
+    };
+    q.clear_hint(at);
+    n.fetch_add(1, Relaxed);
+    unknown
 }
 
 /// Where the hook layer lives, once [`Orchestrator::enable_hooks`] ran.

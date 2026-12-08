@@ -2216,6 +2216,9 @@ impl Orchestrator {
                 continue;
             }
             let mut p = probe_for(sn.agent, &**lock(&vt), &self.pats);
+            // Before an answered prompt is masked: what the screen shows, for the hook check.
+            let mut asking = p.decision.is_some();
+            let mut spinner = false;
             let mut ack = sn.ack_fp;
             match (ack, &p.decision) {
                 (Some(fp), Some(d)) if fp == d.fp => p.decision = None,
@@ -2224,15 +2227,25 @@ impl Orchestrator {
             let prev = sn.watch;
             // Screen probes first: a blocking screen or a finished turn suppresses stall.
             let (mid, evs) = if sn.agent.screen_signals() {
-                assess_screen(&prev, &neil_vt::screen_state(&**lock(&vt)), mono)
+                let ss = neil_vt::screen_state(&**lock(&vt));
+                asking |= ss.blocked.is_some();
+                spinner = ss.working;
+                assess_screen(&prev, &ss, mono)
             } else {
                 (prev.clone(), vec![])
             };
             let stall_fp = stall_hash(&lock(&vt).screen_text());
-            let (ns, more) = assess_at(&mid, &p, stall_fp, now, th);
+            let (mut ns, more) = assess_at(&mid, &p, stall_fp, now, th);
             // Watch events first, then the screen's: a finished turn is the last word.
-            let evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
+            let mut evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
             sn.quiet.probed(now_ms(), mark);
+            // A permission hook with no prompt Neil can read (`crate::hooks`).
+            if crate::hooks::settle_hint(&sn.quiet, asking, spinner, &self.hooks.counters)
+                && !ns.unknown_screen
+            {
+                ns.unknown_screen = true;
+                evs.push(WatchEvent::UnknownScreen);
+            }
             if ns.idle_since.is_some() {
                 // Nothing may be printed while the input box settles: look again then.
                 sn.quiet
@@ -2268,9 +2281,18 @@ impl Orchestrator {
                     WatchEvent::BlockedCleared => ("vt.blocked_cleared", json!({})),
                     WatchEvent::Working => ("vt.working", json!({})),
                     WatchEvent::Idle { turn_done } => ("vt.idle", json!({"turn_done": turn_done})),
+                    WatchEvent::UnknownScreen => {
+                        active = false;
+                        ("detect.unknown_screen", json!({"hook": "permission"}))
+                    }
                 });
             }
-            if changed && ns.decision.is_none() && ns.blocked.is_none() && !active {
+            if changed
+                && ns.decision.is_none()
+                && ns.blocked.is_none()
+                && !ns.unknown_screen
+                && !active
+            {
                 active = true;
                 // Before the screen's events of this tick (a turn that already finished
                 // stays finished).
