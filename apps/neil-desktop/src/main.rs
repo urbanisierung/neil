@@ -1193,7 +1193,9 @@ async fn start_ready(
 ) -> Result<Ready> {
     let lock = lock_data_dir(&wire::data_dir(&cfg))?;
     let w = Arc::new(wire::build_wire_cfg(cfg.clone(), profile)?);
-    // Claude hooks as wake hints: only here, in the process that holds the data dir's lock.
+    // Detection layers: the claude version probe, and claude hooks as wake hints (only
+    // here, in the process that holds the data dir's lock).
+    w.orchestrator.enable_version_probe();
     if let Ok(exe) = std::env::current_exe() {
         w.orchestrator.enable_hooks(&wire::data_dir(&w.cfg), exe);
     }

@@ -10,10 +10,11 @@ use crate::{
 };
 use neil_core::SessionId;
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{
-        OnceLock,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     time::Duration,
 };
@@ -128,6 +129,12 @@ pub(crate) struct Cfg {
 pub(crate) struct HookState {
     cfg: OnceLock<Cfg>,
     pub(crate) counters: Counters,
+    /// The version probe is on ([`Orchestrator::enable_version_probe`]).
+    version_probe: AtomicBool,
+    /// Local claude sessions started since the last tick: (session, its `claude_bin`).
+    version_pending: Mutex<Vec<(SessionId, String)>>,
+    /// Untested versions already reported in this run.
+    version_noted: Mutex<HashSet<String>>,
 }
 
 /// Longest socket path every supported system takes (`sun_path`: 104 bytes on macOS).
@@ -174,6 +181,55 @@ impl Orchestrator {
                 Ok(h) => drop(h.spawn_blocking(rm)),
                 Err(_) => rm(),
             }
+        }
+    }
+
+    /// Switches the version probe on: a local `claude` whose `--version` is not in
+    /// `neil_core::local::tested_claude_versions` is reported as `detect.untested_version`
+    /// (once per version and run), on the session that first ran it.
+    pub fn enable_version_probe(&self) {
+        self.hooks.version_probe.store(true, Relaxed);
+    }
+
+    /// A local claude session started with program `bin`: its version is looked at on the
+    /// next tick.
+    pub(crate) fn queue_version_check(&self, id: &SessionId, bin: &str) {
+        if self.hooks.version_probe.load(Relaxed) {
+            lock(&self.hooks.version_pending).push((id.clone(), bin.to_string()));
+        }
+    }
+
+    /// Reads the version of every queued session's claude (blocking pool; once per path
+    /// and modification time) and reports an untested one.
+    pub(crate) async fn note_versions(&self) {
+        let pending = std::mem::take(&mut *lock(&self.hooks.version_pending));
+        for (id, bin) in pending {
+            let version = tokio::task::spawn_blocking(move || {
+                let path = std::env::var_os("PATH");
+                let program = neil_core::local::locate_program(&bin, path.as_deref()).ok()?;
+                neil_core::local::agent_version(&program)
+            })
+            .await
+            .ok()
+            .flatten();
+            let Some(v) = version.filter(|v| !neil_core::local::claude_version_tested(v)) else {
+                continue;
+            };
+            if !lock(&self.hooks.version_noted).insert(v.clone()) {
+                continue;
+            }
+            let tested = neil_core::local::tested_claude_versions();
+            let message = format!(
+                "claude {v} is not a version Neil's screen reading was tested with (tested: \
+                 {}); a prompt may be missed, check the terminal when a session looks stuck",
+                tested.join(", ")
+            );
+            self.emit(
+                &id,
+                "detect.untested_version",
+                serde_json::json!({"version": v, "tested": tested, "message": message}),
+            )
+            .await;
         }
     }
 

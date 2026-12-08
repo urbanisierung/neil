@@ -1255,6 +1255,9 @@ impl Orchestrator {
         let agent = spec.agent;
         let cloud = spec.location == neil_core::Location::Cloud;
         let hook_nonce = spec.extra.hooks.as_ref().map(|h| h.nonce.to_string());
+        if local && agent == neil_core::Agent::Claude {
+            self.queue_version_check(&id, &spec.agent_bin);
+        }
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
                 let _ = self.d.db.set_pid(&id, Some(sp.pid));
@@ -2075,6 +2078,7 @@ impl Orchestrator {
     /// read sooner by [`Self::probe_one`].
     pub async fn tick(&self) {
         self.probe(None).await;
+        self.note_versions().await;
         self.note_teleports().await;
         self.start_ready().await;
         self.auto_archive().await;
