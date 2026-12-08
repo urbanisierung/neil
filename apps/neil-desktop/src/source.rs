@@ -466,6 +466,16 @@ impl Source for GenericSource {
 
 /// Poll every configured source forever; events are appended + published on the bus.
 /// `github_pr`, `cloud_discovery` and `cloud_api` are active; other kinds log once and stop.
+/// Run blocking database work without holding an async worker (plan 5.7): on a multi-thread
+/// runtime the worker hands its other tasks over first; anywhere else it just runs.
+pub fn off_worker<R>(f: impl FnOnce() -> R) -> R {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == RuntimeFlavor::MultiThread => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
 pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     let mut all: Vec<(Box<dyn Source>, u64)> = vec![];
     let api_served = crate::cloud_api_source::ApiServed::default();

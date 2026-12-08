@@ -202,7 +202,11 @@ async fn child_auto_archived_parent_untouched() {
     h.clock.advance(3599);
     h.o.tick().await;
     assert!(h.db.get_session(&child).unwrap().archived_at.is_none());
+    // the sweep runs at most once a minute (plan 5.5): due at 3600 s, seen by the next sweep
     h.clock.advance(1);
+    h.o.tick().await;
+    assert!(h.db.get_session(&child).unwrap().archived_at.is_none());
+    h.clock.advance(60);
     h.o.tick().await;
     assert!(h.db.get_session(&child).unwrap().archived_at.is_some());
     assert!(h.db.get_session(&parent).unwrap().archived_at.is_none());

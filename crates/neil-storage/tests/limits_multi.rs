@@ -289,3 +289,28 @@ fn session_token_hours_sum_per_hour_without_cache_reads() {
             .is_empty()
     );
 }
+
+#[test]
+fn session_lookups_use_indexes() {
+    let db = Db::open_in_memory().unwrap();
+    for (q, idx) in [
+        (
+            "SELECT id FROM sessions WHERE cloud_session_id IN ('a','b') ORDER BY created_at, id LIMIT 1",
+            "sessions_cloud_sid",
+        ),
+        (
+            "SELECT id FROM sessions WHERE prompt_sha='branch:x' AND prompt_sha LIKE 'branch:%' ORDER BY created_at, id LIMIT 1",
+            "sessions_prompt_sha",
+        ),
+    ] {
+        let plan: String = db.with_conn(|c| {
+            let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN {q}")).unwrap();
+            st.query_map([], |r| r.get::<_, String>(3))
+                .unwrap()
+                .map(|x| x.unwrap())
+                .collect::<Vec<_>>()
+                .join(";")
+        });
+        assert!(plan.contains(idx), "{q}: {plan}");
+    }
+}

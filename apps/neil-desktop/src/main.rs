@@ -31,6 +31,7 @@ mod open_cmd;
 #[cfg(feature = "gui")]
 mod organize;
 mod plugin;
+mod retention;
 mod routines;
 #[cfg(feature = "gui")]
 mod search_corpus;
@@ -43,6 +44,7 @@ mod subscribe;
 mod summarise;
 mod tools;
 #[cfg(feature = "web")]
+mod watch_gap;
 mod web;
 mod wire;
 mod workflows;
@@ -842,6 +844,9 @@ fn start_data_watch(
     neil_core::activity::set_data_watch(true);
     tokio::spawn(async move {
         let _watcher = watcher; // dropped with the task
+        // Leading edge: the first write after a quiet spell wakes the board at once; a
+        // storm (one commit is several writes) wakes it at most every `MIN_GAP`.
+        let mut gap = watch_gap::Gap::new(watch_gap::MIN_GAP);
         loop {
             tokio::select! {
                 _ = stop.cancelled() => break,
@@ -849,9 +854,12 @@ fn start_data_watch(
                     if e.is_none() {
                         break;
                     }
-                    // Debounce: one commit is several writes (WAL, index, checkpoint).
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let wait = gap.wait(std::time::Instant::now());
+                    if !wait.is_zero() {
+                        tokio::time::sleep(wait).await;
+                    }
                     while rx.try_recv().is_ok() {}
+                    gap.fired(std::time::Instant::now());
                     neil_core::activity::data_changed();
                 }
             }
@@ -1215,6 +1223,7 @@ async fn start_ready(
         stop.clone(),
     );
     spawn_auto_backup(&w, stop.clone());
+    retention::spawn(&w, stop.clone());
     #[cfg(feature = "gui")]
     spawn_data_watch(&w, wire::data_dir(&w.cfg), stop.clone());
     #[cfg(feature = "web")]
