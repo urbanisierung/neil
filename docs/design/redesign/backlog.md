@@ -60,3 +60,7 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B11. Confirm box (approve, run-locally) overlays the pane text at top-left; place it so it covers no evidence, or dim what it covers.
 - B12. Confirm footer shows only `Ctrl+Enter accept`; add `Esc cancel` so the way out is visible.
 - B13. Neil "resume" item opens the Sessions lens (no resume screen in stage); `.` list doesn't say muted/snoozed for non-session items.
+
+## Phase 15 review (shots 314, 344, 345, 352, 353)
+- B14. 352 setup list: no hint that `1`–`7` or a click opens a page; 352/353 use only the left 740 px.
+- B15. Plain session rows still hard-clip (only title rows ellipsize); I7 fuzz not run with the cancel window on; 343 workflow output short in demo.
