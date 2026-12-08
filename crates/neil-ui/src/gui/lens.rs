@@ -1255,6 +1255,198 @@ mod tests {
         );
     }
 
+    /// What the centre of the stage draws, as `gui/app.rs` picks it: a hub lens goes through
+    /// the one `ViewScreen` (`views::body`), every other lens through `LensPane`.
+    #[derive(Clone)]
+    #[allow(clippy::large_enum_variant)]
+    enum Scene {
+        Lens(Box<LensVm>),
+        Hub(crate::views::Screen),
+    }
+
+    static SCENE: GlobalSignal<Option<Scene>> = Signal::global(|| None);
+
+    #[component]
+    fn SceneHost() -> Element {
+        match SCENE() {
+            Some(Scene::Hub(scr)) => rsx! {
+                div { id: "host",
+                    {crate::gui::views::body(
+                        scr,
+                        false,
+                        600.0,
+                        crate::chart::Theme::Dark,
+                        EventHandler::new(|_| {}),
+                    )}
+                }
+            },
+            Some(Scene::Lens(vm)) => rsx! {
+                div { id: "host",
+                    div { class: "body", LensPane { vm: *vm, onevent: |_| {} } }
+                }
+            },
+            None => rsx! { div { id: "host" } },
+        }
+    }
+
+    /// Release builds merge identical components: switching between any two lenses of the
+    /// stage layout (Queue, Sessions and the hub lenses, which share `ViewScreen`) must
+    /// draw the new lens and nothing of the old one (PLAN 11.3, Risks row 1).
+    #[test]
+    fn every_view_switch_redraws_the_body_stage_lens_pairs() {
+        use crate::stage::{Input, LensId, event, lens};
+        use blitz_dom::Document as _;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let _rt = rt.enter();
+        let cfg =
+            neil_core::config::load_str(include_str!("../../../../examples/neil.toml")).unwrap();
+        let views = fleet(12);
+        let rank = neil_core::LightRank::default_rank();
+        let b = neil_board::build(&neil_board::BoardInput {
+            cfg: &cfg,
+            user_groups: &[],
+            rank: &rank,
+            sessions: &views,
+            now: 0,
+            filter: neil_board::BoardFilter::default(),
+        });
+        let mut st = crate::UiState {
+            layout: crate::model::LayoutKind::Stage,
+            ..Default::default()
+        };
+        crate::set_board(&mut st, b);
+        st.rail = std::sync::Arc::new(crate::rail::facts(
+            &views,
+            &Default::default(),
+            &Default::default(),
+            1_000_000,
+        ));
+        let view = |id: &neil_core::SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
+        let screen = |_: &neil_core::SessionId| Some("Compiling demo\nworking\n".to_string());
+        let ctx = crate::ReduceCtx {
+            cfg: &cfg,
+            guard: &|_| None,
+            has_decision: &|_| false,
+            view: &view,
+            screen: &screen,
+            now: 0,
+        };
+        let km = crate::keymap::Keymap::defaults();
+        let press = |st: &mut crate::UiState, k: &str| {
+            let c: crate::KeyChord = k.parse().unwrap();
+            let typed = (c.key.chars().count() == 1 && !c.alt && !c.ctrl).then(|| c.key.clone());
+            event(
+                st,
+                Input::Key {
+                    chord: &c,
+                    typed: typed.as_deref(),
+                    repeat: false,
+                },
+                &ctx,
+                0,
+            );
+        };
+        let steps: [(&str, LensId); 18] = [
+            ("alt+g", LensId::Queue),
+            ("alt+s", LensId::Sessions),
+            ("alt+g", LensId::Queue),
+            ("alt+s", LensId::Sessions),
+            ("alt+r", LensId::PullRequests),
+            ("alt+f", LensId::Feed),
+            ("alt+l", LensId::Ledger),
+            ("alt+d", LensId::Diary),
+            ("ctrl+,", LensId::Settings),
+            ("alt+s", LensId::Sessions),
+            ("alt+r", LensId::PullRequests),
+            ("alt+d", LensId::Diary),
+            ("alt+f", LensId::Feed),
+            ("alt+r", LensId::PullRequests),
+            ("alt+l", LensId::Ledger),
+            ("alt+g", LensId::Queue),
+            ("ctrl+,", LensId::Settings),
+            ("alt+s", LensId::Sessions),
+        ];
+        let scene = |st: &mut crate::UiState, id: LensId| match id.view() {
+            Some(v) => Scene::Hub(crate::views::screen(st, v, &km)),
+            None => {
+                lens::set_page(st, id, 40 * crate::view::LENS_LINE_PX, 2);
+                lens::refresh(st);
+                Scene::Lens(Box::new(lens::lens_vm(st, id, &ctx, 0, false)))
+            }
+        };
+        let hub_class = |id: LensId| id.view().map(|v| format!("body view-{}\"", v.name()));
+        let fresh = |sc: &Scene| {
+            let mut d = DioxusDocument::new(VirtualDom::new(SceneHost), DocumentConfig::default());
+            d.vdom.in_runtime(|| *SCENE.write() = Some(sc.clone()));
+            d.initial_build();
+            host_html(&d)
+        };
+        let mut doc = DioxusDocument::new(VirtualDom::new(SceneHost), DocumentConfig::default());
+        doc.initial_build();
+        let all = [
+            LensId::Queue,
+            LensId::Sessions,
+            LensId::PullRequests,
+            LensId::Feed,
+            LensId::Ledger,
+            LensId::Diary,
+            LensId::Settings,
+        ];
+        let mut prev: Option<LensId> = None;
+        for (i, (key, id)) in steps.into_iter().enumerate() {
+            press(&mut st, key);
+            assert_eq!(
+                lens::lens_in_focus(&st),
+                Some(id),
+                "step {i}: {key} did not focus {id:?}"
+            );
+            let sc = scene(&mut st, id);
+            let title = match &sc {
+                Scene::Lens(vm) => vm.head.title.to_string(),
+                Scene::Hub(_) => String::new(),
+            };
+            doc.vdom.in_runtime(|| *SCENE.write() = Some(sc.clone()));
+            doc.poll(None);
+            rt.block_on(tokio::time::sleep(std::time::Duration::from_millis(150)));
+            doc.poll(None);
+            let got = host_html(&doc);
+            let from = prev.map_or("start".to_string(), |p| format!("{p:?}"));
+            eprintln!("{from} -> {id:?}: title {title:?}");
+            assert!(
+                got == fresh(&sc),
+                "stale body after {from} -> {id:?}: {got}"
+            );
+            match hub_class(id) {
+                Some(c) => assert!(got.contains(&c), "{from} -> {id:?}: no {c}: {got}"),
+                None => assert!(
+                    got.contains("lens-head") && !got.contains("view-") && !title.is_empty(),
+                    "{from} -> {id:?}: not a lens body: {got}"
+                ),
+            }
+            for t in ["Queue", "Sessions"] {
+                let drawn = got.contains(&format!("lens-title\">{t}<"));
+                assert_eq!(
+                    drawn,
+                    title == t,
+                    "{from} -> {id:?}: title {t} drawn={drawn}"
+                );
+            }
+            if let Some(v) = id.view() {
+                let l = format!("section-label\">{}<", v.label());
+                assert!(got.contains(&l), "{from} -> {id:?}: no label {l}: {got}");
+            }
+            for other in all.into_iter().filter(|o| *o != id) {
+                if let Some(c) = hub_class(other) {
+                    assert!(!got.contains(&c), "{from} -> {id:?} still draws {other:?}");
+                }
+            }
+            prev = Some(id);
+        }
+    }
+
     /// Renderer probe (§9.3, PLAN 10.5): the cost of the pane's DOM at 1 and 2 columns of 40
     /// lines with a peek, headless: the first build and a redraw after the selection moved
     /// (the model of a key). Layout and paint are the toolkit's and are not in it. The
