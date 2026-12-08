@@ -32,3 +32,14 @@ implements them.
 | R2 | Fewer columns: at most 2 at wide widths, 1 when narrow; group header repeated at each column top. |
 | R3 | Finding: filter/search obvious and one key; needs-you rows first and expanded (B1). |
 | R4 | Carry over earlier improvements (round-3 redesign shots 240–259: rail on a synthetic fleet, tables, brief, commits/files, question card, CI checks; classic rail: user groups, rail search, group_by toggle). List what the Stage spec drops; bring each back unless the spec has a hard reason. |
+
+Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures in
+`mockups/lens-r1/`; build in PLAN.md phase 10b):
+
+| # | Answer |
+|---|--------|
+| R1 | Title rows: equal `title_key` (counter `(n)` / `[n]`, case, spaces, end dot removed) in the same group → one row `× n` with state counts; `l` / `Enter` opens it. |
+| R2 | One or two columns, never more; two from 1320 wide; a column inside a group starts with a `continued` head. |
+| R3 | Filter field always in the lens head, key `/`; state counts are filter buttons; Needs you is the first part, open, two-line rows with the reason. |
+| R4 | §21: 50 rows; 21 back, 4 dropped with a reason. |
+| B1–B4, B10 | §9.3: Needs you first; continued head; reason line; peek with verdict, terminal lines or Activity, Changed, Checks, Facts; compact foot. |
