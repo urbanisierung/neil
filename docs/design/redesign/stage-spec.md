@@ -1828,3 +1828,11 @@ A row marked Back is a requirement like any other in this document.
 | 48 | Hover tooltips | Dropped | — | every piece of information needs a keyboard path (§16). The text is on the row, in the peek or in the label. |
 | 49 | Density setting | Dropped | — | round 2 removed it already: one row height, two for needs-you |
 | 50 | Bucket keys `1`–`4`, `0`; `g` next | Dropped | — | digits only select an answer (I5); no plain key changes the queue (registry test 12). `Down` is next; the head buttons and filter words are the buckets. |
+
+### 21.1 Decisions on the lens redesign (user feedback round)
+
+1. Node budget for a full lens: 1,500 (static 1920 page = 1,405 Blitz nodes).
+2. Small fleets: when every row fits, title rows and parent rows open by themselves, so the list column is not left empty.
+3. Title rows group only within one repo / own group, never across.
+4. The stale fold stays directly under Needs you (S10 = 5 actions).
+5. Needs-you rows are never title-grouped; the budget and the "+n more" line cover large counts.
