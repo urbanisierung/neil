@@ -33,6 +33,7 @@ use neil_core::{
 };
 use neil_orchestrator::{GroupEdit, OverlayEdit};
 use neil_runner::{Answer, PtyGuard};
+use neil_ui::stage::peek::PeekSrc;
 use neil_ui::{
     Action, AnuAct, Cmd, KeyChord, Keymap, Mode, ReduceCtx, Toast, UiState, bulk::Batch, reduce,
     shells::TermTab, textfield, view::LocalCmd, views::diary::DiaryCmd,
@@ -4127,7 +4128,7 @@ fn notice_vm(_: &ShownFor) -> NoticeVm {
 /// 10.3): title, where, age, and the last output line of a hosted row.
 fn row_vm(of: &ShownFor) -> RowVm {
     use neil_ui::stage::{ObjectRef, lens};
-    let vm = lens_of(of, true);
+    let vm = lens_of(of, true, &PeekSrc::default());
     let id = Some(lens::RowId::Object(ObjectRef::Session(of.id.clone())));
     let row = (vm.columns.into_iter().flatten()).find(|r| r.id == id);
     let row = row.expect("the session has a row");
@@ -4139,7 +4140,7 @@ fn row_vm(of: &ShownFor) -> RowVm {
 
 /// The Sessions lens of the fixture with every fold unfolded and room for every row, with
 /// the session `of.id` selected.
-fn lens_of(of: &ShownFor, compact: bool) -> neil_ui::stage::lens::LensVm {
+fn lens_of(of: &ShownFor, compact: bool, src: &PeekSrc) -> neil_ui::stage::lens::LensVm {
     use neil_ui::stage::{LensId, ObjectRef, lens};
     let fx = of.fx;
     let mut st = UiState {
@@ -4177,15 +4178,47 @@ fn lens_of(of: &ShownFor, compact: bool) -> neil_ui::stage::lens::LensVm {
         now: fx.now,
     };
     st.stage_vm.lenses[0].1.selected = Some(lens::RowId::Object(ObjectRef::Session(of.id.clone())));
-    lens::lens_vm(&st, LensId::Sessions, &ctx, fx.now, compact)
+    lens::lens_vm_with(&st, LensId::Sessions, &ctx, fx.now, compact, src)
 }
 /// The peek of the session when it is the selected row (task 10.4).
 fn peek_vm(of: &ShownFor) -> PeekVm {
-    let p = lens_of(of, false)
+    // A watched ask has its stored status event (the question as the status detail, the
+    // last message and the recap): the watched peek reads the same detail the window
+    // loaded, and nothing of that text may reach it (phase 11.5).
+    let view = of.fx.views.iter().find(|v| &v.facts.id == of.id).unwrap();
+    let meta = of
+        .fx
+        .views
+        .iter()
+        .position(|v| &v.facts.id == of.id)
+        .unwrap();
+    let detail = (of.fx.meta[meta].ask.as_ref())
+        .filter(|_| of.fx.meta[meta].watched)
+        .map(|a| watched_detail(view, a));
+    let src = PeekSrc {
+        detail: detail.as_ref(),
+        ..PeekSrc::default()
+    };
+    let p = lens_of(of, false, &src)
         .peek
         .expect("the selected row has a peek");
-    let mut texts = vec![p.title, p.verdict];
+    let mut texts = vec![p.title, p.verdict, p.reason, p.reason_words, p.state, p.sub];
     texts.extend(p.facts.into_iter().map(|(k, v)| format!("{k} {v}")));
+    texts.extend([p.not_reported, p.facts_head]);
+    if let Some(b) = p.state_block {
+        texts.extend([b.word.to_string(), b.info]);
+    }
+    if let Some(a) = p.activity {
+        texts.extend([a.head, a.foot, a.empty]);
+        for r in a.rows {
+            texts.push(format!(
+                "{} {} {}",
+                r.age,
+                r.text,
+                r.times.unwrap_or_default()
+            ));
+        }
+    }
     PeekVm {
         head: texts.join(" · "),
         lines: p.lines,
@@ -4346,6 +4379,11 @@ fn no_question_text_on(surfaces: &[Surface]) {
                 }
                 rows_with_line += usize::from(last.is_some());
             }
+            // A watched peek has no terminal line (it has Activity), and says nothing of the
+            // stored question, last message or recap (PLAN 11.5).
+            if surfaces.contains(&Surface::Peek) && m.watched {
+                assert!(peek_vm(&of).lines.is_empty(), "{}", of.id);
+            }
             // A hosted peek shows only terminal lines above the open question.
             if surfaces.contains(&Surface::Peek) && !m.watched {
                 for line in peek_vm(&of).lines {
@@ -4427,6 +4465,33 @@ fn notice_never_shows_question_text() {
 #[test]
 fn peek_and_rows_never_show_question_text() {
     no_question_text_on(&[Surface::Row, Surface::Peek]);
+}
+
+/// I19 on the watched peek (PLAN 11.5): its state block, Activity, facts and the dim row
+/// say none of "live", "tail" or "terminal".
+#[test]
+fn the_watched_peek_says_no_word_of_i19() {
+    let mut seen = 0;
+    for f2 in [false, true] {
+        let fx = mini(f2);
+        for (v, m) in fx.views.iter().zip(&fx.meta) {
+            if !m.watched {
+                continue;
+            }
+            let of = ShownFor {
+                fx: &fx,
+                id: &v.facts.id,
+                screen: None,
+            };
+            let p = peek_vm(&of);
+            seen += 1;
+            assert!(p.lines.is_empty());
+            for t in p.texts() {
+                assert_eq!(says_live(&t), None, "{}: {t:?}", of.id);
+            }
+        }
+    }
+    assert!(seen > 0);
 }
 
 /// I10, all four surfaces. The strip is the last of them to exist.

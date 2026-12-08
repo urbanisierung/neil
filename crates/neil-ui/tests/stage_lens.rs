@@ -5783,3 +5783,137 @@ fn settings_lens_keeps_the_draft_and_discards_with_a_confirm() {
     h.press("shift+x");
     assert_eq!(confirm_of(&h), None);
 }
+
+fn watched_event(n: usize, kind: &str, at: i64, data: serde_json::Value) -> neil_core::Event {
+    neil_core::Event {
+        id: n as i64,
+        session_id: nth(7),
+        ts: time::OffsetDateTime::from_unix_timestamp(at).unwrap(),
+        kind: kind.into(),
+        data,
+    }
+}
+
+/// §9.3 "Peek", Watched session (PLAN 11.5): title, boxed `CLOUD`, state block · verdict ·
+/// reason · Activity (equal events in a row are one row `× n`, the head has the source
+/// ages) · Changed and Checks with the github age · Facts with the dim "Not reported" row.
+/// No terminal line, no last message, no question text (I10, I19); the compact foot has the
+/// last Activity row.
+#[test]
+fn the_watched_peek_has_state_block_activity_ages_and_facts() {
+    use neil_ui::stage::{
+        cloud_pane::NOT_REPORTED,
+        peek::{PeekBlock, PeekKind},
+        reach::SourceAsOf,
+        watch_pane::StateTone,
+    };
+    let mut h = vm_fleet();
+    h.fx.state.source_as_of = SourceAsOf {
+        cloud: Some(NOW - 12),
+        github: Some(NOW - 120),
+    };
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(7))));
+    let (mut detail, lists) = loaded();
+    let fail = |n, at| {
+        watched_event(
+            n,
+            "pr.checks_failed",
+            at,
+            serde_json::json!({"number": 489, "check": "unit tests"}),
+        )
+    };
+    detail.events = vec![
+        watched_event(1, "session.discovered", NOW - 3000, serde_json::json!({})),
+        watched_event(
+            2,
+            "session.cloud_status",
+            NOW - 2900,
+            serde_json::json!({"state": "cloud_active", "detail": "Demo question 7: apply?"}),
+        ),
+        fail(3, NOW - 600),
+        fail(4, NOW - 300),
+        fail(5, NOW - 100),
+        watched_event(
+            6,
+            "pr.pushed",
+            NOW - 60,
+            serde_json::json!({"number": 489, "head_sha": "a41f9c2aaaa"}),
+        ),
+    ];
+    let src = lens::PeekSrc {
+        detail: Some(&detail),
+        lists: Some(&lists),
+        checks_error: None,
+    };
+    let peek = h.vm_with(S, false, &src).peek.expect("a peek");
+    assert_eq!(peek.kind, PeekKind::Watched);
+    assert!(peek.cloud && !peek.hosted);
+    let b = peek.state_block.as_ref().expect("the state block");
+    assert_eq!((b.word, b.tone), ("Working", StateTone::Moving));
+    assert!(b.info.contains("running for"), "{}", b.info);
+    assert!(b.info.contains("last event"), "{}", b.info);
+    // Activity: newest first, equal neighbours one row, the source ages in the head.
+    let a = peek.activity.as_ref().expect("Activity");
+    assert_eq!(a.head, "cloud 12s ago · github 2m ago");
+    // The last good cloud check that saw no change is the newest row.
+    assert_eq!(a.rows[0].text, "cloud check: still working");
+    assert_eq!(a.rows[0].age, "12s");
+    assert_eq!(
+        a.rows[1].text,
+        "push a41f9c2 “Move read routes into router/read.rs” to #489"
+    );
+    assert_eq!(a.rows[1].age, "1m");
+    assert_eq!(a.rows[2].text, "check unit tests failed on #489");
+    assert_eq!(a.rows[2].times.as_deref(), Some("× 3"));
+    assert_eq!(a.rows[2].age, "1m");
+    assert!(a.rows.last().unwrap().text.contains("first seen"));
+    assert_eq!(a.foot, "Start of what Neil has seen.");
+    // Changed and Checks: the github age.
+    let Some(PeekBlock::Ready(c)) = &peek.changed else {
+        panic!("Changed: {:?}", peek.changed);
+    };
+    assert_eq!(c.age, "github 2m ago");
+    let Some(PeekBlock::Ready(c)) = &peek.checks else {
+        panic!("Checks: {:?}", peek.checks);
+    };
+    assert_eq!(c.age, "github 2m ago");
+    // Facts: the cloud pane's, what the state block does not say; the dim last row.
+    assert_eq!(peek.not_reported, NOT_REPORTED);
+    let keys: Vec<&str> = peek.facts.iter().map(|f| f.0).collect();
+    assert!(
+        keys.contains(&"Origin") && !keys.contains(&"State"),
+        "{keys:?}"
+    );
+    assert!(
+        !keys.contains(&"Tokens") && !keys.contains(&"Context"),
+        "{keys:?}"
+    );
+    assert!(
+        peek.facts_head.contains("cloud 12s ago"),
+        "{}",
+        peek.facts_head
+    );
+    // No terminal line, no last message, no question text, no word of how it is read.
+    assert!(peek.lines.is_empty() && peek.lines_head.is_empty());
+    let all = format!("{peek:?}");
+    assert!(!all.contains("Demo question") && !all.contains("(y/n)"));
+    let low = all.to_lowercase();
+    for w in ["live", "tail", "terminal", "last message"] {
+        assert!(!low.contains(w), "{w}");
+    }
+    // The compact foot: the last Activity row, never a message.
+    let foot = h.vm_with(S, true, &src).foot.expect("the foot");
+    assert_eq!(foot.last, "cloud check: still working · 12s");
+    // No detail yet: the state block and Activity are there; no block is made up.
+    let bare = h.vm(S, false).peek.expect("a peek");
+    assert!(bare.state_block.is_some() && bare.activity.is_some());
+    assert!(bare.changed.is_none() && bare.checks.is_none());
+    // A failed session reads Failed in yellow; a hosted peek has neither block.
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(3))));
+    let b = h.vm(S, false).peek.unwrap().state_block.expect("block");
+    assert_eq!((b.word, b.tone), ("Failed", StateTone::Warn));
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(10))));
+    let hosted = h.vm(S, false).peek.unwrap();
+    assert!(hosted.state_block.is_none() && hosted.activity.is_none());
+    assert!(hosted.not_reported.is_empty());
+}

@@ -431,11 +431,7 @@ pub(super) fn said_github(s: &Src, time: &dyn Fn(i64) -> String) -> Option<SaidV
 
 /// The facts of a watched session (§7.2): State · Since · Last event · Branch · PR ·
 /// Checks · Diff · Origin. A fact that no source gave is left out; none is made up.
-pub(super) fn fact_rows(
-    s: &Src,
-    read: &WatchedRead,
-    checks: Option<&ChecksVm>,
-) -> Vec<(String, String)> {
+pub(super) fn fact_rows(s: &Src, checks: Option<&ChecksVm>) -> Vec<(String, String)> {
     let v = s.view;
     let time = |t: i64| time_text(t, offset(s.ctx));
     let events = s.src.detail.map(|d| d.events.as_slice());
@@ -571,7 +567,6 @@ pub(super) fn fact_rows(
         .filter(|p| !p.is_empty())
         .collect();
     rows.push(("Origin".into(), origin.join(" · ")));
-    let _ = read;
     rows
 }
 
@@ -953,7 +948,7 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
         .src
         .lists
         .and_then(|l| commits_vm(l, commit_rows, as_of, s.now));
-    let fact_rows = fact_rows(s, &read, checks.as_ref());
+    let fact_rows = fact_rows(s, checks.as_ref());
     let per_facts = if compact {
         FACTS_ROWS_COMPACT
     } else {

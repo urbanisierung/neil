@@ -12,8 +12,16 @@
 //!   of its sessions;
 //! - a fold, the more line, a group head ([`head_peek`]) or the marked rows
 //!   ([`marks_vm`]): a verdict with counts and a table of the sessions;
-//! - a watched session (phase 11.5 does the rest): title, `CLOUD`, verdict, reason,
-//!   Facts. No terminal line, no last message, no word of how it is read (I19).
+//! - a watched session (PLAN 11.5): title, boxed `CLOUD`, the state block of the watch pane
+//!   ([`StateBlockVm`], made by `watch_pane::state_block`) · verdict · reason · Activity
+//!   ([`PeekActivity`], the rows of `activity::session_rows`: at least [`MIN_LINES`] rows,
+//!   as many as fit, equal events in a row are one row `× n`, the head has the source
+//!   ages) · Changed and Checks with the `github` age · Facts (the cloud pane's:
+//!   Branch, PR, Diff, Origin, Last push; what the state block says is not said twice) with
+//!   the dim last row "Not reported by claude.ai: model, tokens, context, cost". No
+//!   terminal line, no last message (the watched read is not called), no word of how it is
+//!   read (I19). Its compact foot has the newest Activity row. Every age is text from the
+//!   one 10 s clock; the blocks are made on data change only ([`watched_blocks`]).
 //!
 //! **I10.** No field here holds the question, an option or a command of a session. The
 //! terminal lines are the lines above the open question (`lens::above_lines`); the
@@ -51,11 +59,16 @@
 //!   (`review · #471`); the commits ahead are not known for a row.
 use super::{
     HandledAct, LensId, ObjectRef,
+    activity::{self, time_text},
     age::{age_short, age_text, wait_text},
+    cloud_pane,
     lens::{self, LensRow, NEEDS_YOU, RowId, STATES},
     line::group_digits,
+    pane::PaneSrc,
     queue::{self, Reason},
-    reach, verdict,
+    reach::{self, RowSource},
+    verdict,
+    watch_pane::{self, StateBlockVm},
 };
 use crate::{
     ReduceCtx, UiState,
@@ -133,6 +146,8 @@ pub fn warn_line(what: &str, reason: &str) -> String {
 /// Changed (§9.3 "Peek"): the newest commits, the files with the most change, the total.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChangedVm {
+    /// A watched peek: `github 41s ago` (§7.1); empty for a hosted one.
+    pub age: String,
     /// `4 files · +299 −292`.
     pub head: String,
     /// (short sha, subject), newest first, [`CHANGED_ROWS`] at most.
@@ -146,10 +161,36 @@ pub struct ChangedVm {
 /// Checks by name, failed first (§9.3 "Peek"). A result is a word (§15).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChecksVm {
+    /// A watched peek: `github 41s ago` (§7.1); empty for a hosted one.
+    pub age: String,
     /// `#489 · 3 of 5 passed`.
     pub head: String,
     /// (name, `failed` / `running` / `passed` / …).
     pub rows: Vec<(String, &'static str)>,
+}
+
+/// One row of the Activity of a watched peek: its age on the one clock, the event, `× n`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeekActivityRow {
+    /// `14s`, `1m`, `2h 10m`; empty while the clock has no value.
+    pub age: String,
+    pub text: String,
+    /// `× 3` for equal events that follow each other (§7.2).
+    pub times: Option<String>,
+}
+
+/// The Activity of a watched peek (§9.3 "Peek"): at least [`MIN_LINES`] rows, as many as
+/// fit, newest first. The head has the source ages of its rows. Made from
+/// [`activity::activity_vm`], the rows of the watch pane.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeekActivity {
+    /// `cloud 12s ago · github 2m ago`; empty when no row shown is polled.
+    pub head: String,
+    pub rows: Vec<PeekActivityRow>,
+    /// "Start of what Neil has seen." under the oldest row, when it is shown.
+    pub foot: String,
+    /// No change since Neil first saw the session: the text instead of rows.
+    pub empty: String,
 }
 
 /// A table of sessions in a peek.
@@ -206,6 +247,16 @@ pub struct PeekVm {
     pub checks: Option<PeekBlock<ChecksVm>>,
     /// Label and value, in the order drawn; only what exists.
     pub facts: Vec<(&'static str, String)>,
+    /// A watched peek: the state block (mark · state word · `running for 41m · since …
+    /// · last event 38s ago`), the one of the watch pane.
+    pub state_block: Option<StateBlockVm>,
+    /// A watched peek: Activity in place of the terminal lines (§9.3).
+    pub activity: Option<PeekActivity>,
+    /// A watched peek: the right side of the head of Facts (`cloud 12s ago · github 41s
+    /// ago`, only the sources of its rows).
+    pub facts_head: String,
+    /// A watched peek: the dim last row of Facts.
+    pub not_reported: String,
     pub table: Option<PeekTable>,
     /// Under the table of a title row: "2 more are in Needs you".
     pub note: String,
@@ -509,6 +560,7 @@ fn changed(lists: Option<&Lists>) -> Option<PeekBlock<ChangedVm>> {
         ));
     }
     Some(PeekBlock::Ready(ChangedVm {
+        age: String::new(),
         head: format!("{} · +{add} −{del}", files_word(files_total)),
         commits: (l.commits.iter().take(CHANGED_ROWS))
             .map(|c| (c.2.clone(), c.1.clone()))
@@ -550,6 +602,7 @@ fn checks(src: &PeekSrc) -> Option<PeekBlock<ChecksVm>> {
     rows.sort_by_key(|r| r.0);
     let passed = rows.iter().filter(|r| r.2 == "passed").count();
     Some(PeekBlock::Ready(ChecksVm {
+        age: String::new(),
         head: format!("#{} · {passed} of {} passed", p.number, rows.len()),
         rows: rows.into_iter().map(|r| (r.1, r.2)).collect(),
     }))
@@ -869,6 +922,9 @@ pub fn peek_vm(
             r.sentence(watched, now)
         );
     }
+    if !s.hosted {
+        watched_blocks(&mut vm, st, ctx, &s, src, (now, lines));
+    }
     if s.hosted {
         vm.lines = lens::above_lines(st, sid, ctx, lines.max(MIN_LINES)).unwrap_or_default();
         if !vm.lines.is_empty() {
@@ -885,6 +941,152 @@ pub fn peek_vm(
             .collect();
     }
     Some(vm)
+}
+
+/// What the cloud pane's pieces are made from, for the session of a watched row. The pane
+/// and the room are not read by the pieces the peek takes (the state block, the facts);
+/// they are those of a Focus stage and a compact room.
+fn with_cloud_src<R>(
+    st: &UiState,
+    ctx: &ReduceCtx,
+    s: &Sess,
+    src: &PaneSrc,
+    now: i64,
+    f: impl FnOnce(&cloud_pane::Src) -> R,
+) -> R {
+    let pane = super::Pane::new(ObjectRef::Session(s.id.clone()), super::StageKind::Focus);
+    let item =
+        (st.stage.queue.items.iter()).find(|i| i.kind.session() && i.key.id == s.id.as_str());
+    f(&cloud_pane::Src {
+        st,
+        ctx,
+        pane: &pane,
+        src,
+        view: &s.v,
+        item,
+        at: None,
+        room: cloud_pane::Room {
+            width: 0.0,
+            height: 0.0,
+            right: None,
+        },
+        now,
+    })
+}
+
+/// The facts of a watched row's peek: what the state block and Checks do not say (§7.3
+/// "each fact stands once"). The model, tokens, context and cost are not reported: the
+/// dim last row says so. Never a placeholder.
+const WATCHED_FACTS: [&str; 5] = ["Branch", "PR", "Diff", "Origin", "Last push"];
+
+/// The blocks that a watched peek has and a hosted one has not (§9.3 "Peek", Watched
+/// session): the state block, Activity in place of the terminal lines, the source ages of
+/// Changed, Checks and Facts, and the facts of the cloud pane with the dim "Not reported"
+/// row. No terminal line and no last message (I10, I19). `(now, lines)`: the 10 s clock
+/// and the rows that fit.
+fn watched_blocks(
+    vm: &mut PeekVm,
+    st: &UiState,
+    ctx: &ReduceCtx,
+    s: &Sess,
+    src: &PeekSrc,
+    (now, lines): (i64, usize),
+) {
+    let psrc = PaneSrc {
+        detail: src.detail,
+        lists: src.lists,
+    };
+    let linked = s.v.cloud_session_id.is_some();
+    let as_of = st.source_as_of;
+    let events = src.detail.map_or(&[][..], |d| &d.events[..]);
+    let checks = src.detail.and_then(|d| activity::checks_vm(d, as_of, now));
+    let (state_block, facts) = with_cloud_src(st, ctx, s, &psrc, now, |cs| {
+        let facts: Vec<(&'static str, String)> = (cloud_pane::fact_rows(cs, checks.as_ref()))
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let k = WATCHED_FACTS.iter().find(|w| **w == k)?;
+                (!v.is_empty()).then_some((*k, v))
+            })
+            .collect();
+        (watch_pane::state_block(cs, Some(s.mark())), facts)
+    });
+    let rows = activity::session_rows(st, &s.v, &psrc);
+    let a = activity::activity_vm(
+        &rows,
+        0,
+        lines.max(MIN_LINES),
+        as_of,
+        now,
+        activity::archived_on_cloud(&s.v, events),
+        activity::session_first_seen(st, &s.v, events),
+    );
+    let time = |t: i64| time_text(t, cloud_pane::offset(ctx));
+    vm.activity = Some(PeekActivity {
+        head: a.head.clone(),
+        rows: (a.rows.iter())
+            .map(|r| PeekActivityRow {
+                age: age_text(r.at, now),
+                text: r.text.clone(),
+                times: r.times(),
+            })
+            .collect(),
+        foot: a.foot.map(String::from).unwrap_or_default(),
+        empty: a.empty_text(&time).unwrap_or_default(),
+    });
+    vm.state_block = Some(state_block);
+    vm.facts_head = reach::head_ages(
+        facts
+            .iter()
+            .map(|(k, _)| reach::fact_source_linked(k, true, linked)),
+        as_of,
+        now,
+    );
+    vm.facts = facts;
+    vm.not_reported = match linked {
+        true => cloud_pane::NOT_REPORTED,
+        false => cloud_pane::NOT_REPORTED_GITHUB_ONLY,
+    }
+    .into();
+    // The github age of Changed and Checks (§7.1).
+    let github = reach::source_age(RowSource::Github, as_of, now);
+    if let Some(PeekBlock::Ready(c)) = vm.changed.as_mut() {
+        c.age = github.clone();
+    }
+    if let Some(PeekBlock::Ready(c)) = vm.checks.as_mut() {
+        c.age = github;
+    }
+}
+
+/// The newest Activity row of a watched session in one line, for the foot: `Edited
+/// src/auth/verify.rs × 3 · 14s`. A session with nothing changed since Neil first saw it
+/// has none; never a message (I19).
+fn last_activity(st: &UiState, s: &Sess, src: &PeekSrc, now: i64) -> String {
+    let psrc = PaneSrc {
+        detail: src.detail,
+        lists: src.lists,
+    };
+    let rows = activity::session_rows(st, &s.v, &psrc);
+    let events = src.detail.map_or(&[][..], |d| &d.events[..]);
+    let a = activity::activity_vm(
+        &rows,
+        0,
+        1,
+        st.source_as_of,
+        now,
+        activity::archived_on_cloud(&s.v, events),
+        None,
+    );
+    let Some(r) = a.rows.first() else {
+        return String::new();
+    };
+    let mut line = r.text.clone();
+    if let Some(t) = r.times() {
+        line = format!("{line} {t}");
+    }
+    match age_text(r.at, now) {
+        a if a.is_empty() => line,
+        a => format!("{line} · {a}"),
+    }
 }
 
 /// The peek of a Queue row that is no session (§9.2): what it is, its place in the queue
@@ -1014,7 +1216,7 @@ pub fn foot_vm(
             .join(" · "),
         last: match s.hosted {
             true => lens::last_line(st, sid, ctx).unwrap_or_default(),
-            false => String::new(),
+            false => last_activity(st, &s, src, now),
         },
     })
 }

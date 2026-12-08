@@ -1165,6 +1165,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .lpk-title { min-width: 0; overflow: hidden; white-space: nowrap; font-size: 16px; font-weight: 700; }
 .lpk-state { flex: none; color: var(--cv-dim); font-size: var(--cv-fs-sm); }
 .lpk-cloud { flex: none; height: 18px; padding: 0 6px; display: flex; align-items: center; border: 1px solid var(--cv-ctl); border-radius: 3px; font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-dim); }
+.lpk-stb { flex: none; border: 1px solid var(--cv-bd); border-radius: 6px; background: var(--cv-st-panel); }
+.lpk-stb .stage-stblock { border-bottom: none; }
 .lpk-sub { flex: none; color: var(--cv-dim); font-size: var(--cv-fs-sm); white-space: nowrap; overflow: hidden; }
 .lpk-reason { flex: none; font-size: var(--cv-fs-sm); }
 .lpk-blk { flex: none; padding: 8px 14px; background: var(--cv-st-panel); border: 1px solid var(--cv-bd); border-radius: 6px; font-size: var(--cv-fs); }

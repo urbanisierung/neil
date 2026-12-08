@@ -24,7 +24,7 @@ use crate::rail::Mark;
 use crate::stage::lens::{
     HeadPart, LensHead, LensRowVm, LensVm, PeekFollow, PeekVm, Pointer, RowId, RowKind, row_aria,
 };
-use crate::stage::peek::{ChangedVm, ChecksVm, PeekBlock, PeekKind, PeekTable};
+use crate::stage::peek::{ChangedVm, ChecksVm, PeekActivity, PeekBlock, PeekKind, PeekTable};
 use dioxus::prelude::*;
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
@@ -571,10 +571,16 @@ fn Peek(peek: PeekVm) -> Element {
         div { class: "lpk-head",
             if let Some(m) = peek.mark { span { class: mark_class(m) } }
             span { class: "lpk-title", "{peek.title}" }
-            if !peek.state.is_empty() { span { class: "lpk-state", "{peek.state}" } }
+            if !peek.state.is_empty() && peek.state_block.is_none() {
+                span { class: "lpk-state", "{peek.state}" }
+            }
             if peek.cloud { span { class: "lpk-cloud", "CLOUD" } }
         }
-        if !peek.sub.is_empty() { div { class: "lpk-sub", "{peek.sub}" } }
+        if let Some(b) = peek.state_block.as_ref() {
+            div { class: "lpk-stb", {super::stage::state_el(b)} }
+        } else if !peek.sub.is_empty() {
+            div { class: "lpk-sub", "{peek.sub}" }
+        }
         if !peek.verdict.is_empty() { div { class: "lpk-blk{tone}", "{peek.verdict}" } }
         if !peek.reason.is_empty() { div { class: "lpk-reason", "{peek.reason}" } }
         if !peek.reason_words.is_empty() { div { class: "lpk-sub", "{peek.reason_words}" } }
@@ -601,6 +607,7 @@ fn Peek(peek: PeekVm) -> Element {
         }
         if let Some(t) = peek.table.as_ref() { {table_el(t)} }
         if !peek.note.is_empty() { div { class: "lpk-sub", "{peek.note}" } }
+        if let Some(a) = peek.activity.as_ref() { {activity_el(a)} }
         if !peek.lines.is_empty() {
             div { class: "lpk-term",
                 div { class: "lpk-th",
@@ -620,12 +627,19 @@ fn Peek(peek: PeekVm) -> Element {
         {block_el("Checks", peek.checks.as_ref(), checks_el)}
         if !peek.facts.is_empty() {
             div { class: "lpk-sec",
-                div { class: "lpk-sh", span { class: "lpk-cap", "Facts" } }
+                div { class: "lpk-sh",
+                    span { class: "lpk-cap", "Facts" }
+                    span { class: "spacer" }
+                    span { class: "lpk-faint", "{peek.facts_head}" }
+                }
                 for (i , (k , v)) in peek.facts.iter().enumerate() {
                     div { key: "{k}", class: if i == 0 { "lpk-kv first" } else { "lpk-kv" },
                         span { class: "k", "{k}" }
                         span { class: if *k == "Branch" { "v mono" } else { "v" }, "{v}" }
                     }
+                }
+                if !peek.not_reported.is_empty() {
+                    div { class: "lpk-kv", span { class: "lpk-faint", "{peek.not_reported}" } }
                 }
             }
         }
@@ -638,6 +652,31 @@ fn Peek(peek: PeekVm) -> Element {
             }
         } else {
             div { class: "lpk-one", {left} {right} }
+        }
+    }
+}
+
+/// Activity of a watched peek: the rows newest first, each with its age and `× n`; the
+/// head has the source ages. With no change since Neil first saw the session, its text.
+fn activity_el(a: &PeekActivity) -> Element {
+    rsx! {
+        div { class: "lpk-sec",
+            div { class: "lpk-sh",
+                span { class: "lpk-cap", "Activity" }
+                span { class: "spacer" }
+                span { class: "lpk-faint", "{a.head}" }
+            }
+            if !a.empty.is_empty() { div { class: "lpk-sub", "{a.empty}" } }
+            for (i , r) in a.rows.iter().enumerate() {
+                div { key: "{i}", class: if i == 0 { "lpk-r first" } else { "lpk-r" },
+                    span { class: "lpk-g",
+                        "{r.text}"
+                        if let Some(t) = r.times.as_ref() { span { class: "lpk-faint", " {t}" } }
+                    }
+                    span { class: "lpk-faint", "{r.age}" }
+                }
+            }
+            if !a.foot.is_empty() { div { class: "lpk-r", span { class: "lpk-faint", "{a.foot}" } } }
         }
     }
 }
@@ -678,6 +717,7 @@ fn changed_el(c: &ChangedVm) -> Element {
             div { class: "lpk-sh",
                 span { class: "lpk-cap", "Changed" }
                 span { class: "spacer" }
+                if !c.age.is_empty() { span { class: "lpk-faint", "{c.age} · " } }
                 span { class: "lpk-faint", {diff_words(&c.head)} }
             }
             for (i , (sha , subject)) in c.commits.iter().enumerate() {
@@ -704,7 +744,7 @@ fn checks_el(c: &ChecksVm) -> Element {
             div { class: "lpk-sh",
                 span { class: "lpk-cap", "Checks" }
                 span { class: "spacer" }
-                span { class: "lpk-faint", "{c.head}" }
+                span { class: "lpk-faint", if c.age.is_empty() { "{c.head}" } else { "{c.age}" } }
             }
             for (i , (name , word)) in c.rows.iter().enumerate() {
                 div { key: "{name}", class: if i == 0 { "lpk-r first" } else { "lpk-r" },
@@ -932,6 +972,7 @@ mod tests {
                 lines_head: "Terminal lo · last 32 lines".into(),
                 lines: (0..32).map(|i| format!("Compiling demo {i}")).collect(),
                 changed: Some(PeekBlock::Ready(ChangedVm {
+                    age: String::new(),
                     head: "4 files · +299 −292".into(),
                     commits: vec![
                         (
@@ -955,6 +996,7 @@ mod tests {
                     foot: "+1 more file · 4 commits ahead of main".into(),
                 })),
                 checks: Some(PeekBlock::Ready(ChecksVm {
+                    age: String::new(),
                     head: "#489 · 3 of 5 passed".into(),
                     rows: [
                         "lint",
@@ -1013,6 +1055,50 @@ mod tests {
         // The page is the window: rows are drawn as the model made them, and a marked one
         // says so in its label (§16).
         assert!(html.contains("marked"));
+    }
+
+    /// A watched peek (§9.3, PLAN 11.5) has the state block and 32 rows of Activity in
+    /// place of the terminal lines: the same budget, and nothing of a terminal on it (I19).
+    #[test]
+    fn a_watched_peek_with_activity_stays_in_the_node_budget() {
+        use crate::stage::{
+            peek::{PeekActivity, PeekActivityRow},
+            watch_pane::{StateBlockVm, StateTone},
+        };
+        let mut vm = page(2, 40);
+        let p = vm.peek.as_mut().unwrap();
+        p.lines.clear();
+        p.lines_head.clear();
+        p.hosted = false;
+        p.cloud = true;
+        p.kind = PeekKind::Watched;
+        p.state_block = Some(StateBlockVm {
+            mark: Some(Mark::Flowing),
+            word: "Working",
+            tone: StateTone::Moving,
+            info: "running for 41m · since Thu 15:39 · last event 38s ago".into(),
+        });
+        p.activity = Some(PeekActivity {
+            head: "cloud 12s ago · github 2m ago".into(),
+            rows: (0..32)
+                .map(|i| PeekActivityRow {
+                    age: format!("{i}m"),
+                    text: format!("Edited src/auth/file{i}.rs"),
+                    times: (i % 3 == 0).then(|| "× 3".to_string()),
+                })
+                .collect(),
+            foot: "Start of what Neil has seen.".into(),
+            empty: String::new(),
+        });
+        p.facts_head = "cloud 12s ago · github 2m ago".into();
+        p.not_reported = "Not reported by claude.ai: model, tokens, context, cost".into();
+        let (n, html) = nodes(vm);
+        eprintln!("lens nodes at 2 x 40 lines with a watched peek: {n}");
+        assert!(n <= 1_500, "{n} nodes");
+        assert!(html.contains("CLOUD") && html.contains("× 3") && html.contains("Not reported"));
+        assert!(html.contains("stage-stblock"));
+        let low = html.to_lowercase();
+        assert!(!low.contains("terminal") && !low.contains("last message"));
     }
 
     /// The Queue lens (§9.2, PLAN 11.1): 39 rows of one line in one wide column and the

@@ -398,7 +398,7 @@ fn strip_el(s: &StripVm, onchip: EventHandler<KeyChord>) -> Element {
 }
 
 /// The state block of the watch pane (§7.3): mark, the state word in 20 px, its detail.
-fn state_el(b: &StateBlockVm) -> Element {
+pub(super) fn state_el(b: &StateBlockVm) -> Element {
     let class = match b.tone {
         StateTone::Moving => "stage-state moving",
         StateTone::Asks => "stage-state asks",
@@ -409,7 +409,7 @@ fn state_el(b: &StateBlockVm) -> Element {
         div { class: "stage-stblock", role: "group", aria_label: "state: {b.word}",
             if let Some(m) = b.mark { span { class: mark_class(m) } }
             span { class, "{b.word}" }
-            if !b.detail.is_empty() { span { class: "stage-stinfo", "{b.detail}" } }
+            if !b.info.is_empty() { span { class: "stage-stinfo", "{b.info}" } }
         }
     }
 }

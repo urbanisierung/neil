@@ -603,6 +603,108 @@ fn main() {
                     ),
                     ms(2),
                 ));
+                // A watched peek (PLAN 11.5): the state block, 32 rows of Activity and the
+                // source ages of the selected watched session, with a detail of 200 events.
+                let view_w =
+                    |id: &neil_core::SessionId| mixed.iter().find(|v| &v.facts.id == id).cloned();
+                let ctx_w = neil_ui::ReduceCtx {
+                    cfg: &cfg,
+                    guard: &|_| None,
+                    has_decision: &|_| false,
+                    view: &view_w,
+                    screen: &screen,
+                    now: 0,
+                };
+                let mut st_w = state_for(&mixed, &cfg);
+                st_w.rail = std::sync::Arc::new(neil_ui::rail::facts(
+                    &mixed,
+                    &Default::default(),
+                    &Default::default(),
+                    1_000_000,
+                ));
+                for k in ["alt+s", "j"] {
+                    let c: neil_ui::KeyChord = k.parse().unwrap();
+                    let typed = (c.key.len() == 1 && !c.alt).then(|| c.key.clone());
+                    event(
+                        &mut st_w,
+                        Input::Key {
+                            chord: &c,
+                            typed: typed.as_deref(),
+                            repeat: false,
+                        },
+                        &ctx_w,
+                        0,
+                    );
+                }
+                lens::set_page(
+                    &mut st_w,
+                    LensId::Sessions,
+                    40 * neil_ui::view::LENS_LINE_PX,
+                    2,
+                );
+                lens::refresh(&mut st_w);
+                let on_page = lens::lens_vm(&st_w, LensId::Sessions, &ctx_w, 0, false);
+                let watched = (on_page.columns.iter().flatten())
+                    .filter_map(|r| r.id.clone())
+                    .find(|id| {
+                        matches!(id, neil_ui::stage::lens::RowId::Object(
+                            neil_ui::stage::ObjectRef::Session(s)
+                        ) if mixed.iter().any(|v| &v.facts.id == s && v.cloud_session_id.is_some()))
+                    })
+                    .expect("a watched row on the page");
+                let neil_ui::stage::lens::RowId::Object(neil_ui::stage::ObjectRef::Session(sid)) =
+                    &watched
+                else {
+                    unreachable!()
+                };
+                (st_w.stage_vm.lenses.iter_mut())
+                    .find(|l| l.0 == LensId::Sessions)
+                    .expect("the Sessions lens state")
+                    .1
+                    .selected = Some(watched.clone());
+                let event = |i: i64| neil_core::Event {
+                    id: i,
+                    session_id: sid.clone(),
+                    ts: time::OffsetDateTime::from_unix_timestamp(1_000_000 - 3000 + i * 10)
+                        .unwrap(),
+                    kind: "pr.checks_failed".into(),
+                    data: serde_json::json!({"number": 489, "check": format!("check {}", i / 3)}),
+                };
+                let detail = neil_ui::model::SessionDetail {
+                    events: (0..200).map(event).collect(),
+                    ..Default::default()
+                };
+                let src = neil_ui::stage::peek::PeekSrc {
+                    detail: Some(&detail),
+                    lists: None,
+                    checks_error: None,
+                };
+                let w = lens::lens_vm_with(&st_w, LensId::Sessions, &ctx_w, 1_000_000, false, &src);
+                let p = w.peek.as_ref().expect("a peek");
+                assert!(
+                    p.state_block.is_some()
+                        && p.activity.as_ref().is_some_and(|a| !a.rows.is_empty())
+                );
+                checks.push((
+                    "frame view-model, lens 2 columns + watched peek @2000",
+                    median(
+                        || {
+                            std::hint::black_box((
+                                lens::lens_vm_with(
+                                    &st_w,
+                                    LensId::Sessions,
+                                    &ctx_w,
+                                    1_000_000,
+                                    false,
+                                    &src,
+                                ),
+                                line(&st_w),
+                            ));
+                        },
+                        50,
+                    ),
+                    ms(2),
+                ));
             }
         }
         // The Queue lens (PLAN 11.1, §9.2): the row pass over the queue with its sort, and

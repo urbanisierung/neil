@@ -290,7 +290,7 @@ pub struct StateBlockVm {
     pub word: &'static str,
     pub tone: StateTone,
     /// `running for 41m · since Thu 15:39 · last event 38s ago`.
-    pub detail: String,
+    pub info: String,
 }
 
 fn state_of(s: &Src, archived: bool) -> (&'static str, StateTone, &'static str) {
@@ -312,7 +312,7 @@ fn state_of(s: &Src, archived: bool) -> (&'static str, StateTone, &'static str) 
     }
 }
 
-fn state_block(s: &Src, mark: Option<Mark>) -> StateBlockVm {
+pub(super) fn state_block(s: &Src, mark: Option<Mark>) -> StateBlockVm {
     let time = |t: i64| time_text(t, cloud_pane::offset(s.ctx));
     let events = s.src.detail.map(|d| d.events.as_slice());
     let archived =
@@ -361,7 +361,7 @@ fn state_block(s: &Src, mark: Option<Mark>) -> StateBlockVm {
         mark,
         word,
         tone,
-        detail: parts.join(" · "),
+        info: parts.join(" · "),
     }
 }
 
@@ -783,7 +783,7 @@ pub fn layout(s: &Src, mark: Option<Mark>, title: &str) -> Layout {
     // Side (270): the card of an ask, Checks · Facts · State today · To type into it.
     let card = cloud_pane::card(s, &read, &time);
     let facts_rows = {
-        let all = cloud_pane::fact_rows(s, &read, checks.as_ref());
+        let all = cloud_pane::fact_rows(s, checks.as_ref());
         side_facts(all)
     };
     let facts = cloud_pane::facts_block(s, facts_rows, cloud_pane::FACTS_ROWS_WATCHED);
@@ -998,7 +998,7 @@ mod tests {
         let zone = cfg().notify.quiet.utc_offset_minutes.unwrap_or(0) * 60;
         let since = time_text(NOW - 2460, zone);
         assert_eq!(
-            st.detail,
+            st.info,
             format!("running for 41m · since {since} · last event 38s ago")
         );
         let s = strip_of(&vm);
