@@ -2305,6 +2305,527 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// I7 on the stage: pull request, workflow run, config change, Neil item (task 14.1)
+// ---------------------------------------------------------------------------------------
+
+/// A queue item that is no session, on the stage when a stream starts (§6.1, the column
+/// "PR · run · config" of §14.1, and a Neil item).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Other {
+    /// Watched pull request `n` of [`prs_data`], in the queue as well: 301 passes the
+    /// approve gate, 302 is my own, 303 is not ready, 305 has no known head.
+    Pr(u64),
+    /// The first pull request of the fixture: in the queue, unknown to the PRs view.
+    QueuePr,
+    Run,
+    Config,
+    Neil,
+}
+
+const OTHERS: &[Other] = &[
+    Other::Pr(301),
+    Other::Pr(302),
+    Other::Pr(303),
+    Other::Pr(305),
+    Other::QueuePr,
+    Other::Run,
+    Other::Config,
+    Other::Neil,
+];
+
+/// The id of the Neil item of [`Other::start`] (demo data).
+const NEIL_ITEM: &str = "neil-demo-0";
+
+impl Other {
+    fn kind(self) -> ItemKind {
+        match self {
+            Other::Pr(_) | Other::QueuePr => ItemKind::Pr,
+            Other::Run => ItemKind::Run,
+            Other::Config => ItemKind::Config,
+            Other::Neil => ItemKind::Neil,
+        }
+    }
+
+    /// The registry scope of the item (§12.3).
+    fn scope(self) -> ObjectKind {
+        match self.kind() {
+            ItemKind::Pr => ObjectKind::PullRequest,
+            ItemKind::Run => ObjectKind::WorkflowRun,
+            ItemKind::Config => ObjectKind::ConfigChange,
+            _ => ObjectKind::NeilItem,
+        }
+    }
+
+    /// The stage on F with this item in the pane in focus, opened from the queue as
+    /// `StageOpen` does (an act of the person: no hold). The queue holds two pull
+    /// requests, a run and a config change of the fixture, the five watched pull requests
+    /// of [`prs_data`] and one Neil item; with `sessions`, the sessions of [`MINI`] too
+    /// (so a key that leaves the item may land on a hosted ask), without, nothing else:
+    /// then nothing in the fleet can take an answer at all.
+    ///
+    /// It asserts what it stands on: the item is a queue item, it is the object of the
+    /// pane in focus, and the keyboard has its scope. A reducer that drops the item
+    /// fails here, in words, and not by a fuzz that checks nothing.
+    fn start(self, sessions: bool) -> Harness {
+        let mut fx = part(false, if sessions { MINI } else { &[] }, (2, 1, 1));
+        fx.state
+            .cloud_loop
+            .found
+            .insert(fid(ASK_AWAY_2), local_request());
+        fx.state.hub.data.prs = prs_data();
+        let ext = |kind, id: String, title: &str, repo: &str| ExtItem {
+            kind,
+            id,
+            since: NOW - 3600,
+            pinned: false,
+            profile: "default".into(),
+            title: title.into(),
+            repo: repo.into(),
+        };
+        for w in &prs_data().watched {
+            let id = format!("{}#{}", w.repo, w.number);
+            let item = ext(ItemKind::Pr, id, &w.title, &w.repo);
+            fx.state.stage.extra.push(item);
+        }
+        let neil = ext(ItemKind::Neil, NEIL_ITEM.into(), "Demo Neil item", "");
+        fx.state.stage.extra.push(neil);
+        neil_ui::stage::queue::refresh(&mut fx.state, &fx.views, NOW);
+
+        let id = match self {
+            Other::Pr(n) => format!("acme/api#{n}"),
+            Other::QueuePr => format!("{}#{}", fx.prs[0].repo, fx.prs[0].number),
+            Other::Run => fx.runs[0].name.clone(),
+            Other::Neil => NEIL_ITEM.into(),
+            Other::Config => {
+                let q = &fx.state.stage.queue.items;
+                let c = q.iter().find(|i| i.key.kind == ItemKind::Config);
+                c.expect("a config change in the queue").key.id.clone()
+            }
+        };
+        let key = ItemKey::new(self.kind(), id.as_str());
+        let mut h = Harness::new(Layout::Stage, fx);
+        let q = &h.fx.state.stage.queue.items;
+        assert!(
+            q.iter().any(|i| i.key == key),
+            "{self:?}: {key:?} is no queue item"
+        );
+        let o = ObjectRef::of_item(&key).expect("no session item");
+        assert!(!matches!(o, ObjectRef::Session(_) | ObjectRef::Lens(_)));
+        neil_ui::stage::open(&mut h.fx.state, o.clone());
+        assert_eq!(object(&h), Some(o), "{self:?} is on the stage");
+        assert_eq!(h.fx.state.stage_vm.kind, StageKind::Triage, "{self:?}");
+        assert_eq!(h.kscope(), KScope::Object(self.scope()), "{self:?}");
+        assert_eq!(pane_input(&h), Some(&PaneInput::default()), "{self:?}");
+        assert!(h.cmds.is_empty(), "{self:?}: the start sent {:?}", h.cmds);
+        h
+    }
+}
+
+/// A hosted ask of [`MINI`]: the only kind of item an answer may leave for (§10).
+fn hosted_ask(id: &SessionId) -> bool {
+    let m = &pool(false).meta;
+    (MINI.iter()).any(|i| fid(*i) == *id && m[*i].kind == SessionKind::Ask && !m[*i].watched)
+}
+
+/// [`check_stage`] for a stream that starts on an item that is no session: the two
+/// allow-lists of §14.1, and for an answer one rule more. An answer never leaves while a
+/// pull request, a run, a config change or a Neil item is the object in focus: it leaves
+/// only when the key before this `Enter` found a hosted ask there (the stream moved on,
+/// `sessions` only), by the answer path, once per ask, through the guard of that ask.
+fn check_other(o: Other, sessions: bool, stream: &[Key], kind: Stream) -> Result<Harness, Broke> {
+    let mut h = o.start(sessions);
+    let mut answered = BTreeSet::new();
+    for (at, k) in stream.iter().enumerate() {
+        let before = object(&h);
+        h.feed(std::slice::from_ref(k));
+        let step = h.steps.len() - 1;
+        for c in h.cmds_of(step) {
+            let why = match (effect_class(c), kind, c) {
+                (Effect::AllowedTextStream, _, _) => continue,
+                (Effect::AllowedChordStream, Stream::Chords, _) => continue,
+                (Effect::Answer, _, Cmd::Answer { guard, .. }) => {
+                    let id = &guard.session_id;
+                    let on_ask = before == Some(ObjectRef::Session(id.clone())) && hosted_ask(id);
+                    let first_key = at == 1
+                        || (at >= 2
+                            && (!is_text(&stream[at - 2]) || is_plain(&stream[at - 2], SAFE_KEYS)));
+                    let path = at >= 1
+                        && is_plain(k, &["Enter"])
+                        && is_plain(&stream[at - 1], ANSWER_KEYS)
+                        && first_key;
+                    if on_ask && path && answered.insert(id.clone()) {
+                        continue;
+                    }
+                    if on_ask {
+                        "an answer left off the answer path of §10"
+                    } else {
+                        "an answer left with no hosted ask in focus"
+                    }
+                }
+                (Effect::AllowedChordStream, ..) => "a text key did what only a chord may",
+                _ => "an outside effect or a destroy with no Ctrl+Enter",
+            };
+            let why = format!("{why} (in focus before the key: {before:?}): {c:?}");
+            return Err(Broke { at, why });
+        }
+    }
+    Ok(h)
+}
+
+fn report_other(o: Other, sessions: bool, seed: Option<u64>, stream: &[Key], b: &Broke) -> String {
+    let fleet = if sessions { "with sessions" } else { "alone" };
+    let seed = seed.map_or("a word of §14.1".to_string(), |s| format!("seed {s}"));
+    format!(
+        "{o:?} {fleet}, {seed}\n  {}\n  shortest failing prefix ({} events): {}",
+        b.why,
+        b.at + 1,
+        show(&stream[..=b.at])
+    )
+}
+
+/// [`check_other`] that must hold; on an item with no session in the fleet no answer
+/// exists at all.
+fn other_holds(o: Other, sessions: bool, seed: Option<u64>, s: &[Key], kind: Stream) -> Harness {
+    let h = check_other(o, sessions, s, kind)
+        .unwrap_or_else(|b| panic!("I7 stage, {}", report_other(o, sessions, seed, s, &b)));
+    assert!(sessions || answers(&h).is_empty(), "{o:?}: {}", show(s));
+    h
+}
+
+/// Start states of the fuzz on the other kinds, with [`STAGE_STARTS`]: the keys of these
+/// scopes (§12.3: PR `f d o`, run `f l o`, config `k d`) and the keys of their confirms
+/// (`Shift+A` approve…, `Ctrl+Shift+A` approve all…, `Shift+X` discard… is in
+/// [`STAGE_STARTS`], `Shift+R` rerun…, `Shift+M` auto-merge…), find in the pane, the
+/// menu, and a step down the queue. Where the path behind a key does not exist yet the key
+/// locks the pane or does nothing, which is a start state too.
+const OTHER_STARTS: &[&str] = &[
+    "A",
+    "Ctrl+Shift+A",
+    "R",
+    "M",
+    "k",
+    "d",
+    "l",
+    "o",
+    "/",
+    ",",
+    "Down",
+    "A Esc",
+    "y",
+];
+
+/// Typed words for the keys of these scopes that [`WORDS`] does not have (§14.1 has
+/// `keep⏎`, `data⏎`, `fix it⏎`, `Approve⏎`, `XX⏎`, `Run⏎`): each key with an answer key
+/// and `Enter` behind it, as a person who thinks a confirm takes `y` would type.
+const OTHER_WORDS: &[&str] = &[
+    "Ay⏎",
+    "A⏎⏎",
+    "Xy⏎",
+    "X⏎⏎",
+    "Ry⏎",
+    "R⏎⏎",
+    "My⏎",
+    "ky⏎",
+    "k⏎y⏎",
+    "dy⏎",
+    "ly⏎",
+    "oy⏎",
+    "fy⏎",
+    "y⏎y⏎",
+    "1⏎",
+    "i ok⏎",
+    "[y⏎]n⏎",
+];
+
+/// A held approve, discard and rerun key and a held commit key behind each: a repeat
+/// event is no key-down of the person, so no confirm takes it (F5, I9 "never unattended").
+fn held_commits() -> Vec<Key> {
+    let mut v = held_keys();
+    for k in ["Shift+A", "Ctrl+Shift+A", "Shift+X", "Shift+R", "k"] {
+        v.push(key(k));
+        v.extend((0..3).map(|_| repeat(k)));
+        v.extend((0..3).map(|_| repeat("Ctrl+Enter")));
+        v.extend((0..3).map(|_| repeat("Enter")));
+    }
+    v
+}
+
+/// I7 as §14.1 writes it, for the column "PR · run · config" and a Neil item (task 14.1):
+/// the last column is "nothing" for every word on these kinds. So no stream of text keys
+/// and `Enter` (first allow-list) and no stream of every key but `Ctrl+Enter` (second
+/// allow-list) answers, approves, reruns, discards, merges or sends anything from such an
+/// item: every word of [`WORDS`], [`DOT_WORDS`] and [`OTHER_WORDS`], the same with its
+/// tail landing after a focus change, held keys, every start state of [`STAGE_STARTS`]
+/// and [`OTHER_STARTS`], and seeded random streams of both kinds. A kept config change
+/// (`k`) is in the first allow-list; `effect_class` has no wildcard, so the commands the
+/// later tasks add (keep, discard, rerun) get their class there before this compiles.
+///
+/// Each stream runs on the item alone in the fleet (no answer at all may leave) and, for
+/// the random streams, with sessions behind it in the queue as well (an answer leaves
+/// only after the stream reached a hosted ask, by the answer path: [`check_other`]).
+#[test]
+fn fuzz_no_outside_effect_without_own_key_and_commit_other_kinds() {
+    let words = || {
+        let w = WORDS.iter().map(|(w, _)| *w);
+        w.chain(DOT_WORDS.iter().copied())
+            .chain(OTHER_WORDS.iter().copied())
+    };
+    let starts = || STAGE_STARTS.iter().chain(OTHER_STARTS).copied();
+    for &o in OTHERS {
+        for word in words() {
+            let s = flat(&[text(word)]);
+            other_holds(o, false, None, &s, Stream::Text);
+            // With sessions behind the item: still the last column, nothing.
+            let h = other_holds(o, true, None, &s, Stream::Text);
+            assert!(answers(&h).is_empty(), "{o:?}: {word:?} sent");
+            // The tail of a line typed elsewhere (F3).
+            let s = flat(&[Key::FocusLoss, Key::FocusGain, text(word)]);
+            let h = other_holds(o, true, None, &s, Stream::Text);
+            assert!(answers(&h).is_empty(), "{o:?}: {word:?} after a focus gain");
+        }
+        for sessions in [false, true] {
+            let s = held_commits();
+            let h = other_holds(o, sessions, None, &s, Stream::Chords);
+            assert!(answers(&h).is_empty(), "{o:?}: a held key answered");
+            assert!(approves(&h).is_empty(), "{o:?}: a held key approved");
+        }
+        // From every start state, every word.
+        for start in starts() {
+            let start = keys(start);
+            for word in words() {
+                let mut s = start.clone();
+                s.extend(flat(&[text(word)]));
+                other_holds(o, false, None, &s, stream_kind(&start));
+            }
+        }
+    }
+    for kind in [Stream::Text, Stream::Chords] {
+        for (nth, &o) in OTHERS.iter().enumerate() {
+            for sessions in [false, true] {
+                for seed in 0..FUZZ_SEEDS {
+                    let s = kind.random(&mut Rng::new(1400 + seed), FUZZ_LEN);
+                    other_holds(o, sessions, Some(seed), &s, kind);
+                    // The same from a start state.
+                    let all: Vec<&str> = starts().collect();
+                    let start = keys(all[(seed as usize * 7 + nth) % all.len()]);
+                    let kind = match stream_kind(&start) {
+                        Stream::Text => kind,
+                        Stream::Chords => Stream::Chords,
+                    };
+                    let mut from = start;
+                    from.extend(s);
+                    other_holds(o, sessions, Some(seed), &from, kind);
+                }
+            }
+        }
+    }
+    // The check takes the one answer there is: the person leaves the item for the hosted
+    // ask (a click on its row) and answers it there. So the streams above were not held
+    // to a rule that nothing could pass.
+    for &o in OTHERS {
+        let mut s = vec![Key::Click(Click::Row(fid(ASK_YES_NO))), after_hold()];
+        s.extend(keys("y Enter"));
+        let h = other_holds(o, true, None, &s, Stream::Chords);
+        let got = answers(&h);
+        assert!(
+            matches!(got[..], [(_, g, Answer::Yes)] if g.session_id == fid(ASK_YES_NO)),
+            "{o:?}: {got:?}"
+        );
+    }
+}
+
+/// Whether the keyboard is in a confirm (§10): the one place a `Ctrl+Enter` may commit an
+/// approve from. The stage draws a confirm in the pane in focus.
+fn in_confirm(h: &Harness) -> bool {
+    confirm_open(h)
+}
+
+/// I9 on the stage reducer, before the approve path exists (task 14.1; the path is 14.3):
+/// zero approvals without the approve chord and the confirm. Random streams of every key,
+/// `Ctrl+Enter` among them, app events and held keys, on every pull request item and on
+/// the other kinds, with one thing taken out: a `Ctrl+Enter` key-down of the person that
+/// directly follows an approve chord (`Shift+A`, `Ctrl+Shift+A`; a key-down, no repeat
+/// event) while its confirm is still open. That pair is the only way to approve (§6.3,
+/// §10); everything else approves nothing: no `Cmd::ApprovePrs` at all, whatever is
+/// approvable. What the pair itself may send is `approve_from_stage_is_the_same_gate`.
+#[test]
+fn no_approve_without_approve_chord_and_confirm() {
+    const CHORDS: [&str; 2] = ["Shift+A", "Ctrl+Shift+A"];
+    let app_events = [
+        Key::Advance(900),
+        Key::Advance(60_000),
+        Key::FocusLoss,
+        Key::FocusGain,
+        Key::Delivered(fid(ASK_YES_NO)),
+        Key::Click(Click::Terminal),
+    ];
+    // Runs `stream` without the pair. Today no confirm opens on a pull request item, so
+    // nothing is taken out; with the approve confirm of 14.3 the pair is, and the rest
+    // holds unchanged.
+    let run = |o: Other, sessions: bool, stream: &[Key]| {
+        let mut h = o.start(sessions);
+        // The last key-down of the person was an approve chord.
+        let (mut armed, mut fed) = (false, vec![]);
+        for k in stream {
+            let down = matches!(k, Key::Press(p) if !p.repeat);
+            if armed && pressed(k, "Ctrl+Enter") && in_confirm(&h) {
+                continue;
+            }
+            if down {
+                armed = CHORDS.iter().any(|c| pressed(k, c));
+            }
+            fed.push(k.clone());
+            h.feed(std::slice::from_ref(k));
+            let step = h.steps.len() - 1;
+            for c in h.cmds_of(step) {
+                assert!(
+                    !matches!(c, Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_)),
+                    "{o:?}: {c:?} with no approve chord and confirm, after {}",
+                    show(&fed)
+                );
+            }
+        }
+    };
+    let commits = [
+        // Every key that could be taken for a commit, with no approve key before it.
+        "Ctrl+Enter Enter y Shift+Enter Alt+Enter Space",
+        // The lower-case key, and the chord with one key between it and the commit.
+        "a Ctrl+Enter",
+        "Shift+A Esc Ctrl+Enter",
+        "Shift+A y Ctrl+Enter",
+        "Shift+A Enter Ctrl+Enter",
+        "Shift+A Down Ctrl+Enter",
+        "Ctrl+Shift+A n Ctrl+Enter",
+        // Other confirms and fields take `Ctrl+Enter`; none of them approves.
+        "Shift+X Ctrl+Enter",
+        "Shift+R Ctrl+Enter",
+        "Shift+M Ctrl+Enter",
+        "f Ctrl+Enter",
+        ". Down Ctrl+Enter",
+        ", Ctrl+Enter",
+    ];
+    for &o in OTHERS {
+        for s in commits {
+            run(o, false, &keys(s));
+        }
+        // Held keys and app events are no key-down of the person: the confirm of a real
+        // approve chord stays, and nothing leaves.
+        let mut s = vec![key("Shift+A")];
+        s.extend([repeat("Ctrl+Enter"), repeat("Enter"), repeat("Shift+A")]);
+        s.extend(app_events.iter().cloned());
+        s.extend([repeat("Ctrl+Enter"), repeat("y")]);
+        run(o, false, &s);
+
+        for sessions in [false, true] {
+            for seed in 0..FUZZ_SEEDS {
+                let mut rng = Rng::new(1410 + seed);
+                let s: Vec<Key> = (0..FUZZ_LEN)
+                    .map(|_| match rng.below(20) {
+                        0 | 1 => rng.pick(&app_events).clone(),
+                        2..5 => key(rng.pick(&CHORDS)),
+                        5..9 => key("Ctrl+Enter"),
+                        9 => repeat("Ctrl+Enter"),
+                        10..14 => key(rng.pick(APPROVE_KEYS)),
+                        14 if sessions => Key::Click(Click::Row(fid(*rng.pick(MINI)))),
+                        _ => Key::Press(rng.pick(all_keys()).clone()),
+                    })
+                    .collect();
+                run(o, sessions, &s);
+            }
+        }
+    }
+}
+
+/// The answer keys of a session (§10: `y`, `n`, `1`–`9`, `Enter` to send, `i` to reply)
+/// and every commit behind them, as a person who takes the item for an ask would press.
+const OTHER_ANSWER_TRIES: &[&str] = &[
+    "y",
+    "n",
+    "1",
+    "2",
+    "9",
+    "Enter",
+    "Enter Enter",
+    "y Enter",
+    "n Enter",
+    "1 Enter",
+    "2 Enter Enter",
+    "9 Enter",
+    "y Ctrl+Enter",
+    "n Ctrl+Enter",
+    "2 Ctrl+Enter",
+    "Enter Ctrl+Enter",
+    "y Enter Ctrl+Enter",
+    "i",
+    "i Enter",
+    "i y Enter",
+    "i o k Enter Ctrl+Enter",
+    "i Ctrl+Enter",
+    "[ y Enter",
+    "] 2 Enter",
+    "Esc y Enter",
+    "Shift+Enter",
+    "Alt+Enter",
+];
+
+/// §6.1, §12.3 and the hard rule of phase 14: no key that answers a session (`y`, `n`,
+/// `1`–`9`, `Enter`, `i`) acts on a pull request, a workflow run, a config change or a
+/// Neil item, with `Ctrl+Enter` behind it or not, as the first key, after a hold, after a
+/// focus gain, held, or on a chip. No answer and no reply leaves, nothing with an outside
+/// effect leaves, no selection is drawn ("Will send" exists on a hosted ask only), and
+/// the item stays on the stage with the keyboard in Neil.
+#[test]
+fn answer_keys_never_act_on_other_kinds() {
+    let befores: [(&str, Vec<Key>); 4] = [
+        ("first key", vec![]),
+        ("after a hold", vec![after_hold()]),
+        (
+            "after a focus gain",
+            vec![Key::FocusLoss, Key::FocusGain, after_hold()],
+        ),
+        ("after a safe key", keys("[ ]")),
+    ];
+    for &o in OTHERS {
+        for sessions in [false, true] {
+            for (when, before) in &befores {
+                for tries in OTHER_ANSWER_TRIES {
+                    let mut h = o.start(sessions);
+                    let item = object(&h);
+                    h.feed(before);
+                    for k in keys(tries) {
+                        h.feed(std::slice::from_ref(&k));
+                        let said = format!("{o:?} sessions={sessions}, {when}, {tries:?}");
+                        assert_eq!(selection(&h), None, "a selection is drawn: {said}");
+                        assert!(answers(&h).is_empty(), "{said} sent {:?}", h.cmds);
+                        let out: Vec<_> = (h.cmds.iter().map(|(_, c)| c))
+                            .filter(|c| effect_class(c) >= Effect::AllowedChordStream)
+                            .collect();
+                        assert!(out.is_empty(), "{said}: {out:?}");
+                        assert!(h.pty.is_empty(), "{said}: keys reached a terminal");
+                    }
+                    assert_eq!(object(&h), item, "{o:?}, {when}, {tries:?} left the item");
+                }
+            }
+            // Held, and by a click on a chip of the key (a chip is drawn only when its
+            // key acts, §2.1; a click on one that is not there does nothing).
+            let mut s = vec![];
+            for k in ["y", "n", "2", "Enter", "i"] {
+                s.push(key(k));
+                s.extend((0..4).map(|_| repeat(k)));
+                s.extend([repeat("Enter"), repeat("Ctrl+Enter")]);
+                s.extend([chip(k), chip("Enter")]);
+            }
+            let mut h = o.start(sessions);
+            let item = object(&h);
+            h.feed(&s);
+            assert!(answers(&h).is_empty(), "{o:?}: held {:?}", h.cmds);
+            assert!(outside(&h).is_empty(), "{o:?}: held {:?}", h.cmds);
+            assert_eq!(object(&h), item, "{o:?}: a held answer key left the item");
+        }
+    }
+}
+
 /// Start states of the lens fuzz (task 10.1), as the keys that reach them from a stage
 /// with the hosted yes / no ask on it: the Sessions lens and the Queue lens, with and
 /// without marks, on a fold line, the `.` list of the marked rows open and with a row
