@@ -2,11 +2,16 @@
 //! per-session settings file whose hooks run `neil hook-event <event>`; that helper sends
 //! one datagram here. A datagram never sets a state and never answers anything: with the
 //! session's nonce it asks for one read of that session's screen, nothing more.
+//!
+//! Also here: the other detection guards of that phase. The version probe
+//! (`detect.untested_version`) and the health counters ([`Snapshot`]): hook-vs-scrape
+//! disagreements and sessions gone silent, each recorded as a `detect.health` event that
+//! `neil doctor` counts.
 use crate::{
     Orchestrator,
     orchestrator::lock,
     quiet::{Quiet, now_ms},
-    watchdog::{Hint, assess_hint},
+    watchdog::{Hint, WatchState, assess_hint},
 };
 use neil_core::SessionId;
 use std::{
@@ -61,6 +66,7 @@ pub(crate) struct Counters {
     agree: AtomicU64,
     hook_only: AtomicU64,
     stale: AtomicU64,
+    silent: AtomicU64,
 }
 
 /// A copy of the counters.
@@ -79,6 +85,8 @@ pub struct Snapshot {
     pub hook_only: u64,
     /// Permission hints dropped because a turn was running again.
     pub stale: u64,
+    /// Sessions believed working with no output and no hook for [`SILENT_AFTER`].
+    pub silent: u64,
 }
 
 impl Counters {
@@ -93,29 +101,81 @@ impl Counters {
             agree: self.agree.load(Relaxed),
             hook_only: self.hook_only.load(Relaxed),
             stale: self.stale.load(Relaxed),
+            silent: self.silent.load(Relaxed),
         }
     }
 }
 
-/// Settles a session's pending permission hint against the screen just read (after
-/// `Quiet::probed`): `asking` / `spinner` as in [`assess_hint`]. `true` when the session
-/// is now an unknown screen (to report once); otherwise the hint is confirmed, dropped as
-/// stale, or the screen is read again at the deadline.
-pub(crate) fn settle_hint(q: &Quiet, asking: bool, spinner: bool, c: &Counters) -> bool {
-    let Some(at) = q.hint() else { return false };
+/// A session believed to be working with no output and no hook for this long is counted
+/// as silent (its screen may be one Neil cannot follow).
+pub const SILENT_AFTER: Duration = Duration::from_secs(600);
+
+/// What one read of a session's screen means for detection health ([`detect`]).
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Detect {
+    /// The session is now an unknown screen (to report once, `detect.unknown_screen`).
+    pub unknown: bool,
+    /// Data of a `detect.health` event to record: a hook-vs-scrape disagreement or a
+    /// session gone silent, with this run's totals.
+    pub health: Option<serde_json::Value>,
+}
+
+/// Run after each read of a session's screen (after `Quiet::probed`), at `now`
+/// (`now_ms`). Settles a pending permission hint against the screen (`asking` / `spinner`
+/// as in [`assess_hint`]: confirmed, stale, read again at the deadline, or an unknown
+/// screen), and counts the session as silent, once per silence, when it is believed to be
+/// working and nothing (output or hook) came from it for [`SILENT_AFTER`].
+pub(crate) fn detect(
+    q: &Quiet,
+    s: &mut WatchState,
+    asking: bool,
+    spinner: bool,
+    now: u64,
+    c: &Counters,
+) -> Detect {
     let ms = Duration::from_millis;
-    let (n, unknown) = match assess_hint(asking, spinner, ms(at), ms(now_ms())) {
-        Hint::Wait(until) => {
-            q.recheck_at(until.as_millis() as u64);
-            return false;
+    let mut d = Detect::default();
+    if let Some(at) = q.hint() {
+        let n = match assess_hint(asking, spinner, ms(at), ms(now)) {
+            Hint::Wait(until) => {
+                q.recheck_at(until.as_millis() as u64);
+                None
+            }
+            Hint::Agree => Some(&c.agree),
+            Hint::Stale => Some(&c.stale),
+            Hint::Unknown => {
+                d.unknown = !s.unknown_screen;
+                s.unknown_screen = true;
+                Some(&c.hook_only)
+            }
+        };
+        if let Some(n) = n {
+            q.clear_hint(at);
+            n.fetch_add(1, Relaxed);
         }
-        Hint::Agree => (&c.agree, false),
-        Hint::Stale => (&c.stale, false),
-        Hint::Unknown => (&c.hook_only, true),
+    }
+    let quiet_for = now.saturating_sub(q.last_signal(now));
+    let believed_working =
+        s.working && !(asking || s.idle || s.stalled || s.unknown_screen) && s.decision.is_none();
+    let silent = believed_working && quiet_for >= SILENT_AFTER.as_millis() as u64;
+    let newly_silent = silent && !s.silent;
+    s.silent = silent;
+    if newly_silent {
+        c.silent.fetch_add(1, Relaxed);
+    }
+    let reason = match (d.unknown, newly_silent) {
+        (true, _) => "hook_only",
+        (_, true) => "silent",
+        _ => return d,
     };
-    q.clear_hint(at);
-    n.fetch_add(1, Relaxed);
-    unknown
+    let n = c.snapshot();
+    d.health = Some(serde_json::json!({
+        "reason": reason,
+        "mins": SILENT_AFTER.as_secs() / 60,
+        "hook_only": n.hook_only,
+        "silent": n.silent,
+    }));
+    d
 }
 
 /// Where the hook layer lives, once [`Orchestrator::enable_hooks`] ran.
@@ -305,6 +365,117 @@ impl Orchestrator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn working() -> WatchState {
+        WatchState {
+            working: true,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn silent_session_is_counted_once_per_silence() {
+        let (q, c) = (Quiet::default(), Counters::default());
+        let min = 60_000u64;
+        let mut s = working();
+        // The first look starts the clock.
+        assert_eq!(detect(&q, &mut s, false, true, 1000, &c).health, None);
+        assert_eq!(
+            detect(&q, &mut s, false, true, 1000 + 10 * min - 1, &c).health,
+            None
+        );
+        let h = detect(&q, &mut s, false, true, 1000 + 10 * min, &c)
+            .health
+            .unwrap();
+        assert_eq!(
+            (h["reason"].as_str(), h["mins"].as_u64()),
+            (Some("silent"), Some(10))
+        );
+        assert_eq!(h["silent"], 1);
+        assert_eq!(c.snapshot().silent, 1);
+        assert_eq!(
+            detect(&q, &mut s, false, true, 1000 + 30 * min, &c).health,
+            None,
+            "once"
+        );
+        // Output (or a hook) ends the silence; the next one counts again.
+        q.output(1000 + 31 * min);
+        assert_eq!(
+            detect(&q, &mut s, false, true, 1000 + 32 * min, &c).health,
+            None
+        );
+        assert!(!s.silent);
+        q.hook_wake(1000 + 40 * min, "stop");
+        assert_eq!(
+            detect(&q, &mut s, false, true, 1000 + 49 * min, &c).health,
+            None
+        );
+        assert!(
+            detect(&q, &mut s, false, true, 1000 + 50 * min, &c)
+                .health
+                .is_some()
+        );
+        assert_eq!(c.snapshot().silent, 2);
+    }
+
+    #[test]
+    fn a_session_that_is_not_believed_working_is_never_silent() {
+        let hour = 3_600_000u64;
+        let quiet_for_an_hour = |s: &mut WatchState, asking: bool| {
+            let (q, c) = (Quiet::default(), Counters::default());
+            detect(&q, s, asking, false, 1, &c);
+            (
+                detect(&q, s, asking, false, hour, &c).health,
+                c.snapshot().silent,
+            )
+        };
+        assert_eq!(
+            quiet_for_an_hour(&mut WatchState::default(), false),
+            (None, 0)
+        );
+        let mut idle = WatchState {
+            idle: true,
+            ..working()
+        };
+        assert_eq!(quiet_for_an_hour(&mut idle, false), (None, 0));
+        let mut stalled = WatchState {
+            stalled: true,
+            ..working()
+        };
+        assert_eq!(quiet_for_an_hour(&mut stalled, false), (None, 0));
+        let mut unknown = WatchState {
+            unknown_screen: true,
+            ..working()
+        };
+        assert_eq!(quiet_for_an_hour(&mut unknown, false), (None, 0));
+        assert_eq!(quiet_for_an_hour(&mut working(), true), (None, 0), "asking");
+        assert_eq!(quiet_for_an_hour(&mut working(), false).1, 1);
+    }
+
+    #[test]
+    fn hook_only_disagreement_is_a_health_event() {
+        let (q, c) = (Quiet::default(), Counters::default());
+        let mut s = working();
+        q.hook_wake(1000, "permission");
+        let d = detect(&q, &mut s, false, false, 1500, &c);
+        assert_eq!((d.unknown, d.health), (false, None));
+        let d = detect(&q, &mut s, false, false, 3000, &c);
+        assert!(d.unknown);
+        let h = d.health.unwrap();
+        assert_eq!(
+            (h["reason"].as_str(), h["hook_only"].as_u64()),
+            (Some("hook_only"), Some(1))
+        );
+        // Agreement and a stale hint are counted, not reported.
+        q.hook_wake(4000, "permission");
+        let d = detect(&q, &mut s, true, false, 4001, &c);
+        assert_eq!((d.unknown, d.health), (false, None));
+        q.hook_wake(5000, "permission");
+        let d = detect(&q, &mut s, false, true, 7000, &c);
+        assert_eq!((d.unknown, d.health), (false, None));
+        let n = c.snapshot();
+        assert_eq!((n.hook_only, n.agree, n.stale), (1, 1, 1));
+    }
 
     #[test]
     fn datagram_round_trips_and_refuses_anything_else() {

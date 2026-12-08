@@ -530,6 +530,18 @@ fn detected_checks(det: &Detected, data: &Path) -> Vec<Check> {
         ),
         Gh::Unknown => check("gh", Status::Skip, "gh could not be checked in time", None),
     };
+    let reports = detection_reports(data);
+    let reports: Option<Vec<(i64, &str)>> = reports
+        .as_ref()
+        .map(|r| r.iter().map(|(t, w)| (*t, w.as_str())).collect());
+    let detection = detection_check(
+        match &det.claude {
+            Claude::Found { version, .. } => version.as_deref(),
+            _ => None,
+        },
+        reports.as_deref(),
+        time::OffsetDateTime::now_utc().unix_timestamp(),
+    );
     // Optional: only sessions with `agent = opencode` need it.
     let opencode = match &det.opencode {
         Some(p) => check(
@@ -564,7 +576,86 @@ fn detected_checks(det: &Detected, data: &Path) -> Vec<Check> {
             "Build with the os-notify feature to get desktop notifications",
         ),
         opencode,
+        detection,
     ]
+}
+
+/// (unix time, reason) of the newest `detect.health` events in the database of `data`,
+/// read-only. `None` when there is no database yet or it cannot be read.
+fn detection_reports(data: &Path) -> Option<Vec<(i64, String)>> {
+    let path = data.join("neil.db");
+    let db = path
+        .is_file()
+        .then(|| neil_storage::Db::open_read_only(&path).ok())??;
+    let evs = db.recent_events(&["detect.health"], 1000).ok()?;
+    let reason = |e: &neil_core::Event| e.data["reason"].as_str().unwrap_or("").to_string();
+    Some(
+        evs.iter()
+            .map(|e| (e.ts.unix_timestamp(), reason(e)))
+            .collect(),
+    )
+}
+
+/// State detection health (improve PLAN 3.5, 3.6): whether Neil's screen reading was
+/// tested with the installed claude, and what the running app reported in the last 7 days
+/// (`reports`: time and reason of its `detect.health` events): hook-vs-scrape
+/// disagreements and sessions that went silent. Pure.
+pub(crate) fn detection_check(
+    version: Option<&str>,
+    reports: Option<&[(i64, &str)]>,
+    now: i64,
+) -> Check {
+    use neil_core::local::{claude_version_tested, parse_claude_version, tested_claude_versions};
+    let mut lines = vec![];
+    let mut warn = false;
+    let v = version.and_then(parse_claude_version);
+    if let Some(v) = &v {
+        if claude_version_tested(v) {
+            lines.push(format!("claude {v}: tested version"));
+        } else {
+            warn = true;
+            lines.push(format!(
+                "claude {v}: untested version (tested: {})",
+                tested_claude_versions().join(", ")
+            ));
+        }
+    }
+    if let Some(r) = reports {
+        let week = |reason: &str| {
+            r.iter()
+                .filter(|(ts, why)| *why == reason && now - ts <= 7 * 86_400)
+                .count()
+        };
+        let (hook, silent) = (week("hook_only"), week("silent"));
+        let s = |n: usize| if n == 1 { "" } else { "s" };
+        lines.push(if hook + silent == 0 {
+            "last 7 days: no hook/scrape disagreement, no silent session".to_string()
+        } else {
+            warn = true;
+            format!(
+                "last 7 days: {hook} hook/scrape disagreement{}, {silent} silent session{}",
+                s(hook),
+                s(silent)
+            )
+        });
+    }
+    let status = match (lines.is_empty(), warn) {
+        (true, _) => Status::Skip,
+        (_, true) => Status::Warn,
+        _ => Status::Ok,
+    };
+    if lines.is_empty() {
+        lines.push("nothing to check yet".into());
+    }
+    check(
+        "detection",
+        status,
+        lines.join("\n"),
+        Some(
+            "Neil may miss a prompt of this claude: open the session's terminal when it looks \
+             stuck, and update Neil (a newer build knows newer claude screens)",
+        ),
+    )
 }
 
 /// One check as terminal lines: marker, id (padded to `id_width`), first detail line, the
@@ -1018,4 +1109,69 @@ pub fn config_path(explicit: Option<&Path>) -> ExitCode {
         println!("{state} {}   <- write target (neil init)", t.display());
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod detection_tests {
+    use super::*;
+
+    const DAY: i64 = 86_400;
+
+    #[test]
+    fn tested_version_and_no_reports_is_ok() {
+        let c = detection_check(Some("2.1.335 (Claude Code)"), Some(&[]), 100 * DAY);
+        assert_eq!((c.id, c.status), ("detection", Status::Ok));
+        assert!(
+            c.detail.contains("claude 2.1.335: tested version"),
+            "{}",
+            c.detail
+        );
+        assert!(
+            c.detail.contains("no hook/scrape disagreement"),
+            "{}",
+            c.detail
+        );
+    }
+
+    #[test]
+    fn untested_version_warns_and_names_the_tested_ones() {
+        let c = detection_check(Some("9.9.9 (Claude Code)"), None, 100 * DAY);
+        assert_eq!(c.status, Status::Warn);
+        assert!(
+            c.detail.contains("claude 9.9.9: untested version"),
+            "{}",
+            c.detail
+        );
+        assert!(c.detail.contains("2.1.335"), "{}", c.detail);
+        assert!(c.fix.is_some());
+    }
+
+    #[test]
+    fn counts_the_reports_of_the_last_week_by_reason() {
+        let now = 100 * DAY;
+        let evs = [
+            (now - 60, "hook_only"),
+            (now - DAY, "hook_only"),
+            (now - 2 * DAY, "silent"),
+            (now - 8 * DAY, "silent"),
+            (now - 9 * DAY, "hook_only"),
+            (now - 5, "something else"),
+        ];
+        let c = detection_check(Some("2.1.335"), Some(&evs), now);
+        assert_eq!(c.status, Status::Warn);
+        assert!(
+            c.detail
+                .contains("last 7 days: 2 hook/scrape disagreements, 1 silent session"),
+            "{}",
+            c.detail
+        );
+    }
+
+    #[test]
+    fn nothing_known_is_skipped() {
+        let c = detection_check(None, None, 100 * DAY);
+        assert_eq!(c.status, Status::Skip);
+        let c = detection_check(None, Some(&[]), 100 * DAY);
+        assert_eq!(c.status, Status::Ok);
+    }
 }

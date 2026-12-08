@@ -2243,11 +2243,10 @@ impl Orchestrator {
             // Watch events first, then the screen's: a finished turn is the last word.
             let mut evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
             sn.quiet.probed(now_ms(), mark);
-            // A permission hook with no prompt Neil can read (`crate::hooks`).
-            if crate::hooks::settle_hint(&sn.quiet, asking, spinner, &self.hooks.counters)
-                && !ns.unknown_screen
-            {
-                ns.unknown_screen = true;
+            // A permission hook with no prompt Neil can read; a session gone silent.
+            let det = &self.hooks.counters;
+            let det = crate::hooks::detect(&sn.quiet, &mut ns, asking, spinner, now_ms(), det);
+            if det.unknown {
                 evs.push(WatchEvent::UnknownScreen);
             }
             if ns.idle_since.is_some() {
@@ -2291,6 +2290,7 @@ impl Orchestrator {
                     }
                 });
             }
+            out.extend(det.health.map(|h| ("detect.health", h)));
             if changed
                 && ns.decision.is_none()
                 && ns.blocked.is_none()

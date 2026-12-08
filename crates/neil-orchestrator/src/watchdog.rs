@@ -30,6 +30,8 @@ pub struct WatchState {
     pub idle: bool,
     /// `detect.unknown_screen` was reported and the screen has not changed since.
     pub unknown_screen: bool,
+    /// Counted as silent (`crate::hooks::detect`) and nothing came from it since.
+    pub silent: bool,
 }
 
 impl WatchState {

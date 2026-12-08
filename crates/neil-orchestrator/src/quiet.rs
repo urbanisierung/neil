@@ -33,12 +33,23 @@ pub(crate) struct Quiet {
     hook: AtomicBool,
     /// When a hook said a permission prompt is up, until a read settles it; 0 = none.
     hint: AtomicU64,
+    /// When output or a hook last came from the session; 0 = not yet looked at.
+    signal: AtomicU64,
 }
 
 impl Quiet {
     /// Output reached the terminal.
     pub(crate) fn output(&self, now: u64) {
         self.out.store(now, Relaxed);
+        self.signal.store(now, Relaxed);
+    }
+
+    /// When output or a hook last came; the first call starts the clock at `now`.
+    pub(crate) fn last_signal(&self, now: u64) -> u64 {
+        match self.signal.compare_exchange(0, now, Relaxed, Relaxed) {
+            Ok(_) => now,
+            Err(t) => t,
+        }
     }
 
     /// The unread-output mark, taken before a probe reads the screen ([`Self::probed`]).
@@ -70,6 +81,7 @@ impl Quiet {
         }
         self.hook.store(true, Relaxed);
         self.recheck.store(now, Relaxed);
+        self.signal.store(now, Relaxed);
     }
 
     /// When the pending permission hint came.
