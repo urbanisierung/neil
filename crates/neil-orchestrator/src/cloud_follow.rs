@@ -66,6 +66,7 @@ impl Orchestrator {
         if let Some(reason) = self.safe_mode() {
             return Err(OrchError::SafeMode(reason));
         }
+        self.wait_recovered().await?;
         let row = self.d.db.get_session(id)?;
         let csid = followable_id(&row).map_err(OrchError::NotResumable)?;
         if how == CloudFollow::Attach && self.attach_unavailable(&row.profile) {

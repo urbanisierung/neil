@@ -471,3 +471,33 @@ fn latest_event_data_all_matches_latest_event() {
     }
     assert_eq!(all.get(&a.id), Some(&json!({ "n": 4 })));
 }
+
+/// PLAN 6.3: start-up recovery reads the live statuses only, and the same rows the full
+/// list would give it.
+#[test]
+fn live_status_sessions_matches_the_full_list() {
+    use SessionStatus::*;
+    let db = Db::open_in_memory().unwrap();
+    for (i, st) in [Queued, Spawning, Running, Failed, Terminated, Exited]
+        .into_iter()
+        .cycle()
+        .take(30)
+        .enumerate()
+    {
+        let mut r = sess(None);
+        r.status = st;
+        r.created_at = i as i64;
+        db.insert_session(&r).unwrap();
+        if i % 7 == 0 {
+            db.archive(&r.id, 99).unwrap();
+        }
+    }
+    let want: Vec<_> = db
+        .list_sessions(SessionFilter::default())
+        .unwrap()
+        .into_iter()
+        .filter(|r| matches!(r.status, Queued | Spawning | Running))
+        .collect();
+    assert!(!want.is_empty());
+    assert_eq!(db.live_status_sessions().unwrap(), want);
+}

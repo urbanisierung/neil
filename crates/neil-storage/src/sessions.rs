@@ -218,6 +218,22 @@ impl Db {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(v)
     }
+    /// Not-archived rows in a live status (queued, spawning, running): what start-up
+    /// recovery looks at, without reading the whole table into rows.
+    pub fn live_status_sessions(&self) -> Result<Vec<SessionRow>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(&format!(
+            "SELECT {COLS} FROM sessions WHERE status IN ('{}','{}','{}') AND archived_at IS NULL AND location <> '{}' ORDER BY created_at, id",
+            SessionStatus::Queued.as_str(),
+            SessionStatus::Spawning.as_str(),
+            SessionStatus::Running.as_str(),
+            crate::subs::SUB_HOST_LOCATION
+        ))?;
+        let v = st
+            .query_map([], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
+    }
     /// Compare-and-swap status.
     pub fn update_status(
         &self,

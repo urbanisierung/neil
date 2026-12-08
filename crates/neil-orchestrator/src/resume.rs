@@ -139,6 +139,7 @@ impl Orchestrator {
         if let Some(reason) = self.safe_mode() {
             return Err(OrchError::SafeMode(reason));
         }
+        self.wait_recovered().await?;
         let row = self.d.db.get_session(id)?;
         let info = self
             .d

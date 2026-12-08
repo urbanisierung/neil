@@ -1210,9 +1210,8 @@ async fn start_ready(
     if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
         neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
     }
-    w.orchestrator.recover().await?;
-    sessions::announce(&w);
     let stop = CancellationToken::new();
+    spawn_recover(&w, stop.clone());
     let mut status = wire::StartupStatus::ready(source);
     status.local_note = wire::local_note(paths);
     let (status_tx, status_rx) = tokio::sync::watch::channel(status);
@@ -1302,6 +1301,26 @@ async fn start_ready(
         }
     });
     Ok(r)
+}
+
+/// Start-up recovery off the frame path (PLAN 6.3): spawns wait on the orchestrator's gate
+/// until it is done. A failed pass is retried (the gate stays shut meanwhile); then the
+/// resume line is printed.
+fn spawn_recover(w: &Arc<wire::Wire>, stop: CancellationToken) {
+    w.orchestrator.hold_spawns_until_recovered();
+    let w = w.clone();
+    tokio::spawn(async move {
+        let mut wait = Duration::from_secs(1);
+        while let Err(e) = w.orchestrator.recover().await {
+            eprintln!("neil: start-up check failed ({e}); new sessions wait, trying again");
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                _ = tokio::time::sleep(wait) => {}
+            }
+            wait = (wait * 2).min(Duration::from_secs(30));
+        }
+        sessions::announce(&w);
+    });
 }
 
 async fn run_ready(

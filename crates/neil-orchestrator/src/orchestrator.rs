@@ -68,6 +68,9 @@ pub enum OrchError {
     SafeMode(String),
 }
 
+/// Longest a spawn waits for start-up recovery before it is refused.
+const RECOVER_WAIT: Duration = Duration::from_secs(30);
+
 pub trait Clock: Send + Sync {
     fn now(&self) -> i64;
     fn instant(&self) -> Instant;
@@ -634,6 +637,9 @@ pub struct Orchestrator {
     probing: tokio::sync::Mutex<()>,
     /// Start of the monotonic time the watchdog counts in ([`Self::mono`]).
     epoch: Instant,
+    /// `false` between [`Self::hold_spawns_until_recovered`] and the end of
+    /// [`Self::recover`]: nothing is stored or queued meanwhile.
+    recovered: tokio::sync::watch::Sender<bool>,
 }
 
 /// Facts folded from a session's event log, up to event id `after`.
@@ -822,6 +828,7 @@ impl Orchestrator {
             hooks: Default::default(),
             probing: tokio::sync::Mutex::new(()),
             epoch: deps.clock.instant(),
+            recovered: tokio::sync::watch::Sender::new(true),
             settings: RwLock::new(Arc::new(Settings {
                 cfg: deps.cfg.clone(),
                 rules: deps.rules.clone(),
@@ -970,6 +977,8 @@ impl Orchestrator {
         if !prompt_text_ok(&r.task) || r.title.as_deref().is_some_and(|t| !prompt_text_ok(t)) {
             return Err(OrchError::Denied("control character in task or title"));
         }
+        // Start-up recovery first: it must never see a row of this run as an orphan.
+        self.wait_recovered().await?;
         let cfg = &self.cfg();
         let parent_row = match &r.parent {
             Some(p) => Some(self.d.db.get_session(p)?),
@@ -2035,15 +2044,33 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// Start-up only, before [`Self::recover`] runs in the background: every spawn, resume
+    /// and cloud follow waits (async, bounded) until recovery is done.
+    pub fn hold_spawns_until_recovered(&self) {
+        self.recovered.send_replace(false);
+    }
+
+    /// Whether start-up recovery is done (always true when no hold was asked for).
+    pub fn recovered(&self) -> bool {
+        *self.recovered.borrow()
+    }
+
+    /// Waits for start-up recovery. Refused after [`RECOVER_WAIT`]: never a hang.
+    pub(crate) async fn wait_recovered(&self) -> Result<(), OrchError> {
+        let mut rx = self.recovered.subscribe();
+        match tokio::time::timeout(RECOVER_WAIT, rx.wait_for(|done| *done)).await {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(OrchError::Denied("the start-up check has not finished")),
+        }
+    }
+
     /// Rows left in Queued/Spawning/Running without a live PTY (previous run died) → Failed,
     /// each marked resumable or not (with the reason). Nothing is ever signalled or killed.
+    /// Reads only the rows in a live status (one query), then opens the spawn gate.
     pub async fn recover(&self) -> Result<(), OrchError> {
-        for r in self.d.db.list_sessions(SessionFilter::default())? {
-            let orphan = matches!(
-                r.status,
-                SessionStatus::Queued | SessionStatus::Spawning | SessionStatus::Running
-            ) && !lock(&self.live).contains_key(&r.id)
-                && !lock(&self.queue).contains(&r.id);
+        for r in self.d.db.live_status_sessions()? {
+            let orphan =
+                !lock(&self.live).contains_key(&r.id) && !lock(&self.queue).contains(&r.id);
             if orphan {
                 self.d
                     .db
@@ -2059,6 +2086,7 @@ impl Orchestrator {
                 .await;
             }
         }
+        self.recovered.send_replace(true);
         Ok(())
     }
 
