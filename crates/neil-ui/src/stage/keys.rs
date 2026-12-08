@@ -575,6 +575,11 @@ pub mod act {
     pub const ROW_DOWN: A = a("row_down", "next row", V::Next, Harmless).repeat(Movement);
     pub const ROW_UP: A = a("row_up", "row up", V::Move, Harmless).repeat(Movement);
     pub const ROW_END: A = a("row_end", "last row", V::Move, Harmless);
+    pub const ROW_HOME: A = a("row_home", "first row", V::Move, Harmless);
+    /// `[` `]` in a lens with groups: the group head before, the next one. They only
+    /// move the selection (§14.2: view only on every side).
+    pub const GROUP_PREV: A = a("group_prev", "group head before", V::Move, Harmless);
+    pub const GROUP_NEXT: A = a("group_next", "next group head", V::Move, Harmless);
     pub const FOLD: A = a("fold", "fold", V::Fold, Harmless);
     pub const UNFOLD: A = a("unfold", "unfold", V::Fold, Harmless);
     pub const ROW_OPEN: A = a("row_open", "open on the stage", V::Open, Harmless);
@@ -853,6 +858,7 @@ const LENS: &[Row] = &[
     b("down", &ROW_DOWN),
     b("k", &ROW_UP),
     b("up", &ROW_UP),
+    b("home", &ROW_HOME),
     b("end", &ROW_END),
     b("h", &FOLD),
     b("l", &UNFOLD),
@@ -884,6 +890,10 @@ const LENS_MARKS: &[Row] = &[
     b("shift+up", &EXTEND_UP),
     b("a", &ARCHIVE_MARKED),
 ];
+
+/// A lens with groups (Sessions, Queue, pull requests; §12.4): the group head before and
+/// the next one. The Ledger keeps its period keys.
+const LENS_GROUPS: &[Row] = &[b("[", &GROUP_PREV), b("]", &GROUP_NEXT)];
 
 /// `Ctrl+Shift+A` is "show archived" in the classic layout; here it is approve all….
 const LENS_PRS_ROWS: &[Row] = &[
@@ -1262,7 +1272,17 @@ impl Scope {
                     LensKind::Queue | LensKind::Other => &[],
                 };
                 let order = if marks { LENS_MARKS } else { LENS_NO_MARKS };
-                vec![rows(order), rows(own), rows(LENS), rows(NORMAL)]
+                let groups = match kind {
+                    LensKind::Other => &[],
+                    _ => LENS_GROUPS,
+                };
+                vec![
+                    rows(order),
+                    rows(own),
+                    rows(groups),
+                    rows(LENS),
+                    rows(NORMAL),
+                ]
             }
             Scope::Confirm => vec![rows(CONFIRM)],
             Scope::Locked => vec![chords()],

@@ -64,8 +64,15 @@
 //! - **Small fleets** (§21.1): title rows and parent rows are open by themselves when the
 //!   lines of the list with all of them open are not more than the lines of the page
 //!   (lines of a column × columns). `h` does not close such a row.
-//! - **`l` and `h`** on a title row, a parent row and the more line change the fold state
-//!   only; the selection going to the first member is task 10b.5.
+//! - **`Enter` on a parent row** opens its session: it is a session row (§12.4 names a
+//!   title row and a fold for "unfold"). `l` unfolds it and selects its first child.
+//! - **A key that is not offered on the selected row** ([`offered_on_row`]: `t`,
+//!   `Alt+Enter` and the queue order on a title row) does nothing there, like `t` on a
+//!   watched row.
+//! - **The continued head** is for every group, Needs you too (it is a group with its
+//!   head; the more line is its last row). The stale fold and its rows are in no group.
+//! - **`rows a–b of n`** counts the rows of the list (heads and fold lines are rows, a
+//!   continued head is none); `page x of y` is of the pages counted from row 0.
 //! - **A row of a session with `stream: none`** offers no action that needs a stream or
 //!   a send route ([`offered`], I19, registry test 8): `t` and `Alt+Enter` do nothing on
 //!   it. On a hosted row `Alt+Enter` opens the row; the keyboard goes to its terminal
@@ -257,11 +264,24 @@ pub fn needs_budget(lines: u32, cols: usize) -> usize {
 /// terminal view (`t`), "go type in it" (`Alt+Enter`) and the queue order (`Shift`+arrow:
 /// snooze, pin, mute); a head, a fold line and the more line have no queue order either.
 /// What is not offered is not bound there and not drawn (registry, `tests/stage_registry.rs`).
+/// The more line and a head are no rows `a` archives; `Enter` does nothing on a head (a
+/// head is never selected). A row that is one session, and a row of another object, has
+/// every key of its lens (its `reach` narrows them, [`offered`]).
 ///
-/// Not made yet (PLAN task 10b.5): every action is offered on every row.
+/// Reading: `t` and `Alt+Enter` are not offered on a fold line, the more line and a head
+/// either (they act on one session).
 pub fn offered_on_row(a: &StageAction, row: &LensRow) -> bool {
-    let _ = (a, row);
-    true
+    if row.session().is_some() || matches!(row, LensRow::Object(_)) {
+        return true;
+    }
+    if a.housekeeping || *a == act::TERMINAL_VIEW || *a == act::GO_TYPE {
+        return false;
+    }
+    match row {
+        LensRow::Head { .. } => *a != act::ROW_OPEN && *a != act::ARCHIVE,
+        LensRow::More { .. } => *a != act::ARCHIVE,
+        _ => true,
+    }
 }
 
 /// The room of the list of a lens: the height of a column in px, the columns (1 or 2),
@@ -420,6 +440,8 @@ pub struct Built {
     pub rows: Vec<LensRow>,
     /// [`lines`] of `rows`.
     pub lines: Vec<u8>,
+    /// The first row of each page of `rows` at `page` (`view::lens_pages`): `page x of y`.
+    pub pages: Vec<usize>,
     /// The state counts of the group heads: (row, counts), in row order.
     heads: Vec<(usize, StateCounts)>,
     pub totals: Totals,
@@ -560,7 +582,51 @@ fn sync(st: &mut UiState, lens: LensId) -> Arc<Built> {
 /// its window shows the selection. Not for a frame.
 pub fn refresh(st: &mut UiState) {
     if let Some(lens) = lens_in_focus(st) {
+        let was = state(st, lens).and_then(|s| {
+            let old = s.cache.0.clone().filter(|b| b.lens == lens)?;
+            Some((old, s.selected.clone()?, s.offset))
+        });
+        if let Some((old, id, offset)) = was {
+            hold_line(st, lens, &old, &id, offset);
+        }
         show(st, lens);
+    }
+}
+
+/// §9.3 "Sort and order": the row under the selection keeps its screen line when rows
+/// above it change. `old` are the rows as last drawn, at `offset`. When the selected
+/// row `id` is on another line of the page now, the offset becomes the one that draws
+/// it in the same column on the same line. The cost is two looks for the row and, only
+/// when it moved, some pages; paid on a change of the model, never for a frame.
+///
+/// Reading: the offset is then no page start of the list counted from row 0; the next
+/// `PgDn` or `PgUp` goes to one. Where no offset gives the same line (rows of two lines,
+/// a continued head, the start of the list) the page of the row is shown as before.
+fn hold_line(st: &mut UiState, lens: LensId, old: &Arc<Built>, id: &RowId, offset: usize) {
+    let b = sync(st, lens);
+    if Arc::ptr_eq(old, &b) || old.page != b.page {
+        return;
+    }
+    let p = paging(st, lens).1;
+    let at = |rows: &[LensRow]| rows.iter().position(|r| r.id().as_ref() == Some(id));
+    let (Some(was), Some(now)) = (at(&old.rows), at(&b.rows)) else {
+        return;
+    };
+    let place = |lines: &[u8], o: usize, row| view::lens_place(lines, o, row, p.height, p.cols);
+    let Some(want) = place(&old.lines, offset, was) else {
+        return;
+    };
+    if place(&b.lines, offset, now) == Some(want) {
+        return;
+    }
+    let base = offset as isize + now as isize - was as isize;
+    let span = (b.page.0 as isize) * (b.page.1.max(1) as isize);
+    let fits = |o: &isize| {
+        (0..=now as isize).contains(o) && place(&b.lines, *o as usize, now) == Some(want)
+    };
+    let to = (0..=span).flat_map(|d| [base - d, base + d]).find(fits);
+    if let Some(to) = to {
+        state_mut(st, lens).offset = to as usize;
     }
 }
 
@@ -642,6 +708,7 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         board: board_sig(st),
         rows: vec![],
         lines: vec![],
+        pages: vec![],
         heads: vec![],
         totals: Totals::default(),
     };
@@ -656,6 +723,7 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         _ => {}
     }
     b.lines = lines(&b.rows);
+    b.pages = view::lens_pages(&b.lines, b.page.0 * LENS_LINE_PX, b.page.1);
     b
 }
 
@@ -1544,8 +1612,8 @@ fn page(st: &mut UiState, lens: LensId, down: bool) {
     show(st, lens);
 }
 
-/// Moves the selection by `by` rows that can be selected (`isize::MAX`: the last row);
-/// it stays at an end. Returns the row left and the row reached.
+/// Moves the selection by `by` rows that can be selected (`isize::MAX`: the last row,
+/// `isize::MIN`: the first); it stays at an end. Returns the row left and the row reached.
 fn step(st: &mut UiState, lens: LensId, by: isize) -> Option<(LensRow, LensRow)> {
     let b = sync(st, lens);
     let rows = &b.rows;
@@ -1554,6 +1622,7 @@ fn step(st: &mut UiState, lens: LensId, by: isize) -> Option<(LensRow, LensRow)>
     // The cost is the rows passed, not the list.
     let to = match by {
         isize::MAX => (at..rows.len()).rev().find(stop),
+        isize::MIN => (0..=at).find(stop),
         1.. => (at + 1..rows.len()).filter(stop).nth(by.unsigned_abs() - 1),
         _ => (0..at).rev().filter(stop).nth(by.unsigned_abs().max(1) - 1),
     }
@@ -1561,6 +1630,105 @@ fn step(st: &mut UiState, lens: LensId, by: isize) -> Option<(LensRow, LensRow)>
     state_mut(st, lens).selected = rows[to].id();
     show(st, lens);
     Some((rows[at].clone(), rows[to].clone()))
+}
+
+/// `l` and `h`, and `Enter` (`enter`) on a row that unfolds (§9.3, §12.4).
+/// - A title row and a parent row: `l` opens it and the selection goes to its first
+///   member; `h` closes it. A member row: `h` closes the row above and selects it.
+/// - A fold line: `l` opens it and `h` closes it, the selection stays; `Enter` opens it
+///   and selects its first session.
+/// - The more line: `l` and `Enter` lift the budget of Needs you; the line is gone, the
+///   selection is the first session it stood for.
+///
+/// Only the fold state and the selection change: no session opens, nothing leaves Neil.
+fn fold(st: &mut UiState, lens: LensId, row: Option<LensRow>, open: bool, enter: bool) {
+    let Some(row) = row else { return };
+    let first = |ids: &[SessionId]| {
+        ids.first()
+            .map(|id| RowId::Object(ObjectRef::Session(id.clone())))
+    };
+    let s = state_mut(st, lens);
+    let mut to = None;
+    match &row {
+        LensRow::Title { id, ids, .. } if open => {
+            s.open_titles.insert(id.clone());
+            to = first(ids);
+        }
+        LensRow::Title { id, .. } => {
+            s.open_titles.remove(id);
+        }
+        LensRow::Parent { id, children, .. } if open => {
+            s.unfolded.insert(id.as_str().to_string());
+            to = first(children);
+        }
+        LensRow::Parent { id, .. } => {
+            s.unfolded.remove(id.as_str());
+        }
+        LensRow::Fold { key, ids, .. } if open => {
+            s.unfolded.insert(key.clone());
+            to = first(ids).filter(|_| enter);
+        }
+        LensRow::Fold { key, .. } => {
+            s.unfolded.remove(key);
+        }
+        LensRow::More { ids } if open => {
+            s.budget_lifted = true;
+            to = first(ids);
+        }
+        LensRow::Member { of, .. } if !open => {
+            match of {
+                RowId::Title(t) => {
+                    s.open_titles.remove(t);
+                }
+                RowId::Object(ObjectRef::Session(p)) => {
+                    s.unfolded.remove(p.as_str());
+                }
+                _ => {}
+            }
+            to = Some(of.clone());
+        }
+        _ => return,
+    }
+    if let Some(to) = to {
+        let b = sync(st, lens);
+        // A row that is not there (a filter took it) is no selection.
+        if b.rows.iter().any(|r| r.id().as_ref() == Some(&to)) {
+            state_mut(st, lens).selected = Some(to);
+        }
+    }
+    show(st, lens);
+}
+
+/// `[` and `]` (§12.4): the group head before and the next one. A head is never selected,
+/// so the selection goes to the first row of that group that can be.
+///
+/// Reading: `[` inside a group goes to the first row of that group, and from there to
+/// the first row of the group before; with no head above, to the first row of the list.
+/// `]` at the last group does nothing.
+fn group_step(st: &mut UiState, lens: LensId, next: bool) {
+    let b = sync(st, lens);
+    let rows = &b.rows;
+    let Some(at) = selected_at(st, lens, rows) else {
+        return;
+    };
+    let head = |i: &usize| matches!(rows[*i], LensRow::Head { .. });
+    let stop = |i: &usize| rows[*i].id().is_some();
+    let first_of = |h: usize| (h + 1..rows.len()).find(stop);
+    let to = if next {
+        (at + 1..rows.len()).find(head).and_then(first_of)
+    } else {
+        match (0..at).rev().find(head) {
+            None => (0..at).find(stop),
+            Some(h) => first_of(h).filter(|f| *f < at).or_else(|| {
+                let before = (0..h).rev().find(head).and_then(first_of);
+                before.or_else(|| (0..h).find(stop))
+            }),
+        }
+    };
+    if let Some(to) = to {
+        state_mut(st, lens).selected = rows[to].id();
+        show(st, lens);
+    }
 }
 
 /// A key of the lens in focus (§12.4). `None`: `action` is no key the lens reads here
@@ -1575,6 +1743,10 @@ pub(super) fn key(
     let is = |a: &StageAction| action == a;
     let b = sync(st, lens);
     let row = selected_at(st, lens, &b.rows).map(|i| b.rows[i].clone());
+    // §9.3, §12.4: a key that is not offered on the selected row is not bound there.
+    if row.as_ref().is_some_and(|r| !offered_on_row(action, r)) {
+        return Some(vec![]);
+    }
     let session = row.as_ref().and_then(LensRow::session).cloned();
     if is(&act::ROW_DOWN) {
         step(st, lens, 1);
@@ -1582,37 +1754,14 @@ pub(super) fn key(
         step(st, lens, -1);
     } else if is(&act::ROW_END) {
         step(st, lens, isize::MAX);
+    } else if is(&act::ROW_HOME) {
+        step(st, lens, isize::MIN);
+    } else if is(&act::GROUP_PREV) || is(&act::GROUP_NEXT) {
+        group_step(st, lens, is(&act::GROUP_NEXT));
     } else if is(&act::PAGE_DOWN) || is(&act::PAGE_UP) {
         page(st, lens, is(&act::PAGE_DOWN));
     } else if is(&act::FOLD) || is(&act::UNFOLD) {
-        // The fold state only; where the selection goes on a title row is task 10b.5.
-        let open = is(&act::UNFOLD);
-        let s = state_mut(st, lens);
-        let key = match row {
-            Some(LensRow::Fold { key, .. }) => Some(key),
-            Some(LensRow::Parent { id, .. }) => Some(id.as_str().to_string()),
-            Some(LensRow::Title { id, .. }) => {
-                if open {
-                    s.open_titles.insert(id);
-                } else {
-                    s.open_titles.remove(&id);
-                }
-                None
-            }
-            Some(LensRow::More { .. }) => {
-                s.budget_lifted |= open;
-                None
-            }
-            _ => None,
-        };
-        if let Some(key) = key {
-            if open {
-                s.unfolded.insert(key);
-            } else {
-                s.unfolded.remove(&key);
-            }
-        }
-        show(st, lens);
+        fold(st, lens, row, is(&act::UNFOLD), false);
     } else if lens == LensId::Sessions && (is(&act::SORT) || is(&act::LAYOUT)) {
         // `s`, `v` (§9.3). The selected row stays selected; the window follows it.
         let s = state_mut(st, lens);
@@ -1641,10 +1790,11 @@ pub(super) fn key(
         open_row(st, lens, row, action, ctx);
     } else if is(&act::ARCHIVE) || is(&act::ARCHIVE_MARKED) {
         // §10: `a` only opens its confirm, with the rows it is about.
+        // A title row and a fold: all their sessions (§9.3); the confirm lists them.
         let ids = if is(&act::ARCHIVE_MARKED) {
             marked(st, lens)
         } else {
-            session.into_iter().collect()
+            row.as_ref().map(row_sessions).unwrap_or_default()
         };
         if archive_offered(&ids, ctx)
             && let Some(p) = st.stage_vm.pane_mut()
@@ -1689,8 +1839,14 @@ fn open_row(
     action: &'static StageAction,
     ctx: &ReduceCtx,
 ) {
-    // A title row, a fold and the more line open no object (§12.4): unfolding them is
-    // PLAN task 10b.5.
+    // A title row, a fold and the more line open no object (§12.4): `Enter` and a double
+    // click unfold them and select their first session.
+    if let Some(LensRow::Title { .. } | LensRow::Fold { .. } | LensRow::More { .. }) = row {
+        if *action == act::ROW_OPEN {
+            fold(st, lens, row, true, true);
+        }
+        return;
+    }
     let o = match row {
         Some(LensRow::Object(o)) => o,
         Some(r) => match r.session() {
@@ -1788,6 +1944,11 @@ pub struct LensHead {
     pub states: Vec<(Mark, usize)>,
     /// `cloud 12s ago · age = last event`.
     pub right: String,
+    /// `rows 1–58 of 388` (§9.3 "Head"): the rows of the page of the rows of the list.
+    /// Empty for an empty list. The first value a narrow head drops of these two.
+    pub rows: String,
+    /// `page 1 of 7`; never dropped. Empty for an empty list.
+    pub page: String,
 }
 
 /// The filter of a lens: its text, whether its field has the keyboard, its words.
@@ -1851,6 +2012,9 @@ pub struct LensVm {
     pub layout: Layout,
     /// The rows of the page, column by column (`view::lens_window`).
     pub columns: Vec<Vec<LensRowVm>>,
+    /// Per column, the name of the group whose head is drawn again as its first line,
+    /// dim, with the word `continued` (§9.1). It is no row: not selected, not counted.
+    pub continued: Vec<Option<String>>,
     /// The width of a column in px (§4.1), 0 before the window set the page.
     pub col_w: u32,
     /// The width of the side peek in px; 0: the peek is a foot.
@@ -2011,6 +2175,7 @@ fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
         summary: words.join(" · "),
         states: states.map(|(s, n)| (s.1, n)).collect(),
         right: right.collect::<Vec<_>>().join(" · "),
+        ..LensHead::default()
     }
 }
 
@@ -2312,8 +2477,11 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
     (lock, confirm)
 }
 
-/// The action row (§9.3, §9.4). No marks: the keys of the selected row, by its `reach`
-/// (a row with no stream has no key that needs one, I19). Marks: `Shift+Down` `Shift+Up`
+/// The action row (§9.3, §9.4). No marks, by the key rule: `Enter` with what it does on
+/// the row (`open on the stage`; a title row, a fold, the more line: `show its 12`) ·
+/// `/` filter · the keys of the selected row, by its `reach` (a row with no stream has no
+/// key that needs one, I19) and by what the row is ([`offered_on_row`]) · `Space` mark ·
+/// `[` `]` group · `h` `l` fold · `.` `,`. Marks: `Shift+Down` `Shift+Up`
 /// extend, `.` lists what works on all marked rows, `a` archives them; no queue-order
 /// chip.
 fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAction> {
@@ -2349,34 +2517,62 @@ fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAc
         return out;
     }
     let row = selected_at(st, lens, &b.rows).map(|i| &b.rows[i]);
-    match (row, row.and_then(LensRow::session)) {
-        (Some(LensRow::Fold { open, .. } | LensRow::Title { open, .. }), _) => {
-            let a = if *open { &act::FOLD } else { &act::UNFOLD };
-            chip(&[a], a.label.into());
-            chip(&[&act::MARK], act::MARK.label.into());
+    // 1. `Enter`, with what it does on the row.
+    let session = row.and_then(LensRow::session);
+    let reach = session.and_then(|id| reach_of(st, id, ctx));
+    match row {
+        Some(LensRow::Title { ids, .. } | LensRow::Fold { ids, .. } | LensRow::More { ids }) => {
+            chip(
+                &[&act::ROW_OPEN],
+                format!("show its {}", group_digits(ids.len())),
+            );
         }
-        (Some(LensRow::More { .. }), _) => chip(&[&act::UNFOLD], act::UNFOLD.label.into()),
-        (_, Some(id)) => {
-            let r = reach_of(st, id, ctx);
-            for a in [&act::ROW_OPEN, &act::GO_TYPE, &act::TERMINAL_VIEW] {
-                if r.is_some_and(|r| offered(a, r)) {
-                    chip(&[a], a.label.into());
-                }
-            }
-            chip(&[&act::MARK], act::MARK.label.into());
-            for (a, _) in BULK {
-                if !answer::queue_order(a, id, ctx).is_empty() {
-                    chip(&[a], a.label.into());
-                }
-            }
-            if archive_offered(std::slice::from_ref(id), ctx) {
-                chip(&[&act::ARCHIVE], act::ARCHIVE.label.into());
-            }
+        Some(LensRow::Object(_)) if session.is_none() => {
+            chip(&[&act::ROW_OPEN], act::ROW_OPEN.label.into());
         }
-        (Some(LensRow::Object(_)), _) => chip(&[&act::ROW_OPEN], act::ROW_OPEN.label.into()),
+        Some(_) if reach.is_some_and(|r| offered(&act::ROW_OPEN, r)) => {
+            chip(&[&act::ROW_OPEN], act::ROW_OPEN.label.into());
+        }
         _ => {}
     }
+    // 2. The filter, always in sight (§9.1).
     chip(&[&act::FILTER], act::FILTER.label.into());
+    // 3. The keys of the row by its `reach`, only those offered on it.
+    let on = |a: &StageAction| row.is_some_and(|r| offered_on_row(a, r));
+    if let Some(id) = session {
+        for a in [&act::GO_TYPE, &act::TERMINAL_VIEW] {
+            if reach.is_some_and(|r| offered(a, r)) {
+                chip(&[a], a.label.into());
+            }
+        }
+        for (a, _) in BULK {
+            if !answer::queue_order(a, id, ctx).is_empty() {
+                chip(&[a], a.label.into());
+            }
+        }
+    }
+    let ids = row.map(row_sessions).unwrap_or_default();
+    if on(&act::ARCHIVE) && archive_offered(&ids, ctx) {
+        chip(&[&act::ARCHIVE], act::ARCHIVE.label.into());
+    }
+    if !ids.is_empty() && !matches!(row, Some(LensRow::More { .. })) {
+        chip(&[&act::MARK], act::MARK.label.into());
+    }
+    // 4. `[` `]` in a list with group heads; `h` `l` on a row that folds.
+    if b.rows.iter().any(|r| matches!(r, LensRow::Head { .. })) {
+        chip(&[&act::GROUP_PREV, &act::GROUP_NEXT], "group".into());
+    }
+    match row {
+        Some(LensRow::Title { .. } | LensRow::Fold { .. } | LensRow::Parent { .. }) => {
+            chip(&[&act::FOLD, &act::UNFOLD], act::FOLD.label.into());
+        }
+        Some(LensRow::Member { .. }) => chip(&[&act::FOLD], act::FOLD.label.into()),
+        Some(LensRow::More { .. }) => chip(&[&act::UNFOLD], act::UNFOLD.label.into()),
+        _ => {}
+    }
+    // 5. All actions and the menu.
+    chip(&[&act::ALL_ACTIONS], String::new());
+    chip(&[&act::MENU], String::new());
     out
 }
 
@@ -2389,6 +2585,20 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
     let (offset, p) = paging(st, lens);
     let win = view::lens_window(&b.lines, offset, p.height, p.cols);
     let selected = selected_at(st, lens, &b.rows);
+    let continued = (win.continued.iter())
+        .map(|h| match h.map(|i| &b.rows[i]) {
+            Some(LensRow::Head { name }) => Some(name.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut head = head(st, lens, &b, now);
+    if !b.rows.is_empty() {
+        // The page of the offset, of the pages counted from row 0.
+        let page = b.pages.partition_point(|start| *start <= offset).max(1);
+        let (from, to) = (group_digits(offset + 1), group_digits(win.end));
+        head.rows = format!("rows {from}–{to} of {}", group_digits(b.rows.len()));
+        head.page = format!("page {page} of {}", b.pages.len().max(page));
+    }
     let columns = (win.cols.into_iter())
         .map(|col| {
             col.map(|i| LensRowVm {
@@ -2406,7 +2616,7 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
         .and_then(|id| peek_vm(st, lens, ctx, now, id));
     let (lock, confirm) = layers(st, lens, ctx);
     LensVm {
-        head: head(st, lens, &b, now),
+        head,
         filter: LensFilter {
             text: b.filter.clone(),
             open: in_focus && st.stage_vm.layer == Some(Layer::Find),
@@ -2418,6 +2628,7 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
         sort: s.map_or(Sort::default(), |s| s.sort),
         layout: s.map_or(Layout::default(), |s| s.layout),
         columns,
+        continued,
         col_w: p.col_w,
         peek_w: match p.peek {
             Peek::Side(w) => w,

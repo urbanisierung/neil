@@ -73,8 +73,11 @@ discard | discard… | Reject | Destroy | - | way:ShiftConfirm
 open_fix | open the fix | Open | Harmless | - | 
 visit_full_pane | full pane | Look | Harmless | - | 
 visit_back | back to the terminal | Back | Harmless | - | terminal-focus
+group_prev | group head before | Move | Harmless | - | 
+group_next | next group head | Move | Harmless | - | 
 row_down | next row | Next | Harmless | - | repeat:Movement
 row_up | row up | Move | Harmless | - | repeat:Movement
+row_home | first row | Move | Harmless | - | 
 row_end | last row | Move | Harmless | - | 
 fold | fold | Fold | Harmless | - | 
 unfold | unfold | Fold | Harmless | - | 
@@ -1402,10 +1405,13 @@ ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
+[ [Plain] => group_prev | Move | Harmless | - | once
+] [Plain] => group_next | Move | Harmless | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
 up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
 end [Plain] => row_end | Move | Harmless | - | once
 h [Plain] => fold | Fold | Harmless | - | once
 l [Plain] => unfold | Fold | Harmless | - | once
@@ -1466,10 +1472,13 @@ ctrl+n [Ctrl] => group_new | Group | InsideNeil | - | once
 f2 [Plain] => group_rename | Group | InsideNeil | - | once
 alt+j [Alt] => group_down | Group | Harmless | - | once
 alt+k [Alt] => group_up | Group | Harmless | - | once
+[ [Plain] => group_prev | Move | Harmless | - | once
+] [Plain] => group_next | Move | Harmless | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
 up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
 end [Plain] => row_end | Move | Harmless | - | once
 h [Plain] => fold | Fold | Harmless | - | once
 l [Plain] => unfold | Fold | Harmless | - | once
@@ -1529,10 +1538,13 @@ shift+a [ShiftOutside] => approve | Approve | OutsideEffect | - | once
 shift+m [ShiftOutside] => auto_merge | AutoMerge | OutsideEffect | - | once
 ctrl+shift+a [CtrlShift] => approve_all | Approve | OutsideEffect | - | once
 shift+f [ShiftInside] => pr_scope | Scope | Harmless | - | once
+[ [Plain] => group_prev | Move | Harmless | - | once
+] [Plain] => group_next | Move | Harmless | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
 up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
 end [Plain] => row_end | Move | Harmless | - | once
 h [Plain] => fold | Fold | Harmless | - | once
 l [Plain] => unfold | Fold | Harmless | - | once
@@ -1592,6 +1604,7 @@ j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
 up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
 end [Plain] => row_end | Move | Harmless | - | once
 h [Plain] => fold | Fold | Harmless | - | once
 l [Plain] => unfold | Fold | Harmless | - | once
@@ -1647,10 +1660,13 @@ ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
 shift+down [ShiftArrow] => extend_down | Extend | Harmless | - | once
 shift+up [ShiftArrow] => extend_up | Extend | Harmless | - | once
 a [Plain] => archive_marked | Archive | InsideNeil | - | once
+[ [Plain] => group_prev | Move | Harmless | - | once
+] [Plain] => group_next | Move | Harmless | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
 up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
 end [Plain] => row_end | Move | Harmless | - | once
 h [Plain] => fold | Fold | Harmless | - | once
 l [Plain] => unfold | Fold | Harmless | - | once
@@ -1710,10 +1726,13 @@ ctrl+n [Ctrl] => group_new | Group | InsideNeil | - | once
 f2 [Plain] => group_rename | Group | InsideNeil | - | once
 alt+j [Alt] => group_down | Group | Harmless | - | once
 alt+k [Alt] => group_up | Group | Harmless | - | once
+[ [Plain] => group_prev | Move | Harmless | - | once
+] [Plain] => group_next | Move | Harmless | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
 up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
 end [Plain] => row_end | Move | Harmless | - | once
 h [Plain] => fold | Fold | Harmless | - | once
 l [Plain] => unfold | Fold | Harmless | - | once
@@ -1772,10 +1791,13 @@ shift+a [ShiftOutside] => approve | Approve | OutsideEffect | - | once
 shift+m [ShiftOutside] => auto_merge | AutoMerge | OutsideEffect | - | once
 ctrl+shift+a [CtrlShift] => approve_all | Approve | OutsideEffect | - | once
 shift+f [ShiftInside] => pr_scope | Scope | Harmless | - | once
+[ [Plain] => group_prev | Move | Harmless | - | once
+] [Plain] => group_next | Move | Harmless | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
 up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
 end [Plain] => row_end | Move | Harmless | - | once
 h [Plain] => fold | Fold | Harmless | - | once
 l [Plain] => unfold | Fold | Harmless | - | once
@@ -1834,6 +1856,7 @@ j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
 up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
 end [Plain] => row_end | Move | Harmless | - | once
 h [Plain] => fold | Fold | Harmless | - | once
 l [Plain] => unfold | Fold | Harmless | - | once

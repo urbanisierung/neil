@@ -313,6 +313,7 @@ mod tests {
                 summary: "2,000 · 1,760 cloud (cl)".into(),
                 states: vec![(Mark::Blocked, 3), (Mark::Flowing, 40)],
                 right: "cloud 12s ago · age = last event".into(),
+                ..LensHead::default()
             },
             columns: (0..cols)
                 .map(|c| (0..lines).map(|l| row(c * lines + l)).collect())

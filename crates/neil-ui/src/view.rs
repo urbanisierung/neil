@@ -3741,35 +3741,65 @@ pub const LENS_HEAD: u8 = 0x80;
 /// the Sessions lens and its rows), so a column that starts with it has no continued head.
 pub const LENS_FREE: u8 = 0x40;
 
-/// One column from row `start`: the row after it. Greedy; a head stays with its first
-/// row (see [`lens_window`]).
-fn lens_column(lines: &[u8], start: usize, cap: u32) -> usize {
+/// One column from row `start`: the row after it, and the continued head of the column.
+/// Greedy; a head stays with its first row (see [`lens_window`]). `head` is the last
+/// head before `start` on entry and the last head before the returned row on return, so
+/// a walk over many columns looks back once.
+fn lens_column(
+    lines: &[u8],
+    start: usize,
+    cap: u32,
+    head: &mut Option<usize>,
+) -> (usize, Option<usize>) {
     let size = |i: usize| u32::from((lines[i] & !(LENS_HEAD | LENS_FREE)).max(1));
-    let (mut at, mut used) = (start, 0);
-    while at < lines.len() && used < cap {
+    let continued = match lines.get(start) {
+        Some(l) if l & (LENS_HEAD | LENS_FREE) == 0 => *head,
+        _ => None,
+    };
+    // The continued head takes the first line of the column.
+    let (mut at, mut used) = (start, u32::from(continued.is_some()));
+    // A column takes one row at least, so paging always goes on.
+    while at < lines.len() && (used < cap || at == start) {
         let n = size(at);
-        let with = match lines[at] & LENS_HEAD != 0 && at + 1 < lines.len() {
+        let is_head = lines[at] & LENS_HEAD != 0;
+        let with = match is_head && at + 1 < lines.len() {
             true => n + size(at + 1),
             false => n,
         };
         if used + with > cap && at > start {
             break;
         }
+        if is_head {
+            *head = Some(at);
+        }
         used += n;
         at += 1;
     }
-    at
+    (at, continued)
 }
 
 fn lens_cap(height: u32) -> u32 {
     (height / LENS_LINE_PX).max(1)
 }
 
+/// The last head before row `at`, for [`lens_column`].
+fn lens_head_before(lines: &[u8], at: usize) -> Option<usize> {
+    lines[..at.min(lines.len())]
+        .iter()
+        .rposition(|l| l & LENS_HEAD != 0)
+}
+
 /// The row after the page that starts at `offset`. No allocation.
-fn lens_page_end(lines: &[u8], offset: usize, cap: u32, cols: usize) -> usize {
+fn lens_page_end(
+    lines: &[u8],
+    offset: usize,
+    cap: u32,
+    cols: usize,
+    head: &mut Option<usize>,
+) -> usize {
     let mut at = offset.min(lines.len());
     for _ in 0..cols.max(1) {
-        let end = lens_column(lines, at, cap);
+        let (end, _) = lens_column(lines, at, cap, head);
         if end == at {
             break;
         }
@@ -3780,13 +3810,18 @@ fn lens_page_end(lines: &[u8], offset: usize, cap: u32, cols: usize) -> usize {
 
 /// The column flow of a lens (stage-spec §9.1): the list fills column 1 from row `offset`
 /// and continues in the next column, like a newspaper; one paging offset. `lines[i]` is
-/// how many 24 px lines row `i` takes (a row counts as one line at least), with
-/// [`LENS_HEAD`] set on a group head; `height` is the height of a column in px.
+/// how many 24 px lines row `i` takes (one or two; a row counts as one line at least),
+/// with [`LENS_HEAD`] set on a group head and [`LENS_FREE`] on a row of no group;
+/// `height` is the height of a column in px.
 ///
-/// Greedy: a row goes into the column while it fits. A row taller than a column takes a
-/// column for itself, so a page with rows left never is empty and paging by
-/// [`LensWindow::end`] loses no row and draws none twice. The cost is the rows of the
-/// page, not of the list.
+/// Greedy: a row goes into the column while all its lines fit; a row is never cut by a
+/// column end (a line stays empty instead). A row taller than a column takes a column
+/// for itself, so a page with rows left never is empty and paging by [`LensWindow::end`]
+/// loses no row and draws none twice. The cost is the rows of the page, and one look
+/// back for the head of the first row.
+///
+/// A column whose first row is inside a group starts with the head of that group again
+/// ([`LensWindow::continued`]): one line of the column, no row.
 ///
 /// A group head is never the last line of a column while a row follows it: a head that
 /// fits but whose next row does not goes to the next column with that row. Only a head
@@ -3796,22 +3831,56 @@ fn lens_page_end(lines: &[u8], offset: usize, cap: u32, cols: usize) -> usize {
 pub fn lens_window(lines: &[u8], offset: usize, height: u32, cols: usize) -> LensWindow {
     let cap = lens_cap(height);
     let mut at = offset.min(lines.len());
+    let mut head = lens_head_before(lines, at);
     let mut out = Vec::with_capacity(cols.max(1));
+    let mut continued = Vec::with_capacity(cols.max(1));
     for _ in 0..cols.max(1) {
-        let end = lens_column(lines, at, cap);
+        let (end, again) = lens_column(lines, at, cap, &mut head);
         if end == at {
             break;
         }
         out.push(at..end);
+        continued.push(again);
         at = end;
     }
-    // The continued head is made with the rows of two heights (PLAN task 10b.4).
-    let continued = vec![None; out.len()];
     LensWindow {
         cols: out,
         end: at,
         continued,
     }
+}
+
+/// The starts of the pages of a list, counted from row 0 (each starts at the end of the
+/// one before): `page x of y` (§9.3 "Head"). One walk over the list; made with the rows,
+/// never for a frame. An empty list has no page.
+pub fn lens_pages(lines: &[u8], height: u32, cols: usize) -> Vec<usize> {
+    let cap = lens_cap(height);
+    let (mut at, mut head, mut out) = (0, None, vec![]);
+    while at < lines.len() {
+        out.push(at);
+        let end = lens_page_end(lines, at, cap, cols, &mut head);
+        if end == at {
+            break;
+        }
+        at = end;
+    }
+    out
+}
+
+/// Where row `row` is drawn on the page at `offset`: its column and its line in the
+/// column, the continued head counted. `None`: the row is not on that page.
+pub fn lens_place(
+    lines: &[u8],
+    offset: usize,
+    row: usize,
+    height: u32,
+    cols: usize,
+) -> Option<(usize, u32)> {
+    let w = lens_window(lines, offset, height, cols);
+    let col = w.cols.iter().position(|c| c.contains(&row))?;
+    let size = |i: usize| u32::from((lines[i] & !(LENS_HEAD | LENS_FREE)).max(1));
+    let above: u32 = (w.cols[col].start..row).map(size).sum();
+    Some((col, above + u32::from(w.continued[col].is_some())))
 }
 
 /// The start of the page that holds `row`, of the pages counted from row 0 (each starts
@@ -3820,9 +3889,9 @@ pub fn lens_window(lines: &[u8], offset: usize, height: u32, cols: usize) -> Len
 /// the rows before `row`; it is paid on a key, never for a frame.
 pub fn lens_page_start(lines: &[u8], row: usize, height: u32, cols: usize) -> usize {
     let cap = lens_cap(height);
-    let mut at = 0;
+    let (mut at, mut head) = (0, None);
     loop {
-        let end = lens_page_end(lines, at, cap, cols);
+        let end = lens_page_end(lines, at, cap, cols, &mut head);
         if row < end || end >= lines.len() || end == at {
             return at;
         }
@@ -3832,7 +3901,8 @@ pub fn lens_page_start(lines: &[u8], row: usize, height: u32, cols: usize) -> us
 
 /// `PgDn`: the offset of the next page; `offset` itself on the last page.
 pub fn lens_page_next(lines: &[u8], offset: usize, height: u32, cols: usize) -> usize {
-    let end = lens_page_end(lines, offset, lens_cap(height), cols);
+    let mut head = lens_head_before(lines, offset);
+    let end = lens_page_end(lines, offset, lens_cap(height), cols, &mut head);
     if end >= lines.len() {
         return offset;
     }
@@ -3851,7 +3921,8 @@ pub fn lens_page_back(lines: &[u8], offset: usize, height: u32, cols: usize) -> 
 /// not move under a selection in view), else the start of the page of `row`
 /// ([`lens_page_start`]).
 pub fn lens_reveal(lines: &[u8], offset: usize, row: usize, height: u32, cols: usize) -> usize {
-    if offset <= row && row < lens_page_end(lines, offset, lens_cap(height), cols) {
+    let mut head = lens_head_before(lines, offset);
+    if offset <= row && row < lens_page_end(lines, offset, lens_cap(height), cols, &mut head) {
         return offset;
     }
     lens_page_start(lines, row, height, cols)

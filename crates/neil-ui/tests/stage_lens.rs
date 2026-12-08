@@ -944,8 +944,11 @@ fn the_selection_is_always_in_the_window() {
     // Before the window said its room: the page of §9.3.
     assert_eq!(lens::window(h.st(), S).cols.len(), 2);
     // Head, 18 needs-you rows of two lines and the more line are 38 lines: 22 rows in the
-    // first column, 40 in the second.
-    assert_eq!(lens::window(h.st(), S).end, 62);
+    // first column. The second starts inside a group: its first line is the continued
+    // head (§9.1), then 39 rows.
+    let w = lens::window(h.st(), S);
+    assert_eq!((w.cols[0].clone(), w.end), (0..22, 61));
+    assert!(w.continued[0].is_none() && w.continued[1].is_some());
     shown(&h);
     // Two columns of 30 lines.
     lens::set_page(&mut h.fx.state, S, 30 * LENS_LINE_PX, 2);
@@ -2998,4 +3001,108 @@ fn title_row_enter_only_unfolds() {
     let chip = (vm.actions.iter().find(|a| a.keys.contains(&enter))).expect("an Enter chip");
     assert_eq!(chip.label, "show its 4");
     assert_eq!(vm.selected, Some(row));
+}
+
+/// §9.3 "Sort and order": the row under the selection keeps its screen line when rows
+/// above it change. Here a title row above it opens and four member rows come in. And
+/// the keys of the groups (§12.4): `]` and `[` select the first row of the next group
+/// and of the group before, `Home` the first row; the head of §9.3 says the rows of the
+/// page and the page, and a column inside a group names its head again.
+#[test]
+fn the_selected_row_keeps_its_screen_line_and_group_keys_move_by_heads() {
+    use Is::*;
+    use neil_ui::view::lens_place;
+    let names: Vec<String> = (0..60).map(|n| format!("Zed task {n:02}")).collect();
+    let mut of = vec![
+        ("acme/api", "Add the CSV import (12)", Moving),
+        ("acme/api", "Add the CSV import (7)", Moving),
+        ("acme/api", "Add the CSV import", Review),
+        ("acme/api", "Add the CSV import (3)", Quiet),
+        ("acme/api", "Asks", AskHere),
+    ];
+    of.extend(
+        names
+            .iter()
+            .take(40)
+            .map(|t| ("acme/api", t.as_str(), Moving)),
+    );
+    of.extend(
+        names
+            .iter()
+            .skip(40)
+            .map(|t| ("acme/web", t.as_str(), Moving)),
+    );
+    let mut h = H::new(fleet(&of));
+    h.press("alt+s");
+    let (height, cols) = (10 * LENS_LINE_PX, 2);
+    lens::set_page(&mut h.fx.state, S, height, cols);
+    let title = TitleId {
+        group: "api".into(),
+        key: "add the csv import".into(),
+    };
+    let place = |h: &H| {
+        let (rows, sel) = (h.rows(S), h.selected(S));
+        let at = rows.iter().position(|r| r.id() == sel).expect("selected");
+        let offset = seen_state(h).offset;
+        let lines = lens::lines(&rows);
+        (at, lens_place(&lines, offset, at, height, cols))
+    };
+    for steps in [3, 12, 27, 45] {
+        let mut h2 = H::new(fleet(&of));
+        h2.press("alt+s");
+        lens::set_page(&mut h2.fx.state, S, height, cols);
+        let rows = h2.rows(S);
+        let from = (rows.iter())
+            .position(|r| r.id() == Some(RowId::Title(title.clone())))
+            .expect("the title row");
+        let to = (from + 1..rows.len())
+            .filter(|i| rows[*i].id().is_some())
+            .nth(steps)
+            .expect("a row under the title row");
+        select(&mut h2, rows[to].id().unwrap());
+        let (at, was) = place(&h2);
+        assert!(was.is_some(), "{steps}: the selection is on its page");
+        lens_state(&mut h2).open_titles.insert(title.clone());
+        lens::refresh(&mut h2.fx.state);
+        let (now, is) = place(&h2);
+        assert_eq!(now, at + 4, "{steps}: four member rows came in above");
+        assert_eq!(is, was, "{steps}: the row left its screen line");
+    }
+
+    // `]`: the first row of the next group; `[`: the first row of this group, then of the
+    // group before; `Home`: the first row of the list.
+    let rows = h.rows(S);
+    let heads: Vec<usize> = (0..rows.len())
+        .filter(|i| matches!(rows[*i], LensRow::Head { .. }))
+        .collect();
+    assert_eq!(heads.len(), 3, "Needs you, api, web");
+    let first = |g: usize| rows[heads[g] + 1].id();
+    assert_eq!(h.selected(S), first(0));
+    h.press("]");
+    assert_eq!(h.selected(S), first(1));
+    h.press("]");
+    assert_eq!(h.selected(S), first(2));
+    h.press("]");
+    assert_eq!(h.selected(S), first(2), "no group after the last");
+    h.press("j j [");
+    assert_eq!(h.selected(S), first(2), "inside a group: its first row");
+    h.press("[");
+    assert_eq!(h.selected(S), first(1));
+    h.press("end home");
+    assert_eq!(h.selected(S), first(0));
+    assert_eq!(seen_state(&h).offset, 0);
+
+    // The head: the rows of the page and the page. Column 2 is inside a group.
+    let vm = h.vm(S, false);
+    let w = lens::window(h.st(), S);
+    assert_eq!(vm.head.rows, format!("rows 1–{} of {}", w.end, rows.len()));
+    let pages = neil_ui::view::lens_pages(&lens::lines(&rows), height, cols).len();
+    assert_eq!(vm.head.page, format!("page 1 of {pages}"));
+    assert_eq!(vm.continued, [None, Some("api".to_string())]);
+    let drawn: usize = vm.columns.iter().map(Vec::len).sum();
+    assert_eq!(drawn, w.end, "a continued head is no row");
+    h.press("end");
+    let vm = h.vm(S, false);
+    assert_eq!(vm.head.page, format!("page {pages} of {pages}"));
+    assert!(vm.head.rows.ends_with(&format!("{0} of {0}", rows.len())));
 }
