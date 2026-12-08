@@ -1266,8 +1266,9 @@ mod answer_binding_tests {
         h.orch.tick().await;
         assert!(
             !h.session_state(&id).await.unwrap().turn_done,
-            "one idle tick"
+            "idle must hold for IDLE_AFTER"
         );
+        tokio::time::sleep(neil_orchestrator::watchdog::IDLE_AFTER).await;
         h.orch.tick().await;
         assert!(h.session_state(&id).await.unwrap().turn_done);
         // a prompt after the finished turn: waiting on the person, not done
