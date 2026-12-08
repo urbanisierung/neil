@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens). phase 14 other kinds: 326-329, 340-342 (PR, approve confirm, refused, run, config, two Neil items, run-locally confirm; ONLY=stage-other takes only these). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -759,6 +759,7 @@ shot 212-image-view              # a click on a preview opens the large view (ma
 key Escape
 stop
 fi
+if [[ "$ONLY" == stage || "$ONLY" == stage-other ]]; then
 if [[ "$ONLY" == stage ]]; then
 # --- stage layout, phase 1: the Line and the classic center pane (demo data) -----------------
 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
@@ -938,6 +939,45 @@ WSIZE=1024x768 NEIL_DEMO_FLEET=2000 NEIL_LAYOUT=stage launch demo; fit 1024 768;
 park
 key alt+s; sleep 1.0; key j; sleep 2.5
 shot 347-stage-lens-sessions-1024
+stop
+start_x "$W" "$H"
+fi
+# --- stage phase 14: the other queue kinds (spec §6.1, §6.3, §17 rows 8, 9, 16, 17; demo data only) ---
+# ONLY=stage-other takes only these. The queue of the plain demo is: ask, stuck, stuck, run
+# (release-notes), ask, then the PRs 301, 302, 303 and 88; `Down` n times shows the n-th of them (each
+# Down sets the one it leaves at the end). NEIL_DEMO_NEIL=1 puts two Neil items and a config change in front.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+for _ in 1 2 3 4 5; do key Down; done
+shot 326-stage-triage-pr           # PR 301 to approve: ready card, description, first files, checks; `You opened 0 of 23 files.`
+key d; for _ in 1 2 3 4; do key Next; done; key d   # the diff view, four files paged to, back to the evidence
+key shift+a; sleep 1.0
+shot 327-stage-approve-confirm     # the confirm over the pane: pinned to the head, `You opened 4 of 23 files.`, Ctrl+Enter accept
+stop
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+for _ in 1 2 3 4 5 6 7; do key Down; done
+key shift+a; sleep 1.0
+shot 328-stage-approve-refused     # PR 303 (changes requested): `Not approved` card with the gate's reason; nothing was sent
+stop
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+for _ in 1 2 3; do key Down; done
+shot 329-stage-triage-run          # the failed run: steps and output; run facts, sessions started; Shift+R rerun, l log, o
+stop
+NEIL_DEMO_NEIL=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 3.0
+park
+shot 341-stage-two-neil-items      # head `1 of 2 Neil items`, what is wrong, the other Neil item, `10 others wait`, the last-known fleet, the fix
+for _ in 1 2 3 4 5; do key Down; done
+shot 340-stage-triage-config       # the change by Claude: the diff, the keep or discard card; k keep, Shift+X discard..., d diff
+stop
+# 342: a cloud session asks to run a command locally (the handoff demo): Shift+S opens the confirm, the command is pasted, never run.
+SHELL=/bin/bash NEIL_DEMO_CLOUDAPI=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 3.0
+park
+key alt+g; sleep 1.0; key slash; typ "webhook"; key Down; sleep 0.8
+key Return; sleep 2.0
+key shift+s; sleep 1.0
+shot 342-stage-run-locally-confirm # `Open a shell for … with the command pasted? Neil does not run it. The keyboard stays here.`
 stop
 start_x "$W" "$H"
 fi

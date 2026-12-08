@@ -22,6 +22,7 @@ use crate::{
     model::UiState,
     stage::{
         ActKind, Advance, AnswerKey, HANDLED_MAX, HandledAct, LastStage, LensId, StageKind,
+        item_overlay::{ItemOverlay, ItemOverlays},
         queue::{ItemKey, ItemKind},
     },
 };
@@ -292,8 +293,9 @@ pub fn save_if_changed(dir: &Path, last: &mut Prefs, now: Prefs) -> Option<std::
 // ---------------------------------------------------------------------------------------
 
 pub const STAGE_FILE: &str = "ui-stage.toml";
-/// 20 acts of at most ~180 bytes and three short lines; anything larger is not ours.
-pub const STAGE_MAX_BYTES: u64 = 8192;
+/// 20 acts and 64 overlay lines of at most ~190 bytes each, and three short lines;
+/// anything larger is not ours.
+pub const STAGE_MAX_BYTES: u64 = 20480;
 /// An item id longer than this is not written.
 const ID_MAX: usize = 128;
 
@@ -305,7 +307,13 @@ const ID_MAX: usize = 128;
 /// item = "ask 4f2a…"
 /// lens = "queue"
 /// handled = "ask 4f2a… answered:y 1765200000"
+/// over = "pr acme/api#7 pin 9f3c… 1765203600 1765200000"
 /// ```
+///
+/// `over` is one line per item that is no session and has a pin, a mute or a snooze
+/// (`stage::item_overlay`, task 14.5): the key, `pin` or `-`, the muted state as 16 hex
+/// digits or `-`, the end of the snooze or `-`, the time of the last edit. At most
+/// `item_overlay::MAX` lines.
 ///
 /// `handled` is one line per act, the newest first, at most [`HANDLED_MAX`]. An id is
 /// written only when it is made of letters, digits and `- _ . : / # @`, so no line can
@@ -314,6 +322,7 @@ const ID_MAX: usize = 128;
 pub struct StagePrefs {
     pub handled: Vec<HandledAct>,
     pub last_stage: Option<LastStage>,
+    pub items: ItemOverlays,
 }
 
 fn id_ok(id: &str) -> bool {
@@ -366,6 +375,8 @@ fn act_word(a: ActKind) -> String {
         ActKind::Archived => "archived".into(),
         ActKind::Noted => "noted".into(),
         ActKind::Started => "started".into(),
+        ActKind::Kept => "kept".into(),
+        ActKind::Discarded => "discarded".into(),
     }
 }
 
@@ -381,6 +392,8 @@ fn act_of(w: &str) -> Option<ActKind> {
         "archived" => ActKind::Archived,
         "noted" => ActKind::Noted,
         "started" => ActKind::Started,
+        "kept" => ActKind::Kept,
+        "discarded" => ActKind::Discarded,
         w => {
             let n = w.strip_prefix("answered:")?;
             let digit = n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9');
@@ -402,12 +415,15 @@ impl StagePrefs {
         StagePrefs {
             handled: st.stage_vm.handled.clone(),
             last_stage: crate::stage::last_stage(st),
+            items: st.stage.items.clone(),
         }
     }
 
     /// Whether the state holds what `self` holds: nothing to write.
     pub fn is(&self, st: &UiState) -> bool {
-        self.handled == st.stage_vm.handled && self.last_stage == crate::stage::last_stage(st)
+        self.handled == st.stage_vm.handled
+            && self.items == st.stage.items
+            && self.last_stage == crate::stage::last_stage(st)
     }
 
     /// At the start, before anything is on the stage: Handled as it was, and the stage
@@ -415,6 +431,7 @@ impl StagePrefs {
     pub fn apply(self, st: &mut UiState) {
         st.stage_vm.handled = self.handled;
         st.stage_vm.last_stage = self.last_stage;
+        st.stage.items = self.items;
     }
 
     pub fn to_toml(&self) -> String {
@@ -436,10 +453,21 @@ impl StagePrefs {
             let (key, act) = (key_text(&h.key), act_word(h.act));
             s.push_str(&format!("handled = \"{key} {act} {}\"\n", h.at));
         }
+        let time = |t: Option<i64>| t.map_or_else(|| "-".to_string(), |t| t.to_string());
+        for (k, o) in self.items.iter().filter(|(k, o)| id_ok(&k.id) && o.at >= 0) {
+            let pin = if o.pinned { "pin" } else { "-" };
+            let mute = (o.muted).map_or_else(|| "-".to_string(), |m| format!("{m:016x}"));
+            let snooze = time(o.snooze_until.filter(|t| *t >= 0));
+            let key = key_text(k);
+            s.push_str(&format!(
+                "over = \"{key} {pin} {mute} {snooze} {}\"\n",
+                o.at
+            ));
+        }
         s
     }
 
-    /// Strict, like [`Prefs::parse`]: every line is one of the four keys with a value made
+    /// Strict, like [`Prefs::parse`]: every line is one of the five keys with a value made
     /// of the known words, a valid id and a time. Anything else: `None` (→ defaults).
     pub fn parse(s: &str) -> Option<Self> {
         if s.len() as u64 > STAGE_MAX_BYTES {
@@ -478,6 +506,38 @@ impl StagePrefs {
                         act: act_of(act)?,
                         at: at.parse().ok()?,
                     });
+                }
+                ("over", [k, id, pin, mute, snooze, at]) => {
+                    let time = |w: &str| -> Option<i64> {
+                        (!w.is_empty() && w.bytes().all(|b| b.is_ascii_digit()))
+                            .then(|| w.parse().ok())?
+                    };
+                    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+                    let o = ItemOverlay {
+                        pinned: match *pin {
+                            "pin" => true,
+                            "-" => false,
+                            _ => return None,
+                        },
+                        muted: match *mute {
+                            "-" => None,
+                            m if m.len() == 16 && m.bytes().all(hex) => {
+                                Some(u64::from_str_radix(m, 16).ok()?)
+                            }
+                            _ => return None,
+                        },
+                        snooze_until: match *snooze {
+                            "-" => None,
+                            t => Some(time(t)?),
+                        },
+                        at: time(at)?,
+                    };
+                    // One line for an item, with something set, of a kind that is no
+                    // session, and no more than the store holds: else it is not ours.
+                    let key = key_of(k, id)?;
+                    if p.items.get(&key).is_some() || !p.items.put(key, o) {
+                        return None;
+                    }
                 }
                 _ => return None,
             }
@@ -569,6 +629,7 @@ mod tests {
             let p = StagePrefs {
                 handled: handled.clone(),
                 last_stage,
+                items: ItemOverlays::default(),
             };
             let text = p.to_toml();
             assert!((text.len() as u64) < STAGE_MAX_BYTES);
@@ -602,6 +663,7 @@ mod tests {
                 item: Some(ItemKey::new(ItemKind::Ask, "two words")),
                 lens: None,
             }),
+            items: ItemOverlays::default(),
         };
         assert_eq!(p.to_toml(), "stage = \"triage\"\n");
         p.handled = (0..HANDLED_MAX as i64 + 5)
@@ -633,6 +695,81 @@ mod tests {
         assert_eq!(StagePrefs::parse(&line.repeat(HANDLED_MAX + 1)), None);
     }
 
+    /// The overlay of the items that are no session (task 14.5): what is written is read
+    /// back, a full store with a full Handled fits the file, and a line that is not ours
+    /// loads as nothing.
+    #[test]
+    fn stage_prefs_keep_the_item_overlay() {
+        use crate::stage::item_overlay::{ItemEdit, MAX};
+        let mut p = StagePrefs::default();
+        let pr = ItemKey::new(ItemKind::Pr, "acme/api#7");
+        p.items.edit(&pr, ItemEdit::Pin(true), 1_765_200_000);
+        p.items
+            .edit(&pr, ItemEdit::Mute(Some(0x9f3c)), 1_765_200_001);
+        let run = ItemKey::new(ItemKind::Run, "run-1");
+        p.items
+            .edit(&run, ItemEdit::Snooze(Some(1_765_203_600)), 1_765_200_002);
+        let neil = ItemKey::new(ItemKind::Neil, "integration:github");
+        p.items.edit(&neil, ItemEdit::Mute(Some(u64::MAX)), 5);
+        let text = p.to_toml();
+        assert_eq!(
+            text,
+            concat!(
+                "over = \"neil integration:github - ffffffffffffffff - 5\"\n",
+                "over = \"pr acme/api#7 pin 0000000000009f3c - 1765200001\"\n",
+                "over = \"run run-1 - - 1765203600 1765200002\"\n",
+            )
+        );
+        assert_eq!(StagePrefs::parse(&text), Some(p.clone()));
+        // An id that could be text is never written.
+        let odd = ItemKey::new(ItemKind::Config, "two words");
+        p.items.edit(&odd, ItemEdit::Pin(true), 1);
+        assert_eq!(p.to_toml(), text);
+
+        // The largest file: every act and every entry with the longest id.
+        let mut full = StagePrefs::default();
+        for i in 0..MAX {
+            let id = format!("{i:03}{}", "x".repeat(ID_MAX - 3));
+            let key = ItemKey::new(ItemKind::Config, id.as_str());
+            full.items.edit(&key, ItemEdit::Pin(true), i64::MAX);
+            full.items
+                .edit(&key, ItemEdit::Mute(Some(u64::MAX)), i64::MAX);
+            full.items
+                .edit(&key, ItemEdit::Snooze(Some(i64::MAX)), i64::MAX);
+        }
+        full.handled = (0..HANDLED_MAX)
+            .map(|_| {
+                let a = ActKind::Answered(AnswerKey::Option(9));
+                act(ItemKind::Config, &"x".repeat(ID_MAX), a, i64::MAX)
+            })
+            .collect();
+        let text = full.to_toml();
+        assert!((text.len() as u64) < STAGE_MAX_BYTES, "{}", text.len());
+        assert_eq!(StagePrefs::parse(&text), Some(full));
+
+        let line = "over = \"pr a/b#1 pin - - 5\"\n";
+        assert!(StagePrefs::parse(line).is_some());
+        for bad in [
+            "over = \"ask s1 pin - - 5\"\n",
+            "over = \"stuck s1 pin - - 5\"\n",
+            "over = \"pr a/b#1 - - - 5\"\n",
+            "over = \"pr a/b#1 yes - - 5\"\n",
+            "over = \"pr a/b#1 pin 9F3C000000000000 - 5\"\n",
+            "over = \"pr a/b#1 pin 9f3c - 5\"\n",
+            "over = \"pr a/b#1 pin - -7 5\"\n",
+            "over = \"pr a/b#1 pin - - -5\"\n",
+            "over = \"pr a/b#1 pin - -\"\n",
+            "over = \"pr a/b#1 pin - - 5 Will you ship it?\"\n",
+            "over = \"pr a/b#1 pin - - 5\"\nover = \"pr a/b#1 pin - - 6\"\n",
+        ] {
+            assert_eq!(StagePrefs::parse(bad), None, "{bad:?}");
+        }
+        let many: String = (0..=MAX)
+            .map(|i| format!("over = \"run r{i} pin - - 5\"\n"))
+            .collect();
+        assert_eq!(StagePrefs::parse(&many), None, "more than the store holds");
+    }
+
     /// The file: its own name beside the view preferences, written whole, loaded as
     /// nothing when it is missing or not ours; the view preferences are not touched.
     #[test]
@@ -648,6 +785,7 @@ mod tests {
                 item: Some(ItemKey::new(ItemKind::Stuck, "s2")),
                 lens: Some(LensId::Queue),
             }),
+            items: ItemOverlays::default(),
         };
         save_stage(&d, &p).unwrap();
         assert_eq!(load_stage(&d), p);
