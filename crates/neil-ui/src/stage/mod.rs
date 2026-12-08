@@ -42,6 +42,18 @@
 //! without an item ([`clear`]; 6.5), `Ctrl+Enter` in a terminal (`StageVm::commit_held`,
 //! `termkeys::stage_route`; 6.6), the `.` list and the why view ([`dot`]: [`dot_rows`],
 //! `StageVm::dot_row`, [`why`]; 6.7) and the fields of `f` and `b` ([`commit`]; 6.7).
+//!
+//! The menu (task 9.2; §9.6) is [`menu`]: the panel with the find field, its map and its
+//! name list (`StageVm::menu`).
+//!
+//! Reading (task 9.2): PLAN names the panel `Mode::Menu`. The stage keeps every key in
+//! this reducer and knows a panel as a [`Layer`], so the menu is `Layer::Menu` with its
+//! state in `StageVm::menu`, and `model::Mode` gets no variant: a second place that says
+//! "the menu is open" could disagree with the layer, and classic's `Mode::Palette` (its
+//! keys in `actions.rs`) stays as it is. In terminal focus the window already hands
+//! `Ctrl+Shift+Space` to this reducer (`termkeys::stage_route`, from the registry); the
+//! panel then takes the keyboard from the terminal and gives it back when it closes
+//! ([`menu`], module doc). The name list is matched with `palette::score`, unchanged.
 pub mod age;
 pub mod answer;
 pub mod clear;
@@ -52,6 +64,9 @@ pub mod handoff;
 pub mod keys;
 pub mod lens;
 pub mod line;
+pub mod menu;
+pub mod old_keys;
+pub mod profile;
 pub mod queue;
 pub mod reach;
 pub mod recover;
@@ -60,8 +75,9 @@ use crate::termkeys::{StageRoute, stage_route};
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
 pub use answer::{Card, CardNote, Dialog, Layer, Sent};
 pub use commit::{confirm_text, open_dialog};
-pub use dot::{Why, note as dot_note, why};
+pub use dot::{Why, closing as dot_closing, note as dot_note, why};
 use keys::{FieldKind, LensKind, ObjectKind, Scope, StageAction, Stray, act};
+pub use menu::{MapGroup, Menu, MenuRow};
 use neil_core::SessionId;
 use queue::{ItemKey, ItemKind};
 pub use recover::{LastStage, last_stage};
@@ -406,6 +422,9 @@ pub enum Notice {
     },
     /// The hand-off (§7.4): never "sent" or "delivered".
     Opened { title: String },
+    /// An old chord that is free in Stage did its new act (§9.7, task 9.4): the old chord
+    /// as written, and the new key in words.
+    OldKey { old: String, new: &'static str },
 }
 
 impl Notice {
@@ -447,6 +466,7 @@ impl Notice {
             Notice::Opened { title } => {
                 format!("opened  {title} on claude.ai · set aside 10 min   Ctrl+Z put back")
             }
+            Notice::OldKey { old, new } => format!("`{old}` is now {new}."),
         }
     }
 }
@@ -514,6 +534,12 @@ pub struct StageVm {
     pub lenses: Vec<(LensId, lens::LensState)>,
     /// `ui.last_stage` as the prefs loaded it (§2.2): what [`start`] restores, once.
     pub last_stage: Option<LastStage>,
+    /// The open menu panel (§9.6): the find field, the name list and the chosen row.
+    /// `Some` exactly while `layer` is [`Layer::Menu`] ([`menu::sync`]).
+    pub menu: Option<Menu>,
+    /// `ui.stage_hints` (§9.7, task 9.4): how many times the notice of each old chord was
+    /// shown. In memory only (see [`old_keys`]).
+    pub old_hints: BTreeMap<&'static str, u8>,
 }
 
 impl StageVm {
@@ -615,6 +641,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             app_changed(st, now_ms);
         }
     }
+    // A layer that something outside a key opened or closed (the pointer, the app).
+    menu::sync(st, ctx);
     // A hold ends by the clock of the event, whatever the event is (`Tick` too).
     if st.stage_vm.hold_until.is_some_and(|t| now_ms >= t) {
         st.stage_vm.hold_until = None;
@@ -631,6 +659,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     // §12.3: `Enter` in the `.` list acts only directly after `Up`, `Down` or a click on a
     // row. Every event but the clock is "the event before" the next one.
     let dot_armed = !matches!(ev, Input::Tick) && std::mem::take(&mut st.stage_vm.dot_armed);
+    // The find field of the menu has the same rule ([`menu`]); one layer is open at a time.
+    let dot_armed = dot_armed || (!matches!(ev, Input::Tick) && menu::take_armed(st));
     if let Input::Click(c) = ev {
         // The pointer is the person: a layer closes, a hand-off is over (F2), and the
         // notice goes (§11: until the next act). A click on a row of the `.` list chooses
@@ -691,10 +721,14 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     });
     // The `.` list opens with no row chosen: a list that closed keeps none.
     let vm = &mut st.stage_vm;
-    if vm.layer != Some(Layer::DotList) && (vm.dot_row.is_some() || vm.dot_armed) {
+    if !matches!(vm.layer, Some(Layer::DotList | Layer::Profile))
+        && (vm.dot_row.is_some() || vm.dot_armed)
+    {
         vm.dot_row = None;
         vm.dot_armed = false;
     }
+    // The menu's state is there exactly while its panel is open.
+    menu::sync(st, ctx);
     out
 }
 
@@ -956,7 +990,8 @@ pub(crate) struct Press<'a> {
     pub sel: Option<AnswerKey>,
     /// The reducer's clock at the key.
     pub now_ms: i64,
-    /// The event before was `Up`, `Down` or a click on a row of the `.` list (§12.3).
+    /// The event before was `Up`, `Down` or a click on a row of the `.` list (§12.3), or
+    /// `Up` or `Down` in the results of the menu's find field.
     pub dot_armed: bool,
 }
 
@@ -1016,6 +1051,14 @@ fn key(
 
 fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
     let action = scope.resolve(k.chord);
+    // `Ctrl+Shift+P` (§12.1, §): every filter off, in a layer and a field too. A view change.
+    if action.is_some_and(|a| *a == act::FILTERS_OFF) {
+        return if k.repeat {
+            vec![]
+        } else {
+            profile::filters_off(st)
+        };
+    }
     // A dialog and an open field have their keys first (task 6.2): the draft, and
     // `Ctrl+Enter`, the only key that commits (T1).
     if let Some(Layer::Dialog(d)) = st.stage_vm.layer
@@ -1030,6 +1073,9 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
         return out;
     }
     let Some(action) = action else {
+        if let Some(out) = old_key(st, scope, k, ctx) {
+            return out;
+        }
         answer::stray(st, scope, k);
         return vec![];
     };
@@ -1038,6 +1084,29 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
         return vec![];
     }
     act_on(st, scope, action, k, ctx)
+}
+
+/// An old chord of the classic layout that the scope leaves free does its new act (§9.7,
+/// task 9.4, [`old_keys`]). The notice names the new key the first [`old_keys::HINTS`]
+/// times for each chord. `None`: the key is no old chord here.
+fn old_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Option<Vec<Cmd>> {
+    if !old_keys::free_in(scope, k.chord) {
+        return None;
+    }
+    let old = old_keys::of(k.chord)?;
+    // A held old chord does its act once; the repeat of a key is not a new one (F5).
+    if k.repeat {
+        return Some(vec![]);
+    }
+    let shown = st.stage_vm.old_hints.entry(old.chord).or_insert(0);
+    if *shown < old_keys::HINTS {
+        *shown += 1;
+        st.stage_vm.notice = Some(Notice::OldKey {
+            old: keys::key_words(k.chord),
+            new: old.now,
+        });
+    }
+    Some(act_on(st, scope, old.action, k, ctx))
 }
 
 /// The action of a key of the scope that has the keyboard, with no layer and no field
@@ -1060,6 +1129,8 @@ fn act_on(
         if k.sel.is_none() {
             esc(st, ctx);
         }
+    } else if *action == act::FILTERS_OFF {
+        return profile::filters_off(st);
     } else if *action == act::UNDO {
         return recover::undo(st, ctx);
     } else if *action == act::CHECK_NOW {
@@ -1111,7 +1182,8 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
 /// A key while a [`Layer`] has the keyboard (a dialog reads its own keys first,
 /// [`commit::dialog_key`]). Phase 5 models a layer as open or closed:
 /// `Esc` closes it, the chord that opened it closes it, another layer's chord and a lens
-/// chord replace it. The `.` list has its rows ([`dot`]): `Up` `Down` choose, `Enter`
+/// chord replace it. The menu reads its keys itself ([`menu::key`]). The `.` list has its
+/// rows ([`dot`]): `Up` `Down` choose, `Enter`
 /// presses the key of a chosen row. Every other key is used up: text for its field, a row
 /// move, an `Enter` on a row that phase 10 gives a meaning. Nothing here answers (I1).
 fn layer_key(
@@ -1124,6 +1196,10 @@ fn layer_key(
     let Some(layer) = st.stage_vm.layer else {
         return vec![];
     };
+    // The menu has a field, a list and its own closers (§9.6).
+    if layer == Layer::Menu {
+        return menu::key(st, action, k, ctx);
+    }
     // `/` in a lens: the filter field of the lens reads its keys.
     if layer == Layer::Find && lens::filter_key(st, action, k) {
         return vec![];
@@ -1144,6 +1220,12 @@ fn layer_key(
     }
     if *action == act::BACK {
         st.stage_vm.layer = None;
+    } else if layer == Layer::Profile && *action == act::DOT_UP {
+        profile::move_row(st, -1);
+    } else if layer == Layer::Profile && *action == act::DOT_DOWN {
+        profile::move_row(st, 1);
+    } else if layer == Layer::Profile && *action == act::DOT_ENTER {
+        return profile::choose(st, k.dot_armed);
     } else if *action == act::DOT_UP {
         dot::move_row(st, -1, ctx);
     } else if *action == act::DOT_DOWN {

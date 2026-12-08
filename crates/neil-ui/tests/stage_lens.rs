@@ -1761,3 +1761,32 @@ fn the_pointer_selects_marks_ranges_and_opens() {
     assert_eq!(h.marks(S).len(), 1);
     assert!(h.vm(S, false).confirm.is_some());
 }
+
+/// `Ctrl+Shift+P` puts the lens filter off with the others, and the stale fold reads
+/// `ui.stale_days` (§9.3).
+#[test]
+fn filters_off_clears_the_lens_filter_and_stale_reads_the_config() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    let all = h.rows(S).len();
+    h.press("/");
+    h.press("c l o u d");
+    h.press("enter");
+    assert_eq!(h.vm(S, false).filter.text, "cloud");
+    assert_ne!(h.rows(S).len(), all);
+    h.press("ctrl+shift+p");
+    assert!(h.vm(S, false).filter.text.is_empty());
+    assert_eq!(h.rows(S).len(), all);
+    let days = h.st().stage.stale_days();
+    let words = |h: &H| -> Vec<String> {
+        (h.page(S, false).iter())
+            .filter(|r| r.title.contains("stale — no event for"))
+            .map(|r| r.title.clone())
+            .collect()
+    };
+    assert!(
+        words(&h)
+            .iter()
+            .all(|w| w.ends_with(&format!("for {days}d")))
+    );
+}

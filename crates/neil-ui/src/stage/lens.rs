@@ -7,7 +7,7 @@
 //! - Sessions lens: by repository, in name order. A head per repository with the five
 //!   state counts; the sessions of it that ask or are stuck are one fold line ("in the
 //!   queue", `l` unfolds); then the others; then the stale ones as one fold
-//!   ([`STALE_DAYS`]). Archived sessions are one group, listed by the filter word
+//!   (`ui.stale_days`, [`super::queue::StageData::stale_days`]). Archived sessions are one group, listed by the filter word
 //!   `archived` only.
 //! - Queue lens: the queue in rank order (phase 11 does the rest).
 //! - Every other lens: no rows yet (phase 11).
@@ -53,8 +53,6 @@
 //! - **`archived`** lists the archived group in the place of the others (the classic
 //!   rail shows the group by a chord that is "approve all" here).
 //! - **`Esc`** in a lens clears the marks first, then a filter, then goes back.
-//! - **`ui.stale_days`** (task 9.5) is not in the config yet: [`STALE_DAYS`] is its
-//!   default.
 //! - **A watched row** has its age from the source that reads it (the head names the
 //!   source and its age) and no last line; no word of a row says how it is read (I19).
 use super::{
@@ -233,10 +231,6 @@ impl Layout {
 /// The filter words of the Sessions lens (§9.3) that narrow by a fact.
 pub const FILTER_WORDS: [&str; 5] = ["cloud", "local", "opened", "here", "archived"];
 
-/// `ui.stale_days` unless set (§2.2): a quiet session with no event for this long is in
-/// the stale fold of its repository.
-pub const STALE_DAYS: i64 = 14;
-
 /// The five states in the order of their counts, with the mark of each (§9.3).
 pub const STATES: [(Bucket, Mark, &str, &str); 5] = [
     (Bucket::Needs, Mark::Blocked, "ask", "asks"),
@@ -267,6 +261,8 @@ pub struct Built {
     queue: Arc<Queue>,
     search: Arc<Index>,
     now: i64,
+    /// `ui.stale_days` the rows were built with.
+    stale_days: u32,
     filter: String,
     sort: Sort,
     unfolded: BTreeSet<String>,
@@ -288,6 +284,7 @@ impl Built {
             && Arc::ptr_eq(&self.queue, &st.stage.queue)
             && Arc::ptr_eq(&self.search, &st.search_idx)
             && self.now == st.rail_now
+            && self.stale_days == st.stage.stale_days()
             && self.filter == s.map_or("", |s| s.filter.text.as_str())
             && self.sort == s.map_or(Sort::default(), |s| s.sort)
             && s.map_or(self.unfolded.is_empty(), |s| s.unfolded == self.unfolded)
@@ -354,6 +351,14 @@ pub fn has_marks(st: &UiState) -> bool {
     lens_in_focus(st)
         .and_then(|l| state(st, l))
         .is_some_and(|s| !s.marks.is_empty())
+}
+
+/// `Ctrl+Shift+P` (§5): the filter of every lens off, the rows made again.
+pub(super) fn filters_off(st: &mut UiState) {
+    for (_, s) in &mut st.stage_vm.lenses {
+        s.filter.clear();
+    }
+    refresh(st);
 }
 
 /// The rows of `lens` (module doc), from the last board read; nothing is read here.
@@ -433,6 +438,7 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         queue: st.stage.queue.clone(),
         search: st.search_idx.clone(),
         now: st.rail_now,
+        stale_days: st.stage.stale_days(),
         filter: filter.into(),
         sort: s.map_or(Sort::default(), |s| s.sort),
         unfolded: s.map_or_else(BTreeSet::new, |s| s.unfolded.clone()),
@@ -457,11 +463,11 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
 }
 
 /// Whether a quiet session is in the stale fold.
-fn stale(f: &Fact, now: i64) -> bool {
+fn stale(f: &Fact, now: i64, days: u32) -> bool {
     f.bucket == Bucket::Quiet
         && !f.pinned
         && f.last_change > 0
-        && now - f.last_change >= STALE_DAYS * 86_400
+        && now - f.last_change >= i64::from(days) * 86_400
 }
 
 /// One pass over the facts, one sort, one pass over the groups.
@@ -510,7 +516,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     });
     // A word that is matched lists its matches: no fold hides one.
     let flat = !q.rest.is_empty() || q.archived;
-    let (now, unfolded) = (b.now, &b.unfolded);
+    let (now, days, unfolded) = (b.now, b.stale_days, &b.unfolded);
     let out = &mut b.rows;
     out.reserve(all.len() + 8);
     let fold = |out: &mut Vec<LensRow>, key: String, ids: Vec<&SessionId>| {
@@ -539,7 +545,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             counts[f.bucket as usize] += 1;
             if queued.contains(id.as_str()) {
                 asks.push(*id);
-            } else if stale(f, now) {
+            } else if stale(f, now, days) {
                 old.push(*id);
             } else {
                 rest.push(*id);
@@ -1353,8 +1359,9 @@ fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
 fn fold_words(key: &str, ids: &[SessionId], st: &UiState) -> String {
     if key.ends_with("/stale") {
         return format!(
-            "{} stale — no event for {STALE_DAYS}d",
-            group_digits(ids.len())
+            "{} stale — no event for {}d",
+            group_digits(ids.len()),
+            st.stage.stale_days()
         );
     }
     let ids: HashSet<&str> = ids.iter().map(SessionId::as_str).collect();

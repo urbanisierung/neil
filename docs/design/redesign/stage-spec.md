@@ -780,7 +780,9 @@ the field empty the panel shows a map.
   closed. The map is a reminder, not a mode. It is generated from the
   registry. The menu scope binds no plain key (I12).
 - A plain character is text for the find field. Typing narrows a list of
-  sessions, pull requests and commands. `Enter` opens the first match.
+  sessions, pull requests and commands. `Enter` acts only on a row chosen
+  with `Up`/`Down` or a click (as in the `.` list); with no row chosen it does
+  nothing (user decision, keeps test `a_layer_takes_the_keyboard_and_esc_closes_it`).
 - Commands without a chord are found by name: "resume session…", "run
   workflow…", "edit config with Claude…", "profile…", "notices",
   "artifacts", "what can I do", "only what I can answer here". A result
@@ -1136,7 +1138,7 @@ Space`. Safe everywhere: `[` `]` `,` `.` `/` `?`.
 | `a⏎` · `A⏎` | confirm; `⏎` closes it | same | PR: `A` confirm, `⏎` closes | same | nothing |
 | `r⏎` · `w⏎` · `e⏎` | lock · view · empty note | check now, then `⏎` after a text key: lock · view · empty note | — | refresh, `⏎` opens the row | nothing |
 | `⏎` · `⏎⏎` | nothing selected: nothing | opens the page: opened, `Ctrl+Z`; the second `⏎` is in the hold | nothing | opens the row; on a watched ask the second `⏎` opens its page | nothing (a hand-off) |
-| `, go⏎` · `ok, go⏎` | `,` opens the menu; ` go` is in the find field; `⏎` opens the first match, or the dialog or confirm of a command · `o` page, `k` lock, `,` is off | the same · lock | the same | the same | nothing |
+| `, go⏎` · `ok, go⏎` | `,` opens the menu; ` go` is in the find field; `⏎` does nothing (no row chosen) · `o` page, `k` lock, `,` is off | the same · lock | the same | the same | nothing |
 | `/y⏎` · `.y⏎` | find in pane: text, `⏎` next match · the action list has no answer key: lock | same | same | filter: text, `⏎` opens the first match | nothing |
 | `é⏎` · `нет⏎` · `да⏎` | stray: lock (K2) | lock | lock | lock | nothing |
 | `y⏎` · `n⏎` · `2⏎` | **sends** (the answer; "Will send" was drawn) | lock | lock | lock | the answer |

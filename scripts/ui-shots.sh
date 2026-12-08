@@ -765,6 +765,32 @@ NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
 park
 shot 300-stage-skeleton
 stop
+# --- stage phase 10: the Sessions lens (spec §9.1, §9.3, §9.4; demo data only) ---------------
+# Each shot has one row selected and its action row drawn. The lens is drawn in the stage pane
+# frame of phase 7: until that frame is in the build, these steps show the skeleton only.
+# Alt+S opens the Sessions lens on its first row that is no head or fold (§9.1); j moves.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+s; sleep 0.8; key j; sleep 0.4   # the peek follows after 120 ms
+shot 313-stage-lens-sessions     # by repository: state counts, ask/stuck fold, where, age, peek
+key space; key shift+Down; key shift+Down; sleep 0.6
+shot 316-stage-lens-marks        # three marked rows; the action row says extend and `.` for 3
+key a; sleep 0.6
+shot 317-stage-lens-archive-confirm  # "Archive 3 sessions in Neil? …" Ctrl+Enter archive · Esc
+key Escape; sleep 0.4; key Escape; sleep 0.4
+fit 760 "$H"; sleep 1.0
+shot 315-stage-lens-sessions-760 # compact: one column, the row's last line above the question
+stop
+# 2,000 synthetic sessions (NEIL_DEMO_FLEET, demo.rs), wide: four columns with the peek.
+WSIZE=1920x1080 NEIL_DEMO_FLEET=2000 NEIL_LAYOUT=stage launch demo; fit 1920 1080; sleep 4.0
+park
+key alt+s; sleep 1.0; key j; sleep 0.4
+shot 314-stage-lens-sessions-2000-1920
+# ASSUMPTION: most of the synthetic fleet is cloud (watched, no terminal); the `cloud` filter
+# word shows the watched rows only: where `cl`, age from the source, no last line (I19).
+key slash; typ "cloud"; key Return; sleep 1.0
+shot 336-stage-lens-mostly-cloud
+stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
 # --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------

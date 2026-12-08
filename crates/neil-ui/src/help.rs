@@ -122,6 +122,26 @@ pub fn sections_for(km: &Keymap, cfg: &Config, st: &crate::model::UiState) -> Ve
     out
 }
 
+/// The first page of the Stage help layer (§9.6, task 9.4): the map of the menu panel, one
+/// section per group (GO, PANES, NEIL), each chord as the screen writes it. Made from the
+/// registry ([`crate::stage::keys::menu_map`]); the classic sections are not touched.
+pub fn stage_first_page() -> Vec<HelpSection> {
+    use crate::stage::keys::{key_words, menu_map};
+    menu_map()
+        .into_iter()
+        .map(|(group, rows)| HelpSection {
+            title: group.into(),
+            hints: rows
+                .into_iter()
+                .map(|(c, a)| Hint {
+                    keys: key_words(&c),
+                    label: a.label.into(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
 /// Sections narrowed to the entries whose key or label contains `query` (case-insensitive).
 pub fn filter(sections: Vec<HelpSection>, query: &str) -> Vec<HelpSection> {
     let q = query.trim().to_lowercase();

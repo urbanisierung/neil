@@ -560,6 +560,7 @@ fn Main() -> Element {
             group_by: crate::rail::GroupBy::of(&h.cfg.rail.group_by),
             ..UiState::default()
         };
+        st.stage.set_limits(&h.cfg.ui);
         if let Some(dir) = h.prefs_dir.as_deref() {
             crate::prefs::load(dir).apply(&mut st);
             // `ui.handled` and `ui.last_stage`: the stage layout only.
@@ -777,6 +778,7 @@ fn Main() -> Element {
                     applied_seen = super::cfg_applied();
                     let mut st = ui.write();
                     st.layout = crate::model::layout_of(&h.cfg);
+                    st.stage.set_limits(&h.cfg.ui);
                     st.profiles = crate::profiles::tags(&h.cfg);
                     st.profile = h.orch.active_profile();
                     if st.toast.is_none() {

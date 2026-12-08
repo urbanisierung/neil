@@ -17,6 +17,7 @@ mod integrations;
 #[allow(dead_code)]
 mod lens;
 mod memory;
+pub mod menu;
 mod organize;
 mod rail;
 mod setup;

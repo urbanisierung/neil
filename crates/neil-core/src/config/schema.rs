@@ -207,6 +207,36 @@ impl Default for Thresholds {
 }
 
 cfg!(
+    /// What the stage layout reads (`[ui]`, stage-spec §2.2).
+    pub struct UiCfg {
+        /// A session this many days old is in the stale fold of the Sessions lens.
+        #[serde(default = "d_stale_days")]
+        pub stale_days: u32,
+        /// A running cloud session with no event for this many hours is stuck.
+        #[serde(default = "d_stuck_after_h")]
+        pub stuck_after_h: u32,
+    }
+);
+/// `ui.stale_days` unless set.
+pub const DEFAULT_STALE_DAYS: u32 = 14;
+/// `ui.stuck_after_h` unless set.
+pub const DEFAULT_STUCK_AFTER_H: u32 = 2;
+fn d_stale_days() -> u32 {
+    DEFAULT_STALE_DAYS
+}
+fn d_stuck_after_h() -> u32 {
+    DEFAULT_STUCK_AFTER_H
+}
+impl Default for UiCfg {
+    fn default() -> Self {
+        Self {
+            stale_days: DEFAULT_STALE_DAYS,
+            stuck_after_h: DEFAULT_STUCK_AFTER_H,
+        }
+    }
+}
+
+cfg!(
     pub struct OverlayCfg {
         #[serde(default = "d_overlay")]
         pub allow: Vec<String>,
@@ -856,6 +886,8 @@ pub struct Config {
     pub light: LightCfg,
     /// Timers and limits for watching sessions (`[thresholds]`).
     pub thresholds: Thresholds,
+    /// What the stage layout reads (`[ui]`).
+    pub ui: UiCfg,
     /// Personal marks on sessions (`[overlay]`).
     pub overlay: OverlayCfg,
     /// Instructions added to sessions (`[prompts]`).
