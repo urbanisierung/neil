@@ -725,7 +725,11 @@ pub fn layout(s: &Src, mark: Option<Mark>, title: &str) -> Layout {
     let scope = super::pane_scope(s.st, s.pane, s.ctx);
     let chips = object_chips(s.st, s.pane, scope, s.ctx);
 
-    let strip = strip(s, &read, &chips, title);
+    // §8.2: a strip chip resolves to an enabled command in the scope that has the
+    // keyboard. With the pane locked, or a confirm, a field or a layer over it, the keys
+    // of the object do not act, so the strip draws none of them.
+    let keys_here = super::scope(s.st, s.ctx) == scope;
+    let strip = strip(s, &read, if keys_here { &chips } else { &[] }, title);
     let state = state_block(s, mark);
 
     let rows = activity::session_rows(s.st, s.view, s.src);

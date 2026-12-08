@@ -78,6 +78,9 @@ pub mod queue;
 pub mod reach;
 pub mod recover;
 pub mod repeat;
+/// The strip of a session pane in Focus (PLAN phase 12; §8.2): what it names, the hold on
+/// its chords after a rename.
+pub mod strip;
 pub mod title_key;
 pub mod verdict;
 /// The watch pane: Focus on a watched session (PLAN task 8.6; §7.3): strip, state block, the
@@ -682,6 +685,8 @@ pub struct StageVm {
     /// `ui.stage_hints` (§9.7, task 9.4): how many times the notice of each old chord was
     /// shown. In memory only (see [`old_keys`]).
     pub old_hints: BTreeMap<&'static str, u8>,
+    /// What the strip names and the hold on its chords (§8.2; [`strip`]).
+    pub strip: strip::StripState,
 }
 
 impl StageVm {
@@ -692,6 +697,11 @@ impl StageVm {
 
     fn pane_mut(&mut self) -> Option<&mut Pane> {
         self.panes.get_mut(self.focus)
+    }
+
+    /// The pane of the open visit (§8.3). Task 12.5 adds the short pane.
+    pub fn visit(&self) -> Option<&Pane> {
+        self.panes.iter().find(|p| p.visit)
     }
 
     /// The stage as a step of the way back.
@@ -856,6 +866,7 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
     commit::attach_settle(st);
     answer::forget_left(st, ctx);
     recover::still_handled(st, ctx);
+    strip::sync(st, now_ms);
     // §12.3: `Enter` in the `.` list acts only directly after `Up`, `Down` or a click on a
     // row. Every event but the clock is "the event before" the next one.
     let dot_armed = !matches!(ev, Input::Tick) && std::mem::take(&mut st.stage_vm.dot_armed);

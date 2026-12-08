@@ -9959,3 +9959,471 @@ fn new_session_dialog_starts_with_its_fields() {
         assert_eq!(spawns(&h).len(), 1, "started twice");
     }
 }
+
+// =======================================================================================
+// Task 12.1: the strip (§8.2, §12.2, R6). I6 (strip rename); no chip that goes to the PTY
+// =======================================================================================
+
+use neil_ui::stage::{pane::StageScreen, strip};
+
+/// A working hosted session and two hosted sessions that will ask (the yes / no ask is
+/// the older one).
+const STRIP_FLEET: &[usize] = &[MOVING, ASK_YES_NO, ASK_NUMBERED];
+
+/// Fixture session `i` stops asking: it was answered in its own terminal or elsewhere,
+/// and works again. A board read and one event of the clock follow, as in the app.
+fn answered_elsewhere(h: &mut Harness, i: usize) {
+    let (at, from, now) = (h.at(i), h.at(MOVING), h.now_ms / 1000);
+    let facts = h.fx.views[from].facts.clone();
+    let v = &mut h.fx.views[at];
+    v.facts.state = facts.state;
+    v.facts.light = facts.light;
+    v.attention.clear();
+    v.last_change = now;
+    h.fx.state.inbox_waits.remove(&fid(i));
+    board_read(h);
+    h.feed(&[Key::Advance(0)]);
+}
+
+/// Fixture session `i` asks (again): its view as the fixture made it, waiting since now.
+fn ask_arrives(h: &mut Harness, i: usize, asking: &neil_board::SessionView) {
+    let (at, now) = (h.at(i), h.now_ms / 1000);
+    h.fx.views[at] = asking.clone();
+    h.fx.state.inbox_waits.insert(fid(i), now);
+    board_read(h);
+    h.feed(&[Key::Advance(0)]);
+}
+
+/// A Focus stage on the working hosted session, with nothing in the queue: the two other
+/// sessions do not ask yet (their asking views are returned). `in_terminal`: its terminal
+/// has the keyboard, by `Alt+Enter`.
+///
+/// The stage is made a Focus stage as a session opened from a lens makes it; the panes of
+/// task 12.2 add more ways.
+fn strip_stage(in_terminal: bool) -> (Harness, [neil_board::SessionView; 2]) {
+    let mut h = Harness::new(Layout::Stage, part(false, STRIP_FLEET, (0, 0, 0)));
+    let asking = [ASK_YES_NO, ASK_NUMBERED].map(|i| h.fx.views[h.at(i)].clone());
+    for i in [ASK_YES_NO, ASK_NUMBERED] {
+        answered_elsewhere(&mut h, i);
+    }
+    assert!(queued(&h).is_empty(), "nothing waits: {:?}", queued(&h));
+    h.feed(&[Key::Click(Click::Row(fid(MOVING)))]);
+    let vm = &mut h.fx.state.stage_vm;
+    vm.kind = StageKind::Focus;
+    vm.panes = vec![Pane::new(ObjectRef::Session(fid(MOVING)), StageKind::Focus)];
+    vm.back.clear();
+    if in_terminal {
+        h.press("Alt+Enter");
+        assert_eq!(h.term_focus(), Some(&fid(MOVING)), "Alt+Enter gives it");
+    }
+    assert!(h.cmds.is_empty() && h.pty.is_empty(), "{:?}", h.cmds);
+    (h, asking)
+}
+
+/// [`strip_stage`] after both asks arrived, the yes / no ask first.
+fn strip_two_asks(in_terminal: bool) -> Harness {
+    let (mut h, asking) = strip_stage(in_terminal);
+    ask_arrives(&mut h, ASK_YES_NO, &asking[0]);
+    h.feed(&[Key::Advance(5_000)]);
+    ask_arrives(&mut h, ASK_NUMBERED, &asking[1]);
+    assert_eq!(queued(&h).len(), 2, "both wait: {:?}", queued(&h));
+    assert_eq!(
+        on_stage(&h),
+        Some(fid(MOVING)),
+        "the pane keeps its session"
+    );
+    h
+}
+
+/// The strip of the pane in focus as it is drawn (`PaneVm::strip`).
+fn strip_of(h: &Harness) -> Option<neil_ui::stage::watch_pane::StripVm> {
+    let now = h.now_ms / 1000;
+    match h.read(|st, ctx| neil_ui::stage::pane::screen(st, ctx, 1440.0, now)) {
+        Some(StageScreen::Pane(p)) => p.strip,
+        _ => None,
+    }
+}
+
+fn strip_named(h: &Harness) -> Option<ItemKey> {
+    h.fx.state.stage_vm.strip.named.clone()
+}
+
+fn strip_held(h: &Harness) -> bool {
+    strip::chords_held(&h.fx.state, h.now_ms)
+}
+
+/// The session of the open visit (§8.3).
+fn visit_of(h: &Harness) -> Option<SessionId> {
+    match h.fx.state.stage_vm.visit().map(|p| &p.object) {
+        Some(ObjectRef::Session(id)) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+/// I6, third part (§8.2, §11 "Hold on the strip's chords after the strip renamed its
+/// item", R6): when the strip changes the item it names by itself, `Ctrl+Shift+N` is
+/// dropped for 0.8 s of the reducer's clock, in terminal focus and with the keys at Neil.
+/// A dropped chord is not queued, goes nowhere (not to the PTY either) and does not
+/// restart the hold. The strip shows `changed` until the next key, never until a time.
+///
+/// What is no rename and holds nothing: the first item the strip names, a second arrival
+/// behind it, and the next item after the person's own `Ctrl+Shift+N`.
+/// `Ctrl+Shift+L` is [`strip_rename_holds_look_too`] (it needs the visits of 12.5).
+#[test]
+#[ignore = "phase 12.3: the strip names an item, Ctrl+Shift+N, the hold after a rename"]
+fn strip_rename_holds_its_chords() {
+    let (a, b) = (
+        answer::ask_key(&fid(ASK_YES_NO)),
+        answer::ask_key(&fid(ASK_NUMBERED)),
+    );
+    let put_off = |h: &Harness| h.fx.state.stage.put_off.clone();
+    let changed = |h: &Harness| h.fx.state.stage_vm.strip.changed.clone();
+    for in_terminal in [true, false] {
+        let what = if in_terminal {
+            "terminal focus"
+        } else {
+            "keys with Neil"
+        };
+        // Nothing waits: the strip names nothing and the chord does nothing (§12.2).
+        let (mut h, asking) = strip_stage(in_terminal);
+        assert_eq!(strip_named(&h), None, "{what}");
+        h.press("Ctrl+Shift+N");
+        assert!(put_off(&h).is_empty() && h.cmds.is_empty(), "{what}");
+        // The first arrival is named. No rename: nothing is held.
+        ask_arrives(&mut h, ASK_YES_NO, &asking[0]);
+        assert_eq!(strip_named(&h), Some(a.clone()), "{what}");
+        assert_eq!(changed(&h), None, "{what}: the first item is no rename");
+        assert!(!strip_held(&h), "{what}: the first item holds nothing");
+        // A second arrival: the strip keeps naming the older one.
+        let mut h = strip_two_asks(in_terminal);
+        assert_eq!(strip_named(&h), Some(a.clone()), "{what}");
+        assert_eq!(changed(&h), None, "{what}");
+        assert!(!strip_held(&h), "{what}");
+        // The person's own `Ctrl+Shift+N`: the item is put off at once, the strip names
+        // the next arrival, and that is no rename either: the next press acts.
+        h.press("Ctrl+Shift+N");
+        assert_eq!(put_off(&h), std::slice::from_ref(&a), "{what}");
+        assert_eq!(strip_named(&h), Some(b.clone()), "{what}");
+        assert_eq!(changed(&h), None, "{what}: my own act is no rename");
+        assert!(!strip_held(&h), "{what}");
+        h.press("Ctrl+Shift+N");
+        assert_eq!(put_off(&h), [a.clone(), b.clone()], "{what}");
+        assert_eq!(queued(&h).len(), 2, "{what}: put off is still in the queue");
+        assert_eq!(on_stage(&h), Some(fid(MOVING)), "{what}: the pane stays");
+        assert_eq!(h.term_focus().is_some(), in_terminal, "{what}");
+
+        // The rename: the item the strip names is answered elsewhere while another one
+        // waits. The strip names that one by itself.
+        let renamed = || {
+            let mut h = strip_two_asks(in_terminal);
+            h.feed(&[Key::Advance(3_000)]);
+            answered_elsewhere(&mut h, ASK_YES_NO);
+            let t0 = h.now_ms;
+            assert_eq!(strip_named(&h), Some(b.clone()), "{what}");
+            assert_eq!(changed(&h), Some(a.clone()), "{what}");
+            let until = h.fx.state.stage_vm.strip.held_until;
+            assert_eq!(until, Some(t0 + strip::HOLD_MS), "{what}");
+            assert!(strip_held(&h), "{what}");
+            h
+        };
+        let h = renamed();
+        // It says so, and names the new item.
+        let s = strip_of(&h).unwrap_or_else(|| panic!("{what}: no strip"));
+        assert_eq!(s.title, h.title(ASK_NUMBERED), "{what}");
+        let words = s.label();
+        for w in [
+            "changed:",
+            h.title(ASK_YES_NO).as_str(),
+            "was answered elsewhere",
+            "chords are off for a moment",
+        ] {
+            assert!(words.contains(w), "{what}: {w:?} not in {words:?}");
+        }
+        // It is a hold on the strip's chords only: the stage has none (§11).
+        assert_eq!(h.fx.state.stage_vm.hold_until, None, "{what}");
+
+        // Inside the hold the chord is dropped: at once, and at 799 ms.
+        let mut h = renamed();
+        let pty = h.pty.len();
+        for wait in [0, 799] {
+            h.feed(&[Key::Advance(wait)]);
+            h.press("Ctrl+Shift+N");
+            assert!(put_off(&h).is_empty(), "{what}: acted at +{wait} ms");
+            assert_eq!(strip_named(&h), Some(b.clone()), "{what}: +{wait} ms");
+            h.feed(&[repeat("Ctrl+Shift+N")]);
+            assert!(put_off(&h).is_empty(), "{what}: a repeat event");
+        }
+        assert!(h.cmds.is_empty(), "{what}: {:?}", h.cmds);
+        assert_eq!(h.pty.len(), pty, "{what}: a held chord went to the PTY");
+        assert_eq!(h.term_focus().is_some(), in_terminal, "{what}");
+        // It ends at 800 ms. The dropped presses did not restart it and were not queued.
+        h.feed(&[Key::Advance(1)]);
+        assert!(!strip_held(&h), "{what}: the hold was restarted");
+        assert!(put_off(&h).is_empty(), "{what}: a dropped chord was queued");
+        h.press("Ctrl+Shift+N");
+        assert_eq!(
+            put_off(&h),
+            std::slice::from_ref(&b),
+            "{what}: live at 800 ms"
+        );
+
+        // `changed` stays until the next key: time alone does not end it, a key does.
+        let mut h = renamed();
+        h.feed(&[Key::Advance(800), Key::Advance(60_000)]);
+        assert_eq!(changed(&h), Some(a.clone()), "{what}: time ended it");
+        assert!(!strip_held(&h), "{what}");
+        h.press(if in_terminal { "x" } else { "Down" });
+        assert_eq!(changed(&h), None, "{what}: the next key ends it");
+
+        // Only the strip's two chords are held: Neil's other chords are live.
+        let mut h = renamed();
+        if in_terminal {
+            h.press("Ctrl+Shift+T");
+            assert_eq!(h.term_focus(), None, "{what}: leave is live in the hold");
+        } else {
+            h.press("Alt+S");
+            assert_eq!(h.fx.state.stage_vm.kind, StageKind::Lens, "{what}");
+        }
+    }
+}
+
+/// I6, third part, for `Ctrl+Shift+L` (§8.3): with no rename it opens the item the strip
+/// names as a visit at once; after a rename it is dropped for 0.8 s, so it never opens
+/// the item that took the name while the hand was on its way. Then it opens the item
+/// the strip names now.
+#[test]
+#[ignore = "phase 12.5: visits (Ctrl+Shift+L); stands on the strip of 12.3"]
+fn strip_rename_holds_look_too() {
+    for in_terminal in [true, false] {
+        let what = if in_terminal {
+            "terminal focus"
+        } else {
+            "keys with Neil"
+        };
+        // No rename: the visit opens at once, on the item named.
+        let mut h = strip_two_asks(in_terminal);
+        assert_eq!(visit_of(&h), None, "{what}");
+        h.press("Ctrl+Shift+L");
+        assert_eq!(visit_of(&h), Some(fid(ASK_YES_NO)), "{what}");
+        assert!(
+            h.cmds.is_empty() && h.pty.is_empty(),
+            "{what}: {:?}",
+            h.cmds
+        );
+
+        // After a rename: dropped for 0.8 s.
+        let mut h = strip_two_asks(in_terminal);
+        h.feed(&[Key::Advance(3_000)]);
+        answered_elsewhere(&mut h, ASK_YES_NO);
+        assert!(strip_held(&h), "{what}");
+        let before = stage_shown(&h);
+        for wait in [0, 799] {
+            h.feed(&[Key::Advance(wait)]);
+            h.press("Ctrl+Shift+L");
+            h.feed(&[repeat("Ctrl+Shift+L")]);
+            assert_eq!(visit_of(&h), None, "{what}: a visit at +{wait} ms");
+            assert_eq!(stage_shown(&h), before, "{what}: +{wait} ms");
+            assert_eq!(h.term_focus().is_some(), in_terminal, "{what}");
+        }
+        assert!(
+            h.cmds.is_empty() && h.pty.is_empty(),
+            "{what}: {:?}",
+            h.cmds
+        );
+        h.feed(&[Key::Advance(1)]);
+        assert_eq!(visit_of(&h), None, "{what}: a dropped chord was queued");
+        h.press("Ctrl+Shift+L");
+        assert_eq!(visit_of(&h), Some(fid(ASK_NUMBERED)), "{what}: at 800 ms");
+        // Opening a pane sends nothing and writes nothing.
+        assert!(
+            h.cmds.is_empty() && h.pty.is_empty(),
+            "{what}: {:?}",
+            h.cmds
+        );
+    }
+}
+
+/// Every chip the pane in focus draws while a terminal has the keyboard, with where it is.
+fn terminal_chips(h: &Harness) -> Vec<(&'static str, neil_ui::stage::pane::Chip)> {
+    let now = h.now_ms / 1000;
+    let Some(StageScreen::Pane(p)) =
+        h.read(|st, ctx| neil_ui::stage::pane::screen(st, ctx, 1440.0, now))
+    else {
+        return vec![];
+    };
+    let strip = p.strip.into_iter().flat_map(|s| s.chips);
+    (strip.map(|c| ("the strip", c)))
+        .chain(p.actions.chips.into_iter().map(|c| ("the action row", c)))
+        .collect()
+}
+
+/// §8.2 "In terminal focus the strip draws reserved chords only": the chip is one of
+/// [`strip::TERMINAL_CHIPS`], its chord is Neil's before the key is encoded (§12.2), it
+/// resolves to the chip's action in the terminal scope, and it is not dim.
+fn assert_reserved(what: &str, c: &neil_ui::stage::pane::Chip) {
+    assert!(!c.chords.is_empty(), "{what}: a chip with no key");
+    assert!(
+        strip::TERMINAL_CHIPS.iter().any(|a| a.name == c.action),
+        "{what}: {} ({}) is no chip of terminal focus",
+        c.cap,
+        c.action
+    );
+    assert!(!c.inert, "{what}: {} is dim", c.cap);
+    for chord in &c.chords {
+        assert_eq!(
+            stage_route(chord),
+            StageRoute::Neil,
+            "{what}: {} goes to the PTY",
+            c.cap
+        );
+        let a = KScope::Terminal.resolve(chord);
+        assert_eq!(a.map(|a| a.name), Some(c.action), "{what}: {}", c.cap);
+    }
+}
+
+/// "The strip draws no chip that goes to the PTY" (PLAN task 12.1; §8.2, §12.2, registry
+/// test 9 for the strip).
+///
+/// 1. The registry: every action a strip may draw in terminal focus
+///    ([`strip::TERMINAL_CHIPS`]) has a chord there, every chord of it is one of Neil's
+///    reserved chords with an action (not `Ctrl+Enter`, which is held back and has none),
+///    and no text key reaches it.
+/// 2. The reducer: pressed in terminal focus, in the agent tab and in a shell tab, none
+///    of them is written to the PTY.
+/// 3. The view-models that exist today: whatever the pane in focus draws while a terminal
+///    has the keyboard (its strip, and its action row, which stands in for the hosted
+///    strip until 12.3) is such a chip; a strip drawn with the keys at Neil (the watch
+///    pane) draws only keys that resolve to its action in the scope that has the keyboard.
+///
+/// The hosted strip is [`the_hosted_strip_draws_no_chip_that_goes_to_the_pty`].
+#[test]
+fn the_strip_draws_no_chip_that_goes_to_the_pty() {
+    // 1.
+    let mut chords = vec![];
+    for a in strip::TERMINAL_CHIPS {
+        let mine: Vec<&KeyChord> = (KScope::Terminal.bindings().iter())
+            .filter(|b| b.action == Some(a))
+            .map(|b| &b.chord)
+            .collect();
+        assert!(!mine.is_empty(), "{}: no chord in terminal focus", a.name);
+        for c in mine {
+            assert_eq!(stage_route(c), StageRoute::Neil, "{}", a.name);
+            assert!(c.ctrl && c.shift && !c.alt, "{}: {c:?}", a.name);
+            assert!(!skeys::is_text_key(c), "{}", a.name);
+            let chip = neil_ui::stage::pane::chip_of(KScope::Terminal, c);
+            assert_eq!(chip.map(|c| c.action), Some(a.name));
+            chords.push(c.clone());
+        }
+    }
+    assert_eq!(chords.len(), 4, "{chords:?}");
+    assert!(!chords.contains(&kchord("Ctrl+Enter")));
+    assert_eq!(KScope::Terminal.resolve(&kchord("Ctrl+Enter")), None);
+    assert_eq!(
+        neil_ui::stage::pane::chip_of(KScope::Terminal, &kchord("Ctrl+Enter")),
+        None,
+        "the held back chord has no chip"
+    );
+
+    // 2.
+    for shell in [false, true] {
+        for c in &chords {
+            let mut h = in_terminal(shell);
+            let p = press_of(c);
+            h.feed(&[Key::Press(p.clone())]);
+            h.feed(&[Key::Press(Press { repeat: true, ..p })]);
+            assert!(h.pty.is_empty(), "shell {shell}: {c:?} was written");
+        }
+    }
+
+    // 3.
+    let (mut in_term, mut term_chips, mut neil_chips) = (0, 0, 0);
+    for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
+        for focus in [false, true] {
+            for stream in ["", "Alt+Enter", "Alt+T", "t Alt+Enter"] {
+                let what = format!("{sc:?} f2={f2} focus={focus} {stream:?}");
+                let mut h = sc.start(Layout::Stage, f2);
+                if focus {
+                    let id = fid(sc.session().expect("a session scope"));
+                    let vm = &mut h.fx.state.stage_vm;
+                    vm.kind = StageKind::Focus;
+                    vm.panes = vec![Pane::new(ObjectRef::Session(id), StageKind::Focus)];
+                }
+                h.feed(&evs(stream));
+                if h.term_focus().is_some() {
+                    in_term += 1;
+                    assert_eq!(h.kscope(), KScope::Terminal, "{what}");
+                    for (place, c) in terminal_chips(&h) {
+                        term_chips += 1;
+                        assert_reserved(&format!("{what}: {place}"), &c);
+                    }
+                } else if let Some(s) = strip_of(&h) {
+                    let ks = h.kscope();
+                    for c in &s.chips {
+                        neil_chips += 1;
+                        for chord in &c.chords {
+                            let a = ks.resolve(chord).map(|a| a.name);
+                            assert_eq!(a, Some(c.action), "{what}: strip chip {}", c.cap);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        in_term >= 8,
+        "{in_term} streams gave a terminal the keyboard"
+    );
+    assert!(
+        term_chips >= in_term,
+        "{term_chips} chips in terminal focus"
+    );
+    assert!(neil_chips > 0, "no strip drew a chip with the keys at Neil");
+}
+
+/// The same for the strip of a hosted pane (§8.2, the column "Chips, terminal focus"), in
+/// every state the harness reaches: idle, a new ask, a second one behind it, `changed`,
+/// put off, and the commit-chord notice. A new ask draws exactly `Ctrl+Shift+L look` and
+/// `Ctrl+Shift+N not now`; the commit-chord notice draws `Ctrl+Shift+T leave` only.
+#[test]
+#[ignore = "phase 12.3: the strip of a hosted pane"]
+fn the_hosted_strip_draws_no_chip_that_goes_to_the_pty() {
+    let chords = |h: &Harness| -> Vec<KeyChord> {
+        let s = strip_of(h).expect("a hosted pane in Focus has the strip, always");
+        for c in &s.chips {
+            assert_reserved("the hosted strip", c);
+        }
+        s.chips.iter().flat_map(|c| c.chords.clone()).collect()
+    };
+    let two = [kchord("Ctrl+Shift+L"), kchord("Ctrl+Shift+N")];
+    // Idle: the strip is there and has no chip.
+    let (mut h, asking) = strip_stage(true);
+    assert_eq!(chords(&h), []);
+    // A new ask, and a second one behind it.
+    ask_arrives(&mut h, ASK_YES_NO, &asking[0]);
+    assert_eq!(chords(&h), two);
+    let mut h = strip_two_asks(true);
+    assert_eq!(chords(&h), two);
+    // `changed`: the same two.
+    answered_elsewhere(&mut h, ASK_YES_NO);
+    assert!(h.fx.state.stage_vm.strip.changed.is_some());
+    assert_eq!(chords(&h), two);
+    // Put off: the same two.
+    let mut h = strip_two_asks(true);
+    h.press("Ctrl+Shift+N Ctrl+Shift+N");
+    assert_eq!(h.fx.state.stage.put_off.len(), 2);
+    assert_eq!(chords(&h), two);
+    // The commit chord in a terminal: `Ctrl+Shift+T leave`, until the next key.
+    let (mut h, _) = strip_stage(true);
+    h.press("Ctrl+Enter");
+    assert!(h.fx.state.stage_vm.commit_held && h.pty.is_empty());
+    assert_eq!(chords(&h), [kchord("Ctrl+Shift+T")]);
+    // With the keys at Neil a new ask draws the same two, and they resolve there.
+    let h = strip_two_asks(false);
+    let s = strip_of(&h).expect("the strip");
+    let drawn: Vec<KeyChord> = s.chips.iter().flat_map(|c| c.chords.clone()).collect();
+    assert_eq!(drawn, two);
+    for c in &s.chips {
+        let a = h.kscope().resolve(&c.chords[0]).map(|a| a.name);
+        assert_eq!(a, Some(c.action), "{}", c.cap);
+    }
+}
