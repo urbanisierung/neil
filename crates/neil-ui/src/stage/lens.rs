@@ -1502,6 +1502,11 @@ impl LensRowVm {
     pub fn end(&self) -> String {
         format!("{:<2} {:>4}", self.place, self.age)
     }
+
+    /// The label of the row's check box: `marked` says it is ticked (§9.4).
+    pub fn box_label(&self) -> &'static str {
+        if self.marked { "marked" } else { "not marked" }
+    }
 }
 
 /// What a screen reader says of a row: title, state, where, age, `marked` (§16).

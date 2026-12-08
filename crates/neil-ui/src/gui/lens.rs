@@ -222,7 +222,7 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
             );
         }
     };
-    let box_label = if row.marked { "marked" } else { "not marked" };
+    let box_label = row.box_label();
     if row.kind == RowKind::Head {
         let counts = row.counts.unwrap_or_default();
         return rsx! {
@@ -241,12 +241,13 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
     rsx! {
         div { class: "{cls}", role: "treeitem", aria_label: "{label}", onclick: pick, ondoubleclick: open,
             span {
-                class: if row.marked { "check on" } else { "check" },
+                class: if row.marked { "lcheck on" } else { "lcheck" },
                 role: "checkbox",
                 aria_checked: "{row.marked}",
                 aria_label: "{box_label}",
                 onclick: toggle,
                 ondoubleclick: |e: MouseEvent| e.stop_propagation(),
+                if row.marked { "✓" }
             }
             if row.kind == RowKind::Fold {
                 span { class: if row.open { "chev chev-down" } else { "chev chev-right" } }

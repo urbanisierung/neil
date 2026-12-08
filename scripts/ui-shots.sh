@@ -813,6 +813,9 @@ fit 760 "$H"; sleep 1.0
 shot 315-stage-lens-sessions-760 # compact: one column, the row's last line above the question
 stop
 # 2,000 synthetic sessions (NEIL_DEMO_FLEET, demo.rs), wide: four columns with the peek.
+# The Xvfb screen is W x H (1440 x 900): the capture is the root window, so a 1920 window needs
+# a 1920 screen (WSIZE sizes only the window, which the screen then clipped).
+start_x 1920 1080
 WSIZE=1920x1080 NEIL_DEMO_FLEET=2000 NEIL_LAYOUT=stage launch demo; fit 1920 1080; sleep 4.0
 park
 key alt+s; sleep 1.0; key j; sleep 0.4
@@ -822,6 +825,7 @@ shot 314-stage-lens-sessions-2000-1920
 key slash; typ "cloud"; key Return; sleep 1.0
 shot 336-stage-lens-mostly-cloud
 stop
+start_x "$W" "$H"
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
 # --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------
