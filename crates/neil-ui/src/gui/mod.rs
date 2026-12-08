@@ -14,6 +14,7 @@ mod info;
 mod inspector;
 mod integrations;
 mod memory;
+pub mod menu;
 mod organize;
 mod rail;
 mod setup;

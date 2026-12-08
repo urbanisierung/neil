@@ -152,6 +152,34 @@ pub fn chord_text(c: &KeyChord) -> String {
     s
 }
 
+/// The chord as the screen writes it (`Ctrl+Shift+Space`, `Alt+Enter`, `Shift+U`): the
+/// modifiers in the order of the spec, the key with a capital where it is a word.
+pub fn key_words(c: &KeyChord) -> String {
+    let mods = [
+        (c.ctrl, "Ctrl+"),
+        (c.meta, "Super+"),
+        (c.shift, "Shift+"),
+        (c.alt, "Alt+"),
+    ];
+    let mut s: String = mods.iter().filter(|m| m.0).map(|m| m.1).collect();
+    s.push_str(&match c.key.as_str() {
+        " " => "Space".to_string(),
+        "esc" => "Esc".to_string(),
+        "enter" => "Enter".to_string(),
+        "tab" => "Tab".to_string(),
+        "pageup" => "PgUp".to_string(),
+        "pagedown" => "PgDn".to_string(),
+        k if k.chars().count() == 1 => k.to_uppercase(),
+        k => {
+            let mut w = k.chars();
+            w.next()
+                .map(|f| f.to_uppercase().chain(w).collect())
+                .unwrap_or_default()
+        }
+    });
+    s
+}
+
 fn chord(s: &str) -> KeyChord {
     s.parse()
         .unwrap_or_else(|_| panic!("stage key table: bad chord {s:?}"))

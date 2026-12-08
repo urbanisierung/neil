@@ -572,7 +572,7 @@ fn save_note(st: &mut UiState, id: &SessionId, text: String, ctx: &ReduceCtx) ->
 /// A key that is no key of the field or dialog edits the draft: text is typed (F5: a
 /// repeat types too), the editing keys of [`LineEdit`] move and delete. Nothing else
 /// happens, whatever the key (`Stray::Text`).
-fn edit(buf: &mut LineEdit, k: &Press) {
+pub(super) fn edit(buf: &mut LineEdit, k: &Press) {
     let c = k.chord;
     let chorded = c.ctrl || c.alt || c.meta;
     let typed = (k.typed).filter(|t| !t.is_empty() && !t.chars().any(char::is_control));

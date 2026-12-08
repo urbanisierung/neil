@@ -59,7 +59,8 @@ pub enum CardNote {
 }
 
 /// A layer that takes the keyboard (§9): while one is open, no key answers (I1). Phase 5
-/// knows a layer as open or closed; its content comes with phases 6 and 10.
+/// knows a layer as open or closed; its content comes with phases 6, 9 (the menu,
+/// [`super::menu`]) and 10.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     /// `?`, `F1`.
@@ -70,6 +71,8 @@ pub enum Layer {
     Find,
     /// `.`: the list of all actions.
     DotList,
+    /// `Shift+P`: the list of profiles (§9.7, task 9.5).
+    Profile,
     /// A dialog (§9.7), opened by [`super::open_dialog`].
     Dialog(Dialog),
 }
@@ -101,7 +104,7 @@ impl Layer {
             Layer::Help => Scope::Menu,
             Layer::Menu => Scope::FindField,
             Layer::Find => Scope::Field(FieldKind::Filter),
-            Layer::DotList => Scope::DotList,
+            Layer::DotList | Layer::Profile => Scope::DotList,
             // Reading: the registry has no dialog scope yet (`keys.rs`, "Not in this
             // table yet"). A dialog reads its keys like a field whose content leaves
             // Neil: `Enter` stays inside, `Ctrl+Enter` commits, `Esc` closes.
@@ -117,6 +120,7 @@ impl Layer {
             (&act::FIND_IN_PANE, Layer::Find),
             (&act::FILTER, Layer::Find),
             (&act::ALL_ACTIONS, Layer::DotList),
+            (&act::PROFILE, Layer::Profile),
         ]
         .into_iter()
         .find_map(|(l, layer)| (l == a).then_some(layer))

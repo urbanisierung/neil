@@ -205,6 +205,8 @@ pub static FIELDS: &[FieldDoc] = &[
     f("thresholds.context_warn_pct", "Warn when a session's context is this full.", "`80`", L, None, FieldKind::Int { min: 1, max: 100 }),
     f("thresholds.poll_secs", "How often Neil reads each session's screen.", "`5`", A, None, FieldKind::Duration),
     f("thresholds.auto_archive_after_secs", "A finished session leaves the list after this long.", "`3600`", L, None, FieldKind::Duration),
+    f("ui.stale_days", "A session this many days old is in the stale fold of the Sessions lens (stage layout).", "`14`", A, None, FieldKind::Int { min: 1, max: 3_650 }),
+    f("ui.stuck_after_h", "A running cloud session with no event for this many hours is stuck (stage layout).", "`2`", A, None, FieldKind::Int { min: 1, max: 720 }),
     f("light.rank", "Which status colour wins when a group mixes several, worst first.", "red ... grey", A, None, FieldKind::Opaque),
     f("overlay.allow", "Personal marks you may put on a session.", "`pin, mute, note, snooze`", A, None, FieldKind::List(&FieldKind::Text)),
     f("source.id", "Short name of an outside feed Neil reads (pull requests).", "none", L, Some(S::Gh), FieldKind::Text),
