@@ -1,4 +1,4 @@
-//! Bounded history (plan 5.6): a slow background pass deletes old terminal noise of archived
+//! Bounded history (plan 5.6), opt-in via `retention.enabled`: a slow background pass deletes old terminal noise of archived
 //! sessions and caps learnings and summaries. Batches run on a blocking thread, one small
 //! transaction at a time, so the board's reads and the orchestrator's writes never wait long.
 use crate::wire::Wire;
@@ -22,6 +22,9 @@ pub fn spawn(w: &Arc<Wire>, stop: CancellationToken) {
             loop {
                 // Config is read each round: a hot change applies on the next pass.
                 let r = w.orchestrator.cfg().retention.clone();
+                if !r.enabled {
+                    break;
+                }
                 let lim = neil_storage::RetentionLimits {
                     archived_events_keep: r.archived_events_keep,
                     learnings_max: r.learnings_max,

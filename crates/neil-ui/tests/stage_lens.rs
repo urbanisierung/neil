@@ -6202,10 +6202,11 @@ fn a_tall_peek_lists_more_commits_and_files() {
     assert_eq!(c.foot, "4 commits ahead of main");
 }
 
-/// §9.3 "Rows", §21.1 item 6, backlog F7: a title row gives its title the width. In a
-/// column of 640 (1920) or 480 (1440) the cells are short (`× 18`, a mark and its
-/// number), a narrow column loses `+n in Needs you`, the title keeps at least what
-/// "Document the billing export" needs, and a longer one ends with `…`.
+/// §9.3 "Rows", §21.1 item 6, backlog F7: a title row gives its title the width and keeps
+/// the counts as words (`2 review · 4 moving · 12 quiet`, user feedback round 2). A narrow
+/// column makes the total `× n`, then drops quiet, moving, review in that order; `+n in
+/// Needs you` stays. The title keeps at least what "Document the billing export" needs,
+/// and a longer one ends with `…`.
 #[test]
 fn a_title_row_gives_its_title_the_width() {
     use neil_ui::{rail::Mark, view::ellipsize};
@@ -6219,27 +6220,43 @@ fn a_title_row_gives_its_title_the_width() {
             ..LensRowVm::default()
         }]]
     };
-    // Wide: the words stay and the title is whole.
+    // Wide: the words stay, the total is `n sessions` and the title is whole.
     let mut p = page(long);
     lens::title_cells(&mut p, 1000);
     assert_eq!(p[0][0].no_cells, lens::TitleCells::default());
     assert!(p[0][0].cut.is_empty());
+    let words: Vec<_> = (p[0][0].states.iter())
+        .map(|&(m, n)| format!("{n} {}", lens::state_count_word(m, n)))
+        .collect();
+    assert_eq!(words, ["2 review", "4 moving", "12 quiet"]);
     let need = "Document the billing export";
-    for col_w in [640, 560, 480] {
+    // The drop order: (column, total short, review, moving, quiet dropped).
+    for (col_w, short, review, moving, quiet) in [
+        (860, false, false, false, false),
+        (700, true, false, false, true),
+        (640, true, false, true, true),
+        (560, true, true, true, true),
+        (480, true, true, true, true),
+    ] {
         let mut p = page(long);
         lens::title_cells(&mut p, col_w);
         let r = &p[0][0];
+        assert_eq!(
+            (
+                r.no_cells.short,
+                r.no_cells.review,
+                r.no_cells.moving,
+                r.no_cells.quiet
+            ),
+            (short, review, moving, quiet),
+            "{col_w}"
+        );
+        assert!(!r.no_cells.above, "{col_w}: asks and stuck stay");
         let room = lens::title_room(col_w, &r.no_cells);
         assert_eq!(
             ellipsize(need, room as f32, 12.0, true),
             need,
             "{col_w}: {room} px"
-        );
-        assert!(r.no_cells.short, "{col_w}");
-        assert_eq!(
-            r.no_cells.above,
-            col_w < 640,
-            "{col_w}: above is kept from 640"
         );
         assert!(
             r.cut.ends_with('…') && r.cut.len() < long.len(),

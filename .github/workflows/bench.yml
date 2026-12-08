@@ -155,10 +155,13 @@ jobs:
           bad = []
           for k, h in sorted(head.items()):
               b = base.get(k)
-              if b and key.search(k) and h > b * (1 + limit / 100):
-                  bad.append((k, b, h, (h / b - 1) * 100))
-          for k, b, h, p in bad:
-              print(f"REGRESSION {k}: {b:.0f} ns -> {h:.0f} ns (+{p:.0f}%, limit {limit:.0f}%)")
+              # append_event commits one WAL transaction per insert: its time follows the
+              # runner's fsync speed (checkpoints), so it gets a wider limit.
+              lim = max(limit, 60.0) if "append_event" in k else limit
+              if b and key.search(k) and h > b * (1 + lim / 100):
+                  bad.append((k, b, h, (h / b - 1) * 100, lim))
+          for k, b, h, p, lim in bad:
+              print(f"REGRESSION {k}: {b:.0f} ns -> {h:.0f} ns (+{p:.0f}%, limit {lim:.0f}%)")
           sys.exit(1 if bad else 0)
           PY
           python3 gate.py || {

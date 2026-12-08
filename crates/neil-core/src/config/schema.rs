@@ -239,6 +239,9 @@ impl Default for UiCfg {
 cfg!(
     /// How much history Neil keeps (`[retention]`). Live sessions and asks are never cut.
     pub struct RetentionCfg {
+        /// Off unless set: retention deletes history, so an upgrade never removes data by itself.
+        #[serde(default)]
+        pub enabled: bool,
         /// Newest events kept per archived session; older terminal noise is deleted.
         #[serde(default = "d_keep_events")]
         pub archived_events_keep: u32,
@@ -268,6 +271,7 @@ fn d_summaries_max() -> u32 {
 impl Default for RetentionCfg {
     fn default() -> Self {
         Self {
+            enabled: false,
             archived_events_keep: DEFAULT_KEEP_EVENTS,
             learnings_max: DEFAULT_LEARNINGS_MAX,
             summaries_max: DEFAULT_SUMMARIES_MAX,
