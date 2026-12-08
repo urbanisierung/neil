@@ -18,9 +18,7 @@ use neil_rules::{RuleError, Rules, SessionFacts};
 use neil_runner::{
     Answer, GuardError, GuardSource, PtyGuard, Redactor, check_guard, sanitize_line,
 };
-use neil_storage::{
-    Db, ResumeState, SessionFilter, SessionRow, SessionStatus, StorageError, ThreadRow,
-};
+use neil_storage::{Db, ResumeState, SessionRow, SessionStatus, StorageError, ThreadRow};
 use neil_vt::{
     DecisionKind, InputModes, ProbePatterns, Size, VtEngine, decision, render_html_trimmed,
 };
