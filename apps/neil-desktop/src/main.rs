@@ -39,6 +39,7 @@ mod sessions;
 #[cfg(feature = "gui")]
 mod slack_post;
 mod source;
+mod startup;
 mod subscribe;
 #[cfg(feature = "gui")]
 mod summarise;
@@ -76,8 +77,10 @@ fn main() -> ExitCode {
     if let Some(code) = cli::hook_event() {
         return code;
     }
+    startup::span("exec");
     // A Finder/Dock launch has a minimal PATH: re-exec with the login shell's (unix only).
     neil_core::local::import_login_shell_path();
+    startup::span("login-path");
     // SA-33: without an absolute HOME every `~/…` path would resolve against the cwd.
     if cfg!(unix) && !home_is_absolute(std::env::var_os("HOME")) {
         eprintln!("error: HOME is unset or not an absolute path; set it and start Neil again");
@@ -91,6 +94,7 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    startup::span("runtime");
     match rt.block_on(run(Cli::parse())) {
         Ok(code) => code,
         Err(e) => {
@@ -192,6 +196,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
     init_instance(instance.as_deref())?;
     let paths = wire::config_paths(cli.config.as_deref());
     cli.profile = instance_pin(&paths, cli.profile.as_deref()).or(cli.profile);
+    startup::span("config");
     if cli.detached_child {
         detach::become_session_leader();
         prefer_gpu_backend();
@@ -212,6 +217,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             wire::Startup::Safe(_) => scope_dir(wire::safe_data_dir(&paths).dir),
         };
         probe_running(&dir)?;
+        startup::span("preflight");
         let log = if detach {
             detach::log_file(&dir).display().to_string()
         } else {
@@ -1199,8 +1205,10 @@ async fn start_ready(
     source: neil_core::config::Source,
     profile: Option<&str>,
 ) -> Result<Ready> {
+    startup::span("config-load");
     let lock = lock_data_dir(&wire::data_dir(&cfg))?;
     let w = Arc::new(wire::build_wire_cfg(cfg.clone(), profile)?);
+    startup::span("wire");
     // Detection layers: the claude version probe, and claude hooks as wake hints (only
     // here, in the process that holds the data dir's lock).
     w.orchestrator.enable_version_probe();
@@ -1236,12 +1244,15 @@ async fn start_ready(
             }
         });
     }
+    startup::span("watchers");
     source::spawn_all(&w, stop.clone());
     subscribe::spawn_all(&w, stop.clone());
+    startup::span("sources");
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     // Plugins run on their own threads; the orchestrator only ever try_sends to them.
     #[cfg(feature = "plugins")]
     let plugins = plugin::start(&w, stop.clone());
+    startup::span("plugins");
     let profile_name = wire::resolve_profile(&w.cfg, profile)?;
     #[allow(unused_mut)]
     let mut wf_kinds = neil_workflow::Registry::builtin();
@@ -1251,6 +1262,7 @@ async fn start_ready(
     }
     let wf = workflows::Live::new(&w, profile_name, wf_kinds)?;
     wf.spawn_scheduler(stop.clone());
+    startup::span("workflows");
     let r = Ready {
         _lock: lock,
         w,
@@ -1321,6 +1333,7 @@ fn spawn_recover(w: &Arc<wire::Wire>, stop: CancellationToken) {
             }
             wait = (wait * 2).min(Duration::from_secs(30));
         }
+        startup::span("recover");
         sessions::announce(&w);
     });
 }
@@ -1368,7 +1381,9 @@ fn launch_gui(
     paths: &[std::path::PathBuf],
 ) {
     neil_ui::gui::set_hub(wire::start_hub(w).hooks());
-    neil_ui::gui::launch(gui_handle(w, wf, profile, plugins, status, paths));
+    let h = gui_handle(w, wf, profile, plugins, status, paths);
+    startup::span("hub");
+    neil_ui::gui::launch(h);
 }
 
 /// Everything the window draws from, for one wiring (safe or full).

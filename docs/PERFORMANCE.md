@@ -63,6 +63,13 @@ IDLE_SECS=30 RUNS=3 scripts/perf-probe.sh target/release/neil
 render (from process start). `NEIL_PERF_EXIT=1` exits right after. The probe runs each
 start in a fresh, isolated `HOME`/XDG tree, so it reads no real config, database or token.
 
+With `NEIL_PERF=1` every start step also prints `neil-perf span <name> <ms> at <ms>`: the
+time the step took and the time since process start (`exec`, `login-path`, `runtime`,
+`config`, `preflight`, `wire`, `watchers`, `sources`, `plugins`, `workflows`, `hub`, then the
+window's `first-frame`; `recover`, `first-read` and `deferred` come from background tasks).
+`neil demo` prints `demo-seed` and `demo-ready` instead: building its fleet is part of that
+run's number, not of a real start.
+
 Per-thread idle cost (which thread wakes):
 
 ```sh

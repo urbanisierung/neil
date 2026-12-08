@@ -480,3 +480,42 @@ fn doctor_warns_about_ignored_repo_files() {
     assert!(t.contains("w.toml") && t.contains("copy to"), "{t}");
     assert!(t.contains("may not add subscriptions"), "{t}");
 }
+
+/// PLAN 6.1: with the probe's switch every start step reports its time; without it, nothing.
+#[test]
+fn perf_switch_prints_start_spans() {
+    let e = Env::new(true);
+    let run = |perf: bool| {
+        let mut c = Command::cargo_bin("neil").unwrap();
+        c.args(["config", "check"])
+            .current_dir(e.home.path())
+            .env("HOME", e.home.path())
+            .env("PATH", &e.bin)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("NEIL_CONFIG")
+            .env_remove("NEIL_PERF");
+        if perf {
+            c.env("NEIL_PERF", "1");
+        }
+        err(&c.write_stdin("").output().unwrap())
+    };
+    let t = run(true);
+    let spans: Vec<&str> = t
+        .lines()
+        .filter_map(|l| l.strip_prefix("neil-perf span "))
+        .map(|l| l.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(spans, ["exec", "login-path", "runtime", "config"], "{t}");
+    for l in t.lines().filter(|l| l.starts_with("neil-perf span ")) {
+        let f: Vec<&str> = l.split(' ').collect();
+        assert!(f.len() == 6 && f[4] == "at", "{l}");
+        assert!(
+            f[3].parse::<f64>().is_ok() && f[5].parse::<f64>().is_ok(),
+            "{l}"
+        );
+    }
+    assert!(
+        !run(false).contains("neil-perf"),
+        "silent without the switch"
+    );
+}

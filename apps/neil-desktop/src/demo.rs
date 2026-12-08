@@ -2364,6 +2364,8 @@ pub async fn run() -> Result<ExitCode> {
             "{CONFIG}\n[profiles.work]\nlabel = \"Work\"\n\n[profiles.personal]\nlabel = \"Personal\"\nrepos = [\"acme/web\"]\n"
         ),
     )?;
+    // The probe's 2,000-session run goes through here: seeding is not app start-up.
+    crate::startup::span("demo-seed");
     neil_ui::gui::set_hub(
         crate::hub::start_demo(
             w.db.clone(),
@@ -2493,6 +2495,7 @@ pub async fn run() -> Result<ExitCode> {
     let (schedules, schedule) = demo_schedules();
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
+    crate::startup::span("demo-ready");
     neil_ui::gui::launch(neil_ui::gui::GuiHandle {
         cfg: w.cfg.clone(),
         orch: w.orchestrator.clone(),
