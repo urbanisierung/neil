@@ -15,7 +15,16 @@
 //!   `rail::folds`). 5. Archived sessions are one group, listed by the filter word
 //!   `archived` only. A group head counts the sessions of its group, with those listed in
 //!   Needs you and in the stale fold.
-//! - Queue lens: the queue in rank order (phase 11 does the rest).
+//! - Queue lens (§9.2; [`queue_rows`]): the queue in rank order, one line a row
+//!   ([`LensRow::Queued`]: position · kind · title · repo · what it needs · profile ·
+//!   wait · why here), then the head **Handled** and the last acts of `ui.handled`, newest
+//!   first ([`LensRow::Handled`], §6.5 rule 5). `s` sorts by rank, age or kind
+//!   ([`super::queue::QueueSort`]); the position is the place in the queue whatever the
+//!   sort. The filter reads `here`, the kinds (`asks` `stuck` `prs` `runs` `config`
+//!   `neil`) and words of title, repository and profile ([`super::queue::ItemFilter`]);
+//!   Handled is in no filter and in no count. The list is one wide column
+//!   ([`LensState::room`]). No row says what a session asks: its `what it needs` is a
+//!   reason of the fixed list (I10).
 //! - Every other lens: no rows yet (phase 11).
 //!
 //! The rows are made once for a change of their inputs (the facts, the queue, the
@@ -132,13 +141,13 @@
 //! - **A watched row** has its age from the source that reads it (the head names the
 //!   source and its age) and no last line; no word of a row says how it is read (I19).
 use super::{
-    ActKind, Confirm, DotRow, Layer, LensId, ObjectRef, Press, StageAction, act,
+    ActKind, Confirm, DotRow, HandledAct, Layer, LensId, ObjectRef, Press, StageAction, act,
     age::{age_short, age_text},
     answer,
     fit::{self, Peek, StageClass},
     keys::{Scope, chord_text},
     line::group_digits,
-    queue::{ItemKind, Queue},
+    queue::{self, ItemFilter, ItemKind, Queue, QueueSort},
     reach, recover,
     title_key::{KeyTable, NO_KEY},
 };
@@ -237,6 +246,13 @@ pub enum LensRow {
     /// A member row, one line: a session under an open title row or parent row (`of`).
     /// `h` on it closes the row above.
     Member { id: SessionId, of: RowId },
+    /// A row of the Queue lens, one line (§9.2): the item and its place in the queue
+    /// (1-based, rank order, whatever the sort). A session item is a session row for
+    /// marks and bulk acts; a pull request, run, config change or Neil item is not.
+    Queued { object: ObjectRef, pos: usize },
+    /// A row of Handled at the end of the Queue lens, one line (§6.5 rule 5): one act of
+    /// `ui.handled`. It holds no text; its title is read when the row is drawn.
+    Handled(HandledAct),
 }
 
 /// What names a row that can be selected.
@@ -248,6 +264,8 @@ pub enum RowId {
     Title(TitleId),
     /// The more line of Needs you.
     More,
+    /// A row of Handled: the act, its item and its time name it.
+    Handled(HandledAct),
 }
 
 impl RowId {
@@ -257,6 +275,9 @@ impl RowId {
             RowId::Fold(k) => format!("fold:{k}"),
             RowId::Title(t) => format!("title:{}/{}", t.group, t.key),
             RowId::More => "more".into(),
+            RowId::Handled(h) => {
+                format!("handled:{:?}/{}/{:?}/{}", h.key.kind, h.key.id, h.act, h.at)
+            }
             RowId::Object(ObjectRef::Session(id)) => id.as_str().into(),
             RowId::Object(o) => format!("{o:?}"),
         }
@@ -273,6 +294,8 @@ impl LensRow {
             LensRow::Object(o) => Some(RowId::Object(o.clone())),
             LensRow::Title { id, .. } => Some(RowId::Title(id.clone())),
             LensRow::More { .. } => Some(RowId::More),
+            LensRow::Queued { object, .. } => Some(RowId::Object(object.clone())),
+            LensRow::Handled(h) => Some(RowId::Handled(h.clone())),
             LensRow::NeedsYou(id) | LensRow::Parent { id, .. } | LensRow::Member { id, .. } => {
                 Some(RowId::Object(ObjectRef::Session(id.clone())))
             }
@@ -284,6 +307,10 @@ impl LensRow {
     pub fn session(&self) -> Option<&SessionId> {
         match self {
             LensRow::Object(ObjectRef::Session(id))
+            | LensRow::Queued {
+                object: ObjectRef::Session(id),
+                ..
+            }
             | LensRow::NeedsYou(id)
             | LensRow::Parent { id, .. }
             | LensRow::Member { id, .. } => Some(id),
@@ -325,7 +352,7 @@ pub fn needs_budget(lines: u32, cols: usize) -> usize {
 /// Reading: `t` and `Alt+Enter` are not offered on a fold line, the more line and a head
 /// either (they act on one session).
 pub fn offered_on_row(a: &StageAction, row: &LensRow) -> bool {
-    if row.session().is_some() || matches!(row, LensRow::Object(_)) {
+    if row.session().is_some() || matches!(row, LensRow::Object(_) | LensRow::Queued { .. }) {
         return true;
     }
     if a.housekeeping || *a == act::TERMINAL_VIEW || *a == act::GO_TYPE {
@@ -387,6 +414,8 @@ pub struct LensState {
     pub filter: LineEdit,
     /// `s`.
     pub sort: Sort,
+    /// `s` in the Queue lens (§9.2).
+    pub queue_sort: QueueSort,
     /// `v`: only the value; the list draws by it (task 10.4).
     pub layout: Layout,
     /// The rows as last made ([`refresh`]). No state: it never makes two states differ.
@@ -395,15 +424,26 @@ pub struct LensState {
 
 impl LensState {
     /// The page as the layout uses it: the table is one list column over the room of both.
-    pub fn room(&self) -> Page {
-        match self.layout {
-            Layout::Table if self.page.cols > 1 => Page {
-                cols: 1,
-                col_w: self.page.col_w * self.page.cols as u32,
-                ..self.page
-            },
-            _ => self.page,
-        }
+    /// The Queue lens is always that, and its column names take the first line.
+    pub fn room(&self, lens: LensId) -> Page {
+        room_of(lens, self.page, self.layout)
+    }
+}
+
+/// [`LensState::room`] of a measured page and a layout.
+fn room_of(lens: LensId, page: Page, layout: Layout) -> Page {
+    let one = |p: Page| Page {
+        cols: 1,
+        col_w: p.col_w * p.cols as u32,
+        ..p
+    };
+    match (lens, layout) {
+        (LensId::Queue, _) => Page {
+            height: page.height.saturating_sub(LENS_LINE_PX),
+            ..one(page)
+        },
+        (_, Layout::Table) if page.cols > 1 => one(page),
+        _ => page,
     }
 }
 
@@ -510,6 +550,9 @@ pub struct Totals {
     pub local: usize,
     pub states: StateCounts,
     pub shown: usize,
+    /// Queue lens: the items that wait on claude.ai (`answer` is not `here`) and pass
+    /// every word of the filter but `here`: what the `here` filter hides.
+    pub away: usize,
 }
 
 /// The rows of a lens with what they were made from.
@@ -523,6 +566,9 @@ pub struct Built {
     stale_days: u32,
     filter: String,
     sort: Sort,
+    queue_sort: QueueSort,
+    /// The acts of Handled the Queue lens lists (empty for every other lens).
+    handled: Vec<HandledAct>,
     layout: Layout,
     unfolded: BTreeSet<String>,
     open_titles: BTreeSet<TitleId>,
@@ -555,13 +601,15 @@ impl Built {
             && self.stale_days == st.stage.stale_days()
             && self.filter == s.map_or("", |s| s.filter.text.as_str())
             && self.sort == s.map_or(Sort::default(), |s| s.sort)
+            && self.queue_sort == s.map_or(QueueSort::default(), |s| s.queue_sort)
+            && self.handled == handled_of(st, lens)
             && self.layout == layout_in(st, s)
             && s.map_or(self.unfolded.is_empty(), |s| s.unfolded == self.unfolded)
             && s.map_or(self.open_titles.is_empty(), |s| {
                 s.open_titles == self.open_titles
             })
             && self.budget_lifted == s.is_some_and(|s| s.budget_lifted)
-            && self.page == page_lines(s)
+            && self.page == page_lines(lens, s)
             && self.opened.iter().eq(st.stage.opened.keys())
             && self.board == board_sig(st)
     }
@@ -573,8 +621,11 @@ impl Built {
 }
 
 /// The lines of a column and the columns of the page of a lens.
-fn page_lines(s: Option<&LensState>) -> (u32, usize) {
-    let p = s.map_or_else(Page::default, LensState::room);
+fn page_lines(lens: LensId, s: Option<&LensState>) -> (u32, usize) {
+    let p = s.map_or_else(
+        || room_of(lens, Page::default(), Layout::default()),
+        |s| s.room(lens),
+    );
     (p.height / LENS_LINE_PX, p.cols)
 }
 
@@ -832,11 +883,13 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         stale_days: st.stage.stale_days(),
         filter: filter.into(),
         sort: s.map_or(Sort::default(), |s| s.sort),
+        queue_sort: s.map_or(QueueSort::default(), |s| s.queue_sort),
+        handled: handled_of(st, lens).to_vec(),
         layout: layout_in(st, s),
         unfolded: s.map_or_else(BTreeSet::new, |s| s.unfolded.clone()),
         open_titles: s.map_or_else(BTreeSet::new, |s| s.open_titles.clone()),
         budget_lifted: s.is_some_and(|s| s.budget_lifted),
-        page: page_lines(s),
+        page: page_lines(lens, s),
         opened: st.stage.opened.keys().cloned().collect(),
         board: board_sig(st),
         rows: vec![],
@@ -847,17 +900,53 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
     };
     match lens {
         LensId::Sessions => session_rows(st, &q, &mut b),
-        LensId::Queue => {
-            b.rows = (st.stage.queue.items.iter())
-                .filter_map(|i| ObjectRef::of_item(&i.key))
-                .map(LensRow::Object)
-                .collect();
-        }
+        LensId::Queue => queue_rows(st, filter, &mut b),
         _ => {}
     }
     b.lines = lines(&b.rows);
     b.pages = view::lens_pages(&b.lines, b.page.0 * LENS_LINE_PX, b.page.1);
     b
+}
+
+/// The name of the head of Handled at the end of the Queue lens (§6.5 rule 5).
+pub const HANDLED: &str = "Handled";
+
+/// The acts of Handled that the rows of `lens` list: the Queue lens only.
+fn handled_of(st: &UiState, lens: LensId) -> &[HandledAct] {
+    match lens {
+        LensId::Queue => &st.stage_vm.handled,
+        _ => &[],
+    }
+}
+
+/// The rows of the Queue lens (§9.2): the items the filter keeps in the order of the
+/// sort, then Handled. The position is the place in the queue. One pass over the queue;
+/// made on a data change, a key or a filter change, never for a frame.
+fn queue_rows(st: &UiState, filter: &str, b: &mut Built) {
+    let q = &st.stage.queue;
+    let f = ItemFilter::of(filter);
+    b.totals.all = q.items.len();
+    for i in queue::sorted(&q.items, b.queue_sort) {
+        let item = &q.items[i];
+        if !f.keeps_but_here(item) {
+            continue;
+        }
+        b.totals.away += usize::from(!item.here);
+        if !f.keeps(item) {
+            continue;
+        }
+        if let Some(object) = ObjectRef::of_item(&item.key) {
+            b.rows.push(LensRow::Queued { object, pos: i + 1 });
+        }
+    }
+    b.totals.shown = b.rows.len();
+    if !b.handled.is_empty() {
+        b.rows.push(LensRow::Head {
+            name: HANDLED.into(),
+        });
+        let acts = b.handled.clone();
+        b.rows.extend(acts.into_iter().map(LensRow::Handled));
+    }
 }
 
 /// Whether a quiet session is in the stale fold.
@@ -1512,6 +1601,17 @@ pub(super) fn clear_filter(st: &mut UiState) {
 
 /// The filter text changed: the selection starts at the first row of what is left.
 fn filtered(st: &mut UiState, lens: LensId) {
+    // §3: the word `here` in the Queue lens filter is the stage filter.
+    if lens == LensId::Queue {
+        let on = state(st, lens).is_some_and(|s| has_word(&s.filter.text, "here"));
+        if on && !st.stage.here_only {
+            (st.stage.here_only, st.stage.here_by_lens) = (true, true);
+            st.stage.here_dirty = true;
+        } else if !on && st.stage.here_only && st.stage.here_by_lens {
+            (st.stage.here_only, st.stage.here_by_lens) = (false, false);
+            st.stage.here_dirty = true;
+        }
+    }
     let s = state_mut(st, lens);
     s.selected = None;
     s.offset = 0;
@@ -1763,7 +1863,10 @@ pub fn lines(rows: &[LensRow]) -> Vec<u8> {
 }
 
 fn paging(st: &UiState, lens: LensId) -> (usize, Page) {
-    state(st, lens).map_or((0, Page::default()), |s| (s.offset, s.room()))
+    state(st, lens).map_or_else(
+        || (0, room_of(lens, Page::default(), Layout::default())),
+        |s| (s.offset, s.room(lens)),
+    )
 }
 
 /// The page the window measured, whatever the layout makes of it.
@@ -2013,6 +2116,11 @@ pub(super) fn key(
         page(st, lens, is(&act::PAGE_DOWN));
     } else if is(&act::FOLD) || is(&act::UNFOLD) {
         fold(st, lens, row, is(&act::UNFOLD), false);
+    } else if lens == LensId::Queue && is(&act::SORT) {
+        // `s` (§9.2): rank, age, kind. The selected row stays selected; the window follows it.
+        let s = state_mut(st, lens);
+        s.queue_sort = s.queue_sort.next();
+        show(st, lens);
     } else if lens == LensId::Sessions && (is(&act::SORT) || is(&act::LAYOUT)) {
         // `s`, `v` (§9.3). The selected row stays selected; the window follows it.
         let s = state_mut(st, lens);
@@ -2098,8 +2206,23 @@ fn open_row(
         }
         return;
     }
+    // A row of Handled opens its item in the handled state (§6.5 rule 5): `Esc` comes back
+    // to the row. The item is no queue item any more when it was acted on; it opens as the
+    // object it is.
+    if let Some(LensRow::Handled(h)) = &row {
+        if *action == act::ROW_OPEN
+            && let Some(o) = ObjectRef::of_item(&h.key)
+        {
+            let s = state_mut(st, lens);
+            s.selected = Some(RowId::Handled(h.clone()));
+            s.opened = Some(o.clone());
+            super::open(st, o);
+            recover::mark_handled(st, ctx);
+        }
+        return;
+    }
     let o = match row {
-        Some(LensRow::Object(o)) => o,
+        Some(LensRow::Object(o) | LensRow::Queued { object: o, .. }) => o,
         Some(r) => match r.session() {
             Some(id) => ObjectRef::Session(id.clone()),
             None => return,
@@ -2368,7 +2491,12 @@ pub enum RowKind {
     Member,
     /// A subagent of an open parent row: its type and its state word. No session.
     Subagent,
-    /// A row that is no session (Queue lens: a pull request, a run, …).
+    /// A row of the Queue lens (§9.2): position · kind · title · repo · what it needs ·
+    /// profile · wait · why here.
+    Queued,
+    /// A row of Handled (§6.5 rule 5): the act · kind · title · repo · age · what undoes it.
+    Handled,
+    /// A row that is no session (a pull request, a run, … of another lens).
     #[default]
     Other,
 }
@@ -2441,6 +2569,19 @@ pub struct LensRowVm {
     pub rule: bool,
     /// The lines of the row: 2 for a needs-you row, else 1.
     pub lines: u8,
+    /// A Queue row: its place in the queue, `4`.
+    pub pos: String,
+    /// A Queue row, a Handled row: the word of the kind (`ask`, `stuck`, `PR`, `run`,
+    /// `config`, `Neil`), drawn in a box after the mark.
+    pub kind_word: &'static str,
+    /// A Queue row, a Handled row: the repository without its owner (`api`).
+    pub repo: String,
+    /// A Queue row: the profile, when there is more than one.
+    pub profile: String,
+    /// A Queue row: `ask, waited 19h, weight 4×` ([`queue::why_here`]).
+    pub why: String,
+    /// A Handled row: what was done (`sent y`, `snoozed`; [`queue::handled_word`]).
+    pub act: String,
     /// A group head: the five state counts, in the order of [`STATES`].
     pub counts: Option<StateCounts>,
     /// Compact, hosted rows only: the last terminal line above the open question (I10).
@@ -2463,6 +2604,23 @@ pub const TABLE_COLUMNS: [&str; 8] = [
     "reason",
     "where",
     "age",
+];
+
+/// The names of the columns of the Queue lens, left to right (§9.2).
+pub const QUEUE_COLUMNS: [&str; 8] = [
+    "#",
+    "kind",
+    "title",
+    "repo",
+    "what it needs",
+    "profile",
+    "wait",
+    "why here",
+];
+
+/// The words the filter field of the Queue lens names while it is open (§9.2).
+pub const QUEUE_FILTER_WORDS: [&str; 8] = [
+    "here", "asks", "stuck", "prs", "runs", "config", "neil", "is:",
 ];
 
 /// The cells of a row of the table layout after the title (`where` and `age` are the
@@ -2558,8 +2716,10 @@ pub struct LensVm {
     pub sort: Sort,
     pub layout: Layout,
     /// The head line of the table layout: the names of its columns
-    /// ([`TABLE_COLUMNS`]); empty in the other layouts.
+    /// ([`TABLE_COLUMNS`]); empty in the other layouts. The Queue lens: [`QUEUE_COLUMNS`].
     pub table: Vec<&'static str>,
+    /// `table` is the head line of the Queue lens, not of the table layout.
+    pub queue_cols: bool,
     /// The rows of the page, column by column (`view::lens_window`).
     pub columns: Vec<Vec<LensRowVm>>,
     /// Per column, the name of the group whose head is drawn again as its first line,
@@ -2584,7 +2744,8 @@ pub struct LensVm {
     /// The foot of a list with no side peek (§9.3 "Compact and a lens in a pane"): four
     /// lines of the selected row.
     pub foot: Option<FootVm>,
-    /// §17 rows 28 and 29: the list has no row. "No match for “{text}” in 2,015
+    /// §17 rows 28 and 29, and for the Queue lens its own words when no item is kept (the
+    /// rows of Handled may follow): the list has no row. "No match for “{text}” in 2,015
     /// sessions." with a filter (the field keeps the text), "{Lens} is empty." without.
     /// Empty when the list has rows.
     pub empty: String,
@@ -2693,6 +2854,9 @@ pub(super) fn count_word(n: usize, one: &str, many: &str) -> String {
 
 fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
     let title = title(lens);
+    if lens == LensId::Queue {
+        return queue_head(st, b, now);
+    }
     if lens != LensId::Sessions {
         return LensHead {
             title,
@@ -2763,6 +2927,110 @@ fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
         ..LensHead::default()
     }
 }
+
+/// The head of the Queue lens (§9.2, §3.1): `75 waiting · 40 asks · 23 stuck · 9 PRs · 2
+/// runs · 1 config · oldest 2d`. With no filter the count is the queue length, the one
+/// the Line and `n of m` print (I16); with a filter `27 of 75`. The counts are those of
+/// the queue ([`queue::Counts`]), never of the rows. Asks and stuck are buttons.
+fn queue_head(st: &UiState, b: &Built, now: i64) -> LensHead {
+    let q = &*st.stage.queue;
+    let c = &q.counts;
+    let t = &b.totals;
+    let filtered = !b.filter.trim().is_empty();
+    let count = match filtered {
+        true => format!("{} of {}", group_digits(t.shown), group_digits(t.all)),
+        false => group_digits(t.all),
+    };
+    let kinds = [
+        (c.neil, "Neil", "Neil"),
+        (c.prs, "PR", "PRs"),
+        (c.runs, "run", "runs"),
+        (c.config, "config", "config"),
+    ];
+    let places: Vec<String> = (kinds.iter())
+        .filter(|k| k.0 > 0)
+        .map(|(n, one, many)| match *many {
+            "Neil" | "config" => format!("{} {one}", group_digits(*n)),
+            _ => count_word(*n, one, many),
+        })
+        .collect();
+    let buttons: Vec<CountButton> = [
+        (Mark::Blocked, "asks", "ask", c.asks),
+        (Mark::Stuck, "stuck", "stuck", c.stuck),
+    ]
+    .into_iter()
+    .map(|(mark, word, one, n)| {
+        let active = has_word(&b.filter, word);
+        CountButton {
+            word,
+            mark,
+            count: n,
+            text: group_digits(n),
+            active,
+            word_drops: false,
+            label: format!(
+                "{}, filter{}",
+                count_word(n, one, word),
+                if active { " on" } else { "" }
+            ),
+        }
+    })
+    .collect();
+    // The longest wait: `≥` when it is a watched ask's (§3).
+    let oldest = (q.items.iter())
+        .filter(|i| i.since > 0)
+        .min_by_key(|i| i.since)
+        .map(|i| {
+            format!(
+                "oldest {}",
+                super::age::wait_short(i.since, now, i.wait_at_least)
+            )
+        })
+        .filter(|w| !w.ends_with(' '));
+    let cloud = (st.source_as_of.cloud)
+        .filter(|_| q.watched > 0)
+        .map(|at| format!("cloud {} ago", age_text(at, now)));
+    let mut words = vec![format!("{count} waiting")];
+    words.extend(buttons.iter().map(|b| {
+        count_word(
+            b.count,
+            if b.word == "asks" { "ask" } else { "stuck" },
+            b.word,
+        )
+    }));
+    words.extend(places.iter().cloned());
+    words.extend(oldest.clone());
+    LensHead {
+        title: "Queue",
+        summary: words.join(" · "),
+        states: vec![(Mark::Blocked, c.asks), (Mark::Stuck, c.stuck)],
+        right: oldest
+            .into_iter()
+            .chain(cloud)
+            .collect::<Vec<_>>()
+            .join(" · "),
+        order: b.queue_sort.word().into(),
+        field: HeadField {
+            key: "/",
+            placeholder: QUEUE_PLACEHOLDER,
+            value: b.filter.clone(),
+            accent: filtered,
+            open: lens_in_focus(st) == Some(LensId::Queue)
+                && st.stage_vm.layer == Some(Layer::Find),
+            label: match filtered {
+                true => format!("Filter the queue, {count}"),
+                false => "Filter the queue".into(),
+            },
+        },
+        count: format!("{count} waiting"),
+        buttons,
+        places: places.join(" · "),
+        ..LensHead::default()
+    }
+}
+
+/// The dim text of the empty filter field of the Queue lens (§9.1).
+pub const QUEUE_PLACEHOLDER: &str = "filter: title, repo, kind, here";
 
 /// Whether `word` (or `is:word`) is a word of the filter text.
 fn has_word(filter: &str, word: &str) -> bool {
@@ -2869,6 +3137,8 @@ struct RowCx<'a> {
     own_groups: bool,
     /// The queue items of the sessions, by id; made for a page with a needs-you row only.
     items: HashMap<&'a str, &'a super::queue::QueueItem>,
+    /// Seconds east of UTC (`notify.quiet.utc_offset_minutes`), for `returns at`.
+    zone: i32,
 }
 
 impl<'a> RowCx<'a> {
@@ -2902,6 +3172,7 @@ impl<'a> RowCx<'a> {
             profiles: st.profiles.len() > 1 || st.stage.queue.by_profile.len() > 1,
             own_groups: needs && st.all.groups.iter().any(|g| g.user.is_some()),
             items,
+            zone: super::cloud_pane::offset(ctx),
         }
     }
 
@@ -3013,6 +3284,13 @@ impl<'a> RowCx<'a> {
                 .filter(|s| s.1 > 0)
                 .map(|(s, n)| (s.1, n))
                 .collect();
+        } else if name == HANDLED && self.b.lens == LensId::Queue {
+            // §6.5 rule 5: the last 20 acts; in no count; kept over a restart (`ui.handled`).
+            vm.count = group_digits(self.b.handled.len());
+            vm.note = format!(
+                "last {} · not in the count · kept over a restart",
+                crate::stage::HANDLED_MAX
+            );
         } else if name == NEEDS_YOU && self.b.lens == LensId::Sessions {
             // Its sessions: the needs-you rows under it and those behind the more line.
             let (mut n, mut oldest, mut at_least) = (0, i64::MAX, false);
@@ -3111,6 +3389,97 @@ impl<'a> RowCx<'a> {
         }
     }
 
+    /// A row of the Queue lens (§9.2): position · kind · title · repo · what it needs ·
+    /// profile · wait · why here. The reason is of the fixed list (I10); no word of the
+    /// session's question or options is in a row.
+    fn queued(&self, row: &LensRow, object: &ObjectRef, pos: usize) -> LensRowVm {
+        let now = self.now;
+        let item =
+            (self.st.stage.queue.items.get(pos.wrapping_sub(1))).filter(|i| object.is_item(&i.key));
+        let Some(item) = item else {
+            return LensRowVm {
+                kind: RowKind::Queued,
+                id: row.id(),
+                pos: pos.to_string(),
+                lines: 1,
+                ..LensRowVm::default()
+            };
+        };
+        let fact = match object {
+            ObjectRef::Session(id) => self.st.rail.get(id),
+            _ => None,
+        };
+        let session = row.session();
+        LensRowVm {
+            kind: RowKind::Queued,
+            id: row.id(),
+            mark: match item.kind {
+                ItemKind::Ask => Some(Mark::Blocked),
+                ItemKind::Stuck => Some(Mark::Stuck),
+                _ => None,
+            },
+            kind_word: item.kind.word(),
+            pos: pos.to_string(),
+            title: item.title.clone(),
+            repo: short_repo(&item.repo),
+            reason: queue::needs_words(item, fact, now),
+            profile: if self.profiles {
+                item.profile.clone()
+            } else {
+                String::new()
+            },
+            age: super::age::wait_short(item.since, now, item.wait_at_least),
+            why: queue::why_here(item, now),
+            unread: fact.is_some_and(crate::rail::unread),
+            marked: session.is_some_and(|id| self.marked(id)),
+            can_mark: session.is_some(),
+            lines: 1,
+            ..LensRowVm::default()
+        }
+    }
+
+    /// A row of Handled (§6.5 rule 5, §7.4): the act · kind · title · repo · age ago ·
+    /// what undoes it. The title is read here, from the rail or the outside items: the act
+    /// holds no text (I10).
+    fn handled(&self, row: &LensRow, h: &HandledAct) -> LensRowVm {
+        let st = self.st;
+        let id: Option<SessionId> = h
+            .key
+            .kind
+            .session()
+            .then(|| h.key.id.parse().ok())
+            .flatten();
+        let fact = id.as_ref().and_then(|id| st.rail.get(id));
+        let ext = (st.stage.extra.iter()).find(|e| e.kind == h.key.kind && e.id == h.key.id);
+        let (title, repo) = match (fact, ext) {
+            (Some(f), _) => (f.title.clone(), f.repo_full.clone()),
+            (None, Some(e)) => (e.title.clone(), e.repo.clone()),
+            (None, None) => (h.key.id.clone(), String::new()),
+        };
+        let ago = age_short(h.at, self.now);
+        LensRowVm {
+            kind: RowKind::Handled,
+            id: row.id(),
+            act: queue::handled_word(h.act),
+            mark: match h.key.kind {
+                ItemKind::Ask => Some(Mark::Blocked),
+                ItemKind::Stuck => Some(Mark::Stuck),
+                _ => None,
+            },
+            kind_word: h.key.kind.word(),
+            title,
+            repo: short_repo(&repo),
+            age: if ago.is_empty() {
+                ago
+            } else {
+                format!("{ago} ago")
+            },
+            note: queue::handled_note(st, h, self.zone),
+            lines: 1,
+            ..LensRowVm::default()
+        }
+    }
+
     fn row(&self, i: usize) -> LensRowVm {
         let row = &self.b.rows[i];
         let (st, now) = (self.st, self.now);
@@ -3138,6 +3507,8 @@ impl<'a> RowCx<'a> {
                 }
             }
             LensRow::Title { .. } => self.title(row),
+            LensRow::Queued { object, pos } => self.queued(row, object, *pos),
+            LensRow::Handled(h) => self.handled(row, h),
             LensRow::More { ids } => LensRowVm {
                 kind: RowKind::More,
                 id: row.id(),
@@ -3175,6 +3546,11 @@ impl<'a> RowCx<'a> {
             },
         }
     }
+}
+
+/// The name of a repository without its owner: `acme/api` is `api`.
+fn short_repo(full: &str) -> String {
+    full.rsplit_once('/').map_or(full, |r| r.1).into()
 }
 
 /// A subagent of an open parent row as a child line (§9.3 "Children"): its type as the
@@ -3282,6 +3658,27 @@ pub fn row_aria(r: &LensRowVm) -> String {
         }
         RowKind::Needs => v.push(r.sub.clone()),
         RowKind::Subagent => v.push("subagent".into()),
+        RowKind::Queued => {
+            // The mark says asks and stuck; the others say their kind.
+            match r.kind_word {
+                "PR" => v.push("pull request".into()),
+                "run" => v.push("workflow run".into()),
+                "config" => v.push("config change".into()),
+                "Neil" => v.push("Neil item".into()),
+                _ => {}
+            }
+            v.push(format!("position {}", r.pos));
+            v.push(r.reason.clone());
+            if !r.profile.is_empty() {
+                v.push(r.profile.clone());
+            }
+            v.push(r.why.clone());
+        }
+        RowKind::Handled => {
+            v.push(format!("handled, {}", r.act));
+            v.push(r.kind_word.into());
+            v.push(r.note.clone());
+        }
         _ => {}
     }
     if let Some(m) = r.mark {
@@ -3423,16 +3820,23 @@ fn actions(
                 format!("show its {}", group_digits(ids.len())),
             );
         }
-        Some(LensRow::Object(_)) if session.is_none() => {
+        Some(LensRow::Object(_) | LensRow::Queued { .. }) if session.is_none() => {
             chip(&[&act::ROW_OPEN], act::ROW_OPEN.label.into());
+        }
+        // §9.2, §6.5 rule 5: Handled opens one act's item.
+        Some(LensRow::Handled(_)) => {
+            chip(&[&act::ROW_OPEN], "open it".into());
         }
         Some(_) if reach.is_some_and(|r| offered(&act::ROW_OPEN, r)) => {
             chip(&[&act::ROW_OPEN], act::ROW_OPEN.label.into());
         }
         _ => {}
     }
-    // 2. The filter, always in sight (§9.1).
+    // 2. The filter, always in sight (§9.1); the Queue lens also names its sort (§9.2).
     chip(&[&act::FILTER], act::FILTER.label.into());
+    if lens == LensId::Queue {
+        chip(&[&act::SORT], act::SORT.label.into());
+    }
     // 3. The keys of the row by its `reach`, only those offered on it.
     let on = |a: &StageAction| row.is_some_and(|r| offered_on_row(a, r));
     if let Some(id) = session {
@@ -3537,6 +3941,39 @@ pub fn fit_actions(
     acts
 }
 
+/// §17 rows 1, 3 and 28 for the Queue lens: what the list says when it keeps no item (the
+/// rows of Handled may follow it). Never a false all-clear (I17): an empty queue says what
+/// the stage says ([`super::clear::clear_vm`]: nothing hides it and a source was checked,
+/// or what hides it, or what could not be checked); a `here` word that keeps nothing says
+/// how many wait on claude.ai; any other filter says it matched nothing. Empty when the
+/// list has an item.
+fn queue_empty(st: &UiState, b: &Built, now: i64) -> String {
+    if b.totals.shown > 0 {
+        return String::new();
+    }
+    if st.stage.queue.items.is_empty() {
+        return match super::clear::clear_vm(st, now) {
+            Some(c) => [Some(c.text), c.card]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" "),
+            None => "Queue is empty.".into(),
+        };
+    }
+    let text = b.filter.trim();
+    if ItemFilter::of(text).here && b.totals.away > 0 {
+        return format!(
+            "Nothing here needs you. {} wait on claude.ai.",
+            group_digits(b.totals.away)
+        );
+    }
+    format!(
+        "No match for “{text}” in {} items.",
+        group_digits(b.totals.all)
+    )
+}
+
 /// The lens as drawn (module doc). `now` is the 10 s clock (`stage::age::AgeClock`);
 /// `compact` is the width class in which a hosted row gains its last output line. The
 /// cost is the rows of the page; the rows of the list are the kept ones ([`refresh`]).
@@ -3620,6 +4057,7 @@ pub fn lens_vm_with(
     }
     let filter_text = b.filter.trim();
     let empty = match (b.rows.is_empty(), filter_text.is_empty()) {
+        _ if lens == LensId::Queue => queue_empty(st, &b, now),
         (false, _) => String::new(),
         // §17 row 29.
         (true, false) => format!(
@@ -3647,15 +4085,18 @@ pub fn lens_vm_with(
             open: in_focus && st.stage_vm.layer == Some(Layer::Find),
             words: match lens {
                 LensId::Sessions => &FILTER_WORDS,
+                LensId::Queue => &QUEUE_FILTER_WORDS,
                 _ => &[],
             },
         },
         sort: s.map_or(Sort::default(), |s| s.sort),
         layout: layout_in(st, s_ref),
-        table: match layout_in(st, s_ref) {
-            Layout::Table => TABLE_COLUMNS.to_vec(),
+        table: match (lens, layout_in(st, s_ref)) {
+            (LensId::Queue, _) => QUEUE_COLUMNS.to_vec(),
+            (_, Layout::Table) => TABLE_COLUMNS.to_vec(),
             _ => vec![],
         },
+        queue_cols: lens == LensId::Queue,
         columns,
         continued,
         col_w: p.col_w,

@@ -2665,6 +2665,9 @@ fn listed(rows: &[LensRow], what: &str) -> BTreeSet<SessionId> {
             | LensRow::Subagent { .. }
             | LensRow::Head { .. } => continue,
             LensRow::Object(o) => panic!("{what}: {o:?} in the Sessions lens"),
+            r @ (LensRow::Queued { .. } | LensRow::Handled(_)) => {
+                panic!("{what}: {r:?} in the Sessions lens")
+            }
         };
         assert!(!ids.is_empty(), "{what}: row {i} counts nothing");
         if open {
@@ -4954,4 +4957,504 @@ fn width_class_change_repages_and_fills_the_column() {
     assert!(col.iter().any(|r| r.selected), "selection on screen");
     assert_eq!(vm.selected, Some(sel));
     assert!(col.len() >= 25, "a full column: {}", col.len());
+}
+
+// ---------------------------------------------------------------------------------------
+// §9.2: the Queue lens (PLAN task 11.1)
+// ---------------------------------------------------------------------------------------
+
+const Q: LensId = LensId::Queue;
+
+/// The kept rows of the Queue lens: (position, item key) in the order drawn.
+fn queued(h: &H) -> Vec<(usize, ObjectRef)> {
+    (h.rows(Q).into_iter())
+        .filter_map(|r| match r {
+            LensRow::Queued { object, pos } => Some((pos, object)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The filter text of the Queue lens is typed; the keyboard is back on the list.
+fn qfilter(h: &mut H, text: &str) {
+    h.press("/");
+    for c in text.chars() {
+        match c {
+            ' ' => h.press("space"),
+            c => h.press(&c.to_string()),
+        };
+    }
+    h.press("down");
+    assert_eq!(h.st().stage_vm.layer, None, "`Down` goes to the list");
+}
+
+/// Every text of a view-model, for a search for a word that must not be there (I10).
+fn all_text(vm: &LensVm) -> String {
+    format!("{vm:?}")
+}
+
+/// §9.2: the rows are the queue in rank order, with the position (its place in the queue)
+/// and the count of the head is the queue length (I16).
+#[test]
+fn queue_lens_is_rank_order_with_the_position() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+g");
+    let items = h.st().stage.queue.items.clone();
+    assert_eq!(items.len(), 75);
+    let rows = queued(&h);
+    assert_eq!(rows.len(), 75);
+    for (i, (pos, o)) in rows.iter().enumerate() {
+        assert_eq!(*pos, i + 1, "the position is the place in the queue");
+        assert!(o.is_item(&items[i].key), "row {i}: {o:?}");
+    }
+    // The ranks fall (§3: wait × weight, Neil items first, pinned first).
+    let now = h.fx.now;
+    assert!(items.windows(2).all(|w| w[0].rank(now) >= w[1].rank(now)));
+    let vm = h.vm(Q, false);
+    let page: Vec<&LensRowVm> = vm.columns.iter().flatten().collect();
+    assert!(page.iter().all(|r| r.kind == RowKind::Queued));
+    assert_eq!(page[0].pos, "1");
+    assert_eq!(page[3].pos, "4");
+    assert!(vm.queue_cols && vm.table.len() == 8, "{:?}", vm.table);
+    // I16: the head counts the queue; the Line reads the same function.
+    let c = h.st().stage.queue.counts;
+    assert_eq!(vm.head.count, "75 waiting");
+    assert_eq!(c.total, 75);
+    assert_eq!(vm.head.buttons[0].count, c.asks);
+    assert_eq!(vm.head.buttons[1].count, c.stuck);
+    assert_eq!(vm.head.places, "9 PRs · 2 runs · 1 config");
+    assert_eq!(vm.head.order, "by rank (wait × weight)");
+    assert!(
+        vm.head
+            .summary
+            .starts_with("75 waiting · 40 asks · 23 stuck")
+    );
+    // A row of a session: the marks of ask and stuck, the words of the kinds.
+    assert_eq!(page[0].kind_word, "ask");
+    assert_eq!(page[0].mark, Some(neil_ui::rail::Mark::Blocked));
+    let pr = page.iter().find(|r| r.kind_word == "PR").expect("a PR row");
+    assert_eq!(pr.mark, None);
+    assert!(!pr.can_mark, "only a session row takes a mark");
+}
+
+/// The start of the selection is the first row that is no head (§9.1), with Handled
+/// at the end of the list; a remembered row wins only after `Esc` from a row it opened.
+#[test]
+fn queue_lens_starts_on_its_first_row_not_a_head() {
+    let mut h = H::new(fixture_f());
+    // One act in Handled: its head and row are last.
+    h.press("alt+g shift+down");
+    let rows = h.rows(Q);
+    let at = rows.len() - 2;
+    assert!(
+        matches!(&rows[at], LensRow::Head { name } if name == "Handled"),
+        "{:?}",
+        &rows[at..]
+    );
+    assert!(matches!(&rows[at + 1], LensRow::Handled(_)));
+    let first = h.rows(Q)[0].id();
+    assert!(matches!(h.rows(Q)[0], LensRow::Queued { pos: 1, .. }));
+    assert_eq!(lens::first(&rows), first);
+    h.press("j j j");
+    h.press("alt+s alt+g");
+    assert_eq!(
+        h.selected(Q),
+        first,
+        "opened by its key: the first row again"
+    );
+    // Only Handled rows: the first one that is no head.
+    let mut h = H::new(fleet(&[("acme/api", "Quiet one", Is::Quiet)]));
+    let id = nth(0);
+    h.fx.state.stage_vm.handled.push(stage::HandledAct {
+        key: stage::queue::ItemKey::new(stage::queue::ItemKind::Ask, id.as_str()),
+        act: ActKind::Snoozed,
+        at: h.fx.now - 60,
+    });
+    h.press("alt+g");
+    assert!(matches!(h.selected(Q), Some(RowId::Handled(_))));
+}
+
+/// §9.2 `why here`: `ask, waited 19h, weight 4×`; a watched wait is a lower bound; a
+/// Neil item is first; the sort never changes the words.
+#[test]
+fn queue_lens_why_here_says_kind_wait_and_weight() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+g");
+    let vm = h.vm(Q, false);
+    let page: Vec<&LensRowVm> = vm.columns.iter().flatten().collect();
+    let items = h.st().stage.queue.items.clone();
+    for (r, i) in page.iter().zip(&items) {
+        let w = i.kind.weight();
+        assert!(
+            r.why.starts_with(&format!("{}, waited ", i.kind.word())),
+            "{}",
+            r.why
+        );
+        assert!(r.why.ends_with(&format!(", weight {w}×")), "{}", r.why);
+        assert!(
+            !r.age.is_empty() && r.why.contains(&r.age),
+            "{} / {}",
+            r.why,
+            r.age
+        );
+    }
+    // The oldest ask waits 2 d on claude.ai: `≥`.
+    assert_eq!(page[0].why, "ask, waited ≥ 2d, weight 4×");
+    assert!(page.iter().any(|r| r.why.starts_with("stuck, waited ")));
+    assert!(page.iter().any(|r| r.why.starts_with("PR, waited ")));
+    // A Neil item: class 0, first, by age.
+    let neil = stage::queue::QueueItem {
+        kind: stage::queue::ItemKind::Neil,
+        ..items[0].clone()
+    };
+    assert_eq!(
+        stage::queue::why_here(&neil, h.fx.now),
+        "Neil, waited ≥ 2d, first"
+    );
+    // The aria label of a row says the position and the reason.
+    let label = lens::row_aria(page[0]);
+    assert!(
+        label.contains("position 1") && label.contains("asks you"),
+        "{label}"
+    );
+    // The reason is a word of the fixed list; no question text in any row (I10).
+    assert!(!all_text(&vm).contains("Demo question"), "I10");
+}
+
+/// §9.2 `s`: rank, age, kind; stable; the position stays the place in the queue.
+#[test]
+fn queue_lens_s_sorts_by_age_or_by_kind_and_is_stable() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+g");
+    let rank = queued(&h);
+    let items = h.st().stage.queue.items.clone();
+    let key = |o: &ObjectRef| items.iter().position(|i| o.is_item(&i.key)).unwrap();
+
+    h.press("s");
+    let by_age = queued(&h);
+    assert_eq!(by_age.len(), 75);
+    let since: Vec<i64> = by_age.iter().map(|r| items[key(&r.1)].since).collect();
+    assert!(
+        since.windows(2).all(|w| w[0] <= w[1]),
+        "the longest wait first"
+    );
+    assert!(
+        by_age.iter().all(|(p, o)| *p == key(o) + 1),
+        "the position is the queue's"
+    );
+    assert_ne!(rank, by_age);
+    let vm = h.vm(Q, false);
+    assert_eq!(vm.head.order, "by age");
+    // Equal waits keep the rank order (stable).
+    for w in by_age.windows(2) {
+        if items[key(&w[0].1)].since == items[key(&w[1].1)].since {
+            assert!(w[0].0 < w[1].0, "{w:?}");
+        }
+    }
+    h.press("s");
+    let by_kind = queued(&h);
+    let kinds: Vec<_> = by_kind.iter().map(|r| items[key(&r.1)].kind).collect();
+    assert!(kinds.windows(2).all(|w| w[0] <= w[1]), "{kinds:?}");
+    for w in by_kind.windows(2) {
+        if items[key(&w[0].1)].kind == items[key(&w[1].1)].kind {
+            assert!(w[0].0 < w[1].0, "rank order within a kind");
+        }
+    }
+    assert_eq!(h.vm(Q, false).head.order, "by kind");
+    // A second pass gives the same order (a pure function of the queue).
+    assert_eq!(queued(&h), by_kind);
+    h.press("s");
+    assert_eq!(queued(&h), rank, "back to rank order");
+    assert_eq!(h.vm(Q, false).head.order, "by rank (wait × weight)");
+}
+
+/// §6.5 rule 5, §7.4: Handled is the end of the lens; its rows hold no text of a session
+/// (I10); `opened` says when it returns; `Enter` opens the item.
+#[test]
+fn queue_lens_ends_with_handled_and_holds_no_question_text() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+g");
+    let first = h.sessions(Q)[0].clone();
+    // Snooze the first row (no marks: queue order on the row, §12.4).
+    h.press("shift+down");
+    let rows = h.rows(Q);
+    let n = rows.len();
+    let LensRow::Handled(act) = &rows[n - 1] else {
+        panic!("{:?}", rows[n - 1]);
+    };
+    assert_eq!(act.act, ActKind::Snoozed);
+    assert_eq!(act.key.id, first.as_str());
+    assert!(matches!(&rows[n - 2], LensRow::Head { name } if name == "Handled"));
+    assert_eq!(
+        n,
+        75 + 2,
+        "Handled is in no count: the queue rows are the same 75"
+    );
+    assert_eq!(h.vm(Q, false).head.count, "75 waiting");
+
+    // An opened item: `opened · ask · {title} · {age} · returns at {time}`.
+    let away = h.sessions(Q)[1].clone();
+    let at = h.fx.now - 120;
+    h.fx.state.stage.opened.insert(away.clone(), at);
+    h.fx.state.stage_vm.handled.insert(
+        0,
+        stage::HandledAct {
+            key: stage::queue::ItemKey::new(stage::queue::ItemKind::Ask, away.as_str()),
+            act: ActKind::Opened,
+            at,
+        },
+    );
+    lens::refresh(&mut h.fx.state);
+    lens::set_page(&mut h.fx.state, Q, 100 * LENS_LINE_PX, 2);
+    let vm = h.vm(Q, false);
+    let handled: Vec<&LensRowVm> = vm
+        .columns
+        .iter()
+        .flatten()
+        .filter(|r| r.kind == RowKind::Handled)
+        .collect();
+    assert_eq!(handled.len(), 2);
+    let opened = handled[0];
+    assert_eq!(opened.act, "opened");
+    assert_eq!(opened.kind_word, "ask");
+    assert_eq!(opened.title, h.st().rail.get(&away).unwrap().title);
+    assert_eq!(opened.age, "2m ago");
+    let zone = h.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60;
+    let back = neil_ui::views::ledger::limits::clock(at + stage::queue::OPENED_SECS, zone);
+    assert_eq!(opened.note, format!("returns at {back}"));
+    assert_eq!(handled[1].act, "snoozed");
+    assert_eq!(handled[1].note, "wakes by itself · Ctrl+Z restores it");
+    // Never question, option or answer text, in a row, the peek or a label (I10).
+    assert!(!all_text(&vm).contains("Demo question"));
+    for r in &handled {
+        assert!(!lens::row_aria(r).contains("question"));
+    }
+    // `Enter` on a row of Handled opens its item; `Esc` comes back to the row.
+    h.press("end");
+    let sel = h.selected(Q).unwrap();
+    assert!(matches!(sel, RowId::Handled(_)), "{sel:?}");
+    h.press("enter");
+    assert_eq!(h.object(), Some(ObjectRef::Session(first)));
+    h.press("esc");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(Q)));
+    assert_eq!(h.selected(Q), Some(sel), "the row it opened");
+    // Handled rows take no mark and no queue order.
+    assert!(h.press("space").is_empty());
+    assert!(h.marks(Q).is_empty());
+    assert!(h.press("shift+down").is_empty());
+}
+
+/// §9.2 filter word `here`, §3, §17 row 3 and I17: only what can be acted on in Neil;
+/// when only away items wait the list says so, never an all-clear.
+#[test]
+fn queue_lens_here_filter_and_no_false_all_clear() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+g");
+    let items = h.st().stage.queue.items.clone();
+    let here: Vec<_> = items.iter().filter(|i| i.here).collect();
+    assert!(
+        here.len() < items.len() && here.len() > 12,
+        "{}",
+        here.len()
+    );
+    qfilter(&mut h, "here");
+    let kept = queued(&h);
+    assert_eq!(kept.len(), here.len());
+    for (pos, o) in &kept {
+        let i = &items[pos - 1];
+        assert!(o.is_item(&i.key) && i.here, "{i:?}");
+    }
+    let vm = h.vm(Q, false);
+    assert_eq!(vm.head.count, format!("{} of 75 waiting", here.len()));
+    assert!(vm.head.field.accent && vm.head.field.value == "here");
+    assert_eq!(vm.empty, "");
+    // The count buttons are the queue's, not the rows' (I16).
+    assert_eq!(vm.head.buttons[0].count, h.st().stage.queue.counts.asks);
+    // `Esc` clears the filter and every row is back.
+    h.press("esc");
+    assert_eq!(queued(&h).len(), 75);
+
+    // Only away items wait: `here` keeps nothing and says how many wait on claude.ai.
+    let mut h = H::new(fleet(&[
+        ("acme/api", "A", Is::AskAway),
+        ("acme/web", "B", Is::AskAway),
+        ("acme/web", "C", Is::Moving),
+    ]));
+    h.press("alt+g");
+    assert_eq!(queued(&h).len(), 2);
+    qfilter(&mut h, "here");
+    assert!(queued(&h).is_empty());
+    let vm = h.vm(Q, false);
+    assert_eq!(vm.empty, "Nothing here needs you. 2 wait on claude.ai.");
+    assert!(
+        !vm.empty.contains("Nothing needs you"),
+        "no false all-clear"
+    );
+    // Another word that matches nothing: not an all-clear either.
+    h.press("esc");
+    qfilter(&mut h, "zzz");
+    assert_eq!(h.vm(Q, false).empty, "No match for “zzz” in 2 items.");
+    // A kind word keeps the kinds; two words keep both.
+    h.press("esc");
+    qfilter(&mut h, "stuck");
+    assert!(queued(&h).is_empty());
+    h.press("esc");
+    qfilter(&mut h, "asks");
+    assert_eq!(queued(&h).len(), 2);
+
+    // An empty queue says what the stage says (clear, filtered or stale), via one function.
+    let mut h = H::new(fleet(&[("acme/web", "C", Is::Moving)]));
+    h.press("alt+g");
+    let text = h.read(|st, _| {
+        let c = stage::clear::clear_vm(st, st.stage_clock).expect("an empty queue");
+        [Some(c.text), c.card]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    assert_eq!(h.vm(Q, false).empty, text);
+    assert!(!text.is_empty());
+}
+
+/// §9.4 in the Queue lens: marks on session rows, a bulk act is one undo entry and a
+/// line each in Handled; archive and the `.` list are the lens's own.
+#[test]
+fn queue_lens_marks_and_a_bulk_act_is_one_undo_entry() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+g");
+    assert!(h.press("space shift+j shift+j shift+down").is_empty());
+    let marked = h.marks(Q);
+    assert_eq!(marked.len(), 4);
+    assert_eq!(marked, h.sessions(Q)[..4], "the first four rows, in order");
+    let vm = h.vm(Q, false);
+    let page: Vec<&LensRowVm> = vm.columns.iter().flatten().collect();
+    assert!(page[..4].iter().all(|r| r.marked));
+    assert!(lens::row_aria(page[0]).contains("marked"));
+    assert_eq!(vm.marked, 4);
+    let undo = h.st().stage_vm.undo.len();
+    let handled = h.st().stage_vm.handled.len();
+    h.press(".");
+    let out = h.press("down enter");
+    assert!(
+        matches!(&out[..], [Cmd::Batch(Batch::Overlay { ids, edit: OverlayEdit::Snooze(Some(_)) })]
+            if *ids == marked),
+        "{out:?}"
+    );
+    let vm = &h.st().stage_vm;
+    assert_eq!(vm.undo.len(), undo + 1, "one entry for the bulk act");
+    assert_eq!(vm.handled.len(), handled + 4, "a line each in Handled");
+    assert!(h.marks(Q).is_empty());
+    // The four lines are the end of the list.
+    let rows = h.rows(Q);
+    assert_eq!(
+        rows.iter()
+            .filter(|r| matches!(r, LensRow::Handled(_)))
+            .count(),
+        4
+    );
+    let back = h.press("ctrl+z");
+    assert_eq!(back.len(), 4);
+    assert_eq!(h.st().stage_vm.undo.len(), undo);
+    assert_eq!(h.st().stage_vm.handled.len(), handled);
+    assert!(!h.rows(Q).iter().any(|r| matches!(r, LensRow::Handled(_))));
+    // Archive of marked rows: the confirm lists them, `Ctrl+Enter` does it, one entry.
+    h.press("space shift+j");
+    let marked = h.marks(Q);
+    h.press("a");
+    let out = h.press("ctrl+enter");
+    assert!(
+        matches!(&out[..], [Cmd::Batch(Batch::Archive(ids))] if *ids == marked),
+        "{out:?}"
+    );
+    assert_eq!(h.st().stage_vm.undo.len(), undo + 1);
+}
+
+/// The peek of a Queue row says the position and why it is here; a row that is no session
+/// has its own words; the action row names `s`.
+#[test]
+fn queue_lens_peek_and_action_row() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+g");
+    let peek = h.vm(Q, false).peek.expect("a peek");
+    assert!(peek.sub.ends_with("position 1"), "{}", peek.sub);
+    assert_eq!(peek.note, "Why here: ask, waited ≥ 2d, weight 4×");
+    // A pull request: select its row by its id.
+    h.press("j k");
+    let (pos, o) = queued(&h)
+        .into_iter()
+        .find(|r| matches!(r.1, ObjectRef::Pr(_)))
+        .unwrap();
+    h.fx.state
+        .stage_vm
+        .lenses
+        .iter_mut()
+        .find(|l| l.0 == Q)
+        .unwrap()
+        .1
+        .selected = Some(RowId::Object(o));
+    lens::refresh(&mut h.fx.state);
+    let vm = h.vm(Q, false);
+    let peek = vm.peek.expect("a peek");
+    assert!(
+        peek.sub.contains(&format!("position {pos}")) && peek.sub.starts_with("PR"),
+        "{}",
+        peek.sub
+    );
+    assert!(peek.state.starts_with("PR, waited "), "{}", peek.state);
+    assert_eq!(
+        peek.reason,
+        "review and approve. `Enter` shows it on the stage."
+    );
+    let words: Vec<&str> = vm.actions.iter().map(|a| a.label.as_str()).collect();
+    assert!(
+        words.contains(&"sort") && words.contains(&"filter"),
+        "{words:?}"
+    );
+    // One wide column: the room of both, one line less for the column names.
+    lens::set_page(&mut h.fx.state, Q, 40 * LENS_LINE_PX, 2);
+    let win = lens::window(h.st(), Q);
+    assert_eq!(win.cols.len(), 1);
+    assert_eq!(win.cols[0].len(), 39);
+}
+
+/// §3: the word `here` in the Queue lens filter is the stage filter, as by the menu: the
+/// field, `Esc` and a count click set and clear `stage.here_only`, ask for one board read
+/// and show the Line chip. A filter the menu set is not cleared by an unrelated word.
+#[test]
+fn queue_lens_here_word_sets_and_clears_the_stage_filter() {
+    use neil_ui::stage::line::line_vm;
+    let mut h = H::new(fixture_f());
+    h.press("alt+g /");
+    let out: Vec<Cmd> = "here"
+        .chars()
+        .flat_map(|c| h.press(&c.to_string()))
+        .collect();
+    assert!(h.st().stage.here_only);
+    assert_eq!(
+        out.iter().filter(|c| matches!(c, Cmd::Refresh)).count(),
+        1,
+        "{out:?}"
+    );
+    h.press("down");
+    let chips = format!("{:?}", line_vm(h.st(), None, None).chips);
+    assert!(chips.contains("filter: here"), "{chips}");
+    // `Esc` clears the word and the stage filter, with one refresh.
+    let out = h.press("esc");
+    assert!(!h.st().stage.here_only);
+    assert!(out.iter().any(|c| matches!(c, Cmd::Refresh)), "{out:?}");
+    assert!(!format!("{:?}", line_vm(h.st(), None, None).chips).contains("filter: here"));
+    // A menu filter stays through an unrelated filter word.
+    h.fx.state.stage.here_only = true;
+    qfilter(&mut h, "api");
+    h.press("esc");
+    assert!(h.st().stage.here_only);
+    h.fx.state.stage.here_only = false;
+    // I17: an empty queue under the filter is never an all-clear.
+    let mut h = H::new(fleet(&[("acme/api", "A", Is::AskAway)]));
+    h.press("alt+g /");
+    for c in "here".chars() {
+        h.press(&c.to_string());
+    }
+    assert!(h.st().stage.here_only);
 }

@@ -783,6 +783,16 @@ impl HoldTimer {
 /// Nothing here blocks, sleeps or reads a wall clock. The queue is `UiState::stage.queue`
 /// as the board read wrote it ([`queue::refresh`]); the reducer never rebuilds it.
 pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<Cmd> {
+    let mut out = event_inner(st, ev, ctx, now_ms);
+    // The word `here` of the Queue lens filter set or cleared the stage filter (§3): the app
+    // reads the board and ranks again, as for the menu path.
+    if std::mem::take(&mut st.stage.here_dirty) && !out.iter().any(|c| matches!(c, Cmd::Refresh)) {
+        out.push(Cmd::Refresh);
+    }
+    out
+}
+
+fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<Cmd> {
     // A click on a row fills an empty stage itself: it is the person's act, with no hold
     // and nothing to go back to.
     //

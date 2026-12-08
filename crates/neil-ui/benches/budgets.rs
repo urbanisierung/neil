@@ -605,6 +605,50 @@ fn main() {
                 ));
             }
         }
+        // The Queue lens (PLAN 11.1, §9.2): the row pass over the queue with its sort, and
+        // the frame's model of a pane that shows it with Handled and a peek.
+        st.stage.queue = std::sync::Arc::new(neil_ui::stage::queue::of(&st, &views, 1_000_000));
+        st.stage_vm.handled = (0..20)
+            .map(|i| neil_ui::stage::HandledAct {
+                key: neil_ui::stage::queue::ItemKey::new(
+                    neil_ui::stage::queue::ItemKind::Ask,
+                    views[i].facts.id.as_str(),
+                ),
+                act: neil_ui::stage::ActKind::Snoozed,
+                at: 999_000 - i as i64,
+            })
+            .collect();
+        lens::set_page(&mut st, LensId::Queue, 40 * neil_ui::view::LENS_LINE_PX, 2);
+        lens::refresh(&mut st);
+        let queue_vm = lens::lens_vm(&st, LensId::Queue, &ctx, 0, false);
+        eprintln!(
+            "queue items {}, page rows {}",
+            st.stage.queue.items.len(),
+            queue_vm.columns.iter().map(Vec::len).sum::<usize>()
+        );
+        checks.push((
+            "queue_lens_rows",
+            median(
+                || {
+                    std::hint::black_box(lens::rebuilt(&st, LensId::Queue));
+                },
+                200,
+            ),
+            ms(1),
+        ));
+        checks.push((
+            "frame view-model, queue lens + peek",
+            median(
+                || {
+                    std::hint::black_box((
+                        lens::lens_vm(&st, LensId::Queue, &ctx, 0, false),
+                        line(&st),
+                    ));
+                },
+                50,
+            ),
+            ms(2),
+        ));
     }
     // Activity (PLAN 8.1, stage-spec §7.2): one window of 500 events with its head, as a
     // `PgDn` makes it. The rows are built on data change, not here.

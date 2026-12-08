@@ -118,7 +118,6 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
         String::new()
     };
     let marked_note = (vm.marked > 0).then(|| format!("{} marked", vm.marked));
-    let empty = vm.columns.iter().all(Vec::is_empty);
     let field_cls = format!(
         "lens-field{}{}",
         if h.field.accent || h.field.open {
@@ -182,7 +181,13 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                 div { class: "lens-cols", role: "listbox", aria_label: "{h.title}",
                     for (c , col) in vm.columns.iter().enumerate() {
                         div { key: "{c}", class: "lcol", style: "width: {vm.col_w}px",
-                            if c == 0 && !vm.table.is_empty() {
+                            if c == 0 && vm.queue_cols {
+                                div { class: "lthead",
+                                    for (i , name) in vm.table.iter().enumerate() {
+                                        span { key: "{i}", class: "lq lq{i}", "{name}" }
+                                    }
+                                }
+                            } else if c == 0 && !vm.table.is_empty() {
                                 div { class: "lthead",
                                     span { class: "lt-m" }
                                     for (i , name) in vm.table.iter().enumerate().skip(1).take(5) {
@@ -200,7 +205,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                             if c == 0 && !vm.needs_none.is_empty() {
                                 div { class: "lens-empty", "{vm.needs_none}" }
                             }
-                            if c == 0 && empty && !vm.empty.is_empty() {
+                            if c == 0 && !vm.empty.is_empty() {
                                 div { class: "lens-empty", role: "status", "{vm.empty}" }
                             }
                             for r in col.iter() {
@@ -394,6 +399,57 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
             }
         }
     };
+    // The Queue lens (§9.2): one line, the cells of `QUEUE_COLUMNS`. A mark is drawn in
+    // the kind box with its word; a row that is no session has no check box.
+    if row.kind == RowKind::Queued {
+        let c_q = cls("lrow");
+        return rsx! {
+            div {
+                class: "{c_q}",
+                role: "option",
+                aria_label: "{label}",
+                aria_selected: "{row.selected}",
+                onclick: pick,
+                ondoubleclick: open,
+                {check}
+                span { class: "lq lq0", "{row.pos}" }
+                span { class: "lq lq1",
+                    if let Some(m) = row.mark { span { class: mark_class(m) } }
+                    "{row.kind_word}"
+                }
+                span { class: "ltitle", "{row.title}" }
+                span { class: "lq lq3", "{row.repo}" }
+                span { class: "lq lq4", "{row.reason}" }
+                span { class: "lq lq5", "{row.profile}" }
+                span { class: "lq lq6", "{row.age}" }
+                span { class: "lq lq7", "{row.why}" }
+            }
+        };
+    }
+    // Handled (§6.5 rule 5): the act, the kind, the title, the repository, the age and what
+    // undoes it.
+    if row.kind == RowKind::Handled {
+        let c_h = cls("lrow");
+        return rsx! {
+            div {
+                class: "{c_h}",
+                role: "option",
+                aria_label: "{label}",
+                aria_selected: "{row.selected}",
+                onclick: pick,
+                ondoubleclick: open,
+                span { class: "lq lh0", "{row.act}" }
+                span { class: "lq lq1",
+                    if let Some(m) = row.mark { span { class: mark_class(m) } }
+                    "{row.kind_word}"
+                }
+                span { class: "ltitle", "{row.title}" }
+                span { class: "lq lq3", "{row.repo}" }
+                span { class: "lq lh1", "{row.age}" }
+                span { class: "lq lh2", "{row.note}" }
+            }
+        };
+    }
     if row.kind == RowKind::Needs {
         let c_needs = cls("lnr");
         return rsx! {
@@ -957,6 +1013,65 @@ mod tests {
         // The page is the window: rows are drawn as the model made them, and a marked one
         // says so in its label (§16).
         assert!(html.contains("marked"));
+    }
+
+    /// The Queue lens (§9.2, PLAN 11.1): 39 rows of one line in one wide column and the
+    /// rows of Handled, with a peek of two inner columns, stay in the node budget; the
+    /// column names are the head line.
+    #[test]
+    fn the_queue_lens_stays_in_the_node_budget() {
+        let queued = |i: usize| LensRowVm {
+            kind: RowKind::Queued,
+            id: Some(RowId::Object(crate::stage::ObjectRef::Pr(format!(
+                "acme/api#{i}"
+            )))),
+            mark: (i % 2 == 0).then_some(Mark::Blocked),
+            kind_word: if i % 2 == 0 { "ask" } else { "PR" },
+            pos: (i + 1).to_string(),
+            title: format!("Rotate auth tokens {i}"),
+            repo: "api".into(),
+            reason: "asks a question".into(),
+            profile: "Work".into(),
+            age: "19h".into(),
+            why: "ask, waited 19h, weight 4×".into(),
+            marked: i == 1,
+            lines: 1,
+            ..LensRowVm::default()
+        };
+        let handled = |i: usize| LensRowVm {
+            kind: RowKind::Handled,
+            id: Some(RowId::Object(crate::stage::ObjectRef::Pr(format!("h{i}")))),
+            act: "snoozed".into(),
+            kind_word: "ask",
+            mark: Some(Mark::Blocked),
+            title: "Fix login form".into(),
+            repo: "web".into(),
+            age: "2m ago".into(),
+            note: "wakes by itself · Ctrl+Z restores it".into(),
+            lines: 1,
+            ..LensRowVm::default()
+        };
+        let mut vm = page(1, 40);
+        vm.queue_cols = true;
+        vm.table = crate::stage::lens::QUEUE_COLUMNS.to_vec();
+        vm.col_w = 1040;
+        let mut col: Vec<LensRowVm> = (0..34).map(queued).collect();
+        col.push(LensRowVm {
+            kind: RowKind::Head,
+            title: "Handled".into(),
+            count: "5".into(),
+            note: "last 20 · not in the count · kept over a restart".into(),
+            lines: 1,
+            ..LensRowVm::default()
+        });
+        col.extend((0..4).map(handled));
+        vm.columns = vec![col];
+        vm.continued = vec![None];
+        let (n, html) = nodes(vm);
+        eprintln!("queue lens nodes at 39 lines with a peek: {n}");
+        assert!(n <= 1_500, "{n} nodes");
+        assert!(html.contains("lthead") && html.contains("why here") && html.contains("Handled"));
+        assert!(html.contains("wakes by itself") && html.contains("marked"));
     }
 
     // ---- Release-ui: lens -> object -> Esc redraws (PLAN 10.5) ----

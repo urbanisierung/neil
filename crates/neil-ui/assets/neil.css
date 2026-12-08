@@ -1133,6 +1133,14 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .lt { flex: none; overflow: hidden; }
 .lt1 { flex: 1; min-width: 0; } .lt2 { width: 110px; } .lt3 { width: 160px; } .lt4 { width: 150px; } .lt5 { width: 150px; }
 .lt-end { display: flex; flex-direction: row; justify-content: space-between; flex: none; width: 72px; }
+/* the Queue lens (§9.2): the cells of QUEUE_COLUMNS, then Handled; the title takes the rest */
+.lq { flex: none; overflow: hidden; white-space: nowrap; font-size: var(--cv-fs-xs); color: var(--cv-dim); }
+.lq0 { width: 22px; text-align: right; font-family: var(--cv-mono); }
+.lq1 { display: flex; flex-direction: row; align-items: center; gap: 6px; width: 62px; color: var(--cv-fg); }
+.lq2 { flex: 1; min-width: 0; }
+.lq3 { width: 64px; } .lq4 { width: 190px; } .lq5 { width: 60px; } .lq6 { width: 40px; text-align: right; font-family: var(--cv-mono); } .lq7 { width: 190px; }
+.lthead .lq2 { flex: 1; min-width: 0; }
+.lh0 { width: 92px; color: var(--cv-fg); } .lh1 { width: 64px; text-align: right; } .lh2 { width: 380px; }
 /* a needs-you row: two lines */
 .lnr { display: flex; flex-direction: column; justify-content: center; height: 48px; flex: none; padding: 0 10px 0 7px; border-left: 3px solid transparent; box-sizing: border-box; overflow: hidden; cursor: pointer; }
 .lnr .l1 { display: flex; flex-direction: row; align-items: center; gap: 8px; height: 24px; flex: none; font-size: var(--cv-fs); white-space: nowrap; overflow: hidden; }

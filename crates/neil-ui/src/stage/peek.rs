@@ -50,8 +50,8 @@
 //! - **The state cell of a title row's table**: the state word and the pull request
 //!   (`review · #471`); the commits ahead are not known for a row.
 use super::{
-    LensId, ObjectRef,
-    age::{age_text, wait_text},
+    HandledAct, LensId, ObjectRef,
+    age::{age_short, age_text, wait_text},
     lens::{self, LensRow, NEEDS_YOU, RowId, STATES},
     line::group_digits,
     queue::{self, Reason},
@@ -811,12 +811,16 @@ pub fn peek_vm(
                 above,
                 ..
             } => title_peek(st, id, (&t.group, ids, *of, *above), now),
-            // Another object (Queue lens): its name; phase 11 does the rest.
+            // Another object: its name.
             LensRow::Object(_) => PeekVm {
                 id: Some(id.clone()),
                 title: id.key(),
                 ..PeekVm::default()
             },
+            // Queue lens (§9.2): a pull request, a run, a config change, a Neil item.
+            LensRow::Queued { object, pos } => queued_peek(st, id, object, *pos, now)?,
+            // Handled (§6.5 rule 5): the act, its age and what undoes it.
+            LensRow::Handled(h) => handled_peek(st, ctx, id, h, now),
             _ => return None,
         });
     };
@@ -845,6 +849,18 @@ pub fn peek_vm(
         checks: checks(src),
         ..PeekVm::default()
     };
+    // Queue lens (§9.2): the position and why the item is there.
+    if lens == LensId::Queue
+        && let Some((pos, item)) = (st.stage.queue.items.iter().enumerate())
+            .find(|(_, i)| ObjectRef::Session(sid.clone()).is_item(&i.key))
+    {
+        vm.sub = [vm.sub.clone(), format!("position {}", pos + 1)]
+            .into_iter()
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        vm.note = format!("Why here: {}", queue::why_here(item, now));
+    }
     if let Some(r) = s.reason {
         let watched = !s.hosted;
         vm.reason_words = r.words(watched, now);
@@ -869,6 +885,77 @@ pub fn peek_vm(
             .collect();
     }
     Some(vm)
+}
+
+/// The peek of a Queue row that is no session (§9.2): what it is, its place in the queue
+/// and why it is there. The words are the item's own and fixed words of its kind; nothing
+/// is read from outside.
+fn queued_peek(
+    st: &UiState,
+    id: &RowId,
+    object: &ObjectRef,
+    pos: usize,
+    now: i64,
+) -> Option<PeekVm> {
+    let item =
+        (st.stage.queue.items.get(pos.wrapping_sub(1))).filter(|i| object.is_item(&i.key))?;
+    Some(PeekVm {
+        id: Some(id.clone()),
+        title: item.title.clone(),
+        mark: None,
+        state: queue::why_here(item, now),
+        sub: [
+            item.kind.word().to_string(),
+            item.repo.clone(),
+            item.profile.clone(),
+            format!("position {pos}"),
+        ]
+        .into_iter()
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · "),
+        reason: format!(
+            "{}. `Enter` shows it on the stage.",
+            queue::needs_words(item, None, now)
+        ),
+        ..PeekVm::default()
+    })
+}
+
+/// The peek of a Handled row (§6.5 rule 5): the act and what undoes it. The title is
+/// read now (the act holds none); no question, option or answer text is in it.
+fn handled_peek(st: &UiState, ctx: &ReduceCtx, id: &RowId, h: &HandledAct, now: i64) -> PeekVm {
+    let title = match h.key.id.parse::<SessionId>() {
+        Ok(sid) if h.key.kind.session() => st.rail.get(&sid).map(|f| f.title.clone()),
+        _ => st
+            .stage
+            .extra
+            .iter()
+            .find(|e| e.kind == h.key.kind && e.id == h.key.id)
+            .map(|e| e.title.clone()),
+    };
+    let ago = age_short(h.at, now);
+    PeekVm {
+        id: Some(id.clone()),
+        title: title.unwrap_or_else(|| h.key.id.clone()),
+        state: queue::handled_word(h.act),
+        sub: [
+            h.key.kind.word().to_string(),
+            match ago.is_empty() {
+                true => String::new(),
+                false => format!("{ago} ago"),
+            },
+        ]
+        .into_iter()
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · "),
+        reason: format!(
+            "{}.",
+            queue::handled_note(st, h, super::cloud_pane::offset(ctx))
+        ),
+        ..PeekVm::default()
+    }
 }
 
 /// The foot of row `id` (§9.3 "Compact and a lens in a pane").

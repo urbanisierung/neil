@@ -252,6 +252,218 @@ impl Reason {
     }
 }
 
+impl ItemKind {
+    /// The word of the kind in a row of the Queue lens (§3 "Mark or word"): `ask`,
+    /// `stuck`, `PR`, `run`, `config`, `Neil`.
+    pub fn word(self) -> &'static str {
+        match self {
+            ItemKind::Neil => "Neil",
+            ItemKind::Ask => "ask",
+            ItemKind::Stuck => "stuck",
+            ItemKind::Pr => "PR",
+            ItemKind::Run => "run",
+            ItemKind::Config => "config",
+        }
+    }
+}
+
+/// `s` in the Queue lens (§9.2): the order of the rows. The position of a row is always its
+/// place in the queue (rank order), whatever the sort.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum QueueSort {
+    /// The queue order of §3: `wait × weight`.
+    #[default]
+    Rank,
+    /// The longest wait first.
+    Age,
+    /// By kind (Neil, ask, stuck, PR, run, config), in rank order within a kind.
+    Kind,
+}
+
+impl QueueSort {
+    pub fn next(self) -> Self {
+        match self {
+            QueueSort::Rank => QueueSort::Age,
+            QueueSort::Age => QueueSort::Kind,
+            QueueSort::Kind => QueueSort::Rank,
+        }
+    }
+
+    /// The words of the head: `by rank (wait × weight)`, `by age`, `by kind`.
+    pub fn word(self) -> &'static str {
+        match self {
+            QueueSort::Rank => "by rank (wait × weight)",
+            QueueSort::Age => "by age",
+            QueueSort::Kind => "by kind",
+        }
+    }
+}
+
+/// The indexes of `items` (in queue order) in the order of `by`. Stable: rows that are
+/// equal in the sort key stay in rank order, so a row whose age text ticked never moves.
+pub fn sorted(items: &[QueueItem], by: QueueSort) -> Vec<usize> {
+    let mut at: Vec<usize> = (0..items.len()).collect();
+    match by {
+        QueueSort::Rank => {}
+        // An unknown start (`since <= 0`) is last.
+        QueueSort::Age => at.sort_by_key(|i| {
+            let s = items[*i].since;
+            (s <= 0, s)
+        }),
+        QueueSort::Kind => at.sort_by_key(|i| items[*i].kind),
+    }
+    at
+}
+
+/// The filter of the Queue lens, read from its text (§9.2, §3 "Filters"). The words are
+/// read by [`crate::rail_search::words`]. `here`: only items that can be acted on in
+/// Neil. `asks` `stuck` `prs` `runs` `config` `neil` keep those kinds (two of them keep
+/// both). Every other word must be found in the title, repository or profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ItemFilter {
+    pub here: bool,
+    /// A bit for each [`ItemKind`] kept; 0: every kind.
+    kinds: u8,
+    rest: Vec<String>,
+}
+
+impl ItemFilter {
+    pub fn of(text: &str) -> Self {
+        let mut f = ItemFilter::default();
+        for w in crate::rail_search::words(text) {
+            let kind = match w.as_str() {
+                "here" => {
+                    f.here = true;
+                    continue;
+                }
+                "ask" | "asks" => Some(ItemKind::Ask),
+                "stuck" => Some(ItemKind::Stuck),
+                "pr" | "prs" => Some(ItemKind::Pr),
+                "run" | "runs" => Some(ItemKind::Run),
+                "config" => Some(ItemKind::Config),
+                "neil" => Some(ItemKind::Neil),
+                _ => None,
+            };
+            match kind {
+                Some(k) => f.kinds |= 1 << k as u8,
+                None => f.rest.push(w),
+            }
+        }
+        f
+    }
+
+    /// Whether the item passes every word but `here`.
+    pub fn keeps_but_here(&self, i: &QueueItem) -> bool {
+        (self.kinds == 0 || self.kinds & (1 << i.kind as u8) != 0)
+            && self.rest.iter().all(|w| {
+                [&i.title, &i.repo, &i.profile]
+                    .iter()
+                    .any(|t| t.to_lowercase().contains(w.as_str()))
+            })
+    }
+
+    pub fn keeps(&self, i: &QueueItem) -> bool {
+        (!self.here || i.here) && self.keeps_but_here(i)
+    }
+
+    /// No word at all.
+    pub fn is_empty(&self) -> bool {
+        !self.here && self.kinds == 0 && self.rest.is_empty()
+    }
+}
+
+/// The `why here` of a row (§9.2): `ask, waited 19h, weight 4×`. A Neil item is class 0:
+/// `Neil, waited 3h, first`. A watched wait is a lower bound (`waited ≥ 19h`). A pinned
+/// item ranks before the unpinned of its class, a skipped one is last.
+pub fn why_here(i: &QueueItem, now: i64) -> String {
+    use crate::stage::age::wait_short;
+    let mut v = vec![i.kind.word().to_string()];
+    let wait = wait_short(i.since, now, i.wait_at_least);
+    if !wait.is_empty() {
+        v.push(format!("waited {wait}"));
+    }
+    v.push(match i.kind {
+        ItemKind::Neil => "first".into(),
+        k => format!("weight {}×", k.weight()),
+    });
+    if i.pinned {
+        v.push("pinned".into());
+    }
+    if i.skipped {
+        v.push("skipped, last".into());
+    }
+    v.join(", ")
+}
+
+/// The `what it needs` of a row: a session's reason from the fixed list ([`Reason`], never
+/// the question; I10), else a fixed word of the kind. `f`: the rail's fact of the session.
+pub fn needs_words(i: &QueueItem, f: Option<&Fact>, now: i64) -> String {
+    match (i.kind, f) {
+        (ItemKind::Ask | ItemKind::Stuck, Some(f)) => reason(f, i.ask, None).words(i.watched, now),
+        (ItemKind::Ask, None) => "asks a question".into(),
+        (ItemKind::Stuck, None) => "stuck".into(),
+        (ItemKind::Pr, _) => "review and approve".into(),
+        (ItemKind::Run, _) => "failed or wants review".into(),
+        (ItemKind::Config, _) => "config change by Claude".into(),
+        (ItemKind::Neil, _) => "needs you in Neil".into(),
+    }
+}
+
+/// The act word of a Handled row (§6.5 rule 5): what was done, never what was said. An
+/// answer is its key (`sent y`, `sent option 2`), never its label.
+pub fn handled_word(act: crate::stage::ActKind) -> String {
+    use crate::stage::{ActKind, AnswerKey};
+    match act {
+        ActKind::Answered(AnswerKey::Yes) => "sent y".into(),
+        ActKind::Answered(AnswerKey::No) => "sent n".into(),
+        ActKind::Answered(AnswerKey::Option(n)) => format!("sent option {n}"),
+        ActKind::Replied => "replied".into(),
+        ActKind::Opened => "opened".into(),
+        ActKind::Snoozed => "snoozed".into(),
+        ActKind::Pinned => "pinned".into(),
+        ActKind::Muted => "muted".into(),
+        ActKind::Archived => "archived".into(),
+        ActKind::Noted => "noted".into(),
+        ActKind::Started => "started".into(),
+    }
+}
+
+/// What undoes a Handled row (§6.5 rule 5), in words. `zone`: seconds east of UTC, for
+/// `returns at` (§7.4: `opened · ask · {title} · {age} · returns at {time}`). `Ctrl+Z`
+/// names an act that is one of the eight it still holds.
+pub fn handled_note(st: &UiState, h: &crate::stage::HandledAct, zone: i32) -> String {
+    use crate::stage::ActKind;
+    let undo = (st.stage_vm.undo.iter())
+        .any(|u| u.act == h.act && (u.key == h.key || u.more.contains(&h.key)));
+    let by_undo = |words: &str, otherwise: &str| match undo {
+        true => format!("{words} · Ctrl+Z restores it"),
+        false => otherwise.to_string(),
+    };
+    match h.act {
+        ActKind::Answered(_) | ActKind::Replied => "cannot be taken back · Enter opens it".into(),
+        ActKind::Opened => {
+            let id: Option<SessionId> = h.key.id.parse().ok();
+            let at = id.as_ref().and_then(|id| st.stage.opened.get(id).copied());
+            match (at, id.is_some_and(|id| st.stage.moved.contains_key(&id))) {
+                (Some(at), _) => {
+                    let t = crate::views::ledger::limits::clock(at + OPENED_SECS, zone);
+                    match undo {
+                        true => format!("returns at {t} · Ctrl+Z puts it back"),
+                        false => format!("returns at {t}"),
+                    }
+                }
+                (None, true) => "it moved again".into(),
+                (None, false) => "back in the queue".into(),
+            }
+        }
+        ActKind::Snoozed => by_undo("wakes by itself", "wakes by itself"),
+        ActKind::Pinned => by_undo("stays pinned", "stays pinned"),
+        ActKind::Muted => by_undo("back when its state changes", "back when its state changes"),
+        ActKind::Archived => by_undo("in Archived", "in Archived"),
+        ActKind::Noted | ActKind::Started => "Enter opens it".into(),
+    }
+}
+
 /// A queue item that is not a session: a Neil item, a pull request, a workflow run, a
 /// config change. An entry with a session kind is not taken.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -354,6 +566,10 @@ pub struct StageData {
     pub profile: Option<String>,
     /// The `here` filter.
     pub here_only: bool,
+    /// The Queue lens filter changed `here_only`: the event asks for a board read.
+    pub here_dirty: bool,
+    /// The Queue lens word set `here_only` (the menu did not): only it clears it.
+    pub here_by_lens: bool,
     /// `ui.stuck_after_h`; `None`: the default ([`STUCK_AFTER_SECS`]).
     pub stuck_after_h: Option<u32>,
     /// `ui.stale_days`; `None`: [`DEFAULT_STALE_DAYS`]. Read by the stale fold (task 10.4).
