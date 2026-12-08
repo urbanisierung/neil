@@ -168,6 +168,19 @@ opt-level = 3
 [profile.release.package.neil-core]
 opt-level = 3
 
+# Dev/test: the rule engine (CEL + regex) is 5-10x slower unoptimised; the prefilter proptest
+# alone went 206 s -> 42 s. Only these hot crates; everything else stays at opt-level 0.
+[profile.dev.package.cel-interpreter]
+opt-level = 2
+[profile.dev.package.neil-rules]
+opt-level = 2
+[profile.dev.package.regex]
+opt-level = 2
+[profile.dev.package.regex-automata]
+opt-level = 2
+[profile.dev.package.regex-syntax]
+opt-level = 2
+
 [workspace.lints.clippy]
 all = "warn"
 
