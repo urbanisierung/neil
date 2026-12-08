@@ -33,6 +33,7 @@ use super::{
         time_text,
     },
     age, handoff,
+    keys::{ObjectKind, Scope},
     pane::{Block, CHANGED_ROWS, Chip, Col, PaneSrc, Placed, UpNextRow, object_chips, wrap},
     queue::QueueItem,
     reach,
@@ -744,9 +745,58 @@ fn no_link_card(s: &Src) -> Option<Block> {
 
 /// The card of the right column: no link, else the away card of an ask, else the stuck card.
 pub(super) fn card(s: &Src, read: &WatchedRead, time: &dyn Fn(i64) -> String) -> Option<Block> {
-    no_link_card(s)
+    run_locally_card(s)
+        .or_else(|| no_link_card(s))
         .or_else(|| away_card(s, read, time))
         .or_else(|| stuck_card(s, read))
+}
+
+/// The head of the card of a run-locally request (§6.1).
+pub const HEAD_RUN_LOCALLY: &str = "RUN LOCALLY";
+/// The words of its buttons: `Shift+S`, `Shift+X`, `i` (§6.1, §12.3).
+pub const SHELL_WORDS: &str = "Open a shell with it…";
+pub const SKIP_WORDS: &str = "Skip…";
+pub const RESULT_WORDS: &str = "Result";
+
+/// The card of a run-locally request (§6.1 "Run-locally request"; PLAN 14.6): what the
+/// session asks, the command shown and never run (I15), and the three keys. Reading: the
+/// card is the [`StuckCard`] shape (head, title, the text in a monospace box, buttons), in
+/// the right column at the place of the away card, so the GUI has no block of its own; the
+/// command is on this card only (I10: no Line, strip, peek or lens row has it).
+fn run_locally_card(s: &Src) -> Option<Block> {
+    let request = super::commit::request(s.st, &s.view.facts.id)?;
+    let scope = super::pane_scope(s.st, s.pane, s.ctx);
+    if scope != Scope::Object(ObjectKind::RunLocally) {
+        return None;
+    }
+    let chips = object_chips(s.st, s.pane, scope, s.ctx);
+    let buttons = [
+        ("shell_with_command", SHELL_WORDS),
+        ("skip", SKIP_WORDS),
+        ("result", RESULT_WORDS),
+    ]
+    .into_iter()
+    .filter_map(|(name, words)| {
+        let chip = chips.iter().find(|c| c.action == name)?.clone();
+        Some(CardButton {
+            chip: Chip {
+                label: words.to_string(),
+                ..chip
+            },
+            words,
+        })
+    })
+    .collect();
+    Some(Block::Stuck(StuckCard {
+        head: HEAD_RUN_LOCALLY,
+        wait: String::new(),
+        title: "It asks you to run a command on this machine.".to_string(),
+        lead: "Neil does not run it. A shell opens with it pasted at the prompt.".to_string(),
+        reason: Some(request.command.clone()),
+        buttons,
+        foot: "You press Enter in the shell to run it. Neil never does.".to_string(),
+        warn: false,
+    }))
 }
 
 /// §17 row 21: no pull request yet. GitHub is polled every [`POLL_SECS`]; the line names the

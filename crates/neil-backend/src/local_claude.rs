@@ -97,7 +97,7 @@ fn builder_for(program: &Path, env: &[(String, String)]) -> CommandBuilder {
 /// switched bracketed paste on. Shared by every local agent backend.
 pub(crate) fn spawn_local(
     host: &PtyHost,
-    spec: SpawnSpec,
+    mut spec: SpawnSpec,
     at: PromptArg,
     command: impl FnOnce(&SpawnSpec, Vec<(String, String)>) -> Result<CommandLine, BackendError>,
 ) -> Result<SpawnedSession, BackendError> {
@@ -133,10 +133,19 @@ pub(crate) fn spawn_local(
         .map(|(_, v)| std::ffi::OsString::from(v));
     let program = neil_core::local::locate_program(&spec.agent_bin, path.as_deref())
         .map_err(BackendError::Spawn)?;
-    let cl = command(&spec, inherited)?;
+    // The hook layer (claude only; nobody else sets one): its settings file exists from
+    // here until the session ends, or until this spawn fails.
+    let hooks = crate::claude_hooks::install(&mut spec.extra, &spec.session_id);
+    let unhook = |e| {
+        if let Some(h) = &hooks {
+            let _ = std::fs::remove_file(&h.file);
+        }
+        e
+    };
+    let cl = command(&spec, inherited).map_err(unhook)?;
     let shim = is_batch_shim(&program);
     let paste = match (&prompt, shim) {
-        (Some(_), true) => Some(prompt_bytes(&spec.prompt)?),
+        (Some(_), true) => Some(prompt_bytes(&spec.prompt).map_err(unhook)?),
         _ => None,
     };
     let arg = prompt.filter(|_| !shim);
@@ -156,14 +165,34 @@ pub(crate) fn spawn_local(
     for (k, v) in &spec.extra.env {
         cmd.env(k, v.as_str());
     }
+    for (k, v) in hooks.iter().flat_map(|h| &h.env) {
+        cmd.env(k, v.as_str());
+    }
     cmd.cwd(&cwd);
     host.spawn_command_paste(&spec.session_id, cmd, spec.size, paste)
+        .map_err(unhook)
+}
+
+/// [`spawn_local`] off the async thread: it stats the working directory, walks `PATH` for
+/// the program, opens a terminal and forks (slow on a cold or remote disk).
+pub(crate) async fn spawn_local_blocking(
+    host: &PtyHost,
+    spec: SpawnSpec,
+    at: PromptArg,
+    command: impl FnOnce(&SpawnSpec, Vec<(String, String)>) -> Result<CommandLine, BackendError>
+    + Send
+    + 'static,
+) -> Result<SpawnedSession, BackendError> {
+    let host = host.clone();
+    tokio::task::spawn_blocking(move || spawn_local(&host, spec, at, command))
+        .await
+        .map_err(|e| BackendError::Spawn(format!("could not start the session: {e}")))?
 }
 
 #[async_trait]
 impl SessionBackend for LocalClaudeBackend {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
-        spawn_local(&self.host, spec, PromptArg::First, Self::command_with_env)
+        spawn_local_blocking(&self.host, spec, PromptArg::First, Self::command_with_env).await
     }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
         self.host.write(id, bytes)
@@ -176,5 +205,42 @@ impl SessionBackend for LocalClaudeBackend {
     }
     fn pid(&self, id: &SessionId) -> Option<u32> {
         self.host.pid(id)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod blocking_tests {
+    use super::*;
+    use neil_core::ids::SessionId;
+
+    /// Blocking audit (improve PLAN 2.6): the synchronous part of a local spawn does not
+    /// run on the caller's (async) thread.
+    #[tokio::test]
+    async fn local_spawn_runs_off_the_async_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = SpawnSpec {
+            session_id: SessionId::new(),
+            env: "default".parse().unwrap(),
+            cloud_env_id: String::new(),
+            prompt: String::new(),
+            cwd: Some(dir.path().into()),
+            size: PtySize { rows: 24, cols: 80 },
+            agent_bin: "sh".into(),
+            agent: neil_core::Agent::Claude,
+            profile: "default".into(),
+            profile_env: vec![],
+            extra: LaunchExtras::default(),
+            location: neil_core::Location::Local,
+            permission_mode: neil_core::PermissionMode::Default,
+            granted_env: vec![],
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let r = spawn_local_blocking(&PtyHost::default(), spec, PromptArg::First, move |_, _| {
+            let _ = tx.send(std::thread::current().id());
+            Err(BackendError::Spawn("demo: stop before the fork".into()))
+        })
+        .await;
+        assert!(matches!(r, Err(BackendError::Spawn(_))));
+        assert_ne!(rx.recv().unwrap(), std::thread::current().id());
     }
 }

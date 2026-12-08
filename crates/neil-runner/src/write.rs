@@ -24,12 +24,25 @@ pub enum WriteState {
 pub enum Precondition {
     HeadSha(String),
     CommentCount(u32),
-    AutoMergeOff,
+    /// Auto-merge (SA-10), the only precondition an auto-merge write accepts: auto-merge is
+    /// still off, every check is green (none reported is not green) and the PR has an
+    /// approving review. `without_review` (the repo's `auto_merge_without_review`) skips
+    /// the approval test only.
+    ApprovedAndGreen {
+        without_review: bool,
+    },
     /// Approve: the head is still `head`, the PR is not `me`'s (author) and it is ready
     /// ([`crate::ready::not_ready`] empty), all read again right before the write.
     ApproveReady {
         head: String,
         me: String,
+    },
+    /// Comment: `login` has not already posted a comment with this body hash (read right
+    /// before the write, over every comment). A hit means another machine got there first:
+    /// the journal says `Verified` and nothing is written.
+    NoCommentByMe {
+        login: String,
+        sha256: String,
     },
 }
 
@@ -119,15 +132,70 @@ impl<E: Exec> Runner<E> {
                 let a = v["comments"].as_array().ok_or("missing comments")?;
                 a.len() == *n as usize
             }
-            Precondition::AutoMergeOff => v
-                .get("autoMergeRequest")
-                .ok_or("missing autoMergeRequest")?
-                .is_null(),
+            Precondition::ApprovedAndGreen { without_review } => {
+                return self.approved_and_green(pr, &v, *without_review).await;
+            }
             Precondition::ApproveReady { head, me } => {
                 return self.approve_ready(pr, &v, head, me).await;
             }
+            Precondition::NoCommentByMe { login, sha256 } => {
+                return Ok(
+                    Self::comment_by(&v, login, sha256)?.then(|| "comment already posted".into())
+                );
+            }
         };
         Ok((!ok).then(|| "precondition mismatch".into()))
+    }
+
+    /// True when `login` already has a comment whose body hashes to `sha256`.
+    fn comment_by(v: &Value, login: &str, sha256: &str) -> Result<bool, String> {
+        let a = v["comments"].as_array().ok_or("missing comments")?;
+        Ok(a.iter().any(|c| {
+            c["author"]["login"]
+                .as_str()
+                .is_some_and(|l| l.eq_ignore_ascii_case(login))
+                && c["body"].as_str().is_some_and(|b| body_sha256(b) == sha256)
+        }))
+    }
+
+    /// The auto-merge gate ([`Precondition::ApprovedAndGreen`]). `Ok(None)` ⇒ may be enabled.
+    /// Public so a caller can show the refusal before it journals a write; the write itself
+    /// always checks again.
+    pub async fn auto_merge_blocked(
+        &self,
+        pr: &PrRef,
+        without_review: bool,
+    ) -> Result<Option<String>, String> {
+        let v = self.read_json(pr_view(pr)).await?;
+        self.approved_and_green(pr, &v, without_review).await
+    }
+
+    async fn approved_and_green(
+        &self,
+        pr: &PrRef,
+        v: &Value,
+        without_review: bool,
+    ) -> Result<Option<String>, String> {
+        let am = v
+            .get("autoMergeRequest")
+            .ok_or("missing autoMergeRequest")?;
+        if !am.is_null() {
+            return Ok(Some("precondition mismatch".into()));
+        }
+        if !without_review && v["reviewDecision"].as_str() != Some("APPROVED") {
+            return Ok(Some("auto-merge needs an approving review".into()));
+        }
+        let checks = self
+            .run_unredacted(Shape::GhPrChecks {
+                repo: pr.repo.clone(),
+                number: pr.number,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        // Green = at least one check and every bucket `pass` or `skipping`.
+        let b = crate::ready::required_buckets(&checks.stdout)?;
+        let green = !b.is_empty() && b.iter().all(|b| matches!(b.as_str(), "pass" | "skipping"));
+        Ok((!green).then(|| "auto-merge needs all checks green".into()))
     }
 
     async fn approve_ready(
@@ -224,8 +292,17 @@ impl<E: Exec> Runner<E> {
                 if body_sha256(body.as_str()) != *sha256 {
                     return Err("verify hash does not match body".into());
                 }
+                if let Precondition::NoCommentByMe { login, sha256: ps } = &op.expect
+                    && (login.is_empty() || ps != sha256)
+                {
+                    return Err("comment dedup needs a login and the same hash".into());
+                }
             }
-            (Shape::GhPrAutoMerge { .. }, Verify::GhPrAutoMergeEnabled) => {}
+            (Shape::GhPrAutoMerge { .. }, Verify::GhPrAutoMergeEnabled) => {
+                if !matches!(op.expect, Precondition::ApprovedAndGreen { .. }) {
+                    return Err("auto-merge must check approval and checks".into());
+                }
+            }
             (Shape::GhPrApprove { head, .. }, Verify::GhPrApprovedBy { login, head: vh }) => {
                 let pinned = matches!(&op.expect,
                     Precondition::ApproveReady { head: ph, me } if ph == vh && me == login);
@@ -280,6 +357,10 @@ impl<E: Exec> Runner<E> {
 
         match self.precondition_holds(&pr, &op.expect).await {
             Ok(None) => {}
+            Ok(Some(_)) if matches!(op.expect, Precondition::NoCommentByMe { .. }) => {
+                rec(&WriteState::Verified);
+                return WriteOutcome::Verified;
+            }
             Ok(Some(why)) => return fail(why),
             Err(e) => return fail(format!("precondition read failed: {e}")),
         }

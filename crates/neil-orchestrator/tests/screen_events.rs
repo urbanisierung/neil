@@ -72,8 +72,14 @@ async fn finished_turn_is_idle_once_and_never_stalls() {
     h.o.tick().await;
     assert!(
         !kinds(&h, &id).contains(&"vt.idle".to_string()),
-        "one idle tick"
+        "idle must hold for IDLE_AFTER"
     );
+    h.o.tick().await;
+    assert!(
+        !kinds(&h, &id).contains(&"vt.idle".to_string()),
+        "a second read at once is not a longer idle"
+    );
+    h.clock.advance(1);
     h.o.tick().await;
     let ev = h.db.events_since(&id, 0).unwrap();
     let idle: Vec<_> = ev.iter().filter(|e| e.kind == "vt.idle").collect();

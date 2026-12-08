@@ -102,6 +102,22 @@ enter = 'event.kind == "vt.decision" || event.kind == "vt.blocked"'
 # (answered directly in the terminal): `vt.decision_cleared` / `vt.blocked_cleared`
 exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared" || event.kind == "vt.blocked_cleared"'
 
+# A hook of claude said a permission prompt is up, but Neil reads none off the screen
+# (`detect.unknown_screen`: a screen of a claude version Neil does not know). Open the
+# terminal. Left as soon as the screen changes or a prompt is read.
+[[state]]
+name = "unknown_screen"
+light = "red"
+enter = 'event.kind == "detect.unknown_screen"'
+
+# opencode only: Neil cannot read its prompts, so a screen that went quiet with the cursor
+# showing is a low-confidence hint (`vt.maybe_waiting`), gone with the next output. No
+# notification: name the state in an `[[attention]]` rule if you want one.
+[[state]]
+name = "maybe_waiting"
+light = "blue"
+enter = 'event.kind == "vt.maybe_waiting"'
+
 [[state]]
 name = "stalled"
 light = "yellow"
@@ -227,7 +243,7 @@ light = "red"
 [[attention]]
 name = "decision"
 # also a cloud session that waits for you (a question or approval at claude.ai)
-when = 'session.state == "needs_me" || session.state == "cloud_waiting"'
+when = 'session.state == "needs_me" || session.state == "cloud_waiting" || session.state == "unknown_screen"'
 priority = 100
 notify = ["os"]
 

@@ -20,8 +20,8 @@
 //! - **Targets**: [`LineTarget`] names what a click does. The Queue lens, the Handled list,
 //!   the profile list and the filter field have no action yet; the GUI maps them to the nearest
 //!   existing action (or nothing) until the phases that add them.
-//! - **Neil items** are drawn only while there are some (they exist from phase 14); the other
-//!   kinds are drawn at zero, dim.
+//! - **Neil items** are drawn only while there are some (`stage::other_items` feeds them,
+//!   phase 14.4), first: `Neil 2`; the other kinds are drawn at zero, dim.
 //! - **Classes**: `next` lists one entry below the wide class and two from it; the profiles
 //!   show from the wide class (1600) only. Narrow and compact start with one entry; the
 //!   overflow takes it when the room is short.

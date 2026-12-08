@@ -197,26 +197,14 @@ pub fn plain(s: &str) -> String {
 /// Invisible format characters that can reorder or hide text (bidi marks and overrides,
 /// zero-width, soft hyphen, BOM, tags); same set as the runner's guard.
 fn is_format_char(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{E0000}'..='\u{E007F}'
-    )
+    neil_core::text::is_invisible(c)
 }
 
 /// Step 5. `screen` is the terminal output since the command started (plain text from the
 /// terminal engine; escape sequences are removed again anyway). Redacted, then cut to `max`
 /// bytes keeping the first and the last lines. Echo-off input never reaches the screen.
 pub fn capture(screen: &str, redactor: &Redactor, max: usize) -> Capture {
-    let text = redactor.redact(plain(screen).trim_matches('\n'));
+    let text = redactor.redact_screen(plain(screen).trim_matches('\n'));
     if text.len() <= max {
         return Capture { text, cut: false };
     }

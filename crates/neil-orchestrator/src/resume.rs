@@ -213,7 +213,10 @@ impl Orchestrator {
                             &info.allowed_tools,
                         ))
                         .collect(),
-                    env: vec![],
+                    hooks: (agent == neil_core::Agent::Claude)
+                        .then(|| self.hook_layer())
+                        .flatten(),
+                    ..Default::default()
                 },
                 location: neil_core::Location::Local,
                 permission_mode: profile.permission_mode(),

@@ -188,7 +188,11 @@ pub(super) fn related(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> Option<Ob
                 })
                 .max_by_key(|(id, f)| (f.last_change, (*id).clone()))
                 .map(|(id, _)| ObjectRef::Session(id.clone()))
+                // A pull request Neil's runner opened names its session (phase 14).
+                .or_else(|| super::pr_pane::related_session(st, id).map(ObjectRef::Session))
         }
+        // A run: the session it started (§12.3).
+        ObjectRef::Run(id) => super::other_pane::started_session(st, id).map(ObjectRef::Session),
         _ => None,
     }
 }

@@ -206,7 +206,11 @@ impl ToolingBackend {
                 .map_err(|e| format!("tool env {name}: {e}"))?;
             env.push((name, v));
         }
-        Ok(LaunchExtras { args: st.args, env })
+        Ok(LaunchExtras {
+            args: st.args,
+            env,
+            hooks: None,
+        })
     }
 }
 

@@ -242,6 +242,7 @@ async fn extras_reach_child_and_stay_out_of_debug() {
     sp.extra = LaunchExtras {
         args: vec!["--settings".into(), "{}".into()],
         env: vec![("TOOL_TOKEN".into(), zeroize::Zeroizing::new("v4lue".into()))],
+        ..Default::default()
     };
     let cl = CloudCliBackend::command_for(&sp);
     assert_eq!(cl.args, vec!["--cloud", "--settings", "{}"]);

@@ -108,6 +108,10 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::SwitchProfile(_)
         | Cmd::Plugin { .. }
         | Cmd::Refresh
+        // The store is in the state already; `stage_feed` asks for the board read.
+        | Cmd::ItemOverlay { .. }
+        // The decision on a change by Claude: the signals of the window do it (`run`).
+        | Cmd::Config(_)
         // Handed to the cloud source's own task (see `dispatch`).
         | Cmd::CloudCheck
         | Cmd::ReloadView(_)
@@ -278,8 +282,11 @@ fn stage_feed(
         out
     };
     arm_hold(ui, views, kick, hold);
-    if out.iter().any(|c| matches!(c, Cmd::Refresh)) {
-        out.retain(|c| !matches!(c, Cmd::Refresh));
+    // `Cmd::ItemOverlay` (task 14.5): the store changed in the reducer. The queue is made
+    // again by a board read; the tick writes the stage state file off the UI thread.
+    let again = |c: &Cmd| matches!(c, Cmd::Refresh | Cmd::ItemOverlay { .. });
+    if out.iter().any(again) {
+        out.retain(|c| !again(c));
         kick += 1;
     }
     out
@@ -336,7 +343,24 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
             if let crate::views::ViewData::Feed(f) = &d {
                 crate::updates::on_feed_load(&mut w, f);
             }
+            let prs = matches!(d, crate::views::ViewData::Prs(_));
+            let ledger = matches!(d, crate::views::ViewData::Ledger(_));
             w.hub.set(d);
+            // Stage layout (stage-spec §3; PLAN 14.2): the watched pull requests of this
+            // load are queue items. Pure over the loaded rows; the board read it asks
+            // for makes the queue. Classic: `fed` gives nothing.
+            if prs && let Some(extra) = crate::stage::pr_items::fed(&w) {
+                w.stage.extra = extra;
+                neil_core::activity::data_changed();
+            }
+            // The same for the runs of the Feed load and a limit of the Ledger load
+            // (`stage::other_items`; PLAN 14.4).
+            if (feed || ledger)
+                && let Some(extra) = crate::stage::other_items::fed(&w, now())
+            {
+                w.stage.extra = extra;
+                neil_core::activity::data_changed();
+            }
             drop(w);
             // Artifacts announce their changes as a Feed change (`hub/artifacts.rs`).
             if feed {
@@ -924,6 +948,8 @@ fn Main() -> Element {
     let mut cfg_edit = use_signal(|| None::<neil_core::onboard::snapshot::Snapshot>);
     let mut cfg_edit_changed = use_signal(|| false);
     let mut cfg_diff = use_signal(|| None::<String>);
+    // The snapshot a stage `k` (keep) set aside: `Ctrl+Z` puts it back (`Cmd::Config`).
+    let mut cfg_kept = use_signal(|| None::<neil_core::onboard::snapshot::Snapshot>);
     // First start on defaults: the plan opens by itself (once the loop runs; detection
     // fills it in from the background).
     let plan_boot = use_hook(|| super::setup::show_plan(&ui.peek(), &cfg_status.peek()));
@@ -953,6 +979,13 @@ fn Main() -> Element {
     let lists_sig = use_signal(|| (None::<SessionId>, neil_core::detail::Block::Loading));
     // 10b.9: what the peek of the lens in focus loaded for its selected session.
     let lens_sig = use_signal(LensSrc::default);
+    // 14.3: the pull requests whose detail is being read (stage-spec §6.3); a request is
+    // made once per id until it is answered, never per frame.
+    let pr_asked = use_hook(|| {
+        std::rc::Rc::new(std::cell::RefCell::new(
+            std::collections::BTreeSet::<String>::new(),
+        ))
+    });
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
     // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
@@ -1018,6 +1051,8 @@ fn Main() -> Element {
             let (mut typed_seen, mut typed_at) = (String::new(), std::time::Instant::now());
             let mut last_tick = std::time::Instant::now();
             let mut applied_seen = super::cfg_applied();
+            // (restart needed, a config change by Claude waits) as last told to the stage.
+            let mut told_seen = (false, false);
             // Hub views: load each once, then reload one when the app says its data changed;
             // remember the view on screen.
             let mut views_rx = super::hub().map(|x| x.changed.subscribe());
@@ -1217,6 +1252,56 @@ fn Main() -> Element {
                 {
                     cfg_edit_changed.set(c);
                 }
+                // Stage layout (stage-spec §3; PLAN 14.4): what only the shell knows of the
+                // config is told to the queue's sources when it changed (an edge, so the
+                // demo's seed stays): a restart is needed (a Neil item), a change by Claude
+                // waits for keep or discard (a config item). The board read feeds them.
+                {
+                    let is = (
+                        cfg_status.peek().restart_needed,
+                        cfg_edit.peek().is_some() && *cfg_edit_changed.peek(),
+                    );
+                    if is != told_seen {
+                        told_seen = is;
+                        let at = |on: bool, was: Option<i64>| on.then(|| was.unwrap_or_else(now));
+                        let told = ui.peek().stage.told;
+                        let new = crate::stage::other_items::Told {
+                            restart: at(is.0, told.restart),
+                            config: at(is.1, told.config),
+                        };
+                        if new != told {
+                            ui.write().stage.told = new;
+                            neil_core::activity::data_changed();
+                            // The diff of a new change is read off the UI thread; the pane
+                            // of the config change shows it (`stage::other_pane`).
+                            if new.config.is_none() {
+                                ui.write().stage.config_diff = None;
+                            } else if told.config.is_none()
+                                && let Some(snap) = cfg_edit.peek().clone()
+                            {
+                                let task = h.rt.spawn_blocking(move || {
+                                    neil_core::onboard::snapshot::diff(&snap)
+                                });
+                                spawn(async move {
+                                    let read = match tokio::task::unconstrained(task).await {
+                                        Ok(text) if !text.is_empty() => {
+                                            crate::stage::other_pane::DiffRead { text, error: None }
+                                        }
+                                        Ok(_) => crate::stage::other_pane::DiffRead {
+                                            text: String::new(),
+                                            error: Some("the file could not be read".into()),
+                                        },
+                                        Err(e) => crate::stage::other_pane::DiffRead {
+                                            text: String::new(),
+                                            error: Some(e.to_string()),
+                                        },
+                                    };
+                                    ui.write().stage.config_diff = Some(read);
+                                });
+                            }
+                        }
+                    }
+                }
                 // Without the file watcher (or with a rule on session age) the board and the
                 // config status are read every second, as before P5.
                 let poll = !neil_core::activity::data_watch() || h.orch.rules().uses_age;
@@ -1241,6 +1326,10 @@ fn Main() -> Element {
                         safe_open.set(false);
                     }
                     ui.write().safe_mode = sm;
+                    // Stage layout: safe mode is a Neil item; the board read feeds it.
+                    if ui.peek().layout == crate::model::LayoutKind::Stage {
+                        neil_core::activity::data_changed();
+                    }
                     cfg_status.set(now);
                     // The file changed: the setup status follows.
                     sh.refresh();
@@ -1455,6 +1544,24 @@ fn Main() -> Element {
                             && !STAGE_SEEDED.swap(true, std::sync::atomic::Ordering::Relaxed)
                         {
                             seed(&mut ui.write().stage, now());
+                        }
+                        // The pull requests of the last load (`stage::pr_items`): here
+                        // too, for a layout or profile change since; written on a change.
+                        let fed = crate::stage::pr_items::fed(&ui.peek());
+                        if let Some(extra) = fed {
+                            ui.write().stage.extra = extra;
+                        }
+                        // Runs, a config change and Neil items (`stage::other_items`):
+                        // from the state as this read left it (`resumable`, `safe_mode`,
+                        // the integrations, what the shell told). Written on a change.
+                        let fed = crate::stage::other_items::fed(&ui.peek(), now());
+                        if let Some(extra) = fed {
+                            ui.write().stage.extra = extra;
+                        }
+                        // Snoozes and mutes of outside items that ended (`item_overlay`).
+                        let ended = crate::stage::item_overlay::settled(&ui.peek(), rail_now);
+                        if let Some(items) = ended {
+                            ui.write().stage.items = items;
                         }
                         let q = crate::stage::queue::of(&ui.peek(), &v, rail_now);
                         if *ui.peek().stage.queue != q {
@@ -2203,6 +2310,32 @@ fn Main() -> Element {
             }
             if let Cmd::ReloadView(v) = cmd {
                 load_view(v, ui);
+                continue;
+            }
+            // Stage layout, the pane of a config change (PLAN 14.8): the three acts of
+            // classic's bar, by the same signals and the same undo. The reducer already
+            // changed what it told the queue; one board read makes the queue again.
+            if let Cmd::Config(edit) = cmd {
+                use crate::stage::other_pane::ConfigEdit;
+                match edit {
+                    ConfigEdit::Keep => {
+                        let snap = cfg_edit.peek().clone();
+                        cfg_kept.set(snap);
+                        cfg_edit.set(None);
+                        cfg_edit_changed.set(false);
+                        cfg_diff.set(None);
+                    }
+                    ConfigEdit::Unkeep => {
+                        let snap = cfg_kept.write().take();
+                        if snap.is_some() {
+                            cfg_edit.set(snap);
+                            cfg_edit_changed.set(true);
+                        }
+                    }
+                    ConfigEdit::Discard => undo_cfg_edit.call(()),
+                }
+                neil_core::activity::data_changed();
+                kick += 1;
                 continue;
             }
             // Stage layout (I20): the cloud source's own task checks; nothing is read here.
@@ -3766,6 +3899,37 @@ fn Main() -> Element {
     let stage = st.layout == crate::model::LayoutKind::Stage;
     let line =
         stage.then(|| crate::stage::line::fit_line(crate::stage::line::line_of(&st), st.win_w));
+    // 14.3 (§6.3, §17 row 17): the detail of the pull request on the stage and of the next
+    // item, read once off the UI thread when it is wanted ([`crate::stage::pr_pane::wants`]);
+    // the answer is written back as one change of the stage state.
+    if stage {
+        let ids = crate::stage::pr_pane::wants(&st, &pr_asked.borrow());
+        let poll = st.hub.data.prs.now;
+        for id in ids {
+            let Some((repo, n)) = crate::stage::pr_pane::split_id(&id) else {
+                continue;
+            };
+            let (repo, n) = (repo.to_string(), n);
+            let hook = super::hub().and_then(|x| x.pr_detail.clone());
+            pr_asked.borrow_mut().insert(id.clone());
+            let asked = pr_asked.clone();
+            let mut ui = ui;
+            spawn(async move {
+                let read = match hook {
+                    Some(f) => match tokio::task::unconstrained(h.rt.spawn(f(repo, n))).await {
+                        Ok(r) => r,
+                        Err(_) => Err("the read did not finish".to_string()),
+                    },
+                    None => Err("GitHub is not read in this window".to_string()),
+                };
+                let mut w = ui.write();
+                w.stage_vm.pr.finish(&id, read, poll);
+                crate::stage::pr_pane::arrived(&mut w);
+                drop(w);
+                asked.borrow_mut().remove(&id);
+            });
+        }
+    }
     // Stage layout (phase 7): the pane or the clear screen, computed once per render (a signal
     // change), never per frame. Only the pane's own session gets the loaded detail and lists.
     let (stage_screen, stage_notice) = if stage {

@@ -1,0 +1,14 @@
+                                   opencode
+
+  # Add a health check to the demo server
+
+  I added GET /healthz to the demo server and a test for it. All 12 tests pass.
+
+  Do you want me to also add it to the README?
+
+  ┃
+  ┃  Ask anything...
+  ┃
+  ┃  Build  demo-model
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+                                                    tab agents  ctrl+p commands

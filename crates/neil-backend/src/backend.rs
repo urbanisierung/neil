@@ -44,6 +44,8 @@ pub struct SpawnSpec {
 pub struct LaunchExtras {
     pub args: Vec<String>,
     pub env: Vec<(String, zeroize::Zeroizing<String>)>,
+    /// Hook layer of a local `claude` (wake hints; see [`crate::HookLayer`]).
+    pub hooks: Option<crate::HookLayer>,
 }
 
 impl std::fmt::Debug for LaunchExtras {
@@ -54,6 +56,7 @@ impl std::fmt::Debug for LaunchExtras {
                 "env",
                 &self.env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
             )
+            .field("hooks", &self.hooks.is_some())
             .finish()
     }
 }

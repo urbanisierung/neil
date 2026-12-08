@@ -75,6 +75,12 @@ impl Agent {
     pub fn screen_signals(self) -> bool {
         self == Self::Claude
     }
+    /// Whether a quiet screen with the cursor showing is reported as "maybe waiting"
+    /// (`vt.maybe_waiting`): the low-confidence stand-in for agents whose prompts Neil
+    /// cannot read. Never for an agent with [`Self::screen_signals`].
+    pub fn soft_wait_signal(self) -> bool {
+        self == Self::Opencode
+    }
 }
 
 impl std::fmt::Display for Agent {
@@ -454,6 +460,103 @@ pub fn import_login_shell_path() {
 #[cfg(not(unix))]
 pub fn import_login_shell_path() {}
 
+/// Claude Code versions whose screens Neil's fixtures cover: one per line of
+/// `neil-vt/tests/screens/TESTED_VERSIONS`, beside the fixture sets (`real-<version>/`).
+const TESTED_VERSIONS: &str = include_str!("../../neil-vt/tests/screens/TESTED_VERSIONS");
+
+pub fn tested_claude_versions() -> Vec<&'static str> {
+    TESTED_VERSIONS
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect()
+}
+
+/// Whether Neil's screen reading was tested with Claude Code `version`.
+pub fn claude_version_tested(version: &str) -> bool {
+    tested_claude_versions().contains(&version)
+}
+
+/// The version in the output of `claude --version` (`2.1.339 (Claude Code)`): the first
+/// word of the first non-empty line, when it looks like one (`N.N…`, at most 32 plain
+/// characters).
+pub fn parse_claude_version(out: &str) -> Option<String> {
+    let w = out
+        .lines()
+        .find(|l| !l.trim().is_empty())?
+        .split_whitespace()
+        .next()?;
+    let plain = w.len() <= 32
+        && w.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'));
+    let mut parts = w.split('.');
+    let num =
+        |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    (plain && num(parts.next()) && num(parts.next())).then(|| w.to_string())
+}
+
+/// Longest wait for `<agent> --version`.
+pub const VERSION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The version `program` reports, read once per (path, modification time): an update
+/// replaces the file and is read again. `None` when it cannot be read. Blocking (runs the
+/// program for up to [`VERSION_TIMEOUT`] the first time): call it on the blocking pool.
+pub fn agent_version(program: &Path) -> Option<String> {
+    type Key = (PathBuf, Option<std::time::SystemTime>);
+    static CACHE: std::sync::Mutex<Vec<(Key, Option<String>)>> = std::sync::Mutex::new(vec![]);
+    let mtime = std::fs::metadata(program).and_then(|m| m.modified()).ok();
+    let key: Key = (program.to_path_buf(), mtime);
+    let cached = |k: &Key| {
+        let g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        g.iter().find(|(c, _)| c == k).map(|(_, v)| v.clone())
+    };
+    if let Some(v) = cached(&key) {
+        return v;
+    }
+    let v = read_agent_version(program, VERSION_TIMEOUT);
+    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    // One entry per path: the newest.
+    g.retain(|(c, _)| c.0 != key.0);
+    g.push((key, v.clone()));
+    v
+}
+
+/// Runs `program --version` (stdin null, stderr dropped; of Neil's environment only `PATH`,
+/// which a `#!/usr/bin/env node` launcher needs: no login, no token) and parses its first
+/// line. Killed after `timeout`.
+pub fn read_agent_version(program: &Path, timeout: std::time::Duration) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let mut cmd = Command::new(program);
+    cmd.arg("--version")
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(p) = std::env::var_os("PATH") {
+        cmd.env("PATH", p);
+    }
+    let mut child = cmd.spawn().ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if start.elapsed() < timeout => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    // One read: the line is short and already in the pipe (nothing to wait for).
+    let mut buf = [0u8; 512];
+    let n = child.stdout.take()?.read(&mut buf).ok()?;
+    parse_claude_version(&String::from_utf8_lossy(&buf[..n]))
+}
+
 /// Shown once when opencode is used (GUI event, `neil doctor`): Neil cannot enforce it.
 pub const OPENCODE_PERMISSION_WARNING: &str = "opencode decides what it may do without asking (its own permissions config); Neil cannot set or check it, and permission_mode is not applied";
 
@@ -588,5 +691,98 @@ mod tests {
         assert!(!grantable_env_name("NEIL_X"));
         assert!(!grantable_env_name("A-B"));
         assert!(!grantable_env_name("1A"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod version_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[test]
+    fn version_line_is_parsed() {
+        assert_eq!(
+            parse_claude_version("2.1.339 (Claude Code)\n").as_deref(),
+            Some("2.1.339")
+        );
+        assert_eq!(parse_claude_version("\n1.0.0\n").as_deref(), Some("1.0.0"));
+        assert_eq!(
+            parse_claude_version("2.2.0-beta.1 (Claude Code)").as_deref(),
+            Some("2.2.0-beta.1")
+        );
+        for bad in [
+            "",
+            "Claude Code",
+            "v",
+            "error: no such option",
+            "2",
+            "2.x.1 rm -rf",
+        ] {
+            assert_eq!(parse_claude_version(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn tested_list_is_the_fixture_list() {
+        let t = tested_claude_versions();
+        assert!(t.contains(&"2.1.335"), "{t:?}");
+        assert!(
+            t.iter()
+                .all(|v| parse_claude_version(v).as_deref() == Some(*v))
+        );
+        assert!(claude_version_tested("2.1.335"));
+        assert!(!claude_version_tested("2.1.3350") && !claude_version_tested("9.9.9"));
+    }
+
+    #[test]
+    fn version_is_read_once_per_path_and_mtime() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = d.path().join("runs");
+        let body = |v: &str| format!("echo x >> {runs:?}\necho '{v} (Claude Code)'");
+        let bin = script(d.path(), "claude", &body("2.1.335"));
+        let count = || std::fs::read_to_string(&runs).map_or(0, |s| s.lines().count());
+        assert_eq!(agent_version(&bin).as_deref(), Some("2.1.335"));
+        assert_eq!(agent_version(&bin).as_deref(), Some("2.1.335"));
+        assert_eq!(count(), 1, "cached");
+        // An update replaces the file: read again.
+        script(d.path(), "claude", &body("2.1.400"));
+        let later = std::time::SystemTime::now() + Duration::from_secs(120);
+        std::fs::File::options()
+            .write(true)
+            .open(&bin)
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert_eq!(agent_version(&bin).as_deref(), Some("2.1.400"));
+        assert_eq!(agent_version(&bin).as_deref(), Some("2.1.400"));
+        assert_eq!(count(), 2);
+        assert_eq!(agent_version(&d.path().join("gone")), None);
+    }
+
+    #[test]
+    fn version_probe_gets_no_secret_and_is_killed_when_slow() {
+        let d = tempfile::tempdir().unwrap();
+        let env = d.path().join("env");
+        let bin = script(d.path(), "claude", &format!("env > {env:?}\necho 1.2.3"));
+        assert_eq!(agent_version(&bin).as_deref(), Some("1.2.3"));
+        for line in std::fs::read_to_string(&env).unwrap().lines() {
+            let k = line.split('=').next().unwrap();
+            assert!(
+                matches!(k, "PATH" | "PWD" | "SHLVL" | "_" | "OLDPWD"),
+                "the child saw {k}"
+            );
+        }
+        let slow = script(d.path(), "slow", "sleep 30\necho 1.2.3");
+        let t = std::time::Instant::now();
+        assert_eq!(read_agent_version(&slow, Duration::from_millis(300)), None);
+        assert!(t.elapsed() < Duration::from_secs(5));
     }
 }

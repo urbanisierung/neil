@@ -201,6 +201,8 @@ pub static FIELDS: &[FieldDoc] = &[
     f("notify.kinds.<kind>.sound_file", "A sound file of your own for this kind of event.", "inherit", L, None, FieldKind::Path),
     f("notify.kinds.<kind>.urgency", "How insistent notifications of this kind are.", "inherit", L, None, FieldKind::Enum(&super::schema::NOTIFY_URGENCIES)),
     f("notify.rules.<n>", "Which rule name raises which kind of notification.", "built-in", A, None, FieldKind::Opaque),
+    f("notify.mute_repos", "Repositories (`owner/name`) whose sessions never raise a desktop notification.", "none", A, None, FieldKind::List(&FieldKind::Text)),
+    f("notify.mute_sessions", "Session ids that never raise a desktop notification.", "none", A, None, FieldKind::List(&FieldKind::Text)),
     f("thresholds.watchdog_secs", "A session with no screen change for this long is marked stalled.", "`900`", L, None, FieldKind::Duration),
     f("thresholds.context_warn_pct", "Warn when a session's context is this full.", "`80`", L, None, FieldKind::Int { min: 1, max: 100 }),
     f("thresholds.poll_secs", "How often Neil reads each session's screen.", "`5`", A, None, FieldKind::Duration),

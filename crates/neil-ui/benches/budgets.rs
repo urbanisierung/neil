@@ -178,6 +178,8 @@ fn main() {
                 profile: "default".into(),
                 title: format!("Outside item {i}"),
                 repo: "acme/api".into(),
+                pr: None,
+                why: None,
             })
             .collect();
         let opened = Default::default();
@@ -200,6 +202,79 @@ fn main() {
             median(
                 || {
                     std::hint::black_box(queue::build(std::hint::black_box(&input)));
+                },
+                50,
+            ),
+            Duration::from_micros(500),
+        ));
+        // PLAN phase 14: the same fleet with every kind in the queue. 60 sessions that
+        // ask or are stuck, 6 pull requests, and what `stage::other_items` feeds from its
+        // sources: 4 runs, 1 config change and 4 Neil items (a restart, an integration, a
+        // limit, sessions to resume). Timed: the feed of a board read (nothing changed)
+        // and the build with its order.
+        use neil_ui::stage::other_items;
+        let mut st = neil_ui::UiState {
+            layout: neil_ui::model::LayoutKind::Stage,
+            ..Default::default()
+        };
+        st.hub.data.feed.runs = (0..50)
+            .map(|i| neil_ui::updates::RunResult {
+                id: format!("run-{i}"),
+                workflow: format!("workflow-{}", i % 8),
+                status: if i % 8 < 4 { "failed" } else { "ok" }.into(),
+                started: now - 900 * (i as i64 + 1),
+                ended: Some(now - 900 * (i as i64 + 1) + 60),
+                ..Default::default()
+            })
+            .collect();
+        st.stage.told = other_items::Told {
+            restart: Some(now - 300),
+            config: Some(now - 1200),
+        };
+        st.integrations = Some(neil_ui::integrations::HubInfo {
+            need_you: 1,
+            statuses: vec![(
+                neil_core::integrations::Id::Slack,
+                neil_core::integrations::Status::NeedsSetup,
+            )],
+            hidden: false,
+        });
+        st.hub.data.ledger.limits.lines = vec![neil_ui::views::ledger::limits::LimitLine {
+            label: "5h".into(),
+            pct: Some(100.0),
+            ..Default::default()
+        }];
+        st.resumable = vec![(fleet[0].facts.id.clone(), "Left over".into())];
+        st.stage.extra = (0..6)
+            .map(|i| queue::ExtItem {
+                kind: queue::ItemKind::Pr,
+                id: format!("acme/api#{i}"),
+                since: now - 600 * (i as i64 + 1),
+                pinned: false,
+                profile: "default".into(),
+                title: format!("Pull request {i}"),
+                repo: "acme/api".into(),
+                pr: Some(neil_ui::stage::pr_items::PrWhy::Review),
+                why: None,
+            })
+            .collect();
+        assert!(other_items::feed(&mut st, now));
+        let all = queue::QueueInput {
+            extra: &st.stage.extra,
+            ..input
+        };
+        let c = queue::build(&all).counts;
+        assert_eq!(
+            (c.total, c.neil, c.prs, c.runs, c.config, c.asks + c.stuck),
+            (75, 4, 6, 4, 1, 60),
+            "{c:?}"
+        );
+        checks.push((
+            "queue build @2000 / 75, all kinds",
+            median(
+                || {
+                    assert!(other_items::fed(std::hint::black_box(&st), now).is_none());
+                    std::hint::black_box(queue::build(std::hint::black_box(&all)));
                 },
                 50,
             ),

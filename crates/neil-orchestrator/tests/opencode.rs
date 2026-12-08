@@ -119,3 +119,67 @@ async fn claude_prompt_parsers_do_not_apply_to_opencode() {
             .any(|k| k == "vt.decision" || k == "vt.context_high")
     );
 }
+
+/// Improve PLAN 3.7: opencode's prompts cannot be read, so a quiet screen with the cursor
+/// showing is only "maybe waiting": a state of its own, never a notification, gone with
+/// the next output. Fixture: an opencode-like screen at its input box.
+#[tokio::test]
+async fn quiet_opencode_with_a_visible_cursor_is_maybe_waiting_and_never_notifies() {
+    use std::time::Duration;
+    let screen = include_str!("screens/opencode_waiting.txt")
+        .trim_end()
+        .replace('\n', "\r\n");
+    let root = tempfile::tempdir().unwrap();
+    let h = harness(cfg_with(root.path(), ""), vec![screen.into_bytes()]);
+    let shown = h.o.spawn(oc("t")).await.unwrap();
+    let hidden = h.o.spawn(oc("t")).await.unwrap();
+    // The same screen as claude: never guessed for an agent whose screen Neil reads.
+    let claude =
+        h.o.spawn(SpawnRequest {
+            task: "t".into(),
+            location: Some(Location::Local),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    h.fake.push_output(&hidden, b"\x1b[?25l").unwrap();
+    h.o.pump_all();
+    h.o.tick().await;
+    let state = |id| h.db.get_session(id).unwrap().state;
+    assert_eq!(state(&shown), "working");
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    h.o.tick().await;
+    assert_eq!(state(&shown), "working", "1 s of quiet is not enough");
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    h.o.tick().await;
+    assert_eq!(state(&shown), "maybe_waiting");
+    assert_eq!(
+        h.db.get_session(&shown).unwrap().light,
+        neil_core::Light::Blue
+    );
+    assert_eq!(state(&hidden), "working", "hidden cursor");
+    assert_eq!(state(&claude), "working", "claude");
+    h.o.tick().await;
+    let kinds = |id| {
+        h.db.events_since(id, 0)
+            .unwrap()
+            .into_iter()
+            .map(|e| e.kind)
+            .collect::<Vec<_>>()
+    };
+    let n = |id| {
+        kinds(id)
+            .iter()
+            .filter(|k| *k == "vt.maybe_waiting")
+            .count()
+    };
+    assert_eq!((n(&shown), n(&hidden), n(&claude)), (1, 0, 0));
+    assert!(h.os.sent().is_empty() && h.bridge.sent().is_empty());
+    // New output: working again.
+    h.fake
+        .push_output(&shown, b"\r\nrunning the tests")
+        .unwrap();
+    h.o.pump_all();
+    h.o.tick().await;
+    assert_eq!(state(&shown), "working");
+}

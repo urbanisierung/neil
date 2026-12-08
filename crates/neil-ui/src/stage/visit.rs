@@ -284,7 +284,8 @@ fn outcome(st: &UiState) -> Left {
     match p.input.note {
         Some(answer::CardNote::NotSent) => return not_sent(REASON_CHANGED),
         Some(answer::CardNote::AnsweredElsewhere) => return not_sent(REASON_ELSEWHERE),
-        None => {}
+        // A pull request's refusals are no answer to an ask.
+        Some(answer::CardNote::ApproveRefused | answer::CardNote::AutoMergeRefused) | None => {}
     }
     match st.stage_vm.sent.get(&key) {
         // An away card has no delivery (`ask == 0`): the notice and the strip say `opened`.

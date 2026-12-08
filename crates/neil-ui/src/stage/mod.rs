@@ -71,11 +71,16 @@ pub mod dot;
 pub mod fit;
 pub mod handoff;
 pub mod hub_lens;
+pub mod item_overlay;
 pub mod keys;
 pub mod lens;
 pub mod line;
 pub mod menu;
 pub mod old_keys;
+/// Workflow runs, config changes by Claude and Neil items as queue items (PLAN 14.4).
+pub mod other_items;
+/// The panes of a workflow run, a config change and a Neil item (PLAN 14.8; §6.1).
+pub mod other_pane;
 /// The pane view-model (PLAN phase 7; §4.3, §4.4, §6): head, blocks, cards, the action
 /// row and what the stage body shows ([`pane::screen`]).
 pub mod pane;
@@ -83,6 +88,8 @@ pub mod pane;
 /// beside, the pane count of a width class.
 pub mod panes;
 pub mod peek;
+pub mod pr_items;
+pub mod pr_pane;
 pub mod profile;
 pub mod queue;
 pub mod reach;
@@ -285,6 +292,12 @@ pub enum Confirm {
     AutoMergePr(crate::views::prs::PrTarget),
     /// `Shift+X` in the Settings lens: the draft is thrown away. Inside Neil.
     DiscardSettings,
+    /// `Shift+R` on a workflow run, rerun…: `Cmd::RunWorkflow` of its workflow (the name is
+    /// the workflow's own, as the run item shows it). Leaves Neil ([`other_pane`]).
+    RerunRun(String),
+    /// `Shift+X` on a config change, discard…: the config file goes back to how it was
+    /// before Claude's session (`Cmd::Config`, the discard classic's bar calls Undo).
+    DiscardConfig,
 }
 
 /// What an open field of a pane is for (§12.5). All but the note leave Neil, by
@@ -371,6 +384,10 @@ pub struct Pane {
     /// off; the keys are `i`, `t` and `Down` ([`recover::mark_handled`]).
     pub handled: Option<HandledAct>,
     pub input: PaneInput,
+    /// The view of a pull request pane: the evidence page, the diff view ([`pr_pane`]).
+    pub pr: pr_pane::PrView,
+    /// The view of a run, config change or Neil item pane ([`other_pane`]).
+    pub other: other_pane::OtherView,
 }
 
 impl Pane {
@@ -387,6 +404,8 @@ impl Pane {
             visit: false,
             handled: None,
             input: PaneInput::default(),
+            pr: pr_pane::PrView::default(),
+            other: other_pane::OtherView::default(),
         }
     }
 }
@@ -428,10 +447,15 @@ pub enum ActKind {
     Muted,
     Archived,
     Noted,
-    /// A session was started on the item (`f` start a session on it…, §6.5).
+    /// A session was started on the item (`f` start a session on it…, §6.5), or a
+    /// workflow run was started again.
     Started,
     /// `Alt+C` closed a pane (§8): on the `Ctrl+Z` stack only, never in Handled.
     ClosedPane,
+    /// `k` on a config change: kept as it is. `Ctrl+Z` asks for the decision again.
+    Kept,
+    /// `Shift+X` on a config change, accepted: the file is back as it was.
+    Discarded,
 }
 
 /// One entry of Handled (`ui.handled`, §2.2): item key, act, time. Never question, answer
@@ -519,6 +543,8 @@ impl Notice {
                     ActKind::Archived => "archive off",
                     ActKind::Noted => "note back",
                     ActKind::ClosedPane => "pane back",
+                    ActKind::Kept => "keep off",
+                    ActKind::Discarded => "discard off",
                 };
                 format!("{what}  {title}")
             }
@@ -595,6 +621,8 @@ impl Notice {
                     ActKind::Archived => "archive off",
                     ActKind::Noted => "note back",
                     ActKind::ClosedPane => "pane back",
+                    ActKind::Kept => "keep off",
+                    ActKind::Discarded => "discard off",
                 };
                 NoticeVm {
                     subject: title.clone(),
@@ -714,6 +742,11 @@ pub struct StageVm {
     /// the cursor row and whether the alternate screen is shown (DEC mode 1049). Only
     /// [`visit::place`] reads it; the reducer reads no terminal.
     pub term_place: Option<(SessionId, neil_vt::CursorPlace)>,
+    /// What the window read of the pull requests of the stage, and the files opened
+    /// ([`pr_pane`]).
+    pub pr: pr_pane::PrState,
+    /// What `k` on a config change left for `Ctrl+Z` ([`other_pane`]).
+    pub other: other_pane::OtherState,
 }
 
 impl StageVm {
@@ -1539,6 +1572,8 @@ fn act_on(
         return handoff::check(st, true, k.now_ms);
     } else if let Some(lens) = LensId::of_action(action) {
         open(st, ObjectRef::Lens(lens));
+    } else if pr_pane::on_find(st, action) {
+        // §6.3: `/` on a pull request is the search of its diff view.
     } else if let Some(layer) = Layer::opened_by(action) {
         st.stage_vm.layer = Some(layer);
     } else if *action == act::NEW_SESSION {
@@ -1576,6 +1611,10 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
         if std::mem::take(&mut i.why) {
             return;
         }
+    }
+    // §6.3: the diff view of a pull request goes back to its evidence first.
+    if pr_pane::peel(st) {
+        return;
     }
     // §9.5: a hub view in a lens peels its own layer (a picker, a prompt) first.
     if hub_lens::peel(st, ctx) {
@@ -1619,6 +1658,10 @@ fn layer_key(
     }
     // `/` in a lens: the filter field of the lens reads its keys.
     if layer == Layer::Find && lens::filter_key(st, action, k, ctx) {
+        return vec![];
+    }
+    // `/` over a pull request: the search field of its diff view (§6.3).
+    if layer == Layer::Find && pr_pane::find_key(st, action, k) {
         return vec![];
     }
     let Some(action) = action else {

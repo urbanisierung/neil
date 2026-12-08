@@ -38,7 +38,7 @@ impl fmt::Display for Refusal {
     }
 }
 
-fn gh_err(e: RunnerError) -> Refusal {
+pub(crate) fn gh_err(e: RunnerError) -> Refusal {
     let e = GhError::Runner(e);
     Refusal::Gh(match e.unavailable() {
         Some(why) => why.to_string(),
@@ -48,7 +48,7 @@ fn gh_err(e: RunnerError) -> Refusal {
 
 /// Text from GitHub: no ANSI escape sequences, no control characters but `\n` and `\t`
 /// (a `\r` is dropped), no invisible direction marks.
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars().peekable();
     while let Some(c) = it.next() {
@@ -66,8 +66,7 @@ fn clean(s: &str) -> String {
             }
             continue;
         }
-        let invisible = matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}');
-        if invisible || (c.is_control() && !matches!(c, '\n' | '\t')) {
+        if neil_core::text::is_invisible(c) || (c.is_control() && !matches!(c, '\n' | '\t')) {
             continue;
         }
         out.push(c);
@@ -75,7 +74,7 @@ fn clean(s: &str) -> String {
     out
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }

@@ -899,6 +899,8 @@ mod tests {
             watched: false,
             title: title.into(),
             repo: "acme/api".into(),
+            pr: None,
+            why: None,
         }
     }
 

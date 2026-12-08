@@ -103,6 +103,30 @@ is why the mode must be set explicitly, and a later config layer (a repo's `.nei
 can only make it stricter, never looser; `default_location` and the identity fields are
 fixed by the layer that introduces the profile, and `local_env` only narrows.
 
+## Hooks and the version probe
+
+Neil reads a session's state off its screen. Two guards cover a claude whose screen Neil
+does not know (Unix; `crates/neil-orchestrator/src/hooks.rs`):
+
+- **Hooks as wake hints.** A local `claude` started by the app gets
+  `--settings <data_dir>/hooks/<session id>.json` (0600, deleted when the session ends)
+  with three `async` hooks: Stop, Notification (`permission_prompt`) and UserPromptSubmit.
+  Each runs `neil hook-event <event>`: one datagram to `<data_dir>/hooks/sock` (0600), no
+  stdin read, always exit 0. Nothing is written to `~/.claude` or the working directory.
+  Your own inline `--settings` JSON (tool argv) is merged in, your hooks first; if yours is
+  a file, Neil adds no hooks and the session starts as before. A datagram only asks for
+  one read of that session's screen (it carries a per-session nonce; at most two reads a
+  second). It never sets a state and never answers a prompt. One exception by design: a
+  `permission` hint with no readable prompt for 2 s puts the session in `unknown_screen`
+  (red, notifies like `needs_me`): open its terminal. The nonce is in the session's
+  environment, so the agent itself could fake that hint; it cannot do more with it.
+  Managed policy `allowManagedHooksOnly` and `--bare` turn the hooks off; screen reading
+  works without them.
+- **Version probe.** `claude --version` is read once per program file (path and
+  modification time). A version that is not in `crates/neil-vt/tests/screens/TESTED_VERSIONS`
+  is recorded on the session as `detect.untested_version`, and `neil doctor` shows it in
+  its `detection` line together with the last 7 days of `detect.health` reports.
+
 ## Platforms
 
 Linux and macOS use a Unix PTY; Windows uses ConPTY through portable-pty. Process-tree cleanup

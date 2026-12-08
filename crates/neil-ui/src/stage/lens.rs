@@ -2185,7 +2185,16 @@ pub(super) fn key(
         // No marks (§12.4): snooze, pin, mute the row. The row stays until the next
         // board read; nothing advances in a lens.
         let Some(id) = session else {
-            return Some(vec![]);
+            // A row of an item that is no session (a pull request, a run, a config
+            // change, a Neil item): its overlay is Neil's own (`item_overlay`).
+            let key = match &row {
+                Some(LensRow::Object(o) | LensRow::Queued { object: o, .. }) => {
+                    recover::key_of(st, o)
+                }
+                _ => None,
+            };
+            let done = key.and_then(|k| super::item_overlay::press(st, action, &k, ctx));
+            return Some(done.map_or_else(Vec::new, |d| d.1));
         };
         let cmds = answer::queue_order(action, &id, ctx);
         let o = (ctx.view)(&id).map(|v| v.overlay);

@@ -1,4 +1,5 @@
 use crate::backend::*;
+use crate::claude_hooks::{NoInline, inline_settings};
 use crate::pty::PtyHost;
 use async_trait::async_trait;
 use neil_core::ids::SessionId;
@@ -29,20 +30,19 @@ fn with_cloud_env(extra: &[String], env_id: &str) -> Result<Vec<String>, String>
             .insert("defaultEnvironmentId".into(), env_id.into());
         Some(())
     };
-    match args.iter().position(|a| a == "--settings") {
-        Some(i) => {
-            let raw = args.get(i + 1).ok_or("--settings without a value")?;
-            let mut v: serde_json::Value = serde_json::from_str(raw)
-                .map_err(|_| "--settings is not a JSON object; cannot add the cloud environment")?;
-            set(&mut v)
-                .ok_or("--settings is not a JSON object; cannot add the cloud environment")?;
-            args[i + 1] = v.to_string();
+    const NOT_OBJECT: &str = "--settings is not a JSON object; cannot add the cloud environment";
+    match inline_settings(&args) {
+        Ok(Some((i, mut v))) => {
+            set(&mut v).ok_or(NOT_OBJECT)?;
+            args[i] = v.to_string();
         }
-        None => {
+        Ok(None) => {
             let mut v = serde_json::json!({});
             set(&mut v);
             args.extend(["--settings".to_string(), v.to_string()]);
         }
+        Err(NoInline::Missing) => return Err("--settings without a value".into()),
+        Err(NoInline::NotObject) => return Err(NOT_OBJECT.into()),
     }
     Ok(args)
 }
