@@ -69,7 +69,7 @@
 //!   (repository, place, task): a start from a task alone would guess the rest.
 use super::{
     ActKind, Confirm, Dialog, Field, FieldUse, Layer, ObjectRef, Press, Sent, StageAction, act,
-    answer, keys, reach, recover,
+    answer, keys, lens, reach, recover,
 };
 use crate::{
     Cmd, ReduceCtx, UiState,
@@ -130,6 +130,8 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
             r.attach == reach::Attach::Offered
         }
         Confirm::EndShell(n) => st.shells.get(id, *n).is_some(),
+        // Of a lens, not of a session ([`accept`]).
+        Confirm::ArchiveRows(_) => false,
     }
 }
 
@@ -154,7 +156,12 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     let Some(p) = st.stage_vm.pane_mut() else {
         return vec![];
     };
-    let (Some(c), ObjectRef::Session(id)) = (p.input.confirm.take(), p.object.clone()) else {
+    let (c, object) = (p.input.confirm.take(), p.object.clone());
+    // The confirm of a lens is about its rows (§9.3, §9.4).
+    if let Some(Confirm::ArchiveRows(ids)) = &c {
+        return lens::archive(st, ids, ctx);
+    }
+    let (Some(c), ObjectRef::Session(id)) = (c, object) else {
         return vec![];
     };
     if !offered(st, &c, &id, ctx) {
@@ -179,6 +186,7 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         Confirm::ShellWithCommand => shell_with_command(st, &id, ctx),
         Confirm::Attach => vec![Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach)],
         Confirm::EndShell(n) => end_shell(st, &id, n),
+        Confirm::ArchiveRows(_) => vec![],
     }
 }
 
@@ -302,6 +310,9 @@ fn shell_with_command(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> Vec<
 pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
     let p = st.stage_vm.pane()?;
     let c = p.input.confirm.as_ref()?;
+    if let Confirm::ArchiveRows(ids) = c {
+        return Some(lens::archive_text(ids, st, ctx));
+    }
     let ObjectRef::Session(id) = &p.object else {
         return None;
     };
@@ -332,6 +343,7 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
             format!("Attach {title} here as {login}? Neil starts a process for it on this machine.")
         }
         Confirm::EndShell(n) => format!("End shell {n} and its running job?"),
+        Confirm::ArchiveRows(_) => return None,
     })
 }
 

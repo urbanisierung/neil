@@ -50,6 +50,7 @@ pub mod dot;
 pub mod fit;
 pub mod handoff;
 pub mod keys;
+pub mod lens;
 pub mod line;
 pub mod queue;
 pub mod reach;
@@ -212,6 +213,9 @@ pub enum Confirm {
     Attach,
     /// `Alt+X` on shell tab `n` while a job runs in it (§10): `LocalCmd::Close`.
     EndShell(u8),
+    /// `a` in a lens (§9.3, §9.4): archive these rows, the row or the marked rows
+    /// (`Cmd::Archive`, `Batch::Archive`). Inside Neil; one `Ctrl+Z` entry.
+    ArchiveRows(Vec<SessionId>),
 }
 
 /// What an open field of a pane is for (§12.5). All but the note leave Neil, by
@@ -506,6 +510,8 @@ pub struct StageVm {
     /// The drafts of the dialogs (§9.7: `Esc` closes a dialog, "the draft is kept"). In
     /// memory only; a dialog that committed has none.
     pub drafts: Vec<(Dialog, LineEdit)>,
+    /// The state of every lens that was used, kept for the run (§2.2; [`lens`]).
+    pub lenses: Vec<(LensId, lens::LensState)>,
     /// `ui.last_stage` as the prefs loaded it (§2.2): what [`start`] restores, once.
     pub last_stage: Option<LastStage>,
 }
@@ -863,7 +869,7 @@ fn pane_scope(st: &UiState, p: &Pane, ctx: &ReduceCtx) -> Scope {
     match &p.object {
         ObjectRef::Lens(l) => Scope::Lens {
             kind: l.kind(),
-            marks: false,
+            marks: lens::state(st, *l).is_some_and(|s| !s.marks.is_empty()),
         },
         // §6.5 rule 3: a handled item has `i` and `t` when Neil hosts it, else no key of
         // its own; no answer key and no queue-order key either way.
@@ -1058,6 +1064,9 @@ fn act_on(
         st.stage_vm.layer = Some(layer);
     } else if *action == act::NEW_SESSION {
         open_dialog(st, Dialog::NewSession);
+    } else if let Some(out) = lens::key(st, scope, action, ctx) {
+        // §12.4: the rows, the marks and the acts of a lens.
+        return out;
     } else {
         return answer::on_pane(st, scope, action, k, ctx);
     }
@@ -1077,9 +1086,18 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
             return;
         }
     }
+    // §9.4: `Esc` in a lens with marks clears the marks.
+    if lens::clear_marks(st) {
+        return;
+    }
+    let from = st.stage_vm.pane().map(|p| p.object.clone());
     // §6.5 rule 3: the way back to an answered item shows it in the handled state.
     if back(st, ctx) {
         recover::mark_handled(st, ctx);
+        // §9.1: a lens that comes back keeps its selection only for the row it opened.
+        if let Some(l) = lens::lens_in_focus(st) {
+            lens::reopened(st, l, from.as_ref());
+        }
     }
 }
 
@@ -1224,11 +1242,19 @@ fn show(st: &mut UiState, object: ObjectRef) {
     } else if vm.kind == StageKind::Lens {
         vm.kind = StageKind::Focus;
     }
+    let opened = match &object {
+        ObjectRef::Lens(l) => Some(*l),
+        _ => None,
+    };
     let pane = Pane::new(object, vm.kind);
     vm.focus = vm.focus.min(vm.panes.len().saturating_sub(1));
     match vm.pane_mut() {
         Some(p) => *p = pane,
         None => vm.panes.push(pane),
+    }
+    // §9.1: a lens that is opened starts at its first row.
+    if let Some(l) = opened {
+        lens::opened(st, l);
     }
 }
 

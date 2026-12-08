@@ -1,0 +1,647 @@
+//! The lens reducer (stage-spec §9.1, §9.3, §9.4, §12.4; PLAN task 10.1): marks and bulk
+//! acts, the start of the selection, the column flow, and the lens side of I7, I8 and
+//! I19. Every test drives the real reducer (`neil_ui::stage::event`) on fixtures F and F2.
+//! The fuzz of I7 over the lens start states is in `stage_safety.rs`
+//! (`fuzz_no_outside_effect_without_own_key_and_commit_lens`), with its allow-lists.
+#[path = "support/stage_fixture.rs"]
+mod stage_fixture;
+
+use neil_core::{
+    SessionId,
+    config::{Config, load_str},
+};
+use neil_orchestrator::OverlayEdit;
+use neil_runner::PtyGuard;
+use neil_ui::{
+    Cmd, KeyChord, Mode, ReduceCtx,
+    bulk::Batch,
+    stage::{
+        self, ActKind, Confirm, Input, Layer, LensId, ObjectRef, StageKind,
+        keys::{LensKind, Scope},
+        lens::{self, LensRow, RowId},
+    },
+    view::{LENS_LINE_PX, lens_window},
+};
+use stage_fixture::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Instant,
+};
+
+// ---------------------------------------------------------------------------------------
+// Harness: fixture and keys in, commands out
+// ---------------------------------------------------------------------------------------
+
+struct H {
+    fx: Fixture,
+    cfg: Config,
+    now_ms: i64,
+    index: BTreeMap<SessionId, usize>,
+}
+
+/// `"alt+s"`, `"shift+down"`, `"space"`, `"."`: the chord and the text the window makes
+/// of the key.
+fn chord(s: &str) -> (KeyChord, Option<String>) {
+    let c: KeyChord = s.parse().unwrap_or_else(|_| panic!("bad key {s:?}"));
+    let typed = match c.key.as_str() {
+        "enter" => Some("\r".to_string()),
+        "space" => Some(" ".to_string()),
+        k if k.chars().count() == 1 && !c.ctrl && !c.alt => Some(if c.shift {
+            k.to_uppercase()
+        } else {
+            k.to_string()
+        }),
+        _ => None,
+    };
+    (c, typed)
+}
+
+impl H {
+    fn new(fx: Fixture) -> H {
+        let index = (fx.views.iter().enumerate())
+            .map(|(i, v)| (v.facts.id.clone(), i))
+            .collect();
+        H {
+            cfg: load_str(include_str!("../../../examples/neil.toml")).unwrap(),
+            now_ms: fx.now * 1000,
+            index,
+            fx,
+        }
+    }
+
+    /// The keys of `s` (blank between), one after the other; the commands they gave.
+    fn press(&mut self, s: &str) -> Vec<Cmd> {
+        let mut out = vec![];
+        for k in s.split_whitespace() {
+            let (c, typed) = chord(k);
+            let H {
+                fx,
+                cfg,
+                now_ms,
+                index,
+            } = self;
+            let Fixture {
+                views, meta, state, ..
+            } = &mut *fx;
+            let hosted = |id: &SessionId| index.get(id).filter(|i| !meta[**i].watched).copied();
+            let guard = |id: &SessionId| {
+                hosted(id).map(|i| PtyGuard {
+                    session_id: id.clone(),
+                    pid: 9,
+                    state: views[i].facts.state.clone(),
+                    generation: 3,
+                    fingerprint: None,
+                    issued_at: Instant::now(),
+                })
+            };
+            let has_decision = |id: &SessionId| {
+                (index.get(id)).is_some_and(|i| views[*i].facts.state == "needs_me")
+            };
+            let view = |id: &SessionId| index.get(id).map(|i| views[*i].clone());
+            let screen = |id: &SessionId| {
+                hosted(id).map(|i| match &meta[i].ask {
+                    Some(a) => format!("{} (y/n)\n", a.question),
+                    None => "working\n".into(),
+                })
+            };
+            let ctx = ReduceCtx {
+                cfg,
+                guard: &guard,
+                has_decision: &has_decision,
+                view: &view,
+                screen: &screen,
+                now: *now_ms / 1000,
+            };
+            let ev = Input::Key {
+                chord: &c,
+                typed: typed.as_deref(),
+                repeat: false,
+            };
+            out.extend(stage::event(state, ev, &ctx, *now_ms));
+        }
+        out
+    }
+
+    /// A reader's context: the views, no guard, no screen.
+    fn read<R>(&self, f: impl FnOnce(&neil_ui::UiState, &ReduceCtx) -> R) -> R {
+        let view = |id: &SessionId| self.index.get(id).map(|i| self.fx.views[*i].clone());
+        let ctx = ReduceCtx {
+            cfg: &self.cfg,
+            guard: &|_| None,
+            has_decision: &|_| false,
+            view: &view,
+            screen: &|_| None,
+            now: self.fx.now,
+        };
+        f(&self.fx.state, &ctx)
+    }
+
+    fn st(&self) -> &neil_ui::UiState {
+        &self.fx.state
+    }
+
+    fn object(&self) -> Option<ObjectRef> {
+        self.st().stage_vm.pane().map(|p| p.object.clone())
+    }
+
+    fn rows(&self, l: LensId) -> Vec<LensRow> {
+        lens::rows(self.st(), l)
+    }
+
+    fn marks(&self, l: LensId) -> Vec<SessionId> {
+        lens::marked(self.st(), l)
+    }
+
+    fn selected(&self, l: LensId) -> Option<RowId> {
+        lens::selected(self.st(), l)
+    }
+
+    fn watched(&self, id: &SessionId) -> bool {
+        self.fx.meta[self.index[id]].watched
+    }
+
+    /// The session rows of the lens, in the order drawn.
+    fn sessions(&self, l: LensId) -> Vec<SessionId> {
+        (self.rows(l).iter())
+            .filter_map(|r| r.session().cloned())
+            .collect()
+    }
+
+    /// The scope of the keys, by a context that reads nothing.
+    fn marks_scope(&self) -> Option<bool> {
+        match self.object()? {
+            ObjectRef::Lens(l) => Some(!self.marks(l).is_empty()),
+            _ => None,
+        }
+    }
+}
+
+const S: LensId = LensId::Sessions;
+
+fn ids_of(cmds: &[Cmd]) -> BTreeSet<SessionId> {
+    cmds.iter()
+        .flat_map(|c| match c {
+            Cmd::Overlay { id, .. } | Cmd::Archive(id) | Cmd::Unarchive(id) => vec![id.clone()],
+            Cmd::Batch(
+                Batch::Overlay { ids, .. } | Batch::Archive(ids) | Batch::Unarchive(ids),
+            ) => ids.clone(),
+            c => panic!("not a housekeeping command: {c:?}"),
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------
+// §9.4, §6.5 rule 4: marks and bulk acts
+// ---------------------------------------------------------------------------------------
+
+/// One bulk act on N marked rows is one `Ctrl+Z` entry: N rows are marked, snoozed from
+/// the `.` list (and archived by `a`, `Ctrl+Enter`), and one `Ctrl+Z` takes the act back
+/// for all N.
+#[test]
+fn bulk_act_is_one_undo_entry() {
+    let mut h = H::new(fixture_f());
+    assert!(h.press("alt+s").is_empty());
+    assert_eq!(h.st().stage_vm.kind, StageKind::Lens);
+    // `Space` marks the row; `Shift+J` extends; with marks set `Shift+Down` extends too.
+    assert!(h.press("space shift+j shift+j shift+down").is_empty());
+    let marked = h.marks(S);
+    assert_eq!(marked.len(), 4);
+    assert_eq!(marked, h.sessions(S)[..4], "the first four rows, in order");
+    assert_eq!(h.marks_scope(), Some(true));
+    let undo = h.st().stage_vm.undo.len();
+    let handled = h.st().stage_vm.handled.len();
+
+    // The `.` list of the marked rows: snooze, pin, mute.
+    assert!(h.press(".").is_empty());
+    assert_eq!(h.st().stage_vm.layer, Some(Layer::DotList));
+    let list = h.read(stage::dot_rows);
+    let words: Vec<String> = (list.iter())
+        .map(|r| lens::marked_words(r.action, 4))
+        .collect();
+    assert_eq!(
+        words,
+        ["snooze 4 marked", "pin 4 marked", "mute 4 marked"],
+        "{list:?}"
+    );
+
+    let out = h.press("down enter");
+    assert!(
+        matches!(&out[..], [Cmd::Batch(Batch::Overlay { ids, edit: OverlayEdit::Snooze(Some(_)) })]
+            if *ids == marked),
+        "{out:?}"
+    );
+    let vm = &h.st().stage_vm;
+    assert_eq!(vm.undo.len(), undo + 1, "one entry for the bulk act");
+    assert_eq!(vm.undo.last().unwrap().act, ActKind::Snoozed);
+    assert_eq!(vm.undo.last().unwrap().more.len(), 3);
+    assert_eq!(vm.handled.len(), handled + 4, "a line each in Handled");
+    assert_eq!(vm.layer, None);
+    assert!(h.marks(S).is_empty(), "the marks are used up");
+
+    // One `Ctrl+Z`: the snooze is off for all four, and the stage is the lens still.
+    let back = h.press("ctrl+z");
+    assert_eq!(back.len(), 4, "{back:?}");
+    assert!(back.iter().all(|c| matches!(
+        c,
+        Cmd::Overlay {
+            edit: OverlayEdit::Snooze(None),
+            ..
+        }
+    )));
+    assert_eq!(ids_of(&back), marked.iter().cloned().collect());
+    let vm = &h.st().stage_vm;
+    assert_eq!(vm.undo.len(), undo);
+    assert_eq!(vm.handled.len(), handled);
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert!(h.press("ctrl+z").is_empty(), "one step, not four");
+
+    // Archive: `a` opens the confirm with the rows; only `Ctrl+Enter` archives.
+    assert!(h.press("space shift+j shift+j").is_empty());
+    let marked = h.marks(S);
+    assert_eq!(marked.len(), 3);
+    assert!(h.press("a").is_empty());
+    let confirm = h.st().stage_vm.pane().unwrap().input.confirm.clone();
+    assert_eq!(confirm, Some(Confirm::ArchiveRows(marked.clone())));
+    let text = h.read(stage::confirm_text).unwrap();
+    assert!(
+        text.starts_with("Archive 3 sessions in Neil? They keep running"),
+        "{text}"
+    );
+    assert!(text.ends_with("Neil stops showing them."), "{text}");
+    // Any other key closes it and archives nothing (I8).
+    assert!(h.press("enter").is_empty());
+    assert_eq!(h.st().stage_vm.pane().unwrap().input.confirm, None);
+    assert_eq!(h.marks(S), marked, "the marks stay");
+    h.press("a");
+    let out = h.press("ctrl+enter");
+    assert!(
+        matches!(&out[..], [Cmd::Batch(Batch::Archive(ids))] if *ids == marked),
+        "{out:?}"
+    );
+    assert_eq!(h.st().stage_vm.undo.len(), undo + 1);
+    let back = h.press("ctrl+z");
+    assert_eq!(back.len(), 3);
+    assert!(back.iter().all(|c| matches!(c, Cmd::Unarchive(_))));
+    assert_eq!(ids_of(&back), marked.iter().cloned().collect());
+    assert_eq!(h.st().stage_vm.undo.len(), undo);
+}
+
+/// §9.4: `Space` on a fold line marks every row of the fold; `Esc` clears the marks and
+/// does not leave the lens; with no marks `Shift+Down` snoozes the row (§12.4), as one
+/// entry.
+#[test]
+fn marks_on_a_fold_esc_clears_and_a_row_has_its_queue_order() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    let rows = h.rows(S);
+    let fold = (rows.iter())
+        .find_map(|r| match r {
+            LensRow::Fold { ids, open, .. } => Some((ids.clone(), *open)),
+            _ => None,
+        })
+        .expect("a repository with asks has a fold line");
+    assert!(!fold.1 && !fold.0.is_empty());
+    // The first row is under the fold line: `k` goes up to it.
+    h.press("k");
+    assert!(matches!(h.selected(S), Some(RowId::Fold(_))));
+    h.press("space");
+    assert_eq!(
+        h.marks(S).into_iter().collect::<BTreeSet<_>>(),
+        fold.0.iter().cloned().collect()
+    );
+    // `l` unfolds: the rows of the fold follow it.
+    let n = h.rows(S).len();
+    h.press("l");
+    assert_eq!(h.rows(S).len(), n + fold.0.len());
+    h.press("h");
+    assert_eq!(h.rows(S).len(), n);
+    // `Esc` clears the marks; the lens stays. The next `Esc` leaves it.
+    assert!(h.press("esc").is_empty());
+    assert!(h.marks(S).is_empty());
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(h.marks_scope(), Some(false));
+
+    // No marks: `Shift+Down` snoozes the selected row.
+    h.press("j");
+    let Some(RowId::Object(ObjectRef::Session(id))) = h.selected(S) else {
+        panic!("a session row");
+    };
+    let undo = h.st().stage_vm.undo.len();
+    let out = h.press("shift+down");
+    assert!(
+        matches!(&out[..], [Cmd::Overlay { id: i, edit: OverlayEdit::Snooze(Some(_)) }] if *i == id),
+        "{out:?}"
+    );
+    assert_eq!(h.st().stage_vm.undo.len(), undo + 1);
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)), "nothing advances");
+    h.press("esc");
+    assert_ne!(h.object(), Some(ObjectRef::Lens(S)));
+}
+
+// ---------------------------------------------------------------------------------------
+// I7, I8: the `.` list of marked rows
+// ---------------------------------------------------------------------------------------
+
+/// `Space` `.` `Enter` snoozes nothing (§12.3, `dot_list_enter_needs_a_chosen_row`): the
+/// list of the marked rows opens with no row chosen, and `Enter` after a text key is
+/// dropped. Neither do the other words a line of text can make of it.
+#[test]
+fn space_dot_enter_snoozes_nothing() {
+    for lens in ["alt+s", "alt+g"] {
+        for word in [
+            "space . enter",
+            "space . enter enter",
+            "space . . enter",
+            "space . space enter",
+            "space space . enter",
+            "space . j enter",
+            "space shift+j . enter enter",
+            // `Down` chooses a row; a text key after it ends the choice.
+            "space . down . enter",
+            "space . down space enter",
+        ] {
+            let mut h = H::new(fixture_f());
+            h.press(lens);
+            let undo = h.st().stage_vm.undo.len();
+            let out = h.press(word);
+            assert!(out.is_empty(), "{lens} {word}: {out:?}");
+            assert_eq!(h.st().stage_vm.undo.len(), undo, "{lens} {word}");
+        }
+    }
+    // The list acts by `Down` (or `Up`, a click) and `Enter`, and only then.
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    let out = h.press("space . down enter");
+    assert!(
+        matches!(
+            &out[..],
+            [Cmd::Overlay {
+                edit: OverlayEdit::Snooze(Some(_)),
+                ..
+            }]
+        ),
+        "{out:?}"
+    );
+}
+
+/// I1 and I7 in a lens: no key of a lens answers, sends or archives by itself. Every
+/// plain key over the rows, and `Enter` after it, gives no command at all, and none gives
+/// the keyboard to a terminal (I11).
+#[test]
+fn a_lens_sends_nothing() {
+    const KEYS: &[&str] = &[
+        "y", "n", "1", "2", "a", "t", "u", "c", "v", "s", "h", "l", "j", "k", "end", "space", ".",
+        "/", "shift+j", "shift+k", "x",
+    ];
+    for f2 in [false, true] {
+        for lens in ["alt+s", "alt+g"] {
+            for marks in ["", "space shift+j"] {
+                for k in KEYS {
+                    let mut h = H::new(if f2 { fixture_f2() } else { fixture_f() });
+                    h.press(lens);
+                    h.press(marks);
+                    let what = format!("{lens} {marks:?} {k} f2={f2}");
+                    let out = h.press(k);
+                    assert!(out.is_empty(), "{what}: {out:?}");
+                    assert_eq!(h.object(), Some(ObjectRef::Lens(lens_of(lens))), "{what}");
+                    let out = h.press("enter");
+                    assert!(out.is_empty(), "{what} enter: {out:?}");
+                    assert!(!matches!(h.st().mode, Mode::Terminal { .. }), "{what}");
+                    assert!(h.st().stage_vm.undo.is_empty(), "{what}");
+                }
+            }
+        }
+    }
+}
+
+fn lens_of(key: &str) -> LensId {
+    match key {
+        "alt+s" => LensId::Sessions,
+        _ => LensId::Queue,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// §9.1: the start of the selection
+// ---------------------------------------------------------------------------------------
+
+/// A lens opened by its `Alt` key, by the menu or by `Enter` on a lens name (all of them
+/// `stage::open`) selects its first row that is not a group head or a fold line. The
+/// remembered selection wins only when the lens comes back by `Esc` from a row it opened.
+#[test]
+fn a_lens_opens_on_its_first_row_that_is_no_head_or_fold() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    let rows = h.rows(S);
+    assert!(matches!(rows[0], LensRow::Head { .. }), "{:?}", rows[0]);
+    assert!(
+        matches!(rows[1], LensRow::Fold { .. }),
+        "the asks of the first repository are one fold line: {:?}",
+        rows[1]
+    );
+    let first = (rows.iter())
+        .find(|r| matches!(r, LensRow::Object(_)))
+        .and_then(LensRow::id)
+        .unwrap();
+    assert_eq!(lens::first(&rows), Some(first.clone()));
+    assert_eq!(h.selected(S), Some(first.clone()));
+
+    // Moved, then opened again by its key: the first row again.
+    h.press("j j j");
+    let third = h.selected(S).unwrap();
+    assert_ne!(third, first);
+    h.press("alt+s");
+    assert_eq!(
+        h.selected(S),
+        Some(third.clone()),
+        "already open: no change"
+    );
+    h.press("alt+g");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Queue)));
+    h.press("alt+s");
+    assert_eq!(h.selected(S), Some(first.clone()));
+
+    // `Enter` opens the row on the stage; `Esc` comes back to the row.
+    h.press("j j j enter");
+    let RowId::Object(row) = third.clone() else {
+        panic!("{third:?}");
+    };
+    assert_eq!(h.object(), Some(row.clone()));
+    assert_eq!(h.st().stage_vm.kind, StageKind::Focus);
+    h.press("esc");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(h.selected(S), Some(third.clone()), "remembered");
+
+    // `Esc` from another lens is not `Esc` from a row it opened: the first row.
+    h.press("alt+g esc");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(h.selected(S), Some(first.clone()));
+
+    // The menu and `Enter` on a lens name open it by `stage::open`: the first row.
+    h.press("j j");
+    h.press("esc");
+    assert_ne!(h.object(), Some(ObjectRef::Lens(S)));
+    assert!(stage::open(&mut h.fx.state, ObjectRef::Lens(S)));
+    assert_eq!(h.selected(S), Some(first));
+
+    // The Queue lens has no head: its first row is the head of the queue.
+    h.press("alt+g");
+    let head = ObjectRef::of_item(&h.st().stage.queue.items[0].key).unwrap();
+    assert_eq!(
+        h.selected(LensId::Queue),
+        Some(RowId::Object(head.clone())),
+        "S4 by its form: the lens key selects the first row that can act"
+    );
+    h.press("enter");
+    assert_eq!(h.object(), Some(head));
+}
+
+// ---------------------------------------------------------------------------------------
+// I19: a watched row
+// ---------------------------------------------------------------------------------------
+
+/// A row of a session with `stream: none` offers no terminal: `t` and `Alt+Enter` do
+/// nothing on it, and `Enter` opens it as the watched object it is. The scope of a lens
+/// is the registry's ([`Scope::Lens`]).
+#[test]
+fn a_watched_row_offers_no_stream_or_send_action() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    let sessions = h.sessions(S);
+    let at = (sessions.iter())
+        .position(|id| h.watched(id))
+        .expect("F2 is mostly cloud");
+    for _ in 0..at {
+        h.press("j");
+    }
+    let id = sessions[at].clone();
+    assert_eq!(
+        h.selected(S),
+        Some(RowId::Object(ObjectRef::Session(id.clone())))
+    );
+    let scope = Scope::Lens {
+        kind: LensKind::Sessions,
+        marks: false,
+    };
+    assert_eq!(
+        scope.resolve(&chord("t").0).map(|a| a.name),
+        Some("terminal_view")
+    );
+    for k in ["t", "alt+enter"] {
+        let out = h.press(k);
+        assert!(out.is_empty(), "{k}: {out:?}");
+        assert_eq!(h.object(), Some(ObjectRef::Lens(S)), "{k}");
+        assert!(!matches!(h.st().mode, Mode::Terminal { .. }), "{k}");
+    }
+    assert!(h.press("enter").is_empty());
+    assert_eq!(h.object(), Some(ObjectRef::Session(id)));
+    assert!(!matches!(h.st().mode, Mode::Terminal { .. }));
+
+    // A hosted row: `Alt+Enter` opens it (the keyboard goes to its terminal with the pane
+    // frame, never by the lens).
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    let Some(RowId::Object(row)) = h.selected(S) else {
+        panic!("a row");
+    };
+    assert!(matches!(&row, ObjectRef::Session(id) if !h.watched(id)));
+    h.press("alt+enter");
+    assert_eq!(h.object(), Some(row));
+}
+
+// ---------------------------------------------------------------------------------------
+// §9.1: the column flow
+// ---------------------------------------------------------------------------------------
+
+/// xorshift64*: seeded, the same on every machine.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: u64) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) % n
+    }
+}
+
+/// No line is lost or doubled under paging (property): for random row counts, row
+/// heights, column heights and column counts, the pages of `lens_window` from offset 0,
+/// each from the end of the one before, hold every row once, in order; every column but
+/// one with a single tall row fits its height; the fill is greedy.
+#[test]
+fn no_line_lost_or_doubled_under_paging() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    for case in 0..2000 {
+        let n = match case % 4 {
+            0 => rng.below(4) as usize,
+            _ => rng.below(400) as usize,
+        };
+        // Mostly one line a row (§9.1); a compact row has two, a few have more.
+        let tall = rng.below(4) == 0;
+        let lines: Vec<u8> = (0..n)
+            .map(|_| match rng.below(10) {
+                0..7 => 1,
+                7..9 if tall => 2,
+                9 if tall => rng.below(6) as u8,
+                _ => 1,
+            })
+            .collect();
+        let height = rng.below(1100) as u32;
+        let cols = 1 + rng.below(4) as usize;
+        let cap = (height / LENS_LINE_PX).max(1);
+        let what = format!("case {case}: n={n} height={height} cols={cols}");
+        let size = |r: std::ops::Range<usize>| -> u32 {
+            lines[r].iter().map(|l| u32::from((*l).max(1))).sum()
+        };
+
+        let (mut offset, mut seen, mut pages) = (0, vec![], 0);
+        while offset < n {
+            let w = lens_window(&lines, offset, height, cols);
+            assert!(!w.cols.is_empty() && w.cols.len() <= cols, "{what}");
+            assert_eq!(w.cols[0].start, offset, "{what}: one offset");
+            for (i, c) in w.cols.iter().enumerate() {
+                assert!(c.start < c.end, "{what}: an empty column");
+                if let Some(next) = w.cols.get(i + 1) {
+                    assert_eq!(c.end, next.start, "{what}: columns are contiguous");
+                    // Greedy: the next row did not fit.
+                    assert!(
+                        size(c.start..c.end + 1) > cap,
+                        "{what}: column {i} had room for row {}",
+                        c.end
+                    );
+                }
+                assert!(
+                    size(c.clone()) <= cap || c.len() == 1,
+                    "{what}: column {i} overflows"
+                );
+                seen.extend(c.clone());
+            }
+            assert_eq!(w.cols.last().unwrap().end, w.end, "{what}");
+            // A page that is not the last one is full.
+            if w.end < n {
+                assert_eq!(w.cols.len(), cols, "{what}: a page with columns left");
+            }
+            // The same call gives the same page (no state).
+            assert_eq!(w, lens_window(&lines, offset, height, cols), "{what}");
+            offset = w.end;
+            pages += 1;
+            assert!(pages <= n, "{what}: paging does not end");
+        }
+        assert_eq!(seen, (0..n).collect::<Vec<_>>(), "{what}: lost or doubled");
+        // Past the end, and with no column asked for: nothing, and no panic.
+        let end = lens_window(&lines, n + 3, height, cols);
+        assert!(end.cols.is_empty() && end.end == n, "{what}");
+        assert!(lens_window(&lines, 0, height, 0).cols.len() <= 1, "{what}");
+    }
+    // The numbers of §9.3: 4 columns of 40 lines hold 160 rows of 2,000.
+    let lines = vec![1u8; 2000];
+    let w = lens_window(&lines, 0, 40 * LENS_LINE_PX, 4);
+    assert_eq!(w.cols, [0..40, 40..80, 80..120, 120..160]);
+    assert_eq!(w.end, 160);
+    let last = lens_window(&lines, 1990, 40 * LENS_LINE_PX, 4);
+    assert_eq!(
+        (last.cols.len(), last.cols[0].clone(), last.end),
+        (1, 1990..2000, 2000)
+    );
+}

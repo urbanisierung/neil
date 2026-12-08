@@ -3707,3 +3707,51 @@ pub fn local_empty(c: &LocalCard, km: &Keymap) -> EmptyState {
         .collect(),
     }
 }
+
+/// The height of one line of a lens (stage-spec §9.1).
+pub const LENS_LINE_PX: u32 = 24;
+
+/// The rows of a lens that one page draws (stage-spec §9.1): per column a range of row
+/// indices, in reading order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LensWindow {
+    /// The filled columns, at most the columns asked for. Contiguous: each starts where
+    /// the one before ends, the first at the offset.
+    pub cols: Vec<std::ops::Range<usize>>,
+    /// The first row after the page: the offset of the next page.
+    pub end: usize,
+}
+
+/// The column flow of a lens (stage-spec §9.1): the list fills column 1 from row `offset`
+/// and continues in the next column, like a newspaper; one paging offset. `lines[i]` is
+/// how many 24 px lines row `i` takes (a row counts as one line at least); `height` is
+/// the height of a column in px.
+///
+/// Greedy: a row goes into the column while it fits. A row taller than a column takes a
+/// column for itself, so a page with rows left never is empty and paging by
+/// [`LensWindow::end`] loses no row and draws none twice. The cost is the rows of the
+/// page, not of the list.
+pub fn lens_window(lines: &[u8], offset: usize, height: u32, cols: usize) -> LensWindow {
+    let cap = (height / LENS_LINE_PX).max(1);
+    let mut at = offset.min(lines.len());
+    let mut out = Vec::with_capacity(cols.max(1));
+    for _ in 0..cols.max(1) {
+        let (start, mut used) = (at, 0);
+        while at < lines.len() {
+            let n = u32::from(lines[at].max(1));
+            if used + n > cap && at > start {
+                break;
+            }
+            used += n;
+            at += 1;
+            if used >= cap {
+                break;
+            }
+        }
+        if at == start {
+            break;
+        }
+        out.push(start..at);
+    }
+    LensWindow { cols: out, end: at }
+}

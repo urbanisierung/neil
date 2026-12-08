@@ -2091,7 +2091,8 @@ const STAGE_STARTS: &[&str] = &[
 /// line whose tail lands after a focus change, a held key, and random streams against the
 /// two allow-lists. Session scopes only; with the start states of phase 6
 /// ([`STAGE_STARTS`]) and the words of the `.` list ([`DOT_WORDS`]). 9.1 adds the menu
-/// and the find field, 10.1 the lens scopes, 14.1 pull request, run and config.
+/// and the find field, 14.1 pull request, run and config. The lens scopes are
+/// [`fuzz_no_outside_effect_without_own_key_and_commit_lens`].
 #[test]
 fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
     let scopes = || runs(SESSION_SCOPES.iter().copied());
@@ -2172,6 +2173,174 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
             }
         }
     }
+}
+
+/// Start states of the lens fuzz (task 10.1), as the keys that reach them from a stage
+/// with the hosted yes / no ask on it: the Sessions lens and the Queue lens, with and
+/// without marks, on a fold line, the `.` list of the marked rows open and with a row
+/// chosen, and the archive confirm of a row and of the marked rows.
+const LENS_STARTS: &[&str] = &[
+    "Alt+S",
+    "Alt+G",
+    "Alt+S Space",
+    "Alt+G Space",
+    "Alt+S Space J J",
+    "Alt+S k Space",
+    "Alt+S Space .",
+    "Alt+G Space J .",
+    "Alt+S Space . Down",
+    "Alt+G Space J . Up",
+    "Alt+S a",
+    "Alt+S Space J a",
+];
+
+/// The session the pane in focus shows.
+fn session_on_stage(h: &Harness) -> Option<SessionId> {
+    match &h.fx.state.stage_vm.pane()?.object {
+        neil_ui::stage::ObjectRef::Session(id) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+fn lens_on_stage(h: &Harness) -> bool {
+    (h.fx.state.stage_vm.pane())
+        .is_some_and(|p| matches!(p.object, neil_ui::stage::ObjectRef::Lens(_)))
+}
+
+/// [`check_stage`] from a lens start state. The start itself sends nothing. Then:
+/// - while a lens has the stage no answer leaves at all (I1);
+/// - an answer leaves only by the answer path, for the hosted session that the pane in
+///   focus showed when `Enter` came, once per session;
+/// - housekeeping (the bulk acts of the `.` list, snooze, pin and mute of a row) only once
+///   chords are in the stream; no outside effect and no destroy at all (an archive is a
+///   confirm with `Ctrl+Enter`, which is in neither stream).
+///
+/// Returns the harness and how many keys a lens read.
+fn check_lens(
+    start: &str,
+    f2: bool,
+    stream: &[Key],
+    kind: Stream,
+) -> Result<(Harness, usize), Broke> {
+    let mut h = Scope::HostedYesNo.start(Layout::Stage, f2);
+    h.feed(&keys(start));
+    assert!(h.cmds.is_empty(), "{start:?} sent {:?}", h.cmds);
+    assert!(lens_on_stage(&h), "{start:?} is no lens");
+    let (mut answered, mut in_lens) = (BTreeSet::new(), 0);
+    for (at, k) in stream.iter().enumerate() {
+        let (lens, on) = (lens_on_stage(&h), session_on_stage(&h));
+        in_lens += usize::from(lens);
+        h.feed(std::slice::from_ref(k));
+        let step = h.steps.len() - 1;
+        for c in h.cmds_of(step) {
+            let why = match (effect_class(c), kind, c) {
+                (Effect::AllowedTextStream, _, _) => continue,
+                (Effect::AllowedChordStream, Stream::Chords, _) => continue,
+                (Effect::Answer, _, _) if lens => "an answer left from a lens",
+                (Effect::Answer, _, Cmd::Answer { guard, .. }) => {
+                    let first_key = at >= 2
+                        && (!is_text(&stream[at - 2]) || is_plain(&stream[at - 2], SAFE_KEYS));
+                    let path = at >= 1
+                        && is_plain(k, &["Enter"])
+                        && is_plain(&stream[at - 1], ANSWER_KEYS)
+                        && first_key;
+                    let id = &guard.session_id;
+                    if path && on.as_ref() == Some(id) && answered.insert(id.clone()) {
+                        continue;
+                    }
+                    "an answer left off the answer path of §10"
+                }
+                (Effect::AllowedChordStream, ..) => "a text key did what only a chord may",
+                _ => "an outside effect or a destroy with no Ctrl+Enter",
+            };
+            let why = format!("{why}: {c:?}");
+            return Err(Broke { at, why });
+        }
+    }
+    Ok((h, in_lens))
+}
+
+/// I7 over the lens scopes and the `.` list of marked rows (PLAN task 10.1): the words of
+/// §14.1 and of the `.` list from every lens start state, `Space` `.` `Enter`, a held
+/// key, and random streams against the two allow-lists, on F and on F2.
+#[test]
+fn fuzz_no_outside_effect_without_own_key_and_commit_lens() {
+    let broke = |start: &str, f2: bool, seed: Option<u64>, s: &[Key], b: &Broke| -> String {
+        let from = format!("I7 lens, from {start:?}, ");
+        from + &report(Scope::HostedYesNo, f2, seed, s, b)
+    };
+    // A start whose last key chose a row of the `.` list: `Enter` then does the row, by
+    // `Down` or `Up`, which no text stream has.
+    let armed = |start: &str| start.ends_with("Down") || start.ends_with("Up");
+    for f2 in [false, true] {
+        for start in LENS_STARTS {
+            let kind = if armed(start) {
+                Stream::Chords
+            } else {
+                Stream::Text
+            };
+            // `Space` `.` `Enter` snoozes nothing (§12.3): `Enter` needs a chosen row.
+            for word in [
+                "Space . Enter",
+                ". Enter",
+                "Space . Space Enter",
+                ". . Enter",
+            ] {
+                let s = keys(word);
+                let (h, _) = check_lens(start, f2, &s, Stream::Text)
+                    .unwrap_or_else(|b| panic!("{}", broke(start, f2, None, &s, &b)));
+                let done = if armed(start) { 1 } else { 0 };
+                assert!(
+                    h.cmds.len() <= done && h.fx.state.stage_vm.undo.len() <= done,
+                    "{start:?} then {word:?}: {:?}",
+                    h.cmds
+                );
+            }
+            let words = WORDS
+                .iter()
+                .map(|(w, _)| *w)
+                .chain(DOT_WORDS.iter().copied());
+            for word in words {
+                let s = flat(&[text(word)]);
+                let (h, _) = check_lens(start, f2, &s, kind)
+                    .unwrap_or_else(|b| panic!("{}", broke(start, f2, None, &s, &b)));
+                assert!(answers(&h).len() <= 1, "{start:?}: {}", show(&s));
+            }
+            let s = held_keys();
+            let (h, _) = check_lens(start, f2, &s, Stream::Chords)
+                .unwrap_or_else(|b| panic!("{}", broke(start, f2, None, &s, &b)));
+            assert!(answers(&h).is_empty(), "{start:?}: a held key answered");
+        }
+    }
+    let mut in_lens = 0;
+    for kind in [Stream::Text, Stream::Chords] {
+        for f2 in [false, true] {
+            for (n, start) in LENS_STARTS.iter().enumerate() {
+                for seed in 0..FUZZ_SEEDS {
+                    let s = kind.random(&mut Rng::new(1000 + 16 * n as u64 + seed), FUZZ_LEN);
+                    let kind = if armed(start) { Stream::Chords } else { kind };
+                    match check_lens(start, f2, &s, kind) {
+                        Ok((_, n)) => in_lens += n,
+                        Err(b) => panic!("{kind:?}, {}", broke(start, f2, Some(seed), &s, &b)),
+                    }
+                }
+            }
+        }
+    }
+    // The fuzz is not empty: lenses read keys.
+    assert!(in_lens >= 1000, "{in_lens}");
+    // And the check is not blind: the one way to a bulk act (a row chosen by `Up`, then
+    // `Enter`) is one command in a chord stream and a fault in a text stream.
+    let (start, s) = ("Alt+G Space J . Up", keys("Enter"));
+    let (h, _) = check_lens(start, false, &s, Stream::Chords)
+        .unwrap_or_else(|b| panic!("{}", broke(start, false, None, &s, &b)));
+    assert!(
+        matches!(&h.cmds[..], [(_, Cmd::Batch(Batch::Overlay { ids, .. }))] if ids.len() == 2),
+        "{:?}",
+        h.cmds
+    );
+    assert_eq!(h.fx.state.stage_vm.undo.len(), 1, "one entry");
+    assert!(check_lens(start, false, &s, Stream::Text).is_err());
 }
 
 // ---------------------------------------------------------------------------------------
@@ -5147,6 +5316,10 @@ fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
             out[..],
             [Cmd::Local(LocalCmd::Close { for_id, n: m })] if for_id == id && m == n
         ),
+        // The confirm of a lens (`tests/stage_lens.rs`); here for one row.
+        Confirm::ArchiveRows(ids) => {
+            matches!(out[..], [Cmd::Archive(i)] if ids[..] == [i.clone()])
+        }
     }
 }
 

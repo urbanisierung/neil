@@ -1,6 +1,6 @@
 //! Registry tests of stage-spec §14.3 and invariant I13 (§18) against the Stage key table
 //! (`neil_ui::stage::keys`). Every test walks every scope of `Scope::all()`; none of them
-//! reads a hand-copied copy of the table. Tests 3 to 5, 8, 9 and 14 are in other files.
+//! reads a hand-copied copy of the table. Tests 3 to 5 and 9 are in other files.
 use neil_ui::stage::keys::{
     self, Binding, KeyClass, ObjectKind, Repeat, Risk, Scope, StageAction, Verb,
 };
@@ -748,4 +748,102 @@ fn enter_on_the_stage_is_answer_enter_or_away_open() {
     // The keys that draw the selection are first keys too, and send nothing.
     let select = keys::action("answer_select").unwrap();
     assert!(select.first_key && !select.is_outside());
+}
+
+// --- registry test 8 (I19) ---
+
+/// No action whose `needs` is `stream` or `send` is offered for an object with
+/// `stream: none`: a watched object on the stage or in a visit binds none, and a lens,
+/// whose keys are the same for every row, offers none for a watched row
+/// (`lens::offered`, the test the reducer makes). Nothing gives such an object the
+/// keyboard of a terminal either.
+#[test]
+fn no_stream_or_send_action_for_an_object_with_stream_none() {
+    use neil_ui::stage::{lens, reach};
+    let watched = reach::Reach {
+        stream: reach::Stream::None,
+        answer: reach::Answer::Away,
+        attach: reach::Attach::Off,
+    };
+    assert!(watched.watched() && reach::Reach::HOSTED.hosted());
+    let needs = |a: &StageAction| a.needs.stream || a.needs.send || a.terminal_focus;
+    let mut faults = vec![];
+    let mut kinds = 0;
+    for kind in ObjectKind::ALL.into_iter().filter(|k| k.is_watched()) {
+        kinds += 1;
+        for scope in [Scope::Object(kind), Scope::Visit(kind)] {
+            // A visit comes from the terminal of another session: its `Esc` goes back
+            // there, which is no key of the watched object.
+            let back = |a: &StageAction| matches!(scope, Scope::Visit(_)) && a.name == "visit_back";
+            for b in scope.bindings() {
+                if let Some(a) = b.action.filter(|a| needs(a) && !back(a)) {
+                    faults.push(format!(
+                        "{}: {} is {}",
+                        scope.name(),
+                        text(&b.chord),
+                        a.name
+                    ));
+                }
+            }
+        }
+    }
+    assert_eq!(kinds, 3, "watched ask, watched session, watched failed");
+    let mut gated = BTreeSet::new();
+    for scope in Scope::all().into_iter().filter(|s| s.is_lens()) {
+        for b in scope.bindings() {
+            let Some(a) = b.action else { continue };
+            assert!(lens::offered(a, reach::Reach::HOSTED), "{}", a.name);
+            if lens::offered(a, watched) == needs(a) {
+                faults.push(format!(
+                    "{}: {} ({}) offered for a watched row: {}",
+                    scope.name(),
+                    text(&b.chord),
+                    a.name,
+                    !needs(a)
+                ));
+            }
+            if needs(a) {
+                gated.insert(a.name);
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+    // Not vacuous: a lens has the terminal view and "go type in it" for a hosted row.
+    assert!(
+        gated.contains("terminal_view") && gated.contains("go_type"),
+        "{gated:?}"
+    );
+}
+
+// --- registry test 14 ---
+
+/// In a lens scope with marks `Shift+Down` and `Shift+Up` resolve to the actions of
+/// `Shift+J` and `Shift+K`; `Shift+Right` resolves to nothing and is not reserved. With no
+/// marks the three are the queue order of the row (§12.4).
+#[test]
+fn marks_turn_shift_arrows_into_extend() {
+    let lenses: Vec<Scope> = Scope::all().into_iter().filter(|s| s.is_lens()).collect();
+    assert_eq!(lenses.len(), 2 * keys::LensKind::ALL.len());
+    for scope in lenses {
+        let Scope::Lens { marks, .. } = scope else {
+            unreachable!()
+        };
+        let what = scope.name();
+        let (down, up) = (scope.resolve(&k("shift+j")), scope.resolve(&k("shift+k")));
+        assert_eq!(name(down), "extend_down", "{what}");
+        assert_eq!(name(up), "extend_up", "{what}");
+        let arrows = ["shift+down", "shift+up", "shift+right"].map(|c| scope.resolve(&k(c)));
+        if marks {
+            assert_eq!(arrows[0], down, "{what}: Shift+Down");
+            assert_eq!(arrows[1], up, "{what}: Shift+Up");
+            assert_eq!(arrows[2], None, "{what}: Shift+Right");
+            assert!(!scope.reserves(&k("shift+right")), "{what}: Shift+Right");
+            // The marked rows have their own archive (a confirm with the list).
+            assert_eq!(name(scope.resolve(&k("a"))), "archive_marked", "{what}");
+        } else {
+            let names = arrows.map(name);
+            assert_eq!(names, ["snooze", "pin", "mute"], "{what}");
+            assert!(arrows.iter().flatten().all(|a| a.housekeeping), "{what}");
+        }
+    }
 }
