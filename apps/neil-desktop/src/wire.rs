@@ -836,15 +836,14 @@ impl Wire {
                         ),
                     )
                 });
-                if let Some(fp) = fp {
-                    if let Some((f, v)) = cache.map.get(&r.id) {
-                        if *f == fp {
-                            let mut v = v.clone();
-                            v.facts.age_secs = now.saturating_sub(r.created_at).max(0) as u64;
-                            cache.hits += 1;
-                            return v;
-                        }
-                    }
+                if let Some(fp) = fp
+                    && let Some((f, v)) = cache.map.get(&r.id)
+                    && *f == fp
+                {
+                    let mut v = v.clone();
+                    v.facts.age_secs = now.saturating_sub(r.created_at).max(0) as u64;
+                    cache.hits += 1;
+                    return v;
                 }
                 let view = self.build_view(
                     r,
@@ -902,7 +901,7 @@ impl Wire {
     ) -> SessionView {
         let facts = self.facts_with(r, now, unread.get(&r.id).copied().unwrap_or(0));
         let (branch, subagents, status_child, from_api) =
-            self.status_bits(r, &csid_of, &status, &found);
+            self.status_bits(r, csid_of, status, found);
         let o = overlays
             .remove(&r.id)
             .unwrap_or_else(|| neil_storage::OverlayRow {
