@@ -4,21 +4,31 @@
 //!
 //! **Rows** ([`rows`]). The model is the one of the classic rail (`rail.rs`: the facts
 //! of the board read, its marks, its search index); nothing is read here.
-//! - Sessions lens: by repository, in name order. A head per repository with the five
-//!   state counts; the sessions of it that ask or are stuck are one fold line ("in the
-//!   queue", `l` unfolds); then the others; then the stale ones as one fold
-//!   (`ui.stale_days`, [`super::queue::StageData::stale_days`]). Archived sessions are one group, listed by the filter word
-//!   `archived` only.
+//! - Sessions lens (§9.3 "Order of the list"; a session is listed once): 1. Needs you,
+//!   every session that asks or is stuck in queue order, the opened ones last, two lines
+//!   each, within its budget ([`needs_budget`]); 2. the more line for the rest; 3. the
+//!   stale fold (`ui.stale_days`, [`super::queue::StageData::stale_days`]), one for all
+//!   groups; 4. the person's own groups in the person's order, then one group for each
+//!   repository by name. In a group: title rows (two or more sessions with one title key,
+//!   [`super::title_key`]) and session rows in the order of the sort, a session with
+//!   children as a parent row, then one seen fold (quiet, seen, unchanged since:
+//!   `rail::folds`). 5. Archived sessions are one group, listed by the filter word
+//!   `archived` only. A group head counts the sessions of its group, with those listed in
+//!   Needs you and in the stale fold.
 //! - Queue lens: the queue in rank order (phase 11 does the rest).
 //! - Every other lens: no rows yet (phase 11).
 //!
-//! The rows are made once for a change of their inputs and kept in the state of the
-//! lens ([`RowCache`], [`refresh`]): a key and a draw read them, they do not make them.
+//! The rows are made once for a change of their inputs (the facts, the queue, the
+//! filter, the sort, a fold, the page) and kept in the state of the lens ([`RowCache`],
+//! [`refresh`]): a key and a draw read them, they do not make them. The title keys are
+//! numbers of the key table (`title_key::KeyTable`), made when a title changes.
 //!
-//! **Filter** (`/`, [`FILTER_WORDS`]). The words `cloud`, `local`, `opened`, `here` and
-//! `archived` narrow by a fact; every other word is matched like the search of the
-//! classic rail (title, repository, state, branch, pull request, group). All words must
-//! match. With such a word the fold lines are left out: a match is never hidden.
+//! **Filter** (`/`). The words `cloud`, `local`, `here`, `opened`, `asks`, `stuck`,
+//! `review`, `moving`, `quiet`, `needs`, `stale` and `archived` narrow by a fact (also as
+//! `is:asks`); every other word is matched like the search of the classic rail (title,
+//! repository, state, branch, pull request, group). All words must match. A filter looks
+//! inside every fold and title row: a fold and a title row count what matches
+//! (`× 3 of 12`; one match is a session row).
 //!
 //! **View-model** ([`lens_vm`], [`LensVm`]): the head, the filter, the rows of the page
 //! and the action row. Plain data; made on a change of the model or after a key, with
@@ -40,6 +50,22 @@
 //! or a click directly before (I8).
 //!
 //! Readings:
+//! - **A word that is matched, `stale` and `archived` leave the fold lines out**: the
+//!   matches of the stale fold and the seen folds are rows of their groups (and of their
+//!   title rows), so no fold hides a match. The budget of Needs you stays.
+//! - **A group with no row** (all its sessions are in Needs you or the stale fold) has no
+//!   head. The head of Needs you has no state counts.
+//! - **Children**: the sessions under a root of the board's tree, at every depth, are the
+//!   children of that root. They are under it while the root is a row of its group; a
+//!   child that asks, is stuck or stale is listed there and not under its parent. With
+//!   the parent in Needs you, in a fold or out of the filter, its children are rows of
+//!   their own groups. Subagents are not counted in `+n` here (task 10b.8).
+//! - **An own group and a repository of one name** are two groups with equal heads.
+//! - **Small fleets** (§21.1): title rows and parent rows are open by themselves when the
+//!   lines of the list with all of them open are not more than the lines of the page
+//!   (lines of a column × columns). `h` does not close such a row.
+//! - **`l` and `h`** on a title row, a parent row and the more line change the fold state
+//!   only; the selection going to the first member is task 10b.5.
 //! - **A row of a session with `stream: none`** offers no action that needs a stream or
 //!   a send route ([`offered`], I19, registry test 8): `t` and `Alt+Enter` do nothing on
 //!   it. On a hosted row `Alt+Enter` opens the row; the keyboard goes to its terminal
@@ -64,6 +90,7 @@ use super::{
     line::group_digits,
     queue::{ItemKind, Queue},
     reach, recover,
+    title_key::{KeyTable, NO_KEY},
 };
 use crate::{
     Cmd, ReduceCtx, UiState,
@@ -76,7 +103,7 @@ use crate::{
 use neil_core::SessionId;
 use neil_orchestrator::OverlayEdit;
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -383,8 +410,13 @@ pub struct Built {
     unfolded: BTreeSet<String>,
     open_titles: BTreeSet<TitleId>,
     budget_lifted: bool,
-    /// The opened sessions, only when the filter asks for them.
-    opened: Option<Vec<SessionId>>,
+    /// The lines of a column and the columns of the page: the budget of Needs you and
+    /// what is open by itself depend on them.
+    page: (u32, usize),
+    /// The opened sessions: they are last in Needs you.
+    opened: Vec<SessionId>,
+    /// [`board_sig`] of the board the rows were made from.
+    board: u64,
     pub rows: Vec<LensRow>,
     /// [`lines`] of `rows`.
     pub lines: Vec<u8>,
@@ -409,13 +441,21 @@ impl Built {
                 s.open_titles == self.open_titles
             })
             && self.budget_lifted == s.is_some_and(|s| s.budget_lifted)
-            && (self.opened.as_ref()).is_none_or(|o| o.iter().eq(st.stage.opened.keys()))
+            && self.page == page_lines(s)
+            && self.opened.iter().eq(st.stage.opened.keys())
+            && self.board == board_sig(st)
     }
 
     fn counts(&self, row: usize) -> Option<StateCounts> {
         let at = self.heads.binary_search_by_key(&row, |h| h.0).ok()?;
         Some(self.heads[at].1)
     }
+}
+
+/// The lines of a column and the columns of the page of a lens.
+fn page_lines(s: Option<&LensState>) -> (u32, usize) {
+    let p = s.map_or_else(Page::default, |s| s.page);
+    (p.height / LENS_LINE_PX, p.cols)
 }
 
 /// The rows of a lens as last made. Derived from the model and the rest of the state,
@@ -497,9 +537,16 @@ pub fn built(st: &UiState, lens: LensId) -> Arc<Built> {
     }
 }
 
+/// The rows of `lens` made now, whatever is kept: the cost of one row pass (the bench
+/// `lens_rows @2000`). The key table is the kept one while it is the table of the facts.
+pub fn rebuilt(st: &UiState, lens: LensId) -> Built {
+    build(st, lens, state(st, lens))
+}
+
 /// [`built`], kept in the state of the lens for the next read. A lens that was never
 /// used has no state and keeps nothing.
 fn sync(st: &mut UiState, lens: LensId) -> Arc<Built> {
+    sync_keys(st);
     let b = built(st, lens);
     if let Some(s) = used_mut(st, lens)
         && !(s.cache.0.as_ref()).is_some_and(|c| Arc::ptr_eq(c, &b))
@@ -517,27 +564,45 @@ pub fn refresh(st: &mut UiState) {
     }
 }
 
-/// The filter of the Sessions lens, read from its text.
-#[derive(Default)]
+/// The filter of the Sessions lens, read from its text (§9.3 "Filter").
 struct Query {
     cloud: bool,
     local: bool,
     opened: bool,
     archived: bool,
+    stale: bool,
+    /// The states kept, a bit for each [`Bucket`]: `asks` … `quiet`, `needs`.
+    states: u8,
     /// The other words, lower case, blank between.
     rest: String,
 }
 
 impl Query {
     fn of(text: &str) -> Query {
-        let mut q = Query::default();
+        let mut q = Query {
+            cloud: false,
+            local: false,
+            opened: false,
+            archived: false,
+            stale: false,
+            states: u8::MAX,
+            rest: String::new(),
+        };
+        let bit = |b: Bucket| 1u8 << b as u8;
         for w in text.split_whitespace() {
             let w = w.to_lowercase();
-            match w.as_str() {
+            match w.strip_prefix("is:").unwrap_or(&w) {
                 "cloud" => q.cloud = true,
                 "local" | "here" => q.local = true,
                 "opened" => q.opened = true,
                 "archived" => q.archived = true,
+                "stale" => q.stale = true,
+                "asks" => q.states &= bit(Bucket::Needs),
+                "stuck" => q.states &= bit(Bucket::Stuck),
+                "review" => q.states &= bit(Bucket::Ready),
+                "moving" => q.states &= bit(Bucket::Moving),
+                "quiet" => q.states &= bit(Bucket::Quiet),
+                "needs" => q.states &= bit(Bucket::Needs) | bit(Bucket::Stuck),
                 _ => {
                     if !q.rest.is_empty() {
                         q.rest.push(' ');
@@ -547,6 +612,13 @@ impl Query {
             }
         }
         q
+    }
+
+    /// A word that is matched, and the words `stale` and `archived`, list their matches:
+    /// no fold line hides one (the stale fold and the seen folds are left out). A title
+    /// row stays and counts what matches.
+    fn flat(&self) -> bool {
+        !self.rest.is_empty() || self.archived || self.stale
     }
 }
 
@@ -565,7 +637,9 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         unfolded: s.map_or_else(BTreeSet::new, |s| s.unfolded.clone()),
         open_titles: s.map_or_else(BTreeSet::new, |s| s.open_titles.clone()),
         budget_lifted: s.is_some_and(|s| s.budget_lifted),
-        opened: (q.opened).then(|| st.stage.opened.keys().cloned().collect()),
+        page: page_lines(s),
+        opened: st.stage.opened.keys().cloned().collect(),
+        board: board_sig(st),
         rows: vec![],
         lines: vec![],
         heads: vec![],
@@ -593,105 +667,486 @@ fn stale(f: &Fact, now: i64, days: u32) -> bool {
         && now - f.last_change >= i64::from(days) * 86_400
 }
 
-/// One pass over the facts, one sort, one pass over the groups.
+/// The key table for the facts of `st`: the kept one while it is theirs, else one made
+/// now (a read with no state to keep it in; [`sync`] keeps it).
+fn key_table(st: &UiState) -> Arc<KeyTable> {
+    let t = &st.stage.titles;
+    if t.is_for(&st.rail) {
+        return t.clone();
+    }
+    let mut t = KeyTable::clone(t);
+    t.update(&st.rail);
+    Arc::new(t)
+}
+
+/// A data change: the key table follows the facts. Keys are made for new titles only.
+fn sync_keys(st: &mut UiState) {
+    if !st.stage.titles.is_for(&st.rail) {
+        let rail = st.rail.clone();
+        Arc::make_mut(&mut st.stage.titles).update(&rail);
+    }
+}
+
+/// What the rows read of the board besides the facts: the own groups and which session
+/// has child sessions. A cheap value that differs when one of them changed.
+fn board_sig(st: &UiState) -> u64 {
+    let mut sig = st.all.groups.len() as u64;
+    for g in st.all.groups.iter().filter(|g| g.user.is_some()) {
+        let id = g.user.unwrap_or(0) as u64;
+        sig = (sig.rotate_left(7) ^ id).wrapping_mul(0x100_0000_01b3) ^ g.roots.len() as u64;
+    }
+    sig
+}
+
+/// A hasher for the numbers of the row pass (key numbers, places): one multiply.
+#[derive(Default)]
+struct NumHasher(u64);
+
+impl std::hash::Hasher for NumHasher {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(u64::from(*b));
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+type NumMap<K, V> = HashMap<K, V, std::hash::BuildHasherDefault<NumHasher>>;
+
+/// Where a session is listed (§9.3 "Order of the list").
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// Part 1.
+    Needs,
+    /// Part 3.
+    Stale,
+    /// The seen fold of its group.
+    Seen,
+    /// A session row of its group, or behind a title row.
+    Plain,
+    /// A session row with `▸ +n`.
+    Parent,
+    /// Under a parent row.
+    Child,
+}
+
+/// One session in the row pass: its facts and its numbers.
+struct It<'a> {
+    id: &'a SessionId,
+    f: &'a Fact,
+    /// The number of its group in the pass.
+    group: u32,
+    /// The number of its title key.
+    key: u32,
+    /// The place of its key in name order.
+    rank: u32,
+    /// The filter keeps it.
+    kept: bool,
+    part: Part,
+}
+
+/// A title of a group in the pass: what is counted for (group, key number).
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    /// Sessions of a title row that the filter keeps.
+    shown: u32,
+    /// Sessions the title row stands for with no filter.
+    of: u32,
+    /// Sessions of the title in Needs you.
+    above: u32,
+    /// Its place in the titles of the pass, plus one; 0: none yet.
+    at: u32,
+}
+
+/// A row of a group before it is known what is open.
+enum Planned<'a> {
+    Head(u32),
+    Row(&'a SessionId),
+    Parent(&'a SessionId, Vec<SessionId>),
+    Title(usize),
+    Seen(u32, Vec<SessionId>),
+}
+
+struct TitleRow {
+    id: TitleId,
+    ids: Vec<SessionId>,
+    of: usize,
+    above: usize,
+}
+
+/// The rows of the Sessions lens (§9.3 "Order of the list"; module doc). One pass over the
+/// facts, one hash map by (group, key number), one sort of numbers, one pass over the
+/// groups. No title key is made here ([`KeyTable`]).
 fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
-    let queued: HashSet<&str> = (st.stage.queue.items.iter())
-        .filter(|i| matches!(i.kind, ItemKind::Ask | ItemKind::Stuck))
-        .map(|i| i.key.id.as_str())
+    let table = key_table(st);
+    let rail: &Facts = &st.rail;
+    // Needs you: what the queue lists as asks and stuck, then the opened sessions.
+    let mut order: Vec<&str> = vec![];
+    if !q.archived {
+        let items = st.stage.queue.items.iter();
+        order.extend(
+            items
+                .filter(|i| matches!(i.kind, ItemKind::Ask | ItemKind::Stuck))
+                .map(|i| i.key.id.as_str()),
+        );
+        order.extend(st.stage.opened.keys().map(SessionId::as_str));
+    }
+    // By the place of their facts: one cheap look for each session of the pass.
+    let needs: NumMap<*const Fact, ()> = (order.iter())
+        .filter_map(|id| rail.get(&id.parse::<SessionId>().ok()?))
+        .map(|f| (std::ptr::from_ref(f), ()))
         .collect();
     let matches = |id: &SessionId, f: &Fact| match st.search_idx.get(id) {
         Some(hay) => crate::palette::score(&q.rest, hay).is_some(),
         None => crate::palette::score(&q.rest, &format!("{} {}", f.title, f.repo)).is_some(),
     };
-    let mut all: Vec<(&SessionId, &Fact)> = Vec::with_capacity(st.rail.len());
+    // The board: the own groups in the person's order, and the sessions with children.
+    let mut names: Vec<&str> = vec![];
+    let mut own: HashMap<&SessionId, u32> = HashMap::new();
+    let mut families: Vec<(&SessionId, Vec<&SessionId>)> = vec![];
+    fn below<'a>(n: &'a neil_board::TreeNode, out: &mut Vec<&'a SessionId>) {
+        for c in &n.children {
+            out.push(&c.id);
+            below(c, out);
+        }
+    }
+    if q.archived {
+        names.push("Archived");
+    } else {
+        for g in &st.all.groups {
+            let group = g.user.map(|_| {
+                names.push(&g.title);
+                names.len() as u32 - 1
+            });
+            for root in &g.roots {
+                let mut under = vec![];
+                below(root, &mut under);
+                if let Some(group) = group {
+                    own.insert(&root.id, group);
+                    own.extend(under.iter().map(|id| (*id, group)));
+                }
+                if !under.is_empty() {
+                    families.push((&root.id, under));
+                }
+            }
+        }
+    }
+    let owned = names.len();
+    let in_family: HashSet<&SessionId> = (families.iter())
+        .flat_map(|(root, under)| under.iter().copied().chain([*root]))
+        .collect();
+    let mut at: HashMap<&SessionId, usize> = HashMap::with_capacity(in_family.len());
+    let mut repo_group: Vec<u32> = vec![u32::MAX; table.repos()];
+
+    // The facts, once: the head counts, the filter, the part and the numbers of each.
+    let flat = q.flat();
+    let (now, days) = (b.now, b.stale_days);
+    let mut all: Vec<It> = Vec::with_capacity(rail.len());
     let t = &mut b.totals;
-    for (id, f) in st.rail.iter() {
+    debug_assert!(table.is_for(&st.rail));
+    for ((id, f), rec) in rail.iter().zip(table.in_order()) {
         if !f.archived {
             t.all += 1;
             *(if f.local { &mut t.local } else { &mut t.cloud }) += 1;
             t.states[f.bucket as usize] += 1;
         }
-        let kept = f.archived == q.archived
-            && !(q.cloud && f.local)
+        if f.archived != q.archived {
+            continue;
+        }
+        let kept = !(q.cloud && f.local)
             && !(q.local && !f.local)
+            && q.states & (1 << f.bucket as u8) != 0
+            && (!q.stale || stale(f, now, days))
             && (!q.opened || st.stage.opened.contains_key(id))
             && (q.rest.is_empty() || matches(id, f));
-        if kept {
-            all.push((id, f));
+        t.shown += usize::from(kept);
+        let part = if !needs.is_empty() && needs.contains_key(&std::ptr::from_ref(f)) {
+            Part::Needs
+        } else if q.archived || flat {
+            Part::Plain
+        } else if stale(f, now, days) {
+            Part::Stale
+        } else if crate::rail::folds(f) {
+            Part::Seen
+        } else {
+            Part::Plain
+        };
+        let group = if q.archived {
+            0
+        } else if let Some(g) = (!own.is_empty()).then(|| own.get(id)).flatten() {
+            *g
+        } else {
+            let slot = &mut repo_group[rec.repo as usize];
+            if *slot == u32::MAX {
+                *slot = names.len() as u32;
+                names.push(&f.repo);
+            }
+            *slot
+        };
+        if !in_family.is_empty() && in_family.contains(id) {
+            at.insert(id, all.len());
         }
+        all.push(It {
+            id,
+            f,
+            group,
+            // The archived group has no title rows.
+            key: if q.archived { NO_KEY } else { rec.key },
+            rank: rec.rank,
+            kept,
+            part,
+        });
     }
-    t.shown = all.len();
-    // Stable order: repository, then the sort, then title and id. The archived group is
-    // one group.
-    let sort = b.sort;
-    all.sort_unstable_by(|x, y| {
-        let repo = match q.archived {
-            true => std::cmp::Ordering::Equal,
-            false => x.1.repo.cmp(&y.1.repo),
-        };
-        let event = match sort {
-            Sort::Name => std::cmp::Ordering::Equal,
-            Sort::LastEvent => y.1.last_change.cmp(&x.1.last_change),
-        };
-        repo.then(event)
-            .then_with(|| x.1.title.cmp(&y.1.title))
-            .then_with(|| x.0.cmp(y.0))
-    });
-    // A word that is matched lists its matches: no fold hides one.
-    let flat = !q.rest.is_empty() || q.archived;
-    let (now, days, unfolded) = (b.now, b.stale_days, &b.unfolded);
-    let out = &mut b.rows;
-    out.reserve(all.len() + 8);
-    let fold = |out: &mut Vec<LensRow>, key: String, ids: Vec<&SessionId>| {
-        if ids.is_empty() {
-            return;
+    // A session with children that is a row of its group is a parent row; its children
+    // that are no row of another part are under it, in its group.
+    let mut children: HashMap<&SessionId, Vec<SessionId>> = HashMap::new();
+    for (root, under) in &families {
+        let Some(&r) = at.get(root) else { continue };
+        if !all[r].kept || all[r].part != Part::Plain {
+            continue;
         }
-        let open = flat || unfolded.contains(&key);
-        if !flat {
-            out.push(LensRow::Fold {
-                key,
-                ids: ids.iter().map(|id| (*id).clone()).collect(),
-                open,
-            });
-        }
-        if open {
-            let rows = ids.into_iter().cloned().map(ObjectRef::Session);
-            out.extend(rows.map(LensRow::Object));
-        }
-    };
-    for group in all.chunk_by(|x, y| q.archived || x.1.repo == y.1.repo) {
-        let repo = &group[0].1.repo;
-        let name = if q.archived { "Archived" } else { repo };
-        let mut counts = StateCounts::default();
-        let (mut asks, mut old, mut rest) = (vec![], vec![], vec![]);
-        for (id, f) in group {
-            counts[f.bucket as usize] += 1;
-            if queued.contains(id.as_str()) {
-                asks.push(*id);
-            } else if stale(f, now, days) {
-                old.push(*id);
-            } else {
-                rest.push(*id);
+        let mut ids = vec![];
+        for c in under.iter().filter_map(|c| at.get(c).copied()) {
+            if all[c].kept && matches!(all[c].part, Part::Plain | Part::Seen) {
+                all[c].part = Part::Child;
+                all[c].group = all[r].group;
+                ids.push(all[c].id.clone());
             }
         }
-        b.heads.push((out.len(), counts));
-        out.push(LensRow::Head { name: name.into() });
-        fold(out, format!("{repo}/queue"), asks);
-        let rows = rest.into_iter().cloned().map(ObjectRef::Session);
-        out.extend(rows.map(LensRow::Object));
-        fold(out, format!("{repo}/stale"), old);
+        if !ids.is_empty() {
+            all[r].part = Part::Parent;
+            children.insert(all[r].id, ids);
+        }
+    }
+    // One hash map by (group, key number); the counts of the group heads; what is sorted.
+    let mut slots: NumMap<(u32, u32), Slot> = NumMap::default();
+    slots.reserve(all.len());
+    let mut counts = vec![StateCounts::default(); names.len()];
+    let mut sorted: Vec<u32> = Vec::with_capacity(all.len());
+    let mut old: Vec<&It> = Vec::with_capacity(all.len());
+    let mut waits: HashMap<&str, &SessionId> = HashMap::new();
+    for (i, it) in all.iter().enumerate() {
+        if it.kept {
+            counts[it.group as usize][it.f.bucket as usize] += 1;
+            match it.part {
+                Part::Needs => drop(waits.insert(it.id.as_str(), it.id)),
+                Part::Stale => old.push(it),
+                Part::Child => {}
+                Part::Seen | Part::Plain | Part::Parent => sorted.push(i as u32),
+            }
+        }
+        if it.key != NO_KEY && matches!(it.part, Part::Plain | Part::Needs) {
+            let slot = slots.entry((it.group, it.key)).or_default();
+            match it.part {
+                Part::Needs => slot.above += 1,
+                _ => {
+                    slot.of += 1;
+                    slot.shown += u32::from(it.kept);
+                }
+            }
+        }
+    }
+    // The groups: the own ones in the person's order, then the repositories by name.
+    let mut place = vec![0u32; names.len()];
+    let mut repos: Vec<u32> = (owned as u32..names.len() as u32).collect();
+    repos.sort_unstable_by_key(|g| names[*g as usize]);
+    for (i, g) in (0..owned as u32).chain(repos).enumerate() {
+        place[g as usize] = i as u32;
+    }
+    // Stable order: the group, then the sort, then title and id.
+    let sort = b.sort;
+    sorted.sort_unstable_by(|x, y| {
+        let (x, y) = (&all[*x as usize], &all[*y as usize]);
+        let by = match sort {
+            Sort::Name => x.rank.cmp(&y.rank),
+            Sort::LastEvent => y.f.last_change.cmp(&x.f.last_change),
+        };
+        (place[x.group as usize].cmp(&place[y.group as usize]))
+            .then(by)
+            .then_with(|| x.f.title.cmp(&y.f.title))
+            .then_with(|| x.id.cmp(y.id))
+    });
+    old.sort_unstable_by(|x, y| x.f.title.cmp(&y.f.title).then_with(|| x.id.cmp(y.id)));
+
+    // The groups as planned rows. A title row is where its first session is in the sort.
+    let mut plan: Vec<Planned> = Vec::with_capacity(sorted.len() + 2 * names.len());
+    let mut titles: Vec<TitleRow> = vec![];
+    for group in sorted.chunk_by(|x, y| all[*x as usize].group == all[*y as usize].group) {
+        let g = all[group[0] as usize].group;
+        plan.push(Planned::Head(g));
+        let mut seen = vec![];
+        for it in group.iter().map(|i| &all[*i as usize]) {
+            match it.part {
+                Part::Seen => seen.push(it.id.clone()),
+                Part::Parent => {
+                    let ids = children.remove(it.id).unwrap_or_default();
+                    plan.push(Planned::Parent(it.id, ids));
+                }
+                _ => match slots.get_mut(&(g, it.key)).filter(|s| s.shown >= 2) {
+                    None => plan.push(Planned::Row(it.id)),
+                    Some(slot) => {
+                        if slot.at == 0 {
+                            titles.push(TitleRow {
+                                id: TitleId {
+                                    group: names[g as usize].into(),
+                                    key: table.text(it.key).into(),
+                                },
+                                ids: Vec::with_capacity(slot.shown as usize),
+                                of: slot.of as usize,
+                                above: slot.above as usize,
+                            });
+                            slot.at = titles.len() as u32;
+                            plan.push(Planned::Title(titles.len() - 1));
+                        }
+                        titles[slot.at as usize - 1].ids.push(it.id.clone());
+                    }
+                },
+            }
+        }
+        if !seen.is_empty() {
+            plan.push(Planned::Seen(g, seen));
+        }
+    }
+
+    // Parts 1 to 3: Needs you in queue order within its budget, the more line, the stale
+    // fold.
+    let mut first: Vec<SessionId> = Vec::with_capacity(waits.len());
+    for id in order {
+        if let Some(id) = waits.remove(id) {
+            first.push(id.clone());
+        }
+    }
+    let budget = match b.budget_lifted {
+        true => usize::MAX,
+        false => needs_budget(b.page.0, b.page.1),
+    };
+    let more = first.split_off(budget.min(first.len()));
+    let old: Vec<SessionId> = old.into_iter().map(|it| it.id.clone()).collect();
+    let (unfolded, open_titles) = (&b.unfolded, &b.open_titles);
+    let seen_key = |g: u32| format!("{}/seen", names[g as usize]);
+    // §21.1: when every row fits with the title rows and the parent rows open, they are
+    // open by themselves.
+    let mut lines = 0;
+    let mut closed = 0;
+    if !first.is_empty() {
+        lines += 1 + 2 * first.len() + usize::from(!more.is_empty());
+    }
+    if !old.is_empty() {
+        lines += 1 + old.len() * usize::from(unfolded.contains(STALE_FOLD));
+    }
+    for p in &plan {
+        lines += 1;
+        match p {
+            Planned::Parent(id, ids) if !unfolded.contains(id.as_str()) => closed += ids.len(),
+            Planned::Title(t) if !open_titles.contains(&titles[*t].id) => {
+                closed += titles[*t].ids.len();
+            }
+            Planned::Seen(g, ids) if unfolded.contains(&seen_key(*g)) => lines += ids.len(),
+            Planned::Parent(_, ids) => lines += ids.len(),
+            Planned::Title(t) => lines += titles[*t].ids.len(),
+            _ => {}
+        }
+    }
+    let room = b.page.0 as usize * b.page.1;
+    let auto = closed > 0 && lines + closed <= room;
+
+    let out = &mut b.rows;
+    out.reserve(lines + if auto { closed } else { 0 });
+    let session = |id: SessionId| LensRow::Object(ObjectRef::Session(id));
+    if !first.is_empty() {
+        out.push(LensRow::Head {
+            name: NEEDS_YOU.into(),
+        });
+        out.extend(first.into_iter().map(LensRow::NeedsYou));
+        if !more.is_empty() {
+            out.push(LensRow::More { ids: more });
+        }
+    }
+    if !old.is_empty() {
+        let open = unfolded.contains(STALE_FOLD);
+        out.push(LensRow::Fold {
+            key: STALE_FOLD.into(),
+            ids: old.clone(),
+            open,
+        });
+        if open {
+            out.extend(old.into_iter().map(session));
+        }
+    }
+    let mut titles = titles.into_iter().map(Some).collect::<Vec<_>>();
+    for p in plan {
+        match p {
+            Planned::Head(g) => {
+                b.heads.push((out.len(), counts[g as usize]));
+                out.push(LensRow::Head {
+                    name: names[g as usize].into(),
+                });
+            }
+            Planned::Row(id) => out.push(session(id.clone())),
+            Planned::Parent(id, ids) => {
+                let open = auto || unfolded.contains(id.as_str());
+                let of = RowId::Object(ObjectRef::Session(id.clone()));
+                let under = open.then(|| ids.clone());
+                out.push(LensRow::Parent {
+                    id: id.clone(),
+                    children: ids,
+                    open,
+                });
+                let under = under.into_iter().flatten();
+                out.extend(under.map(|id| LensRow::Member { id, of: of.clone() }));
+            }
+            Planned::Title(t) => {
+                let Some(t) = titles[t].take() else { continue };
+                let open = auto || open_titles.contains(&t.id);
+                let of = RowId::Title(t.id.clone());
+                let under = open.then(|| t.ids.clone());
+                out.push(LensRow::Title {
+                    id: t.id,
+                    ids: t.ids,
+                    of: t.of,
+                    above: t.above,
+                    open,
+                });
+                let under = under.into_iter().flatten();
+                out.extend(under.map(|id| LensRow::Member { id, of: of.clone() }));
+            }
+            Planned::Seen(g, ids) => {
+                let key = seen_key(g);
+                let open = unfolded.contains(&key);
+                let under = open.then(|| ids.clone());
+                out.push(LensRow::Fold { key, ids, open });
+                out.extend(under.into_iter().flatten().map(session));
+            }
+        }
     }
 }
 
-/// §9.1: the first row that is not a group head or a fold line.
+/// §9.1: the first row that is not a group head or a fold line. A list of fold lines
+/// only starts at its first fold line, so that a key can move in it.
 pub fn first(rows: &[LensRow]) -> Option<RowId> {
-    (rows.iter())
-        .find(|r| {
-            !matches!(
-                r,
-                LensRow::Head { .. } | LensRow::Fold { .. } | LensRow::More { .. }
-            )
-        })
+    let plain = |r: &&LensRow| {
+        !matches!(
+            r,
+            LensRow::Head { .. } | LensRow::Fold { .. } | LensRow::More { .. }
+        )
+    };
+    (rows.iter().find(plain))
+        .or_else(|| rows.iter().find(|r| r.id().is_some()))
         .and_then(LensRow::id)
 }
 
@@ -718,6 +1173,8 @@ pub(super) fn opened(st: &mut UiState, lens: LensId) {
         s.selected = None;
         s.opened = None;
         s.offset = 0;
+        // The budget of Needs you is lifted until the lens closes (§9.3).
+        s.budget_lifted = false;
     }
 }
 
@@ -1128,15 +1585,34 @@ pub(super) fn key(
     } else if is(&act::PAGE_DOWN) || is(&act::PAGE_UP) {
         page(st, lens, is(&act::PAGE_DOWN));
     } else if is(&act::FOLD) || is(&act::UNFOLD) {
-        if let Some(LensRow::Fold { key, .. }) = row {
-            let s = state_mut(st, lens);
-            if is(&act::UNFOLD) {
+        // The fold state only; where the selection goes on a title row is task 10b.5.
+        let open = is(&act::UNFOLD);
+        let s = state_mut(st, lens);
+        let key = match row {
+            Some(LensRow::Fold { key, .. }) => Some(key),
+            Some(LensRow::Parent { id, .. }) => Some(id.as_str().to_string()),
+            Some(LensRow::Title { id, .. }) => {
+                if open {
+                    s.open_titles.insert(id);
+                } else {
+                    s.open_titles.remove(&id);
+                }
+                None
+            }
+            Some(LensRow::More { .. }) => {
+                s.budget_lifted |= open;
+                None
+            }
+            _ => None,
+        };
+        if let Some(key) = key {
+            if open {
                 s.unfolded.insert(key);
             } else {
                 s.unfolded.remove(&key);
             }
-            show(st, lens);
         }
+        show(st, lens);
     } else if lens == LensId::Sessions && (is(&act::SORT) || is(&act::LAYOUT)) {
         // `s`, `v` (§9.3). The selected row stays selected; the window follows it.
         let s = state_mut(st, lens);
@@ -1538,30 +2014,35 @@ fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
     }
 }
 
-/// The words of a fold line: `15 asks · 9 stuck — in the queue`, `12 stale — no event
-/// for 14d`.
-fn fold_words(key: &str, ids: &[SessionId], st: &UiState) -> String {
-    if key.ends_with("/stale") {
+/// The words of a fold line (§9.3): `412 stale · no event for 14d or more`,
+/// `214 quiet · seen · newest 2d`.
+fn fold_words(key: &str, ids: &[SessionId], st: &UiState, now: i64) -> String {
+    if key == STALE_FOLD {
         return format!(
-            "{} stale — no event for {}d",
+            "{} stale · no event for {}d or more",
             group_digits(ids.len()),
             st.stage.stale_days()
         );
     }
-    let ids: HashSet<&str> = ids.iter().map(SessionId::as_str).collect();
-    let n = |kind: ItemKind| {
-        let of = |i: &&super::queue::QueueItem| i.kind == kind && ids.contains(i.key.id.as_str());
-        st.stage.queue.items.iter().filter(of).count()
-    };
-    let parts = [
-        (n(ItemKind::Ask), "ask", "asks"),
-        (n(ItemKind::Stuck), "stuck", "stuck"),
-    ];
-    let words: Vec<String> = (parts.iter())
-        .filter(|p| p.0 > 0)
-        .map(|p| count_word(p.0, p.1, p.2))
-        .collect();
-    format!("{} — in the queue", words.join(" · "))
+    let newest = ids
+        .iter()
+        .filter_map(|id| st.rail.get(id))
+        .map(|f| f.last_change);
+    format!(
+        "{} quiet · seen · newest {}",
+        group_digits(ids.len()),
+        age_text(newest.max().unwrap_or(0), now)
+    )
+}
+
+/// The words of the more line (§9.3): `+294 more need you · oldest 3h`.
+fn more_words(ids: &[SessionId], st: &UiState, now: i64) -> String {
+    let since = ids.iter().filter_map(|id| st.rail.get(id)).map(|f| f.since);
+    format!(
+        "+{} more need you · oldest {}",
+        group_digits(ids.len()),
+        age_text(since.min().unwrap_or(now), now)
+    )
 }
 
 /// The terminal lines above the open question of a hosted session, the last `keep` of
@@ -1639,7 +2120,7 @@ fn row_vm(
         LensRow::More { ids } => LensRowVm {
             kind: RowKind::Fold,
             id: row.id(),
-            title: format!("+{} more need you", group_digits(ids.len())),
+            title: more_words(ids, st, now),
             ..LensRowVm::default()
         },
         LensRow::Head { name } => LensRowVm {
@@ -1651,7 +2132,7 @@ fn row_vm(
         LensRow::Fold { key, ids, open } => LensRowVm {
             kind: RowKind::Fold,
             id: row.id(),
-            title: fold_words(key, ids, st),
+            title: fold_words(key, ids, st, now),
             marked: ids.iter().all(is_marked),
             open: *open,
             ..LensRowVm::default()
@@ -1740,14 +2221,18 @@ pub fn peek_vm(
     let b = built(st, lens);
     let i = b.rows.iter().position(|r| r.id().as_ref() == Some(id))?;
     let RowId::Object(ObjectRef::Session(sid)) = id else {
-        // A fold: what it holds, no terminal.
-        let LensRow::Fold { key, ids, .. } = &b.rows[i] else {
-            return None;
+        // A fold, a title row, the more line: what it holds, no terminal (the table of
+        // its sessions is task 10b.8).
+        let title = match &b.rows[i] {
+            LensRow::Fold { key, ids, .. } => fold_words(key, ids, st, now),
+            LensRow::Title { id, ids, .. } => format!("{} × {}", id.key, ids.len()),
+            LensRow::More { ids } => more_words(ids, st, now),
+            _ => return None,
         };
         return Some(PeekVm {
             id: Some(id.clone()),
-            title: fold_words(key, ids, st),
-            facts: vec![("sessions", group_digits(ids.len()))],
+            title,
+            facts: vec![("sessions", group_digits(b.rows[i].counted().len()))],
             ..PeekVm::default()
         });
     };

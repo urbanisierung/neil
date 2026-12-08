@@ -371,16 +371,16 @@ fn bulk_act_is_one_undo_entry() {
 fn marks_on_a_fold_esc_clears_and_a_row_has_its_queue_order() {
     let mut h = H::new(fixture_f());
     h.press("alt+s");
+    backdate_quiet(&mut h, 5);
     let rows = h.rows(S);
     let fold = (rows.iter())
         .find_map(|r| match r {
             LensRow::Fold { ids, open, .. } => Some((ids.clone(), *open)),
             _ => None,
         })
-        .expect("a repository with asks has a fold line");
-    assert!(!fold.1 && !fold.0.is_empty());
-    // The first row is under the fold line: `k` goes up to it.
-    h.press("k");
+        .expect("the stale sessions are one fold line");
+    assert!(!fold.1 && fold.0.len() == 5);
+    select(&mut h, RowId::Fold(lens::STALE_FOLD.into()));
     assert!(matches!(h.selected(S), Some(RowId::Fold(_))));
     h.press("space");
     assert_eq!(
@@ -492,6 +492,22 @@ fn a_lens_sends_nothing() {
     }
 }
 
+/// The first `n` quiet sessions of the fixture had no event for 20 days: the stale fold.
+fn backdate_quiet(h: &mut H, n: usize) -> Vec<SessionId> {
+    let old: Vec<SessionId> = (h.fx.views.iter().zip(&h.fx.meta))
+        .filter(|(_, m)| m.kind == SessionKind::Quiet)
+        .map(|(v, _)| v.facts.id.clone())
+        .take(n)
+        .collect();
+    let now = h.fx.now;
+    let rail = std::sync::Arc::make_mut(&mut h.fx.state.rail);
+    for id in &old {
+        rail.get_mut(id).unwrap().last_change = now - 20 * 86_400;
+    }
+    lens::refresh(&mut h.fx.state);
+    old
+}
+
 fn lens_of(key: &str) -> LensId {
     match key {
         "alt+s" => LensId::Sessions,
@@ -513,12 +529,12 @@ fn a_lens_opens_on_its_first_row_that_is_no_head_or_fold() {
     let rows = h.rows(S);
     assert!(matches!(rows[0], LensRow::Head { .. }), "{:?}", rows[0]);
     assert!(
-        matches!(rows[1], LensRow::Fold { .. }),
-        "the asks of the first repository are one fold line: {:?}",
+        matches!(rows[1], LensRow::NeedsYou(_)),
+        "Needs you is first and open: {:?}",
         rows[1]
     );
     let first = (rows.iter())
-        .find(|r| matches!(r, LensRow::Object(_)))
+        .find(|r| r.session().is_some())
         .and_then(LensRow::id)
         .unwrap();
     assert_eq!(lens::first(&rows), Some(first.clone()));
@@ -619,6 +635,7 @@ fn a_watched_row_offers_no_stream_or_send_action() {
     // frame, never by the lens).
     let mut h = H::new(fixture_f());
     h.press("alt+s");
+    select_hosted(&mut h);
     let Some(RowId::Object(row)) = h.selected(S) else {
         panic!("a row");
     };
@@ -630,6 +647,14 @@ fn a_watched_row_offers_no_stream_or_send_action() {
 // ---------------------------------------------------------------------------------------
 // §9.1: the column flow
 // ---------------------------------------------------------------------------------------
+
+/// Selects the first session row of the lens that Neil hosts.
+fn select_hosted(h: &mut H) {
+    let id = (h.sessions(S).into_iter())
+        .find(|id| !h.watched(id))
+        .expect("a hosted row");
+    select(h, RowId::Object(ObjectRef::Session(id)));
+}
 
 /// xorshift64*: seeded, the same on every machine.
 struct Rng(u64);
@@ -918,7 +943,9 @@ fn the_selection_is_always_in_the_window() {
     assert!(n > 400, "fixture F has rows to page: {n}");
     // Before the window said its room: the page of §9.3.
     assert_eq!(lens::window(h.st(), S).cols.len(), 2);
-    assert_eq!(lens::window(h.st(), S).end, 80);
+    // Head, 18 needs-you rows of two lines and the more line are 38 lines: 22 rows in the
+    // first column, 40 in the second.
+    assert_eq!(lens::window(h.st(), S).end, 62);
     shown(&h);
     // Two columns of 30 lines.
     lens::set_page(&mut h.fx.state, S, 30 * LENS_LINE_PX, 2);
@@ -935,7 +962,9 @@ fn the_selection_is_always_in_the_window() {
         down.push(o);
     }
     assert!(down.len() > 2, "{down:?}");
-    let last = (0..n).rfind(|i| h.rows(S)[*i].id().is_some()).unwrap();
+    // (The budget of Needs you follows the room: the rows are counted again.)
+    let rows = h.rows(S);
+    let last = (0..rows.len()).rfind(|i| rows[*i].id().is_some()).unwrap();
     assert_eq!(at(&h), last, "PgDn on the last page: the last row");
     for o in down.iter().rev().skip(1) {
         h.press("pageup");
@@ -1036,8 +1065,10 @@ fn head_wording_at_f_and_f2() {
             cols: 1,
             ..lens::Page::default()
         };
+        // (The head of Needs you has no state counts: its sessions are counted with
+        // their groups.)
         let heads: Vec<LensRowVm> = (h.page(S, false).into_iter())
-            .filter(|r| r.kind == RowKind::Head)
+            .filter(|r| r.kind == RowKind::Head && r.counts.is_some())
             .collect();
         assert_eq!(heads.len(), 3);
         for (i, s) in states.iter().enumerate() {
@@ -1054,13 +1085,8 @@ fn head_wording_at_f_and_f2() {
 fn folds_have_their_words_and_space_marks_the_fold() {
     let mut h = H::new(fixture_f());
     h.press("alt+s j k");
-    // Five quiet rows of the first repository had no event for 20 days.
-    let old: Vec<SessionId> = h.sessions(S)[..5].to_vec();
-    let now = h.fx.now;
-    let rail = std::sync::Arc::make_mut(&mut h.fx.state.rail);
-    for id in &old {
-        rail.get_mut(id).unwrap().last_change = now - 20 * 86_400;
-    }
+    // Five quiet sessions had no event for 20 days.
+    let old = backdate_quiet(&mut h, 5);
     let rows = h.rows(S);
     let folds: Vec<(String, usize)> = (rows.iter())
         .filter_map(|r| match r {
@@ -1068,23 +1094,25 @@ fn folds_have_their_words_and_space_marks_the_fold() {
             _ => None,
         })
         .collect();
-    assert_eq!(folds[0].0, "api/queue");
-    assert_eq!(folds[1], ("api/stale".to_string(), 5));
     assert_eq!(
-        folds.len(),
-        4,
-        "one queue fold a repository, one stale fold"
+        folds,
+        [(lens::STALE_FOLD.to_string(), 5)],
+        "one stale fold for every group"
     );
     assert!(h.sessions(S).iter().all(|id| !old.contains(id)));
-    // The stale fold is the last line of its repository.
+    // The stale fold is directly under Needs you and its more line, before the groups.
     let at = |key: &str| {
         (rows.iter())
             .position(|r| r.id() == Some(RowId::Fold(key.into())))
             .unwrap()
     };
-    assert!(matches!(rows[at("api/stale") + 1], LensRow::Head { .. }));
+    let stale = at(lens::STALE_FOLD);
+    assert!(matches!(rows[stale - 1], LensRow::More { .. }));
+    assert!(matches!(&rows[stale + 1], LensRow::Head { name } if name == "api"));
+    let heads = rows[..stale].iter().filter(|r| r.id().is_none()).count();
+    assert_eq!(heads, 1, "only the head of Needs you is above it");
 
-    // The words: the counts are the queue's.
+    // The words.
     lens_state(&mut h).page = lens::Page {
         height: 4000 * LENS_LINE_PX,
         cols: 1,
@@ -1097,33 +1125,16 @@ fn folds_have_their_words_and_space_marks_the_fold() {
             .cloned()
             .unwrap()
     };
-    let LensRow::Fold { ids, .. } = &rows[at("api/queue")] else {
-        panic!()
-    };
-    let q = &h.st().stage.queue;
-    let n = |kind| {
-        (q.items.iter())
-            .filter(|i| i.kind == kind && ids.iter().any(|id| id.as_str() == i.key.id))
-            .count()
-    };
-    use neil_ui::stage::queue::ItemKind;
-    assert_eq!(
-        fold("api/queue").title,
-        format!(
-            "{} asks · {} stuck — in the queue",
-            n(ItemKind::Ask),
-            n(ItemKind::Stuck)
-        )
-    );
-    assert_eq!(fold("api/stale").title, "5 stale — no event for 14d");
-    assert_eq!(fold("api/stale").kind, RowKind::Fold);
+    let key = lens::STALE_FOLD;
+    assert_eq!(fold(key).title, "5 stale · no event for 14d or more");
+    assert_eq!(fold(key).kind, RowKind::Fold);
 
     // `l` unfolds the stale fold, `Space` on it marks all in it, `h` folds it.
-    lens_state(&mut h).selected = Some(RowId::Fold("api/stale".into()));
+    lens_state(&mut h).selected = Some(RowId::Fold(key.into()));
     let n = h.rows(S).len();
     h.press("l");
     assert_eq!(h.rows(S).len(), n + 5);
-    assert!(fold_open(&h, "api/stale"));
+    assert!(fold_open(&h, key));
     h.press("space");
     assert_eq!(
         h.marks(S).into_iter().collect::<BTreeSet<_>>(),
@@ -1133,7 +1144,7 @@ fn folds_have_their_words_and_space_marks_the_fold() {
     assert_eq!(vm.marked, 5);
     let page = h.page(S, false);
     let line = (page.iter())
-        .find(|r| r.id == Some(RowId::Fold("api/stale".into())))
+        .find(|r| r.id == Some(RowId::Fold(key.into())))
         .unwrap();
     assert!(line.marked && line.open && line.selected);
     let under: Vec<&LensRowVm> = (page.iter())
@@ -1146,6 +1157,30 @@ fn folds_have_their_words_and_space_marks_the_fold() {
     h.press("h");
     assert_eq!(h.rows(S).len(), n);
     assert_eq!(h.marks(S).len(), 5, "a mark of a folded row stays");
+
+    // The seen fold ends its group: the quiet sessions the person has seen since their
+    // last change. `l` unfolds it.
+    use Is::*;
+    let api = "acme/api";
+    let mut h = H::new(fleet(&[
+        (api, "One", Moving),
+        (api, "Two", Seen),
+        (api, "Three", Seen),
+        (api, "Four", Quiet),
+    ]));
+    h.press("alt+s");
+    lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
+    let rows = h.rows(S);
+    let Some(LensRow::Fold { key, ids, open }) = rows.last() else {
+        panic!("{rows:?}");
+    };
+    assert_eq!((key.as_str(), ids.len(), *open), ("api/seen", 2, false));
+    let line = h.page(S, false).pop().unwrap();
+    assert_eq!(line.title, "2 quiet · seen · newest 2d");
+    select(&mut h, RowId::Fold("api/seen".into()));
+    h.press("l");
+    assert_eq!(h.rows(S).len(), rows.len() + 2);
+    assert!(fold_open(&h, "api/seen"));
 }
 
 fn fold_open(h: &H, key: &str) -> bool {
@@ -1174,10 +1209,7 @@ fn the_filter_and_its_words() {
     let local = |h: &H, id: &SessionId| h.st().rail[id].local;
     let folded = |h: &H| -> Vec<SessionId> {
         (h.rows(S).iter())
-            .flat_map(|r| match r {
-                LensRow::Fold { ids, .. } => ids.clone(),
-                r => r.session().cloned().into_iter().collect(),
-            })
+            .flat_map(|r| r.session().into_iter().chain(r.counted()).cloned())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -1260,10 +1292,14 @@ fn sort_has_last_event_and_the_layout_cycles() {
     let rows = h.rows(S);
     assert_ne!(rows, by_name);
     assert_eq!(rows.len(), by_name.len());
-    // In a repository, under its fold line: the newest event first.
+    // In a repository: the newest event first. Needs you keeps the queue order.
     let mut groups = 0;
     for g in rows.split(|r| matches!(r, LensRow::Head { .. })) {
-        let at: Vec<i64> = (g.iter().filter_map(LensRow::session))
+        let at: Vec<i64> = (g.iter())
+            .filter_map(|r| match r {
+                LensRow::Object(ObjectRef::Session(id)) => Some(id),
+                _ => None,
+            })
             .map(|id| h.st().rail[id].last_change)
             .collect();
         assert!(at.windows(2).all(|w| w[0] >= w[1]));
@@ -1338,9 +1374,10 @@ fn the_action_row_follows_reach_and_marks() {
             .map(|a| a.label.clone())
             .collect()
     };
-    // F: the first row is hosted.
+    // F: a hosted row.
     let mut h = H::new(fixture_f());
     h.press("alt+s");
+    select_hosted(&mut h);
     let l = labels(&h);
     for w in [
         "open on the stage",
@@ -1466,7 +1503,8 @@ fn the_rows_are_kept_between_keys() {
     h.press("j space shift+j");
     assert!(std::sync::Arc::ptr_eq(&a, &lens::built(h.st(), S)));
     // A change of what they are made from makes them again, once.
-    h.press("k k k k l");
+    select(&mut h, RowId::More);
+    h.press("l");
     let c = lens::built(h.st(), S);
     assert!(!std::sync::Arc::ptr_eq(&a, &c));
     assert!(c.rows.len() > a.rows.len());
@@ -1661,7 +1699,7 @@ fn stale_ids(h: &mut H, n: usize) -> Vec<SessionId> {
     let fold = |h: &H| {
         (h.rows(S).into_iter())
             .find_map(|r| match r {
-                LensRow::Fold { key, ids, .. } if key.ends_with("/stale") => Some(ids),
+                LensRow::Fold { key, ids, .. } if key == lens::STALE_FOLD => Some(ids),
                 _ => None,
             })
             .unwrap_or_default()
@@ -1714,7 +1752,7 @@ fn s10_replay_archive_the_stale_fold_costs_5() {
     let mut cost = key_cost("alt+s");
     let fold = (h.rows(S).into_iter())
         .find_map(|r| match r {
-            LensRow::Fold { key, ids, .. } if key.ends_with("/stale") => Some((key, ids)),
+            LensRow::Fold { key, ids, .. } if key == lens::STALE_FOLD => Some((key, ids)),
             _ => None,
         })
         .expect("a stale fold");

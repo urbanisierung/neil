@@ -483,6 +483,55 @@ fn main() {
                 0,
             );
         }
+        // The row pass of the Sessions lens (PLAN 10b.11, §9.3 "Cost"): made on a data,
+        // filter, sort, layout, fold or page change only. The key table is kept; its
+        // keys are made when a title changes.
+        lens::refresh(&mut st);
+        checks.push((
+            "lens_rows @2000",
+            median(
+                || {
+                    std::hint::black_box(lens::rebuilt(&st, LensId::Sessions));
+                },
+                200,
+            ),
+            ms(1),
+        ));
+        // The same with no fold: every session is sorted into its group (the largest sort).
+        let kept = st.rail.clone();
+        let mut open = (*kept).clone();
+        for f in open.values_mut() {
+            (f.last_change, f.seen, f.discovered) = (st.rail_now.max(1), None, false);
+        }
+        st.rail = std::sync::Arc::new(open);
+        lens::refresh(&mut st);
+        checks.push((
+            "lens_rows @2000, no fold",
+            median(
+                || {
+                    std::hint::black_box(lens::rebuilt(&st, LensId::Sessions));
+                },
+                200,
+            ),
+            ms(1),
+        ));
+        st.rail = kept;
+        lens::refresh(&mut st);
+        let titles: Vec<String> = (views.iter().enumerate())
+            .map(|(i, v)| format!("{} ({})", v.title, i % 40))
+            .collect();
+        checks.push((
+            "title_key x2000",
+            median(
+                || {
+                    for t in &titles {
+                        std::hint::black_box(neil_ui::stage::title_key::title_key(t));
+                    }
+                },
+                200,
+            ),
+            Duration::from_micros(200),
+        ));
         for cols in [2usize, 1] {
             lens::set_page(
                 &mut st,

@@ -257,6 +257,9 @@ pub struct StageData {
     /// board read and nothing was on the stage. An item that arrives then takes the stage
     /// with the hold of §11 (I6); the first start of the window does not (`stage::event`).
     pub clear_seen: bool,
+    /// The title keys of the sessions as numbers (§9.3 "Cost"): brought up to `st.rail`
+    /// when a lens makes its rows after a board read (`stage::lens`), never for a frame.
+    pub titles: Arc<crate::stage::title_key::KeyTable>,
 }
 
 impl StageData {
