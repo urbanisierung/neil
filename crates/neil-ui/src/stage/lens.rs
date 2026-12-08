@@ -30,7 +30,9 @@
 //! classic rail), case ignored. All words must match. A filter looks inside every fold and
 //! title row: a fold and a title row count what matches (`× 3 of 12`; one match is a
 //! session row). A click on a state count of the head ([`Click::FilterWord`]) is
-//! [`toggle_word`]. `Enter` in the field leaves it and keeps the filter, `Esc` clears it.
+//! [`toggle_word`]. `Enter` in the field opens the first match (§12.5: a session row on
+//! the stage, a title row unfolded); `Down` leaves the field for the list. Both keep the
+//! filter; `Esc` clears it.
 //!
 //! **Sort and layout** (`s`, `v`). Sort: name (the title key rank), last event, state
 //! (asks first, then name). Reading: the order is a pure function of the sort key of each
@@ -98,6 +100,9 @@
 //!   profile.
 //! - **The wait of a needs-you row** counts from the queue item's `since`; `≥` for every
 //!   watched row (§9.3 "Rows": "`≥` when watched"), an ask or stuck.
+//! - **An age in a row** (the wait, the age, `oldest`, `newest`) is one unit: `≥ 21h`,
+//!   `1h`, `22m` (mockups 12, 26; the end cell of a row is 72 px). The peek and the Line
+//!   write two (`waiting 1h 1m`, §7.1).
 //! - **An own group and a repository of one name** are two groups with equal heads.
 //! - **Small fleets** (§21.1): title rows and parent rows are open by themselves when the
 //!   lines of the list with all of them open are not more than the lines of the page
@@ -128,7 +133,7 @@
 //!   source and its age) and no last line; no word of a row says how it is read (I19).
 use super::{
     ActKind, Confirm, DotRow, Layer, LensId, ObjectRef, Press, StageAction, act,
-    age::age_text,
+    age::{age_short, age_text},
     answer,
     fit::{self, Peek, StageClass},
     keys::{Scope, chord_text},
@@ -138,7 +143,7 @@ use super::{
     title_key::{KeyTable, NO_KEY},
 };
 use crate::{
-    Cmd, ReduceCtx, UiState,
+    Cmd, KeyChord, ReduceCtx, UiState,
     bulk::Batch,
     lineedit::LineEdit,
     rail::{Bucket, Check, Fact, Facts, Mark},
@@ -1009,6 +1014,17 @@ struct TitleRow {
     above: usize,
 }
 
+/// The state of a session in the lens: the bucket of the rail, but a session the queue
+/// lists (`in_needs`) while the rail has it moving is stuck by Neil's own rule (§3: a
+/// watched session with no event beyond the stuck limit). So the counts of the head are
+/// the counts of the Line, and the row has the mark of what it is.
+pub(super) fn state_in(f: &Fact, in_needs: bool) -> Bucket {
+    match f.bucket {
+        Bucket::Moving if in_needs => Bucket::Stuck,
+        b => b,
+    }
+}
+
 /// The rows of the Sessions lens (§9.3 "Order of the list"; module doc). One pass over the
 /// facts, one hash map by (group, key number), one sort of numbers, one pass over the
 /// groups. No title key is made here ([`KeyTable`]).
@@ -1100,23 +1116,25 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     let t = &mut b.totals;
     debug_assert!(table.is_for(&st.rail));
     for ((id, f), rec) in rail.iter().zip(table.in_order()) {
+        let in_needs = !needs.is_empty() && needs.contains_key(&std::ptr::from_ref(f));
+        let state = state_in(f, in_needs);
         if !f.archived {
             t.all += 1;
             *(if f.local { &mut t.local } else { &mut t.cloud }) += 1;
-            t.states[f.bucket as usize] += 1;
+            t.states[state as usize] += 1;
         }
         if f.archived != q.archived {
             continue;
         }
         let kept = !(q.cloud && f.local)
             && !(q.local && !f.local)
-            && q.states & (1 << f.bucket as u8) != 0
+            && q.states & (1 << state as u8) != 0
             && (!q.stale || stale(f, now, days))
             && (!q.unread || crate::rail::unread(f))
             && (!q.opened || st.stage.opened.contains_key(id))
             && (q.rest.is_empty() || matches(id, f));
         t.shown += usize::from(kept);
-        let part = if !needs.is_empty() && needs.contains_key(&std::ptr::from_ref(f)) {
+        let part = if in_needs {
             Part::Needs
         } else if q.archived || flat {
             Part::Plain
@@ -1190,7 +1208,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     let mut waits: HashMap<&str, &SessionId> = HashMap::new();
     for (i, it) in all.iter().enumerate() {
         if it.kept {
-            counts[it.group as usize][it.f.bucket as usize] += 1;
+            counts[it.group as usize][state_in(it.f, it.part == Part::Needs) as usize] += 1;
             match it.part {
                 Part::Needs => drop(waits.insert(it.id.as_str(), it.id)),
                 Part::Stale => old.push(it),
@@ -1502,8 +1520,9 @@ fn filtered(st: &mut UiState, lens: LensId) {
 
 /// A key while the filter field (`/`, [`Layer::Find`]) is open over a lens (§12.5).
 /// Text and the editing keys change the filter, and the rows with it. `Enter` and `Down`
-/// go to the list: the field closes, the filter stays; `Enter` opens the first match. Returns whether the key was the
-/// field's; `Esc` and the chords of every field are the caller's.
+/// go to the list: the field closes, the filter stays; `Enter` opens the first match.
+/// Returns whether the key was the field's; `Esc` and the chords of every field are the
+/// caller's.
 pub(super) fn filter_key(
     st: &mut UiState,
     action: Option<&'static StageAction>,
@@ -2270,14 +2289,15 @@ impl HeadPart {
 /// The px of a head text at 12 px, by its letters (a measure for the drop order, not for
 /// a layout).
 const HEAD_CH: f32 = 6.6;
-/// The filter field of a head (§9.3: 160 at compact) and the gaps of the head.
-const HEAD_FIELD: f32 = 160.0;
+/// The filter field of a head that drops parts (280; the compact head has a field of 160
+/// and draws no part that drops) and the gaps of the head.
+const HEAD_FIELD: f32 = 280.0;
 const HEAD_GAP: f32 = 14.0;
 
 impl LensHead {
     /// The width in px the head needs with the first `dropped` parts of [`HEAD_DROP`]
     /// left out. Reading: the spec gives the drop order and no widths; the measure is the
-    /// letters of each part at 12 px, a mark of 14 px for a button and the field of 160.
+    /// letters of each part at 12 px, a mark of 14 px for a button and the field of 280.
     pub fn width(&self, dropped: u8) -> f32 {
         let text = |s: &str| match s.is_empty() {
             true => 0.0,
@@ -2428,6 +2448,8 @@ pub struct LensRowVm {
     /// The cells of the layout table that the other layouts have no column for; `None` in
     /// the other layouts and for rows that are no session or title row.
     pub cells: Option<TableCells>,
+    /// A title row: the count cells it leaves out ([`title_cells`]).
+    pub no_cells: TitleCells,
 }
 
 /// The names of the columns of the table layout, left to right (§9.3 "Layout"): the head
@@ -2470,11 +2492,61 @@ pub(super) fn pr_words(f: &Fact) -> String {
     }
 }
 
+/// The count cells of a title row that are not drawn: a cell that no title row of the
+/// page fills takes no room, so the title has it (a column of 480 has room for a title
+/// and the cells in use, not for all five). The cells that are drawn are the same on
+/// every title row of the page: they stay aligned.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TitleCells {
+    pub review: bool,
+    pub moving: bool,
+    pub quiet: bool,
+    pub above: bool,
+}
+
+/// Set [`LensRowVm::no_cells`] on the title rows of a page.
+pub fn title_cells(columns: &mut [Vec<LensRowVm>]) {
+    let mut no = TitleCells {
+        review: true,
+        moving: true,
+        quiet: true,
+        above: true,
+    };
+    let titles = |r: &&mut LensRowVm| r.kind == RowKind::Title;
+    for r in columns
+        .iter()
+        .flatten()
+        .filter(|r| r.kind == RowKind::Title)
+    {
+        let has = |m: Mark| r.states.iter().any(|s| s.0 == m);
+        no.review &= !has(Mark::Ready);
+        no.moving &= !has(Mark::Flowing);
+        no.quiet &= !has(Mark::Rest);
+        no.above &= r.above.is_empty();
+    }
+    for r in columns.iter_mut().flatten().filter(titles) {
+        r.no_cells = no;
+    }
+}
+
 /// A chip of the action row: its keys as the registry writes them, and its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LensAction {
     pub keys: Vec<String>,
+    /// The caps as the screen writes them, one a key (`Enter`, `Shift+Down`, `t`;
+    /// `KeyChord::label`, as the chips of a pane).
+    pub caps: Vec<String>,
     pub label: String,
+}
+
+impl LensAction {
+    fn of(chords: &[&KeyChord], label: String) -> Self {
+        LensAction {
+            keys: chords.iter().map(|c| chord_text(c)).collect(),
+            caps: chords.iter().map(|c| c.label()).collect(),
+            label,
+        }
+    }
 }
 
 /// A lens as drawn. Plain data: made after a key and a change of the model, and written
@@ -2717,7 +2789,7 @@ pub(super) fn fold_words(key: &str, ids: &[SessionId], st: &UiState, now: i64) -
     format!(
         "{} quiet · seen · newest {}",
         group_digits(ids.len()),
-        age_text(newest.max().unwrap_or(0), now)
+        age_short(newest.max().unwrap_or(0), now)
     )
 }
 
@@ -2727,7 +2799,7 @@ pub(super) fn more_words(ids: &[SessionId], st: &UiState, now: i64) -> String {
     format!(
         "+{} more need you · oldest {}",
         group_digits(ids.len()),
-        age_text(since.min().unwrap_or(now), now)
+        age_short(since.min().unwrap_or(now), now)
     )
 }
 
@@ -2852,7 +2924,7 @@ impl<'a> RowCx<'a> {
                 Some(_) => "cl",
                 None => "",
             },
-            age: f.map_or_else(String::new, |f| age_text(f.last_change, now)),
+            age: f.map_or_else(String::new, |f| age_short(f.last_change, now)),
             marked: self.marked(id),
             can_mark: true,
             lines: 1,
@@ -2887,8 +2959,12 @@ impl<'a> RowCx<'a> {
         let reason = super::queue::reason(f, item.and_then(|i| i.ask), opened);
         vm.reason = reason.words(watched, now);
         vm.dim = opened.is_some();
+        // Stuck by Neil's own rule: the mark of what it is ([`state_in`]).
+        if state_in(f, true) != f.bucket {
+            vm.mark = Some(Mark::Stuck);
+        }
         // The wait of a watched row is a lower bound: `≥` (§9.3 "Rows").
-        vm.age = super::age::wait_text(item.map_or(f.since, |i| i.since), now, watched);
+        vm.age = super::age::wait_short(item.map_or(f.since, |i| i.since), now, watched);
         // An opened session is no queue item: its profile is of its view.
         let view = match item {
             None if self.profiles => (self.ctx.view)(id),
@@ -2945,8 +3021,11 @@ impl<'a> RowCx<'a> {
                 let Some(f) = self.st.rail.get(id) else {
                     return;
                 };
-                if f.since < oldest {
-                    (oldest, at_least) = (f.since, !f.local && f.bucket == Bucket::Needs);
+                // As the rows: the wait of the queue item, `≥` when it is watched.
+                let item = self.items.get(id.as_str());
+                let since = item.map_or(f.since, |i| i.since);
+                if since < oldest {
+                    (oldest, at_least) = (since, item.map_or(!f.local, |i| i.watched));
                 }
             };
             for r in &self.b.rows[i + 1..] {
@@ -2958,7 +3037,7 @@ impl<'a> RowCx<'a> {
             }
             vm.count = group_digits(n);
             if n > 0 {
-                let wait = super::age::wait_text(oldest, self.now, at_least);
+                let wait = super::age::wait_short(oldest, self.now, at_least);
                 vm.note = format!("oldest {wait}");
             }
         }
@@ -3016,7 +3095,7 @@ impl<'a> RowCx<'a> {
                 (false, true) => "lo",
                 (false, false) => "",
             },
-            age: newest.map_or_else(String::new, |f| age_text(f.last_change, self.now)),
+            age: newest.map_or_else(String::new, |f| age_short(f.last_change, self.now)),
             marked,
             can_mark: true,
             open: *open,
@@ -3271,16 +3350,12 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                 .map(|id| recover::title(st, id, ctx))
                 .collect(),
             more: ids.len().saturating_sub(CONFIRM_ROWS),
-            caps: vec![
-                LensAction {
-                    keys: vec![chord("ctrl+enter")],
-                    label: "archive".into(),
-                },
-                LensAction {
-                    keys: vec![chord("esc")],
-                    label: String::new(),
-                },
-            ],
+            caps: [("ctrl+enter", "archive"), ("esc", "")]
+                .map(|(k, label)| {
+                    let c: KeyChord = k.parse().expect("a fixed chord");
+                    LensAction::of(&[&c], label.into())
+                })
+                .to_vec(),
         }),
         _ => None,
     };
@@ -3294,7 +3369,13 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
 /// `[` `]` group · `h` `l` fold · `.` `,`. Marks: `Shift+Down` `Shift+Up`
 /// extend, `.` lists what works on all marked rows, `a` archives them; no queue-order
 /// chip.
-fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAction> {
+fn actions(
+    st: &UiState,
+    lens: LensId,
+    b: &Built,
+    ctx: &ReduceCtx,
+    width_px: f32,
+) -> Vec<LensAction> {
     let ids = marked(st, lens);
     let keys = Scope::Lens {
         kind: lens.kind(),
@@ -3303,13 +3384,13 @@ fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAc
     .bindings();
     let key = |a: &StageAction| {
         let b = keys.iter().find(|b| b.action.is_some_and(|x| x == a))?;
-        Some(chord_text(&b.chord))
+        Some(&b.chord)
     };
     let mut out = vec![];
     let mut chip = |acts: &[&StageAction], label: String| {
-        let keys: Vec<String> = acts.iter().filter_map(|a| key(a)).collect();
-        if keys.len() == acts.len() {
-            out.push(LensAction { keys, label });
+        let chords: Vec<&KeyChord> = acts.iter().filter_map(|a| key(a)).collect();
+        if chords.len() == acts.len() {
+            out.push(LensAction::of(&chords, label));
         }
     };
     if !ids.is_empty() {
@@ -3384,7 +3465,71 @@ fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAc
     chip(&[&act::ALL_ACTIONS], act::ALL_ACTIONS.label.into());
     chip(&[&act::MENU], "menu".into());
     chip(&[&act::BACK], act::BACK.label.into());
-    out
+    // The chips of the row itself: after `/` filter, before `.`.
+    let at = |a: &StageAction| {
+        let k = chord_text(key(a)?);
+        out.iter().position(|c| c.keys == [k.as_str()])
+    };
+    match (at(&act::FILTER), at(&act::ALL_ACTIONS)) {
+        (Some(f), Some(d)) if f < d => fit_actions(out, f + 1..d, width_px),
+        _ => out,
+    }
+}
+
+/// Action row of a lens (px at 100 % zoom; the `.lens-acts`, `.lact` and `.kbd` rules):
+/// side padding, the gap between chips, the gap inside a chip, the padding and border of
+/// a cap, and the letters of a cap (mono, 11 px) and of the words (12 px).
+const ACTS_PAD: f32 = 20.0 * 2.0;
+const ACTS_GAP: f32 = 14.0;
+const ACTS_INNER: f32 = 6.0;
+const ACTS_CAP_PAD: f32 = 6.0 * 2.0 + 2.0;
+const ACTS_CAP_CH: f32 = 11.0 * 0.602;
+const ACTS_FONT: f32 = 12.0;
+
+/// Width of a chip of the action row: its caps, then its words, by the letter widths of
+/// the footer hints (`view::char_em`; `pane::Chip::px` is the same estimate for a pane).
+fn action_px(a: &LensAction) -> f32 {
+    let caps: f32 = (a.caps.iter())
+        .map(|k| (k.chars().count() as f32 * ACTS_CAP_CH).max(8.0) + ACTS_CAP_PAD + ACTS_INNER)
+        .sum();
+    let words: f32 = a.label.chars().map(view::char_em).sum::<f32>() * ACTS_FONT;
+    match a.label.is_empty() {
+        true => caps - ACTS_INNER,
+        false => caps + words,
+    }
+}
+
+/// Width of an action row.
+pub fn actions_px(acts: &[LensAction]) -> f32 {
+    let gaps = ACTS_GAP * acts.len().saturating_sub(1) as f32;
+    ACTS_PAD + acts.iter().map(action_px).sum::<f32>() + gaps
+}
+
+/// Fit an action row into `width_px` (§4.3, §9.3; as `pane::fit_row`). `own`: the chips of
+/// the selected row, between `/` filter and `.`; they are dropped whole from the right
+/// until the row fits, and the `.` chip then says `all actions (+n)`. A row that is still
+/// too wide drops the chip after `,` (`Esc back`). `Enter`, `/` filter, `.` and `,` are
+/// never dropped.
+pub fn fit_actions(
+    mut acts: Vec<LensAction>,
+    own: std::ops::Range<usize>,
+    width_px: f32,
+) -> Vec<LensAction> {
+    let own = own.start.min(acts.len())..own.end.min(acts.len());
+    let words = acts.get(own.end).map(|d| d.label.clone());
+    let mut end = own.end;
+    while actions_px(&acts) > width_px && end > own.start {
+        end -= 1;
+        acts.remove(end);
+        if let (Some(d), Some(w)) = (acts.get_mut(end), words.as_ref()) {
+            d.label = format!("{w} (+{})", own.end - end);
+        }
+    }
+    // `.` and `,` follow the own chips; what is after them goes last.
+    while actions_px(&acts) > width_px && acts.len() > end + 2 {
+        acts.pop();
+    }
+    acts
 }
 
 /// The lens as drawn (module doc). `now` is the 10 s clock (`stage::age::AgeClock`);
@@ -3427,7 +3572,7 @@ pub fn lens_vm_with(
     }
     let on_page = win.cols.iter().flat_map(|c| c.clone());
     let cx = RowCx::new(st, s, ctx, &b, (now, compact), on_page);
-    let columns = (win.cols.into_iter())
+    let mut columns: Vec<Vec<LensRowVm>> = (win.cols.into_iter())
         .map(|col| {
             col.map(|i| LensRowVm {
                 selected: selected == Some(i),
@@ -3436,6 +3581,7 @@ pub fn lens_vm_with(
             .collect()
         })
         .collect();
+    title_cells(&mut columns);
     let in_focus = lens_in_focus(st) == Some(lens);
     let selected_id = selected.and_then(|i| b.rows[i].id());
     // The side peek, or the foot of a list in one column with no room for it (§9.3
@@ -3515,7 +3661,13 @@ pub fn lens_vm_with(
         offset,
         rows: b.rows.len(),
         marked: s.map_or(0, |s| s.marks.len()),
-        actions: actions(st, lens, &b, ctx),
+        actions: actions(st, lens, &b, ctx, {
+            let peek_w = match p.peek {
+                Peek::Side(w) => w,
+                Peek::Foot => 0,
+            };
+            (p.cols as u32 * p.col_w + peek_w) as f32
+        }),
         selected: selected_id,
         peek,
         foot,

@@ -655,16 +655,19 @@ fn chips(st: &UiState, q: &Queue, now: i64) -> (Option<String>, Vec<Chip>) {
 }
 
 /// The whole Line for the UI state, nothing dropped yet ([`fit_line`] does that).
-/// `stage`: what the stage shows; `None` derives it: the Sessions view is Triage, or Clear
-/// while the queue is empty; any other view is its lens. `on_stage`: the queue item on the
+/// `stage`: what the stage shows; `None` derives it: a lens in the pane in focus is that
+/// lens by its name; else the Sessions view is Triage, or Clear while the queue is empty;
+/// any other view is its lens. `on_stage`: the queue item on the
 /// stage, which `next` does not list and `+n` does not count (§3.1).
 pub fn line_vm(st: &UiState, stage: Option<StageKind>, on_stage: Option<&ItemKey>) -> LineVm {
     let q = &*st.stage.queue;
     let now = clock(st);
-    let stage = stage.unwrap_or_else(|| match st.view {
-        ViewId::Sessions if q.items.is_empty() => StageKind::Clear,
-        ViewId::Sessions => StageKind::Triage,
-        v => StageKind::Lens(v.label().into()),
+    let stage = stage.unwrap_or_else(|| match (crate::stage::lens::lens_in_focus(st), st.view) {
+        // §2: the mode word is `Triage` · `Focus` · a lens name (mockups 12, 26).
+        (Some(l), _) => StageKind::Lens(crate::stage::lens::title(l).into()),
+        (None, ViewId::Sessions) if q.items.is_empty() => StageKind::Clear,
+        (None, ViewId::Sessions) => StageKind::Triage,
+        (None, v) => StageKind::Lens(v.label().into()),
     });
     let on_stage = on_stage.filter(|k| q.items.iter().any(|i| &i.key == *k));
     let next = next(q, on_stage, now);

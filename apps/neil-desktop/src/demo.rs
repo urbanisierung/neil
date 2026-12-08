@@ -213,7 +213,8 @@ const SEEDS: &[Seed] = &[
                 (5090, "vt.activity", none),
                 (2400, "vt.context_high", || json!({"pct": 84})),
                 // The last output was an hour ago: "stalled · no output for 1h" (mockup 12).
-                (3_700, "vt.stall", || json!({"secs": 3_600})),
+                // The reason counts from the stall fact (the event time less `secs`).
+                (3_640, "vt.stall", || json!({"secs": 60})),
             ],
         },
     },
@@ -1304,10 +1305,68 @@ pub async fn run() -> Result<ExitCode> {
         // One base title lives in one repository (its counters are not split across repos),
         // so the same-title sessions of a repository make title rows at 2,000 sessions.
         let repo_of = |i: usize| REPOS[(i % 72) % REPOS.len()];
+        // From 1,000 sessions on (the Sessions lens shots, mockup lens-r1/26) the mix is the
+        // one of a real fleet: Needs you is mostly asks on claude.ai (`cloud_waiting`: a
+        // question or a permission) and some asks in a local terminal, with a minority
+        // of stuck (checks failed on a pull request, a watched session with no event for
+        // hours, a local terminal that stalled); waits from minutes to 2 days; most of
+        // them have a title of their own, 1 in 11 a base title with its counter (`+1
+        // above` on that title row); a base title is local, cloud or both. Below 1,000
+        // the fleet is the one of the round-3 rail shots, unchanged.
+        let mix = n >= 1_000;
+        const NEED_VERBS: [&str; 16] = [
+            "Rotate", "Migrate", "Upgrade", "Rename", "Cache", "Trim", "Tidy", "Audit", "Split",
+            "Port", "Bump", "Rewrite", "Inline", "Pin", "Drop", "Review",
+        ];
+        const NEED_OBJECTS: [&str; 20] = [
+            "the auth tokens",
+            "the cron runner",
+            "the sessions table",
+            "the avatar route",
+            "the Docker image",
+            "the CI cache",
+            "the retry queue",
+            "the billing webhooks",
+            "the config loader",
+            "the signing keys",
+            "the sqlx version",
+            "the error codes",
+            "the health checks",
+            "the feature flags",
+            "the upload path",
+            "the metric names",
+            "the queue workers",
+            "the migration scripts",
+            "the release notes",
+            "the cron schedule",
+        ];
+        // A different pair for every j below 320; then the pairs come back with a counter.
+        let need_title = |j: usize| {
+            let v = j % 320 % 16;
+            let t = format!(
+                "{} {}",
+                NEED_VERBS[v],
+                NEED_OBJECTS[(v + j % 320 / 16) % 20]
+            );
+            match j / 320 {
+                0 => t,
+                k => format!("{t} ({})", k + 1),
+            }
+        };
+        // Waits in s: the first ones are days and hours (2d, 2d, 1d, 1d, 16h, ...), the
+        // rest of the asks under 3 h and the rest of the stuck under 6 h.
+        let ask_wait = |j: usize| match j {
+            0..24 => 172_800 / (1 + j as i64 / 2) + 97 * j as i64,
+            _ => (10_800 - 45 * (j as i64 - 24)).max(300),
+        };
+        let stuck_wait = |s: usize| match s {
+            0..8 => 172_800 / (1 + s as i64),
+            _ => (21_000 - 300 * (s as i64 - 8)).max(7_800 + 60 * s as i64),
+        };
         let mut seen = Vec::new();
         for i in 0..n {
             // (state, light, status, newest event age in s, event kind)
-            let (state, light, status, ago, kind) = if i < needs {
+            let (mut state, mut light, status, mut ago, mut kind) = if i < needs {
                 (
                     "needs_me",
                     Light::Red,
@@ -1347,30 +1406,88 @@ pub async fn run() -> Result<ExitCode> {
                 } else {
                     SessionStatus::Running
                 };
+                // The mix: a third of the quiet ones are older than the 14 days of the
+                // stale fold, not four in five.
+                let step = if mix { 1_380 } else { 5_300 };
                 (
                     state,
                     Light::Grey,
                     status,
-                    7_200 + 5_300 * q as i64,
+                    7_200 + step * q as i64,
                     "vt.activity",
                 )
             };
             let quiet = state.starts_with("cloud_") && light == Light::Grey;
+            let mut repo = repo_of(i);
+            let mut local = repo == "scratch";
+            let mut title = title_of(i);
+            let mut data = json!({"line": "Which of the two options should I take?"});
+            // The newest event is this much newer than the wait (a stall is recorded
+            // after its quiet time).
+            let mut event_after = 0;
+            let mut failed_pr = None;
+            if mix {
+                let (base, k) = (i % 72, i / 72);
+                local = base % 6 == 0 || (base % 6 == 3 && k % 3 == 0);
+                if i < needs + stuck && i % 11 != 2 {
+                    title = need_title(i);
+                    repo = REPOS[i % 4];
+                }
+            }
+            if mix && i < needs {
+                ago = ask_wait(i);
+                local = i % 5 == 3;
+                let permission = i % 2 == 1;
+                if local && permission {
+                    data = json!({"line": "Allow the edit of src/lib.rs? (y/n)"});
+                } else if !local {
+                    state = "cloud_waiting";
+                    kind = "session.cloud_status";
+                    data = json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action",
+                        "connected": true, "needs_action": true, "category": "waiting"});
+                    if permission {
+                        data["pending_action"] = json!("Bash");
+                    }
+                }
+            } else if mix && i < needs + stuck {
+                let s = i - needs;
+                ago = stuck_wait(s);
+                match s % 3 {
+                    // The checks of its pull request failed; the session is idle.
+                    0 => {
+                        (state, light, kind, local) =
+                            ("cloud_quiet", Light::Grey, "session.cloud_status", false);
+                        data = json!({"state": "cloud_quiet", "source": "cloud_api"});
+                        failed_pr = Some(479 + s as u64);
+                    }
+                    // Watched and silent for longer than the stuck limit.
+                    1 => {
+                        (state, light, kind, local) =
+                            ("cloud_active", Light::Green, "session.cloud_status", false);
+                        data = json!({"state": "cloud_active", "source": "cloud_api"});
+                    }
+                    // A local terminal with no output: the stall was recorded 15 min in.
+                    _ => {
+                        local = true;
+                        data = json!({"secs": 900});
+                        event_after = 900;
+                    }
+                }
+            }
             let id = SessionId::new();
             // Two quiet sessions in four carry the discovery marker or a "seen" time.
             let adopted = quiet && i % 4 == 1;
-            let repo = repo_of(i);
             w.db.insert_session(&SessionRow {
                 id: id.clone(),
                 parent_id: None,
                 env_id: "default".into(),
                 repo: Some(repo.into()),
-                title: title_of(i),
+                title,
                 status,
                 state: state.into(),
                 light,
                 pid: None,
-                cloud_session_id: (repo != "scratch").then(|| format!("session_fleet{i:04}")),
+                cloud_session_id: (!local).then(|| format!("session_fleet{i:04}")),
                 prompt_sha: if adopted {
                     neil_core::cloud_discovery::ADOPTED_MARK.into()
                 } else {
@@ -1380,18 +1497,30 @@ pub async fn run() -> Result<ExitCode> {
                 updated_at: now - ago,
                 archived_at: None,
                 profile: "work".into(),
-                location: if repo == "scratch" { "local" } else { "cloud" }.into(),
-                work_dir: (repo == "scratch").then(|| dir.display().to_string()),
+                location: if local { "local" } else { "cloud" }.into(),
+                work_dir: local.then(|| dir.display().to_string()),
                 agent: "claude".into(),
             })?;
             w.db.append_event(
                 &NewEvent {
                     session_id: id.clone(),
                     kind: kind.into(),
-                    data: json!({"line": "Which of the two options should I take?"}),
+                    data,
                 },
-                now - ago,
+                now - ago + event_after,
             )?;
+            if let Some(number) = failed_pr {
+                w.db.upsert_pr(&PrTrackerRow {
+                    session_id: id.clone(),
+                    repo: repo.into(),
+                    number,
+                    stage: "open".into(),
+                    problems: json!(["checks_failed"]),
+                    snapshot: json!({"review_requested": false, "approved": false, "checks": "failure",
+                        "auto_merge": false, "checks_failing": 1}),
+                    updated_at: now - ago,
+                })?;
+            }
             if quiet && i % 4 >= 2 {
                 seen.push((id, now - ago + 60));
             } else if !quiet && i % 5 == 0 {

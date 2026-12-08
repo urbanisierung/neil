@@ -771,6 +771,12 @@ fn read_board(
         .map_or(0, |d| d.as_secs() as i64);
     let mut rail = crate::rail::facts(&v, &waits, &narrow.seen_mem, now);
     crate::rail::mark_permissions(&mut rail, &perms);
+    // Since when a stalled terminal gave no output: the stall fact, not the newest event.
+    let stalls = (rail.iter())
+        .filter(|(_, f)| f.bucket == crate::rail::Bucket::Stuck)
+        .filter_map(|(id, _)| Some((id.clone(), crate::rail::stalled_output_at(&(h.events)(id))?)))
+        .collect();
+    crate::rail::mark_stalls(&mut rail, &stalls);
     BoardRead {
         rail,
         now,

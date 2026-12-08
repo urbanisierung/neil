@@ -32,6 +32,10 @@
 //! to [`PeekLoader::finish`]; nothing here does I/O.
 //!
 //! Readings:
+//! - **The verdict follows the state of the row** (the bucket of the rail): a session
+//!   that asks has none (its reason is the line); a stuck one has the "CI failed" row or
+//!   none (`verdict::of_stuck`: the reason sentence says the stall); "Working." is only
+//!   for a row that is moving.
 //! - **The verdict with no detail yet** is made from what the rail knows and says no
 //!   number it does not have ("Working.", "#479 is ready for review."); a quiet session
 //!   has no verdict until its commits are known (never "No commits yet." by default).
@@ -294,11 +298,24 @@ fn sess<'a>(st: &'a UiState, ctx: &ReduceCtx, id: &'a SessionId) -> Option<Sess<
 }
 
 impl Sess<'_> {
+    /// The state of the row (`lens::state_in`): stuck by Neil's own rule when the queue
+    /// lists a session the rail has moving.
+    fn bucket(&self) -> Bucket {
+        lens::state_in(self.f, self.reason.is_some())
+    }
+
+    fn mark(&self) -> Mark {
+        match self.bucket() == self.f.bucket {
+            true => self.f.mark,
+            false => Mark::Stuck,
+        }
+    }
+
     /// `moving · 55s ago`; a needs-you row `asks · waiting ≥ 2d`.
     fn state(&self, now: i64) -> String {
         let word = match self.ended {
             true => "ended",
-            false => state_word(self.f.bucket),
+            false => state_word(self.bucket()),
         };
         match self.reason {
             Some(_) => format!(
@@ -341,11 +358,18 @@ impl Sess<'_> {
             };
         }
         let f = self.f;
+        let bucket = self.bucket();
+        let failed_pr = (f.check == Some(Check::Failed)).then_some(f.pr).flatten();
         let facts = match src.detail {
             Some(d) => {
                 let none = Lists::default();
                 let lists = src.lists.filter(|l| l.load == Load::Idle);
-                let s = brief::state(&self.v, d, self.hosted);
+                // The bucket of the rail is the state of the row: a session that does not
+                // move there (a running terminal that stalled or is quiet) is not "Working.".
+                let s = match brief::state(&self.v, d, self.hosted) {
+                    brief::State::Moving if bucket != Bucket::Moving => brief::State::Quiet,
+                    s => s,
+                };
                 let vf = brief::verdict_facts(&self.v, d, lists.unwrap_or(&none), s);
                 match verdict::of_brief(s, &vf) {
                     // The commits are not known: nothing is said of them.
@@ -353,16 +377,9 @@ impl Sess<'_> {
                     v => v,
                 }
             }
-            None => match (f.bucket, f.pr, f.check) {
-                (Bucket::Needs, ..) => None,
-                (Bucket::Moving, ..) => Some(verdict::Facts::Moving { last_hour: None }),
-                (Bucket::Stuck, Some(pr), Some(Check::Failed)) => Some(verdict::Facts::CiFailed {
-                    failed: None,
-                    total: None,
-                    pr,
-                    working: false,
-                }),
-                (Bucket::Ready, Some(pr), _) => Some(verdict::Facts::Review {
+            None => match (bucket, f.pr) {
+                (Bucket::Moving, _) => Some(verdict::Facts::Moving { last_hour: None }),
+                (Bucket::Ready, Some(pr)) => Some(verdict::Facts::Review {
                     pr,
                     checks: None,
                     lines: None,
@@ -370,6 +387,13 @@ impl Sess<'_> {
                 }),
                 _ => None,
             },
+        };
+        // What asks has its reason for a line; what is stuck has the "CI failed" row or
+        // its reason (`verdict::of_stuck`).
+        let facts = match bucket {
+            Bucket::Needs => None,
+            Bucket::Stuck => verdict::of_stuck(facts, failed_pr),
+            _ => facts,
         };
         facts.map(|f| verdict::verdict(&f)).unwrap_or_default()
     }
@@ -806,7 +830,7 @@ pub fn peek_vm(
             (false, _) => PeekKind::Watched,
         },
         title: f.title.clone(),
-        mark: Some(f.mark),
+        mark: Some(s.mark()),
         cloud: !s.hosted,
         state: s.state(now),
         sub: [s.repo(), place(f), &s.branch(src), &s.v.profile]
@@ -888,7 +912,7 @@ pub fn foot_vm(
     let pr = f.pr.map(|n| format!("#{n}"));
     Some(FootVm {
         id: Some(id.clone()),
-        mark: Some(f.mark),
+        mark: Some(s.mark()),
         title: f.title.clone(),
         state: s.state(now),
         verdict: match s.reason {

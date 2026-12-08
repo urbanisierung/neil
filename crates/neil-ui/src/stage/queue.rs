@@ -185,8 +185,12 @@ pub fn reason(f: &Fact, ask: Option<AskKind>, opened: Option<i64>) -> Reason {
         _ => match (f.check, f.pr) {
             (Some(crate::rail::Check::Failed), Some(n)) => Reason::CiFailed(n),
             _ if f.cause == "failed" => Reason::Failed,
+            // The last output when the stall fact has it; else the last event.
             _ => Reason::Stalled {
-                since: f.last_change,
+                since: match f.output_at {
+                    0 => f.last_change,
+                    t => t,
+                },
             },
         },
     }

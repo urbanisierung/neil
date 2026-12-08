@@ -255,7 +255,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                     div { class: "lens-acts",
                         for a in c.caps.iter() {
                             span { key: "{a.keys[0]}", class: "lact",
-                                for k in a.keys.iter() { span { class: "kbd", "{k}" } }
+                                for k in a.caps.iter() { span { class: "kbd", "{k}" } }
                                 "{a.label}"
                             }
                         }
@@ -272,7 +272,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                                 let k = a.keys[0].clone();
                                 move |_| onevent.call(LensEvent::Key(k.clone()))
                             },
-                            for k in a.keys.iter() { span { class: "kbd", "{k}" } }
+                            for k in a.caps.iter() { span { class: "kbd", "{k}" } }
                             "{a.label}"
                         }
                     }
@@ -442,7 +442,14 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
             span { class: "ltitle", "{row.title}" }
             if row.kind == RowKind::Title {
                 span { class: "lx", "{row.times}" }
-                for slot in [Mark::Ready , Mark::Flowing , Mark::Rest] {
+                for (slot , _) in [
+                    (Mark::Ready, row.no_cells.review),
+                    (Mark::Flowing, row.no_cells.moving),
+                    (Mark::Rest, row.no_cells.quiet),
+                ]
+                    .into_iter()
+                    .filter(|s| !s.1)
+                {
                     span { key: "{slot:?}", class: "lsl",
                         for (m , n) in row.states.iter().copied().filter(|s| s.0 == slot) {
                             span { class: mark_class(m) }
@@ -450,7 +457,7 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
                         }
                     }
                 }
-                span { class: "labove", "{row.above}" }
+                if !row.no_cells.above { span { class: "labove", "{row.above}" } }
             }
             if row.kind == RowKind::Parent {
                 span { class: "lpar",

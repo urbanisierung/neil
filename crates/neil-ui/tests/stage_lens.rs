@@ -1424,7 +1424,9 @@ fn the_action_row_follows_reach_and_marks() {
     ] {
         assert!(l.iter().any(|x| x == w), "{w}: {l:?}");
     }
-    // The end of the row, as mockup 12 draws it: `. all actions · , menu · Esc back`.
+    // The end of the row, as mockup 12 draws it: `. all actions · , menu · Esc back`
+    // (on a page with room for every chip; `the_action_row_fits_its_width` has the fit).
+    lens_state(&mut h).page.col_w = 2000;
     let esc = stage::keys::chord_text(&"esc".parse().unwrap());
     let end: Vec<(String, String)> = (h.vm(S, false).actions.iter().rev().take(3))
         .map(|a| (a.keys.join(" "), a.label.clone()))
@@ -3663,17 +3665,17 @@ fn row_vms_have_the_parts_of_their_kind() {
             .all(|r| r.lines == if r.kind == Needs { 2 } else { 1 })
     );
 
-    // The head of Needs you: `Needs you · 6 · oldest ≥ 1h 0m`. No state counts.
+    // The head of Needs you: `Needs you · 6 · oldest ≥ 1h`. No state counts.
     let head = &page[0];
     assert_eq!(
         (head.title.as_str(), head.count.as_str(), head.note.as_str()),
-        ("Needs you", "6", "oldest ≥ 1h 0m")
+        ("Needs you", "6", "oldest ≥ 1h")
     );
     assert!(head.states.is_empty() && head.id.is_none());
     assert_eq!(head.expanded, Some(true));
     assert_eq!(
         lens::row_aria(head),
-        "Needs you, group, 6 sessions, oldest ≥ 1h 0m"
+        "Needs you, group, 6 sessions, oldest ≥ 1h"
     );
 
     // Needs-you rows: mark · title · where · wait (`≥` when watched); line 2 reason · repo.
@@ -3696,7 +3698,7 @@ fn row_vms_have_the_parts_of_their_kind() {
     assert_eq!(line(3), own("cl", "≥ 18m", "failed · acme/api"));
     assert_eq!(
         line(4),
-        own("cl", "≥ 1h 0m", "opened 0s ago · still waits · acme/api")
+        own("cl", "≥ 1h", "opened 0s ago · still waits · acme/api")
     );
     assert!(row_of(&page, 4).dim, "an opened session is last and dim");
     assert_eq!(page[6].id, row_of(&page, 4).id);
@@ -3879,7 +3881,7 @@ fn row_vms_have_the_parts_of_their_kind() {
     lens_state(&mut h).offset = more;
     let page = h.page(S, false);
     let line = page.iter().find(|r| r.kind == More).expect("the more line");
-    assert_eq!(line.title, "+3 more need you · oldest 1h 0m");
+    assert_eq!(line.title, "+3 more need you · oldest 1h");
     assert_eq!((line.note.as_str(), line.can_mark), ("l unfold", false));
     assert_eq!(line.expanded, Some(false));
 }
@@ -4564,4 +4566,284 @@ fn the_peek_loader_loads_once_per_rest_drops_late_results_and_keeps_32() {
         "the oldest is gone"
     );
     assert_eq!(l.lists(&nth(100 + 2 * CACHE_MAX - 1), NOW).load, Load::Idle);
+}
+
+// ---------------------------------------------------------------------------------------
+// Review round of 10b: the stuck verdict, the stall fact, the action row fit, the cells
+// of a title row, the mode word
+// ---------------------------------------------------------------------------------------
+
+/// A session that is stuck never reads as moving (§9.3 "Verdict"): a stalled terminal
+/// that still runs has no "Working." verdict, its reason sentence says the stall; with
+/// failed checks it has the "CI failed" row. "no output for N" counts from the stall fact
+/// (`vt.stall`), not from the newest event (a note, a pin, the stall event itself).
+#[test]
+fn a_stuck_row_never_reads_working_and_counts_from_the_last_output() {
+    let mut h = H::new(fleet(&[
+        ("acme/api", "Fix flaky upload test", Is::Stuck),
+        ("acme/api", "One", Is::Moving),
+        ("acme/api", "Two", Is::Stuck),
+    ]));
+    h.press("alt+s");
+    let id = nth(0);
+    assert!(!h.watched(&id));
+    select(&mut h, RowId::Object(ObjectRef::Session(id.clone())));
+    // What the window loaded: a terminal that runs, no pull request.
+    let detail = neil_ui::SessionDetail {
+        events: vec![event_at("session.spawned", NOW - 7800)],
+        now: NOW,
+        ..neil_ui::SessionDetail::default()
+    };
+    let (_, lists) = loaded();
+    let src = lens::PeekSrc {
+        detail: Some(&detail),
+        lists: Some(&lists),
+        checks_error: None,
+    };
+    for src in [&src, &lens::PeekSrc::default()] {
+        let peek = h.vm_with(S, false, src).peek.expect("a peek");
+        assert!(peek.state.starts_with("stuck"), "{}", peek.state);
+        assert_eq!(peek.verdict, "", "no row of the verdict table is a stall");
+        assert_eq!(
+            peek.reason,
+            "Stalled. No output for 15m. `Enter` shows it on the stage."
+        );
+    }
+    let foot = h.vm_with(S, true, &src).foot.expect("a foot");
+    assert_eq!(foot.verdict, "stalled · no output for 15m");
+
+    // The stall fact: the last output was 2 h ago; the newest event is the stall event.
+    let stall = neil_core::Event {
+        data: serde_json::json!({"secs": 3600}),
+        ..event_at("vt.stall", NOW - 3600)
+    };
+    let events = [event_at("vt.activity", NOW - 7300), stall.clone()];
+    assert_eq!(neil_ui::rail::stalled_output_at(&events), Some(NOW - 7200));
+    let resumed = [stall, event_at("vt.resumed", NOW - 60)];
+    assert_eq!(neil_ui::rail::stalled_output_at(&resumed), None);
+    assert_eq!(neil_ui::rail::stalled_output_at(&[]), None);
+    let mut rail = (*h.fx.state.rail).clone();
+    let stalls = [(id.clone(), NOW - 7200), (nth(1), NOW - 7200)].into();
+    neil_ui::rail::mark_stalls(&mut rail, &stalls);
+    assert_eq!(rail[&id].output_at, NOW - 7200);
+    assert_eq!(rail[&nth(1)].output_at, 0, "only a stuck session has it");
+    assert_eq!(rail[&nth(2)].output_at, 0, "no stall fact: the last event");
+    assert_eq!(
+        rail[&id].last_change,
+        NOW - 900,
+        "the age is the last event"
+    );
+    h.fx.state.rail = std::sync::Arc::new(rail);
+    lens::refresh(&mut h.fx.state);
+    let vm = h.vm(S, false);
+    let row = vm.columns.iter().flatten().find(|r| r.selected).unwrap();
+    assert!(
+        row.sub.starts_with("stalled · no output for 2h"),
+        "{}",
+        row.sub
+    );
+    assert_eq!(vm.peek.unwrap().reason_words, "stalled · no output for 2h");
+
+    // Failed checks: the "CI failed" row, with or without the detail; never "Working.".
+    let mut fx = fleet(&[("acme/api", "Paginate", Is::Stuck)]);
+    fx.views[0].prs = vec![PrView {
+        repo: "acme/api".into(),
+        number: 479,
+        light: Light::Red,
+        stage: "open".into(),
+    }];
+    let fx = fixture_of(fx.views, fx.meta, &BTreeMap::new());
+    let mut h = H::new(fx);
+    h.press("alt+s");
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(0))));
+    for src in [&src, &lens::PeekSrc::default()] {
+        let peek = h.vm_with(S, false, src).peek.expect("a peek");
+        assert_eq!(
+            peek.verdict,
+            "Checks failed on #479. The session is idle and does not know."
+        );
+        assert_eq!(peek.reason_words, "CI failed · #479");
+    }
+}
+
+/// §4.3, §9.3: the action row fits its width. The chips of the row are dropped from the
+/// right, `.` says how many; `Enter`, `/` filter, `.` and `,` are never dropped.
+#[test]
+fn the_action_row_fits_its_width() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    select_hosted(&mut h);
+    // A page with room for every chip.
+    lens_state(&mut h).page.col_w = 2000;
+    let wide = h.vm(S, false).actions;
+    let own = 2..wide.len() - 3;
+    assert!(own.len() >= 5, "{wide:?}");
+    assert!(wide.iter().all(|a| !a.label.contains("(+")), "{wide:?}");
+    // A cap is the key as the screen writes it; the key is the registry's.
+    assert_eq!(
+        (wide[0].keys.join(" "), wide[0].caps.join(" ")),
+        ("enter".into(), "Enter".into())
+    );
+    let text = |a: &lens::LensAction| format!("{} {}", a.keys.join(" "), a.label);
+    let mut last = wide.len();
+    for width in [1440.0, 1024.0, 760.0, 560.0, 300.0, 0.0] {
+        let fit = lens::fit_actions(wide.clone(), own.clone(), width);
+        let dropped = wide.len() - fit.len();
+        assert!(fit.len() <= last, "{width}: narrower never has more");
+        last = fit.len();
+        let t: Vec<String> = fit.iter().map(text).collect();
+        assert_eq!(t[..2], [text(&wide[0]), text(&wide[1])], "{width}");
+        assert!(t.iter().any(|x| x == ", menu"), "{width}: {t:?}");
+        let dot = fit.iter().find(|a| a.keys == ["."]).expect("the `.` chip");
+        if dropped == 0 {
+            assert_eq!(fit, wide);
+            continue;
+        }
+        // What is dropped first is the row's own, from the right.
+        let own_dropped = dropped.min(own.len());
+        assert_eq!(
+            dot.label,
+            format!("all actions (+{own_dropped})"),
+            "{width}"
+        );
+        let kept = own.len() - own_dropped;
+        assert_eq!(fit[2..2 + kept], wide[2..2 + kept], "{width}");
+        // `Esc back` goes only when no chip of the row is left.
+        assert_eq!(fit.len() == 4, dropped > own.len(), "{width}: {t:?}");
+        assert!(lens::actions_px(&fit) <= width || fit.len() == 4, "{width}");
+    }
+    // The lens fits the row to its page: 760 wide and one column.
+    lens_state(&mut h).page = lens::Page {
+        cols: 1,
+        col_w: 760,
+        peek: neil_ui::stage::fit::Peek::Foot,
+        ..lens_state(&mut h).page
+    };
+    let narrow = h.vm(S, true).actions;
+    assert!(narrow.len() < wide.len());
+    assert!(lens::actions_px(&narrow) <= 760.0);
+    assert_eq!(narrow, lens::fit_actions(wide, own, 760.0));
+}
+
+/// A title row draws the count cells that a title row of the page fills, and no other:
+/// the title has the room of the rest (a column of 480).
+#[test]
+fn a_title_row_leaves_out_the_cells_no_row_of_the_page_fills() {
+    use neil_ui::rail::Mark;
+    let title = |states: &[(Mark, usize)], above: &str| LensRowVm {
+        kind: RowKind::Title,
+        states: states.to_vec(),
+        above: above.into(),
+        ..LensRowVm::default()
+    };
+    let session = LensRowVm {
+        kind: RowKind::Session,
+        ..LensRowVm::default()
+    };
+    let mut page = vec![
+        vec![title(&[(Mark::Rest, 2)], ""), session.clone()],
+        vec![title(&[(Mark::Flowing, 1), (Mark::Rest, 4)], "")],
+    ];
+    lens::title_cells(&mut page);
+    let no = lens::TitleCells {
+        review: true,
+        moving: false,
+        quiet: false,
+        above: true,
+    };
+    assert_eq!(page[0][0].no_cells, no);
+    assert_eq!(page[1][0].no_cells, no, "the cells of a page are aligned");
+    assert_eq!(page[0][1].no_cells, lens::TitleCells::default());
+    page[1].push(title(&[(Mark::Ready, 1)], "+1 above"));
+    lens::title_cells(&mut page);
+    assert_eq!(page[0][0].no_cells, lens::TitleCells::default());
+
+    // In the lens: two quiet sessions with one title, nothing above.
+    let mut h = H::new(fleet(&[
+        ("acme/web", "Bump dependencies (2)", Is::Quiet),
+        ("acme/web", "Bump dependencies [3]", Is::Quiet),
+        ("acme/web", "Other", Is::Moving),
+    ]));
+    h.press("alt+s");
+    let row = (h.page(S, false).into_iter())
+        .find(|r| r.kind == RowKind::Title)
+        .expect("a title row");
+    assert_eq!(
+        row.no_cells,
+        lens::TitleCells {
+            review: true,
+            moving: true,
+            quiet: false,
+            above: true
+        }
+    );
+}
+
+/// §2: the mode word of the Line is `Triage` · `Focus` · a lens name (mockups 12, 26).
+#[test]
+fn the_mode_word_is_the_name_of_the_lens_in_focus() {
+    use neil_ui::stage::line::line_vm;
+    let mut h = H::new(fixture_f());
+    assert_eq!(line_vm(h.st(), None, None).mode, "Triage");
+    h.press("alt+s");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(line_vm(h.st(), None, None).mode, "Sessions");
+    h.press("esc");
+    assert_eq!(line_vm(h.st(), None, None).mode, "Triage");
+}
+
+/// §3: a watched session with no event beyond the stuck limit is stuck by Neil's own
+/// rule, while the rail has it moving. The lens says stuck everywhere: the count of the
+/// head (the count of the Line), the mark and the reason of the row, the peek.
+#[test]
+fn stuck_by_neils_own_rule_is_stuck_in_the_head_the_row_and_the_peek() {
+    use neil_ui::rail::Mark;
+    let fx = fleet(&[
+        ("acme/api", "Zero", Is::Moving),
+        ("acme/api", "Silent", Is::Moving),
+        ("acme/api", "Two", Is::Moving),
+    ]);
+    let (mut views, meta) = (fx.views, fx.meta);
+    assert!(meta[1].watched);
+    views[1].last_change = NOW - 3 * 3600;
+    let mut h = H::new(fixture_of(views, meta, &BTreeMap::new()));
+    assert_eq!(h.st().stage.queue.counts.stuck, 1);
+    h.press("alt+s");
+    let vm = h.vm(S, false);
+    let counts: Vec<(&str, usize)> = vm.head.buttons.iter().map(|b| (b.word, b.count)).collect();
+    assert_eq!(
+        counts,
+        [
+            ("asks", 0),
+            ("stuck", 1),
+            ("review", 0),
+            ("moving", 2),
+            ("quiet", 0)
+        ]
+    );
+    let page: Vec<LensRowVm> = vm.columns.into_iter().flatten().collect();
+    let row = page
+        .iter()
+        .find(|r| r.kind == RowKind::Needs)
+        .expect("a needs-you row");
+    assert_eq!(row.title, "Silent");
+    assert_eq!((row.mark, row.age.as_str()), (Some(Mark::Stuck), "≥ 3h"));
+    assert_eq!(row.reason, "no event for 3h");
+    let head = page
+        .iter()
+        .find(|r| r.title == "acme/api")
+        .expect("the group head");
+    assert_eq!(head.states, [(Mark::Stuck, 1), (Mark::Flowing, 2)]);
+    // The filter words follow: `stuck` keeps it, `moving` does not.
+    set_filter(&mut h, "stuck");
+    assert_eq!(kept(&h), [nth(1)].into());
+    set_filter(&mut h, "moving");
+    assert_eq!(kept(&h), [nth(0), nth(2)].into());
+    set_filter(&mut h, "");
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(1))));
+    let peek = h.vm(S, false).peek.expect("a peek");
+    assert_eq!(peek.mark, Some(Mark::Stuck));
+    assert_eq!(peek.state, "stuck · waiting 3h 0m");
+    assert_eq!(peek.verdict, "", "never \"Working.\"");
+    assert_eq!(peek.reason_words, "no event for 3h");
 }

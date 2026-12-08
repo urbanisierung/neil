@@ -17,6 +17,9 @@
 //! - **A fold or marks with no open pull request** has two parts: "9 sessions, 9 safe to
 //!   archive." Several: "3 have open pull requests."
 //! - **An age** is one unit: `41s`, `5m`, `2h`, `2d`.
+//! - **A session that is stuck** ([`of_stuck`]) has the "CI failed" row or no verdict: a
+//!   stall or a failure is no row of the table, and the peek says its reason sentence
+//!   ("Stalled. No output for 2d."). It never reads "Working.".
 use crate::brief::{State, VerdictFacts};
 
 /// What a verdict is made from.
@@ -193,6 +196,22 @@ pub fn of_brief(s: State, f: &VerdictFacts) -> Option<Facts> {
     })
 }
 
+/// The verdict of a session that is stuck (§3), from the one its other facts give: the
+/// "CI failed" row when its checks failed (`failed_pr`), else none. A stall or a failure
+/// is no row of the table: the reason of the session is then the sentence ("Stalled. No
+/// output for 2d."). Never "Working." and never "Nothing waits for you.".
+pub fn of_stuck(from_facts: Option<Facts>, failed_pr: Option<u64>) -> Option<Facts> {
+    match from_facts {
+        Some(f @ Facts::CiFailed { .. }) => Some(f),
+        _ => failed_pr.map(|pr| Facts::CiFailed {
+            failed: None,
+            total: None,
+            pr,
+            working: false,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,6 +332,41 @@ mod tests {
             verdict(&one),
             "1 session waits for you. 1 asks, 0 are stuck."
         );
+    }
+
+    #[test]
+    fn a_stuck_session_never_reads_as_moving_or_quiet() {
+        let ci = Facts::CiFailed {
+            failed: Some(1),
+            total: Some(5),
+            pr: 479,
+            working: true,
+        };
+        assert_eq!(of_stuck(Some(ci.clone()), Some(479)), Some(ci));
+        // A stall, a failure: every other template is dropped.
+        for f in [
+            Facts::Moving { last_hour: Some(4) },
+            Facts::QuietAhead { ahead: 3 },
+            Facts::QuietNoCommits { idle: 60 },
+            Facts::QuietPr {
+                pr: 7,
+                stage: "open".into(),
+            },
+            Facts::Review {
+                pr: 7,
+                checks: None,
+                lines: None,
+                files: None,
+            },
+        ] {
+            assert_eq!(of_stuck(Some(f.clone()), None), None, "{f:?}");
+            let v = of_stuck(Some(f), Some(479)).map(|f| verdict(&f));
+            assert_eq!(
+                v.as_deref(),
+                Some("Checks failed on #479. The session is idle and does not know.")
+            );
+        }
+        assert_eq!(of_stuck(None, None), None);
     }
 
     #[test]

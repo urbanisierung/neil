@@ -47,6 +47,17 @@ pub fn wait_text(as_of: i64, now: i64, at_least: bool) -> String {
     }
 }
 
+/// A wait in one unit ([`age_short`]), prefixed `≥ ` when `at_least`: the wait of a lens
+/// row (`≥ 2d`, `21h`).
+pub fn wait_short(as_of: i64, now: i64, at_least: bool) -> String {
+    let t = age_short(as_of, now);
+    if at_least && !t.is_empty() {
+        format!("≥ {t}")
+    } else {
+        t
+    }
+}
+
 /// Writes `text` into `slot` only when it differs; true when it was written.
 pub fn set_if_changed(slot: &mut String, text: String) -> bool {
     if *slot == text {

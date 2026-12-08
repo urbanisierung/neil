@@ -130,6 +130,11 @@ pub struct Fact {
     pub hushed: bool,
     /// Its process ended (status not running).
     pub ended: bool,
+    /// Unix time of the last terminal output of a session that stalled: the stall fact
+    /// (`vt.stall`, [`stalled_output_at`]); 0 = not known or not stalled. `last_change` is
+    /// the newest event of any kind (a note, a pin, the stall event itself), so "no output
+    /// for N" is counted from here ([`mark_stalls`]).
+    pub output_at: i64,
 }
 
 /// Which sessions the ACTIVE section lists (`[rail]` config; docs/design/sidebar-relevance.md).
@@ -276,6 +281,27 @@ pub fn mark_permissions(facts: &mut Facts, perms: &std::collections::BTreeSet<Se
         if f.permission {
             f.cause = "needs a permission".into();
         }
+    }
+}
+
+/// The time of the last terminal output of a session whose terminal stalled, from its
+/// events (oldest first): the newest `vt.stall` says for how many seconds there was no
+/// output when it was recorded. `None`: no stall fact, or output after it (`vt.resumed`,
+/// `vt.activity`).
+pub fn stalled_output_at(events: &[neil_core::Event]) -> Option<i64> {
+    let e = (events.iter().rev())
+        .find(|e| matches!(e.kind.as_str(), "vt.stall" | "vt.resumed" | "vt.activity"))?;
+    let secs = e.data["secs"].as_i64().unwrap_or(0).max(0);
+    (e.kind == "vt.stall").then(|| e.ts.unix_timestamp() - secs)
+}
+
+/// Set [`Fact::output_at`] of the stuck sessions in `stalls` ([`stalled_output_at`]).
+pub fn mark_stalls(facts: &mut Facts, stalls: &BTreeMap<SessionId, i64>) {
+    for (id, f) in facts.iter_mut() {
+        f.output_at = match f.bucket {
+            Bucket::Stuck => stalls.get(id).copied().unwrap_or(0),
+            _ => 0,
+        };
     }
 }
 
@@ -441,6 +467,7 @@ pub fn facts(
                 permission: false,
                 hushed: v.overlay.muted || v.overlay.snooze_until.is_some_and(|t| t > now),
                 ended: v.facts.status != "running",
+                output_at: 0,
             };
             (v.facts.id.clone(), f)
         })
