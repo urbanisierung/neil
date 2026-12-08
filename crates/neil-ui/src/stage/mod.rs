@@ -79,6 +79,8 @@ pub mod queue;
 pub mod reach;
 pub mod recover;
 pub mod repeat;
+/// The cancel window `ui.send_delay_s` (PLAN task 15.3; §11).
+pub mod send_delay;
 pub mod title_key;
 pub mod verdict;
 /// The watch pane: Focus on a watched session (PLAN task 8.6; §7.3): strip, state block, the
@@ -653,6 +655,12 @@ pub struct StageVm {
     pub sent: BTreeMap<ItemKey, Sent>,
     /// `ui.advance`, stored in the prefs ([`crate::prefs::Prefs::stage_advance`]).
     pub advance: Advance,
+    /// `ui.send_delay_s` (§11), stored in the prefs
+    /// ([`crate::prefs::Prefs::stage_send_delay_s`]): the cancel window in seconds, at
+    /// most [`send_delay::MAX_DELAY_S`]. `0`: off, `Enter` sends at once.
+    pub send_delay_s: u8,
+    /// The answer that waits in the cancel window ([`send_delay`]); one at most.
+    pub pending_send: Option<send_delay::Pending>,
     /// A layer that has the keyboard: while it is open nothing answers (I1).
     pub layer: Option<Layer>,
     /// Neil's own act opened a page (F2): the next focus gain counts as a non-text event.
@@ -876,6 +884,8 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
     }
     commit::attach_settle(st);
     answer::forget_left(st, ctx);
+    // §11: a cancel window whose item the app lost is over before the event is read.
+    send_delay::settle(st, ctx);
     recover::still_handled(st, ctx);
     // §12.3: `Enter` in the `.` list acts only directly after `Up`, `Down` or a click on a
     // row. Every event but the clock is "the event before" the next one.
@@ -957,9 +967,13 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
             vec![]
         }
         Input::Chip(chord) => click_chip(st, chord, ctx, now_ms),
-        // A focus loss changes nothing (F1). The clock ended a hold above.
-        Input::FocusLoss | Input::Tick => vec![],
+        // A focus loss changes nothing (F1).
+        Input::FocusLoss => vec![],
+        // The clock ended a hold above. §11: an answer whose cancel window is over leaves.
+        Input::Tick => send_delay::tick(st, ctx, now_ms),
     });
+    // §11: what the event opened or moved may have ended the cancel window.
+    send_delay::settle(st, ctx);
     // The `.` list opens with no row chosen: a list that closed keeps none.
     let vm = &mut st.stage_vm;
     if !matches!(vm.layer, Some(Layer::DotList | Layer::Profile))
@@ -1164,11 +1178,16 @@ pub(crate) fn ask_grid(st: &mut UiState, id: &SessionId) {
 }
 
 /// The next time of the reducer's clock (ms) at which the clock alone changes the stage:
-/// the end of a hold (§11) or an opened item that comes back (§7.4). The app sleeps once
+/// the end of a hold (§11), an opened item that comes back (§7.4) or the end of the
+/// cancel window (§11, [`send_delay`]). The app sleeps once
 /// until then and sends one [`Input::Tick`] ([`HoldTimer`]); nothing polls.
 pub fn next_clock(st: &UiState) -> Option<i64> {
     let back = handoff::next_return(st).map(|t| t.saturating_mul(1000));
-    [st.stage_vm.hold_until, back].into_iter().flatten().min()
+    let send = st.stage_vm.pending_send.as_ref().map(|p| p.due_ms);
+    [st.stage_vm.hold_until, back, send]
+        .into_iter()
+        .flatten()
+        .min()
 }
 
 /// The rows of the `.` list of the object in focus (§12.3), in the order drawn: every key
@@ -1228,6 +1247,12 @@ fn pane_scope(st: &UiState, p: &Pane, ctx: &ReduceCtx) -> Scope {
 /// cannot be read fails to the kind with fewer keys. An ask an answer was sent to, and an
 /// away card whose page was opened, is a session without answer keys until it leaves (T3).
 fn object_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
+    // §11, T3: inside the cancel window the answer keys are off.
+    if let ObjectRef::Session(id) = o
+        && let Some(kind) = send_delay::kind_of(st, id, ctx)
+    {
+        return kind;
+    }
     let kind = live_kind(st, o, ctx);
     let sent = |id: &SessionId| st.stage_vm.sent.contains_key(&answer::ask_key(id));
     match (kind, o) {
@@ -1456,6 +1481,11 @@ fn act_on(
     k: &Press,
     ctx: &ReduceCtx,
 ) -> Vec<Cmd> {
+    // §11: inside the cancel window `Esc` cancels and `Enter` sends now.
+    let first_key = (st.stage_vm.pane()).is_some_and(|p| p.input.prev != PrevEvent::Text);
+    if let Some(out) = send_delay::key(st, action, first_key, ctx) {
+        return out;
+    }
     if *action == act::NEXT_ITEM {
         // §6.5 rule 3: `Down` on a handled item goes back to the queue; it skips nothing.
         if st.stage_vm.pane().is_none_or(|p| p.handled.is_none()) {

@@ -478,6 +478,9 @@ pub struct DecisionCard {
     /// The status line ([`answer::card`]).
     pub status: Card,
     pub status_text: String,
+    /// The key caps of the status line inside the cancel window (§11): `Esc` cancel,
+    /// `Enter` send now. Empty at every other time; each is a key that acts now.
+    pub status_keys: Vec<Chip>,
 }
 
 /// The reason card of a stuck session (§6.1): no answer keys.
@@ -885,7 +888,14 @@ fn decision_card(
 ) -> Option<DecisionCard> {
     let status = answer::card(st, ctx)?;
     let d = answer::decision(id, ctx);
-    let sel = p.input.selection;
+    // §11: inside the cancel window the answer that waits is the one drawn.
+    let (sel, status_keys) = match &status {
+        Card::SendingAt { key, .. } => (
+            Some(*key),
+            scope_chips(super::scope(st, ctx), &[&act::CANCEL_SEND, &act::SEND_NOW]),
+        ),
+        _ => (p.input.selection, vec![]),
+    };
     let permission = item.is_some_and(|i| i.ask == Some(AskKind::Permission))
         || st.rail.get(id).is_some_and(|f| f.permission);
     let asked = item
@@ -948,6 +958,7 @@ fn decision_card(
         more: (more > 0).then(|| format!("{more} more have no key. Name one in a reply.")),
         status_text: status.text(),
         status,
+        status_keys,
     })
 }
 
@@ -1748,6 +1759,62 @@ mod tests {
         let d = decision_of(&vm);
         assert!(d.options[0].selected && !d.options[1].selected);
         assert!(matches!(d.status, Card::WillSend { .. }));
+    }
+
+    /// §11: inside the cancel window the card says what leaves and when, with the two
+    /// keys of the window; the action row starts with them and has no answer key.
+    #[test]
+    fn the_cancel_window_draws_its_line_and_its_two_keys() {
+        let mut w = World::asks(&[YES_NO]);
+        let id = match &w.pane().object {
+            ObjectRef::Session(id) => id.clone(),
+            o => panic!("{o:?}"),
+        };
+        let ask = w.with(|_, ctx| answer::ask_id(&answer::decision(&id, ctx).unwrap()));
+        w.st.stage_vm.pending_send = Some(crate::stage::send_delay::Pending {
+            id,
+            ask,
+            key: AnswerKey::Yes,
+            at: 14 * 3600 + 2 * 60 + 9,
+            due_ms: i64::MAX,
+        });
+        let vm = w.vm();
+        let d = decision_of(&vm);
+        assert!(matches!(d.status, Card::SendingAt { .. }), "{:?}", d.status);
+        assert!(
+            d.status_text.starts_with("Sending y · Yes to "),
+            "{}",
+            d.status_text
+        );
+        let zone = cfg().notify.quiet.utc_offset_minutes.unwrap_or(0) * 60;
+        let at = crate::stage::send_delay::clock(14 * 3600 + 2 * 60 + 9, zone);
+        assert!(
+            d.status_text.ends_with(&format!(" at {at}")),
+            "{}",
+            d.status_text
+        );
+        assert!(d.options[0].selected && !d.options[1].selected);
+        let caps: Vec<_> = (d.status_keys.iter())
+            .map(|c| (c.cap.as_str(), c.label.as_str(), c.inert))
+            .collect();
+        assert_eq!(
+            caps,
+            [("Esc", "cancel", false), ("Enter", "send now", false)]
+        );
+        let n = names(&vm.actions);
+        assert_eq!(&n[..2], ["cancel_send", "send_now"], "{n:?}");
+        assert!(!n.contains(&"answer_select") && !n.contains(&"answer_enter"));
+        // Every chip is a key that acts in the scope that has the keyboard.
+        let scope = w.with(crate::stage::scope);
+        for chip in vm.actions.chips.iter().chain(&d.status_keys) {
+            for chord in &chip.chords {
+                let a = scope.resolve(chord).expect("the key acts in the scope");
+                assert_eq!((a.name, a.label), (chip.action, chip.label.as_str()));
+            }
+        }
+        // With the window over, the card has no key caps of its own.
+        w.st.stage_vm.pending_send = None;
+        assert!(decision_of(&w.vm()).status_keys.is_empty());
     }
 
     #[test]

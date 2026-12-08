@@ -378,8 +378,36 @@ fn default_keymap() -> Keymap {
     K.get_or_init(Keymap::defaults).clone()
 }
 
+thread_local! {
+    /// `ui.send_delay_s` of every stage harness this test thread makes (task 15.3): the
+    /// I1 to I5 tests run a second time with the cancel window on ([`with_send_delay`]).
+    static SEND_DELAY_S: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
+/// The cancel window of [`with_send_delay`], in seconds.
+const SEND_DELAY: u8 = 2;
+
+/// Runs `test` with `ui.send_delay_s` on in every stage harness it makes.
+fn with_send_delay(test: fn()) {
+    SEND_DELAY_S.set(SEND_DELAY);
+    test();
+    SEND_DELAY_S.set(0);
+}
+
+/// The clock runs to the end of the cancel window, so an answer that waits in it leaves
+/// (the app's one timer sends the tick). With the delay off: no event at all.
+fn due() -> Vec<Key> {
+    match SEND_DELAY_S.get() {
+        0 => vec![],
+        s => vec![Key::Advance(i64::from(s) * 1000)],
+    }
+}
+
 impl Harness {
-    pub fn new(layout: Layout, fx: Fixture) -> Self {
+    pub fn new(layout: Layout, mut fx: Fixture) -> Self {
+        if layout == Layout::Stage && SEND_DELAY_S.get() > 0 {
+            fx.state.stage_vm.send_delay_s = SEND_DELAY_S.get();
+        }
         let index = (fx.views.iter().enumerate())
             .map(|(i, v)| (v.facts.id.clone(), i))
             .collect();
@@ -2737,13 +2765,12 @@ fn answers_leave_only_from_a_stage_session_item() {
 /// (`,`), the find field (`/`), the `.` list and a lens (`Alt+S`) send nothing today and
 /// must still send nothing when phases 9 and 10 build them; the strip, the band, a notice
 /// and a peek take pointer events the harness gets with them (phases 7, 10, 12).
-#[test]
-fn answers_leave_only_from_a_stage_session_item_stage() {
+fn answers_leave_only_from_a_stage_session_item_stage_body() {
     for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
         let id = fid(sc.session().unwrap());
         for tries in ANSWER_TRIES {
             let mut h = sc.start(Layout::Stage, f2);
-            h.press(tries);
+            h.press(tries).feed(&due());
             let got = answers(&h);
             let fits = match sc {
                 Scope::HostedYesNo => matches!(*tries, "y Enter" | "n Enter"),
@@ -2762,10 +2789,21 @@ fn answers_leave_only_from_a_stage_session_item_stage() {
     for surface in [",", "/", ".", "a", "Alt+S", "Alt+G", "?"] {
         for tries in ["y Enter", "n Enter", "Enter"] {
             let mut h = Scope::HostedYesNo.start(Layout::Stage, false);
-            h.press(surface).press(tries);
+            h.press(surface).press(tries).feed(&due());
             assert!(answers(&h).is_empty(), "{surface:?} then {tries:?}");
         }
     }
+}
+
+#[test]
+fn answers_leave_only_from_a_stage_session_item_stage() {
+    answers_leave_only_from_a_stage_session_item_stage_body();
+}
+
+/// I1 with the cancel window on (task 15.3): the same answers leave, from the same item, when the window is over, and nothing leaves from behind another surface.
+#[test]
+fn answers_leave_only_from_a_stage_session_item_stage_delay_on() {
+    with_send_delay(answers_leave_only_from_a_stage_session_item_stage_body);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2831,11 +2869,10 @@ fn enter_never_sends_without_a_drawn_selection() {
     assert!(by_enter > 0, "no stream sent by Enter");
 }
 
-#[test]
-fn enter_never_sends_without_a_drawn_selection_stage() {
+fn enter_never_sends_without_a_drawn_selection_stage_body() {
     let sent = |sc: Scope, stream: &[Key]| {
         let mut h = sc.start(Layout::Stage, false);
-        h.feed(stream);
+        h.feed(stream).feed(&due());
         assert!(h.cmds.iter().all(|(_, c)| matches!(c, Cmd::Answer { .. })));
         answers(&h).len()
     };
@@ -2852,6 +2889,17 @@ fn enter_never_sends_without_a_drawn_selection_stage() {
         // Sent once: `Enter` again has no selection.
         assert_eq!(sent(sc, &keys(&format!("{pick} Enter Enter Enter"))), 1);
     }
+}
+
+#[test]
+fn enter_never_sends_without_a_drawn_selection_stage() {
+    enter_never_sends_without_a_drawn_selection_stage_body();
+}
+
+/// I2 with the cancel window on.
+#[test]
+fn enter_never_sends_without_a_drawn_selection_stage_delay_on() {
+    with_send_delay(enter_never_sends_without_a_drawn_selection_stage_body);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2903,8 +2951,7 @@ fn digits_only_select() {
 
 /// I5 on the stage. `Enter` there only sends a drawn selection or opens the page of an
 /// away card.
-#[test]
-fn digits_only_select_stage() {
+fn digits_only_select_stage_body() {
     let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
         for d in digits {
@@ -2917,7 +2964,7 @@ fn digits_only_select_stage() {
         assert!(h.cmds.is_empty(), "{sc:?}: {:?}", h.cmds);
         // `Enter` alone: nothing on a hosted item, the page of an away card, never more.
         let mut h = sc.start(Layout::Stage, f2);
-        h.press("Enter");
+        h.press("Enter").feed(&due());
         assert!(h.effects().iter().all(|e| *e == Effect::AllowedTextStream));
         if sc == Scope::AwayAsk {
             let opened = |c: &Cmd| matches!(c, Cmd::OpenClaude { .. });
@@ -2928,12 +2975,23 @@ fn digits_only_select_stage() {
         }
     }
     let mut h = Scope::HostedNumbered.start(Layout::Stage, false);
-    h.press("2 Enter");
+    h.press("2 Enter").feed(&due());
     let got = answers(&h);
     assert!(
         matches!(got[..], [(_, g, a)] if g.session_id == fid(ASK_NUMBERED) && a.bytes() == b"2"),
         "{got:?}"
     );
+}
+
+#[test]
+fn digits_only_select_stage() {
+    digits_only_select_stage_body();
+}
+
+/// I5 with the cancel window on.
+#[test]
+fn digits_only_select_stage_delay_on() {
+    with_send_delay(digits_only_select_stage_body);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -5174,6 +5232,13 @@ fn staged(sc: Scope, stream: &str) -> Harness {
     h
 }
 
+/// [`staged`], and then the end of the cancel window when one is on ([`due`]).
+fn staged_due(sc: Scope, stream: &str) -> Harness {
+    let mut h = staged(sc, stream);
+    h.feed(&due());
+    h
+}
+
 fn pane_input(h: &Harness) -> Option<&PaneInput> {
     h.fx.state.stage_vm.pane().map(|p| &p.input)
 }
@@ -5232,8 +5297,7 @@ fn assert_on_stage(h: &Harness, i: usize) {
 // I3: a selection lives for one key (R1)
 // ---------------------------------------------------------------------------------------
 
-#[test]
-fn selection_lives_for_one_key() {
+fn selection_lives_for_one_key_body() {
     let sc = Scope::HostedYesNo;
     let mut h = stage(sc);
     assert_on_stage(&h, ASK_YES_NO);
@@ -5244,7 +5308,7 @@ fn selection_lives_for_one_key() {
     h.feed(&evs("+60000"));
     assert_eq!(selection(&h), Some(AnswerKey::Yes));
     // `Enter` sends it, and it is gone.
-    h.press("Enter");
+    h.press("Enter").feed(&due());
     assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
     assert_eq!(answers(&h)[0].1.session_id, fid(ASK_YES_NO));
     assert_eq!(selection(&h), None);
@@ -5284,7 +5348,7 @@ fn selection_lives_for_one_key() {
     for k in others {
         let mut h = staged(sc, &format!("y {k}"));
         assert_eq!(selection(&h), None, "y {k}: the selection outlived a key");
-        h.press("Enter");
+        h.press("Enter").feed(&due());
         assert!(answers(&h).is_empty(), "y {k} Enter sent {:?}", h.cmds);
     }
 
@@ -5293,7 +5357,7 @@ fn selection_lives_for_one_key() {
     let mut h = staged(sc, "y n");
     assert_eq!(selection(&h), None);
     assert!(locked(&h), "y n: the second answer key follows a text key");
-    h.press("Enter");
+    h.press("Enter").feed(&due());
     assert!(answers(&h).is_empty());
     // With a safe key between, the first selection is cleared and the second is drawn:
     // what `Enter` sends is the last one, never the first.
@@ -5301,7 +5365,7 @@ fn selection_lives_for_one_key() {
     assert_eq!(selection(&h), None);
     h.press("n");
     assert_eq!(selection(&h), Some(AnswerKey::No));
-    h.press("Enter");
+    h.press("Enter").feed(&due());
     assert_eq!(sent_bytes(&h), [Answer::No.bytes()]);
 
     let sc = Scope::HostedNumbered;
@@ -5309,18 +5373,28 @@ fn selection_lives_for_one_key() {
     assert_eq!(selection(&h), Some(AnswerKey::Option(1)));
     h.press("] 2");
     assert_eq!(selection(&h), Some(AnswerKey::Option(2)));
-    h.press("Enter");
+    h.press("Enter").feed(&due());
     assert_eq!(sent_bytes(&h), [b"2"]);
-    let h = staged(sc, "1 2 Enter");
+    let h = staged_due(sc, "1 2 Enter");
     assert!(locked(&h) && answers(&h).is_empty(), "{:?}", h.cmds);
+}
+
+#[test]
+fn selection_lives_for_one_key() {
+    selection_lives_for_one_key_body();
+}
+
+/// I3 with the cancel window on.
+#[test]
+fn selection_lives_for_one_key_delay_on() {
+    with_send_delay(selection_lives_for_one_key_body);
 }
 
 // ---------------------------------------------------------------------------------------
 // I4: the lock (T5) and a confirm (T2)
 // ---------------------------------------------------------------------------------------
 
-#[test]
-fn stray_key_locks_every_text_key_and_enter() {
+fn stray_key_locks_every_text_key_and_enter_body() {
     let sc = Scope::HostedYesNo;
     let mut h = staged(sc, "y s");
     assert!(locked(&h), "s is no key of a hosted ask");
@@ -5329,7 +5403,8 @@ fn stray_key_locks_every_text_key_and_enter() {
     let typed = pane_input(&h).and_then(|i| i.locked.clone()).unwrap();
     assert_eq!(typed.first(), Some(&Press::parse("s").chord()));
     // Every text key and `Enter` are off: answer keys, the keys of the object, safe keys.
-    h.press("Enter y Enter n a t i e f w o b [ ] , . / ? Space 1 s");
+    h.press("Enter y Enter n a t i e f w o b [ ] , . / ? Space 1 s")
+        .feed(&due());
     assert!(h.cmds.is_empty(), "a locked pane did {:?}", h.cmds);
     assert!(locked(&h) && selection(&h).is_none() && !confirm_open(&h));
     assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
@@ -5338,12 +5413,12 @@ fn stray_key_locks_every_text_key_and_enter() {
     // Time, the window and a click on the item's own row do not unlock it.
     h.feed(&evs("+5000 blur focus +800 click"));
     assert!(locked(&h));
-    h.press("y Enter");
+    h.press("y Enter").feed(&due());
     assert!(acts(&h).is_empty(), "{:?}", h.cmds);
     // Only `Esc` does; it is a non-text key, so the next answer key is a first key.
     h.press("Esc");
     assert!(!locked(&h));
-    h.press("y Enter");
+    h.press("y Enter").feed(&due());
     assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
 
     // Chords and the pointer still work in a locked pane.
@@ -5359,7 +5434,7 @@ fn stray_key_locks_every_text_key_and_enter() {
     // it was a text key, so `y` is no first key.
     let h = staged(sc, "a x y");
     assert!(locked(&h) && selection(&h).is_none());
-    let h = staged(sc, "a x y Enter");
+    let h = staged_due(sc, "a x y Enter");
     assert!(h.cmds.is_empty(), "{:?}", h.cmds);
 
     // A key without text that the scope does not bind does nothing: no lock.
@@ -5379,12 +5454,22 @@ fn stray_key_locks_every_text_key_and_enter() {
     let mut h = staged(Scope::AwayAsk, "s Enter Enter");
     assert!(locked(&h));
     assert_eq!(opens(&h), 0);
-    h.press("Esc Enter");
+    h.press("Esc Enter").feed(&due());
     assert_eq!(opens(&h), 1);
 }
 
 #[test]
-fn key_that_closes_a_confirm_is_used_up_and_does_not_lock() {
+fn stray_key_locks_every_text_key_and_enter() {
+    stray_key_locks_every_text_key_and_enter_body();
+}
+
+/// I4 with the cancel window on.
+#[test]
+fn stray_key_locks_every_text_key_and_enter_delay_on() {
+    with_send_delay(stray_key_locks_every_text_key_and_enter_body);
+}
+
+fn key_that_closes_a_confirm_is_used_up_and_does_not_lock_body() {
     let sc = Scope::HostedYesNo;
     let mut h = stage(sc);
     assert_on_stage(&h, ASK_YES_NO);
@@ -5427,8 +5512,11 @@ fn key_that_closes_a_confirm_is_used_up_and_does_not_lock() {
         locked(&h),
         "the second y follows the text key that closed the confirm"
     );
-    assert!(staged(sc, "a y Enter").cmds.is_empty(), "the y was used up");
-    assert!(staged(sc, "a s y Enter").cmds.is_empty());
+    assert!(
+        staged_due(sc, "a y Enter").cmds.is_empty(),
+        "the y was used up"
+    );
+    assert!(staged_due(sc, "a s y Enter").cmds.is_empty());
     // A non-text key and a safe key: the answer key after it is a first key.
     for stream in [
         "a Enter y Enter",
@@ -5436,7 +5524,7 @@ fn key_that_closes_a_confirm_is_used_up_and_does_not_lock() {
         "a [ y Enter",
         "a s Esc y Enter",
     ] {
-        let h = staged(sc, stream);
+        let h = staged_due(sc, stream);
         assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()], "{stream}");
     }
     // The away card: `Enter` closes the confirm and opens no page; a text key that closes
@@ -5447,6 +5535,17 @@ fn key_that_closes_a_confirm_is_used_up_and_does_not_lock() {
     let h = staged(Scope::AwayAsk, "a r Enter");
     assert!(h.cmds.is_empty(), "r was used up: {:?}", h.cmds);
     assert!(locked(&h), "Enter after a text key");
+}
+
+#[test]
+fn key_that_closes_a_confirm_is_used_up_and_does_not_lock() {
+    key_that_closes_a_confirm_is_used_up_and_does_not_lock_body();
+}
+
+/// I4 (the confirm) with the cancel window on.
+#[test]
+fn key_that_closes_a_confirm_is_used_up_and_does_not_lock_delay_on() {
+    with_send_delay(key_that_closes_a_confirm_is_used_up_and_does_not_lock_body);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -9958,4 +10057,394 @@ fn new_session_dialog_starts_with_its_fields() {
         h.press("Ctrl+Enter");
         assert_eq!(spawns(&h).len(), 1, "started twice");
     }
+}
+
+// =======================================================================================
+// Task 15.3: the cancel window `ui.send_delay_s` (stage-spec §11; §10 T3; §18 I1 to I7).
+// The I1 to I5 tests above run a second time with the window on (`with_send_delay`).
+// =======================================================================================
+
+use neil_ui::stage::send_delay::{self, Pending};
+
+/// The scope's item on the stage with a cancel window of [`SEND_DELAY`] seconds.
+fn window(sc: Scope) -> Harness {
+    let mut h = stage(sc);
+    h.fx.state.stage_vm.send_delay_s = SEND_DELAY;
+    h
+}
+
+/// The answer that waits in the cancel window.
+fn pending(h: &Harness) -> Option<&Pending> {
+    h.fx.state.stage_vm.pending_send.as_ref()
+}
+
+fn next_clock(h: &Harness) -> Option<i64> {
+    neil_ui::stage::next_clock(&h.fx.state)
+}
+
+/// §11: with a delay, `Enter` on a drawn selection sends nothing. The card says what
+/// leaves and when; the time is written once; one timer is asked for, for that time. The
+/// answer leaves at the time, once, and the stage advances only on the delivery.
+#[test]
+fn cancel_window_holds_the_answer_until_its_time() {
+    use neil_ui::stage::{Arm, HoldTimer};
+    let mut fx = hosted_asks();
+    fx.state.stage_vm.send_delay_s = SEND_DELAY;
+    let mut h = Harness::new(Layout::Stage, fx);
+    h.feed(&evs("click"));
+    assert_on_stage(&h, ASK_YES_NO);
+    let mut timer = HoldTimer::default();
+    assert_eq!(timer.set(next_clock(&h)), Arm::Keep, "no window: no timer");
+    let (t0, title) = (h.now_ms, h.title(ASK_YES_NO));
+    h.press("y");
+    assert_eq!(pending(&h), None, "a selection starts no window");
+    h.press("Enter");
+    assert!(h.cmds.is_empty(), "Enter sent {:?}", h.cmds);
+    let held = pending(&h).cloned().expect("the answer waits");
+    assert_eq!(
+        (&held.id, held.key, held.at, held.due_ms),
+        (&fid(ASK_YES_NO), AnswerKey::Yes, t0 / 1000 + 2, t0 + 2000)
+    );
+    // R1: the selection is gone; what waits is the window's. Nothing says "sent".
+    assert_eq!((selection(&h), notice(&h)), (None, None));
+    assert!(h.fx.state.stage_vm.sent.is_empty());
+    assert_eq!(h.kscope(), KScope::Object(ObjectKind::HostedSending));
+    // The card: option text lives here (I10), with the time, written once.
+    let zone = h.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60;
+    let at = send_delay::clock(held.at, zone);
+    let card = h.card().expect("a card");
+    assert_eq!(
+        card,
+        Card::SendingAt {
+            key: AnswerKey::Yes,
+            what: "y · Yes".into(),
+            to: title.clone(),
+            at: at.clone(),
+        }
+    );
+    assert_eq!(card.text(), format!("Sending y · Yes to {title} at {at}"));
+    // One timer, for the time of the window.
+    assert_eq!(timer.set(next_clock(&h)), Arm::Sleep(t0 + 2000));
+    // Before the time: the clock, the window's focus and a delivery of nothing send
+    // nothing, move nothing, and ask for no second sleep. The card does not count down.
+    for ev in [
+        Key::Advance(1000),
+        Key::FocusLoss,
+        Key::Delivered(fid(ASK_NUMBERED)),
+        Key::Advance(999),
+    ] {
+        h.feed(&[ev]);
+        assert!(h.cmds.is_empty(), "before the time: {:?}", h.cmds);
+        assert_eq!(pending(&h), Some(&held), "the time is written once");
+        assert_eq!(h.card().as_ref(), Some(&card));
+        assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+        assert_eq!(timer.set(next_clock(&h)), Arm::Keep);
+    }
+    // The tick at the time sends it: the command of the path without a delay.
+    h.feed(&[Key::Advance(1)]);
+    assert_eq!(h.now_ms, held.due_ms);
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    assert_eq!(h.cmds.len(), 1);
+    assert_eq!(answers(&h)[0].1.session_id, fid(ASK_YES_NO));
+    assert_eq!(pending(&h), None);
+    let sent = Notice::Sent {
+        key: AnswerKey::Yes,
+        title,
+        delivered: false,
+    };
+    assert_eq!(notice(&h), Some(&sent));
+    assert_eq!(h.card(), Some(Card::Sending));
+    assert_eq!(timer.set(next_clock(&h)), Arm::Stop, "no timer is left");
+    // The stage does not advance before the delivery, and nothing is sent twice.
+    h.feed(&evs("+5000 Enter +5000"));
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+    assert_eq!(h.cmds.len(), 1, "{:?}", h.cmds);
+    h.feed(&[Key::Delivered(fid(ASK_YES_NO))]);
+    assert_eq!(on_stage(&h), Some(fid(ASK_NUMBERED)), "advance on delivery");
+    // The next item has its own window.
+    h.feed(&evs("+800 2 Enter"));
+    assert_eq!(h.cmds.len(), 1);
+    assert_eq!(pending(&h).map(|p| p.key), Some(AnswerKey::Option(2)));
+    let text = h.card().expect("a card").text();
+    assert!(text.starts_with("Sending 2 · "), "{text}");
+    h.feed(&due_in(SEND_DELAY));
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes(), b"2"]);
+}
+
+/// The clock moves by `s` seconds.
+fn due_in(s: u8) -> Vec<Key> {
+    vec![Key::Advance(i64::from(s) * 1000)]
+}
+
+/// §11: `Esc` cancels. No command, then or later; the item stays and takes an answer
+/// again.
+#[test]
+fn esc_in_the_cancel_window_sends_nothing_ever() {
+    for (sc, pick) in [(Scope::HostedYesNo, "y"), (Scope::HostedNumbered, "2")] {
+        let mut h = window(sc);
+        let id = fid(sc.session().unwrap());
+        let clock = next_clock(&h);
+        h.press(pick).press("Enter");
+        assert!(pending(&h).is_some());
+        assert_ne!(next_clock(&h), clock, "the window asks for its timer");
+        h.press("Esc");
+        assert_eq!(pending(&h), None, "{sc:?}");
+        assert_eq!(note(&h), Some(CardNote::Cancelled));
+        assert_eq!(h.card(), Some(Card::Cancelled));
+        assert_eq!(next_clock(&h), clock, "no timer of the window is left");
+        // `Esc` did only that: the stage and the way back are what they were.
+        assert_eq!(on_stage(&h), Some(id.clone()));
+        assert!(!locked(&h) && h.fx.state.stage_vm.sent.is_empty());
+        h.feed(&evs("+1999 +1 +60000 Enter +5000"));
+        assert!(h.cmds.is_empty(), "{sc:?}: cancelled, then {:?}", h.cmds);
+        assert_eq!(on_stage(&h), Some(id));
+        // The item takes an answer again: a new selection, a new window, the time.
+        h.press(pick);
+        assert_eq!(note(&h), None);
+        h.press("Enter").feed(&due_in(SEND_DELAY));
+        assert_eq!(answers(&h).len(), 1, "{sc:?}");
+    }
+    // `Esc` twice: the second one clears the card's line and nothing else.
+    let mut h = window(Scope::HostedYesNo);
+    h.press("y Enter Esc Esc");
+    assert_eq!((note(&h), h.card()), (None, Some(Card::Nothing)));
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+    assert!(h.cmds.is_empty());
+}
+
+/// §11: `Enter` in the window sends now, exactly once, and what leaves and what the
+/// stage is afterwards are those of the path without a delay.
+#[test]
+fn enter_in_the_cancel_window_sends_now_exactly_once() {
+    let guard = |h: &Harness| {
+        let got = answers(h);
+        let [(_, g, a)] = got[..] else {
+            panic!("{:?}", h.cmds);
+        };
+        let g = (g.session_id.clone(), g.pid, g.state.clone(), g.generation);
+        (g, a.bytes())
+    };
+    for (sc, pick) in [(Scope::HostedYesNo, "n"), (Scope::HostedNumbered, "3")] {
+        let mut h = window(sc);
+        h.press(pick).press("Enter");
+        assert!(h.cmds.is_empty());
+        h.press("Enter");
+        assert_eq!(h.cmds.len(), 1, "{sc:?}: {:?}", h.cmds);
+        let mut plain = stage(sc);
+        plain.press(pick).press("Enter");
+        assert_eq!(guard(&h), guard(&plain), "{sc:?}: the same command");
+        let mut vm = h.fx.state.stage_vm.clone();
+        vm.send_delay_s = 0;
+        assert_eq!(vm, plain.fx.state.stage_vm, "{sc:?}: the same stage");
+        // Once: the time of the window, and `Enter` again, send nothing more.
+        h.feed(&evs("+1999 +1 Enter +5000 Enter"));
+        assert_eq!(h.cmds.len(), 1, "{sc:?}: {:?}", h.cmds);
+    }
+    // F5: a held `Enter` is no key-down. The `Enter` that opened the window does not
+    // send through it; the time does.
+    let mut h = window(Scope::HostedYesNo);
+    h.press("y Enter").feed(&[repeat("Enter"), repeat("Enter")]);
+    assert!(h.cmds.is_empty() && pending(&h).is_some());
+    h.feed(&due_in(SEND_DELAY));
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    // A pointer click on the two chips does what the keys do.
+    let mut h = window(Scope::HostedYesNo);
+    h.feed(&[chip("y"), chip("Enter")]);
+    assert!(h.cmds.is_empty() && pending(&h).is_some());
+    h.feed(&[chip("Enter")]);
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    let mut h = window(Scope::HostedYesNo);
+    h.feed(&[chip("y"), chip("Enter"), chip("Esc")]);
+    h.feed(&due_in(SEND_DELAY));
+    assert!(h.cmds.is_empty() && pending(&h).is_none());
+}
+
+/// §11 "The send is cancelled when the app loses the item": the pane shows another
+/// object, the session shows another question or none, or no guard is given at the time.
+/// Never a command for the answer.
+#[test]
+fn losing_the_item_cancels_the_send() {
+    let sc = Scope::HostedYesNo;
+    let id = fid(ASK_YES_NO);
+    let open = || {
+        let mut h = window(sc);
+        h.press("y Enter");
+        assert!(pending(&h).is_some() && h.cmds.is_empty());
+        h
+    };
+    // The pane shows another object: the person's keys and the pointer.
+    for leave in ["Down", "Shift+Down", "Shift+Right", "Alt+S", "Alt+G"] {
+        let mut h = open();
+        h.press(leave);
+        assert_ne!(on_stage(&h), Some(id.clone()), "{leave}");
+        assert_eq!(pending(&h), None, "{leave}");
+        h.feed(&evs("+2000 Enter +5000"));
+        assert!(answers(&h).is_empty(), "{leave}: {:?}", h.cmds);
+    }
+    let mut h = open();
+    h.feed(&[Key::Click(Click::Row(fid(ASK_NUMBERED)))]);
+    assert_eq!(pending(&h), None, "a click on another row");
+    h.feed(&evs("+2000"));
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    // `Esc` back to the item later finds no window.
+    let mut h = open();
+    h.press("Down Esc");
+    assert_eq!(on_stage(&h), Some(id.clone()));
+    h.feed(&evs("+2000 Enter"));
+    assert!(answers(&h).is_empty(), "{:?}", h.cmds);
+
+    // The session shows another question: the window is over at once for the card and
+    // the keys, and the tick sends nothing. The card says "Not sent".
+    let mut h = open();
+    let i = h.at(ASK_YES_NO);
+    let ask = h.fx.meta[i].ask.as_mut().expect("an ask");
+    ask.question.push_str(" And the backups?");
+    assert_eq!(h.card(), Some(Card::Nothing), "the window is not drawn");
+    assert_eq!(h.kscope(), KScope::Object(ObjectKind::HostedAskYesNo));
+    h.feed(&evs("+2000"));
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!((pending(&h), note(&h)), (None, Some(CardNote::NotSent)));
+    // `Enter` on the new question, with nothing selected on it, sends nothing either.
+    let mut h = open();
+    let i = h.at(ASK_YES_NO);
+    let ask = h.fx.meta[i].ask.as_mut().expect("an ask");
+    ask.question.push_str(" And the backups?");
+    h.press("Enter");
+    h.feed(&evs("+5000"));
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+
+    // The session asks nothing any more (answered in its own terminal, or gone).
+    let mut h = open();
+    let i = h.at(ASK_YES_NO);
+    h.fx.meta[i].ask = None;
+    h.feed(&evs("+2000"));
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(
+        (pending(&h), note(&h)),
+        (None, Some(CardNote::AnsweredElsewhere))
+    );
+
+    // No guard at the time, or at "send now" (the terminal is gone or busy): "Not sent".
+    for how in ["+2000", "Enter"] {
+        let mut h = open();
+        h.guard_off.insert(id.clone());
+        h.feed(&evs(how));
+        assert!(h.cmds.is_empty(), "{how}: {:?}", h.cmds);
+        assert_eq!((pending(&h), note(&h)), (None, Some(CardNote::NotSent)));
+        assert_eq!(h.card(), Some(Card::NotSent));
+        h.guard_off.clear();
+        h.feed(&evs("+5000 Enter"));
+        assert!(h.cmds.is_empty(), "{how}: sent later: {:?}", h.cmds);
+    }
+    // No guard at the `Enter` that would open the window: "Not sent", no window.
+    let mut h = window(sc);
+    h.guard_off.insert(id);
+    h.press("y Enter");
+    assert_eq!((pending(&h), note(&h)), (None, Some(CardNote::NotSent)));
+}
+
+/// §10 in the window. T3: the answer keys are off, so an answer key is a stray key; T5: a
+/// stray text key locks, and the lock ends the window. A surface that takes `Esc` and
+/// `Enter` ends it (I1). No second send stacks. "Send now" is a first key. A key of the
+/// session that opens nothing leaves the window as it is.
+#[test]
+fn other_keys_in_the_cancel_window() {
+    let sc = Scope::HostedYesNo;
+    let open = |then: &str| {
+        let mut h = window(sc);
+        h.press("y Enter");
+        let held = pending(&h).cloned().expect("the answer waits");
+        h.feed(&evs(then));
+        (h, held)
+    };
+    // Answer keys and stray text keys: the lock, and nothing leaves.
+    for k in ["y", "n", "1", "s", "é", "Space", "Y"] {
+        let (mut h, _) = open(k);
+        assert!(locked(&h), "{k}: a stray key locks");
+        assert_eq!((pending(&h), selection(&h)), (None, None), "{k}");
+        h.feed(&evs("Enter +2000 Esc Enter +5000"));
+        assert!(h.cmds.is_empty(), "{k}: {:?}", h.cmds);
+    }
+    // Every other surface takes the keys: the window ends, the card says so, and neither
+    // the time nor `Enter` sends from behind it or after it.
+    for surface in [
+        ",",
+        "/",
+        ".",
+        "?",
+        "a",
+        "i",
+        "f",
+        "e",
+        "Ctrl+K",
+        "Alt+Enter",
+    ] {
+        let (mut h, _) = open(surface);
+        assert_eq!(pending(&h), None, "{surface}");
+        assert_eq!(note(&h), Some(CardNote::Cancelled), "{surface}");
+        h.feed(&evs("+2000 Enter +5000 Esc Enter +5000"));
+        assert!(answers(&h).is_empty(), "{surface}: {:?}", h.cmds);
+    }
+    // A key of the session that opens nothing: the window stays, with its one time.
+    for k in [
+        "t", "w", "[", "]", "Alt+B", "Shift+Up", "Left", "F2", "PageDown",
+    ] {
+        let (mut h, held) = open(k);
+        assert_eq!(pending(&h), Some(&held), "{k}");
+        assert!(answers(&h).is_empty(), "{k}");
+        h.feed(&due_in(SEND_DELAY));
+        assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()], "{k}: the time sends");
+        let (mut h, _) = open(k);
+        h.press("Esc");
+        h.feed(&evs("+5000"));
+        assert!(answers(&h).is_empty(), "{k} Esc: {:?}", h.cmds);
+    }
+    // T3: "send now" directly after a text key locks; after a non-text key it sends.
+    let (h, _) = open("t Enter");
+    assert!(locked(&h) && pending(&h).is_none() && h.cmds.is_empty());
+    let (h, _) = open("t Left Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    // F3: a hold drops `Enter` and leaves `Esc` live; the time still sends.
+    let (h, held) = open("blur focus Enter");
+    assert!(acts(&h).is_empty(), "{:?}", h.cmds);
+    assert_eq!(pending(&h), Some(&held));
+    let (h, _) = open("blur focus Esc +5000");
+    assert!(acts(&h).is_empty() && pending(&h).is_none());
+    let (h, _) = open("blur focus +2000");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    // A typed stream never answers twice and never answers what was not drawn.
+    for stream in ["y\ny\n", "y\n\ny\n", "y\nn\n", "y\nabc\n", "yes\n"] {
+        let mut h = window(sc);
+        h.feed(&[text(stream)]).feed(&evs("+5000"));
+        assert!(answers(&h).len() <= 1, "{stream:?}: {:?}", h.cmds);
+        let want = if stream == "y\n\ny\n" { 1 } else { 0 };
+        assert_eq!(answers(&h).len(), want, "{stream:?}");
+    }
+}
+
+/// Registry test 9 for the window (§14.3): its two caps resolve in the scope that has
+/// the keyboard, to the window's own actions; no answer key is bound; and the window is
+/// over when the answer left.
+#[test]
+fn cancel_window_chips_resolve_and_answer_keys_are_off() {
+    for (sc, pick) in [(Scope::HostedYesNo, "y"), (Scope::HostedNumbered, "1")] {
+        let mut h = window(sc);
+        h.press(pick).press("Enter");
+        let ks = h.kscope();
+        assert_eq!(ks, KScope::Object(ObjectKind::HostedSending));
+        assert_eq!(ks.resolve(&kchord("enter")), Some(&skeys::act::SEND_NOW));
+        assert_eq!(ks.resolve(&kchord("esc")), Some(&skeys::act::CANCEL_SEND));
+        for k in ANSWER_KEYS {
+            assert_eq!(ks.resolve(&kchord(k)), None, "{sc:?}: {k} is bound");
+        }
+        // The `.` list of the item names no key of the window (it would end it).
+        assert!(dot_rows(&h).iter().all(|r| !r.action.first_key));
+        h.press("Enter");
+        assert_eq!(h.kscope(), KScope::Object(ObjectKind::HostedSession));
+    }
+    // With the delay off there is no such scope and no such state.
+    let h = staged(Scope::HostedYesNo, "y Enter");
+    assert_eq!(pending(&h), None);
+    assert_eq!(h.kscope(), KScope::Object(ObjectKind::HostedSession));
+    assert_eq!(answers(&h).len(), 1);
 }

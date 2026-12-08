@@ -131,6 +131,11 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
                 }
                 if let Some(m) = d.more.as_ref() { div { class: "stage-dim", "{m}" } }
                 div { class: "stage-will", role: "status", "{d.status_text}" }
+                if !d.status_keys.is_empty() {
+                    div { class: "stage-hints",
+                        for c in d.status_keys.iter() { {chip_el(c, onchip)} }
+                    }
+                }
             }
         },
         Block::Reason(r) => rsx! {

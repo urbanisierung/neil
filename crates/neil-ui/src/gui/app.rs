@@ -195,11 +195,20 @@ fn shown_session(st: &UiState) -> Option<SessionId> {
 enum Do {
     Act(Action),
     Stage(StageIn),
+    /// The stage clock's tick, at this time of the reducer's clock ([`arm_hold`]).
+    StageTick(i64),
 }
 
-/// The one hold timer of the stage layout: what is armed, and the task that sleeps.
-type HoldSlot =
-    std::rc::Rc<std::cell::RefCell<(crate::stage::HoldTimer, Option<dioxus::core::Task>)>>;
+/// The one timer of the stage layout: what is armed, the task that sleeps, and the
+/// command runner of `Main`, which carries out what a tick sends (the answer at the end
+/// of the cancel window, stage-spec §11).
+#[derive(Default)]
+struct HoldState {
+    timer: crate::stage::HoldTimer,
+    task: Option<dioxus::core::Task>,
+    run: Option<Callback<Do>>,
+}
+type HoldSlot = std::rc::Rc<std::cell::RefCell<HoldState>>;
 
 /// The stage reducer's clock: unix milliseconds.
 fn now_ms() -> i64 {
@@ -268,9 +277,12 @@ fn stage_feed(
 }
 
 /// The stage's clock (stage-spec §11, §7.4): the reducer has no timer, so one task sleeps
-/// until `stage::next_clock` (the end of a hold, or an opened item that comes back after
-/// its ten minutes) and sends one `Input::Tick`. It is replaced when the time changes and
-/// cancelled when there is none; nothing polls.
+/// until `stage::next_clock` (the end of a hold, an opened item that comes back after
+/// its ten minutes, or the end of the cancel window `ui.send_delay_s`) and sends one
+/// `Input::Tick`. It is replaced when the time changes and cancelled when there is none;
+/// nothing polls. The sleep is the runtime's timer, off the UI thread; the tick goes
+/// through `Main`'s command runner, so an answer whose cancel window is over is sent
+/// and reported like every other.
 fn arm_hold(
     ui: Signal<UiState>,
     views: Signal<Vec<SessionView>>,
@@ -279,11 +291,11 @@ fn arm_hold(
 ) {
     use crate::stage::Arm;
     let until = crate::stage::next_clock(&ui.peek());
-    let arm = hold.borrow_mut().0.set(until);
+    let arm = hold.borrow_mut().timer.set(until);
     if arm == Arm::Keep {
         return;
     }
-    if let Some(old) = hold.borrow_mut().1.take() {
+    if let Some(old) = hold.borrow_mut().task.take() {
         old.cancel();
     }
     if let Arm::Sleep(t) = arm {
@@ -292,12 +304,20 @@ fn arm_hold(
         let task = spawn(async move {
             tokio::time::sleep(wait).await;
             // The task is done with this: a new hold must not cancel it while it runs.
-            slot.borrow_mut().1 = None;
+            slot.borrow_mut().task = None;
             // The reducer's clock is the wall clock: never before the time slept for.
-            let cmds = stage_feed(ui, views, kick, &slot, StageIn::Tick, now_ms().max(t));
-            debug_assert!(cmds.is_empty(), "a tick has no command but a refresh");
+            let at = now_ms().max(t);
+            let run = slot.borrow().run;
+            match run {
+                Some(run) => run.call(Do::StageTick(at)),
+                // Before `Main` has its runner no key was read: a tick sends nothing.
+                None => {
+                    let cmds = stage_feed(ui, views, kick, &slot, StageIn::Tick, at);
+                    debug_assert!(cmds.is_empty(), "a tick before the first key");
+                }
+            }
         });
-        hold.borrow_mut().1 = Some(task);
+        hold.borrow_mut().task = Some(task);
     }
 }
 
@@ -2168,6 +2188,7 @@ fn Main() -> Element {
         let cmds = match d {
             // Stage layout: the stage reducer; its commands run like every other.
             Do::Stage(ev) => stage_feed(ui, views, kick, &run_hold, ev, now_ms()),
+            Do::StageTick(at) => stage_feed(ui, views, kick, &run_hold, StageIn::Tick, at),
             Do::Act(a) => {
                 let mut st = ui.write();
                 let ctx = ReduceCtx {
@@ -2740,6 +2761,10 @@ fn Main() -> Element {
             });
         }
     });
+    // The stage clock's tick runs its commands through the same runner (`arm_hold`).
+    if hold.borrow().run.is_none() {
+        hold.borrow_mut().run = Some(run);
+    }
     let dispatch = use_callback(move |a: Action| run.call(Do::Act(a)));
     // Stage layout: keys, the window focus and the pointer go to the stage reducer.
     let stage_in = use_callback(move |e: StageIn| run.call(Do::Stage(e)));
