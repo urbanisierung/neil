@@ -424,6 +424,9 @@ pub struct UiState {
     /// The queue and Neil's own state of it (stage-spec §3): opened, skipped, put off, the
     /// filters. `stage::queue::refresh` writes the queue on a data change, never per frame.
     pub stage: crate::stage::queue::StageData,
+    /// What is on the stage and its input state (stage-spec §2, §10): written only by the
+    /// stage reducer (`stage::event`), only on a change.
+    pub stage_vm: crate::stage::StageVm,
     /// Rail head filter and the (local, cloud) counts it is computed from (§3.2).
     pub where_filter: Where,
     pub where_counts: (usize, usize),

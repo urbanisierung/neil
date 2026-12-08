@@ -697,3 +697,55 @@ fn only_movement_editing_and_zoom_repeat() {
         }
     }
 }
+
+// --- I5, registry test 5 ---
+
+/// `Enter` on the stage (an object on the stage or in a visit) is bound only to
+/// `answer_enter` (a hosted ask) and `away_open` (the away card), never both in one scope,
+/// and both are gated by T3. No other chord reaches the two, and no other stage scope gives
+/// plain `Enter` an action: with no object and in a locked pane it does nothing.
+#[test]
+fn enter_on_the_stage_is_answer_enter_or_away_open() {
+    let enter = k("enter");
+    let mut seen = BTreeSet::new();
+    for scope in Scope::all() {
+        let Some(kind) = scope.object_kind() else {
+            continue;
+        };
+        // Over every table of the scope, not only the winning one: one action at most.
+        let bound: BTreeSet<&str> = (scope.layers().iter().flatten())
+            .filter(|b| b.chord == enter)
+            .map(|b| name(b.action))
+            .collect();
+        assert!(bound.len() <= 1, "{}: Enter is {bound:?}", scope.name());
+        let want = match kind {
+            ObjectKind::HostedAskYesNo | ObjectKind::HostedAskNumbered => Some("answer_enter"),
+            ObjectKind::WatchedAsk => Some("away_open"),
+            _ => None,
+        };
+        let got = scope.resolve(&enter);
+        assert_eq!(got.map(|a| a.name), want, "{}", scope.name());
+        if let Some(a) = got {
+            assert!(a.first_key, "{}: {} is not T3-gated", scope.name(), a.name);
+            seen.insert(a.name);
+        }
+    }
+    assert_eq!(seen, BTreeSet::from(["answer_enter", "away_open"]));
+    for scope in [Scope::Normal, Scope::Locked] {
+        assert!(scope.resolve(&enter).is_none(), "{}", scope.name());
+    }
+    // The two actions have no other key and no other scope.
+    for (scope, b) in keys::all_bindings() {
+        if b.action.is_some_and(|a| seen.contains(a.name)) {
+            assert_eq!(b.chord, enter, "{}: {}", scope.name(), text(&b.chord));
+            assert!(scope.object_kind().is_some(), "{}", scope.name());
+        }
+    }
+    // Only the first has an outside effect (§14.2 a): it is the answer path of §10.
+    let send = keys::action("answer_enter").unwrap();
+    assert!(send.is_outside() && send.way == Some(keys::Way::AnswerPath));
+    assert!(!keys::action("away_open").unwrap().is_outside());
+    // The keys that draw the selection are first keys too, and send nothing.
+    let select = keys::action("answer_select").unwrap();
+    assert!(select.first_key && !select.is_outside());
+}

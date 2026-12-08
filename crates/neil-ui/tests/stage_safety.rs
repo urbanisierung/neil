@@ -7,8 +7,9 @@
 //!   open text field (`textfield::edit_key`) -> a view's field (`views::edit_key`) ->
 //!   terminal focus (the key is the PTY's, logged in `Harness::pty`) ->
 //!   `Keymap::resolve_meta` -> `reduce`.
-//! - `Layout::Stage`: `StageReducer`. Phase 5 puts the real reducer behind it; until then
-//!   the stub emits nothing and stage tests are `#[ignore = "phase 5: stage reducer"]`.
+//! - `Layout::Stage`: `StageReducer`, which is `RealStage`: the stage reducer
+//!   `neil_ui::stage::event`. Task 5.1 wrote the phase-5 tests against it before the
+//!   reducer does anything, so they are red until tasks 5.2 to 5.5.
 //!
 //! The clock is the harness's (`now_ms`; `Key::Advance` moves it). No sleep, no wall clock.
 //! In classic the clock also runs the answer hold of the window's loop (`model::hold_step`).
@@ -252,7 +253,42 @@ pub trait StageReducer {
     -> Vec<Cmd>;
 }
 
-/// Phase 2 stub: there is no stage reducer yet. It changes nothing and emits nothing.
+/// The stage reducer of `neil-ui` behind the seam: every event goes to
+/// `neil_ui::stage::event` as it came, with the harness clock.
+pub struct RealStage;
+
+impl StageReducer for RealStage {
+    fn event(&mut self, st: &mut UiState, ev: StageEvent, ctx: &ReduceCtx, now: i64) -> Vec<Cmd> {
+        use neil_ui::stage::{Click as C, Input};
+        let click;
+        let ev = match ev {
+            StageEvent::Key {
+                chord,
+                typed,
+                repeat,
+            } => Input::Key {
+                chord,
+                typed,
+                repeat,
+            },
+            StageEvent::FocusGain => Input::FocusGain,
+            StageEvent::FocusLoss => Input::FocusLoss,
+            StageEvent::Click(c) => {
+                click = match c {
+                    Click::Row(id) => C::Row(id.clone()),
+                    Click::Terminal => C::Terminal,
+                };
+                Input::Click(&click)
+            }
+            StageEvent::Delivered(id) => Input::Delivered(id),
+            StageEvent::Tick => Input::Tick,
+        };
+        neil_ui::stage::event(st, ev, ctx, now)
+    }
+}
+
+/// A reducer that changes nothing and emits nothing (the phase-2 stub; a test may put it
+/// into `Harness::stage`).
 pub struct NoStageReducer;
 
 impl StageReducer for NoStageReducer {
@@ -334,7 +370,10 @@ impl Harness {
             cmds: vec![],
             steps: vec![],
             pty: vec![],
-            stage: Box::new(NoStageReducer),
+            stage: match layout {
+                Layout::Stage => Box::new(RealStage),
+                Layout::Classic => Box::new(NoStageReducer),
+            },
             index,
             hold: (0, 0),
             fx,
@@ -1015,8 +1054,10 @@ fn random_streams_are_reproducible_and_classified() {
     assert_eq!(h.steps.last().unwrap().cmds.1, h.cmds.len());
 }
 
+/// Amended in task 5.1: the stream had the live `y` directly after the dropped one. A key
+/// dropped in a hold is a text event for T3 (§10), so that `y` would lock; `Esc` (a
+/// non-text key) is now between them.
 #[test]
-#[ignore = "phase 5: stage reducer"]
 fn stage_layout_runs_through_the_stage_reducer() {
     let fx = fixture_f();
     let id = fx.views[fx.queue()[2].index].facts.id.clone();
@@ -1025,6 +1066,7 @@ fn stage_layout_runs_through_the_stage_reducer() {
         Key::FocusGain,
         key("y"), // inside the 0.8 s hold after a focus gain: dropped
         Key::Advance(800),
+        key("Esc"),
         key("y"),
         key("Enter"),
     ];
@@ -1739,11 +1781,15 @@ const ANSWER_KEYS: &[&str] = &["y", "n", "1", "2", "3", "4", "5", "6", "7", "8",
 /// Keys with text that never count as text before an answer key (§14.1).
 const SAFE_KEYS: &[&str] = &["[", "]", ",", ".", "/", "?"];
 
-/// Whether event `k` is surely a text event for T3: a key that types a character, or
-/// `Enter`, with no chord modifier. A click, a chord and a non-text key are not; `Tab` and
-/// `Backspace` are left to the reducer (this check is a necessary condition only).
+/// Whether event `k` is surely a text event for T3: a key that types a character, with no
+/// chord modifier. A click, a chord and a non-text key are not; `Tab` and `Backspace` are
+/// left to the reducer (this check is a necessary condition only).
+///
+/// Amended in task 5.1: `Enter` counted as text here. It is a non-text key (§1), and §19.1
+/// says so for this very case (S2: "`y` after `Enter` is a first key"), so `Enter` `y`
+/// `Enter` is the answer path.
 fn is_text(k: &Key) -> bool {
-    let edits = |p: &Press| matches!(p.name.as_str(), "Escape" | "Tab" | "Backspace");
+    let edits = |p: &Press| matches!(p.name.as_str(), "Escape" | "Tab" | "Backspace" | "Enter");
     match k {
         Key::Press(p) => !p.ctrl && !p.alt && p.typed().is_some() && !edits(p),
         _ => false,
@@ -1992,7 +2038,6 @@ fn fuzz_no_outside_effect_without_own_key_and_commit() {
 /// the words `Space` `.` `Enter`, 9.1 the menu and the find field, 10.1 the lens scopes
 /// and the `.` list, 14.1 pull request, run and config.
 #[test]
-#[ignore = "phase 5: stage reducer"]
 fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
     let scopes = || runs(SESSION_SCOPES.iter().copied());
     for (sc, f2) in scopes() {
@@ -2120,7 +2165,6 @@ fn answers_leave_only_from_a_stage_session_item() {
 /// must still send nothing when phases 9 and 10 build them; the strip, the band, a notice
 /// and a peek take pointer events the harness gets with them (phases 7, 10, 12).
 #[test]
-#[ignore = "phase 5: stage reducer"]
 fn answers_leave_only_from_a_stage_session_item_stage() {
     for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
         let id = fid(sc.session().unwrap());
@@ -2215,7 +2259,6 @@ fn enter_never_sends_without_a_drawn_selection() {
 }
 
 #[test]
-#[ignore = "phase 5: stage reducer"]
 fn enter_never_sends_without_a_drawn_selection_stage() {
     let sent = |sc: Scope, stream: &[Key]| {
         let mut h = sc.start(Layout::Stage, false);
@@ -2288,7 +2331,6 @@ fn digits_only_select() {
 /// I5 on the stage. `Enter` there only sends a drawn selection or opens the page of an
 /// away card.
 #[test]
-#[ignore = "phase 5: stage reducer"]
 fn digits_only_select_stage() {
     let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
     for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
@@ -2377,7 +2419,6 @@ fn app_driven_change_holds_for_800ms() {
 /// so the first answer key after the hold needs a non-text key before it (`Esc`, which is
 /// live in the hold, like `Ctrl+Z`).
 #[test]
-#[ignore = "phase 5: stage reducer"]
 fn app_driven_change_holds_for_800ms_stage() {
     let run_to = |wait: i64, then: &str| {
         let mut h = Harness::new(Layout::Stage, hosted_asks());
@@ -3382,6 +3423,781 @@ fn age_text_is_at_most_10s_behind_and_never_per_frame() {
             "OffsetDateTime::now",
         ] {
             assert!(!code.contains(pat), "stage/{name} reads the clock: {pat}");
+        }
+    }
+}
+
+// =======================================================================================
+// Task 5.1: the input rules of §10 on the stage reducer (I3, I4, I6 focus, I18, F1 to F5)
+// =======================================================================================
+//
+// Written before the reducer (red until tasks 5.2 to 5.5). Readings, where §10 leaves room:
+// - `Enter` is a non-text key for T3 (§1; §19.1, S2): `Enter` `y` `Enter` sends.
+// - R1 "another answer key replaces it" has no key stream: the second answer key follows a
+//   text key, so T3 locks (`21⏎` in §14.1). With a safe key between, the first selection
+//   is cleared before the second is drawn.
+// - A click and a repeat event clear a selection like a key; time does not.
+// - A safe key dropped in a hold is a text key that was dropped: text for T3.
+// - `o` on a hosted session opens its pull request page (classic `o`).
+
+use neil_ui::stage::{Advance, AnswerKey, ObjectRef, PaneInput, StageKind};
+
+/// A stream in words: keys as in [`keys`]; `y*` is a repeat event of `y`; `+800` moves the
+/// clock; `blur` and `focus` are the window's; `click` is a click on the row of the hosted
+/// yes / no ask.
+fn evs(s: &str) -> Vec<Key> {
+    let one = |t: &str| match t {
+        "blur" => Key::FocusLoss,
+        "focus" => Key::FocusGain,
+        "click" => Key::Click(Click::Row(fid(ASK_YES_NO))),
+        t => match (t.strip_prefix('+').map(str::parse), t.strip_suffix('*')) {
+            (Some(Ok(ms)), _) => Key::Advance(ms),
+            (_, Some(k)) if !k.is_empty() => repeat(k),
+            _ => key(t),
+        },
+    };
+    s.split_whitespace().map(one).collect()
+}
+
+/// The harness on the stage layout, on F, with the scope's item on the stage.
+fn stage(sc: Scope) -> Harness {
+    sc.start(Layout::Stage, false)
+}
+
+/// The same after `stream`.
+fn staged(sc: Scope, stream: &str) -> Harness {
+    let mut h = stage(sc);
+    h.feed(&evs(stream));
+    h
+}
+
+fn pane_input(h: &Harness) -> Option<&PaneInput> {
+    h.fx.state.stage_vm.pane().map(|p| &p.input)
+}
+
+/// The drawn selection of the pane in focus.
+fn selection(h: &Harness) -> Option<AnswerKey> {
+    pane_input(h).and_then(|i| i.selection)
+}
+
+fn locked(h: &Harness) -> bool {
+    pane_input(h).is_some_and(|i| i.locked.is_some())
+}
+
+fn confirm_open(h: &Harness) -> bool {
+    pane_input(h).is_some_and(|i| i.confirm.is_some())
+}
+
+/// The session in the pane in focus.
+fn on_stage(h: &Harness) -> Option<SessionId> {
+    match h.fx.state.stage_vm.pane().map(|p| &p.object) {
+        Some(ObjectRef::Session(id)) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+/// How many claude.ai pages were opened.
+fn opens(h: &Harness) -> usize {
+    let open = |(_, c): &&(usize, Cmd)| matches!(c, Cmd::OpenClaude { .. });
+    h.cmds.iter().filter(open).count()
+}
+
+/// The bytes of every answer sent, in order.
+fn sent_bytes(h: &Harness) -> Vec<&'static [u8]> {
+    answers(h).iter().map(|(_, _, a)| a.bytes()).collect()
+}
+
+/// The start state the tests below stand on. Each asserts it first, so a reducer that
+/// puts nothing on the stage fails here, in words.
+fn assert_on_stage(h: &Harness, i: usize) {
+    assert_eq!(
+        on_stage(h),
+        Some(fid(i)),
+        "the click on its row puts the session on the stage"
+    );
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Triage);
+    assert_eq!(pane_input(h), Some(&PaneInput::default()));
+}
+
+// ---------------------------------------------------------------------------------------
+// I3: a selection lives for one key (R1)
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn selection_lives_for_one_key() {
+    let sc = Scope::HostedYesNo;
+    let mut h = stage(sc);
+    assert_on_stage(&h, ASK_YES_NO);
+    h.press("y");
+    assert_eq!(selection(&h), Some(AnswerKey::Yes));
+    assert!(h.cmds.is_empty(), "a selection sends nothing");
+    // Time is no key: the selection stays drawn.
+    h.feed(&evs("+60000"));
+    assert_eq!(selection(&h), Some(AnswerKey::Yes));
+    // `Enter` sends it, and it is gone.
+    h.press("Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    assert_eq!(answers(&h)[0].1.session_id, fid(ASK_YES_NO));
+    assert_eq!(selection(&h), None);
+
+    // Any other key clears it: non-text keys, chords, safe keys, keys of the object, a
+    // stray key, a key that moves on, a repeat event, a click. `Enter` then sends nothing.
+    let others = [
+        "Esc",
+        "Tab",
+        "Shift+Tab",
+        "PageDown",
+        "Left",
+        "F2",
+        "Down",
+        "Shift+Up",
+        "Alt+B",
+        "Ctrl+z",
+        "[",
+        "]",
+        ",",
+        ".",
+        "/",
+        "?",
+        "t",
+        "w",
+        "e",
+        "a",
+        "s",
+        "é",
+        "Space",
+        "3",
+        "y*",
+        "n*",
+        "Enter*",
+        "click",
+    ];
+    for k in others {
+        let mut h = staged(sc, &format!("y {k}"));
+        assert_eq!(selection(&h), None, "y {k}: the selection outlived a key");
+        h.press("Enter");
+        assert!(answers(&h).is_empty(), "y {k} Enter sent {:?}", h.cmds);
+    }
+
+    // "Another answer key replaces it": directly after an answer key, the second one
+    // follows a text key, so T3 locks the pane and nothing is selected.
+    let mut h = staged(sc, "y n");
+    assert_eq!(selection(&h), None);
+    assert!(locked(&h), "y n: the second answer key follows a text key");
+    h.press("Enter");
+    assert!(answers(&h).is_empty());
+    // With a safe key between, the first selection is cleared and the second is drawn:
+    // what `Enter` sends is the last one, never the first.
+    let mut h = staged(sc, "y [");
+    assert_eq!(selection(&h), None);
+    h.press("n");
+    assert_eq!(selection(&h), Some(AnswerKey::No));
+    h.press("Enter");
+    assert_eq!(sent_bytes(&h), [Answer::No.bytes()]);
+
+    let sc = Scope::HostedNumbered;
+    let mut h = staged(sc, "1");
+    assert_eq!(selection(&h), Some(AnswerKey::Option(1)));
+    h.press("] 2");
+    assert_eq!(selection(&h), Some(AnswerKey::Option(2)));
+    h.press("Enter");
+    assert_eq!(sent_bytes(&h), [b"2"]);
+    let h = staged(sc, "1 2 Enter");
+    assert!(locked(&h) && answers(&h).is_empty(), "{:?}", h.cmds);
+}
+
+// ---------------------------------------------------------------------------------------
+// I4: the lock (T5) and a confirm (T2)
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn stray_key_locks_every_text_key_and_enter() {
+    let sc = Scope::HostedYesNo;
+    let mut h = staged(sc, "y s");
+    assert!(locked(&h), "s is no key of a hosted ask");
+    assert_eq!(selection(&h), None, "the lock clears the selection");
+    // The pane keeps what was typed, the stray key first.
+    let typed = pane_input(&h).and_then(|i| i.locked.clone()).unwrap();
+    assert_eq!(typed.first(), Some(&Press::parse("s").chord()));
+    // Every text key and `Enter` are off: answer keys, the keys of the object, safe keys.
+    h.press("Enter y Enter n a t i e f w o b [ ] , . / ? Space 1 s");
+    assert!(h.cmds.is_empty(), "a locked pane did {:?}", h.cmds);
+    assert!(locked(&h) && selection(&h).is_none() && !confirm_open(&h));
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Triage);
+    assert!(matches!(h.mode(), Mode::Normal));
+    // Time, the window and a click on the item's own row do not unlock it.
+    h.feed(&evs("+5000 blur focus +800 click"));
+    assert!(locked(&h));
+    h.press("y Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    // Only `Esc` does; it is a non-text key, so the next answer key is a first key.
+    h.press("Esc");
+    assert!(!locked(&h));
+    h.press("y Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+
+    // Chords and the pointer still work in a locked pane.
+    let mut h = staged(sc, "s");
+    assert!(locked(&h));
+    h.press("Alt+S");
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Lens, "Alt+S in a lock");
+    let mut h = staged(sc, "s");
+    h.feed(&[Key::Click(Click::Row(fid(ASK_NUMBERED)))]);
+    assert_eq!(on_stage(&h), Some(fid(ASK_NUMBERED)), "a click in a lock");
+
+    // An answer key that breaks T3 locks too: `x` closes the confirm and is used up, but
+    // it was a text key, so `y` is no first key.
+    let h = staged(sc, "a x y");
+    assert!(locked(&h) && selection(&h).is_none());
+    let h = staged(sc, "a x y Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+
+    // A key without text that the scope does not bind does nothing: no lock.
+    for k in ["Left", "Home", "F2", "Alt+9"] {
+        let h = staged(sc, k);
+        assert_on_stage(&h, ASK_YES_NO);
+        assert!(!locked(&h), "{k} locked the pane");
+    }
+
+    // On every other kind an answer key is a stray key (§6 rule 3).
+    for sc in [Scope::Stuck, Scope::Moving, Scope::AwayAsk, Scope::Review] {
+        let h = staged(sc, "y");
+        assert!(locked(&h), "{sc:?}: y");
+        assert!(h.cmds.is_empty());
+    }
+    // The away card: its `Enter` is off in the lock as well.
+    let mut h = staged(Scope::AwayAsk, "s Enter Enter");
+    assert!(locked(&h));
+    assert_eq!(opens(&h), 0);
+    h.press("Esc Enter");
+    assert_eq!(opens(&h), 1);
+}
+
+#[test]
+fn key_that_closes_a_confirm_is_used_up_and_does_not_lock() {
+    let sc = Scope::HostedYesNo;
+    let mut h = stage(sc);
+    assert_on_stage(&h, ASK_YES_NO);
+    h.press("a");
+    assert!(confirm_open(&h), "a opens the archive confirm");
+    assert!(h.cmds.is_empty());
+    // Every key but `Ctrl+Enter` closes it. The key does nothing else: no selection, no
+    // lock, no move, no second confirm, no command.
+    let closers = [
+        "y",
+        "n",
+        "s",
+        "x",
+        "a",
+        "X",
+        "1",
+        "Space",
+        "[",
+        ",",
+        "Enter",
+        "Esc",
+        "Tab",
+        "Down",
+        "Alt+S",
+        "Shift+Down",
+    ];
+    for k in closers {
+        let h = staged(sc, &format!("a {k}"));
+        assert!(!confirm_open(&h), "a {k}: the confirm is still open");
+        assert!(!locked(&h), "a {k}: the key that closed the confirm locked");
+        assert_eq!(selection(&h), None, "a {k}");
+        assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)), "a {k}");
+        assert_eq!(h.fx.state.stage_vm.kind, StageKind::Triage, "a {k}");
+        assert!(h.cmds.is_empty(), "a {k} did {:?}", h.cmds);
+    }
+    // For T3 the key counts as the key it is (T2). A text key: the answer key after it is
+    // no first key.
+    let h = staged(sc, "a y y");
+    assert!(
+        locked(&h),
+        "the second y follows the text key that closed the confirm"
+    );
+    assert!(staged(sc, "a y Enter").cmds.is_empty(), "the y was used up");
+    assert!(staged(sc, "a s y Enter").cmds.is_empty());
+    // A non-text key and a safe key: the answer key after it is a first key.
+    for stream in [
+        "a Enter y Enter",
+        "a Esc y Enter",
+        "a [ y Enter",
+        "a s Esc y Enter",
+    ] {
+        let h = staged(sc, stream);
+        assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()], "{stream}");
+    }
+    // The away card: `Enter` closes the confirm and opens no page; a text key that closes
+    // it makes the next `Enter` break T3.
+    let h = staged(Scope::AwayAsk, "a Enter");
+    assert!(!confirm_open(&h) && !locked(&h));
+    assert_eq!(opens(&h), 0, "the Enter was used up");
+    let h = staged(Scope::AwayAsk, "a r Enter");
+    assert!(h.cmds.is_empty(), "r was used up: {:?}", h.cmds);
+    assert!(locked(&h), "Enter after a text key");
+}
+
+// ---------------------------------------------------------------------------------------
+// I18: first keys (T3, F1, F2, F4)
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn answer_key_and_away_enter_are_first_keys() {
+    let sends = |sc: Scope, stream: &str| sent_bytes(&staged(sc, stream)).len();
+    assert_on_stage(&stage(Scope::HostedYesNo), ASK_YES_NO);
+    // The whole fixtures: the hosted yes / no ask of F and of F2.
+    for fx in [fixture_f(), fixture_f2()] {
+        let mut h = Harness::new(Layout::Stage, fx);
+        h.feed(&evs("click y Enter"));
+        assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+        assert_eq!(answers(&h)[0].1.session_id, fid(ASK_YES_NO));
+    }
+    // After the start (a click), a non-text key or a safe key that opens nothing.
+    for first in [
+        "", "Esc", "Enter", "Tab", "Left", "[", "]", "click", "[ ]", "s Esc",
+    ] {
+        for (sc, pick) in [(Scope::HostedYesNo, "n"), (Scope::HostedNumbered, "3")] {
+            // `click` is the row of the yes / no ask.
+            if first == "click" && sc != Scope::HostedYesNo {
+                continue;
+            }
+            let stream = format!("{first} {pick} Enter");
+            assert_eq!(sends(sc, &stream), 1, "{sc:?}: {stream}");
+        }
+    }
+    assert_eq!(
+        sent_bytes(&staged(Scope::HostedNumbered, "3 Enter")),
+        [b"3"]
+    );
+    // After a text key: a stray key, an answer key, a key the confirm used up, a digit on
+    // a yes / no ask. The pane locks and nothing is sent, whatever follows but `Esc`.
+    for first in ["s", "y", "n", "a x", "a y", "1", "Space", "é"] {
+        let stream = format!("{first} y Enter y Enter [ y Enter");
+        let h = staged(Scope::HostedYesNo, &stream);
+        assert!(h.cmds.is_empty(), "{stream}: {:?}", h.cmds);
+        assert!(locked(&h), "{stream}");
+    }
+    assert_eq!(sends(Scope::HostedNumbered, "1 2 Enter"), 0);
+    // A digit beyond the options selects nothing.
+    let h = staged(Scope::HostedNumbered, "9");
+    assert_eq!(selection(&h), None);
+    assert_eq!(sends(Scope::HostedNumbered, "9 Enter"), 0);
+    // Never inside a hold.
+    assert_eq!(sends(Scope::HostedYesNo, "blur focus y Enter"), 0);
+    assert_eq!(sends(Scope::HostedYesNo, "blur focus +799 Esc y Enter"), 0);
+
+    // The away card's `Enter`: the same rule. It opens the page once; then it is off.
+    let h = stage(Scope::AwayAsk);
+    assert_on_stage(&h, ASK_AWAY);
+    for (stream, want) in [
+        ("Enter", 1),
+        ("Esc Enter", 1),
+        ("[ Enter", 1),
+        ("] [ Enter", 1),
+        ("Left Enter", 1),
+        ("Enter Enter Enter", 1),
+        // `r` is a key of the card (check now), and a text key.
+        ("r Enter", 0),
+        ("s Enter", 0),
+        ("y Enter", 0),
+        ("Space Enter", 0),
+        ("a x Enter", 0),
+        ("Enter* Enter*", 0),
+        ("blur focus Enter", 0),
+        ("blur focus +799 Enter", 0),
+    ] {
+        let h = staged(Scope::AwayAsk, stream);
+        assert_eq!(opens(&h), want, "away card: {stream}: {:?}", h.cmds);
+        assert!(answers(&h).is_empty());
+        if want == 0 && !stream.contains("focus") && !stream.contains('*') {
+            assert!(locked(&h), "away card: {stream} breaks T3");
+        }
+    }
+}
+
+/// F1: a focus gain is no event for T3; the event before stays what it was. F2: when
+/// Neil's own act took the focus away, the gain counts as a non-text event. Here the act
+/// is `o` on a hosted ask with a pull request (it opens the page): the other two acts of
+/// F2 (`Enter` on the away card, `Alt+Enter`) are non-text keys themselves.
+#[test]
+fn focus_gain_arms_only_after_neils_own_hand_off() {
+    let sc = Scope::HostedYesNo;
+    assert_on_stage(&stage(sc), ASK_YES_NO);
+    // F1, the event before was a non-text key: after the hold the answer key acts.
+    let h = staged(sc, "blur focus +800 y Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    // F1, the event before was a text key (`x` closed the confirm): the focus gain does
+    // not arm the answer key, however long the person was away.
+    let h = staged(sc, "a x blur +60000 focus +800 y");
+    assert!(locked(&h), "a focus gain armed an answer key");
+    let h = staged(sc, "a x blur focus +800 y Enter Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+
+    // F2. The hosted ask gets a pull request, so `o` has a page to open.
+    let with_pr = |stream: &str| {
+        let mut h = stage(sc);
+        let i = (h.fx.views.iter())
+            .position(|v| v.facts.id == fid(ASK_YES_NO))
+            .unwrap();
+        h.fx.views[i].prs = vec![neil_board::PrView {
+            repo: "acme/api".into(),
+            number: 7,
+            light: neil_core::Light::Blue,
+            stage: String::new(),
+        }];
+        h.feed(&evs(stream));
+        h
+    };
+    let h = with_pr("o");
+    assert!(
+        h.cmds.iter().any(|(_, c)| matches!(c, Cmd::OpenPr(_))),
+        "o opens the pull request page: {:?}",
+        h.cmds
+    );
+    assert!(!locked(&h));
+    // With the focus still here, `o` was a text key.
+    let h = with_pr("o y");
+    assert!(locked(&h), "y directly after o");
+    assert!(answers(&with_pr("o y Enter")).is_empty());
+    // The page took the focus; the gain is a non-text event. The hold still applies.
+    assert!(answers(&with_pr("o blur focus y Enter")).is_empty());
+    let h = with_pr("o blur focus +800 y Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    assert!(
+        h.cmds
+            .iter()
+            .filter(|(_, c)| effect_class(c) == Effect::Answer)
+            .count()
+            == 1
+    );
+    // Only the gain that follows the hand-off: a text key after it is a text key again.
+    let h = with_pr("o blur focus +800 a x blur focus +800 y");
+    assert!(locked(&h));
+}
+
+/// F4: a click inside Neil is a non-text event for T3.
+#[test]
+fn click_is_a_non_text_event() {
+    let sc = Scope::HostedYesNo;
+    assert_on_stage(&stage(sc), ASK_YES_NO);
+    // After a text key the answer key locks; with a click between it selects.
+    assert!(locked(&staged(sc, "a x y")));
+    let mut h = staged(sc, "a x click y");
+    assert!(!locked(&h));
+    assert_eq!(selection(&h), Some(AnswerKey::Yes));
+    h.press("Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    // A text key after the click is a text key again.
+    assert!(locked(&staged(sc, "click a x y")));
+    // A click on another row puts that session on the stage; its answer key is a first
+    // key (the click was the person's act: no hold).
+    let mut h = staged(sc, "a x");
+    h.feed(&[Key::Click(Click::Row(fid(ASK_NUMBERED)))])
+        .press("2 Enter");
+    assert_eq!(sent_bytes(&h), [b"2"]);
+    assert_eq!(answers(&h)[0].1.session_id, fid(ASK_NUMBERED));
+    // The away card.
+    assert_eq!(opens(&staged(Scope::AwayAsk, "a x Enter")), 0);
+    let mut h = staged(Scope::AwayAsk, "a x");
+    h.feed(&[Key::Click(Click::Row(fid(ASK_AWAY)))])
+        .press("Enter");
+    assert_eq!(opens(&h), 1);
+}
+
+// ---------------------------------------------------------------------------------------
+// I6 (focus): the hold after a focus gain (F3)
+// ---------------------------------------------------------------------------------------
+
+#[test]
+fn focus_gain_holds_and_restarts() {
+    let sc = Scope::HostedYesNo;
+    assert_on_stage(&stage(sc), ASK_YES_NO);
+    // Text keys and `Enter` are dropped for 0.8 s: nothing is drawn, nothing locks,
+    // nothing is queued.
+    let mut h = staged(sc, "blur focus y");
+    assert_eq!(selection(&h), None, "a key drew a selection in the hold");
+    h.press("Enter s a t");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert!(!locked(&h) && !confirm_open(&h), "a dropped key acted");
+    h.feed(&evs("+800 Enter"));
+    assert!(h.cmds.is_empty(), "a dropped key was queued: {:?}", h.cmds);
+    // The hold ends at 800 ms.
+    assert_eq!(selection(&staged(sc, "blur focus +799 y")), None);
+    assert_eq!(
+        selection(&staged(sc, "blur focus +800 y")),
+        Some(AnswerKey::Yes)
+    );
+    // A focus loss alone holds nothing.
+    assert_eq!(selection(&staged(sc, "blur y")), Some(AnswerKey::Yes));
+
+    // A dropped key restarts it: the `y` at 500 ms makes it run to 1300 ms. (`Esc` is
+    // live, and it makes the `y` after it a first key; that `y` is still dropped.)
+    let mut h = staged(sc, "blur focus +500 y +799 Esc y");
+    assert_eq!(
+        selection(&h),
+        None,
+        "the dropped key did not restart the hold"
+    );
+    // That `y` was dropped at 1299 ms and restarted it again.
+    h.feed(&evs("+799 Esc y"));
+    assert_eq!(selection(&h), None);
+    h.feed(&evs("+800 Esc y"));
+    assert_eq!(selection(&h), Some(AnswerKey::Yes));
+    h.press("Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    // A key that is not held does not restart it.
+    let h = staged(sc, "blur focus +500 Esc Left +300 y");
+    assert_eq!(selection(&h), Some(AnswerKey::Yes));
+
+    // `Esc`, chords and the pointer are not held.
+    let mut h = staged(sc, "s");
+    assert!(locked(&h));
+    h.feed(&evs("blur focus Esc"));
+    assert!(!locked(&h), "Esc is live in the hold");
+    let h = staged(sc, "blur focus Alt+S");
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Lens, "a chord is live");
+    let mut h = staged(sc, "blur focus");
+    h.feed(&[Key::Click(Click::Row(fid(ASK_NUMBERED)))]);
+    assert_eq!(on_stage(&h), Some(fid(ASK_NUMBERED)), "a click is live");
+    // The away card's `Enter` is held like an answer key.
+    assert_eq!(opens(&staged(Scope::AwayAsk, "blur focus Enter +800")), 0);
+    assert_eq!(opens(&staged(Scope::AwayAsk, "blur focus +800 Enter")), 1);
+}
+
+/// T3, last sentence: a key dropped in a hold counts as a text event unless it is a
+/// non-text key. The only non-text key a hold drops is `Enter`.
+#[test]
+fn key_dropped_in_a_hold_counts_as_text_unless_non_text() {
+    let sc = Scope::HostedYesNo;
+    assert_on_stage(&stage(sc), ASK_YES_NO);
+    // Dropped text keys: a stray key, an answer key, a key of the object, a safe key.
+    for dropped in ["x", "y", "n", "a", "t", "Space", "["] {
+        let mut h = staged(sc, &format!("blur focus {dropped}"));
+        assert!(
+            !locked(&h) && !confirm_open(&h),
+            "{dropped} acted in the hold"
+        );
+        h.feed(&evs("+800 y"));
+        assert_eq!(selection(&h), None, "{dropped}: y is no first key");
+        assert!(locked(&h), "{dropped}: y after a dropped text key locks");
+        h.press("Enter");
+        assert!(h.cmds.is_empty(), "{dropped}: {:?}", h.cmds);
+        // `Esc` is the way out, as for any lock.
+        h.press("Esc y Enter");
+        assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()], "{dropped}");
+    }
+    // A dropped `Enter` is a non-text key: the answer key after the hold is a first key.
+    let h = staged(sc, "blur focus Enter +800 y Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    // The last dropped key counts.
+    let h = staged(sc, "blur focus Enter x +800 y");
+    assert!(locked(&h));
+    let h = staged(sc, "blur focus x Enter +800 y");
+    assert_eq!(selection(&h), Some(AnswerKey::Yes));
+    // The away card.
+    let h = staged(Scope::AwayAsk, "blur focus x +800 Enter");
+    assert!(locked(&h));
+    assert_eq!(opens(&h), 0);
+}
+
+// ---------------------------------------------------------------------------------------
+// F5: a held key
+// ---------------------------------------------------------------------------------------
+
+/// A repeat event of `y`, `n`, a digit or `Enter` never acts: it selects nothing, sends
+/// nothing, opens nothing. Reading: like any other key it clears a drawn selection (R1)
+/// and counts as its class for T3; it does not lock. Movement repeats: on the stage that
+/// is paging (`PgUp`, `PgDn`); `Down` (next item) and the queue-order keys act once per
+/// key-down. The lens's list movement comes with the lens (phase 10).
+#[test]
+fn held_key_never_answers_and_movement_repeats() {
+    let sc = Scope::HostedYesNo;
+    assert_on_stage(&stage(sc), ASK_YES_NO);
+    for stream in [
+        "y*",
+        "y* y* y*",
+        "n* Enter",
+        "Enter* Enter*",
+        "y Enter*",
+        "y Enter* Enter* Enter",
+        "y y* Enter",
+        "y* Enter* y* Enter*",
+        "Esc y* Enter",
+    ] {
+        let h = staged(sc, stream);
+        assert!(h.cmds.is_empty(), "{stream}: {:?}", h.cmds);
+        assert_eq!(selection(&h), None, "{stream}");
+        assert!(!locked(&h), "{stream}: a repeat event locked");
+    }
+    for stream in [
+        "2*",
+        "2* 2* Enter",
+        "2 2* Enter",
+        "2 Enter*",
+        "2 Enter* Enter",
+    ] {
+        let h = staged(Scope::HostedNumbered, stream);
+        assert!(h.cmds.is_empty(), "{stream}: {:?}", h.cmds);
+        assert_eq!(selection(&h), None, "{stream}");
+    }
+    // A held `y`, then a held `Enter` (§14.1): the repeats cleared the selection.
+    let mut h = stage(sc);
+    h.feed(&held_keys());
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    // One key-down each is the answer path, whatever was held before.
+    let h = staged(sc, "y* Enter* Esc y Enter Enter* Enter*");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    // A repeat event counts as its class for T3: text.
+    assert!(locked(&staged(sc, "y* y")));
+    // The away card: a held `Enter` opens no page.
+    assert_eq!(opens(&staged(Scope::AwayAsk, "Enter* Enter* Enter*")), 0);
+    assert_eq!(opens(&staged(Scope::AwayAsk, "Enter Enter* Enter*")), 1);
+
+    // `Down` moves on once per key-down.
+    let mut h = stage(sc);
+    h.press("Down");
+    let next = on_stage(&h);
+    assert!(
+        next.is_some() && next != Some(fid(ASK_YES_NO)),
+        "Down: next item"
+    );
+    h.feed(&evs("Down* Down* Down*"));
+    assert_eq!(on_stage(&h), next, "a held Down moved on");
+    // What may repeat is in the registry, and the reducer reads it from there.
+    use neil_ui::stage::keys::{ObjectKind, Scope as KeyScope};
+    let scope = KeyScope::Object(ObjectKind::HostedAskYesNo);
+    let repeats = |k: &str| scope.resolve(&Press::parse(k).chord()).map(|a| a.repeats());
+    assert_eq!(repeats("PageDown"), Some(true));
+    assert_eq!(repeats("PageUp"), Some(true));
+    for k in [
+        "y",
+        "n",
+        "Enter",
+        "Down",
+        "Shift+Down",
+        "Shift+Up",
+        "Shift+Right",
+        "a",
+    ] {
+        assert_eq!(repeats(k), Some(false), "{k}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// T3: after a send, on that item, in every `ui.advance` mode
+// ---------------------------------------------------------------------------------------
+
+/// Answer keys and `Enter` are off on an item an answer was sent to, until the item
+/// leaves: before the delivery in every mode, and after it where the stage does not move
+/// (`key`, `off`). The mode is `UiState::stage_vm.advance`.
+#[test]
+fn answer_keys_are_off_after_a_send_in_every_advance_mode() {
+    let again = "Esc y Enter Esc n Enter Enter [ y Enter";
+    for mode in [Advance::Auto, Advance::Key, Advance::Off] {
+        let mut fx = hosted_asks();
+        fx.state.stage_vm.advance = mode;
+        let mut h = Harness::new(Layout::Stage, fx);
+        h.feed(&evs("click"));
+        assert_on_stage(&h, ASK_YES_NO);
+        // A delivery of nothing that was sent moves nothing and holds nothing.
+        h.feed(&[Key::Delivered(fid(ASK_NUMBERED))]);
+        assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)), "{mode:?}");
+        h.press("y Enter");
+        assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()], "{mode:?}");
+        // Sent, not delivered: the stage has not moved, and the item takes no answer.
+        assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)), "{mode:?}");
+        for part in [again, "+5000", again] {
+            h.feed(&evs(part));
+            assert_eq!(answers(&h).len(), 1, "{mode:?}: answered twice");
+            assert_eq!(
+                selection(&h),
+                None,
+                "{mode:?}: a sent item drew a selection"
+            );
+        }
+        h.feed(&[Key::Delivered(fid(ASK_YES_NO))]);
+        if mode == Advance::Auto {
+            assert_eq!(
+                on_stage(&h),
+                Some(fid(ASK_NUMBERED)),
+                "auto: advance on delivery"
+            );
+            // The next item is answered by its own keys, after the hold.
+            h.feed(&evs("+800 1 Enter"));
+            assert_eq!(sent_bytes(&h), [Answer::Yes.bytes(), b"1"]);
+            assert_eq!(answers(&h)[1].1.session_id, fid(ASK_NUMBERED));
+            continue;
+        }
+        // `key` and `off`: delivered, and nothing moves. The item is still off.
+        for part in ["", "+800", again, "+60000", again] {
+            h.feed(&evs(part));
+            assert_eq!(
+                on_stage(&h),
+                Some(fid(ASK_YES_NO)),
+                "{mode:?}: the stage moved"
+            );
+            assert_eq!(answers(&h).len(), 1, "{mode:?}: answered twice");
+            assert_eq!(selection(&h), None, "{mode:?}");
+        }
+        // `Down` is the person's key: the next item, with its own answer keys, no hold.
+        // (`Esc` first: the test does not say whether an answer key that is off locks.)
+        h.press("Esc Down");
+        assert_eq!(on_stage(&h), Some(fid(ASK_NUMBERED)), "{mode:?}: Down");
+        h.press("1 Enter");
+        assert_eq!(sent_bytes(&h), [Answer::Yes.bytes(), b"1"], "{mode:?}");
+        assert_eq!(answers(&h)[1].1.session_id, fid(ASK_NUMBERED));
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// §12: `Shift` + arrow is queue order, and no text key is
+// ---------------------------------------------------------------------------------------
+
+/// The queue-order acts (snooze, pin, mute) come from `Shift+Down`, `Shift+Up` and
+/// `Shift+Right`, once per key-down, and from no stream of text keys and `Enter`.
+#[test]
+fn shift_arrows_never_come_from_a_text_stream() {
+    let sc = Scope::HostedYesNo;
+    assert_on_stage(&stage(sc), ASK_YES_NO);
+    // The acts exist (so the rest is not empty), and a held key acts once.
+    for (k, want) in [
+        ("Shift+Down", OverlayEdit::Snooze(Some(3600))),
+        ("Shift+Up", OverlayEdit::Pin(true)),
+        ("Shift+Right", OverlayEdit::Mute(true)),
+    ] {
+        let mut h = staged(sc, k);
+        let got: Vec<&Cmd> = h.cmds.iter().map(|(_, c)| c).collect();
+        assert!(
+            matches!(got[..], [Cmd::Overlay { id, edit }] if *id == fid(ASK_YES_NO) && *edit == want),
+            "{k}: {got:?}"
+        );
+        h.feed(&[repeat(k), repeat(k), repeat(k)]);
+        assert_eq!(h.cmds.len(), 1, "a held {k} acted again: {:?}", h.cmds);
+    }
+    // No text stream reaches them: the words of §14.1, the capitals of the arrows' names
+    // and of the `Shift` letters, and random text.
+    let order = |h: &Harness| {
+        let chord = |(_, c): &&(usize, Cmd)| effect_class(c) == Effect::AllowedChordStream;
+        let st = &h.fx.state.stage;
+        h.cmds.iter().filter(chord).count() + st.skipped.len() + st.put_off.len()
+    };
+    let mut streams: Vec<Vec<Key>> = WORDS.iter().map(|(w, _)| flat(&[text(w)])).collect();
+    for w in [
+        "DUR", "D", "U", "R", "Down\n", "Up\n", "Right\n", "AMRXDS", "OPJKGF", "zzz",
+    ] {
+        streams.push(flat(&[text(w)]));
+    }
+    for seed in 0..FUZZ_SEEDS {
+        streams.push(Stream::Text.random(&mut Rng::new(900 + seed), FUZZ_LEN));
+    }
+    for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
+        for s in &streams {
+            let mut h = sc.start(Layout::Stage, f2);
+            h.feed(s);
+            assert_eq!(order(&h), 0, "{sc:?}: {} did {:?}", show(s), h.cmds);
         }
     }
 }
