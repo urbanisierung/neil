@@ -294,24 +294,24 @@ impl Host for WfHost {
     }
 
     async fn gh_write(&self, w: GhWrite) -> Result<String, String> {
-        let (op, shape, verify, expect) = match &w {
+        let op = match &w {
             GhWrite::Comment { pr, body } => {
                 let p = Self::pr(pr)?;
                 self.permitted(&p, GhAction::Comment)?;
                 let snap = self.gh.snapshot(&p).await.map_err(|e| e.to_string())?;
                 let body = Body::new(body).map_err(|e| e.to_string())?;
-                (
-                    "wf:comment",
-                    Shape::GhPrComment {
+                WriteOp {
+                    name: "wf:comment".into(),
+                    shape: Shape::GhPrComment {
                         repo: p.repo.clone(),
                         number: p.number,
                         body: body.clone(),
                     },
-                    Verify::GhPrLastCommentMatches {
+                    verify: Verify::GhPrLastCommentMatches {
                         sha256: body_sha256(body.as_str()),
                     },
-                    Precondition::CommentCount(snap.comments),
-                )
+                    expect: Precondition::CommentCount(snap.comments),
+                }
             }
             GhWrite::Approve { pr } => {
                 let p = Self::pr(pr)?;
@@ -348,27 +348,17 @@ impl Host for WfHost {
             GhWrite::AutoMerge { pr } => {
                 let p = Self::pr(pr)?;
                 self.permitted(&p, GhAction::EnableAutoMerge)?;
-                // Bound to the head commit read now; no valid head ⇒ no write.
+                // Bound to the head commit read now; no valid head ⇒ no write. The op
+                // carries the approved-and-green gate (SA-10).
                 let snap = self.gh.snapshot(&p).await.map_err(|e| e.to_string())?;
-                let head = neil_runner::shape::CommitSha::new(&snap.head_sha)
-                    .map_err(|e| e.to_string())?;
-                (
-                    "wf:auto_merge",
-                    Shape::GhPrAutoMerge {
-                        repo: p.repo.clone(),
-                        number: p.number,
-                        head,
-                    },
-                    Verify::GhPrAutoMergeEnabled,
-                    Precondition::AutoMergeOff,
-                )
+                let cfg = self.orch.cfg();
+                let repo = cfg
+                    .repos
+                    .iter()
+                    .find(|r| r.slug == p.repo)
+                    .ok_or(format!("{} is not a configured repository", p.repo))?;
+                neil_github::auto_merge_op(repo, &p, &snap.head_sha, "wf:auto_merge")?
             }
-        };
-        let op = WriteOp {
-            name: op.into(),
-            shape,
-            verify,
-            expect,
         };
         match self.gh.runner().write(op, &self.history).await {
             WriteOutcome::Verified => Ok("verified".into()),

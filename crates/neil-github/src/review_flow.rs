@@ -119,6 +119,39 @@ fn unsure(st: &Option<WriteState>) -> bool {
     )
 }
 
+/// The one way to build an auto-merge write (review flow, PR view, workflow `gh` step):
+/// repo policy, a valid head commit to bind to, and the approved-and-green precondition
+/// (SA-10) with the repo's `auto_merge_without_review` opt-out. The writer refuses an
+/// auto-merge op with any other precondition.
+pub fn auto_merge_op(
+    repo: &Repo,
+    pr: &PrRef,
+    head: &str,
+    name: &str,
+) -> Result<WriteOp, &'static str> {
+    if pr.repo != repo.slug || !permits_repo(repo, GhAction::EnableAutoMerge) {
+        return Err("policy does not allow auto-merge");
+    }
+    // Bound to the head commit the decision was made on: a push after it makes GitHub
+    // refuse the write. No valid head ⇒ no write.
+    let head = CommitSha::new(head).map_err(|_| "no valid head commit")?;
+    Ok(WriteOp {
+        name: name.into(),
+        shape: Shape::GhPrAutoMerge {
+            repo: pr.repo.clone(),
+            number: pr.number,
+            head,
+        },
+        verify: Verify::GhPrAutoMergeEnabled,
+        expect: Precondition::ApprovedAndGreen {
+            without_review: repo
+                .review_flow
+                .as_ref()
+                .is_some_and(|f| f.auto_merge_without_review),
+        },
+    })
+}
+
 pub async fn advance<E: Exec>(
     c: &GhClient<E>,
     repo: &Repo,
@@ -216,37 +249,26 @@ pub async fn advance<E: Exec>(
             }
         }
         ReviewStep::EnableAutoMerge => {
-            if !permits_repo(repo, GhAction::EnableAutoMerge) {
-                return denied("policy");
-            }
-            // Fail closed: only an approved PR with all checks green (SA-10). The per-repo
-            // `auto_merge_without_review` opt-out skips the approval test only.
-            if !flow.auto_merge_without_review && !snap.approved {
-                return denied("auto-merge needs an approving review");
-            }
-            if snap.checks != "success" {
-                return denied("auto-merge needs all checks green");
-            }
-            // Bind auto-merge to the head commit this decision was made on: a push after
-            // the snapshot makes GitHub refuse it. No valid head ⇒ no write.
-            let Ok(head) = CommitSha::new(&snap.head_sha) else {
-                return denied("PR snapshot has no valid head commit");
-            };
-            let op = WriteOp {
-                name: step.op(),
-                shape: Shape::GhPrAutoMerge {
-                    repo: pr.repo.clone(),
-                    number: pr.number,
-                    head,
-                },
-                verify: Verify::GhPrAutoMergeEnabled,
-                expect: Precondition::AutoMergeOff,
+            let op = match auto_merge_op(repo, pr, &snap.head_sha, &step.op()) {
+                Ok(op) => op,
+                Err(why) => return denied(why),
             };
             if let Some(WriteState::Failed { reason }) = journal.last(&op.name, &op.key()) {
                 return Ok(Advance::NeedsHuman {
                     step,
                     reason: format!("earlier attempt failed: {reason}"),
                 });
+            }
+            // Nothing tried yet: show the gate's refusal (SA-10) without a journal entry, so
+            // a PR that is not approved or green yet is tried again later. The write checks
+            // the same gate again right before it runs.
+            if journal.last(&op.name, &op.key()).is_none() {
+                let without_review = flow.auto_merge_without_review;
+                match c.runner().auto_merge_blocked(pr, without_review).await {
+                    Ok(None) => {}
+                    Ok(Some(why)) => return denied(&why),
+                    Err(e) => return Err(GhError::Parse(e)),
+                }
             }
             Ok(match c.runner().write(op, journal).await {
                 WriteOutcome::NeedsHuman { reason } => Advance::NeedsHuman { step, reason },

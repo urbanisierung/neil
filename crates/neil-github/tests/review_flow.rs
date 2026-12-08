@@ -155,7 +155,9 @@ async fn advance_full_flow_auto_merge_once() {
 
     // 2. request review via compiled shape. The unapproved view above is the snapshot here;
     // queue the approved views for step 3 (snapshot, precondition, verify) behind it.
+    // snapshot, gate (shown), gate (write precondition), verify
     m.ok("gh_pr_view", &view_dec(false, true, "APPROVED"))
+        .ok("gh_pr_view", &view_dec(false, true, "APPROVED"))
         .ok("gh_pr_view", &view_dec(false, true, "APPROVED"))
         .ok("gh_pr_view", &view_dec(true, true, "APPROVED"));
     let a = advance(&c, repo, &pr, &j).await.unwrap();
@@ -247,6 +249,7 @@ async fn advance_auto_merge_unsure_never_retried() {
     review_flow::complete_step(&j, &pr, ReviewStep::SelfReview);
     let ap = view_dec(false, true, "APPROVED");
     m.ok("gh_pr_checks", PASS)
+        .ok("gh_pr_view", &ap)
         .ok("gh_pr_view", &ap)
         .ok("gh_pr_view", &ap);
     m.script("gh_pr_view", Err(RunnerError::Timeout))
@@ -423,6 +426,7 @@ async fn auto_merge_try(decision: &str, checks: &str, without_review: bool) -> (
     m.ok("gh_pr_checks", checks)
         .ok("gh_pr_view", &view_dec(false, true, decision))
         .ok("gh_pr_view", &view_dec(false, true, decision))
+        .ok("gh_pr_view", &view_dec(false, true, decision))
         .ok("gh_pr_view", &view_dec(true, true, decision))
         .ok("gh_pr_auto_merge", "");
     let a = advance(&c, repo, &pr, &j).await.unwrap();
@@ -476,5 +480,48 @@ async fn auto_merge_without_review_skips_only_approval() {
         let (a, n) = auto_merge_try("REVIEW_REQUIRED", checks, true).await;
         assert!(matches!(a, Advance::Denied { .. }), "{checks}: {a:?}");
         assert_eq!(n, 0);
+    }
+}
+
+/// Both live auto-merge paths (PR view, workflow `gh` step) and the review flow build their
+/// write with `auto_merge_op`, so each carries the approved-and-green gate (SA-10).
+#[test]
+fn auto_merge_op_always_carries_the_gate() {
+    let mut cfg = load_str(CFG).unwrap();
+    let pr = PrRef {
+        repo: cfg.repos[0].slug.clone(),
+        number: 42,
+    };
+    for without_review in [false, true] {
+        cfg.repos[0]
+            .review_flow
+            .as_mut()
+            .unwrap()
+            .auto_merge_without_review = without_review;
+        let op = review_flow::auto_merge_op(&cfg.repos[0], &pr, FIXTURE_HEAD, "x").unwrap();
+        assert_eq!(op.expect, Precondition::ApprovedAndGreen { without_review });
+        assert_eq!(op.shape.name(), "gh_pr_auto_merge");
+    }
+    assert!(review_flow::auto_merge_op(&cfg.repos[0], &pr, "abc", "x").is_err());
+    let other = PrRef {
+        repo: "acme/web".parse().unwrap(),
+        number: 1,
+    };
+    assert!(review_flow::auto_merge_op(&cfg.repos[0], &other, FIXTURE_HEAD, "x").is_err());
+    let none = load_str(&CFG.replace("keelstack", "none")).unwrap();
+    assert!(review_flow::auto_merge_op(&none.repos[0], &pr, FIXTURE_HEAD, "x").is_err());
+    // No caller builds the shape by hand.
+    for (file, src) in [
+        (
+            "hub/mod.rs",
+            include_str!("../../../apps/neil-desktop/src/hub/mod.rs"),
+        ),
+        (
+            "workflows.rs",
+            include_str!("../../../apps/neil-desktop/src/workflows.rs"),
+        ),
+    ] {
+        assert!(src.contains("auto_merge_op("), "{file}");
+        assert!(!src.contains("GhPrAutoMerge {"), "{file}");
     }
 }
