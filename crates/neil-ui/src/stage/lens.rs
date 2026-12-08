@@ -2557,8 +2557,14 @@ pub struct LensRowVm {
     /// title as given. A title row: the title of its newest session without the counter.
     pub title: String,
     /// A title row: `12 sessions`; with a filter `3 of 12 sessions` (words, not a glyph
-    /// and a number: no legend is needed).
+    /// and a number: no legend is needed; in a narrow column [`LensRowVm::x`] is drawn).
     pub times: String,
+    /// A title row, in the short cells ([`TitleCells::short`]): `× 12`, `× 3/12` with a
+    /// filter.
+    pub x: String,
+    /// A title row: its title cut to its room, ending with `…`; empty when it fits
+    /// ([`title_cells`]). [`LensRowVm::title`] stays whole for the labels.
+    pub cut: String,
     /// A parent row: `+2`, its children (drawn `▸ +2`).
     pub children: String,
     /// A title row: a count with its mark for each state present. A group head: the
@@ -2721,15 +2727,54 @@ pub struct TitleCells {
     pub moving: bool,
     pub quiet: bool,
     pub above: bool,
+    /// The count cells are short: `× 18` and a mark with its number, no word. The words
+    /// are in the head of the group and of the lens (the same marks), in the hover text
+    /// and in the screen-reader label ([`row_aria`]).
+    pub short: bool,
 }
 
-/// Set [`LensRowVm::no_cells`] on the title rows of a page.
-pub fn title_cells(columns: &mut [Vec<LensRowVm>]) {
+/// The room a title row leaves its title, in px (§9.3 "Rows"): below it the cells go
+/// short, and then the `+n in Needs you` cell goes.
+pub const TITLE_ROW_MIN: u32 = 230;
+/// A title row's fixed parts (px at 100 % zoom; `.lrow`, `.lx`, `.lsl`, `.labove`, `.lend`):
+/// padding, border and chevron; the gap between parts; the cell of `n sessions` and of
+/// `× 18`; a state cell with its word and with its number only; the `+n in Needs you` cell
+/// and the where-and-age cell.
+const TROW_BASE: u32 = 14 + 10 + 3 + 12;
+const TROW_GAP: u32 = 8;
+const TROW_X: [u32; 2] = [64, 44];
+const TROW_STATE: [u32; 2] = [58, 36];
+const TROW_ABOVE: u32 = 88;
+const TROW_END: u32 = 72;
+
+/// The room the title of a title row has in a column `col_w` px wide, with the cells
+/// that `no` leaves out and in the short form or not.
+pub fn title_room(col_w: u32, no: &TitleCells) -> u32 {
+    let k = usize::from(no.short);
+    let states = [!no.review, !no.moving, !no.quiet]
+        .into_iter()
+        .filter(|d| *d);
+    let cells = [TROW_X[k]]
+        .into_iter()
+        .chain(states.map(|_| TROW_STATE[k]))
+        .chain((!no.above).then_some(TROW_ABOVE))
+        .chain([TROW_END])
+        .collect::<Vec<_>>();
+    let fixed = TROW_BASE + cells.iter().sum::<u32>() + TROW_GAP * cells.len() as u32;
+    col_w.saturating_sub(fixed)
+}
+
+/// Set [`LensRowVm::no_cells`] on the title rows of a page of columns `col_w` px wide, and
+/// [`LensRowVm::cut`] on a title that is longer than its room. A column that leaves a
+/// title less than [`TITLE_ROW_MIN`] with the words draws the cells short; one that still
+/// leaves it less loses the `+n in Needs you` cell (the group of Needs you lists them).
+pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
     let mut no = TitleCells {
         review: true,
         moving: true,
         quiet: true,
         above: true,
+        short: false,
     };
     let titles = |r: &&mut LensRowVm| r.kind == RowKind::Title;
     for r in columns
@@ -2743,10 +2788,22 @@ pub fn title_cells(columns: &mut [Vec<LensRowVm>]) {
         no.quiet &= !has(Mark::Rest);
         no.above &= r.above.is_empty();
     }
+    no.short = title_room(col_w, &no) < TITLE_ROW_MIN;
+    if no.short && title_room(col_w, &no) < TITLE_ROW_MIN {
+        no.above = true;
+    }
+    // A title that does not fit ends with `…` (the renderer paints none): the estimate
+    // of the bold face, which is the wider.
+    let room = title_room(col_w, &no) as f32 - 4.0;
     for r in columns.iter_mut().flatten().filter(titles) {
         r.no_cells = no;
+        let cut = view::ellipsize(&r.title, room, TITLE_FONT, true);
+        r.cut = if cut == r.title { String::new() } else { cut };
     }
 }
+
+/// Font size of a row's title (`.lrow`, `--cv-fs-sm`).
+const TITLE_FONT: f32 = 12.0;
 
 /// A chip of the action row: its keys as the registry writes them, and its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3419,6 +3476,10 @@ impl<'a> RowCx<'a> {
                 true => format!("{} sessions", ids.len()),
                 false => format!("{} of {of} sessions", ids.len()),
             },
+            x: match ids.len() == *of {
+                true => format!("× {}", ids.len()),
+                false => format!("× {}/{of}", ids.len()),
+            },
             states: (STATES.iter().zip(counts))
                 .filter(|s| s.1 > 0)
                 .map(|(s, n)| (s.1, n))
@@ -3660,6 +3721,14 @@ impl LensRowVm {
             false => self.state_word,
         };
         format!("{place:<2} {:>4}", self.age)
+    }
+
+    /// The title as drawn: cut with `…` when it does not fit ([`LensRowVm::cut`]).
+    pub fn drawn_title(&self) -> &str {
+        match self.cut.is_empty() {
+            true => &self.title,
+            false => &self.cut,
+        }
     }
 
     /// The label of the row's check box: `marked` says it is ticked (§9.4).
@@ -3954,6 +4023,10 @@ const ACTS_INNER: f32 = 6.0;
 const ACTS_CAP_PAD: f32 = 6.0 * 2.0 + 2.0;
 const ACTS_CAP_CH: f32 = 11.0 * 0.602;
 const ACTS_FONT: f32 = 12.0;
+/// Measured against the drawn rows (shots 314 and 347: 1163 px drawn, 1165 estimated; 992,
+/// 994): the estimate is within 2 px of the drawing. This much more, once, keeps the
+/// estimate from ever being the smaller.
+const ACTS_SLACK: f32 = 4.0;
 
 /// Width of a chip of the action row: its caps, then its words, by the letter widths of
 /// the footer hints (`view::char_em`; `pane::Chip::px` is the same estimate for a pane).
@@ -3971,7 +4044,7 @@ fn action_px(a: &LensAction) -> f32 {
 /// Width of an action row.
 pub fn actions_px(acts: &[LensAction]) -> f32 {
     let gaps = ACTS_GAP * acts.len().saturating_sub(1) as f32;
-    ACTS_PAD + acts.iter().map(action_px).sum::<f32>() + gaps
+    ACTS_PAD + ACTS_SLACK + acts.iter().map(action_px).sum::<f32>() + gaps
 }
 
 /// Fit an action row into `width_px` (§4.3, §9.3; as `pane::fit_row`). `own`: the chips of
@@ -4083,7 +4156,7 @@ pub fn lens_vm_with(
             .collect()
         })
         .collect();
-    title_cells(&mut columns);
+    title_cells(&mut columns, p.col_w);
     let in_focus = lens_in_focus(st) == Some(lens);
     let selected_id = selected.and_then(|i| b.rows[i].id());
     // The side peek, or the foot of a list in one column with no room for it (§9.3

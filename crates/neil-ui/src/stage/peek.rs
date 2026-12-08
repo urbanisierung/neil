@@ -90,8 +90,19 @@ pub const MIN_LINES: usize = 6;
 pub const MAX_LINES: usize = 32;
 /// The sessions a table names before "+n more".
 pub const TABLE_ROWS: usize = 12;
-/// The commits and the files of Changed (§9.3: newest 3 subjects, top 3 files).
+/// The commits and the files of Changed at least (§9.3: newest 3 subjects, top 3 files;
+/// more in a tall peek, [`changed_rows`]).
 pub const CHANGED_ROWS: usize = 3;
+/// The commits and the files of Changed in a tall peek.
+pub const CHANGED_ROWS_MAX: usize = 7;
+
+/// The commits and the files Changed lists beside `lines` terminal lines
+/// ([`lines_that_fit`]): [`CHANGED_ROWS`] in a short peek, one more for each four lines
+/// the page has beyond [`MIN_LINES`], at most [`CHANGED_ROWS_MAX`] (§4.4: the room of a
+/// 1920 screen is used by the blocks, not left empty).
+pub fn changed_rows(lines: usize) -> usize {
+    (CHANGED_ROWS + lines.saturating_sub(MIN_LINES) / 4).min(CHANGED_ROWS_MAX)
+}
 
 /// The terminal lines of a peek beside a column of `lines` lines: what is left under the
 /// title, the verdict and the reason, at least [`MIN_LINES`], at most [`MAX_LINES`].
@@ -553,7 +564,7 @@ pub(super) fn own_group(st: &UiState, id: &SessionId) -> Option<String> {
 }
 
 /// Changed, from the lists of the loader. `None`: nothing to draw.
-fn changed(lists: Option<&Lists>) -> Option<PeekBlock<ChangedVm>> {
+fn changed(lists: Option<&Lists>, rows: usize) -> Option<PeekBlock<ChangedVm>> {
     let l = lists?;
     match &l.load {
         Load::Loading => return Some(PeekBlock::Loading),
@@ -569,11 +580,11 @@ fn changed(lists: Option<&Lists>) -> Option<PeekBlock<ChangedVm>> {
         .unwrap_or_else(|| (l.files.iter()).fold((0, 0), |(a, d), f| (a + f.1, d + f.2)));
     let files_word = |n: usize| format!("{n} {}", if n == 1 { "file" } else { "files" });
     let mut foot = vec![];
-    if files_total > CHANGED_ROWS.min(l.files.len()) {
+    if files_total > rows.min(l.files.len()) {
         foot.push(format!(
             "+{} more {}",
-            files_total - CHANGED_ROWS.min(l.files.len()),
-            if files_total - CHANGED_ROWS.min(l.files.len()) == 1 {
+            files_total - rows.min(l.files.len()),
+            if files_total - rows.min(l.files.len()) == 1 {
                 "file"
             } else {
                 "files"
@@ -589,10 +600,10 @@ fn changed(lists: Option<&Lists>) -> Option<PeekBlock<ChangedVm>> {
     Some(PeekBlock::Ready(ChangedVm {
         age: String::new(),
         head: format!("{} · +{add} −{del}", files_word(files_total)),
-        commits: (l.commits.iter().take(CHANGED_ROWS))
+        commits: (l.commits.iter().take(rows))
             .map(|c| (c.2.clone(), c.1.clone()))
             .collect(),
-        files: (l.files.iter().take(CHANGED_ROWS))
+        files: (l.files.iter().take(rows))
             .map(|f| (f.0.clone(), format!("+{}", f.1), format!("−{}", f.2)))
             .collect(),
         foot: foot.join(" · "),
@@ -930,7 +941,7 @@ pub fn peek_vm(
         verdict: s.verdict(src),
         hosted: s.hosted,
         facts: s.facts(st, src, now),
-        changed: changed(src.lists),
+        changed: changed(src.lists, changed_rows(lines)),
         checks: checks(src),
         ..PeekVm::default()
     };

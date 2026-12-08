@@ -4163,6 +4163,8 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
         lists: Some(&lists),
         checks_error: None,
     };
+    // A page of 16 lines: the peek lists the least, 3 commits and 3 files.
+    lens_state(&mut h).page.height = 16 * LENS_LINE_PX;
     let peek = h.vm_with(S, false, &src).peek.expect("a peek");
     assert_eq!(peek.kind, PeekKind::Hosted);
     assert!(peek.hosted && !peek.cloud);
@@ -4196,6 +4198,7 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
         .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
     );
     assert_eq!(changed.foot, "+1 more file · 4 commits ahead of main");
+    lens_state(&mut h).page.height = 40 * LENS_LINE_PX;
     let Some(PeekBlock::Ready(checks)) = &peek.checks else {
         panic!("Checks: {:?}", peek.checks);
     };
@@ -4847,18 +4850,19 @@ fn a_title_row_leaves_out_the_cells_no_row_of_the_page_fills() {
         vec![title(&[(Mark::Rest, 2)], ""), session.clone()],
         vec![title(&[(Mark::Flowing, 1), (Mark::Rest, 4)], "")],
     ];
-    lens::title_cells(&mut page);
+    lens::title_cells(&mut page, 2000);
     let no = lens::TitleCells {
         review: true,
         moving: false,
         quiet: false,
         above: true,
+        short: false,
     };
     assert_eq!(page[0][0].no_cells, no);
     assert_eq!(page[1][0].no_cells, no, "the cells of a page are aligned");
     assert_eq!(page[0][1].no_cells, lens::TitleCells::default());
     page[1].push(title(&[(Mark::Ready, 1)], "+1 in Needs you"));
-    lens::title_cells(&mut page);
+    lens::title_cells(&mut page, 2000);
     assert_eq!(page[0][0].no_cells, lens::TitleCells::default());
 
     // In the lens: two quiet sessions with one title, nothing above.
@@ -4877,7 +4881,8 @@ fn a_title_row_leaves_out_the_cells_no_row_of_the_page_fills() {
             review: true,
             moving: true,
             quiet: false,
-            above: true
+            above: true,
+            short: true,
         }
     );
 }
@@ -6168,4 +6173,149 @@ fn workflows_lens_opens_on_its_first_row_and_takes_the_lens_keys() {
     // Opened again: the first row again.
     h.press("alt+o");
     assert_eq!(name(&h).as_deref(), Some("nightly-docs"));
+}
+
+/// §4.4, §9.3: the peek of a tall page lists more commits and files (up to 7), so the
+/// room of a 1920 screen is not left empty; a short page keeps 3.
+#[test]
+fn a_tall_peek_lists_more_commits_and_files() {
+    use neil_ui::stage::peek::{self, PeekBlock};
+    assert_eq!(peek::changed_rows(peek::MIN_LINES), 3);
+    assert_eq!(peek::changed_rows(0), 3);
+    assert_eq!(peek::changed_rows(10), 4);
+    assert_eq!(peek::changed_rows(peek::MAX_LINES), peek::CHANGED_ROWS_MAX);
+    let mut h = vm_fleet();
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(10))));
+    let (detail, lists) = loaded();
+    let src = lens::PeekSrc {
+        detail: Some(&detail),
+        lists: Some(&lists),
+        checks_error: None,
+    };
+    // 1080 px of page: all four commits and all four files, nothing "more".
+    lens_state(&mut h).page.height = 41 * LENS_LINE_PX;
+    let peek = h.vm_with(S, false, &src).peek.expect("a peek");
+    let Some(PeekBlock::Ready(c)) = &peek.changed else {
+        panic!("Changed: {:?}", peek.changed);
+    };
+    assert_eq!((c.commits.len(), c.files.len()), (4, 4));
+    assert_eq!(c.foot, "4 commits ahead of main");
+}
+
+/// §9.3 "Rows", §21.1 item 6, backlog F7: a title row gives its title the width. In a
+/// column of 640 (1920) or 480 (1440) the cells are short (`× 18`, a mark and its
+/// number), a narrow column loses `+n in Needs you`, the title keeps at least what
+/// "Document the billing export" needs, and a longer one ends with `…`.
+#[test]
+fn a_title_row_gives_its_title_the_width() {
+    use neil_ui::{rail::Mark, view::ellipsize};
+    let long = "Document the billing export for the finance team and the auditors";
+    let page = |title: &str| {
+        vec![vec![LensRowVm {
+            kind: RowKind::Title,
+            title: title.into(),
+            states: vec![(Mark::Ready, 2), (Mark::Flowing, 4), (Mark::Rest, 12)],
+            above: "+1 in Needs you".into(),
+            ..LensRowVm::default()
+        }]]
+    };
+    // Wide: the words stay and the title is whole.
+    let mut p = page(long);
+    lens::title_cells(&mut p, 1000);
+    assert_eq!(p[0][0].no_cells, lens::TitleCells::default());
+    assert!(p[0][0].cut.is_empty());
+    let need = "Document the billing export";
+    for col_w in [640, 560, 480] {
+        let mut p = page(long);
+        lens::title_cells(&mut p, col_w);
+        let r = &p[0][0];
+        let room = lens::title_room(col_w, &r.no_cells);
+        assert_eq!(
+            ellipsize(need, room as f32, 12.0, true),
+            need,
+            "{col_w}: {room} px"
+        );
+        assert!(r.no_cells.short, "{col_w}");
+        assert_eq!(
+            r.no_cells.above,
+            col_w < 640,
+            "{col_w}: above is kept from 640"
+        );
+        assert!(
+            r.cut.ends_with('…') && r.cut.len() < long.len(),
+            "{col_w}: {}",
+            r.cut
+        );
+        assert_eq!(r.drawn_title(), r.cut);
+        assert_eq!(r.title, long, "the label keeps the whole title");
+        assert_eq!(
+            ellipsize(&r.cut, room as f32, 12.0, true),
+            r.cut,
+            "{col_w}: cut to its room"
+        );
+        let mut p = page("Fix the CSV import");
+        lens::title_cells(&mut p, col_w);
+        assert_eq!(
+            p[0][0].drawn_title(),
+            "Fix the CSV import",
+            "{col_w}: it fits"
+        );
+    }
+}
+
+/// §4.3, §9.3: the action row drops a chip only when it does not fit. The estimate is
+/// not smaller than the drawing (shots 314: 1163 px drawn; 347: 992; 315: 703); at 1024
+/// and at 760 the row keeps every chip that fits, and the next one would not.
+#[test]
+fn the_action_row_drops_only_what_does_not_fit() {
+    let act = |keys: &[&str], label: &str| lens::LensAction {
+        keys: keys.iter().map(|k| k.to_lowercase()).collect(),
+        caps: keys.iter().map(|k| k.to_string()).collect(),
+        label: label.into(),
+    };
+    let all = vec![
+        act(&["Enter"], "open on the stage"),
+        act(&["/"], "filter"),
+        act(&["Shift+Down"], "snooze"),
+        act(&["Shift+Up"], "pin"),
+        act(&["Shift+→"], "mute"),
+        act(&["a"], "archive…"),
+        act(&["Space"], "mark"),
+        act(&["[", "]"], "group"),
+        act(&["."], "all actions"),
+        act(&[","], "menu"),
+        act(&["Esc"], "back"),
+    ];
+    let px = lens::actions_px(&all);
+    assert!((1163.0..=1175.0).contains(&px), "1920: {px}");
+    let own = 2..8;
+    for (width, kept) in [(1024.0, 4), (760.0, 1), (1200.0, 6)] {
+        let fit = lens::fit_actions(all.clone(), own.clone(), width);
+        assert!(lens::actions_px(&fit) <= width, "{width}: {fit:?}");
+        let dot = fit.iter().find(|a| a.keys == ["."]).expect("the `.` chip");
+        let dropped = own.len() - kept;
+        assert_eq!(
+            dot.label,
+            match dropped {
+                0 => "all actions".into(),
+                n => format!("all actions (+{n})"),
+            },
+            "{width}"
+        );
+        assert_eq!(fit.len(), all.len() - dropped, "{width}");
+        // One more chip of the row would not fit.
+        let mut more = fit.clone();
+        more.insert(2 + kept, all[2 + kept].clone());
+        let n = dropped.saturating_sub(1);
+        let d = more.iter_mut().find(|a| a.keys == ["."]).unwrap();
+        d.label = if n == 0 {
+            "all actions".into()
+        } else {
+            format!("all actions (+{n})")
+        };
+        assert!(
+            dropped == 0 || lens::actions_px(&more) > width,
+            "{width}: it fits"
+        );
+    }
 }

@@ -496,9 +496,13 @@ fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -
             } else if let Some(m) = row.mark {
                 span { class: mark_class(m) }
             }
-            span { class: "ltitle", "{row.title}" }
+            span { class: "ltitle", "{row.drawn_title()}" }
             if row.kind == RowKind::Title {
-                span { class: "lx", "{row.times}" }
+                if row.no_cells.short {
+                    span { class: "lx s", title: "{row.times}", "{row.x}" }
+                } else {
+                    span { class: "lx", "{row.times}" }
+                }
                 for (slot , _) in [
                     (Mark::Ready, row.no_cells.review),
                     (Mark::Flowing, row.no_cells.moving),
@@ -507,10 +511,16 @@ fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -
                     .into_iter()
                     .filter(|s| !s.1)
                 {
-                    span { key: "{slot:?}", class: "lsl",
+                    span {
+                        key: "{slot:?}",
+                        class: if row.no_cells.short { "lsl s" } else { "lsl" },
                         for (m , n) in row.states.iter().copied().filter(|s| s.0 == slot) {
-                            span { class: mark_class(m) }
-                            "{n} {state_count_word(m, n)}"
+                            span { class: mark_class(m), title: "{n} {state_count_word(m, n)}" }
+                            if row.no_cells.short {
+                                span { title: "{n} {state_count_word(m, n)}", "{n}" }
+                            } else {
+                                "{n} {state_count_word(m, n)}"
+                            }
                         }
                     }
                 }
