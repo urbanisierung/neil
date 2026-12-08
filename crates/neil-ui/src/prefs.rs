@@ -7,8 +7,13 @@
 //! Zoom is *not* persisted: blitz zooms the document itself and has no API to set a level,
 //! so a restored `UiState::zoom` would disagree with the renderer (see `zoom.rs`).
 //!
+//! The stage layout adds one key: `stage_advance` (stage-spec §2.2 `ui.advance`: `auto`,
+//! `key`, `off`). It is written only when it is not `auto`, so a file of the classic
+//! layout is byte for byte what it was, and a file without the key loads as before.
+//! Classic's `auto_advance` is another preference and is not touched by it.
+//!
 //! Loading never fails: a missing, oversized, non-regular or malformed file means defaults.
-use crate::model::UiState;
+use crate::{model::UiState, stage::Advance};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -32,6 +37,8 @@ pub struct Prefs {
     pub open_n: u8,
     /// The sidebar grouping the user chose (`None` = the config decides).
     pub group_by: Option<crate::rail::GroupBy>,
+    /// `ui.advance` of the stage layout (`UiState::stage_vm.advance`).
+    pub stage_advance: Advance,
 }
 
 impl Prefs {
@@ -49,6 +56,7 @@ impl Prefs {
             open,
             open_n: n,
             group_by: st.group_by_chosen.then_some(st.group_by),
+            stage_advance: st.stage_vm.advance,
         }
     }
 
@@ -56,6 +64,9 @@ impl Prefs {
         st.light_theme = self.light_theme;
         st.stable = self.stable;
         st.advance = self.advance;
+        if st.stage_vm.advance != self.stage_advance {
+            st.stage_vm.advance = self.stage_advance;
+        }
         if let Some(g) = self.group_by {
             st.group_by = g;
             st.group_by_chosen = true;
@@ -78,6 +89,11 @@ impl Prefs {
         if let Some(g) = self.group_by {
             s.push_str(&format!("rail_group_by = \"{}\"\n", g.word()));
         }
+        match self.stage_advance {
+            Advance::Auto => {}
+            Advance::Key => s.push_str("stage_advance = \"key\"\n"),
+            Advance::Off => s.push_str("stage_advance = \"off\"\n"),
+        }
         if self.open_n > 0 {
             let v: Vec<String> = self.open[..usize::from(self.open_n)]
                 .iter()
@@ -95,7 +111,7 @@ impl Prefs {
             return None;
         }
         let mut p = Self::default();
-        let mut seen = [false; 5];
+        let mut seen = [false; 6];
         for line in s.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -152,6 +168,18 @@ impl Prefs {
                 ("rail_group_by", "\"status\"") => {
                     p.group_by = Some(crate::rail::GroupBy::Status);
                     4
+                }
+                ("stage_advance", "\"auto\"") => {
+                    p.stage_advance = Advance::Auto;
+                    5
+                }
+                ("stage_advance", "\"key\"") => {
+                    p.stage_advance = Advance::Key;
+                    5
+                }
+                ("stage_advance", "\"off\"") => {
+                    p.stage_advance = Advance::Off;
+                    5
                 }
                 _ => return None,
             };
@@ -236,4 +264,44 @@ pub fn changed(last: &mut Prefs, now: Prefs) -> bool {
 /// not retried 25 times a second.
 pub fn save_if_changed(dir: &Path, last: &mut Prefs, now: Prefs) -> Option<std::io::Result<()>> {
     changed(last, now).then(|| save(dir, now))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `ui.advance`: a file without the key loads as before, the default writes no line,
+    /// and classic's `auto_advance` is a separate preference.
+    #[test]
+    fn stage_advance_is_a_key_of_its_own() {
+        let old = "theme = \"light\"\norder = \"name\"\nauto_advance = true\n";
+        let p = Prefs::parse(old).unwrap();
+        assert_eq!(p.stage_advance, Advance::Auto);
+        assert_eq!(p.to_toml(), old, "the default adds no line");
+        for (mode, word) in [(Advance::Key, "key"), (Advance::Off, "off")] {
+            let q = Prefs {
+                stage_advance: mode,
+                ..p
+            };
+            let text = q.to_toml();
+            assert_eq!(text, format!("{old}stage_advance = \"{word}\"\n"));
+            assert_eq!(Prefs::parse(&text), Some(q));
+            assert!(q.advance, "classic's auto-advance is not changed");
+            let mut st = UiState::default();
+            q.apply(&mut st);
+            assert_eq!((st.stage_vm.advance, st.advance), (mode, true));
+            assert_eq!(Prefs::of(&st), q);
+        }
+        assert_eq!(
+            Prefs::parse("stage_advance = \"auto\"\n"),
+            Some(Prefs::default())
+        );
+        for bad in [
+            "stage_advance = \"now\"\n",
+            "stage_advance = true\n",
+            "stage_advance = \"key\"\nstage_advance = \"off\"\n",
+        ] {
+            assert_eq!(Prefs::parse(bad), None, "{bad:?}");
+        }
+    }
 }

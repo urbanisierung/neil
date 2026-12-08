@@ -15,10 +15,15 @@
 //! the lock takes the key if one is open; else the registry's action of the scope runs,
 //! or the key is a stray key. Last, the key becomes the "event before" (`prev`, T3).
 //!
+//! Holds (task 5.4; §11, F3, I6): for [`HOLD_MS`] after the app changed the stage
+//! ([`app_changed`]: the advance on delivery) and after every focus gain, a text key and
+//! `Enter` are dropped ([`held`], [`drop_key`]): not queued, a text event for T3 unless
+//! `Enter`. `Esc`, chords and the pointer are live. A hold ends by `now_ms` of the next
+//! event; there is no timer. Readings: the start (§2.3) is no app-driven change and
+//! starts no hold; only a hold after a focus gain is restarted by a dropped key; a
+//! dropped key ends a selection (R1).
+//!
 //! Seams for the next tasks, without effect today:
-//! - 5.4 holds: [`app_changed`] (after an app-driven change of the stage), the hold part
-//!   of the `FocusGain` arm, `Tick`, and the drop of a held key at the top of [`key`]
-//!   (a dropped key must set `prev` by [`answer::class`]: text unless non-text).
 //! - 5.5 queue order: `Down` does not mark the item skipped yet; the `Shift`+arrow keys
 //!   only emit their overlay edit ([`answer::queue_order`]).
 pub mod age;
@@ -244,12 +249,16 @@ pub struct StageVm {
     /// At most [`BACK_MAX`], in memory only.
     pub back: Vec<StageSnapshot>,
     /// Text keys and `Enter` are dropped until this time of the reducer's clock (`now_ms`).
+    /// None when no hold runs: the first event at or after the time clears it.
     pub hold_until: Option<i64>,
+    /// The hold follows a focus gain (F3): a key it drops restarts it. The hold after an
+    /// app-driven change (§11) is not restarted.
+    pub hold_restarts: bool,
     /// Items an answer was sent to, and away cards whose page was opened (T3): their
     /// answer keys and `Enter` are off until the item leaves, in every [`Advance`] mode,
     /// before and after delivery. See [`answer::forget_left`] for "leaves".
     pub sent: BTreeMap<ItemKey, Sent>,
-    /// `ui.advance`. Task 5.4 stores it in the prefs.
+    /// `ui.advance`, stored in the prefs ([`crate::prefs::Prefs::stage_advance`]).
     pub advance: Advance,
     /// A layer that has the keyboard: while it is open nothing answers (I1).
     pub layer: Option<Layer>,
@@ -329,8 +338,19 @@ pub enum Input<'a> {
 pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<Cmd> {
     // A click on a row fills an empty stage itself: it is the person's act, with no hold
     // and nothing to go back to.
-    if !matches!(ev, Input::Click(Click::Row(_))) && start(st) {
-        app_changed(st, now_ms);
+    //
+    // Reading (task 5.4): the start is no "app-driven change of the stage" (§11). §2.3 is
+    // the start-up, there was no item the person was reading, and S1 (`y` `Enter` = 2)
+    // answers the first item without a wait. So no hold starts here. Phase 6 (the
+    // all-clear stage) has to start one when an item arrives on a stage that was empty
+    // in front of the person.
+    if !matches!(ev, Input::Click(Click::Row(_))) {
+        start(st);
+    }
+    // A hold ends by the clock of the event, whatever the event is (`Tick` too).
+    if st.stage_vm.hold_until.is_some_and(|t| now_ms >= t) {
+        st.stage_vm.hold_until = None;
+        st.stage_vm.hold_restarts = false;
     }
     answer::forget_left(st, ctx);
     if matches!(ev, Input::Click(_)) {
@@ -345,7 +365,7 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             chord,
             typed,
             repeat,
-        } => key(st, chord, typed, repeat, ctx),
+        } => key(st, chord, typed, repeat, ctx, now_ms),
         Input::Click(Click::Row(id)) => {
             open(st, ObjectRef::Session(id.clone()));
             // F4, and R1: on the pane that has the focus now.
@@ -358,7 +378,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             vec![]
         }
         // F1: a focus gain is no event for T3, `prev` stays. F2: after Neil's own
-        // hand-off it counts as a non-text event. Task 5.4 starts the hold here (F3).
+        // hand-off it counts as a non-text event. F3: every focus gain starts the hold,
+        // and a key dropped in it restarts it.
         Input::FocusGain => {
             if st.stage_vm.handed_off {
                 st.stage_vm.handed_off = false;
@@ -366,6 +387,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
                     p.input.prev = PrevEvent::NonText;
                 }
             }
+            st.stage_vm.hold_until = Some(now_ms + HOLD_MS);
+            st.stage_vm.hold_restarts = true;
             vec![]
         }
         Input::Delivered(id) => {
@@ -374,7 +397,7 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             }
             vec![]
         }
-        // A focus loss changes nothing (F1). Task 5.4: the end of a hold.
+        // A focus loss changes nothing (F1). The clock ended a hold above.
         Input::FocusLoss | Input::Tick => vec![],
     }
 }
@@ -559,13 +582,19 @@ fn key(
     typed: Option<&str>,
     repeat: bool,
     ctx: &ReduceCtx,
+    now_ms: i64,
 ) -> Vec<Cmd> {
     // A key before the focus came back: the page did not take the focus (F2).
     end_hand_off(st);
     let scope = scope(st, ctx);
+    let class = answer::class(scope, chord, typed);
+    if st.stage_vm.hold_until.is_some() && held(chord, class) {
+        drop_key(st, class, now_ms);
+        return vec![];
+    }
     let k = Press {
         chord,
-        class: answer::class(scope, chord, typed),
+        class,
         repeat,
         // R1: a selection lives for one key, whatever the key is (a repeat event too).
         // `Enter` gets it here and sends it.
@@ -670,9 +699,48 @@ fn end_hand_off(st: &mut UiState) {
     }
 }
 
-/// Seam of task 5.4: the app changed the stage (not an act of the person): the hold of
-/// §11 starts here. Nothing yet.
-fn app_changed(_st: &mut UiState, _now_ms: i64) {}
+/// The app changed the stage (not an act of the person; today: the advance on delivery):
+/// the hold of §11 starts (I6). It never ends a hold early, and a hold that a focus gain
+/// started keeps restarting on a dropped key. A click, `Down`, `Esc` and an open are the
+/// person's acts and start none; the start does not either (see [`event`]).
+fn app_changed(st: &mut UiState, now_ms: i64) {
+    let vm = &mut st.stage_vm;
+    vm.hold_until = Some(
+        vm.hold_until
+            .map_or(now_ms + HOLD_MS, |t| t.max(now_ms + HOLD_MS)),
+    );
+}
+
+/// Whether a hold drops the key (§11, F3): every text key, safe keys too, and `Enter`.
+/// `Esc`, chords (`Ctrl+Z`, `Ctrl+Enter`, `Alt+…`) and the other keys without text
+/// (`Down`, `Tab`, the arrows) are live.
+///
+/// Reading: `Shift+Enter` is an `Enter` here; in every scope, a layer, a field and
+/// terminal focus too (F3 says "after every focus gain").
+fn held(chord: &KeyChord, class: PrevEvent) -> bool {
+    let enter = chord.key == "enter" && !(chord.ctrl || chord.alt || chord.meta);
+    class != PrevEvent::NonText || enter
+}
+
+/// A key a hold drops: it does not act and is not queued. For T3 it is a text event
+/// unless it is a non-text key (`Enter`); a safe key is a text event here. A hold after a
+/// focus gain starts again (F3).
+///
+/// Reading: like every key it ends a drawn selection (R1), so an `Enter` after the hold
+/// never sends a selection from before it.
+fn drop_key(st: &mut UiState, class: PrevEvent, now_ms: i64) {
+    let vm = &mut st.stage_vm;
+    if vm.hold_restarts {
+        vm.hold_until = Some(now_ms + HOLD_MS);
+    }
+    if let Some(p) = vm.pane_mut() {
+        p.input.selection = None;
+        p.input.prev = match class {
+            PrevEvent::NonText => PrevEvent::NonText,
+            PrevEvent::Safe | PrevEvent::Text => PrevEvent::Text,
+        };
+    }
+}
 
 /// Puts `object` into the pane in focus (the first pane of an empty stage) as an act of
 /// the person: no hold. The stage before goes onto `back`; an empty stage is a step only

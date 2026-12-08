@@ -206,6 +206,107 @@ fn main() {
             Duration::from_micros(500),
         ));
     }
+    // The stage reducer (redesign PLAN.md phase 5): one key-down through
+    // `stage::event` on a state of 2000 sessions and a queue of 60 session items, every
+    // hosted one showing a question. The slowest of the keys below counts: answer keys,
+    // `Esc`, `Down` (a step onto the way back), a stray key (lock) and a layer.
+    {
+        use neil_ui::stage::{self, queue};
+        let now = 2_000_000_000i64;
+        let fleet: Vec<_> = (mixed.iter().cloned().enumerate())
+            .map(|(i, mut v)| {
+                v.last_change = now - 60 - (i as i64 * 37) % 90_000;
+                if i < 60 {
+                    v.facts.light = neil_core::Light::Red;
+                    v.facts.state = if i % 2 == 0 {
+                        "cloud_waiting"
+                    } else {
+                        "needs_me"
+                    }
+                    .into();
+                    v.archived = false;
+                }
+                v.attention.clear();
+                v
+            })
+            .collect();
+        let mut st = state_for(&fleet, &cfg);
+        st.rail = std::sync::Arc::new(neil_ui::rail::facts(
+            &fleet,
+            &Default::default(),
+            &Default::default(),
+            now,
+        ));
+        st.attach_unavailable = unavailable.clone();
+        queue::refresh(&mut st, &fleet, now);
+        assert!(
+            st.stage.queue.items.len() >= 30,
+            "{:?}",
+            st.stage.queue.counts
+        );
+        let index: std::collections::HashMap<_, _> = (fleet.iter().enumerate())
+            .map(|(i, v)| (v.facts.id.clone(), i))
+            .collect();
+        let hosted = |id: &neil_core::SessionId| {
+            (index.get(id)).filter(|i| fleet[**i].facts.state == "needs_me")
+        };
+        let guard = |id: &neil_core::SessionId| {
+            hosted(id).map(|_| neil_runner::PtyGuard {
+                session_id: id.clone(),
+                pid: 9,
+                state: "needs_me".into(),
+                generation: 3,
+                fingerprint: None,
+                issued_at: Instant::now(),
+            })
+        };
+        let has_decision = |id: &neil_core::SessionId| hosted(id).is_some();
+        let view = |id: &neil_core::SessionId| index.get(id).map(|i| fleet[*i].clone());
+        let screen =
+            |id: &neil_core::SessionId| hosted(id).map(|_| "Apply the change? (y/n)\n".to_string());
+        let ctx = neil_ui::ReduceCtx {
+            cfg: &cfg,
+            guard: &guard,
+            has_decision: &has_decision,
+            view: &view,
+            screen: &screen,
+            now,
+        };
+        let mut clock = now * 1000;
+        let mut press = |st: &mut neil_ui::UiState, key: &str| {
+            let chord = neil_ui::KeyChord::plain(key);
+            let typed = (key.chars().count() == 1).then_some(key);
+            let ev = stage::Input::Key {
+                chord: &chord,
+                typed,
+                repeat: false,
+            };
+            clock += 1;
+            std::hint::black_box(stage::event(st, ev, &ctx, clock));
+        };
+        // To the first hosted ask: its answer keys are bound.
+        let ask = stage::keys::Scope::Object(stage::keys::ObjectKind::HostedAskYesNo);
+        for _ in 0..60 {
+            press(&mut st, "down");
+            if stage::scope(&st, &ctx) == ask {
+                break;
+            }
+        }
+        assert_eq!(stage::scope(&st, &ctx), ask, "a hosted ask is on the stage");
+        let (mut slowest, mut moved) = (Duration::ZERO, false);
+        for k in [
+            "y", "esc", "down", "n", "left", "s", "esc", "?", "esc", "enter",
+        ] {
+            slowest = slowest.max(median(|| press(&mut st, k), 50));
+            moved |= !st.stage_vm.back.is_empty();
+        }
+        assert!(moved, "the keys moved the stage");
+        checks.push((
+            "stage reduce, one key @2000",
+            slowest,
+            Duration::from_micros(50),
+        ));
+    }
     // The age clock (task 4.6): one tick, then 2000 age texts re-made, written when changed.
     {
         let mut clock = neil_ui::stage::age::AgeClock::default();

@@ -2462,8 +2462,68 @@ fn app_driven_change_holds_for_800ms_stage() {
     assert_eq!(answers(&h).len(), 1);
     h.press("Enter");
     assert_eq!(answers(&h).len(), 1, "the dropped digit drew nothing");
-    h.press("Esc 1 Enter");
+    // `Left`, not `Esc`: with nothing to clear, `Esc` goes back to the answered item
+    // (§6.5 rule 3). `Left` is an unbound non-text key: no lock, and the digit after it
+    // is a first key.
+    h.press("Left 1 Enter");
     assert_eq!(answers(&h).len(), 2);
+}
+
+/// The scenarios the reducer can replay today (spec §19.1, PLAN phase 5), as key counts.
+/// A hold counts as one (rubric §2). Only the person's keys and the backend's delivery
+/// reports are fed; the stage moves by itself.
+#[test]
+fn scenarios_s1_s2_s24_replay_on_the_reducer() {
+    let deliver = |h: &mut Harness| {
+        let id = on_stage(h).unwrap();
+        h.feed(&[Key::Delivered(id)]);
+    };
+    // S1: answer the oldest question (yes): `y` `Enter` = 2. The stage starts on it, and
+    // the start is no hold.
+    let mut h = Harness::new(Layout::Stage, hosted_asks());
+    h.press("y Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    assert_eq!(answers(&h)[0].1.session_id, fid(ASK_YES_NO));
+    assert_eq!(h.steps.len(), 2, "S1 is 2 keys");
+
+    // S2: answer the 3 oldest questions: (answer key, `Enter`) x 3 and two holds = 8.
+    // The second and the third ask of the fixture are numbered, so their answer key is a
+    // digit. Each hold is the wait for the end of the hold after the advance.
+    let mut h = Harness::new(Layout::Stage, hosted_asks());
+    let mut count = 0;
+    for (i, (ask, keys)) in [
+        (ASK_YES_NO, "y Enter"),
+        (ASK_NUMBERED, "1 Enter"),
+        (9, "2 Enter"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(on_stage(&h).unwrap_or_else(|| fid(ASK_YES_NO)), fid(ask));
+        h.press(keys);
+        count += 2;
+        assert_eq!(answers(&h).len(), i + 1, "answer {i}");
+        assert_eq!(answers(&h)[i].1.session_id, fid(ask));
+        if i < 2 {
+            deliver(&mut h);
+            // A blind answer on the item that came is dropped (I6); the hold is the cost.
+            h.feed(&[after_hold()]);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 8, "S2 is 6 keys and two holds");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes(), b"1", b"2"]);
+
+    // S24 (F2): two cloud asks are before the oldest ask that can be answered here:
+    // `Down` `Down` `y` `Enter` = 4. `Down` is the person's act: no hold.
+    let mut h = Harness::new(Layout::Stage, mini(true));
+    h.press("Down Down");
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+    h.press("y Enter");
+    assert_eq!(sent_bytes(&h), [Answer::Yes.bytes()]);
+    assert_eq!(answers(&h)[0].1.session_id, fid(ASK_YES_NO));
+    assert_eq!(h.steps.len(), 4, "S24 is 4 keys");
+    assert_eq!(opens(&h), 0, "no page was opened on the way");
 }
 
 // ---------------------------------------------------------------------------------------
@@ -4250,7 +4310,8 @@ fn stage_starts_in_triage_on_the_queue_head() {
     assert_eq!(back_len(&h), 0, "the start is no step of the way back");
     // Another event does not start again.
     let before = h.fx.state.stage_vm.clone();
-    h.feed(&[Key::Advance(1000), Key::FocusLoss, Key::FocusGain]);
+    // (The focus gain starts a hold, F3, which is part of the stage; the clock ends it.)
+    h.feed(&[Key::FocusLoss, Key::FocusGain, Key::Advance(1000)]);
     assert_eq!(h.fx.state.stage_vm, before);
 
     let mut h = Harness::new(Layout::Stage, part(false, &[], (0, 0, 0)));
