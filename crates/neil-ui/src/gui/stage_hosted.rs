@@ -1,6 +1,9 @@
 //! The blocks of a stage pane (stage-spec §4.4, §6.1, §6.2): one `HostedBlock` component
 //! matching on the `Block` enum. Mapping only: every word comes from `PaneVm`.
-use super::stage::chip_el;
+use super::{
+    stage::chip_el,
+    stage_watched::{WatchedBlock, head_row},
+};
 use crate::{
     KeyChord,
     brief::Load,
@@ -17,6 +20,19 @@ fn option_chord(k: Option<AnswerKey>) -> Option<KeyChord> {
         AnswerKey::No => "n".to_string(),
         AnswerKey::Option(n) => n.to_string(),
     }))
+}
+
+/// A diff fact: `+612 −238 · 14 files`, the counts in the colours of Changed.
+fn diff(v: &str) -> Element {
+    rsx! {
+        for (i , w) in v.split(' ').enumerate() {
+            span {
+                key: "{i}",
+                class: if w.starts_with('+') { "stage-add" } else if w.starts_with('−') { "stage-del" } else { "" },
+                "{w} "
+            }
+        }
+    }
 }
 
 fn lines(v: &[String]) -> Element {
@@ -147,16 +163,25 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
             add,
             del,
             load,
+            head,
+            row_px,
             ..
         } => rsx! {
-            div { class: "stage-blk", role: "group", aria_label: "changed files",
-                div { class: "stage-cap", "changed · {total} files +{add} −{del}" }
+            div { class: if head.is_empty() { "stage-blk" } else { "stage-blk w fill" }, role: "group", aria_label: "changed files",
+                if head.is_empty() {
+                    div { class: "stage-cap", "changed · {total} files +{add} −{del}" }
+                } else {
+                    {head_row("Changed", &head)}
+                }
                 match load {
                     Load::Loading => rsx! { div { class: "stage-dim", "loading…" } },
                     Load::Failed(c) => rsx! { div { class: "stage-warn", "{c}" } },
                     Load::Idle => rsx! {
                         for r in rows.iter() {
-                            div { key: "{r.0}", class: "stage-tr",
+                            div {
+                                key: "{r.0}",
+                                class: "stage-tr",
+                                style: if row_px > 0 { format!("height: {row_px}px;") } else { String::new() },
                                 span { class: "stage-path", "{r.0}" }
                                 span { class: "stage-add", "+{r.1}" }
                                 span { class: "stage-del", "−{r.2}" }
@@ -173,31 +198,64 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
         },
         Block::Live(t) => rsx! { StageTerm { t, onchip } },
         Block::Facts {
-            rows, page, pages, ..
+            rows,
+            page,
+            pages,
+            head,
+            note,
+            ..
         } => rsx! {
-            div { class: "stage-blk", role: "group", aria_label: "facts",
-                for r in rows.iter() {
-                    div { key: "{r.0}", class: "stage-kv",
+            div { class: if head.is_empty() { "stage-blk" } else { "stage-blk w" }, role: "group", aria_label: "facts",
+                if !head.is_empty() { {head_row("Facts", &head)} }
+                for (i , r) in rows.iter().enumerate() {
+                    div { key: "{r.0}", class: if i == 0 && !head.is_empty() { "stage-kv first" } else { "stage-kv" },
                         span { class: "k", "{r.0}" }
-                        span { "{r.1}" }
+                        if r.0 == "Diff" {
+                            span { {diff(&r.1)} }
+                        } else {
+                            span { class: "stage-path", "{r.1}" }
+                        }
                     }
                 }
+                if let Some(n) = note { div { class: "stage-dim wrap pad", "{n}" } }
                 if pages > 1 { div { class: "stage-dim", "page {page + 1} of {pages}" } }
             }
         },
         Block::UpNext(rows) => rsx! {
-            div { class: "stage-blk", role: "group", aria_label: "up next",
-                div { class: "stage-cap", "up next" }
+            div { class: if rows.iter().any(|r| !r.detail.is_empty()) { "stage-blk w" } else { "stage-blk" }, role: "group", aria_label: "up next",
+                if rows.iter().any(|r| !r.detail.is_empty()) {
+                    {head_row("Up next", crate::stage::cloud_pane::UP_NEXT_NOTE)}
+                } else {
+                    div { class: "stage-cap", "up next" }
+                }
                 for (i , r) in rows.iter().enumerate() {
-                    div { key: "{i}", class: "stage-tr",
-                        span { class: "stage-kind", "{r.tag}" }
-                        span { class: "stage-path", "{r.title}" }
-                        span { class: "stage-dim", "{r.wait}" }
+                    if r.detail.is_empty() {
+                        div { key: "{i}", class: "stage-tr",
+                            span { class: "stage-kind", "{r.tag}" }
+                            span { class: "stage-path", "{r.title}" }
+                            span { class: "stage-dim", "{r.wait}" }
+                        }
+                    } else {
+                        div { key: "{i}", class: if i == 0 { "stage-un first" } else { "stage-un" },
+                            span { class: "stage-kind",
+                                if let Some(m) = r.mark { span { class: super::stage::mark_class(m) } }
+                                "{r.tag}"
+                            }
+                            span { class: "stage-unt",
+                                span { class: "stage-path", "{r.title}" }
+                                span { class: "stage-dim", "{r.detail}" }
+                            }
+                        }
                     }
                 }
             }
         },
-        // Blocks of a watched pane (§7.2): a hosted pane has none; task 8.3 draws them.
-        Block::Activity(_) | Block::Checks(_) | Block::Commits(_) => rsx! {},
+        // Blocks of a watched pane (§7.2): `WatchedBlock` draws them.
+        Block::Activity(_)
+        | Block::Checks(_)
+        | Block::Commits(_)
+        | Block::Said(_)
+        | Block::Away(_)
+        | Block::Aside(_) => rsx! { WatchedBlock { b, onchip } },
     }
 }

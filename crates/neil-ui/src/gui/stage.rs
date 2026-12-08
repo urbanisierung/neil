@@ -254,7 +254,7 @@ pub fn ActionRow(row: RowVm, onchip: EventHandler<KeyChord>) -> Element {
     }
 }
 
-fn mark_class(m: Mark) -> &'static str {
+pub(super) fn mark_class(m: Mark) -> &'static str {
     match m {
         Mark::Blocked => "stage-mark asks",
         Mark::Stuck => "stage-mark stuck",
@@ -287,6 +287,9 @@ fn block_tag(b: &Block) -> &'static str {
         Block::Activity(_) => "activity",
         Block::Checks(_) => "checks",
         Block::Commits(_) => "commits",
+        Block::Said(s) => s.title,
+        Block::Away(_) => "away",
+        Block::Aside(_) => "aside",
     }
 }
 
@@ -315,6 +318,10 @@ fn column(blocks: &[&Placed], onchip: EventHandler<KeyChord>) -> Element {
             i += 2;
         } else {
             let b = b.clone();
+            // The away card has the foot of its column, at the place of the decision card.
+            if i > 0 && matches!(b, Block::Away(_)) {
+                out.push(rsx! { div { key: "gap{i}", class: "stage-gap" } });
+            }
             out.push(rsx! { HostedBlock { key: "{block_tag(&b)}", b, onchip } });
             i += 1;
         }
@@ -333,6 +340,11 @@ pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) 
         .iter()
         .filter(|p| vm.compact || p.col == Col::Main)
         .collect();
+    let main2: Vec<&Placed> = vm
+        .blocks
+        .iter()
+        .filter(|p| !vm.compact && p.col == Col::Main2)
+        .collect();
     let right: Vec<&Placed> = vm
         .blocks
         .iter()
@@ -349,7 +361,7 @@ pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) 
                 if h.cloud { span { class: "stage-kword cloud", "CLOUD" } }
                 if !h.repo.is_empty() { span { class: "stage-dim", "{h.repo}" } }
                 if !h.profile.is_empty() { span { class: "stage-dim", "{h.profile}" } }
-                if let Some(n) = h.pr { span { class: "stage-dim", "#{n}" } }
+                if let Some(n) = h.pr { span { class: "stage-dim", "PR #{n}" } }
                 span { class: "spacer" }
                 if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
             }
@@ -359,9 +371,22 @@ pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) 
                 }
             }
             div { class: "stage-pbody",
-                div { class: "stage-main", {column(&main, onchip)} }
+                div { class: "stage-main",
+                    if main2.is_empty() {
+                        {column(&main, onchip)}
+                    } else {
+                        div { class: "stage-mcols",
+                            div { class: "stage-mcol", {column(&main, onchip)} }
+                            div { class: "stage-mcol two", {column(&main2, onchip)} }
+                        }
+                    }
+                }
                 if !right.is_empty() {
-                    div { class: "stage-side", {column(&right, onchip)} }
+                    div {
+                        class: if h.cloud { "stage-side w" } else { "stage-side" },
+                        style: if vm.right_px > 0 { format!("width: {}px;", vm.right_px) } else { String::new() },
+                        {column(&right, onchip)}
+                    }
                 }
             }
             if let Some(f) = vm.field.as_ref() {

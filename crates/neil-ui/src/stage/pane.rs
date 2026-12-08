@@ -34,10 +34,9 @@
 //!   (§6.5 rule 2, I10).
 use super::{
     ActKind, AnswerKey, Card, CardNote, DotRow, FieldUse, Layer, ObjectRef, Pane, Scope,
-    StageAction, Why, act,
-    activity::{ActivityVm, ChecksVm, CommitsVm},
-    age, answer,
+    StageAction, Why, act, age, answer,
     clear::{self, ClearVm},
+    cloud_pane::{self, ActivityBlock, AsideLine, AwayCard, ChecksBlock, CommitsBlock, SaidVm},
     dot,
     fit::{CARD_PROSE_MAX, StageClass},
     handoff,
@@ -280,7 +279,7 @@ fn acts_now(
 }
 
 /// The chips of the object of pane `p` in `scope`, in rank order, before the fit.
-fn object_chips(st: &UiState, p: &Pane, scope: Scope, ctx: &ReduceCtx) -> Vec<Chip> {
+pub(super) fn object_chips(st: &UiState, p: &Pane, scope: Scope, ctx: &ReduceCtx) -> Vec<Chip> {
     let d = match &p.object {
         ObjectRef::Session(id) => answer::decision(id, ctx),
         _ => None,
@@ -321,7 +320,10 @@ fn action_row(st: &UiState, p: &Pane, ctx: &ReduceCtx, width_px: f32) -> ActionR
     let scope = super::scope(st, ctx);
     let acts = match scope {
         Scope::Object(_) | Scope::Visit(_) => {
-            let acts = object_chips(st, p, scope, ctx);
+            let mut acts = object_chips(st, p, scope, ctx);
+            if scope.object_kind().is_some_and(|k| k.is_watched()) {
+                cloud_pane::order_row(&mut acts);
+            }
             let dot = chip_for(scope, &act::ALL_ACTIONS);
             let menu = chip_for(scope, &act::MENU);
             return fit_row(acts, dot, menu, width_px);
@@ -509,12 +511,18 @@ pub struct UpNextRow {
     pub tag: &'static str,
     pub title: String,
     pub wait: String,
+    /// A watched pane's second line: `web · cloud · ≥ 1d`. Empty on a hosted pane.
+    pub detail: String,
+    /// The mark of the tag of an ask or a stuck session (§6 rule 4); none for the other kinds.
+    pub mark: Option<Mark>,
 }
 
 /// The column of a block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Col {
     Main,
+    /// The second column of the main area (a watched pane, §7.2: Changed, Checks, Commits).
+    Main2,
     Right,
 }
 
@@ -535,6 +543,11 @@ pub enum Block {
         load: Load,
         /// Beside the recap (§6.1), not under it.
         beside_recap: bool,
+        /// A watched pane's head, right side: `github 41s ago · top 8 of 14` (§7.1).
+        /// Empty on a hosted pane.
+        head: String,
+        /// A watched pane's row height; 0 on a hosted pane.
+        row_px: u32,
     },
     /// The last lines of the session's screen; with a question it ends with it.
     Terminal(Vec<String>),
@@ -548,15 +561,26 @@ pub enum Block {
         sources: Vec<RowSource>,
         page: usize,
         pages: usize,
+        /// A watched pane's head, right side: `cloud 12s ago · github 41s ago` (§7.1).
+        /// Empty on a hosted pane.
+        head: String,
+        /// The dim last row of a watched pane's Facts (§7.2).
+        note: Option<String>,
     },
     /// The next items of the queue, read only.
     UpNext(Vec<UpNextRow>),
     /// What Neil has seen of a watched session (§7.2), one window.
-    Activity(ActivityVm),
+    Activity(ActivityBlock),
     /// Checks by name (§7.2).
-    Checks(ChecksVm),
+    Checks(ChecksBlock),
     /// The newest commits (§7.2).
-    Commits(CommitsVm),
+    Commits(CommitsBlock),
+    /// What it did, Its last message (§7.2).
+    Said(SaidVm),
+    /// The away card of a watched ask (§7.2).
+    Away(AwayCard),
+    /// Set aside: the opened items and what the last check said (§7.4).
+    Aside(Vec<AsideLine>),
 }
 
 /// One tab of a hosted session's terminal (§8): `agent`, a shell, `history`.
@@ -688,6 +712,8 @@ pub struct PaneVm {
     pub head: PaneHead,
     /// One column (§4.1: no right column at this width).
     pub compact: bool,
+    /// The width of the right column in px (§4.1: 340, 400, 440); 0 when compact.
+    pub right_px: u32,
     /// The short pane (§4.4).
     pub short: bool,
     pub blocks: Vec<Placed>,
@@ -724,7 +750,7 @@ pub struct PaneSrc<'a> {
     pub lists: Option<&'a Lists>,
 }
 
-fn text_px(s: &str, font: f32) -> f32 {
+pub(super) fn text_px(s: &str, font: f32) -> f32 {
     s.chars().map(char_em).sum::<f32>() * font
 }
 
@@ -747,7 +773,7 @@ fn cut_line(s: &str, px: f32, font: f32) -> String {
 
 /// `text` wrapped at words into lines `px` wide; with `max` lines at most, the last one
 /// then ends with " …". Returns the lines and whether text was cut.
-fn wrap(text: &str, px: f32, font: f32, max: Option<usize>) -> (Vec<String>, bool) {
+pub(super) fn wrap(text: &str, px: f32, font: f32, max: Option<usize>) -> (Vec<String>, bool) {
     let mut lines: Vec<String> = Vec::new();
     let mut cur = String::new();
     for w in text.split_whitespace() {
@@ -920,6 +946,8 @@ fn facts_block(
     let page = page.min(pages - 1);
     let rows: Vec<(String, String)> = rows.into_iter().skip(page * per).take(per).collect();
     Some(Block::Facts {
+        head: String::new(),
+        note: None,
         sources: (rows.iter())
             .map(|r| reach::fact_source(&r.0, watched))
             .collect(),
@@ -946,7 +974,18 @@ fn changed_block(l: &Lists, beside_recap: bool) -> Option<Block> {
         del,
         load: l.load.clone(),
         beside_recap,
+        head: String::new(),
+        row_px: 0,
     })
+}
+
+/// The mark of the tag of a queue item in Up next.
+pub(super) fn item_mark(k: ItemKind) -> Option<Mark> {
+    match k {
+        ItemKind::Ask => Some(Mark::Blocked),
+        ItemKind::Stuck => Some(Mark::Stuck),
+        _ => None,
+    }
 }
 
 fn up_next(items: &[QueueItem], at: Option<usize>, now: i64) -> Option<Block> {
@@ -957,6 +996,8 @@ fn up_next(items: &[QueueItem], at: Option<usize>, now: i64) -> Option<Block> {
             tag: kind_tag(i.kind),
             title: i.title.clone(),
             wait: age::wait_text(i.since, now, i.wait_at_least),
+            detail: String::new(),
+            mark: item_mark(i.kind),
         })
         .collect();
     (!rows.is_empty()).then_some(Block::UpNext(rows))
@@ -1041,6 +1082,7 @@ fn head(
     v: Option<&SessionView>,
     at: Option<usize>,
     watched: bool,
+    compact: bool,
     now: i64,
 ) -> PaneHead {
     let items = &st.stage.queue.items;
@@ -1086,9 +1128,10 @@ fn head(
             ObjectRef::Lens(_) => String::new(),
         },
     };
+    // A cloud session shows `acme/api`, as claude.ai names it; a hosted one the short name.
     let repo = (v
         .and_then(|v| v.facts.repo.as_deref())
-        .map(rail::short_repo))
+        .map(|r| if watched { r } else { rail::short_repo(r) }))
     .map(str::to_string)
     .or(item.map(|i| i.repo.clone()))
     .unwrap_or_default();
@@ -1109,7 +1152,18 @@ fn head(
         repo,
         profile,
         pr: v.and_then(|v| v.prs.first()).map(|p| p.number),
-        because: item.map_or_else(String::new, |i| dot::head(i, items, now)),
+        // §7.2: a watched ask says `waiting ≥ 2d`; the `w` view keeps the shared words.
+        because: item.map_or_else(String::new, |i| {
+            let b = dot::head(i, items, now);
+            if watched && compact {
+                // Room: the head of a compact watched pane ends with the pull request.
+                String::new()
+            } else if watched && i.kind == ItemKind::Ask && b.contains("oldest ask (") {
+                b.replacen("oldest ask (", "oldest ask (waiting ", 1)
+            } else {
+                b
+            }
+        }),
         notes,
     }
 }
@@ -1135,13 +1189,43 @@ fn pane_vm(
     let at = items.iter().position(|i| p.object.is_item(&i.key));
     let item = at.map(|i| &items[i]);
     let locked = p.input.locked.as_ref();
-    let mut blocks: Vec<Placed> = Vec::new();
-    let mut put = |col: Col, b: Option<Block>| blocks.extend(b.map(|block| Placed { col, block }));
-    let side = if compact { Col::Main } else { Col::Right };
     let mut view = None;
     let mut has_card = false;
     if let ObjectRef::Session(id) = &p.object {
         view = (ctx.view)(id);
+    }
+    // §7.2: the watched layout; every word is made in `cloud_pane`.
+    let watched_layout = cloud_pane::applies(st, view.as_ref(), &p.object);
+    let mut blocks: Vec<Placed> = match view.as_ref().filter(|_| watched_layout) {
+        Some(v) => cloud_pane::blocks(&cloud_pane::Src {
+            st,
+            ctx,
+            pane: p,
+            src,
+            view: v,
+            item,
+            at,
+            room: cloud_pane::Room {
+                width: width_px,
+                height: if st.win_h > 0.0 { st.win_h } else { 900.0 },
+                right,
+            },
+            now,
+        }),
+        None => Vec::new(),
+    };
+    let mut put = |col: Col, b: Option<Block>| blocks.extend(b.map(|block| Placed { col, block }));
+    let side = if compact { Col::Main } else { Col::Right };
+    if watched_layout && view.is_some() {
+        if let Some(h) = &p.handled {
+            // §6.5 rule 3: the handled card takes the place of the away card.
+            blocks.retain(|b| !matches!(b.block, Block::Away(_) | Block::Reason(_)));
+            blocks.push(Placed {
+                col: side,
+                block: Block::Handled(handled_card(h, now)),
+            });
+        }
+    } else if let ObjectRef::Session(id) = &p.object {
         let v = view.as_ref();
         let hosted = v.is_some_and(|v| reach::reach(v, false).hosted());
         let red = Redactor::default();
@@ -1270,8 +1354,9 @@ fn pane_vm(
     });
     Some(PaneVm {
         object: p.object.clone(),
-        head: head(st, p, v, at, watched, now),
+        head: head(st, p, v, at, watched, compact, now),
         compact,
+        right_px: right.unwrap_or(0),
         short,
         blocks,
         lock,

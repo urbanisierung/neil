@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -789,6 +789,18 @@ NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
 park
 for _ in $(seq "$STAGE_STUCK_DOWNS"); do key Down; done; sleep 1.0
 shot 346-stage-triage-stuck      # warn head with STUCK, reason card, failing output, no answer keys
+stop
+# --- stage phase 8: a watched ask (spec §7, §7.2; demo data only) -----------------------------------
+# NEIL_DEMO_WATCHED=1 puts "Rotate auth tokens" (a claude.ai session: last message, recap, PR #482,
+# checks, commits; attach offered) at the queue head; Down steps through "Port retry queue" and
+# "Dark mode" (no question stored, attach off). The keys are Neil's; nothing is sent anywhere.
+NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+sleep 1.0
+shot 330-stage-cloud-ask         # away card, Facts with source ages, Activity rows, Changed, Checks, Commits
+STAGE_DARK_DOWNS=${STAGE_DARK_DOWNS:-1}
+for _ in $(seq "$STAGE_DARK_DOWNS"); do key Down; sleep 0.6; done; sleep 1.0
+shot 331-stage-cloud-ask-no-text # Dark mode: the question is unknown, attach is off for the login
 stop
 # Not scripted (no demo switch for them yet; add NEIL_DEMO_* support, then add the shot):
 #   304-stage-all-clear: needs an empty queue with every source checked (§17 row 1).

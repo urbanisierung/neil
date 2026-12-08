@@ -588,15 +588,23 @@ fn read_board(
     let board = view::archive_drawer((h.build)(&shown, filter), &archived);
     // Since when each waits, and which wait for a permission (round 3 §3.3 bucket table).
     let mut perms = std::collections::BTreeSet::new();
+    // The stage's wait of a watched ask counts from Neil's own status event (§3).
+    let stage = narrow.layout == crate::model::LayoutKind::Stage;
+    // A watched ask is not on the board's needs-you list (no terminal prompt): the stage
+    // adds the cloud sessions that wait.
+    let watched_asks = (v.iter())
+        .filter(|s| stage && !s.archived && s.facts.state == "cloud_waiting")
+        .map(|s| &s.facts.id);
     let waits = board
         .needs_me
         .iter()
+        .chain(watched_asks)
         .filter_map(|id| {
             let events = (h.events)(id);
             if crate::needs::is_permission(&events) {
                 perms.insert(id.clone());
             }
-            let t = crate::inbox::waiting_since(&events)?;
+            let t = crate::inbox::wait_since(&events, stage)?;
             Some((id.clone(), t))
         })
         .collect();
@@ -1155,6 +1163,8 @@ fn Main() -> Element {
                             profile: st.profile.clone(),
                             profile_only: st.profile_only,
                             seen_mem: st.seen_mem.clone(),
+                            // The stage adds the waits of its watched asks (§3).
+                            layout: st.layout,
                             ..UiState::default()
                         };
                         (n, st.filter)
@@ -3403,7 +3413,11 @@ fn Main() -> Element {
         .map(|v| {
             use crate::brief::{Lists, Load};
             use neil_core::detail::Block;
-            let n = if foot_w() >= crate::model::Layout::WIDE_FROM_PX as f32 {
+            let n = if st.layout == crate::model::LayoutKind::Stage {
+                // The stage's Changed block takes the rows its column has room for
+                // (`stage::cloud_pane`); the pane cuts to what fits.
+                crate::stage::cloud_pane::LISTS_LOADED
+            } else if foot_w() >= crate::model::Layout::WIDE_FROM_PX as f32 {
                 crate::brief::LIST_ROWS_WIDE
             } else {
                 crate::brief::LIST_ROWS

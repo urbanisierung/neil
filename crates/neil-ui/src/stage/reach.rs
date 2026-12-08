@@ -123,8 +123,8 @@ pub struct SourceAsOf {
 /// From the `neil_core::sync_status::snapshot()` the window already reads. A snapshot entry
 /// is named by its source id; `sources` (the config's `[[source]]`) gives the kind:
 /// `cloud_api` and `cloud_discovery` are the cloud, `github_pr` and `pr_watch` are GitHub.
-/// An id the config does not know counts as the cloud when it is `cloud` (the demo records
-/// that). Several sources of one kind: the newest good check. A failed newer read does not
+/// An id the config does not know counts as the cloud when it is `cloud`, and as GitHub when
+/// it is `github` (the demo records those). Several sources of one kind: the newest good check. A failed newer read does not
 /// move it.
 pub fn source_as_of(snapshot: &[SourceAge], sources: &[Source]) -> SourceAsOf {
     let mut out = SourceAsOf::default();
@@ -137,6 +137,7 @@ pub fn source_as_of(snapshot: &[SourceAge], sources: &[Source]) -> SourceAsOf {
             Some("cloud_api" | "cloud_discovery") => &mut out.cloud,
             Some("github_pr" | "pr_watch") => &mut out.github,
             None if s.id == "cloud" => &mut out.cloud,
+            None if s.id == "github" => &mut out.github,
             _ => continue,
         };
         *slot = (*slot).max(s.ok_at);

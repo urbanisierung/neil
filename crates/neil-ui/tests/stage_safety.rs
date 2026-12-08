@@ -3857,11 +3857,15 @@ fn no_question_text_on(surfaces: &[Surface]) {
 /// names the reader or the stored field.
 #[test]
 fn last_message_is_read_by_the_stage_pane_only() {
-    /// The reader itself, its module line, the pane view-model and the watched pane.
+    /// The reader itself, its module line, the pane view-model, the watched pane's
+    /// view-model (task 8.3), the watched pane, and the block component that hands its
+    /// blocks to it (it names the module, not the text).
     const MAY_READ: &[&str] = &[
         "stage/watched.rs",
         "stage/mod.rs",
         "stage/pane.rs",
+        "stage/cloud_pane.rs",
+        "gui/stage_hosted.rs",
         "gui/stage_watched.rs",
     ];
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

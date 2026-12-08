@@ -58,6 +58,7 @@ pub mod activity;
 pub mod age;
 pub mod answer;
 pub mod clear;
+pub mod cloud_pane;
 pub mod commit;
 pub mod dot;
 pub mod fit;

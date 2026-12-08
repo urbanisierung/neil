@@ -577,7 +577,23 @@ const WATCHED_SEEDS: &[Seed] = &[
                     "session.cloud_activity",
                     || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
                 ),
+                (
+                    184_400,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
+                ),
+                (
+                    182_300,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+                ),
                 (181_740, "pr.checks_pending", || json!({"number": 482})),
+                (
+                    181_500,
+                    "pr.checks_failed",
+                    || json!({"number": 482, "check": "lint", "lines": []}),
+                ),
+                (181_300, "pr.checks_pending", || json!({"number": 482})),
                 (181_020, "pr.checks_passed", || json!({"number": 482})),
                 (180_960, "session.cloud_status", || {
                     json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": true, "needs_action": true, "category": "waiting",
@@ -587,6 +603,8 @@ const WATCHED_SEEDS: &[Seed] = &[
                         "last_message": "Every active token now reads from tokens_v2. The legacy table is only touched by the dual-read fallback and has had no writes for 14 minutes. Dropping it is the last step of the plan, and it cannot be undone from the branch. I can also keep it for one more release and add the drop to the follow-up migration. Drop the legacy token table? The options and the diff are on claude.ai."})
                 }),
                 (108_240, "pr.review_requested", || json!({"number": 482})),
+                (150_000, "pr.commented", || json!({"number": 482, "new": 2})),
+                (96_000, "pr.commented", || json!({"number": 482, "new": 1})),
                 (85_140, "pr.commented", || json!({"number": 482, "new": 1})),
             ],
         },
@@ -644,6 +662,21 @@ const WATCHED_SEEDS: &[Seed] = &[
                     || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
                 ),
                 // claude.ai reports the state and a recap, not what the session asks.
+                (
+                    75_500,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 1, "state": "cloud_busy"}),
+                ),
+                (
+                    74_000,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
+                ),
+                (
+                    71_800,
+                    "session.cloud_activity",
+                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
+                ),
                 (68_340, "session.cloud_status", || {
                     json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": false, "needs_action": true, "category": "waiting",
                         "detail": "",
@@ -656,7 +689,9 @@ const WATCHED_SEEDS: &[Seed] = &[
                     || json!({"number": 91, "head_sha": "7e2b9c4a1d3f5086e2b7"}),
                 ),
                 (29_460, "pr.checks_pending", || json!({"number": 91})),
+                (45_000, "pr.commented", || json!({"number": 91, "new": 2})),
                 (27_900, "pr.commented", || json!({"number": 91, "new": 1})),
+                (21_600, "pr.commented", || json!({"number": 91, "new": 3})),
                 (27_000, "pr.review_requested", || json!({"number": 91})),
             ],
         },
@@ -1924,7 +1959,12 @@ pub async fn run() -> Result<ExitCode> {
     // The footer's source ages (WP8): the demo's cloud source reads fine every 20 s.
     tokio::spawn(async {
         loop {
-            neil_core::sync_status::ok("cloud", time::OffsetDateTime::now_utc().unix_timestamp());
+            let now = time::OffsetDateTime::now_utc().unix_timestamp();
+            neil_core::sync_status::ok("cloud", now);
+            // The watched demo has GitHub rows too (stage-spec §7.1): its source reads fine.
+            if std::env::var_os("NEIL_DEMO_WATCHED").is_some() {
+                neil_core::sync_status::ok("github", now);
+            }
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
         }
     });
