@@ -1707,6 +1707,35 @@ mod tests {
     }
 
     #[test]
+    fn triage_draws_terminal_lines_not_the_live_grid() {
+        let w = World::asks(&[YES_NO, YES_NO]);
+        let vm = w.vm();
+        assert!(
+            vm.blocks
+                .iter()
+                .any(|b| matches!(b.block, Block::Terminal(_)))
+        );
+        assert!(!vm.blocks.iter().any(|b| matches!(b.block, Block::Live(_))));
+    }
+
+    #[test]
+    fn up_next_wait_is_the_items_own_age_on_the_pane_clock() {
+        let w = World::asks(&[YES_NO, YES_NO]);
+        let vm = w.vm();
+        let rows = vm
+            .blocks
+            .iter()
+            .find_map(|b| match &b.block {
+                Block::UpNext(r) => Some(r.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let items = &w.st.stage.queue.items;
+        let want = age::wait_text(items[1].since, NOW, items[1].wait_at_least);
+        assert_eq!(rows[0].wait, want);
+    }
+
+    #[test]
     fn rows_are_bounded() {
         let mut long: String = (0..80).map(|i| format!("line {i}\n")).collect();
         long.push_str(YES_NO);

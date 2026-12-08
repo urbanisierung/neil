@@ -3812,6 +3812,7 @@ fn Main() -> Element {
             if let Some(p) = st.perf.as_ref() {
                 div { class: "perf", "{crate::perf::line(p)}" }
             }
+            if !stage {
             div { class: "footer",
                 span { class: "mode", "{view::mode_label(&st)}" }
                 Hints { hints: foot.hints, show: foot.show }
@@ -3827,6 +3828,7 @@ fn Main() -> Element {
                         "{t}"
                     }
                 }
+            }
             }
             if let (Some(t), false) = (toast.clone(), toast_top) {
                 div {
