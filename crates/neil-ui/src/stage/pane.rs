@@ -678,7 +678,13 @@ pub const HISTORY_ROWS: usize = 40;
 pub fn term_room(w: f32, h: f32, facts: bool) -> (f32, f32) {
     let right = StageClass::of(w).right_col().filter(|_| facts);
     // The main column's padding (2 × 20), the block's border, the terminal's padding.
-    let pw = w - right.unwrap_or(0) as f32 - 40.0 - 2.0 - 32.0;
+    // The wide Triage's third column (§6.4) sits beside it.
+    let third = if right.is_some() && super::wide::applies(StageClass::of(w)) {
+        super::fit::UP_NEXT_COL as f32
+    } else {
+        0.0
+    };
+    let pw = w - right.unwrap_or(0) as f32 - third - 40.0 - 2.0 - 32.0;
     // The Line, the pane head (44), the main column's padding (2 × 14), the tab row (28),
     // the block's border, the terminal's padding (2 × 12), the action row (36).
     let ph = h - super::fit::LINE_H as f32 - 44.0 - 28.0 - 28.0 - 2.0 - 24.0 - 36.0;
@@ -772,6 +778,9 @@ pub struct PaneVm {
     /// The short pane (§4.4).
     pub short: bool,
     pub blocks: Vec<Placed>,
+    /// The third column of the wide Triage (§6.4): up next and the fleet. When it is
+    /// there the right column has no Up next block.
+    pub wide: Option<super::wide::WideVm>,
     /// The lock (§9.7). Block heads then lose their hints and options their caps.
     pub lock: Option<LockCard>,
     pub field: Option<FieldVm>,
@@ -1304,6 +1313,15 @@ fn pane_vm(
         right
     };
     let compact = right.is_none();
+    // §6.4: the wide Triage has a third column for up next and the fleet, on the one pane
+    // of a hosted or watched session that is not the watch pane (Focus).
+    let wide = (super::wide::applies(class) && !compact && !watch && st.stage_vm.panes.len() == 1)
+        .then(|| super::wide::column(&st.stage.queue, at, now));
+    let wide_px = if wide.is_some() {
+        super::fit::UP_NEXT_COL as f32
+    } else {
+        0.0
+    };
     let mut strip = None;
     let mut state = None;
     let mut blocks: Vec<Placed> = match view.as_ref().filter(|_| watched_layout) {
@@ -1386,10 +1404,29 @@ fn pane_vm(
                 })
             })
         };
+        let recap_lines: Vec<String> = (src.lists.map(|l| l.recap.clone()))
+            .filter(|r| !r.is_empty())
+            .or_else(|| src.detail.map(|d| brief::recap_of(&d.events)))
+            .unwrap_or_default();
         let lines = if short {
             TERMINAL_LINES_SHORT
         } else {
             TERMINAL_LINES
+        };
+        // §6.1 (backlog B5): in the two-column pane the terminal lines take the height
+        // the recap leaves, as many as fit.
+        let lines = if small {
+            lines
+        } else {
+            let win_h = if st.win_h > 0.0 { st.win_h } else { 900.0 };
+            let recap_n = recap_lines.len().min(RECAP_LINES);
+            let main_px = width_px - right.unwrap_or(0) as f32 - wide_px;
+            let beside = recap_n > 0 && main_px >= CHANGED_BESIDE_PX;
+            let changed_n = src
+                .lists
+                .filter(|_| !beside)
+                .map_or(0, |l| l.files.len().min(CHANGED_ROWS));
+            super::wide::term_lines(win_h, recap_n, changed_n)
         };
         let term_lines = terminal_lines(id, lines, &red, ctx);
         // `t`, and a terminal that has the keyboard: the terminal itself (§8.1).
@@ -1402,11 +1439,9 @@ fn pane_vm(
                 .filter(|l| !l.is_empty())
                 .map(Block::Terminal)
         };
-        let recap = (src.lists.map(|l| l.recap.clone()).filter(|r| !r.is_empty()))
-            .or_else(|| src.detail.map(|d| brief::recap_of(&d.events)))
-            .filter(|r| !r.is_empty())
-            .map(|r| Block::Recap(r.into_iter().take(RECAP_LINES).collect()));
-        let main_px = width_px - right.unwrap_or(0) as f32;
+        let recap = (!recap_lines.is_empty())
+            .then(|| Block::Recap(recap_lines.iter().take(RECAP_LINES).cloned().collect()));
+        let main_px = width_px - right.unwrap_or(0) as f32 - wide_px;
         let beside = !compact && recap.is_some() && main_px >= CHANGED_BESIDE_PX;
         let changed = src.lists.and_then(|l| changed_block(l, beside));
         let per = if small {
@@ -1462,6 +1497,10 @@ fn pane_vm(
     } else {
         put(side, up_next(items, at, now, UP_NEXT_ROWS));
     }
+    if wide.is_some() {
+        // The third column shows the next items: the right column keeps Facts.
+        blocks.retain(|b| !matches!(b.block, Block::UpNext(_)));
+    }
     let v = view.as_ref();
     let watched = v.is_some_and(|v| reach::reach(v, false).watched());
     let lock = locked.map(|keys| {
@@ -1511,6 +1550,7 @@ fn pane_vm(
         right_px: right.unwrap_or(0),
         short,
         blocks,
+        wide,
         lock,
         field,
         why: dot::why(st, ctx),
@@ -2050,7 +2090,7 @@ mod tests {
     #[test]
     fn up_next_wait_is_the_items_own_age_on_the_pane_clock() {
         let w = World::asks(&[YES_NO, YES_NO]);
-        let vm = w.vm();
+        let vm = w.vm_at(1500.0);
         let rows = vm
             .blocks
             .iter()
@@ -2073,7 +2113,7 @@ mod tests {
             q.items[i].wait_at_least = true;
         }
         w.st.stage.queue = std::sync::Arc::new(q);
-        let vm = w.vm();
+        let vm = w.vm_at(1500.0);
         let rows = vm
             .blocks
             .iter()
@@ -2101,9 +2141,12 @@ mod tests {
                 })
                 .unwrap()
         };
-        let vm = w.vm();
+        let vm = w.vm_at(1500.0);
         let lines = term(&vm);
-        assert_eq!(lines.len(), TERMINAL_LINES);
+        // §6.1, B5: the main column's lines fill the height (900 px unsized), never fewer
+        // than TERMINAL_LINES, never more than the node budget allows.
+        assert_eq!(lines.len(), super::super::wide::term_lines(900.0, 0, 0));
+        assert!(lines.len() > TERMINAL_LINES);
         assert_eq!(
             lines.last().unwrap(),
             YES_NO.trim_end(),
@@ -2149,6 +2192,154 @@ mod tests {
         assert!(compact.compact && compact.blocks.iter().all(|b| b.col == Col::Main));
         assert!(matches!(compact.blocks[0].block, Block::Decision(_)));
         assert!(matches!(compact.blocks[1].block, Block::Terminal(_)));
+    }
+
+    /// Ten hosted asks over three repositories (`acme/api` ×5, `acme/web` ×3, `acme/ops` ×2),
+    /// the oldest first.
+    fn fleet_world() -> World {
+        let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+        let repos = [
+            "acme/api", "acme/web", "acme/api", "acme/ops", "acme/api", "acme/web", "acme/api",
+            "acme/ops", "acme/api", "acme/web",
+        ];
+        let views: Vec<SessionView> = ids
+            .iter()
+            .zip(repos)
+            .enumerate()
+            .map(|(i, (id, repo))| {
+                let mut v = view(id, Light::Red, "needs_me", 9000 - 100 * i as i64);
+                v.facts.repo = Some(repo.into());
+                v
+            })
+            .collect();
+        let screens = (views.iter())
+            .map(|v| (v.facts.id.clone(), YES_NO.to_string()))
+            .collect();
+        World::of(views, screens)
+    }
+
+    /// §6.4: at 1600 and up the third column holds the next seven items, read only, not
+    /// the item on the stage; the right column no longer has Up next.
+    #[test]
+    fn the_wide_column_has_the_next_seven_items_and_not_the_one_on_the_stage() {
+        let w = fleet_world();
+        let vm = w.vm_at(1600.0);
+        let wide = vm.wide.as_ref().expect("the third column at 1600");
+        assert_eq!(wide.up_next.len(), 7);
+        let items = &w.st.stage.queue.items;
+        assert_eq!(items.len(), 10);
+        let titles: Vec<&str> = wide.up_next.iter().map(|r| r.title.as_str()).collect();
+        let want: Vec<&str> = items[1..8].iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, want);
+        assert!(!titles.contains(&items[0].title.as_str()));
+        assert!(
+            wide.up_next
+                .iter()
+                .all(|r| r.tag == "ask" && r.detail.is_empty())
+        );
+        assert!(
+            !vm.blocks
+                .iter()
+                .any(|b| matches!(b.block, Block::UpNext(_)))
+        );
+        // Fewer than eight items: the rest of the queue, never padded.
+        let mut w = fleet_world();
+        w.pane().object = ObjectRef::Session(w.id(7));
+        let at =
+            w.st.stage
+                .queue
+                .items
+                .iter()
+                .position(|i| i.key.id == "h")
+                .unwrap();
+        let rest = w.st.stage.queue.items.len() - at - 1;
+        assert_eq!(w.vm_at(1600.0).wide.unwrap().up_next.len(), rest);
+    }
+
+    /// §6.4, §3.1: one row per repository, the counts of the queue's own count function.
+    #[test]
+    fn the_fleet_has_a_row_per_repository_with_the_counts_of_each_state() {
+        let mut w = fleet_world();
+        // One session of acme/web is quiet, not asking.
+        w.views[1].facts.light = Light::Green;
+        w.views[1].facts.state = "idle".into();
+        let views = w.views.clone();
+        crate::stage::queue::refresh(&mut w.st, &views, NOW);
+        let vm = w.vm_at(1920.0);
+        let wide = vm.wide.expect("wide");
+        assert_eq!(wide.words, ["asks", "stuck", "review", "moving", "quiet"]);
+        let rows: Vec<(&str, usize, usize)> = wide
+            .fleet
+            .iter()
+            .map(|r| (r.repo.as_str(), r.counts[0], r.counts.iter().sum::<usize>()))
+            .collect();
+        assert_eq!(
+            rows,
+            [("acme/api", 5, 5), ("acme/web", 2, 3), ("acme/ops", 2, 2)],
+            "{:?}",
+            wide.fleet
+        );
+        // The rows add up to the queue's count of sessions (§3.1: one count function).
+        let all: usize = wide
+            .fleet
+            .iter()
+            .map(|r| r.counts.iter().sum::<usize>())
+            .sum();
+        assert_eq!(all, w.st.stage.queue.counts.sessions);
+        assert_eq!(wide.more, 0);
+    }
+
+    /// Below 1600 nothing changes: no third column, Up next stays in the right column.
+    #[test]
+    fn below_1600_there_is_no_third_column() {
+        let w = fleet_world();
+        for width in [1599.0, 1440.0, 1100.0, 800.0] {
+            let vm = w.vm_at(width);
+            assert!(vm.wide.is_none(), "{width}");
+            assert!(
+                vm.blocks
+                    .iter()
+                    .any(|b| matches!(b.block, Block::UpNext(_))),
+                "{width}"
+            );
+        }
+    }
+
+    /// I10: the column holds kinds, titles, waits and counts, never a question.
+    #[test]
+    fn the_wide_column_never_holds_question_text() {
+        let w = fleet_world();
+        let wide = w.vm_at(1700.0).wide.unwrap();
+        let text = format!("{wide:?}");
+        assert!(!text.contains("Proceed"), "{text}");
+        assert!(!text.contains("(y/n)"), "{text}");
+    }
+
+    /// §6.1 (B5): the main column's lines fill the height of the window: a taller window
+    /// shows more lines, a recap leaves fewer, and the count is bounded.
+    #[test]
+    fn the_main_columns_terminal_lines_fill_the_free_height() {
+        let mut long: String = (0..200).map(|i| format!("line {i}\n")).collect();
+        long.push_str(YES_NO);
+        let mut w = World::asks(&[&long]);
+        let term = |w: &mut World, h: f32| {
+            w.st.win_h = h;
+            (w.vm_at(1440.0).blocks.iter())
+                .find_map(|b| match &b.block {
+                    Block::Terminal(l) => Some(l.len()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (small, big, huge) = (
+            term(&mut w, 700.0),
+            term(&mut w, 1100.0),
+            term(&mut w, 1_000_000.0),
+        );
+        assert!(small >= TERMINAL_LINES && small < big, "{small} {big}");
+        assert_eq!(huge, super::super::wide::TERMINAL_LINES_MAX);
+        // 1,500 nodes: a window of lines stays a small part of it.
+        assert!(huge * 2 <= 150);
     }
 
     #[test]

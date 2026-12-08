@@ -90,6 +90,7 @@ pub mod watch_pane;
 /// message, away-card question, recap with its time, failure reason. Stage only (I10).
 pub mod watched;
 pub mod wf_lens;
+pub mod wide;
 
 use crate::termkeys::{StageRoute, stage_route};
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};

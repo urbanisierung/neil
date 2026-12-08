@@ -27,6 +27,7 @@ mod stage;
 mod stage_clear;
 mod stage_hosted;
 mod stage_watched;
+mod stage_wide;
 mod table;
 mod terminal;
 mod triage;

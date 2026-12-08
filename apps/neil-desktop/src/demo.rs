@@ -94,10 +94,22 @@ const WORKING_HOT: &str = "\x1b[1m● Read\x1b[0m crates/auth/tests/expiry.rs \x
 \x1b[35m✻\x1b[0m Tracking down the clock-skew failure… \x1b[90m(2m 10s · esc to interrupt)\x1b[0m\r\n\r\n\
 \x1b[90m  86% context used\x1b[0m\r\n";
 
-const PROMPT_YN: &str = "\x1b[1m● Edit\x1b[0m web/src/settings/theme.css\r\n\
+const PROMPT_YN: &str = "\x1b[1m● Read\x1b[0m web/src/settings/theme.css \x1b[90m(188 lines)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/settings/Appearance.tsx \x1b[90m(240 lines)\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/settings/theme.css\r\n\
   \x1b[32m+ 61 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\r\n\
+\x1b[1m● Edit\x1b[0m web/src/settings/Appearance.tsx\r\n\
+  \x1b[32m+ 24 lines\x1b[0m  \x1b[31m- 9 lines\x1b[0m\r\n\r\n\
+\x1b[1m● Bash\x1b[0m pnpm lint web\r\n\
+  \x1b[32m✓ no problems found\x1b[0m\r\n\r\n\
 \x1b[1m● Bash\x1b[0m pnpm test settings\r\n\
-  \x1b[31m✗ 2 snapshot tests are out of date\x1b[0m\r\n\r\n\
+  \x1b[32m✓ theme.parse.test.ts (12 tests)\x1b[0m\r\n\
+  \x1b[32m✓ Appearance.test.tsx (9 tests)\x1b[0m\r\n\
+  \x1b[31m✗ 2 snapshot tests are out of date\x1b[0m\r\n\
+    \x1b[90m› Appearance renders the dark switch\x1b[0m\r\n\
+    \x1b[90m› Appearance keeps the choice after reload\x1b[0m\r\n\r\n\
+\x1b[1m●\x1b[0m The two snapshots only differ in the new dark colours.\r\n\
+  The change in both is expected, so they can be rewritten.\r\n\r\n\
 Update the 2 stale snapshots and re-run? (y/n) ";
 
 /// What the scripted agent prints when you tell it "ask me": a second pending y/n prompt,
