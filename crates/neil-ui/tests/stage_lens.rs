@@ -6319,3 +6319,14 @@ fn the_action_row_drops_only_what_does_not_fit() {
         );
     }
 }
+
+/// A compact head's field (160 px) draws `filter`, not a cut text.
+#[test]
+fn compact_head_placeholder_is_short() {
+    use neil_ui::stage::lens::{FILTER_PLACEHOLDER, placeholder_for};
+    assert_eq!(placeholder_for(FILTER_PLACEHOLDER, true), "filter");
+    assert_eq!(
+        placeholder_for(FILTER_PLACEHOLDER, false),
+        FILTER_PLACEHOLDER
+    );
+}

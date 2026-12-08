@@ -347,6 +347,16 @@ const BROKEN: &str = "[[repos]]\nslug = \"acme/api\"\nenvironment = \"ghost\"\n"
 #[test]
 fn safe_mode_opens_settings_and_saves_repairs_that_add_no_problem() {
     assert_eq!(super::super::start_view(Some("prs"), false, true), VIEW);
+    // The stage layout opens its own frame (clear screen with the checklist, safe pane).
+    let stage = crate::model::LayoutKind::Stage;
+    assert_eq!(
+        super::super::start_view_for(stage, Some("prs"), true, true),
+        crate::registry::ViewId::Sessions
+    );
+    assert_eq!(
+        super::super::start_view_for(crate::model::LayoutKind::Classic, None, true, false),
+        VIEW
+    );
     let mut u = ui(Some(BROKEN));
     u.safe_mode = Some(crate::model::SafeMode::default());
     u.hub.data.settings.problems = vec!["unknown environment ghost".into()];

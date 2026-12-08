@@ -142,7 +142,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                         onclick: move |_| onevent.call(LensEvent::Key("/".into())),
                         span { class: "kbd", "{h.field.key}" }
                         if h.field.value.is_empty() {
-                            span { class: "lf-ph", "{h.field.placeholder}" }
+                            span { class: "lf-ph", {crate::stage::lens::placeholder_for(h.field.placeholder, compact)} }
                         } else {
                             span { class: "lf-val", "{h.field.value}" }
                         }

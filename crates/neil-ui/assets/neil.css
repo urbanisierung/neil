@@ -993,7 +993,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-mcol.two { width: 400px; flex: none; }
 .stage-blk.w { gap: 2px; padding-bottom: 4px; }
 .stage-blk.w .stage-tr, .stage-blk.w .stage-kv { box-sizing: border-box; }
-.stage-main.tall > .stage-term { flex: 1; }
+.stage-main.tall > .stage-term { flex: 0 1 auto; }
 .stage-wide { width: 400px; flex: none; box-sizing: border-box; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; border-left: 1px solid var(--cv-bd); min-height: 0; overflow: hidden; }
 .stage-fr { display: flex; flex-direction: row; align-items: center; gap: 6px; height: 24px; flex: none; border-top: 1px solid var(--cv-bd); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .stage-fr.head { border-top: none; height: 20px; }
@@ -1015,6 +1015,10 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-foot { display: flex; flex-direction: row; align-items: center; gap: 8px; height: 22px; flex: none; font-size: 11px; color: var(--cv-faint); white-space: nowrap; }
 .stage-foot .stage-key { font-size: 11px; color: var(--cv-faint); }
 .stage-tr.tall { height: 30px; }
+/* safe mode on the stage (stage-spec §17): every problem in full, rows as high as their text */
+.stage-safe { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+.stage-safe .stage-tr { height: auto; align-items: flex-start; padding: 8px 0; white-space: normal; overflow: visible; }
+.stage-safe .stage-tr > div { min-width: 0; flex: 1; }
 .stage-tr.first, .stage-kv.first, .stage-un.first { border-top: none; }
 .stage-res { width: 50px; flex: none; font-size: 11px; color: var(--cv-dim); }
 .stage-res.ok { color: var(--cv-okfg); }

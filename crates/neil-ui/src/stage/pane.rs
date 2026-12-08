@@ -1422,11 +1422,8 @@ fn pane_vm(
             let recap_n = recap_lines.len().min(RECAP_LINES);
             let main_px = width_px - right.unwrap_or(0) as f32 - wide_px;
             let beside = recap_n > 0 && main_px >= CHANGED_BESIDE_PX;
-            let changed_n = src
-                .lists
-                .filter(|_| !beside)
-                .map_or(0, |l| l.files.len().min(CHANGED_ROWS));
-            super::wide::term_lines(win_h, recap_n, changed_n)
+            let changed_n = src.lists.map_or(0, |l| l.files.len().min(CHANGED_ROWS));
+            super::wide::term_lines_in(win_h, recap_n, changed_n, beside)
         };
         let term_lines = terminal_lines(id, lines, &red, ctx);
         // `t`, and a terminal that has the keyboard: the terminal itself (§8.1).
@@ -1486,11 +1483,17 @@ fn pane_vm(
         } else {
             // §4.4, right column: decision card · Facts · Changed · Up next. The main
             // column (§6.1): the recap, Changed beside it, the terminal lines.
+            // Beside the recap, Changed follows it directly (the GUI pairs them in one row).
+            let (beside_changed, side_changed) = match beside {
+                true => (changed, None),
+                false => (None, changed),
+            };
             put(side, card);
             put(Col::Main, recap);
+            put(Col::Main, beside_changed);
             put(Col::Main, term);
             put(side, facts);
-            put(if beside { Col::Main } else { side }, changed);
+            put(side, side_changed);
             put(side, next);
             put(side, aside);
         }

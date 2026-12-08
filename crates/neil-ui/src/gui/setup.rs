@@ -274,7 +274,8 @@ impl Shell {
             .map_or((false, false), |i| (i.dismissed, i.state.seen_plan));
         let safe = self.ui.peek().safe_mode.is_some();
         let first = self.first_run.load(Ordering::Relaxed) && !seen;
-        if setup::should_open(first, &snap.checklist, dismissed, safe) {
+        let layout = self.ui.peek().layout;
+        if setup::should_open_in(layout, first, &snap.checklist, dismissed, safe) {
             self.open(if safe {
                 Some(Page::Config)
             } else {

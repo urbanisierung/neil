@@ -2391,6 +2391,15 @@ pub struct HeadField {
 /// The dim text of the empty filter field (§9.1).
 pub const FILTER_PLACEHOLDER: &str = "filter: title, repo, branch, state";
 
+/// The placeholder a head draws: the whole text when the field has its 280 px, the word
+/// before the colon (`filter`) in the compact head's field of 160, where it would be cut.
+pub fn placeholder_for(placeholder: &'static str, compact: bool) -> &'static str {
+    match compact {
+        true => placeholder.split(':').next().unwrap_or(placeholder),
+        false => placeholder,
+    }
+}
+
 /// A state count of the head as a button.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CountButton {
@@ -3212,11 +3221,17 @@ pub(super) fn above_lines(
         None => usize::MAX,
     };
     let mut lines: Vec<String> = (screen.lines().take(above).map(str::trim))
-        .filter(|l| !l.is_empty())
+        .filter(|l| !is_rule(l))
         .map(|l| l.chars().take(200).collect())
         .collect();
     lines.drain(..lines.len().saturating_sub(keep));
     Some(lines)
+}
+
+/// A line with no letter or digit in it: blank, or the border of a box (`╭───╮`). It is no
+/// "last line" for the foot of a peek, which would show as an empty box (§4.1).
+pub(super) fn is_rule(line: &str) -> bool {
+    !line.chars().any(char::is_alphanumeric)
 }
 
 /// The last terminal line above the open question of a hosted session (§9.1, I10).

@@ -466,6 +466,31 @@ fn should_open_rules() {
     let _ = Claude::Unknown;
 }
 
+/// The stage layout draws first run and safe mode in its own frame: setup never opens
+/// over it by itself; the classic layout is unchanged.
+#[test]
+fn stage_layout_opens_no_setup_by_itself() {
+    use neil_ui::model::LayoutKind::{Classic, Stage};
+    let det = Detected::fixture_claude_missing();
+    let s = snap(None, &det, &State::default());
+    for (first, safe) in [(true, false), (false, true), (true, true)] {
+        assert!(!setup::should_open_in(
+            Stage,
+            first,
+            &s.checklist,
+            false,
+            safe
+        ));
+        assert!(setup::should_open_in(
+            Classic,
+            first,
+            &s.checklist,
+            false,
+            safe
+        ));
+    }
+}
+
 #[test]
 fn keys_page_lists_conflicts_with_lines() {
     let text = "[[bind]]\nkey = \"g\"\naction = \"palette\"\n\n[[bind]]\nkey = \"ctrl+p\"\naction = \"palette\"\n\n[[bind]]\nkey = \"ctrl+alt+x\"\naction = \"inbox\"\n";

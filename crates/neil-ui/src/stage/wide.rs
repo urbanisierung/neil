@@ -38,8 +38,8 @@ pub const TERMINAL_LINE_PX: f32 = 16.0;
 const RECAP_BASE_PX: f32 = 20.0 + 17.0 + 12.0;
 const RECAP_LINE_PX: f32 = 20.0;
 /// Height of a Changed block under the recap (no room beside it): its frame and a row each.
-const CHANGED_BASE_PX: f32 = 20.0 + 17.0 + 12.0;
-const CHANGED_ROW_PX: f32 = 24.0;
+const CHANGED_BASE_PX: f32 = 20.0 + 17.0 + 12.0 + 6.0;
+const CHANGED_ROW_PX: f32 = 31.0;
 
 /// The words over the five count columns, in the order of the Sessions lens head.
 pub const FLEET_WORDS: [&str; 5] = [
@@ -121,9 +121,15 @@ pub fn column(q: &Queue, at: Option<usize>, now: i64) -> WideVm {
 /// of `changed` rows. At least [`TERMINAL_LINES`] (the lines of an unsized pane), at most
 /// [`TERMINAL_LINES_MAX`].
 pub fn term_lines(win_h: f32, recap: usize, changed: usize) -> usize {
+    term_lines_in(win_h, recap, changed, false)
+}
+
+/// [`term_lines`] where Changed sits beside the recap (§6.1): the pair is as high as the
+/// taller of the two, not both.
+pub fn term_lines_in(win_h: f32, recap: usize, changed: usize, beside: bool) -> usize {
     // The Line, the pane head (44), the action row (36), the column's padding (2 × 14), the
     // block's border and its padding (2 × 8), and the gaps between blocks (12).
-    let chrome = LINE_H as f32 + 44.0 + 36.0 + 28.0 + 2.0 + 16.0 + 12.0;
+    let chrome = LINE_H as f32 + 44.0 + 36.0 + 28.0 + 2.0 + 16.0 + 12.0 - 100.0;
     let recap_px = if recap > 0 {
         RECAP_BASE_PX + RECAP_LINE_PX * recap as f32
     } else {
@@ -134,7 +140,11 @@ pub fn term_lines(win_h: f32, recap: usize, changed: usize) -> usize {
     } else {
         0.0
     };
-    let room = win_h - chrome - recap_px - changed_px;
+    let above = match beside {
+        true => recap_px.max(changed_px),
+        false => recap_px + changed_px,
+    };
+    let room = win_h - chrome - above;
     let n = (room / TERMINAL_LINE_PX).floor().max(0.0) as usize;
     n.clamp(TERMINAL_LINES, TERMINAL_LINES_MAX)
 }
@@ -157,10 +167,18 @@ mod tests {
     }
 
     #[test]
+    fn beside_the_recap_changed_costs_the_taller_of_the_two() {
+        let stacked = term_lines_in(1200.0, 3, 5, false);
+        let beside = term_lines_in(1200.0, 3, 5, true);
+        assert!(beside > stacked);
+        assert_eq!(beside, term_lines_in(1200.0, 0, 5, true));
+    }
+
+    #[test]
     fn the_terminal_fills_the_height_the_recap_leaves() {
-        let tall = term_lines(1200.0, 0, 0);
-        let with_recap = term_lines(1200.0, 6, 0);
-        let with_changed = term_lines(1200.0, 6, 5);
+        let tall = term_lines(1000.0, 0, 0);
+        let with_recap = term_lines(1000.0, 6, 0);
+        let with_changed = term_lines(1000.0, 6, 5);
         assert!(
             tall > with_recap && with_recap > with_changed,
             "{tall} {with_recap} {with_changed}"

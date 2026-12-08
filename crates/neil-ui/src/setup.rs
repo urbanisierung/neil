@@ -238,6 +238,19 @@ pub fn should_open(first_run: bool, checklist: &Checklist, dismissed: bool, safe
     first_run || (checklist.needs_attention() && (!dismissed || safe))
 }
 
+/// [`should_open`] for a layout: the stage layout draws the setup checklist on its clear
+/// screen and safe mode in the NEIL pane itself (stage-spec §17 row 7, §9.7), so nothing
+/// opens over them by itself.
+pub fn should_open_in(
+    layout: crate::model::LayoutKind,
+    first_run: bool,
+    checklist: &Checklist,
+    dismissed: bool,
+    safe: bool,
+) -> bool {
+    layout != crate::model::LayoutKind::Stage && should_open(first_run, checklist, dismissed, safe)
+}
+
 /// The page that asks for what an onboarding step covered (`open_setup:<step>`).
 pub fn page_of(s: Step) -> Page {
     match s {

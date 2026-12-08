@@ -116,6 +116,22 @@ pub fn start_view(saved: Option<&str>, first_run: bool, safe_mode: bool) -> View
     saved.and_then(ViewId::parse).unwrap_or_default()
 }
 
+/// The start view for a layout. The stage layout never opens a classic view at start-up:
+/// first run lands on the stage clear screen with the setup checklist and safe mode on the
+/// NEIL safe pane (stage-spec §17 row 7, task 15.5); both are drawn by the stage frame,
+/// which a Settings view would cover. The classic layout is `start_view`.
+pub fn start_view_for(
+    layout: crate::model::LayoutKind,
+    saved: Option<&str>,
+    first_run: bool,
+    safe_mode: bool,
+) -> ViewId {
+    if layout == crate::model::LayoutKind::Stage {
+        return ViewId::Sessions;
+    }
+    start_view(saved, first_run, safe_mode)
+}
+
 /// The key `ui.last_view` is kept under in `ui_kv`.
 pub const LAST_VIEW_KEY: &str = "ui.last_view";
 

@@ -96,21 +96,81 @@ const WORKING_HOT: &str = "\x1b[1m● Read\x1b[0m crates/auth/tests/expiry.rs \x
 
 const PROMPT_YN: &str = "\x1b[1m● Read\x1b[0m web/src/settings/theme.css \x1b[90m(188 lines)\x1b[0m\r\n\
 \x1b[1m● Read\x1b[0m web/src/settings/Appearance.tsx \x1b[90m(240 lines)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/settings/useTheme.ts \x1b[90m(64 lines)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/charts/palette.ts \x1b[90m(112 lines)\x1b[0m\r\n\
+\x1b[1m●\x1b[0m The settings page has one colour set. I will add a dark set under\r\n\
+  \x1b[90m[data-theme=dark]\x1b[0m and a switch that follows the system setting by default.\r\n\
 \x1b[1m● Edit\x1b[0m web/src/settings/theme.css\r\n\
-  \x1b[32m+ 61 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\r\n\
+  \x1b[32m+ 61 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/settings/useTheme.ts\r\n\
+  \x1b[32m+ 38 lines\x1b[0m  \x1b[31m- 2 lines\x1b[0m\r\n\
 \x1b[1m● Edit\x1b[0m web/src/settings/Appearance.tsx\r\n\
-  \x1b[32m+ 24 lines\x1b[0m  \x1b[31m- 9 lines\x1b[0m\r\n\r\n\
+  \x1b[32m+ 24 lines\x1b[0m  \x1b[31m- 9 lines\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/charts/palette.ts\r\n\
+  \x1b[32m+ 22 lines\x1b[0m  \x1b[31m- 9 lines\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/nav/Nav.tsx \x1b[90m(96 lines)\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/nav/Nav.tsx\r\n\
+  \x1b[32m+ 8 lines\x1b[0m  \x1b[31m- 8 lines\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/components/Table.tsx\r\n\
+  \x1b[32m+ 9 lines\x1b[0m  \x1b[31m- 9 lines\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m rg -n \"#[0-9a-f]{3,6}\" web/src/charts\r\n\
+  web/src/charts/palette.ts:14: grey: \"#888\",\r\n\
+  web/src/charts/legend.tsx:22: color: \"#555\",\r\n\
+  \x1b[90m2 hard coded greys left, both read through the theme now\x1b[0m\r\n\
 \x1b[1m● Bash\x1b[0m pnpm lint web\r\n\
-  \x1b[32m✓ no problems found\x1b[0m\r\n\r\n\
+  \x1b[32m✓ no problems found\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m pnpm tsc --noEmit -p web\r\n\
+  \x1b[32m✓ no type errors\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m pnpm test charts\r\n\
+  \x1b[32m✓ palette.test.ts (6 tests)\x1b[0m\r\n\
+  \x1b[32m✓ legend.test.tsx (4 tests)\x1b[0m\r\n\
+  \x1b[32m✓ contrast.test.ts (14 tests)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/components/Card.tsx \x1b[90m(58 lines)\x1b[0m\r\n\
+\x1b[1m● Edit\x1b[0m web/src/components/Card.tsx\r\n\
+  \x1b[32m+ 4 lines\x1b[0m  \x1b[31m- 4 lines\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m pnpm build web\r\n\
+  \x1b[32m✓ built in 11.4s\x1b[0m\r\n\
+  \x1b[90mdist/assets/index-4f1c.css  38.2 kB\x1b[0m\r\n\
+  \x1b[90mdist/assets/index-9ab2.js  412.7 kB\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/settings/__snapshots__/Appearance.test.tsx.snap \x1b[90m(140 lines)\x1b[0m\r\n\
 \x1b[1m● Bash\x1b[0m pnpm test settings\r\n\
   \x1b[32m✓ theme.parse.test.ts (12 tests)\x1b[0m\r\n\
+  \x1b[32m✓ useTheme.test.ts (7 tests)\x1b[0m\r\n\
   \x1b[32m✓ Appearance.test.tsx (9 tests)\x1b[0m\r\n\
   \x1b[31m✗ 2 snapshot tests are out of date\x1b[0m\r\n\
     \x1b[90m› Appearance renders the dark switch\x1b[0m\r\n\
-    \x1b[90m› Appearance keeps the choice after reload\x1b[0m\r\n\r\n\
+    \x1b[90m› Appearance keeps the choice after reload\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m git diff --stat web/src/settings/__snapshots__\r\n\
+  2 files changed, 18 insertions(+), 6 deletions(-)\r\n\
 \x1b[1m●\x1b[0m The two snapshots only differ in the new dark colours.\r\n\
   The change in both is expected, so they can be rewritten.\r\n\r\n\
 Update the 2 stale snapshots and re-run? (y/n) ";
+
+/// Cloud facts of "Dark mode for settings" (demo data only): its branch, the PR and the
+/// claude.ai recap, so the pane's recap and Changed blocks draw (stage-spec §6.1). The
+/// branch has the lists of [`watched_lists`].
+const DARK_EXTRA: &[SeedEvent] = &[
+    (
+        70_000,
+        "session.discovered",
+        || json!({"repo": "acme/web", "branch": "claude/dark-mode", "url": "https://claude.ai/code/session_01DemoDarkMode9Pz"}),
+    ),
+    (
+        69_900,
+        "session.cloud_activity",
+        || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+    ),
+    (
+        69_840,
+        "pr.pushed",
+        || json!({"number": 91, "head_sha": "3c1d8aa5e2f0941b7d66"}),
+    ),
+    (600, "session.cloud_status", || {
+        json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": false, "needs_action": true, "category": "waiting", "detail": "",
+            "recap": "Added a dark colour set and a theme switch that follows the system setting. The settings page and the charts use it now. Lint and types pass. Two snapshot tests are out of date because the colours changed.",
+            "pending_action": ""})
+    }),
+];
 
 /// What the scripted agent prints when you tell it "ask me": a second pending y/n prompt,
 /// so the inbox has more than one item.
@@ -1789,6 +1849,18 @@ pub async fn run() -> Result<ExitCode> {
                 }
                 if let Some(c) = s.cloud {
                     w.db.set_cloud_session_id(&id, c)?;
+                }
+                if s.key == "dark" {
+                    for (ago, kind, data) in DARK_EXTRA {
+                        w.db.append_event(
+                            &NewEvent {
+                                session_id: id.clone(),
+                                kind: (*kind).into(),
+                                data: data(),
+                            },
+                            now - ago,
+                        )?;
+                    }
                 }
                 // Queued sessions (over the concurrency cap) have no terminal yet.
                 // One session has a long log behind it, so scrollback has something to show.

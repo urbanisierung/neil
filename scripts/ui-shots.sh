@@ -941,7 +941,7 @@ shot 347-stage-lens-sessions-1024
 stop
 start_x "$W" "$H"
 # phase 15.5: setup and safe mode hosted on the stage (same demo switches as 87 and 88).
-NEIL_DEMO_SETUP=empty NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 1.5
+NEIL_DEMO_SETUP=missing NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 1.5
 park
 shot 352-stage-setup             # "No sessions yet." and the setup checklist in the stage frame
 stop

@@ -539,7 +539,9 @@ fn detail_pass(
     let hook = hook?;
     let target_of = |id: &SessionId, d: &SessionDetail| {
         let v = views.iter().find(|v| &v.facts.id == id)?;
-        crate::brief::applies(v, d.live, false)
+        // The stage pane of a hosted cloud session shows Changed too (§6.1): the lists
+        // are read for it as for a brief; the classic layout reads them for a brief only.
+        (crate::brief::applies(v, d.live, false) || st.layout == crate::model::LayoutKind::Stage)
             .then(|| crate::brief::detail_target(v, d))
             .flatten()
             .map(|t| (v.last_change, t))
@@ -910,7 +912,8 @@ fn Main() -> Element {
         super::integrations::initial(&mut st);
         super::cloud_guide::initial(&mut st);
         // The view shown last; first run and safe mode open Settings.
-        st.view = crate::views::start_view(
+        st.view = crate::views::start_view_for(
+            st.layout,
             super::hub().and_then(|x| x.last_view.as_deref()),
             super::setup::status_now().defaults,
             st.safe_mode.is_some(),
@@ -3690,7 +3693,7 @@ fn Main() -> Element {
     // WP6: the loader's lists for this selection (a skeleton until they land: same height).
     let brief_lists = view
         .as_ref()
-        .filter(|_| briefed)
+        .filter(|_| briefed || st.layout == crate::model::LayoutKind::Stage)
         .map(|v| {
             use crate::brief::{Lists, Load};
             use neil_core::detail::Block;
