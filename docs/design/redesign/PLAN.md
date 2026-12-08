@@ -18,7 +18,7 @@ dedicated session. Daily use with one pane is reached after phase 11.
    - `cargo test --workspace`
    - release-ui test: `cargo test --profile ci-opt -p neil-ui --features gui --lib every_view_switch_redraws_the_body` (extended in phases 7, 10, 13, 14)
    - `cargo bench -p neil-ui --bench budgets` (2 ms frame assert at 2000 sessions)
-   - `cargo check -p neil-desktop --no-default-features --features gui,web,keychain,plugins,os-notify` and the size budget (< 47 MB; no new dependencies in any phase)
+   - `cargo check -p neil-desktop --no-default-features --features gui,web,keychain,plugins,os-notify` and the size budget (`perf.yml` desktop probe, 46.5 MiB on rustc 1.100.1 while both layouts ship; lowered in phase 17; no new dependencies in any phase)
    - `CHECK=1 scripts/ui-shots.sh` — classic shots must not change
 3. **Logic first.** Each phase lands its view-model and reducer changes in the
    feature-free part of `neil-ui` with tests, then the GUI mapping. No logic
