@@ -2044,7 +2044,7 @@ impl Orchestrator {
     /// read sooner by [`Self::probe_one`].
     pub async fn tick(&self) {
         self.probe(None).await;
-        self.note_teleports();
+        self.note_teleports().await;
         self.start_ready().await;
         self.auto_archive().await;
     }
@@ -2515,6 +2515,26 @@ mod tests {
         assert!(second.exited_at.is_some());
         assert_eq!(second.question.map(|e| e.id), full.question.map(|e| e.id));
         assert_eq!(o.pending_question(&id), None);
+    }
+
+    /// Blocking audit (improve PLAN 2.6): the tick does not read directories itself.
+    #[tokio::test]
+    async fn teleport_lookup_runs_off_the_tick_thread() {
+        let (o, _fake) = orch(vec![]);
+        let id = SessionId::new();
+        lock(&o.teleports).insert(
+            id,
+            crate::cloud_follow::Teleport::at(std::env::temp_dir().join("neil-demo-none")),
+        );
+        let seen = Arc::new(Mutex::new(None));
+        let s = seen.clone();
+        o.note_teleports_with(move |_| {
+            *lock(&s) = Some(std::thread::current().id());
+            None
+        })
+        .await;
+        let ran_on = lock(&seen).expect("looked");
+        assert_ne!(ran_on, std::thread::current().id(), "on the tick's thread");
     }
 
     #[tokio::test]
