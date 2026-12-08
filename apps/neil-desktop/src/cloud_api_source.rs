@@ -199,7 +199,7 @@ impl CloudApiSource {
         state: &'static str,
         profile: String,
         now: i64,
-    ) -> Option<SessionId> {
+    ) -> Option<SessionRow> {
         let id = SessionId::new();
         // Service-supplied text: it can carry a pasted secret (the orchestrator redacts too).
         let title = neil_runner::Redactor::default().redact(&if !s.title.is_empty() {
@@ -230,7 +230,7 @@ impl CloudApiSource {
             agent: "claude".into(),
         };
         self.db.insert_session(&row).ok()?;
-        Some(id)
+        Some(row)
     }
 
     /// True when `ancestor` is `id` or one of its ancestors.
@@ -246,18 +246,16 @@ impl CloudApiSource {
         true
     }
 
-    fn live_row(&self, cloud_id: &str) -> Option<SessionRow> {
-        self.db
-            .find_by_cloud_session_id(cloud_id)
-            .ok()
-            .flatten()
+    fn live_row(&self, snap: &Snap, cloud_id: &str) -> Option<SessionRow> {
+        snap.get(cloud_id)
             .filter(|r| r.archived_at.is_none())
+            .cloned()
     }
 
     /// Database work for one listed session; returns nothing for a row Neil must not touch.
-    fn apply_one(&self, s: &CloudSession, now: i64, out: &mut Vec<NewEvent>) {
+    fn apply_one(&self, snap: &mut Snap, s: &CloudSession, now: i64, out: &mut Vec<NewEvent>) {
         let state = s.state();
-        let found = self.db.find_by_cloud_session_id(&s.id).ok().flatten();
+        let found = snap.get(&s.id).cloned();
         let (id, current) = match found {
             Some(r) if r.archived_at.is_some() => return,
             // Neil hosts its launcher right now, or it is not a cloud row: not ours.
@@ -266,6 +264,7 @@ impl CloudApiSource {
                 if s.archived() && cd::is_adopted(&r.prompt_sha) {
                     // archived in the service: gone from Neil's list too
                     let _ = self.db.archive(&r.id, now);
+                    snap.archived(&r.id, now);
                     self.st().memo.remove(&r.id);
                     return;
                 }
@@ -278,9 +277,11 @@ impl CloudApiSource {
                 let Some(profile) = self.route_of(s) else {
                     return;
                 };
-                let Some(id) = self.insert(s, state, profile, now) else {
+                let Some(row) = self.insert(s, state, profile, now) else {
                     return;
                 };
+                let id = row.id.clone();
+                snap.add(row);
                 out.push(NewEvent {
                     session_id: id.clone(),
                     kind: "session.discovered".into(),
@@ -333,9 +334,10 @@ impl CloudApiSource {
     }
 
     /// The real parent of adopted rows (a row Neil started keeps the parent Neil gave it).
-    fn apply_parents(&self, sessions: &[CloudSession]) {
+    fn apply_parents(&self, snap: &mut Snap, sessions: &[CloudSession]) {
         for (child, parent) in cloud_api::parent_links(sessions) {
-            let (Some(c), Some(p)) = (self.live_row(&child), self.live_row(&parent)) else {
+            let (Some(c), Some(p)) = (self.live_row(snap, &child), self.live_row(snap, &parent))
+            else {
                 continue;
             };
             if !cd::is_adopted(&c.prompt_sha)
@@ -344,16 +346,21 @@ impl CloudApiSource {
             {
                 continue;
             }
-            let _ = self.db.set_parent(&c.id, Some(&p.id));
+            if self.db.set_parent(&c.id, Some(&p.id)).is_ok() {
+                snap.parent(&c.id, &p.id);
+            }
         }
     }
 
     /// Adopted rows of this login's profiles that are at rest and older than the adopt age, or
     /// whose repository left every scope: archived. Rows Neil started are never archived.
-    fn cleanup(&self, now: i64) {
-        let Ok(rows) = self.db.list_sessions(SessionFilter::default()) else {
-            return;
-        };
+    fn cleanup(&self, snap: &mut Snap, now: i64) {
+        let rows: Vec<SessionRow> = snap
+            .rows
+            .iter()
+            .filter(|r| r.archived_at.is_none())
+            .cloned()
+            .collect();
         for r in rows {
             let at_rest = matches!(
                 r.state.as_str(),
@@ -376,13 +383,97 @@ impl CloudApiSource {
             });
             if out_of_scope || (at_rest && now - r.updated_at > self.adopt_max_age_secs) {
                 let _ = self.db.archive(&r.id, now);
+                snap.archived(&r.id, now);
                 self.st().memo.remove(&r.id);
             }
         }
     }
 }
 
+/// The session table as read once at the start of a poll (archived rows too), by cloud id.
+/// Rows the poll inserts, archives or re-parents are patched in, so later steps of the same
+/// poll see them without another query.
+struct Snap {
+    rows: Vec<SessionRow>,
+    by_cloud: HashMap<String, usize>,
+}
+
+/// `session_X` and `cse_X` name the same session.
+fn cloud_key(id: &str) -> &str {
+    id.strip_prefix("session_")
+        .or_else(|| id.strip_prefix("cse_"))
+        .unwrap_or(id)
+}
+
+impl Snap {
+    fn new(rows: Vec<SessionRow>) -> Self {
+        let mut by_cloud = HashMap::new();
+        // rows come oldest first, like `find_by_cloud_session_id`'s pick
+        for (i, r) in rows.iter().enumerate() {
+            if let Some(c) = &r.cloud_session_id {
+                by_cloud.entry(cloud_key(c).to_string()).or_insert(i);
+            }
+        }
+        Self { rows, by_cloud }
+    }
+    fn get(&self, cloud_id: &str) -> Option<&SessionRow> {
+        self.by_cloud
+            .get(cloud_key(cloud_id))
+            .map(|&i| &self.rows[i])
+    }
+    fn add(&mut self, r: SessionRow) {
+        if let Some(c) = &r.cloud_session_id {
+            self.by_cloud
+                .entry(cloud_key(c).to_string())
+                .or_insert(self.rows.len());
+        }
+        self.rows.push(r);
+    }
+    fn archived(&mut self, id: &SessionId, now: i64) {
+        if let Some(r) = self.rows.iter_mut().find(|r| r.id == *id) {
+            r.archived_at = Some(now);
+            r.status = SessionStatus::Archived;
+        }
+    }
+    fn parent(&mut self, id: &SessionId, parent: &SessionId) {
+        if let Some(r) = self.rows.iter_mut().find(|r| r.id == *id) {
+            r.parent_id = Some(parent.clone());
+        }
+    }
+}
+
 impl CloudApiSource {
+    /// Everything one listed answer changes in the database (blocking; call off the worker).
+    fn apply(&self, list: &CloudList, now: i64) -> Vec<NewEvent> {
+        let rows = self
+            .db
+            .list_sessions(SessionFilter {
+                include_archived: true,
+                ..SessionFilter::default()
+            })
+            .unwrap_or_default();
+        let mut snap = Snap::new(rows);
+        let mut out = vec![];
+        for s in &list.sessions {
+            self.apply_one(&mut snap, s, now, &mut out);
+        }
+        self.apply_parents(&mut snap, &list.sessions);
+        self.cleanup(&mut snap, now);
+        self.record_limits(list, now);
+        let profiles: Vec<String> = std::iter::once(&self.profile)
+            .chain(&self.serves)
+            .cloned()
+            .collect();
+        crate::routines::record(
+            &self.db,
+            list.runs.as_ref(),
+            &profiles,
+            |s| self.route_of(s),
+            now,
+        );
+        out
+    }
+
     /// The login's usage (`get_usage`) and live limit events, stored for this source's profiles.
     /// Errors are ignored: limits are a display aid, never a reason to fail the list.
     fn record_limits(&self, list: &CloudList, now: i64) {
@@ -664,25 +755,8 @@ impl Source for CloudApiSource {
             st.reported = None;
         }
         self.set_served(true);
-        let mut out = vec![];
-        for s in &list.sessions {
-            self.apply_one(s, now, &mut out);
-        }
-        self.apply_parents(&list.sessions);
-        self.cleanup(now);
-        self.record_limits(&list, now);
-        let profiles: Vec<String> = std::iter::once(&self.profile)
-            .chain(&self.serves)
-            .cloned()
-            .collect();
-        crate::routines::record(
-            &self.db,
-            list.runs.as_ref(),
-            &profiles,
-            |s| self.route_of(s),
-            now,
-        );
-        Ok(out)
+        // Database work: off the async worker, one read of the session table per poll.
+        Ok(crate::source::off_worker(|| self.apply(&list, now)))
     }
 }
 
@@ -1164,4 +1238,38 @@ mod tests {
         assert!(r.title.starts_with("fix with token"), "{}", r.title);
         assert!(!r.title.contains("ghp_0123456789"), "{}", r.title);
     }
+
+    /// Bench (plan 5.7): `apply` of a 2000-session answer that Neil already knows. Run:
+    /// `cargo test -p neil-desktop --release apply_at_2000 -- --ignored --nocapture`
+    #[test]
+    #[ignore = "bench"]
+    fn apply_at_2000() {
+        let (db, clock) = setup();
+        let (s, _, _) = src(&db, &clock);
+        let ids: Vec<String> = (0..2000)
+            .map(|i| format!("session_01{:0>22}", format!("A{i}")))
+            .collect();
+        for id in &ids {
+            known(&db, id, "cloud_busy", cd::ADOPTED_MARK);
+        }
+        let l = CloudList {
+            sessions: ids.iter().map(|i| sess(i, "running", 60)).collect(),
+            ..Default::default()
+        };
+        let mut v: Vec<std::time::Duration> = (0..7)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                std::hint::black_box(s.apply(&l, NOW));
+                t.elapsed()
+            })
+            .collect();
+        v.sort();
+        println!("apply @2000 known sessions: median {:?}", v[3]);
+        assert!(
+            v[3] < std::time::Duration::from_millis(APPLY_BUDGET_MS),
+            "{:?}",
+            v[3]
+        );
+    }
+    const APPLY_BUDGET_MS: u64 = 10;
 }

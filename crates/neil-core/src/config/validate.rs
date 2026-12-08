@@ -27,10 +27,26 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     for (k, v, max) in [
         ("ui.stale_days", cfg.ui.stale_days, 3_650),
         ("ui.stuck_after_h", cfg.ui.stuck_after_h, 720),
+        (
+            "retention.learnings_max",
+            cfg.retention.learnings_max,
+            1_000_000,
+        ),
+        (
+            "retention.summaries_max",
+            cfg.retention.summaries_max,
+            1_000_000,
+        ),
     ] {
         if !(1..=max).contains(&v) {
             e.push(ConfigError::invalid(k, format!("{v} is not 1 to {max}")));
         }
+    }
+    if !(20..=100_000).contains(&cfg.retention.archived_events_keep) {
+        e.push(ConfigError::invalid(
+            "retention.archived_events_keep",
+            format!("{} is not 20 to 100000", cfg.retention.archived_events_keep),
+        ));
     }
     dups(
         "environments",

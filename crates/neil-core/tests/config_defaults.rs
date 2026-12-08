@@ -76,3 +76,13 @@ fn environment_lookup() {
     assert_eq!(environment(&c, "a").unwrap().cloud_env_id, "e");
     assert!(environment(&c, DEFAULT_ENVIRONMENT).is_none());
 }
+
+/// Retention deletes history, so it is opt-in: an upgrade never removes data on its own.
+#[test]
+fn retention_is_off_unless_enabled() {
+    assert!(!RetentionCfg::default().enabled);
+    let c: RetentionCfg = toml::from_str("archived_events_keep = 500").unwrap();
+    assert!(!c.enabled);
+    let c: RetentionCfg = toml::from_str("enabled = true").unwrap();
+    assert!(c.enabled);
+}
