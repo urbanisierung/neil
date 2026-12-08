@@ -201,6 +201,7 @@ fn tab(n: u8, command: &str) -> ShellTab {
         up: true,
         ended: false,
         recording: false,
+        job: false,
     }
 }
 

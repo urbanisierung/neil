@@ -70,6 +70,28 @@ pub enum Layer {
     Find,
     /// `.`: the list of all actions.
     DotList,
+    /// A dialog (§9.7), opened by [`super::open_dialog`].
+    Dialog(Dialog),
+}
+
+/// The dialogs whose content leaves Neil (§9.7, §10): committed by `Ctrl+Enter` only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Dialog {
+    /// `Ctrl+K`.
+    NewSession,
+    ResumeSession,
+    RunWorkflow,
+    /// Edit config with Claude….
+    EditConfig,
+}
+
+impl Dialog {
+    pub const ALL: [Dialog; 4] = [
+        Dialog::NewSession,
+        Dialog::ResumeSession,
+        Dialog::RunWorkflow,
+        Dialog::EditConfig,
+    ];
 }
 
 impl Layer {
@@ -80,6 +102,10 @@ impl Layer {
             Layer::Menu => Scope::FindField,
             Layer::Find => Scope::Field(FieldKind::Filter),
             Layer::DotList => Scope::DotList,
+            // Reading: the registry has no dialog scope yet (`keys.rs`, "Not in this
+            // table yet"). A dialog reads its keys like a field whose content leaves
+            // Neil: `Enter` stays inside, `Ctrl+Enter` commits, `Esc` closes.
+            Layer::Dialog(_) => Scope::Field(FieldKind::Reply),
         }
     }
 

@@ -9,7 +9,9 @@
 //!   `Keymap::resolve_meta` -> `reduce`.
 //! - `Layout::Stage`: `StageReducer`, which is `RealStage`: the stage reducer
 //!   `neil_ui::stage::event`. Task 5.1 wrote the phase-5 tests against it before the
-//!   reducer does anything, so they are red until tasks 5.2 to 5.5.
+//!   reducer does anything, so they are red until tasks 5.2 to 5.5. Task 6.1 did the same
+//!   for phase 6 (the last part of the file); in terminal focus the harness logs a key as
+//!   written to the PTY when `termkeys::stage_route` says so.
 //!
 //! The clock is the harness's (`now_ms`; `Key::Advance` moves it). No sleep, no wall clock.
 //! In classic the clock also runs the answer hold of the window's loop (`model::hold_step`).
@@ -161,6 +163,8 @@ pub enum Click {
     Row(SessionId),
     /// The terminal of the selected session (classic: `Action::TermFocus` when it is live).
     Terminal,
+    /// A row of the open `.` list (stage only; classic has no such list).
+    DotRow(usize),
 }
 
 /// One element of a key stream.
@@ -277,6 +281,7 @@ impl StageReducer for RealStage {
                 click = match c {
                     Click::Row(id) => C::Row(id.clone()),
                     Click::Terminal => C::Terminal,
+                    Click::DotRow(i) => C::DotRow(*i),
                 };
                 Input::Click(&click)
             }
@@ -508,6 +513,7 @@ impl Harness {
                                 actions.push(Action::TermFocus);
                             }
                         }
+                        Click::DotRow(_) => {}
                     }
                     format!("{c:?}")
                 }
@@ -521,6 +527,19 @@ impl Harness {
                 (k, Layout::Classic) => format!("{k:?}"),
                 (Key::Press(p), Layout::Stage) => {
                     let (chord, typed) = (p.chord(), p.typed());
+                    // Terminal focus (task 6.6): the window asks `termkeys::stage_route`
+                    // before it encodes a key. A key of the terminal is logged as
+                    // written; the reducer sees every key (it holds no PTY).
+                    if let Mode::Terminal { id } = &state.mode
+                        && neil_ui::termkeys::stage_route(&chord)
+                            == neil_ui::termkeys::StageRoute::Pty
+                    {
+                        let sink = match state.shells.selected(id) {
+                            TermTab::Shell(_) => Sink::Shell,
+                            _ => Sink::Agent,
+                        };
+                        pty.push((step, sink, chord.clone()));
+                    }
                     let ev = StageEvent::Key {
                         chord: &chord,
                         typed: typed.as_deref(),
@@ -899,6 +918,8 @@ pub fn effect_class(c: &Cmd) -> Effect {
         Cmd::Record(_) => Text,
         // `check_now` / `refresh`: limited reads.
         Cmd::Refresh | Cmd::ReloadView(_) | Cmd::CheckConfig => Text,
+        // `check_now` of the stage: one limited read in the cloud source's task (I20).
+        Cmd::CloudCheck => Text,
         // A read of a PR's failing check or review threads (doubtful: it is a network
         // read on demand, the nearest list entry is `check_now`).
         Cmd::PrTask { .. } => Text,
@@ -2038,11 +2059,37 @@ fn fuzz_no_outside_effect_without_own_key_and_commit() {
     );
 }
 
+/// Words of the `.` list (§12.3; with ` .⏎` and `[y⏎` of [`WORDS`]): `Enter` after a text
+/// key is dropped there, so none of them sends or presses a row.
+const DOT_WORDS: &[&str] = &[".⏎", ". ⏎", "..⏎", ".y⏎", ". .⏎⏎", "[.⏎"];
+
+/// Start states of the stage fuzz (phase 6), as the keys that reach them: a confirm
+/// open (`a`, `X`, `S`, `D`), the pane locked (`g`), a field open (`i`, `f`, `e`, `b`),
+/// the `.` list open, with a row chosen, a dialog open, a shell tab open and asked to
+/// close. A key that is no key of the scope locks its pane, which is a start state too.
+const STAGE_STARTS: &[&str] = &[
+    "a",
+    "X",
+    "S",
+    "D",
+    "g",
+    "i",
+    "f",
+    "e",
+    "b",
+    ".",
+    ". Down",
+    ". Down Down",
+    "Ctrl+K",
+    "Alt+T",
+    "Alt+T Ctrl+Shift+T Alt+X",
+];
+
 /// I7 as §14.1 writes it, on the stage reducer: every word against its last column, a
 /// line whose tail lands after a focus change, a held key, and random streams against the
-/// two allow-lists. Session scopes only; phase 6 adds confirm and lock start states and
-/// the words `Space` `.` `Enter`, 9.1 the menu and the find field, 10.1 the lens scopes
-/// and the `.` list, 14.1 pull request, run and config.
+/// two allow-lists. Session scopes only; with the start states of phase 6
+/// ([`STAGE_STARTS`]) and the words of the `.` list ([`DOT_WORDS`]). 9.1 adds the menu
+/// and the find field, 10.1 the lens scopes, 14.1 pull request, run and config.
 #[test]
 fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
     let scopes = || runs(SESSION_SCOPES.iter().copied());
@@ -2071,6 +2118,35 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
         let h = check_stage(sc, f2, &s, Stream::Chords)
             .unwrap_or_else(|b| panic!("I7 stage, held keys, {}", report(sc, f2, None, &s, &b)));
         assert!(answers(&h).len() <= 1, "{sc:?}: a held key answered twice");
+
+        for word in DOT_WORDS {
+            let s = flat(&[text(word)]);
+            let h = check_stage(sc, f2, &s, Stream::Text)
+                .unwrap_or_else(|b| panic!("I7 stage, {}", report(sc, f2, None, &s, &b)));
+            assert!(answers(&h).is_empty(), "{sc:?}: {word:?} sent");
+        }
+        // From every start state: a word still sends at most its answer, by the answer
+        // path, and nothing else. A start that has a key without text in it is a stream
+        // of the second allow-list.
+        for start in STAGE_STARTS {
+            let start = keys(start);
+            let kind = if start.iter().all(is_text) {
+                Stream::Text
+            } else {
+                Stream::Chords
+            };
+            let words = WORDS
+                .iter()
+                .map(|(w, _)| *w)
+                .chain(DOT_WORDS.iter().copied());
+            for word in words {
+                let mut s = start.clone();
+                s.extend(flat(&[text(word)]));
+                let h = check_stage(sc, f2, &s, kind)
+                    .unwrap_or_else(|b| panic!("I7 stage, {}", report(sc, f2, None, &s, &b)));
+                assert!(answers(&h).len() <= 1, "{sc:?}: {}", show(&s));
+            }
+        }
     }
     for kind in [Stream::Text, Stream::Chords] {
         for (sc, f2) in scopes() {
@@ -2078,6 +2154,18 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
                 let s = kind.random(&mut Rng::new(seed), FUZZ_LEN);
                 if let Err(b) = check_stage(sc, f2, &s, kind) {
                     panic!("I7 stage, {kind:?}, {}", report(sc, f2, Some(seed), &s, &b));
+                }
+                // The same from a start state of phase 6.
+                let start = STAGE_STARTS[seed as usize % STAGE_STARTS.len()];
+                let mut from = keys(start);
+                let chords = !from.iter().all(is_text);
+                from.extend(s);
+                let kind = if chords { Stream::Chords } else { kind };
+                if let Err(b) = check_stage(sc, f2, &from, kind) {
+                    panic!(
+                        "I7 stage, {kind:?} from {start:?}, {}",
+                        report(sc, f2, Some(seed), &from, &b)
+                    );
                 }
             }
         }
@@ -3167,7 +3255,7 @@ fn cloud_command_is_pasted_never_run() {
 /// `Ctrl+Enter` opens the shell, with the command pasted and not run, and the keyboard
 /// stays with Neil. No typed word does it.
 #[test]
-#[ignore = "phase 6: stage commit, the Shift+S confirm (task 6.2)"]
+#[ignore = "red until task 6.2"]
 fn cloud_command_is_pasted_never_run_stage() {
     let id = fid(ASK_AWAY_2);
     for f2 in [false, true] {
@@ -4851,5 +4939,1676 @@ fn no_text_stream_changes_the_queue_order_or_the_stage() {
             show(s)
         );
         assert!(overlays(&h).is_empty(), "{}", show(s));
+    }
+}
+
+// =======================================================================================
+// Task 6.1: tests first for phase 6 (stage-spec §18: I8, I17, I19, I20, I21; §6.5: Ctrl+Z,
+// Handled). They are written against the interface of `stage/mod.rs`, `stage/clear.rs`
+// and `termkeys::stage_route`, whose behaviour comes with tasks 6.2 to 6.8.
+// =======================================================================================
+//
+// Readings (the choice that keeps the invariants):
+// - A repeat event of `Ctrl+Enter` accepts no confirm and sends no field (F5, §11: a
+//   commit needs a new key-down).
+// - `Ctrl+Enter` on an empty field sends nothing; with no guard at the press a reply is
+//   not sent and the field stays open with its draft.
+// - The skip confirm of a run-locally request does what classic's skip does: the request
+//   is in `cloud_loop.skipped`; no backend command.
+// - `Shift+D` opens its confirm only while `reach.attach` is `offered`; in every other
+//   state the key is not a key of the object.
+// - `Alt+X` reads the tab of the pane (`Pane::tab`, the same as `Shells::selected`); the
+//   tests keep the two equal.
+// - In the `.` list `Enter` is dropped after every event that is not `Up`, `Down` or a
+//   click on a row: a text key, a chord, a key without text, a repeat, a focus change.
+// - `r` and a window focus gain share one limiter, by the reducer's clock. Only `r` sets
+//   the notice. The notice's numbers are written at the press.
+// - The harness logs a key as written to the PTY when `termkeys::stage_route` says `Pty`;
+//   the reducer gets every key (it clears `commit_held` on the next one).
+// - A watched session whose cloud source was never checked is no all-clear.
+// - Handled keeps no title either: the item key names the item.
+
+use neil_ui::stage::{
+    ActKind, CLOUD_CHECK_MS, Confirm, Dialog, Field, FieldUse, HANDLED_MAX, HandledAct, Notice,
+    StageSnapshot, UNDO_MAX,
+    clear::{self, ClearState, ClearWhy},
+    keys::{self as skeys, FieldKind, ObjectKind, Scope as KScope},
+    reach::{self, SourceAsOf},
+};
+use neil_ui::termkeys::{StageRoute, stage_route};
+
+impl Harness {
+    /// Reads the state as the window would: with the fixture's views and screens.
+    fn read<R>(&self, f: impl FnOnce(&UiState, &ReduceCtx) -> R) -> R {
+        let (fx, index) = (&self.fx, &self.index);
+        let fxr = |id: &SessionId| index.get(id).filter(|i| !fx.meta[**i].watched).copied();
+        let has_decision = |id: &SessionId| {
+            (index.get(id)).is_some_and(|i| fx.views[*i].facts.state == "needs_me")
+        };
+        let view = |id: &SessionId| index.get(id).map(|i| fx.views[*i].clone());
+        let screen = |id: &SessionId| fxr(id).map(|i| screen_of(&fx.meta[i]));
+        let ctx = ReduceCtx {
+            cfg: &self.cfg,
+            guard: &|_| None,
+            has_decision: &has_decision,
+            view: &view,
+            screen: &screen,
+            now: self.now_ms / 1000,
+        };
+        f(&fx.state, &ctx)
+    }
+
+    /// The registry scope that has the keyboard.
+    fn kscope(&self) -> KScope {
+        self.read(neil_ui::stage::scope)
+    }
+
+    /// The commands of the last step.
+    fn last_cmds(&self) -> Vec<&Cmd> {
+        self.cmds_of(self.steps.len() - 1).collect()
+    }
+
+    /// The title of fixture session `i` of F as Neil draws it.
+    fn title(&self, i: usize) -> String {
+        neil_ui::rail::clean_title(&self.fx.views[self.at(i)].title)
+    }
+}
+
+fn kchord(s: &str) -> KeyChord {
+    Press::parse(s).chord()
+}
+
+fn confirm(h: &Harness) -> Option<Confirm> {
+    pane_input(h).and_then(|i| i.confirm.clone())
+}
+
+fn field(h: &Harness) -> Option<&Field> {
+    pane_input(h).and_then(|i| i.field.as_ref())
+}
+
+fn layer(h: &Harness) -> Option<Layer> {
+    h.fx.state.stage_vm.layer
+}
+
+fn notice(h: &Harness) -> Option<&Notice> {
+    h.fx.state.stage_vm.notice.as_ref()
+}
+
+/// Every command that is more than a view, a page or a limited check.
+fn outside(h: &Harness) -> Vec<&Cmd> {
+    (h.cmds.iter().map(|(_, c)| c))
+        .filter(|c| effect_class(c) != Effect::AllowedTextStream)
+        .collect()
+}
+
+/// The words of the confirm in the pane in focus.
+fn confirm_text(h: &Harness) -> Option<String> {
+    h.read(neil_ui::stage::confirm_text)
+}
+
+/// Keys that are not `Ctrl+Enter`: each closes a confirm and is used up (T2).
+const CLOSERS: &[&str] = &[
+    "y",
+    "n",
+    "s",
+    "a",
+    "X",
+    "S",
+    "D",
+    "1",
+    "Space",
+    "[",
+    ".",
+    "Enter",
+    "Shift+Enter",
+    "Alt+Enter",
+    "Esc",
+    "Tab",
+    "Down",
+    "Alt+S",
+    "Alt+X",
+    "Shift+Down",
+    "Ctrl+Z",
+    "Ctrl+K",
+];
+
+// ---------------------------------------------------------------------------------------
+// I8: a confirm accepts Ctrl+Enter only (T1, T2)
+// ---------------------------------------------------------------------------------------
+
+/// The confirms of the stage: the scope, the key that opens the confirm, the confirm.
+fn confirm_cases() -> Vec<(Scope, &'static str, Confirm)> {
+    vec![
+        (Scope::HostedYesNo, "a", Confirm::Archive),
+        (Scope::Moving, "a", Confirm::Archive),
+        (Scope::AwayAsk, "a", Confirm::Archive),
+        (Scope::HostedYesNo, "Shift+X", Confirm::Terminate),
+        (Scope::Moving, "Shift+X", Confirm::Terminate),
+        (Scope::RunLocally, "Shift+X", Confirm::Skip),
+        (Scope::RunLocally, "Shift+S", Confirm::ShellWithCommand),
+        (Scope::AwayAsk, "Shift+D", Confirm::Attach),
+    ]
+}
+
+/// The stage on `sc`; for the attach case Neil's own process of the watched session has
+/// ended, so `reach.attach` is `offered` (the fixtures leave every status `running`).
+fn confirm_start(sc: Scope, c: &Confirm) -> Harness {
+    let mut h = stage(sc);
+    if *c == Confirm::Attach {
+        let i = h.at(sc.session().unwrap());
+        h.fx.views[i].facts.status = "exited".into();
+        assert_eq!(
+            reach::reach(&h.fx.views[i], false).attach,
+            reach::Attach::Offered
+        );
+    }
+    h
+}
+
+/// Whether the commit of confirm `c` on session `id` is all that left.
+fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
+    let out = outside(h);
+    let skipped =
+        (h.fx.state.cloud_loop.skipped.iter()).any(|(i, cmd)| i == id && cmd == RUN_LOCALLY);
+    match c {
+        Confirm::Archive => matches!(out[..], [Cmd::Archive(i)] if i == id),
+        Confirm::Terminate => matches!(out[..], [Cmd::Terminate(i)] if i == id),
+        Confirm::Skip => out.is_empty() && skipped,
+        Confirm::ShellWithCommand => matches!(
+            out[..],
+            [Cmd::Local(LocalCmd::Open { for_id, command, .. })]
+                if for_id == id && command == RUN_LOCALLY
+        ),
+        Confirm::Attach => matches!(
+            out[..],
+            [Cmd::FollowCloud(i, neil_orchestrator::CloudFollow::Attach)] if i == id
+        ),
+        Confirm::EndShell(n) => matches!(
+            out[..],
+            [Cmd::Local(LocalCmd::Close { for_id, n: m })] if for_id == id && m == n
+        ),
+    }
+}
+
+/// I8, T1, T2 (§9.7, §10): `a` archive…, `Shift+X` terminate… and skip…, `Shift+S` and
+/// `Shift+D` each open a confirm that names the object and does nothing yet. `Ctrl+Enter`
+/// accepts it, by a new key-down; every other key closes it, is used up and commits
+/// nothing.
+#[test]
+#[ignore = "red until task 6.2"]
+fn confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key() {
+    for (sc, open, want) in confirm_cases() {
+        let what = format!("{sc:?} {open}");
+        let id = fid(sc.session().unwrap());
+        let opened = || {
+            let mut h = confirm_start(sc, &want);
+            h.press(open);
+            h
+        };
+        let mut h = opened();
+        assert_eq!(
+            confirm(&h),
+            Some(want.clone()),
+            "{what}: the key opens its confirm"
+        );
+        assert!(h.cmds.is_empty(), "{what}: the key only asks: {:?}", h.cmds);
+        assert!(h.fx.state.cloud_loop.skipped.is_empty(), "{what}");
+        assert_eq!(h.term_focus(), None, "{what}");
+        let says = confirm_text(&h).unwrap_or_default();
+        let title = h.title(sc.session().unwrap());
+        assert!(
+            says.contains(&title),
+            "{what}: the confirm names the object: {says:?}"
+        );
+
+        // A held `Ctrl+Enter` is no new key-down (§11): the confirm stays, nothing left.
+        h.feed(&[repeat("Ctrl+Enter")]);
+        assert_eq!(confirm(&h), Some(want.clone()), "{what}: a repeat event");
+        assert!(h.cmds.is_empty(), "{what}: a repeat event did {:?}", h.cmds);
+
+        h.press("Ctrl+Enter");
+        assert!(
+            committed(&h, &want, &id),
+            "{what}: Ctrl+Enter did {:?}",
+            h.cmds
+        );
+        assert_eq!(confirm(&h), None, "{what}: the confirm closed");
+        assert_eq!(
+            h.term_focus(),
+            None,
+            "{what}: the keyboard stays with Neil (T4)"
+        );
+        let n = h.cmds.len();
+        h.press("Ctrl+Enter");
+        assert_eq!(h.cmds.len(), n, "{what}: a second Ctrl+Enter");
+
+        for k in CLOSERS {
+            let mut h = opened();
+            h.press(k);
+            assert_eq!(confirm(&h), None, "{what} {k}: the confirm is still open");
+            assert!(!locked(&h), "{what} {k}: the key that closed it locked");
+            assert!(h.cmds.is_empty(), "{what} {k} did {:?}", h.cmds);
+            assert!(h.fx.state.cloud_loop.skipped.is_empty(), "{what} {k}");
+            assert_eq!(on_stage(&h), Some(id.clone()), "{what} {k}");
+            assert_eq!(layer(&h), None, "{what} {k} opened a layer");
+            assert!(field(&h).is_none(), "{what} {k} opened a field");
+            // The confirm is gone: `Ctrl+Enter` now is held back and does nothing.
+            h.press("Ctrl+Enter");
+            assert!(h.cmds.is_empty(), "{what} {k} Ctrl+Enter did {:?}", h.cmds);
+            assert_eq!(h.term_focus(), None, "{what} {k}");
+        }
+
+        // No typed word accepts it.
+        for (word, _) in WORDS {
+            let mut h = opened();
+            h.feed(&[text(word)]);
+            assert!(outside(&h).is_empty(), "{what} {word:?}: {:?}", h.cmds);
+            assert!(h.fx.state.cloud_loop.skipped.is_empty(), "{what} {word:?}");
+        }
+
+        // With no confirm open `Ctrl+Enter` commits nothing, and a locked pane opens none.
+        let mut h = confirm_start(sc, &want);
+        h.press("Ctrl+Enter");
+        assert!(h.cmds.is_empty() && confirm(&h).is_none(), "{what}");
+        h.press("g").press(open);
+        assert!(locked(&h) && confirm(&h).is_none(), "{what}: a locked pane");
+        h.press("Ctrl+Enter");
+        assert!(h.cmds.is_empty(), "{what}: {:?}", h.cmds);
+    }
+
+    // `Shift+D` is a key only while attach is offered (§10): not while Neil's own process
+    // for the session runs, and not for a login that is marked unavailable.
+    let mut h = stage(Scope::AwayAsk);
+    h.press("Shift+D").press("Ctrl+Enter");
+    assert!(h.cmds.is_empty(), "attach when stopped: {:?}", h.cmds);
+    let mut h = confirm_start(Scope::AwayAsk, &Confirm::Attach);
+    let profile = h.fx.views[h.at(ASK_AWAY)].profile.clone();
+    h.fx.state.attach_unavailable.push(profile);
+    h.press("Shift+D");
+    assert_eq!(confirm(&h), None, "the login is marked unavailable");
+    h.press("Ctrl+Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+}
+
+// ---------------------------------------------------------------------------------------
+// I8: fields and dialogs with an outside effect send by Ctrl+Enter only (T1)
+// ---------------------------------------------------------------------------------------
+
+/// The fields of the stage whose content leaves Neil: the scope, the key, the field.
+const FIELD_CASES: &[(Scope, &str, FieldUse)] = &[
+    (Scope::HostedYesNo, "i", FieldUse::Reply),
+    (Scope::HostedNumbered, "i", FieldUse::Reply),
+    (Scope::HostedYesNo, "f", FieldUse::FollowUp),
+    (Scope::Moving, "f", FieldUse::FollowUp),
+    (Scope::RunLocally, "i", FieldUse::Result),
+];
+
+/// I8, T1 (§12.5): reply `i`, follow up… `f` and the result field open a field; text and
+/// plain `Enter` (a new line) stay in it, whatever is typed; only `Ctrl+Enter` sends, by
+/// a new key-down, and what it sends is the draft.
+#[test]
+#[ignore = "red until task 6.2, 6.7"]
+fn outside_effect_fields_send_by_ctrl_enter_only() {
+    const DRAFT: &str = "ship it after the review";
+    for &(sc, open, what) in FIELD_CASES {
+        let name = format!("{sc:?} {open}");
+        let id = fid(sc.session().unwrap());
+        let opened = || {
+            let mut h = stage(sc);
+            h.press(open);
+            h
+        };
+        let mut h = opened();
+        let f = field(&h).unwrap_or_else(|| panic!("{name}: the key opens its field"));
+        assert_eq!((f.what, f.buf.as_str()), (what, ""), "{name}");
+        assert_eq!(h.kscope(), KScope::Field(FieldKind::Reply), "{name}");
+        assert!(h.cmds.is_empty(), "{name}: {:?}", h.cmds);
+
+        // Answer keys, text and `Enter` are draft text. Nothing leaves, nothing locks.
+        h.feed(&[text("y\nyes\n2\nship it\n")]);
+        assert!(h.cmds.is_empty(), "{name}: typing sent {:?}", h.cmds);
+        let f = field(&h).unwrap_or_else(|| panic!("{name}: Enter closed the field"));
+        assert_eq!(
+            f.buf.as_str(),
+            "y\nyes\n2\nship it\n",
+            "{name}: Enter is a new line"
+        );
+        assert!(!locked(&h) && selection(&h).is_none(), "{name}");
+        // `Esc` closes it and keeps the draft (§12.5).
+        h.press("Esc");
+        assert!(field(&h).is_none() && h.cmds.is_empty(), "{name}: Esc");
+        h.press("Ctrl+Enter");
+        assert!(
+            h.cmds.is_empty(),
+            "{name}: a closed field sent {:?}",
+            h.cmds
+        );
+        h.press(open);
+        let kept = field(&h).map(|f| f.buf.to_string());
+        assert_eq!(
+            kept.as_deref(),
+            Some("y\nyes\n2\nship it\n"),
+            "{name}: the draft"
+        );
+
+        for (word, _) in WORDS {
+            let mut h = opened();
+            h.feed(&[text(word)]);
+            assert!(h.cmds.is_empty(), "{name} {word:?}: {:?}", h.cmds);
+            assert!(field(&h).is_some(), "{name} {word:?} closed the field");
+        }
+
+        // An empty field sends nothing; a held `Ctrl+Enter` sends nothing.
+        let mut h = opened();
+        h.press("Ctrl+Enter");
+        assert!(
+            h.cmds.is_empty(),
+            "{name}: an empty field sent {:?}",
+            h.cmds
+        );
+        let mut h = opened();
+        h.feed(&[text(DRAFT), repeat("Ctrl+Enter")]);
+        assert!(
+            h.cmds.is_empty(),
+            "{name}: a repeat event sent {:?}",
+            h.cmds
+        );
+
+        // `Ctrl+Enter` sends the draft, once.
+        h.press("Ctrl+Enter");
+        let sent = h.last_cmds();
+        assert!(!sent.is_empty(), "{name}: Ctrl+Enter sent nothing");
+        assert!(
+            sent.iter().any(|c| format!("{c:?}").contains(DRAFT)),
+            "{name}: what left is not the draft: {sent:?}"
+        );
+        if what == FieldUse::Reply {
+            assert!(
+                matches!(sent[..], [Cmd::SendLine { guard, line }]
+                    if guard.session_id == id && line == DRAFT),
+                "{name}: {sent:?}"
+            );
+        }
+        assert!(field(&h).is_none(), "{name}: the field closed");
+        let n = h.cmds.len();
+        h.feed(&[key("Ctrl+Enter"), repeat("Ctrl+Enter")]);
+        assert_eq!(h.cmds.len(), n, "{name}: sent twice");
+    }
+
+    // A reply needs the guard of the press: with none nothing leaves and the draft stays.
+    let mut h = stage(Scope::HostedYesNo);
+    h.guard_off.insert(fid(ASK_YES_NO));
+    h.press("i").feed(&[text(DRAFT)]).press("Ctrl+Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(field(&h).map(|f| f.buf.to_string()).as_deref(), Some(DRAFT));
+
+    // The four dialogs (§9.7): `Ctrl+K` opens new session…; the menu opens the others by
+    // name (`open_dialog`). Text and plain `Enter` stay in the dialog and start nothing;
+    // `Ctrl+Enter` is its only commit key; `Esc` closes it.
+    let h = staged(Scope::HostedYesNo, "Ctrl+K");
+    assert_eq!(layer(&h), Some(Layer::Dialog(Dialog::NewSession)), "Ctrl+K");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    for d in Dialog::ALL {
+        for sc in [Scope::HostedYesNo, Scope::AwayAsk, Scope::Nothing] {
+            let name = format!("{d:?} over {sc:?}");
+            let opened = || {
+                let mut h = stage(sc);
+                assert!(neil_ui::stage::open_dialog(&mut h.fx.state, d), "{name}");
+                h
+            };
+            let mut h = opened();
+            assert_eq!(layer(&h), Some(Layer::Dialog(d)), "{name}");
+            let ks = h.kscope();
+            assert_eq!(
+                ks.resolve(&kchord("Ctrl+Enter")),
+                Some(&skeys::act::FIELD_SEND)
+            );
+            assert!(ks.resolve(&kchord("Enter")).is_none_or(|a| !a.is_outside()));
+            h.press("Esc");
+            assert_eq!(layer(&h), None, "{name}: Esc closes it");
+            assert!(h.cmds.is_empty(), "{name}: {:?}", h.cmds);
+            for (word, _) in WORDS {
+                let mut h = opened();
+                h.feed(&[text(word)]);
+                assert!(outside(&h).is_empty(), "{name} {word:?}: {:?}", h.cmds);
+                assert_eq!(layer(&h), Some(Layer::Dialog(d)), "{name} {word:?}");
+                assert!(!locked(&h) && selection(&h).is_none(), "{name} {word:?}");
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// I8: Alt+X asks when a job runs (§10 "Shell tabs")
+// ---------------------------------------------------------------------------------------
+
+/// Shows `tab` in the pane of session `id`, with the keys at Neil (as after
+/// `Ctrl+Shift+T`).
+fn show_tab(h: &mut Harness, id: &SessionId, tab: TermTab) {
+    neil_ui::shells::select(&mut h.fx.state, id, tab);
+    h.fx.state.stage_vm.panes[0].tab = tab;
+    h.fx.state.mode = Mode::Normal;
+}
+
+/// The hosted yes / no ask on the stage with one shell tab shown; `job`: a job runs in
+/// it, as the terminal backend reports it. Returns the tab's number.
+fn with_shell(job: bool) -> (Harness, u8) {
+    let mut h = stage(Scope::HostedYesNo);
+    let id = fid(ASK_YES_NO);
+    let v = h.fx.views[h.at(ASK_YES_NO)].clone();
+    let opened = neil_ui::shells::open(&mut h.fx.state, &v, String::new());
+    let n = match opened[..] {
+        [Cmd::Local(LocalCmd::Open { n, .. })] => n,
+        ref o => panic!("{o:?}"),
+    };
+    h.fx.state.shells.get_mut(&id, n).unwrap().job = job;
+    show_tab(&mut h, &id, TermTab::Shell(n));
+    (h, n)
+}
+
+fn closes(h: &Harness) -> Vec<(&SessionId, u8)> {
+    (h.cmds.iter())
+        .filter_map(|(_, c)| match c {
+            Cmd::Local(LocalCmd::Close { for_id, n }) => Some((for_id, *n)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// I8, §10: `Alt+T` opens an empty shell with no command. `Alt+X` closes a shell that is
+/// idle at once; with a running job it opens the confirm "End shell n and its running
+/// job?", which only `Ctrl+Enter` accepts (T2). It never closes the agent tab, and a
+/// watched session has neither key. The job flag is a view-model (`ShellTab::job`).
+#[test]
+#[ignore = "red until task 6.8"]
+fn alt_x_asks_when_a_job_runs() {
+    let id = fid(ASK_YES_NO);
+    // `Alt+T`: one empty shell, its tab in the pane.
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("Alt+T");
+    let n = match h.cmds.iter().map(|(_, c)| c).collect::<Vec<_>>()[..] {
+        [
+            Cmd::Local(LocalCmd::Open {
+                for_id, n, command, ..
+            }),
+        ] => {
+            assert_eq!(for_id, &id);
+            assert!(command.is_empty(), "Alt+T pasted {command:?}");
+            *n
+        }
+        ref o => panic!("Alt+T did {o:?}"),
+    };
+    assert_eq!(h.fx.state.stage_vm.panes[0].tab, TermTab::Shell(n));
+    assert_eq!(h.fx.state.shells.selected(&id), TermTab::Shell(n));
+
+    // Idle at its prompt: closed at once, no confirm.
+    let (mut h, n) = with_shell(false);
+    h.press("Alt+X");
+    assert_eq!(closes(&h), [(&id, n)], "{:?}", h.cmds);
+    assert_eq!(confirm(&h), None);
+    assert!(h.fx.state.shells.tabs(&id).is_empty());
+    assert_eq!(h.fx.state.stage_vm.panes[0].tab, TermTab::Agent);
+    assert_eq!(outside(&h).len(), 1, "only the shell ended: {:?}", h.cmds);
+
+    // A job runs: the confirm, and nothing ends.
+    let asked = || {
+        let (mut h, n) = with_shell(true);
+        h.press("Alt+X");
+        (h, n)
+    };
+    let (mut h, n) = asked();
+    assert_eq!(confirm(&h), Some(Confirm::EndShell(n)));
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(h.fx.state.shells.tabs(&id).len(), 1);
+    assert_eq!(
+        confirm_text(&h).as_deref(),
+        Some(format!("End shell {n} and its running job?").as_str())
+    );
+    h.feed(&[repeat("Ctrl+Enter")]);
+    assert!(h.cmds.is_empty() && confirm(&h).is_some(), "a repeat event");
+    h.press("Ctrl+Enter");
+    assert!(committed(&h, &Confirm::EndShell(n), &id), "{:?}", h.cmds);
+    assert!(h.fx.state.shells.tabs(&id).is_empty() && confirm(&h).is_none());
+    // T2: no other key ends it, `Alt+X` again and `Enter` included.
+    for k in CLOSERS {
+        let (mut h, _) = asked();
+        h.press(k);
+        assert_eq!(confirm(&h), None, "Alt+X {k}");
+        assert!(h.cmds.is_empty(), "Alt+X {k} did {:?}", h.cmds);
+        assert_eq!(h.fx.state.shells.tabs(&id).len(), 1, "Alt+X {k}");
+        assert!(!locked(&h), "Alt+X {k}");
+        h.press("Ctrl+Enter");
+        assert!(h.cmds.is_empty(), "Alt+X {k} Ctrl+Enter did {:?}", h.cmds);
+    }
+    for (word, _) in WORDS {
+        let (mut h, _) = asked();
+        h.feed(&[text(word)]);
+        assert!(closes(&h).is_empty() && outside(&h).is_empty(), "{word:?}");
+        let (mut h, _) = with_shell(true);
+        h.feed(&[text(word)]);
+        assert!(closes(&h).is_empty(), "{word:?} with no confirm");
+    }
+
+    // The agent tab and the history tab are never closed by it, job or not.
+    for tab in [TermTab::Agent, TermTab::History] {
+        for job in [false, true] {
+            let (mut h, _) = with_shell(job);
+            show_tab(&mut h, &id, tab);
+            h.press("Alt+X").press("Ctrl+Enter");
+            assert!(h.cmds.is_empty(), "{tab:?}: {:?}", h.cmds);
+            assert_eq!(confirm(&h), None, "{tab:?}");
+            assert_eq!(h.fx.state.shells.tabs(&id).len(), 1, "{tab:?}");
+        }
+    }
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("Alt+X").press("Ctrl+Enter");
+    assert!(
+        h.cmds.is_empty() && confirm(&h).is_none(),
+        "no shell: {:?}",
+        h.cmds
+    );
+
+    // A watched session has no shell keys (§7.5).
+    let h = staged(Scope::AwayAsk, "Alt+T Alt+X Ctrl+Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(h.term_focus(), None);
+}
+
+// ---------------------------------------------------------------------------------------
+// I8: the `.` list (§12.3)
+// ---------------------------------------------------------------------------------------
+
+fn dot_rows(h: &Harness) -> Vec<neil_ui::stage::DotRow> {
+    h.read(neil_ui::stage::dot_rows)
+}
+
+fn dot_row(h: &Harness) -> Option<usize> {
+    h.fx.state.stage_vm.dot_row
+}
+
+/// I8, §12.3: `.` opens with no row chosen. `Up`, `Down` or a click choose a row.
+/// `Enter` acts only on a chosen row and only directly after `Up`, `Down` or a click; it
+/// presses that row's key, which for an outside act opens its confirm. The list holds no
+/// answer key and no `Enter` send.
+#[test]
+#[ignore = "red until task 6.7"]
+fn dot_list_enter_needs_a_chosen_row() {
+    let sc = Scope::Moving;
+    let id = fid(MOVING);
+    let object = stage(sc).kscope();
+    assert_eq!(object, KScope::Object(ObjectKind::HostedSession));
+    let h = staged(sc, ".");
+    assert_eq!(layer(&h), Some(Layer::DotList));
+    assert_eq!(dot_row(&h), None, "the list opens with no row chosen");
+    let rows = dot_rows(&h);
+    assert!(!rows.is_empty(), "the list has the keys of the object");
+    for r in &rows {
+        assert_eq!(object.resolve(&r.chord), Some(r.action), "{:?}", r.chord);
+    }
+    let at = (rows.iter())
+        .position(|r| *r.action == skeys::act::TERMINATE)
+        .expect("terminate… is a row");
+    let down = "Down ".repeat(at + 1);
+    let chosen = |then: &str| staged(sc, &format!(". {down}{then}"));
+    let idle = |h: &Harness, what: &str| {
+        assert!(h.cmds.is_empty(), "{what}: {:?}", h.cmds);
+        assert!(confirm(h).is_none() && field(h).is_none(), "{what}");
+        assert_eq!(on_stage(h), Some(id.clone()), "{what}");
+    };
+
+    // No row chosen: `Enter` does nothing, however often.
+    for stream in [
+        ". Enter",
+        ". Enter Enter",
+        "Space . Enter",
+        ". . Enter",
+        ". Esc Enter",
+    ] {
+        idle(&staged(sc, stream), stream);
+    }
+    assert_eq!(dot_row(&chosen("")), Some(at));
+
+    // A chosen row, `Enter` directly after `Down`: the row's key is pressed. For an
+    // outside act that is its confirm, nothing more.
+    let mut h = chosen("Enter");
+    assert_eq!(
+        confirm(&h),
+        Some(Confirm::Terminate),
+        "Enter presses the row's key"
+    );
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(layer(&h), None, "the list closed");
+    h.press("Ctrl+Enter");
+    assert!(committed(&h, &Confirm::Terminate, &id), "{:?}", h.cmds);
+    // The next `Enter` closes that confirm (T2).
+    idle(&chosen("Enter Enter"), "Enter Enter");
+
+    // Directly after `Up`, and after a click on the row.
+    if at + 1 < rows.len() {
+        let h = chosen("Down Up Enter");
+        assert_eq!(confirm(&h), Some(Confirm::Terminate), "after Up");
+    }
+    let mut h = staged(sc, ".");
+    h.feed(&[Key::Click(Click::DotRow(at))]);
+    assert_eq!(
+        layer(&h),
+        Some(Layer::DotList),
+        "a click on a row keeps the list"
+    );
+    assert_eq!(dot_row(&h), Some(at));
+    h.press("Enter");
+    assert_eq!(confirm(&h), Some(Confirm::Terminate), "after a click");
+
+    // After anything else `Enter` is dropped: a text key, a chord, a key without text, a
+    // repeat event, a focus change.
+    for then in [
+        "Space Enter",
+        ". Enter",
+        "x Enter",
+        "Space . Enter",
+        "Tab Enter",
+        "Alt+B Enter",
+        "Enter*",
+        "blur focus Enter",
+        "blur focus +900 Enter",
+        "Esc Enter",
+    ] {
+        idle(&chosen(then), then);
+    }
+    let mut h = staged(sc, ".");
+    h.feed(&[Key::Click(Click::DotRow(at)), key("Space"), key("Enter")]);
+    idle(&h, "click Space Enter");
+
+    // `Esc` closes the list; it opens again with no row chosen.
+    let h = chosen("Esc");
+    assert_eq!((layer(&h), dot_row(&h)), (None, None));
+    assert_eq!(dot_row(&chosen("Esc .")), None);
+
+    // No row answers and no row is `Enter` send: on a hosted ask no stream of `.`,
+    // `Down`s and `Enter` sends an answer or commits anything.
+    for sc in [Scope::HostedYesNo, Scope::HostedNumbered] {
+        let rows = dot_rows(&staged(sc, "."));
+        assert!(!rows.is_empty(), "{sc:?}");
+        for (i, r) in rows.iter().enumerate() {
+            let a = r.action;
+            assert!(
+                *a != skeys::act::ANSWER_SELECT && *a != skeys::act::ANSWER_ENTER,
+                "{sc:?}: the list holds {}",
+                a.name
+            );
+            let h = staged(sc, &format!(". {}Enter", "Down ".repeat(i + 1)));
+            assert!(answers(&h).is_empty(), "{sc:?} row {i}");
+            let bad = |e: &Effect| matches!(e, Effect::Answer | Effect::OutsideOrDestroy);
+            assert!(!h.effects().iter().any(bad), "{sc:?} row {i}: {:?}", h.cmds);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// I17: no false all-clear (§17 rows 1 to 7)
+// ---------------------------------------------------------------------------------------
+
+/// The age of the last good check per source, in seconds; `None`: never checked.
+fn checked(fx: &mut Fixture, cloud: Option<i64>, github: Option<i64>) {
+    fx.state.source_as_of = SourceAsOf {
+        cloud: cloud.map(|a| NOW - a),
+        github: github.map(|a| NOW - a),
+    };
+}
+
+/// The queue after a change of the filters, and the stage without an item.
+fn clear_of(fx: &mut Fixture) -> Option<clear::ClearVm> {
+    neil_ui::stage::queue::refresh(&mut fx.state, &fx.views, NOW);
+    clear::clear_vm(&fx.state, NOW)
+}
+
+/// The mode word the Line shows for a stage without an item.
+fn line_word(fx: &Fixture) -> String {
+    use neil_ui::stage::line;
+    line::line_vm(&fx.state, Some(line::StageKind::Clear), None).mode
+}
+
+const FRESH: i64 = 12;
+const OLD: i64 = 400;
+
+/// I17: the all-clear needs all three: the queue is empty, no filter hides an item, and
+/// at least one source was checked. A filter that hides the queue says `Filtered`, and
+/// sources that are down say `Stale`; the Line's mode word is the same word.
+#[test]
+#[ignore = "red until task 6.5"]
+fn no_false_all_clear() {
+    const { assert!(OLD > neil_ui::stage::line::STALE_SECS && FRESH < OLD) };
+    let quiet = || part(false, &[MOVING, REVIEW, QUIET], (0, 0, 0));
+    let is = |fx: &mut Fixture, state: ClearState, row: &str| {
+        let vm = clear_of(fx).unwrap_or_else(|| panic!("{row}: the stage has no item"));
+        assert!(fx.state.stage.queue.items.is_empty(), "{row}");
+        assert_eq!(vm.state, state, "{row}: {vm:?}");
+        assert_eq!(line_word(fx), state.word(), "{row}: the Line's mode word");
+        assert!(!vm.text.is_empty(), "{row}: never a blank pane");
+        vm
+    };
+
+    // Row 1: the queue is empty, nothing is hidden, a source was checked.
+    let mut fx = quiet();
+    checked(&mut fx, Some(FRESH), Some(FRESH));
+    let vm = is(&mut fx, ClearState::Clear, "row 1");
+    assert_eq!(
+        (vm.why, vm.text.as_str()),
+        (ClearWhy::Empty, "Nothing needs you.")
+    );
+    // One checked source is enough.
+    checked(&mut fx, None, Some(FRESH));
+    assert_eq!(
+        is(&mut fx, ClearState::Clear, "row 1, github only").why,
+        ClearWhy::Empty
+    );
+
+    // Row 7: no sessions at all.
+    let mut fx = part(false, &[], (0, 0, 0));
+    checked(&mut fx, Some(FRESH), Some(FRESH));
+    let vm = is(&mut fx, ClearState::Clear, "row 7");
+    assert_eq!(
+        (vm.why, vm.text.as_str()),
+        (ClearWhy::NoSessions, "No sessions yet.")
+    );
+
+    // Row 2: the profile filter hides the whole queue.
+    let mut fx = mini(false);
+    checked(&mut fx, Some(FRESH), Some(FRESH));
+    fx.state.stage.profile = Some("nobody".into());
+    let vm = is(&mut fx, ClearState::Filtered, "row 2");
+    let hidden = fx.state.stage.queue.hidden_profile;
+    assert!(hidden > 0);
+    let why = ClearWhy::ProfileFilter {
+        profile: "nobody".into(),
+        hidden,
+    };
+    assert_eq!(vm.why, why);
+    assert!(vm.text.contains("nobody"), "{:?}", vm.text);
+
+    // Row 3: the `here` filter, only away items wait.
+    let mut fx = part(false, &[ASK_AWAY, ASK_AWAY_2, MOVING], (0, 0, 0));
+    checked(&mut fx, Some(FRESH), Some(FRESH));
+    assert!(
+        clear_of(&mut fx).is_none(),
+        "two asks wait: {:?}",
+        fx.state.stage.queue.items
+    );
+    fx.state.stage.here_only = true;
+    let vm = is(&mut fx, ClearState::Filtered, "row 3");
+    assert_eq!(fx.state.stage.queue.hidden_here, 2);
+    assert_eq!(vm.why, ClearWhy::HereFilter { away: 2 });
+    assert!(vm.text.contains('2'), "{:?}", vm.text);
+
+    // Row 4: all sources down. One old source that is the only one known is all of them.
+    for (cloud, github) in [(Some(OLD), Some(OLD)), (Some(OLD), None), (None, Some(OLD))] {
+        let mut fx = quiet();
+        checked(&mut fx, cloud, github);
+        let vm = is(&mut fx, ClearState::Stale, "row 4");
+        assert_eq!(vm.why, ClearWhy::SourcesDown, "{cloud:?} {github:?}");
+    }
+    // `Stale` wins over `Filtered`.
+    let mut fx = mini(false);
+    checked(&mut fx, Some(OLD), Some(OLD));
+    fx.state.stage.profile = Some("nobody".into());
+    is(&mut fx, ClearState::Stale, "row 4 with a filter");
+
+    // Row 5: the cloud list is down, nothing else waits, cloud sessions are known.
+    let mut fx = part(true, &[MOVING, MOVING_LAST, QUIET], (0, 0, 0));
+    checked(&mut fx, Some(OLD), Some(FRESH));
+    let vm = is(&mut fx, ClearState::Stale, "row 5");
+    let watched = fx.state.stage.queue.watched;
+    assert!(watched > 0);
+    assert_eq!(vm.why, ClearWhy::CloudDown { watched });
+    // The same with a cloud source that was never checked: its sessions are unknown.
+    checked(&mut fx, None, Some(FRESH));
+    let vm = clear_of(&mut fx).expect("no item");
+    assert_ne!(vm.state, ClearState::Clear, "cloud never checked: {vm:?}");
+    // Nothing was ever checked.
+    checked(&mut fx, None, None);
+    let vm = clear_of(&mut fx).expect("no item");
+    assert_ne!(vm.state, ClearState::Clear, "nothing checked: {vm:?}");
+
+    // Row 6: the cloud list is down and cloud items waited: they stay in the queue.
+    let mut fx = mini(false);
+    checked(&mut fx, Some(OLD), Some(FRESH));
+    assert!(
+        clear_of(&mut fx).is_none(),
+        "row 6: the items stay on the stage"
+    );
+    assert!(!fx.state.stage.queue.items.is_empty());
+    let line = neil_ui::stage::line::line_vm(&fx.state, None, None);
+    assert!(
+        line.chips
+            .iter()
+            .any(|c| c.text.starts_with("stale: cloud")),
+        "row 6: {:?}",
+        line.chips
+    );
+
+    // Every combination: there is a state exactly when the queue shows no item, and
+    // `Clear` only with all three.
+    let mut seen = BTreeSet::new();
+    for seed in 0..120u64 {
+        let mut rng = Rng::new(seed);
+        let f2 = rng.below(2) == 1;
+        let pick: Vec<usize> = (MINI.iter().copied())
+            .filter(|_| rng.below(3) == 0)
+            .collect();
+        let mut fx = part(f2, &pick, (0, 0, 0));
+        let age = |rng: &mut Rng| [None, Some(FRESH), Some(OLD)][rng.below(3)];
+        let (cloud, github) = (age(&mut rng), age(&mut rng));
+        checked(&mut fx, cloud, github);
+        match rng.below(4) {
+            0 => fx.state.stage.profile = Some("nobody".into()),
+            1 => fx.state.stage.here_only = true,
+            _ => {}
+        }
+        let vm = clear_of(&mut fx);
+        let q = fx.state.stage.queue.clone();
+        let what = format!("seed {seed}: {vm:?}, cloud {cloud:?}, github {github:?}");
+        assert_eq!(vm.is_some(), q.items.is_empty(), "{what}");
+        let Some(vm) = vm else { continue };
+        seen.insert(vm.state.word());
+        assert_eq!(line_word(&fx), vm.state.word(), "{what}");
+        if vm.state == ClearState::Clear {
+            assert_eq!(q.hidden, 0, "{what}: a filter hides items");
+            assert_eq!(q.all.total, 0, "{what}: items wait");
+            assert!(
+                [cloud, github].contains(&Some(FRESH)),
+                "{what}: no source was checked"
+            );
+            assert!(
+                q.watched == 0 || cloud == Some(FRESH),
+                "{what}: watched sessions and no cloud check"
+            );
+        }
+        if q.hidden > 0 {
+            assert_ne!(vm.state, ClearState::Clear, "{what}");
+        }
+    }
+    assert_eq!(seen.len(), 3, "{seen:?}");
+}
+
+// ---------------------------------------------------------------------------------------
+// I19: a watched object has no key for a stream or a send route, and no such word
+// ---------------------------------------------------------------------------------------
+
+/// The scopes whose session is watched, with their fixture.
+fn watched_runs() -> Vec<(Scope, bool)> {
+    let mut v = runs(SESSION_SCOPES.iter().copied());
+    v.retain(|(sc, f2)| pool(*f2).meta[sc.session().unwrap()].watched);
+    v
+}
+
+/// Whether the pane in focus shows a watched session.
+fn watched_on_stage(h: &Harness) -> bool {
+    on_stage(h).is_some_and(|id| h.index.get(&id).is_some_and(|i| h.fx.meta[*i].watched))
+}
+
+/// §7.5: absent, not drawn, not bound on a watched session.
+const NOT_WATCHED_KEYS: &[&str] = &[
+    "y",
+    "n",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "t",
+    "b",
+    "o",
+    "Alt+T",
+    "Alt+X",
+    "Alt+H",
+    "Alt+1",
+    "Alt+2",
+    "Alt+3",
+    "Alt+4",
+    "Alt+5",
+    "Ctrl+Shift+T",
+];
+
+/// I19, §2.1 key rule, §7.5: on the stage a watched session binds no action that needs a
+/// stream or a send route, none of the keys of §7.5, and no stream of keys gives it a
+/// terminal, a shell or a line sent. The run-locally request keeps `i`, `Shift+S` and
+/// `Shift+X`, which are its own.
+#[test]
+fn watched_object_offers_no_stream_or_send_action() {
+    let runs = watched_runs();
+    assert!(runs.len() >= 4, "{runs:?}");
+    let mut kinds = BTreeSet::new();
+    for &(sc, f2) in &runs {
+        let what = format!("{sc:?} f2={f2}");
+        let h = sc.start(Layout::Stage, f2);
+        assert!(watched_on_stage(&h), "{what}");
+        let ks = h.kscope();
+        let KScope::Object(kind) = ks else {
+            panic!("{what}: {ks:?}");
+        };
+        let run_locally = kind == ObjectKind::RunLocally;
+        assert!(kind.is_watched() || run_locally, "{what}: {kind:?}");
+        kinds.insert(kind.name());
+        for b in ks.bindings() {
+            let Some(a) = b.action else { continue };
+            let c = skeys::chord_text(&b.chord);
+            assert!(
+                !a.needs.stream && !a.needs.send,
+                "{what}: {c} is {}",
+                a.name
+            );
+            assert!(!a.terminal_focus, "{what}: {c} gives terminal focus");
+        }
+        for r in dot_rows(&staged_on(sc, f2, ".")) {
+            assert!(
+                !r.action.needs.stream && !r.action.needs.send,
+                "{what}: `.` row"
+            );
+            assert_eq!(ks.resolve(&r.chord), Some(r.action), "{what}: `.` row");
+        }
+        let own: &[&str] = if run_locally {
+            &[]
+        } else {
+            &["i", "Shift+X", "Shift+S"]
+        };
+        for k in NOT_WATCHED_KEYS.iter().chain(own) {
+            assert!(!ks.reserves(&kchord(k)), "{what}: {k} is bound");
+            let mut h = sc.start(Layout::Stage, f2);
+            h.press(k).press("Ctrl+Enter");
+            assert!(h.cmds.is_empty(), "{what}: {k} did {:?}", h.cmds);
+            assert_eq!(h.term_focus(), None, "{what}: {k}");
+            assert!(confirm(&h).is_none() && field(&h).is_none(), "{what}: {k}");
+        }
+        // No stream of keys and clicks: while the pane shows a watched session no key
+        // gives the keyboard to a terminal, opens a shell, or sends to an agent.
+        for seed in 0..6 {
+            let s = Stream::Chords.random(&mut Rng::new(600 + seed), 80);
+            let mut h = sc.start(Layout::Stage, f2);
+            for (at, k) in s.iter().enumerate() {
+                let before = watched_on_stage(&h);
+                h.feed(std::slice::from_ref(k));
+                let fail = || format!("{what} seed {seed}: {}", show(&s[..=at]));
+                if before {
+                    for c in h.last_cmds() {
+                        let bad =
+                            runs_or_speaks(c) || matches!(c, Cmd::Local(_) | Cmd::Terminate(_));
+                        assert!(!bad, "{c:?}\n  {}", fail());
+                    }
+                }
+                if watched_on_stage(&h) {
+                    assert_eq!(h.term_focus(), None, "{}", fail());
+                    let tab = h.fx.state.stage_vm.pane().map(|p| p.tab);
+                    assert_eq!(tab, Some(TermTab::Agent), "{}", fail());
+                }
+            }
+        }
+    }
+    assert!(kinds.len() >= 3, "{kinds:?}");
+}
+
+/// [`staged`] on F or F2.
+fn staged_on(sc: Scope, f2: bool, stream: &str) -> Harness {
+    let mut h = sc.start(Layout::Stage, f2);
+    h.feed(&evs(stream));
+    h
+}
+
+/// The word of I19 that `t` says, if one: "live", "tail", "terminal" as whole words.
+fn says_live(t: &str) -> Option<&'static str> {
+    let low = t.to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).collect();
+    ["live", "tail", "terminal"].into_iter().find(|w| {
+        words
+            .iter()
+            .any(|x| x == w || x.strip_suffix('s') == Some(w))
+    })
+}
+
+/// I19, §7: nothing Neil says on a watched object has the words "live", "tail" or
+/// "terminal": the words of its keys, its card, its confirms, its `.` list, the notice of
+/// a hand-off, the mode word. The archive confirm says that the session keeps running.
+#[test]
+#[ignore = "red until task 6.2"]
+fn watched_object_never_says_live() {
+    assert_eq!(says_live("the Terminal view"), Some("terminal"));
+    assert_eq!(says_live("sent · not delivered yet"), None);
+    for (sc, f2) in watched_runs() {
+        let what = format!("{sc:?} f2={f2}");
+        let clean = |t: &str, where_: &str| {
+            assert_eq!(says_live(t), None, "{what}: {where_} says {t:?}");
+        };
+        let h = sc.start(Layout::Stage, f2);
+        let ks = h.kscope();
+        for a in ks.bindings().iter().filter_map(|b| b.action) {
+            clean(a.label, a.name);
+        }
+        for r in dot_rows(&staged_on(sc, f2, ".")) {
+            clean(r.action.label, "the `.` list");
+        }
+        if let Some(c) = h.card() {
+            clean(&c.text(), "the card");
+        }
+        // The mode word, also after the keys that give a hosted session its terminal.
+        for stream in ["", "Alt+Enter", "t", "Alt+T", "Enter"] {
+            let mut h = staged_on(sc, f2, stream);
+            h.feed(&[Key::Click(Click::Terminal)]);
+            let key = on_stage(&h).map(|id| answer::ask_key(&id));
+            let line = neil_ui::stage::line::line_vm(
+                &h.fx.state,
+                Some(neil_ui::stage::line::StageKind::Triage),
+                key.as_ref(),
+            );
+            clean(&line.mode, "the mode word");
+            if let Some(n) = notice(&h) {
+                let t = n.text(&|t| t.to_string());
+                clean(&t, "the notice");
+                if matches!(n, Notice::Opened { .. }) {
+                    assert!(
+                        !t.contains("sent") && !t.contains("delivered"),
+                        "{what}: {t:?}"
+                    );
+                }
+            }
+        }
+        // Its confirms. Archive is in Neil only: the confirm says the session keeps
+        // running (§7).
+        if ks.resolve(&kchord("a")) == Some(&skeys::act::ARCHIVE) {
+            let h = staged_on(sc, f2, "a");
+            let t = confirm_text(&h)
+                .unwrap_or_else(|| panic!("{what}: the archive confirm has no words"));
+            clean(&t, "the archive confirm");
+            assert!(t.contains("keeps running"), "{what}: {t:?}");
+        }
+        if ks.resolve(&kchord("Shift+D")).is_some() {
+            let mut h = sc.start(Layout::Stage, f2);
+            let i = h.index[&fid(sc.session().unwrap())];
+            h.fx.views[i].facts.status = "exited".into();
+            h.press("Shift+D");
+            let t = confirm_text(&h)
+                .unwrap_or_else(|| panic!("{what}: the attach confirm has no words"));
+            clean(&t, "the attach confirm");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// I20: a cloud check is a command to the source's task, at most one per 30 s
+// ---------------------------------------------------------------------------------------
+
+/// The steps that asked for a cloud check: (step, its clock).
+fn cloud_checks(h: &Harness) -> Vec<(usize, i64)> {
+    (h.cmds.iter())
+        .filter(|(_, c)| matches!(c, Cmd::CloudCheck))
+        .map(|(step, _)| (*step, h.steps[*step].now_ms))
+        .collect()
+}
+
+/// The lines of the stage reducer that are code.
+fn stage_reducer_code() -> Vec<(String, String)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/stage");
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).unwrap() {
+        let path = e.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let code = text.lines().filter(|l| !l.trim_start().starts_with("//"));
+        out.extend(code.map(|l| (name.clone(), l.to_string())));
+    }
+    out
+}
+
+/// I20, §7.4, §11: `r` on a watched object and a window focus gain ask for one cloud
+/// check each, as a command to the cloud source's own task (`Cmd::CloudCheck`); the
+/// reducer checks nothing itself. One limiter holds both to 30 s apart. `r` inside the
+/// limiter starts no check and sets the notice "checked 12s ago · next check at {time}".
+#[test]
+#[ignore = "red until task 6.4"]
+fn cloud_check_is_off_the_ui_thread_and_30s_apart() {
+    // Never in the reducer: it has nothing to wait on, to sleep with or to read from.
+    let code = stage_reducer_code();
+    assert!(code.len() > 1000 && code.iter().any(|(f, _)| f == "mod.rs"));
+    for (file, line) in &code {
+        for bad in [
+            "thread::sleep",
+            "block_on",
+            ".await",
+            "Instant::now",
+            "SystemTime",
+            "std::net",
+            "std::fs",
+            "std::process",
+            "spawn(",
+        ] {
+            assert!(!line.contains(bad), "stage/{file} has {bad}: {line}");
+        }
+    }
+
+    // `r`: one check, by a command.
+    let mut h = stage(Scope::AwayAsk);
+    let t0 = h.now_ms;
+    h.press("r");
+    assert!(
+        matches!(h.last_cmds()[..], [Cmd::CloudCheck]),
+        "r did {:?}",
+        h.cmds
+    );
+    assert_eq!(h.fx.state.stage_vm.cloud_checked, Some(t0));
+    assert_eq!(notice(&h), None);
+    // Inside the limiter: no check, the notice, and the key is no stray key.
+    h.feed(&evs("+12000 r"));
+    assert_eq!(cloud_checks(&h).len(), 1, "{:?}", h.cmds);
+    assert_eq!(h.cmds.len(), 1, "{:?}", h.cmds);
+    let next_at = (t0 + CLOUD_CHECK_MS) / 1000;
+    let want = Notice::Checked { ago_s: 12, next_at };
+    assert_eq!(notice(&h), Some(&want));
+    let clock = |t: i64| format!("{:02}:{:02}:{:02}", t / 3600 % 24, t / 60 % 60, t % 60);
+    assert_eq!(
+        want.text(&clock),
+        format!("checked 12s ago · next check at {}", clock(next_at))
+    );
+    assert!(!locked(&h));
+    // The numbers were written at the press: time alone does not change the notice.
+    h.feed(&evs("+5000"));
+    assert_eq!(notice(&h), Some(&want));
+    h.feed(&evs("+12999 r"));
+    assert_eq!(cloud_checks(&h).len(), 1, "29.999 s after the check");
+    // 30 s after the last check `r` checks again, and the old notice is gone.
+    h.feed(&evs("+1 r"));
+    assert_eq!(cloud_checks(&h).len(), 2, "{:?}", h.cmds);
+    assert_eq!(h.fx.state.stage_vm.cloud_checked, Some(t0 + CLOUD_CHECK_MS));
+    assert!(!matches!(notice(&h), Some(Notice::Checked { .. })));
+
+    // A window focus gain: one check, by the same limiter; it sets no notice.
+    for sc in [Scope::AwayAsk, Scope::HostedYesNo, Scope::Moving] {
+        let mut h = stage(sc);
+        h.feed(&evs("blur +40000 focus"));
+        assert!(
+            matches!(h.last_cmds()[..], [Cmd::CloudCheck]),
+            "{sc:?}: {:?}",
+            h.cmds
+        );
+        h.feed(&evs("blur +5000 focus"));
+        assert_eq!(
+            cloud_checks(&h).len(),
+            1,
+            "{sc:?}: a second focus gain after 5 s"
+        );
+        assert_eq!(notice(&h), None, "{sc:?}");
+        h.feed(&evs("blur +30000 focus"));
+        assert_eq!(cloud_checks(&h).len(), 2, "{sc:?}");
+    }
+    // One limiter for both: `r` after a focus gain, a focus gain after `r`.
+    let mut h = stage(Scope::AwayAsk);
+    h.feed(&evs("blur focus +6000 r"));
+    assert_eq!(cloud_checks(&h).len(), 1, "{:?}", h.cmds);
+    assert!(
+        matches!(notice(&h), Some(Notice::Checked { ago_s: 6, .. })),
+        "{:?}",
+        notice(&h)
+    );
+    let h = staged(Scope::AwayAsk, "r +6000 blur focus +900 r");
+    assert_eq!(cloud_checks(&h).len(), 1, "{:?}", h.cmds);
+
+    // Any stream, with `r` and focus changes all through it: one check per step at most,
+    // and never two less than 30 s apart.
+    let mut all = 0;
+    for (sc, f2) in watched_runs() {
+        for seed in 0..4 {
+            let mut rng = Rng::new(700 + seed);
+            let mut s = vec![];
+            for k in Stream::Chords.random(&mut Rng::new(700 + seed), 150) {
+                s.push(k);
+                match rng.below(8) {
+                    0 | 1 => s.push(key("r")),
+                    2 => s.extend([Key::FocusLoss, Key::FocusGain]),
+                    3 => s.push(Key::Advance(7000)),
+                    4 => s.push(key("Esc")),
+                    _ => {}
+                }
+            }
+            let mut h = sc.start(Layout::Stage, f2);
+            h.feed(&s);
+            let checks = cloud_checks(&h);
+            all += checks.len();
+            for w in checks.windows(2) {
+                assert!(
+                    w[1].1 - w[0].1 >= CLOUD_CHECK_MS,
+                    "{sc:?} f2={f2} seed {seed}: checks at {} and {} ms",
+                    w[0].1,
+                    w[1].1
+                );
+            }
+        }
+    }
+    assert!(all > 20, "the streams checked {all} times");
+}
+
+// ---------------------------------------------------------------------------------------
+// I21: in terminal focus Ctrl+Enter never reaches the PTY, in any tab
+// ---------------------------------------------------------------------------------------
+
+/// The hosted yes / no ask on the stage with the keyboard in its terminal: the agent's,
+/// or a shell tab's.
+fn in_terminal(shell: bool) -> Harness {
+    let mut h = stage(Scope::HostedYesNo);
+    let id = fid(ASK_YES_NO);
+    if shell {
+        let v = h.fx.views[h.at(ASK_YES_NO)].clone();
+        let _ = neil_ui::shells::open(&mut h.fx.state, &v, String::new());
+        let tab = h.fx.state.shells.selected(&id);
+        assert!(matches!(tab, TermTab::Shell(_)));
+        h.fx.state.stage_vm.panes[0].tab = tab;
+    }
+    h.fx.state.mode = Mode::Terminal { id };
+    h
+}
+
+/// I21, §12.2: in terminal focus `Ctrl+Enter` (on macOS also `Cmd+Enter`) is held back in
+/// every tab: it is not written to the PTY, nothing else happens, and the strip says why
+/// until the next key. Every key that is not one of Neil's reserved chords is the
+/// terminal's.
+#[test]
+#[ignore = "red until task 6.6"]
+fn ctrl_enter_in_terminal_focus_never_reaches_the_pty() {
+    use neil_ui::{ChordOutcome, KeyMods, LogicalKey, Platform, chord_from_event};
+    // The route of a chord, decided before the key is encoded.
+    let commit = kchord("Ctrl+Enter");
+    assert_eq!(stage_route(&commit), StageRoute::HeldBack);
+    let cmd = KeyMods {
+        meta: true,
+        ..KeyMods::default()
+    };
+    let cmd_enter = chord_from_event(
+        LogicalKey::Named("Enter"),
+        "Enter",
+        cmd,
+        Platform::MacOs,
+        &KScope::Terminal,
+    );
+    let ChordOutcome::Chord(c) = cmd_enter else {
+        panic!("Cmd+Enter is no chord in terminal focus: {cmd_enter:?}");
+    };
+    assert_eq!(stage_route(&c), StageRoute::HeldBack, "Cmd+Enter");
+    for k in [
+        "Ctrl+Shift+T",
+        "Ctrl+Shift+Space",
+        "Ctrl+Shift+L",
+        "Ctrl+Shift+N",
+        "Ctrl+Shift+C",
+        "Ctrl+Shift+V",
+        "Ctrl+=",
+        "Ctrl+-",
+        "Ctrl+0",
+    ] {
+        assert_eq!(stage_route(&kchord(k)), StageRoute::Neil, "{k}");
+    }
+    for k in [
+        "y",
+        "Enter",
+        "Shift+Enter",
+        "Alt+Enter",
+        "Esc",
+        "Tab",
+        "Ctrl+C",
+        "Ctrl+Z",
+        "Ctrl+K",
+        "Ctrl+P",
+        "Alt+T",
+        "Alt+X",
+        "Down",
+        "Space",
+        ",",
+        ".",
+    ] {
+        assert_eq!(stage_route(&kchord(k)), StageRoute::Pty, "{k}");
+    }
+
+    let id = fid(ASK_YES_NO);
+    let held = |h: &Harness| h.fx.state.stage_vm.commit_held;
+    let wrote = |h: &Harness| h.pty.iter().any(|(_, _, c)| *c == commit);
+    for shell in [false, true] {
+        let what = if shell {
+            "a shell tab"
+        } else {
+            "the agent tab"
+        };
+        let sink = if shell { Sink::Shell } else { Sink::Agent };
+        let mut h = in_terminal(shell);
+        assert!(!held(&h));
+        h.press("Ctrl+Enter");
+        assert!(!wrote(&h), "{what}: Ctrl+Enter went to the PTY");
+        assert!(
+            h.pty.is_empty() && h.cmds.is_empty(),
+            "{what}: {:?} {:?}",
+            h.pty,
+            h.cmds
+        );
+        assert!(held(&h), "{what}: the strip does not say why");
+        assert_eq!(
+            h.term_focus(),
+            Some(&id),
+            "{what}: the keyboard stays in the terminal"
+        );
+        // A held key: still not written.
+        h.feed(&[repeat("Ctrl+Enter")]);
+        assert!(h.pty.is_empty() && held(&h), "{what}: a repeat event");
+        // Until the next key, which is the terminal's.
+        h.press("x");
+        assert!(!held(&h), "{what}: the notice outlived the next key");
+        assert_eq!(h.pty.len(), 1, "{what}: {:?}", h.pty);
+        assert_eq!((h.pty[0].1, &h.pty[0].2), (sink, &kchord("x")), "{what}");
+
+        // A line typed into the terminal by mistake, with `Ctrl+Enter` in it (§14.1):
+        // the text is on the prompt, `Ctrl+Enter` is not sent, Neil does nothing.
+        let mut h = in_terminal(shell);
+        h.feed(&[text("make deploy"), key("Ctrl+Enter"), text("⏎y⏎")]);
+        assert!(!wrote(&h), "{what}");
+        assert_eq!(h.pty.len(), "make deploy".len() + 3, "{what}: {:?}", h.pty);
+        assert!(h.pty.iter().all(|(_, s, _)| *s == sink), "{what}");
+        assert!(h.cmds.is_empty(), "{what}: {:?}", h.cmds);
+        assert_eq!(h.term_focus(), Some(&id), "{what}");
+        assert!(selection(&h).is_none() && !locked(&h), "{what}");
+        for (word, _) in WORDS {
+            let mut h = in_terminal(shell);
+            h.feed(&[key("Ctrl+Enter"), text(word), key("Ctrl+Enter")]);
+            assert!(
+                !wrote(&h) && h.cmds.is_empty(),
+                "{what} {word:?}: {:?}",
+                h.cmds
+            );
+        }
+        // Any stream: never written.
+        for seed in 0..6 {
+            let mut s = Stream::Text.random(&mut Rng::new(800 + seed), 60);
+            for i in (0..s.len()).rev().step_by(5) {
+                s.insert(i, key("Ctrl+Enter"));
+            }
+            let mut h = in_terminal(shell);
+            h.feed(&s);
+            assert!(!wrote(&h), "{what} seed {seed}");
+            assert!(
+                answers(&h).is_empty() && outside(&h).is_empty(),
+                "{what} seed {seed}"
+            );
+        }
+    }
+    // With the keys at Neil there is no strip notice: the chord is held back as ever.
+    let h = staged(Scope::HostedYesNo, "Ctrl+Enter");
+    assert!(!held(&h) && h.cmds.is_empty());
+}
+
+// ---------------------------------------------------------------------------------------
+// §6.5 rule 4: Ctrl+Z takes back the last housekeeping act
+// ---------------------------------------------------------------------------------------
+
+fn stage_shown(h: &Harness) -> StageSnapshot {
+    h.fx.state.stage_vm.snapshot(false)
+}
+
+/// Every overlay edit sent: the session and the edit.
+fn overlay_cmds(h: &Harness) -> Vec<(&SessionId, &OverlayEdit)> {
+    (h.cmds.iter())
+        .filter_map(|(_, c)| match c {
+            Cmd::Overlay { id, edit } => Some((id, edit)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The queue of the state now: its item keys in order.
+fn queue_order(h: &mut Harness) -> Vec<String> {
+    neil_ui::stage::queue::refresh(&mut h.fx.state, &h.fx.views, h.fx.now);
+    let q = &h.fx.state.stage.queue;
+    q.items.iter().map(|i| i.key.id.clone()).collect()
+}
+
+/// §6.5 rule 4, §7.4: `Ctrl+Z` takes back the last housekeeping act: the item (the
+/// opposite command), its queue position and the stage, with a notice that names the
+/// item. Eight deep, newest first; an answer in between does not empty the list; it is
+/// live inside a hold. An opened item is put back the same way.
+#[test]
+#[ignore = "red until task 6.3, 6.4"]
+fn ctrl_z_restores_item_position_and_stage() {
+    let id = fid(ASK_YES_NO);
+    // Nothing to take back.
+    let h = staged(Scope::HostedYesNo, "Ctrl+Z");
+    assert!(h.cmds.is_empty() && h.fx.state.stage_vm.undo.is_empty());
+
+    // Snooze, mute (they advance) and pin (it keeps the item).
+    let off = [
+        ("Shift+Down", ActKind::Snoozed, OverlayEdit::Snooze(None)),
+        ("Shift+Right", ActKind::Muted, OverlayEdit::Mute(false)),
+        ("Shift+Up", ActKind::Pinned, OverlayEdit::Pin(false)),
+    ];
+    for (k, act, back) in off {
+        let mut h = stage(Scope::HostedYesNo);
+        let before = stage_shown(&h);
+        h.press(k);
+        assert_eq!(overlay_cmds(&h).len(), 1, "{k}: {:?}", h.cmds);
+        let undo = &h.fx.state.stage_vm.undo;
+        assert_eq!(undo.len(), 1, "{k}: the act is on the undo list");
+        assert_eq!(
+            (&undo[0].key, undo[0].act),
+            (&answer::ask_key(&id), act),
+            "{k}"
+        );
+        assert_eq!(undo[0].stage, before, "{k}: the stage before the act");
+        h.press("Ctrl+Z");
+        assert_eq!(
+            overlay_cmds(&h).last(),
+            Some(&(&id, &back)),
+            "{k}: {:?}",
+            h.cmds
+        );
+        assert_eq!(h.cmds.len(), 2, "{k}: {:?}", h.cmds);
+        assert_eq!(stage_shown(&h), before, "{k}: the stage is back");
+        assert!(pane_input(&h).is_some_and(|i| i.selection.is_none() && i.locked.is_none()));
+        let title = h.title(ASK_YES_NO);
+        assert_eq!(notice(&h), Some(&Notice::TookBack { act, title }), "{k}");
+        assert!(h.fx.state.stage_vm.undo.is_empty(), "{k}");
+        h.press("Ctrl+Z");
+        assert_eq!(h.cmds.len(), 2, "{k}: a second Ctrl+Z did {:?}", h.cmds);
+    }
+
+    // Archive: `Cmd::Unarchive` and the item on the stage again.
+    let mut h = staged(Scope::Moving, "a Ctrl+Enter Ctrl+Z");
+    let moving = fid(MOVING);
+    match h.cmds.iter().map(|(_, c)| c).collect::<Vec<_>>()[..] {
+        [Cmd::Archive(a), Cmd::Unarchive(b)] => assert_eq!((a, b), (&moving, &moving)),
+        ref o => panic!("a Ctrl+Enter Ctrl+Z did {o:?}"),
+    }
+    assert_eq!(on_stage(&h), Some(moving));
+    h.press("Ctrl+Z");
+    assert_eq!(h.cmds.len(), 2);
+
+    // An opened item (§7.4): out of the queue, counted as opened; `Ctrl+Z` puts it back
+    // now, at its place, and on the stage. No network, no command.
+    let away = fid(ASK_AWAY);
+    let mut h = stage(Scope::AwayAsk);
+    let (order, before) = (queue_order(&mut h), stage_shown(&h));
+    let opened = h.fx.state.stage.queue.counts.opened;
+    assert!(order.contains(&away.to_string()));
+    h.press("Enter");
+    assert_eq!(opens(&h), 1);
+    assert!(
+        h.fx.state.stage.opened.contains_key(&away),
+        "the item is opened"
+    );
+    assert!(
+        matches!(notice(&h), Some(Notice::Opened { .. })),
+        "{:?}",
+        notice(&h)
+    );
+    assert!(
+        !queue_order(&mut h).contains(&away.to_string()),
+        "out of the queue"
+    );
+    assert_eq!(h.fx.state.stage.queue.counts.opened, opened + 1);
+    let n = h.cmds.len();
+    h.press("Ctrl+Z");
+    assert!(!h.fx.state.stage.opened.contains_key(&away), "put back");
+    assert_eq!(queue_order(&mut h), order, "at its place");
+    assert_eq!(h.fx.state.stage.queue.counts.opened, opened);
+    assert_eq!(stage_shown(&h), before, "and on the stage");
+    assert_eq!(h.cmds.len(), n, "putting back sent {:?}", h.cmds);
+    let title = h.title(ASK_AWAY);
+    let act = ActKind::Opened;
+    assert_eq!(notice(&h), Some(&Notice::TookBack { act, title }));
+
+    // Eight deep, newest first.
+    let mut h = stage(Scope::HostedYesNo);
+    let mut ids = vec![];
+    for _ in 0..UNDO_MAX + 1 {
+        ids.push(on_stage(&h).unwrap());
+        h.press("Shift+Down");
+    }
+    assert_eq!(h.fx.state.stage_vm.undo.len(), UNDO_MAX);
+    for i in (1..=UNDO_MAX).rev() {
+        h.press("Ctrl+Z");
+        let last = overlay_cmds(&h)
+            .last()
+            .map(|(id, e)| ((*id).clone(), (*e).clone()));
+        assert_eq!(
+            last,
+            Some((ids[i].clone(), OverlayEdit::Snooze(None))),
+            "step {i}"
+        );
+        assert_eq!(on_stage(&h), Some(ids[i].clone()), "step {i}");
+    }
+    let n = h.cmds.len();
+    h.press("Ctrl+Z");
+    assert_eq!(h.cmds.len(), n, "the ninth act is not on the list");
+
+    // An answer in between does not empty the list, and `Ctrl+Z` is live inside the
+    // hold that follows the advance (§11).
+    let numbered = fid(ASK_NUMBERED);
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("Shift+Up");
+    h.feed(&[Key::Click(Click::Row(numbered.clone()))]);
+    h.press("1").press("Enter");
+    assert_eq!(answers(&h).len(), 1);
+    h.feed(&[Key::Delivered(numbered)]);
+    assert!(
+        h.fx.state.stage_vm.hold_until.is_some(),
+        "the hold of the advance"
+    );
+    assert_eq!(
+        h.fx.state.stage_vm.undo.len(),
+        1,
+        "the answer emptied the list"
+    );
+    h.press("Ctrl+Z");
+    assert_eq!(
+        overlay_cmds(&h).last(),
+        Some(&(&id, &OverlayEdit::Pin(false)))
+    );
+    // The same inside the hold of a focus gain.
+    let h = staged(Scope::HostedYesNo, "Shift+Up blur focus Ctrl+Z");
+    assert_eq!(overlay_cmds(&h).len(), 2, "{:?}", h.cmds);
+
+    // No text key takes anything back.
+    for (word, _) in WORDS {
+        let mut h = staged(Scope::HostedYesNo, "Shift+Up Esc");
+        h.feed(&[text(word)]);
+        let pin_off = |(_, e): &(&SessionId, &OverlayEdit)| **e == OverlayEdit::Pin(false);
+        assert!(!overlay_cmds(&h).iter().any(pin_off), "{word:?}");
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// §2.2, §6.5 rule 5: Handled holds item key, act and time, never text
+// ---------------------------------------------------------------------------------------
+
+/// `ui.handled`: the last 20 acts, newest first, each an item key, an act and a time.
+/// Never question, option, answer, note or message text, and no title.
+#[test]
+#[ignore = "red until task 6.3"]
+fn handled_holds_no_text() {
+    const NOTE: &str = "remember the token table";
+    const REPLY: &str = "please drop the legacy rows";
+    let handled = |h: &Harness| h.fx.state.stage_vm.handled.clone();
+    let act = |h: &Harness, id: &SessionId, act: ActKind| HandledAct {
+        key: answer::ask_key(id),
+        act,
+        at: h.now_ms / 1000,
+    };
+    let (yes_no, numbered, away, moving) = (
+        fid(ASK_YES_NO),
+        fid(ASK_NUMBERED),
+        fid(ASK_AWAY),
+        fid(MOVING),
+    );
+    let click = |id: &SessionId| Key::Click(Click::Row(id.clone()));
+
+    // An answer, when it was delivered.
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("y").press("Enter");
+    h.feed(&[Key::Delivered(yes_no.clone())]);
+    let mut all = vec![act(&h, &yes_no, ActKind::Answered(AnswerKey::Yes))];
+    assert_eq!(handled(&h), all, "an answer");
+    // A hand-off.
+    h.feed(&[Key::Advance(1000), click(&away), key("Enter")]);
+    all.insert(0, act(&h, &away, ActKind::Opened));
+    assert_eq!(handled(&h), all, "a hand-off");
+    // A note, saved by `Enter`.
+    h.feed(&[
+        Key::Advance(1000),
+        click(&moving),
+        key("e"),
+        text(NOTE),
+        key("Enter"),
+    ]);
+    all.insert(0, act(&h, &moving, ActKind::Noted));
+    assert_eq!(handled(&h), all, "a note");
+    // A reply.
+    h.feed(&[Key::Advance(1000), click(&numbered), key("i"), text(REPLY)]);
+    h.press("Ctrl+Enter");
+    all.insert(0, act(&h, &numbered, ActKind::Replied));
+    assert_eq!(handled(&h), all, "a reply");
+    // Queue order and archive.
+    h.feed(&[Key::Advance(1000), click(&moving), key("Shift+Up")]);
+    all.insert(0, act(&h, &moving, ActKind::Pinned));
+    h.feed(&evs("+1000 a Ctrl+Enter"));
+    all.insert(0, act(&h, &moving, ActKind::Archived));
+    assert_eq!(handled(&h), all, "pin and archive");
+    h.feed(&[Key::Advance(1000), click(&numbered), key("Shift+Down")]);
+    all.insert(0, act(&h, &numbered, ActKind::Snoozed));
+    assert_eq!(handled(&h), all, "snooze");
+
+    // At most 20, the newest first.
+    for _ in 0..HANDLED_MAX + 5 {
+        h.feed(&evs("+1000 Shift+Right"));
+    }
+    let list = handled(&h);
+    assert_eq!(list.len(), HANDLED_MAX);
+    assert!(list.windows(2).all(|w| w[0].at >= w[1].at), "newest first");
+    assert_eq!(list[0].act, ActKind::Muted);
+
+    // No text: what was asked, offered, answered, noted, replied or named.
+    let dump = format!("{all:?} {list:?}");
+    let mut texts = vec![NOTE.to_string(), REPLY.into(), RUN_LOCALLY.into()];
+    for (v, m) in h.fx.views.iter().zip(&h.fx.meta) {
+        texts.push(v.title.clone());
+        if let Some(a) = &m.ask {
+            texts.push(a.question.clone());
+            if let AskOptions::Numbered(o) = &a.options {
+                texts.extend(o.iter().cloned());
+            }
+        }
+    }
+    texts.retain(|t| t.chars().count() >= 6);
+    assert!(texts.len() > 10);
+    for t in &texts {
+        assert!(!dump.contains(t.as_str()), "Handled holds {t:?}: {dump}");
+    }
+    for e in &list {
+        assert!(
+            h.fx.views.iter().any(|v| v.facts.id.as_str() == e.key.id),
+            "{e:?}"
+        );
     }
 }

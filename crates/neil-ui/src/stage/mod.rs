@@ -26,16 +26,25 @@
 //! Queue order (5.5): `Down` marks the item skipped ([`skip`]) and takes the next; snooze
 //! and mute emit their overlay edit and take the next ([`answer::queue_order`]); pin keeps
 //! the item. Each pushes the item that left onto `back` (§6.5 rule 1).
+//!
+//! Phase 6 (task 6.1 wrote the interface and its tests; the behaviour comes with the task
+//! named): the confirms of the stage and their commit ([`Confirm`], [`confirm_text`]; 6.2,
+//! `Alt+X` 6.8), the fields and dialogs ([`Field`], [`Dialog`], [`open_dialog`]; 6.2, 6.7),
+//! the notice, `Ctrl+Z` and Handled ([`Notice`], [`HousekeepingAct`], [`HandledAct`]; 6.3),
+//! the cloud check and its limiter ([`CLOUD_CHECK_MS`], `Cmd::CloudCheck`; 6.4), the stage
+//! without an item ([`clear`]; 6.5), `Ctrl+Enter` in a terminal (`StageVm::commit_held`,
+//! `termkeys::stage_route`; 6.6) and the `.` list ([`dot_rows`], `StageVm::dot_row`; 6.7).
 pub mod age;
 pub mod answer;
+pub mod clear;
 pub mod fit;
 pub mod keys;
 pub mod line;
 pub mod queue;
 pub mod reach;
 
-use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, shells::TermTab};
-pub use answer::{Card, CardNote, Layer, Sent};
+use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
+pub use answer::{Card, CardNote, Dialog, Layer, Sent};
 use keys::{FieldKind, LensKind, ObjectKind, Scope, StageAction, Stray, act};
 use neil_core::SessionId;
 use queue::{ItemKey, ItemKind};
@@ -46,6 +55,13 @@ use std::collections::BTreeMap;
 pub const HOLD_MS: i64 = 800;
 /// `StageVm::back` keeps at most this many snapshots (§2).
 pub const BACK_MAX: usize = 8;
+/// `StageVm::undo` keeps at most this many housekeeping acts (§6.5 rule 4).
+pub const UNDO_MAX: usize = 8;
+/// `StageVm::handled` (`ui.handled`) keeps at most this many acts (§2.2).
+pub const HANDLED_MAX: usize = 20;
+/// Two cloud checks on demand (`r`, a window focus gain) are at least this far apart
+/// (§11, I20): one limiter for both.
+pub const CLOUD_CHECK_MS: i64 = 30_000;
 
 /// Stage kind (§1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -138,7 +154,7 @@ impl LensId {
 }
 
 /// The drawn selection of a decision card: what `Enter` will send.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnswerKey {
     Yes,
     No,
@@ -160,15 +176,67 @@ pub enum PrevEvent {
     Text,
 }
 
-/// An open confirm (T2): it accepts `Ctrl+Enter` only and closes on every other key. The
-/// commit itself is phase 6.
+/// An open confirm (T2): it accepts `Ctrl+Enter` only and closes on every other key. It
+/// is about the object of its pane; [`confirm_text`] names it. What `Ctrl+Enter` does
+/// (task 6.2; `EndShell` 6.8):
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirm {
-    /// `a` archive…
+    /// `a` archive…: `Cmd::Archive`. Inside Neil; `Ctrl+Z` takes it back.
     Archive,
+    /// `Shift+X` on a hosted session, terminate…: `Cmd::Terminate`.
+    Terminate,
+    /// `Shift+X` on a run-locally request, skip…: the request is skipped
+    /// (`cloud_loop.skipped`), the session keeps waiting.
+    Skip,
+    /// `Shift+S` on a run-locally request: `LocalCmd::Open` with the command pasted, never
+    /// run (I15); the keyboard stays with Neil (T4).
+    ShellWithCommand,
+    /// `Shift+D` on a watched session, only while `reach.attach` is `offered`:
+    /// `Cmd::FollowCloud(_, Attach)`.
+    Attach,
+    /// `Alt+X` on shell tab `n` while a job runs in it (§10): `LocalCmd::Close`.
+    EndShell(u8),
 }
 
-/// The input state of one pane (§2). Phase 6 adds `field`.
+/// What an open field of a pane is for (§12.5). All but the note leave Neil, by
+/// `Ctrl+Enter` only (T1); plain `Enter` there is a new line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FieldUse {
+    /// `i` on a hosted ask or a handled hosted item: `Cmd::SendLine` through the guard
+    /// issued at the `Ctrl+Enter` press.
+    Reply,
+    /// `f` on a hosted session, follow up….
+    FollowUp,
+    /// `i` on a run-locally request: the result of the command.
+    Result,
+    /// `f` on a pull request, a run or a failed watched session: start a session on it….
+    StartSession,
+    /// `b` browser check…: the URL.
+    BrowserCheck,
+    /// `e`: the personal note. Inside Neil; saved by `Enter`, one `Ctrl+Z` entry.
+    Note,
+}
+
+impl FieldUse {
+    /// The registry field that reads the keys of the field.
+    pub fn kind(self) -> FieldKind {
+        match self {
+            FieldUse::Note => FieldKind::Note,
+            _ => FieldKind::Reply,
+        }
+    }
+}
+
+/// An open text field of a pane (§2 `PaneInput.field`). While it is open the scope is
+/// `Scope::Field(what.kind())`: no key answers and no stray key locks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub what: FieldUse,
+    /// The draft. Multi-line for every use but the note.
+    pub buf: LineEdit,
+}
+
+/// The input state of one pane (§2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PaneInput {
     /// Lives for one key (R1).
@@ -180,6 +248,8 @@ pub struct PaneInput {
     /// What the card says in the place of its status line after an `Enter` that sent
     /// nothing (§17 rows 11 and 13).
     pub note: Option<CardNote>,
+    /// An open text field (tasks 6.2, 6.7). It takes every text key and `Enter`.
+    pub field: Option<Field>,
 }
 
 /// A rectangle on the stage that shows one object (§2).
@@ -237,6 +307,118 @@ pub enum Advance {
     Off,
 }
 
+/// What an act did to an item, for `Ctrl+Z` and Handled (§6.5). No variant holds text:
+/// an answer is its key, never its label (`handled_holds_no_text`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ActKind {
+    Answered(AnswerKey),
+    Replied,
+    /// The hand-off: the page was opened and the item set aside (§7.4).
+    Opened,
+    Snoozed,
+    Pinned,
+    Muted,
+    Archived,
+    Noted,
+}
+
+/// One entry of Handled (`ui.handled`, §2.2): item key, act, time. Never question, answer
+/// or message text, and no title.
+///
+/// Reading: `key` is the key of the queue item; for a session that is no queue item (a
+/// moving session that was pinned or archived) it is [`answer::ask_key`], as in
+/// `StageVm::sent`. The same holds for [`HousekeepingAct::key`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HandledAct {
+    pub key: ItemKey,
+    pub act: ActKind,
+    /// Unix seconds (`ReduceCtx::now`).
+    pub at: i64,
+}
+
+/// A housekeeping act `Ctrl+Z` can take back (§6.5 rule 4): snooze, pin, mute, archive,
+/// the hand-off, a note. An answer is none. Taking it back emits the opposite command
+/// (overlay edit off, `Cmd::Unarchive`), removes an opened item from
+/// `StageData::opened`, and puts `stage` back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HousekeepingAct {
+    pub key: ItemKey,
+    pub act: ActKind,
+    /// The stage before the act.
+    pub stage: StageSnapshot,
+}
+
+/// The notice (§6.5 rule 2, §11): one line that stays until the next act, never for a
+/// time. It never holds question, option or command text (I10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// `r` inside the limiter (§11): nothing was checked. `ago_s`: seconds since the last
+    /// check when the key came; `next_at`: unix seconds of the first moment `r` checks
+    /// again. Both are written once, at the press.
+    Checked { ago_s: i64, next_at: i64 },
+    /// `Ctrl+Z` took an act back; the item's title.
+    TookBack { act: ActKind, title: String },
+    /// An answer was sent to `title` (§6.5 rule 2); `Esc` goes back to it.
+    Sent {
+        key: AnswerKey,
+        title: String,
+        delivered: bool,
+    },
+    /// The hand-off (§7.4): never "sent" or "delivered".
+    Opened { title: String },
+}
+
+impl Notice {
+    /// The words of the notice. `time` writes unix seconds as the window's clock time
+    /// (`14:02:41`); the reducer has no time zone.
+    pub fn text(&self, time: &dyn Fn(i64) -> String) -> String {
+        let key = |k: &AnswerKey| match k {
+            AnswerKey::Yes => "y".to_string(),
+            AnswerKey::No => "n".to_string(),
+            AnswerKey::Option(n) => format!("option {n}"),
+        };
+        match self {
+            Notice::Checked { ago_s, next_at } => {
+                format!("checked {ago_s}s ago · next check at {}", time(*next_at))
+            }
+            Notice::TookBack { act, title } => {
+                let what = match act {
+                    ActKind::Answered(_) | ActKind::Replied | ActKind::Opened => "put back",
+                    ActKind::Snoozed => "snooze off",
+                    ActKind::Pinned => "pin off",
+                    ActKind::Muted => "mute off",
+                    ActKind::Archived => "archive off",
+                    ActKind::Noted => "note back",
+                };
+                format!("{what}  {title}")
+            }
+            Notice::Sent {
+                key: k,
+                title,
+                delivered,
+            } => {
+                let state = if *delivered {
+                    "delivered"
+                } else {
+                    "not delivered yet"
+                };
+                format!("sent  {} to {title} · {state}", key(k))
+            }
+            Notice::Opened { title } => {
+                format!("opened  {title} on claude.ai · set aside 10 min")
+            }
+        }
+    }
+}
+
+/// One row of the `.` list (§12.3): a key of the object in focus with its words. The list
+/// holds no answer key and no `Enter` send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DotRow {
+    pub chord: KeyChord,
+    pub action: &'static StageAction,
+}
+
 /// The stage (§2 `Stage`). Written only on a change. `put_off` is
 /// `UiState::stage.put_off` ([`queue::StageData`]), not kept twice.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -265,6 +447,22 @@ pub struct StageVm {
     /// Neil's own act opened a page (F2): the next focus gain counts as a non-text event.
     /// Any key or click before it ends the wait.
     pub handed_off: bool,
+    /// Housekeeping acts `Ctrl+Z` takes back, the newest last; at most [`UNDO_MAX`]. An
+    /// answer in between does not empty it (§6.5 rule 4).
+    pub undo: Vec<HousekeepingAct>,
+    /// `ui.handled`: the newest first, at most [`HANDLED_MAX`].
+    pub handled: Vec<HandledAct>,
+    /// Stays until the next act of the person.
+    pub notice: Option<Notice>,
+    /// The reducer's clock (`now_ms`) when it last asked for a cloud check
+    /// (`Cmd::CloudCheck`): the one limiter of `r` and the window focus (I20).
+    pub cloud_checked: Option<i64>,
+    /// `Ctrl+Enter` came in terminal focus and was held back (§12.2, I21): the strip says
+    /// why until the next key.
+    pub commit_held: bool,
+    /// The chosen row of the open `.` list, an index into [`dot_rows`]. `None`: no row is
+    /// chosen (the list opens like that), `Enter` does nothing.
+    pub dot_row: Option<usize>,
 }
 
 impl StageVm {
@@ -309,6 +507,9 @@ pub enum Click {
     Row(SessionId),
     /// The terminal of the pane in focus (§8.1).
     Terminal,
+    /// A row of the open `.` list (§12.3): the row is chosen, the list stays open, and
+    /// `Enter` directly after it presses the row's key.
+    DotRow(usize),
 }
 
 /// One event for the stage reducer.
@@ -373,7 +574,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             vec![]
         }
         // Task 7.4 gives the keyboard to the terminal (T4); for T3 it is a click (F4).
-        Input::Click(Click::Terminal) => {
+        // `DotRow`: task 6.7 chooses the row and keeps the list open.
+        Input::Click(Click::Terminal | Click::DotRow(_)) => {
             note_event(st, PrevEvent::NonText);
             vec![]
         }
@@ -496,6 +698,31 @@ pub fn back(st: &mut UiState, ctx: &ReduceCtx) -> bool {
         st.term_back = 0;
     }
     true
+}
+
+/// Opens a dialog (§9.7): `Ctrl+K` calls it for new session…; the menu (phase 9) for the
+/// three that are found by name. Returns whether it opened. While it is open,
+/// `StageVm::layer` is `Layer::Dialog`: text and plain `Enter` stay in the dialog (`Enter`
+/// is the next field, or a new line), `Esc` closes it and keeps the draft, and only
+/// `Ctrl+Enter` starts, resumes, runs or sends (T1): `Cmd::Spawn`, `Cmd::Resume`,
+/// `Cmd::RunWorkflow`, `Cmd::ConfigureWithClaude`. Task 6.2.
+pub fn open_dialog(_st: &mut UiState, _dialog: Dialog) -> bool {
+    false
+}
+
+/// The words of the confirm in the pane in focus (§9.7): what will happen and to which
+/// object, by its name ("End shell 2 and its running job?", "Archive {title}? …"). `None`
+/// with no confirm open. Tasks 6.2 and 6.8.
+pub fn confirm_text(_st: &UiState, _ctx: &ReduceCtx) -> Option<String> {
+    None
+}
+
+/// The rows of the `.` list of the object in focus (§12.3), in the order drawn: every key
+/// that acts on the object in its state with its words, no answer key and no `Enter`
+/// send. `Enter` on a chosen row presses that row's key: an outside act opens its confirm
+/// or its field. Task 6.7.
+pub fn dot_rows(_st: &UiState, _ctx: &ReduceCtx) -> Vec<DotRow> {
+    vec![]
 }
 
 /// What has the keyboard, as a registry scope: a terminal, else an open layer, else the

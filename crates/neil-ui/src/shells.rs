@@ -42,6 +42,9 @@ pub struct ShellTab {
     pub ended: bool,
     /// Commands typed here are recorded in the session's history (the dot on the tab).
     pub recording: bool,
+    /// A job runs in the shell (it is not idle at its prompt). A view-model the terminal
+    /// backend feeds; the stage reads it for `Alt+X` (stage-spec §10), never a PTY handle.
+    pub job: bool,
 }
 
 impl ShellTab {
@@ -219,6 +222,7 @@ impl Shells {
             up: false,
             ended: false,
             recording: false,
+            job: false,
         });
         self.tab.insert(id.clone(), TermTab::Shell(n));
         n

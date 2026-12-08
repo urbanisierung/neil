@@ -105,6 +105,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::SwitchProfile(_)
         | Cmd::Plugin { .. }
         | Cmd::Refresh
+        // Stage layout only; task 6.4 hands it to the cloud source's task.
+        | Cmd::CloudCheck
         | Cmd::ReloadView(_)
         | Cmd::HubKv(..)
         | Cmd::Record(_)

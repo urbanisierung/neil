@@ -5,6 +5,26 @@
 //! terminal engine.
 use neil_vt::{InputModes, MouseMode};
 
+/// What the stage layout does with a key-down while a terminal has the keyboard
+/// (stage-spec §12.2). Resolved before the key is encoded, in every tab, a shell tab too.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StageRoute {
+    /// The key is the terminal's: it is encoded ([`encode_key`]) and written.
+    Pty,
+    /// One of Neil's reserved chords with an action: it goes to the stage reducer only.
+    Neil,
+    /// `Ctrl+Enter` (on macOS also `Cmd+Enter`, which `keymap::chord_from_event` reads as
+    /// the same chord): never written to the PTY (I21). The stage reducer gets it and
+    /// sets `StageVm::commit_held`.
+    HeldBack,
+}
+
+/// The route of a chord in terminal focus, from the registry (`stage::keys::Scope::Terminal`).
+/// Task 6.6; until then every key is the terminal's.
+pub fn stage_route(_chord: &crate::KeyChord) -> StageRoute {
+    StageRoute::Pty
+}
+
 /// Modifiers held with a key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mods {
