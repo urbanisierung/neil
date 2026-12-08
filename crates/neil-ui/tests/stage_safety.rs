@@ -4201,3 +4201,233 @@ fn shift_arrows_never_come_from_a_text_stream() {
         }
     }
 }
+
+// =======================================================================================
+// Task 5.2: what is on the stage, and the way back (stage-spec §2, §6.5 rule 1, §8)
+// =======================================================================================
+
+use neil_ui::stage::{BACK_MAX, LensId, Pane};
+
+/// The objects of the queue, in its order.
+fn queue_objects(h: &Harness) -> Vec<ObjectRef> {
+    let q = &h.fx.state.stage.queue;
+    (q.items.iter())
+        .filter_map(|i| ObjectRef::of_item(&i.key))
+        .collect()
+}
+
+fn object(h: &Harness) -> Option<ObjectRef> {
+    h.fx.state.stage_vm.pane().map(|p| p.object.clone())
+}
+
+fn back_len(h: &Harness) -> usize {
+    h.fx.state.stage_vm.back.len()
+}
+
+/// §2.3 steps 3 and 4: with nothing on the stage the first event that is no click on a
+/// row puts the queue's head there, in Triage; an empty queue leaves the stage empty.
+#[test]
+fn stage_starts_in_triage_on_the_queue_head() {
+    let mut h = Harness::new(Layout::Stage, mini(false));
+    assert_eq!(object(&h), None);
+    h.feed(&[Key::Advance(0)]);
+    let q = queue_objects(&h);
+    assert!(q.len() > 2, "the small fixture has a queue");
+    assert_eq!(object(&h).as_ref(), q.first());
+    let vm = &h.fx.state.stage_vm;
+    assert_eq!(
+        (vm.kind, vm.panes.len(), vm.focus),
+        (StageKind::Triage, 1, 0)
+    );
+    assert!(vm.panes[0].facts, "the facts column is on in Triage");
+    assert_eq!(pane_input(&h), Some(&PaneInput::default()));
+    assert_eq!(back_len(&h), 0, "the start is no step of the way back");
+    // Another event does not start again.
+    let before = h.fx.state.stage_vm.clone();
+    h.feed(&[Key::Advance(1000), Key::FocusLoss, Key::FocusGain]);
+    assert_eq!(h.fx.state.stage_vm, before);
+
+    let mut h = Harness::new(Layout::Stage, part(false, &[], (0, 0, 0)));
+    h.feed(&evs("+0 Down Esc Alt+G Esc"));
+    assert_eq!(h.fx.state.stage_vm, Default::default(), "an empty queue");
+    h.press("Alt+G");
+    assert_eq!(object(&h), Some(ObjectRef::Lens(LensId::Queue)));
+    assert!(h.cmds.is_empty());
+}
+
+/// `Down`: the next queue item into the pane in focus, the head after the last one; each
+/// step goes onto `back`, and `Esc` walks the same way back, newest first.
+#[test]
+fn down_pulls_the_next_queue_item_and_esc_goes_back() {
+    let mut h = Harness::new(Layout::Stage, mini(false));
+    h.feed(&[Key::Advance(0)]);
+    let q = queue_objects(&h);
+    for (n, want) in q.iter().cycle().skip(1).take(q.len() + 1).enumerate() {
+        h.press("Down");
+        assert_eq!(object(&h).as_ref(), Some(want), "Down {}", n + 1);
+        assert_eq!(h.fx.state.stage_vm.kind, StageKind::Triage);
+        assert_eq!(h.fx.state.stage_vm.panes.len(), 1);
+        assert_eq!(back_len(&h), (n + 1).min(BACK_MAX));
+    }
+    // The newest step first; `back` holds eight.
+    let seen: Vec<_> = q.iter().cycle().take(q.len() + 2).collect();
+    for want in seen.iter().rev().skip(1).take(BACK_MAX.min(q.len() + 1)) {
+        h.press("Esc");
+        assert_eq!(object(&h).as_ref(), Some(*want));
+    }
+    assert!(h.cmds.is_empty(), "moving on the stage sends nothing");
+
+    // A session that is not in the queue: `Down` goes to the head, `Esc` back to it.
+    let mut h = stage(Scope::Moving);
+    assert_eq!(on_stage(&h), Some(fid(MOVING)));
+    h.press("Down");
+    assert_eq!(object(&h).as_ref(), queue_objects(&h).first());
+    h.press("Esc");
+    assert_eq!(on_stage(&h), Some(fid(MOVING)));
+    assert_eq!(back_len(&h), 0);
+    // Nothing left to go back to: `Esc` changes nothing.
+    let before = h.fx.state.stage_vm.clone();
+    h.press("Esc Esc");
+    assert_eq!(h.fx.state.stage_vm, before);
+
+    // A queue of one item that is on the stage: `Down` has nowhere to go.
+    let mut h = Harness::new(Layout::Stage, part(false, &[ASK_YES_NO], (0, 0, 0)));
+    h.press("Down Down");
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+    assert_eq!(back_len(&h), 0, "no step for a key that moved nothing");
+}
+
+/// `back` keeps the last eight steps (§2): the ninth `Esc` finds nothing.
+#[test]
+fn back_holds_eight_steps() {
+    let mut h = stage(Scope::HostedYesNo);
+    let mut seen = vec![object(&h)];
+    for _ in 0..BACK_MAX + 4 {
+        h.press("Down");
+        seen.push(object(&h));
+        assert!(back_len(&h) <= BACK_MAX);
+    }
+    assert_eq!(back_len(&h), BACK_MAX);
+    for want in seen.iter().rev().skip(1).take(BACK_MAX) {
+        h.press("Esc");
+        assert_eq!(&object(&h), want);
+    }
+    assert_eq!(back_len(&h), 0);
+    let oldest = object(&h);
+    h.press("Esc");
+    assert_eq!(object(&h), oldest, "the ninth step is gone");
+    assert_eq!(oldest, seen[4], "the oldest four steps were dropped");
+}
+
+/// Opening: a click on a row puts the session into the pane in focus and pushes `back`;
+/// an object that a pane shows only gets the focus; a lens chord makes a Lens stage.
+#[test]
+fn open_goes_into_the_focused_pane_or_focuses_the_pane_that_has_it() {
+    let row = |i: usize| [Key::Click(Click::Row(fid(i)))];
+    // The first click fills the empty stage: no step.
+    let mut h = stage(Scope::HostedYesNo);
+    assert_on_stage(&h, ASK_YES_NO);
+    assert_eq!(back_len(&h), 0);
+    // The same row again: nothing moves.
+    let before = h.fx.state.stage_vm.clone();
+    h.feed(&row(ASK_YES_NO));
+    assert_eq!(h.fx.state.stage_vm, before);
+    // Another row: into the pane, one step back.
+    h.feed(&row(MOVING));
+    assert_eq!(on_stage(&h), Some(fid(MOVING)));
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Triage);
+    assert_eq!((h.fx.state.stage_vm.panes.len(), back_len(&h)), (1, 1));
+    h.press("Esc");
+    assert_on_stage(&h, ASK_YES_NO);
+
+    // Two panes (as `Alt+V` will make them): a row that the other pane shows moves the
+    // focus and is no step; a new row replaces the pane in focus only.
+    let mut h = stage(Scope::HostedYesNo);
+    let vm = &mut h.fx.state.stage_vm;
+    vm.kind = StageKind::Focus;
+    let second = Pane::new(ObjectRef::Session(fid(STUCK)), StageKind::Focus);
+    vm.panes.push(second);
+    h.feed(&row(STUCK));
+    let vm = &h.fx.state.stage_vm;
+    assert_eq!((vm.focus, vm.panes.len(), vm.back.len()), (1, 2, 0));
+    h.feed(&row(REVIEW));
+    let vm = &h.fx.state.stage_vm;
+    assert_eq!((vm.focus, vm.panes.len(), vm.back.len()), (1, 2, 1));
+    assert_eq!(vm.panes[0].object, ObjectRef::Session(fid(ASK_YES_NO)));
+    assert_eq!(vm.panes[1].object, ObjectRef::Session(fid(REVIEW)));
+    assert!(!vm.panes[1].facts, "the facts column is off in Focus");
+    // `Down` passes over what the other pane shows.
+    let q = queue_objects(&h);
+    for _ in 0..q.len() + 1 {
+        h.press("Down");
+        assert_ne!(object(&h), Some(ObjectRef::Session(fid(ASK_YES_NO))));
+    }
+    assert_eq!(h.fx.state.stage_vm.panes.len(), 2);
+
+    // A lens takes the stage; `Esc` gives the panes back, a row opened from the lens
+    // makes a Focus stage.
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("Alt+S");
+    let vm = &h.fx.state.stage_vm;
+    assert_eq!(
+        (vm.kind, vm.panes.len(), vm.back.len()),
+        (StageKind::Lens, 1, 1)
+    );
+    assert_eq!(object(&h), Some(ObjectRef::Lens(LensId::Sessions)));
+    h.press("Alt+S");
+    assert_eq!(back_len(&h), 1, "the lens is on the stage already");
+    h.press("Alt+G");
+    assert_eq!(object(&h), Some(ObjectRef::Lens(LensId::Queue)));
+    h.press("Esc Esc");
+    assert_on_stage(&h, ASK_YES_NO);
+    h.press("Alt+S");
+    h.feed(&row(ASK_NUMBERED));
+    assert_eq!(on_stage(&h), Some(fid(ASK_NUMBERED)));
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Focus);
+    assert!(h.cmds.is_empty());
+}
+
+/// A step of the way back keeps `term_focus`, and never the input state of a pane: `Esc`
+/// gives the keyboard back to a terminal that had it (§8.1), and draws no selection.
+#[test]
+fn back_restores_terminal_focus_and_no_selection() {
+    let mut h = stage(Scope::HostedYesNo);
+    let id = fid(ASK_YES_NO);
+    // As phase 7 will leave it: the keyboard in the terminal, the stage moved on by a
+    // reserved chord.
+    h.fx.state.mode = Mode::Terminal { id: id.clone() };
+    assert!(neil_ui::stage::next(&mut h.fx.state));
+    assert_eq!(
+        h.term_focus(),
+        None,
+        "the pane changed: the keyboard is Neil's"
+    );
+    assert!(h.fx.state.stage_vm.back[0].term_focus);
+    h.press("Esc");
+    assert_eq!(on_stage(&h), Some(id.clone()));
+    assert_eq!(h.term_focus(), Some(&id));
+
+    // A step without it gives no terminal focus.
+    let mut h = staged(Scope::HostedYesNo, "Down Esc");
+    assert_eq!(h.term_focus(), None);
+    // A watched session has no terminal to go back to.
+    let away = fid(ASK_AWAY);
+    h.feed(&[Key::Click(Click::Row(away.clone()))]);
+    h.fx.state.mode = Mode::Terminal { id: away.clone() };
+    neil_ui::stage::next(&mut h.fx.state);
+    h.press("Esc");
+    assert_eq!(on_stage(&h), Some(away));
+    assert_eq!(h.term_focus(), None);
+
+    // The input state of a pane is not part of a step.
+    let mut h = stage(Scope::HostedYesNo);
+    h.fx.state.stage_vm.panes[0].input.selection = Some(AnswerKey::Yes);
+    h.press("Down");
+    assert_eq!(selection(&h), None);
+    assert_eq!(
+        h.fx.state.stage_vm.back[0].panes[0].input,
+        PaneInput::default()
+    );
+    h.press("Esc");
+    assert_on_stage(&h, ASK_YES_NO);
+}
