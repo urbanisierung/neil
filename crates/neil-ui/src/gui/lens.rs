@@ -23,6 +23,7 @@
 use crate::rail::Mark;
 use crate::stage::lens::{
     HeadPart, LensHead, LensRowVm, LensVm, PeekFollow, PeekVm, Pointer, RowId, RowKind, row_aria,
+    state_count_word,
 };
 use crate::stage::peek::{ChangedVm, ChecksVm, PeekActivity, PeekBlock, PeekKind, PeekTable};
 use dioxus::prelude::*;
@@ -368,7 +369,7 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
                         for (m , n) in row.states.iter().copied() {
                             span { key: "{n}{m:?}", class: "lhs",
                                 span { class: mark_class(m) }
-                                "{n}"
+                                "{n} {state_count_word(m, n)}"
                             }
                         }
                     }
@@ -509,7 +510,7 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
                     span { key: "{slot:?}", class: "lsl",
                         for (m , n) in row.states.iter().copied().filter(|s| s.0 == slot) {
                             span { class: mark_class(m) }
-                            "{n}"
+                            "{n} {state_count_word(m, n)}"
                         }
                     }
                 }
@@ -833,9 +834,9 @@ mod tests {
             kind: RowKind::Title,
             id: id(),
             title: format!("Add the CSV import {n}"),
-            times: "× 12".into(),
+            times: "12 sessions".into(),
             states: vec![(Mark::Ready, 2), (Mark::Flowing, 3), (Mark::Rest, 7)],
-            above: "+2 above".into(),
+            above: "+2 in Needs you".into(),
             place: "mix",
             age: "57s".into(),
             expanded: Some(false),

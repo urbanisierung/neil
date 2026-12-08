@@ -2099,6 +2099,47 @@ pub async fn run() -> Result<ExitCode> {
                 work_dir: local.then(|| dir.display().to_string()),
                 agent: "claude".into(),
             })?;
+            // The mix (Sessions lens shots): a watched session has a branch and the cloud's
+            // commit counts before its newest event, so the peek fills Activity, Changed and
+            // Facts (task 11.6). Older than the newest event, so no state or age changes.
+            if mix && !local {
+                let slug: String = (title_of(i).to_lowercase())
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect();
+                let branch = format!("claude/{slug}");
+                let url = format!("https://claude.ai/code/session_fleet{i:04}");
+                let at = now - ago;
+                let mut steps: Vec<(i64, &str, serde_json::Value)> = vec![(
+                    4_000,
+                    "session.discovered",
+                    json!({"repo": repo, "branch": branch, "url": url, "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                )];
+                // 2 to 7 commits seen one after the other, then the state it was in.
+                let commits = 2 + (i % 6) as u64;
+                for c in 1..=commits {
+                    steps.push((
+                        3_600 - 450 * c as i64,
+                        "session.cloud_activity",
+                        json!({"branch": branch, "last_commit_at": 0, "commits": c, "state": "cloud_busy"}),
+                    ));
+                }
+                steps.push((
+                    120,
+                    "session.cloud_status",
+                    json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                ));
+                for (before, k, d) in steps {
+                    w.db.append_event(
+                        &NewEvent {
+                            session_id: id.clone(),
+                            kind: k.into(),
+                            data: d,
+                        },
+                        at - before,
+                    )?;
+                }
+            }
             w.db.append_event(
                 &NewEvent {
                     session_id: id.clone(),

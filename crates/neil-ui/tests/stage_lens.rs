@@ -2523,7 +2523,7 @@ fn title_key_groups_equal_titles_only() {
                 assert_eq!(
                     (*of, *above, *open),
                     (4, 1, false),
-                    "× 4 · +1 above · closed"
+                    "4 sessions · +1 in Needs you · closed"
                 );
             }
             LensRow::Object(ObjectRef::Session(id)) => assert!(alone.insert(id.clone())),
@@ -3439,9 +3439,9 @@ fn a_filter_counts_inside_title_rows() {
             .map(|r| format!("{} {}", r.title, r.times))
             .collect()
     };
-    assert_eq!(title(&h), ["Dup × 3"]);
+    assert_eq!(title(&h), ["Dup 3 sessions"]);
     set_filter(&mut h, "quiet");
-    assert_eq!(title(&h), ["Dup × 2 of 3"]);
+    assert_eq!(title(&h), ["Dup 2 of 3 sessions"]);
     set_filter(&mut h, "moving");
     assert!(
         h.rows(S)
@@ -3768,13 +3768,13 @@ fn row_vms_have_the_parts_of_their_kind() {
     let head = &page[0];
     assert_eq!(
         (head.title.as_str(), head.count.as_str(), head.note.as_str()),
-        ("Needs you", "6", "oldest ≥ 1h")
+        ("Needs you", "6", "oldest 1h")
     );
     assert!(head.states.is_empty() && head.id.is_none());
     assert_eq!(head.expanded, Some(true));
     assert_eq!(
         lens::row_aria(head),
-        "Needs you, group, 6 sessions, oldest ≥ 1h"
+        "Needs you, group, 6 sessions, oldest 1h"
     );
 
     // Needs-you rows: mark · title · where · wait (`≥` when watched); line 2 reason · repo.
@@ -3787,17 +3787,17 @@ fn row_vms_have_the_parts_of_their_kind() {
     let own = |a: &'static str, b: &str, c: &str| (a, b.to_string(), c.to_string());
     assert_eq!(
         line(0),
-        own("cl", "≥ 10m", "asks a question · on claude.ai · acme/api")
+        own("cl", "10m", "asks a question · on claude.ai · acme/api")
     );
     assert_eq!(line(1), own("lo", "11m", "asks a question · acme/api"));
     assert_eq!(
         line(2),
         own("lo", "17m", "stalled · no output for 17m · acme/api")
     );
-    assert_eq!(line(3), own("cl", "≥ 18m", "failed · acme/api"));
+    assert_eq!(line(3), own("cl", "18m", "failed · acme/api"));
     assert_eq!(
         line(4),
-        own("cl", "≥ 1h", "opened 0s ago · still waits · acme/api")
+        own("cl", "1h", "opened 0s ago · still waits · acme/api")
     );
     assert!(row_of(&page, 4).dim, "an opened session is last and dim");
     assert_eq!(page[6].id, row_of(&page, 4).id);
@@ -3846,11 +3846,11 @@ fn row_vms_have_the_parts_of_their_kind() {
     assert_eq!(page[18].states, [(m(4), 1)], "only counts above zero");
 
     // A title row: `▸` · title without counter · `× n` · a count for each state present ·
-    // `+1 above` · where (`mix`) · the age of the newest.
+    // `+1 in Needs you` · where (`mix`) · the age of the newest.
     let t = &page[9];
     assert_eq!(
         (t.title.as_str(), t.times.as_str(), t.above.as_str()),
-        ("Add the CSV import", "× 3", "+1 above")
+        ("Add the CSV import", "3 sessions", "+1 in Needs you")
     );
     assert_eq!(t.states, [(m(2), 1), (m(3), 1), (m(4), 1)]);
     assert_eq!((t.place, t.age.as_str()), ("mix", "37s"));
@@ -4297,7 +4297,7 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
     assert_eq!(away.kind, PeekKind::Watched);
     assert!(away.cloud && !away.hosted && away.lines.is_empty() && away.lines_head.is_empty());
     assert_eq!(away.reason_words, "asks a question · on claude.ai");
-    assert_eq!(away.state, "asks · waiting ≥ 10m");
+    assert_eq!(away.state, "asks · waiting 10m");
     select(&mut h, RowId::Object(ObjectRef::Session(nth(2))));
     let stuck = h.vm(S, false).peek.unwrap();
     assert_eq!(
@@ -4386,8 +4386,9 @@ fn the_peek_of_a_title_row_a_fold_a_head_and_the_marks_is_a_table() {
     assert_eq!(p.title, "1 stale · no event for 14d or more");
     assert_eq!(p.verdict, "1 session, 1 safe to archive.");
     let t = p.table.as_ref().unwrap();
-    assert_eq!(t.columns, ["", "Title", "Branch", "PR", "Why kept", "Age"]);
-    assert_eq!(t.rows[0].cells, ["Older thing", "", "", "", "20d"]);
+    // The columns with no data in any row are not drawn (user feedback round 2).
+    assert_eq!(t.columns, ["", "Title", "Age"]);
+    assert_eq!(t.rows[0].cells, ["Older thing", "20d"]);
 
     // A group head and the head of Needs you (a head is never selected: by its name).
     let now = h.fx.now;
@@ -4426,8 +4427,11 @@ fn the_peek_of_a_title_row_a_fold_a_head_and_the_marks_is_a_table() {
     assert_eq!(p.kind, PeekKind::Marks);
     assert_eq!(p.id, vm.selected);
     assert_eq!(p.verdict, "3 marked, 1 safe to archive.");
-    let rows: Vec<(&str, &str)> = (p.table.as_ref().unwrap().rows.iter())
-        .map(|r| (r.cells[0].as_str(), r.cells[3].as_str()))
+    let tb = p.table.as_ref().unwrap();
+    // Columns with no data are not drawn: find a cell by the name of its column.
+    let col = |name: &str| tb.columns.iter().position(|c| *c == name).unwrap() - 1;
+    let rows: Vec<(&str, &str)> = (tb.rows.iter())
+        .map(|r| (r.cells[0].as_str(), r.cells[col("Why kept")].as_str()))
         .collect();
     assert_eq!(
         rows,
@@ -4437,7 +4441,7 @@ fn the_peek_of_a_title_row_a_fold_a_head_and_the_marks_is_a_table() {
             ("Older thing", "")
         ]
     );
-    assert_eq!(p.table.as_ref().unwrap().rows[1].cells[2], "#108");
+    assert_eq!(tb.rows[1].cells[col("PR")], "#108");
     // §16: a marked check box says "marked".
     let page = h.page(S, false);
     assert_eq!(lens::box_label(&row_of(&page, 1)), "marked");
@@ -4853,7 +4857,7 @@ fn a_title_row_leaves_out_the_cells_no_row_of_the_page_fills() {
     assert_eq!(page[0][0].no_cells, no);
     assert_eq!(page[1][0].no_cells, no, "the cells of a page are aligned");
     assert_eq!(page[0][1].no_cells, lens::TitleCells::default());
-    page[1].push(title(&[(Mark::Ready, 1)], "+1 above"));
+    page[1].push(title(&[(Mark::Ready, 1)], "+1 in Needs you"));
     lens::title_cells(&mut page);
     assert_eq!(page[0][0].no_cells, lens::TitleCells::default());
 
@@ -4926,7 +4930,7 @@ fn stuck_by_neils_own_rule_is_stuck_in_the_head_the_row_and_the_peek() {
         .find(|r| r.kind == RowKind::Needs)
         .expect("a needs-you row");
     assert_eq!(row.title, "Silent");
-    assert_eq!((row.mark, row.age.as_str()), (Some(Mark::Stuck), "≥ 3h"));
+    assert_eq!((row.mark, row.age.as_str()), (Some(Mark::Stuck), "3h"));
     assert_eq!(row.reason, "no event for 3h");
     let head = page
         .iter()
@@ -5108,7 +5112,7 @@ fn queue_lens_why_here_says_kind_wait_and_weight() {
         );
     }
     // The oldest ask waits 2 d on claude.ai: `≥`.
-    assert_eq!(page[0].why, "ask, waited ≥ 2d, weight 4×");
+    assert_eq!(page[0].why, "ask, waited 2d, weight 4×");
     assert!(page.iter().any(|r| r.why.starts_with("stuck, waited ")));
     assert!(page.iter().any(|r| r.why.starts_with("PR, waited ")));
     // A Neil item: class 0, first, by age.
@@ -5118,7 +5122,7 @@ fn queue_lens_why_here_says_kind_wait_and_weight() {
     };
     assert_eq!(
         stage::queue::why_here(&neil, h.fx.now),
-        "Neil, waited ≥ 2d, first"
+        "Neil, waited 2d, first"
     );
     // The aria label of a row says the position and the reason.
     let label = lens::row_aria(page[0]);
@@ -5387,7 +5391,7 @@ fn queue_lens_peek_and_action_row() {
     h.press("alt+g");
     let peek = h.vm(Q, false).peek.expect("a peek");
     assert!(peek.sub.ends_with("position 1"), "{}", peek.sub);
-    assert_eq!(peek.note, "Why here: ask, waited ≥ 2d, weight 4×");
+    assert_eq!(peek.note, "Why here: ask, waited 2d, weight 4×");
     // A pull request: select its row by its id.
     h.press("j k");
     let (pos, o) = queued(&h)

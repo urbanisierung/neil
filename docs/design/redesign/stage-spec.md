@@ -784,9 +784,9 @@ lifts the budget until the lens closes.
 
 | Row | Lines | Content, left to right |
 |-----|-------|------------------------|
-| Needs-you row | 2 | Line 1: mark · title (semibold) · unread dot · where · wait (`≥` when watched). Line 2, 12 px dim, under the title: reason · repo · profile (with more than one profile) |
+| Needs-you row | 2 | Line 1: mark · title (semibold) · unread dot · where · wait (a plain age: `2d`, no `≥` in a lens). Line 2, 12 px dim, under the title: reason · repo · profile (with more than one profile) |
 | Session row | 1 | mark · title · `▸ +n` when it has children · unread dot · where · age |
-| Title row | 1 | `▸` · title · `× n` · a count with its mark for each state present (review, moving, quiet) · `+2 above` when sessions of this title are in Needs you · where · age of the newest |
+| Title row | 1 | `▸` · title · `× n` · `12 sessions` · a count with its mark and its state word for each state present (`2 review · 3 moving · 13 quiet`; words, no legend needed) · `+2 in Needs you` when sessions of this title are listed in Needs you · where · age of the newest |
 | Member row (under an open title row or parent row) | 1 | indent 16 · mark · title as given · branch (11 px mono, dim, cut with `…`) · unread dot · where · age |
 | Group head | 1 | `▾` name · session count · the five state counts with their marks (only counts above zero). The counts are of the whole group, with its sessions that are listed in Needs you. |
 | Continued head | 1 | name · `continued`, dim (§9.1) |
@@ -901,8 +901,8 @@ right, 400 wide.
 | Hosted session | title, state word, age · verdict · reason, for a needs-you row, with `Enter` (“Asks a question. `Enter` shows it on the stage.”) · terminal lines above the open question, at least 6, as many as fit · Changed: commits (newest 3 subjects), files (top 3 with `+` `−`), total · Checks by name, failed first · Facts: repository, branch, PR, profile, group, parent, started, context, tokens |
 | Watched session | title, boxed `CLOUD`, state block (52) · verdict · reason · Activity, at least 6 rows, as many as fit; equal events in a row are one row with `× n`; the head has the source ages · Changed and Checks (github age) · Facts; one dim last row "Not reported by claude.ai: model, tokens, context, cost" |
 | Ended session | "Ended ok after 41 min." or "Ended with exit 1." · next steps · Changed · the last terminal lines |
-| Title row | "12 sessions · Add the CSV import · acme/api" · state counts · a table of its sessions: mark · branch · state or reason · where · age; "+n more" · "2 more are in Needs you" |
-| Group head, Needs you head, a fold, or marks set | verdict with counts · a table of the sessions: mark · title · branch · PR · why kept · age. With marks: "18 marked, 10 safe to archive." and per row `kept · PR open`, `kept · asks`, `kept · moved today` |
+| Title row | "12 sessions · Add the CSV import · acme/api" · state counts · a table of its sessions: mark · branch · state or reason · where · age (a column with no data in any row is not drawn, so the first column keeps the width); "+n more" · "2 more are in Needs you" |
+| Group head, Needs you head, a fold, or marks set | verdict with counts · a table of the sessions: mark · title · branch · PR · why kept · age (columns with no data in any row are not drawn). With marks: "18 marked, 10 safe to archive." and per row `kept · PR open`, `kept · asks`, `kept · moved today` |
 
 Verdict: one sentence, a pure function of the facts.
 
@@ -1836,3 +1836,4 @@ A row marked Back is a requirement like any other in this document.
 3. Title rows group only within one repo / own group, never across.
 4. The stale fold stays directly under Needs you (S10 = 5 actions).
 5. Needs-you rows are never title-grouped; the budget and the "+n more" line cover large counts.
+6. (User feedback round 2, shots 314 and 349.) A count in a title row or a group head is a mark, a number and its state word (`2 review`, `13 quiet`), the title row's own count is `18 sessions`, and `+1 in Needs you` replaces `+1 above`: no legend and no hover (§16). Ages of a lens are plain (`2d`); `≥` stays only where no start is known (an opened cloud session in the peek). A peek table drops a column that no row fills.

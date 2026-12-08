@@ -203,6 +203,32 @@ pub struct PeekTable {
     pub more: String,
 }
 
+impl PeekTable {
+    /// Drops the named columns in which no row has a cell, so the first column left takes
+    /// their width ("a column with no data in any row is not drawn", user feedback
+    /// round 2). The mark column stays; with no rows nothing is dropped.
+    pub fn prune_empty(&mut self) {
+        let mut i = 0;
+        while !self.rows.is_empty() && i + 1 < self.columns.len() {
+            let c = i + 1;
+            if self
+                .rows
+                .iter()
+                .all(|r| r.cells.get(c - 1).is_none_or(String::is_empty))
+            {
+                self.columns.remove(c);
+                for r in &mut self.rows {
+                    if c - 1 < r.cells.len() {
+                        r.cells.remove(c - 1);
+                    }
+                }
+            } else {
+                i += 1;
+            }
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PeekTableRow {
     pub id: Option<SessionId>,
@@ -342,7 +368,8 @@ fn sess<'a>(st: &'a UiState, ctx: &ReduceCtx, id: &'a SessionId) -> Option<Sess<
         hosted,
         ended: hosted && crate::next_steps::ended(&v.facts.status),
         reason,
-        at_least: item.map_or(!hosted && opened.is_some(), |i| i.wait_at_least),
+        // Plain age; `≥` only where no start is known (an opened cloud session).
+        at_least: item.is_none() && !hosted && opened.is_some(),
         since: item.map_or(f.since, |i| i.since),
         v,
     })
@@ -650,7 +677,7 @@ fn set_table(st: &UiState, ids: &[&SessionId], now: i64) -> (PeekTable, usize, u
             });
         }
     }
-    let table = PeekTable {
+    let mut table = PeekTable {
         columns: vec!["", "Title", "Branch", "PR", "Why kept", "Age"],
         more: match ids.len().saturating_sub(rows.len()) {
             0 => String::new(),
@@ -658,6 +685,7 @@ fn set_table(st: &UiState, ids: &[&SessionId], now: i64) -> (PeekTable, usize, u
         },
         rows,
     };
+    table.prune_empty();
     (table, safe, open_pr)
 }
 
@@ -820,6 +848,10 @@ fn title_peek(
                 n => format!("+{n} more"),
             },
             rows,
+        })
+        .map(|mut t| {
+            t.prune_empty();
+            t
         }),
         note: match above {
             0 => String::new(),
@@ -1298,5 +1330,28 @@ impl PeekLoader {
                 ..Lists::default()
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod prune_tests {
+    use super::*;
+
+    #[test]
+    fn a_column_with_no_cell_in_any_row_is_dropped() {
+        let row = |c: &[&str]| PeekTableRow {
+            id: None,
+            mark: None,
+            cells: c.iter().map(|s| s.to_string()).collect(),
+        };
+        let mut t = PeekTable {
+            columns: vec!["", "Title", "Branch", "PR", "Age"],
+            rows: vec![row(&["a", "", "#1", "1d"]), row(&["b", "", "", "2d"])],
+            more: String::new(),
+        };
+        t.prune_empty();
+        assert_eq!(t.columns, ["", "Title", "PR", "Age"]);
+        assert_eq!(t.rows[0].cells, ["a", "#1", "1d"]);
+        assert_eq!(t.rows[1].cells, ["b", "", "2d"]);
     }
 }

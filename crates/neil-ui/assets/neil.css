@@ -1119,9 +1119,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .lcb.on { background: var(--cv-acc); border-color: var(--cv-acc); }
 .lud { display: block; flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--cv-acc); }
 .lend { flex: none; width: 72px; white-space: pre; text-align: right; font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-dim); }
-.lx { flex: none; width: 36px; text-align: right; font-size: var(--cv-fs-xs); color: var(--cv-dim); }
-.lsl { display: flex; flex-direction: row; align-items: center; flex: none; width: 36px; gap: 4px; font-size: var(--cv-fs-xs); color: var(--cv-dim); }
-.labove { flex: none; width: 60px; font-size: var(--cv-fs-xs); color: var(--cv-faint); }
+.lx { flex: none; width: 64px; text-align: right; white-space: nowrap; font-size: var(--cv-fs-xs); color: var(--cv-dim); }
+.lsl { display: flex; flex-direction: row; align-items: center; flex: none; width: 58px; gap: 3px; white-space: nowrap; font-size: var(--cv-fs-xs); color: var(--cv-dim); }
+.labove { flex: none; width: 88px; white-space: nowrap; font-size: var(--cv-fs-xs); color: var(--cv-faint); }
 .lpar { display: flex; flex-direction: row; align-items: center; flex: none; gap: 3px; font-size: var(--cv-fs-xs); color: var(--cv-faint); }
 .lbr { flex: none; width: 190px; overflow: hidden; font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-faint); }
 .llast { flex: none; max-width: 120px; overflow: hidden; color: var(--cv-faint); font-size: var(--cv-fs-xs); }

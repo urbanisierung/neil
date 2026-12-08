@@ -373,12 +373,12 @@ impl ItemFilter {
 }
 
 /// The `why here` of a row (§9.2): `ask, waited 19h, weight 4×`. A Neil item is class 0:
-/// `Neil, waited 3h, first`. A watched wait is a lower bound (`waited ≥ 19h`). A pinned
+/// `Neil, waited 3h, first`. The wait is a plain age (no `≥`). A pinned
 /// item ranks before the unpinned of its class, a skipped one is last.
 pub fn why_here(i: &QueueItem, now: i64) -> String {
     use crate::stage::age::wait_short;
     let mut v = vec![i.kind.word().to_string()];
-    let wait = wait_short(i.since, now, i.wait_at_least);
+    let wait = wait_short(i.since, now);
     if !wait.is_empty() {
         v.push(format!("waited {wait}"));
     }

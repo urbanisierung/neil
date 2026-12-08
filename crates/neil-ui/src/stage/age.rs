@@ -55,15 +55,11 @@ pub fn wait_text(as_of: i64, now: i64, at_least: bool) -> String {
     }
 }
 
-/// A wait in one unit ([`age_short`]), prefixed `≥ ` when `at_least`: the wait of a lens
-/// row (`≥ 2d`, `21h`).
-pub fn wait_short(as_of: i64, now: i64, at_least: bool) -> String {
-    let t = age_short(as_of, now);
-    if at_least && !t.is_empty() {
-        format!("≥ {t}")
-    } else {
-        t
-    }
+/// A wait in one unit ([`age_short`]): the wait of a lens row (`2d`, `21h`). Plain: the
+/// `≥` of a lower bound is not drawn in a lens (user feedback round 2); it stays only
+/// where the start is unknown ([`wait_text`]).
+pub fn wait_short(as_of: i64, now: i64) -> String {
+    age_short(as_of, now)
 }
 
 /// Writes `text` into `slot` only when it differs; true when it was written.
@@ -98,6 +94,12 @@ impl AgeClock {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_lens_wait_is_a_plain_age() {
+        assert_eq!(wait_short(1000, 1000 + 2 * 86400), "2d");
+        assert_eq!(wait_short(0, 5000), "");
+    }
+
     use super::*;
 
     #[test]

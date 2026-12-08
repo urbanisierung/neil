@@ -43,3 +43,14 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 | R3 | Filter field always in the lens head, key `/`; state counts are filter buttons; Needs you is the first part, open, two-line rows with the reason. |
 | R4 | §21: 50 rows; 21 back, 4 dropped with a reason. |
 | B1–B4, B10 | §9.3: Needs you first; continued head; reason line; peek with verdict, terminal lines or Activity, Changed, Checks, Facts; compact foot. |
+
+## User feedback round 2 (Sessions lens, shots 314 and 349; task 11.6)
+
+| # | Finding | Status |
+|---|---------|--------|
+| F1 | Title-row counts (`×18 ▬2 ●3 ○13`) have no labels. | done · shots 314, 313, 347 (`18 sessions`, `2 review`, `3 moving`, `13 quiet`; group heads too; spec §9.3 rows, §21.1 item 6) |
+| F2 | `+1 above` is unclear. | done · shots 314, 347 (`+1 in Needs you`) |
+| F3 | At 1920 the peek is about 70 % empty. | done · shots 314, 347 (demo: fleet cloud sessions carry a branch and commit events, so Activity, Changed and Facts fill) |
+| F4 | Marks peek table cuts titles; BRANCH / PR / WHY KEPT empty. | done · shot 349 (columns with no data are not drawn; the title takes the width) |
+| F5 | `≥ 2d` ages are noise. | done · shots 314, 313 (plain ages in rows, heads, Queue `why here`, peek) |
+| F6 | `repeat::runs` unused, activity folds `× n` itself. | done (activity uses `repeat::runs`) |

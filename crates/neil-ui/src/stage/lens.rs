@@ -60,7 +60,7 @@
 //! the 10 s clock of `stage::age`, never for a frame (I22).
 //! - Rows ([`LensRowVm`], [`RowKind`]; §9.3 "Rows"): a needs-you row (two lines: mark ·
 //!   title · unread dot · where · wait; reason · repo · profile), a session row, a parent
-//!   row (`▸ +n`), a title row (title without counter · `× n` · state counts · `+n above`
+//!   row (`▸ +n`), a title row (title without counter · `n sessions` · state counts with their words · `+n in Needs you`
 //!   · `cl` / `lo` / `mix` · newest age), a member row (indent, branch), a group head
 //!   (count, state counts above zero), the continued head, a fold line, the more line.
 //!   The reason of a needs-you row is from the fixed list of `queue::Reason`, never text
@@ -109,9 +109,9 @@
 //!   is in one (`asks a question · on claude.ai · Auth epic`), else its repository
 //!   (`acme/api`); with more than one profile (configured, or in the queue) also its
 //!   profile.
-//! - **The wait of a needs-you row** counts from the queue item's `since`; `≥` for every
-//!   watched row (§9.3 "Rows": "`≥` when watched"), an ask or stuck.
-//! - **An age in a row** (the wait, the age, `oldest`, `newest`) is one unit: `≥ 21h`,
+//! - **The wait of a needs-you row** counts from the queue item's `since`, drawn as a
+//!   plain age (`2d`; `≥` is not drawn in a lens, user feedback round 2).
+//! - **An age in a row** (the wait, the age, `oldest`, `newest`) is one unit: `21h`,
 //!   `1h`, `22m` (mockups 12, 26; the end cell of a row is 72 px). The peek and the Line
 //!   write two (`waiting 1h 1m`, §7.1).
 //! - **An own group and a repository of one name** are two groups with equal heads.
@@ -221,7 +221,7 @@ pub enum LensRow {
         /// The sessions the row stands for with no filter: `× 3 of 12`. Equal to
         /// `ids.len()` with no filter; the sessions in Needs you are not in it.
         of: usize,
-        /// Sessions of this title and group that are listed in Needs you: `+2 above`.
+        /// Sessions of this title and group that are listed in Needs you: `+2 in Needs you`.
         above: usize,
         open: bool,
     },
@@ -539,6 +539,15 @@ pub const STATES: [(Bucket, Mark, &str, &str); 5] = [
     (Bucket::Moving, Mark::Flowing, "moving", "moving"),
     (Bucket::Quiet, Mark::Rest, "quiet", "quiet"),
 ];
+
+/// The word of a state mark after its count in a title row or a head: `2 asks`, `1 ask`,
+/// `13 quiet` (the words of [`STATES`]; user feedback round 2). Empty for another mark.
+pub fn state_count_word(m: Mark, n: usize) -> &'static str {
+    STATES
+        .iter()
+        .find(|s| s.1 == m)
+        .map_or("", |s| if n == 1 { s.2 } else { s.3 })
+}
 
 /// Sessions by state, in the order of [`STATES`].
 pub type StateCounts = [usize; 5];
@@ -2493,7 +2502,7 @@ pub enum RowKind {
     Session,
     /// A session row with children: `▸ +n`.
     Parent,
-    /// A title row: `▸` title `× n`, a count for each state present, `+2 above`.
+    /// A title row: `▸` title `× n`, a count for each state present, `+2 in Needs you`.
     Title,
     /// A member row under an open title row or parent row.
     Member,
@@ -2531,14 +2540,15 @@ pub struct LensRowVm {
     /// A head: the name of the group. A fold, the more line: its words. A session: its
     /// title as given. A title row: the title of its newest session without the counter.
     pub title: String,
-    /// A title row: `× 12`; with a filter `× 3 of 12`.
+    /// A title row: `12 sessions`; with a filter `3 of 12 sessions` (words, not a glyph
+    /// and a number: no legend is needed).
     pub times: String,
     /// A parent row: `+2`, its children (drawn `▸ +2`).
     pub children: String,
     /// A title row: a count with its mark for each state present. A group head: the
     /// state counts above zero.
     pub states: Vec<(Mark, usize)>,
-    /// A title row: `+2 above`, its sessions that are listed in Needs you.
+    /// A title row: `+2 in Needs you`, its sessions that are listed in Needs you.
     pub above: String,
     /// The unread dot: the session changed since the person last had it selected.
     pub unread: bool,
@@ -2988,12 +2998,7 @@ fn queue_head(st: &UiState, b: &Built, now: i64) -> LensHead {
     let oldest = (q.items.iter())
         .filter(|i| i.since > 0)
         .min_by_key(|i| i.since)
-        .map(|i| {
-            format!(
-                "oldest {}",
-                super::age::wait_short(i.since, now, i.wait_at_least)
-            )
-        })
+        .map(|i| format!("oldest {}", super::age::wait_short(i.since, now)))
         .filter(|w| !w.ends_with(' '));
     let cloud = (st.source_as_of.cloud)
         .filter(|_| q.watched > 0)
@@ -3243,7 +3248,7 @@ impl<'a> RowCx<'a> {
             vm.mark = Some(Mark::Stuck);
         }
         // The wait of a watched row is a lower bound: `≥` (§9.3 "Rows").
-        vm.age = super::age::wait_short(item.map_or(f.since, |i| i.since), now, watched);
+        vm.age = super::age::wait_short(item.map_or(f.since, |i| i.since), now);
         // An opened session is no queue item: its profile is of its view.
         let view = match item {
             None if self.profiles => (self.ctx.view)(id),
@@ -3323,14 +3328,14 @@ impl<'a> RowCx<'a> {
             }
             vm.count = group_digits(n);
             if n > 0 {
-                let wait = super::age::wait_short(oldest, self.now, at_least);
+                let wait = super::age::wait_short(oldest, self.now);
                 vm.note = format!("oldest {wait}");
             }
         }
         vm
     }
 
-    /// A title row (§9.3): `▸` title · `× n` · a count for each state present · `+2 above`
+    /// A title row (§9.3): `▸` title · `× n` · a count for each state present · `+2 in Needs you`
     /// · where · the age of the newest.
     fn title(&self, row: &LensRow) -> LensRowVm {
         let LensRow::Title {
@@ -3364,8 +3369,8 @@ impl<'a> RowCx<'a> {
                 None => id.key.clone(),
             },
             times: match ids.len() == *of {
-                true => format!("× {}", ids.len()),
-                false => format!("× {} of {of}", ids.len()),
+                true => format!("{} sessions", ids.len()),
+                false => format!("{} of {of} sessions", ids.len()),
             },
             states: (STATES.iter().zip(counts))
                 .filter(|s| s.1 > 0)
@@ -3373,7 +3378,7 @@ impl<'a> RowCx<'a> {
                 .collect(),
             above: match above {
                 0 => String::new(),
-                n => format!("+{n} above"),
+                n => format!("+{n} in Needs you"),
             },
             place: match (cloud, local) {
                 (true, true) => "mix",
@@ -3436,7 +3441,7 @@ impl<'a> RowCx<'a> {
             } else {
                 String::new()
             },
-            age: super::age::wait_short(item.since, now, item.wait_at_least),
+            age: super::age::wait_short(item.since, now),
             why: queue::why_here(item, now),
             unread: fact.is_some_and(crate::rail::unread),
             marked: session.is_some_and(|id| self.marked(id)),
@@ -3650,10 +3655,10 @@ pub fn row_aria(r: &LensRowVm) -> String {
         }
         RowKind::Continued => v.push(r.note.clone()),
         RowKind::Title => {
-            v.push(r.times.replacen("× ", "", 1) + " sessions");
+            v.push(r.times.clone());
             states(&mut v);
             if !r.above.is_empty() {
-                let n = r.above.replace(" above", "").replace('+', "");
+                let n = r.above.replace(" in Needs you", "").replace('+', "");
                 v.push(format!("{n} more in Needs you"));
             }
         }

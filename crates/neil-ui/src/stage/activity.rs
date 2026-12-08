@@ -341,14 +341,15 @@ pub fn rows(src: &ActivitySrc) -> Vec<ActivityRow> {
 /// rows are collapsed as they happened, before a find: rows that a find brings together
 /// stay rows.
 fn collapse(rows: Vec<ActivityRow>) -> Vec<ActivityRow> {
-    let mut out: Vec<ActivityRow> = Vec::with_capacity(rows.len());
-    for r in rows {
-        match out.last_mut() {
-            Some(l) if l.source == r.source && l.text == r.text => l.n += r.n,
-            _ => out.push(r),
-        }
-    }
-    out
+    // Every input row is one event (`n: 1`); [`repeat::runs`] counts the equal neighbours
+    // and keeps the newest, the one implementation of `× n` (§7.2).
+    super::repeat::runs(&rows, |r| (r.source, r.text.clone()))
+        .into_iter()
+        .map(|run| ActivityRow {
+            n: run.n,
+            ..run.item.clone()
+        })
+        .collect()
 }
 
 /// `/` in Activity: the rows whose text or source tag has `needle`, case ignored. An
