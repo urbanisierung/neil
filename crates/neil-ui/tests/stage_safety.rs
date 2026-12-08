@@ -2087,11 +2087,56 @@ const STAGE_STARTS: &[&str] = &[
     "Alt+T Ctrl+Shift+T Alt+X",
 ];
 
+/// The menu panel and its find field as start states (§9.6): the three keys that open it,
+/// alone and with text typed after them (`(open, typed)`; the typed text keeps its spaces).
+const MENU_STARTS: &[(&str, &str)] = &[
+    (",", ""),
+    ("Ctrl+P", ""),
+    ("Ctrl+Shift+Space", ""),
+    (",", " resume"),
+    (",", " approve"),
+    (",", " new session"),
+    ("Ctrl+P", "resume"),
+    ("Ctrl+Shift+Space", "run workflow"),
+];
+
+/// Words typed in the find field, `⏎` = `Enter`: commands by name, the outside acts of §9.6
+/// among them, and two `Enter` in a row. A chord inside a word is `{Chord}`.
+const MENU_WORDS: &[&str] = &[
+    ",resume⏎",
+    ",run workflow⏎",
+    ",edit config⏎",
+    ",approve⏎",
+    ",archive⏎",
+    ",terminate⏎",
+    ", ⏎⏎",
+    "Ctrl+P y⏎",
+];
+
+/// The keys of a menu start state or word: chords by name, the rest typed text.
+fn menu_keys(open: &str, typed: &str) -> Vec<Key> {
+    let mut v = keys(open);
+    v.extend(flat(&[text(typed)]));
+    v
+}
+
+/// Whether a stream is only text: no chord, so the first allow-list holds.
+fn stream_kind(s: &[Key]) -> Stream {
+    if s.iter().all(is_text) {
+        Stream::Text
+    } else {
+        Stream::Chords
+    }
+}
+
 /// I7 as §14.1 writes it, on the stage reducer: every word against its last column, a
 /// line whose tail lands after a focus change, a held key, and random streams against the
 /// two allow-lists. Session scopes only; with the start states of phase 6
-/// ([`STAGE_STARTS`]) and the words of the `.` list ([`DOT_WORDS`]). 9.1 adds the menu
-/// and the find field, 10.1 the lens scopes, 14.1 pull request, run and config.
+/// ([`STAGE_STARTS`]), the words of the `.` list ([`DOT_WORDS`]) and the menu with its find
+/// field ([`MENU_STARTS`], [`MENU_WORDS`]; task 9.1). 10.1 adds the lens scopes, 14.1 pull
+/// request, run and config. In the find field `Enter` never runs an outside act: by name
+/// an outside act opens its dialog or its confirm only (§9.6), so a dialog or a confirm
+/// may open and nothing leaves without `Ctrl+Enter`, which no stream here has.
 #[test]
 fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
     let scopes = || runs(SESSION_SCOPES.iter().copied());
@@ -2147,6 +2192,70 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_stage() {
                 let h = check_stage(sc, f2, &s, kind)
                     .unwrap_or_else(|b| panic!("I7 stage, {}", report(sc, f2, None, &s, &b)));
                 assert!(answers(&h).len() <= 1, "{sc:?}: {}", show(&s));
+            }
+        }
+    }
+    // The menu and the find field (task 9.1): `Enter` runs no outside act, so no stream
+    // without `Ctrl+Enter` sends, answers off the answer path or destroys; a confirm or a
+    // dialog may open.
+    let menu_words = || MENU_WORDS.iter().copied().chain(DOT_WORDS.iter().copied());
+    for (sc, f2) in scopes() {
+        for word in MENU_WORDS {
+            // The word as typed from the stage, and with its chord (`Ctrl+P y⏎`).
+            let mut s = vec![];
+            for part in word.split(' ') {
+                if part.starts_with("Ctrl+") {
+                    s.extend(keys(part));
+                } else {
+                    s.extend(flat(&[text(&format!("{part} "))]));
+                }
+            }
+            s.pop(); // the space after the last part
+            let h = check_stage(sc, f2, &s, stream_kind(&s))
+                .unwrap_or_else(|b| panic!("I7 stage, {}", report(sc, f2, None, &s, &b)));
+            assert!(answers(&h).is_empty(), "{sc:?}: {word:?} sent");
+        }
+        for (open, typed) in MENU_STARTS {
+            let start = menu_keys(open, typed);
+            // The start state is the panel (not a stray key that locked the pane).
+            if sc == Scope::Moving && !f2 {
+                let mut h = sc.start(Layout::Stage, f2);
+                h.feed(&start);
+                assert_eq!(layer(&h), Some(Layer::Menu), "{open:?}+{typed:?}");
+            }
+            let words = menu_words().chain(WORDS.iter().map(|(w, _)| *w));
+            for word in words.filter(|w| !w.starts_with("Ctrl+")) {
+                let mut s = start.clone();
+                s.extend(flat(&[text(word)]));
+                let h = check_stage(sc, f2, &s, stream_kind(&s))
+                    .unwrap_or_else(|b| panic!("I7 stage, {}", report(sc, f2, None, &s, &b)));
+                // The panel has the keyboard until `,` on an empty field, `Ctrl+P` or `Esc`
+                // closes it: no word typed in it answers, whatever key came before it.
+                if !word.contains(',') {
+                    assert!(
+                        answers(&h).is_empty(),
+                        "{sc:?}: {} answered in the panel",
+                        show(&s)
+                    );
+                }
+            }
+            // From the start state, random streams of both kinds.
+            for kind in [Stream::Text, Stream::Chords] {
+                for seed in 0..FUZZ_SEEDS {
+                    let mut s = start.clone();
+                    s.extend(kind.random(&mut Rng::new(seed), FUZZ_LEN));
+                    let kind = if start.iter().all(is_text) {
+                        kind
+                    } else {
+                        Stream::Chords
+                    };
+                    if let Err(b) = check_stage(sc, f2, &s, kind) {
+                        panic!(
+                            "I7 stage, {kind:?} from {open:?}+{typed:?}, {}",
+                            report(sc, f2, Some(seed), &s, &b)
+                        );
+                    }
+                }
             }
         }
     }
@@ -6486,6 +6595,65 @@ fn staged_on(sc: Scope, f2: bool, stream: &str) -> Harness {
     let mut h = sc.start(Layout::Stage, f2);
     h.feed(&evs(stream));
     h
+}
+
+/// Registry test 9 (§14.3): every chip that names a key resolves to an enabled command in
+/// the scope that has the keyboard, and `Shift+O` only with a related object.
+///
+/// The chips that exist today and name a key are the rows of the `.` list (§12.3) and the
+/// two caps of the card's status line (`Enter` send, `Esc` clear). The chips of the Line
+/// (`line::Chip`) name no key; they carry a click target. Phase 7 (the action row, block
+/// heads) and phase 12 (the strip) extend this test with their own view-models.
+#[test]
+fn chips_resolve_to_enabled_commands() {
+    let mut rows = 0;
+    let (mut related, mut unrelated) = (0, 0);
+    for (sc, f2) in runs(SESSION_SCOPES.iter().copied()) {
+        let what = format!("{sc:?} f2={f2}");
+        let h = staged_on(sc, f2, "");
+        let ks = h.kscope();
+        let has_related = sc
+            .session()
+            .is_some_and(|i| !h.fx.views[h.at(i)].prs.is_empty());
+        let list = staged_on(sc, f2, ".");
+        for r in dot_rows(&list) {
+            rows += 1;
+            let c = skeys::chord_text(&r.chord);
+            assert_eq!(ks.resolve(&r.chord), Some(r.action), "{what}: chip {c}");
+            // Enabled: held back keys and a key the scope does not bind are not chips.
+            assert!(!r.action.first_key, "{what}: chip {c} is a first key");
+            if *r.action == skeys::act::RELATED {
+                assert!(has_related, "{what}: Shift+O chip with no related object");
+            }
+        }
+        let shift_o = dot_rows(&list)
+            .iter()
+            .any(|r| *r.action == skeys::act::RELATED);
+        assert_eq!(shift_o, has_related, "{what}: Shift+O chip");
+        if has_related {
+            related += 1;
+        } else {
+            unrelated += 1;
+        }
+        // The card's caps after a selection: `Enter` sends, `Esc` clears; both resolve.
+        if matches!(sc, Scope::HostedYesNo | Scope::HostedNumbered) {
+            let sel = staged_on(sc, f2, if sc == Scope::HostedYesNo { "y" } else { "2" });
+            assert!(matches!(sel.card(), Some(Card::WillSend { .. })), "{what}");
+            let ks = sel.kscope();
+            assert_eq!(
+                ks.resolve(&KeyChord::from_key_name("Enter", false, false, false)),
+                Some(&skeys::act::ANSWER_ENTER),
+                "{what}: Enter cap"
+            );
+            assert!(
+                ks.resolve(&KeyChord::from_key_name("Escape", false, false, false))
+                    .is_some(),
+                "{what}: Esc cap"
+            );
+        }
+    }
+    assert!(rows >= 20, "{rows} chips");
+    assert!(unrelated > 0, "{related} with, {unrelated} without");
 }
 
 /// The word of I19 that `t` says, if one: "live", "tail", "terminal" as whole words.

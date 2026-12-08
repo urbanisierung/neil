@@ -1,6 +1,7 @@
 //! Registry tests of stage-spec §14.3 and invariant I13 (§18) against the Stage key table
 //! (`neil_ui::stage::keys`). Every test walks every scope of `Scope::all()`; none of them
-//! reads a hand-copied copy of the table. Tests 3 to 5, 8, 9 and 14 are in other files.
+//! reads a hand-copied copy of the table. Tests 4, 5, 8 and 14 are in other files; test 9 (`chips_resolve_to_enabled_commands`)
+//! is in `stage_safety.rs`, which has the fixtures and the harness.
 use neil_ui::stage::keys::{
     self, Binding, KeyClass, ObjectKind, Repeat, Risk, Scope, StageAction, Verb,
 };
@@ -748,4 +749,117 @@ fn enter_on_the_stage_is_answer_enter_or_away_open() {
     // The keys that draw the selection are first keys too, and send nothing.
     let select = keys::action("answer_select").unwrap();
     assert!(select.first_key && !select.is_outside());
+}
+
+// --- registry test 3, invariant I12 ---
+
+/// A key the menu may bind without a modifier: `Esc` closes the panel, `Tab` and `F1` are
+/// on the map of §9.6, and the find field has `Up`, `Down` and `Enter` (§12.5).
+const MENU_BARE: [&str; 3] = ["esc", "tab", "f1"];
+const FIND_BARE: [&str; 6] = ["esc", "tab", "f1", "up", "down", "enter"];
+
+fn bare(c: &KeyChord) -> bool {
+    !c.ctrl && !c.alt && !c.shift && !c.meta
+}
+
+/// I12, §9.6: the menu scope binds no plain key. A plain character is text for the find
+/// field, so neither scope binds a text key at all; the keys with no modifier are the few
+/// of the lists above, and none of them is a letter, a digit or a sign.
+#[test]
+fn menu_scope_binds_no_plain_key() {
+    for (scope, allowed) in [
+        (Scope::Menu, &MENU_BARE[..]),
+        (Scope::FindField, &FIND_BARE[..]),
+    ] {
+        assert!(!scope.bindings().is_empty(), "{}", scope.name());
+        for b in scope.bindings() {
+            let t = text(&b.chord);
+            assert!(
+                !keys::is_text_key(&b.chord),
+                "{}: {t} is a key that types",
+                scope.name()
+            );
+            assert!(
+                !bare(&b.chord) || allowed.contains(&b.chord.key.as_str()),
+                "{}: {t} is bound with no modifier",
+                scope.name()
+            );
+        }
+    }
+    // The keys of the find field's own rows are those of §12.5.
+    let own: BTreeSet<String> = ["up", "down", "enter", "alt+enter", "shift+enter", "ctrl+z"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let find_own: BTreeSet<String> = Scope::FindField
+        .layers()
+        .into_iter()
+        .take(2)
+        .flatten()
+        .map(|b| text(&b.chord))
+        .collect();
+    assert_eq!(find_own, own);
+    // The panel's own text keys stay unbound: `,` opens it and is text inside it.
+    for c in [",", "/", ".", "?", "a", "y", "n", "1", "shift+p", "space"] {
+        for scope in [Scope::Menu, Scope::FindField] {
+            assert!(!scope.reserves(&k(c)), "{}: {c} must be text", scope.name());
+        }
+    }
+}
+
+/// §14.3 test 3, second half: every chord the menu lists resolves to the same action in
+/// the Normal scope. The menu scope has no table of its own; the find field adds only the
+/// keys of §12.5 (its own rows) and holds back `Ctrl+Z` for the field. The map of §9.6
+/// (GO, PANES, NEIL) resolves the same in Normal, the menu and the find field.
+#[test]
+fn menu_scope_lists_only_chords_that_match_normal() {
+    let own = ["up", "down", "enter", "alt+enter", "shift+enter", "ctrl+z"];
+    for scope in [Scope::Menu, Scope::FindField] {
+        let mut listed = 0;
+        for b in scope.bindings() {
+            let t = text(&b.chord);
+            if scope == Scope::FindField && own.contains(&t.as_str()) {
+                continue;
+            }
+            listed += 1;
+            assert_eq!(
+                b.action.map(|a| a.name),
+                Scope::Normal.resolve(&b.chord).map(|a| a.name),
+                "{}: {t} is not what Normal does",
+                scope.name()
+            );
+            assert!(
+                Scope::Normal.reserves(&b.chord),
+                "{}: {t} is not a chord of Normal",
+                scope.name()
+            );
+        }
+        assert!(listed >= 20, "{}: {listed}", scope.name());
+    }
+    let map = keys::menu_map();
+    let groups: Vec<&str> = map.iter().map(|(g, _)| *g).collect();
+    assert_eq!(groups, ["GO", "PANES", "NEIL"]);
+    let want: [&[&str]; 3] = [
+        &[
+            "alt+g", "alt+s", "alt+r", "alt+o", "alt+f", "alt+l", "alt+d", "ctrl+,",
+        ],
+        &["alt+v", "alt+c", "alt+b", "tab"],
+        &["ctrl+k", "ctrl+t", "ctrl+shift+p", "ctrl+=", "f1"],
+    ];
+    for ((group, rows), want) in map.iter().zip(want) {
+        let got: Vec<String> = rows.iter().map(|(c, _)| text(c)).collect();
+        assert_eq!(got, want, "{group}");
+        for (c, a) in rows {
+            // Every key on the map does the same with the panel open or closed.
+            for scope in [Scope::Normal, Scope::Menu, Scope::FindField] {
+                assert_eq!(
+                    scope.resolve(c).map(|x| x.name),
+                    Some(a.name),
+                    "{group} {}: {}",
+                    text(c),
+                    scope.name()
+                );
+            }
+        }
+    }
 }
