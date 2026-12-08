@@ -530,7 +530,9 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
     }
 
     /// Leftover `claude/*/neil-status/*` branches: delete once per run, only through a
-    /// checkout Neil already knows for that repository.
+    /// checkout Neil already knows for that repository, and only a ref whose id is a cloud
+    /// session row of a profile this source serves. In a shared repository the refs of
+    /// other people (and of other profiles) are never deleted.
     async fn clean_leftovers(&self, lc: &str, branches: Vec<String>) {
         for b in branches {
             let Some(id) = cd::status_branch_id(&b) else {
@@ -543,8 +545,16 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             let Ok(session) = CloudSessionRef::new(&format!("session_{id}")) else {
                 continue;
             };
+            let own = self.row_of_id(id).is_some_and(|r| {
+                r.location == "cloud"
+                    && r.repo
+                        .as_deref()
+                        .is_some_and(|x| x.eq_ignore_ascii_case(lc))
+                    && self.serves_profile(&r.profile)
+                    && !crate::cloud_api_source::served(&self.api_served, &r.profile)
+            });
             // Only repositories Neil already has a session checkout for.
-            if self.checkout_of(lc).is_none() {
+            if !own || self.checkout_of(lc).is_none() {
                 continue;
             }
             let Ok(repo) = lc.parse::<RepoSlug>() else {
@@ -2125,8 +2135,8 @@ mod tests {
     async fn leftover_status_branches_are_not_sessions_and_deleted_once_with_a_checkout() {
         let t = tempfile::tempdir().unwrap();
         let (f, db, clock) = setup();
-        known(&db, None, "done", Some(t.path()));
-        f.on(REFS, &refs(&[("claude/neil-status/01AbCdEfGhIj", "s")]))
+        known(&db, Some(A), "done", Some(t.path()));
+        f.on(REFS, &refs(&[("claude/neil-status/01AbCdEfGhIjKlMn", "s")]))
             .on("gh_api_delete_status", "");
         let mut s = src(&f, &db, &clock);
         s.repos = vec!["acme/api".into()];
@@ -2143,8 +2153,41 @@ mod tests {
             .unwrap();
         assert_eq!(
             del.1.last().unwrap(),
-            "repos/acme/api/git/refs/heads/claude/neil-status/01AbCdEfGhIj"
+            "repos/acme/api/git/refs/heads/claude/neil-status/01AbCdEfGhIjKlMn"
         );
+    }
+
+    /// A status ref in a shared repository is deleted only when its id is a session row of
+    /// a profile this source serves: other people's refs (and other profiles') stay.
+    #[tokio::test]
+    async fn foreign_status_ref_is_never_deleted() {
+        let t = tempfile::tempdir().unwrap();
+        let (f, db, clock) = setup();
+        // a checkout of the repository is known, but no row has the ref's id
+        known(&db, None, "done", Some(t.path()));
+        // a row of a profile this source does not serve
+        let mut other = row_of(Some(B), "done", Some(t.path()));
+        other.profile = "work".into();
+        db.insert_session(&other).unwrap();
+        // a local row that happens to carry the id
+        let mut local = row_of(Some("session_01LoCaLxxxxxxxxx"), "done", Some(t.path()));
+        local.location = "local".into();
+        db.insert_session(&local).unwrap();
+        f.on(
+            REFS,
+            &refs(&[
+                ("claude/neil-status/01UnKnOwNxxxxxxx", "s"),
+                ("claude/neil-status/01ZzYyXxWwVvUuTt", "s"),
+                ("claude/neil-status/01LoCaLxxxxxxxxx", "s"),
+            ]),
+        )
+        .on("gh_api_delete_status", "");
+        let mut s = src(&f, &db, &clock);
+        s.repos = vec!["acme/api".into()];
+        s.scan_account = false;
+        s.poll().await.unwrap();
+        s.poll().await.unwrap();
+        assert_eq!(f.count("gh_api_delete_status"), 0);
     }
 
     #[tokio::test]

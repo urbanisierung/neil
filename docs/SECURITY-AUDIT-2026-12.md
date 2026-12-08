@@ -39,7 +39,7 @@ Severity: High ≈ CVSS 7.0–8.9, Medium 4.0–6.9, Low 0.1–3.9, Info = harde
 | Info | 6 | 5 | 1 | 0 | 0 |
 
 No finding is open. "Residual risk accepted" items list what is left and why under "Open
-items". The SA-08 signing key is an owner action, not an open finding.
+items". The SA-08 public key is set; keeping the secret key is an owner duty, not an open finding.
 
 Gates after the fixes, on the merged tree: `cargo fmt --check`, `cargo clippy --workspace
 --all-targets -- -D warnings`, `cargo clippy -p neil-desktop --features gui --all-targets --
@@ -60,9 +60,9 @@ decide), residual accepted (the rest is a documented, accepted risk). What is le
 | SA-05 | Medium | `apps/neil-desktop/src/tools.rs:304`, `anu.rs:409,506`, `crates/neil-anu/src/client.rs:30` | `neil` CLI is a confused deputy for a steered session | Fixed (ef45fd5, 98f9aa8, 1f0eddc); residual accepted |
 | SA-06 | Medium | `crates/neil-workflow/src/kinds.rs:430`, `proc.rs` | Workflow `run`: templated values reach `git` transports and `cwd` | Fixed (cd919ff) |
 | SA-07 | Medium | `crates/neil-subscribe/src/connector.rs:328` | `claude -p` helpers inherit Neil's whole environment | Fixed (cd919ff, 98f9aa8) |
-| SA-08 | Medium | `crates/neil-update/src/lib.rs:496`, `release-build.yml`, `scripts/install.*` | Releases have no signature (SR-30 still open) | Fixed (minisign + provenance; key pending, docs/RELEASING.md) |
+| SA-08 | Medium | `crates/neil-update/src/lib.rs:496`, `release-build.yml`, `scripts/install.*` | Releases have no signature (SR-30 still open) | Fixed (minisign + provenance; public key set, docs/RELEASING.md) |
 | SA-09 | Medium | `crates/neil-core/src/config/load.rs:421` | Windows: `\etc\neil\neil.toml` base layer is writable by any user | Fixed (d0a7c66), not run on Windows |
-| SA-10 | Medium | `crates/neil-runner/src/shape.rs:592`, `crates/neil-github/src/review_flow.rs:218` | Auto-merge has no approval / checks precondition | Fixed (6cbd649) |
+| SA-10 | Medium | `crates/neil-runner/src/shape.rs:592`, `crates/neil-github/src/review_flow.rs:218` | Auto-merge has no approval / checks precondition | Fixed (6cbd649); reopened and closed 2026-12-08 |
 | SA-11 | Medium | `apps/neil-desktop/src/connect.rs:508` | `claude mcp list` runs inside a work folder | Fixed (98f9aa8, f9b2345) |
 | SA-12 | Low | `web.rs:196,615` | Cookie holds the API token; `/auth/<token>` replayable | Fixed (98f9aa8) |
 | SA-13 | Low | `web.rs:689,751` | No `Sec-Fetch-Site` check on GET; no connection limits | Fixed (98f9aa8, 87abbe9); residual accepted |
@@ -78,7 +78,7 @@ decide), residual accepted (the rest is a documented, accepted risk). What is le
 | SA-23 | Low | `crates/neil-plugin/src/host.rs:1192,1196,375` | Plugin: ticker failure fails open; WASI poll outlasts budget; cache check Unix-only | Fixed (fcc051d) |
 | SA-24 | Low | `.github/workflows/pages.yml:38`, `release-build.yml:63,148` | Site deploy from any branch; cache and `--clobber` in release build | Fixed (939ef04; `--clobber` removed with SA-08) |
 | SA-25 | Low | `connector.rs:205` | Slack-derived event fields are model-asserted, uncapped | Fixed (cd919ff) |
-| SA-26 | Low | `shape.rs:680`, `apps/neil-desktop/src/cloud_source.rs:534` | `git push --delete` in a work dir trusts repo-local config | Fixed (74ee0b7); residual accepted |
+| SA-26 | Low | `shape.rs:680`, `apps/neil-desktop/src/cloud_source.rs:534` | `git push --delete` in a work dir trusts repo-local config | Fixed (74ee0b7); ownership check added 2026-12-08; residual accepted |
 | SA-27 | Low | `crates/neil-runner/src/exec.rs:139`, `connector.rs:340`, `crates/neil-anu/src/client.rs:175` | Unbounded child / HTTP output | Fixed (cd919ff, 6e46cc0) |
 | SA-28 | Low | `crates/neil-storage/src/backup.rs:68,86` | Backup temp and directory residuals | Fixed (b8adb13); residual accepted |
 | SA-29 | Info | repo | No dependabot / `cargo deny`; pre-release GUI deps shipped; floating toolchain (SR-29) | Fixed (939ef04, 352cacb); residual accepted |
@@ -158,7 +158,7 @@ Slack text and transcripts while holding `GH_TOKEN`, `NEIL_SECRET_*` and every p
 variables. Fix: `env_clear()` + the `process_env` allowlist; fail when the data dir (cwd) is
 missing.
 
-### SA-08 Release authenticity (Medium, fixed; signing key pending)
+### SA-08 Release authenticity (Medium, fixed)
 
 Checksums come from the same job and origin as the archive, assets are replaceable
 (`--clobber`), installers come from mutable `main`. A stolen `RELEASE_TOKEN` or malicious
@@ -179,8 +179,8 @@ signature (pure-Rust `minisign-verify`, no dependencies; prehashed only; the tru
 comment must name the archive) before extraction, fail closed; the installers are stamped
 with it, released and signed with the binaries, fetched from the release (not `main`),
 verify with `minisign`, and refuse without it unless `--insecure-skip-signature` (loud
-warning). Until the owner replaces the placeholder key (docs/RELEASING.md), `neil update`
-refuses to install and no release is published.
+warning). The owner has replaced the placeholder key (docs/RELEASING.md); a build that
+still holds the placeholder refuses to install.
 
 ### SA-09 Windows system layer (Medium, unverified on Windows)
 
@@ -200,6 +200,19 @@ Done (owner decision): the `enable_auto_merge` step is denied unless the snapsho
 or failing is not green). Per-repo opt-out `repos.review_flow.auto_merge_without_review =
 true` skips the approval test only; a later config layer cannot turn it on
 (docs/CONFIG.md).
+
+Reopened 2026-12-08: that test lived only in `review_flow::advance`, which no shipped code
+calls. The two live paths (the PR view's auto-merge action in
+`apps/neil-desktop/src/hub/mod.rs` and the workflow `gh` step in
+`apps/neil-desktop/src/workflows.rs`) checked the head pin and "auto-merge still off" only.
+Closed the same day: the test is now the write's compare-and-set precondition
+(`Precondition::ApprovedAndGreen` in `crates/neil-runner/src/write.rs`), read again right
+before the write (`gh pr view` + `gh pr checks`; no check, a pending, failing or unreadable
+check is not green). The writer refuses an auto-merge op with any other precondition, and
+all three callers build the op with `neil_github::auto_merge_op`. Tests:
+`neil-runner/tests/write_cas.rs` (`auto_merge_refused_when_not_approved`,
+`auto_merge_refused_when_checks_red`, `auto_merge_without_gate_precondition_is_refused`),
+`neil-github/tests/review_flow.rs` (`auto_merge_op_always_carries_the_gate`).
 
 ### SA-11 `claude mcp list` in a work folder (Medium, low confidence)
 
@@ -259,11 +272,11 @@ the user's `neil.toml`; the cloud hook touches no repository file (it does creat
 
 Owner actions:
 
-- **SA-08 release signing key.** The code is done; the owner makes the key pair, stores it
-  in the `release` environment, replaces the placeholder in
-  `crates/neil-update/release-key.pub` and turns on immutable releases
-  (docs/RELEASING.md). Until then no release is published and `neil update` refuses to
-  install.
+- **SA-08 release signing key.** The public key in `crates/neil-update/release-key.pub` is
+  the real one (no longer the placeholder), so `neil update` checks releases with it. The
+  owner keeps the secret key and its password in the `release` environment only, and keeps
+  immutable releases on (docs/RELEASING.md). A build that still holds the placeholder
+  refuses to install.
 
 Closed in the follow-up pass (2026-12-05):
 
@@ -308,9 +321,13 @@ Residual risk accepted:
   card and the key press, local keyboard only; remote surfaces cannot send numbered
   answers. Carrying `DecisionPrompt.fp` from the card touches the view, keymap, `Cmd`,
   `PtyGuard` and ~79 `answer` call sites; not worth it for this window.
-- SA-26: the API delete is not counted as a write: it is fixed to the
-  `claude/neil-status/` prefix of the user's own status branch, and counting it would
-  disable the cleanup unless a write grant is configured.
+- SA-26: the API delete is not counted as a write: the shape is fixed to the
+  `claude/neil-status/<id>` prefix, and counting it would disable the cleanup unless a
+  write grant is configured. The shape alone does not tell whose branch it is (a shared
+  repository holds other people's status branches too), so since 2026-12-08 both callers
+  check ownership: `clean_leftovers` and the status sweep delete a ref only when `<id>` is
+  a cloud session row for that repository, and `clean_leftovers` also only for a profile
+  this source serves (test `foreign_status_ref_is_never_deleted`).
 - SA-28: the owner check needs `/proc/self` (Linux); other unixes only check go-w. Random
   `create_new` temp names hold everywhere. Restoring a backup is a trust decision.
 - SA-29: the GUI uses pre-release `dioxus` / `dioxus-native` `=0.8.0-alpha.4` and `blitz-*`

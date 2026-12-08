@@ -249,30 +249,15 @@ impl Hub {
                     (all, parts.join("; "))
                 }
                 PrWrite::AutoMerge(t) => {
-                    use neil_github::{GhAction, permits_repo};
-                    use neil_runner::{
-                        Precondition, Shape, Verify, WriteOp, WriteOutcome, shape::CommitSha,
-                    };
+                    use neil_runner::WriteOutcome;
                     let a = target(&t)?;
                     let id = format!("{}#{}", a.pr.repo, a.pr.number);
                     let Some(repo) = ctx.cfg.repos.iter().find(|r| r.slug == a.pr.repo) else {
                         return Err(format!("Skipped {id}: repository not configured"));
                     };
-                    if !permits_repo(repo, GhAction::EnableAutoMerge) {
-                        return Err(format!("Skipped {id}: policy does not allow auto-merge"));
-                    }
-                    let head = CommitSha::new(&a.head)
-                        .map_err(|_| format!("Skipped {id}: no valid head commit"))?;
-                    let op = WriteOp {
-                        name: "pr:auto_merge".into(),
-                        shape: Shape::GhPrAutoMerge {
-                            repo: a.pr.repo.clone(),
-                            number: a.pr.number,
-                            head,
-                        },
-                        verify: Verify::GhPrAutoMergeEnabled,
-                        expect: Precondition::AutoMergeOff,
-                    };
+                    // Policy, head pin and the approved-and-green gate (SA-10) in one place.
+                    let op = neil_github::auto_merge_op(repo, &a.pr, &a.head, "pr:auto_merge")
+                        .map_err(|why| format!("Skipped {id}: {why}"))?;
                     match ctx.runner.write(op, &history).await {
                         WriteOutcome::Verified => (true, format!("Auto-merge on for {id}")),
                         WriteOutcome::Failed { reason } => {

@@ -19,6 +19,8 @@ pub use policy::{
     verdict, verdicts,
 };
 pub use pr_task::{error_lines, first_failure};
-pub use review_flow::{Advance, ReviewStep, advance, complete_step, next_step, step_key};
+pub use review_flow::{
+    Advance, ReviewStep, advance, auto_merge_op, complete_step, next_step, step_key,
+};
 pub use routing::{glob_match, route_repo};
 pub use tracker::to_tracker_event;
