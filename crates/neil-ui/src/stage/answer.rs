@@ -28,8 +28,8 @@
 //! registry: the registry binds them to one action (`answer_select`) and cannot say which
 //! answer a chord is.
 use super::{
-    Advance, AnswerKey, FieldKind, ObjectKind, ObjectRef, Pane, Press, PrevEvent, Scope,
-    StageAction, Stray, act, commit, keys, next,
+    ActKind, Advance, AnswerKey, FieldKind, Notice, ObjectKind, ObjectRef, Pane, Press, PrevEvent,
+    Scope, StageAction, Stray, act, commit, keys, next, recover,
 };
 use crate::{
     Cmd, KeyChord, ReduceCtx, UiState,
@@ -135,6 +135,9 @@ pub struct Sent {
     pub ask: u64,
     /// The backend reported the delivery (§11). An away card has no delivery: true.
     pub delivered: bool,
+    /// The answer that was sent, for Handled and the notice at the delivery; `None` for a
+    /// reply and an away card. The key, never the option's text.
+    pub key: Option<AnswerKey>,
 }
 
 /// The key of a session's ask in `StageVm::sent`. It does not come from the queue: a
@@ -198,7 +201,10 @@ pub(super) fn forget_left(st: &mut UiState, ctx: &ReduceCtx) {
 /// Returns whether the app changed the stage (the hold of §11 follows, task 5.4).
 ///
 /// A delivery of nothing that was sent, and a second report, move nothing.
-pub(super) fn delivered(st: &mut UiState, id: &SessionId) -> bool {
+///
+/// The delivery is the moment the answer is an act (task 6.3): it goes into Handled, and
+/// the notice says `delivered` (§6.5 rule 2), in every [`Advance`] mode.
+pub(super) fn delivered(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> bool {
     let Some(sent) = st.stage_vm.sent.get_mut(&ask_key(id)) else {
         return false;
     };
@@ -206,6 +212,14 @@ pub(super) fn delivered(st: &mut UiState, id: &SessionId) -> bool {
         return false;
     }
     sent.delivered = true;
+    if let Some(key) = sent.key {
+        recover::did(st, id, ActKind::Answered(key), None, None, ctx);
+        st.stage_vm.notice = Some(Notice::Sent {
+            key,
+            title: recover::title(st, id, ctx),
+            delivered: true,
+        });
+    }
     let vm = &st.stage_vm;
     let on_stage =
         (vm.pane()).is_some_and(|p| matches!(&p.object, ObjectRef::Session(s) if s == id));
@@ -360,12 +374,45 @@ pub(super) fn on_pane(
     } else if let Some(what) = commit::field_of(action) {
         // §12.5: `i` only opens its field.
         commit::open_field(st, what);
+    } else if is(&act::NOTE) {
+        // `e` only opens its field (the note is saved by `Enter`).
+        commit::open_note(st, &id, ctx);
     } else {
         let cmds = queue_order(action, &id, ctx);
-        // §6.5 rule 1: snooze and mute are an advance; pin keeps the item. With the edit
-        // not allowed (`overlay.allow`) nothing was done and nothing advances.
-        if !cmds.is_empty() && (is(&act::SNOOZE) || is(&act::MUTE)) {
-            super::next(st);
+        // With the edit not allowed (`overlay.allow`) nothing was done and nothing
+        // advances.
+        let done = [
+            (&act::SNOOZE, ActKind::Snoozed),
+            (&act::MUTE, ActKind::Muted),
+            (&act::PIN, ActKind::Pinned),
+        ]
+        .into_iter()
+        .find_map(|(a, d)| (is(a) && !cmds.is_empty()).then_some(d));
+        if let Some(done) = done {
+            // A housekeeping act (§6.5 rule 4): `Ctrl+Z` takes it back, with the stage
+            // as it is now, to the state the item had. A pin on a pinned item and a
+            // mute on a muted one changed nothing: there is nothing to take back, and
+            // `Ctrl+Z` must not unpin or unmute. A snooze on a snoozed item goes back to
+            // the time it had.
+            let o = (ctx.view)(&id).map(|v| v.overlay);
+            let was = |f: fn(&neil_board::Overlay) -> bool| o.as_ref().is_some_and(f);
+            let changed = match done {
+                ActKind::Pinned => !was(|o| o.pinned),
+                ActKind::Muted => !was(|o| o.muted),
+                _ => true,
+            };
+            let before = changed.then(|| st.stage_vm.snapshot(false));
+            recover::did(st, &id, done, before, None, ctx);
+            let until = (o.and_then(|o| o.snooze_until)).filter(|t| *t > ctx.now);
+            if done == ActKind::Snoozed
+                && let Some(a) = st.stage_vm.undo.last_mut()
+            {
+                a.snoozed_until = until;
+            }
+            // §6.5 rule 1: snooze and mute are an advance; pin keeps the item.
+            if done != ActKind::Pinned {
+                super::next(st);
+            }
         }
         return cmds;
     }
@@ -421,8 +468,15 @@ fn enter(
             let sent = Sent {
                 ask,
                 delivered: false,
+                key: Some(sel),
             };
             st.stage_vm.sent.insert(ask_key(id), sent);
+            // §6.5 rule 2: the key, never the option's text (I10).
+            st.stage_vm.notice = Some(Notice::Sent {
+                key: sel,
+                title: recover::title(st, id, ctx),
+                delivered: false,
+            });
             vec![Cmd::Answer { guard, a }]
         }
         None => {
@@ -436,7 +490,10 @@ fn enter(
 
 /// The hand-off (§7.4): the session's page on claude.ai opens. Neil's own act takes the
 /// focus away, so the next focus gain counts as a non-text event (F2). With `card`, the
-/// away card's `Enter` is off from now on (T3). Setting the item aside is task 6.4.
+/// away card's `Enter` is off from now on (T3), and the item is **opened** (task 6.3): set
+/// aside in `StageData::opened` (out of the queue at the next board read), in Handled, on
+/// the `Ctrl+Z` list with the stage as it is, and named by the notice. The advance after
+/// the hold and the way back after 10 min are task 6.4.
 /// A session whose id makes no valid page address opens the session list of claude.ai
 /// (the card's `Enter` always opens a page of claude.ai, never anything else).
 pub(super) fn open_claude(
@@ -454,8 +511,15 @@ pub(super) fn open_claude(
         let sent = Sent {
             ask: 0,
             delivered: true,
+            key: None,
         };
         st.stage_vm.sent.insert(ask_key(id), sent);
+        let before = st.stage_vm.snapshot(false);
+        recover::did(st, id, ActKind::Opened, Some(before), None, ctx);
+        st.stage.opened.insert(id.clone(), ctx.now);
+        st.stage_vm.notice = Some(Notice::Opened {
+            title: recover::title(st, id, ctx),
+        });
     }
     vec![Cmd::OpenClaude {
         link,

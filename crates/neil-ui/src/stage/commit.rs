@@ -48,8 +48,8 @@
 //!   text). New session… commits nothing until it has the fields of the classic form
 //!   (repository, place, task): a start from a task alone would guess the rest.
 use super::{
-    Confirm, Dialog, Field, FieldUse, Layer, ObjectRef, Press, Sent, StageAction, act, answer,
-    keys, reach,
+    ActKind, Confirm, Dialog, Field, FieldUse, Layer, ObjectRef, Press, Sent, StageAction, act,
+    answer, keys, reach, recover,
 };
 use crate::{Cmd, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab, view::LocalCmd};
 use neil_core::SessionId;
@@ -134,7 +134,7 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         return vec![];
     }
     match c {
-        Confirm::Archive => archive(st, &id),
+        Confirm::Archive => archive(st, &id, ctx),
         // The session's shells stop with it (decision D3), as in classic.
         Confirm::Terminate => {
             let mut out = crate::shells::close_all(st, [&id]);
@@ -156,11 +156,12 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
 /// The one place an archive from the stage is applied: `Cmd::Archive` (Neil only: the
 /// session is hidden, nothing stops), then the advance (§6.5 rule 1).
 ///
-/// Task 6.3 records the act for `Ctrl+Z` here, before the advance: a
-/// `HousekeepingAct { key, act: ActKind::Archived, stage }` with the stage as it is on
-/// entry; taking it back is `Cmd::Unarchive`.
-fn archive(st: &mut UiState, id: &SessionId) -> Vec<Cmd> {
+/// It is a housekeeping act (§6.5 rule 4): recorded before the advance, with the stage as
+/// it is on entry; `Ctrl+Z` takes it back with `Cmd::Unarchive` ([`recover::undo`]).
+fn archive(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> Vec<Cmd> {
     let out = vec![Cmd::Archive(id.clone())];
+    let before = st.stage_vm.snapshot(false);
+    recover::did(st, id, ActKind::Archived, Some(before), None, ctx);
     super::next(st);
     out
 }
@@ -245,7 +246,7 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
 // Fields
 // ---------------------------------------------------------------------------------------
 
-/// The field a key of the object opens. `f`, `b` and `e` are task 6.7.
+/// The field a key of the object opens. `f` and `b` are task 6.7; `e` is [`open_note`].
 pub(super) fn field_of(a: &StageAction) -> Option<FieldUse> {
     [
         (&act::REPLY, FieldUse::Reply),
@@ -270,6 +271,45 @@ pub(super) fn open_field(st: &mut UiState, what: FieldUse) {
             buf: LineEdit::new(what != FieldUse::Note),
         },
     });
+}
+
+/// `e`: the note field of the session, with the note it has (as classic's `EditNote`), or
+/// with the draft the pane kept. Nothing opens when `overlay.allow` has no `note`.
+pub(super) fn open_note(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) {
+    if !ctx.cfg.overlay.allow.iter().any(|a| a == "note") {
+        return;
+    }
+    let Some(p) = st.stage_vm.pane_mut() else {
+        return;
+    };
+    let i = &mut p.input;
+    let kept = i.drafts.iter().position(|f| f.what == FieldUse::Note);
+    i.field = Some(match kept {
+        Some(at) => i.drafts.remove(at),
+        None => {
+            let note = (ctx.view)(id).and_then(|v| v.overlay.note);
+            Field {
+                what: FieldUse::Note,
+                buf: LineEdit::with_text(&note.unwrap_or_default(), false),
+            }
+        }
+    });
+}
+
+/// `Enter` in the note field: the note is saved by the overlay edit of the classic path
+/// (a blank note clears it) and the field closes. Inside Neil; one `Ctrl+Z` entry, which
+/// writes the note the session had. The stage does not move.
+fn save_note(st: &mut UiState, id: &SessionId, text: String, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let old = (ctx.view)(id).and_then(|v| v.overlay.note);
+    if let Some(p) = st.stage_vm.pane_mut() {
+        p.input.field = None;
+    }
+    let before = st.stage_vm.snapshot(false);
+    recover::did(st, id, ActKind::Noted, Some(before), old, ctx);
+    vec![Cmd::Overlay {
+        id: id.clone(),
+        edit: neil_orchestrator::OverlayEdit::Note(Some(text)),
+    }]
 }
 
 /// A key that is no key of the field or dialog edits the draft: text is typed (F5: a
@@ -331,13 +371,16 @@ pub(super) fn field_key(
         }
         return Some(vec![]);
     }
-    if *action != act::FIELD_SEND {
+    if *action != act::FIELD_SEND && *action != act::NOTE_SAVE {
         return None;
     }
     let (what, text) = (f.what, f.buf.text.clone());
     let ObjectRef::Session(id) = p.object.clone() else {
         return Some(vec![]);
     };
+    if *action == act::NOTE_SAVE {
+        return Some(save_note(st, &id, text, ctx));
+    }
     if text.trim().is_empty() {
         return Some(vec![]);
     }
@@ -369,9 +412,12 @@ fn send(
                 let sent = Sent {
                     ask: answer::ask_id(&d),
                     delivered: true,
+                    key: None,
                 };
                 st.stage_vm.sent.insert(answer::ask_key(id), sent);
             }
+            // Handled holds the act, never the reply.
+            recover::did(st, id, ActKind::Replied, None, None, ctx);
             vec![Cmd::SendLine { guard, line: text }]
         }
         FieldUse::Result => {

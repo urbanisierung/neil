@@ -4937,7 +4937,14 @@ fn no_text_stream_changes_the_queue_order_or_the_stage() {
             "{}",
             show(s)
         );
-        assert!(overlays(&h).is_empty(), "{}", show(s));
+        // A note is none of them (§14.1: `yes please⏎` saves a note, `Ctrl+Z` takes it
+        // back); since task 6.3 the note field saves.
+        let order = |e: &&OverlayEdit| !matches!(e, OverlayEdit::Note(_));
+        assert!(
+            overlays(&h).into_iter().filter(order).count() == 0,
+            "{}",
+            show(s)
+        );
     }
 }
 
@@ -6483,7 +6490,6 @@ fn queue_order(h: &mut Harness) -> Vec<String> {
 /// item. Eight deep, newest first; an answer in between does not empty the list; it is
 /// live inside a hold. An opened item is put back the same way.
 #[test]
-#[ignore = "red until task 6.3, 6.4"]
 fn ctrl_z_restores_item_position_and_stage() {
     let id = fid(ASK_YES_NO);
     // Nothing to take back.
@@ -6638,7 +6644,6 @@ fn ctrl_z_restores_item_position_and_stage() {
 /// `ui.handled`: the last 20 acts, newest first, each an item key, an act and a time.
 /// Never question, option, answer, note or message text, and no title.
 #[test]
-#[ignore = "red until task 6.3"]
 fn handled_holds_no_text() {
     const NOTE: &str = "remember the token table";
     const REPLY: &str = "please drop the legacy rows";
@@ -6723,4 +6728,538 @@ fn handled_holds_no_text() {
             "{e:?}"
         );
     }
+}
+
+// =======================================================================================
+// Task 6.3: recovery (stage-spec §6.5, §2.2, §2.3): the notice, the handled state, the
+// cached queue under `Ctrl+Z`, `ui.last_stage` and the start-up order, S7, S13, S20.
+// =======================================================================================
+
+use neil_ui::stage::{LastStage, queue::ExtItem, queue::ItemKey, queue::ItemKind};
+
+/// The fixture's time written as the tests want it: the number.
+fn secs(t: i64) -> String {
+    t.to_string()
+}
+
+/// §6.5 rule 2, §11: the notice names the key that was sent (`y`, `option 2`), never the
+/// option's text, and the session by its title. It stays until the next act: not time, a
+/// focus change, a key that a hold drops or a repeat that does not act ends it.
+#[test]
+fn notice_names_the_key_and_stays_until_the_next_act() {
+    let mut h = stage(Scope::HostedYesNo);
+    let title = h.title(ASK_YES_NO);
+    assert_eq!(notice(&h), None);
+    h.press("y Enter");
+    let mut want = Notice::Sent {
+        key: AnswerKey::Yes,
+        title: title.clone(),
+        delivered: false,
+    };
+    assert_eq!(notice(&h), Some(&want));
+    assert_eq!(
+        want.text(&secs),
+        format!("sent  y to {title} · not delivered yet")
+    );
+    // The held `Enter` that sent is no next act.
+    h.feed(&[repeat("Enter"), Key::Advance(300)]);
+    assert_eq!(notice(&h), Some(&want));
+    h.feed(&[Key::Delivered(fid(ASK_YES_NO))]);
+    want = Notice::Sent {
+        key: AnswerKey::Yes,
+        title: title.clone(),
+        delivered: true,
+    };
+    assert_eq!(notice(&h), Some(&want), "the delivery says so");
+    assert_eq!(want.text(&secs), format!("sent  y to {title} · delivered"));
+    assert_ne!(on_stage(&h), Some(fid(ASK_YES_NO)), "the stage advanced");
+    // A key the hold drops, time, the window's focus: the notice stays.
+    h.feed(&evs("+100 n +60000 blur +5000 focus +100 x"));
+    assert_eq!(notice(&h), Some(&want), "never by time");
+    assert!(answers(&h).len() == 1 && !locked(&h));
+    // The next act ends it, whatever it is.
+    for act in ["Down", "Esc", "Alt+B", "x", "click", "PageDown*"] {
+        let mut h = stage(Scope::HostedYesNo);
+        h.press("y Enter");
+        h.feed(&[Key::Delivered(fid(ASK_YES_NO)), after_hold()]);
+        assert!(notice(&h).is_some());
+        h.feed(&evs(act));
+        assert_eq!(notice(&h), None, "{act}");
+    }
+
+    // A numbered ask: `option 1`, never the option's words (I10).
+    let mut h = stage(Scope::HostedNumbered);
+    h.press("1 Enter");
+    h.feed(&[Key::Delivered(fid(ASK_NUMBERED))]);
+    let text = notice(&h).expect("a notice").text(&secs);
+    let title = h.title(ASK_NUMBERED);
+    assert_eq!(text, format!("sent  option 1 to {title} · delivered"));
+    let ask = h.fx.meta[h.at(ASK_NUMBERED)].ask.clone().expect("an ask");
+    let AskOptions::Numbered(options) = &ask.options else {
+        panic!("the fixture's ask is numbered");
+    };
+    for o in options.iter().chain([&ask.question]) {
+        assert!(!text.contains(o.as_str()), "the notice holds {o:?}");
+    }
+
+    // Not sent: no notice. `ui.advance = key`: the notice comes, the stage stays.
+    let mut h = stage(Scope::HostedYesNo);
+    h.guard_off.insert(fid(ASK_YES_NO));
+    h.press("y Enter");
+    assert_eq!(notice(&h), None, "nothing was sent");
+    let mut h = stage(Scope::HostedYesNo);
+    h.fx.state.stage_vm.advance = Advance::Key;
+    h.press("y Enter");
+    h.feed(&[Key::Delivered(fid(ASK_YES_NO))]);
+    assert!(matches!(
+        notice(&h),
+        Some(Notice::Sent {
+            delivered: true,
+            ..
+        })
+    ));
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)));
+}
+
+/// The stage after an answer to the hosted yes / no ask was delivered and `Esc` went back
+/// to it (§6.5 rule 3), with the session the advance had put on the stage.
+fn handled_stage() -> (Harness, SessionId) {
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("y Enter");
+    h.feed(&[Key::Delivered(fid(ASK_YES_NO)), after_hold()]);
+    let next = on_stage(&h).expect("the advance put an item on the stage");
+    assert_ne!(next, fid(ASK_YES_NO));
+    h.press("Esc");
+    (h, next)
+}
+
+/// §6.5 rule 3: `Esc` puts the answered item on the stage in the handled state. Answer
+/// keys are off; its keys are `i` (reply), `t` (terminal view) and `Down` (back to the
+/// queue, which skips nothing). No queue-order key, no archive, no terminate.
+#[test]
+fn esc_goes_back_to_the_handled_state() {
+    let id = fid(ASK_YES_NO);
+    let (h, next) = handled_stage();
+    assert_eq!(on_stage(&h), Some(id.clone()));
+    let pane = h.fx.state.stage_vm.pane().expect("a pane");
+    let act = pane.handled.as_ref().expect("the handled state");
+    assert_eq!(
+        (&act.key, act.act),
+        (&answer::ask_key(&id), ActKind::Answered(AnswerKey::Yes))
+    );
+    assert_eq!(act.at, h.fx.now, "the time of the delivery");
+    assert_eq!(h.kscope(), KScope::Object(ObjectKind::HandledHosted));
+    assert_eq!(notice(&h), None, "`Esc` was the next act");
+
+    // Answer keys are off: an answer key is a stray key (T5), `Enter` sends nothing.
+    for k in ANSWER_KEYS {
+        let (mut h, _) = handled_stage();
+        h.press(k);
+        assert!(selection(&h).is_none() && locked(&h), "{k}");
+        h.press("Enter");
+        assert_eq!(answers(&h).len(), 1, "{k} Enter answered again");
+    }
+    let (mut h, _) = handled_stage();
+    h.press("Enter");
+    assert_eq!(h.cmds.len(), 1, "Enter did {:?}", h.cmds);
+    // No key of a queue item or of a session that is not handled.
+    for k in [
+        "Shift+Down",
+        "Shift+Up",
+        "Shift+Right",
+        "a",
+        "Shift+X",
+        "e",
+        "f",
+    ] {
+        let (mut h, _) = handled_stage();
+        h.press(k);
+        assert_eq!(h.cmds.len(), 1, "{k} did {:?}", h.cmds);
+        assert!(confirm(&h).is_none() && field(&h).is_none(), "{k}");
+        assert!(h.fx.state.stage_vm.undo.is_empty(), "{k}");
+    }
+
+    // `i`: the reply field, to correct the answer; it leaves by `Ctrl+Enter` only.
+    let (mut h, _) = handled_stage();
+    h.press("i");
+    assert_eq!(field(&h).map(|f| f.what), Some(FieldUse::Reply));
+    h.feed(&[text("no, the other one"), key("Enter")]);
+    assert_eq!(h.cmds.len(), 1);
+    h.press("Ctrl+Enter");
+    assert!(
+        matches!(h.last_cmds()[..], [Cmd::SendLine { guard, .. }] if guard.session_id == id),
+        "{:?}",
+        h.cmds
+    );
+    assert_eq!(h.fx.state.stage_vm.handled[0].act, ActKind::Replied);
+    assert_eq!(on_stage(&h), Some(id.clone()), "a reply moves nothing");
+
+    // `t`: a key of the handled item (the terminal view), not a stray key.
+    let (mut h, _) = handled_stage();
+    let t = KScope::Object(ObjectKind::HandledHosted).resolve(&kchord("t"));
+    assert_eq!(t, Some(&skeys::act::TERMINAL_VIEW));
+    h.press("t");
+    assert!(!locked(&h) && h.cmds.len() == 1);
+    assert_eq!(on_stage(&h), Some(id.clone()));
+
+    // `Down`: back to the queue, where the advance had gone; the handled item is not
+    // marked skipped. `Esc` from there is the handled state again.
+    let (mut h, _) = handled_stage();
+    h.press("Down");
+    assert_eq!(on_stage(&h), Some(next));
+    assert_eq!(skipped(&h), 0, "a handled item was skipped");
+    assert!(
+        h.fx.state
+            .stage_vm
+            .pane()
+            .is_some_and(|p| p.handled.is_none())
+    );
+    h.press("Esc");
+    assert!(
+        h.fx.state
+            .stage_vm
+            .pane()
+            .is_some_and(|p| p.handled.is_some())
+    );
+
+    // An item nothing was sent to comes back as what it is, with its answer keys.
+    let mut h = staged(Scope::HostedYesNo, "Down Esc");
+    assert!(
+        h.fx.state
+            .stage_vm
+            .pane()
+            .is_some_and(|p| p.handled.is_none())
+    );
+    h.press("y Enter");
+    assert_eq!(answers(&h).len(), 1);
+
+    // The handled state ends when the session asks another question: a new ask is an ask.
+    let (mut h, _) = handled_stage();
+    let at = h.at(ASK_YES_NO);
+    h.fx.meta[at].ask.as_mut().expect("an ask").question = "Demo: and the second table?".into();
+    h.feed(&[Key::Advance(0)]);
+    assert!(
+        h.fx.state
+            .stage_vm
+            .pane()
+            .is_some_and(|p| p.handled.is_none())
+    );
+    assert_eq!(h.kscope(), KScope::Object(ObjectKind::HostedAskYesNo));
+}
+
+/// `Ctrl+Z` and the cached queue (§6.5 rule 4; the queue is rebuilt at a board read only):
+/// an act and its `Ctrl+Z` leave the cached queue as it was, so the item is at its place
+/// at once; an item that a board read took out is on the stage, and at its place again
+/// with the next read. `Down` only marks: `Ctrl+Z` is not its way back.
+#[test]
+fn ctrl_z_keeps_the_cached_queue_and_the_way_back() {
+    let cached = |h: &Harness| -> Vec<String> {
+        let q = &h.fx.state.stage.queue;
+        q.items.iter().map(|i| i.key.id.clone()).collect()
+    };
+    let id = fid(ASK_YES_NO);
+    for k in ["Shift+Down", "Shift+Right"] {
+        let mut h = stage(Scope::HostedYesNo);
+        let (order, steps) = (cached(&h), back_len(&h));
+        h.press(k);
+        let next = on_stage(&h);
+        assert_ne!(next, Some(id.clone()), "{k} advances");
+        assert_eq!(back_len(&h), steps + 1);
+        h.press("Ctrl+Z");
+        assert_eq!(cached(&h), order, "{k}: the cached queue");
+        assert_eq!(
+            back_len(&h),
+            steps,
+            "{k}: the advance is no step of the way back"
+        );
+        // The item is at its place: `Down` goes where the act's advance went.
+        h.press("Down");
+        assert_eq!(on_stage(&h), next, "{k}");
+    }
+
+    // The stage the person went on to is one `Esc` away after `Ctrl+Z`.
+    let mut h = staged(Scope::HostedYesNo, "Shift+Down Down Down");
+    let here = on_stage(&h);
+    h.press("Ctrl+Z");
+    assert_eq!(on_stage(&h), Some(id.clone()));
+    h.press("Esc");
+    assert_eq!(on_stage(&h), here);
+
+    // A lock stays a lock when the pane shows the same item (pin keeps it on the stage).
+    let mut h = staged(Scope::HostedYesNo, "Shift+Up x");
+    assert!(locked(&h));
+    h.press("Ctrl+Z");
+    assert_eq!(overlays(&h).last(), Some(&&OverlayEdit::Pin(false)));
+    assert!(locked(&h), "Ctrl+Z opened the lock");
+    h.press("y Enter");
+    assert!(answers(&h).is_empty());
+
+    // A board read between the act and `Ctrl+Z` (an opened item is out of the queue).
+    let away = fid(ASK_AWAY);
+    let mut h = stage(Scope::AwayAsk);
+    let order = queue_order(&mut h);
+    h.press("Enter");
+    assert!(!queue_order(&mut h).contains(&away.to_string()));
+    h.press("Ctrl+Z");
+    assert_eq!(
+        on_stage(&h),
+        Some(away.clone()),
+        "on the stage before the read"
+    );
+    assert!(!cached(&h).contains(&away.to_string()));
+    assert_eq!(queue_order(&mut h), order, "at its place with the read");
+    // The whole hand-off is taken back: the away card has its `Enter` again.
+    assert_eq!(h.kscope(), KScope::Object(ObjectKind::WatchedAsk));
+    assert!(h.fx.state.stage_vm.handled.is_empty(), "no act is left");
+
+    // `Ctrl+Z` goes back to the state the item had, never further: a pin on a pinned
+    // item and a mute on a muted one leave nothing to take back; a snooze on a snoozed
+    // item goes back to the time it had.
+    for (k, set) in [
+        (
+            "Shift+Up",
+            (|o| o.pinned = true) as fn(&mut neil_board::Overlay),
+        ),
+        ("Shift+Right", |o| o.muted = true),
+    ] {
+        let mut h = stage(Scope::HostedYesNo);
+        let at = h.at(ASK_YES_NO);
+        set(&mut h.fx.views[at].overlay);
+        h.press(k);
+        assert_eq!(overlays(&h).len(), 1, "{k}");
+        assert!(h.fx.state.stage_vm.undo.is_empty(), "{k}: nothing changed");
+        h.press("Ctrl+Z");
+        assert_eq!(overlays(&h).len(), 1, "{k}: Ctrl+Z did {:?}", h.cmds);
+        assert_eq!(notice(&h), None, "{k}");
+    }
+    let mut h = stage(Scope::HostedYesNo);
+    let (at, now) = (h.at(ASK_YES_NO), h.fx.now);
+    h.fx.views[at].overlay.snooze_until = Some(now + 500);
+    h.feed(&evs("Shift+Down +100000 Ctrl+Z"));
+    assert_eq!(overlays(&h).last(), Some(&&OverlayEdit::Snooze(Some(400))));
+    let mut h = stage(Scope::HostedYesNo);
+    h.fx.views[at].overlay.snooze_until = Some(now - 5);
+    h.press("Shift+Down Ctrl+Z");
+    assert_eq!(
+        overlays(&h).last(),
+        Some(&&OverlayEdit::Snooze(None)),
+        "it had ended"
+    );
+
+    // `Down` is no housekeeping act: it marks, and `Esc` is its way back.
+    let mut h = staged(Scope::HostedYesNo, "Down");
+    assert!(h.fx.state.stage_vm.undo.is_empty());
+    h.press("Ctrl+Z");
+    assert_eq!((skipped(&h), h.cmds.len()), (1, 0));
+    assert_ne!(on_stage(&h), Some(id.clone()));
+
+    // A note: one entry, and `Ctrl+Z` writes the note the session had (none here).
+    let mut h = staged(Scope::Moving, "e");
+    assert_eq!(field(&h).map(|f| f.what), Some(FieldUse::Note));
+    h.feed(&[text("look again on monday"), key("Enter")]);
+    assert!(field(&h).is_none());
+    assert_eq!(
+        overlays(&h),
+        [&OverlayEdit::Note(Some("look again on monday".into()))]
+    );
+    assert_eq!(h.fx.state.stage_vm.undo.len(), 1);
+    h.press("Ctrl+Z");
+    assert_eq!(overlays(&h).last(), Some(&&OverlayEdit::Note(None)));
+    assert_eq!(on_stage(&h), Some(fid(MOVING)));
+    let (act, title) = (ActKind::Noted, h.title(MOVING));
+    assert_eq!(notice(&h), Some(&Notice::TookBack { act, title }));
+}
+
+/// The harness on F with nothing on the stage yet and `ui.last_stage` as the prefs would
+/// have loaded it.
+fn restart(last: Option<LastStage>) -> Harness {
+    let mut h = Harness::new(Layout::Stage, mini(false));
+    h.fx.state.stage_vm.last_stage = last;
+    h
+}
+
+/// §2.2, §2.3: `ui.last_stage` is the stage kind, the item on the stage and the open
+/// lens; it goes through the prefs file as written, and the start restores it in the
+/// order of §2.3: Neil items first, then the stored stage when its item still waits (or
+/// a lens), then the queue's head, then nothing.
+#[test]
+fn last_stage_round_trips_and_the_start_follows_the_order() {
+    use neil_ui::prefs::StagePrefs;
+    let through_the_file = |h: &Harness| {
+        let p = StagePrefs::of(&h.fx.state);
+        let back = StagePrefs::parse(&p.to_toml()).expect("the file parses");
+        assert_eq!(back, p);
+        back
+    };
+    let key = |i: usize| answer::ask_key(&fid(i));
+    let head = |h: &Harness| queue_objects(h).first().cloned();
+    let session = |i: usize| Some(ObjectRef::Session(fid(i)));
+
+    // What is stored: nothing for an empty stage; the item in focus; the lens with the
+    // item it covers. And Handled goes with it.
+    let h = restart(None);
+    assert_eq!(through_the_file(&h), StagePrefs::default());
+    let mut h = stage(Scope::HostedNumbered);
+    let triage = LastStage {
+        kind: StageKind::Triage,
+        item: Some(key(ASK_NUMBERED)),
+        lens: None,
+    };
+    assert_eq!(through_the_file(&h).last_stage, Some(triage.clone()));
+    h.press("Shift+Up Alt+S");
+    let lens = LastStage {
+        lens: Some(LensId::Sessions),
+        ..triage.clone()
+    };
+    let stored = through_the_file(&h);
+    assert_eq!(stored.last_stage, Some(lens.clone()));
+    assert_eq!(stored.handled, h.fx.state.stage_vm.handled);
+    assert_eq!(stored.handled.len(), 1);
+    let text = stored.to_toml();
+    assert!(!text.contains(&h.title(ASK_NUMBERED)), "a title in {text}");
+
+    // The next start: the stored state is applied before anything is on the stage.
+    let mut h = restart(None);
+    stored.clone().apply(&mut h.fx.state);
+    assert_eq!(
+        through_the_file(&h),
+        stored,
+        "a save before the start keeps it"
+    );
+    h.feed(&[Key::Advance(0)]);
+    assert_eq!(object(&h), Some(ObjectRef::Lens(LensId::Sessions)));
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Lens);
+    assert_eq!(h.fx.state.stage_vm.handled, stored.handled);
+    assert_eq!(h.fx.state.stage_vm.last_stage, None, "used once");
+    assert!(
+        h.fx.state.stage_vm.hold_until.is_none(),
+        "the start is no hold"
+    );
+    h.press("Esc");
+    assert_eq!(
+        object(&h),
+        session(ASK_NUMBERED),
+        "the item the lens covered"
+    );
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Triage);
+
+    // Step 2: the item still waits. Triage and Focus come back as they were.
+    for kind in [StageKind::Triage, StageKind::Focus] {
+        let mut h = restart(Some(LastStage {
+            kind,
+            ..triage.clone()
+        }));
+        h.feed(&[Key::Advance(0)]);
+        assert_ne!(head(&h), session(ASK_NUMBERED), "not the head anyway");
+        assert_eq!(object(&h), session(ASK_NUMBERED), "{kind:?}");
+        let vm = &h.fx.state.stage_vm;
+        assert_eq!((vm.kind, vm.panes.len(), vm.back.len()), (kind, 1, 0));
+        assert_eq!(vm.panes[0].facts, kind == StageKind::Triage);
+        assert_eq!(pane_input(&h), Some(&PaneInput::default()));
+        // It is an item like any other: its keys answer.
+        h.press("1 Enter");
+        assert_eq!(answers(&h).len(), 1);
+    }
+    // Step 3: the item does not wait any more (a moving session, an unknown id, a kind
+    // that is no session): the queue's head.
+    for item in [
+        Some(key(MOVING)),
+        Some(ItemKey::new(ItemKind::Ask, "gone")),
+        Some(ItemKey::new(ItemKind::Pr, "acme/api#301")),
+        None,
+    ] {
+        let last = LastStage {
+            kind: StageKind::Focus,
+            item: item.clone(),
+            lens: None,
+        };
+        let mut h = restart(Some(last));
+        h.feed(&[Key::Advance(0)]);
+        assert_eq!(object(&h), head(&h), "{item:?}");
+        assert_eq!(h.fx.state.stage_vm.kind, StageKind::Triage, "{item:?}");
+        assert_eq!(h.fx.state.stage_vm.last_stage, None);
+    }
+    // A lens whose item is gone: the lens alone; `Esc` then starts on the head.
+    let mut h = restart(Some(LastStage {
+        item: Some(key(MOVING)),
+        ..lens.clone()
+    }));
+    h.feed(&[Key::Advance(0)]);
+    assert_eq!(object(&h), Some(ObjectRef::Lens(LensId::Sessions)));
+    assert_eq!(back_len(&h), 1);
+    h.press("Esc Down");
+    assert!(matches!(object(&h), Some(ObjectRef::Session(_))));
+
+    // Step 1: a Neil item comes first, whatever was stored.
+    let mut h = restart(Some(lens.clone()));
+    h.fx.state.stage.extra.push(ExtItem {
+        kind: ItemKind::Neil,
+        id: "update".into(),
+        since: h.fx.now - 5,
+        pinned: false,
+        profile: String::new(),
+        title: "Demo Neil item".into(),
+        repo: String::new(),
+    });
+    queue_order(&mut h);
+    h.feed(&[Key::Advance(0)]);
+    assert_eq!(object(&h), Some(ObjectRef::NeilItem("update".into())));
+    let vm = &h.fx.state.stage_vm;
+    assert_eq!(
+        (vm.kind, vm.back.len(), &vm.last_stage),
+        (StageKind::Triage, 0, &None)
+    );
+
+    // Step 4: nothing waits. The stage stays empty and the stored item is kept for the
+    // first queue that has items (before the first board read the queue is empty).
+    let mut h = Harness::new(Layout::Stage, part(false, &[], (0, 0, 0)));
+    h.fx.state.stage_vm.last_stage = Some(triage.clone());
+    h.feed(&[Key::Advance(0)]);
+    assert_eq!(object(&h), None);
+    assert_eq!(h.fx.state.stage_vm.last_stage, Some(triage.clone()));
+    assert_eq!(through_the_file(&h).last_stage, Some(triage));
+}
+
+/// S7, S13 and S20 (spec §19.1) as key counts on the reducer.
+#[test]
+fn scenarios_s7_s13_s20_replay_on_the_reducer() {
+    // S7: option 1 was sent, option 2 was meant, noticed after the advance: `Esc` `i` = 2,
+    // and the reply field of the answered session is open. "After the advance" is after
+    // its hold: the person read the next item.
+    let mut h = stage(Scope::HostedNumbered);
+    h.press("1 Enter");
+    h.feed(&[Key::Delivered(fid(ASK_NUMBERED)), after_hold()]);
+    let n = h.steps.len();
+    h.press("Esc i");
+    assert_eq!(h.steps.len() - n, 2, "S7 is 2 keys");
+    assert_eq!(on_stage(&h), Some(fid(ASK_NUMBERED)));
+    assert_eq!(field(&h).map(|f| f.what), Some(FieldUse::Reply));
+    assert_eq!(answers(&h).len(), 1, "nothing else was sent");
+
+    // S13: take back the snooze of a queue item: `Ctrl+Z` = 1, at once (no hold to wait
+    // for), and the item is back in its place and on the stage.
+    let mut h = stage(Scope::HostedYesNo);
+    let (order, before) = (queue_order(&mut h), stage_shown(&h));
+    h.press("Shift+Down");
+    let n = h.steps.len();
+    h.press("Ctrl+Z");
+    assert_eq!(h.steps.len() - n, 1, "S13 is 1 key");
+    let woken = (&fid(ASK_YES_NO), &OverlayEdit::Snooze(None));
+    assert_eq!(overlay_cmds(&h).last(), Some(&woken));
+    assert_eq!(stage_shown(&h), before);
+    assert_eq!(queue_order(&mut h), order);
+
+    // S20: an item opened by mistake: `Ctrl+Z` = 1, with the window's focus just back
+    // (the hold of the focus gain runs); back at its place and on the stage, no command.
+    let mut h = stage(Scope::AwayAsk);
+    let (order, before) = (queue_order(&mut h), stage_shown(&h));
+    h.feed(&evs("Enter blur +3000 focus"));
+    assert_eq!(opens(&h), 1);
+    assert!(!queue_order(&mut h).contains(&fid(ASK_AWAY).to_string()));
+    let (n, cmds) = (h.steps.len(), h.cmds.len());
+    h.press("Ctrl+Z");
+    assert_eq!(h.steps.len() - n, 1, "S20 is 1 key");
+    assert_eq!(h.cmds.len(), cmds, "putting back sent {:?}", h.cmds);
+    assert_eq!(stage_shown(&h), before);
+    assert_eq!(queue_order(&mut h), order);
 }

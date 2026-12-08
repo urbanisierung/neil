@@ -27,11 +27,16 @@
 //! and mute emit their overlay edit and take the next ([`answer::queue_order`]); pin keeps
 //! the item. Each pushes the item that left onto `back` (§6.5 rule 1).
 //!
+//! The notice (6.3; §6.5 rule 2, §11) stays until the next act of the person: a key-down
+//! or a click. Reading: a key that a hold drops and a repeat event that does not act (F5)
+//! are no act, and time, a focus change and a delivery never end it.
+//!
 //! Phase 6 (task 6.1 wrote the interface and its tests; the behaviour comes with the task
 //! named): the confirms of the stage and their commit ([`Confirm`], [`confirm_text`]; 6.2,
 //! `Alt+X` 6.8), the fields and dialogs ([`Field`], [`Dialog`], [`open_dialog`]; 6.2, 6.7;
 //! all three in [`commit`], where everything that `Ctrl+Enter` commits leaves),
-//! the notice, `Ctrl+Z` and Handled ([`Notice`], [`HousekeepingAct`], [`HandledAct`]; 6.3),
+//! the notice, `Ctrl+Z`, Handled, the handled state and `ui.last_stage` ([`Notice`],
+//! [`HousekeepingAct`], [`HandledAct`], [`recover`]; 6.3; the start-up order in [`start`]),
 //! the cloud check and its limiter ([`CLOUD_CHECK_MS`], `Cmd::CloudCheck`; 6.4), the stage
 //! without an item ([`clear`]; 6.5), `Ctrl+Enter` in a terminal (`StageVm::commit_held`,
 //! `termkeys::stage_route`; 6.6) and the `.` list ([`dot_rows`], `StageVm::dot_row`; 6.7).
@@ -44,6 +49,7 @@ pub mod keys;
 pub mod line;
 pub mod queue;
 pub mod reach;
+pub mod recover;
 
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
 pub use answer::{Card, CardNote, Dialog, Layer, Sent};
@@ -51,6 +57,7 @@ pub use commit::{confirm_text, open_dialog};
 use keys::{FieldKind, LensKind, ObjectKind, Scope, StageAction, Stray, act};
 use neil_core::SessionId;
 use queue::{ItemKey, ItemKind};
+pub use recover::{LastStage, last_stage};
 use std::collections::BTreeMap;
 
 /// A hold lasts this long (§11): after an app-driven change of the stage and after a focus
@@ -271,6 +278,9 @@ pub struct Pane {
     pub tab: TermTab,
     /// Opened from terminal focus by `Ctrl+Shift+L` (§8.3).
     pub visit: bool,
+    /// The handled state (§6.5 rule 3): the act that `Esc` came back to. Answer keys are
+    /// off; the keys are `i`, `t` and `Down` ([`recover::mark_handled`]).
+    pub handled: Option<HandledAct>,
     pub input: PaneInput,
 }
 
@@ -285,6 +295,7 @@ impl Pane {
             evidence_page: 0,
             tab: TermTab::Agent,
             visit: false,
+            handled: None,
             input: PaneInput::default(),
         }
     }
@@ -346,13 +357,21 @@ pub struct HandledAct {
 /// A housekeeping act `Ctrl+Z` can take back (§6.5 rule 4): snooze, pin, mute, archive,
 /// the hand-off, a note. An answer is none. Taking it back emits the opposite command
 /// (overlay edit off, `Cmd::Unarchive`), removes an opened item from
-/// `StageData::opened`, and puts `stage` back.
+/// `StageData::opened`, and puts `stage` back ([`recover::undo`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HousekeepingAct {
     pub key: ItemKey,
+    /// The other items of one bulk act on marked rows (phase 10): one entry, one step.
+    pub more: Vec<ItemKey>,
     pub act: ActKind,
     /// The stage before the act.
     pub stage: StageSnapshot,
+    /// `Noted`: the note before the act, which `Ctrl+Z` writes again. In memory only;
+    /// Handled never holds it.
+    pub note: Option<String>,
+    /// `Snoozed` on an item that was snoozed already: until when (unix s). `Ctrl+Z` puts
+    /// that snooze back, not none.
+    pub snoozed_until: Option<i64>,
 }
 
 /// The notice (§6.5 rule 2, §11): one line that stays until the next act, never for a
@@ -473,6 +492,8 @@ pub struct StageVm {
     /// The drafts of the dialogs (§9.7: `Esc` closes a dialog, "the draft is kept"). In
     /// memory only; a dialog that committed has none.
     pub drafts: Vec<(Dialog, LineEdit)>,
+    /// `ui.last_stage` as the prefs loaded it (§2.2): what [`start`] restores, once.
+    pub last_stage: Option<LastStage>,
 }
 
 impl StageVm {
@@ -564,12 +585,15 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
         st.stage_vm.hold_restarts = false;
     }
     answer::forget_left(st, ctx);
+    recover::still_handled(st, ctx);
     if matches!(ev, Input::Click(_)) {
-        // The pointer is the person: a layer closes, and a hand-off is over (F2).
+        // The pointer is the person: a layer closes, a hand-off is over (F2), and the
+        // notice goes (§11: until the next act).
         if st.stage_vm.layer.is_some() {
             st.stage_vm.layer = None;
         }
         end_hand_off(st);
+        end_notice(st);
     }
     match ev {
         Input::Key {
@@ -604,7 +628,7 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             vec![]
         }
         Input::Delivered(id) => {
-            if answer::delivered(st, id) {
+            if answer::delivered(st, id, ctx) {
                 app_changed(st, now_ms);
             }
             vec![]
@@ -614,21 +638,57 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     }
 }
 
-/// §2.3 steps 3 and 4: with nothing on the stage, Triage on the queue's head; with an
-/// empty queue the stage stays empty (the all-clear stage, phase 6). Returns whether it
-/// put an item on the stage. The app calls it after a board read; [`event`] calls it too.
-/// Steps 1 and 2 (`ui.last_stage`) are phase 6.
+/// The start-up order (§2.3), with nothing on the stage:
+/// 1. Neil items exist: Triage on the first.
+/// 2. Else `ui.last_stage` can be restored (its item still waits, or a lens): the item on
+///    a stage of its kind, the lens over it.
+/// 3. Else the queue is not empty: Triage on its head.
+/// 4. Else the stage stays empty (the all-clear stage, task 6.5).
+///
+/// Returns whether it put something on the stage. The app calls it after a board read;
+/// [`event`] calls it too.
+///
+/// Readings: `ui.last_stage` is used once, by the first start that sees a queue with
+/// items in it (a lens needs no queue and is restored at once): before the first board
+/// read the queue is empty and says nothing about what waits. A Lens stage with no lens
+/// stored is no stage; its item comes back in Triage. Like every start it starts no hold
+/// (see [`event`]).
 pub fn start(st: &mut UiState) -> bool {
     if !st.stage_vm.panes.is_empty() {
         return false;
     }
-    let head = (st.stage.queue.items.iter()).find_map(|i| ObjectRef::of_item(&i.key));
-    let Some(head) = head else { return false };
-    let vm = &mut st.stage_vm;
-    vm.kind = StageKind::Triage;
-    vm.panes = vec![Pane::new(head, StageKind::Triage)];
-    vm.focus = 0;
-    true
+    let q = st.stage.queue.clone();
+    let waits = !q.items.is_empty();
+    let last = (st.stage_vm.last_stage)
+        .take_if(|l| waits || l.lens.is_some())
+        // Step 1 comes first, and uses the stored stage up.
+        .filter(|_| !q.items.iter().any(|i| i.kind == ItemKind::Neil));
+    let still_waits =
+        |k: &ItemKey| ObjectRef::of_item(k).filter(|o| q.items.iter().any(|i| o.is_item(&i.key)));
+    let (kind, item, lens) = match last {
+        Some(l) => match (l.item.as_ref().and_then(still_waits), l.lens) {
+            (None, None) => (StageKind::Triage, None, None),
+            (item, lens) => (l.kind, item, lens),
+        },
+        None => (StageKind::Triage, None, None),
+    };
+    // Steps 1 and 3: Neil items rank first (§3), so the head is the first of them.
+    let head = || (q.items.iter()).find_map(|i| ObjectRef::of_item(&i.key));
+    let object = item.or_else(|| lens.is_none().then(head).flatten());
+    if let Some(o) = object {
+        let kind = match kind {
+            StageKind::Focus => StageKind::Focus,
+            StageKind::Triage | StageKind::Lens => StageKind::Triage,
+        };
+        let vm = &mut st.stage_vm;
+        vm.kind = kind;
+        vm.panes = vec![Pane::new(o, kind)];
+        vm.focus = 0;
+    }
+    if let Some(l) = lens {
+        show(st, ObjectRef::Lens(l));
+    }
+    !st.stage_vm.panes.is_empty()
 }
 
 /// `Down` marks the queue item in the pane in focus as skipped (§3): it goes to the end of
@@ -695,6 +755,12 @@ pub fn back(st: &mut UiState, ctx: &ReduceCtx) -> bool {
     let Some(snap) = st.stage_vm.back.pop() else {
         return false;
     };
+    restore(st, snap, ctx);
+    true
+}
+
+/// The stage of a snapshot again ([`back`], [`recover::undo`]).
+fn restore(st: &mut UiState, snap: StageSnapshot, ctx: &ReduceCtx) {
     leave_terminal(st);
     let vm = &mut st.stage_vm;
     vm.kind = snap.kind;
@@ -707,7 +773,6 @@ pub fn back(st: &mut UiState, ctx: &ReduceCtx) -> bool {
         st.mode = Mode::Terminal { id };
         st.term_back = 0;
     }
-    true
 }
 
 /// The rows of the `.` list of the object in focus (§12.3), in the order drawn: every key
@@ -746,6 +811,13 @@ pub fn scope(st: &UiState, ctx: &ReduceCtx) -> Scope {
             kind: l.kind(),
             marks: false,
         },
+        // §6.5 rule 3: a handled item has `i` and `t` when Neil hosts it, else no key of
+        // its own; no answer key and no queue-order key either way.
+        o if p.handled.is_some() => Scope::Object(match live_kind(st, o, ctx) {
+            ObjectKind::Handled => ObjectKind::Handled,
+            k if k.is_watched() || k == ObjectKind::RunLocally => ObjectKind::Handled,
+            _ => ObjectKind::HandledHosted,
+        }),
         o if p.visit => Scope::Visit(object_kind(st, o, ctx)),
         o => Scope::Object(object_kind(st, o, ctx)),
     }
@@ -831,6 +903,11 @@ fn key(
         drop_key(st, class, now_ms);
         return vec![];
     }
+    // §11: the notice stays until the next act. A repeat event is no new key-down; it
+    // is an act only where the registry lets it act (F5: a held `Down`).
+    if !repeat || scope.resolve(chord).is_some_and(StageAction::repeats) {
+        end_notice(st);
+    }
     let k = Press {
         chord,
         typed,
@@ -873,13 +950,18 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
         return vec![];
     }
     if *action == act::NEXT_ITEM {
-        skip(st);
+        // §6.5 rule 3: `Down` on a handled item goes back to the queue; it skips nothing.
+        if st.stage_vm.pane().is_none_or(|p| p.handled.is_none()) {
+            skip(st);
+        }
         next(st);
     } else if *action == act::BACK {
         // `Esc` clears a selection first; with none it goes back (§6.2).
         if k.sel.is_none() {
             esc(st, ctx);
         }
+    } else if *action == act::UNDO {
+        return recover::undo(st, ctx);
     } else if let Some(lens) = LensId::of_action(action) {
         open(st, ObjectRef::Lens(lens));
     } else if let Some(layer) = Layer::opened_by(action) {
@@ -901,7 +983,10 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
             return;
         }
     }
-    back(st, ctx);
+    // §6.5 rule 3: the way back to an answered item shows it in the handled state.
+    if back(st, ctx) {
+        recover::mark_handled(st, ctx);
+    }
 }
 
 /// A key while a [`Layer`] has the keyboard (a dialog reads its own keys first,
@@ -945,6 +1030,13 @@ fn note_event(st: &mut UiState, class: PrevEvent) {
     if let Some(p) = st.stage_vm.pane_mut() {
         p.input.selection = None;
         p.input.prev = class;
+    }
+}
+
+/// The next act of the person ends the notice (§11). Written only when there is one.
+fn end_notice(st: &mut UiState) {
+    if st.stage_vm.notice.is_some() {
+        st.stage_vm.notice = None;
     }
 }
 

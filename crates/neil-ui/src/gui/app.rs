@@ -562,6 +562,10 @@ fn Main() -> Element {
         };
         if let Some(dir) = h.prefs_dir.as_deref() {
             crate::prefs::load(dir).apply(&mut st);
+            // `ui.handled` and `ui.last_stage`: the stage layout only.
+            if st.layout == crate::model::LayoutKind::Stage {
+                crate::prefs::load_stage(dir).apply(&mut st);
+            }
             st.recent_repos = crate::recents::load(dir);
         }
         // Setup info and safe mode (onboarding), when the shell supplies them.
@@ -664,6 +668,7 @@ fn Main() -> Element {
             let mut jumped_left = 0u32;
             let mut jump_seen = 0u64;
             let mut prefs_saved = crate::prefs::Prefs::of(&ui.peek());
+            let mut stage_saved = crate::prefs::StagePrefs::of(&ui.peek());
             let mut recents_saved = ui.peek().recent_repos.clone();
             let (mut typed_seen, mut typed_at) = (String::new(), std::time::Instant::now());
             let mut last_tick = std::time::Instant::now();
@@ -823,6 +828,20 @@ fn Main() -> Element {
                         h.rt.spawn_blocking(move || {
                             if let Err(e) = crate::prefs::save(&dir, now) {
                                 eprintln!("neil: view preferences not saved ({:?})", e.kind());
+                            }
+                        });
+                    }
+                    // `ui.handled` and `ui.last_stage` (stage layout only): the same way,
+                    // on a change, so the file holds the last stage when Neil exits.
+                    let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
+                    let now = stage
+                        .then(|| crate::prefs::stage_changed(&mut stage_saved, &ui.peek()))
+                        .flatten();
+                    if let Some(now) = now {
+                        let dir = dir.to_path_buf();
+                        h.rt.spawn_blocking(move || {
+                            if let Err(e) = crate::prefs::save_stage(&dir, &now) {
+                                eprintln!("neil: stage state not saved ({:?})", e.kind());
                             }
                         });
                     }

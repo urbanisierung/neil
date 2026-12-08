@@ -12,8 +12,19 @@
 //! layout is byte for byte what it was, and a file without the key loads as before.
 //! Classic's `auto_advance` is another preference and is not touched by it.
 //!
+//! The stage layout also keeps `ui.handled` and `ui.last_stage` (stage-spec §2.2), in a
+//! file of their own ([`STAGE_FILE`], [`StagePrefs`]): item keys, fixed words and times,
+//! never a title or any text of a question, an answer or a message. The classic layout
+//! neither reads nor writes that file.
+//!
 //! Loading never fails: a missing, oversized, non-regular or malformed file means defaults.
-use crate::{model::UiState, stage::Advance};
+use crate::{
+    model::UiState,
+    stage::{
+        ActKind, Advance, AnswerKey, HANDLED_MAX, HandledAct, LastStage, LensId, StageKind,
+        queue::{ItemKey, ItemKind},
+    },
+};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -197,27 +208,32 @@ pub fn path(dir: &Path) -> PathBuf {
 
 /// The temp file of this process (unique per process, same dir as the file).
 pub fn tmp_path(dir: &Path) -> PathBuf {
-    dir.join(format!("{FILE}.{}.tmp", std::process::id()))
+    tmp_of(dir, FILE)
+}
+
+fn tmp_of(dir: &Path, file: &str) -> PathBuf {
+    dir.join(format!("{file}.{}.tmp", std::process::id()))
 }
 
 /// Preferences from `dir`, or the defaults for anything unexpected. Never panics, reads at
 /// most [`MAX_BYTES`] + 1 bytes of a regular file.
 pub fn load(dir: &Path) -> Prefs {
-    let read = || -> Option<String> {
-        let p = path(dir);
-        let meta = std::fs::symlink_metadata(&p).ok()?;
-        if !meta.is_file() || meta.len() > MAX_BYTES {
-            return None;
-        }
-        let mut buf = String::new();
-        std::fs::File::open(&p)
-            .ok()?
-            .take(MAX_BYTES + 1)
-            .read_to_string(&mut buf)
-            .ok()?;
-        Some(buf)
-    };
-    read().and_then(|s| Prefs::parse(&s)).unwrap_or_default()
+    (read(&path(dir), MAX_BYTES).and_then(|s| Prefs::parse(&s))).unwrap_or_default()
+}
+
+/// The text of a regular file of at most `max` bytes; anything else is `None`.
+fn read(p: &Path, max: u64) -> Option<String> {
+    let meta = std::fs::symlink_metadata(p).ok()?;
+    if !meta.is_file() || meta.len() > max {
+        return None;
+    }
+    let mut buf = String::new();
+    std::fs::File::open(p)
+        .ok()?
+        .take(max + 1)
+        .read_to_string(&mut buf)
+        .ok()?;
+    Some(buf)
 }
 
 /// Write the file atomically (temp file in the same dir, then rename). The dir is not
@@ -227,7 +243,12 @@ pub fn load(dir: &Path) -> Prefs {
 /// (the link itself, not its target) and the file is then created with `create_new`
 /// (`O_CREAT | O_EXCL`, which refuses an existing name, symlinks included), mode 0600.
 pub fn save(dir: &Path, p: Prefs) -> std::io::Result<()> {
-    let tmp = tmp_path(dir);
+    write(dir, FILE, &p.to_toml())
+}
+
+/// The atomic write of [`save`], for one of the two files.
+fn write(dir: &Path, file: &str, text: &str) -> std::io::Result<()> {
+    let tmp = tmp_of(dir, file);
     let _ = std::fs::remove_file(&tmp);
     let res = (|| {
         let mut opts = std::fs::OpenOptions::new();
@@ -238,9 +259,9 @@ pub fn save(dir: &Path, p: Prefs) -> std::io::Result<()> {
             opts.mode(0o600);
         }
         let mut f = opts.open(&tmp)?;
-        f.write_all(p.to_toml().as_bytes())?;
+        f.write_all(text.as_bytes())?;
         f.sync_all()?;
-        std::fs::rename(&tmp, path(dir))
+        std::fs::rename(&tmp, dir.join(file))
     })();
     if res.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -266,9 +287,396 @@ pub fn save_if_changed(dir: &Path, last: &mut Prefs, now: Prefs) -> Option<std::
     changed(last, now).then(|| save(dir, now))
 }
 
+// ---------------------------------------------------------------------------------------
+// The stage layout: `ui.handled` and `ui.last_stage`
+// ---------------------------------------------------------------------------------------
+
+pub const STAGE_FILE: &str = "ui-stage.toml";
+/// 20 acts of at most ~180 bytes and three short lines; anything larger is not ours.
+pub const STAGE_MAX_BYTES: u64 = 8192;
+/// An item id longer than this is not written.
+const ID_MAX: usize = 128;
+
+/// `ui.handled` and `ui.last_stage` (stage-spec §2.2). The whole file is fixed words,
+/// item ids and unix times:
+///
+/// ```text
+/// stage = "triage"
+/// item = "ask 4f2a…"
+/// lens = "queue"
+/// handled = "ask 4f2a… answered:y 1765200000"
+/// ```
+///
+/// `handled` is one line per act, the newest first, at most [`HANDLED_MAX`]. An id is
+/// written only when it is made of letters, digits and `- _ . : / # @`, so no line can
+/// hold text from a session; an act or an item with another id is left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StagePrefs {
+    pub handled: Vec<HandledAct>,
+    pub last_stage: Option<LastStage>,
+}
+
+fn id_ok(id: &str) -> bool {
+    let ok = |c: char| c.is_ascii_alphanumeric() || "-_.:/#@".contains(c);
+    !id.is_empty() && id.len() <= ID_MAX && id.chars().all(ok)
+}
+
+const ITEM_KINDS: [(ItemKind, &str); 6] = [
+    (ItemKind::Neil, "neil"),
+    (ItemKind::Ask, "ask"),
+    (ItemKind::Stuck, "stuck"),
+    (ItemKind::Pr, "pr"),
+    (ItemKind::Run, "run"),
+    (ItemKind::Config, "config"),
+];
+const STAGE_KINDS: [(StageKind, &str); 3] = [
+    (StageKind::Triage, "triage"),
+    (StageKind::Focus, "focus"),
+    (StageKind::Lens, "lens"),
+];
+const LENSES: [(LensId, &str); 8] = [
+    (LensId::Queue, "queue"),
+    (LensId::Sessions, "sessions"),
+    (LensId::PullRequests, "prs"),
+    (LensId::Workflows, "workflows"),
+    (LensId::Feed, "feed"),
+    (LensId::Ledger, "ledger"),
+    (LensId::Diary, "diary"),
+    (LensId::Settings, "settings"),
+];
+
+fn word<T: PartialEq + Copy>(table: &[(T, &'static str)], v: T) -> &'static str {
+    table.iter().find(|(t, _)| *t == v).map_or("", |(_, w)| w)
+}
+
+fn of_word<T: Copy>(table: &[(T, &'static str)], w: &str) -> Option<T> {
+    table.iter().find(|(_, x)| *x == w).map(|(t, _)| *t)
+}
+
+fn act_word(a: ActKind) -> String {
+    match a {
+        ActKind::Answered(AnswerKey::Yes) => "answered:y".into(),
+        ActKind::Answered(AnswerKey::No) => "answered:n".into(),
+        ActKind::Answered(AnswerKey::Option(n)) => format!("answered:{n}"),
+        ActKind::Replied => "replied".into(),
+        ActKind::Opened => "opened".into(),
+        ActKind::Snoozed => "snoozed".into(),
+        ActKind::Pinned => "pinned".into(),
+        ActKind::Muted => "muted".into(),
+        ActKind::Archived => "archived".into(),
+        ActKind::Noted => "noted".into(),
+    }
+}
+
+fn act_of(w: &str) -> Option<ActKind> {
+    Some(match w {
+        "answered:y" => ActKind::Answered(AnswerKey::Yes),
+        "answered:n" => ActKind::Answered(AnswerKey::No),
+        "replied" => ActKind::Replied,
+        "opened" => ActKind::Opened,
+        "snoozed" => ActKind::Snoozed,
+        "pinned" => ActKind::Pinned,
+        "muted" => ActKind::Muted,
+        "archived" => ActKind::Archived,
+        "noted" => ActKind::Noted,
+        w => {
+            let n = w.strip_prefix("answered:")?;
+            let digit = n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9');
+            ActKind::Answered(AnswerKey::Option(digit.then(|| n.parse().ok())??))
+        }
+    })
+}
+
+fn key_text(k: &ItemKey) -> String {
+    format!("{} {}", word(&ITEM_KINDS, k.kind), k.id)
+}
+
+fn key_of(kind: &str, id: &str) -> Option<ItemKey> {
+    id_ok(id).then_some(ItemKey::new(of_word(&ITEM_KINDS, kind)?, id))
+}
+
+impl StagePrefs {
+    pub fn of(st: &UiState) -> Self {
+        StagePrefs {
+            handled: st.stage_vm.handled.clone(),
+            last_stage: crate::stage::last_stage(st),
+        }
+    }
+
+    /// Whether the state holds what `self` holds: nothing to write.
+    pub fn is(&self, st: &UiState) -> bool {
+        self.handled == st.stage_vm.handled && self.last_stage == crate::stage::last_stage(st)
+    }
+
+    /// At the start, before anything is on the stage: Handled as it was, and the stage
+    /// that `stage::start` restores.
+    pub fn apply(self, st: &mut UiState) {
+        st.stage_vm.handled = self.handled;
+        st.stage_vm.last_stage = self.last_stage;
+    }
+
+    pub fn to_toml(&self) -> String {
+        let mut s = String::new();
+        if let Some(l) = &self.last_stage {
+            s.push_str(&format!("stage = \"{}\"\n", word(&STAGE_KINDS, l.kind)));
+            if let Some(k) = l.item.as_ref().filter(|k| id_ok(&k.id)) {
+                s.push_str(&format!("item = \"{}\"\n", key_text(k)));
+            }
+            if let Some(lens) = l.lens {
+                s.push_str(&format!("lens = \"{}\"\n", word(&LENSES, lens)));
+            }
+        }
+        let acts = self
+            .handled
+            .iter()
+            .filter(|h| id_ok(&h.key.id) && h.at >= 0);
+        for h in acts.take(HANDLED_MAX) {
+            let (key, act) = (key_text(&h.key), act_word(h.act));
+            s.push_str(&format!("handled = \"{key} {act} {}\"\n", h.at));
+        }
+        s
+    }
+
+    /// Strict, like [`Prefs::parse`]: every line is one of the four keys with a value made
+    /// of the known words, a valid id and a time. Anything else: `None` (→ defaults).
+    pub fn parse(s: &str) -> Option<Self> {
+        if s.len() as u64 > STAGE_MAX_BYTES {
+            return None;
+        }
+        let mut p = Self::default();
+        let (mut kind, mut item, mut lens) = (None, None, None);
+        for line in s.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (k, v) = line.split_once('=')?;
+            let v = v.trim().strip_prefix('"')?.strip_suffix('"')?;
+            let parts: Vec<&str> = v.split(' ').collect();
+            let once = |seen: bool| (!seen).then_some(());
+            match (k.trim(), &parts[..]) {
+                ("stage", [w]) => {
+                    once(kind.is_some())?;
+                    kind = Some(of_word(&STAGE_KINDS, w)?);
+                }
+                ("item", [k, id]) => {
+                    once(item.is_some())?;
+                    item = Some(key_of(k, id)?);
+                }
+                ("lens", [w]) => {
+                    once(lens.is_some())?;
+                    lens = Some(of_word(&LENSES, w)?);
+                }
+                ("handled", [k, id, act, at]) if p.handled.len() < HANDLED_MAX => {
+                    if at.is_empty() || !at.bytes().all(|b| b.is_ascii_digit()) {
+                        return None;
+                    }
+                    p.handled.push(HandledAct {
+                        key: key_of(k, id)?,
+                        act: act_of(act)?,
+                        at: at.parse().ok()?,
+                    });
+                }
+                _ => return None,
+            }
+        }
+        p.last_stage = match kind {
+            Some(kind) => Some(LastStage { kind, item, lens }),
+            // An item or a lens of no stage is not ours.
+            None if item.is_some() || lens.is_some() => return None,
+            None => None,
+        };
+        Some(p)
+    }
+}
+
+/// `ui.handled` and `ui.last_stage` from `dir`, or nothing for anything unexpected.
+pub fn load_stage(dir: &Path) -> StagePrefs {
+    (read(&dir.join(STAGE_FILE), STAGE_MAX_BYTES).and_then(|s| StagePrefs::parse(&s)))
+        .unwrap_or_default()
+}
+
+/// Writes [`STAGE_FILE`] as [`save`] writes its file. It has an `fsync`: the caller runs it
+/// off the UI thread.
+pub fn save_stage(dir: &Path, p: &StagePrefs) -> std::io::Result<()> {
+    write(dir, STAGE_FILE, &p.to_toml())
+}
+
+/// Bookkeeping for the shell's tick, like [`changed`]: what to write when the state
+/// differs from what was last handed to a save. `last` moves on, so each change is
+/// written once. Nothing is cloned while nothing changed.
+pub fn stage_changed(last: &mut StagePrefs, st: &UiState) -> Option<StagePrefs> {
+    if last.is(st) {
+        return None;
+    }
+    *last = StagePrefs::of(st);
+    Some(last.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn act(kind: ItemKind, id: &str, act: ActKind, at: i64) -> HandledAct {
+        HandledAct {
+            key: ItemKey::new(kind, id),
+            act,
+            at,
+        }
+    }
+
+    /// `ui.handled` and `ui.last_stage` (stage-spec §2.2): what is written is read back,
+    /// the file holds fixed words, ids and times only, and a file that is not ours loads
+    /// as nothing.
+    #[test]
+    fn stage_prefs_round_trip_and_hold_no_text() {
+        let all = [
+            ActKind::Answered(AnswerKey::Yes),
+            ActKind::Answered(AnswerKey::No),
+            ActKind::Answered(AnswerKey::Option(7)),
+            ActKind::Replied,
+            ActKind::Opened,
+            ActKind::Snoozed,
+            ActKind::Pinned,
+            ActKind::Muted,
+            ActKind::Archived,
+            ActKind::Noted,
+        ];
+        let handled: Vec<_> = (all.iter().zip(ITEM_KINDS).enumerate())
+            .map(|(i, (a, (k, _)))| act(k, &format!("id-{i}"), *a, 1_765_200_000 - i as i64))
+            .chain(all.iter().map(|a| act(ItemKind::Ask, "acme/api#12", *a, 5)))
+            .collect();
+        for last_stage in [
+            None,
+            Some(LastStage {
+                kind: StageKind::Triage,
+                item: Some(ItemKey::new(ItemKind::Ask, "s1")),
+                lens: None,
+            }),
+            Some(LastStage {
+                kind: StageKind::Focus,
+                item: Some(ItemKey::new(ItemKind::Pr, "acme/api#12")),
+                lens: Some(LensId::PullRequests),
+            }),
+            Some(LastStage {
+                kind: StageKind::Lens,
+                item: None,
+                lens: Some(LensId::Settings),
+            }),
+        ] {
+            let p = StagePrefs {
+                handled: handled.clone(),
+                last_stage,
+            };
+            let text = p.to_toml();
+            assert!((text.len() as u64) < STAGE_MAX_BYTES);
+            assert_eq!(StagePrefs::parse(&text), Some(p), "{text}");
+        }
+        for (lens, w) in LENSES {
+            assert_eq!(of_word(&LENSES, w), Some(lens));
+        }
+        assert_eq!(
+            StagePrefs::default().to_toml(),
+            "",
+            "nothing to keep, no line"
+        );
+        assert_eq!(StagePrefs::parse(""), Some(StagePrefs::default()));
+
+        // An id that could be text is never written; more than 20 acts are not either.
+        let odd = [
+            "what is the answer?",
+            "a\"b",
+            "",
+            "é",
+            &"x".repeat(ID_MAX + 1),
+        ];
+        let mut p = StagePrefs {
+            handled: odd
+                .iter()
+                .map(|id| act(ItemKind::Ask, id, ActKind::Muted, 1))
+                .collect(),
+            last_stage: Some(LastStage {
+                kind: StageKind::Triage,
+                item: Some(ItemKey::new(ItemKind::Ask, "two words")),
+                lens: None,
+            }),
+        };
+        assert_eq!(p.to_toml(), "stage = \"triage\"\n");
+        p.handled = (0..HANDLED_MAX as i64 + 5)
+            .map(|i| act(ItemKind::Ask, "s", ActKind::Pinned, 100 - i))
+            .collect();
+        let back = StagePrefs::parse(&p.to_toml()).unwrap();
+        assert_eq!(back.handled, p.handled[..HANDLED_MAX], "the newest 20");
+
+        for bad in [
+            "stage = \"board\"\n",
+            "stage = triage\n",
+            "stage = \"triage\"\nstage = \"focus\"\n",
+            "item = \"ask s1\"\n",
+            "lens = \"queue\"\n",
+            "stage = \"triage\"\nitem = \"ask two words\"\n",
+            "stage = \"triage\"\nitem = \"task s1\"\n",
+            "handled = \"ask s1 answered:0 5\"\n",
+            "handled = \"ask s1 answered:12 5\"\n",
+            "handled = \"ask s1 answered:yes 5\"\n",
+            "handled = \"ask s1 muted -5\"\n",
+            "handled = \"ask s1 muted\"\n",
+            "handled = \"ask s1 muted 5 Will you ship it?\"\n",
+            "title = \"Fix the retry loop\"\n",
+            "theme = \"light\"\n",
+        ] {
+            assert_eq!(StagePrefs::parse(bad), None, "{bad:?}");
+        }
+        let line = "handled = \"ask s1 muted 5\"\n";
+        assert_eq!(StagePrefs::parse(&line.repeat(HANDLED_MAX + 1)), None);
+    }
+
+    /// The file: its own name beside the view preferences, written whole, loaded as
+    /// nothing when it is missing or not ours; the view preferences are not touched.
+    #[test]
+    fn stage_prefs_file_is_its_own() {
+        let d = std::env::temp_dir().join(format!("neil-stage-prefs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(load_stage(&d), StagePrefs::default(), "missing file");
+        let p = StagePrefs {
+            handled: vec![act(ItemKind::Ask, "s1", ActKind::Opened, 7)],
+            last_stage: Some(LastStage {
+                kind: StageKind::Triage,
+                item: Some(ItemKey::new(ItemKind::Stuck, "s2")),
+                lens: Some(LensId::Queue),
+            }),
+        };
+        save_stage(&d, &p).unwrap();
+        assert_eq!(load_stage(&d), p);
+        let names: Vec<_> = (std::fs::read_dir(&d).unwrap())
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [STAGE_FILE],
+            "one file, no temp file, no ui-prefs.toml"
+        );
+        assert_eq!(load(&d), Prefs::default());
+        std::fs::write(d.join(STAGE_FILE), "x".repeat(STAGE_MAX_BYTES as usize + 1)).unwrap();
+        assert_eq!(load_stage(&d), StagePrefs::default(), "oversized");
+        std::fs::write(d.join(STAGE_FILE), "stage = 1\n").unwrap();
+        assert_eq!(load_stage(&d), StagePrefs::default(), "malformed");
+        assert!(save_stage(&d.join("nope"), &p).is_err());
+
+        // The tick's bookkeeping: one write per change.
+        let mut st = UiState::default();
+        let mut last = StagePrefs::of(&st);
+        assert_eq!(stage_changed(&mut last, &st), None);
+        p.clone().apply(&mut st);
+        assert_eq!(
+            stage_changed(&mut last, &st),
+            Some(p),
+            "the stored stage is kept"
+        );
+        assert_eq!(stage_changed(&mut last, &st), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     /// `ui.advance`: a file without the key loads as before, the default writes no line,
     /// and classic's `auto_advance` is a separate preference.
