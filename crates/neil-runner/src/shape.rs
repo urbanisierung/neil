@@ -368,6 +368,17 @@ pub enum Shape {
     },
     /// The signed-in `gh` user (`gh api user`, JSON body only). Read-only.
     GhApiUser,
+    /// What the pull-request pane of the stage shows: the description, files, discussion,
+    /// commits and the latest reviews (`gh pr view --json`, fixed fields). Read-only.
+    GhPrDetail {
+        repo: RepoSlug,
+        number: u64,
+    },
+    /// The diff of a PR (`gh pr diff`), plain text. Read-only.
+    GhPrDiff {
+        repo: RepoSlug,
+        number: u64,
+    },
     /// An approving review, pinned to the head commit Neil checked (`commit_id`). The only
     /// review shape: no body, no other event. Never automatic: only on a confirmed request.
     GhPrApprove {
@@ -389,6 +400,9 @@ pub const SEARCH_PRS_FIELDS: &str = "number,repository,title,url,author,state,is
 
 /// Fields requested by `GhPrView`. Fixed; never config-driven.
 pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,mergeStateStatus,author,assignees,headRefOid,comments,title,additions,deletions,headRefName";
+
+/// Fields requested by `GhPrDetail`. Fixed; never config-driven.
+pub const PR_DETAIL_FIELDS: &str = "headRefOid,body,files,comments,commits,latestReviews";
 
 /// Fields requested by `GhPrListLabeled`. Fixed; never config-driven.
 pub const WATCH_LIST_FIELDS: &str = "number,title,url,author,assignees,isDraft,headRefOid,updatedAt,mergeable,mergeStateStatus,reviewDecision,state";
@@ -440,6 +454,8 @@ impl Shape {
         "gh_pr_reviews",
         "gh_api_user",
         "gh_pr_approve",
+        "gh_pr_detail",
+        "gh_pr_diff",
     ];
     pub const WRITE_NAMES: &'static [&'static str] = &[
         "gh_pr_comment",
@@ -473,6 +489,8 @@ impl Shape {
             Shape::GhPrReviews { .. } => "gh_pr_reviews",
             Shape::GhApiUser => "gh_api_user",
             Shape::GhPrApprove { .. } => "gh_pr_approve",
+            Shape::GhPrDetail { .. } => "gh_pr_detail",
+            Shape::GhPrDiff { .. } => "gh_pr_diff",
         }
     }
 
@@ -500,6 +518,8 @@ impl Shape {
             | Shape::GhPrThreads { repo, number }
             | Shape::GhPrChecksRequired { repo, number }
             | Shape::GhPrReviews { repo, number }
+            | Shape::GhPrDetail { repo, number }
+            | Shape::GhPrDiff { repo, number }
             | Shape::GhPrApprove { repo, number, .. }
             | Shape::GhPrComment { repo, number, .. }
             | Shape::GhPrReviewRequest { repo, number, .. }
@@ -726,6 +746,14 @@ impl Shape {
                 ),
                 None,
             ),
+            Shape::GhPrDetail { repo, number } => (
+                "gh",
+                gh_pr("view", repo, *number, &["--json", PR_DETAIL_FIELDS]),
+                None,
+            ),
+            Shape::GhPrDiff { repo, number } => {
+                ("gh", gh_pr("diff", repo, *number, &["--color=never"]), None)
+            }
             Shape::GhApiUser => ("gh", vec!["api".into(), "user".into()], None),
             Shape::GhPrApprove { repo, number, head } => (
                 "gh",

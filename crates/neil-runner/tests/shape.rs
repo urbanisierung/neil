@@ -99,6 +99,14 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             number: 7,
         },
         Shape::GhApiUser,
+        Shape::GhPrDetail {
+            repo: r.clone(),
+            number: 7,
+        },
+        Shape::GhPrDiff {
+            repo: r.clone(),
+            number: 7,
+        },
         Shape::GhPrApprove {
             repo: r.clone(),
             number: 7,
@@ -131,6 +139,8 @@ fn _exhaustive(x: &Shape) {
         | Shape::GhPrChecksRequired { .. }
         | Shape::GhPrReviews { .. }
         | Shape::GhApiUser
+        | Shape::GhPrDetail { .. }
+        | Shape::GhPrDiff { .. }
         | Shape::GhPrApprove { .. } => {}
     }
 }
@@ -141,7 +151,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 22);
+    assert_eq!(Shape::NAMES.len(), 24);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -986,4 +996,38 @@ fn pr_task_shapes_are_read_only_and_pass_the_deny_scan() {
             .validate()
             .is_err()
     );
+}
+
+/// The two read-only shapes of the stage's pull-request pane (stage-spec §6.3): fixed
+/// fields, no write, nothing the deny-scan refuses.
+#[test]
+fn pr_pane_shapes_are_read_only() {
+    let r = repo();
+    let detail = Shape::GhPrDetail {
+        repo: r.clone(),
+        number: 7,
+    };
+    let diff = Shape::GhPrDiff { repo: r, number: 7 };
+    assert_eq!(
+        detail.render().argv(),
+        s(&[
+            "pr",
+            "view",
+            "7",
+            "-R",
+            "acme/api",
+            "--json",
+            neil_runner::shape::PR_DETAIL_FIELDS
+        ])
+        .as_slice()
+    );
+    assert_eq!(
+        diff.render().argv(),
+        s(&["pr", "diff", "7", "-R", "acme/api", "--color=never"]).as_slice()
+    );
+    for sh in [&detail, &diff] {
+        assert!(!sh.is_write(), "{}", sh.name());
+        deny_scan(&sh.render()).unwrap();
+        assert_eq!(sh.pr().map(|p| p.number), Some(7));
+    }
 }

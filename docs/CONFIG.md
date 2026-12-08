@@ -35,7 +35,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[rail]` | `relevance` (default true), `recent_mins` (default 120, 0–10080), `pinned_active` (default true), `muted_active` (default false), `group_by` (`repo` default, or `status`). The session rail lists an ACTIVE section first: sessions that need you, are stuck, are ready, are running, changed within `recent_mins`, or are pinned. Everything else sits in collapsed groups with counts, by repo or (`group_by = "status"`) by status: Idle, Done, Stale, Archived, Muted; each group's open state is remembered per mode. The sidebar header and the palette switch the mode without restart and remember the choice. `relevance = false` restores the older rail with open groups. See [design/sidebar-relevance.md](design/sidebar-relevance.md). User config only |
 | `[keys]` | `go_modifier` (`alt` default, `super`, `super!`): the modifier of the go chords (`Alt+G`, `Alt+V`, …) on Linux. `super` reads them with Super, for window managers that take `Alt` (i3, sway with `Mod1`); on GNOME, KDE, Cinnamon, COSMIC, Hyprland, Budgie and Unity (read from `XDG_CURRENT_DESKTOP`) the desktop takes Super chords itself, so Neil keeps `Alt` and says so once per start. `super!` uses Super without that check. Windows and macOS always use `Alt` / Option. A chord in `[[bind]]` may name `super` or `cmd` (the same key) as a modifier. User config only |
 | `[shell]` | `history` (default true): record the commands typed in a session's shell terminals (bash, zsh, fish; commands only, redacted, local database). See [design/session-terminals-eval.md](design/session-terminals-eval.md). User config only |
-| `[notify]` | `enabled`, `only_when_unfocused`, `dedupe_secs`, `max_per_minute`, `urgency`, `sound`, `sound_name`, `sound_file`, `[notify.quiet]` `start end utc_offset_minutes allow_critical`, `[notify.kinds.<kind>]` `enabled sound sound_name sound_file urgency`, `[notify.rules]` rule → kind; see NOTIFICATIONS.md |
+| `[notify]` | `enabled`, `only_when_unfocused`, `dedupe_secs`, `max_per_minute`, `urgency`, `sound`, `sound_name`, `sound_file`, `[notify.quiet]` `start end utc_offset_minutes allow_critical`, `[notify.kinds.<kind>]` `enabled sound sound_name sound_file urgency`, `[notify.rules]` rule → kind, `mute_repos`, `mute_sessions`; see NOTIFICATIONS.md |
 
 **Changes while Neil runs.** The files are watched. A change that touches only `[profiles]`,
 `[[repos]]`, `[[environments]]`, `[global]` (all but `data_dir`), `[notify]`, `[thresholds]`,
@@ -216,6 +216,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `notify.kinds.<kind>.sound_file` | A sound file of your own for this kind of event. | inherit |
 | `notify.kinds.<kind>.urgency` | How insistent notifications of this kind are. | inherit |
 | `notify.rules.<n>` | Which rule name raises which kind of notification. | built-in |
+| `notify.mute_repos` | Repositories (`owner/name`) whose sessions never raise a desktop notification. | none |
+| `notify.mute_sessions` | Session ids that never raise a desktop notification. | none |
 | `thresholds.watchdog_secs` | A session with no screen change for this long is marked stalled. | `900` |
 | `thresholds.context_warn_pct` | Warn when a session's context is this full. | `80` |
 | `thresholds.poll_secs` | How often Neil reads each session's screen. | `5` |
@@ -377,7 +379,7 @@ Read off the session's screen once per `poll_secs` tick, each reported once per 
 | `vt.decision` / `vt.decision_cleared` | a numbered or y/n prompt appears / leaves the screen | `line`, `kind`, `question` |
 | `vt.blocked` / `vt.blocked_cleared` | a first-run screen waits for you (theme, folder trust, login, "Press Enter to continue") / goes away | `kind` (`ThemePicker`, `TrustFolder`, `PressEnter`, `Login`), `summary` |
 | `vt.working` | a turn starts running (`esc to interrupt`), once per turn | |
-| `vt.idle` | the turn finished: the input box sat idle for two ticks after work was seen; a session idle like this is never reported as stalled | `turn_done` (the `✻ … for 3s` line, or null) |
+| `vt.idle` | the turn finished: the input box sat idle for 0.7 s after work was seen; a session idle like this is never reported as stalled | `turn_done` (the `✻ … for 3s` line, or null) |
 | `vt.activity` | the screen changed after a decision, block or stall | |
 | `vt.stall` / `vt.resumed` | no screen change for `watchdog_secs` while not idle, blocked or deciding / changed again | `secs` |
 | `vt.context_high` | context use crossed `context_warn_pct` | `pct` |

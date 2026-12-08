@@ -72,13 +72,17 @@ impl ToastBackend for HungToast {
 }
 
 fn orch(cfg: Config, bridges: Vec<Arc<dyn CommBridge>>) -> Arc<Orchestrator> {
+    orch_db(cfg, bridges, Db::open_in_memory().unwrap())
+}
+
+fn orch_db(cfg: Config, bridges: Vec<Arc<dyn CommBridge>>, db: Db) -> Arc<Orchestrator> {
     let gate = Gate::from_config(&cfg, &CEIL).unwrap();
     let rules = Arc::new(Rules::compile(&cfg).unwrap());
     let profile = neil_core::config::active_profile_name(&cfg, None, None).unwrap();
     Orchestrator::new(Deps {
         profile,
         cfg: Arc::new(cfg),
-        db: Db::open_in_memory().unwrap(),
+        db,
         bus: EventBus::new(64),
         backend: Arc::new(CloudCliBackend::new()),
         rules,
@@ -231,6 +235,39 @@ async fn a_flooding_session_does_not_stall_others_or_the_ui() {
     stop.cancel();
     let _ = tokio::time::timeout(Duration::from_secs(15), run).await;
     for id in [flood, echo] {
+        let _ = o.terminate(&id).await;
+    }
+}
+
+/// The tick and the quiet-edge prober run side by side: while one waits on a bridge that
+/// does not answer (up to `BRIDGE_TIMEOUT`, 10 s), the other still sees a new ask.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hung_notifier_does_not_hold_back_the_next_ask() {
+    let d = tempfile::tempdir().unwrap();
+    let remote = HungRemote::default();
+    let db = Db::open_in_memory().unwrap();
+    let o = orch_db(
+        cfg_bin(&bin(d.path())),
+        vec![Arc::new(remote.clone())],
+        db.clone(),
+    );
+    let stop = CancellationToken::new();
+    let run = tokio::spawn(o.clone().run(stop.clone()));
+    let first = o.spawn(req("ASK one")).await.unwrap();
+    wait_for("the hung notification", 20, || {
+        remote.0.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    let t = Instant::now();
+    let second = o.spawn(req("ASK two")).await.unwrap();
+    wait_for("the second ask beside a hung notifier", 7, || {
+        db.get_session(&second).is_ok_and(|r| r.state == "needs_me")
+    })
+    .await;
+    eprintln!("second ask seen beside a hung notifier: {:?}", t.elapsed());
+    stop.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(15), run).await;
+    for id in [first, second] {
         let _ = o.terminate(&id).await;
     }
 }

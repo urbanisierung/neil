@@ -463,11 +463,7 @@ fn entry_from(row: &Value) -> TranscriptEntry {
 pub fn clean_block(s: &str, max: usize) -> String {
     s.replace("\r\n", "\n")
         .chars()
-        .filter(|c| {
-            matches!(c, '\n' | '\t')
-                || !(c.is_control()
-                    || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}'))
-        })
+        .filter(|c| matches!(c, '\n' | '\t') || !(c.is_control() || crate::text::is_invisible(*c)))
         .take(max)
         .collect()
 }
@@ -544,6 +540,9 @@ pub fn clean_text(s: &str, max: usize) -> String {
     let mut out = String::new();
     let mut space = true;
     for c in s.chars() {
+        if crate::text::is_invisible(c) {
+            continue;
+        }
         let c = if c.is_control() || c.is_whitespace() {
             ' '
         } else {
@@ -648,6 +647,13 @@ pub fn parent_links(sessions: &[CloudSession]) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn service_text_has_no_invisible_characters() {
+        let evil = "ok\u{202E}evil\u{00AD}\u{061C}\u{180E}\u{E0041}\u{2066}!";
+        assert_eq!(clean_text(evil, 100), "okevil!");
+        assert_eq!(clean_block(evil, 100), "okevil!");
+    }
 
     const A: &str = "session_01AAAAAAAAAAAAAAAAAAAAAA";
     const B: &str = "session_01BBBBBBBBBBBBBBBBBBBBBB";

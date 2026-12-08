@@ -72,6 +72,23 @@ other name (for example `slack`) is not an error: the config loads, the name is 
   `Media.SoundPlayer` (Windows, `.wav` only). The path is passed as an argument or
   environment value, never through a shell. A missing player is ignored.
 
+## Mute a repository or a session
+
+```toml
+[notify]
+mute_repos = ["acme/legacy-api"]   # owner/name, case ignored
+mute_sessions = ["<session id>"]
+```
+
+- A session you mark as muted (the `mute` overlay mark) raises no desktop notification
+  either. The mark is stored, so it holds across restarts.
+- `neil_core::notify_rt::set_repo_muted(repo, on)` mutes a repository until restart (for
+  UI switches); the config key is the persistent form.
+- Mutes only silence the desktop notification. The session still shows as needing you in
+  the window, and dedupe, rate limit and quiet hours apply as before to everything else.
+- A new, different question from a session that already waits for you notifies again
+  (subject to `dedupe_secs`). That notification names the session only, not the question.
+
 ## Click → inbox
 
 Where the OS reports clicks (Linux notification servers with action support), clicking

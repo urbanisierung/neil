@@ -1,6 +1,7 @@
 use neil_core::config::Thresholds;
 use neil_orchestrator::watchdog::*;
 use neil_vt::{DecisionKind, DecisionPrompt, Probe};
+use std::time::Duration;
 
 fn th() -> Thresholds {
     Thresholds {
@@ -129,7 +130,7 @@ fn trust() -> ScreenState {
 #[test]
 fn blocked_screen_edges() {
     let s = WatchState::default();
-    let (s, e) = assess_screen(&s, &trust());
+    let (s, e) = assess_screen(&s, &trust(), Duration::ZERO);
     assert_eq!(
         e,
         vec![WatchEvent::Blocked(Blocked {
@@ -137,55 +138,100 @@ fn blocked_screen_edges() {
             summary: "Trust this folder? /w".into()
         })]
     );
-    let (s, e) = assess_screen(&s, &trust());
+    let (s, e) = assess_screen(&s, &trust(), Duration::ZERO);
     assert!(e.is_empty(), "no repeat while the same screen stays");
-    let (_, e) = assess_screen(&s, &scr(false, true));
+    let (_, e) = assess_screen(&s, &scr(false, true), Duration::ZERO);
     assert_eq!(e, vec![WatchEvent::BlockedCleared]);
 }
 
 #[test]
 fn blocked_screen_suppresses_stall() {
     let (s, _) = assess(&WatchState::default(), &p(1, false, None), 0, &th());
-    let (s, _) = assess_screen(&s, &trust());
+    let (s, _) = assess_screen(&s, &trust(), Duration::ZERO);
     let (_, e) = assess(&s, &p(1, false, None), 5000, &th());
     assert!(e.is_empty(), "{e:?}");
 }
 
 #[test]
-fn turn_done_after_two_idle_ticks_then_working_again() {
+fn turn_done_after_idle_duration_then_working_again() {
+    let at = Duration::from_millis;
     let s = WatchState::default();
     // idle before any turn ran (prompt not submitted yet): nothing
-    let (s, e) = assess_screen(&s, &scr(false, true));
+    let (s, e) = assess_screen(&s, &scr(false, true), at(0));
     assert!(e.is_empty());
-    let (s, e) = assess_screen(&s, &scr(true, false));
+    let (s, e) = assess_screen(&s, &scr(false, true), at(5000));
+    assert!(e.is_empty());
+    let (s, e) = assess_screen(&s, &scr(true, false), at(5100));
     assert_eq!(e, vec![WatchEvent::Working]);
-    let (s, e) = assess_screen(&s, &scr(true, false));
+    let (s, e) = assess_screen(&s, &scr(true, false), at(5200));
     assert!(e.is_empty(), "one working edge per turn");
-    let (s, e) = assess_screen(&s, &scr(false, true));
-    assert!(e.is_empty(), "idle must hold for two ticks");
-    // a flicker back to working before it settles restarts the count, no event
-    let (s, e) = assess_screen(&s, &scr(true, false));
+    let (s, e) = assess_screen(&s, &scr(false, true), at(6000));
+    assert!(e.is_empty(), "idle must hold for IDLE_AFTER");
+    // many reads close together do not make it idle sooner (reads are not evenly spaced)
+    let (s, e) = assess_screen(&s, &scr(false, true), at(6100));
     assert!(e.is_empty());
-    let (s, _) = assess_screen(&s, &scr(false, true));
-    let (s, e) = assess_screen(&s, &scr(false, true));
+    let (s, e) = assess_screen(&s, &scr(false, true), at(6000) + IDLE_AFTER - at(1));
+    assert!(e.is_empty());
+    // a flicker back to working before it settles restarts the wait, no event
+    let (s, e) = assess_screen(&s, &scr(true, false), at(6800));
+    assert!(e.is_empty());
+    let (s, e) = assess_screen(&s, &scr(false, true), at(7000));
+    assert!(e.is_empty());
+    let (s, e) = assess_screen(&s, &scr(false, true), at(7000) + IDLE_AFTER);
     assert_eq!(
         e,
         vec![WatchEvent::Idle {
             turn_done: Some("✻ Baked for 3s".into())
         }]
     );
-    let (s, e) = assess_screen(&s, &scr(false, true));
+    let (s, e) = assess_screen(&s, &scr(false, true), at(60_000));
     assert!(e.is_empty(), "no repeat");
-    let (_, e) = assess_screen(&s, &scr(true, false));
+    let (_, e) = assess_screen(&s, &scr(true, false), at(60_100));
     assert_eq!(e, vec![WatchEvent::Working]);
+}
+
+#[test]
+fn stall_hash_ignores_spinner_and_timer_rows_only() {
+    let screen = |spin: &str, body: &str| format!("⏺ {body}\n\n{spin}\n❯ \n  esc to interrupt\n");
+    let a = stall_hash(&screen(
+        "✻ Pondering… (3s · ↑ 1.2k tokens)",
+        "Reading files",
+    ));
+    let b = stall_hash(&screen(
+        "✶ Pondering… (904s · ↑ 9.9k tokens)",
+        "Reading files",
+    ));
+    assert_eq!(a, b, "only the spinner row moved");
+    let c = stall_hash(&screen("✶ Pondering… (904s)", "Editing files"));
+    assert_ne!(a, c, "real output");
+    // The finished-turn line is content, not a spinner.
+    assert_ne!(a, stall_hash(&screen("✻ Baked for 3s", "Reading files")));
+}
+
+#[test]
+fn spinner_only_changes_stall_but_whole_screen_fp_is_kept() {
+    let (s, _) = assess_at(
+        &WatchState::default(),
+        &p(1, false, None),
+        [7; 32],
+        0,
+        &th(),
+    );
+    let (s, e) = assess_at(&s, &p(2, false, None), [7; 32], 899, &th());
+    assert!(e.is_empty());
+    assert_eq!(s.fp, Some([2; 32]), "guards see every row");
+    let (s, e) = assess_at(&s, &p(3, false, None), [7; 32], 900, &th());
+    assert_eq!(e, vec![WatchEvent::Stall { secs: 900 }]);
+    let (_, e) = assess_at(&s, &p(4, false, None), [8; 32], 901, &th());
+    assert_eq!(e, vec![WatchEvent::Resumed]);
 }
 
 #[test]
 fn idle_after_a_finished_turn_never_stalls() {
     let (s, _) = assess(&WatchState::default(), &p(1, false, None), 0, &th());
-    let (s, _) = assess_screen(&s, &scr(true, false));
-    let (s, _) = assess_screen(&s, &scr(false, true));
-    let (s, e) = assess_screen(&s, &scr(false, true));
+    let (s, _) = assess_screen(&s, &scr(true, false), Duration::ZERO);
+    let (s, _) = assess_screen(&s, &scr(false, true), Duration::from_secs(1));
+    let (s, e) = assess_screen(&s, &scr(false, true), Duration::from_secs(2));
     assert!(matches!(e.as_slice(), [WatchEvent::Idle { .. }]));
     let (_, e) = assess(&s, &p(1, false, None), 100_000, &th());
     assert!(e.is_empty(), "{e:?}");
