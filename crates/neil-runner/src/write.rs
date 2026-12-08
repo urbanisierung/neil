@@ -139,8 +139,9 @@ impl<E: Exec> Runner<E> {
                 return self.approve_ready(pr, &v, head, me).await;
             }
             Precondition::NoCommentByMe { login, sha256 } => {
-                return Ok(Self::comment_by(&v, login, sha256)?
-                    .then(|| "comment already posted".into()));
+                return Ok(
+                    Self::comment_by(&v, login, sha256)?.then(|| "comment already posted".into())
+                );
             }
         };
         Ok((!ok).then(|| "precondition mismatch".into()))

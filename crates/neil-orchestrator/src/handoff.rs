@@ -204,7 +204,7 @@ fn is_format_char(c: char) -> bool {
 /// terminal engine; escape sequences are removed again anyway). Redacted, then cut to `max`
 /// bytes keeping the first and the last lines. Echo-off input never reaches the screen.
 pub fn capture(screen: &str, redactor: &Redactor, max: usize) -> Capture {
-    let text = redactor.redact(plain(screen).trim_matches('\n'));
+    let text = redactor.redact_screen(plain(screen).trim_matches('\n'));
     if text.len() <= max {
         return Capture { text, cut: false };
     }

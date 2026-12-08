@@ -75,7 +75,8 @@ pub fn parse_search(json: &str, role: &str, now: i64, red: &Redactor) -> Option<
                 }
                 let updated = OffsetDateTime::parse(&h.updated_at, &Rfc3339)
                     .map_or(now, OffsetDateTime::unix_timestamp);
-                let clean: String = h.title
+                let clean: String = h
+                    .title
                     .chars()
                     .filter(|c| !c.is_control() && !neil_core::text::is_invisible(*c))
                     .collect();

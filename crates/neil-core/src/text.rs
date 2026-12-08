@@ -43,7 +43,13 @@ mod tests {
         }
         // Named members of the set.
         for c in [
-            '\u{202E}', '\u{2066}', '\u{00AD}', '\u{061C}', '\u{180E}', '\u{200B}', '\u{FEFF}',
+            '\u{202E}',
+            '\u{2066}',
+            '\u{00AD}',
+            '\u{061C}',
+            '\u{180E}',
+            '\u{200B}',
+            '\u{FEFF}',
             '\u{E0041}',
         ] {
             assert_eq!(strip_invisible(&format!("a{c}b")), "ab");

@@ -463,10 +463,7 @@ fn entry_from(row: &Value) -> TranscriptEntry {
 pub fn clean_block(s: &str, max: usize) -> String {
     s.replace("\r\n", "\n")
         .chars()
-        .filter(|c| {
-            matches!(c, '\n' | '\t')
-                || !(c.is_control() || crate::text::is_invisible(*c))
-        })
+        .filter(|c| matches!(c, '\n' | '\t') || !(c.is_control() || crate::text::is_invisible(*c)))
         .take(max)
         .collect()
 }
