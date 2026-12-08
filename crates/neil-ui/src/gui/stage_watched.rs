@@ -63,7 +63,10 @@ fn activity(a: ActivityBlock, onchip: EventHandler<KeyChord>) -> Element {
                     div { key: "{i}", class: if i == 0 { "stage-ar first" } else { "stage-ar" },
                         span { class: "stage-at", "{r.time}" }
                         span { class: tag_class(r.source), "{r.source.tag()}" }
-                        span { class: "stage-path", "{r.text}" }
+                        span { class: "stage-path",
+                            "{r.text}"
+                            if let Some(x) = r.times.as_ref() { span { class: "stage-xn", " {x}" } }
+                        }
                     }
                 }
             }

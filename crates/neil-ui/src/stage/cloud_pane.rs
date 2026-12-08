@@ -133,6 +133,8 @@ pub struct ActivityLine {
     pub time: String,
     pub source: RowSource,
     pub text: String,
+    /// `× 3`: the equal events in a row this line stands for; `None` for one event.
+    pub times: Option<String>,
 }
 
 /// The Activity block (§7.2).
@@ -816,6 +818,7 @@ pub(super) fn activity_block(
                 time: time(r.at),
                 source: r.source,
                 text: r.text.clone(),
+                times: r.times(),
             })
             .collect(),
         foot,

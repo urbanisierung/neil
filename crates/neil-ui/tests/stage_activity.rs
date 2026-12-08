@@ -635,3 +635,74 @@ fn time_text_is_day_and_clock_in_the_zone() {
     assert_eq!(activity::time_text(0, 0), "Thu 00:00");
     assert_eq!(activity::time_text(0, 3600), "Thu 01:00");
 }
+
+/// §7.2: "Equal events that follow each other are one row with `× n` and the time of
+/// the newest."
+#[test]
+fn equal_events_that_follow_each_other_are_one_row() {
+    let c =
+        |i: i64, at: i64, new: u64| ev(i, "pr.commented", at, json!({"number": 482, "new": new}));
+    let evs = vec![
+        c(1, NOW - 900, 1),
+        ev(2, "pr.checks_pending", NOW - 800, json!({"number": 482})),
+        c(3, NOW - 700, 1),
+        c(4, NOW - 600, 1),
+        c(5, NOW - 500, 1),
+        c(6, NOW - 400, 2),
+        ev(7, "pr.checks_pending", NOW - 300, json!({"number": 482})),
+        ev(8, "pr.checks_pending", NOW - 200, json!({"number": 482})),
+    ];
+    let mut s = src(&evs, &[]);
+    s.cloud_checked = None;
+    let r = rows(&s);
+    let got: Vec<(i64, &str, usize)> = r.iter().map(|x| (x.at, x.text.as_str(), x.n)).collect();
+    assert_eq!(
+        got,
+        [
+            // Two that follow each other: one row, the time of the newest.
+            (NOW - 200, "checks running on #482", 2),
+            (NOW - 400, "2 new comments on #482", 1),
+            (NOW - 500, "1 new comment on #482", 3),
+            // Equal to the row at the top, but another event lies between: its own row.
+            (NOW - 800, "checks running on #482", 1),
+            (NOW - 900, "1 new comment on #482", 1),
+        ]
+    );
+    let times: Vec<Option<String>> = r.iter().map(|x| x.times()).collect();
+    assert_eq!(times[0].as_deref(), Some("× 2"));
+    assert_eq!(times[1], None, "one event has no count");
+    assert_eq!(times[2].as_deref(), Some("× 3"));
+    // Equal text of another source is another row.
+    assert!(r.iter().all(|x| x.source == RowSource::Github));
+}
+
+#[test]
+fn paging_counts_the_collapsed_rows() {
+    // 40 events: 10 runs of 4 equal comments, each run closed by a push.
+    let evs: Vec<Event> = (0..50i64)
+        .map(|i| {
+            let at = NOW - 10_000 + i * 60;
+            if i % 5 == 4 {
+                ev(i, "pr.pushed", at, json!({"number": 9}))
+            } else {
+                ev(i, "pr.commented", at, json!({"number": 9, "new": 1}))
+            }
+        })
+        .collect();
+    let mut s = src(&evs, &[]);
+    s.cloud_checked = None;
+    let all = rows(&s);
+    assert_eq!(all.len(), 20, "{all:#?}");
+    assert_eq!(all.iter().map(|r| r.n).sum::<usize>(), 50, "no event lost");
+    let vm = activity_vm(&all, 0, 8, AS_OF, NOW, Archived::No, None);
+    assert_eq!((vm.total, vm.pages, vm.rows.len()), (20, 3, 8));
+    assert_eq!(vm.rows[1].n, 4);
+    assert_eq!(vm.foot, None);
+    let off = page_down(page_down(0, 8, all.len()), 8, all.len());
+    let vm = activity_vm(&all, off, 8, AS_OF, NOW, Archived::No, None);
+    assert_eq!((vm.offset, vm.rows.len(), vm.foot), (16, 4, Some(FOOT)));
+    // A find keeps the count of a row.
+    let hits = find(&all, "comment");
+    assert_eq!(hits.len(), 10);
+    assert!(hits.iter().all(|r| r.n == 4));
+}

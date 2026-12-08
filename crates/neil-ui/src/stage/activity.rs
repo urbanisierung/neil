@@ -33,6 +33,8 @@
 //! - **Check time and duration** (§7.2: "Checks by name with result and time"): the PR
 //!   snapshot carries the name and the result of a check only. [`CheckRow::at`] and
 //!   [`CheckRow::duration_s`] are `None` until a source gives them; nothing is made up.
+//! - **Equal events that follow each other** are one row ([`ActivityRow::n`]); the window,
+//!   the pages and the foot count rows, not events.
 //! - **A time** is unix seconds in the view-model; the GUI makes the text with
 //!   [`time_text`] and the offset of the config, as the notices do.
 use super::{
@@ -70,9 +72,17 @@ pub struct ActivityRow {
     pub source: RowSource,
     /// The event in words. Redacted; never question, option, command or message text.
     pub text: String,
+    /// The equal events that follow each other this row stands for (§7.2); 1: one event.
+    /// `at` is then the time of the newest.
+    pub n: usize,
 }
 
 impl ActivityRow {
+    /// `× 3` after the text of a row of more than one event.
+    pub fn times(&self) -> Option<String> {
+        (self.n > 1).then(|| format!("× {}", self.n))
+    }
+
     /// Not a change: "first seen" and a check that saw the same state.
     fn no_change(&self) -> bool {
         self.source == RowSource::Neil
@@ -225,7 +235,14 @@ pub fn rows(src: &ActivitySrc) -> Vec<ActivityRow> {
     let mut seen_row = false;
     for e in src.events {
         let at = e.ts.unix_timestamp();
-        let mut push = |source, text: String| out.push(ActivityRow { at, source, text });
+        let mut push = |source, text: String| {
+            out.push(ActivityRow {
+                at,
+                source,
+                text,
+                n: 1,
+            })
+        };
         match e.kind.as_str() {
             "session.discovered" => {
                 seen_row = true;
@@ -279,6 +296,7 @@ pub fn rows(src: &ActivitySrc) -> Vec<ActivityRow> {
             at,
             source: Neil,
             text,
+            n: 1,
         })
     };
     if let (false, Some(at)) = (seen_row, src.first_seen.filter(|t| *t > 0)) {
@@ -311,6 +329,25 @@ pub fn rows(src: &ActivitySrc) -> Vec<ActivityRow> {
     // Newest first; of two rows of one second the later event first.
     out.sort_by_key(|r| r.at);
     out.reverse();
+    collapse(out)
+}
+
+/// §7.2: equal events that follow each other are one row with the time of the newest.
+/// One pass over rows that are newest first.
+///
+/// Reading: "equal" is the same source and the same text as the row shows it. The one
+/// text with an age in it is the hand-off row, and a session has one; no other text
+/// depends on the clock, so nothing equal is kept apart by the time it is read. The
+/// rows are collapsed as they happened, before a find: rows that a find brings together
+/// stay rows.
+fn collapse(rows: Vec<ActivityRow>) -> Vec<ActivityRow> {
+    let mut out: Vec<ActivityRow> = Vec::with_capacity(rows.len());
+    for r in rows {
+        match out.last_mut() {
+            Some(l) if l.source == r.source && l.text == r.text => l.n += r.n,
+            _ => out.push(r),
+        }
+    }
     out
 }
 
@@ -354,7 +391,7 @@ pub struct ActivityVm {
     pub head: String,
     /// The rows of the window, newest first. Empty with [`ActivityVm::empty_text`].
     pub rows: Vec<ActivityRow>,
-    /// Rows in all (after a find: the rows found).
+    /// Rows in all (after a find: the rows found). A row of equal events is one row.
     pub total: usize,
     /// The first row of the window.
     pub offset: usize,

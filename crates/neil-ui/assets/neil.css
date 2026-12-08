@@ -998,6 +998,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-rows { display: flex; flex-direction: column; flex: none; }
 .stage-ar { box-sizing: border-box; display: flex; flex-direction: row; align-items: center; gap: 10px; height: 24px; flex: none; border-top: 1px solid var(--cv-bd); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .stage-ar.first { border-top: none; }
+.stage-xn { color: var(--cv-faint); }
 .stage-at { width: 88px; flex: none; font-family: var(--cv-mono); font-size: 11px; color: var(--cv-faint); }
 .stage-atag { width: 52px; height: 18px; flex: none; display: flex; flex-direction: row; align-items: center; justify-content: center; border: 1px solid var(--cv-ctl); border-radius: 3px; font-family: var(--cv-mono); font-size: 11px; color: var(--cv-dim); }
 .stage-atag.neil { color: var(--cv-fg); background: var(--cv-st-raised); }
