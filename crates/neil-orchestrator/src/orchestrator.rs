@@ -1382,6 +1382,9 @@ impl Orchestrator {
             light: row.light,
             thread: None,
             detail: None,
+            repo: row.repo.as_ref().map(ToString::to_string),
+            // The person's stored mute mark: persistent, per session.
+            muted: self.d.db.get_overlay(&row.id).is_ok_and(|o| o.muted),
         };
         // The question is shown on this machine only (desktop notification).
         let local = Outbound {

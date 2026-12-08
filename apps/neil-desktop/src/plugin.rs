@@ -609,6 +609,8 @@ mod runtime {
             light: Light::Blue,
             thread: None,
             detail: None,
+            repo: None,
+            muted: false,
         };
         loop {
             let e = tokio::select! {

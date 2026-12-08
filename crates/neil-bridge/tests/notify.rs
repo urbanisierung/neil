@@ -299,3 +299,79 @@ fn kinds_match_the_config_list() {
     assert_eq!(NotifyKind::parse("limit_hit"), Some(NotifyKind::LimitHit));
     assert_eq!(NotifyKind::LimitReset.as_str(), "limit_reset");
 }
+
+#[test]
+fn per_repo_and_per_session_mute() {
+    let muted_session = neil_core::ids::SessionId::new();
+    let mut c = NotifyCfg::default();
+    c.mute_repos = vec!["Acme/Api".into()];
+    c.mute_sessions = vec![muted_session.to_string()];
+    let (n, b) = nf(c);
+    let in_repo = |repo: &str| req(NotifyKind::QuestionWaiting).repo(repo);
+    // config: a muted repo (slugs compare without case), a muted session
+    assert_eq!(
+        skipped(&n, &in_repo("acme/api"), ctx(0)),
+        Some(NotifySkip::RepoMuted)
+    );
+    assert_eq!(
+        skipped(
+            &n,
+            &req(NotifyKind::QuestionWaiting).session(muted_session),
+            ctx(0)
+        ),
+        Some(NotifySkip::SessionMuted)
+    );
+    // the session's own mute mark (stored overlay), whatever the config says
+    assert_eq!(
+        skipped(&n, &in_repo("acme/web").muted(true), ctx(0)),
+        Some(NotifySkip::SessionMuted)
+    );
+    // runtime: a repo muted until restart, and unmuted again
+    neil_core::notify_rt::set_repo_muted("Acme/Runtime-Demo", true);
+    assert_eq!(
+        skipped(&n, &in_repo("acme/runtime-demo"), ctx(0)),
+        Some(NotifySkip::RepoMuted)
+    );
+    neil_core::notify_rt::set_repo_muted("acme/runtime-demo", false);
+    assert_eq!(skipped(&n, &in_repo("acme/runtime-demo"), ctx(0)), None);
+    // another repo and session are shown; the existing dedupe still applies
+    let other = req(NotifyKind::QuestionWaiting)
+        .repo("acme/web")
+        .session(neil_core::ids::SessionId::new());
+    assert_eq!(skipped(&n, &other, ctx(1)), None);
+    assert_eq!(skipped(&n, &other, ctx(2)), Some(NotifySkip::Duplicate));
+    assert_eq!(b.0.lock().unwrap().len(), 2);
+    // a test notification ignores mutes, like the other switches
+    assert_eq!(
+        skipped(&n, &req(NotifyKind::Test).muted(true), ctx(3)),
+        None
+    );
+}
+
+#[tokio::test]
+async fn bridge_carries_repo_and_mute_to_the_policy() {
+    let mut c = NotifyCfg::default();
+    c.mute_repos = vec!["acme/api".into()];
+    let (n, b) = nf(c);
+    let n = Arc::new(n);
+    let bridge = OsNotifyBridge::with_notifier(n.clone());
+    let m = |repo: &str, muted: bool| Outbound {
+        session_id: neil_core::ids::SessionId::new(),
+        title: "demo".into(),
+        text: "needs_you: needs_me".into(),
+        light: Light::Red,
+        thread: None,
+        detail: None,
+        repo: Some(repo.into()),
+        muted,
+    };
+    bridge.notify(&m("acme/api", false)).await.unwrap();
+    bridge.notify(&m("acme/web", true)).await.unwrap();
+    bridge.notify(&m("acme/web", false)).await.unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while b.0.lock().unwrap().is_empty() && std::time::Instant::now() < end {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(b.0.lock().unwrap().len(), 1, "only the unmuted one");
+}

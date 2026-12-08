@@ -84,3 +84,24 @@ async fn second_ask_notifies_once() {
             .count();
     assert_eq!(sent, 4, "two bridges, two asks");
 }
+
+/// The stored mute mark of a session travels with its notification (improve PLAN 2.5):
+/// the desktop notifier drops it (`neil_bridge` notify tests).
+#[tokio::test]
+async fn muted_session_is_flagged_to_the_bridges() {
+    use neil_board::Surface;
+    use neil_orchestrator::OverlayEdit;
+    let h = harness(cfg(), vec![b"Do you want to proceed? (y/n)".to_vec()]);
+    let quiet = h.o.spawn(req("demo")).await.unwrap();
+    let loud = h.o.spawn(req("demo two")).await.unwrap();
+    h.o.set_overlay(&quiet, OverlayEdit::Mute(true), Surface::Local)
+        .await
+        .unwrap();
+    h.o.tick().await;
+    let sent = h.os.sent();
+    assert_eq!(sent.len(), 2);
+    for m in sent {
+        assert_eq!(m.muted, m.session_id == quiet);
+        assert_ne!(m.session_id == loud, m.muted);
+    }
+}

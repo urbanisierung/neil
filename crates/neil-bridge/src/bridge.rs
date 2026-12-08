@@ -13,6 +13,10 @@ pub struct Outbound {
     /// What the session asks (redacted, then clipped by the caller). Only filled for
     /// [`CommBridge::local`] bridges; remote bridges never get it.
     pub detail: Option<String>,
+    /// The session's repository (`owner/name`), for per-repository mute.
+    pub repo: Option<String>,
+    /// The person muted this session (its stored overlay mark).
+    pub muted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
