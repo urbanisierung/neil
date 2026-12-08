@@ -110,6 +110,9 @@ pub(super) fn choose(st: &mut UiState, armed: bool) -> Vec<Cmd> {
 /// none when no filter was on.
 pub(super) fn filters_off(st: &mut UiState) -> Vec<Cmd> {
     let on = st.stage.profile.is_some() || st.stage.here_only;
+    // The filter of every lens is off too (§5: the filter chips of the Line); it narrows
+    // the rows only, so it needs no new board read.
+    super::lens::filters_off(st);
     st.stage.filters_off();
     if on { vec![Cmd::Refresh] } else { vec![] }
 }

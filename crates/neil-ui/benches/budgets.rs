@@ -434,6 +434,89 @@ fn main() {
         st.group_by = neil_ui::rail::GroupBy::Repo;
         st.relevance = None;
     }
+    // The lens (PLAN 10.5, stage-spec §9.3): `lens_window` alone, and a frame whose pane is
+    // the Sessions lens, 4 and 3 columns of 40 lines with a peek, cached rows (a key, then
+    // `lens_vm`). Own cases: the frame budget is 2 ms for the model of the pane.
+    {
+        use neil_ui::stage::{Input, LensId, event, lens};
+        let lines: Vec<u8> = (0..2000)
+            .map(|i| if i % 50 == 0 { 0x80 } else { 1 + (i % 2) as u8 })
+            .collect();
+        checks.push((
+            "lens_window @2000",
+            median(
+                || {
+                    std::hint::black_box(neil_ui::view::lens_window(&lines, 700, 40 * 24, 4));
+                },
+                200,
+            ),
+            Duration::from_micros(300),
+        ));
+        let view = |id: &neil_core::SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
+        let screen = |_: &neil_core::SessionId| Some("Compiling demo\nworking\n".to_string());
+        let ctx = neil_ui::ReduceCtx {
+            cfg: &cfg,
+            guard: &|_| None,
+            has_decision: &|_| false,
+            view: &view,
+            screen: &screen,
+            now: 0,
+        };
+        let mut st = state_for(&views, &cfg);
+        st.rail = std::sync::Arc::new(neil_ui::rail::facts(
+            &views,
+            &Default::default(),
+            &Default::default(),
+            1_000_000,
+        ));
+        for k in ["alt+s", "j"] {
+            let c: neil_ui::KeyChord = k.parse().unwrap();
+            let typed = (c.key.len() == 1 && !c.alt).then(|| c.key.clone());
+            event(
+                &mut st,
+                Input::Key {
+                    chord: &c,
+                    typed: typed.as_deref(),
+                    repeat: false,
+                },
+                &ctx,
+                0,
+            );
+        }
+        for cols in [4usize, 3] {
+            lens::set_page(
+                &mut st,
+                LensId::Sessions,
+                40 * neil_ui::view::LENS_LINE_PX,
+                cols,
+            );
+            lens::refresh(&mut st);
+            std::hint::black_box(lens::built(&st, LensId::Sessions));
+            let vm = lens::lens_vm(&st, LensId::Sessions, &ctx, 0, false);
+            assert!(
+                vm.peek.is_some()
+                    && vm.columns.len() == cols
+                    && vm.columns.iter().map(Vec::len).sum::<usize>() >= cols * 30,
+                "{} rows",
+                vm.columns.iter().map(Vec::len).sum::<usize>()
+            );
+            checks.push((
+                Box::leak(
+                    format!("frame view-model, lens {cols} columns + peek @2000").into_boxed_str(),
+                ),
+                median(
+                    || {
+                        std::hint::black_box((
+                            lens::lens_vm(&st, LensId::Sessions, &ctx, 0, false),
+                            line(&st),
+                        ));
+                    },
+                    50,
+                ),
+                ms(2),
+            ));
+        }
+    }
     let mut bad = false;
     for (name, got, budget) in checks {
         let ok = got <= budget;

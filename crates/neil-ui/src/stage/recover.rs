@@ -143,6 +143,40 @@ pub(super) fn did_on(
 
 /// The command that takes `act` back on one session, as the classic path emits it.
 /// `Ok(None)`: the act is taken back inside the reducer. `Err`: not allowed now.
+/// One bulk act on the rows of a lens (§6.5 rule 4, §9.4): a line each in Handled, and
+/// one entry for `Ctrl+Z` that holds them all.
+pub(super) fn did_many(
+    st: &mut UiState,
+    ids: &[SessionId],
+    act: ActKind,
+    before: StageSnapshot,
+    ctx: &ReduceCtx,
+) {
+    let mut keys: Vec<ItemKey> = ids.iter().map(|id| item_key(st, id)).collect();
+    if keys.is_empty() {
+        return;
+    }
+    let vm = &mut st.stage_vm;
+    for key in &keys {
+        let (key, at) = (key.clone(), ctx.now);
+        vm.handled.insert(0, HandledAct { key, act, at });
+    }
+    vm.handled.truncate(HANDLED_MAX);
+    let key = keys.remove(0);
+    vm.undo.push(HousekeepingAct {
+        key,
+        more: keys,
+        act,
+        stage: before,
+        note: None,
+        snoozed_until: None,
+    });
+    if vm.undo.len() > UNDO_MAX {
+        let over = vm.undo.len() - UNDO_MAX;
+        vm.undo.drain(..over);
+    }
+}
+
 fn opposite(a: &HousekeepingAct, id: &SessionId, ctx: &ReduceCtx) -> Result<Option<Cmd>, ()> {
     let (act, note) = (a.act, &a.note);
     // A snooze that ran before the act runs again for what is left of it.

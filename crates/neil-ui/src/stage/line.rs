@@ -111,7 +111,7 @@ pub fn kind_tag(kind: ItemKind) -> &'static str {
     }
 }
 
-fn group_digits(n: usize) -> String {
+pub(super) fn group_digits(n: usize) -> String {
     let s = n.to_string();
     let mut out = String::with_capacity(s.len() + s.len() / 3);
     for (i, c) in s.chars().enumerate() {
@@ -632,10 +632,16 @@ fn chips(st: &UiState, q: &Queue, now: i64) -> (Option<String>, Vec<Chip>) {
             Some(LineTarget::Filter),
         );
     }
-    // The filter of what is on screen: the fleet filter, or the lens list's own.
-    let filter = match st.view {
-        ViewId::Sessions => st.query.as_str(),
-        v => crate::views::list_of(st, v).filter.as_str(),
+    // The filter of what is on screen: the stage lens in focus, else the fleet filter, or
+    // the lens list's own.
+    let lens = super::lens::lens_in_focus(st)
+        .and_then(|l| super::lens::state(st, l))
+        .map(|s| s.filter.text.as_str())
+        .filter(|t| !t.trim().is_empty());
+    let filter = match (lens, st.view) {
+        (Some(t), _) => t,
+        (None, ViewId::Sessions) => st.query.as_str(),
+        (None, v) => crate::views::list_of(st, v).filter.as_str(),
     }
     .trim();
     if !filter.is_empty() {

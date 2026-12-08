@@ -974,6 +974,48 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-key.primary b { background: var(--cv-acc); border-color: var(--cv-acc); color: var(--cv-accfg); }
 .stage-key.dim { color: var(--cv-faint); }
 .stage-pbody.clear .stage-main { max-width: 720px; }
+/* lens frame (stage-spec §9.1, §9.3, §9.7): head 36, every line 24, columns 330, the peek takes the rest */
+.lens { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--cv-bg); }
+.lens-head { display: flex; flex-direction: row; align-items: center; gap: 12px; height: 36px; flex: none; padding: 0 12px; border-bottom: 1px solid var(--cv-bd); background: var(--cv-st-panel); font-size: var(--cv-fs-sm); color: var(--cv-dim); white-space: nowrap; overflow: hidden; }
+.lens-title { color: var(--cv-fg); font-weight: 600; }
+.lens-n { color: var(--cv-fg); margin-left: -6px; }
+.lens-filter { color: var(--cv-fg); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); }
+.lens-marked { color: var(--cv-acc); }
+.lens-note, .lens-src { color: var(--cv-faint); font-size: var(--cv-fs-xs); }
+.lens-body { display: flex; flex-direction: row; flex: 1; min-height: 0; overflow: hidden; }
+.lens-cols { display: flex; flex-direction: row; flex: none; overflow: hidden; }
+.lens-col { display: flex; flex-direction: column; flex: none; width: 330px; overflow: hidden; }
+.lrow { display: flex; flex-direction: row; align-items: center; gap: 8px; height: 24px; flex: none; padding: 0 12px 0 10px; box-sizing: border-box; white-space: nowrap; overflow: hidden; cursor: pointer; font-size: var(--cv-fs); color: var(--cv-dim); }
+.lrow:hover { background: var(--cv-bg-hover); }
+.lrow.sel { background: var(--cv-st-sel); box-shadow: inset 2px 0 0 var(--cv-acc); color: var(--cv-fg); }
+.lrow.marked { color: var(--cv-fg); }
+.lrow.head { cursor: default; background: none; box-shadow: none; gap: 6px; color: var(--cv-fg); font-weight: 600; }
+.lrow.head .ltitle { flex: none; margin-right: 6px; }
+.lrow.fold { color: var(--cv-faint); }
+.ltitle { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
+.llast { flex: none; max-width: 120px; overflow: hidden; color: var(--cv-faint); font-size: var(--cv-fs-xs); }
+.lend { flex: none; width: 48px; white-space: pre; text-align: right; font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-faint); }
+.lcnt { color: var(--cv-dim); font-weight: 400; font-size: var(--cv-fs-xs); margin-right: 4px; }
+.lens-peek { display: flex; flex-direction: column; flex: 1; min-width: 360px; gap: 8px; padding: 12px 16px; border-left: 1px solid var(--cv-bd); background: var(--cv-st-panel); overflow: hidden; }
+.lpk-head { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--cv-fg); font-weight: 600; }
+.lpk-title { min-width: 0; overflow: hidden; white-space: nowrap; }
+.lpk-verdict { color: var(--cv-dim); font-size: var(--cv-fs-sm); }
+.lpk-lines { display: flex; flex-direction: column; padding: 8px; background: var(--cv-st-term); border: 1px solid var(--cv-bd); border-radius: var(--cv-r-sm); overflow: hidden; }
+.lpk-line { font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-term-fg); white-space: nowrap; overflow: hidden; line-height: 16px; }
+.lpk-facts { display: flex; flex-direction: column; gap: 4px; color: var(--cv-dim); font-size: var(--cv-fs-sm); }
+.lpk-skel { height: 12px; background: var(--cv-bd); border-radius: 2px; }
+.lpk-skel.short { width: 50%; }
+.lens-acts { display: flex; flex-direction: row; align-items: center; gap: 16px; height: 32px; flex: none; padding: 0 12px; border-top: 1px solid var(--cv-bd); background: var(--cv-st-panel); font-size: var(--cv-fs-sm); color: var(--cv-dim); white-space: nowrap; overflow: hidden; }
+.lact { display: flex; flex-direction: row; align-items: center; gap: 6px; flex: none; }
+.lact.click { cursor: pointer; }
+.lact.click:hover { color: var(--cv-fg); }
+.lens-lock { display: flex; flex-direction: row; align-items: center; gap: 8px; height: 36px; flex: none; padding: 0 12px; background: var(--cv-st-warnbg); border-top: 1px solid var(--cv-warnbd); color: var(--cv-yelfg); font-size: var(--cv-fs-sm); white-space: nowrap; overflow: hidden; }
+.lens-confirm { display: flex; flex-direction: column; gap: 4px; flex: none; padding: 8px 12px; background: var(--cv-st-redbg); border-top: 1px solid var(--cv-redbd); color: var(--cv-redfg); font-size: var(--cv-fs-sm); }
+.lens-ask { color: var(--cv-fg); }
+.lens-crow { font-size: var(--cv-fs-xs); color: var(--cv-dim); white-space: nowrap; overflow: hidden; }
+.lens-crow.dim { color: var(--cv-faint); }
+.lens-confirm .lens-acts { height: 24px; padding: 0; border: none; background: none; }
+
 /* Menu panel (stage-spec §9.6; gui/menu.rs): the find field, then the map in three columns or the name list. Reuses .palette, .pal, .kbd. */
 .menu-panel { width: 760px; }
 .menu-map { display: flex; flex-direction: row; gap: var(--cv-s4); padding: var(--cv-s3) var(--cv-s4); }

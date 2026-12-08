@@ -1,0 +1,1740 @@
+//! The state of a lens and its keys (stage-spec §9.1, §9.3, §9.4, §12.4; PLAN phase 10).
+//! Reducer part only: rows, the selection, marks, bulk acts. Nothing here has an outside
+//! effect but through a confirm ([`Confirm::ArchiveRows`], `Ctrl+Enter`).
+//!
+//! **Rows** ([`rows`]). The model is the one of the classic rail (`rail.rs`: the facts
+//! of the board read, its marks, its search index); nothing is read here.
+//! - Sessions lens: by repository, in name order. A head per repository with the five
+//!   state counts; the sessions of it that ask or are stuck are one fold line ("in the
+//!   queue", `l` unfolds); then the others; then the stale ones as one fold
+//!   (`ui.stale_days`, [`super::queue::StageData::stale_days`]). Archived sessions are one group, listed by the filter word
+//!   `archived` only.
+//! - Queue lens: the queue in rank order (phase 11 does the rest).
+//! - Every other lens: no rows yet (phase 11).
+//!
+//! The rows are made once for a change of their inputs and kept in the state of the
+//! lens ([`RowCache`], [`refresh`]): a key and a draw read them, they do not make them.
+//!
+//! **Filter** (`/`, [`FILTER_WORDS`]). The words `cloud`, `local`, `opened`, `here` and
+//! `archived` narrow by a fact; every other word is matched like the search of the
+//! classic rail (title, repository, state, branch, pull request, group). All words must
+//! match. With such a word the fold lines are left out: a match is never hidden.
+//!
+//! **View-model** ([`lens_vm`], [`LensVm`]): the head, the filter, the rows of the page
+//! and the action row. Plain data; made on a change of the model or after a key, with
+//! the 10 s clock of `stage::age`, never for a frame (I22).
+//!
+//! **Selection** ([`selected`], §9.1 "Start of the selection"). A lens that is opened
+//! selects its first row that is not a group head or a fold line ([`first`]). The
+//! remembered selection wins only when the lens comes back by `Esc` from a row it opened
+//! ([`reopened`]). A remembered row that is gone is the first row again.
+//!
+//! **Marks** (§9.4). `Space` marks a row, on a fold line all rows of the fold.
+//! `Shift+J` `Shift+K` (with marks also `Shift+Down` `Shift+Up`, by the registry) mark the
+//! row, move and mark the row reached. `Esc` clears the marks. Only session rows take a
+//! mark. One bulk act on the marked rows is one `Ctrl+Z` entry ([`bulk`], [`archive`]).
+//!
+//! **The `.` list of marked rows** ([`dot_rows`], [`marked_words`]): snooze, pin, mute,
+//! each only when it works on all marked rows. `Enter` on a chosen row does it
+//! ([`super::dot`]); like the list of an object it needs a chosen row and `Up`, `Down`
+//! or a click directly before (I8).
+//!
+//! Readings:
+//! - **A row of a session with `stream: none`** offers no action that needs a stream or
+//!   a send route ([`offered`], I19, registry test 8): `t` and `Alt+Enter` do nothing on
+//!   it. On a hosted row `Alt+Enter` opens the row; the keyboard goes to its terminal
+//!   with the pane frame (task 7.4), never here (I11).
+//! - **Marks stay** when the lens is left and opened again; they are drawn, and `Esc`
+//!   clears them. A marked row that is gone at the act is left out.
+//! - **A bulk snooze** on rows of which some were snoozed already: `Ctrl+Z` takes the
+//!   snooze off all of them (one entry holds one earlier time, a bulk entry none).
+//! - **`here`** is "Neil hosts it", read from the rail's fact (`local`), like `local`.
+//!   The two differ only for a cloud session that runs here, which the rail calls cloud.
+//! - **`archived`** lists the archived group in the place of the others (the classic
+//!   rail shows the group by a chord that is "approve all" here).
+//! - **`Esc`** in a lens clears the marks first, then a filter, then goes back.
+//! - **A watched row** has its age from the source that reads it (the head names the
+//!   source and its age) and no last line; no word of a row says how it is read (I19).
+use super::{
+    ActKind, Confirm, DotRow, Layer, LensId, ObjectRef, Press, StageAction, act,
+    age::age_text,
+    answer,
+    keys::{Scope, chord_text},
+    line::group_digits,
+    queue::{ItemKind, Queue},
+    reach, recover,
+};
+use crate::{
+    Cmd, ReduceCtx, UiState,
+    bulk::Batch,
+    lineedit::LineEdit,
+    rail::{Bucket, Fact, Facts, Mark},
+    rail_search::Index,
+    view::{self, LENS_HEAD, LENS_LINE_PX, LensWindow},
+};
+use neil_core::SessionId;
+use neil_orchestrator::OverlayEdit;
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
+
+/// One line of a lens, in the order drawn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LensRow {
+    /// A group head (Sessions lens: a repository). Never selected.
+    Head { name: String },
+    /// A fold line: `ids` are its rows, which follow it when `open`.
+    Fold {
+        /// Stable for the run: the selection and the fold state are kept by it.
+        key: String,
+        ids: Vec<SessionId>,
+        open: bool,
+    },
+    /// A row that opens on the stage.
+    Object(ObjectRef),
+}
+
+/// What names a row that can be selected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowId {
+    Object(ObjectRef),
+    Fold(String),
+}
+
+impl RowId {
+    /// A text that names the row for a list key of the window.
+    pub fn key(&self) -> String {
+        match self {
+            RowId::Fold(k) => format!("fold:{k}"),
+            RowId::Object(ObjectRef::Session(id)) => id.as_str().into(),
+            RowId::Object(o) => format!("{o:?}"),
+        }
+    }
+}
+
+impl LensRow {
+    /// The row as a selection; a head has none.
+    pub fn id(&self) -> Option<RowId> {
+        match self {
+            LensRow::Head { .. } => None,
+            LensRow::Fold { key, .. } => Some(RowId::Fold(key.clone())),
+            LensRow::Object(o) => Some(RowId::Object(o.clone())),
+        }
+    }
+
+    /// The session of a session row.
+    pub fn session(&self) -> Option<&SessionId> {
+        match self {
+            LensRow::Object(ObjectRef::Session(id)) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+/// The room of the list of a lens: the height of a column in px and the columns. The
+/// window sets it ([`set_page`]); before that it is the page of §9.3, 4 columns of 40
+/// lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Page {
+    pub height: u32,
+    pub cols: usize,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Page {
+            height: 40 * LENS_LINE_PX,
+            cols: 4,
+        }
+    }
+}
+
+/// The state of one lens, kept in memory for the run (§2.2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LensState {
+    /// The remembered selection. `None`: the first row ([`first`]).
+    pub selected: Option<RowId>,
+    /// The marked rows (§9.4).
+    pub marks: BTreeSet<SessionId>,
+    /// Fold lines that are unfolded (`l`).
+    pub unfolded: BTreeSet<String>,
+    /// The row `Enter` opened last: `Esc` from it keeps the selection (§9.1).
+    pub opened: Option<ObjectRef>,
+    /// The one paging offset (§9.1): the first row drawn (`view::lens_window`).
+    pub offset: usize,
+    /// The room the offset pages by.
+    pub page: Page,
+    /// The filter field (`/`): its text narrows the rows while it is typed.
+    pub filter: LineEdit,
+    /// `s`.
+    pub sort: Sort,
+    /// `v`: only the value; the list draws by it (task 10.4).
+    pub layout: Layout,
+    /// The rows as last made ([`refresh`]). No state: it never makes two states differ.
+    pub cache: RowCache,
+}
+
+/// `s` in the Sessions lens: the order of the rows of a repository.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Sort {
+    /// By title: a row keeps its place (the stable order of the classic rail).
+    #[default]
+    Name,
+    /// The newest event first.
+    LastEvent,
+}
+
+impl Sort {
+    pub fn next(self) -> Self {
+        match self {
+            Sort::Name => Sort::LastEvent,
+            Sort::LastEvent => Sort::Name,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Sort::Name => "name",
+            Sort::LastEvent => "last event",
+        }
+    }
+}
+
+/// `v` (§9.3): columns, by state, table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Layout {
+    #[default]
+    Columns,
+    ByState,
+    Table,
+}
+
+impl Layout {
+    pub fn next(self) -> Self {
+        match self {
+            Layout::Columns => Layout::ByState,
+            Layout::ByState => Layout::Table,
+            Layout::Table => Layout::Columns,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Layout::Columns => "columns",
+            Layout::ByState => "by state",
+            Layout::Table => "table",
+        }
+    }
+}
+
+/// The filter words of the Sessions lens (§9.3) that narrow by a fact.
+pub const FILTER_WORDS: [&str; 5] = ["cloud", "local", "opened", "here", "archived"];
+
+/// The five states in the order of their counts, with the mark of each (§9.3).
+pub const STATES: [(Bucket, Mark, &str, &str); 5] = [
+    (Bucket::Needs, Mark::Blocked, "ask", "asks"),
+    (Bucket::Stuck, Mark::Stuck, "stuck", "stuck"),
+    (Bucket::Ready, Mark::Ready, "review", "review"),
+    (Bucket::Moving, Mark::Flowing, "moving", "moving"),
+    (Bucket::Quiet, Mark::Rest, "quiet", "quiet"),
+];
+
+/// Sessions by state, in the order of [`STATES`].
+pub type StateCounts = [usize; 5];
+
+/// What the head of the Sessions lens counts: every session that is not archived, with
+/// no filter; `shown` is what the filter keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Totals {
+    pub all: usize,
+    pub cloud: usize,
+    pub local: usize,
+    pub states: StateCounts,
+    pub shown: usize,
+}
+
+/// The rows of a lens with what they were made from.
+pub struct Built {
+    lens: LensId,
+    rail: Arc<Facts>,
+    queue: Arc<Queue>,
+    search: Arc<Index>,
+    now: i64,
+    /// `ui.stale_days` the rows were built with.
+    stale_days: u32,
+    filter: String,
+    sort: Sort,
+    unfolded: BTreeSet<String>,
+    /// The opened sessions, only when the filter asks for them.
+    opened: Option<Vec<SessionId>>,
+    pub rows: Vec<LensRow>,
+    /// [`lines`] of `rows`.
+    pub lines: Vec<u8>,
+    /// The state counts of the group heads: (row, counts), in row order.
+    heads: Vec<(usize, StateCounts)>,
+    pub totals: Totals,
+}
+
+impl Built {
+    /// Whether the rows are still the rows of `st`. Pointer and value compares only.
+    fn fresh(&self, st: &UiState, lens: LensId, s: Option<&LensState>) -> bool {
+        self.lens == lens
+            && Arc::ptr_eq(&self.rail, &st.rail)
+            && Arc::ptr_eq(&self.queue, &st.stage.queue)
+            && Arc::ptr_eq(&self.search, &st.search_idx)
+            && self.now == st.rail_now
+            && self.stale_days == st.stage.stale_days()
+            && self.filter == s.map_or("", |s| s.filter.text.as_str())
+            && self.sort == s.map_or(Sort::default(), |s| s.sort)
+            && s.map_or(self.unfolded.is_empty(), |s| s.unfolded == self.unfolded)
+            && (self.opened.as_ref()).is_none_or(|o| o.iter().eq(st.stage.opened.keys()))
+    }
+
+    fn counts(&self, row: usize) -> Option<StateCounts> {
+        let at = self.heads.binary_search_by_key(&row, |h| h.0).ok()?;
+        Some(self.heads[at].1)
+    }
+}
+
+/// The rows of a lens as last made. Derived from the model and the rest of the state,
+/// so it is equal to every other one: a `StageVm` with new rows is no new value.
+#[derive(Clone, Default)]
+pub struct RowCache(Option<Arc<Built>>);
+
+impl PartialEq for RowCache {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for RowCache {}
+
+impl std::fmt::Debug for RowCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let n = self.0.as_ref().map(|b| b.rows.len());
+        write!(f, "RowCache({n:?})")
+    }
+}
+
+/// The lens of the pane in focus.
+pub fn lens_in_focus(st: &UiState) -> Option<LensId> {
+    match st.stage_vm.pane()?.object {
+        ObjectRef::Lens(l) => Some(l),
+        _ => None,
+    }
+}
+
+/// The state of `lens`; `None` before it was first used.
+pub fn state(st: &UiState, lens: LensId) -> Option<&LensState> {
+    (st.stage_vm.lenses.iter())
+        .find(|(l, _)| *l == lens)
+        .map(|(_, s)| s)
+}
+
+fn used_mut(st: &mut UiState, lens: LensId) -> Option<&mut LensState> {
+    let v = &mut st.stage_vm.lenses;
+    v.iter_mut().find(|(l, _)| *l == lens).map(|(_, s)| s)
+}
+
+fn state_mut(st: &mut UiState, lens: LensId) -> &mut LensState {
+    let v = &mut st.stage_vm.lenses;
+    let at = v.iter().position(|(l, _)| *l == lens).unwrap_or_else(|| {
+        v.push((lens, LensState::default()));
+        v.len() - 1
+    });
+    &mut v[at].1
+}
+
+/// Whether the lens in focus has marks: the scope of its keys (§9.4).
+pub fn has_marks(st: &UiState) -> bool {
+    lens_in_focus(st)
+        .and_then(|l| state(st, l))
+        .is_some_and(|s| !s.marks.is_empty())
+}
+
+/// `Ctrl+Shift+P` (§5): the filter of every lens off, the rows made again.
+pub(super) fn filters_off(st: &mut UiState) {
+    for (_, s) in &mut st.stage_vm.lenses {
+        s.filter.clear();
+    }
+    refresh(st);
+}
+
+/// The rows of `lens` (module doc), from the last board read; nothing is read here.
+/// The kept rows while they are the rows of `st`, else made now.
+pub fn rows(st: &UiState, lens: LensId) -> Vec<LensRow> {
+    built(st, lens).rows.clone()
+}
+
+/// [`rows`] with what is counted for the heads, not copied.
+pub fn built(st: &UiState, lens: LensId) -> Arc<Built> {
+    let s = state(st, lens);
+    match s.and_then(|s| s.cache.0.as_ref()) {
+        Some(b) if b.fresh(st, lens, s) => b.clone(),
+        _ => Arc::new(build(st, lens, s)),
+    }
+}
+
+/// [`built`], kept in the state of the lens for the next read. A lens that was never
+/// used has no state and keeps nothing.
+fn sync(st: &mut UiState, lens: LensId) -> Arc<Built> {
+    let b = built(st, lens);
+    if let Some(s) = used_mut(st, lens)
+        && !(s.cache.0.as_ref()).is_some_and(|c| Arc::ptr_eq(c, &b))
+    {
+        s.cache = RowCache(Some(b.clone()));
+    }
+    b
+}
+
+/// The model changed (a board read): the lens in focus makes its rows again, once, and
+/// its window shows the selection. Not for a frame.
+pub fn refresh(st: &mut UiState) {
+    if let Some(lens) = lens_in_focus(st) {
+        show(st, lens);
+    }
+}
+
+/// The filter of the Sessions lens, read from its text.
+#[derive(Default)]
+struct Query {
+    cloud: bool,
+    local: bool,
+    opened: bool,
+    archived: bool,
+    /// The other words, lower case, blank between.
+    rest: String,
+}
+
+impl Query {
+    fn of(text: &str) -> Query {
+        let mut q = Query::default();
+        for w in text.split_whitespace() {
+            let w = w.to_lowercase();
+            match w.as_str() {
+                "cloud" => q.cloud = true,
+                "local" | "here" => q.local = true,
+                "opened" => q.opened = true,
+                "archived" => q.archived = true,
+                _ => {
+                    if !q.rest.is_empty() {
+                        q.rest.push(' ');
+                    }
+                    q.rest.push_str(&w);
+                }
+            }
+        }
+        q
+    }
+}
+
+fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
+    let filter = s.map_or("", |s| s.filter.text.as_str());
+    let q = Query::of(filter);
+    let mut b = Built {
+        lens,
+        rail: st.rail.clone(),
+        queue: st.stage.queue.clone(),
+        search: st.search_idx.clone(),
+        now: st.rail_now,
+        stale_days: st.stage.stale_days(),
+        filter: filter.into(),
+        sort: s.map_or(Sort::default(), |s| s.sort),
+        unfolded: s.map_or_else(BTreeSet::new, |s| s.unfolded.clone()),
+        opened: (q.opened).then(|| st.stage.opened.keys().cloned().collect()),
+        rows: vec![],
+        lines: vec![],
+        heads: vec![],
+        totals: Totals::default(),
+    };
+    match lens {
+        LensId::Sessions => session_rows(st, &q, &mut b),
+        LensId::Queue => {
+            b.rows = (st.stage.queue.items.iter())
+                .filter_map(|i| ObjectRef::of_item(&i.key))
+                .map(LensRow::Object)
+                .collect();
+        }
+        _ => {}
+    }
+    b.lines = lines(&b.rows);
+    b
+}
+
+/// Whether a quiet session is in the stale fold.
+fn stale(f: &Fact, now: i64, days: u32) -> bool {
+    f.bucket == Bucket::Quiet
+        && !f.pinned
+        && f.last_change > 0
+        && now - f.last_change >= i64::from(days) * 86_400
+}
+
+/// One pass over the facts, one sort, one pass over the groups.
+fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
+    let queued: HashSet<&str> = (st.stage.queue.items.iter())
+        .filter(|i| matches!(i.kind, ItemKind::Ask | ItemKind::Stuck))
+        .map(|i| i.key.id.as_str())
+        .collect();
+    let matches = |id: &SessionId, f: &Fact| match st.search_idx.get(id) {
+        Some(hay) => crate::palette::score(&q.rest, hay).is_some(),
+        None => crate::palette::score(&q.rest, &format!("{} {}", f.title, f.repo)).is_some(),
+    };
+    let mut all: Vec<(&SessionId, &Fact)> = Vec::with_capacity(st.rail.len());
+    let t = &mut b.totals;
+    for (id, f) in st.rail.iter() {
+        if !f.archived {
+            t.all += 1;
+            *(if f.local { &mut t.local } else { &mut t.cloud }) += 1;
+            t.states[f.bucket as usize] += 1;
+        }
+        let kept = f.archived == q.archived
+            && !(q.cloud && f.local)
+            && !(q.local && !f.local)
+            && (!q.opened || st.stage.opened.contains_key(id))
+            && (q.rest.is_empty() || matches(id, f));
+        if kept {
+            all.push((id, f));
+        }
+    }
+    t.shown = all.len();
+    // Stable order: repository, then the sort, then title and id. The archived group is
+    // one group.
+    let sort = b.sort;
+    all.sort_unstable_by(|x, y| {
+        let repo = match q.archived {
+            true => std::cmp::Ordering::Equal,
+            false => x.1.repo.cmp(&y.1.repo),
+        };
+        let event = match sort {
+            Sort::Name => std::cmp::Ordering::Equal,
+            Sort::LastEvent => y.1.last_change.cmp(&x.1.last_change),
+        };
+        repo.then(event)
+            .then_with(|| x.1.title.cmp(&y.1.title))
+            .then_with(|| x.0.cmp(y.0))
+    });
+    // A word that is matched lists its matches: no fold hides one.
+    let flat = !q.rest.is_empty() || q.archived;
+    let (now, days, unfolded) = (b.now, b.stale_days, &b.unfolded);
+    let out = &mut b.rows;
+    out.reserve(all.len() + 8);
+    let fold = |out: &mut Vec<LensRow>, key: String, ids: Vec<&SessionId>| {
+        if ids.is_empty() {
+            return;
+        }
+        let open = flat || unfolded.contains(&key);
+        if !flat {
+            out.push(LensRow::Fold {
+                key,
+                ids: ids.iter().map(|id| (*id).clone()).collect(),
+                open,
+            });
+        }
+        if open {
+            let rows = ids.into_iter().cloned().map(ObjectRef::Session);
+            out.extend(rows.map(LensRow::Object));
+        }
+    };
+    for group in all.chunk_by(|x, y| q.archived || x.1.repo == y.1.repo) {
+        let repo = &group[0].1.repo;
+        let name = if q.archived { "Archived" } else { repo };
+        let mut counts = StateCounts::default();
+        let (mut asks, mut old, mut rest) = (vec![], vec![], vec![]);
+        for (id, f) in group {
+            counts[f.bucket as usize] += 1;
+            if queued.contains(id.as_str()) {
+                asks.push(*id);
+            } else if stale(f, now, days) {
+                old.push(*id);
+            } else {
+                rest.push(*id);
+            }
+        }
+        b.heads.push((out.len(), counts));
+        out.push(LensRow::Head { name: name.into() });
+        fold(out, format!("{repo}/queue"), asks);
+        let rows = rest.into_iter().cloned().map(ObjectRef::Session);
+        out.extend(rows.map(LensRow::Object));
+        fold(out, format!("{repo}/stale"), old);
+    }
+}
+
+/// §9.1: the first row that is not a group head or a fold line.
+pub fn first(rows: &[LensRow]) -> Option<RowId> {
+    (rows.iter())
+        .find(|r| matches!(r, LensRow::Object(_)))
+        .and_then(LensRow::id)
+}
+
+/// The index of the selected row in `rows`: the remembered row while it is there, else
+/// the first row of [`first`].
+fn selected_at(st: &UiState, lens: LensId, rows: &[LensRow]) -> Option<usize> {
+    let at = |id: &RowId| rows.iter().position(|r| r.id().as_ref() == Some(id));
+    (state(st, lens).and_then(|s| s.selected.as_ref()))
+        .and_then(at)
+        .or_else(|| first(rows).as_ref().and_then(at))
+}
+
+/// The selected row of `lens`.
+pub fn selected(st: &UiState, lens: LensId) -> Option<RowId> {
+    let b = built(st, lens);
+    selected_at(st, lens, &b.rows).and_then(|i| b.rows[i].id())
+}
+
+/// The lens was opened by its `Alt` key, the menu or `Enter` on its name: the selection
+/// starts at the first row (§9.1).
+pub(super) fn opened(st: &mut UiState, lens: LensId) {
+    // A lens that was never used has no state: it is at its first row.
+    if let Some(s) = used_mut(st, lens) {
+        s.selected = None;
+        s.opened = None;
+        s.offset = 0;
+    }
+}
+
+/// `Esc` put a lens back on the stage; `from` is the object that was in focus. The
+/// remembered selection wins only when `from` is the row the lens opened (§9.1).
+pub(super) fn reopened(st: &mut UiState, lens: LensId, from: Option<&ObjectRef>) {
+    let Some(s) = used_mut(st, lens) else { return };
+    let kept = s.opened.take().is_some_and(|o| Some(&o) == from);
+    if !kept {
+        s.selected = None;
+        s.offset = 0;
+    }
+}
+
+/// `Esc` in a lens with marks clears the marks (§9.4); with none, a filter. Returns
+/// whether there was one of them.
+pub(super) fn clear_marks(st: &mut UiState) -> bool {
+    let Some(lens) = lens_in_focus(st) else {
+        return false;
+    };
+    if has_marks(st) {
+        state_mut(st, lens).marks.clear();
+        return true;
+    }
+    if state(st, lens).is_none_or(|s| s.filter.is_empty()) {
+        return false;
+    }
+    state_mut(st, lens).filter.clear();
+    filtered(st, lens);
+    true
+}
+
+/// The filter text changed: the selection starts at the first row of what is left.
+fn filtered(st: &mut UiState, lens: LensId) {
+    let s = state_mut(st, lens);
+    s.selected = None;
+    s.offset = 0;
+    sync(st, lens);
+}
+
+/// A key while the filter field (`/`, [`Layer::Find`]) is open over a lens (§12.5).
+/// Text and the editing keys change the filter, and the rows with it. `Enter` and `Down`
+/// go to the list: the field closes, the filter stays. Returns whether the key was the
+/// field's; `Esc` and the chords of every field are the caller's.
+pub(super) fn filter_key(
+    st: &mut UiState,
+    action: Option<&'static StageAction>,
+    k: &Press,
+) -> bool {
+    let Some(lens) = lens_in_focus(st) else {
+        return false;
+    };
+    match action {
+        None => {
+            let s = state_mut(st, lens);
+            let was = s.filter.text.clone();
+            super::commit::edit(&mut s.filter, k);
+            if s.filter.text != was {
+                filtered(st, lens);
+            }
+        }
+        Some(a) if *a == act::FIELD_UNDO => {
+            state_mut(st, lens).filter.handle(k.chord);
+            filtered(st, lens);
+        }
+        Some(a) if *a == act::FILTER_ACCEPT || *a == act::FILTER_TO_LIST => {
+            if !k.repeat {
+                st.stage_vm.layer = None;
+            }
+        }
+        Some(_) => return false,
+    }
+    true
+}
+
+/// Whether `a` is offered for an object with this reach (I19, registry test 8): an
+/// object with `stream: none` offers no action that needs a stream or a send route, and
+/// none that gives the keyboard to a terminal.
+pub fn offered(a: &StageAction, r: reach::Reach) -> bool {
+    r.hosted() || !(a.needs.stream || a.needs.send || a.terminal_focus)
+}
+
+fn reach_of(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> Option<reach::Reach> {
+    (ctx.view)(id).map(|v| reach::reach(&v, st.attach_unavailable.contains(&v.profile)))
+}
+
+/// The marked rows that are still rows of the lens, in the order drawn.
+pub fn marked(st: &UiState, lens: LensId) -> Vec<SessionId> {
+    let Some(s) = state(st, lens).filter(|s| !s.marks.is_empty()) else {
+        return vec![];
+    };
+    let mut out: Vec<SessionId> = vec![];
+    let mut seen: HashSet<&SessionId> = HashSet::new();
+    let b = built(st, lens);
+    for r in &b.rows {
+        let ids = match r {
+            LensRow::Fold { ids, .. } => ids.as_slice(),
+            LensRow::Object(ObjectRef::Session(id)) => std::slice::from_ref(id),
+            _ => &[],
+        };
+        for id in ids {
+            if s.marks.contains(id) && seen.insert(id) {
+                out.push(id.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The queue-order acts of a lens: on the row with no marks, in the `.` list with marks.
+const BULK: [(&StageAction, ActKind); 3] = [
+    (&act::SNOOZE, ActKind::Snoozed),
+    (&act::PIN, ActKind::Pinned),
+    (&act::MUTE, ActKind::Muted),
+];
+
+/// The `.` list of the marked rows (§9.4): snooze, pin, mute, each only when it works
+/// on all marked rows. Empty with no marks. A row's chord is the key the act has on a
+/// row with no marks; with marks it is not a key (`Shift+Down` extends), so the list
+/// draws the words only ([`marked_words`]).
+pub fn dot_rows(st: &UiState, ctx: &ReduceCtx) -> Vec<DotRow> {
+    let Some(lens) = lens_in_focus(st) else {
+        return vec![];
+    };
+    dot_rows_of(lens, &marked(st, lens), ctx)
+}
+
+fn dot_rows_of(lens: LensId, ids: &[SessionId], ctx: &ReduceCtx) -> Vec<DotRow> {
+    if ids.is_empty() {
+        return vec![];
+    }
+    let keys = Scope::Lens {
+        kind: lens.kind(),
+        marks: false,
+    }
+    .bindings();
+    (BULK.iter())
+        .filter(|(a, _)| (ids.iter()).all(|id| !answer::queue_order(a, id, ctx).is_empty()))
+        .filter_map(|(a, _)| {
+            let b = keys.iter().find(|b| b.action == Some(*a))?;
+            Some(DotRow {
+                chord: b.chord.clone(),
+                action: b.action?,
+            })
+        })
+        .collect()
+}
+
+/// The words of a row of [`dot_rows`]: `snooze 8 marked`.
+pub fn marked_words(a: &StageAction, n: usize) -> String {
+    format!("{} {n} marked", a.label)
+}
+
+/// A bulk act on the marked rows of the lens in focus (§9.4): one command, one
+/// `Ctrl+Z` entry, one line each in Handled. A pin on pinned rows and a mute on muted
+/// ones changes nothing: those rows are left out. The marks are used up.
+pub(super) fn bulk(st: &mut UiState, action: &StageAction, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let Some(lens) = lens_in_focus(st) else {
+        return vec![];
+    };
+    let Some(done) = BULK.iter().find(|b| b.0 == action).map(|b| b.1) else {
+        return vec![];
+    };
+    let ids = marked(st, lens);
+    // "Only keys that work on all marked rows" (§9.3): the edit is allowed or it is not.
+    let Some(Cmd::Overlay { edit, .. }) =
+        (ids.first()).and_then(|id| answer::queue_order(action, id, ctx).pop())
+    else {
+        return vec![];
+    };
+    let ids: Vec<SessionId> = (ids.into_iter())
+        .filter(|id| {
+            let o = (ctx.view)(id).map(|v| v.overlay);
+            match done {
+                ActKind::Pinned => !o.is_some_and(|o| o.pinned),
+                ActKind::Muted => !o.is_some_and(|o| o.muted),
+                _ => true,
+            }
+        })
+        .collect();
+    state_mut(st, lens).marks.clear();
+    if ids.is_empty() {
+        return vec![];
+    }
+    let before = st.stage_vm.snapshot(false);
+    recover::did_many(st, &ids, done, before, ctx);
+    vec![batch_overlay(ids, edit)]
+}
+
+fn batch_overlay(mut ids: Vec<SessionId>, edit: OverlayEdit) -> Cmd {
+    if ids.len() == 1 {
+        let id = ids.remove(0);
+        Cmd::Overlay { id, edit }
+    } else {
+        Cmd::Batch(Batch::Overlay { ids, edit })
+    }
+}
+
+/// Whether the archive confirm of these rows still has a row to archive.
+pub(super) fn archive_offered(ids: &[SessionId], ctx: &ReduceCtx) -> bool {
+    (ids.iter()).any(|id| (ctx.view)(id).is_some_and(|v| !v.archived))
+}
+
+/// `Ctrl+Enter` in [`Confirm::ArchiveRows`]: the rows are archived in Neil (nothing
+/// stops), as one command and one `Ctrl+Z` entry. The marks are used up.
+pub(super) fn archive(st: &mut UiState, ids: &[SessionId], ctx: &ReduceCtx) -> Vec<Cmd> {
+    let ids: Vec<SessionId> = (ids.iter())
+        .filter(|id| (ctx.view)(id).is_some_and(|v| !v.archived))
+        .cloned()
+        .collect();
+    if ids.is_empty() {
+        return vec![];
+    }
+    if let Some(lens) = lens_in_focus(st) {
+        let s = state_mut(st, lens);
+        s.marks.retain(|m| !ids.contains(m));
+    }
+    let before = st.stage_vm.snapshot(false);
+    recover::did_many(st, &ids, ActKind::Archived, before, ctx);
+    vec![match ids.as_slice() {
+        [id] => Cmd::Archive(id.clone()),
+        _ => Cmd::Batch(Batch::Archive(ids)),
+    }]
+}
+
+/// The words of [`Confirm::ArchiveRows`] (§9.3). The list of the rows is drawn under it
+/// by the lens (task 10.4).
+pub(super) fn archive_text(ids: &[SessionId], st: &UiState, ctx: &ReduceCtx) -> String {
+    let watched = |id: &SessionId| reach_of(st, id, ctx).is_some_and(reach::Reach::watched);
+    let all_watched = ids.iter().all(watched);
+    match ids {
+        [id] => {
+            let title = recover::title(st, id, ctx);
+            let runs = if all_watched {
+                "It keeps running on claude.ai."
+            } else {
+                "The session keeps running."
+            };
+            format!("Archive {title} in Neil? {runs} Neil stops showing it.")
+        }
+        _ => {
+            let n = ids.len();
+            let runs = if all_watched {
+                "They keep running on claude.ai."
+            } else {
+                "They keep running."
+            };
+            format!("Archive {n} sessions in Neil? {runs} Neil stops showing them.")
+        }
+    }
+}
+
+/// The lines of `rows` for `view::lens_window`: every row is one 24 px line (§9.1); a
+/// group head carries [`LENS_HEAD`].
+pub fn lines(rows: &[LensRow]) -> Vec<u8> {
+    (rows.iter())
+        .map(|r| match r {
+            LensRow::Head { .. } => 1 | LENS_HEAD,
+            _ => 1,
+        })
+        .collect()
+}
+
+fn paging(st: &UiState, lens: LensId) -> (usize, Page) {
+    state(st, lens).map_or((0, Page::default()), |s| (s.offset, s.page))
+}
+
+/// The page of `lens` as drawn: the rows of each column.
+pub fn window(st: &UiState, lens: LensId) -> LensWindow {
+    let (offset, p) = paging(st, lens);
+    view::lens_window(&built(st, lens).lines, offset, p.height, p.cols)
+}
+
+/// The window found room for `cols` columns of `height` px. The offset moves only when
+/// the selection is not on its page any more.
+pub fn set_page(st: &mut UiState, lens: LensId, height: u32, cols: usize) {
+    let page = Page { height, cols };
+    if paging(st, lens).1 != page {
+        state_mut(st, lens).page = page;
+        show(st, lens);
+    }
+}
+
+/// The selection drives the window (§9.1): after a key that moved the selection or
+/// changed the rows, the offset is the one that shows the selected row. It stays while
+/// the row is on its page. Never run for a frame.
+fn show(st: &mut UiState, lens: LensId) {
+    let b = sync(st, lens);
+    let (offset, p) = paging(st, lens);
+    let at = selected_at(st, lens, &b.rows).unwrap_or(0);
+    let to = view::lens_reveal(&b.lines, offset, at, p.height, p.cols);
+    if to != offset {
+        state_mut(st, lens).offset = to;
+    }
+}
+
+/// `PgDn` / `PgUp`: the offset goes one page on or back and the selection to the first
+/// row of that page that can be selected. On the last page `PgDn` selects the last row,
+/// on the first page `PgUp` the first. A page back and a page on undo each other.
+fn page(st: &mut UiState, lens: LensId, down: bool) {
+    let b = sync(st, lens);
+    let (rows, lines) = (&b.rows, &b.lines);
+    let (offset, p) = paging(st, lens);
+    let to = if down {
+        view::lens_page_next(lines, offset, p.height, p.cols)
+    } else {
+        view::lens_page_back(lines, offset, p.height, p.cols)
+    };
+    let mut stops = (0..rows.len()).filter(|i| rows[*i].id().is_some());
+    let row = match (to == offset, down) {
+        (true, true) => stops.next_back(),
+        (true, false) => stops.next(),
+        (false, _) => stops.clone().find(|i| *i >= to).or(stops.next_back()),
+    };
+    let Some(row) = row else { return };
+    let s = state_mut(st, lens);
+    s.offset = to;
+    s.selected = rows[row].id();
+    show(st, lens);
+}
+
+/// Moves the selection by `by` rows that can be selected (`isize::MAX`: the last row);
+/// it stays at an end. Returns the row left and the row reached.
+fn step(st: &mut UiState, lens: LensId, by: isize) -> Option<(LensRow, LensRow)> {
+    let b = sync(st, lens);
+    let rows = &b.rows;
+    let at = selected_at(st, lens, rows)?;
+    let stop = |i: &usize| rows[*i].id().is_some();
+    // The cost is the rows passed, not the list.
+    let to = match by {
+        isize::MAX => (at..rows.len()).rev().find(stop),
+        1.. => (at + 1..rows.len()).filter(stop).nth(by.unsigned_abs() - 1),
+        _ => (0..at).rev().filter(stop).nth(by.unsigned_abs().max(1) - 1),
+    }
+    .unwrap_or(at);
+    state_mut(st, lens).selected = rows[to].id();
+    show(st, lens);
+    Some((rows[at].clone(), rows[to].clone()))
+}
+
+/// A key of the lens in focus (§12.4). `None`: `action` is no key the lens reads here
+/// (a key of §12.1, the filter, the layout, the sort and the keys of the later tasks).
+pub(super) fn key(
+    st: &mut UiState,
+    scope: Scope,
+    action: &'static StageAction,
+    ctx: &ReduceCtx,
+) -> Option<Vec<Cmd>> {
+    let lens = lens_in_focus(st).filter(|_| scope.is_lens())?;
+    let is = |a: &StageAction| action == a;
+    let b = sync(st, lens);
+    let row = selected_at(st, lens, &b.rows).map(|i| b.rows[i].clone());
+    let session = row.as_ref().and_then(LensRow::session).cloned();
+    if is(&act::ROW_DOWN) {
+        step(st, lens, 1);
+    } else if is(&act::ROW_UP) {
+        step(st, lens, -1);
+    } else if is(&act::ROW_END) {
+        step(st, lens, isize::MAX);
+    } else if is(&act::PAGE_DOWN) || is(&act::PAGE_UP) {
+        page(st, lens, is(&act::PAGE_DOWN));
+    } else if is(&act::FOLD) || is(&act::UNFOLD) {
+        if let Some(LensRow::Fold { key, .. }) = row {
+            let s = state_mut(st, lens);
+            if is(&act::UNFOLD) {
+                s.unfolded.insert(key);
+            } else {
+                s.unfolded.remove(&key);
+            }
+            show(st, lens);
+        }
+    } else if lens == LensId::Sessions && (is(&act::SORT) || is(&act::LAYOUT)) {
+        // `s`, `v` (§9.3). The selected row stays selected; the window follows it.
+        let s = state_mut(st, lens);
+        if is(&act::SORT) {
+            s.sort = s.sort.next();
+        } else {
+            s.layout = s.layout.next();
+        }
+        show(st, lens);
+    } else if is(&act::MARK) {
+        let ids = match row {
+            Some(LensRow::Fold { ids, .. }) => ids,
+            _ => session.into_iter().collect(),
+        };
+        let s = state_mut(st, lens);
+        // A fold whose rows are all marked, and a marked row: the mark goes.
+        if ids.iter().all(|id| s.marks.contains(id)) {
+            s.marks.retain(|m| !ids.contains(m));
+        } else {
+            s.marks.extend(ids);
+        }
+    } else if is(&act::EXTEND_DOWN) || is(&act::EXTEND_UP) {
+        let by = if is(&act::EXTEND_DOWN) { 1 } else { -1 };
+        if let Some((from, to)) = step(st, lens, by) {
+            let ids = [from.session().cloned(), to.session().cloned()];
+            state_mut(st, lens).marks.extend(ids.into_iter().flatten());
+        }
+    } else if is(&act::ROW_OPEN) || is(&act::GO_TYPE) {
+        open_row(st, lens, row, action, ctx);
+    } else if is(&act::ARCHIVE) || is(&act::ARCHIVE_MARKED) {
+        // §10: `a` only opens its confirm, with the rows it is about.
+        let ids = if is(&act::ARCHIVE_MARKED) {
+            marked(st, lens)
+        } else {
+            session.into_iter().collect()
+        };
+        if archive_offered(&ids, ctx)
+            && let Some(p) = st.stage_vm.pane_mut()
+        {
+            p.input.confirm = Some(Confirm::ArchiveRows(ids));
+        }
+    } else {
+        let done = BULK.iter().find(|b| b.0 == action).map(|b| b.1)?;
+        // No marks (§12.4): snooze, pin, mute the row. The row stays until the next
+        // board read; nothing advances in a lens.
+        let Some(id) = session else {
+            return Some(vec![]);
+        };
+        let cmds = answer::queue_order(action, &id, ctx);
+        let o = (ctx.view)(&id).map(|v| v.overlay);
+        let changed = match done {
+            ActKind::Pinned => !o.as_ref().is_some_and(|o| o.pinned),
+            ActKind::Muted => !o.as_ref().is_some_and(|o| o.muted),
+            _ => true,
+        };
+        if !cmds.is_empty() {
+            let before = changed.then(|| st.stage_vm.snapshot(false));
+            recover::did(st, &id, done, before, None, ctx);
+            let until = (o.and_then(|o| o.snooze_until)).filter(|t| *t > ctx.now);
+            if done == ActKind::Snoozed
+                && let Some(a) = st.stage_vm.undo.last_mut()
+            {
+                a.snoozed_until = until;
+            }
+        }
+        return Some(cmds);
+    }
+    Some(vec![])
+}
+
+/// `Enter` / `Alt+Enter` on `row` (§12.4): an object row opens on the stage and is the
+/// row `Esc` comes back to (§9.1).
+fn open_row(
+    st: &mut UiState,
+    lens: LensId,
+    row: Option<LensRow>,
+    action: &'static StageAction,
+    ctx: &ReduceCtx,
+) {
+    let Some(LensRow::Object(o)) = row else {
+        return;
+    };
+    let session = match &o {
+        ObjectRef::Session(id) => Some(id.clone()),
+        _ => None,
+    };
+    // I19: no "go type in it" on a row with no stream.
+    let can = match &session {
+        Some(id) => reach_of(st, id, ctx).is_some_and(|r| offered(action, r)),
+        None => *action == act::ROW_OPEN,
+    };
+    if can {
+        let s = state_mut(st, lens);
+        s.selected = Some(RowId::Object(o.clone()));
+        s.opened = Some(o.clone());
+        super::open(st, o);
+    }
+}
+
+/// What the pointer did on a row (§12.4): the modifier and the part of the row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pointer {
+    /// `Shift` was down: the rows from the selection to this one are marked.
+    pub shift: bool,
+    /// The second click of a double click: the row opens, as with `Enter`.
+    pub double: bool,
+    /// The click was on the check box: the row's mark toggles (a fold's: all in it).
+    pub on_box: bool,
+}
+
+/// The sessions a row stands for: a fold's rows, a session row's session.
+fn row_sessions(r: &LensRow) -> Vec<SessionId> {
+    match r {
+        LensRow::Fold { ids, .. } => ids.clone(),
+        LensRow::Object(ObjectRef::Session(id)) => vec![id.clone()],
+        _ => vec![],
+    }
+}
+
+/// A click on a row of the lens in focus (§12.4). It selects the row; the check box
+/// toggles its mark; `Shift` marks the rows from the selection to it; a double click
+/// opens it. It only moves the selection and the marks, and opens a row: nothing leaves
+/// Neil (I1, I7), archive stays `a` and `Ctrl+Enter`. Returns whether the lens took it.
+pub(super) fn click(st: &mut UiState, row: &RowId, p: Pointer, ctx: &ReduceCtx) -> bool {
+    let Some(lens) = lens_in_focus(st) else {
+        return false;
+    };
+    // A confirm is answered with its own keys.
+    if (st.stage_vm.pane()).is_some_and(|p| p.input.confirm.is_some()) {
+        return true;
+    }
+    let b = sync(st, lens);
+    let Some(to) = b.rows.iter().position(|r| r.id().as_ref() == Some(row)) else {
+        return false;
+    };
+    let from = selected_at(st, lens, &b.rows);
+    let s = state_mut(st, lens);
+    s.selected = Some(row.clone());
+    if p.shift {
+        let (a, z) = from.map_or((to, to), |f| (f.min(to), f.max(to)));
+        s.marks.extend(b.rows[a..=z].iter().flat_map(row_sessions));
+    } else if p.on_box {
+        let ids = row_sessions(&b.rows[to]);
+        if ids.iter().all(|id| s.marks.contains(id)) {
+            s.marks.retain(|m| !ids.contains(m));
+        } else {
+            s.marks.extend(ids);
+        }
+    }
+    show(st, lens);
+    if p.double && !p.shift && !p.on_box {
+        open_row(st, lens, Some(b.rows[to].clone()), &act::ROW_OPEN, ctx);
+    }
+    true
+}
+
+// ---------------------------------------------------------------------------------------
+// The view-model (§9.1, §9.3, §9.4)
+// ---------------------------------------------------------------------------------------
+
+/// The head of a lens (§9.1): title, summary in words, the sources and their age.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LensHead {
+    pub title: &'static str,
+    /// `2,000 · 1,760 cloud (cl) · 240 local (lo) · 45 asks · …`; with a filter
+    /// `120 of 2,000 · …`.
+    pub summary: String,
+    /// The state counts of the summary with their marks, for a head that draws them.
+    pub states: Vec<(Mark, usize)>,
+    /// `cloud 12s ago · age = last event`.
+    pub right: String,
+}
+
+/// The filter of a lens: its text, whether its field has the keyboard, its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LensFilter {
+    pub text: String,
+    pub open: bool,
+    pub words: &'static [&'static str],
+}
+
+/// What a line of a lens is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RowKind {
+    Head,
+    Fold,
+    Session,
+    /// A row that is no session (Queue lens: a pull request, a run, …).
+    #[default]
+    Other,
+}
+
+/// One line of the page of a lens (§9.3): mark · title · where · age.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LensRowVm {
+    pub kind: RowKind,
+    /// `None`: a group head.
+    pub id: Option<RowId>,
+    /// The state of a session row.
+    pub mark: Option<Mark>,
+    /// A head: the name of the group. A fold: its words. A session: its title.
+    pub title: String,
+    /// `cl` / `lo`; empty where it has no meaning.
+    pub place: &'static str,
+    /// The age of the last event, as text of the 10 s clock.
+    pub age: String,
+    /// Marked; a fold when every row of it is.
+    pub marked: bool,
+    pub selected: bool,
+    /// A fold that is unfolded.
+    pub open: bool,
+    /// A group head: the five state counts, in the order of [`STATES`].
+    pub counts: Option<StateCounts>,
+    /// Compact, hosted rows only: the last terminal line above the open question (I10).
+    pub last_line: Option<String>,
+}
+
+/// A chip of the action row: its keys as the registry writes them, and its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LensAction {
+    pub keys: Vec<String>,
+    pub label: String,
+}
+
+/// A lens as drawn. Plain data: made after a key and a change of the model, and written
+/// only when it differs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LensVm {
+    pub head: LensHead,
+    pub filter: LensFilter,
+    pub sort: Sort,
+    pub layout: Layout,
+    /// The rows of the page, column by column (`view::lens_window`).
+    pub columns: Vec<Vec<LensRowVm>>,
+    /// The first row of the page and the rows of the list.
+    pub offset: usize,
+    pub rows: usize,
+    /// The marked rows of the list.
+    pub marked: usize,
+    pub actions: Vec<LensAction>,
+    /// The selected row, on the page.
+    pub selected: Option<RowId>,
+    /// The peek of the selected row (§9.1). `None` at compact (one column, no peek) and
+    /// for a row that has nothing to show. The window shows it only once
+    /// [`PeekFollow`] has settled on its row.
+    pub peek: Option<PeekVm>,
+    /// The lock bar (§9.7): the pane is locked, the action row is these three caps.
+    pub lock: Option<LensLock>,
+    /// The confirm that asks before rows are archived (§9.3).
+    pub confirm: Option<LensConfirm>,
+}
+
+/// The lock bar of a lens (§9.7, T5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LensLock {
+    /// `Keys are off. You typed `r`. Nothing was sent.`
+    pub text: String,
+    /// Exactly three caps: `esc`, `ctrl+z`, `ctrl+shift+space`.
+    pub caps: Vec<String>,
+}
+
+/// The archive confirm of a lens (§9.3): its words, the first rows it names, the rest as
+/// a count, and its keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LensConfirm {
+    pub text: String,
+    pub rows: Vec<String>,
+    pub more: usize,
+    pub caps: Vec<LensAction>,
+}
+
+/// The rows a confirm names before it says "and n more".
+const CONFIRM_ROWS: usize = 8;
+/// The terminal lines of a peek.
+const PEEK_LINES: usize = 14;
+
+/// The peek of the selected row (§9.1): verdict, terminal lines (hosted) or the facts of
+/// its state block (watched). Never the question, an option, a command or the last
+/// message (I10); a watched row has no terminal line and no word of how it is read (I19).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeekVm {
+    pub id: Option<RowId>,
+    pub title: String,
+    pub mark: Option<Mark>,
+    /// `asks you · 19h`.
+    pub verdict: String,
+    /// Hosted only: the terminal lines above the open question, oldest first.
+    pub lines: Vec<String>,
+    /// The state block: label and value, in the order drawn. Empty values are left out.
+    pub facts: Vec<(&'static str, String)>,
+    /// A session that Neil hosts (the peek has a terminal part).
+    pub hosted: bool,
+}
+
+/// The peek follows the selection after this long (§4.3).
+pub const PEEK_FOLLOW_MS: i64 = 120;
+
+/// The 120 ms follow of the peek: it shows the row it settled on, and settles on the
+/// selection once the selection has stayed for [`PEEK_FOLLOW_MS`]. Meanwhile the window
+/// draws static skeleton blocks. One timer per change of the selection, never per frame:
+/// [`PeekFollow::observe`] says how long to wait.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PeekFollow {
+    started: bool,
+    settled: Option<RowId>,
+    pending: Option<(Option<RowId>, i64)>,
+}
+
+impl PeekFollow {
+    /// The selection is `selected` at `now_ms`. Returns the time to wait before asking
+    /// again, or `None` when the peek shows the selection. The first selection of a lens
+    /// settles at once (nothing was shown before it).
+    pub fn observe(&mut self, selected: Option<&RowId>, now_ms: i64) -> Option<i64> {
+        if !self.started {
+            self.started = true;
+            self.settled = selected.cloned();
+            return None;
+        }
+        if self.settled.as_ref() == selected {
+            self.pending = None;
+            return None;
+        }
+        let since = match &self.pending {
+            Some((p, t)) if p.as_ref() == selected => *t,
+            _ => {
+                self.pending = Some((selected.cloned(), now_ms));
+                now_ms
+            }
+        };
+        let left = PEEK_FOLLOW_MS - (now_ms - since).max(0);
+        if left <= 0 {
+            self.settled = selected.cloned();
+            self.pending = None;
+            return None;
+        }
+        Some(left)
+    }
+
+    /// The row the peek shows.
+    pub fn settled(&self) -> Option<&RowId> {
+        self.settled.as_ref()
+    }
+}
+
+/// The name of a lens in its head.
+pub fn title(lens: LensId) -> &'static str {
+    match lens {
+        LensId::Queue => "Queue",
+        LensId::Sessions => "Sessions",
+        LensId::PullRequests => "Pull requests",
+        LensId::Workflows => "Workflows",
+        LensId::Feed => "Feed",
+        LensId::Ledger => "Ledger",
+        LensId::Diary => "Diary",
+        LensId::Settings => "Settings",
+    }
+}
+
+fn count_word(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", group_digits(n), if n == 1 { one } else { many })
+}
+
+fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
+    let title = title(lens);
+    if lens != LensId::Sessions {
+        return LensHead {
+            title,
+            summary: group_digits(b.rows.len()),
+            ..LensHead::default()
+        };
+    }
+    let t = &b.totals;
+    let mut words = vec![match b.filter.trim().is_empty() {
+        true => group_digits(t.all),
+        false => format!("{} of {}", group_digits(t.shown), group_digits(t.all)),
+    }];
+    words.push(format!("{} cloud (cl)", group_digits(t.cloud)));
+    words.push(format!("{} local (lo)", group_digits(t.local)));
+    let states = STATES.iter().zip(t.states).filter(|s| s.1 > 0);
+    words.extend(states.clone().map(|(s, n)| count_word(n, s.2, s.3)));
+    // The source of the cloud rows, while there is one; the age is text of `now`.
+    let cloud = (st.source_as_of.cloud)
+        .filter(|_| t.cloud > 0)
+        .map(|at| format!("cloud {} ago", age_text(at, now)));
+    let right = cloud.into_iter().chain(["age = last event".into()]);
+    LensHead {
+        title,
+        summary: words.join(" · "),
+        states: states.map(|(s, n)| (s.1, n)).collect(),
+        right: right.collect::<Vec<_>>().join(" · "),
+    }
+}
+
+/// The words of a fold line: `15 asks · 9 stuck — in the queue`, `12 stale — no event
+/// for 14d`.
+fn fold_words(key: &str, ids: &[SessionId], st: &UiState) -> String {
+    if key.ends_with("/stale") {
+        return format!(
+            "{} stale — no event for {}d",
+            group_digits(ids.len()),
+            st.stage.stale_days()
+        );
+    }
+    let ids: HashSet<&str> = ids.iter().map(SessionId::as_str).collect();
+    let n = |kind: ItemKind| {
+        let of = |i: &&super::queue::QueueItem| i.kind == kind && ids.contains(i.key.id.as_str());
+        st.stage.queue.items.iter().filter(of).count()
+    };
+    let parts = [
+        (n(ItemKind::Ask), "ask", "asks"),
+        (n(ItemKind::Stuck), "stuck", "stuck"),
+    ];
+    let words: Vec<String> = (parts.iter())
+        .filter(|p| p.0 > 0)
+        .map(|p| count_word(p.0, p.1, p.2))
+        .collect();
+    format!("{} — in the queue", words.join(" · "))
+}
+
+/// The terminal lines above the open question of a hosted session, the last `keep` of
+/// them, trimmed, without blanks (§9.1, I10). `None`: no stream here (I19), no screen, or
+/// a question that cannot be told from the lines above it. Nothing from the question down
+/// is ever read into the result.
+fn above_lines(st: &UiState, id: &SessionId, ctx: &ReduceCtx, keep: usize) -> Option<Vec<String>> {
+    if !reach_of(st, id, ctx)?.hosted() {
+        return None;
+    }
+    let screen = (ctx.screen)(id)?;
+    let above = match crate::decision::extract(&screen) {
+        Some(d) => {
+            let q = d.question.lines().map(str::trim).find(|l| !l.is_empty())?;
+            screen.lines().position(|l| l.contains(q))?
+        }
+        // It asks, and where the question starts is not known: nothing is shown.
+        None if (ctx.has_decision)(id) => return None,
+        None => usize::MAX,
+    };
+    let mut lines: Vec<String> = (screen.lines().take(above).map(str::trim))
+        .filter(|l| !l.is_empty())
+        .map(|l| l.chars().take(200).collect())
+        .collect();
+    lines.drain(..lines.len().saturating_sub(keep));
+    Some(lines)
+}
+
+/// The last terminal line above the open question of a hosted session (§9.1, I10).
+fn last_line(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> Option<String> {
+    above_lines(st, id, ctx, 1)?.pop()
+}
+
+fn row_vm(
+    row: &LensRow,
+    counts: Option<StateCounts>,
+    st: &UiState,
+    s: Option<&LensState>,
+    ctx: &ReduceCtx,
+    (now, compact): (i64, bool),
+) -> LensRowVm {
+    let is_marked = |id: &SessionId| s.is_some_and(|s| s.marks.contains(id));
+    match row {
+        LensRow::Head { name } => LensRowVm {
+            kind: RowKind::Head,
+            title: name.clone(),
+            counts,
+            ..LensRowVm::default()
+        },
+        LensRow::Fold { key, ids, open } => LensRowVm {
+            kind: RowKind::Fold,
+            id: row.id(),
+            title: fold_words(key, ids, st),
+            marked: ids.iter().all(is_marked),
+            open: *open,
+            ..LensRowVm::default()
+        },
+        LensRow::Object(ObjectRef::Session(id)) => {
+            let f = st.rail.get(id);
+            LensRowVm {
+                kind: RowKind::Session,
+                id: row.id(),
+                mark: f.map(|f| f.mark),
+                title: f.map(|f| f.title.clone()).unwrap_or_default(),
+                place: match f {
+                    Some(f) if f.local => "lo",
+                    Some(_) => "cl",
+                    None => "",
+                },
+                age: f.map_or_else(String::new, |f| age_text(f.last_change, now)),
+                marked: is_marked(id),
+                last_line: compact.then(|| last_line(st, id, ctx)).flatten(),
+                ..LensRowVm::default()
+            }
+        }
+        LensRow::Object(o) => LensRowVm {
+            id: row.id(),
+            title: match o {
+                ObjectRef::Pr(t)
+                | ObjectRef::Run(t)
+                | ObjectRef::ConfigChange(t)
+                | ObjectRef::NeilItem(t) => t.clone(),
+                ObjectRef::Lens(l) => title(*l).into(),
+                ObjectRef::Session(id) => id.as_str().into(),
+            },
+            ..LensRowVm::default()
+        },
+    }
+}
+
+impl LensRowVm {
+    /// The list key of the row: its object, or the name of a group head.
+    pub fn key(&self) -> String {
+        match &self.id {
+            Some(id) => id.key(),
+            None => format!("head:{}", self.title),
+        }
+    }
+
+    /// The right cells of the row: where (`cl` / `lo`, two columns) and age (four), in one
+    /// text of a monospace cell, so a row has one node less (node budget, §9.3).
+    pub fn end(&self) -> String {
+        format!("{:<2} {:>4}", self.place, self.age)
+    }
+}
+
+/// What a screen reader says of a row: title, state, where, age, `marked` (§16).
+pub fn row_aria(r: &LensRowVm) -> String {
+    let mut v = vec![r.title.clone()];
+    match r.kind {
+        RowKind::Head => v.push("group".into()),
+        RowKind::Fold => v.push(if r.open { "unfolded" } else { "folded" }.into()),
+        _ => {}
+    }
+    if let Some(m) = r.mark {
+        v.push(mark_word(m).into());
+    }
+    match r.place {
+        "cl" => v.push("cloud".into()),
+        "lo" => v.push("local".into()),
+        _ => {}
+    }
+    if !r.age.is_empty() {
+        v.push(r.age.clone());
+    }
+    if r.marked {
+        v.push("marked".into());
+    }
+    if r.selected {
+        v.push("selected".into());
+    }
+    v.join(", ")
+}
+
+fn mark_word(m: Mark) -> &'static str {
+    match m {
+        Mark::Blocked => "asks you",
+        Mark::Stuck => "stuck",
+        Mark::Ready => "ready for review",
+        Mark::Flowing => "moving",
+        Mark::Rest => "quiet",
+    }
+}
+
+/// The peek of row `id` (§9.1): `None` for a row that is gone or a group head. Hosted:
+/// the terminal lines above the open question. Watched: no lines; the facts of the state
+/// block only (I19). Made for the row the person selected, shown after
+/// [`PEEK_FOLLOW_MS`].
+pub fn peek_vm(
+    st: &UiState,
+    lens: LensId,
+    ctx: &ReduceCtx,
+    now: i64,
+    id: &RowId,
+) -> Option<PeekVm> {
+    let b = built(st, lens);
+    let i = b.rows.iter().position(|r| r.id().as_ref() == Some(id))?;
+    let RowId::Object(ObjectRef::Session(sid)) = id else {
+        // A fold: what it holds, no terminal.
+        let LensRow::Fold { key, ids, .. } = &b.rows[i] else {
+            return None;
+        };
+        return Some(PeekVm {
+            id: Some(id.clone()),
+            title: fold_words(key, ids, st),
+            facts: vec![("sessions", group_digits(ids.len()))],
+            ..PeekVm::default()
+        });
+    };
+    let f = st.rail.get(sid)?;
+    let reach = reach_of(st, sid, ctx);
+    let hosted = reach.is_some_and(reach::Reach::hosted);
+    let age = age_text(f.since, now);
+    let mut verdict = mark_word(f.mark).to_string();
+    if f.permission && f.mark == Mark::Blocked {
+        verdict = "needs a permission".into();
+    }
+    if !age.is_empty() {
+        verdict = format!("{verdict} · {age}");
+    }
+    let mut facts: Vec<(&'static str, String)> = vec![
+        ("where", if f.local { "local" } else { "cloud" }.into()),
+        ("repo", f.repo.clone()),
+        ("branch", f.branch.clone().unwrap_or_default()),
+        ("pr", f.pr.map(|n| format!("#{n}")).unwrap_or_default()),
+        ("last event", age_text(f.last_change, now)),
+    ];
+    facts.retain(|(_, v)| !v.is_empty());
+    Some(PeekVm {
+        id: Some(id.clone()),
+        title: f.title.clone(),
+        mark: Some(f.mark),
+        verdict,
+        lines: if hosted {
+            above_lines(st, sid, ctx, PEEK_LINES).unwrap_or_default()
+        } else {
+            vec![]
+        },
+        facts,
+        hosted,
+    })
+}
+
+/// The lock bar and the confirm of the lens in focus (§9.7).
+fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Option<LensConfirm>) {
+    let Some(p) = (lens_in_focus(st) == Some(lens))
+        .then(|| st.stage_vm.pane())
+        .flatten()
+    else {
+        return (None, None);
+    };
+    let chord = |s: &str| chord_text(&s.parse().expect("a fixed chord"));
+    let lock = p.input.locked.as_ref().map(|typed| LensLock {
+        text: format!(
+            "Keys are off. You typed {}. Nothing was sent.",
+            (typed.iter())
+                .map(|k| format!("`{}`", chord_text(k)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+        caps: ["esc", "ctrl+z", "ctrl+shift+space"].map(chord).to_vec(),
+    });
+    let confirm = match &p.input.confirm {
+        Some(Confirm::ArchiveRows(ids)) => Some(LensConfirm {
+            text: archive_text(ids, st, ctx),
+            rows: (ids.iter().take(CONFIRM_ROWS))
+                .map(|id| recover::title(st, id, ctx))
+                .collect(),
+            more: ids.len().saturating_sub(CONFIRM_ROWS),
+            caps: vec![
+                LensAction {
+                    keys: vec![chord("ctrl+enter")],
+                    label: "archive".into(),
+                },
+                LensAction {
+                    keys: vec![chord("esc")],
+                    label: String::new(),
+                },
+            ],
+        }),
+        _ => None,
+    };
+    (lock, confirm)
+}
+
+/// The action row (§9.3, §9.4). No marks: the keys of the selected row, by its `reach`
+/// (a row with no stream has no key that needs one, I19). Marks: `Shift+Down` `Shift+Up`
+/// extend, `.` lists what works on all marked rows, `a` archives them; no queue-order
+/// chip.
+fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAction> {
+    let ids = marked(st, lens);
+    let keys = Scope::Lens {
+        kind: lens.kind(),
+        marks: !ids.is_empty(),
+    }
+    .bindings();
+    let key = |a: &StageAction| {
+        let b = keys.iter().find(|b| b.action.is_some_and(|x| x == a))?;
+        Some(chord_text(&b.chord))
+    };
+    let mut out = vec![];
+    let mut chip = |acts: &[&StageAction], label: String| {
+        let keys: Vec<String> = acts.iter().filter_map(|a| key(a)).collect();
+        if keys.len() == acts.len() {
+            out.push(LensAction { keys, label });
+        }
+    };
+    if !ids.is_empty() {
+        let n = ids.len();
+        chip(&[&act::EXTEND_DOWN, &act::EXTEND_UP], "extend".into());
+        let list = dot_rows_of(lens, &ids, ctx);
+        if !list.is_empty() {
+            let words: Vec<&str> = list.iter().map(|r| r.action.label).collect();
+            chip(&[&act::ALL_ACTIONS], format!("{} {n}…", words.join(", ")));
+        }
+        if archive_offered(&ids, ctx) {
+            chip(&[&act::ARCHIVE_MARKED], format!("archive {n}…"));
+        }
+        chip(&[&act::BACK], "clear the marks".into());
+        return out;
+    }
+    let row = selected_at(st, lens, &b.rows).map(|i| &b.rows[i]);
+    match row {
+        Some(LensRow::Fold { open, .. }) => {
+            let a = if *open { &act::FOLD } else { &act::UNFOLD };
+            chip(&[a], a.label.into());
+            chip(&[&act::MARK], act::MARK.label.into());
+        }
+        Some(LensRow::Object(ObjectRef::Session(id))) => {
+            let r = reach_of(st, id, ctx);
+            for a in [&act::ROW_OPEN, &act::GO_TYPE, &act::TERMINAL_VIEW] {
+                if r.is_some_and(|r| offered(a, r)) {
+                    chip(&[a], a.label.into());
+                }
+            }
+            chip(&[&act::MARK], act::MARK.label.into());
+            for (a, _) in BULK {
+                if !answer::queue_order(a, id, ctx).is_empty() {
+                    chip(&[a], a.label.into());
+                }
+            }
+            if archive_offered(std::slice::from_ref(id), ctx) {
+                chip(&[&act::ARCHIVE], act::ARCHIVE.label.into());
+            }
+        }
+        Some(LensRow::Object(_)) => chip(&[&act::ROW_OPEN], act::ROW_OPEN.label.into()),
+        _ => {}
+    }
+    chip(&[&act::FILTER], act::FILTER.label.into());
+    out
+}
+
+/// The lens as drawn (module doc). `now` is the 10 s clock (`stage::age::AgeClock`);
+/// `compact` is the width class in which a hosted row gains its last output line. The
+/// cost is the rows of the page; the rows of the list are the kept ones ([`refresh`]).
+pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: bool) -> LensVm {
+    let b = built(st, lens);
+    let s = state(st, lens);
+    let (offset, p) = paging(st, lens);
+    let win = view::lens_window(&b.lines, offset, p.height, p.cols);
+    let selected = selected_at(st, lens, &b.rows);
+    let columns = (win.cols.into_iter())
+        .map(|col| {
+            col.map(|i| LensRowVm {
+                selected: selected == Some(i),
+                ..row_vm(&b.rows[i], b.counts(i), st, s, ctx, (now, compact))
+            })
+            .collect()
+        })
+        .collect();
+    let in_focus = lens_in_focus(st) == Some(lens);
+    let selected_id = selected.and_then(|i| b.rows[i].id());
+    let peek = (!compact)
+        .then_some(selected_id.as_ref())
+        .flatten()
+        .and_then(|id| peek_vm(st, lens, ctx, now, id));
+    let (lock, confirm) = layers(st, lens, ctx);
+    LensVm {
+        head: head(st, lens, &b, now),
+        filter: LensFilter {
+            text: b.filter.clone(),
+            open: in_focus && st.stage_vm.layer == Some(Layer::Find),
+            words: match lens {
+                LensId::Sessions => &FILTER_WORDS,
+                _ => &[],
+            },
+        },
+        sort: s.map_or(Sort::default(), |s| s.sort),
+        layout: s.map_or(Layout::default(), |s| s.layout),
+        columns,
+        offset,
+        rows: b.rows.len(),
+        marked: s.map_or(0, |s| s.marks.len()),
+        actions: actions(st, lens, &b, ctx),
+        selected: selected_id,
+        peek,
+        lock,
+        confirm,
+    }
+}

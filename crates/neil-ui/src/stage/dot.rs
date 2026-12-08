@@ -29,13 +29,13 @@
 //! - **Time is no event**: the clock moving (`Tick`) between `Down` and `Enter` changes
 //!   nothing. A focus change, a delivery, a repeat event and a key that a hold drops are
 //!   events: after them `Enter` is dropped.
-//! - **The marked rows of a lens** (§9.4) get their list with the lenses (phase 10): a
-//!   lens has no rows here.
+//! - **The marked rows of a lens** (§9.4) have their list in [`lens`]: snooze, pin, mute
+//!   the marked rows. A lens with no marks has no rows here.
 //! - **The why view holds no text of the session** but its kind, its wait and its place
 //!   (I10), and no word of I19.
 use super::{
     Confirm, DotRow, Layer, ObjectRef, Press, Scope, StageAction, act, age, answer, commit,
-    handoff,
+    handoff, lens,
     queue::{ItemKind, QueueItem},
     reach,
 };
@@ -100,6 +100,10 @@ pub(super) fn no_such_shell(st: &UiState, row: &DotRow, o: &ObjectRef) -> bool {
 
 /// [`super::dot_rows`].
 pub(super) fn rows(st: &UiState, ctx: &ReduceCtx) -> Vec<DotRow> {
+    // §9.4: a lens with marks lists the bulk acts on them.
+    if lens::has_marks(st) {
+        return lens::dot_rows(st, ctx);
+    }
     let (Some(scope), Some(p)) = (object_scope(st, ctx), st.stage_vm.pane()) else {
         return vec![];
     };
@@ -180,6 +184,10 @@ pub(super) fn enter(st: &mut UiState, armed: bool, k: &Press, ctx: &ReduceCtx) -
     };
     st.stage_vm.layer = None;
     st.stage_vm.dot_row = None;
+    // §9.4: a row of the marked rows is the bulk act; its chord is no key there.
+    if lens::has_marks(st) {
+        return lens::bulk(st, row.action, ctx);
+    }
     let scope = super::scope(st, ctx);
     // The row is a key of the object as it is now, or it is no key.
     if scope.resolve(&row.chord) != Some(row.action) {
