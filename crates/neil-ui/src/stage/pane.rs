@@ -1221,6 +1221,14 @@ fn pane_vm(
             in_card: has_card,
         }
     });
+    // §9.7: on a pane with a card the lock takes the place of the card's status line.
+    if let Some(l) = lock.as_ref().filter(|l| l.in_card) {
+        for b in blocks.iter_mut() {
+            if let Block::Decision(d) = &mut b.block {
+                d.status_text.clone_from(&l.text);
+            }
+        }
+    }
     let field = p.input.field.as_ref().map(|f| FieldVm {
         what: f.what,
         title: field_title(f.what),
@@ -1580,6 +1588,7 @@ mod tests {
         w.pane().input.locked = Some(vec![KeyChord::plain("r")]);
         let vm = w.vm();
         assert_eq!(caps(&vm.actions), ["Esc", "Ctrl+Z", "Ctrl+Shift+Space"]);
+        assert!(decision_of(&vm).status_text.starts_with("Keys are off"));
         let lock = vm.lock.unwrap();
         assert!(lock.in_card);
         assert_eq!(lock.text, "Keys are off. You typed `r`. Nothing was sent.");

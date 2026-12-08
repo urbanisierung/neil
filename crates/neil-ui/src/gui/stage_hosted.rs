@@ -88,7 +88,11 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
     match b {
         Block::Decision(d) => rsx! {
             div { class: "stage-dec", role: "group", aria_label: "decision",
-                div { class: "stage-cap", "{d.head} · asked {d.asked}" }
+                if d.asked.is_empty() {
+                    div { class: "stage-cap", "{d.head}" }
+                } else {
+                    div { class: "stage-cap", "{d.head} · {d.asked}" }
+                }
                 for (i , q) in d.question.iter().enumerate() {
                     div { key: "{i}", class: "stage-qn", "{q}" }
                 }
