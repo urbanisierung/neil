@@ -6,6 +6,11 @@
 //! so dioxus sees one render function, fails to memoize the differently typed props and
 //! re-renders the old view (switching 2 → 3 kept showing 2). A view with its own body must
 //! render different code, and `every_view_switch_redraws_the_body` must pass in release.
+//!
+//! A stage lens that shows a hub view (stage-spec §9.5: pull requests, Feed, Ledger, Diary,
+//! Settings) draws through the same [`body`] and the same [`ViewScreen`]: the app hands it
+//! `views::screen` of the view the lens shows (`stage::hub_lens`), so a lens is no new
+//! component and no wrapper with an equal body.
 
 use super::widgets::{Empty, PromptBar, TextField};
 use crate::Action;

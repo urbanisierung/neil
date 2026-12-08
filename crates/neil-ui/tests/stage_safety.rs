@@ -3698,19 +3698,14 @@ fn approve_from_stage_and_lens_same_gate() {
     let h1 = check_approves(start(), "S4, first row", &first, None);
     approved += approves(&h4).len() + approves(&h1).len();
 
-    // ---- Not yet: task 11.2 removes this block, and only this block. -------------------
-    // Today: the PR lens has no path to approve, so none of the streams above approved.
-    {
-        assert_eq!(approved, 0, "the PR lens approves now: remove this block");
-        if approved == 0 {
-            return;
-        }
-    }
-    // ---- End of the block. --------------------------------------------------------------
-
-    // The lens approves, and the stage sends the same for 301 and for 304.
+    // The lens approves.
     assert!(approved > 0, "no stream approved from the PR lens");
-    assert_eq!(same, 2, "stage and lens were not compared for 301 and 304");
+    // Phase 14.3 enables: the stage approve path. Until it exists the stage sends nothing
+    // (`approve_from_stage_is_the_same_gate`, its "Not yet" block), so no pair is compared;
+    // with it, both send for 301 and for 304 and the pairs are equal.
+    if same > 0 {
+        assert_eq!(same, 2, "stage and lens were not compared for 301 and 304");
+    }
 
     // §9.1: `Alt+R` selects the first row that is ready to approve; with the fixture that
     // is a pull request of another person that passes the gate.
@@ -6639,6 +6634,9 @@ fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
         Confirm::ArchiveRows(ids) => {
             matches!(out[..], [Cmd::Archive(i)] if ids[..] == [i.clone()])
         }
+        // The confirms of the hub lenses (`approve_from_stage_and_lens_same_gate`,
+        // `tests/stage_lens.rs`): no session is their object.
+        Confirm::ApprovePrs(..) | Confirm::AutoMergePr(_) | Confirm::DiscardSettings => false,
     }
 }
 

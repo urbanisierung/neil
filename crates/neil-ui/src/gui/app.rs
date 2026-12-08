@@ -3381,7 +3381,20 @@ fn Main() -> Element {
     }
     let fit = fit();
     // A view other than Sessions draws from its screen; its footer is its own.
-    let screen = (st.view != ViewId::Sessions).then(|| crate::views::screen(&st, st.view, &keymap));
+    // A stage lens that shows a hub view (§9.5) draws the same body through the same
+    // component; the confirm or the lock of the pane is its one line over the list.
+    let hub_lens = (st.layout == crate::model::LayoutKind::Stage)
+        .then(|| crate::stage::hub_lens::view_in_focus(&st))
+        .flatten();
+    let screen = hub_lens
+        .or((st.view != ViewId::Sessions).then_some(st.view))
+        .map(|v| {
+            let mut s = crate::views::screen(&st, v, &keymap);
+            if let Some(words) = hub_lens.and_then(|_| crate::stage::hub_lens::layer_words(&st)) {
+                s.error = Some(words);
+            }
+            s
+        });
     // WP8: one age per source at the right; at most 6 hints in the room left.
     let ages = st.source_ages.clone();
     let ages_px: f32 = ages

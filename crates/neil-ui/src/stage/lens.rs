@@ -25,7 +25,9 @@
 //!   Handled is in no filter and in no count. The list is one wide column
 //!   ([`LensState::room`]). No row says what a session asks: its `what it needs` is a
 //!   reason of the fixed list (I10).
-//! - Every other lens: no rows yet (phase 11).
+//! - Pull requests, Feed, Ledger, Diary, Settings: the body and the reducer of the hub view,
+//!   no rows here ([`super::hub_lens`], §9.5). Workflows, Artifacts, Notices: no rows yet
+//!   (phase 15).
 //!
 //! The rows are made once for a change of their inputs (the facts, the queue, the
 //! filter, the sort, a fold, the page) and kept in the state of the lens ([`RowCache`],
@@ -1557,6 +1559,7 @@ pub(super) fn opened(st: &mut UiState, lens: LensId) {
         // The budget of Needs you is lifted until the lens closes (§9.3).
         s.budget_lifted = false;
     }
+    super::hub_lens::opened(st, lens);
 }
 
 /// `Esc` put a lens back on the stage; `from` is the object that was in focus. The
@@ -1615,6 +1618,7 @@ fn filtered(st: &mut UiState, lens: LensId) {
     let s = state_mut(st, lens);
     s.selected = None;
     s.offset = 0;
+    super::hub_lens::filtered(st, lens);
     sync(st, lens);
 }
 
@@ -2094,6 +2098,10 @@ pub(super) fn key(
     ctx: &ReduceCtx,
 ) -> Option<Vec<Cmd>> {
     let lens = lens_in_focus(st).filter(|_| scope.is_lens())?;
+    // §9.5: a hub view in a lens has the body and the reducer of the view (no rows here).
+    if let Some(v) = lens.view() {
+        return super::hub_lens::key(st, lens, v, action, ctx);
+    }
     let is = |a: &StageAction| action == a;
     let b = sync(st, lens);
     let row = selected_at(st, lens, &b.rows).map(|i| b.rows[i].clone());

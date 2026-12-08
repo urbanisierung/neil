@@ -99,6 +99,8 @@ group_down | move down one place | Group | Harmless | - |
 group_up | move up one place | Group | Harmless | - | 
 approve_all | approve all… | Approve | OutsideEffect | - | way:ShiftConfirm
 pr_scope | scope | Scope | Harmless | - | 
+period_prev | earlier period | Move | Harmless | - | 
+period_next | later period | Move | Harmless | - | 
 archive_marked | archive the marked rows… | Archive | InsideNeil | - | 
 confirm_accept | accept | Accept | OutsideEffect | - | way:ShiftConfirm
 dot_up | row up | Move | Harmless | - | repeat:Movement
@@ -1600,6 +1602,9 @@ ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
+[ [Plain] => period_prev | Move | Harmless | - | once
+] [Plain] => period_next | Move | Harmless | - | once
+shift+x [ShiftOutside] => discard | Reject | Destroy | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
@@ -1852,6 +1857,9 @@ ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
 shift+down [ShiftArrow] => extend_down | Extend | Harmless | - | once
 shift+up [ShiftArrow] => extend_up | Extend | Harmless | - | once
 a [Plain] => archive_marked | Archive | InsideNeil | - | once
+[ [Plain] => period_prev | Move | Harmless | - | once
+] [Plain] => period_next | Move | Harmless | - | once
+shift+x [ShiftOutside] => discard | Reject | Destroy | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat

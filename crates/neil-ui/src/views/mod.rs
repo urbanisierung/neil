@@ -248,6 +248,24 @@ pub fn reduce(ui: &mut UiState, a: &Action, ctx: &ReduceCtx, palette: bool) -> O
     None
 }
 
+/// An action of view `v` by the view's own reducer, wherever the view is shown: a stage
+/// lens hands its keys here (stage-spec §9.5), so a lens has no second reducer and no
+/// second gate. `None`: not an action of the view.
+pub fn reduce_in(v: ViewId, ui: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Option<Vec<Cmd>> {
+    reduce_view(v, ui, a, ctx)
+}
+
+/// The rows of view `v`, before the filter and the folds (what [`screen`] lists).
+pub fn rows_of(ui: &UiState, v: ViewId) -> Vec<list::Row> {
+    match v {
+        ViewId::Prs => prs::rows(ui),
+        ViewId::Feed => feed::rows(ui),
+        ViewId::Ledger => ledger::rows(ui),
+        ViewId::Diary => diary::rows(ui),
+        ViewId::Settings | ViewId::Sessions => settings::rows(ui),
+    }
+}
+
 fn reduce_view(v: ViewId, ui: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Option<Vec<Cmd>> {
     match v {
         ViewId::Sessions => None,

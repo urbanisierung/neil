@@ -403,6 +403,17 @@ pub fn problems(ui: &UiState) -> Vec<String> {
     }
 }
 
+/// Throw the draft away and read the file again. The classic leave prompt (`x`) and the
+/// Settings lens (`Shift+X`, after its confirm) both end here.
+pub fn discard(ui: &mut UiState) -> Vec<Cmd> {
+    let s = &mut ui.hub.settings;
+    s.edits = Edits::default();
+    s.prompt = None;
+    s.stale = false;
+    s.msg = Some("Draft discarded.".into());
+    vec![Cmd::ReloadView(VIEW)]
+}
+
 /// Number of changes in the draft.
 pub fn changes(ui: &UiState) -> usize {
     draft::changes(&edits(ui))
@@ -1191,12 +1202,7 @@ fn act(ui: &mut UiState, a: Act) -> Vec<Cmd> {
         }
         Act::Reset => {
             if matches!(ui.hub.settings.prompt, Some(Prompt::Leave)) || ui.hub.settings.stale {
-                let s = &mut ui.hub.settings;
-                s.edits = Edits::default();
-                s.prompt = None;
-                s.stale = false;
-                s.msg = Some("Draft discarded.".into());
-                return vec![Cmd::ReloadView(VIEW)];
+                return discard(ui);
             }
             if focus == Focus::Fields
                 && let (Some(e), Some(f)) = (sel_entry(ui, sec), sel_field(ui, sec))

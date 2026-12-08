@@ -1025,8 +1025,8 @@ mod tests {
             id: Some(RowId::Object(crate::stage::ObjectRef::Pr(format!(
                 "acme/api#{i}"
             )))),
-            mark: (i % 2 == 0).then_some(Mark::Blocked),
-            kind_word: if i % 2 == 0 { "ask" } else { "PR" },
+            mark: i.is_multiple_of(2).then_some(Mark::Blocked),
+            kind_word: if i.is_multiple_of(2) { "ask" } else { "PR" },
             pos: (i + 1).to_string(),
             title: format!("Rotate auth tokens {i}"),
             repo: "api".into(),

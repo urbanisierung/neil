@@ -580,6 +580,9 @@ pub mod act {
     /// move the selection (§14.2: view only on every side).
     pub const GROUP_PREV: A = a("group_prev", "group head before", V::Move, Harmless);
     pub const GROUP_NEXT: A = a("group_next", "next group head", V::Move, Harmless);
+    /// §12.4: the Ledger keeps its period keys in the place of the group keys.
+    pub const PERIOD_PREV: A = a("period_prev", "earlier period", V::Move, Harmless);
+    pub const PERIOD_NEXT: A = a("period_next", "later period", V::Move, Harmless);
     pub const FOLD: A = a("fold", "fold", V::Fold, Harmless);
     pub const UNFOLD: A = a("unfold", "unfold", V::Fold, Harmless);
     pub const ROW_OPEN: A = a("row_open", "open on the stage", V::Open, Harmless);
@@ -894,6 +897,15 @@ const LENS_MARKS: &[Row] = &[
 /// A lens with groups (Sessions, Queue, pull requests; §12.4): the group head before and
 /// the next one. The Ledger keeps its period keys.
 const LENS_GROUPS: &[Row] = &[b("[", &GROUP_PREV), b("]", &GROUP_NEXT)];
+
+/// The lenses that show a hub view body (§9.5): Feed, Ledger, Diary, Settings, and the
+/// lenses of later tasks. The Ledger's period keys; the Settings lens discards its draft
+/// with `Shift+X` (a confirm). A key the view of the lens does not have does nothing.
+const LENS_OTHER_ROWS: &[Row] = &[
+    b("[", &PERIOD_PREV),
+    b("]", &PERIOD_NEXT),
+    b("shift+x", &DISCARD),
+];
 
 /// `Ctrl+Shift+A` is "show archived" in the classic layout; here it is approve all….
 const LENS_PRS_ROWS: &[Row] = &[
@@ -1269,7 +1281,8 @@ impl Scope {
                 let own = match kind {
                     LensKind::PullRequests => LENS_PRS_ROWS,
                     LensKind::Sessions => LENS_SESSIONS_ROWS,
-                    LensKind::Queue | LensKind::Other => &[],
+                    LensKind::Other => LENS_OTHER_ROWS,
+                    LensKind::Queue => &[],
                 };
                 let order = if marks { LENS_MARKS } else { LENS_NO_MARKS };
                 let groups = match kind {

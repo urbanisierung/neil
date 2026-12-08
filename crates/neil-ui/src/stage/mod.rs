@@ -63,6 +63,7 @@ pub mod commit;
 pub mod dot;
 pub mod fit;
 pub mod handoff;
+pub mod hub_lens;
 pub mod keys;
 pub mod lens;
 pub mod line;
@@ -184,6 +185,19 @@ impl LensId {
         }
     }
 
+    /// The hub view whose body the lens shows (§9.5); `None`: the lens has rows of its own.
+    pub fn view(self) -> Option<crate::registry::ViewId> {
+        use crate::registry::ViewId;
+        match self {
+            LensId::PullRequests => Some(ViewId::Prs),
+            LensId::Feed => Some(ViewId::Feed),
+            LensId::Ledger => Some(ViewId::Ledger),
+            LensId::Diary => Some(ViewId::Diary),
+            LensId::Settings => Some(ViewId::Settings),
+            LensId::Queue | LensId::Sessions | LensId::Workflows => None,
+        }
+    }
+
     /// The lens a registry action goes to (§12.1).
     fn of_action(a: &StageAction) -> Option<LensId> {
         [
@@ -247,6 +261,14 @@ pub enum Confirm {
     /// `a` in a lens (§9.3, §9.4): archive these rows, the row or the marked rows
     /// (`Cmd::Archive`, `Batch::Archive`). Inside Neil; one `Ctrl+Z` entry.
     ArchiveRows(Vec<SessionId>),
+    /// `Shift+A` or `Ctrl+Shift+A` in the PR lens (§9.5): the pull requests the gate of
+    /// the PRs view (`views::prs`) gave when the key was pressed, each pinned to the head
+    /// shown then, and the marked ones it skipped. `Cmd::ApprovePrs`; leaves Neil.
+    ApprovePrs(Vec<crate::views::prs::PrTarget>, Vec<String>),
+    /// `Shift+M` in the PR lens: `Cmd::AutoMergePr`, pinned to the head shown.
+    AutoMergePr(crate::views::prs::PrTarget),
+    /// `Shift+X` in the Settings lens: the draft is thrown away. Inside Neil.
+    DiscardSettings,
 }
 
 /// What an open field of a pane is for (§12.5). All but the note leave Neil, by
@@ -1461,6 +1483,10 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
         if std::mem::take(&mut i.why) {
             return;
         }
+    }
+    // §9.5: a hub view in a lens peels its own layer (a picker, a prompt) first.
+    if hub_lens::peel(st, ctx) {
+        return;
     }
     // §9.4: `Esc` in a lens with marks clears the marks.
     if lens::clear_marks(st) {

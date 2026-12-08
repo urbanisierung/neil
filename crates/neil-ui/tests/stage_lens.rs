@@ -76,6 +76,15 @@ impl H {
 
     /// The keys of `s` (blank between), one after the other; the commands they gave.
     fn press(&mut self, s: &str) -> Vec<Cmd> {
+        self.keys(s, false)
+    }
+
+    /// The same keys as the repeat events of a held key (F5).
+    fn press_repeat(&mut self, s: &str) -> Vec<Cmd> {
+        self.keys(s, true)
+    }
+
+    fn keys(&mut self, s: &str, repeat: bool) -> Vec<Cmd> {
         let mut out = vec![];
         for k in s.split_whitespace() {
             let (c, typed) = chord(k);
@@ -120,7 +129,7 @@ impl H {
             let ev = Input::Key {
                 chord: &c,
                 typed: typed.as_deref(),
-                repeat: false,
+                repeat,
             };
             out.extend(stage::event(state, ev, &ctx, *now_ms));
         }
@@ -5457,4 +5466,320 @@ fn queue_lens_here_word_sets_and_clears_the_stage_filter() {
         h.press(&c.to_string());
     }
     assert!(h.st().stage.here_only);
+}
+
+// ---------------------------------------------------------------------------------------
+// Hub views as lenses (§9.5, §12.4; PLAN task 11.2)
+// ---------------------------------------------------------------------------------------
+
+fn watched_pr(n: u64, mine: bool, ready: bool) -> neil_ui::views::prs::Watched {
+    neil_ui::views::prs::Watched {
+        repo: "acme/api".into(),
+        number: n,
+        title: format!("Demo pull request {n}"),
+        author: if mine { "me" } else { "alice" }.into(),
+        mine,
+        ready,
+        reasons: if ready {
+            vec![]
+        } else {
+            vec!["changes requested".into()]
+        },
+        head_sha: format!("{n:040x}"),
+        url: format!("https://github.com/acme/api/pull/{n}"),
+        label: "team".into(),
+    }
+}
+
+/// The classic PRs data: 301 and 304 of others and ready, 302 my own, 303 not ready, 305
+/// with no known head, 300 not ready (it is first in the list of the view).
+fn hub_prs() -> neil_ui::views::prs::Data {
+    let mut no_head = watched_pr(305, false, true);
+    no_head.head_sha.clear();
+    neil_ui::views::prs::Data {
+        watched: vec![
+            watched_pr(300, false, false),
+            watched_pr(301, false, true),
+            watched_pr(302, true, true),
+            watched_pr(303, false, false),
+            watched_pr(304, false, true),
+            no_head,
+        ],
+        policies: vec![neil_ui::views::prs::RepoPolicy {
+            repo: "acme/api".into(),
+            approve_allowed: true,
+            auto_merge_allowed: true,
+        }],
+        configured: vec!["acme/api".into()],
+        ..Default::default()
+    }
+}
+
+fn hub_h() -> H {
+    let mut fx = fixture_f();
+    fx.state.hub.data.prs = hub_prs();
+    fx.state.hub.data.ledger.today = "2026-12-08".into();
+    H::new(fx)
+}
+
+/// The pull request of the row the PRs list has selected.
+fn selected_pr(h: &H) -> Option<String> {
+    let st = h.st();
+    let rows = neil_ui::views::prs::rows(st);
+    neil_ui::views::list::selected(&rows, &st.hub.prs.list)
+        .filter(|r| !r.header)
+        .map(|r| r.key)
+}
+
+fn approves(out: &[Cmd]) -> Vec<&Vec<neil_ui::views::prs::PrTarget>> {
+    out.iter()
+        .filter_map(|c| match c {
+            Cmd::ApprovePrs(items, _) => Some(items),
+            _ => None,
+        })
+        .collect()
+}
+
+fn confirm_of(h: &H) -> Option<Confirm> {
+    h.st().stage_vm.pane().and_then(|p| p.input.confirm.clone())
+}
+
+/// §9.5: Pull requests, Feed, Ledger, Diary and Settings each open by their `Alt` key (and
+/// by the menu) as a lens in the pane, and show the body of their view: the screen the
+/// classic layout draws for it (`views::screen`, one `ViewScreen`), selected from the view's
+/// own list.
+#[test]
+fn hub_lenses_open_by_their_key_and_show_their_view_body() {
+    use neil_ui::registry::ViewId;
+    let km = neil_ui::Keymap::defaults();
+    let all = [
+        ("alt+r", LensId::PullRequests, ViewId::Prs),
+        ("alt+f", LensId::Feed, ViewId::Feed),
+        ("alt+l", LensId::Ledger, ViewId::Ledger),
+        ("alt+d", LensId::Diary, ViewId::Diary),
+        ("ctrl+,", LensId::Settings, ViewId::Settings),
+    ];
+    for (key, lens, view) in all {
+        for by_menu in [false, true] {
+            let mut h = hub_h();
+            // The menu is `Ctrl+Shift+Space`; its panel has the same chords (§9.6).
+            let menu = if by_menu { "ctrl+shift+space " } else { "" };
+            h.press(&format!("{menu}{key}"));
+            assert_eq!(
+                h.object(),
+                Some(ObjectRef::Lens(lens)),
+                "{key} menu {by_menu}"
+            );
+            assert_eq!(h.st().stage_vm.kind, StageKind::Lens);
+            assert_eq!(h.st().stage_vm.layer, None);
+            assert_eq!(stage::hub_lens::view_in_focus(h.st()), Some(view));
+            // The body is the view's: the same screen the classic layout draws.
+            let scr = neil_ui::views::screen(h.st(), view, &km);
+            assert_eq!(scr.view, view);
+            assert!(!scr.title.is_empty() || !scr.rows.is_empty() || scr.empty.is_some());
+            // The lens has no rows of the stage's own: the view's rows are its rows.
+            assert!(h.rows(lens).is_empty(), "{key}");
+        }
+    }
+    // The Sessions lens keeps its own rows.
+    let mut h = hub_h();
+    h.press("alt+s");
+    assert_eq!(stage::hub_lens::view_in_focus(h.st()), None);
+    // A key moves the list of the view: `j` is the next row of the PRs list.
+    let mut h = hub_h();
+    h.press("alt+r");
+    let first = selected_pr(&h);
+    h.press("j");
+    assert_ne!(selected_pr(&h), first, "j moves the list of the view");
+    h.press("k");
+    assert_eq!(selected_pr(&h), first);
+    // `Esc` goes back; nothing was sent on the way.
+    assert!(h.press("esc").is_empty());
+    assert_ne!(h.st().stage_vm.kind, StageKind::Lens);
+}
+
+/// §9.1 S4: the PR lens lists what is ready to approve first, so `Alt+R` selects its first
+/// ready row (300, the first row of the view, is not ready). A lens opened again starts
+/// there again.
+#[test]
+fn pr_lens_starts_on_its_first_ready_row() {
+    let mut h = hub_h();
+    h.press("alt+r");
+    assert_eq!(selected_pr(&h).as_deref(), Some("acme/api#301"));
+    h.press("j j j");
+    assert_ne!(selected_pr(&h).as_deref(), Some("acme/api#301"));
+    // Left and opened again by its key: the start again.
+    h.press("esc alt+r");
+    assert_eq!(selected_pr(&h).as_deref(), Some("acme/api#301"));
+    // Nothing ready: the first row that is no head.
+    let mut h = hub_h();
+    h.fx.state.hub.data.prs.watched.retain(|w| !w.ready);
+    h.press("alt+r");
+    assert_eq!(selected_pr(&h).as_deref(), Some("acme/api#300"));
+}
+
+/// I9 in the PR lens: `Shift+A` opens a confirm that lists the pull request at its head;
+/// `Ctrl+Enter` sends it, every other key closes it; an own pull request, one that is
+/// not ready, one with no head and `Esc` send nothing. `Ctrl+Shift+A` is approve all with
+/// the list.
+#[test]
+fn pr_lens_approve_is_the_gate_and_the_confirm() {
+    let mut h = hub_h();
+    h.press("alt+r");
+    assert_eq!(selected_pr(&h).as_deref(), Some("acme/api#301"));
+    assert!(h.press("shift+a").is_empty());
+    let want = neil_ui::views::prs::PrTarget {
+        repo: "acme/api".into(),
+        number: 301,
+        head: format!("{:040x}", 301),
+        title: "Demo pull request 301".into(),
+    };
+    assert_eq!(
+        confirm_of(&h),
+        Some(Confirm::ApprovePrs(vec![want.clone()], vec![]))
+    );
+    // The classic mode is not left open under the stage confirm.
+    assert!(matches!(h.st().mode, Mode::Normal));
+    // The head moves under the open confirm: what is sent is the head that was shown.
+    for w in &mut h.fx.state.hub.data.prs.watched {
+        w.head_sha = "f".repeat(40);
+    }
+    let out = h.press("ctrl+enter");
+    assert_eq!(approves(&out), [&vec![want]]);
+    assert_eq!(out.len(), 1);
+    assert_eq!(confirm_of(&h), None);
+
+    // Any other key closes it and sends nothing.
+    for close in ["esc", "enter", "y", "j"] {
+        let mut h = hub_h();
+        h.press("alt+r shift+a");
+        assert!(h.press(close).is_empty());
+        assert!(h.press("ctrl+enter").is_empty(), "{close}");
+    }
+    // Own (302), not ready (303), no head (305): the gate of the view says no, no confirm.
+    for n in [302, 303, 305] {
+        let mut h = hub_h();
+        h.press("alt+r");
+        h.fx.state.hub.prs.list.sel = neil_ui::views::prs::rows(h.st())
+            .iter()
+            .position(|r| r.key == format!("acme/api#{n}"))
+            .unwrap();
+        h.press("shift+a");
+        assert_eq!(confirm_of(&h), None, "#{n}");
+        assert!(h.press("ctrl+enter").is_empty(), "#{n}");
+        assert!(h.st().toast.is_some(), "#{n} says why");
+    }
+    // Approve all: the targets of the view's `approvable`, the list in the confirm.
+    let mut h = hub_h();
+    h.press("alt+r ctrl+shift+a");
+    let all = neil_ui::views::prs::approvable(&h.st().hub.data.prs);
+    assert_eq!(all.iter().map(|t| t.number).collect::<Vec<_>>(), [301, 304]);
+    let text = h.read(stage::confirm_text).expect("its words");
+    assert!(
+        text.contains("acme/api#301") && text.contains("acme/api#304"),
+        "{text}"
+    );
+    let out = h.press("ctrl+enter");
+    assert_eq!(approves(&out), [&all]);
+    // A repeat event of a held `Ctrl+Enter` commits nothing (F5).
+    let mut h = hub_h();
+    h.press("alt+r shift+a");
+    assert!(h.press_repeat("ctrl+enter").is_empty());
+    // Auto-merge is for my own pull request only: on 301 there is no confirm.
+    let mut h = hub_h();
+    h.press("alt+r shift+m");
+    assert_eq!(confirm_of(&h), None);
+}
+
+/// §12.4: `[` and `]` in the Ledger lens are its period keys, in both directions.
+#[test]
+fn ledger_lens_period_keys_change_the_period() {
+    let mut h = hub_h();
+    h.press("alt+l");
+    let today = h.st().hub.data.ledger.today.clone();
+    let now = h.st().hub.ledger.period.clone();
+    assert!(now.is_current(&today));
+    h.press("[");
+    let before = h.st().hub.ledger.period.clone();
+    assert_eq!(before, now.prev(&today));
+    assert_ne!(before, now);
+    h.press("]");
+    assert_eq!(h.st().hub.ledger.period, before.next(&today));
+    assert!(h.st().hub.ledger.period.is_current(&today));
+    // The same keys in another lens do not touch the Ledger.
+    let mut h = hub_h();
+    h.press("alt+f [ ]");
+    assert_eq!(h.st().hub.ledger.period, now);
+    // Neither key sends or locks the pane.
+    let mut h = hub_h();
+    h.press("alt+l");
+    assert!(h.press("[ ]").is_empty());
+    assert_eq!(
+        h.st().stage_vm.pane().and_then(|p| p.input.locked.clone()),
+        None
+    );
+}
+
+/// §9.5: the Settings draft is kept when the lens is left, the Line says
+/// `settings: unsaved`, and `Shift+X` discards it after a confirm that `Ctrl+Enter` ends.
+#[test]
+fn settings_lens_keeps_the_draft_and_discards_with_a_confirm() {
+    let chips = |h: &H| -> Vec<String> {
+        stage::line::line_of(h.st())
+            .chips
+            .iter()
+            .map(|c| c.text.clone())
+            .collect()
+    };
+    let mut h = hub_h();
+    h.press("ctrl+,");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Settings)));
+    assert!(chips(&h).is_empty());
+    neil_ui::views::settings::draft::set(
+        &mut h.fx.state.hub.settings.edits,
+        "global.layout",
+        toml::Value::String("stage".into()),
+    );
+    assert_eq!(chips(&h), ["settings: unsaved"]);
+    let changes = neil_ui::views::settings::changes(h.st());
+    assert!(changes > 0);
+    // Leave the lens, come back: the draft is the same, the chip is on the whole way.
+    assert!(h.press("esc").is_empty());
+    assert_ne!(h.object(), Some(ObjectRef::Lens(LensId::Settings)));
+    assert_eq!(chips(&h), ["settings: unsaved"]);
+    assert_eq!(
+        h.st().hub.settings.prompt,
+        None,
+        "no leave prompt: the draft is kept"
+    );
+    h.press("ctrl+,");
+    assert_eq!(neil_ui::views::settings::changes(h.st()), changes);
+
+    // Discard: a key in the lens that only asks; any other key keeps the draft.
+    assert!(h.press("shift+x").is_empty());
+    assert_eq!(confirm_of(&h), Some(Confirm::DiscardSettings));
+    assert_eq!(neil_ui::views::settings::changes(h.st()), changes);
+    let words = h.read(stage::confirm_text).expect("its words");
+    assert!(words.starts_with("Discard"), "{words}");
+    h.press("j");
+    assert_eq!(
+        neil_ui::views::settings::changes(h.st()),
+        changes,
+        "a stray key keeps it"
+    );
+    h.press("shift+x");
+    // `Ctrl+Enter` does it, and the view reads the file again.
+    let out = h.press("ctrl+enter");
+    assert!(
+        matches!(
+            out[..],
+            [Cmd::ReloadView(neil_ui::registry::ViewId::Settings)]
+        ),
+        "{out:?}"
+    );
+    assert_eq!(neil_ui::views::settings::changes(h.st()), 0);
+    assert!(chips(&h).is_empty());
+    // With no draft the key asks nothing.
+    h.press("shift+x");
+    assert_eq!(confirm_of(&h), None);
 }

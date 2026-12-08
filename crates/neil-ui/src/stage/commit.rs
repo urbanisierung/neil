@@ -133,7 +133,10 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
         }
         Confirm::EndShell(n) => st.shells.get(id, *n).is_some(),
         // Of a lens, not of a session ([`accept`]).
-        Confirm::ArchiveRows(_) => false,
+        Confirm::ArchiveRows(_)
+        | Confirm::ApprovePrs(..)
+        | Confirm::AutoMergePr(_)
+        | Confirm::DiscardSettings => false,
     }
 }
 
@@ -162,6 +165,13 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     // The confirm of a lens is about its rows (§9.3, §9.4).
     if let Some(Confirm::ArchiveRows(ids)) = &c {
         return lens::archive(st, ids, ctx);
+    }
+    // The confirms of a hub view in a lens (§9.5).
+    if matches!(
+        c,
+        Some(Confirm::ApprovePrs(..) | Confirm::AutoMergePr(_) | Confirm::DiscardSettings)
+    ) {
+        return c.map_or_else(Vec::new, |c| super::hub_lens::accept(st, c));
     }
     let (Some(c), ObjectRef::Session(id)) = (c, object) else {
         return vec![];
@@ -192,7 +202,10 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach)]
         }
         Confirm::EndShell(n) => end_shell(st, &id, n),
-        Confirm::ArchiveRows(_) => vec![],
+        Confirm::ArchiveRows(_)
+        | Confirm::ApprovePrs(..)
+        | Confirm::AutoMergePr(_)
+        | Confirm::DiscardSettings => vec![],
     }
 }
 
@@ -378,6 +391,9 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
     if let Confirm::ArchiveRows(ids) = c {
         return Some(lens::archive_text(ids, st, ctx));
     }
+    if let Some(text) = super::hub_lens::confirm_text(c) {
+        return Some(text);
+    }
     let ObjectRef::Session(id) = &p.object else {
         return None;
     };
@@ -408,7 +424,10 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
             format!("Attach {title} here as {login}? Neil starts a process for it on this machine.")
         }
         Confirm::EndShell(n) => format!("End shell {n} and its running job?"),
-        Confirm::ArchiveRows(_) => return None,
+        Confirm::ArchiveRows(_)
+        | Confirm::ApprovePrs(..)
+        | Confirm::AutoMergePr(_)
+        | Confirm::DiscardSettings => return None,
     })
 }
 

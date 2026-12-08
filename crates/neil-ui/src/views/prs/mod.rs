@@ -891,6 +891,18 @@ fn approve_selected(ui: &mut UiState) -> Vec<Cmd> {
     confirm(ui, ConfirmKind::ApprovePrs(ok, skipped))
 }
 
+/// Whether `t` may still be auto-merged: a watched pull request of my own that the policy
+/// lets (the check of `shift+m`, again at the commit of a stage lens).
+pub fn auto_mergeable(d: &Data, t: &PrTarget) -> bool {
+    (d.watched.iter())
+        .find(|w| w.repo == t.repo && w.number == t.number)
+        .is_some_and(|w| {
+            w.mine
+                && !w.head_sha.is_empty()
+                && policy_of(d, &w.repo).is_some_and(|p| p.auto_merge_allowed)
+        })
+}
+
 /// `shift+m`: auto-merge on my own watched PR, after a confirm.
 fn auto_merge(ui: &mut UiState) -> Vec<Cmd> {
     let Some(w) = selected_watched(ui) else {

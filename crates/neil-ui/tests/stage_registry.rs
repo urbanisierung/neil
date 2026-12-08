@@ -1021,7 +1021,17 @@ fn lens_scope_has_group_and_home_keys() {
         let home = home.unwrap();
         assert_eq!((home.verb, home.risk), (end.verb, Risk::Harmless), "{what}");
         if kind == keys::LensKind::Other {
-            // The Ledger keeps its period keys.
+            // The Ledger keeps its period keys (task 11.2): the same chords, the same verb,
+            // only moving, and `Shift+X` discards the Settings draft (a confirm).
+            for (chord, action) in [("[", "period_prev"), ("]", "period_next")] {
+                let a = scope.resolve(&k(chord));
+                assert_eq!(name(a), action, "{what}: {chord}");
+                let a = a.unwrap();
+                assert_eq!(a.risk, Risk::Harmless, "{what}: {chord}");
+                assert!(!a.housekeeping && !a.terminal_focus, "{what}: {chord}");
+                assert!(!a.needs.stream && !a.needs.send, "{what}: {chord}");
+            }
+            assert_eq!(name(scope.resolve(&k("shift+x"))), "discard", "{what}");
             continue;
         }
         for (chord, action) in [("[", "group_prev"), ("]", "group_next")] {
