@@ -225,9 +225,22 @@ pub(super) fn undo(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
             Err(()) => return vec![],
         }
     }
+    // An item that is no session has its overlay in Neil (`item_overlay`): the edit that
+    // takes the act back, checked before anything is changed.
+    let mut edits = vec![];
+    for key in (std::iter::once(&a.key).chain(&a.more)).filter(|k| !k.kind.session()) {
+        match super::item_overlay::opposite(a.act, a.snoozed_until, ctx) {
+            Ok(e) => edits.extend(e.map(|e| (key.clone(), e))),
+            Err(()) => return vec![],
+        }
+    }
     let Some(a) = st.stage_vm.undo.pop() else {
         return vec![];
     };
+    for (key, edit) in edits {
+        st.stage.items.edit(&key, edit, ctx.now);
+        out.push(Cmd::ItemOverlay { key, edit });
+    }
     if a.act == ActKind::Opened {
         for id in &ids {
             super::handoff::forget(st, id);
@@ -240,7 +253,10 @@ pub(super) fn undo(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
             vm.handled.remove(at);
         }
     }
-    let name = (ids.first()).map_or_else(|| a.key.id.clone(), |id| title(st, id, ctx));
+    let name = (ids.first()).map_or_else(
+        || super::item_overlay::title(st, &a.key),
+        |id| title(st, id, ctx),
+    );
     put_back(st, a.stage, ctx);
     st.stage_vm.notice = Some(Notice::TookBack {
         act: a.act,

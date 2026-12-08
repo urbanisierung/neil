@@ -43,6 +43,14 @@ pub enum Cmd {
         id: SessionId,
         edit: OverlayEdit,
     },
+    /// Pin, mute or snooze of a queue item that is no session (stage-spec §12.3, task
+    /// 14.5): the reducer already wrote the store (`stage::item_overlay`). The shell
+    /// stores it off the UI thread (the stage state file) and makes the queue again.
+    /// Housekeeping: never from a typed word (§14.1).
+    ItemOverlay {
+        key: crate::stage::queue::ItemKey,
+        edit: crate::stage::item_overlay::ItemEdit,
+    },
     /// Edit the user groups of the rail (create, rename, fold, move, delete, assign).
     Group(neil_orchestrator::GroupEdit),
     OpenPr(PrLink),

@@ -114,6 +114,16 @@ pub fn items(d: &prs::Data, profile: &str, prev: &[ExtItem]) -> Vec<ExtItem> {
     out
 }
 
+/// The state of a pull request item, for a mute (`stage::item_overlay`, §3 "Muted: out
+/// until its state changes"): why it waits and its head commit as the load has it. A push
+/// and a change of the reason make another state. Words of Neil and a commit id only.
+pub fn state(d: &prs::Data, e: &ExtItem) -> String {
+    let head = (d.watched.iter())
+        .find(|w| id(&w.repo, w.number) == e.id)
+        .map_or("", |w| w.head_sha.as_str());
+    format!("pr:{:?}:{head}", e.pr)
+}
+
 /// `StageData::extra` with its pull requests made again from the loaded data, when that
 /// changes it; `None`: nothing to write (and always in the classic layout). The other
 /// kinds keep their place; the order of `extra` has no meaning (the queue has its own).

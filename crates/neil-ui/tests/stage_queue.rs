@@ -8,7 +8,7 @@ use neil_ui::{
     stage::{
         queue::{
             AskKind, Counts, ExtItem, ItemKey, ItemKind, OPENED_SECS, Queue, QueueInput,
-            STUCK_AFTER_SECS, build, counts, prefetch_next, refresh,
+            STUCK_AFTER_SECS, build, counts, of, prefetch_next, refresh,
         },
         reach::reach_all,
     },
@@ -1263,4 +1263,188 @@ fn a_run_without_a_reason_has_the_plain_words() {
             "config change by Claude"
         ]
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Pin, mute and snooze of the items that are no session (PLAN task 14.5)
+// ---------------------------------------------------------------------------------------
+
+/// §3 "Snoozed: out until its time. Muted: out until its state changes. Pinned items rank
+/// before unpinned ones in the same class", §3.1 (I16), for a pull request, a run, a
+/// config change and a Neil item. One that is out is in no item and in no count: these
+/// kinds are counted only as queue items, and no session count moves.
+#[test]
+fn outside_items_are_snoozed_muted_and_pinned_by_their_own_overlay() {
+    use neil_ui::stage::{
+        item_overlay::{self, ItemEdit, SNOOZE_SECS},
+        other_items, pr_items,
+    };
+    let mut fx = fixture_f();
+    let now = fx.now;
+    fx.state.hub.data.prs = pr_watch_data();
+    other_sources(&mut fx.state, now);
+    assert!(pr_items::feed(&mut fx.state));
+    assert!(other_items::feed(&mut fx.state, now));
+    assert!(refresh(&mut fx.state, &fx.views, now));
+    let full = (*fx.state.stage.queue).clone();
+    relations(&full);
+    assert_eq!(
+        (full.counts.prs, full.counts.runs, full.counts.config),
+        (4, 2, 1)
+    );
+    assert_eq!(full.counts.neil, 2);
+
+    let keys = [
+        ItemKey::new(ItemKind::Pr, "acme/api#301"),
+        ItemKey::new(ItemKind::Run, "run-2"),
+        ItemKey::new(ItemKind::Config, other_items::CONFIG_ID),
+        ItemKey::new(ItemKind::Neil, "resume"),
+    ];
+    let of_kind = |c: &Counts, k: ItemKind| match k {
+        ItemKind::Pr => c.prs,
+        ItemKind::Run => c.runs,
+        ItemKind::Config => c.config,
+        _ => c.neil,
+    };
+    let state = |st: &neil_ui::UiState, key: &ItemKey| {
+        let e = (st.stage.extra.iter()).find(|e| e.kind == key.kind && e.id == key.id);
+        item_overlay::state(st, e.expect("a fed item"))
+    };
+    // Out: one item less of its kind and in the total, with and without a filter; every
+    // other count is as it was.
+    let out = |q: &Queue, key: &ItemKey, what: &str| {
+        relations(q);
+        assert!(pos(q, key).is_none(), "{what}: {key:?}");
+        for (c, was) in [(&q.counts, &full.counts), (&q.all, &full.all)] {
+            assert_eq!(c.total, was.total - 1, "{what}: {key:?}");
+            assert_eq!(
+                of_kind(c, key.kind),
+                of_kind(was, key.kind) - 1,
+                "{what}: {key:?}"
+            );
+            assert_eq!(
+                (c.sessions, c.asks, c.stuck, c.quiet, c.opened, c.moving),
+                (
+                    was.sessions,
+                    was.asks,
+                    was.stuck,
+                    was.quiet,
+                    was.opened,
+                    was.moving
+                ),
+                "{what}: {key:?}: no session count moves"
+            );
+        }
+        assert_eq!(q.hidden, full.hidden, "{what}: out is not hidden");
+    };
+    for key in &keys {
+        assert!(pos(&full, key).is_some(), "{key:?} is fed");
+
+        // Snoozed: out until its time, then back at its place.
+        let until = now + SNOOZE_SECS;
+        let st = &mut fx.state;
+        assert!(st.stage.items.edit(key, ItemEdit::Snooze(Some(until)), now));
+        assert!(refresh(st, &fx.views, now));
+        out(&st.stage.queue.clone(), key, "snoozed");
+        assert!(
+            pos(&of(st, &fx.views, until - 1), key).is_none(),
+            "still out"
+        );
+        assert!(pos(&of(st, &fx.views, until), key).is_some(), "back");
+        // The board read at its time takes the snooze out of the store.
+        assert_eq!(item_overlay::settled(st, until - 1), None);
+        let left = item_overlay::settled(st, until).expect("the snooze ended");
+        assert!(left.is_empty());
+        st.stage.items = left;
+        assert!(refresh(st, &fx.views, now));
+        assert_eq!(*st.stage.queue, full);
+
+        // Muted: out while its state is the muted one, whatever the time.
+        let muted = state(st, key);
+        assert!(st.stage.items.edit(key, ItemEdit::Mute(Some(muted)), now));
+        assert!(refresh(st, &fx.views, now));
+        out(&st.stage.queue.clone(), key, "muted");
+        let later = of(st, &fx.views, now + 30 * 86_400);
+        assert!(pos(&later, key).is_none(), "a mute has no time");
+        // Its state changes: a push, another run of the workflow fails, Claude changes
+        // the config again, one session more can be resumed.
+        let was_extra = st.stage.extra.clone();
+        let was_prs = st.hub.data.prs.clone();
+        let was_runs = st.hub.data.feed.runs.clone();
+        let (was_told, was_resumable) = (st.stage.told, st.resumable.clone());
+        match key.kind {
+            ItemKind::Pr => st.hub.data.prs.watched[0].head_sha = "f".repeat(40),
+            ItemKind::Run => {
+                let mut r = st.hub.data.feed.runs[1].clone();
+                (r.id, r.ended) = ("run-9".into(), Some(now - 60));
+                st.hub.data.feed.runs.insert(0, r);
+            }
+            ItemKind::Config => st.stage.told.config = Some(now - 5),
+            _ => (st.resumable).push(("s-more".parse().unwrap(), "More".into())),
+        }
+        pr_items::feed(st);
+        other_items::feed(st, now);
+        assert!(refresh(st, &fx.views, now), "{key:?}: back");
+        let q = (*st.stage.queue).clone();
+        relations(&q);
+        assert_eq!(
+            (q.counts.total, of_kind(&q.counts, key.kind)),
+            (full.counts.total, of_kind(&full.counts, key.kind)),
+            "{key:?}: the mute ended with the state"
+        );
+        // A run that failed again is another item; the muted run gave way to it. Every
+        // other kind is back under its own key.
+        match key.kind {
+            ItemKind::Run => assert!(pos(&q, &ItemKey::new(ItemKind::Run, "run-9")).is_some()),
+            _ => {
+                assert!(pos(&q, key).is_some(), "{key:?}");
+                assert!(st.stage.items.is_empty(), "the mute that ended is gone");
+            }
+        }
+        // Back to the first state: the mute does not come back with it.
+        st.stage.items = Default::default();
+        st.stage.extra = was_extra;
+        st.hub.data.prs = was_prs;
+        st.hub.data.feed.runs = was_runs;
+        (st.stage.told, st.resumable) = (was_told, was_resumable);
+        refresh(st, &fx.views, now);
+        assert_eq!(*st.stage.queue, full, "{key:?}");
+
+        // Pinned: before every unpinned item of its class; no count moves.
+        assert!(st.stage.items.edit(key, ItemEdit::Pin(true), now));
+        assert!(refresh(st, &fx.views, now), "{key:?}: the order changed");
+        let q = (*st.stage.queue).clone();
+        relations(&q);
+        assert_eq!((q.counts, q.all), (full.counts, full.all), "{key:?}");
+        let at = pos(&q, key).expect("a pinned item is an item");
+        assert!(q.items[at].pinned);
+        match key.kind {
+            // Class 0: the first of the Neil items, though the other one is older.
+            ItemKind::Neil => {
+                assert_eq!(at, 0);
+                assert_eq!(pos(&full, key), Some(1), "unpinned it was the second");
+                assert_eq!(q.items[1].kind, ItemKind::Neil);
+            }
+            // The other class: after the Neil items, before every unpinned item.
+            _ => assert_eq!(at, full.counts.neil, "{key:?}"),
+        }
+        assert!(st.stage.items.edit(key, ItemEdit::Pin(false), now));
+        assert!(refresh(st, &fx.views, now));
+        assert_eq!(*st.stage.queue, full, "{key:?}");
+    }
+
+    // A pin and a snooze together: out for the hour, pinned when it is back.
+    let (st, key) = (&mut fx.state, &keys[0]);
+    st.stage.items.edit(key, ItemEdit::Pin(true), now);
+    (st.stage.items).edit(key, ItemEdit::Snooze(Some(now + 60)), now);
+    refresh(st, &fx.views, now);
+    out(&st.stage.queue.clone(), key, "pinned and snoozed");
+    st.stage.items = item_overlay::settled(st, now + 60).expect("the snooze ended");
+    assert!(
+        st.stage.items.get(key).is_some_and(|o| o.pinned),
+        "the pin stays"
+    );
+    refresh(st, &fx.views, now);
+    let q = st.stage.queue.clone();
+    assert_eq!(pos(&q, key), Some(full.counts.neil));
 }

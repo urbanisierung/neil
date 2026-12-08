@@ -108,6 +108,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::SwitchProfile(_)
         | Cmd::Plugin { .. }
         | Cmd::Refresh
+        // The store is in the state already; `stage_feed` asks for the board read.
+        | Cmd::ItemOverlay { .. }
         // Handed to the cloud source's own task (see `dispatch`).
         | Cmd::CloudCheck
         | Cmd::ReloadView(_)
@@ -260,8 +262,11 @@ fn stage_feed(
         out
     };
     arm_hold(ui, views, kick, hold);
-    if out.iter().any(|c| matches!(c, Cmd::Refresh)) {
-        out.retain(|c| !matches!(c, Cmd::Refresh));
+    // `Cmd::ItemOverlay` (task 14.5): the store changed in the reducer. The queue is made
+    // again by a board read; the tick writes the stage state file off the UI thread.
+    let again = |c: &Cmd| matches!(c, Cmd::Refresh | Cmd::ItemOverlay { .. });
+    if out.iter().any(again) {
+        out.retain(|c| !again(c));
         kick += 1;
     }
     out
@@ -1503,6 +1508,11 @@ fn Main() -> Element {
                         let fed = crate::stage::other_items::fed(&ui.peek(), now());
                         if let Some(extra) = fed {
                             ui.write().stage.extra = extra;
+                        }
+                        // Snoozes and mutes of outside items that ended (`item_overlay`).
+                        let ended = crate::stage::item_overlay::settled(&ui.peek(), rail_now);
+                        if let Some(items) = ended {
+                            ui.write().stage.items = items;
                         }
                         let q = crate::stage::queue::of(&ui.peek(), &v, rail_now);
                         if *ui.peek().stage.queue != q {

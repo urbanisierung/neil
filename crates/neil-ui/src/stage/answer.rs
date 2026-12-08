@@ -370,7 +370,8 @@ pub(super) fn on_pane(
         return vec![];
     }
     let (Some(kind), Some(id)) = (kind, session) else {
-        return vec![];
+        // §12.3 "Any queue item": snooze, pin, mute of an item that is no session.
+        return super::item_overlay::on_stage(st, action, ctx);
     };
     if is(&act::FACTS_COLUMN) && ((ctx.guard)(&id).is_some() || st.shells.has(&id)) {
         // The pane of a terminal changed its width by the person's key (§8, I14).

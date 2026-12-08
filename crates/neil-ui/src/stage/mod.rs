@@ -64,6 +64,7 @@ pub mod dot;
 pub mod fit;
 pub mod handoff;
 pub mod hub_lens;
+pub mod item_overlay;
 pub mod keys;
 pub mod lens;
 pub mod line;

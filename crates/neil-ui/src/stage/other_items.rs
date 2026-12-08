@@ -309,6 +309,19 @@ pub fn items(st: &UiState, prev: &[ExtItem], now: i64) -> Vec<ExtItem> {
         .collect()
 }
 
+/// The state of a run, a config change and a Neil item, for a mute
+/// (`stage::item_overlay`, §3 "Muted: out until its state changes"). A run: why and its id
+/// (a later run is another item). A config change: the time it was first seen (one change
+/// waits at a time, under one id). A Neil item: why, its id and its title, which holds
+/// the count (`3 sessions to resume`).
+pub fn state(e: &ExtItem) -> String {
+    match e.kind {
+        ItemKind::Config => format!("config:{}", e.since),
+        ItemKind::Neil => format!("neil:{:?}:{}:{}", e.why, e.id, e.title),
+        _ => format!("run:{:?}:{}", e.why, e.id),
+    }
+}
+
 /// The kinds this module feeds.
 fn mine(k: ItemKind) -> bool {
     matches!(k, ItemKind::Run | ItemKind::Config | ItemKind::Neil)

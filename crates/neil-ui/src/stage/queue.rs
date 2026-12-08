@@ -40,7 +40,10 @@
 //! - **Non-session kinds** (Neil item, pull request, run, config change) come from outside
 //!   as [`ExtItem`]. Pull requests are fed from the loaded `pr_watch` rows
 //!   (`stage::pr_items`, phase 14.2); runs, config changes and Neil items from the state
-//!   (`stage::other_items`, phase 14.4); every count is of what the queue holds.
+//!   (`stage::other_items`, phase 14.4); every count is of what the queue holds. Their
+//!   pin, mute and snooze are Neil's own (`stage::item_overlay`, task 14.5): a snoozed or
+//!   muted one is not given to [`build`], so it is in no item and in no count (a session
+//!   that is out is counted as quiet; these kinds have no count but the queue's).
 //! - `AskKind::RunLocally` cannot be derived from a `SessionView` today: not produced yet.
 use crate::{
     model::UiState,
@@ -593,6 +596,9 @@ pub struct StageData {
     pub stale_days: Option<u32>,
     /// Neil items, pull requests, runs and config changes (fed from phase 14 on).
     pub extra: Vec<ExtItem>,
+    /// Pin, mute and snooze of the items of `extra` (`stage::item_overlay`, task 14.5):
+    /// the queue takes `extra` through it ([`of`]).
+    pub items: crate::stage::item_overlay::ItemOverlays,
     /// What the shell told of the config (`stage::other_items`): a restart is needed, a
     /// change by Claude waits.
     pub told: crate::stage::other_items::Told,
@@ -914,14 +920,16 @@ pub fn build(input: &QueueInput) -> Queue {
 }
 
 /// The queue of the state: `st.rail`, `st.attach_unavailable` and `st.stage` with the views
-/// of the same board read.
+/// of the same board read. The outside items are taken through their overlay
+/// (`stage::item_overlay::shown`): a snoozed or muted one is out, a pinned one is pinned.
 pub fn of(st: &UiState, views: &[SessionView], now: i64) -> Queue {
     let reach = reach::reach_all(views, &st.attach_unavailable);
+    let extra = crate::stage::item_overlay::shown(st, now);
     build(&QueueInput {
         views,
         rail: &st.rail,
         reach: &reach,
-        extra: &st.stage.extra,
+        extra: &extra,
         opened: &st.stage.opened,
         skipped: &st.stage.skipped,
         profile: st.stage.profile.as_deref(),
@@ -938,6 +946,9 @@ pub fn refresh(st: &mut UiState, views: &[SessionView], now: i64) -> bool {
     let view = |id: &SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
     crate::stage::handoff::settle(st, &view, now);
     crate::stage::commit::attach_settle(st);
+    if let Some(items) = crate::stage::item_overlay::settled(st, now) {
+        st.stage.items = items;
+    }
     let q = of(st, views, now);
     let changed = *st.stage.queue != q;
     if changed {

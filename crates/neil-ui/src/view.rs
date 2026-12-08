@@ -3166,7 +3166,12 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             return None;
         }
         Cmd::Plugin { plugin, .. } => format!("Sent to plugin {plugin}"),
-        Cmd::Refresh | Cmd::CloudCheck | Cmd::ReloadView(_) | Cmd::HubKv(..) | Cmd::Record(_) => {
+        Cmd::Refresh
+        | Cmd::CloudCheck
+        | Cmd::ReloadView(_)
+        | Cmd::HubKv(..)
+        | Cmd::Record(_)
+        | Cmd::ItemOverlay { .. } => {
             return None;
         }
         Cmd::RunWorkflow(n) => format!("Workflow {n} started"),

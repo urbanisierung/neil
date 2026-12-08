@@ -871,6 +871,9 @@ pub fn effect_class(c: &Cmd) -> Effect {
             Batch::Overlay { edit, .. } => overlay_class(edit),
         },
         Cmd::Overlay { edit, .. } => overlay_class(edit),
+        // Pin, mute and snooze of an item that is no session (task 14.5): housekeeping,
+        // the second list of §14.1. Never from a typed word.
+        Cmd::ItemOverlay { .. } => Chord,
         Cmd::Local(l) => match l {
             // `open_shell` (`Alt+T`) is an empty shell; with a command pasted it is the
             // `Shift+S` act of §10 (confirm).
@@ -10748,5 +10751,275 @@ fn new_session_dialog_starts_with_its_fields() {
         assert_eq!(layer(&h), None, "the dialog closed");
         h.press("Ctrl+Enter");
         assert_eq!(spawns(&h).len(), 1, "started twice");
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Task 14.5: snooze, pin and mute of the items that are no session (§3, §12.3, §6.5)
+// ---------------------------------------------------------------------------------------
+
+/// The four kinds that are no session, one item each.
+const OVERLAID: &[Other] = &[Other::Pr(301), Other::Run, Other::Config, Other::Neil];
+
+/// The queue item of the object in the pane in focus.
+fn item_on_stage(h: &Harness) -> ItemKey {
+    let o = object(h).expect("an object on the stage");
+    let q = &h.fx.state.stage.queue.items;
+    let i = q.iter().find(|i| o.is_item(&i.key));
+    i.expect("it is a queue item").key.clone()
+}
+
+fn item_edits(h: &Harness) -> Vec<(ItemKey, neil_ui::stage::item_overlay::ItemEdit)> {
+    (h.last_cmds().into_iter())
+        .filter_map(|c| match c {
+            Cmd::ItemOverlay { key, edit } => Some((key.clone(), *edit)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn queue_total(h: &Harness) -> usize {
+    h.fx.state.stage.queue.counts.total
+}
+
+/// §12.3 "Any queue item or session: Shift+Down snooze · Shift+Up pin · Shift+Right
+/// mute", §3, §6.5 rules 1, 4 and 5, on a pull request, a run, a config change and a Neil
+/// item: the key writes Neil's own store and emits one housekeeping command; snooze and
+/// mute take the next item and the board read takes the item out of the queue and its
+/// total (I16); a pin keeps the item and ranks it first in its class; each act is a line
+/// of Handled and `Ctrl+Z` takes it back, the stage included; a repeat event does nothing.
+#[test]
+fn shift_keys_snooze_pin_and_mute_an_item_that_is_no_session() {
+    use neil_ui::stage::item_overlay::{self, ItemEdit, SNOOZE_SECS};
+    for &o in OVERLAID {
+        for (chord, act) in [
+            ("Shift+Down", ActKind::Snoozed),
+            ("Shift+Right", ActKind::Muted),
+        ] {
+            let mut h = o.start(true);
+            let (key, on, total) = (item_on_stage(&h), object(&h), queue_total(&h));
+            let state = {
+                let st = &h.fx.state;
+                let e = st.stage.extra.iter().find(|e| e.id == key.id).unwrap();
+                item_overlay::state(st, e)
+            };
+            let title = {
+                let q = &h.fx.state.stage.queue.items;
+                q.iter().find(|i| i.key == key).unwrap().title.clone()
+            };
+            let want = match act {
+                ActKind::Snoozed => ItemEdit::Snooze(Some(NOW + SNOOZE_SECS)),
+                _ => ItemEdit::Mute(Some(state)),
+            };
+            h.feed(&[repeat(chord)]);
+            assert!(h.cmds.is_empty(), "{o:?}: a repeat of {chord} acted");
+            assert!(h.fx.state.stage.items.is_empty(), "{o:?}");
+            h.press(chord);
+            assert_eq!(item_edits(&h), [(key.clone(), want)], "{o:?} {chord}");
+            assert_eq!(h.last_cmds().len(), 1, "{o:?} {chord}: {:?}", h.cmds);
+            let got = h.fx.state.stage.items.get(&key).copied().expect("stored");
+            assert!(got.out(state, NOW), "{o:?} {chord}: {got:?}");
+            let top = h.fx.state.stage_vm.handled.first().cloned();
+            assert_eq!(top.map(|a| (a.key, a.act)), Some((key.clone(), act)));
+            // §6.5 rule 1: the next item, and the way back holds the stage before.
+            assert_ne!(object(&h), on, "{o:?} {chord}: the stage advanced");
+            assert!(object(&h).is_some());
+            // The board read: out of the queue and out of the total.
+            board_read(&mut h);
+            assert!(!queued(&h).contains(&key.id), "{o:?} {chord}");
+            assert_eq!(queue_total(&h), total - 1, "{o:?} {chord}");
+            // `Ctrl+Z`: the item, the stage, a notice that names it; no line in Handled.
+            h.press("Ctrl+Z");
+            let back = match act {
+                ActKind::Snoozed => ItemEdit::Snooze(None),
+                _ => ItemEdit::Mute(None),
+            };
+            assert_eq!(item_edits(&h), [(key.clone(), back)], "{o:?} {chord}");
+            assert!(h.fx.state.stage.items.is_empty(), "{o:?} {chord}");
+            assert_eq!(object(&h), on, "{o:?} {chord}: the stage is back");
+            assert_eq!(notice(&h), Some(&Notice::TookBack { act, title }));
+            let handled = &h.fx.state.stage_vm.handled;
+            assert!(!handled.iter().any(|a| a.key == key), "{o:?} {chord}");
+            board_read(&mut h);
+            assert!(queued(&h).contains(&key.id), "{o:?} {chord}: back");
+            assert_eq!(queue_total(&h), total);
+            h.press("Ctrl+Z");
+            assert!(h.last_cmds().is_empty(), "nothing more to take back");
+        }
+
+        // Pin: the item stays on the stage and is the first of its class.
+        let mut h = o.start(true);
+        let (key, on, total) = (item_on_stage(&h), object(&h), queue_total(&h));
+        h.press("Shift+Up");
+        assert_eq!(item_edits(&h), [(key.clone(), ItemEdit::Pin(true))]);
+        assert_eq!(object(&h), on, "{o:?}: a pin keeps the item");
+        let top = h.fx.state.stage_vm.handled.first().cloned();
+        let pinned = Some((key.clone(), ActKind::Pinned));
+        assert_eq!(top.map(|a| (a.key, a.act)), pinned);
+        board_read(&mut h);
+        assert_eq!(queue_total(&h), total, "{o:?}: a pin moves no count");
+        let q = h.fx.state.stage.queue.clone();
+        let at = q.items.iter().position(|i| i.key == key).unwrap();
+        assert!(q.items[at].pinned);
+        let class = |k: ItemKind| k == ItemKind::Neil;
+        let first = q
+            .items
+            .iter()
+            .position(|i| class(i.kind) == class(key.kind));
+        assert_eq!(Some(at), first, "{o:?}: first of its class");
+        // The key again takes the pin off, and its line out of Handled.
+        h.press("Shift+Up");
+        assert_eq!(item_edits(&h), [(key.clone(), ItemEdit::Pin(false))]);
+        assert!(h.fx.state.stage.items.is_empty(), "{o:?}");
+        assert!(!h.fx.state.stage_vm.handled.iter().any(|a| a.key == key));
+        h.press("Ctrl+Z");
+        assert!(
+            h.last_cmds().is_empty(),
+            "{o:?}: no pin is left to take back"
+        );
+        // A pin, and `Ctrl+Z` takes it back.
+        h.press("Shift+Up Ctrl+Z");
+        assert_eq!(item_edits(&h), [(key.clone(), ItemEdit::Pin(false))]);
+        assert!(h.fx.state.stage.items.is_empty(), "{o:?}");
+        assert_eq!(object(&h), on);
+    }
+}
+
+/// §3: a snooze ends at its time and a mute when the state of the item changes; the
+/// board read after it has the item back and the store without the entry. A snooze on a
+/// snoozed item goes back to the time it had with `Ctrl+Z`.
+#[test]
+fn a_snooze_ends_at_its_time_and_a_mute_with_the_state() {
+    use neil_ui::stage::item_overlay::{ItemEdit, SNOOZE_SECS};
+    let mut h = Other::Pr(301).start(false);
+    let (key, total) = (item_on_stage(&h), queue_total(&h));
+    h.press("Shift+Down");
+    board_read(&mut h);
+    assert_eq!(queue_total(&h), total - 1);
+    h.feed(&[Key::Advance((SNOOZE_SECS - 1) * 1000)]);
+    board_read(&mut h);
+    assert!(!queued(&h).contains(&key.id), "one second early");
+    h.feed(&[Key::Advance(1000)]);
+    board_read(&mut h);
+    assert!(queued(&h).contains(&key.id), "back at its time");
+    assert!(h.fx.state.stage.items.is_empty(), "the entry is gone");
+
+    // A second snooze on a snoozed item: `Ctrl+Z` puts the first one back.
+    let mut h = Other::Pr(301).start(false);
+    let key = item_on_stage(&h);
+    h.press("Shift+Down Esc");
+    assert_eq!(item_on_stage(&h), key, "Esc is the way back to it");
+    h.feed(&[Key::Advance(60_000)]).press("Shift+Down");
+    let until = |h: &Harness| h.fx.state.stage.items.get(&key).unwrap().snooze_until;
+    assert_eq!(until(&h), Some(NOW + 60 + SNOOZE_SECS));
+    h.press("Ctrl+Z");
+    let first = ItemEdit::Snooze(Some(NOW + SNOOZE_SECS));
+    assert_eq!(item_edits(&h), [(key.clone(), first)]);
+    assert_eq!(until(&h), Some(NOW + SNOOZE_SECS));
+
+    // Muted: out until a push gives the pull request another head.
+    let mut h = Other::Pr(301).start(false);
+    let key = item_on_stage(&h);
+    h.press("Shift+Right");
+    h.feed(&[Key::Advance(30 * 86_400_000)]);
+    board_read(&mut h);
+    assert!(!queued(&h).contains(&key.id), "a mute has no time");
+    let w = &mut h.fx.state.hub.data.prs.watched;
+    let w = w.iter_mut().find(|w| w.number == 301).expect("#301");
+    w.head_sha = "f".repeat(40);
+    board_read(&mut h);
+    assert!(queued(&h).contains(&key.id), "its state changed");
+    assert!(h.fx.state.stage.items.is_empty(), "the entry is gone");
+}
+
+/// §14.1: a typed word cannot pin, mute or snooze, on any of the four kinds: no text
+/// stream writes the store or emits its command. And `overlay.allow` of the config holds
+/// for these items as for sessions: an edit that is not allowed does nothing.
+#[test]
+fn no_typed_word_and_no_edit_that_is_not_allowed_changes_the_item_overlay() {
+    for &o in OVERLAID {
+        for (word, _) in WORDS {
+            let mut h = o.start(true);
+            h.feed(&[text(word)]);
+            let over = |c: &Cmd| matches!(c, Cmd::ItemOverlay { .. });
+            assert!(!h.cmds.iter().any(|(_, c)| over(c)), "{o:?} {word:?}");
+            assert!(h.fx.state.stage.items.is_empty(), "{o:?} {word:?}");
+        }
+        for (chord, off) in [
+            ("Shift+Down", "snooze"),
+            ("Shift+Up", "pin"),
+            ("Shift+Right", "mute"),
+        ] {
+            let mut h = o.start(true);
+            h.cfg.overlay.allow.retain(|a| a != off);
+            let on = object(&h);
+            h.press(chord);
+            assert!(h.cmds.is_empty(), "{o:?} {chord}: {:?}", h.cmds);
+            assert!(h.fx.state.stage.items.is_empty(), "{o:?} {chord}");
+            assert_eq!(object(&h), on, "{o:?} {chord}: nothing advances");
+            assert!(h.fx.state.stage_vm.handled.is_empty(), "{o:?} {chord}");
+        }
+        // Allowed when the key came, not allowed at `Ctrl+Z`: the act stays.
+        let mut h = o.start(true);
+        h.press("Shift+Right");
+        h.cfg.overlay.allow.retain(|a| a != "mute");
+        h.press("Ctrl+Z");
+        assert!(h.last_cmds().is_empty(), "{o:?}");
+        assert_eq!(h.fx.state.stage.items.len(), 1, "{o:?}: still muted");
+        assert_eq!(h.fx.state.stage_vm.undo.len(), 1, "{o:?}");
+    }
+}
+
+/// §12.4: in the Queue lens the three keys act on the selected row of an item that is no
+/// session, as they do on a session row: the store, the command, a line of Handled,
+/// `Ctrl+Z`. Nothing advances in a lens, and the row leaves with the board read.
+#[test]
+fn the_queue_lens_snoozes_pins_and_mutes_a_row_that_is_no_session() {
+    use neil_ui::stage::{
+        item_overlay::{ItemEdit, SNOOZE_SECS},
+        lens::{self, RowId},
+    };
+    for &o in OVERLAID {
+        for (chord, act) in [
+            ("Shift+Down", ActKind::Snoozed),
+            ("Shift+Up", ActKind::Pinned),
+            ("Shift+Right", ActKind::Muted),
+        ] {
+            let mut h = o.start(true);
+            let (key, on) = (item_on_stage(&h), object(&h).unwrap());
+            h.press("Alt+G");
+            let the_lens = Some(ObjectRef::Lens(LensId::Queue));
+            assert_eq!(object(&h), the_lens);
+            let row = Some(RowId::Object(on.clone()));
+            for _ in 0..queue_total(&h) {
+                if lens::selected(&h.fx.state, LensId::Queue) == row {
+                    break;
+                }
+                h.press("Down");
+            }
+            assert_eq!(lens::selected(&h.fx.state, LensId::Queue), row, "{o:?}");
+            h.press(chord);
+            let edits = item_edits(&h);
+            let [(k, edit)] = &edits[..] else {
+                panic!("{o:?} {chord}: {:?}", h.cmds);
+            };
+            assert_eq!(k, &key, "{o:?} {chord}");
+            match (act, edit) {
+                (ActKind::Snoozed, ItemEdit::Snooze(Some(t))) => assert_eq!(*t, NOW + SNOOZE_SECS),
+                (ActKind::Pinned, ItemEdit::Pin(true))
+                | (ActKind::Muted, ItemEdit::Mute(Some(_))) => {}
+                _ => panic!("{o:?} {chord}: {edit:?}"),
+            }
+            assert_eq!(object(&h), the_lens, "{o:?} {chord}: the lens stays");
+            let top = h.fx.state.stage_vm.handled.first().cloned();
+            assert_eq!(top.map(|a| (a.key, a.act)), Some((key.clone(), act)));
+            board_read(&mut h);
+            assert_eq!(queued(&h).contains(&key.id), act == ActKind::Pinned);
+            h.press("Ctrl+Z");
+            assert_eq!(item_edits(&h).len(), 1, "{o:?} {chord}");
+            assert!(h.fx.state.stage.items.is_empty(), "{o:?} {chord}");
+            board_read(&mut h);
+            assert!(queued(&h).contains(&key.id), "{o:?} {chord}: back");
+        }
     }
 }
