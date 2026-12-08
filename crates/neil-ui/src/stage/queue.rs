@@ -207,8 +207,19 @@ pub struct Queue {
     pub counts: Counts,
     /// Without a filter.
     pub all: Counts,
-    /// Queue items the filters hide: `all.total - counts.total`.
+    /// Queue items the filters hide: `all.total - counts.total` = `hidden_profile +
+    /// hidden_here`.
     pub hidden: usize,
+    /// Queue items outside the profile filter (the Line chip `profile filter: Work · 14
+    /// hidden`).
+    pub hidden_profile: usize,
+    /// Queue items inside the profile filter that the `here` filter hides (`48 away hidden`).
+    pub hidden_here: usize,
+    /// Queue items per profile, without a filter (the Line's `Work 61 · Personal 14`).
+    pub by_profile: Vec<(String, usize)>,
+    /// Sessions that are watched (not archived), without a filter: the Line shows the cloud
+    /// source age while there is one.
+    pub watched: usize,
     /// The only item was skipped: it is back at once ("skipped once · nothing else waits").
     pub only_skipped: bool,
 }
@@ -346,11 +357,32 @@ impl Counts {
     }
 }
 
+/// What the filters hide, per profile, and the watched sessions: read by [`build`] only.
+#[derive(Default)]
+struct Tally {
+    watched: usize,
+    hidden_profile: usize,
+    hidden_here: usize,
+    by_profile: BTreeMap<String, usize>,
+}
+
+impl Tally {
+    fn queued(&mut self, profile: &str) {
+        match self.by_profile.get_mut(profile) {
+            Some(n) => *n += 1,
+            None => {
+                self.by_profile.insert(profile.to_string(), 1);
+            }
+        }
+    }
+}
+
 /// One pass over the sessions and the outside items: the counts with and without the
 /// filters, and (with `collect`) the items the filters keep, not yet in order.
-fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts) {
+fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, Tally) {
     debug_assert_eq!(input.views.len(), input.reach.len(), "reach per view");
     let (mut shown, mut all) = (Counts::default(), Counts::default());
+    let mut tally = Tally::default();
     let mut items = Vec::new();
     let skipped = |key: &ItemKey| !input.skipped.is_empty() && input.skipped.contains(key);
     let in_profile = |p: &str| input.profile.is_none_or(|want| want == p);
@@ -360,10 +392,20 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts) {
         }
         let r = (input.reach.get(i).copied()).unwrap_or_else(|| reach::reach(v, false));
         let here = r.answer == Answer::Here;
+        tally.watched += usize::from(r.watched());
         let s = sess(v, input.rail.get(&v.facts.id), input.now);
         let class = classify(v, &s, r, input);
         all.session(class, here);
-        if !in_profile(&v.profile) || (input.here_only && !here) {
+        let queued = matches!(class, Class::Ask | Class::Stuck { .. });
+        if queued {
+            tally.queued(&v.profile);
+        }
+        if !in_profile(&v.profile) {
+            tally.hidden_profile += usize::from(queued);
+            continue;
+        }
+        if input.here_only && !here {
+            tally.hidden_here += usize::from(queued);
             continue;
         }
         shown.session(class, here);
@@ -399,7 +441,9 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts) {
     }
     for e in input.extra.iter().filter(|e| !e.kind.session()) {
         all.outside(e.kind);
+        tally.queued(&e.profile);
         if !in_profile(&e.profile) {
+            tally.hidden_profile += 1;
             continue;
         }
         shown.outside(e.kind);
@@ -423,7 +467,7 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts) {
             repo: e.repo.clone(),
         });
     }
-    (items, shown, all)
+    (items, shown, all, tally)
 }
 
 /// The order of §3: skipped items last; Neil items first, by age; pinned before unpinned;
@@ -449,11 +493,15 @@ pub fn counts(input: &QueueInput) -> Counts {
 
 /// The queue: items in order, and the counts of [`counts`].
 pub fn build(input: &QueueInput) -> Queue {
-    let (mut items, counts, all) = scan(input, true);
+    let (mut items, counts, all, tally) = scan(input, true);
     order(&mut items, input.now);
     Queue {
         only_skipped: items.len() == 1 && items[0].skipped,
         hidden: all.total - counts.total,
+        hidden_profile: tally.hidden_profile,
+        hidden_here: tally.hidden_here,
+        by_profile: tally.by_profile.into_iter().collect(),
+        watched: tally.watched,
         items,
         counts,
         all,

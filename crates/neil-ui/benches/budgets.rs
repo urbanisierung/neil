@@ -20,7 +20,7 @@ fn median(mut f: impl FnMut(), n: usize) -> Duration {
 
 /// The stage Line (redesign PLAN.md task 1.4): built and fitted in every frame case.
 fn line(st: &neil_ui::UiState) -> neil_ui::stage::line::LineVm {
-    neil_ui::stage::line::fit_line(neil_ui::stage::line::line_vm(st, None), 1440.0)
+    neil_ui::stage::line::fit_line(neil_ui::stage::line::line_vm(st, None, None), 1440.0)
 }
 
 fn main() {

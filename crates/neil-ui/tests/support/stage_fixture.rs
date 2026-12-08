@@ -558,6 +558,7 @@ fn build_fixture(hosted_others: usize) -> Fixture {
         NOW,
     ));
     state.rail_now = NOW;
+    state.stage_clock = NOW;
     fill_stage(&mut state, &views, &meta, extras(&prs, &runs, &config));
     Fixture {
         views,

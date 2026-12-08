@@ -3132,34 +3132,88 @@ fn counts_hold(fx: &Fixture, what: &str) {
     assert!(c.asks_here <= c.asks, "{what}");
     assert_eq!(fx.counts, c, "{what}: the fixture's own counts");
 
-    // What phase 1 computes (`line_vm`): it has no opened state, so an opened ask counts
-    // as needs-you, and a session ready for review counts as moving. Its four counts add
-    // up to the session count; `+n` is what waits and is not listed in `next`.
-    let vm = neil_ui::stage::line::line_vm(&fx.state, None);
-    use neil_ui::stage::line::CountKind as K;
-    let n = |k| {
-        let mut of = vm.counts.iter().filter(|c| c.kind == k);
-        let n = of
-            .next()
-            .unwrap_or_else(|| panic!("{what}: no count {k:?}"))
-            .n;
-        assert!(of.next().is_none(), "{what}: {k:?} printed twice");
-        n
+    // What the Line prints (`line_vm`) comes from the queue's one count function: opened is
+    // its own count (not in the total), review is separate from moving, and `+n` is the
+    // total less the item on the stage less the entries shown in `next` (§3.1).
+    use neil_ui::stage::line::{FleetKind as F, line_vm};
+    use neil_ui::stage::queue::ItemKind as K;
+    let vm = line_vm(&fx.state, None, None);
+    let once = |what2: &str, n: Vec<usize>| {
+        assert_eq!(n.len(), 1, "{what}: {what2} printed once");
+        n[0]
     };
-    assert_eq!(n(K::Needs), c.asks + c.opened, "{what}");
-    assert_eq!(n(K::Stuck), c.stuck, "{what}");
-    assert_eq!(n(K::Moving), c.moving + c.review, "{what}");
-    assert_eq!(n(K::Quiet), c.quiet, "{what}");
-    assert_eq!(
-        n(K::Needs) + n(K::Stuck) + n(K::Moving) + n(K::Quiet),
-        c.sessions,
+    let kind = |k: K| {
+        once(
+            &format!("{k:?}"),
+            vm.kinds
+                .iter()
+                .filter(|s| s.kind == k)
+                .map(|s| s.n)
+                .collect(),
+        )
+    };
+    let fleet = |k: F| {
+        once(
+            &format!("{k:?}"),
+            vm.fleet
+                .iter()
+                .filter(|s| s.kind == k)
+                .map(|s| s.n)
+                .collect(),
+        )
+    };
+    assert_eq!(kind(K::Ask), c.asks, "{what}");
+    assert_eq!(kind(K::Stuck), c.stuck, "{what}");
+    assert_eq!(kind(K::Pr), c.prs, "{what}");
+    assert_eq!(kind(K::Run), c.runs, "{what}");
+    assert_eq!(kind(K::Config), c.config, "{what}");
+    assert!(
+        !vm.kinds.iter().any(|s| s.kind == K::Neil) || c.neil > 0,
         "{what}"
     );
+    assert_eq!(vm.opened, c.opened, "{what}: opened is its own count");
+    assert_eq!(fleet(F::Moving), c.moving, "{what}");
+    assert_eq!(
+        fleet(F::Review),
+        c.review,
+        "{what}: review apart from moving"
+    );
+    assert_eq!(fleet(F::Quiet), c.quiet, "{what}");
+    assert_eq!(vm.total, c.total, "{what}");
+    let printed = kind(K::Ask)
+        + kind(K::Stuck)
+        + fleet(F::Moving)
+        + fleet(F::Review)
+        + fleet(F::Quiet)
+        + vm.opened;
+    assert_eq!(
+        printed, c.sessions,
+        "{what}: the printed session counts add up"
+    );
+    assert_eq!(
+        kind(K::Ask) + kind(K::Stuck) + kind(K::Pr) + kind(K::Run) + kind(K::Config),
+        vm.total,
+        "{what}: the printed kinds add up to the total"
+    );
+    // `(h here)` shows only when h differs from the asks.
+    let ask = vm.kinds.iter().find(|s| s.kind == K::Ask).unwrap();
+    assert_eq!(
+        ask.here,
+        (c.asks_here != c.asks).then_some(c.asks_here),
+        "{what}"
+    );
+    // `+n` after `next`, with and without an item on the stage.
     assert!(vm.next.len() <= neil_ui::stage::line::NEXT_MAX, "{what}");
-    let waits = fx.state.board.needs_me.len();
-    assert_eq!(vm.next.len() + vm.next_more, waits, "{what}: next and +n");
-    // F and F2 themselves carry no attention hits (see `part`): nothing is listed there.
-    assert!(waits == n(K::Needs) || waits == 0, "{what}: {waits} wait");
+    assert_eq!(vm.next.len() + vm.next_more, c.total, "{what}: next and +n");
+    if let Some(on) = fx.state.stage.queue.items.first().map(|i| i.key.clone()) {
+        let vm = line_vm(&fx.state, None, Some(&on));
+        assert_eq!(vm.on_stage, 1, "{what}");
+        assert_eq!(
+            vm.next.len() + vm.next_more + vm.on_stage,
+            c.total,
+            "{what}: total − stage − next = +n"
+        );
+    }
 
     if let Some(one) = stage_counts(fx) {
         assert_eq!(one, c, "{what}: the one count function");
@@ -3307,8 +3361,8 @@ fn age_text_is_at_most_10s_behind_and_never_per_frame() {
     // View-models do not read a clock of their own: equal without a tick.
     let st = UiState::default();
     assert_eq!(
-        neil_ui::stage::line::line_vm(&st, None),
-        neil_ui::stage::line::line_vm(&st, None)
+        neil_ui::stage::line::line_vm(&st, None, None),
+        neil_ui::stage::line::line_vm(&st, None, None)
     );
     // No source of the stage view-models reads the wall clock.
     let sources = [

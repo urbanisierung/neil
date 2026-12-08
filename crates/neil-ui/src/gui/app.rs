@@ -1216,6 +1216,13 @@ fn Main() -> Element {
                     if ui.peek().source_ages != ages {
                         ui.write().source_ages = ages;
                     }
+                    let as_of = crate::stage::reach::source_as_of(
+                        &neil_core::sync_status::snapshot(),
+                        &h.cfg.source,
+                    );
+                    if ui.peek().source_as_of != as_of {
+                        ui.write().source_as_of = as_of;
+                    }
                     // Ages between board reads: advanced in memory, written only when what
                     // they print changes (no read, no thread hop).
                     let t = now();
@@ -3146,8 +3153,9 @@ fn Main() -> Element {
         .unwrap_or_else(|| view::empty_fleet(&st.filter, st.query.as_str(), &keymap, &h.cfg));
     // Stage layout: the Line replaces the top bar; no rail, no inspector (phase 1).
     let stage = st.layout == crate::model::LayoutKind::Stage;
-    let line = stage
-        .then(|| crate::stage::line::fit_line(crate::stage::line::line_vm(&st, None), st.win_w));
+    let line = stage.then(|| {
+        crate::stage::line::fit_line(crate::stage::line::line_vm(&st, None, None), st.win_w)
+    });
     crate::perf::frame_end(frame);
     rsx! {
         style { {CSS} }

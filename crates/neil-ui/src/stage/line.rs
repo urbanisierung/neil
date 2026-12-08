@@ -1,31 +1,55 @@
-//! `LineVm`: the Line view-model (round3.md §2.3, round2.md §1.1). The Line is the one fixed
-//! row of the stage layout: mode word, fleet counts, profiles, the next queue items, usage
-//! and a few chips that exist only while true.
+//! `LineVm`: the Line view-model (stage-spec.md §5). The Line is the one fixed row of the
+//! stage layout, left to right: the `Neil ▾` button, the mode word, the total with the
+//! oldest wait, the kinds (asks and stuck with marks, then boxed PR, run, config), `[opened]`,
+//! the fleet (moving, review, quiet), the profiles, the source age, the chips that exist only
+//! while true, `next`, and usage.
 //!
 //! Pure and feature-free. `LineVm` is `PartialEq`: the GUI writes its signal only when the
-//! value changed (PLAN.md rule 5). Ages are computed against the last board read
-//! (`UiState::rail_now`), so the value changes at most with a board read, a key or a
-//! source-age tick.
+//! value changed (PLAN.md rule 5). It is built from stored data only: the queue
+//! (`UiState::stage.queue`, written on a data change), the one age clock
+//! (`UiState::stage_clock`) and the source times. It reads no clock, so it changes only when
+//! one of those values changes.
 //!
-//! Redaction rule (round3.md §10): the Line is always visible, so it never holds question
-//! text or command text. A `next` item is title · short repo · wait, nothing else.
+//! Counts (§3.1, I16): every number printed here is read from [`Queue`] (`counts`, `all`,
+//! `hidden*`, `by_profile`), which `stage::queue::counts` computes; there is no second count.
+//!
+//! Redaction rule (I10): the Line is always visible, so it never holds question, option,
+//! command or last-message text. A `next` entry is kind tag · title · repo · `cloud` · wait.
+//!
+//! Readings (the spec names the rules; these are the rules on today's data):
+//! - **Targets**: [`LineTarget`] names what a click does. The Queue lens, the Handled list,
+//!   the profile list and the filter field have no action yet; the GUI maps them to the nearest
+//!   existing action (or nothing) until the phases that add them.
+//! - **Neil items** are drawn only while there are some (they exist from phase 14); the other
+//!   kinds are drawn at zero, dim.
+//! - **Classes**: `next` lists one entry below the wide class and two from it; the profiles
+//!   show from the wide class (1600) only. Narrow and compact start with one entry; the
+//!   overflow takes it when the room is short.
+//! - **Source age** (`cloud 12s`) goes with `fleet`, as it is not in the drop order of §5.
+//! - **Stale** is older than three polls ([`STALE_SECS`]).
+//! - **Mode word**: a stage with no item is `Clear`, `Filtered` (a filter is on and hides
+//!   items) or `Stale` (every source that has a good check is stale); `Stale` wins. Phase 6.5
+//!   finishes the three.
 use crate::{
     model::{Mode, UiState},
-    rail::Bucket,
     registry::ViewId,
-    view::char_em,
+    stage::{
+        age::{age_text, wait_text},
+        fit::StageClass,
+        queue::{ItemKey, ItemKind, Queue},
+    },
 };
-use neil_core::{SessionId, sync_status::Tone as SourceTone};
+use neil_core::sync_status::Tone as SourceTone;
 
 /// What the stage shows (the mode word when no input mode is on). Later phases pass the
-/// stage's own kind; phase 1 passes `None` to [`line_vm`], which derives it from the view.
+/// stage's own kind; [`line_vm`] derives it from the view when given `None`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StageKind {
     Triage,
-    /// The queue is empty.
-    Ready,
+    /// The stage has no item: `Clear`, `Filtered` or `Stale`.
+    Clear,
     Focus,
-    /// A lens, by name (shown in capitals).
+    /// A lens, by name.
     Lens(String),
 }
 
@@ -42,126 +66,50 @@ pub enum Tone {
     Hot,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CountKind {
-    /// Filled red square.
-    Needs,
-    /// Hollow yellow square.
-    Stuck,
-    Moving,
-    Quiet,
-}
-
-impl CountKind {
-    /// The word after the number (`4 need you`).
-    pub fn word(self) -> &'static str {
-        match self {
-            CountKind::Needs => "need you",
-            CountKind::Stuck => "stuck",
-            CountKind::Moving => "moving",
-            CountKind::Quiet => "quiet",
-        }
-    }
-}
-
-/// One fleet count. A zero count stays (stable frame) and is `dim`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Count {
-    pub kind: CountKind,
-    pub n: usize,
-    pub dim: bool,
-}
-
-impl Count {
-    fn new(kind: CountKind, n: usize) -> Self {
-        Count {
-            kind,
-            n,
-            dim: n == 0,
-        }
-    }
-
-    /// `1,725`.
-    pub fn number(&self) -> String {
-        group_digits(self.n)
-    }
-}
-
-/// A profile on the Line: its label and how many of its sessions wait.
+/// What a click on a segment does. The GUI maps it to an `Action`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProfileSeg {
-    pub name: String,
-    pub label: String,
-    pub waiting: usize,
-    /// New sessions run under it.
-    pub active: bool,
+pub enum LineTarget {
+    /// The `Neil ▾` menu.
+    Menu,
+    /// The Queue lens.
+    Queue,
+    /// The Queue lens, the Handled list.
+    Handled,
+    /// The Sessions lens.
+    Sessions,
+    /// The profile list.
+    Profiles,
+    /// The filter.
+    Filter,
+    /// The Ledger lens.
+    Ledger,
+    /// Put that item on the stage.
+    Item(ItemKey),
 }
 
-/// One `next` item: title · short repo · wait. Never the question (redaction rule).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NextItem {
-    pub id: SessionId,
-    pub title: String,
-    /// Short repo (`api` of `acme/api`); may be empty.
-    pub repo: String,
-    /// `4m`, `now`; empty when unknown.
-    pub wait: String,
-}
-
-impl NextItem {
-    /// `Bump dependencies · web · 1m`.
-    pub fn text(&self) -> String {
-        [&self.title, &self.repo, &self.wait]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(" · ")
-    }
-}
-
-/// One usage window: `5h 62%`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UsageSeg {
-    /// `5h` or `7d`.
-    pub label: String,
-    /// Rounded percent, as the server reports it.
-    pub pct: u16,
-    pub tone: Tone,
-}
-
-/// An extra chip; exists only while its condition is true.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Chip {
-    pub text: String,
-    pub tone: Tone,
-}
-
-/// The Line, left to right. What [`fit_line`] returns holds only what is shown.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LineVm {
-    /// `TRIAGE`, `FOCUS`, `TERMINAL`, `INPUT`, `COMMAND`, `HELP`, `READY` or a lens name.
-    pub mode: String,
-    /// Needs-you and stuck first (never dropped), then moving and quiet.
-    pub counts: Vec<Count>,
-    /// The counts carry their words (`4 need you`); without, the marks alone tell them apart.
-    pub count_words: bool,
-    /// Empty with one profile. Active profile first.
-    pub profiles: Vec<ProfileSeg>,
-    /// At most [`NEXT_MAX`] items.
-    pub next: Vec<NextItem>,
-    /// `+n`: waiting items not listed in `next`.
-    pub next_more: usize,
-    /// `5h`, then `7d`. Empty when usage is unknown (never shown as zero).
-    pub usage: Vec<UsageSeg>,
-    pub chips: Vec<Chip>,
-}
-
-/// Items `next` lists before `+n`.
-pub const NEXT_MAX: usize = 3;
+/// A poll of a source takes this long (stage-spec §7.1).
+pub const POLL_SECS: i64 = 60;
+/// A source older than three polls is stale.
+pub const STALE_SECS: i64 = 3 * POLL_SECS;
+/// The Line shows the short `+12` instead of `+12: 9 PR 2 run 1 config` under this width.
+pub const SHORT_PLUS_PX: f32 = 700.0;
+/// Entries `next` lists at the wide class; one below it.
+pub const NEXT_MAX: usize = 2;
 /// Characters of a `next` title and of a filter text before the cut.
 const TITLE_MAX: usize = 28;
 const FILTER_MAX: usize = 24;
+
+/// The tag of a kind: `Neil`, `ask`, `stuck`, `PR`, `run`, `config`.
+pub fn kind_tag(kind: ItemKind) -> &'static str {
+    match kind {
+        ItemKind::Neil => "Neil",
+        ItemKind::Ask => "ask",
+        ItemKind::Stuck => "stuck",
+        ItemKind::Pr => "PR",
+        ItemKind::Run => "run",
+        ItemKind::Config => "config",
+    }
+}
 
 fn group_digits(n: usize) -> String {
     let s = n.to_string();
@@ -175,59 +123,406 @@ fn group_digits(n: usize) -> String {
     out
 }
 
+/// One kind of the queue on the Line. A zero stays and is `dim`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KindSeg {
+    pub kind: ItemKind,
+    pub n: usize,
+    /// Asks with `answer = here`, only when it differs from `n` (§3.1).
+    pub here: Option<usize>,
+    pub dim: bool,
+}
+
+impl KindSeg {
+    /// Asks and stuck have a mark; Neil items and the boxed kinds have none.
+    pub fn marked(&self) -> bool {
+        matches!(self.kind, ItemKind::Ask | ItemKind::Stuck)
+    }
+
+    /// PR, run and config are drawn as a boxed word before the number.
+    pub fn boxed(&self) -> bool {
+        matches!(self.kind, ItemKind::Pr | ItemKind::Run | ItemKind::Config)
+    }
+
+    /// `1,725`.
+    pub fn number(&self) -> String {
+        group_digits(self.n)
+    }
+
+    /// The word after the number: `asks`, `stuck`; `1 ask`, never `1 asks`. Empty for the
+    /// kinds that have their tag in front.
+    pub fn word(&self) -> &'static str {
+        match self.kind {
+            ItemKind::Ask if self.n == 1 => "ask",
+            ItemKind::Ask => "asks",
+            ItemKind::Stuck => "stuck",
+            _ => "",
+        }
+    }
+
+    /// `(10 here)`, or `(10)` without the words. Empty when `here` is hidden.
+    pub fn here_text(&self, words: bool) -> String {
+        match (self.here, words) {
+            (Some(h), true) => format!("({} here)", group_digits(h)),
+            (Some(h), false) => format!("({})", group_digits(h)),
+            (None, _) => String::new(),
+        }
+    }
+
+    /// The segment as text: `40 asks (10 here)`, `23 stuck`, `PR 9`, `Neil 2`.
+    pub fn text(&self, words: bool) -> String {
+        let mut s = match self.kind {
+            ItemKind::Neil | ItemKind::Pr | ItemKind::Run | ItemKind::Config => {
+                format!("{} {}", kind_tag(self.kind), self.number())
+            }
+            _ if words => format!("{} {}", self.number(), self.word()),
+            _ => self.number(),
+        };
+        let here = self.here_text(words);
+        if !here.is_empty() {
+            s.push(' ');
+            s.push_str(&here);
+        }
+        s
+    }
+
+    pub fn target(&self) -> LineTarget {
+        LineTarget::Queue
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FleetKind {
+    Moving,
+    Review,
+    Quiet,
+}
+
+impl FleetKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            FleetKind::Moving => "moving",
+            FleetKind::Review => "review",
+            FleetKind::Quiet => "quiet",
+        }
+    }
+}
+
+/// Moving, review or quiet. A zero stays and is `dim`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FleetSeg {
+    pub kind: FleetKind,
+    pub n: usize,
+    pub dim: bool,
+}
+
+impl FleetSeg {
+    pub fn number(&self) -> String {
+        group_digits(self.n)
+    }
+
+    /// `208 moving`, or `208` without the words.
+    pub fn text(&self, words: bool) -> String {
+        if words {
+            format!("{} {}", self.number(), self.kind.word())
+        } else {
+            self.number()
+        }
+    }
+
+    pub fn target(&self) -> LineTarget {
+        LineTarget::Sessions
+    }
+}
+
+/// The three boxed kinds, collapsed: `+12: 9 PR 2 run 1 config`, or `+12` under 700 px.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MoreKinds {
+    pub n: usize,
+    pub prs: usize,
+    pub runs: usize,
+    pub config: usize,
+    pub short: bool,
+}
+
+impl MoreKinds {
+    pub fn text(&self) -> String {
+        if self.short {
+            format!("+{}", group_digits(self.n))
+        } else {
+            format!(
+                "+{}: {} PR {} run {} config",
+                group_digits(self.n),
+                group_digits(self.prs),
+                group_digits(self.runs),
+                group_digits(self.config)
+            )
+        }
+    }
+
+    pub fn target(&self) -> LineTarget {
+        LineTarget::Queue
+    }
+}
+
+/// A profile on the Line: its label and how many queue items are its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileSeg {
+    pub name: String,
+    pub label: String,
+    pub n: usize,
+    /// New sessions run under it.
+    pub active: bool,
+}
+
+impl ProfileSeg {
+    /// `Work 61`.
+    pub fn text(&self) -> String {
+        format!("{} {}", self.label, group_digits(self.n))
+    }
+}
+
+/// One `next` entry: kind tag · title · repo · `cloud` · wait. Never the question (I10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextItem {
+    pub key: ItemKey,
+    pub kind: ItemKind,
+    pub title: String,
+    /// Short repo (`api` of `acme/api`); empty when unknown or dropped.
+    pub repo: String,
+    /// A watched session: `cloud` is printed.
+    pub watched: bool,
+    /// `4m`, `≥ 1d` (a watched ask's wait is a lower bound); empty when unknown.
+    pub wait: String,
+}
+
+impl NextItem {
+    /// The boxed word in front.
+    pub fn tag(&self) -> &'static str {
+        kind_tag(self.kind)
+    }
+
+    /// `Bump dependencies · web · cloud · ≥ 1d`.
+    pub fn text(&self) -> String {
+        let mut parts = vec![self.title.as_str(), self.repo.as_str()];
+        if self.watched {
+            parts.push("cloud");
+        }
+        parts.push(self.wait.as_str());
+        parts
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    pub fn target(&self) -> LineTarget {
+        LineTarget::Item(self.key.clone())
+    }
+}
+
+/// One usage window: `5h 62%`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsageSeg {
+    /// `5h` or `7d`.
+    pub label: String,
+    /// Rounded percent, as the server reports it.
+    pub pct: u16,
+    pub tone: Tone,
+}
+
+/// A chip; exists only while its condition is true.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chip {
+    pub text: String,
+    pub tone: Tone,
+    pub target: Option<LineTarget>,
+}
+
+/// The Line, left to right. What [`fit_line`] returns holds only what is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineVm {
+    /// `Triage`, `Focus`, a lens name, `Terminal`, `Answer`, `Input`, `Find`, `Help`,
+    /// `Clear`, `Filtered` or `Stale`.
+    pub mode: String,
+    /// The queue length (opened items are not in it).
+    pub total: usize,
+    /// The longest wait, with `≥ ` when that item is a watched ask; empty without an item.
+    pub oldest: String,
+    /// Neil items (when there are some), asks, stuck, then PR, run, config.
+    pub kinds: Vec<KindSeg>,
+    /// The boxed kinds after they were dropped.
+    pub more_kinds: Option<MoreKinds>,
+    /// The counts carry their words (`40 asks (10 here)`); without, `40 (10)`.
+    pub words: bool,
+    /// `[opened] n`; hidden at zero.
+    pub opened: usize,
+    /// Moving, review, quiet; empty after the fleet was dropped.
+    pub fleet: Vec<FleetSeg>,
+    /// Empty with one profile, below the wide class and after they were dropped.
+    pub profiles: Vec<ProfileSeg>,
+    /// `cloud 12s` while a session is watched and the check is not stale.
+    pub source: Option<String>,
+    pub chips: Vec<Chip>,
+    /// At most [`NEXT_MAX`] entries.
+    pub next: Vec<NextItem>,
+    /// `+n` after `next`: total − `on_stage` − entries shown (§3.1). 0 without `next`.
+    pub next_more: usize,
+    /// Queue items on the stage: 0 or 1.
+    pub on_stage: usize,
+    /// `5h`, then `7d`. Empty when usage is unknown (never shown as zero).
+    pub usage: Vec<UsageSeg>,
+}
+
+impl LineVm {
+    /// `75 waiting · oldest ≥ 2d`.
+    pub fn total_text(&self) -> String {
+        let n = group_digits(self.total);
+        if self.oldest.is_empty() {
+            format!("{n} waiting")
+        } else {
+            format!("{n} waiting · oldest {}", self.oldest)
+        }
+    }
+
+    pub fn total_target(&self) -> LineTarget {
+        LineTarget::Queue
+    }
+
+    pub fn opened_target(&self) -> LineTarget {
+        LineTarget::Handled
+    }
+
+    pub fn profiles_target(&self) -> LineTarget {
+        LineTarget::Profiles
+    }
+
+    pub fn usage_target(&self) -> LineTarget {
+        LineTarget::Ledger
+    }
+
+    pub fn menu_target(&self) -> LineTarget {
+        LineTarget::Menu
+    }
+
+    fn more(&self) -> usize {
+        self.total
+            .saturating_sub(self.on_stage)
+            .saturating_sub(self.next.len())
+    }
+}
+
+// ---- building ----
+
+/// The one clock of the Line: `stage_clock`; before its first tick the last board read.
+fn clock(st: &UiState) -> i64 {
+    if st.stage_clock > 0 {
+        st.stage_clock
+    } else {
+        st.rail_now
+    }
+}
+
+/// A source is stale when its last good check is older than three polls.
+fn stale(as_of: Option<i64>, now: i64) -> bool {
+    as_of.is_some_and(|t| now - t > STALE_SECS)
+}
+
 /// The mode word. An input mode wins over the stage kind.
-fn mode_word(st: &UiState, stage: &StageKind) -> String {
+fn mode_word(st: &UiState, stage: &StageKind, now: i64) -> String {
     if st.help {
-        return "HELP".into();
+        return "Help".into();
     }
     match &st.mode {
-        Mode::Terminal { .. } => "TERMINAL".into(),
-        Mode::Palette => "COMMAND".into(),
-        Mode::LineInput { .. }
-        | Mode::Wizard
+        Mode::Terminal { .. } => "Terminal".into(),
+        Mode::Palette | Mode::Search => "Find".into(),
+        Mode::LineInput { .. } => "Answer".into(),
+        Mode::Wizard
         | Mode::Filter
         | Mode::Note { .. }
         | Mode::Snooze { .. }
         | Mode::Narro { .. }
-        | Mode::Search
         | Mode::AnuCompose { .. }
         | Mode::ViewEdit
         | Mode::Diary { .. }
-        | Mode::GroupName { .. } => "INPUT".into(),
+        | Mode::GroupName { .. } => "Input".into(),
         Mode::Normal
         | Mode::Confirm(_)
         | Mode::Notices
         | Mode::Inbox
         | Mode::AnuPreview { .. }
         | Mode::MoveTo { .. } => match stage {
-            StageKind::Triage => "TRIAGE".into(),
-            StageKind::Ready => "READY".into(),
-            StageKind::Focus => "FOCUS".into(),
-            StageKind::Lens(name) => name.to_uppercase(),
+            StageKind::Triage => "Triage".into(),
+            StageKind::Clear => clear_word(st, now).into(),
+            StageKind::Focus => "Focus".into(),
+            StageKind::Lens(name) => name.clone(),
         },
     }
 }
 
-/// Needs-you, stuck, moving, quiet from the rail facts of the last board read (archived
-/// sessions are in none; a session ready for review counts as moving). Before the first
-/// facts, only needs-you is known (from the board).
-fn counts(st: &UiState) -> [usize; 4] {
-    if st.rail.is_empty() {
-        return [st.all.needs_me.len(), 0, 0, 0];
+/// The stage without an item: `Stale` when every source with a good check is stale,
+/// `Filtered` when a filter hides items, else `Clear`.
+fn clear_word(st: &UiState, now: i64) -> &'static str {
+    let a = &st.source_as_of;
+    let known = [a.cloud, a.github];
+    let known = || known.iter().flatten().copied();
+    if known().next().is_some() && known().all(|t| now - t > STALE_SECS) {
+        "Stale"
+    } else if st.stage.queue.hidden > 0 {
+        "Filtered"
+    } else {
+        "Clear"
     }
-    let mut c = [0usize; 4];
-    for f in st.rail.values().filter(|f| !f.archived) {
-        c[match f.bucket {
-            Bucket::Needs => 0,
-            Bucket::Stuck => 1,
-            Bucket::Ready | Bucket::Moving => 2,
-            Bucket::Quiet => 3,
-        }] += 1;
-    }
-    c
 }
 
-fn profiles(st: &UiState) -> Vec<ProfileSeg> {
+fn kinds(c: &crate::stage::queue::Counts) -> Vec<KindSeg> {
+    let seg = |kind, n: usize, here| KindSeg {
+        kind,
+        n,
+        here,
+        dim: n == 0,
+    };
+    let mut v = vec![];
+    if c.neil > 0 {
+        v.push(seg(ItemKind::Neil, c.neil, None));
+    }
+    v.push(seg(
+        ItemKind::Ask,
+        c.asks,
+        (c.asks_here != c.asks).then_some(c.asks_here),
+    ));
+    v.push(seg(ItemKind::Stuck, c.stuck, None));
+    v.push(seg(ItemKind::Pr, c.prs, None));
+    v.push(seg(ItemKind::Run, c.runs, None));
+    v.push(seg(ItemKind::Config, c.config, None));
+    v
+}
+
+fn fleet(c: &crate::stage::queue::Counts) -> Vec<FleetSeg> {
+    [
+        (FleetKind::Moving, c.moving),
+        (FleetKind::Review, c.review),
+        (FleetKind::Quiet, c.quiet),
+    ]
+    .into_iter()
+    .map(|(kind, n)| FleetSeg {
+        kind,
+        n,
+        dim: n == 0,
+    })
+    .collect()
+}
+
+/// The longest wait of the queue, as text.
+fn oldest(q: &Queue, now: i64) -> String {
+    q.items
+        .iter()
+        .min_by_key(|i| i.since)
+        .map(|i| wait_text(i.since, now, i.wait_at_least))
+        .unwrap_or_default()
+}
+
+fn profiles(st: &UiState, q: &Queue) -> Vec<ProfileSeg> {
     if !crate::profiles::multi(st) {
         return vec![];
     }
@@ -237,8 +532,7 @@ fn profiles(st: &UiState) -> Vec<ProfileSeg> {
         .map(|p| ProfileSeg {
             name: p.name.clone(),
             label: p.label.clone(),
-            waiting: st
-                .waiting_by_profile
+            n: q.by_profile
                 .iter()
                 .find(|(n, _)| *n == p.name)
                 .map_or(0, |(_, n)| *n),
@@ -250,48 +544,21 @@ fn profiles(st: &UiState) -> Vec<ProfileSeg> {
     v
 }
 
-/// The first items of the inbox order (longest waiting first), from the rail facts: title,
-/// short repo and wait only.
-fn next(st: &UiState) -> (Vec<NextItem>, usize) {
-    let order = crate::inbox::order(st);
-    let items = order
+/// The first queue items that are not on the stage: kind tag, title, repo, `cloud`, wait.
+fn next(q: &Queue, on_stage: Option<&ItemKey>, now: i64) -> Vec<NextItem> {
+    q.items
         .iter()
+        .filter(|i| on_stage != Some(&i.key))
         .take(NEXT_MAX)
-        .map(|id| {
-            let f = st.rail.get(id);
-            let since = st
-                .inbox_waits
-                .get(id)
-                .copied()
-                .or_else(|| f.map(|f| f.since))
-                .unwrap_or(0);
-            let title = match f {
-                Some(f) => f.title.clone(),
-                None => st
-                    .board
-                    .find(id)
-                    .map(|n| crate::rail::clean_title(&n.title))
-                    .unwrap_or_default(),
-            };
-            let repo = match f {
-                Some(f) => f.repo.clone(),
-                None => st
-                    .board
-                    .find(id)
-                    .and_then(|n| n.repo.as_deref())
-                    .map(crate::rail::short_repo)
-                    .unwrap_or("")
-                    .to_string(),
-            };
-            NextItem {
-                id: id.clone(),
-                title: crate::view::clip(&title, TITLE_MAX),
-                repo,
-                wait: crate::rail::age(st.rail_now, since),
-            }
+        .map(|i| NextItem {
+            key: i.key.clone(),
+            kind: i.kind,
+            title: crate::view::clip(&i.title, TITLE_MAX),
+            repo: crate::rail::short_repo(&i.repo).to_string(),
+            watched: i.watched,
+            wait: wait_text(i.since, now, i.wait_at_least),
         })
-        .collect();
-    (items, order.len().saturating_sub(NEXT_MAX))
+        .collect()
 }
 
 /// `5h` and `7d` of [`crate::view::usage_limits`] (the usage pill's data), toned by the
@@ -318,16 +585,60 @@ fn usage(st: &UiState) -> Vec<UsageSeg> {
         .collect()
 }
 
-fn chips(st: &UiState) -> Vec<Chip> {
-    let mut v = vec![];
-    let mut chip = |text: String, tone| v.push(Chip { text, tone });
-    if crate::views::settings::changes(st) > 0 {
-        chip("settings: unsaved".into(), Tone::Warn);
+/// The source age (`cloud 12s`) and the chips, in order: stale and failed sources, settings,
+/// the profile filter, the `here` filter, the lens filter.
+fn chips(st: &UiState, q: &Queue, now: i64) -> (Option<String>, Vec<Chip>) {
+    let mut v: Vec<Chip> = vec![];
+    let mut chip = |text: String, tone, target| v.push(Chip { text, tone, target });
+    // `source_ages` texts are "cloud 7m" or "cloud: {error}"; the Line names the source only,
+    // never the error text. A stale read is judged from the source times.
+    let failed = |source: &str| {
+        st.source_ages.iter().any(|(text, tone)| {
+            *tone == SourceTone::Failed && text.split(':').next().unwrap_or(text).trim() == source
+        })
+    };
+    let a = &st.source_as_of;
+    let mut source = None;
+    for (name, as_of) in [("cloud", a.cloud), ("github", a.github)] {
+        if failed(name) {
+            chip(format!("stale: {name} failed"), Tone::Hot, None);
+        } else if let Some(t) = as_of.filter(|_| stale(as_of, now)) {
+            chip(
+                format!("stale: {name} {}", age_text(t, now)),
+                Tone::Warn,
+                None,
+            );
+        } else if let (Some(t), "cloud", true) = (as_of, name, q.watched > 0) {
+            source = Some(format!("cloud {}", age_text(t, now)));
+        }
     }
-    if st.profile_only && crate::profiles::multi(st) {
+    // A failed source that has no good check yet.
+    for (text, tone) in &st.source_ages {
+        let name = text.split(':').next().unwrap_or(text).trim();
+        if *tone == SourceTone::Failed && !matches!(name, "cloud" | "github") {
+            chip(format!("stale: {name} failed"), Tone::Hot, None);
+        }
+    }
+    if crate::views::settings::changes(st) > 0 {
+        chip("settings: unsaved".into(), Tone::Warn, None);
+    }
+    if let Some(name) = st.stage.profile.as_deref() {
+        let label = st
+            .profiles
+            .iter()
+            .find(|p| p.name == name)
+            .map_or(name, |p| p.label.as_str());
         chip(
-            format!("profile filter: {}", crate::profiles::active_label(st)),
+            format!("profile filter: {label} · {} hidden", q.hidden_profile),
             Tone::Plain,
+            Some(LineTarget::Filter),
+        );
+    }
+    if st.stage.here_only {
+        chip(
+            format!("filter: here · {} away hidden", q.hidden_here),
+            Tone::Plain,
+            Some(LineTarget::Filter),
         );
     }
     // The filter of what is on screen: the fleet filter, or the lens list's own.
@@ -340,99 +651,134 @@ fn chips(st: &UiState) -> Vec<Chip> {
         chip(
             format!("filter: {}", crate::view::clip(filter, FILTER_MAX)),
             Tone::Plain,
+            Some(LineTarget::Filter),
         );
     }
-    // `source_ages` texts are "cloud 7m" or "cloud: {error}"; the Line names the source and
-    // its age only, never the error text.
-    for (text, tone) in &st.source_ages {
-        match tone {
-            SourceTone::Quiet => {}
-            SourceTone::Stale => chip(format!("stale: {text}"), Tone::Warn),
-            SourceTone::Failed => {
-                let source = text.split(':').next().unwrap_or(text).trim();
-                chip(format!("stale: {source} failed"), Tone::Hot);
-            }
-        }
-    }
-    v
+    (source, v)
 }
 
 /// The whole Line for the UI state, nothing dropped yet ([`fit_line`] does that).
-/// `stage`: what the stage shows; `None` (phase 1) derives it: the Sessions view is Triage,
-/// or Ready while nothing needs you and nothing is stuck; any other view is its lens.
-pub fn line_vm(st: &UiState, stage: Option<StageKind>) -> LineVm {
-    let c = counts(st);
+/// `stage`: what the stage shows; `None` derives it: the Sessions view is Triage, or Clear
+/// while the queue is empty; any other view is its lens. `on_stage`: the queue item on the
+/// stage, which `next` does not list and `+n` does not count (§3.1).
+pub fn line_vm(st: &UiState, stage: Option<StageKind>, on_stage: Option<&ItemKey>) -> LineVm {
+    let q = &*st.stage.queue;
+    let now = clock(st);
     let stage = stage.unwrap_or_else(|| match st.view {
-        ViewId::Sessions if c[0] + c[1] == 0 => StageKind::Ready,
+        ViewId::Sessions if q.items.is_empty() => StageKind::Clear,
         ViewId::Sessions => StageKind::Triage,
         v => StageKind::Lens(v.label().into()),
     });
-    let (next, next_more) = next(st);
-    LineVm {
-        mode: mode_word(st, &stage),
-        counts: vec![
-            Count::new(CountKind::Needs, c[0]),
-            Count::new(CountKind::Stuck, c[1]),
-            Count::new(CountKind::Moving, c[2]),
-            Count::new(CountKind::Quiet, c[3]),
-        ],
-        count_words: true,
-        profiles: profiles(st),
+    let on_stage = on_stage.filter(|k| q.items.iter().any(|i| &i.key == *k));
+    let next = next(q, on_stage, now);
+    let (source, chips) = chips(st, q, now);
+    let mut vm = LineVm {
+        mode: mode_word(st, &stage, now),
+        total: q.counts.total,
+        oldest: oldest(q, now),
+        kinds: kinds(&q.counts),
+        more_kinds: None,
+        words: true,
+        opened: q.counts.opened,
+        fleet: fleet(&q.counts),
+        profiles: profiles(st, q),
+        source,
+        chips,
         next,
-        next_more,
+        next_more: 0,
+        on_stage: usize::from(on_stage.is_some()),
         usage: usage(st),
-        chips: chips(st),
-    }
+    };
+    vm.next_more = if vm.next.is_empty() { 0 } else { vm.more() };
+    vm
 }
 
 // ---- fitting ----
 
-/// What the Line gives up when narrow, in this order (round2.md §1.1). The mode word,
-/// needs-you and stuck are never dropped.
+/// What the Line gives up when narrow, in this order (§5). The menu button, the mode, the
+/// total with the oldest, asks, stuck, `[opened]`, a stale chip and a filter chip are never
+/// dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drop {
-    Next,
-    Quiet,
-    Moving,
+    /// The repo in `next`.
+    NextRepo,
+    /// All `next` entries but the first.
+    NextExtra,
+    Profiles,
+    /// The count words, and `(10 here)` becomes `(10)`.
     CountWords,
     Usage7d,
-    OtherProfiles,
+    /// Moving, review, quiet, and the source age.
+    Fleet,
+    Next,
+    Usage,
+    /// PR, run and config become `+12: 9 PR 2 run 1 config`.
+    BoxedKinds,
 }
 
 impl Drop {
-    pub const ORDER: [Drop; 6] = [
-        Drop::Next,
-        Drop::Quiet,
-        Drop::Moving,
+    pub const ORDER: [Drop; 9] = [
+        Drop::NextRepo,
+        Drop::NextExtra,
+        Drop::Profiles,
         Drop::CountWords,
         Drop::Usage7d,
-        Drop::OtherProfiles,
+        Drop::Fleet,
+        Drop::Next,
+        Drop::Usage,
+        Drop::BoxedKinds,
     ];
 
-    /// Take this segment out of `vm`.
-    pub fn apply(self, vm: &mut LineVm) {
+    /// Take this segment out of `vm`. True when something changed.
+    pub fn apply(self, vm: &mut LineVm) -> bool {
+        let before = vm.clone();
         match self {
+            Drop::NextRepo => vm.next.iter_mut().for_each(|n| n.repo.clear()),
+            Drop::NextExtra => {
+                vm.next.truncate(1);
+                vm.next_more = if vm.next.is_empty() { 0 } else { vm.more() };
+            }
+            Drop::Profiles => vm.profiles.clear(),
+            Drop::CountWords => vm.words = false,
+            Drop::Usage7d => vm.usage.retain(|u| u.label != "7d"),
+            Drop::Fleet => {
+                vm.fleet.clear();
+                vm.source = None;
+            }
             Drop::Next => {
                 vm.next.clear();
                 vm.next_more = 0;
             }
-            Drop::Quiet => vm.counts.retain(|c| c.kind != CountKind::Quiet),
-            Drop::Moving => vm.counts.retain(|c| c.kind != CountKind::Moving),
-            Drop::CountWords => vm.count_words = false,
-            Drop::Usage7d => vm.usage.retain(|u| u.label != "7d"),
-            Drop::OtherProfiles => vm.profiles.retain(|p| p.active),
+            Drop::Usage => vm.usage.clear(),
+            Drop::BoxedKinds => {
+                let n = |k| vm.kinds.iter().find(|s| s.kind == k).map_or(0, |s| s.n);
+                let (prs, runs, config) = (n(ItemKind::Pr), n(ItemKind::Run), n(ItemKind::Config));
+                vm.kinds.retain(|k| !k.boxed());
+                vm.more_kinds = (prs + runs + config > 0).then_some(MoreKinds {
+                    n: prs + runs + config,
+                    prs,
+                    runs,
+                    config,
+                    short: false,
+                });
+            }
         }
+        *vm != before
     }
 }
 
-/// Line measures (round3.md §2.2; mockups/round2/stage.css `.line`), logical px at 100 % zoom.
-const PAD_X: f32 = 8.0 + 12.0;
+/// Line measures (stage-spec §4.2), logical px at 100 % zoom.
+const PAD_X: f32 = 24.0;
 const GAP: f32 = 16.0;
 const FONT: f32 = 12.0;
-const BADGE_FONT: f32 = 10.0;
-/// Mark (8 px square or dot) and its gap to the number.
-const MARK: f32 = 8.0 + 6.0;
-const CHIP_PAD: f32 = 10.0 * 2.0 + 2.0;
+/// Kind tag: 11 px mono, 6 px padding each side, 1 px border.
+const TAG_FONT: f32 = 11.0;
+const TAG_PAD: f32 = 12.0 + 2.0;
+/// The mode word is 64 px wide (§2).
+const MODE_W: f32 = 64.0;
+/// Mark (10 px) and its gap to the number.
+const MARK: f32 = 10.0 + 6.0;
+const CHIP_PAD: f32 = 8.0 * 2.0 + 2.0;
 /// Estimates err on the wide side (as `hints.rs`).
 const SLACK: f32 = 1.05;
 
@@ -443,7 +789,8 @@ fn em(c: char) -> f32 {
         '·' => 0.36,
         '›' => 0.5,
         '▾' => 0.6,
-        c => char_em(c),
+        '≥' => 0.6,
+        c => crate::view::char_em(c),
     }
 }
 
@@ -451,36 +798,53 @@ fn text_px(s: &str, font: f32) -> f32 {
     s.chars().map(em).sum::<f32>() * font * SLACK
 }
 
+fn tag_px(tag: &str) -> f32 {
+    tag.chars().count() as f32 * TAG_FONT * 0.602 * SLACK + TAG_PAD
+}
+
 /// Estimated width of the Line as `vm` holds it: blitz clips what overflows mid-word, so
 /// whole segments go instead ([`fit_line`]).
 pub fn line_px(vm: &LineVm) -> f32 {
-    // `Neil ▾` button, then the mode badge (bold mono, +0.06 em tracking, 8 px side padding).
     let mut segs = vec![
         9.0 * 2.0 + 2.0 + text_px("Neil ▾", FONT),
-        16.0 + vm.mode.chars().count() as f32 * BADGE_FONT * (0.602 + 0.06) * SLACK,
+        MODE_W.max(text_px(&vm.mode, FONT) * 1.1),
+        text_px(&vm.total_text(), FONT),
     ];
-    for c in &vm.counts {
-        let words = if vm.count_words {
-            text_px(" ", FONT) + text_px(c.kind.word(), FONT)
+    for k in &vm.kinds {
+        segs.push(if k.boxed() {
+            tag_px(kind_tag(k.kind)) + 6.0 + text_px(&k.number(), FONT)
+        } else if k.marked() {
+            MARK + text_px(&k.text(vm.words), FONT)
         } else {
-            0.0
-        };
-        segs.push(MARK + text_px(&c.number(), FONT) + words);
+            text_px(&k.text(vm.words), FONT)
+        });
+    }
+    if let Some(m) = &vm.more_kinds {
+        segs.push(text_px(&m.text(), FONT));
+    }
+    if vm.opened > 0 {
+        segs.push(tag_px("opened") + 6.0 + text_px(&group_digits(vm.opened), FONT));
+    }
+    for f in &vm.fleet {
+        segs.push(MARK + text_px(&f.text(vm.words), FONT));
     }
     if !vm.profiles.is_empty() {
         let mut w = text_px(" · ", FONT) * (vm.profiles.len() - 1) as f32;
         for p in &vm.profiles {
-            w += text_px(&p.label, FONT);
-            if p.waiting > 0 {
-                w += 6.0 + MARK + text_px(&group_digits(p.waiting), FONT);
-            }
+            w += text_px(&p.text(), FONT);
         }
         segs.push(w);
+    }
+    if let Some(s) = &vm.source {
+        segs.push(text_px(s, FONT));
+    }
+    for c in &vm.chips {
+        segs.push(CHIP_PAD + text_px(&c.text, FONT));
     }
     if !vm.next.is_empty() {
         let mut w = text_px("next", FONT);
         for n in &vm.next {
-            w += text_px(" › ", FONT) + text_px(&n.text(), FONT);
+            w += GAP + tag_px(n.tag()) + 6.0 + text_px(&n.text(), FONT);
         }
         if vm.next_more > 0 {
             w += text_px(" › +", FONT) + text_px(&group_digits(vm.next_more), FONT);
@@ -488,26 +852,34 @@ pub fn line_px(vm: &LineVm) -> f32 {
         segs.push(w);
     }
     if !vm.usage.is_empty() {
-        let mut w = text_px(" · ", FONT) * (vm.usage.len() - 1) as f32;
+        let mut w = 20.0 + text_px(" · ", FONT) * (vm.usage.len() - 1) as f32;
         for u in &vm.usage {
             w += text_px(&u.label, FONT) + text_px(" 100%", FONT);
         }
         segs.push(w);
     }
-    for c in &vm.chips {
-        segs.push(CHIP_PAD + text_px(&c.text, FONT));
-    }
     PAD_X + segs.iter().sum::<f32>() + GAP * (segs.len() - 1) as f32
 }
 
-/// Fit the Line into a window `width_px` wide (logical px at 100 % zoom). First `next`
-/// lists fewer items (the rest counts into `+n`), down to one; then whole segments go in
-/// [`Drop::ORDER`] until the estimate fits. What cannot be dropped stays even when nothing
-/// fits.
-pub fn fit_line(mut vm: LineVm, width_px: f32) -> LineVm {
-    while vm.next.len() > 1 && line_px(&vm) > width_px {
-        vm.next.pop();
-        vm.next_more += 1;
+/// Fit the Line into a window `width_px` wide (logical px at 100 % zoom): the class of the
+/// width decides what starts shown (profiles and a second `next` entry only at the wide
+/// class), then whole segments go in [`Drop::ORDER`] until the estimate fits. What cannot be
+/// dropped stays even when nothing fits. Collapsed boxed kinds are `+12` alone under
+/// [`SHORT_PLUS_PX`].
+pub fn fit_line(vm: LineVm, width_px: f32) -> LineVm {
+    fit_for(vm, width_px, StageClass::of(width_px))
+}
+
+/// [`fit_line`] with the width class given (tests and callers that know it).
+pub fn fit_for(mut vm: LineVm, width_px: f32, class: StageClass) -> LineVm {
+    let wide = class == StageClass::Wide;
+    if !wide {
+        vm.profiles.clear();
+    }
+    let cap = if wide { NEXT_MAX } else { 1 };
+    if vm.next.len() > cap {
+        vm.next.truncate(cap);
+        vm.next_more = vm.more();
     }
     for d in Drop::ORDER {
         if line_px(&vm) <= width_px {
@@ -515,17 +887,67 @@ pub fn fit_line(mut vm: LineVm, width_px: f32) -> LineVm {
         }
         d.apply(&mut vm);
     }
+    if width_px < SHORT_PLUS_PX
+        && let Some(m) = vm.more_kinds.as_mut()
+    {
+        m.short = true;
+    }
     vm
 }
 
-/// What a screen reader hears for the Line: the mode word and the counts in words, zero
-/// counts included (`TRIAGE: 4 need you, 2 stuck, 12 moving, 0 quiet`). Never question text.
+/// What a screen reader hears for the Line: the mode and every count in words, zero counts
+/// included (`Triage: 75 waiting, oldest at least 2d; 40 asks, 10 here, 23 stuck, ...`).
+/// Never question text; it says what the marks say even when the words are dropped.
 pub fn aria_label(vm: &LineVm) -> String {
-    let counts = vm
-        .counts
-        .iter()
-        .map(|c| format!("{} {}", c.number(), c.kind.word()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!("{}: {counts}", vm.mode)
+    let n = group_digits;
+    let mut total = format!("{} waiting", n(vm.total));
+    if !vm.oldest.is_empty() {
+        let o = vm.oldest.replace('≥', "at least");
+        total.push_str(&format!(", oldest {o}"));
+    }
+    let mut kinds: Vec<String> = vec![];
+    for k in &vm.kinds {
+        match k.kind {
+            ItemKind::Neil => kinds.push(format!("{} Neil", k.number())),
+            ItemKind::Ask => {
+                kinds.push(format!("{} {}", k.number(), k.word()));
+                kinds.extend(k.here.map(|h| format!("{} here", n(h))));
+            }
+            ItemKind::Stuck => kinds.push(format!("{} stuck", k.number())),
+            ItemKind::Pr => kinds.push(format!("{} PR", k.number())),
+            ItemKind::Run => kinds.push(format!(
+                "{} {}",
+                k.number(),
+                if k.n == 1 { "run" } else { "runs" }
+            )),
+            ItemKind::Config => kinds.push(format!("{} config", k.number())),
+        }
+    }
+    if let Some(m) = &vm.more_kinds {
+        kinds.push(format!(
+            "{} more: {} PR, {} {}, {} config",
+            n(m.n),
+            n(m.prs),
+            n(m.runs),
+            if m.runs == 1 { "run" } else { "runs" },
+            n(m.config)
+        ));
+    }
+    let mut parts = vec![format!("{}: {total}", vm.mode), kinds.join(", ")];
+    if vm.opened > 0 {
+        parts.push(format!("{} opened", n(vm.opened)));
+    }
+    if !vm.fleet.is_empty() {
+        parts.push(
+            vm.fleet
+                .iter()
+                .map(|f| format!("{} {}", f.number(), f.kind.word()))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+    parts.extend(vm.profiles.iter().map(ProfileSeg::text));
+    parts.extend(vm.source.clone());
+    parts.extend(vm.chips.iter().map(|c| c.text.clone()));
+    parts.join("; ")
 }

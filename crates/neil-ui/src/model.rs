@@ -429,6 +429,10 @@ pub struct UiState {
     pub where_counts: (usize, usize),
     /// Footer source ages (WP8), from `neil_core::sync_status`, refreshed at 1 Hz.
     pub source_ages: Vec<(String, neil_core::sync_status::Tone)>,
+    /// The last good check per source, unix seconds (stage-spec §7.1): the Line makes
+    /// `cloud 12s` and the `stale:` chips from it and `stage_clock`. Written with
+    /// `source_ages`, only when it changed.
+    pub source_as_of: crate::stage::reach::SourceAsOf,
     /// Waiting sessions per profile name (WP8, D11), from the board read.
     pub waiting_by_profile: Vec<(String, usize)>,
     /// Round 3 WP10: "since you left", shown once per start above the first selection's

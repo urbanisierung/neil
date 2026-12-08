@@ -1,7 +1,8 @@
 //! Fixtures F and F2 (rubric §3, §5): the counts agree and the order is as specified.
 #[path = "support/stage_fixture.rs"]
 mod stage_fixture;
-use neil_ui::stage::line::{CountKind, line_vm};
+use neil_ui::stage::line::{FleetKind, line_vm};
+use neil_ui::stage::queue::ItemKind;
 use stage_fixture::*;
 
 fn agree(f: &Fixture, want: FixtureCounts, watched: usize) {
@@ -76,16 +77,19 @@ fn f2_oldest_two_are_cloud_third_hosted_yes_no() {
 }
 
 #[test]
-fn line_vm_reports_the_counts_phase_one_computes() {
+fn line_vm_prints_the_queue_counts() {
     for f in [fixture_f(), fixture_f2()] {
-        let vm = line_vm(&f.state, None);
-        let n = |k| vm.counts.iter().find(|c| c.kind == k).map(|c| c.n);
+        let vm = line_vm(&f.state, None, None);
+        let n = |k| vm.kinds.iter().find(|s| s.kind == k).map(|s| s.n);
+        let m = |k| vm.fleet.iter().find(|s| s.kind == k).map(|s| s.n);
         let c = f.counts;
-        // Phase 1 has no opened state: an opened ask still waits, so it counts as needs-you;
-        // a session ready for review counts as moving.
-        assert_eq!(n(CountKind::Needs), Some(c.asks + c.opened));
-        assert_eq!(n(CountKind::Stuck), Some(c.stuck));
-        assert_eq!(n(CountKind::Moving), Some(c.moving + c.review));
-        assert_eq!(n(CountKind::Quiet), Some(c.quiet));
+        assert_eq!(n(ItemKind::Ask), Some(c.asks));
+        assert_eq!(n(ItemKind::Stuck), Some(c.stuck));
+        assert_eq!(n(ItemKind::Pr), Some(c.prs));
+        assert_eq!(m(FleetKind::Moving), Some(c.moving));
+        assert_eq!(m(FleetKind::Review), Some(c.review));
+        assert_eq!(m(FleetKind::Quiet), Some(c.quiet));
+        assert_eq!(vm.opened, c.opened);
+        assert_eq!(vm.total, c.total);
     }
 }

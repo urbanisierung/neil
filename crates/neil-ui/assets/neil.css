@@ -879,6 +879,13 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-line { display: flex; flex-direction: row; align-items: center; gap: 16px; height: var(--cv-line-h); flex: none; padding: 0 12px; background: var(--cv-bg-panel); border-bottom: 1px solid var(--cv-border); font-size: var(--cv-fs-sm); white-space: nowrap; overflow: hidden; }
 /* mode word: plain bold text, 64 px wide (stage-spec.md §2) */
 .stage-mode { flex: none; width: 64px; font-weight: 700; color: var(--cv-fg); }
+.stage-menu { flex: none; height: 24px; padding: 0 9px; display: flex; align-items: center; border: 1px solid var(--cv-ctl); border-radius: var(--cv-r-sm); color: var(--cv-fg); }
+.stage-menu.click:hover { background: var(--cv-bg-hover); }
+.stage-total { flex: none; color: var(--cv-fg); }
+.stage-kind { display: flex; align-items: center; flex: none; height: 18px; padding: 0 5px; box-sizing: border-box; border: 1px solid var(--cv-ctl); border-radius: var(--cv-r-sm); font-family: var(--cv-mono); font-size: 11px; color: var(--cv-fg); }
+.stage-count.dim .stage-kind { color: var(--cv-fg-faint); }
+.stage-here, .stage-source { flex: none; color: var(--cv-fg-dim); }
+.stage-profiles { display: flex; flex-direction: row; align-items: center; gap: 8px; flex: none; }
 .stage-count { display: flex; flex-direction: row; align-items: center; gap: 6px; flex: none; color: var(--cv-fg-dim); }
 .stage-count b { color: var(--cv-fg); font-weight: 600; }
 .stage-count.dim, .stage-count.dim b { color: var(--cv-fg-faint); }
@@ -895,7 +902,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-profile b { color: var(--cv-red-fg); font-weight: 600; }
 .stage-next { display: flex; flex-direction: row; align-items: center; gap: 12px; min-width: 0; overflow: hidden; color: var(--cv-fg-dim); }
 .stage-cap { flex: none; font-size: var(--cv-fs-xs); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--cv-fg-faint); }
-.stage-next-item { flex: none; }
+.stage-next-item { display: flex; flex-direction: row; align-items: center; gap: 6px; flex: none; }
 .stage-next-item.click:hover { color: var(--cv-fg); }
 .stage-more { flex: none; color: var(--cv-fg-faint); }
 .stage-usage { display: flex; flex-direction: row; align-items: center; gap: 10px; flex: none; height: 22px; padding: 0 10px; border: 1px solid var(--cv-border-strong); border-radius: 11px; color: var(--cv-fg-dim); }
