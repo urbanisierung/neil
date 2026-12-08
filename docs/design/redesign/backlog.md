@@ -64,3 +64,4 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 ## Phase 15 review (shots 314, 344, 345, 352, 353)
 - B14. 352 setup list: no hint that `1`–`7` or a click opens a page; 352/353 use only the left 740 px.
 - B15. Plain session rows still hard-clip (only title rows ellipsize); I7 fuzz not run with the cancel window on; 343 workflow output short in demo.
+- B16. Lens title rows (314 @1920): moving/quiet cells dropped and total shown as "× 18" though the row has room; drop cells by the title's real width, not a fixed 230 px minimum. Re-check 315/348/349 title rows.
