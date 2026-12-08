@@ -683,3 +683,36 @@ pub enum FeedbackCmd {
         agent: Option<String>,
     },
 }
+
+/// `neil hook-event <event>`: what the hooks of a session's `claude` run (improve PLAN 3.1).
+/// `Some` when this process is that helper; `main` returns it before anything else runs
+/// (no login-shell PATH import, no tracing, no config, no runtime).
+///
+/// Reads `NEIL_SESSION_ID`, `NEIL_HOOK_NONCE`, `NEIL_HOOK_SOCK` and the event name, nothing
+/// else: never stdin (the hook payload holds the prompt and tool input). Sends at most one
+/// datagram without blocking; a missing listener, a full queue or a bad value is ignored.
+/// Prints nothing and always exits 0 (a non-zero hook can block claude's turn).
+pub fn hook_event() -> Option<std::process::ExitCode> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next()? != "hook-event" {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        let var = |k: &str| std::env::var(k).ok();
+        let event = args.next().and_then(|e| e.into_string().ok());
+        if let (Some(ev), None, Some(id), Some(nonce), Some(sock)) = (
+            event,
+            args.next(),
+            var("NEIL_SESSION_ID"),
+            var("NEIL_HOOK_NONCE"),
+            std::env::var_os("NEIL_HOOK_SOCK"),
+        ) && let Some(msg) = neil_orchestrator::hooks::datagram(&id, &nonce, &ev)
+            && let Ok(s) = std::os::unix::net::UnixDatagram::unbound()
+            && s.set_nonblocking(true).is_ok()
+        {
+            let _ = s.send_to(&msg, sock);
+        }
+    }
+    Some(std::process::ExitCode::SUCCESS)
+}

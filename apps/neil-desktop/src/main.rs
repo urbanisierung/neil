@@ -70,6 +70,10 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 fn main() -> ExitCode {
+    // A claude hook's helper: one datagram and out, before any other start-up step.
+    if let Some(code) = cli::hook_event() {
+        return code;
+    }
     // A Finder/Dock launch has a minimal PATH: re-exec with the login shell's (unix only).
     neil_core::local::import_login_shell_path();
     // SA-33: without an absolute HOME every `~/…` path would resolve against the cwd.
