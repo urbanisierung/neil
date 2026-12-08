@@ -59,7 +59,8 @@ pub enum CardNote {
 }
 
 /// A layer that takes the keyboard (§9): while one is open, no key answers (I1). Phase 5
-/// knows a layer as open or closed; its content comes with phases 6 and 10.
+/// knows a layer as open or closed; its content comes with phases 6, 9 (the menu,
+/// [`super::menu`]) and 10.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {
     /// `?`, `F1`.

@@ -916,3 +916,11 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-chip.warn { background: var(--cv-warn-bg); border-color: var(--cv-warn-border); color: var(--cv-warn-fg); }
 .stage-chip.hot { background: var(--cv-red-bg); border-color: var(--cv-red-border); color: var(--cv-red-fg); }
 .stage-chip.dim { background: none; border-color: var(--cv-border-strong); color: var(--cv-fg-faint); }
+
+/* Menu panel (stage-spec §9.6; gui/menu.rs): the find field, then the map in three columns or the name list. Reuses .palette, .pal, .kbd. */
+.menu-panel { width: 760px; }
+.menu-map { display: flex; flex-direction: row; gap: var(--cv-s4); padding: var(--cv-s3) var(--cv-s4); }
+.menu-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.menu-head { color: var(--cv-fg-faint); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; }
+.menu-map-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); min-height: 22px; }
+.menu-map-label { min-width: 0; overflow: hidden; white-space: nowrap; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }

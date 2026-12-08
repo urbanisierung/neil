@@ -131,6 +131,16 @@ pub fn note(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
     }
 }
 
+/// The line that says why answer keys are not in the list (§12.3: "it holds no answer key
+/// and no `Enter send`"). It is the last line of the list.
+pub const NO_ANSWER_KEYS: &str = "Answer keys are not here: press them on the card.";
+
+/// The closing line of the `.` list (task 9.4): the reason of [`note`] when one applies,
+/// else [`NO_ANSWER_KEYS`]. Reading: one line, not two, as §2.1 draws the list.
+pub fn closing(st: &UiState, ctx: &ReduceCtx) -> String {
+    note(st, ctx).unwrap_or_else(|| NO_ANSWER_KEYS.into())
+}
+
 /// `Up` (`-1`) and `Down` (`1`) in the list: the first move chooses the first row (`Down`)
 /// or the last (`Up`); a move at an end stays there. `Enter` may act next.
 pub(super) fn move_row(st: &mut UiState, by: isize, ctx: &ReduceCtx) {
