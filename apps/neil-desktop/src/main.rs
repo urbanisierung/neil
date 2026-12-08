@@ -72,6 +72,10 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 fn main() -> ExitCode {
+    // A claude hook's helper: one datagram and out, before any other start-up step.
+    if let Some(code) = cli::hook_event() {
+        return code;
+    }
     // A Finder/Dock launch has a minimal PATH: re-exec with the login shell's (unix only).
     neil_core::local::import_login_shell_path();
     // SA-33: without an absolute HOME every `~/…` path would resolve against the cwd.
@@ -1197,6 +1201,12 @@ async fn start_ready(
 ) -> Result<Ready> {
     let lock = lock_data_dir(&wire::data_dir(&cfg))?;
     let w = Arc::new(wire::build_wire_cfg(cfg.clone(), profile)?);
+    // Detection layers: the claude version probe, and claude hooks as wake hints (only
+    // here, in the process that holds the data dir's lock).
+    w.orchestrator.enable_version_probe();
+    if let Ok(exe) = std::env::current_exe() {
+        w.orchestrator.enable_hooks(&wire::data_dir(&w.cfg), exe);
+    }
     if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
         neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
     }

@@ -5,7 +5,7 @@
 use std::{
     sync::{
         OnceLock,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     time::{Duration, Instant},
 };
@@ -29,12 +29,27 @@ pub(crate) struct Quiet {
     probed: AtomicU64,
     /// A read asked for at this time whatever the output does (idle confirmation); 0 = none.
     recheck: AtomicU64,
+    /// A hook asked for the next read.
+    hook: AtomicBool,
+    /// When a hook said a permission prompt is up, until a read settles it; 0 = none.
+    hint: AtomicU64,
+    /// When output or a hook last came from the session; 0 = not yet looked at.
+    signal: AtomicU64,
 }
 
 impl Quiet {
     /// Output reached the terminal.
     pub(crate) fn output(&self, now: u64) {
         self.out.store(now, Relaxed);
+        self.signal.store(now, Relaxed);
+    }
+
+    /// When output or a hook last came; the first call starts the clock at `now`.
+    pub(crate) fn last_signal(&self, now: u64) -> u64 {
+        match self.signal.compare_exchange(0, now, Relaxed, Relaxed) {
+            Ok(_) => now,
+            Err(t) => t,
+        }
     }
 
     /// The unread-output mark, taken before a probe reads the screen ([`Self::probed`]).
@@ -50,8 +65,38 @@ impl Quiet {
     }
 
     /// Read the screen again at `at` even if no output comes.
+    /// The earliest time asked for since the last read wins.
     pub(crate) fn recheck_at(&self, at: u64) {
-        self.recheck.store(at, Relaxed);
+        let _ = self
+            .recheck
+            .fetch_update(Relaxed, Relaxed, |cur| (cur == 0 || at < cur).then_some(at));
+    }
+
+    /// A hook of the session's claude fired (`event`, one of `crate::hooks::EVENTS`): read
+    /// the screen now, or as soon as [`MIN_GAP`] allows. A hint, never a state.
+    pub(crate) fn hook_wake(&self, now: u64, event: &'static str) {
+        if event == "permission" {
+            // The first hint stands until a read settles it.
+            let _ = self.hint.compare_exchange(0, now, Relaxed, Relaxed);
+        }
+        self.hook.store(true, Relaxed);
+        self.recheck.store(now, Relaxed);
+        self.signal.store(now, Relaxed);
+    }
+
+    /// When the pending permission hint came.
+    pub(crate) fn hint(&self) -> Option<u64> {
+        Some(self.hint.load(Relaxed)).filter(|t| *t != 0)
+    }
+
+    /// The hint of time `at` is settled (a newer one stays).
+    pub(crate) fn clear_hint(&self, at: u64) {
+        let _ = self.hint.compare_exchange(at, 0, Relaxed, Relaxed);
+    }
+
+    /// Whether a hook asked for the read that starts now (taken before the screen is read).
+    pub(crate) fn take_hook(&self) -> bool {
+        self.hook.swap(false, Relaxed)
     }
 
     /// When the screen should next be read; `None` while there is nothing new to read.
@@ -124,6 +169,43 @@ mod tests {
             now += 1;
         }
         assert!((18..=20).contains(&probes), "{probes} probes in 10 s");
+    }
+
+    #[test]
+    fn hook_wakes_are_rate_limited_like_output() {
+        let q = Quiet::default();
+        q.probed(1000, 0);
+        let mut reads = 0;
+        // A datagram every millisecond for 3 s.
+        for now in 1001..4001u64 {
+            q.hook_wake(now, "stop");
+            if q.due().is_some_and(|d| d <= now) {
+                assert!(q.take_hook());
+                q.probed(now, q.mark());
+                reads += 1;
+            }
+        }
+        assert!((5..=6).contains(&reads), "{reads} reads in 3 s");
+        assert!(!q.take_hook() || q.due().is_some());
+    }
+
+    #[test]
+    fn permission_hint_stands_until_settled_and_rechecks_merge() {
+        let q = Quiet::default();
+        q.hook_wake(1000, "stop");
+        assert_eq!(q.hint(), None);
+        q.hook_wake(1100, "permission");
+        q.hook_wake(1200, "permission");
+        assert_eq!(q.hint(), Some(1100), "the first one");
+        q.clear_hint(1200);
+        assert_eq!(q.hint(), Some(1100));
+        q.clear_hint(1100);
+        assert_eq!(q.hint(), None);
+        q.probed(1300, q.mark());
+        q.recheck_at(3100);
+        q.recheck_at(2020);
+        q.recheck_at(2500);
+        assert_eq!(q.due(), Some(2020), "the earliest");
     }
 
     #[test]

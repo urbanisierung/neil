@@ -51,6 +51,10 @@ session (plus the profile's `local_env`). The profile's `CLAUDE_*` variables are
 | Registered CLI tools (`neil tools`) | **unsupported** (claude argv only; not passed) |
 | `permission_mode` | **not applied** (see below) |
 
+One low-confidence hint exists: when an opencode session prints nothing for 3 s while the
+terminal cursor shows, its state is `maybe_waiting` (blue, no notification) until the next
+output. It is not a decision card and cannot be answered from the board.
+
 Neil does not guess unsupported signals: an opencode session never shows a decision card or a
 context percentage. Its info panel says "not supported for opencode". Watch its terminal to
 see when it asks you something.

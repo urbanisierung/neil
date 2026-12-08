@@ -236,3 +236,64 @@ fn idle_after_a_finished_turn_never_stalls() {
     let (_, e) = assess(&s, &p(1, false, None), 100_000, &th());
     assert!(e.is_empty(), "{e:?}");
 }
+
+#[test]
+fn permission_hint_waits_two_seconds_for_the_scrape() {
+    use Hint::*;
+    let at = Duration::from_secs(100);
+    let ms = |m: u64| at + Duration::from_millis(m);
+    // The screen shows the ask (now or later): the hook and the scrape agree.
+    assert_eq!(assess_hint(true, false, at, ms(0)), Agree);
+    assert_eq!(assess_hint(true, false, at, ms(5000)), Agree);
+    assert_eq!(assess_hint(true, true, at, ms(10)), Agree);
+    // Nothing readable yet: wait, then look again at the deadline.
+    assert_eq!(assess_hint(false, false, at, ms(0)), Wait(ms(2000)));
+    assert_eq!(assess_hint(false, false, at, ms(1999)), Wait(ms(2000)));
+    // Still nothing after 2 s: a screen Neil cannot read needs the person.
+    assert_eq!(assess_hint(false, false, at, ms(2000)), Unknown);
+    assert_eq!(assess_hint(false, false, at, ms(60_000)), Unknown);
+    // A turn is running again (the prompt was answered meanwhile): the hint is stale.
+    assert_eq!(assess_hint(false, true, at, ms(2000)), Stale);
+    assert_eq!(assess_hint(false, true, at, ms(100)), Wait(ms(2000)));
+    assert_eq!(HOOK_SCRAPE_WAIT, Duration::from_secs(2));
+}
+
+#[test]
+fn unknown_screen_suppresses_stall_until_the_screen_changes() {
+    let s = WatchState {
+        unknown_screen: true,
+        ..assess(&WatchState::default(), &p(1, false, None), 1000, &th()).0
+    };
+    let (s, e) = assess(&s, &p(1, false, None), 5000, &th());
+    assert!(e.is_empty() && s.unknown_screen, "no stall over an ask");
+    let (s, _) = assess(&s, &p(2, false, None), 5001, &th());
+    assert!(!s.unknown_screen, "the screen moved on");
+}
+
+#[test]
+fn maybe_waiting_needs_quiet_and_a_visible_cursor_and_fires_once() {
+    let read = assess(&WatchState::default(), &p(1, false, None), 1000, &th()).0;
+    let secs = Duration::from_secs;
+    assert_eq!(MAYBE_WAITING_AFTER, secs(3));
+    // Output still fresh, or the cursor hidden (a TUI mid-draw): nothing.
+    let (s, e) = assess_maybe_waiting(&read, true, Duration::from_millis(2999));
+    assert!(e.is_empty() && !s.maybe_waiting);
+    let (s, e) = assess_maybe_waiting(&s, false, secs(60));
+    assert!(e.is_empty() && !s.maybe_waiting);
+    // Never before the screen was read once.
+    let (_, e) = assess_maybe_waiting(&WatchState::default(), true, secs(60));
+    assert!(e.is_empty());
+    // Quiet with the cursor showing: maybe waiting, said once.
+    let (s, e) = assess_maybe_waiting(&s, true, secs(3));
+    assert_eq!(e, vec![WatchEvent::MaybeWaiting]);
+    assert!(s.maybe_waiting);
+    let (s, e) = assess_maybe_waiting(&s, true, secs(30));
+    assert!(e.is_empty());
+    // No stall on top of it; the next change of the screen ends it.
+    let (s, e) = assess(&s, &p(1, false, None), 5000, &th());
+    assert!(e.is_empty() && s.maybe_waiting);
+    let (s, _) = assess(&s, &p(2, false, None), 5001, &th());
+    assert!(!s.maybe_waiting);
+    let (_, e) = assess_maybe_waiting(&s, true, secs(3));
+    assert_eq!(e, vec![WatchEvent::MaybeWaiting], "again after new work");
+}

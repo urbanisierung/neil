@@ -169,8 +169,17 @@ fn doctor_json() {
     assert_eq!(
         ids,
         [
-            "config", "files", "claude", "login", "git", "gh", "data_dir", "keychain", "notify",
-            "opencode"
+            "config",
+            "files",
+            "claude",
+            "login",
+            "git",
+            "gh",
+            "data_dir",
+            "keychain",
+            "notify",
+            "opencode",
+            "detection"
         ]
     );
     let integ: Vec<&str> = v

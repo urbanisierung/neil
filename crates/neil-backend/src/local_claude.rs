@@ -97,7 +97,7 @@ fn builder_for(program: &Path, env: &[(String, String)]) -> CommandBuilder {
 /// switched bracketed paste on. Shared by every local agent backend.
 pub(crate) fn spawn_local(
     host: &PtyHost,
-    spec: SpawnSpec,
+    mut spec: SpawnSpec,
     at: PromptArg,
     command: impl FnOnce(&SpawnSpec, Vec<(String, String)>) -> Result<CommandLine, BackendError>,
 ) -> Result<SpawnedSession, BackendError> {
@@ -133,10 +133,19 @@ pub(crate) fn spawn_local(
         .map(|(_, v)| std::ffi::OsString::from(v));
     let program = neil_core::local::locate_program(&spec.agent_bin, path.as_deref())
         .map_err(BackendError::Spawn)?;
-    let cl = command(&spec, inherited)?;
+    // The hook layer (claude only; nobody else sets one): its settings file exists from
+    // here until the session ends, or until this spawn fails.
+    let hooks = crate::claude_hooks::install(&mut spec.extra, &spec.session_id);
+    let unhook = |e| {
+        if let Some(h) = &hooks {
+            let _ = std::fs::remove_file(&h.file);
+        }
+        e
+    };
+    let cl = command(&spec, inherited).map_err(unhook)?;
     let shim = is_batch_shim(&program);
     let paste = match (&prompt, shim) {
-        (Some(_), true) => Some(prompt_bytes(&spec.prompt)?),
+        (Some(_), true) => Some(prompt_bytes(&spec.prompt).map_err(unhook)?),
         _ => None,
     };
     let arg = prompt.filter(|_| !shim);
@@ -156,8 +165,12 @@ pub(crate) fn spawn_local(
     for (k, v) in &spec.extra.env {
         cmd.env(k, v.as_str());
     }
+    for (k, v) in hooks.iter().flat_map(|h| &h.env) {
+        cmd.env(k, v.as_str());
+    }
     cmd.cwd(&cwd);
     host.spawn_command_paste(&spec.session_id, cmd, spec.size, paste)
+        .map_err(unhook)
 }
 
 /// [`spawn_local`] off the async thread: it stats the working directory, walks `PATH` for

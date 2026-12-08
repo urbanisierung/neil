@@ -234,9 +234,11 @@ pub(crate) struct Live {
     /// Shared with [`Pump`]: see [`Shown`].
     shown: Arc<Mutex<Shown>>,
     /// Shared with [`Pump`]: when output last reached the terminal (quiet-edge probe).
-    quiet: Arc<Quiet>,
+    pub(crate) quiet: Arc<Quiet>,
     /// Wakes the quiet-edge prober ([`Orchestrator::run`]) when output was fed.
     wake: Arc<tokio::sync::Notify>,
+    /// The nonce this session's hooks send (`crate::hooks`); `None` without a hook layer.
+    pub(crate) hook_nonce: Option<String>,
     exit: Option<oneshot::Receiver<ExitStatus>>,
     pid: u32,
     watch: WatchState,
@@ -624,7 +626,9 @@ pub struct Orchestrator {
     /// The output pump thread: parked while no terminal is live, unparked when one starts.
     pump_thread: std::sync::OnceLock<std::thread::Thread>,
     /// Pinged by every pump that fed output: wakes the quiet-edge prober.
-    out_seen: Arc<tokio::sync::Notify>,
+    pub(crate) out_seen: Arc<tokio::sync::Notify>,
+    /// Hook layer and its counters (`crate::hooks`).
+    pub(crate) hooks: crate::hooks::HookState,
     /// One probe pass at a time (the tick and the quiet-edge prober read and write the same
     /// watch state). Held for the read of the screens only, never across a notification.
     probing: tokio::sync::Mutex<()>,
@@ -815,6 +819,7 @@ impl Orchestrator {
             archive_gate: Default::default(),
             pump_thread: std::sync::OnceLock::new(),
             out_seen: Arc::default(),
+            hooks: Default::default(),
             probing: tokio::sync::Mutex::new(()),
             epoch: deps.clock.instant(),
             settings: RwLock::new(Arc::new(Settings {
@@ -1138,6 +1143,7 @@ impl Orchestrator {
         let mut extra = neil_backend::LaunchExtras::default();
         if location == neil_core::Location::Local && agent == neil_core::Agent::Claude {
             extra.args = vec!["--session-id".into(), id.to_string()];
+            extra.hooks = self.hook_layer();
             self.d.db.set_resume_claude_id(&id, id.as_str())?;
             let model = r.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
             extra.args.extend(launch_args(model, &r.allowed_tools));
@@ -1251,6 +1257,10 @@ impl Orchestrator {
         let csid_ignore = neil_core::claude_ai::find_session_ids(&spec.prompt);
         let agent = spec.agent;
         let cloud = spec.location == neil_core::Location::Cloud;
+        let hook_nonce = spec.extra.hooks.as_ref().map(|h| h.nonce.to_string());
+        if local && agent == neil_core::Agent::Claude {
+            self.queue_version_check(&id, &spec.agent_bin);
+        }
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
                 let _ = self.d.db.set_pid(&id, Some(sp.pid));
@@ -1271,6 +1281,7 @@ impl Orchestrator {
                         shown: Arc::default(),
                         quiet: Arc::default(),
                         wake: self.out_seen.clone(),
+                        hook_nonce,
                         exit: Some(sp.exit),
                         pid: sp.pid,
                         watch: WatchState::default(),
@@ -2071,6 +2082,7 @@ impl Orchestrator {
     /// read sooner by [`Self::probe_one`].
     pub async fn tick(&self) {
         self.probe(None).await;
+        self.note_versions().await;
         self.note_teleports().await;
         self.start_ready().await;
         self.auto_archive().await;
@@ -2172,6 +2184,9 @@ impl Orchestrator {
         let mut results = vec![];
         for mut sn in snaps {
             sn.pump.run();
+            if sn.quiet.take_hook() {
+                self.hooks.counters.hook_read();
+            }
             // Output fed after this point leaves the session due for another read.
             let mark = sn.quiet.mark();
             let vt = sn.pump.vt.clone();
@@ -2209,6 +2224,9 @@ impl Orchestrator {
                 continue;
             }
             let mut p = probe_for(sn.agent, &**lock(&vt), &self.pats);
+            // Before an answered prompt is masked: what the screen shows, for the hook check.
+            let mut asking = p.decision.is_some();
+            let mut spinner = false;
             let mut ack = sn.ack_fp;
             match (ack, &p.decision) {
                 (Some(fp), Some(d)) if fp == d.fp => p.decision = None,
@@ -2217,15 +2235,38 @@ impl Orchestrator {
             let prev = sn.watch;
             // Screen probes first: a blocking screen or a finished turn suppresses stall.
             let (mid, evs) = if sn.agent.screen_signals() {
-                assess_screen(&prev, &neil_vt::screen_state(&**lock(&vt)), mono)
+                let ss = neil_vt::screen_state(&**lock(&vt));
+                asking |= ss.blocked.is_some();
+                spinner = ss.working;
+                assess_screen(&prev, &ss, mono)
+            } else if sn.agent.soft_wait_signal() {
+                let t = now_ms();
+                let quiet_for = Duration::from_millis(t - sn.quiet.last_signal(t).min(t));
+                crate::watchdog::assess_maybe_waiting(&prev, lock(&vt).cursor_visible(), quiet_for)
             } else {
                 (prev.clone(), vec![])
             };
             let stall_fp = stall_hash(&lock(&vt).screen_text());
-            let (ns, more) = assess_at(&mid, &p, stall_fp, now, th);
+            let (mut ns, more) = assess_at(&mid, &p, stall_fp, now, th);
             // Watch events first, then the screen's: a finished turn is the last word.
-            let evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
+            let mut evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
             sn.quiet.probed(now_ms(), mark);
+            if sn.agent.soft_wait_signal() && !ns.maybe_waiting {
+                // Look again when it has been quiet for long enough (never in the past).
+                let t = now_ms();
+                let at = sn.quiet.last_signal(t)
+                    + crate::watchdog::MAYBE_WAITING_AFTER.as_millis() as u64
+                    + 20;
+                if at > t {
+                    sn.quiet.recheck_at(at);
+                }
+            }
+            // A permission hook with no prompt Neil can read; a session gone silent.
+            let det = &self.hooks.counters;
+            let det = crate::hooks::detect(&sn.quiet, &mut ns, asking, spinner, now_ms(), det);
+            if det.unknown {
+                evs.push(WatchEvent::UnknownScreen);
+            }
             if ns.idle_since.is_some() {
                 // Nothing may be printed while the input box settles: look again then.
                 sn.quiet
@@ -2261,9 +2302,23 @@ impl Orchestrator {
                     WatchEvent::BlockedCleared => ("vt.blocked_cleared", json!({})),
                     WatchEvent::Working => ("vt.working", json!({})),
                     WatchEvent::Idle { turn_done } => ("vt.idle", json!({"turn_done": turn_done})),
+                    WatchEvent::MaybeWaiting => {
+                        active = false;
+                        ("vt.maybe_waiting", json!({}))
+                    }
+                    WatchEvent::UnknownScreen => {
+                        active = false;
+                        ("detect.unknown_screen", json!({"hook": "permission"}))
+                    }
                 });
             }
-            if changed && ns.decision.is_none() && ns.blocked.is_none() && !active {
+            out.extend(det.health.map(|h| ("detect.health", h)));
+            if changed
+                && ns.decision.is_none()
+                && ns.blocked.is_none()
+                && !ns.unknown_screen
+                && !active
+            {
                 active = true;
                 // Before the screen's events of this tick (a turn that already finished
                 // stays finished).
@@ -2356,6 +2411,7 @@ impl Orchestrator {
             _ => Failed,
         };
         lock(&self.live).remove(id);
+        self.drop_hook_settings(id);
         let _ = self.d.db.update_status(id, Running, st);
         let _ = self.d.db.set_pid(id, None);
         let mut data = json!({"code": code});
@@ -2459,7 +2515,7 @@ impl Orchestrator {
         };
         // Side by side, not in turn: a tick held up by a bridge that does not answer must
         // not keep another session's ask from being seen.
-        tokio::join!(ticks, self.quiet_loop(&shutdown));
+        tokio::join!(ticks, self.quiet_loop(&shutdown), self.hook_loop(&shutdown));
     }
 }
 
