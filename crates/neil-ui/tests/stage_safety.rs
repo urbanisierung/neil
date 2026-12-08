@@ -4056,15 +4056,9 @@ trait Shown {
     fn texts(&self) -> Vec<String>;
 }
 
-/// Test-local stubs until the view-models exist: the strip (§8.2, phase 12), the notice
-/// (§6.5, phase 7), a lens row and the peek (§9, phase 10).
-#[derive(Default)]
-struct StripVm {
-    /// The item the strip names, by title and kind, never by its question.
-    item: String,
-    chips: Vec<String>,
-    notice: String,
-}
+/// The strip is the real view-model (§8.2, task 12.3). Test-local stubs until the other
+/// view-models exist: the notice (§6.5, phase 7), a lens row and the peek (§9, phase 10).
+use neil_ui::stage::strip::StripVm;
 #[derive(Default)]
 struct NoticeVm {
     text: String,
@@ -4084,9 +4078,7 @@ struct PeekVm {
 
 impl Shown for StripVm {
     fn texts(&self) -> Vec<String> {
-        let mut v = vec![self.item.clone(), self.notice.clone()];
-        v.extend(self.chips.iter().cloned());
-        v
+        StripVm::texts(self)
     }
 }
 impl Shown for NoticeVm {
@@ -4117,8 +4109,33 @@ struct ShownFor<'a> {
 }
 
 // The seams. Each phase puts its real builder behind one of them.
-fn strip_vm(_: &ShownFor) -> StripVm {
-    StripVm::default()
+/// The strip of a hosted pane in Focus (on another session) that names the session's
+/// item, after a rename from that same item: `changed` with both titles. A session that
+/// is no queue item gives the idle strip. The strip's source has no terminal text.
+fn strip_vm(of: &ShownFor) -> StripVm {
+    use neil_ui::stage::{ObjectRef, Pane, StageKind, keys::Scope, strip};
+    let fx = of.fx;
+    let mut st = UiState {
+        rail: fx.state.rail.clone(),
+        rail_now: fx.state.rail_now,
+        ..UiState::default()
+    };
+    st.stage.queue = fx.state.stage.queue.clone();
+    let key = (st.stage.queue.items.iter())
+        .find(|i| i.key.id == of.id.as_str())
+        .map(|i| i.key.clone());
+    st.stage_vm.strip.named = key.clone();
+    st.stage_vm.strip.changed = key;
+    let pane = Pane::new(ObjectRef::Session(fid(MOVING)), StageKind::Focus);
+    strip::vm(&strip::Src {
+        st: &st,
+        scope: Scope::Terminal,
+        pane: &pane,
+        work_dir: None,
+        width_px: 1440.0,
+        now: fx.state.rail_now,
+        utc_offset: 0,
+    })
 }
 /// The notice after an answer to the session was sent.
 fn notice_vm(_: &ShownFor) -> NoticeVm {
@@ -4496,7 +4513,6 @@ fn the_watched_peek_says_no_word_of_i19() {
 
 /// I10, all four surfaces. The strip is the last of them to exist.
 #[test]
-#[ignore = "phase 12: strip (notice: phase 7)"]
 fn strip_notice_peek_and_rows_never_show_question_text() {
     no_question_text_on(&[Surface::Strip, Surface::Notice, Surface::Row, Surface::Peek]);
 }
@@ -10069,7 +10085,6 @@ fn visit_of(h: &Harness) -> Option<SessionId> {
 /// behind it, and the next item after the person's own `Ctrl+Shift+N`.
 /// `Ctrl+Shift+L` is [`strip_rename_holds_look_too`] (it needs the visits of 12.5).
 #[test]
-#[ignore = "phase 12.3: the strip names an item, Ctrl+Shift+N, the hold after a rename"]
 fn strip_rename_holds_its_chords() {
     let (a, b) = (
         answer::ask_key(&fid(ASK_YES_NO)),
@@ -10384,7 +10399,6 @@ fn the_strip_draws_no_chip_that_goes_to_the_pty() {
 /// put off, and the commit-chord notice. A new ask draws exactly `Ctrl+Shift+L look` and
 /// `Ctrl+Shift+N not now`; the commit-chord notice draws `Ctrl+Shift+T leave` only.
 #[test]
-#[ignore = "phase 12.3: the strip of a hosted pane"]
 fn the_hosted_strip_draws_no_chip_that_goes_to_the_pty() {
     let chords = |h: &Harness| -> Vec<KeyChord> {
         let s = strip_of(h).expect("a hosted pane in Focus has the strip, always");

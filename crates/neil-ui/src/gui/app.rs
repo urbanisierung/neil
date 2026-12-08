@@ -3796,6 +3796,9 @@ fn Main() -> Element {
     } else {
         (None, None)
     };
+    // Stage layout: the open menu (§9.6) and its band, the item the strip names (12.3).
+    let stage_menu = (st.stage_vm.menu.as_ref().filter(|_| stage))
+        .map(|m| (m.clone(), crate::stage::strip::band(&st, st.stage_clock)));
     crate::perf::frame_end(frame);
     rsx! {
         style { {CSS} }
@@ -4122,6 +4125,9 @@ fn Main() -> Element {
             }
             if let Some(p) = palette {
                 Palette { p, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some((menu, band)) = stage_menu {
+                super::menu::Menu { menu, band }
             }
             if let Some(p) = preview {
                 super::terminal::ResultPreviewCard { p, onaction: move |a| dispatch.call(a) }

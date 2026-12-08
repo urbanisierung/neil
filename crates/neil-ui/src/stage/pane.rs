@@ -219,7 +219,7 @@ pub fn chip_of(scope: Scope, chord: &KeyChord) -> Option<Chip> {
 }
 
 /// The chip of the first chord of `scope` that does `a`.
-fn chip_for(scope: Scope, a: &StageAction) -> Option<Chip> {
+pub(super) fn chip_for(scope: Scope, a: &StageAction) -> Option<Chip> {
     let b = (scope.bindings().iter()).find(|b| b.action.is_some_and(|x| x == a))?;
     Some(chip(vec![b.chord.clone()], b.action?))
 }
@@ -862,7 +862,7 @@ pub(super) fn wrap(text: &str, px: f32, font: f32, max: Option<usize>) -> (Vec<S
     }
 }
 
-fn key_word(k: AnswerKey) -> String {
+pub(super) fn key_word(k: AnswerKey) -> String {
     match k {
         AnswerKey::Yes => "y".into(),
         AnswerKey::No => "n".into(),
@@ -1337,6 +1337,22 @@ fn pane_vm(
         }),
         None => Vec::new(),
     };
+    // §8.2: every session pane in Focus has the strip; a hosted one gets it here.
+    if strip.is_none()
+        && st.stage_vm.kind == super::StageKind::Focus
+        && matches!(p.object, ObjectRef::Session(_))
+        && !p.visit
+    {
+        strip = Some(super::strip::vm(&super::strip::Src {
+            st,
+            scope: super::scope(st, ctx),
+            pane: p,
+            work_dir: view.as_ref().and_then(|v| v.work_dir.as_deref()),
+            width_px,
+            now,
+            utc_offset: ctx.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60,
+        }));
+    }
     let mut put = |col: Col, b: Option<Block>| blocks.extend(b.map(|block| Placed { col, block }));
     let side = if compact { Col::Main } else { Col::Right };
     if watched_layout && view.is_some() {

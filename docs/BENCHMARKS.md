@@ -157,6 +157,7 @@ comparing.
 | stage Triage renderer probe (`NEIL_LAYOUT=stage neil demo`, 2000 sessions: first frame, idle CPU, RSS) | probe added; CI fills |
 | ui Sessions lens (`budgets`, 2000 sessions): `lens_rows` / `lens_rows` no fold / `title_key` x2000 / `lens_window` | 0.47 ms / 0.47 ms / 166 µs / 0.25 µs (budgets 1 ms / 1 ms / 200 µs / 300 µs) |
 | ui lens frame view-model (2 columns + peek / with the loaded detail / 1 column + peek), budget 2 ms | 30 / 32 / 24 µs |
+| ui strip (`budgets`, 2000 sessions, a queue of 1,197): `strip::sync` + the strip view-model at 1440 and 420 px + the menu band, budget 50 µs | 15 µs |
 | lens renderer probe, headless `blitz-dom` (`gui::lens` tests, `ci-opt`): nodes at 2 columns x 40 lines, a peek of two inner columns with every block (budget 1,500) | 1,195 nodes; first build 2.6 ms, redraw after a key 0.4 ms (1 column: 1.3 ms / 0.2 ms) |
 | ui top bar 2000 / `visible_ids` 2000 | 236 / 251 µs |
 | ui `filter_board` 2000 / `fleet_html` full 2000 | 118 / 630 µs |

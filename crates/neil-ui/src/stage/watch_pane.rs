@@ -94,47 +94,7 @@ const CHECKS_SUMMARY_H: f32 = BLOCK_CHROME + 30.0;
 // The strip
 // ---------------------------------------------------------------------------------------
 
-/// How loud the strip is (§8.2: one state at a time).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StripTone {
-    /// Idle, no link: plain, faint.
-    Plain,
-    /// This session asks: red.
-    Ask,
-    /// Quiet too long, or failed: yellow.
-    Stuck,
-    /// The cloud was not checked for long: yellow.
-    Stale,
-}
-
-/// The strip under the pane head (§8.2): 26 high, always there in Focus.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StripVm {
-    pub tone: StripTone,
-    /// The boxed word: `ask`, `stuck`, `stale`.
-    pub boxed: Option<&'static str>,
-    /// The mark that goes with the boxed word.
-    pub mark: Option<Mark>,
-    /// The name of the item (an ask, a stuck session).
-    pub title: String,
-    /// The words: `cloud 12s ago · github 41s ago · checks every 60s`.
-    pub text: String,
-    /// The keys that act now, right end; a click presses the first chord.
-    pub chips: Vec<Chip>,
-}
-
-impl StripVm {
-    /// The `aria-label` of the strip: it changes with its state (§8.2).
-    pub fn label(&self) -> String {
-        let mut parts: Vec<&str> = Vec::new();
-        parts.extend(self.boxed);
-        if !self.title.is_empty() {
-            parts.push(&self.title);
-        }
-        parts.push(&self.text);
-        format!("status: {}", parts.join(" · "))
-    }
-}
+pub use super::strip::{StripTone, StripVm};
 
 fn relabel(chips: &[Chip], action: &str, label: &str) -> Option<Chip> {
     (chips.iter().find(|c| c.action == action)).map(|c| Chip {
@@ -181,6 +141,7 @@ fn strip(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> StripVm {
             mark: None,
             title: String::new(),
             text,
+            right: String::new(),
             chips: vec![],
         };
     }
@@ -191,6 +152,7 @@ fn strip(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> StripVm {
             mark: Some(Mark::Blocked),
             title: title.to_string(),
             text: "answer on claude.ai".to_string(),
+            right: String::new(),
             chips: [
                 relabel(chips, act::AWAY_OPEN.name, "open"),
                 relabel(chips, act::SNOOZE.name, "snooze"),
@@ -207,6 +169,7 @@ fn strip(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> StripVm {
             mark: Some(Mark::Stuck),
             title: title.to_string(),
             text,
+            right: String::new(),
             chips: relabel(chips, act::OPEN_CLAUDE.name, OPEN_WORDS)
                 .into_iter()
                 .collect(),
@@ -224,6 +187,7 @@ fn strip(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> StripVm {
             mark: None,
             title: String::new(),
             text,
+            right: String::new(),
             chips: relabel(chips, act::CHECK_NOW.name, "check now")
                 .into_iter()
                 .collect(),
@@ -235,6 +199,7 @@ fn strip(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> StripVm {
         mark: None,
         title: String::new(),
         text: ages_text(s, linked),
+        right: String::new(),
         chips: relabel(chips, act::CHECK_NOW.name, "check now")
             .into_iter()
             .collect(),

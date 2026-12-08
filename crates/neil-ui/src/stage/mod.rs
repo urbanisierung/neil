@@ -1169,11 +1169,15 @@ pub(crate) fn ask_grid(st: &mut UiState, id: &SessionId) {
 }
 
 /// The next time of the reducer's clock (ms) at which the clock alone changes the stage:
-/// the end of a hold (§11) or an opened item that comes back (§7.4). The app sleeps once
+/// the end of a hold (§11, the strip's too) or an opened item that comes back (§7.4). The app sleeps once
 /// until then and sends one [`Input::Tick`] ([`HoldTimer`]); nothing polls.
 pub fn next_clock(st: &UiState) -> Option<i64> {
     let back = handoff::next_return(st).map(|t| t.saturating_mul(1000));
-    [st.stage_vm.hold_until, back].into_iter().flatten().min()
+    let strip = st.stage_vm.strip.held_until;
+    [st.stage_vm.hold_until, strip, back]
+        .into_iter()
+        .flatten()
+        .min()
 }
 
 /// The rows of the `.` list of the object in focus (§12.3), in the order drawn: every key
@@ -1312,6 +1316,9 @@ fn key(
 ) -> Vec<Cmd> {
     // A key before the focus came back: the page did not take the focus (F2).
     end_hand_off(st);
+    if !repeat {
+        strip::key_down(st);
+    }
     let scope = scope(st, ctx);
     // §12.2, I21: `Ctrl+Enter` in terminal focus is held back, in every tab. The window
     // did not write it (`termkeys::stage_route`); here the strip notice flag is set and
@@ -1362,6 +1369,7 @@ fn click_chip(st: &mut UiState, chord: &KeyChord, ctx: &ReduceCtx, now_ms: i64) 
     if st.stage_vm.commit_held {
         st.stage_vm.commit_held = false;
     }
+    strip::key_down(st);
     if scope.resolve(chord).is_none() {
         if let Some(out) = clear::press(st, chord, ctx, now_ms) {
             return out;
@@ -1488,6 +1496,8 @@ fn act_on(
     } else if *action == act::LEAVE_TERMINAL {
         // §12.2: `Ctrl+Shift+T` gives the keyboard back to Neil. The pane stays.
         leave_terminal(st);
+    } else if strip::key(st, action, k.now_ms) {
+        // §12.2: `Ctrl+Shift+N` puts the strip's item off; both chords drop in the hold.
     } else if panes::key(st, action, ctx) {
         // §8: split, close, the next pane, the related object beside.
     } else if let Some(out) = lens::key(st, scope, action, ctx) {
