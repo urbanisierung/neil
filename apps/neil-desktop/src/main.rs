@@ -43,6 +43,7 @@ mod subscribe;
 mod summarise;
 mod tools;
 #[cfg(feature = "web")]
+mod watch_gap;
 mod web;
 mod wire;
 mod workflows;
@@ -838,6 +839,9 @@ fn start_data_watch(
     neil_core::activity::set_data_watch(true);
     tokio::spawn(async move {
         let _watcher = watcher; // dropped with the task
+        // Leading edge: the first write after a quiet spell wakes the board at once; a
+        // storm (one commit is several writes) wakes it at most every `MIN_GAP`.
+        let mut gap = watch_gap::Gap::new(watch_gap::MIN_GAP);
         loop {
             tokio::select! {
                 _ = stop.cancelled() => break,
@@ -845,9 +849,12 @@ fn start_data_watch(
                     if e.is_none() {
                         break;
                     }
-                    // Debounce: one commit is several writes (WAL, index, checkpoint).
-                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let wait = gap.wait(std::time::Instant::now());
+                    if !wait.is_zero() {
+                        tokio::time::sleep(wait).await;
+                    }
                     while rx.try_recv().is_ok() {}
+                    gap.fired(std::time::Instant::now());
                     neil_core::activity::data_changed();
                 }
             }
