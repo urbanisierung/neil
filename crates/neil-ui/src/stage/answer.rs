@@ -28,8 +28,8 @@
 //! registry: the registry binds them to one action (`answer_select`) and cannot say which
 //! answer a chord is.
 use super::{
-    Advance, AnswerKey, Confirm, FieldKind, ObjectKind, ObjectRef, Pane, Press, PrevEvent, Scope,
-    StageAction, Stray, act, keys, next,
+    Advance, AnswerKey, FieldKind, ObjectKind, ObjectRef, Pane, Press, PrevEvent, Scope,
+    StageAction, Stray, act, commit, keys, next,
 };
 use crate::{
     Cmd, KeyChord, ReduceCtx, UiState,
@@ -155,7 +155,7 @@ pub fn decision(id: &SessionId, ctx: &ReduceCtx) -> Option<Decision> {
 
 /// Which question this is, to tell it from the next one of the same session. In memory
 /// only; never `0`.
-fn ask_id(d: &Decision) -> u64 {
+pub(super) fn ask_id(d: &Decision) -> u64 {
     let mut h = DefaultHasher::new();
     d.question.hash(&mut h);
     for o in &d.options {
@@ -258,7 +258,8 @@ fn lock(p: &mut Pane, typed: &KeyChord) {
 ///   elsewhere".
 /// - In a confirm: the key closes it and is used up (T2).
 /// - In a locked pane: a text key is added to what the lock card shows.
-/// - In a field and in terminal focus: nothing here (phases 6 and 7).
+/// - In a field: the key edits the draft ([`commit::field_key`]), it never comes here.
+///   In terminal focus: nothing here (phase 7).
 pub(super) fn stray(st: &mut UiState, scope: Scope, k: &Press) {
     let Some(p) = st.stage_vm.pane_mut() else {
         return;
@@ -304,6 +305,10 @@ pub(super) fn on_pane(
     ctx: &ReduceCtx,
 ) -> Vec<Cmd> {
     let is = |a: &StageAction| action == a;
+    if is(&act::CONFIRM_ACCEPT) {
+        // T1: the only key that accepts a confirm.
+        return commit::accept(st, ctx);
+    }
     let Some(p) = st.stage_vm.pane_mut() else {
         return vec![];
     };
@@ -314,10 +319,7 @@ pub(super) fn on_pane(
         ObjectRef::Session(id) => Some(id.clone()),
         _ => None,
     };
-    if is(&act::CONFIRM_ACCEPT) {
-        // T1. The commit itself is phase 6: the confirm closes with no effect.
-        p.input.confirm = None;
-    } else if is(&act::FACTS_COLUMN) {
+    if is(&act::FACTS_COLUMN) {
         p.facts = !p.facts;
     } else if is(&act::FACTS_PREV) {
         p.facts_page = p.facts_page.saturating_sub(1);
@@ -353,8 +355,11 @@ pub(super) fn on_pane(
         return open_claude(st, &id, kind == ObjectKind::WatchedAsk, ctx);
     } else if is(&act::OPEN_ELSEWHERE) {
         return open_pr(st, &id, ctx);
-    } else if is(&act::ARCHIVE) {
-        p.input.confirm = Some(Confirm::Archive);
+    } else if commit::ask(st, action, &id, ctx) {
+        // §10: `a` and the `Shift` keys only open their confirm.
+    } else if let Some(what) = commit::field_of(action) {
+        // §12.5: `i` only opens its field.
+        commit::open_field(st, what);
     } else {
         let cmds = queue_order(action, &id, ctx);
         // §6.5 rule 1: snooze and mute are an advance; pin keeps the item. With the edit
@@ -434,7 +439,12 @@ fn enter(
 /// away card's `Enter` is off from now on (T3). Setting the item aside is task 6.4.
 /// A session whose id makes no valid page address opens the session list of claude.ai
 /// (the card's `Enter` always opens a page of claude.ai, never anything else).
-fn open_claude(st: &mut UiState, id: &SessionId, card: bool, ctx: &ReduceCtx) -> Vec<Cmd> {
+pub(super) fn open_claude(
+    st: &mut UiState,
+    id: &SessionId,
+    card: bool,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
     let Some(v) = (ctx.view)(id) else {
         return vec![];
     };

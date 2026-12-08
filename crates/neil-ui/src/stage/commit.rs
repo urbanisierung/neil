@@ -1,0 +1,478 @@
+//! Commit on the stage (stage-spec §9.7, §10 T1 T2 T4, §12.5; PLAN task 6.2): the
+//! confirms, the fields whose content leaves Neil, and the four dialogs.
+//!
+//! An act with an outside effect that is no answer leaves here, and only on a new
+//! key-down of `Ctrl+Enter` (T1): in an open confirm ([`accept`]), in an open field
+//! ([`field_key`]) or in an open dialog ([`dialog_key`]). The key that opens a confirm or
+//! a field only asks ([`ask`], [`open_field`]). Every command is the one the classic
+//! layout emits for the same act (`actions.rs`, `view.rs::reduce_local`); no act has a
+//! backend path of its own.
+//!
+//! - **Confirm** (T2): the registry binds `Ctrl+Enter` and nothing else in
+//!   `Scope::Confirm`, so every other key is a stray key that closes it
+//!   ([`super::answer::stray`]). A repeat event is no key-down: it neither accepts nor
+//!   closes. What a confirm may do is checked when it opens and again at the commit
+//!   ([`offered`]): the object can change while the confirm is open.
+//! - **Field** (§12.5): text and `Enter` (a new line) edit the draft; `Esc` closes the
+//!   field and keeps the draft in the pane (`PaneInput::drafts`) until the pane shows
+//!   another object; `Ctrl+Enter` sends the draft and closes the field. A commit that
+//!   sent nothing (an empty draft, no guard at the press) leaves the field as it is.
+//! - **Dialog** (§9.7): a [`Layer`], so nothing under it answers. Its draft is kept in
+//!   `StageVm::drafts` when it closes.
+//!
+//! Readings (the choice that keeps the invariants):
+//! - **Archive hides, it stops nothing** (§10 "inside Neil (it hides; `Ctrl+Z`)"): the
+//!   stage emits `Cmd::Archive` alone. Classic also ends the session's shells
+//!   (`LocalCmd::CloseAll`) and refuses a running session; here `Ctrl+Z` must bring back
+//!   what the archive took, and it cannot bring back a process. Terminate ends the shells
+//!   as classic does.
+//! - **Archive is an advance** (§6.5 rule 1): the next queue item comes into the pane,
+//!   with no hold (it is the person's act).
+//! - **A skipped request is no run-locally request** any more ([`request`]): the object
+//!   is a watched session again and has none of the request's keys.
+//! - **`Shift+S` with the shell of the request already open** shows that tab and pastes
+//!   nothing again (classic: "opening again opens no second shell").
+//! - **A reply to a pending ask is a send** (T3): the answer keys of that question are
+//!   off until the question leaves the screen, as after an answer. The reply has no
+//!   delivery report, so the entry is forgotten as soon as the question is gone.
+//! - **The result of a run-locally request** goes the way classic's result preview goes
+//!   (`Action::LocalReturn`): onto the clipboard, with the session's page on claude.ai
+//!   opened and the audit line (lengths only). Neil has no route that writes into a
+//!   cloud session.
+//! - **A confirm holds no command text** (I10 keeps it off every surface but the card):
+//!   the `Shift+S` confirm says what will happen, the card shows the command.
+//! - **Dialogs**: phase 6 has one draft per dialog and no fields yet (the menu, task 9.2,
+//!   opens three of them). `Ctrl+Enter` commits what the draft names: run workflow… a
+//!   workflow by its name, resume session… a resumable session by its title or id; edit
+//!   config with Claude… starts the configure session (classic's command carries no
+//!   text). New session… commits nothing until it has the fields of the classic form
+//!   (repository, place, task): a start from a task alone would guess the rest.
+use super::{
+    Confirm, Dialog, Field, FieldUse, Layer, ObjectRef, Press, Sent, StageAction, act, answer,
+    keys, reach,
+};
+use crate::{Cmd, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab, view::LocalCmd};
+use neil_core::SessionId;
+use neil_orchestrator::handoff::{self, Capture, LocalRequest, Route};
+
+/// The run-locally request of a watched session, as the board read found it; `None` once
+/// the person skipped it.
+pub(super) fn request<'a>(st: &'a UiState, id: &SessionId) -> Option<&'a LocalRequest> {
+    let l = &st.cloud_loop;
+    (l.found.get(id)).filter(|r| !l.skipped.contains(&(id.clone(), r.command.clone())))
+}
+
+// ---------------------------------------------------------------------------------------
+// Confirms
+// ---------------------------------------------------------------------------------------
+
+/// The confirm a key of the object opens (§10, the `Shift` keys and `a`).
+fn confirm_of(a: &StageAction) -> Option<Confirm> {
+    [
+        (&act::ARCHIVE, Confirm::Archive),
+        (&act::TERMINATE, Confirm::Terminate),
+        (&act::SKIP, Confirm::Skip),
+        (&act::SHELL_WITH_COMMAND, Confirm::ShellWithCommand),
+        (&act::ATTACH, Confirm::Attach),
+    ]
+    .into_iter()
+    .find_map(|(l, c)| (l == a).then_some(c))
+}
+
+/// Whether the act of `c` can be done on session `id` now. Read when the key asks and
+/// again at `Ctrl+Enter`; what cannot be read is not offered.
+/// - Archive: the session is not archived yet.
+/// - Terminate: Neil's process for it has not ended, and this window can stop it (as
+///   `Action::Terminate`).
+/// - Skip, shell with the command: the request is still there.
+/// - Attach: `reach.attach` is `offered` (§10; never while Neil's own process runs, never
+///   for a login that is marked unavailable).
+fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx) -> bool {
+    let Some(v) = (ctx.view)(id) else {
+        return false;
+    };
+    match c {
+        Confirm::Archive => !v.archived,
+        Confirm::Terminate => match v.facts.status.as_str() {
+            "running" => (ctx.guard)(id).is_some(),
+            s => matches!(s, "queued" | "spawning"),
+        },
+        Confirm::Skip | Confirm::ShellWithCommand => request(st, id).is_some(),
+        Confirm::Attach => {
+            let r = reach::reach(&v, st.attach_unavailable.contains(&v.profile));
+            r.attach == reach::Attach::Offered
+        }
+        Confirm::EndShell(n) => st.shells.get(id, *n).is_some(),
+    }
+}
+
+/// A key of the object that opens a confirm: the confirm opens when its act is
+/// [`offered`], and nothing else happens. Returns whether `action` is such a key (it is
+/// used up either way).
+pub(super) fn ask(st: &mut UiState, action: &StageAction, id: &SessionId, ctx: &ReduceCtx) -> bool {
+    let Some(c) = confirm_of(action) else {
+        return false;
+    };
+    if offered(st, &c, id, ctx)
+        && let Some(p) = st.stage_vm.pane_mut()
+    {
+        p.input.confirm = Some(c);
+    }
+    true
+}
+
+/// `Ctrl+Enter` in an open confirm (T1): the confirm closes and its act is done, when it
+/// is still [`offered`].
+pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let Some(p) = st.stage_vm.pane_mut() else {
+        return vec![];
+    };
+    let (Some(c), ObjectRef::Session(id)) = (p.input.confirm.take(), p.object.clone()) else {
+        return vec![];
+    };
+    if !offered(st, &c, &id, ctx) {
+        return vec![];
+    }
+    match c {
+        Confirm::Archive => archive(st, &id),
+        // The session's shells stop with it (decision D3), as in classic.
+        Confirm::Terminate => {
+            let mut out = crate::shells::close_all(st, [&id]);
+            out.push(Cmd::Terminate(id));
+            out
+        }
+        Confirm::Skip => {
+            if let Some(command) = request(st, &id).map(|r| r.command.clone()) {
+                st.cloud_loop.skipped.insert((id, command));
+            }
+            vec![]
+        }
+        Confirm::ShellWithCommand => shell_with_command(st, &id, ctx),
+        Confirm::Attach => vec![Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach)],
+        Confirm::EndShell(n) => crate::shells::close(st, &id, n),
+    }
+}
+
+/// The one place an archive from the stage is applied: `Cmd::Archive` (Neil only: the
+/// session is hidden, nothing stops), then the advance (§6.5 rule 1).
+///
+/// Task 6.3 records the act for `Ctrl+Z` here, before the advance: a
+/// `HousekeepingAct { key, act: ActKind::Archived, stage }` with the stage as it is on
+/// entry; taking it back is `Cmd::Unarchive`.
+fn archive(st: &mut UiState, id: &SessionId) -> Vec<Cmd> {
+    let out = vec![Cmd::Archive(id.clone())];
+    super::next(st);
+    out
+}
+
+/// `Shift+S`, accepted (I15, T4): the shell of the request opens with the command on its
+/// prompt line (`LocalCmd::Open`; the shell host pastes it and never runs it), and the
+/// keyboard stays where it was. The command is masked as on the card.
+fn shell_with_command(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let (Some(v), Some(r)) = ((ctx.view)(id), request(st, id).cloned()) else {
+        return vec![];
+    };
+    let show = |st: &mut UiState, n: u8| {
+        if let Some(p) = st.stage_vm.pane_mut() {
+            p.tab = TermTab::Shell(n);
+        }
+    };
+    if let Some(n) = st.shells.handoff(id).map(|t| t.n) {
+        show(st, n);
+        return vec![];
+    }
+    // `shells::open` gives the keyboard to the new shell (classic); T4 keeps it here.
+    let mode = st.mode.clone();
+    let command = neil_runner::Redactor::default().redact(&r.command);
+    let mut out = crate::shells::open(st, &v, command);
+    st.mode = mode;
+    if let Some(Cmd::Local(LocalCmd::Open { n, .. })) = out.first() {
+        show(st, *n);
+        out.push(Cmd::Record(handoff::record(
+            id,
+            handoff::Stage::Run,
+            &r,
+            None,
+        )));
+    }
+    out
+}
+
+/// The words of the confirm in the pane in focus (§9.7): what will happen and to which
+/// object, by its name. The key caps (`Ctrl+Enter`, `Esc`) are chips, not words. `None`
+/// with no confirm open.
+///
+/// On a watched session no confirm says "live", "tail" or "terminal" (I19), and the
+/// archive confirm says that the session keeps running (§7). No confirm holds question
+/// or command text (I10).
+pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
+    let p = st.stage_vm.pane()?;
+    let c = p.input.confirm.as_ref()?;
+    let ObjectRef::Session(id) = &p.object else {
+        return None;
+    };
+    let v = (ctx.view)(id);
+    let title = (v.as_ref()).map_or_else(String::new, |v| crate::rail::clean_title(&v.title));
+    let watched = (v.as_ref()).is_some_and(|v| reach::reach(v, false).watched());
+    Some(match c {
+        Confirm::Archive if watched => format!(
+            "Archive {title} in Neil? It keeps running on claude.ai. Neil stops showing it."
+        ),
+        Confirm::Archive => {
+            format!("Archive {title} in Neil? The session keeps running. Neil stops showing it.")
+        }
+        Confirm::Terminate => {
+            format!(
+                "Terminate {title}? Its agent and its shells end. Ctrl+Z does not bring them back."
+            )
+        }
+        Confirm::Skip => format!(
+            "Skip the request of {title}? The command is not run. The session keeps waiting."
+        ),
+        Confirm::ShellWithCommand => format!(
+            "Open a shell for {title} with the command pasted? Neil does not run it. The keyboard stays here."
+        ),
+        Confirm::Attach => {
+            let login = (v.as_ref())
+                .map_or_else(String::new, |v| crate::profiles::label_of(st, &v.profile));
+            format!("Attach {title} here as {login}? Neil starts a process for it on this machine.")
+        }
+        Confirm::EndShell(n) => format!("End shell {n} and its running job?"),
+    })
+}
+
+// ---------------------------------------------------------------------------------------
+// Fields
+// ---------------------------------------------------------------------------------------
+
+/// The field a key of the object opens. `f`, `b` and `e` are task 6.7.
+pub(super) fn field_of(a: &StageAction) -> Option<FieldUse> {
+    [
+        (&act::REPLY, FieldUse::Reply),
+        (&act::RESULT, FieldUse::Result),
+    ]
+    .into_iter()
+    .find_map(|(l, f)| (l == a).then_some(f))
+}
+
+/// Opens the field in the pane in focus, with the draft the pane kept for it. The key
+/// only opens: nothing leaves.
+pub(super) fn open_field(st: &mut UiState, what: FieldUse) {
+    let Some(p) = st.stage_vm.pane_mut() else {
+        return;
+    };
+    let i = &mut p.input;
+    let kept = i.drafts.iter().position(|f| f.what == what);
+    i.field = Some(match kept {
+        Some(at) => i.drafts.remove(at),
+        None => Field {
+            what,
+            buf: LineEdit::new(what != FieldUse::Note),
+        },
+    });
+}
+
+/// A key that is no key of the field or dialog edits the draft: text is typed (F5: a
+/// repeat types too), the editing keys of [`LineEdit`] move and delete. Nothing else
+/// happens, whatever the key (`Stray::Text`).
+fn edit(buf: &mut LineEdit, k: &Press) {
+    let c = k.chord;
+    let chorded = c.ctrl || c.alt || c.meta;
+    let typed = (k.typed).filter(|t| !t.is_empty() && !t.chars().any(char::is_control));
+    match typed {
+        Some(t) if !chorded => buf.insert_text(t),
+        None if keys::is_text_key(c) => buf.insert_text(&c.key),
+        // The outcome (a copy, a paste asked for) is the window's; the reducer has no
+        // clipboard.
+        _ => {
+            buf.handle(c);
+        }
+    }
+}
+
+/// The keys of an open draft that the registry binds: a new line, the field's own undo.
+/// Returns whether `action` was one of them.
+fn draft_key(buf: &mut LineEdit, action: &StageAction, k: &Press) -> bool {
+    if *action == act::FIELD_NEWLINE {
+        buf.insert_text("\n");
+    } else if *action == act::FIELD_UNDO {
+        buf.handle(k.chord);
+    } else {
+        return false;
+    }
+    true
+}
+
+/// A key while a field of the pane in focus is open. `None`: the key is not the field's
+/// (a chord that works in every field, §12 mark §); the caller runs it.
+pub(super) fn field_key(
+    st: &mut UiState,
+    action: Option<&'static StageAction>,
+    k: &Press,
+    ctx: &ReduceCtx,
+) -> Option<Vec<Cmd>> {
+    let p = st.stage_vm.pane_mut()?;
+    let f = p.input.field.as_mut()?;
+    let Some(action) = action else {
+        edit(&mut f.buf, k);
+        return Some(vec![]);
+    };
+    // F5: a held `Ctrl+Enter` or `Esc` is no new key-down.
+    if k.repeat && !action.repeats() {
+        return Some(vec![]);
+    }
+    if draft_key(&mut f.buf, action, k) {
+        return Some(vec![]);
+    }
+    if *action == act::BACK {
+        // §12.5: the draft is kept until the item leaves.
+        if let Some(f) = p.input.field.take().filter(|f| !f.buf.is_empty()) {
+            p.input.drafts.push(f);
+        }
+        return Some(vec![]);
+    }
+    if *action != act::FIELD_SEND {
+        return None;
+    }
+    let (what, text) = (f.what, f.buf.text.clone());
+    let ObjectRef::Session(id) = p.object.clone() else {
+        return Some(vec![]);
+    };
+    if text.trim().is_empty() {
+        return Some(vec![]);
+    }
+    let out = send(st, what, &id, text, ctx);
+    if !out.is_empty()
+        && let Some(p) = st.stage_vm.pane_mut()
+    {
+        p.input.field = None;
+    }
+    Some(out)
+}
+
+/// `Ctrl+Enter` in a field (T1): what leaves is the draft, as typed. Empty: nothing left
+/// and the field stays open with its draft.
+fn send(
+    st: &mut UiState,
+    what: FieldUse,
+    id: &SessionId,
+    text: String,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
+    match what {
+        // The guard is issued now, at this press, for the session in the pane.
+        FieldUse::Reply => {
+            let Some(guard) = (ctx.guard)(id) else {
+                return vec![];
+            };
+            if let Some(d) = answer::decision(id, ctx) {
+                let sent = Sent {
+                    ask: answer::ask_id(&d),
+                    delivered: true,
+                };
+                st.stage_vm.sent.insert(answer::ask_key(id), sent);
+            }
+            vec![Cmd::SendLine { guard, line: text }]
+        }
+        FieldUse::Result => {
+            let Some(r) = request(st, id).cloned() else {
+                return vec![];
+            };
+            let capture = Capture { text, cut: false };
+            let ev = handoff::record(
+                id,
+                handoff::Stage::Returned(Route::Copy),
+                &r,
+                Some(&capture),
+            );
+            let mut out = vec![Cmd::Record(ev), Cmd::CopyText(capture.text)];
+            out.extend(answer::open_claude(st, id, false, ctx));
+            out
+        }
+        // Task 6.7: follow up…, start a session on it…, browser check…, the note.
+        FieldUse::FollowUp | FieldUse::StartSession | FieldUse::BrowserCheck | FieldUse::Note => {
+            vec![]
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Dialogs
+// ---------------------------------------------------------------------------------------
+
+/// Opens a dialog (§9.7): `Ctrl+K` calls it for new session…; the menu (phase 9) for the
+/// three that are found by name. Returns whether it opened. While it is open,
+/// `StageVm::layer` is `Layer::Dialog`: text and plain `Enter` stay in the dialog (`Enter`
+/// is the next field, or a new line), `Esc` closes it and keeps the draft, and only
+/// `Ctrl+Enter` starts, resumes, runs or sends (T1; [`dialog_key`]).
+///
+/// A dialog takes the keyboard from a terminal too: what is typed into it must not reach
+/// a shell.
+pub fn open_dialog(st: &mut UiState, dialog: Dialog) -> bool {
+    super::leave_terminal(st);
+    let vm = &mut st.stage_vm;
+    vm.layer = Some(Layer::Dialog(dialog));
+    if !vm.drafts.iter().any(|(d, _)| *d == dialog) {
+        vm.drafts.push((dialog, LineEdit::new(true)));
+    }
+    true
+}
+
+/// A key while dialog `d` is open. `None`: the key is not the dialog's own (`Esc`, a
+/// chord that works in every field); the caller runs it as for every layer.
+pub(super) fn dialog_key(
+    st: &mut UiState,
+    d: Dialog,
+    action: Option<&'static StageAction>,
+    k: &Press,
+) -> Option<Vec<Cmd>> {
+    let at = st.stage_vm.drafts.iter().position(|(x, _)| *x == d)?;
+    let buf = &mut st.stage_vm.drafts[at].1;
+    let Some(action) = action else {
+        edit(buf, k);
+        return Some(vec![]);
+    };
+    if k.repeat && !action.repeats() {
+        return Some(vec![]);
+    }
+    if draft_key(buf, action, k) {
+        return Some(vec![]);
+    }
+    if *action != act::FIELD_SEND {
+        return None;
+    }
+    let text = buf.text.clone();
+    let out = start(st, d, text.trim());
+    if !out.is_empty() {
+        // Done: the dialog closes and its draft is used up.
+        st.stage_vm.drafts.remove(at);
+        st.stage_vm.layer = None;
+    }
+    Some(out)
+}
+
+/// `Ctrl+Enter` in a dialog (T1): the classic command of the act, when the draft names
+/// what to act on (module doc, "Dialogs"). Nothing named: nothing starts and the dialog
+/// stays open.
+fn start(st: &mut UiState, d: Dialog, text: &str) -> Vec<Cmd> {
+    match d {
+        // Phase 6 has no form for it; see the module doc.
+        Dialog::NewSession => vec![],
+        Dialog::ResumeSession => {
+            let mut hits =
+                (st.resumable.iter()).filter(|(id, title)| id.as_str() == text || title == text);
+            match (hits.next(), hits.next()) {
+                (Some((id, _)), None) => vec![Cmd::Resume(id.clone())],
+                _ => vec![],
+            }
+        }
+        Dialog::RunWorkflow => match st.workflows.iter().find(|w| *w == text).cloned() {
+            Some(name) => {
+                st.wf_log_open = true;
+                vec![Cmd::RunWorkflow(name)]
+            }
+            None => vec![],
+        },
+        Dialog::EditConfig => vec![Cmd::ConfigureWithClaude(None)],
+    }
+}

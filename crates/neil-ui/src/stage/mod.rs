@@ -29,7 +29,8 @@
 //!
 //! Phase 6 (task 6.1 wrote the interface and its tests; the behaviour comes with the task
 //! named): the confirms of the stage and their commit ([`Confirm`], [`confirm_text`]; 6.2,
-//! `Alt+X` 6.8), the fields and dialogs ([`Field`], [`Dialog`], [`open_dialog`]; 6.2, 6.7),
+//! `Alt+X` 6.8), the fields and dialogs ([`Field`], [`Dialog`], [`open_dialog`]; 6.2, 6.7;
+//! all three in [`commit`], where everything that `Ctrl+Enter` commits leaves),
 //! the notice, `Ctrl+Z` and Handled ([`Notice`], [`HousekeepingAct`], [`HandledAct`]; 6.3),
 //! the cloud check and its limiter ([`CLOUD_CHECK_MS`], `Cmd::CloudCheck`; 6.4), the stage
 //! without an item ([`clear`]; 6.5), `Ctrl+Enter` in a terminal (`StageVm::commit_held`,
@@ -37,6 +38,7 @@
 pub mod age;
 pub mod answer;
 pub mod clear;
+pub mod commit;
 pub mod fit;
 pub mod keys;
 pub mod line;
@@ -45,6 +47,7 @@ pub mod reach;
 
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
 pub use answer::{Card, CardNote, Dialog, Layer, Sent};
+pub use commit::{confirm_text, open_dialog};
 use keys::{FieldKind, LensKind, ObjectKind, Scope, StageAction, Stray, act};
 use neil_core::SessionId;
 use queue::{ItemKey, ItemKind};
@@ -250,6 +253,10 @@ pub struct PaneInput {
     pub note: Option<CardNote>,
     /// An open text field (tasks 6.2, 6.7). It takes every text key and `Enter`.
     pub field: Option<Field>,
+    /// The drafts of fields that `Esc` closed (§12.5), one for a use at most. Like all of
+    /// the input state they go when the pane shows another object: "the draft is kept
+    /// until the item leaves".
+    pub drafts: Vec<Field>,
 }
 
 /// A rectangle on the stage that shows one object (§2).
@@ -463,6 +470,9 @@ pub struct StageVm {
     /// The chosen row of the open `.` list, an index into [`dot_rows`]. `None`: no row is
     /// chosen (the list opens like that), `Enter` does nothing.
     pub dot_row: Option<usize>,
+    /// The drafts of the dialogs (§9.7: `Esc` closes a dialog, "the draft is kept"). In
+    /// memory only; a dialog that committed has none.
+    pub drafts: Vec<(Dialog, LineEdit)>,
 }
 
 impl StageVm {
@@ -700,23 +710,6 @@ pub fn back(st: &mut UiState, ctx: &ReduceCtx) -> bool {
     true
 }
 
-/// Opens a dialog (§9.7): `Ctrl+K` calls it for new session…; the menu (phase 9) for the
-/// three that are found by name. Returns whether it opened. While it is open,
-/// `StageVm::layer` is `Layer::Dialog`: text and plain `Enter` stay in the dialog (`Enter`
-/// is the next field, or a new line), `Esc` closes it and keeps the draft, and only
-/// `Ctrl+Enter` starts, resumes, runs or sends (T1): `Cmd::Spawn`, `Cmd::Resume`,
-/// `Cmd::RunWorkflow`, `Cmd::ConfigureWithClaude`. Task 6.2.
-pub fn open_dialog(_st: &mut UiState, _dialog: Dialog) -> bool {
-    false
-}
-
-/// The words of the confirm in the pane in focus (§9.7): what will happen and to which
-/// object, by its name ("End shell 2 and its running job?", "Archive {title}? …"). `None`
-/// with no confirm open. Tasks 6.2 and 6.8.
-pub fn confirm_text(_st: &UiState, _ctx: &ReduceCtx) -> Option<String> {
-    None
-}
-
 /// The rows of the `.` list of the object in focus (§12.3), in the order drawn: every key
 /// that acts on the object in its state with its words, no answer key and no `Enter`
 /// send. `Enter` on a chosen row presses that row's key: an outside act opens its confirm
@@ -726,7 +719,7 @@ pub fn dot_rows(_st: &UiState, _ctx: &ReduceCtx) -> Vec<DotRow> {
 }
 
 /// What has the keyboard, as a registry scope: a terminal, else an open layer, else the
-/// confirm, the lock or the object of the pane in focus. A sent item (`StageVm::sent`)
+/// open field, the confirm, the lock or the object of the pane in focus. A sent item (`StageVm::sent`)
 /// has lost its answer keys and its away-card `Enter` ([`object_kind`]).
 pub fn scope(st: &UiState, ctx: &ReduceCtx) -> Scope {
     if matches!(st.mode, Mode::Terminal { .. }) {
@@ -738,6 +731,10 @@ pub fn scope(st: &UiState, ctx: &ReduceCtx) -> Scope {
     let Some(p) = st.stage_vm.pane() else {
         return Scope::Normal;
     };
+    // An open field has every text key and `Enter` (§12.5): nothing answers, nothing locks.
+    if let Some(f) = &p.input.field {
+        return Scope::Field(f.what.kind());
+    }
     if p.input.confirm.is_some() {
         return Scope::Confirm;
     }
@@ -789,7 +786,7 @@ fn live_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
     if r.watched() {
         let asks = (st.stage.queue.items.iter())
             .any(|i| i.kind == ItemKind::Ask && i.key.id == id.as_str());
-        return if st.cloud_loop.found.contains_key(id) {
+        return if commit::request(st, id).is_some() {
             ObjectKind::RunLocally
         } else if asks && r.answer == reach::Answer::Away {
             ObjectKind::WatchedAsk
@@ -807,6 +804,8 @@ fn live_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
 /// One key-down, as the parts of [`event`] read it.
 pub(crate) struct Press<'a> {
     pub chord: &'a KeyChord,
+    /// The text the window system made of the key.
+    pub typed: Option<&'a str>,
     /// The class of the key for T3 ([`answer::class`]).
     pub class: PrevEvent,
     /// The auto-repeat of a held key (F5).
@@ -834,6 +833,7 @@ fn key(
     }
     let k = Press {
         chord,
+        typed,
         class,
         repeat,
         // R1: a selection lives for one key, whatever the key is (a repeat event too).
@@ -850,9 +850,19 @@ fn key(
 
 fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
     let action = scope.resolve(k.chord);
+    // A dialog and an open field have their keys first (task 6.2): the draft, and
+    // `Ctrl+Enter`, the only key that commits (T1).
+    if let Some(Layer::Dialog(d)) = st.stage_vm.layer
+        && let Some(out) = commit::dialog_key(st, d, action, k)
+    {
+        return out;
+    }
     if st.stage_vm.layer.is_some() {
         layer_key(st, scope, action, k);
         return vec![];
+    }
+    if let Some(out) = commit::field_key(st, action, k, ctx) {
+        return out;
     }
     let Some(action) = action else {
         answer::stray(st, scope, k);
@@ -874,6 +884,8 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
         open(st, ObjectRef::Lens(lens));
     } else if let Some(layer) = Layer::opened_by(action) {
         st.stage_vm.layer = Some(layer);
+    } else if *action == act::NEW_SESSION {
+        open_dialog(st, Dialog::NewSession);
     } else {
         return answer::on_pane(st, scope, action, k, ctx);
     }
@@ -892,7 +904,8 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
     back(st, ctx);
 }
 
-/// A key while a [`Layer`] has the keyboard. Phase 5 models a layer as open or closed:
+/// A key while a [`Layer`] has the keyboard (a dialog reads its own keys first,
+/// [`commit::dialog_key`]). Phase 5 models a layer as open or closed:
 /// `Esc` closes it, the chord that opened it closes it, another layer's chord and a lens
 /// chord replace it. Every other key is used up: text for its field, a row move, an
 /// `Enter` on a row that phases 6 and 10 give a meaning. Nothing here answers (I1).
@@ -918,6 +931,8 @@ fn layer_key(st: &mut UiState, scope: Scope, action: Option<&'static StageAction
         st.stage_vm.layer = None;
     } else if let Some(l) = Layer::opened_by(action) {
         st.stage_vm.layer = (l != layer).then_some(l);
+    } else if *action == act::NEW_SESSION {
+        open_dialog(st, Dialog::NewSession);
     } else if let Some(lens) = LensId::of_action(action) {
         st.stage_vm.layer = None;
         open(st, ObjectRef::Lens(lens));

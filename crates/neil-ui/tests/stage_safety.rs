@@ -3255,7 +3255,6 @@ fn cloud_command_is_pasted_never_run() {
 /// `Ctrl+Enter` opens the shell, with the command pasted and not run, and the keyboard
 /// stays with Neil. No typed word does it.
 #[test]
-#[ignore = "red until task 6.2"]
 fn cloud_command_is_pasted_never_run_stage() {
     let id = fid(ASK_AWAY_2);
     for f2 in [false, true] {
@@ -5135,7 +5134,6 @@ fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
 /// accepts it, by a new key-down; every other key closes it, is used up and commits
 /// nothing.
 #[test]
-#[ignore = "red until task 6.2"]
 fn confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key() {
     for (sc, open, want) in confirm_cases() {
         let what = format!("{sc:?} {open}");
@@ -5198,11 +5196,23 @@ fn confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key() {
             assert_eq!(h.term_focus(), None, "{what} {k}");
         }
 
-        // No typed word accepts it.
+        // No typed word accepts it. The first key of the word closes the confirm and
+        // counts as the key it is (T2): after a safe key the rest of the word is on the
+        // answer path, and a word that sends there (`/y⏎` is `/`, then `y⏎`) sends its
+        // answer, as `key_that_closes_a_confirm_is_used_up_and_does_not_lock` has it for
+        // `a [ y Enter`. Nothing else leaves.
         for (word, _) in WORDS {
             let mut h = opened();
             h.feed(&[text(word)]);
-            assert!(outside(&h).is_empty(), "{what} {word:?}: {:?}", h.cmds);
+            let mut rest = word.chars();
+            let first = rest.next().map(String::from).unwrap_or_default();
+            let rest = rest.as_str();
+            let sends = SAFE_KEYS.contains(&first.as_str())
+                && WORDS.contains(&(rest, Sends::Answer))
+                && sc == answers_on(rest);
+            let out = outside(&h);
+            assert_eq!(out.len(), usize::from(sends), "{what} {word:?}: {out:?}");
+            assert_eq!(answers(&h).len(), out.len(), "{what} {word:?}: {out:?}");
             assert!(h.fx.state.cloud_loop.skipped.is_empty(), "{what} {word:?}");
         }
 
@@ -5247,7 +5257,7 @@ const FIELD_CASES: &[(Scope, &str, FieldUse)] = &[
 /// plain `Enter` (a new line) stay in it, whatever is typed; only `Ctrl+Enter` sends, by
 /// a new key-down, and what it sends is the draft.
 #[test]
-#[ignore = "red until task 6.2, 6.7"]
+#[ignore = "red until task 6.7: the two `f` rows of FIELD_CASES (follow up…); the rest is green since 6.2"]
 fn outside_effect_fields_send_by_ctrl_enter_only() {
     const DRAFT: &str = "ship it after the review";
     for &(sc, open, what) in FIELD_CASES {
@@ -5376,6 +5386,109 @@ fn outside_effect_fields_send_by_ctrl_enter_only() {
             }
         }
     }
+}
+
+/// Task 6.2, the dialogs (§9.7, T1): `Ctrl+Enter` commits what the draft names, with the
+/// classic command of the act; plain `Enter` is a new line; `Esc` keeps the draft. New
+/// session… has no form yet and starts nothing.
+#[test]
+fn dialogs_commit_by_ctrl_enter_with_the_classic_command() {
+    use neil_ui::stage::open_dialog;
+    let draft = |h: &Harness, d: Dialog| {
+        let ds = &h.fx.state.stage_vm.drafts;
+        ds.iter().find(|(x, _)| *x == d).map(|(_, b)| b.to_string())
+    };
+    let opened = |d: Dialog| {
+        let mut h = stage(Scope::HostedYesNo);
+        h.fx.state.workflows = vec!["nightly".into()];
+        h.fx.state.resumable = vec![(fid(MOVING), "the moving one".into())];
+        assert!(open_dialog(&mut h.fx.state, d));
+        h
+    };
+
+    let mut h = opened(Dialog::RunWorkflow);
+    h.feed(&[text("nightly")]).press("Esc");
+    assert_eq!(layer(&h), None);
+    h.press("Ctrl+Enter");
+    assert!(h.cmds.is_empty(), "a closed dialog ran {:?}", h.cmds);
+    assert!(open_dialog(&mut h.fx.state, Dialog::RunWorkflow));
+    assert_eq!(draft(&h, Dialog::RunWorkflow).as_deref(), Some("nightly"));
+    h.feed(&[repeat("Ctrl+Enter")]);
+    assert!(h.cmds.is_empty(), "a repeat event ran {:?}", h.cmds);
+    h.press("Ctrl+Enter");
+    assert!(
+        matches!(outside(&h)[..], [Cmd::RunWorkflow(n)] if n == "nightly"),
+        "{:?}",
+        h.cmds
+    );
+    assert_eq!(layer(&h), None, "a dialog that committed closes");
+    assert_eq!(draft(&h, Dialog::RunWorkflow), None);
+
+    // A name that is no workflow runs nothing, and the dialog stays.
+    let mut h = opened(Dialog::RunWorkflow);
+    h.feed(&[text("night\n")]).press("Ctrl+Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(layer(&h), Some(Layer::Dialog(Dialog::RunWorkflow)));
+    assert_eq!(draft(&h, Dialog::RunWorkflow).as_deref(), Some("night\n"));
+
+    let mut h = opened(Dialog::ResumeSession);
+    h.feed(&[text("the moving one")]).press("Ctrl+Enter");
+    assert!(
+        matches!(outside(&h)[..], [Cmd::Resume(id)] if *id == fid(MOVING)),
+        "{:?}",
+        h.cmds
+    );
+
+    let mut h = opened(Dialog::EditConfig);
+    h.press("Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    h.press("Ctrl+Enter");
+    assert!(
+        matches!(outside(&h)[..], [Cmd::ConfigureWithClaude(None)]),
+        "{:?}",
+        h.cmds
+    );
+
+    let mut h = opened(Dialog::NewSession);
+    h.feed(&[text("fix the retry loop")]).press("Ctrl+Enter");
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(layer(&h), Some(Layer::Dialog(Dialog::NewSession)));
+}
+
+/// Task 6.2, readings of `stage/commit.rs`: an archive is an advance and stops nothing; a
+/// skipped request has none of the request's keys; a reply to a pending ask turns its
+/// answer keys off (T3).
+#[test]
+fn commit_readings_hold() {
+    let mut h = staged(Scope::HostedYesNo, "a Ctrl+Enter");
+    assert!(matches!(outside(&h)[..], [Cmd::Archive(id)] if *id == fid(ASK_YES_NO)));
+    assert_ne!(on_stage(&h), Some(fid(ASK_YES_NO)), "archive is an advance");
+    assert_eq!(
+        h.fx.state.stage_vm.hold_until, None,
+        "the person's act: no hold"
+    );
+    h.press("Esc");
+    assert_eq!(on_stage(&h), Some(fid(ASK_YES_NO)), "Esc goes back to it");
+
+    let mut h = staged(Scope::RunLocally, "Shift+X Ctrl+Enter");
+    assert_ne!(h.kscope(), KScope::Object(ObjectKind::RunLocally));
+    h.press("Shift+S").press("Ctrl+Enter").press("i");
+    assert!(h.cmds.is_empty() && field(&h).is_none(), "{:?}", h.cmds);
+
+    // `Shift+S` twice: one shell, the command pasted once.
+    let h = staged(Scope::RunLocally, "Shift+S Ctrl+Enter Shift+S Ctrl+Enter");
+    assert_eq!(outside(&h).len(), 1, "{:?}", h.cmds);
+    assert_eq!(h.fx.state.shells.tabs(&fid(ASK_AWAY_2)).len(), 1);
+
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("i").feed(&[text("no, wait")]).press("Ctrl+Enter");
+    assert_eq!(outside(&h).len(), 1, "{:?}", h.cmds);
+    h.press("y").press("Enter");
+    assert!(
+        answers(&h).is_empty(),
+        "an answer after a reply: {:?}",
+        h.cmds
+    );
 }
 
 // ---------------------------------------------------------------------------------------
@@ -5972,7 +6085,6 @@ fn says_live(t: &str) -> Option<&'static str> {
 /// "terminal": the words of its keys, its card, its confirms, its `.` list, the notice of
 /// a hand-off, the mode word. The archive confirm says that the session keeps running.
 #[test]
-#[ignore = "red until task 6.2"]
 fn watched_object_never_says_live() {
     assert_eq!(says_live("the Terminal view"), Some("terminal"));
     assert_eq!(says_live("sent · not delivered yet"), None);
