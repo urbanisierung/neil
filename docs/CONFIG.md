@@ -359,6 +359,9 @@ If no layer defines any `[[state]]`, Neil uses built-in states: `needs_me` (red,
 `vt.decision` or `vt.blocked`), `working` (green, `vt.working`/`vt.activity`), `stalled`
 (yellow, `vt.stall`), `idle` (blue, `vt.idle`), `pending`, `done` (exit code 0), `failed`
 (non-zero exit or `session.failed`), `terminated` and `unknown` (`session.lost`).
+Two more cover screens Neil cannot read: `unknown_screen` (red, `detect.unknown_screen`,
+part of the `needs_me` attention rule) and `maybe_waiting` (blue, `vt.maybe_waiting`,
+opencode only, no notification).
 If no layer defines any `[[attention]]`, built-in rules with `notify = ["os"]` cover
 `needs_me` (asked: needs input) and `failed` only; a finished turn (`idle`), `stalled`,
 `done` and `terminated` do not notify. Add your own `[[attention]]` rule with `notify = ["os"]`
@@ -379,6 +382,10 @@ Read off the session's screen once per `poll_secs` tick, each reported once per 
 | `vt.activity` | the screen changed after a decision, block or stall | |
 | `vt.stall` / `vt.resumed` | no screen change for `watchdog_secs` while not idle, blocked or deciding / changed again | `secs` |
 | `vt.context_high` | context use crossed `context_warn_pct` | `pct` |
+| `vt.maybe_waiting` | opencode only: no output for 3 s with the cursor showing (low confidence; ends with the next output) | |
+| `detect.unknown_screen` | a claude hook said a permission prompt is up and no prompt was read off the screen for 2 s (local claude; see [LOCAL.md](LOCAL.md#hooks-and-the-version-probe)) | `hook` |
+| `detect.untested_version` | the session's `claude --version` is not a version Neil's screen reading was tested with; once per version and run; changes no state | `version`, `tested`, `message` |
+| `detect.health` | a hook-vs-screen disagreement, or a session believed working with no output and no hook for 10 min; counted by `neil doctor`; changes no state | `reason` (`hook_only`, `silent`), `mins`, `hook_only`, `silent` |
 | `session.spawned`, `session.failed`, `session.exited`, `session.terminated`, `session.lost` | lifecycle; `session.status` is already updated when the event is seen | `pid`; `error`; `code`, `reason` |
 
 

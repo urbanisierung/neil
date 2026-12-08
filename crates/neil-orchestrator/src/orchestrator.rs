@@ -2235,6 +2235,10 @@ impl Orchestrator {
                 asking |= ss.blocked.is_some();
                 spinner = ss.working;
                 assess_screen(&prev, &ss, mono)
+            } else if sn.agent.soft_wait_signal() {
+                let t = now_ms();
+                let quiet_for = Duration::from_millis(t - sn.quiet.last_signal(t).min(t));
+                crate::watchdog::assess_maybe_waiting(&prev, lock(&vt).cursor_visible(), quiet_for)
             } else {
                 (prev.clone(), vec![])
             };
@@ -2243,6 +2247,16 @@ impl Orchestrator {
             // Watch events first, then the screen's: a finished turn is the last word.
             let mut evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
             sn.quiet.probed(now_ms(), mark);
+            if sn.agent.soft_wait_signal() && !ns.maybe_waiting {
+                // Look again when it has been quiet for long enough (never in the past).
+                let t = now_ms();
+                let at = sn.quiet.last_signal(t)
+                    + crate::watchdog::MAYBE_WAITING_AFTER.as_millis() as u64
+                    + 20;
+                if at > t {
+                    sn.quiet.recheck_at(at);
+                }
+            }
             // A permission hook with no prompt Neil can read; a session gone silent.
             let det = &self.hooks.counters;
             let det = crate::hooks::detect(&sn.quiet, &mut ns, asking, spinner, now_ms(), det);
@@ -2284,6 +2298,10 @@ impl Orchestrator {
                     WatchEvent::BlockedCleared => ("vt.blocked_cleared", json!({})),
                     WatchEvent::Working => ("vt.working", json!({})),
                     WatchEvent::Idle { turn_done } => ("vt.idle", json!({"turn_done": turn_done})),
+                    WatchEvent::MaybeWaiting => {
+                        active = false;
+                        ("vt.maybe_waiting", json!({}))
+                    }
                     WatchEvent::UnknownScreen => {
                         active = false;
                         ("detect.unknown_screen", json!({"hook": "permission"}))

@@ -110,6 +110,14 @@ name = "unknown_screen"
 light = "red"
 enter = 'event.kind == "detect.unknown_screen"'
 
+# opencode only: Neil cannot read its prompts, so a screen that went quiet with the cursor
+# showing is a low-confidence hint (`vt.maybe_waiting`), gone with the next output. No
+# notification: name the state in an `[[attention]]` rule if you want one.
+[[state]]
+name = "maybe_waiting"
+light = "blue"
+enter = 'event.kind == "vt.maybe_waiting"'
+
 [[state]]
 name = "stalled"
 light = "yellow"

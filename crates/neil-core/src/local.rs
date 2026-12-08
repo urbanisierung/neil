@@ -75,6 +75,12 @@ impl Agent {
     pub fn screen_signals(self) -> bool {
         self == Self::Claude
     }
+    /// Whether a quiet screen with the cursor showing is reported as "maybe waiting"
+    /// (`vt.maybe_waiting`): the low-confidence stand-in for agents whose prompts Neil
+    /// cannot read. Never for an agent with [`Self::screen_signals`].
+    pub fn soft_wait_signal(self) -> bool {
+        self == Self::Opencode
+    }
 }
 
 impl std::fmt::Display for Agent {

@@ -269,3 +269,31 @@ fn unknown_screen_suppresses_stall_until_the_screen_changes() {
     let (s, _) = assess(&s, &p(2, false, None), 5001, &th());
     assert!(!s.unknown_screen, "the screen moved on");
 }
+
+#[test]
+fn maybe_waiting_needs_quiet_and_a_visible_cursor_and_fires_once() {
+    let read = assess(&WatchState::default(), &p(1, false, None), 1000, &th()).0;
+    let secs = Duration::from_secs;
+    assert_eq!(MAYBE_WAITING_AFTER, secs(3));
+    // Output still fresh, or the cursor hidden (a TUI mid-draw): nothing.
+    let (s, e) = assess_maybe_waiting(&read, true, Duration::from_millis(2999));
+    assert!(e.is_empty() && !s.maybe_waiting);
+    let (s, e) = assess_maybe_waiting(&s, false, secs(60));
+    assert!(e.is_empty() && !s.maybe_waiting);
+    // Never before the screen was read once.
+    let (_, e) = assess_maybe_waiting(&WatchState::default(), true, secs(60));
+    assert!(e.is_empty());
+    // Quiet with the cursor showing: maybe waiting, said once.
+    let (s, e) = assess_maybe_waiting(&s, true, secs(3));
+    assert_eq!(e, vec![WatchEvent::MaybeWaiting]);
+    assert!(s.maybe_waiting);
+    let (s, e) = assess_maybe_waiting(&s, true, secs(30));
+    assert!(e.is_empty());
+    // No stall on top of it; the next change of the screen ends it.
+    let (s, e) = assess(&s, &p(1, false, None), 5000, &th());
+    assert!(e.is_empty() && s.maybe_waiting);
+    let (s, _) = assess(&s, &p(2, false, None), 5001, &th());
+    assert!(!s.maybe_waiting);
+    let (_, e) = assess_maybe_waiting(&s, true, secs(3));
+    assert_eq!(e, vec![WatchEvent::MaybeWaiting], "again after new work");
+}

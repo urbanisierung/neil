@@ -32,6 +32,8 @@ pub struct WatchState {
     pub unknown_screen: bool,
     /// Counted as silent (`crate::hooks::detect`) and nothing came from it since.
     pub silent: bool,
+    /// `vt.maybe_waiting` was reported and the screen has not changed since.
+    pub maybe_waiting: bool,
 }
 
 impl WatchState {
@@ -60,6 +62,31 @@ pub enum WatchEvent {
     },
     /// A hook said a permission prompt is up and the screen shows none Neil can read.
     UnknownScreen,
+    /// An agent whose prompts Neil cannot read went quiet with its cursor showing.
+    MaybeWaiting,
+}
+
+/// How long an agent without screen signals must print nothing before it may be waiting.
+pub const MAYBE_WAITING_AFTER: Duration = Duration::from_secs(3);
+
+/// Pure. For an agent whose prompts Neil cannot read (opencode): no output for
+/// [`MAYBE_WAITING_AFTER`] (`quiet_for`) while the terminal cursor shows (a TUI that is
+/// drawing or animating hides it or keeps printing) is reported once as "maybe waiting".
+/// Low confidence: a hint on the board, not an ask. A bell or a title change is output, so
+/// the read that follows it is what judges. Ends with the next change of the screen
+/// ([`assess_at`]).
+pub fn assess_maybe_waiting(
+    prev: &WatchState,
+    cursor_visible: bool,
+    quiet_for: Duration,
+) -> (WatchState, Vec<WatchEvent>) {
+    let mut s = prev.clone();
+    let seen = prev.stall_fp.is_some();
+    if seen && !s.maybe_waiting && cursor_visible && quiet_for >= MAYBE_WAITING_AFTER {
+        s.maybe_waiting = true;
+        return (s, vec![WatchEvent::MaybeWaiting]);
+    }
+    (s, vec![])
 }
 
 /// How long the screen may take to show the prompt a permission hook announced.
@@ -195,6 +222,7 @@ pub fn assess_at(
         s.stall_fp = Some(stall_fp);
         s.last_change = now;
         s.unknown_screen = false;
+        s.maybe_waiting = false;
         if prev.stalled {
             s.stalled = false;
             ev.push(WatchEvent::Resumed);
@@ -215,6 +243,7 @@ pub fn assess_at(
         && s.blocked.is_none()
         && !s.idle
         && !s.unknown_screen
+        && !s.maybe_waiting
         && prev.stall_fp.is_some()
         && quiet >= th.watchdog_secs
     {
