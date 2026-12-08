@@ -2,6 +2,16 @@
 //! per-session settings file whose hooks run `neil hook-event <event>`; that helper sends
 //! one datagram here. A datagram never sets a state and never answers anything: with the
 //! session's nonce it asks for one read of that session's screen, nothing more.
+use crate::{Orchestrator, orchestrator::lock, quiet::now_ms};
+use neil_core::SessionId;
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
+};
+use tokio_util::sync::CancellationToken;
 
 /// The events the helper may name: the turn ended, a permission prompt is up, the person
 /// sent a prompt.
@@ -33,6 +43,167 @@ pub fn parse(b: &[u8]) -> Option<(&str, &str, &'static str)> {
     let (magic, id, nonce, ev) = (it.next()?, it.next()?, it.next()?, it.next()?);
     let ev = EVENTS.iter().find(|e| **e == ev)?;
     (magic == MAGIC && it.next().is_none() && word(id) && word(nonce)).then_some((id, nonce, ev))
+}
+
+/// Detection-health counters of this run ([`Orchestrator::detect_counters`]).
+#[derive(Default)]
+pub(crate) struct Counters {
+    accepted: AtomicU64,
+    dropped: AtomicU64,
+    hook_reads: AtomicU64,
+}
+
+/// A copy of the counters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    /// Datagrams with a live session's nonce.
+    pub accepted: u64,
+    /// Datagrams refused: malformed, unknown session or wrong nonce.
+    pub dropped: u64,
+    /// Screen reads a hook asked for.
+    pub hook_reads: u64,
+}
+
+impl Counters {
+    pub(crate) fn hook_read(&self) {
+        self.hook_reads.fetch_add(1, Relaxed);
+    }
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            accepted: self.accepted.load(Relaxed),
+            dropped: self.dropped.load(Relaxed),
+            hook_reads: self.hook_reads.load(Relaxed),
+        }
+    }
+}
+
+/// Where the hook layer lives, once [`Orchestrator::enable_hooks`] ran.
+pub(crate) struct Cfg {
+    dir: PathBuf,
+    exe: PathBuf,
+    sock: PathBuf,
+}
+
+#[derive(Default)]
+pub(crate) struct HookState {
+    cfg: OnceLock<Cfg>,
+    pub(crate) counters: Counters,
+}
+
+/// Longest socket path every supported system takes (`sun_path`: 104 bytes on macOS).
+const MAX_SOCK_PATH: usize = 100;
+
+impl Orchestrator {
+    /// Switches the hook layer on: local `claude` sessions started from now on get a
+    /// settings file under `<data_dir>/hooks` whose hooks run `<exe> hook-event …`, and
+    /// [`Orchestrator::run`] listens on `<data_dir>/hooks/sock`. Call once, before the
+    /// first spawn: it makes that directory (0700) and deletes settings files a crashed run
+    /// left there (a few file operations). Does nothing where there are no Unix sockets or
+    /// the socket path would be too long.
+    pub fn enable_hooks(&self, data_dir: &Path, exe: PathBuf) {
+        let dir = data_dir.join("hooks");
+        let sock = dir.join("sock");
+        if !cfg!(unix) || !dir.is_absolute() || sock.as_os_str().len() > MAX_SOCK_PATH {
+            return;
+        }
+        if let Err(e) = neil_backend::prepare_hooks_dir(&dir) {
+            tracing::debug!("no hook layer: {e}");
+            return;
+        }
+        let _ = self.hooks.cfg.set(Cfg { dir, exe, sock });
+    }
+
+    /// The hook layer of a new local `claude` session (a fresh nonce), when hooks are on.
+    pub(crate) fn hook_layer(&self) -> Option<neil_backend::HookLayer> {
+        let c = self.hooks.cfg.get()?;
+        let nonce = neil_backend::new_nonce();
+        (!nonce.is_empty()).then(|| neil_backend::HookLayer {
+            dir: c.dir.clone(),
+            exe: c.exe.clone(),
+            sock: c.sock.clone(),
+            nonce: nonce.into(),
+        })
+    }
+
+    /// Deletes the settings file of a session that ended, off the async thread.
+    pub(crate) fn drop_hook_settings(&self, id: &SessionId) {
+        if let Some(c) = self.hooks.cfg.get() {
+            let (dir, id) = (c.dir.clone(), id.clone());
+            let rm = move || neil_backend::remove_hook_settings(&dir, &id);
+            match tokio::runtime::Handle::try_current() {
+                Ok(h) => drop(h.spawn_blocking(rm)),
+                Err(_) => rm(),
+            }
+        }
+    }
+
+    pub fn detect_counters(&self) -> Snapshot {
+        self.hooks.counters.snapshot()
+    }
+
+    /// One datagram from the socket. With a live session's nonce it asks for one read of
+    /// that session's screen (rate limited by [`crate::quiet::MIN_GAP`]); anything else is
+    /// dropped. It never sets a state, records an event or touches another session.
+    pub(crate) fn hook_datagram(&self, b: &[u8]) {
+        let c = &self.hooks.counters;
+        let hit = parse(b).and_then(|(id, nonce, ev)| {
+            let id: SessionId = id.parse().ok()?;
+            let g = lock(&self.live);
+            let l = g.get(&id)?;
+            (l.hook_nonce.as_ref()?.as_str() == nonce).then(|| l.quiet.hook_wake(now_ms(), ev))
+        });
+        match hit {
+            Some(()) => {
+                c.accepted.fetch_add(1, Relaxed);
+                self.out_seen.notify_one();
+            }
+            None => {
+                c.dropped.fetch_add(1, Relaxed);
+            }
+        }
+    }
+
+    /// Listens for hook datagrams until `stop` (socket 0600 in the 0700 hooks dir).
+    #[cfg(unix)]
+    pub(crate) async fn hook_loop(&self, stop: &CancellationToken) {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(sock) = self.hooks.cfg.get().map(|c| c.sock.clone()) else {
+            return;
+        };
+        let path = sock.clone();
+        let bound = tokio::task::spawn_blocking(move || {
+            // A socket file of an earlier run (this data dir is locked to one Neil).
+            let _ = std::fs::remove_file(&path);
+            let s = std::os::unix::net::UnixDatagram::bind(&path)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            s.set_nonblocking(true)?;
+            Ok::<_, std::io::Error>(s)
+        })
+        .await;
+        let s = match bound.map(|r| r.and_then(tokio::net::UnixDatagram::from_std)) {
+            Ok(Ok(s)) => s,
+            e => {
+                tracing::debug!("hook socket: {:?}", e.map(|r| r.err()));
+                return;
+            }
+        };
+        // One byte more than the longest datagram taken: a longer one is cut and refused.
+        let mut buf = [0u8; MAX_DATAGRAM + 1];
+        loop {
+            tokio::select! {
+                _ = stop.cancelled() => break,
+                r = s.recv(&mut buf) => match r {
+                    Ok(n) => self.hook_datagram(&buf[..n]),
+                    Err(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+                },
+            }
+        }
+        drop(s);
+        let _ = tokio::task::spawn_blocking(move || std::fs::remove_file(sock)).await;
+    }
+
+    #[cfg(not(unix))]
+    pub(crate) async fn hook_loop(&self, _: &CancellationToken) {}
 }
 
 #[cfg(test)]

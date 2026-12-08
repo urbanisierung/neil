@@ -1193,6 +1193,10 @@ async fn start_ready(
 ) -> Result<Ready> {
     let lock = lock_data_dir(&wire::data_dir(&cfg))?;
     let w = Arc::new(wire::build_wire_cfg(cfg.clone(), profile)?);
+    // Claude hooks as wake hints: only here, in the process that holds the data dir's lock.
+    if let Ok(exe) = std::env::current_exe() {
+        w.orchestrator.enable_hooks(&wire::data_dir(&w.cfg), exe);
+    }
     if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
         neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
     }

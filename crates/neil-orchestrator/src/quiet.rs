@@ -5,7 +5,7 @@
 use std::{
     sync::{
         OnceLock,
-        atomic::{AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
     },
     time::{Duration, Instant},
 };
@@ -29,6 +29,8 @@ pub(crate) struct Quiet {
     probed: AtomicU64,
     /// A read asked for at this time whatever the output does (idle confirmation); 0 = none.
     recheck: AtomicU64,
+    /// A hook asked for the next read.
+    hook: AtomicBool,
 }
 
 impl Quiet {
@@ -52,6 +54,18 @@ impl Quiet {
     /// Read the screen again at `at` even if no output comes.
     pub(crate) fn recheck_at(&self, at: u64) {
         self.recheck.store(at, Relaxed);
+    }
+
+    /// A hook of the session's claude fired (`event`, one of `crate::hooks::EVENTS`): read
+    /// the screen now, or as soon as [`MIN_GAP`] allows. A hint, never a state.
+    pub(crate) fn hook_wake(&self, now: u64, _event: &'static str) {
+        self.hook.store(true, Relaxed);
+        self.recheck.store(now, Relaxed);
+    }
+
+    /// Whether a hook asked for the read that starts now (taken before the screen is read).
+    pub(crate) fn take_hook(&self) -> bool {
+        self.hook.swap(false, Relaxed)
     }
 
     /// When the screen should next be read; `None` while there is nothing new to read.
@@ -124,6 +138,24 @@ mod tests {
             now += 1;
         }
         assert!((18..=20).contains(&probes), "{probes} probes in 10 s");
+    }
+
+    #[test]
+    fn hook_wakes_are_rate_limited_like_output() {
+        let q = Quiet::default();
+        q.probed(1000, 0);
+        let mut reads = 0;
+        // A datagram every millisecond for 3 s.
+        for now in 1001..4001u64 {
+            q.hook_wake(now, "stop");
+            if q.due().is_some_and(|d| d <= now) {
+                assert!(q.take_hook());
+                q.probed(now, q.mark());
+                reads += 1;
+            }
+        }
+        assert!((5..=6).contains(&reads), "{reads} reads in 3 s");
+        assert!(!q.take_hook() || q.due().is_some());
     }
 
     #[test]

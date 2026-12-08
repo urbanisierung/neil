@@ -234,9 +234,11 @@ pub(crate) struct Live {
     /// Shared with [`Pump`]: see [`Shown`].
     shown: Arc<Mutex<Shown>>,
     /// Shared with [`Pump`]: when output last reached the terminal (quiet-edge probe).
-    quiet: Arc<Quiet>,
+    pub(crate) quiet: Arc<Quiet>,
     /// Wakes the quiet-edge prober ([`Orchestrator::run`]) when output was fed.
     wake: Arc<tokio::sync::Notify>,
+    /// The nonce this session's hooks send (`crate::hooks`); `None` without a hook layer.
+    pub(crate) hook_nonce: Option<String>,
     exit: Option<oneshot::Receiver<ExitStatus>>,
     pid: u32,
     watch: WatchState,
@@ -622,7 +624,9 @@ pub struct Orchestrator {
     /// The output pump thread: parked while no terminal is live, unparked when one starts.
     pump_thread: std::sync::OnceLock<std::thread::Thread>,
     /// Pinged by every pump that fed output: wakes the quiet-edge prober.
-    out_seen: Arc<tokio::sync::Notify>,
+    pub(crate) out_seen: Arc<tokio::sync::Notify>,
+    /// Hook layer and its counters (`crate::hooks`).
+    pub(crate) hooks: crate::hooks::HookState,
     /// One probe pass at a time (the tick and the quiet-edge prober read and write the same
     /// watch state). Held for the read of the screens only, never across a notification.
     probing: tokio::sync::Mutex<()>,
@@ -812,6 +816,7 @@ impl Orchestrator {
             scans: Mutex::default(),
             pump_thread: std::sync::OnceLock::new(),
             out_seen: Arc::default(),
+            hooks: Default::default(),
             probing: tokio::sync::Mutex::new(()),
             epoch: deps.clock.instant(),
             settings: RwLock::new(Arc::new(Settings {
@@ -1135,6 +1140,7 @@ impl Orchestrator {
         let mut extra = neil_backend::LaunchExtras::default();
         if location == neil_core::Location::Local && agent == neil_core::Agent::Claude {
             extra.args = vec!["--session-id".into(), id.to_string()];
+            extra.hooks = self.hook_layer();
             self.d.db.set_resume_claude_id(&id, id.as_str())?;
             let model = r.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
             extra.args.extend(launch_args(model, &r.allowed_tools));
@@ -1248,6 +1254,7 @@ impl Orchestrator {
         let csid_ignore = neil_core::claude_ai::find_session_ids(&spec.prompt);
         let agent = spec.agent;
         let cloud = spec.location == neil_core::Location::Cloud;
+        let hook_nonce = spec.extra.hooks.as_ref().map(|h| h.nonce.to_string());
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
                 let _ = self.d.db.set_pid(&id, Some(sp.pid));
@@ -1268,6 +1275,7 @@ impl Orchestrator {
                         shown: Arc::default(),
                         quiet: Arc::default(),
                         wake: self.out_seen.clone(),
+                        hook_nonce,
                         exit: Some(sp.exit),
                         pid: sp.pid,
                         watch: WatchState::default(),
@@ -2168,6 +2176,9 @@ impl Orchestrator {
         let mut results = vec![];
         for mut sn in snaps {
             sn.pump.run();
+            if sn.quiet.take_hook() {
+                self.hooks.counters.hook_read();
+            }
             // Output fed after this point leaves the session due for another read.
             let mark = sn.quiet.mark();
             let vt = sn.pump.vt.clone();
@@ -2352,6 +2363,7 @@ impl Orchestrator {
             _ => Failed,
         };
         lock(&self.live).remove(id);
+        self.drop_hook_settings(id);
         let _ = self.d.db.update_status(id, Running, st);
         let _ = self.d.db.set_pid(id, None);
         let mut data = json!({"code": code});
@@ -2462,7 +2474,7 @@ impl Orchestrator {
         };
         // Side by side, not in turn: a tick held up by a bridge that does not answer must
         // not keep another session's ask from being seen.
-        tokio::join!(ticks, self.quiet_loop(&shutdown));
+        tokio::join!(ticks, self.quiet_loop(&shutdown), self.hook_loop(&shutdown));
     }
 }
 
