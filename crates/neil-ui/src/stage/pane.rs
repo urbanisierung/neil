@@ -1274,7 +1274,7 @@ pub fn screen_with(
     if st.stage_vm.pane().is_some() {
         return pane_vm(st, ctx, src, width_px, now).map(|vm| StageScreen::Pane(Box::new(vm)));
     }
-    clear::clear_vm(st, now).map(StageScreen::Clear)
+    clear::clear_screen(st, now).map(StageScreen::Clear)
 }
 
 /// What the stage body shows: the pane in focus, or the stage without an item (§17 rows

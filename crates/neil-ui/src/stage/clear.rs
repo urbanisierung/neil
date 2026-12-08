@@ -96,8 +96,18 @@ pub struct ClearVm {
     /// session, and nothing here scans the fleet, so a row is a state and its number.
     pub moving_rows: Vec<(FleetKind, usize)>,
     /// The start chips: the keys of [`Self::keys`] that act on the stage without an item
-    /// (`Scope::Normal`), with the words of the registry.
+    /// (`Scope::Normal`), with the words of the registry. Filled by [`clear_screen`] only:
+    /// the Line reads [`clear_vm`] for its word on every frame and needs no chips.
     pub start: Vec<Chip>,
+}
+
+/// [`clear_vm`] with its start chips, for the stage body.
+pub fn clear_screen(st: &UiState, now: i64) -> Option<ClearVm> {
+    let mut vm = clear_vm(st, now)?;
+    vm.start = (vm.keys.iter())
+        .filter_map(|k| pane::chip_of(Scope::Normal, &k.parse().ok()?))
+        .collect();
+    Some(vm)
 }
 
 /// The state of the stage when the queue has no item for it; `None` while the queue has
@@ -153,9 +163,7 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
         .into_iter()
         .filter(|r| r.1 > 0)
         .collect(),
-        start: (keys.iter())
-            .filter_map(|k| pane::chip_of(Scope::Normal, &k.parse().ok()?))
-            .collect(),
+        start: vec![],
     };
     // Row 4.
     if !cloud_ok && !github_ok {
