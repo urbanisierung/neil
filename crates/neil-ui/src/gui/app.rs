@@ -185,7 +185,7 @@ fn shown_session(st: &UiState) -> Option<SessionId> {
     if st.layout != crate::model::LayoutKind::Stage {
         return st.selected.clone();
     }
-    match st.stage_vm.pane().map(|p| &p.object) {
+    match st.stage_vm.stage_pane().map(|p| &p.object) {
         Some(crate::stage::ObjectRef::Session(id)) => Some(id.clone()),
         _ => None,
     }
@@ -236,6 +236,24 @@ fn stage_feed(
             screen: &|id| (h.term)(id, 0).map(|t| t.text),
             now: at / 1000,
         };
+        // §8.3: where a visit is placed needs the cursor row and the screen (DEC mode
+        // 1049) of the terminal in the pane in focus. Read once, when the look chord
+        // comes, with the reads the terminal keys use: no wait for a parser.
+        if let StageIn::Key { chord, .. } = &ev
+            && crate::stage::scope(&st, &ctx).resolve(chord) == Some(&crate::stage::keys::act::LOOK)
+        {
+            let at = shown_session(&st).and_then(|id| {
+                let shell = super::terminal::shown(&st, &id, h.orch.is_live(&id));
+                let p = match shell {
+                    Some(sh) => Some(sh.place()),
+                    None => h.orch.cursor_place(&id),
+                };
+                p.map(|p| (id, p))
+            });
+            if st.stage_vm.term_place != at {
+                st.stage_vm.term_place = at;
+            }
+        }
         let input = match &ev {
             StageIn::Key {
                 chord,
@@ -1550,7 +1568,7 @@ fn Main() -> Element {
                     let now = std::time::Instant::now();
                     let fit = grid_pace.pass(win, ask, sel.as_ref(), now);
                     if let Some(id) = fit.filter(|id| Some(id) == sel.as_ref()) {
-                        let facts = st.stage_vm.pane().is_some_and(|p| p.facts);
+                        let facts = st.stage_vm.stage_pane().is_some_and(|p| p.facts);
                         let (w, h) = crate::stage::pane::term_room(win_w, win_h, facts);
                         own_grids.insert(id, view::grid_of(w, h));
                         detail_job.ask();
@@ -3765,7 +3783,7 @@ fn Main() -> Element {
             now: now(),
         };
         let mine = matches!(
-            st.stage_vm.pane().map(|p| &p.object),
+            st.stage_vm.stage_pane().map(|p| &p.object),
             Some(crate::stage::ObjectRef::Session(id)) if Some(id) == sel.as_ref()
         );
         // A lens in focus: the detail and Changed of the session of its selected row.

@@ -49,6 +49,10 @@
 //! The panes of a Focus stage (task 12.2; §4.1, §8) are [`panes`]: `Alt+V`, `Alt+C` (on the
 //! `Ctrl+Z` stack), `Tab`, `Shift+O` and the pane count of a width class.
 //!
+//! Visits (task 12.5; §8.3) are [`visit`]: `Ctrl+Shift+L` opens the strip's item as a
+//! visit, the short pane is `StageVm::inset`, and while it is open it is the pane that has
+//! the keys (`StageVm::pane`), so every key takes the path of any other pane.
+//!
 //! Reading (task 9.2): PLAN names the panel `Mode::Menu`. The stage keeps every key in
 //! this reducer and knows a panel as a [`Layer`], so the menu is `Layer::Menu` with its
 //! state in `StageVm::menu`, and `model::Mode` gets no variant: a second place that says
@@ -89,8 +93,9 @@ pub mod repeat;
 pub mod strip;
 pub mod title_key;
 pub mod verdict;
-/// Visits (PLAN tasks 12.4, 12.5; §8.3): where `Ctrl+Shift+L` arrives.
-mod visit;
+/// Visits (PLAN tasks 12.4, 12.5; §8.3): `Ctrl+Shift+L` opens one, `Esc` goes back to the
+/// terminal; the short pane (`StageVm::inset`) and where it is placed.
+pub mod visit;
 /// The watch pane: Focus on a watched session (PLAN task 8.6; §7.3): strip, state block, the
 /// side column with State today and the ways to the page where it can be driven.
 pub mod watch_pane;
@@ -342,6 +347,9 @@ pub struct PaneInput {
     pub drafts: Vec<Field>,
     /// The why view is shown (`w`, [`why`]): `w` and `Esc` hide it.
     pub why: bool,
+    /// A visit that was opened on an item the strip had renamed to by itself (§8.2, R6):
+    /// the pane starts with the note "Not the item the strip named before".
+    pub renamed: bool,
 }
 
 /// A rectangle on the stage that shows one object (§2).
@@ -699,21 +707,38 @@ pub struct StageVm {
     pub old_hints: BTreeMap<&'static str, u8>,
     /// What the strip names and the hold on its chords (§8.2; [`strip`]).
     pub strip: strip::StripState,
+    /// The short pane of a visit (§2, §8.3; [`visit`]): a pane over the top rows of the
+    /// terminal pane. While it is open it is the pane that has the keys ([`Self::pane`]).
+    pub inset: Option<Pane>,
+    /// The terminal of a session as the window read its engine when `Ctrl+Shift+L` came:
+    /// the cursor row and whether the alternate screen is shown (DEC mode 1049). Only
+    /// [`visit::place`] reads it; the reducer reads no terminal.
+    pub term_place: Option<(SessionId, neil_vt::CursorPlace)>,
 }
 
 impl StageVm {
-    /// The pane in focus.
+    /// The pane that has the keys: the short pane of a visit while one is open, else the
+    /// pane in focus.
     pub fn pane(&self) -> Option<&Pane> {
-        self.panes.get(self.focus)
+        (self.inset.as_ref()).or_else(|| self.panes.get(self.focus))
     }
 
     fn pane_mut(&mut self) -> Option<&mut Pane> {
-        self.panes.get_mut(self.focus)
+        match &mut self.inset {
+            Some(p) => Some(p),
+            None => self.panes.get_mut(self.focus),
+        }
     }
 
-    /// The pane of the open visit (§8.3). Task 12.5 adds the short pane.
+    /// The pane in focus of the stage itself, also under the short pane of a visit: the
+    /// pane whose terminal the window reads.
+    pub fn stage_pane(&self) -> Option<&Pane> {
+        self.panes.get(self.focus)
+    }
+
+    /// The pane of the open visit (§8.3): the short pane, else a full pane.
     pub fn visit(&self) -> Option<&Pane> {
-        self.panes.iter().find(|p| p.visit)
+        (self.inset.as_ref()).or_else(|| self.panes.iter().find(|p| p.visit))
     }
 
     /// The stage as a step of the way back.
@@ -916,7 +941,10 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
         // A click in the terminal gives it the keyboard (§8.1, T4); for T3 it is a click
         // (F4).
         Input::Click(Click::Terminal) => {
-            give_terminal(st, ctx);
+            // Behind the short pane of a visit the click is `Esc` (§8.3).
+            if !visit::click_terminal(st, ctx) {
+                give_terminal(st, ctx);
+            }
             note_event(st, PrevEvent::NonText);
             vec![]
         }
@@ -1080,6 +1108,7 @@ pub fn open(st: &mut UiState, object: ObjectRef) -> bool {
         if moved {
             leave_terminal(st);
             st.stage_vm.focus = i;
+            st.stage_vm.inset = None;
         }
         return moved;
     }
@@ -1101,6 +1130,8 @@ pub fn back(st: &mut UiState, ctx: &ReduceCtx) -> bool {
 /// The stage of a snapshot again ([`back`], [`recover::undo`]).
 fn restore(st: &mut UiState, mut snap: StageSnapshot, ctx: &ReduceCtx) {
     leave_terminal(st);
+    // The short pane of a visit is a layer of the stage it was opened on.
+    st.stage_vm.inset = None;
     // §4.1: never more panes than the width has now; a terminal whose pane closed has
     // no keyboard to get back.
     if panes::trim_snapshot(st, &mut snap) {
@@ -1138,6 +1169,23 @@ pub fn takes_keys(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> bool {
 /// (I11); a watched session has no terminal here, and a pane with an open field, confirm
 /// or lock keeps its keys. Returns whether the terminal got the keyboard.
 pub(crate) fn give_terminal(st: &mut UiState, ctx: &ReduceCtx) -> bool {
+    // The short pane of a visit has no terminal of its own: it is the full pane first.
+    let hosts = |st: &UiState| {
+        (st.stage_vm.inset.as_ref()).is_some_and(|p| match &p.object {
+            ObjectRef::Session(id) => {
+                let i = &p.input;
+                i.locked.is_none()
+                    && i.confirm.is_none()
+                    && i.field.is_none()
+                    && (ctx.view)(id).is_some_and(|v| reach::reach(&v, false).hosted())
+                    && takes_keys(st, id, ctx)
+            }
+            _ => false,
+        })
+    };
+    if hosts(st) {
+        visit::fill(st);
+    }
     let Some(p) = st.stage_vm.pane() else {
         return false;
     };
@@ -1498,6 +1546,8 @@ fn act_on(
     } else if *action == act::LEAVE_TERMINAL {
         // §12.2: `Ctrl+Shift+T` gives the keyboard back to Neil. The pane stays.
         leave_terminal(st);
+    } else if visit::key(st, action, k, ctx) {
+        // §8.3: `Ctrl+Shift+L` the same item as a full pane, `Esc` back to the terminal.
     } else if let Some(item) = strip::look(st, action, k.now_ms) {
         // §12.2: `Ctrl+Shift+L` looks at the strip's item (a visit, §8.3).
         visit::look(st, &item, ctx, k.now_ms);
@@ -1693,6 +1743,8 @@ fn drop_key(st: &mut UiState, class: PrevEvent, now_ms: i64) {
 /// under a lens.
 fn show(st: &mut UiState, object: ObjectRef) {
     let term_focus = leave_terminal(st);
+    // The short pane of a visit closes when the stage under it changes ([`visit`]).
+    st.stage_vm.inset = None;
     let vm = &mut st.stage_vm;
     let lens = matches!(object, ObjectRef::Lens(_));
     // A lens covers the stage, so `Esc` must close it over an empty stage too.

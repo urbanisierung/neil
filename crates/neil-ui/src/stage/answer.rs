@@ -29,7 +29,7 @@
 //! answer a chord is.
 use super::{
     ActKind, Advance, AnswerKey, FieldKind, Notice, ObjectKind, ObjectRef, Pane, Press, PrevEvent,
-    Scope, StageAction, Stray, act, commit, handoff, keys, next, recover,
+    Scope, StageAction, Stray, act, commit, handoff, keys, recover,
 };
 use crate::{
     Cmd, KeyChord, ReduceCtx, UiState,
@@ -179,7 +179,11 @@ pub(super) fn ask_id(d: &Decision) -> u64 {
 /// Before the delivery nothing forgets the entry but [`not_delivered`]. What cannot be
 /// read keeps the entry: the answer keys stay off.
 pub(super) fn forget_left(st: &mut UiState, ctx: &ReduceCtx) {
-    let Some(ObjectRef::Session(id)) = st.stage_vm.pane().map(|p| &p.object) else {
+    // §8.3: in a visit a sent item stays sent; a late key reaches nothing.
+    let Some(p) = st.stage_vm.pane().filter(|p| !p.visit) else {
+        return;
+    };
+    let ObjectRef::Session(id) = &p.object else {
         return;
     };
     let key = ask_key(id);
@@ -216,6 +220,11 @@ pub(super) fn delivered(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> bo
         return false;
     }
     sent.delivered = true;
+    let report = *sent;
+    super::visit::report(st, id, true, Some(report));
+    let Some(sent) = st.stage_vm.sent.get(&ask_key(id)) else {
+        return false;
+    };
     if let Some(key) = sent.key {
         recover::did(st, id, ActKind::Answered(key), None, None, ctx);
         st.stage_vm.notice = Some(Notice::Sent {
@@ -227,7 +236,7 @@ pub(super) fn delivered(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> bo
     let vm = &st.stage_vm;
     let on_stage =
         (vm.pane()).is_some_and(|p| matches!(&p.object, ObjectRef::Session(s) if s == id));
-    vm.advance == Advance::Auto && on_stage && next(st)
+    vm.advance == Advance::Auto && on_stage && super::visit::advance(st)
 }
 
 /// The backend reports that the answer to `id` was not delivered (the screen changed
@@ -237,8 +246,10 @@ pub fn not_delivered(st: &mut UiState, id: &SessionId) {
     if st.stage_vm.sent.remove(&ask_key(id)).is_none() {
         return;
     }
+    super::visit::report(st, id, false, None);
     let shows = |p: &&mut Pane| matches!(&p.object, ObjectRef::Session(s) if s == id);
-    if let Some(p) = st.stage_vm.panes.iter_mut().find(shows) {
+    let vm = &mut st.stage_vm;
+    if let Some(p) = vm.inset.iter_mut().chain(vm.panes.iter_mut()).find(shows) {
         p.input.selection = None;
         p.input.note = Some(CardNote::NotSent);
     }
@@ -440,7 +451,7 @@ pub(super) fn on_pane(
             }
             // §6.5 rule 1: snooze and mute are an advance; pin keeps the item.
             if done != ActKind::Pinned {
-                super::next(st);
+                super::visit::advance(st);
             }
         }
         return cmds;
@@ -555,7 +566,7 @@ pub(super) fn open_claude(
             title: recover::title(st, id, ctx),
         });
         // §7.4: the next item comes now, as after a delivery, and the hold follows (I6).
-        if st.stage_vm.advance == Advance::Auto && next(st) {
+        if st.stage_vm.advance == Advance::Auto && super::visit::advance(st) {
             super::app_changed(st, now_ms);
         }
     }
@@ -642,7 +653,11 @@ impl Card {
 /// The status line of the decision card in the pane in focus. `None`: the pane shows no
 /// session, or a session with no card state (it does not ask and nothing was sent).
 pub fn card(st: &UiState, ctx: &ReduceCtx) -> Option<Card> {
-    let p = st.stage_vm.pane()?;
+    card_of(st, st.stage_vm.pane()?, ctx)
+}
+
+/// [`card`] for pane `p`.
+pub(super) fn card_of(st: &UiState, p: &Pane, ctx: &ReduceCtx) -> Option<Card> {
     let ObjectRef::Session(id) = &p.object else {
         return None;
     };

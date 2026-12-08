@@ -14,7 +14,11 @@
 //!   to the queue by [`sync`]; `Ctrl+Shift+N` (`not_now`, [`key`]) puts
 //!   [`StripState::named`] into `UiState::stage.put_off` unless [`chords_held`].
 //! - **12.5** visits: `Ctrl+Shift+L` (`look`) opens [`StripState::named`] as a visit
-//!   (`StageVm::visit`), unless [`chords_held`].
+//!   (`StageVm::visit`, `super::visit`), unless [`chords_held`]. A visit that closes
+//!   writes [`StripState::outcome`]; after an act in it the strip names the next arrival
+//!   ([`pass`]), which is no rename, and an item that leaves the queue while its visit is
+//!   open renames nothing either. A strip chord the hold drops does not end `changed`
+//!   ([`StripState::ended`]): the strip keeps saying why the chord did nothing.
 //!
 //! Rules the tests hold the two tasks to (§8.2, §11 "Hold on the strip's chords", R6):
 //!
@@ -52,7 +56,7 @@
 //! - `scrolled back` has no chip yet: no scope binds `End` in a session pane.
 //! - `sent, returned` and `not sent` are drawn from [`StripState::outcome`], which the
 //!   visits of task 12.5 write ([`Outcome`]); `open below` and `sent, shown below` from
-//!   the visit pane.
+//!   the short pane of the visit (`StageVm::inset`).
 //! - [`Src`] has no terminal text and no `ReduceCtx`: the strip cannot read a question.
 use super::keys::{Scope, StageAction, act};
 use super::line::STALE_SECS;
@@ -105,6 +109,13 @@ pub struct StripState {
     pub quiet: Option<Quiet>,
     /// Until the next key-down.
     pub outcome: Option<Outcome>,
+    /// What `changed` was when the key-down that is handled now ended it. A strip chord
+    /// that the hold drops puts it back ([`key`]); a look that opens a visit reads it for
+    /// the note of R6 (`visit::RENAMED_NOTE`).
+    pub ended: Option<ItemKey>,
+    /// An answer left from a visit that closed before the backend reported: the report
+    /// writes [`Self::outcome`] (`visit::report`).
+    pub pending: Option<ItemKey>,
 }
 
 /// The actions whose chips a strip may draw while a terminal has the keyboard (§8.2,
@@ -159,6 +170,30 @@ fn has_strip(st: &UiState) -> bool {
         && (st.stage_vm.panes.iter()).any(|p| matches!(p.object, ObjectRef::Session(_)))
 }
 
+/// Whether a visit is open on the item: when it leaves the queue then, the person is
+/// looking at it (and most often answered it there), so the strip naming the next item
+/// is no rename (R6 is about the strip changing "by itself" under the hand).
+fn taken(st: &UiState, key: &ItemKey) -> bool {
+    st.stage_vm.visit().is_some_and(|p| p.object.is_item(key))
+}
+
+/// A visit closed after an act on `key` (an answer, a hand-off, a housekeeping act): the
+/// strip names the next arrival now, by the person's own act, like `Ctrl+Shift+N` without
+/// the put-off. So the item leaving the queue at the next board read renames nothing.
+pub(super) fn pass(st: &mut UiState, key: &ItemKey) {
+    let same = |k: &ItemKey| {
+        (k.kind == key.kind || (k.kind.session() && key.kind.session())) && k.id == key.id
+    };
+    if !st.stage_vm.strip.named.as_ref().is_some_and(same) {
+        return;
+    }
+    let items = st.stage.queue.items.iter();
+    let next = (items.filter(|i| candidate(st, i) && !same(&i.key)))
+        .min_by_key(|i| i.since)
+        .map(|i| i.key.clone());
+    st.stage_vm.strip.named = next;
+}
+
 /// Brings [`StripState`] up to the queue of the last board read: the item named, a rename
 /// with its hold, the end of a hold. The reducer calls it once per event, before the
 /// event acts; it writes only on a change and builds no text.
@@ -190,7 +225,7 @@ pub fn sync(st: &mut UiState, now_ms: i64) {
     if !keeps {
         let next = oldest(st).map(|i| i.key.clone());
         // A rename (R6): the item it named left the queue and another one waits.
-        let left = named.is_some_and(|k| !items.iter().any(|i| &i.key == k));
+        let left = named.is_some_and(|k| !items.iter().any(|i| &i.key == k) && !taken(st, k));
         if next.is_some() || named.is_some() {
             let s = &mut st.stage_vm.strip;
             let before = std::mem::replace(&mut s.named, next);
@@ -221,8 +256,8 @@ pub fn sync(st: &mut UiState, now_ms: i64) {
 /// visit end with it, whatever it is (§8.2 "until the next key"). The hold stays.
 pub(super) fn key_down(st: &mut UiState) {
     let s = &mut st.stage_vm.strip;
-    if s.changed.is_some() {
-        s.changed = None;
+    if s.changed.is_some() || s.ended.is_some() {
+        s.ended = s.changed.take();
     }
     if s.outcome.is_some() {
         s.outcome = None;
@@ -258,7 +293,16 @@ pub(super) fn key(st: &mut UiState, action: &StageAction, now_ms: i64) -> bool {
     if *action != act::NOT_NOW && *action != act::LOOK {
         return false;
     }
-    if chords_held(st, now_ms) || *action == act::LOOK {
+    if chords_held(st, now_ms) {
+        // A dropped strip chord is no key for `changed`: the strip keeps saying why the
+        // chord did nothing, and the look after the hold still gets its note (R6).
+        let s = &mut st.stage_vm.strip;
+        if s.ended.is_some() {
+            s.changed = s.ended.take();
+        }
+        return true;
+    }
+    if *action == act::LOOK {
         return true;
     }
     if let Some(key) = st.stage_vm.strip.named.take() {
@@ -614,8 +658,8 @@ pub fn vm(s: &Src) -> StripVm {
             ..StripVm::default()
         };
     }
-    // Open below, and sent, shown below: the visit has the keys.
-    if let Some(v) = st.stage_vm.visit() {
+    // Open below, and sent, shown below: the short pane of the visit has the keys.
+    if let Some(v) = &st.stage_vm.inset {
         let item = items.iter().find(|i| v.object.is_item(&i.key));
         let key = item.map(|i| i.key.clone()).or_else(|| match &v.object {
             ObjectRef::Session(id) => Some(super::answer::ask_key(id)),
@@ -625,7 +669,7 @@ pub fn vm(s: &Src) -> StripVm {
             if in_terminal {
                 vec![]
             } else {
-                one(chip(s, &act::BACK, "back to the terminal"))
+                one(chip(s, &act::VISIT_BACK, "back to the terminal"))
             }
         };
         if let Some(key) = key {

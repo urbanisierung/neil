@@ -343,6 +343,7 @@ impl Out {
 pub(crate) struct Shown {
     html: Option<ShownHtml>,
     modes: Option<InputModes>,
+    place: Option<neil_vt::CursorPlace>,
 }
 
 struct ShownHtml {
@@ -502,6 +503,21 @@ impl Pump {
                 m
             }
             None => cached.unwrap_or_default(),
+        }
+    }
+
+    /// Where the terminal's cursor is and whether its alternate screen is shown; while
+    /// output is being fed, the last place read. `None` before the first read can be made:
+    /// the caller then knows nothing (never a wait for the parser).
+    pub(crate) fn cursor_place(&self) -> Option<neil_vt::CursorPlace> {
+        let cached = lock(&self.shown).place;
+        match self.try_vt(true) {
+            Some(vt) => {
+                let p = neil_vt::CursorPlace::of(&**vt);
+                lock(&self.shown).place = Some(p);
+                Some(p)
+            }
+            None => cached,
         }
     }
 }

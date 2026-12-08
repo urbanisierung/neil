@@ -325,7 +325,7 @@ pub(super) fn still_handled(st: &mut UiState, ctx: &ReduceCtx) {
 /// not lose it.
 pub fn last_stage(st: &UiState) -> Option<LastStage> {
     let vm = &st.stage_vm;
-    let Some(p) = vm.pane() else {
+    let Some(p) = vm.stage_pane() else {
         return vm.last_stage.clone();
     };
     Some(match &p.object {

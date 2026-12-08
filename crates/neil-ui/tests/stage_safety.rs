@@ -10206,7 +10206,6 @@ fn strip_rename_holds_its_chords() {
 /// the item that took the name while the hand was on its way. Then it opens the item
 /// the strip names now.
 #[test]
-#[ignore = "phase 12.5: visits (Ctrl+Shift+L); stands on the strip of 12.3"]
 fn strip_rename_holds_look_too() {
     for in_terminal in [true, false] {
         let what = if in_terminal {
@@ -10503,5 +10502,503 @@ fn the_hosted_strip_draws_no_chip_that_goes_to_the_pty() {
     for c in &s.chips {
         let a = h.kscope().resolve(&c.chords[0]).map(|a| a.name);
         assert_eq!(a, Some(c.action), "{}", c.cap);
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// §8.3: visits and the short pane (PLAN task 12.5)
+// ---------------------------------------------------------------------------------------
+
+use neil_ui::stage::visit::{self, Place};
+
+/// The window read the terminal of fixture session `i`: the screen and the cursor row, of
+/// a grid of 40 rows.
+fn term_at(h: &mut Harness, i: usize, alt: bool, row: u16) {
+    let at = neil_vt::CursorPlace {
+        alt_screen: Some(alt),
+        cursor_row: row,
+        rows: 40,
+    };
+    h.fx.state.stage_vm.term_place = Some((fid(i), at));
+}
+
+/// The session of the short pane of a visit (`StageVm::inset`).
+fn inset_of(h: &Harness) -> Option<SessionId> {
+    match h.fx.state.stage_vm.inset.as_ref().map(|p| &p.object) {
+        Some(ObjectRef::Session(id)) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+/// The sessions of the panes of the stage itself.
+fn stage_panes(h: &Harness) -> Vec<ObjectRef> {
+    let vm = &h.fx.state.stage_vm;
+    vm.panes.iter().map(|p| p.object.clone()).collect()
+}
+
+/// Two asks wait behind a terminal on its main screen with the cursor at row 30: a look
+/// opens the short pane.
+fn short_visit(in_terminal: bool) -> Harness {
+    let mut h = strip_two_asks(in_terminal);
+    term_at(&mut h, MOVING, false, 30);
+    h.press("Ctrl+Shift+L");
+    assert_eq!(inset_of(&h), Some(fid(ASK_YES_NO)));
+    h
+}
+
+/// The strip of the pane under the short pane, as words.
+fn strip_words(h: &Harness) -> String {
+    strip_of(h).map(|s| s.label()).unwrap_or_default()
+}
+
+/// §8.3 "Where": the visit is the short pane (`Stage.inset`) only when the terminal of
+/// the pane in focus is on its main screen (not DEC mode 1049) and the cursor row is below
+/// the rows the short pane covers. Otherwise, and with nothing read, it is a full pane on
+/// the stage. Either way the snapshot with terminal focus goes on `back`, the mode word is
+/// `Answer`, nothing is sent or written, and no grid is asked for (I14).
+#[test]
+fn a_visit_is_the_short_pane_only_on_the_main_screen_with_the_cursor_below() {
+    let covered = visit::short_rows(0.0);
+    assert!(
+        (15..25).contains(&covered),
+        "about 320 px of rows: {covered}"
+    );
+    // (what the window read, where the visit is)
+    type Read = Option<(usize, bool, u16)>;
+    let cases: [(Read, Place); 7] = [
+        (None, Place::Full),
+        (Some((MOVING, false, 30)), Place::Short),
+        (Some((MOVING, false, covered)), Place::Short),
+        (Some((MOVING, false, covered - 1)), Place::Full),
+        (Some((MOVING, false, 0)), Place::Full),
+        (Some((MOVING, true, 30)), Place::Full),
+        // The terminal of another session says nothing about this pane.
+        (Some((ASK_NUMBERED, false, 30)), Place::Full),
+    ];
+    for in_terminal in [true, false] {
+        for (read, want) in &cases {
+            let what = format!("terminal focus {in_terminal}, read {read:?}");
+            let mut h = strip_two_asks(in_terminal);
+            if let Some((i, alt, row)) = read {
+                term_at(&mut h, *i, *alt, *row);
+            }
+            let back = h.fx.state.stage_vm.back.len();
+            let grid = h.fx.state.stage_vm.grid_ask.clone();
+            h.press("Ctrl+Shift+L");
+            let vm = &h.fx.state.stage_vm;
+            assert_eq!(visit_of(&h), Some(fid(ASK_YES_NO)), "{what}");
+            let visit = vm.visit().expect("a visit");
+            assert!(visit.visit, "{what}: the same `Pane`, marked a visit");
+            match want {
+                Place::Short => {
+                    assert_eq!(inset_of(&h), Some(fid(ASK_YES_NO)), "{what}");
+                    assert_eq!(
+                        stage_panes(&h),
+                        [ObjectRef::Session(fid(MOVING))],
+                        "{what}: the terminal pane stays under it"
+                    );
+                }
+                Place::Full => {
+                    assert_eq!(inset_of(&h), None, "{what}");
+                    assert_eq!(
+                        stage_panes(&h),
+                        [ObjectRef::Session(fid(ASK_YES_NO))],
+                        "{what}: a full pane on the stage"
+                    );
+                }
+            }
+            // The snapshot with the terminal focus is on `back`.
+            assert_eq!(vm.back.len(), back + 1, "{what}");
+            let snap = vm.back.last().unwrap();
+            assert_eq!(snap.term_focus, in_terminal, "{what}");
+            assert_eq!(snap.panes[0].object, ObjectRef::Session(fid(MOVING)));
+            // The visit has the keys: no terminal has them, the scope is the visit's.
+            assert_eq!(h.term_focus(), None, "{what}");
+            assert!(matches!(h.kscope(), KScope::Visit(_)), "{what}");
+            assert_eq!(
+                on_stage(&h),
+                Some(fid(ASK_YES_NO)),
+                "{what}: it has the keys"
+            );
+            let line = neil_ui::stage::line::line_of(&h.fx.state);
+            assert_eq!(line.mode, "Answer", "{what}");
+            // Nothing left, nothing was written, the grid was not asked for.
+            assert!(h.cmds.is_empty() && h.pty.is_empty(), "{what}");
+            assert_eq!(h.fx.state.stage_vm.grid_ask, grid, "{what}: I14");
+            // The strip keeps naming the item; nothing was put off.
+            assert_eq!(
+                strip_named(&h),
+                Some(answer::ask_key(&fid(ASK_YES_NO))),
+                "{what}"
+            );
+            assert!(h.fx.state.stage.put_off.is_empty(), "{what}");
+        }
+    }
+}
+
+/// §8.3 "`Esc` without an act": the visit closes, the terminal has the keyboard again when
+/// it had it (I11: `Esc` to a snapshot), the strip keeps naming the item, and the way back
+/// is as long as before. The grid of the terminal behind is not asked for (I14).
+#[test]
+fn esc_without_an_act_closes_the_visit_and_the_strip_keeps_the_item() {
+    for in_terminal in [true, false] {
+        for short in [true, false] {
+            let what = format!("terminal focus {in_terminal}, short {short}");
+            let mut h = strip_two_asks(in_terminal);
+            let before = stage_shown(&h);
+            let back = h.fx.state.stage_vm.back.len();
+            let grid = h.fx.state.stage_vm.grid_ask.clone();
+            if short {
+                term_at(&mut h, MOVING, false, 30);
+            }
+            h.press("Ctrl+Shift+L");
+            assert_eq!(inset_of(&h).is_some(), short, "{what}");
+            h.press("Esc");
+            assert_eq!(visit_of(&h), None, "{what}");
+            assert_eq!(stage_shown(&h), before, "{what}");
+            assert_eq!(h.fx.state.stage_vm.back.len(), back, "{what}");
+            assert_eq!(h.term_focus().is_some(), in_terminal, "{what}");
+            if in_terminal {
+                assert_eq!(h.term_focus(), Some(&fid(MOVING)), "{what}");
+            }
+            assert_eq!(
+                strip_named(&h),
+                Some(answer::ask_key(&fid(ASK_YES_NO))),
+                "{what}"
+            );
+            assert_eq!(h.fx.state.stage_vm.strip.outcome, None, "{what}");
+            assert!(h.cmds.is_empty() && h.pty.is_empty(), "{what}");
+            assert_eq!(h.fx.state.stage_vm.grid_ask, grid, "{what}: I14");
+            // The look opens it again.
+            h.press("Ctrl+Shift+L");
+            assert_eq!(visit_of(&h), Some(fid(ASK_YES_NO)), "{what}");
+        }
+    }
+}
+
+/// §8.3, I1: a visit is a stage pane with the same reducer path and guard. `y` selects,
+/// `Enter` sends through the guard issued at the press; on delivery nothing advances: the
+/// pane stays and says `sent`, a late `Enter` or `y` reaches nothing, and `Esc` goes back
+/// to the terminal with terminal focus. The strip then says `sent … you are back in the
+/// terminal` until the next key, and names the next arrival with no rename.
+#[test]
+fn an_answer_in_a_visit_sends_by_the_guard_and_nothing_advances() {
+    for short in [true, false] {
+        let what = if short { "short pane" } else { "full pane" };
+        let mut h = strip_two_asks(true);
+        if short {
+            term_at(&mut h, MOVING, false, 30);
+        }
+        let grid = h.fx.state.stage_vm.grid_ask.clone();
+        h.press("Ctrl+Shift+L");
+        assert_eq!(
+            h.kscope(),
+            KScope::Visit(ObjectKind::HostedAskYesNo),
+            "{what}"
+        );
+        h.press("y");
+        assert_eq!(selection(&h), Some(AnswerKey::Yes), "{what}");
+        assert!(h.cmds.is_empty(), "{what}: a selection sends nothing");
+        h.press("Enter");
+        let got = answers(&h);
+        assert_eq!(got.len(), 1, "{what}: {:?}", h.cmds);
+        assert_eq!(got[0].1.session_id, fid(ASK_YES_NO), "{what}");
+        assert_eq!(got[0].2, &Answer::Yes, "{what}");
+        // The delivery: nothing advances, in the default `ui.advance = auto`.
+        assert_eq!(h.fx.state.stage_vm.advance, Advance::Auto);
+        let shown = stage_shown(&h);
+        h.feed(&[Key::Delivered(fid(ASK_YES_NO))]);
+        assert_eq!(stage_shown(&h), shown, "{what}: the stage moved");
+        assert_eq!(
+            visit_of(&h),
+            Some(fid(ASK_YES_NO)),
+            "{what}: the pane stays"
+        );
+        assert_eq!(
+            h.fx.state.stage_vm.hold_until, None,
+            "{what}: no app change"
+        );
+        assert_eq!(h.card(), Some(Card::Sent), "{what}");
+        if short {
+            let words = strip_words(&h);
+            assert!(words.contains("delivered · shown below"), "{words}");
+        }
+        // A late `Enter` or `y` reaches nothing (`y` is a stray key now: it locks, and
+        // `Esc` only unlocks).
+        h.press("Enter");
+        h.feed(&[Key::Advance(1_000)]);
+        h.press("y Enter Esc y Enter Esc");
+        assert_eq!(answers(&h).len(), 1, "{what}: {:?}", h.cmds);
+        assert_eq!(visit_of(&h), Some(fid(ASK_YES_NO)), "{what}: unlock only");
+        assert!(!locked(&h), "{what}");
+        // `Esc`: back in the terminal, typing again.
+        h.press("Esc");
+        assert_eq!(visit_of(&h), None, "{what}");
+        assert_eq!(h.term_focus(), Some(&fid(MOVING)), "{what}");
+        assert_eq!(stage_panes(&h), [ObjectRef::Session(fid(MOVING))], "{what}");
+        assert_eq!(h.fx.state.stage_vm.grid_ask, grid, "{what}: I14");
+        assert!(h.pty.is_empty(), "{what}: {:?}", h.pty);
+        let words = strip_words(&h);
+        // The other ask waits: the strip names it, by the person's act (no hold).
+        assert_eq!(
+            strip_named(&h),
+            Some(answer::ask_key(&fid(ASK_NUMBERED))),
+            "{what}"
+        );
+        assert!(!strip_held(&h), "{what}: my own answer is no rename");
+        assert_eq!(h.fx.state.stage_vm.strip.changed, None, "{what}");
+        let out = h.fx.state.stage_vm.strip.outcome.clone();
+        assert_eq!(
+            out,
+            Some(strip::Outcome::Sent {
+                key: answer::ask_key(&fid(ASK_YES_NO)),
+                answer: Some(AnswerKey::Yes)
+            }),
+            "{what}: {words}"
+        );
+        // The board read after it: the answered ask left the queue. No rename, no hold.
+        answered_elsewhere(&mut h, ASK_YES_NO);
+        assert!(!strip_held(&h), "{what}");
+        assert_eq!(h.fx.state.stage_vm.strip.changed, None, "{what}");
+        // The outcome stays until the next key, which the terminal gets.
+        h.press("x");
+        assert_eq!(h.pty.len(), 1, "{what}");
+        assert_eq!(h.fx.state.stage_vm.strip.outcome, None, "{what}");
+    }
+}
+
+/// §8.2 "sent, returned": with no other arrival the strip says what was sent and where
+/// the person is, with the menu chord only, until the next key.
+#[test]
+fn the_strip_says_sent_and_returned_after_a_visit() {
+    let (mut h, asking) = strip_stage(true);
+    ask_arrives(&mut h, ASK_YES_NO, &asking[0]);
+    term_at(&mut h, MOVING, false, 30);
+    h.press("Ctrl+Shift+L y Enter");
+    h.feed(&[Key::Delivered(fid(ASK_YES_NO))]);
+    h.press("Esc");
+    assert_eq!(h.term_focus(), Some(&fid(MOVING)));
+    let s = strip_of(&h).expect("the strip");
+    let title = h.title(ASK_YES_NO);
+    assert_eq!(
+        s.text,
+        format!("sent  y to {title} · delivered · you are back in the terminal")
+    );
+    let caps: Vec<_> = s.chips.iter().flat_map(|c| c.chords.clone()).collect();
+    assert_eq!(caps, [kchord("Ctrl+Shift+Space")]);
+    h.press("x");
+    assert!(!strip_words(&h).contains("sent"), "{}", strip_words(&h));
+}
+
+/// §8.2 "not sent", §17 row 26: an `Enter` in a visit that cannot send says "Not sent" on
+/// the card and stays (§11); after `Esc` the strip says `not sent · {title} · {reason} ·
+/// nothing was delivered` with `Ctrl+Shift+L look`, and the look opens the item again.
+#[test]
+fn not_sent_from_a_visit_is_on_the_strip_with_look() {
+    let mut h = strip_two_asks(true);
+    term_at(&mut h, MOVING, false, 30);
+    h.press("Ctrl+Shift+L");
+    h.guard_off.insert(fid(ASK_YES_NO));
+    h.press("y Enter");
+    assert!(answers(&h).is_empty(), "{:?}", h.cmds);
+    assert_eq!(note(&h), Some(CardNote::NotSent));
+    assert_eq!(visit_of(&h), Some(fid(ASK_YES_NO)), "it stays on the item");
+    h.press("Esc");
+    assert_eq!(h.term_focus(), Some(&fid(MOVING)));
+    let s = strip_of(&h).expect("the strip");
+    let title = h.title(ASK_YES_NO);
+    assert_eq!(
+        s.text,
+        format!("not sent · {title} · the question changed · nothing was delivered")
+    );
+    let caps: Vec<_> = s.chips.iter().flat_map(|c| c.chords.clone()).collect();
+    assert_eq!(caps, [kchord("Ctrl+Shift+L")]);
+    for c in &s.chips {
+        assert_reserved("the strip after a visit", c);
+    }
+    h.guard_off.clear();
+    h.press("Ctrl+Shift+L");
+    assert_eq!(visit_of(&h), Some(fid(ASK_YES_NO)));
+    assert_eq!(
+        h.fx.state.stage_vm.strip.outcome, None,
+        "until the next key"
+    );
+    h.press("y Enter");
+    assert_eq!(answers(&h).len(), 1);
+}
+
+/// §8.2, R6: when the strip renamed its item by itself, a pane opened from it starts with
+/// the note "Not the item the strip named before": after the hold, and also when a look
+/// was dropped in the hold first. With no rename, and after another key, there is none.
+#[test]
+fn a_visit_after_a_rename_starts_with_the_note() {
+    let note_of = |h: &Harness| -> Option<&'static str> {
+        let now = h.now_ms / 1000;
+        let p = match h.read(|st, ctx| neil_ui::stage::pane::screen(st, ctx, 1440.0, now)) {
+            Some(StageScreen::Pane(p)) => p,
+            _ => panic!("no pane"),
+        };
+        let v = match &p.inset {
+            Some(i) => i.visit.clone(),
+            None => p.visit.clone(),
+        };
+        v.expect("a visit").note
+    };
+    for (in_terminal, short) in [(true, true), (true, false), (false, false)] {
+        let what = format!("terminal focus {in_terminal}, short {short}");
+        let renamed = || {
+            let mut h = strip_two_asks(in_terminal);
+            if short {
+                term_at(&mut h, MOVING, false, 30);
+            }
+            h.feed(&[Key::Advance(3_000)]);
+            answered_elsewhere(&mut h, ASK_YES_NO);
+            assert!(strip_held(&h), "{what}");
+            h
+        };
+        // After the hold.
+        let mut h = renamed();
+        h.feed(&[Key::Advance(800)]);
+        h.press("Ctrl+Shift+L");
+        assert_eq!(visit_of(&h), Some(fid(ASK_NUMBERED)), "{what}");
+        assert_eq!(note_of(&h), Some(visit::RENAMED_NOTE), "{what}");
+        assert_eq!(visit::RENAMED_NOTE, "Not the item the strip named before");
+        // A look dropped in the hold: the strip still says `changed`, and the look after
+        // the hold opens the new item with the note.
+        let mut h = renamed();
+        h.press("Ctrl+Shift+L");
+        assert_eq!(visit_of(&h), None, "{what}: dropped");
+        assert!(strip_words(&h).contains("changed:"), "{what}");
+        h.feed(&[Key::Advance(800)]);
+        h.press("Ctrl+Shift+L");
+        assert_eq!(visit_of(&h), Some(fid(ASK_NUMBERED)), "{what}");
+        assert_eq!(note_of(&h), Some(visit::RENAMED_NOTE), "{what}");
+        // The note stays while the visit is open; the next visit has none.
+        h.press("Esc");
+        h.press("Ctrl+Shift+L");
+        assert_eq!(note_of(&h), None, "{what}: a second visit");
+        // No rename: no note.
+        let mut h = strip_two_asks(in_terminal);
+        h.press("Ctrl+Shift+L");
+        assert_eq!(note_of(&h), None, "{what}: no rename");
+    }
+    // Another key ended `changed` before the look: the person saw the new name.
+    let mut h = strip_two_asks(false);
+    h.feed(&[Key::Advance(3_000)]);
+    answered_elsewhere(&mut h, ASK_YES_NO);
+    h.feed(&[Key::Advance(800)]);
+    h.press("Alt+B Ctrl+Shift+L");
+    assert_eq!(visit_of(&h), Some(fid(ASK_NUMBERED)));
+    assert_eq!(note_of(&h), None);
+}
+
+/// §8.3 "Keys": `Ctrl+Shift+L` in the short pane shows the same item as a full pane, still
+/// a visit, with what was typed there; `Esc` still goes back to the terminal. A key that
+/// changes the stage under the short pane closes it; the way back still ends in the
+/// terminal.
+#[test]
+fn the_short_pane_becomes_the_full_pane_and_closes_with_the_stage() {
+    let mut h = short_visit(true);
+    let back = h.fx.state.stage_vm.back.len();
+    h.press("Ctrl+Shift+L");
+    h.feed(&[repeat("Ctrl+Shift+L")]);
+    assert_eq!(inset_of(&h), None);
+    assert_eq!(visit_of(&h), Some(fid(ASK_YES_NO)), "still a visit");
+    assert_eq!(stage_panes(&h), [ObjectRef::Session(fid(ASK_YES_NO))]);
+    assert_eq!(h.fx.state.stage_vm.back.len(), back, "no new step");
+    assert!(matches!(h.kscope(), KScope::Visit(_)));
+    h.press("y Enter");
+    assert_eq!(answers(&h).len(), 1, "the same path");
+    h.press("Esc");
+    assert_eq!(h.term_focus(), Some(&fid(MOVING)));
+    assert_eq!(stage_panes(&h), [ObjectRef::Session(fid(MOVING))]);
+
+    // The view-model: the terminal pane with `open below` and no action row; the short
+    // pane has the item's keys, six terminal lines and the card.
+    let h = short_visit(true);
+    let now = h.now_ms / 1000;
+    let Some(StageScreen::Pane(p)) =
+        h.read(|st, ctx| neil_ui::stage::pane::screen(st, ctx, 1440.0, now))
+    else {
+        panic!("no pane");
+    };
+    assert_eq!(p.object, ObjectRef::Session(fid(MOVING)));
+    assert!(p.actions.chips.is_empty(), "the visit has the keys");
+    let s = p.strip.as_ref().expect("the strip");
+    assert!(
+        s.label()
+            .contains("open below · the terminal keeps running")
+    );
+    let caps: Vec<_> = s.chips.iter().flat_map(|c| c.chords.clone()).collect();
+    assert_eq!(caps, [kchord("Esc")], "Esc back to the terminal");
+    let i = p.inset.as_ref().expect("the short pane");
+    assert_eq!(i.object, ObjectRef::Session(fid(ASK_YES_NO)));
+    let v = i.visit.as_ref().expect("a visit");
+    assert_eq!((v.place, v.height_px), (Place::Short, 320));
+    assert!(i.strip.is_none() && i.right_px == 0);
+    use neil_ui::stage::pane::Block;
+    assert!(
+        i.blocks
+            .iter()
+            .any(|b| matches!(b.block, Block::Decision(_))),
+        "{:?}",
+        i.blocks
+    );
+    for b in &i.blocks {
+        match &b.block {
+            Block::Decision(_) => {}
+            Block::Terminal(l) => assert!(l.len() <= visit::SHORT_LINES),
+            other => panic!("not in the short pane: {other:?}"),
+        }
+    }
+    let acts: Vec<_> = i.actions.chips.iter().map(|c| c.action).collect();
+    assert!(acts.contains(&"answer_select"), "{acts:?}");
+
+    // A lens chord: the lens takes the stage, the short pane is gone; `Esc` `Esc` ends in
+    // the terminal.
+    let mut h = short_visit(true);
+    h.press("Alt+S");
+    assert_eq!(h.fx.state.stage_vm.kind, StageKind::Lens);
+    assert_eq!(inset_of(&h), None);
+    h.press("Esc");
+    assert_eq!(stage_panes(&h), [ObjectRef::Session(fid(MOVING))]);
+    assert_eq!(
+        h.term_focus(),
+        None,
+        "I11: one step back had no terminal focus"
+    );
+    h.press("Esc");
+    assert_eq!(h.term_focus(), Some(&fid(MOVING)));
+    // A click in the terminal behind the short pane is `Esc`.
+    let mut h = short_visit(true);
+    let back = h.fx.state.stage_vm.back.len();
+    h.feed(&[Key::Click(Click::Terminal)]);
+    assert_eq!(inset_of(&h), None);
+    assert_eq!(h.term_focus(), Some(&fid(MOVING)));
+    assert_eq!(h.fx.state.stage_vm.back.len(), back - 1);
+}
+
+/// §8.3 "After … a housekeeping act": nothing advances. The pane stays with the notice,
+/// `Ctrl+Z` takes the act back there, and `Esc` goes back to the terminal.
+#[test]
+fn a_housekeeping_act_in_a_visit_advances_nothing() {
+    for short in [true, false] {
+        let mut h = strip_two_asks(true);
+        if short {
+            term_at(&mut h, MOVING, false, 30);
+        }
+        h.press("Ctrl+Shift+L");
+        let shown = stage_shown(&h);
+        h.press("Shift+Down");
+        assert_eq!(overlay_cmds(&h).len(), 1, "{:?}", h.cmds);
+        assert_eq!(stage_shown(&h), shown, "short {short}: the stage moved");
+        assert_eq!(visit_of(&h), Some(fid(ASK_YES_NO)), "short {short}");
+        assert_eq!(h.fx.state.stage_vm.hold_until, None);
+        h.press("Ctrl+Z");
+        assert_eq!(overlay_cmds(&h).len(), 2, "the snooze is taken back");
+        assert_eq!(visit_of(&h), Some(fid(ASK_YES_NO)), "short {short}");
+        assert_eq!(stage_shown(&h), shown, "short {short}");
+        h.press("Esc");
+        assert_eq!(h.term_focus(), Some(&fid(MOVING)), "short {short}");
     }
 }

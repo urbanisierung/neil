@@ -452,6 +452,10 @@ fn mode_word(st: &UiState, stage: &StageKind, now: i64) -> String {
         | Mode::Inbox
         | Mode::AnuPreview { .. }
         | Mode::MoveTo { .. } => match stage {
+            // §2: the keys go to the visit.
+            _ if st.view == ViewId::Sessions && crate::stage::visit::has_keys(st) => {
+                "Answer".into()
+            }
             StageKind::Triage => "Triage".into(),
             StageKind::Clear => clear_word(st, now).into(),
             StageKind::Focus => "Focus".into(),

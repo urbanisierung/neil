@@ -39,21 +39,11 @@ pub const GAPS: &[(&str, &str, &str)] = &[
         "13",
         "terminal pane of the stage and the PR pane (14.3): approve while a PTY has the keys, `Esc` back into it",
     ),
-    (
-        "S5",
-        "12",
-        "the strip: an ask arriving in terminal focus (`Ctrl+Shift+L`, `Esc` back)",
-    ),
     ("S9", "14", "the new-session dialog on the stage (`Ctrl+K`)"),
     (
         "S15",
         "14",
         "1024x768 frame: the facts of the item beside the card need the renderer",
-    ),
-    (
-        "S23",
-        "12",
-        "the strip and visits: a cloud ask arriving in a hosted shell (`Ctrl+Shift+L`, `Enter`, `Esc`)",
     ),
 ];
 
@@ -1197,6 +1187,146 @@ fn shift_enter_in_the_find_field_opens_the_row_beside() {
 }
 
 // ---------------------------------------------------------------------------------------
+// S5, S23: visits from terminal focus (§8.3)
+// ---------------------------------------------------------------------------------------
+
+/// A Focus stage on hosted session `host` with the keyboard in its terminal (`Alt+Enter`):
+/// the agent's, or an empty shell tab's (`shell`). The other sessions of the fixture wait
+/// in the queue, so the strip names the oldest. `short`: the window read the terminal on
+/// its main screen with the cursor at row 30 of 40, so a visit is the short pane; else
+/// nothing was read and it is a full pane.
+fn typing_in(fx: Fixture, host: &SessionId, shell: bool, short: bool) -> Run {
+    use neil_ui::stage::{Pane, StageKind};
+    let mut r = Run::new(fx);
+    // The stage is a Focus stage as a session opened from a lens makes it.
+    let vm = &mut r.fx.state.stage_vm;
+    vm.kind = StageKind::Focus;
+    vm.panes = vec![Pane::new(
+        ObjectRef::Session(host.clone()),
+        StageKind::Focus,
+    )];
+    vm.focus = 0;
+    vm.back.clear();
+    if shell {
+        let v = r.fx.views[r.index[host]].clone();
+        let _ = neil_ui::shells::open(&mut r.fx.state, &v, String::new());
+        let tab = r.fx.state.shells.selected(host);
+        assert!(matches!(tab, neil_ui::shells::TermTab::Shell(_)));
+        r.fx.state.stage_vm.panes[0].tab = tab;
+    }
+    r.keys_free("alt+enter");
+    assert!(
+        matches!(&r.st().mode, Mode::Terminal { id } if id == host),
+        "Alt+Enter gives the terminal the keyboard: {:?}",
+        r.st().mode
+    );
+    if short {
+        let at = neil_vt::CursorPlace {
+            alt_screen: Some(false),
+            cursor_row: 30,
+            rows: 40,
+        };
+        r.fx.state.stage_vm.term_place = Some((host.clone(), at));
+    }
+    assert!(r.cmds.iter().all(|c| !matches!(c, Cmd::Answer { .. })));
+    r
+}
+
+/// A hosted session of F or F2 that works and asks nothing.
+fn hosted_moving(f2: bool) -> usize {
+    let p = pool(f2);
+    (p.meta.iter())
+        .position(|m| !m.watched && m.kind == SessionKind::Moving && m.ask.is_none())
+        .expect("a hosted working session")
+}
+
+/// S5: a question arrives while the person types in a terminal. `Ctrl+Shift+L` `y` `Enter`
+/// `Esc` = 4.5, in the short pane and in a full pane: the answer is delivered to the ask's
+/// session through its guard, nothing advances, and the person types in the same terminal
+/// again. The visit asks for no grid (I14).
+#[test]
+fn s5_answer_a_new_question_in_terminal_focus() {
+    let moving = hosted_moving(false);
+    let host = pool(false).views[moving].facts.id.clone();
+    for short in [true, false] {
+        let fx = part(false, &[moving, ASK_YES_NO]);
+        let mut r = typing_in(fx, &host, false, short);
+        let grid = r.st().stage_vm.grid_ask.clone();
+        let from = r.keys("ctrl+shift+l");
+        assert!(r.since(from).is_empty());
+        let visit = r.st().stage_vm.visit().map(|p| p.object.clone());
+        assert_eq!(visit, Some(ObjectRef::Session(fid(ASK_YES_NO))));
+        assert_eq!(r.st().stage_vm.inset.is_some(), short);
+        assert_eq!(stage::line::line_of(r.st()).mode, "Answer");
+        r.keys("y enter");
+        assert_eq!(sent(&r), [Answer::Yes.bytes()]);
+        assert_eq!(answered_ids(&r), [fid(ASK_YES_NO)]);
+        r.deliver(&fid(ASK_YES_NO));
+        // Nothing advanced: the visit stays on the answered item, and no hold runs.
+        assert_eq!(r.on_stage(), Some(fid(ASK_YES_NO)));
+        assert_eq!(r.st().stage_vm.hold_until, None);
+        r.keys("esc");
+        assert!(
+            matches!(&r.st().mode, Mode::Terminal { id } if *id == host),
+            "typing in the same terminal again: {:?}",
+            r.st().mode
+        );
+        assert_eq!(r.on_stage(), Some(host.clone()));
+        assert!(r.st().stage_vm.visit().is_none());
+        assert_eq!(r.st().stage_vm.grid_ask, grid, "a visit resizes no PTY");
+        assert_eq!(r.answers().len(), 1);
+        r.cost.is(4.5, "S5");
+    }
+}
+
+/// S23 (F2): a cloud ask arrives while the person types in a hosted shell. `Ctrl+Shift+L`
+/// `Enter` `Esc` = 3.5: the page opens, the item is opened (set aside, on the `Ctrl+Z`
+/// list), nothing advances, and after the focus comes back `Esc` (never held) puts the
+/// keyboard into the same shell again. The app never gives it by itself (I11).
+#[test]
+fn s23_hand_off_in_a_hosted_shell() {
+    let moving = hosted_moving(true);
+    let host = pool(true).views[moving].facts.id.clone();
+    let away = pool(true).views[ASK_AWAY].facts.id.clone();
+    for short in [true, false] {
+        let fx = part(true, &[moving, ASK_AWAY]);
+        let mut r = typing_in(fx, &host, true, short);
+        r.keys("ctrl+shift+l");
+        let visit = r.st().stage_vm.visit().map(|p| p.object.clone());
+        assert_eq!(visit, Some(ObjectRef::Session(away.clone())));
+        assert_eq!(r.st().stage_vm.inset.is_some(), short);
+        assert_eq!(r.opens(), 0);
+        let from = r.keys("enter");
+        assert!(
+            matches!(r.since(from), [Cmd::OpenClaude { .. }]),
+            "{:?}",
+            r.since(from)
+        );
+        assert!(r.st().stage.opened.contains_key(&away), "shown as opened");
+        assert!(matches!(
+            r.st().stage_vm.notice,
+            Some(stage::Notice::Opened { .. })
+        ));
+        // Nothing advanced, and the visit did not close by itself.
+        assert_eq!(r.on_stage(), Some(away.clone()));
+        assert!(matches!(r.st().mode, Mode::Normal));
+        // Back from the browser: the focus gain holds text keys and `Enter`, not `Esc`.
+        r.event(Input::FocusGain);
+        assert!(matches!(r.st().mode, Mode::Normal), "I11");
+        r.keys("esc");
+        assert!(
+            matches!(&r.st().mode, Mode::Terminal { id } if *id == host),
+            "typing in the same shell again: {:?}",
+            r.st().mode
+        );
+        assert_eq!(r.on_stage(), Some(host.clone()));
+        assert_eq!(r.opens(), 1);
+        assert!(r.answers().is_empty());
+        r.cost.is(3.5, "S23");
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // The gaps: screens that do not exist yet
 // ---------------------------------------------------------------------------------------
 
@@ -1268,12 +1398,6 @@ fn s4_the_lens_part_approves_a_ready_pr_with_a_confirm() {
 }
 
 gap!(
-    s5_answer_a_new_question_in_terminal_focus,
-    "S5",
-    "12",
-    "the strip; counts 4.5"
-);
-gap!(
     s9_new_session_dialog,
     "S9",
     "14",
@@ -1284,12 +1408,6 @@ gap!(
     "S15",
     "14",
     "1024x768 frame needs the renderer; counts 2"
-);
-gap!(
-    s23_hand_off_in_a_hosted_shell,
-    "S23",
-    "12",
-    "strip and visits; counts 3.5"
 );
 
 /// The table is the list of the ignored scenarios above: one row each, no scenario twice.
