@@ -479,6 +479,89 @@ const SEEDS: &[Seed] = &[
             ],
         },
     },
+    // Title row (§9.3): "Bump dependencies" in acme/web is the live session above plus these
+    // two quiet, unseen ones with counters, so one title row of three.
+    Seed {
+        key: "deps-2",
+        profile: "personal",
+        cloud: None,
+        parent: None,
+        repo: "acme/web",
+        title: "Bump dependencies (2)",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_quiet",
+            light: Light::Grey,
+            status: SessionStatus::Exited,
+            age: 90_000,
+            events: &[
+                (90_000, "session.spawned", none),
+                (86_400, "vt.activity", none),
+            ],
+        },
+    },
+    Seed {
+        key: "deps-3",
+        profile: "personal",
+        cloud: None,
+        parent: None,
+        repo: "acme/web",
+        title: "Bump dependencies [3]",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_quiet",
+            light: Light::Grey,
+            status: SessionStatus::Exited,
+            age: 90_000,
+            events: &[
+                (90_000, "session.spawned", none),
+                (86_400, "vt.activity", none),
+            ],
+        },
+    },
+    // Seen fold (§9.3): quiet, looked at after their last change; see `seen-1`/`seen-2` below.
+    Seed {
+        key: "seen-1",
+        profile: "work",
+        cloud: None,
+        parent: None,
+        repo: "acme/api",
+        title: "Tidy the CI cache",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_quiet",
+            light: Light::Grey,
+            status: SessionStatus::Exited,
+            age: 172_800,
+            events: &[
+                (172_800, "session.spawned", none),
+                (172_000, "vt.activity", none),
+            ],
+        },
+    },
+    Seed {
+        key: "seen-2",
+        profile: "personal",
+        cloud: None,
+        parent: None,
+        repo: "acme/web",
+        title: "Cache the avatar route",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "cloud_quiet",
+            light: Light::Grey,
+            status: SessionStatus::Exited,
+            age: 172_800,
+            events: &[
+                (172_800, "session.spawned", none),
+                (172_000, "vt.activity", none),
+            ],
+        },
+    },
 ];
 
 /// `NEIL_DEMO_BRIEF=1`: "Fix the import paths" also carries the claude.ai recap (RECAP block).
@@ -1191,6 +1274,8 @@ pub async fn run() -> Result<ExitCode> {
         let needs = if n <= 63 { 3 } else { 3 + (n - 63) / 8 };
         let (stuck, ready, moving) = (n * 2 / 63, n * 5 / 63, n * 8 / 63);
         // Titles are verb x object pairs, unique up to 72 sessions and never a seed title.
+        // From 72 on, the same base title comes back with a counter (`(2)`, `[3]`, ...): the
+        // title key drops both forms, so each base title is one title row (§9.3).
         const VERBS: [&str; 9] = [
             "Add", "Fix", "Speed up", "Clean up", "Document", "Test", "Refactor", "Harden",
             "Profile",
@@ -1210,10 +1295,14 @@ pub async fn run() -> Result<ExitCode> {
             let t = format!("{} {}", VERBS[i % 9], OBJECTS[(i % 9 + i / 9) % 8]);
             match i / 72 {
                 0 => t,
+                k if k % 3 == 2 => format!("{t} [{}]", k + 1),
                 k => format!("{t} ({})", k + 1),
             }
         };
         const REPOS: [&str; 5] = ["acme/api", "acme/web", "acme/infra", "acme/docs", "scratch"];
+        // One base title lives in one repository (its counters are not split across repos),
+        // so the same-title sessions of a repository make title rows at 2,000 sessions.
+        let repo_of = |i: usize| REPOS[(i % 72) % REPOS.len()];
         let mut seen = Vec::new();
         for i in 0..n {
             // (state, light, status, newest event age in s, event kind)
@@ -1269,7 +1358,7 @@ pub async fn run() -> Result<ExitCode> {
             let id = SessionId::new();
             // Two quiet sessions in four carry the discovery marker or a "seen" time.
             let adopted = quiet && i % 4 == 1;
-            let repo = REPOS[i % REPOS.len()];
+            let repo = repo_of(i);
             w.db.insert_session(&SessionRow {
                 id: id.clone(),
                 parent_id: None,
@@ -1311,6 +1400,14 @@ pub async fn run() -> Result<ExitCode> {
         }
         w.db.set_last_seen(&seen)?;
     }
+    // Seen fold (§9.3): the two quiet sessions the person has looked at since their last
+    // change fold ("1 quiet · seen"). Seeded rows carry `updated_at = now`, so "seen" is a
+    // little later than now. The "Bump dependencies" sessions stay unseen and show as rows.
+    let seen: Vec<(SessionId, i64)> = ["seen-1", "seen-2"]
+        .iter()
+        .filter_map(|k| ids.get(k).map(|id| (id.clone(), now + 60)))
+        .collect();
+    w.db.set_last_seen(&seen)?;
     // Two user groups (through the real verb) and a day of usage per session, so the rail
     // shows state bars and sparklines. Usage counts are LLM tokens from transcripts.
     for (title, keys) in [
