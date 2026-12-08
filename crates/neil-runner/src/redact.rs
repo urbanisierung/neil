@@ -17,10 +17,15 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         p(r"github_pat_[A-Za-z0-9_]{10,}", MASK),
         p(r"\bgh[pousr]_[A-Za-z0-9]{10,}", MASK),
         p(r"\b(?:xox[baprse]|xapp)-[A-Za-z0-9-]{6,}", MASK),
+        // Slack browser session: `xoxc` token and `xoxd` cookie (URL-encoded).
+        p(r"\bxox[cd]-[A-Za-z0-9%+/=_.-]{6,}", MASK),
+        p(r"\bya29\.[A-Za-z0-9_-]{20,}", MASK),
+        p(r"\bhf_[A-Za-z0-9]{20,}", MASK),
+        p(r"\bSG\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}", MASK),
         p(r"\bnpm_[A-Za-z0-9]{36}\b", MASK),
         p(r"\bglpat-[A-Za-z0-9_-]{20,}", MASK),
         p(r"\bAIza[0-9A-Za-z_-]{35}", MASK),
-        p(r"\b[sr]k_live_[A-Za-z0-9]{10,}", MASK),
+        p(r"\b[spr]k_live_[A-Za-z0-9]{10,}", MASK),
         // JWT: three base64url parts, the first two start like `{"`.
         p(
             r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
@@ -44,19 +49,29 @@ static PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
             "${1}[REDACTED]@",
         ),
         p(
-            r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*["']?)(?:\[REDACTED\]|[^\s"'&,;}\]]+)"#,
+            r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|private[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*["']?)(?:\[REDACTED\]|[^\s"'&,;}\]]+)"#,
             "${1}[REDACTED]",
         ),
         // A quoted value with spaces: the rule above masked its first word, so take the rest
         // up to the closing quote (keeps the quotes, JSON stays well-formed).
         p(
-            r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*["'])\[REDACTED\][^"'\n]+(["'])"#,
+            r#"(?i)([A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|private[_-]?key)[A-Za-z0-9_-]*"?\s*[=:]\s*["'])\[REDACTED\][^"'\n]+(["'])"#,
             "${1}[REDACTED]${2}",
+        ),
+        // `Cookie:` / `Set-Cookie:` header or `cookie=`: the rest of the line is the value.
+        p(
+            r#"(?i)((?:^|[\s"'{,])(?:set-)?cookie["']?[ \t]*[=:][ \t]*["']?)[^\r\n"']+"#,
+            "${1}[REDACTED]",
+        ),
+        // `session=…`, `sessionid=…`, `session_key=…`, `sid=…`.
+        p(
+            r#"(?i)(\b(?:[a-z0-9_-]*session(?:[_-]?(?:id|key|token|cookie))?|sid)["']?[ \t]*=[ \t]*["']?)[^\s"'&,;}\]]+"#,
+            "${1}[REDACTED]",
         ),
         // A secret-like flag with its value after a space: `--token abc`, `--api-key "a b"`.
         // A value that starts with `-` is the next flag, so `--token-stdin --json` is left alone.
         p(
-            r#"(?i)((?:^|\s)--?[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)[A-Za-z0-9_-]*[ \t]+)(?:"[^"]*"|'[^']*'|[^\s"'-][^\s"']*)"#,
+            r#"(?i)((?:^|\s)--?[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key|private[_-]?key)[A-Za-z0-9_-]*[ \t]+)(?:"[^"]*"|'[^']*'|[^\s"'-][^\s"']*)"#,
             "${1}[REDACTED]",
         ),
     ]
@@ -76,7 +91,8 @@ static PRIVATE: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
 });
 
 static SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)token|secret|password|passwd|api[_-]?key").expect("static regex")
+    Regex::new(r"(?i)token|secret|password|passwd|api[_-]?key|private[_-]?key")
+        .expect("static regex")
 });
 
 /// Shortest value [`register_secret`] keeps: shorter ones would mask ordinary words.
@@ -157,6 +173,26 @@ impl Redactor {
         out
     }
 
+    /// [`Redactor::redact`] for terminal screen text, where the terminal hard-wraps a long
+    /// token over rows. Rows that look wrapped (a full-width row ending in token characters,
+    /// the next starting with one) are joined before matching. When the joined text hides
+    /// something the row-wise pass missed, the joined, masked text is returned (rows lost,
+    /// nothing leaked); otherwise the row-wise result.
+    pub fn redact_screen(&self, s: &str) -> String {
+        let rowwise = self.redact(s);
+        let joined = join_wrapped(s);
+        if joined == s {
+            return rowwise;
+        }
+        let masked = self.redact(&joined);
+        let squash = |t: &str| t.split_whitespace().collect::<String>();
+        if squash(&masked) == squash(&rowwise) {
+            rowwise
+        } else {
+            masked
+        }
+    }
+
     /// [`Redactor::redact`] plus e-mail addresses and URL credentials: for free text of the
     /// user's that is stored (a prompt snippet), not only logged.
     pub fn redact_private(&self, s: &str) -> String {
@@ -205,6 +241,38 @@ impl Redactor {
             _ => {}
         }
     }
+}
+
+/// Shortest row end that can be the first half of a wrapped token.
+const MIN_WRAP_RUN: usize = 16;
+
+fn token_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "_-.+/=%~:".contains(c)
+}
+
+/// Removes the line break after a row that is as wide as the widest row, ends in a run of
+/// at least [`MIN_WRAP_RUN`] token characters, when the next row starts with a token character.
+fn join_wrapped(s: &str) -> String {
+    let rows: Vec<&str> = s.split('\n').collect();
+    let width = rows
+        .iter()
+        .map(|r| r.trim_end_matches('\r').chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut out = String::with_capacity(s.len());
+    for (i, row) in rows.iter().enumerate() {
+        out.push_str(row);
+        let Some(next) = rows.get(i + 1) else { break };
+        let r = row.trim_end_matches('\r');
+        let run = r.chars().rev().take_while(|c| token_char(*c)).count();
+        let wrapped = r.chars().count() == width
+            && run >= MIN_WRAP_RUN.min(width)
+            && next.chars().next().is_some_and(token_char);
+        if !wrapped {
+            out.push('\n');
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -300,7 +368,7 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static FLAG: LazyLock<Regex> = LazyLock::new(|| {
     command_re(
-        r"(?i)(?P<pre>(?:^|\s)--?[A-Za-z0-9_-]*(?:token|secret|pass|pwd|pw|auth|credentials?|api[_-]?key|private[_-]?key|access[_-]?key)[A-Za-z0-9_-]*(?P<sep>=|[ \t]+))(?P<val>WORD)",
+        r"(?i)(?P<pre>(?:^|\s)--?[A-Za-z0-9_-]*(?:token|secret|pass|pwd|pw|auth|credentials?|api[_-]?key|private[_-]?key|private[_-]?key|access[_-]?key)[A-Za-z0-9_-]*(?P<sep>=|[ \t]+))(?P<val>WORD)",
     )
 });
 /// Programs that take `-p<password>` (attached): only on their lines, so `mkdir -pv` or

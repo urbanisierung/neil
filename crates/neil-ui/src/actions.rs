@@ -43,6 +43,14 @@ pub enum Cmd {
         id: SessionId,
         edit: OverlayEdit,
     },
+    /// Pin, mute or snooze of a queue item that is no session (stage-spec §12.3, task
+    /// 14.5): the reducer already wrote the store (`stage::item_overlay`). The shell
+    /// stores it off the UI thread (the stage state file) and makes the queue again.
+    /// Housekeeping: never from a typed word (§14.1).
+    ItemOverlay {
+        key: crate::stage::queue::ItemKey,
+        edit: crate::stage::item_overlay::ItemEdit,
+    },
     /// Edit the user groups of the rail (create, rename, fold, move, delete, assign).
     Group(neil_orchestrator::GroupEdit),
     OpenPr(PrLink),
@@ -178,6 +186,9 @@ pub enum Cmd {
     /// One audit event of the hand-off (`local_request.*`: lengths only, no text). The window
     /// writes it off the UI thread.
     Record(neil_core::NewEvent),
+    /// The decision on a change Claude made to the config (stage layout, `stage::other_pane`).
+    /// The shell does what classic's bar does: keep, discard (its Undo) or ask again.
+    Config(crate::stage::other_pane::ConfigEdit),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),

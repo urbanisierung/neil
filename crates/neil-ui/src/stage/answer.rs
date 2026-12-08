@@ -59,6 +59,11 @@ pub enum CardNote {
     /// §11: the cancel window was ended by `Esc`, or by a surface that took its keys
     /// ([`super::send_delay`]). Nothing left.
     Cancelled,
+    /// §17 row 16: `Shift+A` on a pull request that fails the gate; the reason is the
+    /// pane's ([`super::pr_pane::PrView::refused`]). Nothing was sent.
+    ApproveRefused,
+    /// `Shift+M` on a pull request that fails the gate of auto-merge.
+    AutoMergeRefused,
 }
 
 /// A layer that takes the keyboard (§9): while one is open, no key answers (I1). Phase 5
@@ -330,6 +335,14 @@ pub(super) fn on_pane(
         // T1: the only key that accepts a confirm.
         return commit::accept(st, ctx);
     }
+    // §6.3: the keys of a pull request pane (approve, auto-merge, the diff, paging, open).
+    if let Some(out) = super::pr_pane::key(st, action, k) {
+        return out;
+    }
+    // §6.1: the keys of a run, a config change and a Neil item.
+    if let Some(out) = super::other_pane::key(st, action, k, ctx) {
+        return out;
+    }
     let Some(p) = st.stage_vm.pane_mut() else {
         return vec![];
     };
@@ -364,7 +377,8 @@ pub(super) fn on_pane(
         return vec![];
     }
     let (Some(kind), Some(id)) = (kind, session) else {
-        return vec![];
+        // §12.3 "Any queue item": snooze, pin, mute of an item that is no session.
+        return super::item_overlay::on_stage(st, action, ctx);
     };
     if is(&act::FACTS_COLUMN) && ((ctx.guard)(&id).is_some() || st.shells.has(&id)) {
         // The pane of a terminal changed its width by the person's key (§8, I14).
@@ -709,6 +723,8 @@ pub fn card(st: &UiState, ctx: &ReduceCtx) -> Option<Card> {
             CardNote::NotSent => Card::NotSent,
             CardNote::AnsweredElsewhere => Card::AnsweredElsewhere,
             CardNote::Cancelled => Card::Cancelled,
+            // A pull request pane draws its own refused card; no session card here.
+            CardNote::ApproveRefused | CardNote::AutoMergeRefused => return None,
         });
     }
     let key = ask_key(id);

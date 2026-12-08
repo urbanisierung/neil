@@ -407,6 +407,17 @@ pub(crate) fn run_result(
         error,
         summary,
         sessions,
+        steps: (steps.iter())
+            .map(|s| neil_ui::updates::RunStep {
+                id: s
+                    .step_id
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(60)
+                    .collect(),
+                status: s.status.clone(),
+            })
+            .collect(),
     }
 }
 

@@ -168,6 +168,7 @@ profile = "work"               # required: the profile every scheduled run uses
 start = "2027-01-04T07:00"     # optional window, wall clock in `timezone`:
 end = "2027-06-30"             #   first run at/after start, none at/after end
 enabled = true                 # default true; `neil wf schedule disable` overrides
+host = "laptop"                # machine name; recommended when a step has where = "cloud"
 jitter = "2m"                  # random delay in [0, jitter), at most 1h
 missed = "run-once"            # skip (default) | run-once
 overlap = "queue"              # skip (default) | queue
@@ -193,6 +194,10 @@ run are stored in sqlite (`wf_schedule`), so they survive a restart; edits to
 * **jitter** — the delay is fixed per (workflow, slot), so every neil process agrees.
   Keep it smaller than the gap between runs; a slot whose delayed start passes the next
   slot absorbs it.
+* **host** — names the machine that fires the schedule. A scheduled workflow with a
+  `where = "cloud"` step warns without it (it still runs, with no host delay). Each host gets a fixed 0–90 s start delay
+  (from its name), so two machines that share the file do not start the same cloud session
+  at the same second. It adds to `jitter`.
 * **missed** — a run is *missed* when its time passed more than 2 minutes ago without a
   run (neil was closed or the machine slept). `skip`: log it and wait for the next slot.
   `run-once`: one catch-up run now, however many slots were missed.

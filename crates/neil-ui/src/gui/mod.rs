@@ -26,6 +26,8 @@ mod slack_thread;
 mod stage;
 mod stage_clear;
 mod stage_hosted;
+mod stage_other;
+mod stage_pr;
 mod stage_watched;
 mod stage_wide;
 mod table;
@@ -404,6 +406,15 @@ pub type DiaryFn = dyn Fn(crate::views::diary::DiaryCmd) -> Result<String, Strin
 /// there is none (a toast line).
 pub type PrTaskFn = dyn Fn(crate::views::prs::TaskKind, String, u64) -> ActFuture + Send + Sync;
 
+/// (repository, PR number) → what the stage's pull-request pane shows of it (stage-spec
+/// §6.3), or the short reason it could not be read (§17 row 17). Read-only `gh`; runs on
+/// `GuiHandle::rt`, never on the UI thread.
+pub type PrDetailFn = dyn Fn(String, u64) -> PrDetailFuture + Send + Sync;
+/// See [`PrDetailFn`].
+pub type PrDetailFuture = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<neil_core::pr_detail::PrDetail, String>> + Send>,
+>;
+
 /// A confirmed PRs-view write (approve, auto-merge) → one toast line (ok, or the reasons).
 pub type PrWriteFn = dyn Fn(crate::views::prs::PrWrite) -> ActFuture + Send + Sync;
 
@@ -422,6 +433,10 @@ pub struct HubHooks {
     pub pr_task: Arc<PrTaskFn>,
     /// Approve / enable auto-merge after the user's confirm. Runs on `GuiHandle::rt`.
     pub pr_write: Arc<PrWriteFn>,
+    /// Reads one pull request for the stage's pull-request pane (description, files with
+    /// their diff, checks, discussion, commits). Read-only; runs on `GuiHandle::rt`. `None`:
+    /// the pane says it could not read it.
+    pub pr_detail: Option<Arc<PrDetailFn>>,
     /// The local request of a waiting cloud session (`profile`, claude.ai id, state key):
     /// one transcript read per state, cached by the app. Blocking: called off the UI thread.
     pub local_request: Option<Arc<LocalRequestFn>>,

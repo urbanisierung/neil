@@ -56,19 +56,7 @@ pub const MAX_LINE: usize = 4096;
 /// hyphen, Arabic letter mark, zero-width and direction marks, bidi embeddings / overrides /
 /// isolates, word joiner and invisible operators, BOM / zero-width no-break space, tags.
 fn is_format_char(c: char) -> bool {
-    matches!(
-        c,
-        '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{202A}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{E0000}'..='\u{E007F}'
-    )
+    neil_core::text::is_invisible(c)
 }
 
 /// Free-text line → bytes: no control or invisible format characters, ≤ 4 KiB, single

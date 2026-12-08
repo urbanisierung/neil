@@ -194,6 +194,26 @@ impl Hub {
         })
     }
 
+    /// What the stage's pull-request pane shows of one pull request (stage-spec §6.3): the
+    /// description, the files with their diff, the checks, the discussion and the commits,
+    /// by read-only `gh` shapes (`neil_github::pr_detail`; gh holds the login, Neil reads no
+    /// token), cleaned and redacted. Runs on the runtime, never on the UI thread. The demo
+    /// has no `gh`: made-up detail, the same on every start.
+    pub fn pr_detail(&self, repo: String, number: u64) -> neil_ui::gui::PrDetailFuture {
+        let ctx = self.ctx.clone();
+        if ctx.config_home.is_some() {
+            return Box::pin(
+                async move { Ok(neil_ui::stage::pr_pane::demo_detail(&repo, number)) },
+            );
+        }
+        Box::pin(async move {
+            let repo = repo
+                .parse::<neil_core::RepoSlug>()
+                .map_err(|_| "Not a repository name".to_string())?;
+            neil_github::pr_detail::load(&ctx.runner, &neil_core::PrRef { repo, number }).await
+        })
+    }
+
     /// The confirmed writes of the PRs view (`Cmd::ApprovePrs` / `Cmd::AutoMergePr`): only
     /// from the confirm dialog, never from a schedule. Each PR is pinned to the head the
     /// user saw; the runner's compare-and-set writer reads it again and verifies after.
@@ -250,30 +270,15 @@ impl Hub {
                     (all, parts.join("; "))
                 }
                 PrWrite::AutoMerge(t) => {
-                    use neil_github::{GhAction, permits_repo};
-                    use neil_runner::{
-                        Precondition, Shape, Verify, WriteOp, WriteOutcome, shape::CommitSha,
-                    };
+                    use neil_runner::WriteOutcome;
                     let a = target(&t)?;
                     let id = format!("{}#{}", a.pr.repo, a.pr.number);
                     let Some(repo) = ctx.cfg.repos.iter().find(|r| r.slug == a.pr.repo) else {
                         return Err(format!("Skipped {id}: repository not configured"));
                     };
-                    if !permits_repo(repo, GhAction::EnableAutoMerge) {
-                        return Err(format!("Skipped {id}: policy does not allow auto-merge"));
-                    }
-                    let head = CommitSha::new(&a.head)
-                        .map_err(|_| format!("Skipped {id}: no valid head commit"))?;
-                    let op = WriteOp {
-                        name: "pr:auto_merge".into(),
-                        shape: Shape::GhPrAutoMerge {
-                            repo: a.pr.repo.clone(),
-                            number: a.pr.number,
-                            head,
-                        },
-                        verify: Verify::GhPrAutoMergeEnabled,
-                        expect: Precondition::AutoMergeOff,
-                    };
+                    // Policy, head pin and the approved-and-green gate (SA-10) in one place.
+                    let op = neil_github::auto_merge_op(repo, &a.pr, &a.head, "pr:auto_merge")
+                        .map_err(|why| format!("Skipped {id}: {why}"))?;
                     match ctx.runner.write(op, &history).await {
                         WriteOutcome::Verified => (true, format!("Auto-merge on for {id}")),
                         WriteOutcome::Failed { reason } => {
@@ -308,7 +313,8 @@ impl Hub {
         detail: Option<Arc<neil_ui::gui::ListsFn>>,
     ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s, k, d, p, rec, art, pw, wf) = (
+        let (l, s, k, d, p, rec, art, pw, pd, wf) = (
+            hub.clone(),
             hub.clone(),
             hub.clone(),
             hub.clone(),
@@ -328,6 +334,7 @@ impl Hub {
             diary: Arc::new(move |c| d.diary(c)),
             pr_task: Arc::new(move |kind, repo, n| p.pr_task(kind, repo, n)),
             pr_write: Arc::new(move |w| pw.pr_write(w)),
+            pr_detail: Some(Arc::new(move |repo, n| pd.pr_detail(repo, n))),
             local_request,
             search: Some(crate::search_corpus::hook(
                 hub.ctx.db.clone(),

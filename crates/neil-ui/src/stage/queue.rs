@@ -38,13 +38,22 @@
 //! - **Pinned**: "in the same class" is the class of the rank rule: Neil items, and all
 //!   others. A pinned ask ranks before every unpinned item that is not a Neil item.
 //! - **Non-session kinds** (Neil item, pull request, run, config change) come from outside
-//!   as [`ExtItem`]. The app feeds none before phase 14, so every count is of what the
-//!   queue holds.
-//! - `AskKind::RunLocally` cannot be derived from a `SessionView` today: not produced yet.
+//!   as [`ExtItem`]. Pull requests are fed from the loaded `pr_watch` rows
+//!   (`stage::pr_items`, phase 14.2); runs, config changes and Neil items from the state
+//!   (`stage::other_items`, phase 14.4); every count is of what the queue holds. Their
+//!   pin, mute and snooze are Neil's own (`stage::item_overlay`, task 14.5): a snoozed or
+//!   muted one is not given to [`build`], so it is in no item and in no count (a session
+//!   that is out is counted as quiet; these kinds have no count but the queue's).
+//! - `AskKind::RunLocally` is not a `SessionView` fact: [`of`] marks an ask whose session has an
+//!   unskipped request in `cloud_loop.found` (task 14.6).
 use crate::{
     model::UiState,
     rail::{Bucket, Fact, Facts},
-    stage::reach::{self, Answer, Reach, ReachMap},
+    stage::{
+        other_items::Why,
+        pr_items::PrWhy,
+        reach::{self, Answer, Reach, ReachMap},
+    },
 };
 use neil_board::SessionView;
 use neil_core::{Light, SessionId};
@@ -129,6 +138,11 @@ pub struct QueueItem {
     pub title: String,
     /// "owner/name", or empty.
     pub repo: String,
+    /// For a pull request: why it waits (`stage::pr_items`); `None` when not known.
+    pub pr: Option<PrWhy>,
+    /// For a run, a config change and a Neil item: why it waits (`stage::other_items`);
+    /// `None` when not known.
+    pub why: Option<Why>,
 }
 
 impl QueueItem {
@@ -396,16 +410,19 @@ pub fn why_here(i: &QueueItem, now: i64) -> String {
 }
 
 /// The `what it needs` of a row: a session's reason from the fixed list ([`Reason`], never
-/// the question; I10), else a fixed word of the kind. `f`: the rail's fact of the session.
+/// the question; I10), else a fixed word of the kind; a pull request says which of the three
+/// of §3 it is (`ready to approve`, `to review`, `yours, ready to merge`); a run, a config
+/// change and a Neil item say their reason (`other_items::Why`). `f`: the rail's fact of
+/// the session.
 pub fn needs_words(i: &QueueItem, f: Option<&Fact>, now: i64) -> String {
     match (i.kind, f) {
         (ItemKind::Ask | ItemKind::Stuck, Some(f)) => reason(f, i.ask, None).words(i.watched, now),
         (ItemKind::Ask, None) => "asks a question".into(),
         (ItemKind::Stuck, None) => "stuck".into(),
-        (ItemKind::Pr, _) => "review and approve".into(),
-        (ItemKind::Run, _) => "failed or wants review".into(),
-        (ItemKind::Config, _) => "config change by Claude".into(),
-        (ItemKind::Neil, _) => "needs you in Neil".into(),
+        (ItemKind::Pr, _) => i.pr.map_or("review and approve", PrWhy::words).into(),
+        (ItemKind::Run, _) => i.why.map_or("failed or wants review", Why::words).into(),
+        (ItemKind::Config, _) => i.why.map_or("config change by Claude", Why::words).into(),
+        (ItemKind::Neil, _) => i.why.map_or("needs you in Neil", Why::words).into(),
     }
 }
 
@@ -425,6 +442,8 @@ pub fn handled_word(act: crate::stage::ActKind) -> String {
         ActKind::Archived => "archived".into(),
         ActKind::Noted => "noted".into(),
         ActKind::Started => "started".into(),
+        ActKind::Kept => "kept".into(),
+        ActKind::Discarded => "discarded".into(),
     }
 }
 
@@ -460,7 +479,8 @@ pub fn handled_note(st: &UiState, h: &crate::stage::HandledAct, zone: i32) -> St
         ActKind::Pinned => by_undo("stays pinned", "stays pinned"),
         ActKind::Muted => by_undo("back when its state changes", "back when its state changes"),
         ActKind::Archived => by_undo("in Archived", "in Archived"),
-        ActKind::Noted | ActKind::Started => "Enter opens it".into(),
+        ActKind::Noted | ActKind::Started | ActKind::Discarded => "Enter opens it".into(),
+        ActKind::Kept => by_undo("kept as it is", "kept as it is"),
     }
 }
 
@@ -476,6 +496,10 @@ pub struct ExtItem {
     pub profile: String,
     pub title: String,
     pub repo: String,
+    /// For a pull request: to approve, to review, or mine and ready (`stage::pr_items`).
+    pub pr: Option<PrWhy>,
+    /// For a run, a config change and a Neil item: the reason (`stage::other_items`).
+    pub why: Option<Why>,
 }
 
 /// Everything the queue is computed from.
@@ -580,6 +604,14 @@ pub struct StageData {
     pub stale_days: Option<u32>,
     /// Neil items, pull requests, runs and config changes (fed from phase 14 on).
     pub extra: Vec<ExtItem>,
+    /// Pin, mute and snooze of the items of `extra` (`stage::item_overlay`, task 14.5):
+    /// the queue takes `extra` through it ([`of`]).
+    pub items: crate::stage::item_overlay::ItemOverlays,
+    /// What the shell told of the config (`stage::other_items`): a restart is needed, a
+    /// change by Claude waits.
+    pub told: crate::stage::other_items::Told,
+    /// The diff of the change by Claude the shell read off the UI thread (`stage::other_pane`).
+    pub config_diff: Option<crate::stage::other_pane::DiffRead>,
     /// Written by [`refresh`] only when the value changed.
     pub queue: Arc<Queue>,
     /// The all-clear stage was in front of the person (§17): the queue was empty after a
@@ -833,6 +865,8 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
             watched: r.watched(),
             title: crate::rail::clean_title(&v.title),
             repo: v.facts.repo.clone().unwrap_or_default(),
+            pr: None,
+            why: None,
         });
     }
     for e in input.extra.iter().filter(|e| !e.kind.session()) {
@@ -861,6 +895,8 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
             watched: false,
             title: e.title.clone(),
             repo: e.repo.clone(),
+            pr: e.pr.filter(|_| e.kind == ItemKind::Pr),
+            why: e.why.filter(|w| w.kind() == e.kind),
         });
     }
     (items, shown, all, tally)
@@ -920,21 +956,43 @@ pub fn build(input: &QueueInput) -> Queue {
 }
 
 /// The queue of the state: `st.rail`, `st.attach_unavailable` and `st.stage` with the views
-/// of the same board read.
+/// of the same board read. The outside items are taken through their overlay
+/// (`stage::item_overlay::shown`): a snoozed or muted one is out, a pinned one is pinned.
 pub fn of(st: &UiState, views: &[SessionView], now: i64) -> Queue {
     let reach = reach::reach_all(views, &st.attach_unavailable);
-    build(&QueueInput {
+    let extra = crate::stage::item_overlay::shown(st, now);
+    let mut q = build(&QueueInput {
         views,
         rail: &st.rail,
         reach: &reach,
-        extra: &st.stage.extra,
+        extra: &extra,
         opened: &st.stage.opened,
         skipped: &st.stage.skipped,
         profile: st.stage.profile.as_deref(),
         here_only: st.stage.here_only,
         stuck_after: st.stage.stuck_after_secs(),
         now,
-    })
+    });
+    mark_run_locally(st, &mut q);
+    q
+}
+
+/// An ask whose session has a run-locally request the person has not skipped is a
+/// run-locally ask (§6.1; `stage::commit::request`). The request is read off the UI thread
+/// into `cloud_loop.found`, so the kind is a state fact, not a `SessionView` one; the item's
+/// place and count are unchanged, only its reason and object kind.
+fn mark_run_locally(st: &UiState, q: &mut Queue) {
+    if st.cloud_loop.found.is_empty() {
+        return;
+    }
+    for i in q.items.iter_mut().filter(|i| i.kind == ItemKind::Ask) {
+        let Ok(id) = i.key.id.parse::<SessionId>() else {
+            continue;
+        };
+        if crate::stage::commit::request(st, &id).is_some() {
+            i.ask = Some(AskKind::RunLocally);
+        }
+    }
 }
 
 /// Recomputes the queue after a data change and writes it only when the value changed.
@@ -944,6 +1002,9 @@ pub fn refresh(st: &mut UiState, views: &[SessionView], now: i64) -> bool {
     let view = |id: &SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
     crate::stage::handoff::settle(st, &view, now);
     crate::stage::commit::attach_settle(st);
+    if let Some(items) = crate::stage::item_overlay::settled(st, now) {
+        st.stage.items = items;
+    }
     let q = of(st, views, now);
     let changed = *st.stage.queue != q;
     if changed {

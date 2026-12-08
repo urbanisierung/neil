@@ -77,6 +77,23 @@ fn recogniser_accepts_only_the_known_shapes() {
     }
 }
 
+/// Compiled once per test binary, not once per proptest case.
+fn compiled() -> &'static Vec<(Rules, Vec<String>)> {
+    static C: std::sync::OnceLock<Vec<(Rules, Vec<String>)>> = std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        configs()
+            .into_iter()
+            .map(|c| {
+                let names = effective_states(&c)
+                    .iter()
+                    .map(|s| s.name.clone())
+                    .collect();
+                (Rules::compile(&c).unwrap(), names)
+            })
+            .collect()
+    })
+}
+
 proptest! {
     #[test]
     fn prefiltered_equals_unfiltered(
@@ -84,9 +101,7 @@ proptest! {
         unread in 0u32..6,
     ) {
         let states = ["working", "needs_me", "cloud_done", "a", "unknown"];
-        for c in configs() {
-            let r = Rules::compile(&c).unwrap();
-            let names: Vec<_> = effective_states(&c).iter().map(|s| s.name.clone()).collect();
+        for (r, names) in compiled() {
             let mut f = facts("working", Light::Green, 5);
             f.unread = unread;
             let mut cur = "unknown".to_string();

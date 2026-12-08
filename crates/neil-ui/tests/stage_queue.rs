@@ -8,7 +8,7 @@ use neil_ui::{
     stage::{
         queue::{
             AskKind, Counts, ExtItem, ItemKey, ItemKind, OPENED_SECS, Queue, QueueInput,
-            STUCK_AFTER_SECS, build, counts, prefetch_next, refresh,
+            STUCK_AFTER_SECS, build, counts, of, prefetch_next, refresh,
         },
         reach::reach_all,
     },
@@ -171,6 +171,8 @@ fn ext(kind: ItemKind, id: &str, wait: i64) -> ExtItem {
         profile: "default".into(),
         title: id.into(),
         repo: String::new(),
+        pr: None,
+        why: None,
     }
 }
 
@@ -786,4 +788,663 @@ fn no_item_starves() {
         let q = w.queue();
         assert_eq!(q.items[0].key, target, "seed {seed}");
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Pull requests from `pr_watch` (PLAN 14.2)
+// ---------------------------------------------------------------------------------------
+
+fn watched_pr(n: u64, mine: bool, ready: bool) -> neil_ui::views::prs::Watched {
+    neil_ui::views::prs::Watched {
+        repo: "acme/api".into(),
+        number: n,
+        title: format!("Demo pull request {n}"),
+        author: if mine { "me" } else { "ada" }.into(),
+        mine,
+        ready,
+        reasons: if ready {
+            vec![]
+        } else {
+            vec!["checks failing".into()]
+        },
+        head_sha: format!("{n:040x}"),
+        url: String::new(),
+        label: "team".into(),
+    }
+}
+
+/// Two to approve, one to review, one of mine ready, one of mine not ready (no item).
+fn pr_watch_data() -> neil_ui::views::prs::Data {
+    neil_ui::views::prs::Data {
+        watched: vec![
+            watched_pr(301, false, true),
+            watched_pr(302, true, true),
+            watched_pr(303, false, false),
+            watched_pr(304, false, true),
+            watched_pr(305, true, false),
+        ],
+        policies: vec![neil_ui::views::prs::RepoPolicy {
+            repo: "acme/api".into(),
+            approve_allowed: true,
+            auto_merge_allowed: true,
+        }],
+        now: NOW - 3 * 3600,
+        ..Default::default()
+    }
+}
+
+/// §3, §3.1 (I16), §5, §9.2: the watched pull requests are queue items of the kind `PR`,
+/// in every count, on the Line, with their words; the fixture's own items stay.
+#[test]
+fn pull_requests_of_pr_watch_are_queue_items_in_every_count() {
+    use neil_ui::stage::{
+        line::line_vm,
+        pr_items::{self, PrWhy},
+        queue::{ItemFilter, needs_words, why_here},
+    };
+    for (name, mut fx) in [("F", fixture_f()), ("F2", fixture_f2())] {
+        let before = (*fx.state.stage.queue).clone();
+        fx.state.layout = neil_ui::model::LayoutKind::Stage;
+        fx.state.hub.data.prs = pr_watch_data();
+        // The fixture's hand-made pull requests are replaced by the fed ones; its runs
+        // and config changes stay.
+        assert!(pr_items::feed(&mut fx.state), "{name}");
+        assert!(refresh(&mut fx.state, &fx.views, fx.now), "{name}");
+        assert!(!pr_items::feed(&mut fx.state), "{name}: fed once");
+        assert!(!refresh(&mut fx.state, &fx.views, fx.now), "{name}");
+        let q = (*fx.state.stage.queue).clone();
+        relations(&q);
+        assert_eq!(q.counts.prs, 4, "{name}");
+        assert_eq!(
+            (
+                q.counts.runs,
+                q.counts.config,
+                q.counts.asks,
+                q.counts.stuck
+            ),
+            (
+                before.counts.runs,
+                before.counts.config,
+                before.counts.asks,
+                before.counts.stuck
+            ),
+            "{name}: the other kinds stay"
+        );
+        assert_eq!(
+            q.counts.total,
+            before.counts.total - before.counts.prs + 4,
+            "{name}"
+        );
+        assert_eq!(q.counts.sessions, before.counts.sessions, "{name}");
+        // The one count function says the same (I16).
+        let reach = reach_all(&fx.views, &fx.state.attach_unavailable);
+        let one = counts(&QueueInput {
+            views: &fx.views,
+            rail: &fx.state.rail,
+            reach: &reach,
+            extra: &fx.state.stage.extra,
+            opened: &fx.state.stage.opened,
+            skipped: &fx.state.stage.skipped,
+            profile: None,
+            here_only: false,
+            stuck_after: fx.state.stage.stuck_after_secs(),
+            now: fx.now,
+        });
+        assert_eq!(one, q.counts, "{name}");
+
+        let prs: Vec<_> = (q.items.iter())
+            .filter(|i| i.kind == ItemKind::Pr)
+            .collect();
+        let why = |n: u64| {
+            let id = format!("acme/api#{n}");
+            prs.iter().find(|i| i.key.id == id).and_then(|i| i.pr)
+        };
+        assert_eq!(
+            [why(301), why(302), why(303), why(304), why(305)],
+            [
+                Some(PrWhy::Approve),
+                Some(PrWhy::MergeMine),
+                Some(PrWhy::Review),
+                Some(PrWhy::Approve),
+                None
+            ],
+            "{name}"
+        );
+        for i in &prs {
+            // Every kind that is no session can be acted on in Neil (§3 `here`).
+            assert!(i.here && !i.watched && !i.wait_at_least && i.ask.is_none());
+            assert_eq!(i.key, ItemKey::new(ItemKind::Pr, i.key.id.as_str()));
+            assert_eq!(
+                neil_ui::stage::ObjectRef::of_item(&i.key),
+                Some(neil_ui::stage::ObjectRef::Pr(i.key.id.clone()))
+            );
+            assert_eq!(why_here(i, fx.now), "PR, waited 3h, weight 1×", "{name}");
+            assert_eq!(
+                needs_words(i, None, fx.now),
+                i.pr.unwrap().words(),
+                "{name}"
+            );
+        }
+        let words: BTreeSet<String> = prs.iter().map(|i| needs_words(i, None, fx.now)).collect();
+        let want = ["ready to approve", "to review", "yours, ready to merge"];
+        assert_eq!(words, want.iter().map(|w| w.to_string()).collect());
+
+        // The Line (§5): the boxed `PR` with the count of the one count function.
+        let vm = line_vm(&fx.state, None, None);
+        let seg = (vm.kinds.iter())
+            .find(|k| k.kind == ItemKind::Pr)
+            .expect("the Line has the PR segment");
+        assert_eq!((seg.text(true), seg.boxed()), ("PR 4".to_string(), true));
+        assert_eq!(vm.total, q.counts.total, "{name}");
+
+        // The filter words `pr` and `prs` of the Queue lens keep exactly them (§9.2).
+        for word in ["pr", "prs", "PRs"] {
+            let f = ItemFilter::of(word);
+            assert_eq!(q.items.iter().filter(|i| f.keeps(i)).count(), 4, "{word}");
+            assert!(
+                q.items
+                    .iter()
+                    .filter(|i| f.keeps(i))
+                    .all(|i| i.kind == ItemKind::Pr)
+            );
+        }
+        // `here` keeps them: they are acted on in Neil.
+        let here = ItemFilter::of("prs here");
+        assert_eq!(q.items.iter().filter(|i| here.keeps(i)).count(), 4);
+
+        // The profile filter of another profile hides them and counts them hidden.
+        fx.state.stage.profile = Some("nobody".into());
+        refresh(&mut fx.state, &fx.views, fx.now);
+        let q = &fx.state.stage.queue;
+        relations(q);
+        assert_eq!((q.counts.prs, q.all.prs), (0, 4), "{name}");
+    }
+}
+
+/// A pull request without its reason (fed by hand, as before 14.2) keeps the plain words.
+#[test]
+fn a_pull_request_without_a_reason_has_the_plain_words() {
+    let mut w = World::empty();
+    w.extra.push(ext(ItemKind::Pr, "acme/api#1", 3600));
+    // A reason on another kind is not taken.
+    let mut run = ext(ItemKind::Run, "nightly", 3600);
+    run.pr = Some(neil_ui::stage::pr_items::PrWhy::Approve);
+    w.extra.push(run);
+    let q = w.queue();
+    assert!(q.items.iter().all(|i| i.pr.is_none()));
+    let pr = q.items.iter().find(|i| i.kind == ItemKind::Pr).unwrap();
+    assert_eq!(
+        neil_ui::stage::queue::needs_words(pr, None, NOW),
+        "review and approve"
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Workflow runs, config changes and Neil items (PLAN 14.4; `stage::other_items`)
+// ---------------------------------------------------------------------------------------
+
+/// The sources of the other kinds on a state: two finished runs that wait (one failed,
+/// one dry run) and one that does not, a config change by Claude, and two Neil items
+/// (a restart is needed, sessions can be resumed).
+fn other_sources(st: &mut neil_ui::UiState, now: i64) {
+    use neil_ui::updates::RunResult;
+    let run = |id: &str, wf: &str, status: &str, ago: i64| RunResult {
+        id: id.into(),
+        workflow: wf.into(),
+        status: status.into(),
+        started: now - ago - 30,
+        ended: Some(now - ago),
+        ..Default::default()
+    };
+    st.layout = neil_ui::model::LayoutKind::Stage;
+    st.hub.data.feed.runs = vec![
+        run("run-3", "weekly-metrics", "ok", 600),
+        run("run-2", "release-notes", "failed", 3 * 3600),
+        run("run-1", "plan-migration", "dry-run", 4 * 3600),
+    ];
+    st.stage.told.config = Some(now - 1200);
+    st.stage.told.restart = Some(now - 600);
+    st.resumable = vec![("s-left".parse().unwrap(), "Left over".into())];
+}
+
+#[test]
+fn runs_config_changes_and_neil_items_are_queue_items_in_every_count() {
+    use neil_ui::stage::{
+        ObjectRef,
+        line::line_vm,
+        other_items::{self, NeilWhy, RunWhy, Why},
+        queue::{ItemFilter, needs_words, why_here},
+    };
+    for (name, mut fx) in [("F", fixture_f()), ("F2", fixture_f2())] {
+        let before = (*fx.state.stage.queue).clone();
+        let now = fx.now;
+        other_sources(&mut fx.state, now);
+        // The fixture's hand-made runs and config change are replaced by the fed ones;
+        // its pull requests stay.
+        assert!(other_items::feed(&mut fx.state, now), "{name}");
+        assert!(refresh(&mut fx.state, &fx.views, now), "{name}");
+        assert!(!other_items::feed(&mut fx.state, now + 60), "{name}: once");
+        assert!(!refresh(&mut fx.state, &fx.views, now), "{name}");
+        let q = (*fx.state.stage.queue).clone();
+        relations(&q);
+        let c = q.counts;
+        assert_eq!((c.neil, c.runs, c.config), (2, 2, 1), "{name}");
+        assert_eq!(
+            (c.prs, c.asks, c.stuck, c.sessions),
+            (
+                before.counts.prs,
+                before.counts.asks,
+                before.counts.stuck,
+                before.counts.sessions
+            ),
+            "{name}: the other kinds stay"
+        );
+        assert_eq!(
+            c.total,
+            c.neil + c.asks + c.stuck + c.prs + c.runs + c.config,
+            "{name}: §3.1"
+        );
+        assert_eq!(c.total, q.items.len(), "{name}");
+        assert_eq!(other_items::others_wait(&q), c.total - 2, "{name}");
+
+        // Neil items are first, by age, whatever waits behind them (class 0, §3): the
+        // resume item was found by this feed (now), the restart is 10 min old.
+        let ids: Vec<&str> = q.items[..2].iter().map(|i| i.key.id.as_str()).collect();
+        assert_eq!(ids, ["restart", "resume"], "{name}");
+        assert!(q.items[2..].iter().all(|i| i.kind != ItemKind::Neil));
+        assert!(
+            q.items[2].rank(now) > q.items[0].rank(now),
+            "{name}: not by weight"
+        );
+        // §17 row 9: the head of each of two Neil items.
+        let heads: Vec<_> = (0..3)
+            .map(|i| other_items::neil_position(&q.items, i))
+            .collect();
+        assert_eq!(
+            heads,
+            [
+                Some("1 of 2 Neil items".to_string()),
+                Some("2 of 2 Neil items".to_string()),
+                None
+            ],
+            "{name}"
+        );
+
+        let of = |kind: ItemKind, id: &str| {
+            let key = ItemKey::new(kind, id);
+            (q.items.iter().find(|i| i.key == key)).unwrap_or_else(|| panic!("{name}: {id}"))
+        };
+        let rows = [
+            (
+                of(ItemKind::Neil, "restart"),
+                Why::Neil(NeilWhy::Restart),
+                "restart to apply the config",
+                "Neil, waited 10m, first",
+                ObjectRef::NeilItem("restart".into()),
+            ),
+            (
+                of(ItemKind::Neil, "resume"),
+                Why::Neil(NeilWhy::Resume),
+                "sessions to resume",
+                "Neil, waited 0s, first",
+                ObjectRef::NeilItem("resume".into()),
+            ),
+            (
+                of(ItemKind::Run, "run-2"),
+                Why::Run(RunWhy::Failed),
+                "failed",
+                "run, waited 3h, weight 1×",
+                ObjectRef::Run("run-2".into()),
+            ),
+            (
+                of(ItemKind::Run, "run-1"),
+                Why::Run(RunWhy::Review),
+                "dry run to review",
+                "run, waited 4h, weight 1×",
+                ObjectRef::Run("run-1".into()),
+            ),
+            (
+                of(ItemKind::Config, other_items::CONFIG_ID),
+                Why::Config,
+                "keep or discard",
+                "config, waited 20m, weight 1×",
+                ObjectRef::ConfigChange("config".into()),
+            ),
+        ];
+        for (i, why, needs, here, object) in rows {
+            assert_eq!(i.why, Some(why), "{name}");
+            assert_eq!(needs_words(i, None, now), needs, "{name}");
+            assert_eq!(why_here(i, now), here, "{name}");
+            assert_eq!(ObjectRef::of_item(&i.key), Some(object), "{name}");
+            // Every kind that is no session is acted on in Neil; none is an ask (no
+            // answer key has anything to act on, §6 rule 3).
+            assert!(i.here && !i.watched && !i.wait_at_least && i.ask.is_none());
+            assert!(i.pr.is_none() && i.repo.is_empty());
+        }
+
+        // The Line (§5): `Neil 2` first, then asks and stuck, then boxed PR, run, config.
+        let vm = line_vm(&fx.state, None, None);
+        let segs: Vec<(ItemKind, String, bool, bool)> = (vm.kinds.iter())
+            .map(|k| (k.kind, k.text(true), k.boxed(), k.dim))
+            .collect();
+        assert_eq!(segs[0], (ItemKind::Neil, "Neil 2".into(), false, false));
+        let kinds: Vec<ItemKind> = segs.iter().map(|s| s.0).collect();
+        use ItemKind::*;
+        assert_eq!(kinds, [Neil, Ask, Stuck, Pr, Run, Config], "{name}");
+        assert_eq!(segs[4], (Run, "run 2".into(), true, false), "{name}");
+        assert_eq!(segs[5], (Config, "config 1".into(), true, false), "{name}");
+        assert_eq!(vm.total, c.total, "{name}");
+        let printed: usize = vm.kinds.iter().map(|k| k.n).sum();
+        assert_eq!(printed, c.total, "{name}: the printed kinds add up (I16)");
+        // `next` names a Neil item first, by its fixed title.
+        assert_eq!(vm.next[0].title, "Restart to apply the config");
+
+        // The filter words of the Queue lens (§9.2) keep exactly the kind.
+        for (word, kind, n) in [
+            ("run", Run, 2),
+            ("runs", Run, 2),
+            ("config", Config, 1),
+            ("neil", Neil, 2),
+            ("Neil", Neil, 2),
+        ] {
+            let f = ItemFilter::of(word);
+            let kept: Vec<_> = q.items.iter().filter(|i| f.keeps(i)).collect();
+            assert_eq!(kept.len(), n, "{name}: {word}");
+            assert!(kept.iter().all(|i| i.kind == kind), "{name}: {word}");
+            // `here` keeps every one of them.
+            let f = ItemFilter::of(&format!("{word} here"));
+            assert_eq!(q.items.iter().filter(|i| f.keeps(i)).count(), n, "{word}");
+        }
+        let f = ItemFilter::of("runs neil");
+        assert_eq!(q.items.iter().filter(|i| f.keeps(i)).count(), 4, "{name}");
+
+        // The `here` filter of the queue keeps every kind that is no session (§3).
+        fx.state.stage.here_only = true;
+        refresh(&mut fx.state, &fx.views, now);
+        let h = fx.state.stage.queue.clone();
+        relations(&h);
+        assert_eq!(
+            (h.counts.neil, h.counts.runs, h.counts.config, h.counts.prs),
+            (2, 2, 1, c.prs),
+            "{name}"
+        );
+        assert_eq!(h.items[0].key, ItemKey::new(Neil, "restart"), "{name}");
+        fx.state.stage.here_only = false;
+
+        // The sources empty again: the items are gone, a zero run and config stay on
+        // the Line, dim; no Neil segment at all.
+        fx.state.hub.data.feed.runs.clear();
+        fx.state.stage.told = Default::default();
+        fx.state.resumable.clear();
+        assert!(other_items::feed(&mut fx.state, now), "{name}");
+        refresh(&mut fx.state, &fx.views, now);
+        let c = fx.state.stage.queue.counts;
+        assert_eq!((c.neil, c.runs, c.config), (0, 0, 0), "{name}");
+        let vm = line_vm(&fx.state, None, None);
+        let segs: Vec<(ItemKind, String, bool, bool)> = (vm.kinds.iter())
+            .map(|k| (k.kind, k.text(true), k.boxed(), k.dim))
+            .collect();
+        assert!(segs.iter().all(|s| s.0 != Neil), "{name}");
+        assert!(segs.contains(&(Run, "run 0".into(), true, true)), "{name}");
+        assert!(
+            segs.contains(&(Config, "config 0".into(), true, true)),
+            "{name}"
+        );
+    }
+}
+
+/// §3: a Neil item is class 0. It is first however long anything else waited and
+/// whatever is pinned; two of them are in the order of their age.
+#[test]
+fn fed_neil_items_rank_first_by_age_regardless_of_weight() {
+    use neil_ui::stage::other_items;
+    let mut fx = fixture_f();
+    let now = fx.now;
+    fx.state.layout = neil_ui::model::LayoutKind::Stage;
+    fx.state.safe_mode = Some(Default::default());
+    assert!(other_items::feed(&mut fx.state, now - 30));
+    // A later feed finds sessions to resume; the safe-mode item keeps its wait.
+    fx.state.resumable = vec![("s-left".parse().unwrap(), "Left over".into())];
+    assert!(other_items::feed(&mut fx.state, now - 10));
+    // An ask is pinned: it stays behind.
+    let pinned = fx.views[ASK_HERE].facts.id.clone();
+    fx.views[ASK_HERE].overlay.pinned = true;
+    let waits = fx.state.inbox_waits.clone();
+    fx.state.rail = std::sync::Arc::new(rail::facts(&fx.views, &waits, &BTreeMap::new(), now));
+    refresh(&mut fx.state, &fx.views, now);
+    let q = &fx.state.stage.queue;
+    relations(q);
+    let head: Vec<(ItemKind, &str, i64)> = (q.items[..3].iter())
+        .map(|i| (i.kind, i.key.id.as_str(), i.wait(now)))
+        .collect();
+    assert_eq!(
+        head,
+        [
+            (ItemKind::Neil, "safe-mode", 30),
+            (ItemKind::Neil, "resume", 10),
+            (ItemKind::Ask, pinned.as_str(), q.items[2].wait(now)),
+        ]
+    );
+    assert_eq!(
+        q.items[0].rank(now),
+        0,
+        "weight 0: the rank is not what puts it first"
+    );
+    assert!(q.items[3..].iter().all(|i| i.rank(now) > 0));
+    assert_eq!(q.counts.neil, 2);
+    // A Neil item the person moved on from (`Down`) goes to the end like every item.
+    let key = q.items[0].key.clone();
+    fx.state.stage.skipped.push(key.clone());
+    refresh(&mut fx.state, &fx.views, now);
+    let q = &fx.state.stage.queue;
+    assert_eq!(q.items.last().map(|i| &i.key), Some(&key));
+    assert_eq!(q.items[0].key.id, "resume");
+}
+
+/// An item fed by hand without its reason (as before 14.4) keeps the plain words, and a
+/// reason of another kind is not taken.
+#[test]
+fn a_run_without_a_reason_has_the_plain_words() {
+    use neil_ui::stage::{other_items::Why, queue::needs_words};
+    let mut w = World::empty();
+    w.extra.push(ext(ItemKind::Run, "nightly", 3600));
+    w.extra.push(ext(ItemKind::Neil, "restart", 60));
+    let mut config = ext(ItemKind::Config, "config-0", 60);
+    config.why = Some(Why::Neil(neil_ui::stage::other_items::NeilWhy::Limit));
+    w.extra.push(config);
+    let q = w.queue();
+    assert!(q.items.iter().all(|i| i.why.is_none()));
+    let words: Vec<String> = q.items.iter().map(|i| needs_words(i, None, NOW)).collect();
+    assert_eq!(
+        words,
+        [
+            "needs you in Neil",
+            "failed or wants review",
+            "config change by Claude"
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------------------
+// Pin, mute and snooze of the items that are no session (PLAN task 14.5)
+// ---------------------------------------------------------------------------------------
+
+/// §3 "Snoozed: out until its time. Muted: out until its state changes. Pinned items rank
+/// before unpinned ones in the same class", §3.1 (I16), for a pull request, a run, a
+/// config change and a Neil item. One that is out is in no item and in no count: these
+/// kinds are counted only as queue items, and no session count moves.
+#[test]
+fn outside_items_are_snoozed_muted_and_pinned_by_their_own_overlay() {
+    use neil_ui::stage::{
+        item_overlay::{self, ItemEdit, SNOOZE_SECS},
+        other_items, pr_items,
+    };
+    let mut fx = fixture_f();
+    let now = fx.now;
+    fx.state.hub.data.prs = pr_watch_data();
+    other_sources(&mut fx.state, now);
+    assert!(pr_items::feed(&mut fx.state));
+    assert!(other_items::feed(&mut fx.state, now));
+    assert!(refresh(&mut fx.state, &fx.views, now));
+    let full = (*fx.state.stage.queue).clone();
+    relations(&full);
+    assert_eq!(
+        (full.counts.prs, full.counts.runs, full.counts.config),
+        (4, 2, 1)
+    );
+    assert_eq!(full.counts.neil, 2);
+
+    let keys = [
+        ItemKey::new(ItemKind::Pr, "acme/api#301"),
+        ItemKey::new(ItemKind::Run, "run-2"),
+        ItemKey::new(ItemKind::Config, other_items::CONFIG_ID),
+        ItemKey::new(ItemKind::Neil, "resume"),
+    ];
+    let of_kind = |c: &Counts, k: ItemKind| match k {
+        ItemKind::Pr => c.prs,
+        ItemKind::Run => c.runs,
+        ItemKind::Config => c.config,
+        _ => c.neil,
+    };
+    let state = |st: &neil_ui::UiState, key: &ItemKey| {
+        let e = (st.stage.extra.iter()).find(|e| e.kind == key.kind && e.id == key.id);
+        item_overlay::state(st, e.expect("a fed item"))
+    };
+    // Out: one item less of its kind and in the total, with and without a filter; every
+    // other count is as it was.
+    let out = |q: &Queue, key: &ItemKey, what: &str| {
+        relations(q);
+        assert!(pos(q, key).is_none(), "{what}: {key:?}");
+        for (c, was) in [(&q.counts, &full.counts), (&q.all, &full.all)] {
+            assert_eq!(c.total, was.total - 1, "{what}: {key:?}");
+            assert_eq!(
+                of_kind(c, key.kind),
+                of_kind(was, key.kind) - 1,
+                "{what}: {key:?}"
+            );
+            assert_eq!(
+                (c.sessions, c.asks, c.stuck, c.quiet, c.opened, c.moving),
+                (
+                    was.sessions,
+                    was.asks,
+                    was.stuck,
+                    was.quiet,
+                    was.opened,
+                    was.moving
+                ),
+                "{what}: {key:?}: no session count moves"
+            );
+        }
+        assert_eq!(q.hidden, full.hidden, "{what}: out is not hidden");
+    };
+    for key in &keys {
+        assert!(pos(&full, key).is_some(), "{key:?} is fed");
+
+        // Snoozed: out until its time, then back at its place.
+        let until = now + SNOOZE_SECS;
+        let st = &mut fx.state;
+        assert!(st.stage.items.edit(key, ItemEdit::Snooze(Some(until)), now));
+        assert!(refresh(st, &fx.views, now));
+        out(&st.stage.queue.clone(), key, "snoozed");
+        assert!(
+            pos(&of(st, &fx.views, until - 1), key).is_none(),
+            "still out"
+        );
+        assert!(pos(&of(st, &fx.views, until), key).is_some(), "back");
+        // The board read at its time takes the snooze out of the store.
+        assert_eq!(item_overlay::settled(st, until - 1), None);
+        let left = item_overlay::settled(st, until).expect("the snooze ended");
+        assert!(left.is_empty());
+        st.stage.items = left;
+        assert!(refresh(st, &fx.views, now));
+        assert_eq!(*st.stage.queue, full);
+
+        // Muted: out while its state is the muted one, whatever the time.
+        let muted = state(st, key);
+        assert!(st.stage.items.edit(key, ItemEdit::Mute(Some(muted)), now));
+        assert!(refresh(st, &fx.views, now));
+        out(&st.stage.queue.clone(), key, "muted");
+        let later = of(st, &fx.views, now + 30 * 86_400);
+        assert!(pos(&later, key).is_none(), "a mute has no time");
+        // Its state changes: a push, another run of the workflow fails, Claude changes
+        // the config again, one session more can be resumed.
+        let was_extra = st.stage.extra.clone();
+        let was_prs = st.hub.data.prs.clone();
+        let was_runs = st.hub.data.feed.runs.clone();
+        let (was_told, was_resumable) = (st.stage.told, st.resumable.clone());
+        match key.kind {
+            ItemKind::Pr => st.hub.data.prs.watched[0].head_sha = "f".repeat(40),
+            ItemKind::Run => {
+                let mut r = st.hub.data.feed.runs[1].clone();
+                (r.id, r.ended) = ("run-9".into(), Some(now - 60));
+                st.hub.data.feed.runs.insert(0, r);
+            }
+            ItemKind::Config => st.stage.told.config = Some(now - 5),
+            _ => (st.resumable).push(("s-more".parse().unwrap(), "More".into())),
+        }
+        pr_items::feed(st);
+        other_items::feed(st, now);
+        assert!(refresh(st, &fx.views, now), "{key:?}: back");
+        let q = (*st.stage.queue).clone();
+        relations(&q);
+        assert_eq!(
+            (q.counts.total, of_kind(&q.counts, key.kind)),
+            (full.counts.total, of_kind(&full.counts, key.kind)),
+            "{key:?}: the mute ended with the state"
+        );
+        // A run that failed again is another item; the muted run gave way to it. Every
+        // other kind is back under its own key.
+        match key.kind {
+            ItemKind::Run => assert!(pos(&q, &ItemKey::new(ItemKind::Run, "run-9")).is_some()),
+            _ => {
+                assert!(pos(&q, key).is_some(), "{key:?}");
+                assert!(st.stage.items.is_empty(), "the mute that ended is gone");
+            }
+        }
+        // Back to the first state: the mute does not come back with it.
+        st.stage.items = Default::default();
+        st.stage.extra = was_extra;
+        st.hub.data.prs = was_prs;
+        st.hub.data.feed.runs = was_runs;
+        (st.stage.told, st.resumable) = (was_told, was_resumable);
+        refresh(st, &fx.views, now);
+        assert_eq!(*st.stage.queue, full, "{key:?}");
+
+        // Pinned: before every unpinned item of its class; no count moves.
+        assert!(st.stage.items.edit(key, ItemEdit::Pin(true), now));
+        assert!(refresh(st, &fx.views, now), "{key:?}: the order changed");
+        let q = (*st.stage.queue).clone();
+        relations(&q);
+        assert_eq!((q.counts, q.all), (full.counts, full.all), "{key:?}");
+        let at = pos(&q, key).expect("a pinned item is an item");
+        assert!(q.items[at].pinned);
+        match key.kind {
+            // Class 0: the first of the Neil items, though the other one is older.
+            ItemKind::Neil => {
+                assert_eq!(at, 0);
+                assert_eq!(pos(&full, key), Some(1), "unpinned it was the second");
+                assert_eq!(q.items[1].kind, ItemKind::Neil);
+            }
+            // The other class: after the Neil items, before every unpinned item.
+            _ => assert_eq!(at, full.counts.neil, "{key:?}"),
+        }
+        assert!(st.stage.items.edit(key, ItemEdit::Pin(false), now));
+        assert!(refresh(st, &fx.views, now));
+        assert_eq!(*st.stage.queue, full, "{key:?}");
+    }
+
+    // A pin and a snooze together: out for the hour, pinned when it is back.
+    let (st, key) = (&mut fx.state, &keys[0]);
+    st.stage.items.edit(key, ItemEdit::Pin(true), now);
+    (st.stage.items).edit(key, ItemEdit::Snooze(Some(now + 60)), now);
+    refresh(st, &fx.views, now);
+    out(&st.stage.queue.clone(), key, "pinned and snoozed");
+    st.stage.items = item_overlay::settled(st, now + 60).expect("the snooze ended");
+    assert!(
+        st.stage.items.get(key).is_some_and(|o| o.pinned),
+        "the pin stays"
+    );
+    refresh(st, &fx.views, now);
+    let q = st.stage.queue.clone();
+    assert_eq!(pos(&q, key), Some(full.counts.neil));
 }

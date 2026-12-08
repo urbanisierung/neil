@@ -1277,3 +1277,49 @@ fn schedule_rule_names_the_cron_or_the_interval() {
         "every 6h"
     );
 }
+
+// ---------------------------------------------------------------- host (multi-machine)
+
+fn cloud_wf(sched: &str) -> String {
+    format!(
+        "name = \"w\"\n{sched}\n[[step]]\nid = \"a\"\nkind = \"claude\"\nprompt = \"x\"\nwhere = \"cloud\"\n"
+    )
+}
+
+#[test]
+fn scheduled_cloud_step_without_host_warns_never_errors() {
+    for host in ["", "host = \" \"\n"] {
+        let src = cloud_wf(&format!("{GOOD}{host}"));
+        assert!(check(&src).is_empty(), "no hard error");
+        let wf = Workflow::parse(&src).unwrap();
+        assert!(Spec::compile(wf.schedule.as_ref().unwrap()).is_ok());
+        assert!(has(&neil_workflow::warnings(&wf), "host"));
+    }
+    let wf = Workflow::parse(&cloud_wf(&format!("{GOOD}host = \"laptop\"\n"))).unwrap();
+    assert!(check(&cloud_wf(&format!("{GOOD}host = \"laptop\"\n"))).is_empty());
+    assert!(neil_workflow::warnings(&wf).is_empty());
+    // Local-only or unscheduled: no warning.
+    assert!(neil_workflow::warnings(&Workflow::parse(&wf_src("", GOOD)).unwrap()).is_empty());
+    assert!(neil_workflow::warnings(&Workflow::parse(&cloud_wf("")).unwrap()).is_empty());
+}
+
+#[test]
+fn host_delay_is_deterministic_per_host_within_90s() {
+    let a = spec("every = \"1h\"\nhost = \"laptop\"");
+    let b = spec("every = \"1h\"\nhost = \"desktop\"");
+    let none = spec("every = \"1h\"");
+    let mut diff = 0;
+    for k in 1..=40i64 {
+        let slot = k * 3600;
+        let (fa, fb) = (a.fire_at("w", slot), b.fire_at("w", slot));
+        assert_eq!(fa, a.fire_at("w", slot));
+        assert!((slot..slot + 90).contains(&fa), "{fa}");
+        assert_eq!(fa - slot, a.fire_at("other", slot) - slot, "per host only");
+        diff += (fa != fb) as i32;
+        assert_eq!(none.fire_at("w", slot), slot, "no host, no delay");
+    }
+    assert!(diff > 0, "hosts must differ");
+    // Adds to jitter, stays deterministic.
+    let j = spec("every = \"1h\"\nhost = \"laptop\"\njitter = \"5m\"");
+    assert_eq!(j.fire_at("w", 3600), j.fire_at("w", 3600));
+}
