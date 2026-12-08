@@ -1215,13 +1215,8 @@ async fn start_ready(
     if let Ok(exe) = std::env::current_exe() {
         w.orchestrator.enable_hooks(&wire::data_dir(&w.cfg), exe);
     }
-    if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
-        neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
-    }
     let stop = CancellationToken::new();
     spawn_recover(&w, stop.clone());
-    // PATH from the cache this start (6.4): ask the login shell later, for the next start.
-    neil_core::local::spawn_login_path_refresh(Duration::from_secs(10));
     let mut status = wire::StartupStatus::ready(source);
     status.local_note = wire::local_note(paths);
     let (status_tx, status_rx) = tokio::sync::watch::channel(status);
@@ -1235,19 +1230,7 @@ async fn start_ready(
     retention::spawn(&w, stop.clone());
     #[cfg(feature = "gui")]
     spawn_data_watch(&w, wire::data_dir(&w.cfg), stop.clone());
-    #[cfg(feature = "web")]
-    {
-        let (w, stop) = (w.clone(), stop.clone());
-        tokio::spawn(async move {
-            if let Err(e) = web::serve(w, stop).await {
-                eprintln!("neil: web surface stopped: {e:#}");
-            }
-        });
-    }
     startup::span("watchers");
-    source::spawn_all(&w, stop.clone());
-    subscribe::spawn_all(&w, stop.clone());
-    startup::span("sources");
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     // Plugins run on their own threads; the orchestrator only ever try_sends to them.
     #[cfg(feature = "plugins")]
@@ -1261,8 +1244,8 @@ async fn start_ready(
         plugin::register_steps(h, &mut wf_kinds);
     }
     let wf = workflows::Live::new(&w, profile_name, wf_kinds)?;
-    wf.spawn_scheduler(stop.clone());
     startup::span("workflows");
+    spawn_deferred(&w, &wf, stop.clone());
     let r = Ready {
         _lock: lock,
         w,
@@ -1315,6 +1298,40 @@ async fn start_ready(
         }
     });
     Ok(r)
+}
+
+/// What the first frame does not need (PLAN 6.2) starts after it: the update check, the
+/// web surface, sources, subscriptions, the workflow scheduler and the login
+/// `PATH` refresh. Without a window it starts at once.
+fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: CancellationToken) {
+    if !(cfg!(feature = "gui") && gui_available()) {
+        startup::first_read();
+    }
+    let (w, wf) = (w.clone(), wf.clone());
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = stop.cancelled() => return,
+            _ = startup::after_first_frame() => {}
+        }
+        if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
+            neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
+        }
+        #[cfg(feature = "web")]
+        {
+            let (w, stop) = (w.clone(), stop.clone());
+            tokio::spawn(async move {
+                if let Err(e) = web::serve(w, stop).await {
+                    eprintln!("neil: web surface stopped: {e:#}");
+                }
+            });
+        }
+        source::spawn_all(&w, stop.clone());
+        subscribe::spawn_all(&w, stop.clone());
+        wf.spawn_scheduler(stop);
+        // PATH from the cache this start (6.4): ask the login shell later, for the next one.
+        neil_core::local::spawn_login_path_refresh(Duration::from_secs(10));
+        startup::span("deferred");
+    });
 }
 
 /// Start-up recovery off the frame path (PLAN 6.3): spawns wait on the orchestrator's gate
@@ -1409,7 +1426,13 @@ fn gui_handle(
         views: Arc::new(move || v.views()),
         build: Arc::new(move |s, f| b.board(s, f)),
         term: Arc::new(move |id, back| t.term(id, back)),
-        notices: Arc::new(move || n.notices()),
+        // The last thing the window reads for a frame: the first call opens the gate for
+        // the deferred start work (PLAN 6.2).
+        notices: Arc::new(move || {
+            let v = n.notices();
+            startup::first_read();
+            v
+        }),
         tools: Arc::new(tools::lines),
         workflows: {
             let wf = wf.clone();
