@@ -5805,11 +5805,40 @@ fn line_word(fx: &Fixture) -> String {
 const FRESH: i64 = 12;
 const OLD: i64 = 400;
 
+/// I6 (task 6.5): an item that arrives while the all-clear stage is in front of the person
+/// (a board refresh puts an item into the empty queue) takes the stage and starts the
+/// 0.8 s hold; the first start of the window does not (task 5.4).
+#[test]
+fn item_arriving_on_the_all_clear_stage_starts_the_hold() {
+    let arrive = |seen_clear: bool| {
+        let mut fx = hosted_asks();
+        let full = fx.state.stage.queue.clone();
+        fx.state.stage.queue = Default::default();
+        let mut h = Harness::new(Layout::Stage, fx);
+        if seen_clear {
+            h.feed(&[Key::Advance(0)]);
+            assert!(h.fx.state.stage_vm.panes.is_empty(), "the stage is clear");
+        }
+        h.fx.state.stage.queue = full;
+        h.feed(&[Key::Advance(100)]);
+        assert!(!h.fx.state.stage_vm.panes.is_empty(), "the stage took it");
+        h
+    };
+    let mut h = arrive(true);
+    assert!(h.fx.state.stage_vm.hold_until.is_some(), "the hold runs");
+    h.press("y Enter 1 Enter");
+    assert!(answers(&h).is_empty(), "an answer left inside the hold");
+    h.feed(&[Key::Advance(800)]);
+    assert_eq!(h.fx.state.stage_vm.hold_until, None);
+    // The first start has no hold.
+    let h = arrive(false);
+    assert_eq!(h.fx.state.stage_vm.hold_until, None);
+}
+
 /// I17: the all-clear needs all three: the queue is empty, no filter hides an item, and
 /// at least one source was checked. A filter that hides the queue says `Filtered`, and
 /// sources that are down say `Stale`; the Line's mode word is the same word.
 #[test]
-#[ignore = "red until task 6.5"]
 fn no_false_all_clear() {
     const { assert!(OLD > neil_ui::stage::line::STALE_SECS && FRESH < OLD) };
     let quiet = || part(false, &[MOVING, REVIEW, QUIET], (0, 0, 0));

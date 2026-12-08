@@ -578,8 +578,22 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     // answers the first item without a wait. So no hold starts here. Phase 6 (the
     // all-clear stage) has to start one when an item arrives on a stage that was empty
     // in front of the person.
+    //
+    // Reading (task 6.5): an item that arrives while the all-clear stage is in front of
+    // the person (a board refresh puts an item into the empty queue) is an app-driven
+    // change: the stage takes it and the hold of §11 starts (I6). The all-clear counts as
+    // seen only after a board read (`rail_now`), so the first start still has no hold.
     if !matches!(ev, Input::Click(Click::Row(_))) {
-        start(st);
+        let vm = &st.stage_vm;
+        let empty = vm.panes.is_empty() && st.stage.queue.items.is_empty() && st.rail_now > 0;
+        if empty {
+            st.stage.clear_seen = true;
+        }
+        let was_seen = st.stage.clear_seen;
+        if start(st) && was_seen {
+            st.stage.clear_seen = false;
+            app_changed(st, now_ms);
+        }
     }
     // A hold ends by the clock of the event, whatever the event is (`Tick` too).
     if st.stage_vm.hold_until.is_some_and(|t| now_ms >= t) {

@@ -1038,15 +1038,20 @@ fn mode_word_is_plain_capitalised() {
 
 #[test]
 fn a_stage_without_an_item_is_clear_filtered_or_stale() {
-    let st = state(&[session(
+    let mut st = state(&[session(
         "q1",
         "Quiet one",
         Light::Grey,
         "done",
         NOW - 90_000,
     )]);
+    // Nothing was checked yet: no all-clear (I17, task 6.5).
+    assert_eq!(line_vm(&st, None, None).mode, "Stale");
+    st.source_as_of.github = Some(NOW - 5);
     assert_eq!(line_vm(&st, None, None).mode, "Clear");
-    assert_eq!(line_vm(&state(&[]), None, None).mode, "Clear");
+    let mut none = state(&[]);
+    none.source_as_of.github = Some(NOW - 5);
+    assert_eq!(line_vm(&none, None, None).mode, "Clear");
     // Every source stale and nothing to show: Stale.
     let mut stale = state(&[]);
     stale.source_as_of = SourceAsOf {

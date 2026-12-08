@@ -7,7 +7,23 @@
 //!
 //! Pure and feature-free: no I/O, no clock; `now` is the age clock (`UiState::stage_clock`).
 //! Task 6.1 wrote the types and the tests (`no_false_all_clear`); [`clear_vm`] is task 6.5.
-use crate::model::UiState;
+use crate::{
+    model::UiState,
+    stage::{age::age_text, line::STALE_SECS},
+};
+use neil_core::sync_status::Tone as SourceTone;
+
+fn group_digits(n: usize) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
 
 /// The mode word of a stage without an item (§2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -57,13 +73,163 @@ pub struct ClearVm {
     /// The first line (§17 "Text"), with its counts. Never a reason text of a source: the
     /// warn card under it has that.
     pub text: String,
+    /// The warn card under it (rows 2, 4, 5): the reason of a source, what the filter
+    /// hides, the last-known counts.
+    pub card: Option<String>,
+    /// The keys it names (§17 "Key").
+    pub keys: Vec<&'static str>,
+    /// Row 4: the answer keys are off.
+    pub answer_keys_off: bool,
+    /// Sessions moving now (the chip of row 1).
+    pub moving: usize,
 }
 
 /// The state of the stage when the queue has no item for it; `None` while the queue has
 /// one (row 6 too: cloud items that waited when last checked stay in the queue).
 ///
 /// `Stale` wins over `Filtered`, `Filtered` over `Clear`. Reads `st.stage.queue`,
-/// `st.stage.profile`, `st.stage.here_only`, `st.source_as_of` and `st.source_ages`.
-pub fn clear_vm(_st: &UiState, _now: i64) -> Option<ClearVm> {
-    None
+/// `st.stage.profile`, `st.stage.here_only`, `st.source_as_of` and `st.source_ages`. It is
+/// the one computation: the Line's mode word is its `state`.
+///
+/// Readings:
+/// - A source is *checked* when its last good check is at most [`STALE_SECS`] old. The
+///   sources are down (row 4) when none is checked, whether old or never read.
+/// - The cloud is not checked and watched sessions exist (row 5): nothing else waits (the
+///   queue is empty), but those sessions were not seen, so no all-clear. A cloud never
+///   checked is the same.
+/// - Row 5 needs no hidden items to be `Stale`; `Stale` wins over a filter.
+/// - The first line never holds a reason (the source's text); the card has it. Without a
+///   reason on record the card says so plainly.
+pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
+    let q = &*st.stage.queue;
+    if !q.items.is_empty() {
+        return None;
+    }
+    let a = &st.source_as_of;
+    let fresh = |t: Option<i64>| t.is_some_and(|t| now - t <= STALE_SECS);
+    let (cloud_ok, github_ok) = (fresh(a.cloud), fresh(a.github));
+    let ago = |t: i64| age_text(t, now);
+    let reason = |source: &str| {
+        st.source_ages
+            .iter()
+            .filter(|(_, tone)| *tone == SourceTone::Failed)
+            .find_map(|(text, _)| {
+                let (name, why) = text.split_once(':')?;
+                (name.trim() == source).then(|| why.trim().to_string())
+            })
+            .filter(|r| !r.is_empty())
+    };
+    let moving = q.all.moving;
+    let mk = |state, why, text: String, card: Option<String>, keys: &[&'static str]| ClearVm {
+        state,
+        why,
+        text,
+        card,
+        keys: keys.to_vec(),
+        answer_keys_off: false,
+        moving,
+    };
+    // Row 4.
+    if !cloud_ok && !github_ok {
+        let old = [a.cloud, a.github].into_iter().flatten().min();
+        let text = match old {
+            Some(t) => format!(
+                "Cannot check anything. Shown: the last known state, {} old.",
+                ago(t)
+            ),
+            None => "Cannot check anything. Nothing was checked yet.".into(),
+        };
+        let card = reason("cloud").or_else(|| reason("github"));
+        let mut vm = mk(ClearState::Stale, ClearWhy::SourcesDown, text, card, &["r"]);
+        vm.answer_keys_off = true;
+        return Some(vm);
+    }
+    // Row 5.
+    if !cloud_ok && q.watched > 0 {
+        let n = group_digits(q.watched);
+        let text = match a.cloud {
+            Some(t) => format!(
+                "Nothing known needs you — but {n} cloud sessions were not checked for {}.",
+                ago(t)
+            ),
+            None => format!("Nothing known needs you — but {n} cloud sessions were not checked."),
+        };
+        let why = reason("cloud").unwrap_or_else(|| "The cloud list could not be read.".into());
+        let c = &q.all;
+        let card = format!(
+            "{why} Last known: {} moving, {} review, {} quiet.",
+            group_digits(c.moving),
+            group_digits(c.review),
+            group_digits(c.quiet)
+        );
+        let why = ClearWhy::CloudDown { watched: q.watched };
+        return Some(mk(ClearState::Stale, why, text, Some(card), &["o", "r"]));
+    }
+    // Rows 2 and 3.
+    if q.hidden > 0 {
+        if let (Some(name), true) = (st.stage.profile.as_deref(), q.hidden_profile > 0) {
+            let label = st
+                .profiles
+                .iter()
+                .find(|p| p.name == name)
+                .map_or(name, |p| p.label.as_str());
+            let others: Vec<String> = q
+                .by_profile
+                .iter()
+                .filter(|(p, n)| p != name && *n > 0)
+                .map(|(p, _)| {
+                    let l = st.profiles.iter().find(|x| &x.name == p);
+                    l.map_or(p.clone(), |x| x.label.clone())
+                })
+                .collect();
+            let n = q.hidden_profile;
+            let (items, waits) = if n == 1 {
+                ("item", "waits")
+            } else {
+                ("items", "wait")
+            };
+            let mut card = format!(
+                "{} {items} {waits} in {}. The profile filter hides them.",
+                group_digits(n),
+                others.join(" and ")
+            );
+            if let Some(t) = q.hidden_profile_since {
+                card.push_str(&format!(" Oldest {}.", ago(t)));
+            }
+            let why = ClearWhy::ProfileFilter {
+                profile: name.to_string(),
+                hidden: n,
+            };
+            let text = format!("Nothing in {label} needs you.");
+            let keys = &["Shift+P", "Ctrl+Shift+P"];
+            return Some(mk(ClearState::Filtered, why, text, Some(card), keys));
+        }
+        let away = q.hidden_here;
+        let text = format!(
+            "Nothing here needs you. {} wait on claude.ai.",
+            group_digits(away)
+        );
+        let why = ClearWhy::HereFilter { away };
+        return Some(mk(ClearState::Filtered, why, text, None, &["Ctrl+Shift+P"]));
+    }
+    // Rows 7 and 1.
+    if q.all.sessions == 0 {
+        let text = "No sessions yet.".to_string();
+        let keys = &["Ctrl+K", "Ctrl+,"];
+        return Some(mk(
+            ClearState::Clear,
+            ClearWhy::NoSessions,
+            text,
+            None,
+            keys,
+        ));
+    }
+    let text = "Nothing needs you.".to_string();
+    Some(mk(
+        ClearState::Clear,
+        ClearWhy::Empty,
+        text,
+        None,
+        &["Ctrl+K"],
+    ))
 }

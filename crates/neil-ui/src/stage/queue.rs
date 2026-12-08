@@ -213,6 +213,9 @@ pub struct Queue {
     /// Queue items outside the profile filter (the Line chip `profile filter: Work · 14
     /// hidden`).
     pub hidden_profile: usize,
+    /// Unix seconds the longest wait among the items the profile filter hides counts from
+    /// (the `Oldest 1d` of the all-clear card, §17 row 2); `None` when it hides none.
+    pub hidden_profile_since: Option<i64>,
     /// Queue items inside the profile filter that the `here` filter hides (`48 away hidden`).
     pub hidden_here: usize,
     /// Queue items per profile, without a filter (the Line's `Work 61 · Personal 14`).
@@ -246,6 +249,10 @@ pub struct StageData {
     pub extra: Vec<ExtItem>,
     /// Written by [`refresh`] only when the value changed.
     pub queue: Arc<Queue>,
+    /// The all-clear stage was in front of the person (§17): the queue was empty after a
+    /// board read and nothing was on the stage. An item that arrives then takes the stage
+    /// with the hold of §11 (I6); the first start of the window does not (`stage::event`).
+    pub clear_seen: bool,
 }
 
 /// Where one session is counted.
@@ -367,11 +374,18 @@ impl Counts {
 struct Tally {
     watched: usize,
     hidden_profile: usize,
+    hidden_profile_since: Option<i64>,
     hidden_here: usize,
     by_profile: BTreeMap<String, usize>,
 }
 
 impl Tally {
+    /// A queued item the profile filter hides, waiting since `since`.
+    fn hide_profile(&mut self, since: i64) {
+        self.hidden_profile += 1;
+        self.hidden_profile_since = Some(self.hidden_profile_since.map_or(since, |t| t.min(since)));
+    }
+
     fn queued(&mut self, profile: &str) {
         match self.by_profile.get_mut(profile) {
             Some(n) => *n += 1,
@@ -406,7 +420,10 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
             tally.queued(&v.profile);
         }
         if !in_profile(&v.profile) {
-            tally.hidden_profile += usize::from(queued);
+            if queued {
+                let derived = matches!(class, Class::Stuck { derived: true });
+                tally.hide_profile(if derived { v.last_change } else { s.since });
+            }
             continue;
         }
         if input.here_only && !here {
@@ -448,7 +465,7 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
         all.outside(e.kind);
         tally.queued(&e.profile);
         if !in_profile(&e.profile) {
-            tally.hidden_profile += 1;
+            tally.hide_profile(e.since);
             continue;
         }
         shown.outside(e.kind);
@@ -504,6 +521,7 @@ pub fn build(input: &QueueInput) -> Queue {
         only_skipped: items.len() == 1 && items[0].skipped,
         hidden: all.total - counts.total,
         hidden_profile: tally.hidden_profile,
+        hidden_profile_since: tally.hidden_profile_since,
         hidden_here: tally.hidden_here,
         by_profile: tally.by_profile.into_iter().collect(),
         watched: tally.watched,
@@ -541,6 +559,11 @@ pub fn refresh(st: &mut UiState, views: &[SessionView], now: i64) -> bool {
     let changed = *st.stage.queue != q;
     if changed {
         st.stage.queue = Arc::new(q);
+    }
+    // The all-clear stage is in front of the person (task 6.5): an item that arrives
+    // after this takes the stage with the hold of §11.
+    if st.stage.queue.items.is_empty() && st.stage_vm.panes.is_empty() && st.rail_now > 0 {
+        st.stage.clear_seen = true;
     }
     changed
 }
