@@ -264,3 +264,117 @@ fn login_shell_path_is_read_and_a_hung_shell_is_killed() {
     );
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
 }
+
+// ---------- PLAN 6.4: the login-shell PATH cache ----------
+
+#[cfg(unix)]
+#[test]
+fn path_cache_holds_path_only() {
+    use neil_core::local::{read_login_path_cache, write_login_path_cache};
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let dir = d.path().join("neil");
+    let path = "/opt/homebrew/bin:/usr/bin:/bin";
+    write_login_path_cache(&dir, "k1", path).unwrap();
+    let files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let f = &files[0];
+    // the PATH value and nothing else; owner-only
+    assert_eq!(std::fs::read(f).unwrap(), path.as_bytes());
+    assert_eq!(
+        std::fs::metadata(f).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(read_login_path_cache(&dir, "k1").as_deref(), Some(path));
+    // another key (an rc file changed): a miss, and its write drops the old file
+    assert_eq!(read_login_path_cache(&dir, "k2"), None);
+    write_login_path_cache(&dir, "k2", "/usr/bin").unwrap();
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    assert_eq!(read_login_path_cache(&dir, "k1"), None);
+    // readable by others: not trusted
+    let f = std::fs::read_dir(&dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(read_login_path_cache(&dir, "k2"), None);
+    // not a PATH: more than one line, a relative entry, a control character, empty
+    for bad in [
+        "/usr/bin\nTOKEN=x",
+        "bin:/usr/bin",
+        "/usr/bin\u{1b}[0m",
+        "",
+        " ",
+    ] {
+        std::fs::remove_file(&f).unwrap();
+        std::fs::write(&f, bad).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(read_login_path_cache(&dir, "k2"), None, "{bad:?}");
+    }
+    // a link is never followed
+    let real = d.path().join("real");
+    std::fs::write(&real, "/usr/bin").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+    std::fs::remove_file(&f).unwrap();
+    std::os::unix::fs::symlink(&real, &f).unwrap();
+    assert_eq!(read_login_path_cache(&dir, "k2"), None);
+    // ... and a write replaces the link, not its target
+    write_login_path_cache(&dir, "k2", "/bin").unwrap();
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "/usr/bin");
+    assert_eq!(read_login_path_cache(&dir, "k2").as_deref(), Some("/bin"));
+    // a value that is not a PATH is never written
+    assert!(write_login_path_cache(&dir, "k3", "/a\nSECRET=1").is_err());
+}
+
+/// Warm start: the shell is not run. A changed rc file or an unusable cache: it is.
+#[cfg(unix)]
+#[test]
+fn login_path_cache_skips_the_shell_until_an_rc_file_changes() {
+    use neil_core::local::{login_path_cached, login_path_key};
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::Duration;
+    let d = tempfile::tempdir().unwrap();
+    let (cache, rc, count) = (
+        d.path().join("cache"),
+        d.path().join(".zshrc"),
+        d.path().join("count"),
+    );
+    let shell = d.path().join("sh");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\n[ \"$1\" = -ilc ] || exit 9\necho x >> {}\nPATH=/from/login:/usr/bin:/bin\neval \"$2\"\n",
+            count.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(&rc, "# v1\n").unwrap();
+    let runs = || std::fs::read_to_string(&count).map_or(0, |s| s.lines().count());
+    let rcs = [rc.clone(), d.path().join(".absent")];
+    let get = || login_path_cached(&cache, &shell, &rcs, Duration::from_secs(5));
+    let want = Some(("/from/login:/usr/bin:/bin".to_string(), false));
+    assert_eq!(get(), want);
+    assert_eq!(runs(), 1);
+    assert_eq!(get(), Some((want.clone().unwrap().0, true)), "cache hit");
+    assert_eq!(runs(), 1, "warm start runs no shell");
+    // the rc file changes (size and mtime): stale
+    let k1 = login_path_key(&shell, &rcs);
+    std::fs::write(&rc, "# v2 longer\n").unwrap();
+    assert_ne!(login_path_key(&shell, &rcs), k1);
+    assert_eq!(get(), want);
+    assert_eq!(runs(), 2);
+    // unreadable cache (not text): run the shell, and repair it
+    for e in std::fs::read_dir(&cache).unwrap() {
+        std::fs::write(e.unwrap().path(), [0xff, 0xfe, 0x00]).unwrap();
+    }
+    assert_eq!(get(), want);
+    assert_eq!(runs(), 3);
+    assert_eq!(get().map(|g| g.1), Some(true));
+    assert_eq!(runs(), 3);
+}

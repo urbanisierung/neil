@@ -408,8 +408,226 @@ pub fn read_login_shell_path(shell: &Path, timeout: std::time::Duration) -> Opti
     parse_login_path(&String::from_utf8_lossy(&rx.recv_timeout(left).ok()?))
 }
 
+// ---------- the cached login-shell PATH (PLAN 6.4) ----------
+
+/// Set on the re-executed process when its `PATH` came from the cache, so the app refreshes
+/// the cache in the background ([`spawn_login_path_refresh`]).
+pub const LOGIN_PATH_CACHED_MARK: &str = "NEIL_LOGIN_PATH_CACHED";
+#[cfg(unix)]
+const CACHE_PREFIX: &str = "login-path-";
+#[cfg(unix)]
+const CACHE_MAX: u64 = 64 * 1024;
+
+#[cfg(unix)]
+/// Where the cache lives: `$XDG_CACHE_HOME/neil`, else `~/.cache/neil`.
+pub fn login_path_cache_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|h| h.join(".cache"))
+        })
+        .map(|d| d.join("neil"))
+}
+
+#[cfg(unix)]
+/// The start-up files a login shell reads (zsh, bash, sh, fish and the system ones). A file
+/// they source is not followed: the background refresh covers that within one start.
+pub fn login_rc_files(home: Option<&Path>, zdotdir: Option<&Path>) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = [
+        "/etc/profile",
+        "/etc/paths",
+        "/etc/paths.d",
+        "/etc/zshenv",
+        "/etc/zprofile",
+        "/etc/zshrc",
+        "/etc/zsh/zshenv",
+        "/etc/zsh/zprofile",
+        "/etc/zsh/zshrc",
+        "/etc/bash.bashrc",
+        "/etc/environment",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
+    const ZSH: [&str; 4] = [".zshenv", ".zprofile", ".zshrc", ".zlogin"];
+    if let Some(h) = home {
+        v.extend(ZSH.iter().map(|f| h.join(f)));
+        v.extend(
+            [
+                ".profile",
+                ".bash_profile",
+                ".bash_login",
+                ".bashrc",
+                ".config/fish/config.fish",
+            ]
+            .iter()
+            .map(|f| h.join(f)),
+        );
+    }
+    if let Some(z) = zdotdir.filter(|z| z.is_absolute()) {
+        v.extend(ZSH.iter().map(|f| z.join(f)));
+    }
+    v
+}
+
+#[cfg(unix)]
+/// The cache key: the shell and every rc file with its size and mtime (or "absent"). Any
+/// change gives another key, so the old cache is not read.
+pub fn login_path_key(shell: &Path, rc: &[PathBuf]) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    // FNV-1a: stable across builds (a std hasher is not promised to be).
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut eat = |b: &[u8]| {
+        for x in b.iter().chain(&[0xff]) {
+            h = (h ^ u64::from(*x)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for f in std::iter::once(shell).chain(rc.iter().map(PathBuf::as_path)) {
+        eat(f.as_os_str().as_bytes());
+        match std::fs::metadata(f) {
+            Ok(m) => {
+                let t = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                eat(format!("{}:{t}", m.len()).as_bytes());
+            }
+            Err(_) => eat(b"absent"),
+        }
+    }
+    format!("{h:016x}")
+}
+
+#[cfg(unix)]
+/// A `PATH` value and nothing else: one line, no control character, every entry absolute.
+fn is_path_value(v: &str) -> bool {
+    !v.trim().is_empty()
+        && v.len() as u64 <= CACHE_MAX
+        && !v.chars().any(char::is_control)
+        && v.split(':').all(|d| d.is_empty() || d.starts_with('/'))
+}
+
+#[cfg(unix)]
+fn cache_file(dir: &Path, key: &str) -> Option<PathBuf> {
+    (!key.is_empty() && key.chars().all(|c| c.is_ascii_alphanumeric()))
+        .then(|| dir.join(format!("{CACHE_PREFIX}{key}")))
+}
+
+/// The cached `PATH` for `key`. `None` (run the shell) unless the file is a plain file (a
+/// link is not followed), owner-only, small and holds a `PATH` value.
+#[cfg(unix)]
+pub fn read_login_path_cache(dir: &Path, key: &str) -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let f = cache_file(dir, key)?;
+    let m = std::fs::symlink_metadata(&f).ok()?;
+    if !m.is_file() || m.permissions().mode() & 0o077 != 0 || m.len() > CACHE_MAX {
+        return None;
+    }
+    let v = std::fs::read_to_string(&f).ok()?;
+    is_path_value(&v).then_some(v)
+}
+
+/// Store `path` (the `PATH` value only, never anything else) for `key`: mode 0600, written
+/// to a new file and renamed, so a link at the name is replaced, never written through.
+/// Caches of other keys are removed.
+#[cfg(unix)]
+pub fn write_login_path_cache(dir: &Path, key: &str, path: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidInput, m.to_string());
+    if !is_path_value(path) {
+        return Err(bad("not a PATH value"));
+    }
+    let f = cache_file(dir, key).ok_or_else(|| bad("bad cache key"))?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    crate::onboard::write::write_atomic(&f, path.as_bytes()).map_err(std::io::Error::other)?;
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let n = e.file_name();
+        if e.path() != f && n.to_string_lossy().starts_with(CACHE_PREFIX) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    Ok(())
+}
+
+/// The login shell's `PATH` and whether it came from the cache (then no shell ran). A miss,
+/// a stale key or an unusable file runs the shell and stores its answer.
+#[cfg(unix)]
+pub fn login_path_cached(
+    cache: &Path,
+    shell: &Path,
+    rc: &[PathBuf],
+    timeout: std::time::Duration,
+) -> Option<(String, bool)> {
+    let key = login_path_key(shell, rc);
+    if let Some(p) = read_login_path_cache(cache, &key) {
+        return Some((p, true));
+    }
+    let p = read_login_shell_path(shell, timeout)?;
+    let _ = write_login_path_cache(cache, &key, &p);
+    Some((p, false))
+}
+
+/// `$SHELL` when it is an absolute file, else `/bin/zsh` on macOS and `/bin/sh` elsewhere.
+#[cfg(unix)]
+fn login_shell() -> PathBuf {
+    std::env::var_os("SHELL")
+        .map(PathBuf::from)
+        .filter(|s| s.is_absolute() && s.is_file())
+        .unwrap_or_else(|| {
+            PathBuf::from(if cfg!(target_os = "macos") {
+                "/bin/zsh"
+            } else {
+                "/bin/sh"
+            })
+        })
+}
+
+#[cfg(unix)]
+fn login_rc_from_env() -> Vec<PathBuf> {
+    let dir = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    login_rc_files(dir("HOME").as_deref(), dir("ZDOTDIR").as_deref())
+}
+
+/// After a start whose `PATH` came from the cache ([`LOGIN_PATH_CACHED_MARK`]): ask the
+/// login shell once, `delay` later and on its own thread, and store the answer for the next
+/// start (an rc file may source a file the key does not see). Otherwise it does nothing.
+#[cfg(unix)]
+pub fn spawn_login_path_refresh(delay: std::time::Duration) {
+    if std::env::var_os(LOGIN_PATH_CACHED_MARK).is_none() {
+        return;
+    }
+    let Some(cache) = login_path_cache_dir() else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("neil-path".into())
+        .spawn(move || {
+            std::thread::sleep(delay);
+            let (shell, rc) = (login_shell(), login_rc_from_env());
+            if let Some(p) = read_login_shell_path(&shell, LOGIN_PATH_TIMEOUT) {
+                let key = login_path_key(&shell, &rc);
+                if read_login_path_cache(&cache, &key).as_deref() != Some(&p) {
+                    let _ = write_login_path_cache(&cache, &key, &p);
+                }
+            }
+        });
+}
+
+/// Does nothing: only Unix GUI launches import a `PATH`.
+#[cfg(not(unix))]
+pub fn spawn_login_path_refresh(_delay: std::time::Duration) {}
+
 /// At start-up (call it first in `main`): when [`needs_login_path`] says so, read the login
-/// shell's `PATH` (`$SHELL`, else `/bin/zsh` on macOS and `/bin/sh` elsewhere), merge it in
+/// shell's `PATH` (`$SHELL`, else `/bin/zsh` on macOS and `/bin/sh` elsewhere; from the cache
+/// on a warm start, see [`login_path_cached`]), merge it in
 /// front of the current one and re-execute Neil with it, so every session, `claude`'s own
 /// tools (`node`, `gh`, `git`) and helper included, sees the user's real `PATH`. Changing
 /// the environment in place is not safe once threads run; `exec` replaces the process.
@@ -425,17 +643,13 @@ pub fn import_login_shell_path() {
     if !needs_login_path(path.as_deref(), std::io::stdin().is_terminal()) {
         return;
     }
-    let shell = std::env::var_os("SHELL")
-        .map(PathBuf::from)
-        .filter(|s| s.is_absolute() && s.is_file())
-        .unwrap_or_else(|| {
-            PathBuf::from(if cfg!(target_os = "macos") {
-                "/bin/zsh"
-            } else {
-                "/bin/sh"
-            })
-        });
-    let Some(login) = read_login_shell_path(&shell, LOGIN_PATH_TIMEOUT) else {
+    let shell = login_shell();
+    // Warm start: the cached answer (keyed by the rc files), no shell.
+    let got = match login_path_cache_dir() {
+        Some(c) => login_path_cached(&c, &shell, &login_rc_from_env(), LOGIN_PATH_TIMEOUT),
+        None => read_login_shell_path(&shell, LOGIN_PATH_TIMEOUT).map(|p| (p, false)),
+    };
+    let Some((login, cached)) = got else {
         return;
     };
     let merged = merge_paths(std::ffi::OsStr::new(&login), path.as_deref());
@@ -448,12 +662,15 @@ pub fn import_login_shell_path() {
     let mut args = std::env::args_os();
     let arg0 = args.next().unwrap_or_else(|| exe.clone().into_os_string());
     // Only returns on failure; then carry on with the PATH as it was.
-    let _ = std::process::Command::new(&exe)
-        .arg0(arg0)
+    let mut cmd = std::process::Command::new(&exe);
+    cmd.arg0(arg0)
         .args(args)
         .env("PATH", &merged)
-        .env(LOGIN_PATH_MARK, "1")
-        .exec();
+        .env(LOGIN_PATH_MARK, "1");
+    if cached {
+        cmd.env(LOGIN_PATH_CACHED_MARK, "1");
+    }
+    let _ = cmd.exec();
 }
 
 /// Does nothing: only Unix GUI launches get a minimal `PATH`.

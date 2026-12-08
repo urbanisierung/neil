@@ -80,7 +80,11 @@ claude_bin = "/opt/claude/bin/claude"  # optional; else global.claude_bin looked
   `/usr/bin:/bin:/usr/sbin:/sbin`. When Neil starts without a terminal and `PATH` holds only
   those folders (or is unset), it asks your login shell for its `PATH` (`$SHELL -ilc`, 3 s
   at most), puts those entries first and restarts itself once with the result, so sessions
-  find `node`, `gh`, `git` and `opencode` as your terminal does. Unix only.
+  find `node`, `gh`, `git` and `opencode` as your terminal does. Unix only. The answer is
+  kept in `~/.cache/neil/login-path-<key>` (the `PATH` value only, mode 0600; the key is
+  the shell and the size and time of its start-up files), so the next start runs no shell.
+  A changed start-up file or an unusable cache file runs the shell again; a start from the
+  cache also asks the shell once in the background and stores the answer for the next start.
 
 ## Permission mode and its risk
 

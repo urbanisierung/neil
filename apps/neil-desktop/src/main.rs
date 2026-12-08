@@ -1212,6 +1212,8 @@ async fn start_ready(
     }
     let stop = CancellationToken::new();
     spawn_recover(&w, stop.clone());
+    // PATH from the cache this start (6.4): ask the login shell later, for the next start.
+    neil_core::local::spawn_login_path_refresh(Duration::from_secs(10));
     let mut status = wire::StartupStatus::ready(source);
     status.local_note = wire::local_note(paths);
     let (status_tx, status_rx) = tokio::sync::watch::channel(status);
