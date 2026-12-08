@@ -141,3 +141,17 @@ async fn unusable_rows_are_skipped_and_bad_json_prunes_nothing() {
     ext_prs::poll(&db, &runner(m), &Redactor::default(), 2000).await;
     assert_eq!(db.list_ext_prs(None).unwrap().len(), 2);
 }
+
+#[test]
+fn invisible_format_characters_in_a_title_are_stripped() {
+    let json = format!(
+        "[{}]",
+        pr(
+            "acme/api",
+            5,
+            "merge\\u202Eevil\\u00AD\\u061C\\u180E\\u2066 now\\udb40\\udc41"
+        )
+    );
+    let rows = ext_prs::parse_search(&json, "author", 1000, &Redactor::default()).unwrap();
+    assert_eq!(rows[0].title, "mergeevil now");
+}

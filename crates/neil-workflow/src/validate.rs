@@ -162,6 +162,16 @@ pub fn validate(wf: &Workflow, reg: &Registry) -> Vec<String> {
                         "{at}: approve never runs unattended: no [schedule] and no event trigger"
                     ));
                 }
+                if wf
+                    .schedule
+                    .as_ref()
+                    .is_some_and(|sc| sc.host.as_deref().is_none_or(|h| h.trim().is_empty()))
+                    && s.params.get("where").and_then(|v| v.as_str()) == Some("cloud")
+                {
+                    e(format!(
+                        "{at}: a scheduled workflow with a cloud step needs `host` in [schedule]"
+                    ));
+                }
                 if s.retries > 0 && k.is_write(&s.params) {
                     e(format!(
                         "{at}: retries are not allowed on a write (an unsure write is never repeated)"

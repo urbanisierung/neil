@@ -1030,6 +1030,12 @@ cfg!(
         /// Attention-rule name → kind, for rules the built-in name matching gets wrong.
         #[serde(default)]
         pub rules: BTreeMap<String, String>,
+        /// Repositories (`owner/name`) whose sessions never raise a native notification.
+        #[serde(default)]
+        pub mute_repos: Vec<String>,
+        /// Session ids that never raise a native notification.
+        #[serde(default)]
+        pub mute_sessions: Vec<String>,
     }
 );
 impl Default for NotifyCfg {
@@ -1046,6 +1052,8 @@ impl Default for NotifyCfg {
             quiet: NotifyQuiet::default(),
             kinds: BTreeMap::new(),
             rules: BTreeMap::new(),
+            mute_repos: Vec::new(),
+            mute_sessions: Vec::new(),
         }
     }
 }

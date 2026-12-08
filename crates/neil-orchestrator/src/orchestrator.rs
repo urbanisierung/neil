@@ -1,8 +1,9 @@
 use crate::{
     archive::should_archive,
     queue::{QueueGate, QueueGateFn, SpawnQueue, admit},
+    quiet::{Quiet, now_ms},
     tree::subtree,
-    watchdog::{WatchEvent, WatchState, assess, assess_screen},
+    watchdog::{WatchEvent, WatchState, assess_at, assess_screen, stall_hash},
 };
 use bytes::Bytes;
 use neil_backend::{BackendError, ExitStatus, PtySize, SessionBackend, SpawnSpec, prompt_text_ok};
@@ -86,15 +87,24 @@ impl Clock for SystemClock {
 pub struct TestClock {
     base: Instant,
     now: Mutex<i64>,
+    /// Seconds [`TestClock::advance`]d: the monotonic clock moves with them.
+    mono: Mutex<u64>,
 }
 impl TestClock {
     pub fn new(start: i64) -> Self {
         Self {
             base: Instant::now(),
             now: Mutex::new(start),
+            mono: Mutex::new(0),
         }
     }
+    /// Time passes: the wall clock and the monotonic clock both move.
     pub fn advance(&self, secs: i64) {
+        *self.now.lock().unwrap_or_else(|e| e.into_inner()) += secs;
+        *self.mono.lock().unwrap_or_else(|e| e.into_inner()) += secs.max(0) as u64;
+    }
+    /// The wall clock alone steps (NTP, resume from suspend); no time passes.
+    pub fn jump_wall(&self, secs: i64) {
         *self.now.lock().unwrap_or_else(|e| e.into_inner()) += secs;
     }
 }
@@ -103,7 +113,7 @@ impl Clock for TestClock {
         *self.now.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn instant(&self) -> Instant {
-        self.base
+        self.base + Duration::from_secs(*self.mono.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }
 
@@ -223,6 +233,10 @@ pub(crate) struct Live {
     out: Arc<Mutex<Out>>,
     /// Shared with [`Pump`]: see [`Shown`].
     shown: Arc<Mutex<Shown>>,
+    /// Shared with [`Pump`]: when output last reached the terminal (quiet-edge probe).
+    quiet: Arc<Quiet>,
+    /// Wakes the quiet-edge prober ([`Orchestrator::run`]) when output was fed.
+    wake: Arc<tokio::sync::Notify>,
     exit: Option<oneshot::Receiver<ExitStatus>>,
     pid: u32,
     watch: WatchState,
@@ -251,6 +265,7 @@ struct ProbeSnap {
     /// The program exited this tick: (code, stopped by Neil). Not probed.
     ended: Option<(Option<i32>, bool)>,
     pump: Pump,
+    quiet: Arc<Quiet>,
     agent: neil_core::Agent,
     cloud: bool,
     csid_known: bool,
@@ -369,6 +384,8 @@ pub(crate) struct Pump {
     out: Arc<Mutex<Out>>,
     vt: Arc<Mutex<Box<dyn VtEngine>>>,
     shown: Arc<Mutex<Shown>>,
+    quiet: Arc<Quiet>,
+    wake: Arc<tokio::sync::Notify>,
 }
 
 impl Pump {
@@ -428,12 +445,17 @@ impl Pump {
                 std::thread::yield_now();
             }
             let Some(b) = out.next(FEED_SLICE.min(budget - fed)) else {
-                return false;
+                break;
             };
             fed += b.len();
             lock(&self.vt).feed(&b);
         }
         if fed > 0 {
+            // The quiet-edge prober reads this screen once the output stops.
+            self.quiet.output(now_ms());
+            self.wake.notify_one();
+        }
+        if fed >= budget {
             neil_core::activity::output();
         }
         !out.is_empty()
@@ -512,7 +534,19 @@ impl Live {
             out: self.out.clone(),
             vt: self.vt.clone(),
             shown: self.shown.clone(),
+            quiet: self.quiet.clone(),
+            wake: self.wake.clone(),
         }
+    }
+}
+
+/// The field of an event that carries what the session asks. A blocking screen (trust,
+/// login, ...) has no question; its one-line summary is it.
+fn ask_field(kind: &str) -> Option<&'static str> {
+    match kind {
+        "vt.decision" => Some("question"),
+        "vt.blocked" => Some("summary"),
+        _ => None,
     }
 }
 
@@ -587,6 +621,13 @@ pub struct Orchestrator {
     scans: Mutex<HashMap<SessionId, EventScan>>,
     /// The output pump thread: parked while no terminal is live, unparked when one starts.
     pump_thread: std::sync::OnceLock<std::thread::Thread>,
+    /// Pinged by every pump that fed output: wakes the quiet-edge prober.
+    out_seen: Arc<tokio::sync::Notify>,
+    /// One probe pass at a time (the tick and the quiet-edge prober read and write the same
+    /// watch state). Held for the read of the screens only, never across a notification.
+    probing: tokio::sync::Mutex<()>,
+    /// Start of the monotonic time the watchdog counts in ([`Self::mono`]).
+    epoch: Instant,
 }
 
 /// Facts folded from a session's event log, up to event id `after`.
@@ -770,6 +811,9 @@ impl Orchestrator {
             teleports: Mutex::new(HashMap::new()),
             scans: Mutex::default(),
             pump_thread: std::sync::OnceLock::new(),
+            out_seen: Arc::default(),
+            probing: tokio::sync::Mutex::new(()),
+            epoch: deps.clock.instant(),
             settings: RwLock::new(Arc::new(Settings {
                 cfg: deps.cfg.clone(),
                 rules: deps.rules.clone(),
@@ -1140,11 +1184,34 @@ impl Orchestrator {
         let profiles = lock(&self.queue).profiles();
         profiles
             .into_iter()
-            .filter(|p| match g(&cfg, p, now) {
-                QueueGate::Go => false,
-                QueueGate::Wait { until, why } => {
-                    tracing::debug!(profile = %p, ?until, %why, "queued work waits");
-                    true
+            .filter(|p| {
+                let key = format!("queue.hold.{p}");
+                match g(&cfg, p, now) {
+                    QueueGate::Go => {
+                        // clear a stored hold once (empty value = none)
+                        if self
+                            .d
+                            .db
+                            .ui_kv_get(&key)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|v| !v.is_empty())
+                        {
+                            let _ = self.d.db.ui_kv_set(&key, "");
+                        }
+                        false
+                    }
+                    QueueGate::Wait { until, why } => {
+                        tracing::debug!(profile = %p, ?until, %why, "queued work waits");
+                        // persist `until` (epoch s) so a restart and the UI can show it
+                        if let Some(u) = until {
+                            let v = u.to_string();
+                            if self.d.db.ui_kv_get(&key).ok().flatten().as_deref() != Some(&v) {
+                                let _ = self.d.db.ui_kv_set(&key, &v);
+                            }
+                        }
+                        true
+                    }
                 }
             })
             .collect()
@@ -1199,6 +1266,8 @@ impl Orchestrator {
                         }))),
                         out: Arc::new(Mutex::new(Out::new(sp.output))),
                         shown: Arc::default(),
+                        quiet: Arc::default(),
+                        wake: self.out_seen.clone(),
                         exit: Some(sp.exit),
                         pid: sp.pid,
                         watch: WatchState::default(),
@@ -1268,6 +1337,8 @@ impl Orchestrator {
     /// Append (redacted) → bus → state machine → attention → bridges. Failures never panic.
     pub(crate) async fn emit(&self, id: &SessionId, kind: &str, mut data: Value) {
         self.d.redactor.redact_json(&mut data);
+        // What the session was asking before this event: a new ask is judged against it.
+        let asked_before = ask_field(kind).and_then(|_| self.asked(id));
         let Ok(ev) = self.d.db.append_event(
             &NewEvent {
                 session_id: id.clone(),
@@ -1286,15 +1357,27 @@ impl Orchestrator {
         let Ok(t) = rules.states.step(&row.state, &ev, &self.facts(&row)) else {
             return;
         };
-        if t.to == row.state {
+        // A new, different ask while the session already waits for the person changes no
+        // state, but they must hear of it: the attention rules run again (once per event).
+        let second_ask = t.to == row.state
+            && asked_before.is_some_and(|before| {
+                ask_field(kind)
+                    .and_then(|f| ev.data.get(f))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .is_some_and(|q| !q.is_empty() && q != before)
+            });
+        if t.to == row.state && !second_ask {
             return;
         }
-        let light = rules.states.light_of(&t.to);
-        if self.d.db.set_rule_state(id, &t.to, light).is_err() {
-            return;
+        if !second_ask {
+            let light = rules.states.light_of(&t.to);
+            if self.d.db.set_rule_state(id, &t.to, light).is_err() {
+                return;
+            }
+            row.state = t.to;
+            row.light = light;
         }
-        row.state = t.to;
-        row.light = light;
         let hits = self
             .d
             .rules
@@ -1306,11 +1389,13 @@ impl Orchestrator {
             {
                 continue;
             }
-            self.notify(&row, &h.name, &h.notify).await;
+            self.notify(&row, &h.name, &h.notify, !second_ask).await;
         }
     }
 
-    async fn notify(&self, row: &SessionRow, what: &str, targets: &[String]) {
+    /// `question`: the local (desktop) notification also shows what the session asks. Off
+    /// for a second ask: its toast names the session only.
+    async fn notify(&self, row: &SessionRow, what: &str, targets: &[String], question: bool) {
         // What the remote human sees is this moment's screen; replies are checked against it.
         let guard = self.issue_guard(&row.id);
         let m = Outbound {
@@ -1320,10 +1405,13 @@ impl Orchestrator {
             light: row.light,
             thread: None,
             detail: None,
+            repo: row.repo.as_ref().map(ToString::to_string),
+            // The person's stored mute mark: persistent, per session.
+            muted: self.d.db.get_overlay(&row.id).is_ok_and(|o| o.muted),
         };
         // The question is shown on this machine only (desktop notification).
         let local = Outbound {
-            detail: self.pending_question(&row.id),
+            detail: question.then(|| self.pending_question(&row.id)).flatten(),
             ..m.clone()
         };
         let cfg = self.cfg();
@@ -1367,21 +1455,21 @@ impl Orchestrator {
     /// Question of the decision the session is waiting on, as recorded by `vt.decision` (or
     /// the summary of the blocking screen, `vt.blocked`): redacted again, then cut to `NOTIFY_QUESTION_CHARS` (140).
     fn pending_question(&self, id: &SessionId) -> Option<String> {
-        let last = self.scan(id)?.question?;
-        // A blocking screen (trust, login, ...) has no question; its one-line summary is it.
-        let field = match last.kind.as_str() {
-            "vt.decision" => "question",
-            "vt.blocked" => "summary",
-            _ => return None,
-        };
-        let q = last.data.get(field).and_then(Value::as_str)?;
-        let q = self.d.redactor.redact(q.trim());
+        let q = self.d.redactor.redact(&self.asked(id)?);
         let max = NOTIFY_QUESTION_CHARS;
         match q.chars().count() {
             0 => None,
             n if n > max => Some(q.chars().take(max).chain(['…']).collect()),
             _ => Some(q),
         }
+    }
+
+    /// What the session waits on, whole and trimmed, as its last `vt.decision` /
+    /// `vt.blocked` recorded it; `None` when that was answered or cleared since.
+    fn asked(&self, id: &SessionId) -> Option<String> {
+        let last = self.scan(id)?.question?;
+        let q = last.data.get(ask_field(&last.kind)?)?.as_str()?.trim();
+        Some(q.to_string())
     }
 
     /// Log-only event (redacted, appended, published) that bypasses the state machine.
@@ -1968,8 +2056,74 @@ impl Orchestrator {
         pumps.iter().fold(false, |more, p| p.run() | more)
     }
 
+    /// Monotonic time since this orchestrator started: what stall and idle are counted in
+    /// (the wall clock steps on NTP corrections and after a suspend).
+    fn mono(&self) -> Duration {
+        self.d.clock.instant().saturating_duration_since(self.epoch)
+    }
+
+    /// The safety net, every `thresholds.poll_secs`: reads every session's screen, then
+    /// starts queued work and archives what is due. Sessions whose output just stopped are
+    /// read sooner by [`Self::probe_one`].
     pub async fn tick(&self) {
-        let now = self.d.clock.now();
+        self.probe(None).await;
+        self.note_teleports().await;
+        self.start_ready().await;
+        self.auto_archive().await;
+    }
+
+    /// Reads one session's screen now and reports what changed (the quiet-edge probe).
+    pub async fn probe_one(&self, id: &SessionId) {
+        self.probe(Some(std::slice::from_ref(id))).await;
+    }
+
+    /// Sessions whose screen is due for a read now, and when the next one is.
+    fn quiet_due(&self, now: u64) -> (Vec<SessionId>, Option<u64>) {
+        let (mut due, mut next) = (vec![], None::<u64>);
+        for (id, l) in lock(&self.live).iter() {
+            match l.quiet.due() {
+                Some(t) if t <= now => due.push(id.clone()),
+                Some(t) => next = Some(next.map_or(t, |n| n.min(t))),
+                None => {}
+            }
+        }
+        (due, next)
+    }
+
+    /// Probes sessions [`crate::quiet::QUIET`] after their output stopped, until `stop`.
+    /// Sleeps on a notification while no session has unread output (no idle wakeups).
+    async fn quiet_loop(&self, stop: &CancellationToken) {
+        while !stop.is_cancelled() {
+            let now = now_ms();
+            let (due, next) = self.quiet_due(now);
+            if !due.is_empty() {
+                self.probe(Some(&due)).await;
+                continue;
+            }
+            // New output cannot be due before one quiet window from now: with something
+            // pending, sleep (at most that long) instead of waking on every chunk of a flood.
+            let wait = async {
+                match next {
+                    Some(t) => {
+                        let ms = (t - now).min(crate::quiet::QUIET.as_millis() as u64);
+                        tokio::time::sleep(Duration::from_millis(ms)).await
+                    }
+                    None => self.out_seen.notified().await,
+                }
+            };
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                _ = wait => {}
+            }
+        }
+    }
+
+    /// One probe pass over `only` (every live session when `None`): exits, watch events,
+    /// harvested ids and links.
+    async fn probe(&self, only: Option<&[SessionId]>) {
+        let pass = self.probing.lock().await;
+        let mono = self.mono();
+        let now = mono.as_secs() as i64;
         let th = &self.cfg().thresholds;
         let mut exits = vec![];
         let mut probes = vec![];
@@ -1982,6 +2136,9 @@ impl Orchestrator {
         {
             let mut g = lock(&self.live);
             for (id, l) in g.iter_mut() {
+                if only.is_some_and(|o| !o.contains(id)) {
+                    continue;
+                }
                 let code = match l.exit.as_mut().map(|r| r.try_recv()) {
                     Some(Ok(s)) => Some(s.code),
                     Some(Err(oneshot::error::TryRecvError::Closed)) => Some(None),
@@ -1994,6 +2151,7 @@ impl Orchestrator {
                     ended: code.map(|c| (c, l.terminating)),
                     id: id.clone(),
                     pump: l.pump_handle(),
+                    quiet: l.quiet.clone(),
                     agent: l.agent,
                     cloud: l.cloud,
                     csid_known: l.csid_known,
@@ -2010,6 +2168,8 @@ impl Orchestrator {
         let mut results = vec![];
         for mut sn in snaps {
             sn.pump.run();
+            // Output fed after this point leaves the session due for another read.
+            let mark = sn.quiet.mark();
             let vt = sn.pump.vt.clone();
             let mut found_csid = None;
             if !sn.csid_known && sn.cloud && sn.agent.screen_signals() {
@@ -2053,14 +2213,21 @@ impl Orchestrator {
             let prev = sn.watch;
             // Screen probes first: a blocking screen or a finished turn suppresses stall.
             let (mid, evs) = if sn.agent.screen_signals() {
-                assess_screen(&prev, &neil_vt::screen_state(&**lock(&vt)))
+                assess_screen(&prev, &neil_vt::screen_state(&**lock(&vt)), mono)
             } else {
                 (prev.clone(), vec![])
             };
-            let (ns, more) = assess(&mid, &p, now, th);
+            let stall_fp = stall_hash(&lock(&vt).screen_text());
+            let (ns, more) = assess_at(&mid, &p, stall_fp, now, th);
             // Watch events first, then the screen's: a finished turn is the last word.
             let evs: Vec<WatchEvent> = more.into_iter().chain(evs).collect();
-            let changed = prev.fp != ns.fp;
+            sn.quiet.probed(now_ms(), mark);
+            if ns.idle_since.is_some() {
+                // Nothing may be printed while the input box settles: look again then.
+                sn.quiet
+                    .recheck_at(now_ms() + crate::watchdog::IDLE_AFTER.as_millis() as u64 + 20);
+            }
+            let changed = prev.stall_fp != ns.stall_fp;
             let mut active = sn.active;
             let mut out: Vec<(&str, Value)> = vec![];
             for e in evs {
@@ -2144,6 +2311,7 @@ impl Orchestrator {
                 }
             }
         }
+        drop(pass);
         // claude.ai jump target: first id seen wins, never overwritten (storage enforces it).
         for (id, c) in csids {
             let _ = self.d.db.set_cloud_session_id(&id, &c);
@@ -2160,9 +2328,6 @@ impl Orchestrator {
                 self.emit(&id, k, d).await;
             }
         }
-        self.note_teleports();
-        self.start_ready().await;
-        self.auto_archive().await;
     }
 
     async fn finish(
@@ -2279,20 +2444,25 @@ impl Orchestrator {
             let _ = self.pump_thread.set(h.thread().clone());
         }
         let poll = || Duration::from_secs(self.cfg().thresholds.poll_secs.max(1));
-        let mut last = tokio::time::Instant::now() - poll();
-        loop {
-            tokio::select! {
-                _ = shutdown.cancelled() => break,
-                // Sleep until the next tick is due, not on a fixed 200 ms beat (no idle
-                // wakeups). Read each time: a reloaded config may change the period.
-                _ = tokio::time::sleep(poll().saturating_sub(last.elapsed()).max(Duration::from_millis(50))) => {
-                    if last.elapsed() >= poll() {
-                        last = tokio::time::Instant::now();
-                        self.tick().await;
+        let ticks = async {
+            let mut last = tokio::time::Instant::now() - poll();
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    // Sleep until the next tick is due, not on a fixed 200 ms beat (no idle
+                    // wakeups). Read each time: a reloaded config may change the period.
+                    _ = tokio::time::sleep(poll().saturating_sub(last.elapsed()).max(Duration::from_millis(50))) => {
+                        if last.elapsed() >= poll() {
+                            last = tokio::time::Instant::now();
+                            self.tick().await;
+                        }
                     }
                 }
             }
-        }
+        };
+        // Side by side, not in turn: a tick held up by a bridge that does not answer must
+        // not keep another session's ask from being seen.
+        tokio::join!(ticks, self.quiet_loop(&shutdown));
     }
 }
 
@@ -2368,6 +2538,26 @@ mod tests {
         assert!(second.exited_at.is_some());
         assert_eq!(second.question.map(|e| e.id), full.question.map(|e| e.id));
         assert_eq!(o.pending_question(&id), None);
+    }
+
+    /// Blocking audit (improve PLAN 2.6): the tick does not read directories itself.
+    #[tokio::test]
+    async fn teleport_lookup_runs_off_the_tick_thread() {
+        let (o, _fake) = orch(vec![]);
+        let id = SessionId::new();
+        lock(&o.teleports).insert(
+            id,
+            crate::cloud_follow::Teleport::at(std::env::temp_dir().join("neil-demo-none")),
+        );
+        let seen = Arc::new(Mutex::new(None));
+        let s = seen.clone();
+        o.note_teleports_with(move |_| {
+            *lock(&s) = Some(std::thread::current().id());
+            None
+        })
+        .await;
+        let ran_on = lock(&seen).expect("looked");
+        assert_ne!(ran_on, std::thread::current().id(), "on the tick's thread");
     }
 
     #[tokio::test]

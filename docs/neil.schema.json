@@ -650,6 +650,26 @@
           "x-neil-default": "`6`",
           "x-neil-tier": "advanced"
         },
+        "mute_repos": {
+          "default": [],
+          "description": "Repositories (`owner/name`) whose sessions never raise a desktop notification.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "mute_sessions": {
+          "default": [],
+          "description": "Session ids that never raise a desktop notification.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
         "only_when_unfocused": {
           "default": true,
           "description": "Stay silent while the Neil window is in front.",
@@ -1489,6 +1509,13 @@
         },
         "every": {
           "description": "Fixed interval (`15m`, `6h`), anchored at `start` (else the Unix epoch).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "description": "Name of the machine this schedule runs on; required when a step has `where = \"cloud\"`.\nAdds a fixed 0-90 s delay per host, so two machines sharing the file do not start\nthe same cloud session together.",
           "type": [
             "string",
             "null"
@@ -3127,6 +3154,8 @@
         "enabled": true,
         "kinds": {},
         "max_per_minute": 6,
+        "mute_repos": [],
+        "mute_sessions": [],
         "only_when_unfocused": true,
         "quiet": {
           "allow_critical": false,

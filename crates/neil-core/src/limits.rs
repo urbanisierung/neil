@@ -341,6 +341,16 @@ pub fn forecast_window(w: &Window, history: &[HourBucket], now: i64) -> Forecast
     project(now, 100.0 - pct, rate, Some(reset), pct, 100.0)
 }
 
+/// Reset time (epoch s) while the window is spent (`Forecast::Reached`) and the reset is still
+/// ahead; `None` means a start is fine. A spent window without a known reset never holds:
+/// nothing says when to look again.
+pub fn spent_until(w: &Window, history: &[HourBucket], now: i64) -> Option<i64> {
+    match (forecast_window(w, history, now), w.resets_at) {
+        (Forecast::Reached, Some(r)) if r > now => Some(r),
+        _ => None,
+    }
+}
+
 /// Spend forecast (enterprise): `used` and `limit` in minor units, `history` is spend per hour
 /// in the same unit, `resets_at` is the billing period end if known.
 pub fn forecast_spend(
@@ -383,6 +393,20 @@ mod tests {
     const ENT: &str = include_str!("ledger/fixtures/get_usage_enterprise.json");
     const PRO: &str = include_str!("ledger/fixtures/get_usage_pro.json");
     const EVT: &str = include_str!("ledger/fixtures/rate_limit_event.json");
+
+    #[test]
+    fn spent_until_only_inside_the_window() {
+        let w = |pct, r| Window {
+            kind: WindowKind::FiveHour,
+            used_pct: pct,
+            resets_at: r,
+        };
+        assert_eq!(spent_until(&w(Some(100.0), Some(500)), &[], 100), Some(500));
+        assert_eq!(spent_until(&w(Some(100.0), Some(500)), &[], 500), None);
+        assert_eq!(spent_until(&w(Some(100.0), None), &[], 100), None);
+        assert_eq!(spent_until(&w(Some(40.0), Some(500)), &[], 100), None);
+        assert_eq!(spent_until(&w(None, Some(500)), &[], 100), None);
+    }
 
     #[test]
     fn enterprise() {

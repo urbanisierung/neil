@@ -104,7 +104,7 @@ pub fn parse_check_runs(json: &str) -> Vec<CheckRun> {
                 .as_str()
                 .unwrap_or_default()
                 .chars()
-                .filter(|c| !c.is_control())
+                .filter(|c| !c.is_control() && !neil_core::text::is_invisible(*c))
                 .take(MAX_CHECK_NAME)
                 .collect(),
             bucket: c["bucket"].as_str().unwrap_or("pending").to_string(),

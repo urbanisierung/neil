@@ -20,6 +20,8 @@ Per-operation criterion benches and their budgets are in [BENCHMARKS.md](BENCHMA
 | `render_html` 50x200 / feed 4 KiB + generation | 10 / 4 ms | `neil-vt` budgets |
 | `history_lines` (2000 lines) / `scrollback_view(500)` | 10 / 3 ms | `neil-vt` budgets |
 | Board read (`unread_count` x2000) | 150 ms | `neil-storage` budgets |
+| Watchdog tick, 50 live sessions | 100 ms | `neil-orchestrator` tick bench |
+| Last PTY byte → `notify.sent`, p95 (fake backend) | 500 ms | `neil-orchestrator` tick bench |
 
 The desktop probe takes ~15 min, so it runs on pushes to `main`, nightly, on demand and on
 PRs labelled `perf` (not on every PR). CI budgets sit 3-5x above the baseline so a shared
@@ -91,6 +93,22 @@ Linux container, 4 cores, Xvfb with llvmpipe (software rendering), release build
 |---|---|---|---|
 | `unread_count_one` | 17.5 µs | 3.9 µs | -78 % |
 | `unread_count_all_2000` | 35.6 ms | 7.6 ms | -79 % |
+
+### Watchdog tick and detection latency (`cargo bench -p neil-orchestrator --bench tick`)
+
+Fake backend, 4 shared cores, release build. The latency is from the push of an ask's last
+byte to the desktop bridge taking the notification (`notify.sent`).
+
+| What | Baseline (5 s tick only, 2026-12-08) | With the quiet-edge probe |
+|---|---|---|
+| tick, 1 session (quiet / with new output) | 0.16 / 0.17 ms | 0.26 / 0.25 ms |
+| tick, 10 sessions | 1.7 / 1.7 ms | 1.7 / 1.7 ms |
+| tick, 50 sessions | 8.2 / 8.4 ms | 6.9 / 7.8 ms |
+| last PTY byte → `notify.sent` | p50 ~4 s, p95 ~5 s, max ~5 s (8 asks) | p50 203 ms, p95 291 ms, max 363 ms (20 asks) |
+
+A session's screen is read 200 ms after its output stops (at most twice a second per
+session); the 5 s tick is the safety net. A finished turn is reported after the input box
+sat idle for 0.7 s (was two ticks, 5-10 s).
 
 ### Session shells (`crates/neil-backend/tests/idle_shells_probe.rs`)
 
