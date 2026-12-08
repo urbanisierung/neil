@@ -1218,3 +1218,47 @@ async fn scheduler_skips_a_slot_while_a_run_is_live() {
     assert_eq!(rs[0].id, "live");
     assert_eq!(r.h.sched_state("ticker").unwrap().next_due, Some(14400));
 }
+
+// ---------------------------------------------------------------- host (multi-machine)
+
+fn cloud_wf(sched: &str) -> String {
+    format!(
+        "name = \"w\"\n{sched}\n[[step]]\nid = \"a\"\nkind = \"claude\"\nprompt = \"x\"\nwhere = \"cloud\"\n"
+    )
+}
+
+#[test]
+fn scheduled_cloud_step_needs_host() {
+    let es = check(&cloud_wf(GOOD));
+    assert!(has(&es, "needs `host`"), "{es:?}");
+    let es = check(&cloud_wf(&format!("{GOOD}host = \"laptop\"\n")));
+    assert!(es.is_empty(), "{es:?}");
+    // A local-only scheduled workflow needs no host.
+    assert!(check(&wf_src("", GOOD)).is_empty());
+    // Not scheduled: no host needed.
+    assert!(!has(&check(&cloud_wf("")), "host"));
+    // Blank host is no host.
+    let es = check(&cloud_wf(&format!("{GOOD}host = \" \"\n")));
+    assert!(has(&es, "host"), "{es:?}");
+}
+
+#[test]
+fn host_delay_is_deterministic_per_host_within_90s() {
+    let a = spec("every = \"1h\"\nhost = \"laptop\"");
+    let b = spec("every = \"1h\"\nhost = \"desktop\"");
+    let none = spec("every = \"1h\"");
+    let mut diff = 0;
+    for k in 1..=40i64 {
+        let slot = k * 3600;
+        let (fa, fb) = (a.fire_at("w", slot), b.fire_at("w", slot));
+        assert_eq!(fa, a.fire_at("w", slot));
+        assert!((slot..slot + 90).contains(&fa), "{fa}");
+        assert_eq!(fa - slot, a.fire_at("other", slot) - slot, "per host only");
+        diff += (fa != fb) as i32;
+        assert_eq!(none.fire_at("w", slot), slot, "no host, no delay");
+    }
+    assert!(diff > 0, "hosts must differ");
+    // Adds to jitter, stays deterministic.
+    let j = spec("every = \"1h\"\nhost = \"laptop\"\njitter = \"5m\"");
+    assert_eq!(j.fire_at("w", 3600), j.fire_at("w", 3600));
+}

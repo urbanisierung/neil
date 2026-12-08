@@ -91,6 +91,10 @@ pub struct Schedule {
     /// `false` keeps the schedule but fires nothing.
     #[serde(default = "yes")]
     pub enabled: bool,
+    /// Name of the machine this schedule runs on; required when a step has `where = "cloud"`.
+    /// Adds a fixed 0-90 s delay per host, so two machines sharing the file do not start
+    /// the same cloud session together.
+    pub host: Option<String>,
     /// Random delay in `[0, jitter)`, fixed per slot so every process agrees.
     pub jitter: Option<String>,
     /// What a slot missed while Neil was not running does.
