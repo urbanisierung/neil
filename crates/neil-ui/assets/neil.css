@@ -322,6 +322,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .modal.confirm { width: 440px; display: flex; flex-direction: column; gap: var(--cv-s3); padding: var(--cv-s5); }
 .confirm-body { color: var(--cv-fg-dim); white-space: pre-line; }
 /* command palette: anchored near the top like a launcher */
+.overlay.setup-inline { position: static; flex: 1; min-height: 0; overflow: hidden; background: var(--cv-bg); }
+.stage-setup { display: flex; flex-direction: column; gap: var(--cv-s2); margin-top: var(--cv-s3); }
 .overlay-top { align-items: flex-start; padding-top: 96px; }
 .palette { width: 620px; max-width: 92%; display: flex; flex-direction: column; background: var(--cv-bg-raised); border: 1px solid var(--cv-border-strong); border-radius: 10px; overflow: hidden; }
 .palette-input { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 44px; flex: none; padding: 0 var(--cv-s4); border-bottom: 1px solid var(--cv-border); font-size: 14px; }

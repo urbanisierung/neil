@@ -760,33 +760,7 @@ pub(crate) fn screen_view(s: &SetupUi) -> Option<SetupScreen> {
 
 /// The setup checklist under an empty fleet (dismissible; `None` once nothing is open).
 pub(crate) fn checklist(info: &SetupInfo) -> Option<Vec<setup::RailItem>> {
-    info.badge()?;
-    let c = info.checklist.as_ref()?;
-    Some(
-        Page::ALL
-            .into_iter()
-            .filter(|p| *p != Page::Review)
-            .filter(|p| {
-                *p != Page::Config
-                    || matches!(
-                        c.page_state(*p),
-                        neil_core::onboard::ItemState::Broken
-                            | neil_core::onboard::ItemState::Missing
-                    )
-                    || setup::config_warnings(c).is_some()
-            })
-            .map(|p| {
-                let t = setup::state_tag(c.page_state(p));
-                setup::RailItem {
-                    page: p,
-                    title: setup::page_title(p).into(),
-                    status: t.text,
-                    tone: t.tone,
-                    current: false,
-                }
-            })
-            .collect(),
-    )
+    setup::rail_checklist(info)
 }
 
 #[component]
@@ -899,10 +873,21 @@ fn RowView(r: setup::Row, i: usize, onevent: EventHandler<SetupEvent>) -> Elemen
 
 /// The plan and the setup pages over the window.
 #[component]
-pub(crate) fn SetupOverlay(v: SetupScreen, onevent: EventHandler<SetupEvent>) -> Element {
+pub(crate) fn SetupOverlay(
+    v: SetupScreen,
+    onevent: EventHandler<SetupEvent>,
+    /// Stage layout: drawn in the stage frame (the center), not as a scrimmed overlay.
+    #[props(default)]
+    inline: bool,
+) -> Element {
+    let overlay = if inline {
+        "overlay setup-inline"
+    } else {
+        "overlay"
+    };
     match v {
         SetupScreen::Plan(p) => rsx! {
-            div { class: "overlay",
+            div { class: "{overlay}",
                 div { class: "setup-card",
                     div { class: "setup-head",
                         span { class: "setup-kicker", "First start" }
@@ -938,7 +923,7 @@ pub(crate) fn SetupOverlay(v: SetupScreen, onevent: EventHandler<SetupEvent>) ->
         SetupScreen::Page(s) => {
             let rows = s.rows.clone();
             rsx! {
-            div { class: "overlay",
+            div { class: "{overlay}",
                 div { class: "setup-card setup-wide",
                     div { class: "setup-head",
                         div { class: "setup-head-line",
@@ -1140,6 +1125,72 @@ pub(crate) fn SafePanel(v: SafeModeView, note: Option<String>, onfix: EventHandl
                 }
                 div { class: "setup-foot",
                     Hints { show: vec![true; v.hints.len()], hints: v.hints }
+                }
+            }
+        }
+    }
+}
+
+/// Safe mode on the stage (stage-spec §17 row 8): the `NEIL` pane in the stage frame, with the
+/// same rows as [`SafePanel`] (`view::safe_mode_view`) and an action row of registry chips.
+/// Mapping only: `SafePaneVm` has the words; the keys are the panel's (the window handles
+/// them while it is open).
+#[component]
+pub(crate) fn StageSafe(
+    vm: crate::stage::safe_pane::SafePaneVm,
+    onfix: EventHandler<()>,
+) -> Element {
+    let v = vm.view;
+    rsx! {
+        div { class: "stage-pane clear safe", role: "region", aria_label: "{vm.mode}",
+            div { class: "stage-pbody clear",
+                div { class: "stage-main stage-safe",
+                    div { span { class: "stage-mode", "{vm.mode}" } }
+                    div { class: "stage-dec warn", "{v.banner}" }
+                    div { class: "stage-dim", "{vm.note}" }
+                    if let Some(n) = vm.data_note { div { class: "stage-dim", "{n}" } }
+                    for r in v.rows.into_iter() {
+                        div { class: "stage-tr", key: "{r.n}",
+                            b { "{r.n}" }
+                            div {
+                                div { class: "stage-line-t",
+                                    span { class: "setup-mono setup-dim", "{r.location}" }
+                                    if let Some(k) = r.key.clone() { span { class: "tag", " {k}" } }
+                                }
+                                div { "{r.message}" }
+                                if let Some(e) = r.explanation.clone() { div { class: "stage-dim", "{e}" } }
+                                if let Some(f) = r.fix.clone() { div { class: "setup-fix", "Quick fix ({r.n}): {f.summary}" } }
+                            }
+                        }
+                    }
+                    if let Some(q) = v.confirm { div { class: "stage-dec warn", "{q}" } }
+                    div { class: "stage-dim",
+                        for (i , h) in v.hints.iter().enumerate() {
+                            span { key: "{i}", "{h.keys} {h.label}  " }
+                        }
+                    }
+                }
+            }
+            div { class: "stage-acts", role: "toolbar", aria_label: "actions",
+                for c in vm.chips.iter() {
+                    {
+                        let chord = c.chords.first().cloned();
+                        rsx! {
+                            span {
+                                key: "{c.action}",
+                                class: "stage-key click primary",
+                                role: "button",
+                                aria_label: "{c.cap} {c.label}",
+                                onclick: move |_| {
+                                    if chord.is_some() {
+                                        onfix.call(());
+                                    }
+                                },
+                                b { "{c.cap}" }
+                                span { "{c.label}" }
+                            }
+                        }
+                    }
                 }
             }
         }

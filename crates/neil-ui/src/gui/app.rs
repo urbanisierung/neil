@@ -3113,7 +3113,9 @@ fn Main() -> Element {
                     .map_or((false, false), |s| (s.pending.is_some(), s.has_backup));
                 match c.key.as_str() {
                     _ if ctrl || alt => {}
-                    "f" => dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
+                    "f" | "o" => {
+                        dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config))
+                    }
                     "e" => dispatch.call(Action::OpenConfigFile),
                     "r" => sh.check_config(),
                     "b" if backup => sh.restore_backup(),
@@ -3768,7 +3770,18 @@ fn Main() -> Element {
         .read()
         .as_ref()
         .and_then(super::setup::screen_view);
-    let safe_view = (safe_open() && setup_view.is_none())
+    let stage_hosted = st.layout == crate::model::LayoutKind::Stage;
+    // Stage layout: safe mode and the setup pages are drawn in the stage frame, not over it.
+    let stage_safe = (stage_hosted && setup_view.is_none())
+        .then(|| {
+            crate::stage::safe_pane::safe_pane(
+                &st,
+                safe_open(),
+                cfg_status.read().data_dir_note.clone(),
+            )
+        })
+        .flatten();
+    let safe_view = (safe_open() && setup_view.is_none() && !stage_hosted)
         .then(|| st.safe_mode.as_ref().map(view::safe_mode_view))
         .flatten();
     let banner = super::setup::banner(&cfg_status.read(), st.safe_mode.as_ref());
@@ -3950,7 +3963,25 @@ fn Main() -> Element {
                     }
                 }
                 }
-                if let Some(scr) = stage_screen {
+                if let Some(vm) = stage_safe {
+                    div { class: "center",
+                        super::setup::StageSafe {
+                            vm,
+                            onfix: move |_| dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
+                        }
+                    }
+                } else if let (true, Some(v)) = (stage, setup_view.clone()) {
+                    div { class: "center",
+                        super::setup::SetupOverlay {
+                            v,
+                            inline: true,
+                            onevent: {
+                                let ev_shell = shell.clone();
+                                move |e| ev_shell.clone().feed(e)
+                            },
+                        }
+                    }
+                } else if let Some(scr) = stage_screen {
                     div { class: "center",
                         match scr {
                             crate::stage::pane::StageScreen::Pane(vm) => rsx! {
@@ -3983,6 +4014,7 @@ fn Main() -> Element {
                                     vm,
                                     notice: stage_notice.clone(),
                                     onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                                    onpage: move |p| dispatch.call(Action::OpenSetupPage(p)),
                                 }
                             },
                         }
@@ -4247,7 +4279,7 @@ fn Main() -> Element {
             if let Some(v) = cap_view {
                 super::capabilities::CapabilitiesOverlay { v, onaction: move |a| dispatch.call(a) }
             }
-            if let Some(v) = setup_view {
+            if let (Some(v), false) = (setup_view, stage) {
                 super::setup::SetupOverlay {
                     v,
                     onevent: {

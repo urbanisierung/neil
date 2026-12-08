@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 15.5 setup and safe mode on the stage: 352, 353. 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -940,6 +940,14 @@ key alt+s; sleep 1.0; key j; sleep 2.5
 shot 347-stage-lens-sessions-1024
 stop
 start_x "$W" "$H"
+# phase 15.5: setup and safe mode hosted on the stage (same demo switches as 87 and 88).
+NEIL_DEMO_SETUP=empty NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 1.5
+park
+shot 352-stage-setup             # "No sessions yet." and the setup checklist in the stage frame
+stop
+NEIL_DEMO_SETUP=safe NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 1.5
+shot 353-stage-safe-mode         # the NEIL pane: banner, every problem, the keys; `o` open the fix
+stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
 # --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------

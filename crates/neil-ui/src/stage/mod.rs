@@ -79,6 +79,7 @@ pub mod queue;
 pub mod reach;
 pub mod recover;
 pub mod repeat;
+pub mod safe_pane;
 /// The cancel window `ui.send_delay_s` (PLAN task 15.3; §11).
 pub mod send_delay;
 pub mod title_key;

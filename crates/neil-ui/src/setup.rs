@@ -263,6 +263,39 @@ fn step_of(p: Page) -> Option<Step> {
     }
 }
 
+/// The setup checklist of an empty fleet, as a list of rail items (`None` once the badge is
+/// gone: dismissed, hidden or nothing left). One computation for the classic rail card and
+/// for the stage's first-run screen (stage-spec §17 row 7).
+pub fn rail_checklist(info: &crate::model::SetupInfo) -> Option<Vec<RailItem>> {
+    info.badge()?;
+    let c = info.checklist.as_ref()?;
+    Some(
+        Page::ALL
+            .into_iter()
+            .filter(|p| *p != Page::Review)
+            .filter(|p| {
+                *p != Page::Config
+                    || matches!(
+                        c.page_state(*p),
+                        neil_core::onboard::ItemState::Broken
+                            | neil_core::onboard::ItemState::Missing
+                    )
+                    || config_warnings(c).is_some()
+            })
+            .map(|p| {
+                let t = state_tag(c.page_state(p));
+                RailItem {
+                    page: p,
+                    title: page_title(p).into(),
+                    status: t.text,
+                    tone: t.tone,
+                    current: false,
+                }
+            })
+            .collect(),
+    )
+}
+
 pub fn page_title(p: Page) -> &'static str {
     match p {
         Page::Config => "Config file",
