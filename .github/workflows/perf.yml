@@ -71,3 +71,16 @@ jobs:
           BUDGET_RSS_MB: "500"
           BUDGET_CTX_PER_S: "250"
         run: bash scripts/perf-probe.sh target/release/neil demo | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Demo fleet of 2000 sessions, stage layout (Triage), idle
+        # PLAN 7.6: the stage shell on the same fleet: first frame, idle CPU, RSS. The
+        # budgets match the rail run above; the CI numbers fill docs/BENCHMARKS.md.
+        env:
+          IDLE_SECS: "20"
+          RUNS: "3"
+          NEIL_DEMO_FLEET: "2000"
+          NEIL_LAYOUT: stage
+          BUDGET_START_MS: "4000"
+          BUDGET_IDLE_CPU_PCT: "12"
+          BUDGET_RSS_MB: "500"
+          BUDGET_CTX_PER_S: "250"
+        run: bash scripts/perf-probe.sh target/release/neil demo | tee -a "$GITHUB_STEP_SUMMARY"

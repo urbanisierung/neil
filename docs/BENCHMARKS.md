@@ -153,6 +153,8 @@ comparing.
 | ui `fleet_rows_for` 20 / 200 / 2000 | 2.6 / 25 / 232 µs |
 | ui `fleet_window_at` 2000 | 81 µs |
 | ui frame (rows+window+annotate) 20 / 200 / 2000 | 7.6 / 36 / 322 µs |
+| ui stage Triage frame view-model (line + pane) 2000, budget 2 ms | 53 µs |
+| stage Triage renderer probe (`NEIL_LAYOUT=stage neil demo`, 2000 sessions: first frame, idle CPU, RSS) | probe added; CI fills |
 | ui top bar 2000 / `visible_ids` 2000 | 236 / 251 µs |
 | ui `filter_board` 2000 / `fleet_html` full 2000 | 118 / 630 µs |
 | palette `score` | 261 ns |
