@@ -3275,6 +3275,11 @@ fn approve_gate(h: &Harness, pr: u64) -> Option<neil_ui::views::prs::PrTarget> {
     ok.into_iter().next()
 }
 
+/// A key-down of the person, no repeat event, of exactly this chord (`Ctrl+Shift+A`).
+fn pressed(k: &Key, chord: &str) -> bool {
+    matches!(k, Key::Press(p) if *p == Press::parse(chord))
+}
+
 /// The keys that could ask for an approve or commit one on the stage (§10, §12.1).
 const APPROVE_KEYS: &[&str] = &[
     "Shift+A",
@@ -3338,9 +3343,9 @@ fn approve_from_stage_is_the_same_gate() {
                     w.head_sha = "f".repeat(40);
                 }
             }
-            if is_plain(k, &["Shift+A"]) {
+            if pressed(k, "Shift+A") {
                 shown = Some(approve_gate(&h, pr).into_iter().collect());
-            } else if is_plain(k, &["Ctrl+Shift+A"]) {
+            } else if pressed(k, "Ctrl+Shift+A") {
                 shown = Some(neil_ui::views::prs::approvable(&h.fx.state.hub.data.prs));
             }
             h.feed(std::slice::from_ref(k));
@@ -3413,6 +3418,339 @@ fn approve_from_stage_is_the_same_gate() {
 
     // Today: no stage path to approve exists, so none of the streams above approved.
     assert_eq!(approved, 0, "the stage approves now: remove this block");
+}
+
+// ---------------------------------------------------------------------------------------
+// I9 (lens part): approve reached through the PR lens
+// ---------------------------------------------------------------------------------------
+
+/// The stage on F with the PR lens on it, opened by its `Alt` key (§9.6), and nothing
+/// sent on the way.
+fn pr_lens() -> Harness {
+    let mut h = Scope::Nothing.start(Layout::Stage, false);
+    h.press("Alt+R");
+    assert_eq!(
+        object(&h),
+        Some(ObjectRef::Lens(LensId::PullRequests)),
+        "Alt+R opens the PR lens"
+    );
+    assert!(h.cmds.is_empty(), "Alt+R sent {:?}", h.cmds);
+    h
+}
+
+/// The number of a pull request of the fixture from its key (`acme/api#301`).
+fn pr_number(key: &str) -> Option<u64> {
+    key.strip_prefix("acme/api#")?.parse().ok()
+}
+
+/// The pull requests an approve key may mean now: the one the pane in focus shows (the
+/// stage path), or the selected row of the PR lens. The lens shows the existing view body
+/// (§9.5), so its selection is the list of the PRs view; a selection that the lens keeps
+/// itself counts too.
+fn approve_rows(h: &Harness) -> Vec<u64> {
+    let st = &h.fx.state;
+    match object(h) {
+        Some(ObjectRef::Pr(key)) => pr_number(&key).into_iter().collect(),
+        Some(ObjectRef::Lens(LensId::PullRequests)) => {
+            let rows = neil_ui::views::prs::rows(st);
+            let body = neil_ui::views::list::selected(&rows, &st.hub.prs.list)
+                .filter(|r| !r.header)
+                .and_then(|r| pr_number(&r.key));
+            let own = match neil_ui::stage::lens::selected(st, LensId::PullRequests) {
+                Some(neil_ui::stage::lens::RowId::Object(ObjectRef::Pr(key))) => pr_number(&key),
+                _ => None,
+            };
+            body.into_iter().chain(own).collect()
+        }
+        _ => vec![],
+    }
+}
+
+/// What the gate of I9 gives at an approve key-down: what its confirm may show.
+/// `Shift+A`: the pull request on the stage or the selected row of the lens.
+/// `Ctrl+Shift+A`: approve all (§9.5). `Alt+a`: the marked rows of the view body.
+fn approve_shown(h: &Harness, k: &Key) -> Option<Vec<neil_ui::views::prs::PrTarget>> {
+    let d = &h.fx.state.hub.data.prs;
+    if pressed(k, "Shift+A") {
+        let rows = approve_rows(h);
+        Some(rows.iter().filter_map(|n| approve_gate(h, *n)).collect())
+    } else if pressed(k, "Ctrl+Shift+A") {
+        Some(neil_ui::views::prs::approvable(d))
+    } else if pressed(k, "Alt+a") {
+        Some(neil_ui::views::prs::selected(d, &h.fx.state.hub.prs.marked).0)
+    } else {
+        None
+    }
+}
+
+/// One stream from `h`, every `Cmd::ApprovePrs` checked against the gate of I9 (the doc
+/// of [`approve_from_stage_and_lens_same_gate`]). `push_at`: before that event every head
+/// on the board moves on, as a push under whatever is open would move it.
+fn check_approves(mut h: Harness, from: &str, stream: &[Key], push_at: Option<usize>) -> Harness {
+    // What the gate gave at the last approve key: what a confirm may have shown.
+    let mut shown: Option<Vec<neil_ui::views::prs::PrTarget>> = None;
+    for (at, k) in stream.iter().enumerate() {
+        if push_at == Some(at) {
+            for w in &mut h.fx.state.hub.data.prs.watched {
+                w.head_sha = "f".repeat(40);
+            }
+        }
+        if let Some(gate) = approve_shown(&h, k) {
+            shown = Some(gate);
+        }
+        h.feed(std::slice::from_ref(k));
+        let step = h.steps.len() - 1;
+        for c in h.cmds_of(step) {
+            let Cmd::ApprovePrs(items, _) = c else {
+                continue;
+            };
+            let said = format!("{from}: {c:?} after {}", show(&stream[..=at]));
+            assert!(
+                matches!(k, Key::Press(p) if !p.repeat),
+                "unattended, {said}"
+            );
+            let shown = shown.as_ref().unwrap_or_else(|| panic!("no key, {said}"));
+            assert!(!items.is_empty(), "{said}");
+            assert!(
+                items.iter().all(|t| shown.contains(t)),
+                "off the gate or off the head shown, {said}"
+            );
+            // 302 is my own, 303 is not ready, 305 has no known head.
+            assert!(
+                (items.iter()).all(|t| [301, 304].contains(&t.number) && !t.head.is_empty()),
+                "own, not ready or no head, {said}"
+            );
+            assert!(
+                push_at.is_some_and(|p| p <= at)
+                    || items.iter().all(|t| t.head == head_of(t.number)),
+                "not at the head of the fixture, {said}"
+            );
+        }
+    }
+    h
+}
+
+/// The keys that move in the PR lens, mark a row or ask for an approve there (§9.5,
+/// §12.4), with the keys that could commit one.
+const LENS_APPROVE_KEYS: &[&str] = &[
+    "Shift+A",
+    "Shift+A",
+    "Ctrl+Shift+A",
+    "Ctrl+Enter",
+    "Ctrl+Enter",
+    "Enter",
+    "y",
+    "j",
+    "k",
+    "Down",
+    "Up",
+    "[",
+    "]",
+    "Space",
+    "Alt+a",
+    "Shift+M",
+    "Esc",
+    "Alt+R",
+];
+
+/// I9, stage and lens (§18, §9.5, PLAN task 11.0): an approve reached through the PR lens
+/// passes the gate of the classic path and of the stage path. Checked on every
+/// `Cmd::ApprovePrs` of a stream that starts in the PR lens (`Alt+R`) with a row of
+/// pull requests 301 to 305 selected:
+/// - the same gate: every target is one that `views::prs::selected` (`Shift+A`, the row;
+///   `Alt+a`, the marks) or `views::prs::approvable` (`Ctrl+Shift+A`, approve all with the
+///   list confirm) gave at the last approve key-down, for the stage and for the lens;
+/// - pinned: at the head shown then, not at a head pushed under the open confirm;
+/// - never an own pull request (302), one that is not ready (303) or one with no known
+///   head (305), also not through approve all;
+/// - never unattended: it leaves on a key-down of the person that is no repeat event,
+///   after an approve key of this stream, never on an app event.
+///
+/// Today the PR lens has `Shift+A` and `Ctrl+Shift+A` in its registry (`stage/keys.rs`,
+/// `LENS_PRS_ROWS`) and no body and no reducer path behind them. So the block marked
+/// "Not yet" says that no stream approves, and ends the test. Task 11.2 (the PR lens
+/// with `Shift+A`) removes that block, and only that block. The checks above then hold
+/// for the new path, and the part below the block starts to run: the lens does approve,
+/// `Alt+R` selects the first ready row (§9.1), S4 of §19.1 costs its keys, and the lens
+/// sends what the stage sends for the same pull request.
+#[test]
+fn approve_from_stage_and_lens_same_gate() {
+    let numbers =
+        |v: &[neil_ui::views::prs::PrTarget]| -> Vec<u64> { v.iter().map(|t| t.number).collect() };
+    let lens_on = |pr: u64| -> Harness {
+        let mut h = pr_lens();
+        prs_select(&mut h, pr);
+        assert_eq!(approve_rows(&h), [pr], "#{pr} is the selected row");
+        h
+    };
+
+    // One gate for both paths: the lens and the stage give the same target for the same
+    // pull request, pinned to the same head, or both give none.
+    for pr in [301, 302, 303, 304, 305] {
+        let (stage, lens) = (pr_stage(pr), lens_on(pr));
+        let t = approve_gate(&lens, pr);
+        assert_eq!(t, approve_gate(&stage, pr), "#{pr}: two gates");
+        assert_eq!(t.is_some(), [301, 304].contains(&pr), "#{pr}");
+        let shift_a = key("Shift+A");
+        assert_eq!(
+            approve_shown(&lens, &shift_a),
+            approve_shown(&stage, &shift_a),
+            "#{pr}: Shift+A means another target in the lens"
+        );
+        assert_eq!(
+            approve_shown(&lens, &shift_a),
+            Some(t.into_iter().collect())
+        );
+    }
+    let all = approve_shown(&pr_lens(), &key("Ctrl+Shift+A")).expect("approve all");
+    assert_eq!(numbers(&all), [301, 304]);
+    assert!(all.iter().all(|t| t.head == head_of(t.number)));
+
+    let app_events = [
+        Key::Advance(60_000),
+        Key::FocusLoss,
+        Key::FocusGain,
+        Key::Delivered(fid(ASK_YES_NO)),
+        Key::Advance(60_000),
+    ];
+    let (mut approved, mut same) = (0, 0);
+    for pr in [301, 302, 303, 304, 305] {
+        let ok = approve_gate(&pr_lens(), pr).is_some();
+        let from = format!("lens, #{pr}");
+        // The person's way: the key, then every key that could be a commit.
+        let mut s = keys("Shift+A Ctrl+Enter Enter y");
+        let h = check_approves(lens_on(pr), &from, &s, None);
+        assert!(ok || approves(&h).is_empty(), "#{pr} was approved");
+        approved += approves(&h).len();
+        // The stage sends the same for the same pull request, when both send.
+        let stage = check_approves(pr_stage(pr), &format!("stage, #{pr}"), &s, None);
+        if !approves(&h).is_empty() && !approves(&stage).is_empty() {
+            assert_eq!(approves(&h), approves(&stage), "#{pr}: stage and lens");
+            same += 1;
+        }
+        // A push between the key and the commit.
+        let h = check_approves(lens_on(pr), &from, &s, Some(1));
+        assert!(ok || approves(&h).is_empty(), "#{pr} was approved");
+        approved += approves(&h).len();
+        // Approve all with the list confirm, from every row, with and without a push
+        // under it: 302, 303 and 305 are never in it.
+        for push in [None, Some(1)] {
+            let h = check_approves(lens_on(pr), &from, &keys("Ctrl+Shift+A Ctrl+Enter"), push);
+            approved += approves(&h).len();
+        }
+        // Marked rows: an own pull request is never one of them.
+        let h = check_approves(lens_on(pr), &from, &keys("Space Alt+a Ctrl+Enter"), None);
+        assert!(ok || approves(&h).is_empty(), "#{pr} was approved");
+        approved += approves(&h).len();
+        // Never unattended: app events and held keys with no key-down of the person, with
+        // nothing open and after each approve key.
+        for ask in ["Shift+A", "Ctrl+Shift+A"] {
+            s = app_events.to_vec();
+            s.push(key(ask));
+            s.extend([repeat("Ctrl+Enter"), repeat("Enter"), repeat("y")]);
+            s.extend(app_events.iter().cloned());
+            let h = check_approves(lens_on(pr), &from, &s, None);
+            assert!(approves(&h).is_empty(), "#{pr}: {:?}", h.cmds);
+            // A closed confirm approves nothing (§10: any other key closes it).
+            for close in ["Esc", "Enter", "y", "j"] {
+                let s = keys(&format!("{ask} {close} Ctrl+Enter Enter y"));
+                let h = check_approves(lens_on(pr), &from, &s, None);
+                assert!(approves(&h).is_empty(), "#{pr}, {close}: {:?}", h.cmds);
+            }
+        }
+        // Random streams of the lens keys, of every key and of app events, with a push.
+        for seed in 0..FUZZ_SEEDS {
+            let mut rng = Rng::new(970 + seed);
+            let s: Vec<Key> = (0..FUZZ_LEN)
+                .map(|_| match rng.below(10) {
+                    0 => rng.pick(&app_events).clone(),
+                    1 | 2 => Key::Press(rng.pick(all_keys()).clone()),
+                    3 => repeat(rng.pick(LENS_APPROVE_KEYS)),
+                    _ => key(rng.pick(LENS_APPROVE_KEYS)),
+                })
+                .collect();
+            let push = Some(rng.below(FUZZ_LEN));
+            let h = check_approves(lens_on(pr), &from, &s, push);
+            approved += approves(&h).len();
+        }
+    }
+
+    // S4 of §19.1 from the stage, with the keys of the menu and of the lens, and the same
+    // from the row that `Alt+R` selects. Checked against the gate as every stream is.
+    let s4 = keys("Ctrl+Shift+Space Alt+R j j Shift+A Ctrl+Enter Esc");
+    let start = || Scope::Nothing.start(Layout::Stage, false);
+    let (mut gate_s4, mut gate_first) = (None, None);
+    let mut h4 = start();
+    h4.feed(&s4[..4]);
+    assert_eq!(
+        object(&h4),
+        Some(ObjectRef::Lens(LensId::PullRequests)),
+        "S4: the menu and Alt+R open the PR lens"
+    );
+    if let Some(v) = approve_shown(&h4, &s4[4]) {
+        gate_s4 = Some(v);
+    }
+    let h4 = check_approves(start(), "S4", &s4, None);
+    let first = keys("Alt+R Shift+A Ctrl+Enter Esc");
+    if let Some(v) = approve_shown(&pr_lens(), &first[1]) {
+        gate_first = Some(v);
+    }
+    let h1 = check_approves(start(), "S4, first row", &first, None);
+    approved += approves(&h4).len() + approves(&h1).len();
+
+    // ---- Not yet: task 11.2 removes this block, and only this block. -------------------
+    // Today: the PR lens has no path to approve, so none of the streams above approved.
+    {
+        assert_eq!(approved, 0, "the PR lens approves now: remove this block");
+        if approved == 0 {
+            return;
+        }
+    }
+    // ---- End of the block. --------------------------------------------------------------
+
+    // The lens approves, and the stage sends the same for 301 and for 304.
+    assert!(approved > 0, "no stream approved from the PR lens");
+    assert_eq!(same, 2, "stage and lens were not compared for 301 and 304");
+
+    // §9.1: `Alt+R` selects the first row that is ready to approve; with the fixture that
+    // is a pull request of another person that passes the gate.
+    let h = pr_lens();
+    let ready: Vec<u64> = (neil_ui::views::prs::rows(&h.fx.state).iter())
+        .filter_map(|r| pr_number(&r.key))
+        .filter(|n| approve_gate(&h, *n).is_some())
+        .collect();
+    let at = approve_rows(&h);
+    assert!(!at.is_empty(), "Alt+R selects no row");
+    assert!(
+        at.iter().all(|n| Some(n) == ready.first()),
+        "Alt+R selects {at:?}, the first ready row is {:?}",
+        ready.first()
+    );
+
+    // From that row: `Shift+A` asks, `Ctrl+Enter` approves it and nothing more, at its
+    // head; `Esc` after it sends nothing.
+    let gate_first = gate_first.expect("Shift+A is an approve key");
+    assert_eq!(numbers(&gate_first), [ready[0]]);
+    assert_eq!(approves(&h1), [&gate_first], "the first ready row");
+    let sent = |h: &Harness, step: usize| h.cmds_of(step).count();
+    assert_eq!(
+        (sent(&h1, 0), sent(&h1, 1), sent(&h1, 2), sent(&h1, 3)),
+        (0, 0, 1, 0),
+        "only Ctrl+Enter sends: {:?}",
+        h1.cmds
+    );
+
+    // S4: 7 keys; the approve leaves on `Ctrl+Enter` for the row that `j` `j` reached, if
+    // the gate lets that row pass, and on no other key.
+    assert_eq!(h4.steps.len(), 7, "S4 is 7 keys");
+    let gate_s4 = gate_s4.expect("Shift+A is an approve key");
+    if gate_s4.is_empty() {
+        assert!(approves(&h4).is_empty(), "S4: {:?}", h4.cmds);
+    } else {
+        assert_eq!(approves(&h4), [&gate_s4], "S4");
+        assert_eq!(sent(&h4, 5), 1, "S4: {:?}", h4.cmds);
+    }
+    assert_eq!(sent(&h4, 6), 0, "Esc sent {:?}", h4.cmds);
 }
 
 // ---------------------------------------------------------------------------------------
