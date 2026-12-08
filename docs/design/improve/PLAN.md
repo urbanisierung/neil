@@ -1,6 +1,6 @@
 # Neil improvement plan (outside the Stage redesign)
 
-Source: `round1.md` … `round5.md` in this folder. Evidence and file:line
+Source: `round1.md` … `round5.md` (round 5 = review of this plan) in this folder. Evidence and file:line
 pointers are there; this file is the work list.
 
 ## 0. Ground rules
@@ -14,7 +14,15 @@ pointers are there; this file is the work list.
    `scripts/ui-shots.sh`, `scripts/before-after.sh`,
    `.github/workflows/perf.yml`, `docs/UX.md`, `docs/BENCHMARKS.md`.
    - **safe now** = touches none of these.
-   - **after Stage** = touches at least one; start when phase 16 is merged.
+   - **after Stage** = touches at least one. Start when Stage phase 16 is
+     merged; tasks 11.1 and 11.2 wait for Stage 17.4 (rail removed in 17.3,
+     budgets re-baselined in 17.4).
+   - **Shared with S14, tell them first** (they touch these in 12–16):
+     `crates/neil-core/src/config/schema.rs` + generated
+     `docs/neil.schema.json` (Stage 15.3, 16.6) — regenerate, never
+     hand-merge; `crates/neil-storage/migrations/` (Stage 14.5; last is
+     0022) — reserve numbers; `crates/neil-workflow/` (Stage 15.1);
+     `crates/neil-vt/` (Stage 12.5, 13.2) — this plan does not edit it.
 3. Every phase ships green: `cargo fmt --all --check`, `cargo clippy
    --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
    budgets benches. No new dependency without a size check.
@@ -28,12 +36,14 @@ pointers are there; this file is the work list.
 
 | Metric | Today | Target | Phase |
 |---|---|---|---|
-| Local ask → shown (worst) | ~6 s | p95 ≤ 1 s | 2, 3 |
+| Local ask → `notify.sent` (worst) | ~5 s | p95 ≤ 500 ms | 2, 3 |
+| Local ask → shown on screen | ~6 s (1 s board-read hold, `gui/app.rs:1310`) | ≤ 1 s | 11 |
 | Local turn done → idle | 10–15 s | ≤ 1 s | 2, 3 |
-| Silent missed asks on an untested claude version | possible | 0 (banner + unknown-screen state) | 3 |
-| First frame, empty / 2,000 sessions | 740 / 1,340 ms | ≤ 500 / ≤ 650 ms | 6 |
-| `cargo test --workspace` | 659 s | ≤ 330 s | 4 |
-| ci / check job | 804 s | ≤ 450 s | 4 |
+| Silent missed asks on an untested claude version | possible | version banner always; `unknown_screen` state if the Notification hook works (pre-check) | 3 |
+| First frame, 2,000 sessions | 1,340 ms | ≤ 650 ms | 6 |
+| First frame, empty home | 740 ms | set after 6.1 spans (aim ≤ 500 ms) | 6 |
+| `cargo test --workspace` | 659 s | ≤ 500 s (measured saving 164 s); stretch 330 s | 4 |
+| ci / check job | 804 s | ≤ 600 s; stretch 450 s with nextest | 4 |
 | Cloud poll DB work @2000 | O(listed × rows) scan | index lookup | 5 |
 | Auto-merge without approval + green | possible | impossible (test) | 1 |
 | Duplicate comment from two machines | possible | 0 (test) | 7 |
@@ -47,16 +57,18 @@ pointers are there; this file is the work list.
 | 2 | Quiet-edge probe, clocks, second-ask notify | safe now | M | F | — | 1, 4, 5 |
 | 3 | Hooks (wake-only), version probe, detection counters | safe now | M | F | 2 | 4, 5, 7 |
 | 4 | CI and test speed | safe now | S | H/S | — | all |
-| 5 | Scale: indexes, board-read cheap steps, benches, retention | safe now | M | S | — | 1, 2, 4 |
-| 6 | Startup deferral | safe now (one shared file) | M | F | 5 | 7, 8 |
+| 5 | Scale: indexes, board-read cheap steps, benches, retention | safe now | M | S | 5.5–5.7 after 1 and 2 | 4 |
+| 6 | Startup deferral | safe now (one shared file) | M | F | 5 | 7 |
 | 7 | Multi-machine and text safety | safe now | S | S | 1 | 3, 6, 8 |
-| 8 | Storage errors and runtime isolation | safe now | M | S/F | 2 | 6, 7 |
+| 8 | Storage errors and runtime isolation | safe now | M | S/F | 2, 6 | 7 |
 | 9 | Queue facts: limit forecast, blocked children | safe now | S | S/H | — | all |
 | 10 | PTY holder (flag off) | safe now | L | F | 2, 3, 8 | — |
 | 11 | UI follow-ups | **after Stage** | M | S/F | Stage 16; 3, 5 | — |
 | 12 | Suggested allow rules | **after Stage** | M | F | 3, 11 | — |
 
-Start set (three parallel sessions, no shared files): **1**, **2**, **4+5**.
+Start set (three parallel sessions, no shared files): **1**, **2.1–2.4**,
+**4 + 5.1–5.4**. Then 2.5, 5.5–5.7 (they share `cloud_source.rs`,
+`orchestrator.rs` and the schema files with the start set).
 
 ## 3. Phases
 
@@ -76,24 +88,25 @@ Gain: two confirmed wrong-action paths on shared repos closed.
 |---|---|---|---|
 | 2.1 | Bench first: `tick` with 1 / 10 / 50 live sessions; latency harness "last PTY byte → `notify.sent`" on the fake backend | `crates/neil-orchestrator/benches/tick.rs` (new), `crates/neil-backend/src/fake.rs` | baseline recorded in `docs/PERFORMANCE.md` |
 | 2.2 | Pump keeps last-output instant per session; 200 ms quiet → `probe_one(id)`; split from `tick`; 5 s tick stays as safety net; max 2 probes/s per session | `crates/neil-orchestrator/src/orchestrator.rs`, `crates/neil-backend/src/pty.rs` | p95 ≤ 500 ms in the harness; `never_block.rs` extended |
-| 2.3 | `IDLE_TICKS` → duration; stall on a monotonic clock; stall hash ignores spinner/timer rows | `crates/neil-orchestrator/src/watchdog.rs`, `crates/neil-vt/src/screen.rs` | `no_false_stall_after_clock_jump`, `hung_spinner_session_stalls` |
-| 2.4 | A new, different ask while already needs-me runs the attention hits again | `crates/neil-orchestrator/src/orchestrator.rs` (≈1289) | `second_ask_notifies_once` |
+| 2.3 | `IDLE_TICKS` → duration; stall on a monotonic clock; a **separate** stall hash in the watchdog that ignores spinner/timer rows (`Probe::fingerprint` in `neil-vt/src/probe.rs` is what answer guards bind to — not changed) | `crates/neil-orchestrator/src/watchdog.rs` | `no_false_stall_after_clock_jump`, `hung_spinner_session_stalls`, `guard_fingerprint_unchanged` |
+| 2.4 | A new, different ask while already needs-me runs the attention hits again | `crates/neil-orchestrator/src/orchestrator.rs` (≈1289) | `second_ask_notifies_once`; toast carries no question text (Stage I10); one notify path only — agree with S14 (Stage 16.9) to avoid a double toast |
 | 2.5 | Persistent mute per repo / per session (config + runtime), existing dedupe kept | `crates/neil-bridge/src/notify.rs`, `crates/neil-core/src/notify_rt.rs`, `crates/neil-core/src/config/schema.rs`, `docs/neil.schema.json`, `docs/NOTIFICATIONS.md`, `docs/CONFIG.md` | notify unit tests |
 
 Gain: local ask 6 s → ≤ 1 s; idle 10–15 s → ≤ 1 s; no silent second ask.
-Note: `neil-vt` is named once in the Stage plan — tell S14 before 2.3.
+Also in this phase (2.6, S): `read_dir` out of the tick (`cloud_follow.rs:293` → blocking pool); sync part of `LocalClaudeBackend::spawn` in `spawn_blocking` (`local_claude.rs:~110-135`). Test: `never_block.rs` cases.
 
 ### Phase 3 — hooks, version probe, counters · safe now · F
 
 Pre-check (half a day, before any code): in a PTY, confirm `Notification`
 (`permission_prompt`) and `Stop` fire with `--settings <file>` and
 `"async": true` on the supported claude versions; confirm merge with user
-hooks. If Notification does not fire: ship Stop + UserPromptSubmit only.
+hooks. If Notification does not fire: ship Stop + UserPromptSubmit only; then 3.4 has no trigger and is dropped,
+and the version banner (3.5) is the only guard against a missed ask.
 
 | # | Task | Files | Test / gate |
 |---|---|---|---|
-| 3.1 | `neil hook-event`: reads session id + nonce (env) and event name only; one non-blocking datagram; always exit 0 | `apps/neil-desktop/src/cli.rs`, `apps/neil-desktop/src/main.rs` (dispatch only) | `hook_event_exits_under_20ms_with_no_listener`; payload fields never read |
-| 3.2 | Per-session settings file (0600, data dir) with async hooks Stop, Notification, UserPromptSubmit; user `--settings` present → skip layer, spawn unchanged | `crates/neil-backend/src/local_claude.rs`, `crates/neil-backend/src/cloud_cli.rs` (shared merge helper) | `neil-backend/tests/hook_args.rs`: no nonce in argv; nothing written outside the data dir |
+| 3.1 | `neil hook-event`: reads session id + nonce (env) and event name only; one non-blocking datagram; always exit 0 | `apps/neil-desktop/src/cli.rs`, `apps/neil-desktop/src/main.rs` — dispatch as the **first statement of `main`**, before `import_login_shell_path()` and `init_tracing` | `hook_event_exits_under_20ms_with_no_listener`; payload fields never read; no shell spawned |
+| 3.2 | Per-session settings file (0600, data dir) with async hooks Stop, Notification, UserPromptSubmit; user `--settings` present → skip layer, spawn unchanged; file deleted on session exit | `crates/neil-backend/src/local_claude.rs`, `crates/neil-backend/src/cloud_cli.rs` (shared merge helper) | `neil-backend/tests/hook_args.rs`: user hooks kept; file-path settings → no hook, spawn ok; no nonce in argv; nothing written outside the data dir |
 | 3.3 | Socket listener (0600 in 0700 dir); datagram with a valid nonce → `probe_one`; rate limited; never sets state | `crates/neil-orchestrator/src/orchestrator.rs`, new `crates/neil-orchestrator/src/hooks.rs` | `neil-orchestrator/tests/hook_forge.rs` |
 | 3.4 | Hook says permission, scrape finds nothing in 2 s → state `unknown_screen` (needs-me) | `crates/neil-orchestrator/src/watchdog.rs`, `crates/neil-rules/src/state.rs`, `examples/neil.toml` | fixture test with a mangled footer |
 | 3.5 | `claude --version` per (path, mtime) on the blocking pool; tested-versions list beside the fixtures; untested → `detect.untested_version` event (shown as a Neil item) | `crates/neil-core/src/local.rs`, `crates/neil-vt/tests/` (fixtures for 2.1.339) | version matrix test over all fixture sets |
@@ -120,10 +133,10 @@ Not here: `perf.yml` budget tightening (S14 file) → phase 11.
 |---|---|---|---|
 | 5.1 | Migration: indexes on `sessions(cloud_session_id)`, `sessions(prompt_sha)` | `crates/neil-storage/migrations/00NN_*.sql`, `crates/neil-storage/src/migrate.rs` | storage budget: lookup ≤ 50 µs @2000; `EXPLAIN` test uses the index |
 | 5.2 | Bench the full board read (`views()` + what `read_board` adds) at 2,000 and 10,000 rows | `apps/neil-desktop/benches/board_read.rs` (new) or `crates/neil-storage/benches/` | number recorded; budget set at measured × 1.5 |
-| 5.3 | Archived views cached by archive generation; one batched read for waiting-session events | `apps/neil-desktop/src/wire.rs` | 5.2 bench: ≥ 2× faster with 90 % archived rows |
+| 5.3 | Archived views cached by archive generation (the batched event read needs `neil-ui/src/gui/app.rs:752` → phase 11.3) | `apps/neil-desktop/src/wire.rs` | 5.2 bench: ≥ 2× faster with 90 % archived rows |
 | 5.4 | Watcher debounce leading-edge, 100 ms minimum gap | `apps/neil-desktop/src/main.rs` (≈849) | reads/s ≤ 10 under an event storm test |
 | 5.5 | `auto_archive` on `session.exited` + every 60 s; one query, not two per child | `crates/neil-orchestrator/src/orchestrator.rs` (≈2215), `crates/neil-orchestrator/src/archive.rs` | query-count test |
-| 5.6 | Retention for `session_events` of archived sessions (keep last N + all asks), diary and learnings caps; config key; never touches live sessions | `crates/neil-storage/src/`, `crates/neil-core/src/config/schema.rs`, `docs/neil.schema.json`, `docs/CONFIG.md` | DB size after a simulated 30 days ≤ budget; board read unchanged |
+| 5.6 | Retention for `session_events` of archived sessions (keep last N + all asks), diary and learnings caps; config key; never touches live sessions | `crates/neil-storage/src/`, `crates/neil-core/src/config/schema.rs`, `docs/neil.schema.json`, `docs/CONFIG.md` | `retention_never_deletes_live_or_asks`; deletes batched off the tick; DB size after a simulated 30 days ≤ budget |
 | 5.7 | Cloud apply and cleanup off the async worker (`spawn_blocking`), one `list_sessions` per poll | `apps/neil-desktop/src/cloud_api_source.rs`, `apps/neil-desktop/src/cloud_source.rs` | bench of `apply` @2000 |
 
 Gain: cloud poll DB work O(n²) → O(n); bounded DB; a gate on the one hot path that has none.
@@ -136,7 +149,7 @@ Conflict note: 5.4 and phase 6 both edit `main.rs` → same session or in sequen
 | 6.1 | Start-phase timing spans printed by the existing perf probe hook | `apps/neil-desktop/src/main.rs` | per-step ms in probe output |
 | 6.2 | After first frame: announce, update check, sources, subscriptions, plugins, workflow discovery, web serve | `apps/neil-desktop/src/main.rs`, `source.rs`, `subscribe.rs`, `plugin.rs`, `workflows.rs` | first frame ≤ 650 ms @2000 (local probe run) |
 | 6.3 | `recover()` off the frame path, one SQL pass over live statuses; spawning gated on a `recovered` flag | `crates/neil-orchestrator/src/orchestrator.rs` (≈1936), `crates/neil-storage/src/sessions.rs` | `no_spawn_before_recover` |
-| 6.4 | Cache the login-shell PATH (keyed by shell rc mtimes) to skip the shell on warm start | `crates/neil-core/src/local.rs` (≈412) | empty-home first frame ≤ 500 ms |
+| 6.4 | Cache the login-shell PATH (keyed by shell rc mtimes) to skip the shell on warm start | `crates/neil-core/src/local.rs` (≈412) | `path_cache_holds_path_only` (file 0600, PATH value only); stale or unreadable cache → run the shell; empty-home target from 6.1 |
 
 Gain: 740 → ≤ 500 ms; 1,340 → ≤ 650 ms. The CI gate value is lowered in phase 11 (S14 owns `perf.yml`).
 
@@ -168,7 +181,8 @@ Gain: no silent data loss; a stuck DB cannot stall UI-side async work.
 | # | Task | Files | Test / gate |
 |---|---|---|---|
 | 9.1 | Queue holds a start when `forecast_window` says the limit is spent; `until` persisted | `crates/neil-core/src/limits.rs`, `crates/neil-orchestrator/src/queue.rs` | `no_start_inside_exhausted_window` |
-| 9.2 | `blocked_children` in `SessionFacts` | `crates/neil-rules/src/state.rs`, `crates/neil-orchestrator/src/tree.rs` | unit tests |
+| 9.2 | `blocked_children(id)` computed in the orchestrator tree only. The `SessionFacts` field waits for phase 11 (no `Default`; ~11 struct literals in `neil-ui` would break) | `crates/neil-orchestrator/src/tree.rs` | unit tests |
+| 9.3 | Budget for rules attention @2000 (8.7 ms today, no budget) | `crates/neil-rules/benches/rules.rs` | budget 13 ms |
 
 Hand to S14: proposal to use `blocked_children` in the queue rank (spec §3). Their decision.
 
@@ -179,10 +193,10 @@ guard cannot be shown by test, stop and keep resume-only.
 
 | # | Task | Files | Test / gate |
 |---|---|---|---|
-| 10.1 | Holder process (unix): setsid, socket 0600, `SO_PEERCRED`, nonce, version byte, RAM ring ≤ 1 MB, exits on child exit / socket gone / TTL | new `crates/neil-backend/src/holder.rs`, `apps/neil-desktop/src/cli.rs` | `holder_orphan.rs`, `holder_peer.rs`, `holder_skew.rs` |
+| 10.1 | Holder process (unix): setsid, socket 0600, `SO_PEERCRED`, nonce, version byte, RAM ring ≤ 1 MB, exits on child exit / socket gone / TTL; input accepted only through the orchestrator `Gate`; version mismatch → read-only attach + "resume instead" | new `crates/neil-backend/src/holder.rs`, `apps/neil-desktop/src/cli.rs` | `holder_orphan.rs`, `holder_peer.rs`, `holder_skew.rs` |
 | 10.2 | `pty.rs` attaches through the holder when `global.keep_sessions = true` | `crates/neil-backend/src/pty.rs`, `crates/neil-core/src/config/schema.rs` | `never_block.rs`: dead holder socket never stalls the tick |
 | 10.3 | `recover()` re-attaches before marking lost | `crates/neil-orchestrator/src/orchestrator.rs`, `resume.rs` | `restart_keeps_running_session`; zero holders 60 s after child exit |
-| 10.4 | `neil sessions holders [--stop]`; docs incl. the changed "sessions die with the app" statement | `apps/neil-desktop/src/sessions.rs`, `docs/LOCAL.md`, `docs/SECURITY.md` | — |
+| 10.4 | `neil sessions holders [--stop]`; docs incl. the changed "sessions die with the app" statement | `apps/neil-desktop/src/sessions.rs`, `docs/LOCAL.md`, `docs/SECURITY.md` | `holders_stop_leaves_none` |
 
 Gain: a Neil update or crash costs 0 resumes instead of one per live session.
 
@@ -190,12 +204,11 @@ Gain: a Neil update or crash costs 0 resumes instead of one per live session.
 
 | # | Task | Files | Test / gate |
 |---|---|---|---|
-| 11.1 | Rail/view allocations: `sort_by_cached_key`, no `rows.clone()`, no per-row `format!` | `crates/neil-ui/src/view.rs`, `rail.rs`, `rail_search.rs` | rail frame ≤ 1.3 ms @2000; budget lowered to 1.6 ms |
+| 11.1 | Rail/view allocations: `sort_by_cached_key`, no `rows.clone()`, no per-row `format!` | `crates/neil-ui/src/view.rs`, `rail.rs`, `rail_search.rs` | only code that survives Stage 17.3; frame ≤ 1.3 ms @2000; budget lowered to 1.6 ms (after 17.4) |
 | 11.2 | Budgets to measured × 1.5 (first frame, RSS, CPU); run the probe on PRs that touch `apps/` or `crates/neil-ui/` | `.github/workflows/perf.yml`, `scripts/perf-probe.sh`, `docs/BENCHMARKS.md` | gate fails on a 1.5× regression |
-| 11.3 | Show the new data: `unknown_screen`, `detect.untested_version`, `storage.degraded`, `maybe_waiting`, mute state | `crates/neil-ui/src/stage/*`, `gui/*` | per-row tests in the Stage style |
-| 11.4 | Notification click → that item (deep link exists); "while away" recap counts missed toasts | `crates/neil-bridge/src/notify.rs`, `crates/neil-core/src/{notify_rt,deeplink}.rs`, `crates/neil-ui/src/stage/mod.rs` | click lands on the session in a reducer test |
-| 11.5 | Keyboard parity test (every pointer act has a key); reduced-motion flag; roles on rows where Blitz supports them | `crates/neil-ui/tests/`, `assets/neil.css` | test green |
-| 11.6 | Fix spec count S6/S22 (7 keys, not 6) or the menu | `docs/design/redesign/stage-spec.md` or `stage/keys.rs` | scenario un-ignored |
+| 11.3 | Show the new data: `unknown_screen`, `detect.untested_version`, `storage.degraded`, `maybe_waiting`, mute state; `blocked_children` in `SessionFacts`; batched waiting-event read (`gui/app.rs:752`); board-read hold 1 s → ≤ 250 ms (`gui/app.rs:1310`) | `crates/neil-ui/src/stage/*`, `gui/*` | per-row tests in the Stage style |
+| 11.4 | Notification click → that item (deep link exists); "while away" recap counts missed toasts. Built on Stage 16.9's path, not beside it | `crates/neil-bridge/src/notify.rs`, `crates/neil-core/src/{notify_rt,deeplink}.rs`, `crates/neil-ui/src/stage/mod.rs` | click lands on the session in a reducer test |
+| 11.5 | Reduced-motion flag (roles and key parity are Stage 16.4 / 16.1) | `crates/neil-ui/assets/neil.css`, config | contrast/CSS test |
 
 ### Phase 12 — suggested allow rules · after Stage · F
 
@@ -222,12 +235,29 @@ Gain: fewer repeated asks per session-hour (measure before/after from the phase 
 | `apps/neil-desktop/src/cloud_source.rs` | 1.2, 5.7, 8.3 | order 1 → 5 → 8 |
 | `apps/neil-desktop/src/{hub/mod.rs,workflows.rs}` | 1.1, 7.1 | 1 before 7 |
 | `crates/neil-runner/src/write.rs` | 1.1, 7.1 | 1 before 7 |
-| `crates/neil-core/src/config/schema.rs`, `docs/neil.schema.json`, `docs/CONFIG.md` | 2.5, 5.6, 10.2, 12.1 | additive keys; rebase on conflict |
+| `crates/neil-core/src/config/schema.rs`, `docs/neil.schema.json`, `docs/CONFIG.md` | 2.5, 5.6, 10.2, 12.1 **and S14 (15.3, 16.6)** | additive keys; regenerate the schema, never hand-merge |
+| `crates/neil-storage/migrations/` | 5.1, 5.6 **and S14 (14.5)** | reserve numbers with S14 |
+| `crates/neil-workflow/src/` | 7.2 **and S14 (15.1, read APIs)** | merge care |
 | `crates/neil-backend/src/local_claude.rs` | 3.2, 12.3 | — |
 | `Cargo.toml`, `.github/workflows/ci.yml` | 4 | 4 only |
 | `crates/neil-ui/**`, `perf.yml`, `scripts/ui-shots.sh`, `docs/UX.md`, `docs/BENCHMARKS.md` | 11, 12.4 | **S14 until Stage 16** |
 
-## 5. Not doing (with reason)
+## 5. Notes handed to S14 (no work here)
+
+- Rail frame drift 1.22 → 1.76 ms since fd8ee0e (round 3 §4).
+- S6/S22 cost 7 keys, spec §19.1 says 6 (their finding, Stage 16.7).
+- `blocked_children` as a rank input (spec §3).
+- One notification path for a new ask (2.4 here, 16.9 there).
+
+## 6. Not doing (with reason)
+
+Accepted as is: env secret values read into memory for masking only
+(`wire.rs:1179`; needed to redact, never logged) — reword "never reads a
+token" in `docs/SECURITY.md` (task 1.3) · cloud hook force-pushes its own
+status branch (user-pasted, documented) · blocking pool cap 8 (5.7 and 2.6
+remove the long holders; raise only if the 8.4 heartbeat bench shows need)
+· cloud-only onboarding path (setup is Stage 15.5 / 16.6; raise there).
+
 
 Slack channel for notifications (outward post, token path) · remote
 idempotency marker in PR comments (a side effect itself) · worktree manager
