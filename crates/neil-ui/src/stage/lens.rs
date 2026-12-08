@@ -3380,9 +3380,10 @@ fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAc
         Some(LensRow::More { .. }) => chip(&[&act::UNFOLD], act::UNFOLD.label.into()),
         _ => {}
     }
-    // 5. All actions and the menu.
-    chip(&[&act::ALL_ACTIONS], String::new());
-    chip(&[&act::MENU], String::new());
+    // 5. All actions, the menu and back (mockup 12: `. all actions · , menu · Esc back`).
+    chip(&[&act::ALL_ACTIONS], act::ALL_ACTIONS.label.into());
+    chip(&[&act::MENU], "menu".into());
+    chip(&[&act::BACK], act::BACK.label.into());
     out
 }
 

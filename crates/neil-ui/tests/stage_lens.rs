@@ -1424,6 +1424,17 @@ fn the_action_row_follows_reach_and_marks() {
     ] {
         assert!(l.iter().any(|x| x == w), "{w}: {l:?}");
     }
+    // The end of the row, as mockup 12 draws it: `. all actions · , menu · Esc back`.
+    let esc = stage::keys::chord_text(&"esc".parse().unwrap());
+    let end: Vec<(String, String)> = (h.vm(S, false).actions.iter().rev().take(3))
+        .map(|a| (a.keys.join(" "), a.label.clone()))
+        .collect();
+    let want = [
+        (".".to_string(), "all actions".to_string()),
+        (",".to_string(), "menu".to_string()),
+        (esc, "back".to_string()),
+    ];
+    assert_eq!(end.into_iter().rev().collect::<Vec<_>>(), want);
 
     // F2: a watched row.
     let mut h = H::new(fixture_f2());

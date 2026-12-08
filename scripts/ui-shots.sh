@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage). 304, 305, 306, 309, 310 are not scripted yet; phase 10b Sessions lens: 313-317, 314, 315, 336, 347 (1024), 348 (filter), 349 (title open) (NEIL_LAYOUT=stage; 314 and 347 restart the display at 1920x1080 and 1024x768). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -797,13 +797,13 @@ stop
 #   309-stage-filtered: needs the find field of phase 9 (a filter that hides the whole queue).
 #   310-stage-stale: needs every source down (§17 row 4).
 # --- stage phase 10: the Sessions lens (spec §9.1, §9.3, §9.4; demo data only) ---------------
-# Each shot has one row selected and its action row drawn. The lens is drawn in the stage pane
-# frame of phase 7: until that frame is in the build, these steps show the skeleton only.
-# Alt+S opens the Sessions lens on its first row that is no head or fold (§9.1); j moves.
+# Each shot has one row selected and its action row drawn. Alt+S opens the Sessions lens on its
+# first row that is no head or fold (§9.1); j moves. Mockups: lens-r1/12 (1440), 26 (1920),
+# 63 (1024). 313, 316, 317, 315 and 348, 349 run at 1440x900 (demo fleet of the seeds).
 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
 park
 key alt+s; sleep 0.8; key j; sleep 0.4   # the peek follows after 120 ms
-shot 313-stage-lens-sessions     # by repository: state counts, ask/stuck fold, where, age, peek
+shot 313-stage-lens-sessions     # Needs you open, one title row open, hosted peek (§9.1, §9.3)
 key space; key shift+Down; key shift+Down; sleep 0.6
 shot 316-stage-lens-marks        # three marked rows; the action row says extend and `.` for 3
 key a; sleep 0.6
@@ -812,15 +812,38 @@ key Escape; sleep 0.4; key Escape; sleep 0.4
 fit 760 "$H"; sleep 1.0
 shot 315-stage-lens-sessions-760 # compact: one column, the row's last line above the question
 stop
-# 2,000 synthetic sessions (NEIL_DEMO_FLEET, demo.rs), wide: four columns with the peek.
+# 348: a filter word (`bump`); Down leaves the field for the list (Enter would open the row on
+# the stage). The count reads `7 of 19`, the filter chip is on.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+s; sleep 0.8
+key slash; typ "bump"; key Down; sleep 1.0
+shot 348-stage-lens-filter
+# 349: from the same filter: Down x4 more reaches the title row `Bump dependencies × 2`; Enter
+# opens it (its first member is then the row), Space marks it, Shift+Down extends to the next.
+key Down Down Down Down; sleep 0.6
+key Return; sleep 1.0
+key space; sleep 0.4; key shift+Down; sleep 0.8
+shot 349-stage-lens-title-open
+stop
+# 2,000 synthetic sessions (NEIL_DEMO_FLEET, demo.rs), 1920 wide: the capture is 1920x1080, so
+# the display is restarted at that size (Xvfb cannot grow a window past its screen). Two columns.
+start_x 1920 1080
 WSIZE=1920x1080 NEIL_DEMO_FLEET=2000 NEIL_LAYOUT=stage launch demo; fit 1920 1080; sleep 4.0
 park
-key alt+s; sleep 1.0; key j; sleep 0.4
+key alt+s; sleep 1.0; key j; sleep 2.5      # the peek loads off the UI thread: wait for it
 shot 314-stage-lens-sessions-2000-1920
 # ASSUMPTION: most of the synthetic fleet is cloud (watched, no terminal); the `cloud` filter
 # word shows the watched rows only: where `cl`, age from the source, no last line (I19).
-key slash; typ "cloud"; key Return; sleep 1.0
+key slash; typ "cloud"; key Down; sleep 1.0   # Down leaves the field (Enter opens the row on the stage)
 shot 336-stage-lens-mostly-cloud
+stop
+# 347: the 1024x768 page (mockup 63): the same fleet, one column of title rows and rows.
+start_x 1024 768
+WSIZE=1024x768 NEIL_DEMO_FLEET=2000 NEIL_LAYOUT=stage launch demo; fit 1024 768; sleep 4.0
+park
+key alt+s; sleep 1.0; key j; sleep 2.5
+shot 347-stage-lens-sessions-1024
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then

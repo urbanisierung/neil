@@ -212,7 +212,8 @@ const SEEDS: &[Seed] = &[
                 ),
                 (5090, "vt.activity", none),
                 (2400, "vt.context_high", || json!({"pct": 84})),
-                (1500, "vt.stall", || json!({"secs": 900})),
+                // The last output was an hour ago: "stalled · no output for 1h" (mockup 12).
+                (3_700, "vt.stall", || json!({"secs": 3_600})),
             ],
         },
     },
@@ -1475,18 +1476,26 @@ pub async fn run() -> Result<ExitCode> {
             now - 1500,
         );
     }
-    // Personal overlay through the real (config-gated) verb: a pin and a note.
-    use neil_board::Surface::Local;
-    use neil_orchestrator::OverlayEdit;
+    // Personal overlay (a pin and a note), written to storage directly. The orchestrator's
+    // `set_overlay` also logs a `user.overlay` event at now, and that event would be the
+    // newest change of the stalled row: "stalled · no output for 0s" in the shots.
     if let Some(id) = ids.get("dark") {
-        let _ = w
-            .orchestrator
-            .set_overlay(id, OverlayEdit::Pin(true), Local)
-            .await;
+        w.db.set_overlay(&neil_storage::OverlayRow {
+            session_id: id.clone(),
+            pinned: true,
+            muted: false,
+            note: None,
+            snooze_until: None,
+        })?;
     }
     if let Some(id) = ids.get("flaky") {
-        let note = OverlayEdit::Note(Some("Sam is looking at the CI runner".into()));
-        let _ = w.orchestrator.set_overlay(id, note, Local).await;
+        w.db.set_overlay(&neil_storage::OverlayRow {
+            session_id: id.clone(),
+            pinned: false,
+            muted: false,
+            note: Some("Sam is looking at the CI runner".into()),
+            snooze_until: None,
+        })?;
     }
 
     seed_hub(&w.db, &ids, now)?;
