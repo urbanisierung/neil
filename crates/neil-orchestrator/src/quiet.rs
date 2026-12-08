@@ -67,9 +67,17 @@ impl Quiet {
     /// Read the screen again at `at` even if no output comes.
     /// The earliest time asked for since the last read wins.
     pub(crate) fn recheck_at(&self, at: u64) {
-        let _ = self
-            .recheck
-            .fetch_update(Relaxed, Relaxed, |cur| (cur == 0 || at < cur).then_some(at));
+        // CAS loop (`fetch_update` is deprecated on newer toolchains, `try_update` not on ours).
+        let mut cur = self.recheck.load(Relaxed);
+        while cur == 0 || at < cur {
+            match self
+                .recheck
+                .compare_exchange_weak(cur, at, Relaxed, Relaxed)
+            {
+                Ok(_) => break,
+                Err(now) => cur = now,
+            }
+        }
     }
 
     /// A hook of the session's claude fired (`event`, one of `crate::hooks::EVENTS`): read
