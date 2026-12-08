@@ -313,7 +313,7 @@ impl Sess<'_> {
     }
 
     fn repo(&self) -> &str {
-        (self.v.facts.repo.as_deref()).unwrap_or(self.f.repo.as_str())
+        (self.v.facts.repo.as_deref()).unwrap_or(self.f.repo_full.as_str())
     }
 
     fn branch(&self, src: &PeekSrc) -> String {
@@ -440,7 +440,7 @@ fn kilo(n: u64) -> String {
 }
 
 /// The person's own group of a session, by name.
-fn own_group(st: &UiState, id: &SessionId) -> Option<String> {
+pub(super) fn own_group(st: &UiState, id: &SessionId) -> Option<String> {
     fn has(n: &neil_board::TreeNode, id: &SessionId) -> bool {
         &n.id == id || n.children.iter().any(|c| has(c, id))
     }
@@ -664,7 +664,9 @@ pub fn head_peek(st: &UiState, lens: LensId, name: &str, now: i64) -> Option<Pee
                 }
             }
             LensRow::More { ids: i } => ids.extend(i),
-            LensRow::Parent { id, children, open } => {
+            LensRow::Parent {
+                id, children, open, ..
+            } => {
                 ids.push(id);
                 if !open {
                     ids.extend(children);

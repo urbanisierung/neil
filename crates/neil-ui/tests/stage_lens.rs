@@ -1138,7 +1138,7 @@ fn folds_have_their_words_and_space_marks_the_fold() {
     };
     let stale = at(lens::STALE_FOLD);
     assert!(matches!(rows[stale - 1], LensRow::More { .. }));
-    assert!(matches!(&rows[stale + 1], LensRow::Head { name } if name == "api"));
+    assert!(matches!(&rows[stale + 1], LensRow::Head { name } if name == "acme/api"));
     let heads = rows[..stale].iter().filter(|r| r.id().is_none()).count();
     assert_eq!(heads, 1, "only the head of Needs you is above it");
 
@@ -1204,13 +1204,16 @@ fn folds_have_their_words_and_space_marks_the_fold() {
     let Some(LensRow::Fold { key, ids, open }) = rows.last() else {
         panic!("{rows:?}");
     };
-    assert_eq!((key.as_str(), ids.len(), *open), ("api/seen", 2, false));
+    assert_eq!(
+        (key.as_str(), ids.len(), *open),
+        ("acme/api/seen", 2, false)
+    );
     let line = h.page(S, false).pop().unwrap();
     assert_eq!(line.title, "2 quiet · seen · newest 2d");
-    select(&mut h, RowId::Fold("api/seen".into()));
+    select(&mut h, RowId::Fold("acme/api/seen".into()));
     h.press("l");
     assert_eq!(h.rows(S).len(), rows.len() + 2);
-    assert!(fold_open(&h, "api/seen"));
+    assert!(fold_open(&h, "acme/api/seen"));
 }
 
 fn fold_open(h: &H, key: &str) -> bool {
@@ -2231,7 +2234,7 @@ fn titles_hold(h: &H, filtered: bool, what: &str) -> Vec<TitleId> {
                 assert!(filtered || *of == ids.len(), "{what}: {id:?} × n");
                 for s in ids {
                     assert_eq!(key(s), id.key, "{what}: {s} in {id:?}");
-                    assert_eq!(rail[s].repo, group, "{what}: {s} of another group");
+                    assert_eq!(rail[s].repo_full, group, "{what}: {s} of another group");
                 }
                 assert!(keys.insert(id.key.clone()), "{what}: {id:?} twice");
                 if *open {
@@ -2259,9 +2262,10 @@ fn titles_hold(h: &H, filtered: bool, what: &str) -> Vec<TitleId> {
             } => skip = ids.len(),
             LensRow::Parent {
                 children,
+                subagents,
                 open: true,
                 ..
-            } => skip = children.len(),
+            } => skip = children.len() + subagents,
             _ => {}
         }
         i += 1 + skip;
@@ -2382,16 +2386,16 @@ fn title_key_groups_equal_titles_only() {
     lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
     let titles = titles_hold(&h, false, "the made fleet");
     let csv = TitleId {
-        group: "api".into(),
+        group: "acme/api".into(),
         key: "add the csv import".into(),
     };
     let deploy = TitleId {
-        group: "web".into(),
+        group: "acme/web".into(),
         key: "deploy".into(),
     };
     assert_eq!(titles, [csv.clone(), deploy.clone()]);
     let set = |v: &[usize]| v.iter().map(|n| nth(*n)).collect::<BTreeSet<_>>();
-    let rows = group_rows(&h.rows(S), "api");
+    let rows = group_rows(&h.rows(S), "acme/api");
     let mut alone = BTreeSet::new();
     for r in &rows {
         match r {
@@ -2437,7 +2441,7 @@ fn title_key_groups_equal_titles_only() {
         .expect("the stale fold");
     assert_eq!(stale.into_iter().collect::<BTreeSet<_>>(), set(&[12, 13]));
     // Never across two groups (§21.1): the same key in `web` is a session row.
-    let rows = group_rows(&h.rows(S), "web");
+    let rows = group_rows(&h.rows(S), "acme/web");
     assert!(rows.contains(&LensRow::Object(ObjectRef::Session(nth(16)))));
     assert!(
         rows.iter()
@@ -2525,11 +2529,40 @@ fn listed(rows: &[LensRow], what: &str) -> BTreeSet<SessionId> {
         }
         let (ids, open) = match r {
             LensRow::Fold { ids, open, .. } | LensRow::Title { ids, open, .. } => (ids, *open),
-            LensRow::Parent { children, open, .. } => (children, *open),
+            // The subagents of an open parent row are lines before its children; they
+            // are no sessions, so no count of sessions has them.
+            LensRow::Parent {
+                children,
+                subagents,
+                open,
+                ..
+            } => {
+                assert!(
+                    children.len() + subagents > 0,
+                    "{what}: row {i} counts nothing"
+                );
+                if *open {
+                    let lines = &rows[i + 1..i + 1 + subagents];
+                    assert!(
+                        lines.iter().all(|r| matches!(r, LensRow::Subagent { .. })),
+                        "{what}: the subagents of row {i} follow it"
+                    );
+                    follow(i + subagents, children);
+                } else {
+                    for id in children {
+                        assert!(
+                            behind.insert(id.clone()),
+                            "{what}: {id} is behind two counts"
+                        );
+                    }
+                }
+                continue;
+            }
             LensRow::More { ids } => (ids, false),
             LensRow::Object(ObjectRef::Session(_))
             | LensRow::NeedsYou(_)
             | LensRow::Member { .. }
+            | LensRow::Subagent { .. }
             | LensRow::Head { .. } => continue,
             LensRow::Object(o) => panic!("{what}: {o:?} in the Sessions lens"),
         };
@@ -2850,7 +2883,9 @@ fn needs_you_is_first_open_and_within_its_budget() {
             },
             LensRow::NeedsYou(nth(0)),
             LensRow::NeedsYou(nth(1)),
-            LensRow::Head { name: "api".into() },
+            LensRow::Head {
+                name: "acme/api".into()
+            },
         ]
     );
     assert_eq!(rows[4..], [LensRow::Object(ObjectRef::Session(nth(2)))]);
@@ -2859,7 +2894,9 @@ fn needs_you_is_first_open_and_within_its_budget() {
     assert_eq!(
         h.rows(S),
         [
-            LensRow::Head { name: "api".into() },
+            LensRow::Head {
+                name: "acme/api".into()
+            },
             LensRow::Object(ObjectRef::Session(nth(0)))
         ]
     );
@@ -2890,7 +2927,7 @@ fn title_row_enter_only_unfolds() {
         h
     };
     let title = TitleId {
-        group: "api".into(),
+        group: "acme/api".into(),
         key: "add the csv import".into(),
     };
     let row = RowId::Title(title.clone());
@@ -3073,7 +3110,7 @@ fn the_selected_row_keeps_its_screen_line_and_group_keys_move_by_heads() {
     let (height, cols) = (10 * LENS_LINE_PX, 2);
     lens::set_page(&mut h.fx.state, S, height, cols);
     let title = TitleId {
-        group: "api".into(),
+        group: "acme/api".into(),
         key: "add the csv import".into(),
     };
     let place = |h: &H| {
@@ -3134,7 +3171,7 @@ fn the_selected_row_keeps_its_screen_line_and_group_keys_move_by_heads() {
     assert_eq!(vm.head.rows, format!("rows 1–{} of {}", w.end, rows.len()));
     let pages = neil_ui::view::lens_pages(&lens::lines(&rows), height, cols).len();
     assert_eq!(vm.head.page, format!("page 1 of {pages}"));
-    assert_eq!(vm.continued, [None, Some("api".to_string())]);
+    assert_eq!(vm.continued, [None, Some("acme/api".to_string())]);
     let drawn: usize = vm.columns.iter().map(Vec::len).sum();
     assert_eq!(drawn, w.end, "a continued head is no row");
     h.press("end");
@@ -3418,7 +3455,7 @@ fn layouts_cycle_and_by_state_has_its_groups() {
             })
             .collect()
     };
-    assert_eq!(heads(&h), ["Needs you", "api", "web"]);
+    assert_eq!(heads(&h), ["Needs you", "acme/api", "acme/web"]);
     assert_eq!(h.vm(S, false).head.order, "by repository · name");
     h.press("v");
     assert_eq!(h.vm(S, false).layout, Layout::ByState);
@@ -3461,14 +3498,14 @@ fn layouts_cycle_and_by_state_has_its_groups() {
     assert_eq!(vm.layout, Layout::Table);
     assert_eq!(vm.head.order, "table · name");
     assert_eq!(vm.table, lens::TABLE_COLUMNS.to_vec());
-    assert_eq!(heads(&h), ["Needs you", "api", "web"]);
+    assert_eq!(heads(&h), ["Needs you", "acme/api", "acme/web"]);
     assert_eq!(vm.columns.len(), 1, "one list column");
     let cells: Vec<_> = vm.columns[0]
         .iter()
         .filter_map(|r| r.cells.clone())
         .collect();
     assert!(!cells.is_empty());
-    assert!(cells.iter().any(|c| c.repository == "web"));
+    assert!(cells.iter().any(|c| c.repository == "acme/web"));
     assert!(cells.iter().any(|c| c.pr.starts_with('#')), "{cells:?}");
     assert!(vm.col_w > h.vm(S, false).col_w - 1);
     h.press("v");
@@ -3569,6 +3606,14 @@ fn vm_fleet() -> H {
     views[9].branch = Some("claude/explore-the-router-with-a-very-long-branch-name".into());
     views[6].branch = Some("csv-import-12".into());
     views[10].branch = Some("split-router-module".into());
+    // 10 has two subagents (mockup 12: "Split the router module ▾ +…": Explore, Plan).
+    views[10].subagents = [("Explore", true), ("Plan", false)]
+        .map(|(kind, running)| neil_board::SubagentView {
+            id: kind.to_lowercase(),
+            kind: kind.into(),
+            running,
+        })
+        .into();
     // 11 was seen after its last change (the seen fold); 13 changed since it was seen.
     let seen = BTreeMap::from([(nth(11), NOW - 86_400), (nth(13), NOW - 3 * 86_400)]);
     let mut h = H::new(fixture_of(views, fx.meta.clone(), &seen));
@@ -3596,9 +3641,12 @@ fn row_vms_have_the_parts_of_their_kind() {
         kinds,
         [
             Head, Needs, Needs, Needs, Needs, Needs, Needs, Fold, Head, Title, Member, Member,
-            Member, Parent, Member, Fold, Head, Session
+            Member, Parent, Subagent, Subagent, Member, Fold, Head, Session
         ]
     );
+    // Subagents are lines, no sessions: every session is still on one line or behind one
+    // count, and no head counts them.
+    assert_eq!(listed(&h.rows(S), "with subagents").len(), 14);
     assert!(
         page.iter()
             .all(|r| r.lines == if r.kind == Needs { 2 } else { 1 })
@@ -3672,7 +3720,7 @@ fn row_vms_have_the_parts_of_their_kind() {
     // A group head: `▾` name · session count · the state counts above zero, of the whole
     // group with its sessions in Needs you.
     let api = &page[8];
-    assert_eq!((api.title.as_str(), api.count.as_str()), ("api", "13"));
+    assert_eq!((api.title.as_str(), api.count.as_str()), ("acme/api", "13"));
     let m = |i: usize| lens::STATES[i].1;
     assert_eq!(
         api.states,
@@ -3680,9 +3728,10 @@ fn row_vms_have_the_parts_of_their_kind() {
     );
     assert_eq!(
         lens::row_aria(api),
-        "api, group, 13 sessions, 4 asks, 2 stuck, 1 review, 3 moving, 3 quiet"
+        "acme/api, group, 13 sessions, 4 asks, 2 stuck, 1 review, 3 moving, 3 quiet"
     );
-    assert_eq!(page[16].states, [(m(4), 1)], "only counts above zero");
+    assert_eq!(page[18].title, "acme/web");
+    assert_eq!(page[18].states, [(m(4), 1)], "only counts above zero");
 
     // A title row: `▸` · title without counter · `× n` · a count for each state present ·
     // `+1 above` · where (`mix`) · the age of the newest.
@@ -3716,20 +3765,40 @@ fn row_vms_have_the_parts_of_their_kind() {
         "a child of a parent row has the line at the indent"
     );
 
-    // A parent row: a session row with `▸ +n`.
+    // A parent row: a session row with `▸ +n`, its children and its subagents.
     let parent = row_of(&page, 10);
     assert_eq!(
         (parent.kind, parent.children.as_str(), parent.place),
-        (Parent, "+1", "lo")
+        (Parent, "+3", "lo")
     );
+    // Its subagents first: the type, the state word in the place of where, the line at
+    // the indent; never selected, never marked.
+    let subs: Vec<(&str, &str, &str, bool)> = (page[14..16].iter())
+        .map(|r| (r.title.as_str(), r.state_word, r.place, r.dim))
+        .collect();
+    assert_eq!(
+        subs,
+        [
+            ("Explore", "running", "", false),
+            ("Plan", "done", "", true)
+        ]
+    );
+    for r in &page[14..16] {
+        assert!(r.id.is_none() && r.mark.is_none() && !r.can_mark && r.rule);
+        assert_eq!(r.indent, 16);
+        assert!(r.end().starts_with(r.state_word));
+    }
+    assert_eq!(lens::row_aria(&page[14]), "Explore, subagent, running");
+    assert_eq!(row_of(&page, 9).kind, Member, "then the child sessions");
+    assert_eq!(page[16].id, row_of(&page, 9).id);
     assert_eq!(parent.expanded, Some(parent.open));
     assert_eq!(
         lens::row_aria(&parent),
-        "Split the router module, 1 child, moving, local, 40s"
+        "Split the router module, 3 children, moving, local, 40s"
     );
 
     // The seen fold, and a session row with its unread dot.
-    assert_eq!(page[15].title, "1 quiet · seen · newest 2d");
+    assert_eq!(page[17].title, "1 quiet · seen · newest 2d");
     let last = row_of(&page, 13);
     assert_eq!(
         (last.kind, last.place, last.age.as_str()),
@@ -3746,16 +3815,50 @@ fn row_vms_have_the_parts_of_their_kind() {
         (Continued, "acme/api", "continued", true)
     );
     assert!(cont.id.is_none() && cont.expanded.is_none());
-    let sub = lens::subagent_row(&neil_board::SubagentView {
-        id: "a1".into(),
-        kind: "Explore".into(),
-        running: true,
+    // A session in one of the person's own groups: line 2 names the group, not the
+    // repository (mockup 12: "asks a question · on claude.ai · Auth epic").
+    let own = neil_board::UserGroup {
+        id: 1,
+        title: "Auth epic".into(),
+        collapsed: false,
+        auto: false,
+        members: vec![nth(0)],
+    };
+    let rank = neil_core::LightRank::default_rank();
+    let board = neil_board::build(&neil_board::BoardInput {
+        cfg: &h.cfg,
+        user_groups: &[own],
+        rank: &rank,
+        sessions: &h.fx.views,
+        now: NOW,
+        filter: neil_board::BoardFilter::default(),
     });
+    let before = h.fx.state.all.clone();
+    neil_ui::set_board(&mut h.fx.state, board);
+    lens::refresh(&mut h.fx.state);
+    let grouped = h.page(S, false);
     assert_eq!(
-        (sub.title.as_str(), sub.state_word, sub.place),
-        ("Explore", "running", "")
+        row_of(&grouped, 0).sub,
+        "asks a question · on claude.ai · Auth epic"
     );
-    assert!(sub.end().starts_with("running"));
+    assert_eq!(row_of(&grouped, 1).sub, "asks a question · acme/api");
+    neil_ui::set_board(&mut h.fx.state, before);
+    lens::refresh(&mut h.fx.state);
+
+    // The keys step over the subagent lines: from the parent row to its first child.
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(10))));
+    h.press("j");
+    assert_eq!(
+        h.selected(S),
+        Some(RowId::Object(ObjectRef::Session(nth(9))))
+    );
+    // Closed, the row keeps its count and the lines are gone.
+    h.press("h h");
+    let closed = h.page(S, false);
+    if !row_of(&closed, 10).open {
+        assert_eq!(row_of(&closed, 10).children, "+3");
+        assert!(closed.iter().all(|r| r.kind != Subagent));
+    }
 
     // The more line, with a budget of three rows: `▸ +3 more need you · oldest …`.
     lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
@@ -3806,7 +3909,7 @@ fn the_head_has_the_filter_field_the_buttons_and_a_drop_order() {
     assert_eq!(head.order, "by repository · name");
     assert_eq!(
         (head.rows.as_str(), head.page.as_str()),
-        ("rows 1–18 of 18", "page 1 of 1")
+        ("rows 1–20 of 20", "page 1 of 1")
     );
     assert_eq!(head.right, "cloud 12s ago · age = last event");
     assert!(vm.empty.is_empty() && vm.needs_none.is_empty());
@@ -4004,6 +4107,7 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
             ("Branch", "split-router-module"),
             ("PR", "#489 · draft"),
             ("Profile", "default"),
+            ("Subagents", "2 · 1 running"),
             ("Started", "2h 10m ago"),
             ("Context", "40%")
         ],
@@ -4022,7 +4126,7 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
     assert_eq!(bare.verdict, "Working.");
     assert_eq!(
         bare.facts.iter().map(|f| f.0).collect::<Vec<_>>(),
-        ["Repository", "Branch", "Profile", "Context"]
+        ["Repository", "Branch", "Profile", "Subagents", "Context"]
     );
     // Under way: a skeleton. Failed: one warn line in the place of the block.
     let loading = neil_ui::brief::Lists {
@@ -4120,7 +4224,7 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
     );
 }
 
-/// §9.3 "Peek": a title row ("3 sessions · Add the CSV import · api", state counts, the
+/// §9.3 "Peek": a title row ("3 sessions · Add the CSV import · acme/api", state counts, the
 /// table mark · branch · state or reason · where · age, "1 more is in Needs you"); a
 /// fold and a group head (verdict with counts, the table with why kept); §9.4: with
 /// marks the table of the marked sessions and "3 marked, 1 safe to archive.".
@@ -4138,7 +4242,7 @@ fn the_peek_of_a_title_row_a_fold_a_head_and_the_marks_is_a_table() {
     let p = h.vm(S, false).peek.expect("a title row has a peek");
     assert_eq!(p.kind, PeekKind::Title);
     assert_eq!(p.title, "Add the CSV import");
-    assert_eq!(p.sub, "3 sessions · Add the CSV import · api");
+    assert_eq!(p.sub, "3 sessions · Add the CSV import · acme/api");
     let m = |i: usize| lens::STATES[i].1;
     assert_eq!(
         p.counts,
@@ -4175,7 +4279,7 @@ fn the_peek_of_a_title_row_a_fold_a_head_and_the_marks_is_a_table() {
 
     // A group head and the head of Needs you (a head is never selected: by its name).
     let now = h.fx.now;
-    let p = peek::head_peek(h.st(), S, "api", now).expect("the group api");
+    let p = peek::head_peek(h.st(), S, "acme/api", now).expect("the group api");
     assert_eq!(
         p.verdict,
         "6 sessions, 2 safe to archive. 1 has an open pull request."

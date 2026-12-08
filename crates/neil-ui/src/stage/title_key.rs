@@ -117,7 +117,7 @@ pub struct KeyRec {
     pub key: u32,
     /// The place of its key in name order (the sort "name" of §9.3 is by title key).
     pub rank: u32,
-    /// The number of its repository name (`rail::Fact::repo`).
+    /// The number of its repository name (`rail::Fact::repo_full`).
     pub repo: u32,
 }
 
@@ -182,8 +182,8 @@ impl KeyTable {
                         r.title.clone_from(&f.title);
                         self.made += 1;
                     }
-                    if self.repo_texts[r.repo as usize] != f.repo {
-                        r.repo = intern(&mut self.repos, &mut self.repo_texts, f.repo.clone());
+                    if self.repo_texts[r.repo as usize] != f.repo_full {
+                        r.repo = intern(&mut self.repos, &mut self.repo_texts, f.repo_full.clone());
                     }
                     (r.key, r.repo)
                 }
@@ -191,7 +191,7 @@ impl KeyTable {
                     let rec = Kept {
                         title: f.title.clone(),
                         key: intern(&mut self.keys, &mut self.texts, title_key(&f.title)),
-                        repo: intern(&mut self.repos, &mut self.repo_texts, f.repo.clone()),
+                        repo: intern(&mut self.repos, &mut self.repo_texts, f.repo_full.clone()),
                     };
                     self.made += 1;
                     let numbers = (rec.key, rec.repo);

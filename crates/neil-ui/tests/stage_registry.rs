@@ -976,7 +976,7 @@ fn lens_rows() -> [(&'static str, neil_ui::stage::lens::LensRow); 5] {
             "title",
             LensRow::Title {
                 id: TitleId {
-                    group: "api".into(),
+                    group: "acme/api".into(),
                     key: "add the csv import".into(),
                 },
                 ids: vec![id(1), id(2)],
@@ -994,7 +994,12 @@ fn lens_rows() -> [(&'static str, neil_ui::stage::lens::LensRow); 5] {
             },
         ),
         ("more", LensRow::More { ids: vec![id(4)] }),
-        ("head", LensRow::Head { name: "api".into() }),
+        (
+            "head",
+            LensRow::Head {
+                name: "acme/api".into(),
+            },
+        ),
     ]
 }
 

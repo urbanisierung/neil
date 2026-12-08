@@ -82,11 +82,20 @@
 //!   children of that root. They are under it while the root is a row of its group; a
 //!   child that asks, is stuck or stale is listed there and not under its parent. With
 //!   the parent in Needs you, in a fold or out of the filter, its children are rows of
-//!   their own groups. Subagents are no sessions: they are not counted in `+n` and are
-//!   no rows of the list; the peek of their session names them (its Facts), and
-//!   [`subagent_row`] is their line for a list that draws them.
-//! - **A needs-you row names its repository** (`acme/api`), also for a session of an own
-//!   group; with more than one profile (configured, or in the queue) also its profile.
+//!   their own groups.
+//! - **Subagents** (the board's `TreeNode::subagents` of a root) are counted in `▸ +n`
+//!   with the children, and a session with subagents and no child session is a parent
+//!   row too. Under the open row they are lines ([`LensRow::Subagent`]) before the child
+//!   sessions, with their state word in the place of where. They are no sessions: no
+//!   head count, no title row, no mark and no selection has them (a line of the list,
+//!   like a head, so `rows a–b of n` counts it); the subagents of a child are in the
+//!   peek of that child only.
+//! - **Groups by repository are named by the full name** (`acme/api`,
+//!   `rail::Fact::repo_full`), so two owners with one repository name are two groups.
+//! - **Line 2 of a needs-you row** names the person's own group of the session when it
+//!   is in one (`asks a question · on claude.ai · Auth epic`), else its repository
+//!   (`acme/api`); with more than one profile (configured, or in the queue) also its
+//!   profile.
 //! - **The wait of a needs-you row** counts from the queue item's `since`; `≥` for every
 //!   watched row (§9.3 "Rows": "`≥` when watched"), an ask or stuck.
 //! - **An own group and a repository of one name** are two groups with equal heads.
@@ -207,7 +216,18 @@ pub enum LensRow {
     Parent {
         id: SessionId,
         children: Vec<SessionId>,
+        /// Its subagents: counted in `+n` with the children. They follow the row as
+        /// [`LensRow::Subagent`] lines when `open`, before the children.
+        subagents: usize,
         open: bool,
+    },
+    /// A subagent of the parent row `of`, one line under it when it is open: its type and
+    /// its state word (`running`, `done`) in the place of where (§9.3 "Children"). It is
+    /// no session: it has no id, is never selected or marked and is in no count of a head.
+    Subagent {
+        of: SessionId,
+        kind: String,
+        running: bool,
     },
     /// A member row, one line: a session under an open title row or parent row (`of`).
     /// `h` on it closes the row above.
@@ -243,7 +263,7 @@ impl LensRow {
     /// parent row are selected as their session.
     pub fn id(&self) -> Option<RowId> {
         match self {
-            LensRow::Head { .. } => None,
+            LensRow::Head { .. } | LensRow::Subagent { .. } => None,
             LensRow::Fold { key, .. } => Some(RowId::Fold(key.clone())),
             LensRow::Object(o) => Some(RowId::Object(o.clone())),
             LensRow::Title { id, .. } => Some(RowId::Title(id.clone())),
@@ -308,6 +328,8 @@ pub fn offered_on_row(a: &StageAction, row: &LensRow) -> bool {
     }
     match row {
         LensRow::Head { .. } => *a != act::ROW_OPEN && *a != act::ARCHIVE,
+        // Never selected: nothing is offered on it.
+        LensRow::Subagent { .. } => false,
         LensRow::More { .. } => *a != act::ARCHIVE,
         _ => true,
     }
@@ -971,7 +993,11 @@ struct Slot {
 enum Planned<'a> {
     Head(u32),
     Row(&'a SessionId),
-    Parent(&'a SessionId, Vec<SessionId>),
+    Parent(
+        &'a SessionId,
+        Vec<SessionId>,
+        &'a [neil_board::SubagentView],
+    ),
     Title(usize),
     Seen(u32, Vec<SessionId>),
 }
@@ -1025,6 +1051,8 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     let mut names: Vec<&str> = vec![];
     let mut own: HashMap<&SessionId, u32> = HashMap::new();
     let mut families: Vec<(&SessionId, Vec<&SessionId>)> = vec![];
+    // The subagents of the roots (§9.3 "Children"): lines under their session, no sessions.
+    let mut agents: HashMap<&SessionId, &[neil_board::SubagentView]> = HashMap::new();
     fn below<'a>(n: &'a neil_board::TreeNode, out: &mut Vec<&'a SessionId>) {
         for c in &n.children {
             out.push(&c.id);
@@ -1049,7 +1077,10 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
                     own.insert(&root.id, group);
                     own.extend(under.iter().map(|id| (*id, group)));
                 }
-                if !under.is_empty() {
+                if !root.subagents.is_empty() {
+                    agents.insert(&root.id, &root.subagents);
+                }
+                if !under.is_empty() || !root.subagents.is_empty() {
                     families.push((&root.id, under));
                 }
             }
@@ -1104,7 +1135,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             let slot = &mut repo_group[rec.repo as usize];
             if *slot == u32::MAX {
                 *slot = names.len() as u32;
-                names.push(&f.repo);
+                names.push(&f.repo_full);
             }
             *slot
         };
@@ -1145,7 +1176,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
                 ids.push(all[c].id.clone());
             }
         }
-        if !ids.is_empty() {
+        if !ids.is_empty() || agents.contains_key(root) {
             all[r].part = Part::Parent;
             children.insert(all[r].id, ids);
         }
@@ -1215,7 +1246,8 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
                 Part::Seen => seen.push(it.id.clone()),
                 Part::Parent => {
                     let ids = children.remove(it.id).unwrap_or_default();
-                    plan.push(Planned::Parent(it.id, ids));
+                    let subs = agents.get(it.id).copied().unwrap_or(&[]);
+                    plan.push(Planned::Parent(it.id, ids, subs));
                 }
                 _ => match slots
                     .get_mut(&(g, it.home, it.key))
@@ -1281,12 +1313,14 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     for p in &plan {
         lines += 1;
         match p {
-            Planned::Parent(id, ids) if !unfolded.contains(id.as_str()) => closed += ids.len(),
+            Planned::Parent(id, ids, subs) if !unfolded.contains(id.as_str()) => {
+                closed += ids.len() + subs.len();
+            }
             Planned::Title(t) if !open_titles.contains(&titles[*t].id) => {
                 closed += titles[*t].ids.len();
             }
             Planned::Seen(g, ids) if unfolded.contains(&seen_key(*g)) => lines += ids.len(),
-            Planned::Parent(_, ids) => lines += ids.len(),
+            Planned::Parent(_, ids, subs) => lines += ids.len() + subs.len(),
             Planned::Title(t) => lines += titles[*t].ids.len(),
             _ => {}
         }
@@ -1327,15 +1361,23 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
                 });
             }
             Planned::Row(id) => out.push(session(id.clone())),
-            Planned::Parent(id, ids) => {
+            Planned::Parent(id, ids, subs) => {
                 let open = auto || unfolded.contains(id.as_str());
                 let of = RowId::Object(ObjectRef::Session(id.clone()));
                 let under = open.then(|| ids.clone());
                 out.push(LensRow::Parent {
                     id: id.clone(),
                     children: ids,
+                    subagents: subs.len(),
                     open,
                 });
+                if open {
+                    out.extend(subs.iter().map(|a| LensRow::Subagent {
+                        of: id.clone(),
+                        kind: a.kind.clone(),
+                        running: a.running,
+                    }));
+                }
                 let under = under.into_iter().flatten();
                 out.extend(under.map(|id| LensRow::Member { id, of: of.clone() }));
             }
@@ -1371,7 +1413,10 @@ pub fn first(rows: &[LensRow]) -> Option<RowId> {
     let plain = |r: &&LensRow| {
         !matches!(
             r,
-            LensRow::Head { .. } | LensRow::Fold { .. } | LensRow::More { .. }
+            LensRow::Head { .. }
+                | LensRow::Fold { .. }
+                | LensRow::More { .. }
+                | LensRow::Subagent { .. }
         )
     };
     (rows.iter().find(plain))
@@ -2301,6 +2346,8 @@ pub enum RowKind {
     Title,
     /// A member row under an open title row or parent row.
     Member,
+    /// A subagent of an open parent row: its type and its state word. No session.
+    Subagent,
     /// A row that is no session (Queue lens: a pull request, a run, …).
     #[default]
     Other,
@@ -2746,6 +2793,8 @@ struct RowCx<'a> {
     table: bool,
     /// More than one profile: a needs-you row names its profile.
     profiles: bool,
+    /// The person has own groups: a needs-you row of a session in one names it.
+    own_groups: bool,
     /// The queue items of the sessions, by id; made for a page with a needs-you row only.
     items: HashMap<&'a str, &'a super::queue::QueueItem>,
 }
@@ -2779,6 +2828,7 @@ impl<'a> RowCx<'a> {
             compact,
             table: s.is_some_and(|s| s.layout == Layout::Table),
             profiles: st.profiles.len() > 1 || st.stage.queue.by_profile.len() > 1,
+            own_groups: needs && st.all.groups.iter().any(|g| g.user.is_some()),
             items,
         }
     }
@@ -2810,7 +2860,7 @@ impl<'a> RowCx<'a> {
                 .then(|| last_line(st, id, self.ctx))
                 .flatten(),
             cells: f.filter(|_| self.table).map(|f| TableCells {
-                repository: f.repo.clone(),
+                repository: f.repo_full.clone(),
                 branch: f.branch.clone().unwrap_or_default(),
                 pr: pr_words(f),
                 reason: f.cause.clone(),
@@ -2839,14 +2889,19 @@ impl<'a> RowCx<'a> {
         vm.dim = opened.is_some();
         // The wait of a watched row is a lower bound: `≥` (§9.3 "Rows").
         vm.age = super::age::wait_text(item.map_or(f.since, |i| i.since), now, watched);
-        // An opened session is no queue item: its repository and profile are of its view.
+        // An opened session is no queue item: its profile is of its view.
         let view = match item {
-            Some(_) => None,
-            None => (self.ctx.view)(id),
+            None if self.profiles => (self.ctx.view)(id),
+            _ => None,
         };
-        let repo = match (item, &view) {
-            (Some(i), _) if !i.repo.is_empty() => i.repo.as_str(),
-            (None, Some(v)) => v.facts.repo.as_deref().unwrap_or(f.repo.as_str()),
+        let group = match self.own_groups {
+            true => super::peek::own_group(st, id),
+            false => None,
+        };
+        let repo = match (&group, item) {
+            (Some(g), _) => g.as_str(),
+            (None, Some(i)) if !i.repo.is_empty() => i.repo.as_str(),
+            _ if !f.repo_full.is_empty() => f.repo_full.as_str(),
             _ => f.repo.as_str(),
         };
         let profile = match (item, &view) {
@@ -2982,8 +3037,14 @@ impl<'a> RowCx<'a> {
         let (st, now) = (self.st, self.now);
         match row {
             LensRow::NeedsYou(id) => self.needs(row, id),
-            LensRow::Parent { id, children, open } => LensRowVm {
-                children: format!("+{}", children.len()),
+            LensRow::Subagent { kind, running, .. } => subagent_row(kind, *running),
+            LensRow::Parent {
+                id,
+                children,
+                subagents,
+                open,
+            } => LensRowVm {
+                children: format!("+{}", children.len() + subagents),
                 open: *open,
                 expanded: Some(*open),
                 ..self.session(row, id, RowKind::Parent)
@@ -3037,19 +3098,15 @@ impl<'a> RowCx<'a> {
     }
 }
 
-/// A subagent of a session as a child line (§9.3 "Children"): its type as the title and
-/// its state word (`running`, `done`) in the place of where. It is no session: no id, no
-/// mark, never selected.
-///
-/// Reading: the row pass lists the child sessions of a parent row; the subagents are in
-/// the peek of their session (its Facts), and this is their line for a list that draws
-/// them under an open parent row.
-pub fn subagent_row(a: &neil_board::SubagentView) -> LensRowVm {
+/// A subagent of an open parent row as a child line (§9.3 "Children"): its type as the
+/// title and its state word (`running`, `done`) in the place of where, with the 1 px line
+/// at the indent. It is no session: no id, no mark, never selected.
+pub fn subagent_row(kind: &str, running: bool) -> LensRowVm {
     LensRowVm {
-        kind: RowKind::Member,
-        title: a.kind.clone(),
-        state_word: if a.running { "running" } else { "done" },
-        dim: !a.running,
+        kind: RowKind::Subagent,
+        title: kind.into(),
+        state_word: if running { "running" } else { "done" },
+        dim: !running,
         indent: 16,
         rule: true,
         lines: 1,
@@ -3140,6 +3197,7 @@ pub fn row_aria(r: &LensRowVm) -> String {
             ));
         }
         RowKind::Needs => v.push(r.sub.clone()),
+        RowKind::Subagent => v.push("subagent".into()),
         _ => {}
     }
     if let Some(m) = r.mark {

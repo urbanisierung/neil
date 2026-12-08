@@ -110,6 +110,9 @@ pub struct Fact {
     pub since: i64,
     /// Short repo ("api" of "acme/api").
     pub repo: String,
+    /// The repository as the session gives it ("acme/api"); empty with none. The Sessions
+    /// lens names its groups by it (stage-spec §9.3).
+    pub repo_full: String,
     /// What a section row's sub-line says after the repo (D7).
     pub cause: String,
     pub check: Option<Check>,
@@ -425,6 +428,7 @@ pub fn facts(
                 seen: stored.max(mem),
                 since,
                 repo: v.facts.repo.as_deref().map(short_repo).unwrap_or("").into(),
+                repo_full: v.facts.repo.clone().unwrap_or_default(),
                 cause,
                 check,
                 pinned: v.overlay.pinned,
