@@ -143,6 +143,111 @@ impl QueueItem {
     }
 }
 
+/// Why a session needs the person, from a fixed list (§9.3 "Reason"): the words of a
+/// needs-you row of the Sessions lens, of its peek and of the stuck list. Never the
+/// question, an option or a command (I10): a reason holds a kind, a pull-request number
+/// and a time, no text of the session.
+///
+/// Reading: `conflict with main` is in the list, and nothing of the board read says it
+/// today (the rail has the state of the checks, not of the merge), so [`reason`] never
+/// gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Reason {
+    Question,
+    Permission,
+    RunLocally,
+    /// The checks of this pull request failed.
+    CiFailed(u64),
+    /// No output (hosted) or no event (watched) since this time (unix s).
+    Stalled {
+        since: i64,
+    },
+    Failed,
+    Conflict,
+    /// Opened on claude.ai at this time (unix s), and it still asks.
+    Opened {
+        at: i64,
+    },
+}
+
+/// The reason of a session that asks or is stuck. `ask`: what the queue item says it
+/// asks for; `opened`: when the person opened it (it is then no queue item).
+pub fn reason(f: &Fact, ask: Option<AskKind>, opened: Option<i64>) -> Reason {
+    if let Some(at) = opened {
+        return Reason::Opened { at };
+    }
+    match (f.bucket, ask) {
+        (_, Some(AskKind::RunLocally)) => Reason::RunLocally,
+        (_, Some(AskKind::Permission)) => Reason::Permission,
+        (_, Some(AskKind::Question)) => Reason::Question,
+        (Bucket::Needs, None) if f.permission => Reason::Permission,
+        (Bucket::Needs, None) => Reason::Question,
+        _ => match (f.check, f.pr) {
+            (Some(crate::rail::Check::Failed), Some(n)) => Reason::CiFailed(n),
+            _ if f.cause == "failed" => Reason::Failed,
+            _ => Reason::Stalled {
+                since: f.last_change,
+            },
+        },
+    }
+}
+
+impl Reason {
+    /// The reason is an ask (not stuck, not opened).
+    pub fn asks(self) -> bool {
+        matches!(
+            self,
+            Reason::Question | Reason::Permission | Reason::RunLocally
+        )
+    }
+
+    /// The words of the reason line (§9.3): `asks a question`, `needs a permission · on
+    /// claude.ai`, `CI failed · #479`, `stalled · no output for 1h`, watched `no event for
+    /// 3h`, `opened 4m ago · still waits`. `now`: the age clock.
+    pub fn words(self, watched: bool, now: i64) -> String {
+        use crate::stage::age::age_short;
+        let away = |w: &str| match watched {
+            true => format!("{w} · on claude.ai"),
+            false => w.to_string(),
+        };
+        match self {
+            Reason::Question => away("asks a question"),
+            Reason::Permission => away("needs a permission"),
+            Reason::RunLocally => away("asks to run a command locally"),
+            Reason::CiFailed(n) => format!("CI failed · #{n}"),
+            Reason::Failed => "failed".into(),
+            Reason::Conflict => "conflict with main".into(),
+            Reason::Stalled { since } => match (age_short(since, now), watched) {
+                (a, _) if a.is_empty() => "stalled".into(),
+                (a, true) => format!("no event for {a}"),
+                (a, false) => format!("stalled · no output for {a}"),
+            },
+            Reason::Opened { at } => format!("opened {} ago · still waits", age_short(at, now)),
+        }
+    }
+
+    /// The reason as a sentence of the peek (§9.3 "Peek"): "Asks a question."
+    pub fn sentence(self, watched: bool, now: i64) -> String {
+        use crate::stage::age::age_short;
+        match self {
+            Reason::Question => "Asks a question.".into(),
+            Reason::Permission => "Needs a permission.".into(),
+            Reason::RunLocally => "Asks to run a command locally.".into(),
+            Reason::CiFailed(n) => format!("CI failed on #{n}."),
+            Reason::Failed => "Failed.".into(),
+            Reason::Conflict => "Conflict with main.".into(),
+            Reason::Stalled { since } => match (age_short(since, now), watched) {
+                (a, _) if a.is_empty() => "Stalled.".into(),
+                (a, true) => format!("No event for {a}."),
+                (a, false) => format!("Stalled. No output for {a}."),
+            },
+            Reason::Opened { at } => {
+                format!("Opened {} ago. It still waits.", age_short(at, now))
+            }
+        }
+    }
+}
+
 /// A queue item that is not a session: a Neil item, a pull request, a workflow run, a
 /// config change. An entry with a session kind is not taken.
 #[derive(Clone, Debug, PartialEq, Eq)]

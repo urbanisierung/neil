@@ -69,12 +69,14 @@ pub mod old_keys;
 /// The pane view-model (PLAN phase 7; §4.3, §4.4, §6): head, blocks, cards, the action
 /// row and what the stage body shows ([`pane::screen`]).
 pub mod pane;
+pub mod peek;
 pub mod profile;
 pub mod queue;
 pub mod reach;
 pub mod recover;
 pub mod repeat;
 pub mod title_key;
+pub mod verdict;
 
 use crate::termkeys::{StageRoute, stage_route};
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};

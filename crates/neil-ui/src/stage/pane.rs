@@ -1275,8 +1275,14 @@ pub fn screen_with(
 ) -> Option<StageScreen> {
     if let Some(l) = super::lens::lens_in_focus(st) {
         let compact = StageClass::of(width_px).right_col().is_none();
-        return Some(StageScreen::Lens(Box::new(super::lens::lens_vm(
-            st, l, ctx, now, compact,
+        // With a lens in focus the caller's detail is of the session of its selected row.
+        let peek = super::peek::PeekSrc {
+            detail: src.detail,
+            lists: src.lists,
+            checks_error: None,
+        };
+        return Some(StageScreen::Lens(Box::new(super::lens::lens_vm_with(
+            st, l, ctx, now, compact, &peek,
         ))));
     }
     if st.stage_vm.pane().is_some() {

@@ -170,7 +170,7 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
         "lrow{}{}{}",
         match row.kind {
             RowKind::Head => " head",
-            RowKind::Fold => " fold",
+            RowKind::Fold | RowKind::More | RowKind::Title => " fold",
             _ => "",
         },
         if row.selected { " sel" } else { "" },
@@ -238,6 +238,11 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
         };
     }
     let end = row.end();
+    // The parts of a title row in one text until the list draws them apart (task 10b.9).
+    let title = match row.times.is_empty() {
+        true => row.title.clone(),
+        false => format!("{} {}", row.title, row.times),
+    };
     rsx! {
         div { class: "{cls}", role: "treeitem", aria_label: "{label}", onclick: pick, ondoubleclick: open,
             span {
@@ -248,12 +253,12 @@ fn LensLine(row: LensRowVm, onevent: EventHandler<LensEvent>) -> Element {
                 onclick: toggle,
                 ondoubleclick: |e: MouseEvent| e.stop_propagation(),
             }
-            if row.kind == RowKind::Fold {
+            if matches!(row.kind, RowKind::Fold | RowKind::More | RowKind::Title) {
                 span { class: if row.open { "chev chev-down" } else { "chev chev-right" } }
             } else if let Some(m) = row.mark {
                 span { class: "mk {m.class()}" }
             }
-            span { class: "ltitle", "{row.title}" }
+            span { class: "ltitle", "{title}" }
             if let Some(l) = row.last_line.as_ref() { span { class: "llast", "{l}" } }
             span { class: "lend", "{end}" }
         }
@@ -326,6 +331,7 @@ mod tests {
                 lines: (0..14).map(|i| format!("Compiling demo {i}")).collect(),
                 facts: vec![("where", "local".into()); 5],
                 hosted: true,
+                ..PeekVm::default()
             }),
             ..LensVm::default()
         }

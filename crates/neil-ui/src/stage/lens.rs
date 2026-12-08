@@ -45,6 +45,17 @@
 //! **View-model** ([`lens_vm`], [`LensVm`]): the head, the filter, the rows of the page
 //! and the action row. Plain data; made on a change of the model or after a key, with
 //! the 10 s clock of `stage::age`, never for a frame (I22).
+//! - Rows ([`LensRowVm`], [`RowKind`]; §9.3 "Rows"): a needs-you row (two lines: mark ·
+//!   title · unread dot · where · wait; reason · repo · profile), a session row, a parent
+//!   row (`▸ +n`), a title row (title without counter · `× n` · state counts · `+n above`
+//!   · `cl` / `lo` / `mix` · newest age), a member row (indent, branch), a group head
+//!   (count, state counts above zero), the continued head, a fold line, the more line.
+//!   The reason of a needs-you row is from the fixed list of `queue::Reason`, never text
+//!   of the session (I10). [`row_aria`] is the label of a row (§16).
+//! - Head ([`LensHead`]): the filter field, the count, the five count buttons, and the
+//!   drop order of a narrow head as a priority per part ([`HeadPart`]).
+//! - Peek and foot (`stage::peek`): [`PeekVm`], [`FootVm`]; the verdict is
+//!   `stage::verdict`. What needs a load comes in by [`PeekSrc`] ([`lens_vm_with`]).
 //!
 //! **Selection** ([`selected`], §9.1 "Start of the selection"). A lens that is opened
 //! selects its first row that is not a group head or a fold line ([`first`]). The
@@ -71,7 +82,13 @@
 //!   children of that root. They are under it while the root is a row of its group; a
 //!   child that asks, is stuck or stale is listed there and not under its parent. With
 //!   the parent in Needs you, in a fold or out of the filter, its children are rows of
-//!   their own groups. Subagents are not counted in `+n` here (task 10b.8).
+//!   their own groups. Subagents are no sessions: they are not counted in `+n` and are
+//!   no rows of the list; the peek of their session names them (its Facts), and
+//!   [`subagent_row`] is their line for a list that draws them.
+//! - **A needs-you row names its repository** (`acme/api`), also for a session of an own
+//!   group; with more than one profile (configured, or in the queue) also its profile.
+//! - **The wait of a needs-you row** counts from the queue item's `since`; `≥` for every
+//!   watched row (§9.3 "Rows": "`≥` when watched"), an ask or stuck.
 //! - **An own group and a repository of one name** are two groups with equal heads.
 //! - **Small fleets** (§21.1): title rows and parent rows are open by themselves when the
 //!   lines of the list with all of them open are not more than the lines of the page
@@ -817,7 +834,7 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
 }
 
 /// Whether a quiet session is in the stale fold.
-fn stale(f: &Fact, now: i64, days: u32) -> bool {
+pub(super) fn stale(f: &Fact, now: i64, days: u32) -> bool {
     f.bucket == Bucket::Quiet
         && !f.pinned
         && f.last_change > 0
@@ -1490,7 +1507,7 @@ pub fn offered(a: &StageAction, r: reach::Reach) -> bool {
     r.hosted() || !(a.needs.stream || a.needs.send || a.terminal_focus)
 }
 
-fn reach_of(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> Option<reach::Reach> {
+pub(super) fn reach_of(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> Option<reach::Reach> {
     (ctx.view)(id).map(|v| reach::reach(&v, st.attach_unavailable.contains(&v.profile)))
 }
 
@@ -2103,24 +2120,155 @@ pub(super) fn click(st: &mut UiState, row: &RowId, p: Pointer, ctx: &ReduceCtx) 
 // The view-model (§9.1, §9.3, §9.4)
 // ---------------------------------------------------------------------------------------
 
-/// The head of a lens (§9.1): title, summary in words, the sources and their age.
+/// The head of a lens (§9.1, §9.3 "Head"): title · filter field · count · the state counts
+/// as buttons · cloud and local · layout and sort · rows and page · source ages.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LensHead {
     pub title: &'static str,
     /// `2,000 · 1,760 cloud (cl) · 240 local (lo) · 45 asks · …`; with a filter
-    /// `120 of 2,000 · …`.
+    /// `120 of 2,000 · …`. The whole head in words (a screen reader, a narrow pane).
     pub summary: String,
     /// The state counts of the summary with their marks, for a head that draws them.
     pub states: Vec<(Mark, usize)>,
-    /// `cloud 12s ago · age = last event`.
+    /// `cloud 12s ago · age = last event` ([`HeadPart::Ages`]).
     pub right: String,
-    /// `by repository · name`: the layout and the sort (§9.3 "Head").
+    /// `by repository · name`: the layout and the sort ([`HeadPart::Order`]).
     pub order: String,
-    /// `rows 1–58 of 388` (§9.3 "Head"): the rows of the page of the rows of the list.
-    /// Empty for an empty list. The first value a narrow head drops of these two.
+    /// `rows 1–58 of 388` ([`HeadPart::Rows`]): the rows of the page of the rows of the
+    /// list. Empty for an empty list.
     pub rows: String,
     /// `page 1 of 7`; never dropped. Empty for an empty list.
     pub page: String,
+    /// The filter field; always drawn (§9.1).
+    pub field: HeadField,
+    /// The session count: `2,015`; with a filter `58 of 2,015`. Never dropped.
+    pub count: String,
+    /// The five state counts, each a button (§9.3 "Head"): a click writes its word into
+    /// the filter, a second click removes it ([`Click::FilterWord`](super::Click)).
+    pub buttons: Vec<CountButton>,
+    /// `1,614 cloud (cl) · 401 local (lo)` ([`HeadPart::Places`]).
+    pub places: String,
+}
+
+/// The filter field of the head (§9.1 "Filter field").
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeadField {
+    /// The key cap in the field: `/`.
+    pub key: &'static str,
+    /// The dim text of the empty field: [`FILTER_PLACEHOLDER`].
+    pub placeholder: &'static str,
+    /// The text of the filter.
+    pub value: String,
+    /// Text in the field: the accent border.
+    pub accent: bool,
+    /// The field has the keyboard (mode `Input`).
+    pub open: bool,
+    /// §16: `textbox`, "Filter sessions"; with a filter the match count is in it
+    /// ("Filter sessions, 58 of 2,015").
+    pub label: String,
+}
+
+/// The dim text of the empty filter field (§9.1).
+pub const FILTER_PLACEHOLDER: &str = "filter: title, repo, branch, state";
+
+/// A state count of the head as a button.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CountButton {
+    /// The filter word the click writes or removes; also the word drawn (`asks`).
+    pub word: &'static str,
+    pub mark: Mark,
+    pub count: usize,
+    /// `1,282`.
+    pub text: String,
+    /// Its word is in the filter.
+    pub active: bool,
+    /// A narrow head draws the mark and the count without the word
+    /// ([`HeadPart::StateWords`]): `review`, `moving`, `quiet`. Asks and stuck keep it.
+    pub word_drops: bool,
+    /// §16: "247 asks, filter" / "247 asks, filter on".
+    pub label: String,
+}
+
+/// The parts of the head that a narrow head drops, in the order of §9.3 "Head". Never
+/// dropped: the filter field, the session count, asks, stuck, the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HeadPart {
+    /// Source ages and `age = last event` ([`LensHead::right`]).
+    Ages,
+    /// `by repository · name` ([`LensHead::order`]).
+    Order,
+    /// The cloud and local counts ([`LensHead::places`]).
+    Places,
+    /// The words `review` `moving` `quiet` of the buttons ([`CountButton::word_drops`]).
+    StateWords,
+    /// `rows a–b of n` ([`LensHead::rows`]).
+    Rows,
+}
+
+/// [`HeadPart`] in the order dropped.
+pub const HEAD_DROP: [HeadPart; 5] = [
+    HeadPart::Ages,
+    HeadPart::Order,
+    HeadPart::Places,
+    HeadPart::StateWords,
+    HeadPart::Rows,
+];
+
+impl HeadPart {
+    /// The place in the drop order: 1 is dropped first, 5 last. A head that is `n` parts
+    /// too narrow draws the parts with a priority above `n`.
+    pub fn priority(self) -> u8 {
+        self as u8 + 1
+    }
+}
+
+/// The px of a head text at 12 px, by its letters (a measure for the drop order, not for
+/// a layout).
+const HEAD_CH: f32 = 6.6;
+/// The filter field of a head (§9.3: 160 at compact) and the gaps of the head.
+const HEAD_FIELD: f32 = 160.0;
+const HEAD_GAP: f32 = 14.0;
+
+impl LensHead {
+    /// The width in px the head needs with the first `dropped` parts of [`HEAD_DROP`]
+    /// left out. Reading: the spec gives the drop order and no widths; the measure is the
+    /// letters of each part at 12 px, a mark of 14 px for a button and the field of 160.
+    pub fn width(&self, dropped: u8) -> f32 {
+        let text = |s: &str| match s.is_empty() {
+            true => 0.0,
+            false => s.chars().count() as f32 * HEAD_CH + HEAD_GAP,
+        };
+        let keeps = |p: HeadPart| p.priority() > dropped;
+        let mut w = text(self.title) + HEAD_FIELD + HEAD_GAP + text(&self.count);
+        for b in &self.buttons {
+            let word = !b.word_drops || keeps(HeadPart::StateWords);
+            w += 14.0 + text(&b.text) + if word { text(b.word) } else { 0.0 };
+        }
+        for (part, s) in [
+            (HeadPart::Ages, &self.right),
+            (HeadPart::Order, &self.order),
+            (HeadPart::Places, &self.places),
+            (HeadPart::Rows, &self.rows),
+        ] {
+            if keeps(part) {
+                w += text(s);
+            }
+        }
+        w + text(&self.page)
+    }
+
+    /// How many parts of [`HEAD_DROP`] a head `width_px` wide leaves out: 0 when all of it
+    /// fits, 5 when only what is never dropped is drawn.
+    pub fn drops(&self, width_px: f32) -> u8 {
+        (0..=HEAD_DROP.len() as u8)
+            .find(|n| self.width(*n) <= width_px)
+            .unwrap_or(HEAD_DROP.len() as u8)
+    }
+
+    /// Whether a head that leaves out `dropped` parts draws `part`.
+    pub fn keeps(part: HeadPart, dropped: u8) -> bool {
+        part.priority() > dropped
+    }
 }
 
 /// The filter of a lens: its text, whether its field has the keyboard, its words.
@@ -2131,36 +2279,101 @@ pub struct LensFilter {
     pub words: &'static [&'static str],
 }
 
-/// What a line of a lens is.
+/// What a line of a lens is (§9.3 "Rows").
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RowKind {
+    /// A group head: `▾` name · session count · the state counts above zero.
     Head,
+    /// The head of a group again as the first line of a column, dim, with `continued`
+    /// (§9.1). No row: not selected, not counted ([`LensRowVm::continued`]).
+    Continued,
+    /// A fold line: `▸` text; a check box when `Space` can mark it.
     Fold,
+    /// The more line of Needs you: `▸ +294 more need you · oldest 3h`.
+    More,
+    /// A needs-you row, two lines.
+    Needs,
+    /// A session row.
     Session,
+    /// A session row with children: `▸ +n`.
+    Parent,
+    /// A title row: `▸` title `× n`, a count for each state present, `+2 above`.
+    Title,
+    /// A member row under an open title row or parent row.
+    Member,
     /// A row that is no session (Queue lens: a pull request, a run, …).
     #[default]
     Other,
 }
 
-/// One line of the page of a lens (§9.3): mark · title · where · age.
+impl RowKind {
+    /// The row has a `▸` / `▾` and `aria-expanded` (§16).
+    pub fn folds(self) -> bool {
+        matches!(
+            self,
+            RowKind::Head | RowKind::Fold | RowKind::More | RowKind::Parent | RowKind::Title
+        )
+    }
+}
+
+/// One row of the page of a lens (§9.3 "Rows"), its parts left to right. A part that a
+/// kind does not have is empty.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LensRowVm {
     pub kind: RowKind,
-    /// `None`: a group head.
+    /// `None`: a group head, a continued head.
     pub id: Option<RowId>,
     /// The state of a session row.
     pub mark: Option<Mark>,
-    /// A head: the name of the group. A fold: its words. A session: its title.
+    /// A head: the name of the group. A fold, the more line: its words. A session: its
+    /// title as given. A title row: the title of its newest session without the counter.
     pub title: String,
-    /// `cl` / `lo`; empty where it has no meaning.
+    /// A title row: `× 12`; with a filter `× 3 of 12`.
+    pub times: String,
+    /// A parent row: `+2`, its children (drawn `▸ +2`).
+    pub children: String,
+    /// A title row: a count with its mark for each state present. A group head: the
+    /// state counts above zero.
+    pub states: Vec<(Mark, usize)>,
+    /// A title row: `+2 above`, its sessions that are listed in Needs you.
+    pub above: String,
+    /// The unread dot: the session changed since the person last had it selected.
+    pub unread: bool,
+    /// `cl` / `lo`; a title row also `mix`; empty where it has no meaning.
     pub place: &'static str,
-    /// The age of the last event, as text of the 10 s clock.
+    /// A subagent child: its state word (`running`, `done`) in the place of where.
+    pub state_word: &'static str,
+    /// The age of the last event, as text of the 10 s clock; a title row: of its newest
+    /// session; a needs-you row: its wait, with `≥` when it is watched.
     pub age: String,
-    /// Marked; a fold when every row of it is.
+    /// A needs-you row, line 2: reason · repo · profile (with more than one profile).
+    pub sub: String,
+    /// A needs-you row: its reason, from the fixed list (`queue::Reason`; I10).
+    pub reason: String,
+    /// A member row: its branch (11 px mono, dim), cut with `…`.
+    pub branch: String,
+    /// A group head: its session count, `951`.
+    pub count: String,
+    /// A head of Needs you: `oldest ≥ 2d`. The more line: `l unfold`. A continued head:
+    /// `continued`.
+    pub note: String,
+    /// Marked; a fold and a title row when every session of it is.
     pub marked: bool,
+    /// `Space` can mark the row: it has a check box.
+    pub can_mark: bool,
     pub selected: bool,
-    /// A fold that is unfolded.
+    /// A fold, a title row, a parent row that is unfolded.
     pub open: bool,
+    /// `aria-expanded` (§16): a title row, a parent row, a fold, the more line, a head.
+    pub expanded: Option<bool>,
+    /// Dim: an opened session in Needs you, a continued head.
+    pub dim: bool,
+    /// The indent in px: 16 for a member row.
+    pub indent: u8,
+    /// A child of a parent row: a 1 px line at the indent.
+    pub rule: bool,
+    /// The lines of the row: 2 for a needs-you row, else 1.
+    pub lines: u8,
     /// A group head: the five state counts, in the order of [`STATES`].
     pub counts: Option<StateCounts>,
     /// Compact, hosted rows only: the last terminal line above the open question (I10).
@@ -2196,9 +2409,9 @@ pub struct TableCells {
 }
 
 /// The pull request and its checks in words. Reading: the rail knows the first pull
-/// request and one state of its checks, not how many of them failed, so the counts of
-/// `#479 · 1 of 5 failed` wait for the checks of the peek (task 10b.8).
-fn pr_words(f: &Fact) -> String {
+/// request and one state of its checks, not how many of them failed; the counts of
+/// `#479 · 1 of 5 failed` are in the peek, where the checks are loaded.
+pub(super) fn pr_words(f: &Fact) -> String {
     let Some(n) = f.pr else {
         return String::new();
     };
@@ -2249,6 +2462,16 @@ pub struct LensVm {
     /// for a row that has nothing to show. The window shows it only once
     /// [`PeekFollow`] has settled on its row.
     pub peek: Option<PeekVm>,
+    /// The foot of a list with no side peek (§9.3 "Compact and a lens in a pane"): four
+    /// lines of the selected row.
+    pub foot: Option<FootVm>,
+    /// §17 rows 28 and 29: the list has no row. "No match for “{text}” in 2,015
+    /// sessions." with a filter (the field keeps the text), "{Lens} is empty." without.
+    /// Empty when the list has rows.
+    pub empty: String,
+    /// §17 row 29a: [`NOTHING_NEEDS_YOU`], one dim line where Needs you is, when nothing
+    /// asks and nothing is stuck; else empty.
+    pub needs_none: &'static str,
     /// The lock bar (§9.7): the pane is locked, the action row is these three caps.
     pub lock: Option<LensLock>,
     /// The confirm that asks before rows are archived (§9.3).
@@ -2274,28 +2497,12 @@ pub struct LensConfirm {
     pub caps: Vec<LensAction>,
 }
 
+/// §17 row 29a.
+pub const NOTHING_NEEDS_YOU: &str = "Nothing needs you.";
+
 /// The rows a confirm names before it says "and n more".
 const CONFIRM_ROWS: usize = 8;
-/// The terminal lines of a peek.
-const PEEK_LINES: usize = 14;
-
-/// The peek of the selected row (§9.1): verdict, terminal lines (hosted) or the facts of
-/// its state block (watched). Never the question, an option, a command or the last
-/// message (I10); a watched row has no terminal line and no word of how it is read (I19).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PeekVm {
-    pub id: Option<RowId>,
-    pub title: String,
-    pub mark: Option<Mark>,
-    /// `asks you · 19h`.
-    pub verdict: String,
-    /// Hosted only: the terminal lines above the open question, oldest first.
-    pub lines: Vec<String>,
-    /// The state block: label and value, in the order drawn. Empty values are left out.
-    pub facts: Vec<(&'static str, String)>,
-    /// A session that Neil hosts (the peek has a terminal part).
-    pub hosted: bool,
-}
+pub use super::peek::{FootVm, PeekSrc, PeekVm, peek_vm};
 
 /// The peek follows the selection after this long (§4.3).
 pub const PEEK_FOLLOW_MS: i64 = 120;
@@ -2361,15 +2568,7 @@ pub fn title(lens: LensId) -> &'static str {
     }
 }
 
-/// The words of a title row: `Add the CSV import × 12`; with a filter `× 3 of 12`.
-fn title_words(key: &str, shown: usize, of: usize) -> String {
-    match shown == of {
-        true => format!("{key} × {shown}"),
-        false => format!("{key} × {shown} of {of}"),
-    }
-}
-
-fn count_word(n: usize, one: &str, many: &str) -> String {
+pub(super) fn count_word(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", group_digits(n), if n == 1 { one } else { many })
 }
 
@@ -2402,19 +2601,61 @@ fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
         layout_in(st, s).word(),
         s.map_or(Sort::default(), |s| s.sort).word()
     );
+    let filtered = !b.filter.trim().is_empty();
+    let count = words[0].clone();
+    let buttons = (STATES.iter().zip(t.states))
+        .map(|(s, n)| {
+            let active = has_word(&b.filter, s.3);
+            CountButton {
+                word: s.3,
+                mark: s.1,
+                count: n,
+                text: group_digits(n),
+                active,
+                word_drops: !matches!(s.0, Bucket::Needs | Bucket::Stuck),
+                label: format!(
+                    "{}, filter{}",
+                    count_word(n, s.2, s.3),
+                    if active { " on" } else { "" }
+                ),
+            }
+        })
+        .collect();
     LensHead {
         title,
         order,
         summary: words.join(" · "),
         states: states.map(|(s, n)| (s.1, n)).collect(),
         right: right.collect::<Vec<_>>().join(" · "),
+        field: HeadField {
+            key: "/",
+            placeholder: FILTER_PLACEHOLDER,
+            value: b.filter.clone(),
+            accent: filtered,
+            open: lens_in_focus(st) == Some(lens) && st.stage_vm.layer == Some(Layer::Find),
+            label: match filtered {
+                true => format!("Filter sessions, {count}"),
+                false => "Filter sessions".into(),
+            },
+        },
+        count,
+        buttons,
+        places: words[1..3].join(" · "),
         ..LensHead::default()
     }
 }
 
+/// Whether `word` (or `is:word`) is a word of the filter text.
+fn has_word(filter: &str, word: &str) -> bool {
+    filter.split_whitespace().any(|w| {
+        let w = w.to_lowercase();
+        w.strip_prefix("is:").unwrap_or(&w) == word
+    })
+}
+
 /// The words of a fold line (§9.3): `412 stale · no event for 14d or more`,
 /// `214 quiet · seen · newest 2d`.
-fn fold_words(key: &str, ids: &[SessionId], st: &UiState, now: i64) -> String {
+pub(super) fn fold_words(key: &str, ids: &[SessionId], st: &UiState, now: i64) -> String {
     if key == STALE_FOLD {
         return format!(
             "{} stale · no event for {}d or more",
@@ -2434,7 +2675,7 @@ fn fold_words(key: &str, ids: &[SessionId], st: &UiState, now: i64) -> String {
 }
 
 /// The words of the more line (§9.3): `+294 more need you · oldest 3h`.
-fn more_words(ids: &[SessionId], st: &UiState, now: i64) -> String {
+pub(super) fn more_words(ids: &[SessionId], st: &UiState, now: i64) -> String {
     let since = ids.iter().filter_map(|id| st.rail.get(id)).map(|f| f.since);
     format!(
         "+{} more need you · oldest {}",
@@ -2447,7 +2688,12 @@ fn more_words(ids: &[SessionId], st: &UiState, now: i64) -> String {
 /// them, trimmed, without blanks (§9.1, I10). `None`: no stream here (I19), no screen, or
 /// a question that cannot be told from the lines above it. Nothing from the question down
 /// is ever read into the result.
-fn above_lines(st: &UiState, id: &SessionId, ctx: &ReduceCtx, keep: usize) -> Option<Vec<String>> {
+pub(super) fn above_lines(
+    st: &UiState,
+    id: &SessionId,
+    ctx: &ReduceCtx,
+    keep: usize,
+) -> Option<Vec<String>> {
     if !reach_of(st, id, ctx)?.hosted() {
         return None;
     }
@@ -2470,36 +2716,100 @@ fn above_lines(st: &UiState, id: &SessionId, ctx: &ReduceCtx, keep: usize) -> Op
 }
 
 /// The last terminal line above the open question of a hosted session (§9.1, I10).
-fn last_line(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> Option<String> {
+pub(super) fn last_line(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> Option<String> {
     above_lines(st, id, ctx, 1)?.pop()
 }
 
-fn row_vm(
-    row: &LensRow,
-    counts: Option<StateCounts>,
-    st: &UiState,
-    s: Option<&LensState>,
-    ctx: &ReduceCtx,
-    (now, compact): (i64, bool),
-) -> LensRowVm {
-    let is_marked = |id: &SessionId| s.is_some_and(|s| s.marks.contains(id));
-    let table = s.is_some_and(|s| s.layout == Layout::Table);
-    let session = |id: &SessionId| {
+/// The letters of a branch on a member row before it is cut with `…` (§9.3 "Rows").
+pub const BRANCH_CHARS: usize = 28;
+
+/// `text` cut to `max` letters, the last one `…`.
+pub(super) fn cut(text: &str, max: usize) -> String {
+    match text.chars().count() > max {
+        true => {
+            let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+            out.push('…');
+            out
+        }
+        false => text.into(),
+    }
+}
+
+/// What the rows of one page are made with.
+struct RowCx<'a> {
+    st: &'a UiState,
+    s: Option<&'a LensState>,
+    ctx: &'a ReduceCtx<'a>,
+    b: &'a Built,
+    now: i64,
+    compact: bool,
+    table: bool,
+    /// More than one profile: a needs-you row names its profile.
+    profiles: bool,
+    /// The queue items of the sessions, by id; made for a page with a needs-you row only.
+    items: HashMap<&'a str, &'a super::queue::QueueItem>,
+}
+
+impl<'a> RowCx<'a> {
+    fn new(
+        st: &'a UiState,
+        s: Option<&'a LensState>,
+        ctx: &'a ReduceCtx<'a>,
+        b: &'a Built,
+        (now, compact): (i64, bool),
+        rows: impl Iterator<Item = usize>,
+    ) -> Self {
+        let mut needs = false;
+        for i in rows {
+            needs |= matches!(b.rows[i], LensRow::NeedsYou(_));
+        }
+        let items = match needs {
+            true => (st.stage.queue.items.iter())
+                .filter(|i| i.kind.session())
+                .map(|i| (i.key.id.as_str(), i))
+                .collect(),
+            false => HashMap::new(),
+        };
+        RowCx {
+            st,
+            s,
+            ctx,
+            b,
+            now,
+            compact,
+            table: s.is_some_and(|s| s.layout == Layout::Table),
+            profiles: st.profiles.len() > 1 || st.stage.queue.by_profile.len() > 1,
+            items,
+        }
+    }
+
+    fn marked(&self, id: &SessionId) -> bool {
+        self.s.is_some_and(|s| s.marks.contains(id))
+    }
+
+    /// The parts every row of one session has: mark · title · unread dot · where · age.
+    fn session(&self, row: &LensRow, id: &SessionId, kind: RowKind) -> LensRowVm {
+        let (st, now) = (self.st, self.now);
         let f = st.rail.get(id);
         LensRowVm {
-            kind: RowKind::Session,
+            kind,
             id: row.id(),
             mark: f.map(|f| f.mark),
             title: f.map(|f| f.title.clone()).unwrap_or_default(),
+            unread: f.is_some_and(crate::rail::unread),
             place: match f {
                 Some(f) if f.local => "lo",
                 Some(_) => "cl",
                 None => "",
             },
             age: f.map_or_else(String::new, |f| age_text(f.last_change, now)),
-            marked: is_marked(id),
-            last_line: compact.then(|| last_line(st, id, ctx)).flatten(),
-            cells: f.filter(|_| table).map(|f| TableCells {
+            marked: self.marked(id),
+            can_mark: true,
+            lines: 1,
+            last_line: (self.compact)
+                .then(|| last_line(st, id, self.ctx))
+                .flatten(),
+            cells: f.filter(|_| self.table).map(|f| TableCells {
                 repository: f.repo.clone(),
                 branch: f.branch.clone().unwrap_or_default(),
                 pr: pr_words(f),
@@ -2507,66 +2817,260 @@ fn row_vm(
             }),
             ..LensRowVm::default()
         }
-    };
-    match row {
-        // The kinds, the reason line, the counts of a title row and the words of the more
-        // line are PLAN task 10b.8; until then these rows are drawn as the nearest old kind.
-        LensRow::NeedsYou(id) | LensRow::Parent { id, .. } | LensRow::Member { id, .. } => {
-            session(id)
+    }
+
+    /// A needs-you row (§9.3 "Rows"): line 1 with the wait, line 2 reason · repo · profile.
+    fn needs(&self, row: &LensRow, id: &SessionId) -> LensRowVm {
+        let (st, now) = (self.st, self.now);
+        let mut vm = self.session(row, id, RowKind::Needs);
+        vm.lines = 2;
+        let Some(f) = st.rail.get(id) else {
+            return vm;
+        };
+        let item = self.items.get(id.as_str());
+        // An opened session is no queue item: it is last in Needs you, dim.
+        let opened = match item {
+            Some(_) => None,
+            None => st.stage.opened.get(id).copied(),
+        };
+        let watched = item.map_or(!f.local, |i| i.watched);
+        let reason = super::queue::reason(f, item.and_then(|i| i.ask), opened);
+        vm.reason = reason.words(watched, now);
+        vm.dim = opened.is_some();
+        // The wait of a watched row is a lower bound: `≥` (§9.3 "Rows").
+        vm.age = super::age::wait_text(item.map_or(f.since, |i| i.since), now, watched);
+        // An opened session is no queue item: its repository and profile are of its view.
+        let view = match item {
+            Some(_) => None,
+            None => (self.ctx.view)(id),
+        };
+        let repo = match (item, &view) {
+            (Some(i), _) if !i.repo.is_empty() => i.repo.as_str(),
+            (None, Some(v)) => v.facts.repo.as_deref().unwrap_or(f.repo.as_str()),
+            _ => f.repo.as_str(),
+        };
+        let profile = match (item, &view) {
+            _ if !self.profiles => "",
+            (Some(i), _) => i.profile.as_str(),
+            (None, Some(v)) => v.profile.as_str(),
+            (None, None) => "",
+        };
+        vm.sub = [vm.reason.as_str(), repo, profile]
+            .into_iter()
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        vm
+    }
+
+    /// A group head: `▾` name · session count · the state counts above zero. The head of
+    /// Needs you: `Needs you · 312 · oldest ≥ 2d`.
+    fn head(&self, i: usize, name: &str) -> LensRowVm {
+        let counts = self.b.counts(i);
+        let mut vm = LensRowVm {
+            kind: RowKind::Head,
+            title: name.into(),
+            counts,
+            expanded: Some(true),
+            open: true,
+            lines: 1,
+            ..LensRowVm::default()
+        };
+        if let Some(c) = counts {
+            vm.count = group_digits(c.iter().sum());
+            vm.states = (STATES.iter().zip(c))
+                .filter(|s| s.1 > 0)
+                .map(|(s, n)| (s.1, n))
+                .collect();
+        } else if name == NEEDS_YOU && self.b.lens == LensId::Sessions {
+            // Its sessions: the needs-you rows under it and those behind the more line.
+            let (mut n, mut oldest, mut at_least) = (0, i64::MAX, false);
+            let mut see = |id: &SessionId| {
+                n += 1;
+                let Some(f) = self.st.rail.get(id) else {
+                    return;
+                };
+                if f.since < oldest {
+                    (oldest, at_least) = (f.since, !f.local && f.bucket == Bucket::Needs);
+                }
+            };
+            for r in &self.b.rows[i + 1..] {
+                match r {
+                    LensRow::NeedsYou(id) => see(id),
+                    LensRow::More { ids } => ids.iter().for_each(&mut see),
+                    _ => break,
+                }
+            }
+            vm.count = group_digits(n);
+            if n > 0 {
+                let wait = super::age::wait_text(oldest, self.now, at_least);
+                vm.note = format!("oldest {wait}");
+            }
         }
-        LensRow::Title {
-            id, ids, open, of, ..
-        } => LensRowVm {
-            kind: RowKind::Fold,
+        vm
+    }
+
+    /// A title row (§9.3): `▸` title · `× n` · a count for each state present · `+2 above`
+    /// · where · the age of the newest.
+    fn title(&self, row: &LensRow) -> LensRowVm {
+        let LensRow::Title {
+            id,
+            ids,
+            of,
+            above,
+            open,
+        } = row
+        else {
+            return LensRowVm::default();
+        };
+        let rail = &self.st.rail;
+        let mut counts: StateCounts = [0; 5];
+        let (mut cloud, mut local, mut marked) = (false, false, !ids.is_empty());
+        let mut newest: Option<&Fact> = None;
+        for sid in ids {
+            marked &= self.marked(sid);
+            let Some(f) = rail.get(sid) else { continue };
+            counts[f.bucket as usize] += 1;
+            *(if f.local { &mut local } else { &mut cloud }) = true;
+            if newest.is_none_or(|n| f.last_change > n.last_change) {
+                newest = Some(f);
+            }
+        }
+        LensRowVm {
+            kind: RowKind::Title,
             id: row.id(),
-            title: title_words(&id.key, ids.len(), *of),
-            marked: ids.iter().all(is_marked),
+            title: match newest {
+                Some(f) => super::title_key::without_counters(&f.title).into(),
+                None => id.key.clone(),
+            },
+            times: match ids.len() == *of {
+                true => format!("× {}", ids.len()),
+                false => format!("× {} of {of}", ids.len()),
+            },
+            states: (STATES.iter().zip(counts))
+                .filter(|s| s.1 > 0)
+                .map(|(s, n)| (s.1, n))
+                .collect(),
+            above: match above {
+                0 => String::new(),
+                n => format!("+{n} above"),
+            },
+            place: match (cloud, local) {
+                (true, true) => "mix",
+                (true, false) => "cl",
+                (false, true) => "lo",
+                (false, false) => "",
+            },
+            age: newest.map_or_else(String::new, |f| age_text(f.last_change, self.now)),
+            marked,
+            can_mark: true,
             open: *open,
-            cells: table.then(|| TableCells {
+            expanded: Some(*open),
+            lines: 1,
+            cells: self.table.then(|| TableCells {
                 repository: (id.group.rsplit_once(BY_STATE_SEP))
                     .map_or(id.group.as_str(), |g| g.1)
                     .into(),
                 ..TableCells::default()
             }),
             ..LensRowVm::default()
-        },
-        LensRow::More { ids } => LensRowVm {
-            kind: RowKind::Fold,
-            id: row.id(),
-            title: more_words(ids, st, now),
-            ..LensRowVm::default()
-        },
-        LensRow::Head { name } => LensRowVm {
-            kind: RowKind::Head,
-            title: name.clone(),
-            counts,
-            ..LensRowVm::default()
-        },
-        LensRow::Fold { key, ids, open } => LensRowVm {
-            kind: RowKind::Fold,
-            id: row.id(),
-            title: fold_words(key, ids, st, now),
-            marked: ids.iter().all(is_marked),
-            open: *open,
-            ..LensRowVm::default()
-        },
-        LensRow::Object(ObjectRef::Session(id)) => session(id),
-        LensRow::Object(o) => LensRowVm {
-            id: row.id(),
-            title: match o {
-                ObjectRef::Pr(t)
-                | ObjectRef::Run(t)
-                | ObjectRef::ConfigChange(t)
-                | ObjectRef::NeilItem(t) => t.clone(),
-                ObjectRef::Lens(l) => title(*l).into(),
-                ObjectRef::Session(id) => id.as_str().into(),
+        }
+    }
+
+    fn row(&self, i: usize) -> LensRowVm {
+        let row = &self.b.rows[i];
+        let (st, now) = (self.st, self.now);
+        match row {
+            LensRow::NeedsYou(id) => self.needs(row, id),
+            LensRow::Parent { id, children, open } => LensRowVm {
+                children: format!("+{}", children.len()),
+                open: *open,
+                expanded: Some(*open),
+                ..self.session(row, id, RowKind::Parent)
             },
-            ..LensRowVm::default()
-        },
+            LensRow::Member { id, of } => {
+                let branch = st.rail.get(id).and_then(|f| f.branch.as_deref());
+                LensRowVm {
+                    branch: cut(branch.unwrap_or(""), BRANCH_CHARS),
+                    indent: 16,
+                    rule: matches!(of, RowId::Object(_)),
+                    ..self.session(row, id, RowKind::Member)
+                }
+            }
+            LensRow::Title { .. } => self.title(row),
+            LensRow::More { ids } => LensRowVm {
+                kind: RowKind::More,
+                id: row.id(),
+                title: more_words(ids, st, now),
+                note: "l unfold".into(),
+                expanded: Some(false),
+                lines: 1,
+                ..LensRowVm::default()
+            },
+            LensRow::Head { name } => self.head(i, name),
+            LensRow::Fold { key, ids, open } => LensRowVm {
+                kind: RowKind::Fold,
+                id: row.id(),
+                title: fold_words(key, ids, st, now),
+                marked: !ids.is_empty() && ids.iter().all(|id| self.marked(id)),
+                can_mark: true,
+                open: *open,
+                expanded: Some(*open),
+                lines: 1,
+                ..LensRowVm::default()
+            },
+            LensRow::Object(ObjectRef::Session(id)) => self.session(row, id, RowKind::Session),
+            LensRow::Object(o) => LensRowVm {
+                id: row.id(),
+                title: match o {
+                    ObjectRef::Pr(t)
+                    | ObjectRef::Run(t)
+                    | ObjectRef::ConfigChange(t)
+                    | ObjectRef::NeilItem(t) => t.clone(),
+                    ObjectRef::Lens(l) => title(*l).into(),
+                    ObjectRef::Session(id) => id.as_str().into(),
+                },
+                lines: 1,
+                ..LensRowVm::default()
+            },
+        }
+    }
+}
+
+/// A subagent of a session as a child line (§9.3 "Children"): its type as the title and
+/// its state word (`running`, `done`) in the place of where. It is no session: no id, no
+/// mark, never selected.
+///
+/// Reading: the row pass lists the child sessions of a parent row; the subagents are in
+/// the peek of their session (its Facts), and this is their line for a list that draws
+/// them under an open parent row.
+pub fn subagent_row(a: &neil_board::SubagentView) -> LensRowVm {
+    LensRowVm {
+        kind: RowKind::Member,
+        title: a.kind.clone(),
+        state_word: if a.running { "running" } else { "done" },
+        dim: !a.running,
+        indent: 16,
+        rule: true,
+        lines: 1,
+        ..LensRowVm::default()
     }
 }
 
 impl LensRowVm {
+    /// The continued head of a column (§9.1): the name of the group and `continued`, dim.
+    /// One line; no row.
+    pub fn continued(name: &str) -> LensRowVm {
+        LensRowVm {
+            kind: RowKind::Continued,
+            title: name.into(),
+            note: "continued".into(),
+            dim: true,
+            lines: 1,
+            ..LensRowVm::default()
+        }
+    }
+
     /// The list key of the row: its object, or the name of a group head.
     pub fn key(&self) -> String {
         match &self.id {
@@ -2575,28 +3079,86 @@ impl LensRowVm {
         }
     }
 
-    /// The right cells of the row: where (`cl` / `lo`, two columns) and age (four), in one
-    /// text of a monospace cell, so a row has one node less (node budget, §9.3).
+    /// The right cells of the row: where (`cl` / `lo` / `mix`, or the state word of a
+    /// subagent) and age, in one text of a monospace cell, so a row has one node less
+    /// (node budget, §9.3).
     pub fn end(&self) -> String {
-        format!("{:<2} {:>4}", self.place, self.age)
+        let place = match self.state_word.is_empty() {
+            true => self.place,
+            false => self.state_word,
+        };
+        format!("{place:<2} {:>4}", self.age)
     }
 }
 
-/// What a screen reader says of a row: title, state, where, age, `marked` (§16).
+/// What a screen reader says of a row (§16): a title row, a parent row, a fold and a group
+/// head say their count ("Add the CSV import, 12 sessions, 3 moving, 9 quiet"; they carry
+/// `aria-expanded`, [`LensRowVm::expanded`]); a needs-you row says its reason; a marked
+/// row says `marked`. Then state, where, age.
 pub fn row_aria(r: &LensRowVm) -> String {
     let mut v = vec![r.title.clone()];
+    let states = |v: &mut Vec<String>| {
+        for (m, n) in &r.states {
+            let word = STATES.iter().find(|s| s.1 == *m);
+            v.push(count_word(
+                *n,
+                word.map_or("", |s| s.2),
+                word.map_or("", |s| s.3),
+            ));
+        }
+    };
     match r.kind {
-        RowKind::Head => v.push("group".into()),
-        RowKind::Fold => v.push(if r.open { "unfolded" } else { "folded" }.into()),
+        RowKind::Head => {
+            v.push("group".into());
+            if !r.count.is_empty() {
+                let one = r.count == "1";
+                v.push(format!(
+                    "{} {}",
+                    r.count,
+                    if one { "session" } else { "sessions" }
+                ));
+            }
+            states(&mut v);
+            if !r.note.is_empty() {
+                v.push(r.note.clone());
+            }
+        }
+        RowKind::Continued => v.push(r.note.clone()),
+        RowKind::Title => {
+            v.push(r.times.replacen("× ", "", 1) + " sessions");
+            states(&mut v);
+            if !r.above.is_empty() {
+                let n = r.above.replace(" above", "").replace('+', "");
+                v.push(format!("{n} more in Needs you"));
+            }
+        }
+        RowKind::Parent => {
+            let n = r.children.replace('+', "");
+            v.push(format!(
+                "{n} {}",
+                if n == "1" { "child" } else { "children" }
+            ));
+        }
+        RowKind::Needs => v.push(r.sub.clone()),
         _ => {}
     }
     if let Some(m) = r.mark {
         v.push(mark_word(m).into());
     }
+    if r.unread {
+        v.push("unread".into());
+    }
+    if !r.branch.is_empty() {
+        v.push(r.branch.clone());
+    }
     match r.place {
         "cl" => v.push("cloud".into()),
         "lo" => v.push("local".into()),
+        "mix" => v.push("cloud and local".into()),
         _ => {}
+    }
+    if !r.state_word.is_empty() {
+        v.push(r.state_word.into());
     }
     if !r.age.is_empty() {
         v.push(r.age.clone());
@@ -2610,7 +3172,12 @@ pub fn row_aria(r: &LensRowVm) -> String {
     v.join(", ")
 }
 
-fn mark_word(m: Mark) -> &'static str {
+/// The label of the check box of a row (§9.4): a marked box says "marked".
+pub fn box_label(r: &LensRowVm) -> &'static str {
+    if r.marked { "marked" } else { "not marked" }
+}
+
+pub(super) fn mark_word(m: Mark) -> &'static str {
     match m {
         Mark::Blocked => "asks you",
         Mark::Stuck => "stuck",
@@ -2618,69 +3185,6 @@ fn mark_word(m: Mark) -> &'static str {
         Mark::Flowing => "moving",
         Mark::Rest => "quiet",
     }
-}
-
-/// The peek of row `id` (§9.1): `None` for a row that is gone or a group head. Hosted:
-/// the terminal lines above the open question. Watched: no lines; the facts of the state
-/// block only (I19). Made for the row the person selected, shown after
-/// [`PEEK_FOLLOW_MS`].
-pub fn peek_vm(
-    st: &UiState,
-    lens: LensId,
-    ctx: &ReduceCtx,
-    now: i64,
-    id: &RowId,
-) -> Option<PeekVm> {
-    let b = built(st, lens);
-    let i = b.rows.iter().position(|r| r.id().as_ref() == Some(id))?;
-    let RowId::Object(ObjectRef::Session(sid)) = id else {
-        // A fold, a title row, the more line: what it holds, no terminal (the table of
-        // its sessions is task 10b.8).
-        let title = match &b.rows[i] {
-            LensRow::Fold { key, ids, .. } => fold_words(key, ids, st, now),
-            LensRow::Title { id, ids, of, .. } => title_words(&id.key, ids.len(), *of),
-            LensRow::More { ids } => more_words(ids, st, now),
-            _ => return None,
-        };
-        return Some(PeekVm {
-            id: Some(id.clone()),
-            title,
-            facts: vec![("sessions", group_digits(b.rows[i].counted().len()))],
-            ..PeekVm::default()
-        });
-    };
-    let f = st.rail.get(sid)?;
-    let reach = reach_of(st, sid, ctx);
-    let hosted = reach.is_some_and(reach::Reach::hosted);
-    let age = age_text(f.since, now);
-    let mut verdict = mark_word(f.mark).to_string();
-    if f.permission && f.mark == Mark::Blocked {
-        verdict = "needs a permission".into();
-    }
-    if !age.is_empty() {
-        verdict = format!("{verdict} · {age}");
-    }
-    let mut facts: Vec<(&'static str, String)> = vec![
-        ("where", if f.local { "local" } else { "cloud" }.into()),
-        ("repo", f.repo.clone()),
-        ("branch", f.branch.clone().unwrap_or_default()),
-        ("pr", f.pr.map(|n| format!("#{n}")).unwrap_or_default()),
-        ("last event", age_text(f.last_change, now)),
-    ];
-    facts.retain(|(_, v)| !v.is_empty());
-    Some(PeekVm {
-        id: Some(id.clone()),
-        title: f.title.clone(),
-        mark: Some(f.mark),
-        verdict,
-        lines: if hosted {
-            above_lines(st, sid, ctx, PEEK_LINES).unwrap_or_default()
-        } else {
-            vec![]
-        },
-        facts,
-        hosted,
-    })
 }
 
 /// The lock bar and the confirm of the lens in focus (§9.7).
@@ -2828,6 +3332,20 @@ fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAc
 /// `compact` is the width class in which a hosted row gains its last output line. The
 /// cost is the rows of the page; the rows of the list are the kept ones ([`refresh`]).
 pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: bool) -> LensVm {
+    lens_vm_with(st, lens, ctx, now, compact, &PeekSrc::default())
+}
+
+/// [`lens_vm`] with what the window loaded for the session of the selected row (the
+/// detail, Changed, the checks), off the reducer: the blocks of the peek and the foot
+/// that need it. Without it they are absent, never a placeholder (§9.1).
+pub fn lens_vm_with(
+    st: &UiState,
+    lens: LensId,
+    ctx: &ReduceCtx,
+    now: i64,
+    compact: bool,
+    src: &PeekSrc,
+) -> LensVm {
     let b = built(st, lens);
     let s = state(st, lens);
     let s_ref = s;
@@ -2848,21 +3366,69 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
         head.rows = format!("rows {from}–{to} of {}", group_digits(b.rows.len()));
         head.page = format!("page {page} of {}", b.pages.len().max(page));
     }
+    let on_page = win.cols.iter().flat_map(|c| c.clone());
+    let cx = RowCx::new(st, s, ctx, &b, (now, compact), on_page);
     let columns = (win.cols.into_iter())
         .map(|col| {
             col.map(|i| LensRowVm {
                 selected: selected == Some(i),
-                ..row_vm(&b.rows[i], b.counts(i), st, s, ctx, (now, compact))
+                ..cx.row(i)
             })
             .collect()
         })
         .collect();
     let in_focus = lens_in_focus(st) == Some(lens);
     let selected_id = selected.and_then(|i| b.rows[i].id());
-    let peek = (!compact)
-        .then_some(selected_id.as_ref())
-        .flatten()
-        .and_then(|id| peek_vm(st, lens, ctx, now, id));
+    // The side peek, or the foot of a list in one column with no room for it (§9.3
+    // "Compact and a lens in a pane").
+    let side = match p.peek {
+        Peek::Side(w) if !compact => Some(w),
+        _ => None,
+    };
+    let peek_of = |id: &RowId| {
+        let lines = super::peek::lines_that_fit(p.height / LENS_LINE_PX);
+        peek_vm(st, lens, ctx, now, id, src, lines)
+    };
+    let mut peek = None;
+    let mut foot = None;
+    if let Some(id) = selected_id.as_ref() {
+        match side {
+            Some(w) => {
+                // With marks set the peek is the table of the marked sessions (§9.4).
+                let marks = s.map(|s| &s.marks).filter(|m| !m.is_empty());
+                peek = match marks {
+                    Some(m) => Some(super::peek::marks_vm(st, m, Some(id.clone()), now)),
+                    None => peek_of(id),
+                }
+                .map(|mut p| {
+                    p.two_columns = w >= super::peek::TWO_COLUMNS_FROM;
+                    p
+                });
+            }
+            None => foot = super::peek::foot_vm(st, lens, ctx, now, id, src),
+        }
+    }
+    let filter_text = b.filter.trim();
+    let empty = match (b.rows.is_empty(), filter_text.is_empty()) {
+        (false, _) => String::new(),
+        // §17 row 29.
+        (true, false) => format!(
+            "No match for “{filter_text}” in {} sessions.",
+            group_digits(b.totals.all)
+        ),
+        // §17 row 28.
+        (true, true) => match lens {
+            LensId::Sessions => "Sessions is empty. A session you start or one Neil finds \
+                                 on claude.ai is listed here."
+                .into(),
+            l => format!("{} is empty.", title(l)),
+        },
+    };
+    // §17 row 29a: nothing asks and nothing is stuck. One dim line where Needs you is.
+    let needs_none = lens == LensId::Sessions
+        && !b.rows.is_empty()
+        && filter_text.is_empty()
+        && !matches!(b.rows.first(), Some(LensRow::Head { name }) if name == NEEDS_YOU);
     let (lock, confirm) = layers(st, lens, ctx);
     LensVm {
         head,
@@ -2893,6 +3459,9 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
         actions: actions(st, lens, &b, ctx),
         selected: selected_id,
         peek,
+        foot,
+        empty,
+        needs_none: if needs_none { NOTHING_NEEDS_YOU } else { "" },
         lock,
         confirm,
     }

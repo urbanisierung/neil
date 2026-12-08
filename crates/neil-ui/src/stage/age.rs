@@ -22,6 +22,21 @@ pub fn age_text(as_of: i64, now: i64) -> String {
     }
 }
 
+/// An age in one unit, for a sentence: `41s`, `5m`, `1h`, `2d` (§9.3 reason words:
+/// `no output for 1h`). Unknown is empty.
+pub fn age_short(as_of: i64, now: i64) -> String {
+    if as_of <= 0 {
+        return String::new();
+    }
+    let d = (now - as_of).max(0);
+    match d {
+        0..=59 => format!("{d}s"),
+        60..=3599 => format!("{}m", d / 60),
+        3600..=86399 => format!("{}h", d / 3600),
+        _ => format!("{}d", d / 86400),
+    }
+}
+
 /// A wait: [`age_text`], prefixed `≥ ` when `at_least` (a watched ask's wait is a lower bound).
 pub fn wait_text(as_of: i64, now: i64, at_least: bool) -> String {
     let t = age_text(as_of, now);

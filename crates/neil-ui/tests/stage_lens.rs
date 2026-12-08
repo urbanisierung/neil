@@ -187,6 +187,11 @@ impl H {
 
     /// The lens as drawn, with the screens of the hosted sessions; the clock is `now`.
     fn vm(&self, l: LensId, compact: bool) -> LensVm {
+        self.vm_with(l, compact, &lens::PeekSrc::default())
+    }
+
+    /// [`H::vm`] with what the window loaded for the selected session.
+    fn vm_with(&self, l: LensId, compact: bool, src: &lens::PeekSrc) -> LensVm {
         let (fx, index) = (&self.fx, &self.index);
         let hosted = |id: &SessionId| index.get(id).filter(|i| !fx.meta[**i].watched).copied();
         let view = |id: &SessionId| index.get(id).map(|i| fx.views[*i].clone());
@@ -207,7 +212,7 @@ impl H {
             screen: &screen,
             now: fx.now,
         };
-        lens::lens_vm(&fx.state, l, &ctx, fx.now, compact)
+        lens::lens_vm_with(&fx.state, l, &ctx, fx.now, compact, src)
     }
 
     /// The rows of the page, column after column.
@@ -1586,7 +1591,13 @@ fn the_peek_shows_the_lines_above_the_question_hosted_and_facts_watched() {
             let peek = vm.peek.expect("a session row has a peek");
             assert_eq!(peek.id.as_ref(), Some(want));
             assert_eq!(vm.selected.as_ref(), Some(want));
-            assert!(!peek.verdict.is_empty() && !peek.facts.is_empty());
+            // No detail is loaded: a verdict says nothing it does not know; a row that
+            // needs the person has its reason (from the fixed list) and `Enter`.
+            assert!(!peek.state.is_empty() && !peek.facts.is_empty());
+            let needs = needs_you(&h).contains(&id);
+            assert_eq!(!peek.reason.is_empty(), needs, "{id}: {peek:?}");
+            assert!(!needs || peek.reason.ends_with("`Enter` shows it on the stage."));
+            assert!(peek.changed.is_none() && peek.checks.is_none());
             let m = &h.fx.meta[h.index[&id]];
             if m.watched {
                 assert!(peek.lines.is_empty() && !peek.hosted, "{id}");
@@ -3275,13 +3286,13 @@ fn a_filter_counts_inside_title_rows() {
     let title = |h: &H| -> Vec<String> {
         h.page(S, false)
             .iter()
-            .filter(|r| r.title.starts_with("dup"))
-            .map(|r| r.title.clone())
+            .filter(|r| r.kind == RowKind::Title)
+            .map(|r| format!("{} {}", r.title, r.times))
             .collect()
     };
-    assert_eq!(title(&h), ["dup × 3"]);
+    assert_eq!(title(&h), ["Dup × 3"]);
     set_filter(&mut h, "quiet");
-    assert_eq!(title(&h), ["dup × 2 of 3"]);
+    assert_eq!(title(&h), ["Dup × 2 of 3"]);
     set_filter(&mut h, "moving");
     assert!(
         h.rows(S)
@@ -3524,4 +3535,918 @@ fn enter_in_the_filter_opens_the_first_match() {
         Some(RowId::Object(ObjectRef::Session(nth(0))))
     );
     assert_eq!(seen_state(&h).filter.text, "dup");
+}
+
+// ---------------------------------------------------------------------------------------
+// Task 10b.8: the view-models (rows per kind, the head, the peek, the foot, the loader)
+// ---------------------------------------------------------------------------------------
+
+/// The fleet of the row and peek tests: every row kind of §9.3 on one page.
+/// 0 away ask · 1 hosted ask · 2 hosted stuck · 3 watched stuck · 4 opened · 5 an away
+/// ask with the title of 6 to 8 · 6 to 8 one title (quiet lo, moving cl, review lo with
+/// #108) · 9 the child of 10 · 10 hosted, moving · 11 seen · 12 stale · 13 unread, web.
+fn vm_fleet() -> H {
+    use Is::*;
+    let api = "acme/api";
+    let fx = fleet(&[
+        (api, "Rotate auth tokens", AskAway),
+        (api, "Upgrade axum", AskHere),
+        (api, "Fix flaky upload test", Stuck),
+        (api, "Tidy the CI cache", Stuck),
+        (api, "Dark mode for settings", Opened),
+        (api, "Add the CSV import (3)", AskAway),
+        (api, "Add the CSV import (12)", Quiet),
+        (api, "Add the CSV import (7)", Moving),
+        (api, "Add the CSV import", Review),
+        (api, "Explore the router", Moving),
+        (api, "Split the router module", Moving),
+        (api, "Old thing", Seen),
+        (api, "Older thing", Stale),
+        ("acme/web", "Announce the release flow", Quiet),
+    ]);
+    let mut views = fx.views.clone();
+    views[9].parent = Some(nth(10));
+    views[9].branch = Some("claude/explore-the-router-with-a-very-long-branch-name".into());
+    views[6].branch = Some("csv-import-12".into());
+    views[10].branch = Some("split-router-module".into());
+    // 11 was seen after its last change (the seen fold); 13 changed since it was seen.
+    let seen = BTreeMap::from([(nth(11), NOW - 86_400), (nth(13), NOW - 3 * 86_400)]);
+    let mut h = H::new(fixture_of(views, fx.meta.clone(), &seen));
+    h.press("alt+s");
+    lens::set_page(&mut h.fx.state, S, 40 * LENS_LINE_PX, 1);
+    h
+}
+
+fn row_of(page: &[LensRowVm], n: usize) -> LensRowVm {
+    let id = RowId::Object(ObjectRef::Session(nth(n)));
+    let row = page.iter().find(|r| r.id.as_ref() == Some(&id));
+    row.unwrap_or_else(|| panic!("no row of session {n}"))
+        .clone()
+}
+
+/// §9.3 "Rows": the parts of every row kind, left to right, in the words of the mockups
+/// (`lens-r1/12`, `26`), and what a screen reader says of each (§16).
+#[test]
+fn row_vms_have_the_parts_of_their_kind() {
+    let mut h = vm_fleet();
+    let page = h.page(S, false);
+    let kinds: Vec<RowKind> = page.iter().map(|r| r.kind).collect();
+    use RowKind::*;
+    assert_eq!(
+        kinds,
+        [
+            Head, Needs, Needs, Needs, Needs, Needs, Needs, Fold, Head, Title, Member, Member,
+            Member, Parent, Member, Fold, Head, Session
+        ]
+    );
+    assert!(
+        page.iter()
+            .all(|r| r.lines == if r.kind == Needs { 2 } else { 1 })
+    );
+
+    // The head of Needs you: `Needs you · 6 · oldest ≥ 1h 0m`. No state counts.
+    let head = &page[0];
+    assert_eq!(
+        (head.title.as_str(), head.count.as_str(), head.note.as_str()),
+        ("Needs you", "6", "oldest ≥ 1h 0m")
+    );
+    assert!(head.states.is_empty() && head.id.is_none());
+    assert_eq!(head.expanded, Some(true));
+    assert_eq!(
+        lens::row_aria(head),
+        "Needs you, group, 6 sessions, oldest ≥ 1h 0m"
+    );
+
+    // Needs-you rows: mark · title · where · wait (`≥` when watched); line 2 reason · repo.
+    let line = |n: usize| {
+        let r = row_of(&page, n);
+        assert_eq!(r.kind, Needs);
+        assert!(r.mark.is_some() && r.sub.starts_with(&r.reason));
+        (r.place, r.age, r.sub)
+    };
+    let own = |a: &'static str, b: &str, c: &str| (a, b.to_string(), c.to_string());
+    assert_eq!(
+        line(0),
+        own("cl", "≥ 10m", "asks a question · on claude.ai · acme/api")
+    );
+    assert_eq!(line(1), own("lo", "11m", "asks a question · acme/api"));
+    assert_eq!(
+        line(2),
+        own("lo", "17m", "stalled · no output for 17m · acme/api")
+    );
+    assert_eq!(line(3), own("cl", "≥ 18m", "failed · acme/api"));
+    assert_eq!(
+        line(4),
+        own("cl", "≥ 1h 0m", "opened 0s ago · still waits · acme/api")
+    );
+    assert!(row_of(&page, 4).dim, "an opened session is last and dim");
+    assert_eq!(page[6].id, row_of(&page, 4).id);
+    assert!(!row_of(&page, 0).dim);
+    assert_eq!(
+        lens::row_aria(&row_of(&page, 1)),
+        "Upgrade axum, asks a question · acme/api, asks you, local, 11m"
+    );
+    // With more than one profile the line names the profile.
+    h.fx.state.profiles = ["default", "work"]
+        .map(|n| neil_ui::profiles::ProfileTag {
+            name: n.into(),
+            label: n.into(),
+        })
+        .into();
+    let two = h.page(S, false);
+    assert_eq!(
+        row_of(&two, 0).sub,
+        "asks a question · on claude.ai · acme/api · default"
+    );
+    assert_eq!(
+        row_of(&two, 4).sub,
+        "opened 0s ago · still waits · acme/api · default"
+    );
+    h.fx.state.profiles.clear();
+
+    // The stale fold: `▸` text, a check box.
+    let fold = &page[7];
+    assert_eq!(fold.title, "1 stale · no event for 14d or more");
+    assert!(fold.can_mark && fold.expanded == Some(false) && fold.mark.is_none());
+
+    // A group head: `▾` name · session count · the state counts above zero, of the whole
+    // group with its sessions in Needs you.
+    let api = &page[8];
+    assert_eq!((api.title.as_str(), api.count.as_str()), ("api", "13"));
+    let m = |i: usize| lens::STATES[i].1;
+    assert_eq!(
+        api.states,
+        [(m(0), 4), (m(1), 2), (m(2), 1), (m(3), 3), (m(4), 3)]
+    );
+    assert_eq!(
+        lens::row_aria(api),
+        "api, group, 13 sessions, 4 asks, 2 stuck, 1 review, 3 moving, 3 quiet"
+    );
+    assert_eq!(page[16].states, [(m(4), 1)], "only counts above zero");
+
+    // A title row: `▸` · title without counter · `× n` · a count for each state present ·
+    // `+1 above` · where (`mix`) · the age of the newest.
+    let t = &page[9];
+    assert_eq!(
+        (t.title.as_str(), t.times.as_str(), t.above.as_str()),
+        ("Add the CSV import", "× 3", "+1 above")
+    );
+    assert_eq!(t.states, [(m(2), 1), (m(3), 1), (m(4), 1)]);
+    assert_eq!((t.place, t.age.as_str()), ("mix", "37s"));
+    assert!(t.mark.is_none() && t.can_mark && t.expanded == Some(t.open));
+    assert_eq!(
+        lens::row_aria(t),
+        "Add the CSV import, 3 sessions, 1 review, 1 moving, 1 quiet, 1 more in Needs you, \
+         cloud and local, 37s"
+    );
+
+    // Member rows: indent 16 · mark · title as given · branch (cut with `…`) · where · age.
+    let member = row_of(&page, 6);
+    assert_eq!(member.kind, Member);
+    assert_eq!(
+        (member.title.as_str(), member.branch.as_str(), member.indent),
+        ("Add the CSV import (12)", "csv-import-12", 16)
+    );
+    assert!(!member.rule && member.mark.is_some());
+    let child = row_of(&page, 9);
+    assert_eq!(child.branch, "claude/explore-the-router-w…");
+    assert_eq!(child.branch.chars().count(), lens::BRANCH_CHARS);
+    assert!(
+        child.rule,
+        "a child of a parent row has the line at the indent"
+    );
+
+    // A parent row: a session row with `▸ +n`.
+    let parent = row_of(&page, 10);
+    assert_eq!(
+        (parent.kind, parent.children.as_str(), parent.place),
+        (Parent, "+1", "lo")
+    );
+    assert_eq!(parent.expanded, Some(parent.open));
+    assert_eq!(
+        lens::row_aria(&parent),
+        "Split the router module, 1 child, moving, local, 40s"
+    );
+
+    // The seen fold, and a session row with its unread dot.
+    assert_eq!(page[15].title, "1 quiet · seen · newest 2d");
+    let last = row_of(&page, 13);
+    assert_eq!(
+        (last.kind, last.place, last.age.as_str()),
+        (Session, "cl", "2d")
+    );
+    assert!(last.unread, "changed since the person last saw it");
+    assert!(lens::row_aria(&last).contains("unread"));
+    assert_eq!(page.iter().filter(|r| r.unread).count(), 1);
+
+    // The continued head of a column and a subagent child line are no rows of the list.
+    let cont = LensRowVm::continued("acme/api");
+    assert_eq!(
+        (cont.kind, cont.title.as_str(), cont.note.as_str(), cont.dim),
+        (Continued, "acme/api", "continued", true)
+    );
+    assert!(cont.id.is_none() && cont.expanded.is_none());
+    let sub = lens::subagent_row(&neil_board::SubagentView {
+        id: "a1".into(),
+        kind: "Explore".into(),
+        running: true,
+    });
+    assert_eq!(
+        (sub.title.as_str(), sub.state_word, sub.place),
+        ("Explore", "running", "")
+    );
+    assert!(sub.end().starts_with("running"));
+
+    // The more line, with a budget of three rows: `▸ +3 more need you · oldest …`.
+    lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
+    let more = (h.rows(S).iter())
+        .position(|r| matches!(r, LensRow::More { .. }))
+        .expect("over its budget Needs you has the more line");
+    lens_state(&mut h).offset = more;
+    let page = h.page(S, false);
+    let line = page.iter().find(|r| r.kind == More).expect("the more line");
+    assert_eq!(line.title, "+3 more need you · oldest 1h 0m");
+    assert_eq!((line.note.as_str(), line.can_mark), ("l unfold", false));
+    assert_eq!(line.expanded, Some(false));
+}
+
+/// §9.3 "Head": the filter field, the count, the five count buttons, cloud and local, the
+/// order words, rows and page, the source ages; the drop order as a priority per part;
+/// §17 rows 28 to 29a.
+#[test]
+fn the_head_has_the_filter_field_the_buttons_and_a_drop_order() {
+    let mut h = vm_fleet();
+    h.fx.state.source_as_of.cloud = Some(h.fx.now - 12);
+    let vm = h.vm(S, false);
+    let head = &vm.head;
+    assert_eq!(head.field.placeholder, "filter: title, repo, branch, state");
+    assert_eq!((head.field.key, head.field.value.as_str()), ("/", ""));
+    assert!(!head.field.accent && !head.field.open);
+    assert_eq!(head.field.label, "Filter sessions");
+    assert_eq!(head.count, "14");
+    let buttons: Vec<(&str, usize, bool, bool)> = (head.buttons.iter())
+        .map(|b| (b.word, b.count, b.active, b.word_drops))
+        .collect();
+    assert_eq!(
+        buttons,
+        [
+            ("asks", 4, false, false),
+            ("stuck", 2, false, false),
+            ("review", 1, false, true),
+            ("moving", 3, false, true),
+            ("quiet", 4, false, true)
+        ]
+    );
+    for (b, s) in head.buttons.iter().zip(lens::STATES) {
+        assert_eq!(b.mark, s.1);
+        assert_eq!(b.text, b.count.to_string());
+    }
+    assert_eq!(head.buttons[0].label, "4 asks, filter");
+    assert_eq!(head.places, "8 cloud (cl) · 6 local (lo)");
+    assert_eq!(head.order, "by repository · name");
+    assert_eq!(
+        (head.rows.as_str(), head.page.as_str()),
+        ("rows 1–18 of 18", "page 1 of 1")
+    );
+    assert_eq!(head.right, "cloud 12s ago · age = last event");
+    assert!(vm.empty.is_empty() && vm.needs_none.is_empty());
+
+    // The drop order of a narrow head: ages → order → cloud and local → the words
+    // review, moving, quiet → rows. Wide: nothing is dropped; each step is narrower.
+    use lens::HeadPart::*;
+    assert_eq!(lens::HEAD_DROP, [Ages, Order, Places, StateWords, Rows]);
+    let prio: Vec<u8> = lens::HEAD_DROP.iter().map(|p| p.priority()).collect();
+    assert_eq!(prio, [1, 2, 3, 4, 5]);
+    assert_eq!(head.drops(4000.0), 0);
+    assert_eq!(head.drops(0.0), 5);
+    let widths: Vec<f32> = (0..=5).map(|n| head.width(n)).collect();
+    assert!(widths.windows(2).all(|w| w[1] < w[0]), "{widths:?}");
+    for n in 0..=5u8 {
+        assert_eq!(head.drops(head.width(n)), n);
+        assert_eq!(lens::LensHead::keeps(Ages, n), n < 1);
+        assert_eq!(lens::LensHead::keeps(Rows, n), n < 5);
+    }
+
+    // A click on a count writes its word: the button is active, the field has the accent
+    // and the head says "4 of 14".
+    h.click_word("asks");
+    let vm = h.vm(S, false);
+    assert_eq!(vm.head.field.value, "asks");
+    assert!(vm.head.field.accent);
+    assert_eq!(vm.head.count, "4 of 14");
+    assert_eq!(vm.head.field.label, "Filter sessions, 4 of 14");
+    let active: Vec<bool> = vm.head.buttons.iter().map(|b| b.active).collect();
+    assert_eq!(active, [true, false, false, false, false]);
+    assert_eq!(vm.head.buttons[0].label, "4 asks, filter on");
+    assert_eq!(vm.head.buttons[0].count, 4, "a count is of the whole fleet");
+    h.click_word("asks");
+    assert!(h.vm(S, false).head.buttons.iter().all(|b| !b.active));
+    lens_state(&mut h).filter.set_text("is:stuck web");
+    assert!(
+        h.vm(S, false).head.buttons[1].active,
+        "`is:stuck` is the word too"
+    );
+
+    // §17 row 29: a filter that matches nothing; the field keeps the text.
+    lens_state(&mut h).filter.set_text("zzzz");
+    lens::refresh(&mut h.fx.state);
+    let vm = h.vm(S, false);
+    assert_eq!(vm.empty, "No match for “zzzz” in 14 sessions.");
+    assert_eq!(vm.head.field.value, "zzzz");
+    assert!(vm.columns.iter().all(Vec::is_empty) && vm.peek.is_none());
+
+    // §17 row 29a: nothing asks and nothing is stuck.
+    let calm = fleet(&[
+        ("acme/api", "One", Is::Moving),
+        ("acme/api", "Two", Is::Quiet),
+    ]);
+    let mut h = H::new(calm);
+    h.press("alt+s");
+    let vm = h.vm(S, false);
+    assert_eq!(vm.needs_none, "Nothing needs you.");
+    assert!(vm.empty.is_empty());
+    // §17 row 28: no session at all.
+    let mut h = H::new(fleet(&[]));
+    h.press("alt+s");
+    let vm = h.vm(S, false);
+    assert!(vm.empty.starts_with("Sessions is empty."), "{}", vm.empty);
+    assert!(vm.needs_none.is_empty());
+}
+
+fn event_at(kind: &str, at: i64) -> neil_core::Event {
+    neil_core::Event {
+        id: 1,
+        session_id: nth(10),
+        ts: time::OffsetDateTime::from_unix_timestamp(at).unwrap(),
+        kind: kind.into(),
+        data: serde_json::json!({}),
+    }
+}
+
+/// What the window loaded for session 10: a draft pull request with five checks, the
+/// spawn event, three of four changed files and four commits.
+fn loaded() -> (neil_ui::SessionDetail, neil_ui::brief::Lists) {
+    let pr = neil_ui::PrInfo {
+        repo: "acme/api".into(),
+        number: 489,
+        stage: "draft".into(),
+        updated_at: NOW - 60,
+        check_runs: [
+            ("lint", "pass"),
+            ("build", "pass"),
+            ("integration tests", "pending"),
+            ("unit tests", "fail"),
+            ("docs check", "pass"),
+        ]
+        .map(|(n, b)| (n.to_string(), b.to_string()))
+        .into(),
+        ..neil_ui::PrInfo::default()
+    };
+    let detail = neil_ui::SessionDetail {
+        events: vec![event_at("session.spawned", NOW - 7800)],
+        prs: vec![pr],
+        now: NOW,
+        ..neil_ui::SessionDetail::default()
+    };
+    let commit =
+        |sha: &str, subject: &str| ("3m".to_string(), subject.to_string(), sha.to_string());
+    let file = |p: &str, a: u64, d: u64| (p.to_string(), a, d);
+    let lists = neil_ui::brief::Lists {
+        commits: vec![
+            commit("a41f9c2", "Move read routes into router/read.rs"),
+            commit("7be03d1", "Move write routes into router/write.rs"),
+            commit("c90e5a8", "Mount nested routers under the prefix"),
+            commit("0000001", "Start the split"),
+        ],
+        ahead: Some(4),
+        last_hour: Some(4),
+        files: vec![
+            file("src/router/read.rs", 148, 0),
+            file("src/router/write.rs", 131, 0),
+            file("src/router/mod.rs", 14, 286),
+            file("tests/router/fixtures.rs", 6, 6),
+        ],
+        files_total: Some(4),
+        add_del: Some((299, 292)),
+        ..neil_ui::brief::Lists::default()
+    };
+    (detail, lists)
+}
+
+/// §9.3 "Peek", a hosted session (`lens-r1/12`): title, state word and age · verdict ·
+/// the terminal lines · Changed (newest 3 subjects, top 3 files, total) · Checks by name,
+/// failed first · Facts, only what exists. A block without data is not drawn; a block
+/// that loads is a skeleton; a block that failed is one warn line.
+#[test]
+fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
+    use neil_ui::stage::peek::{PeekBlock, PeekKind};
+    let mut h = vm_fleet();
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(10))));
+    let (detail, lists) = loaded();
+    let src = lens::PeekSrc {
+        detail: Some(&detail),
+        lists: Some(&lists),
+        checks_error: None,
+    };
+    let peek = h.vm_with(S, false, &src).peek.expect("a peek");
+    assert_eq!(peek.kind, PeekKind::Hosted);
+    assert!(peek.hosted && !peek.cloud);
+    assert_eq!(peek.title, "Split the router module");
+    assert_eq!(peek.state, "moving · 40s ago");
+    assert_eq!(peek.sub, "acme/api · lo · split-router-module · default");
+    assert_eq!(peek.verdict, "Working. 4 commits in the last hour.");
+    assert!(peek.reason.is_empty(), "no needs-you row: no reason line");
+    assert_eq!(peek.lines, ["Compiling demo", "working"]);
+    assert_eq!(peek.lines_head, "Terminal lo · last 2 lines");
+    let Some(PeekBlock::Ready(changed)) = &peek.changed else {
+        panic!("Changed: {:?}", peek.changed);
+    };
+    assert_eq!(changed.head, "4 files · +299 −292");
+    assert_eq!(
+        changed.commits,
+        [
+            ("a41f9c2", "Move read routes into router/read.rs"),
+            ("7be03d1", "Move write routes into router/write.rs"),
+            ("c90e5a8", "Mount nested routers under the prefix")
+        ]
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+    );
+    assert_eq!(
+        changed.files,
+        [
+            ("src/router/read.rs", "+148", "−0"),
+            ("src/router/write.rs", "+131", "−0"),
+            ("src/router/mod.rs", "+14", "−286")
+        ]
+        .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
+    );
+    assert_eq!(changed.foot, "+1 more file · 4 commits ahead of main");
+    let Some(PeekBlock::Ready(checks)) = &peek.checks else {
+        panic!("Checks: {:?}", peek.checks);
+    };
+    assert_eq!(checks.head, "#489 · 3 of 5 passed");
+    let rows: Vec<(&str, &str)> = checks.rows.iter().map(|r| (r.0.as_str(), r.1)).collect();
+    assert_eq!(
+        rows,
+        [
+            ("unit tests", "failed"),
+            ("integration tests", "running"),
+            ("lint", "passed"),
+            ("build", "passed"),
+            ("docs check", "passed")
+        ]
+    );
+    let facts: Vec<(&str, &str)> = peek.facts.iter().map(|f| (f.0, f.1.as_str())).collect();
+    assert_eq!(
+        facts,
+        [
+            ("Repository", "acme/api"),
+            ("Branch", "split-router-module"),
+            ("PR", "#489 · draft"),
+            ("Profile", "default"),
+            ("Started", "2h 10m ago"),
+            ("Context", "40%")
+        ],
+        "only what exists: no group, no parent, no tokens"
+    );
+    assert!(peek.facts.iter().all(|f| !f.1.is_empty() && f.1 != "—"));
+    // A peek of 880 or wider has two inner columns (a list in one column at mid or wide).
+    assert!(!peek.two_columns);
+    lens_state(&mut h).page.peek = stage::fit::Peek::Side(880);
+    assert!(h.vm_with(S, false, &src).peek.unwrap().two_columns);
+    lens_state(&mut h).page.peek = stage::fit::Peek::Side(480);
+
+    // Nothing loaded: no Changed, no Checks, and a verdict that names no number.
+    let bare = h.vm(S, false).peek.unwrap();
+    assert!(bare.changed.is_none() && bare.checks.is_none());
+    assert_eq!(bare.verdict, "Working.");
+    assert_eq!(
+        bare.facts.iter().map(|f| f.0).collect::<Vec<_>>(),
+        ["Repository", "Branch", "Profile", "Context"]
+    );
+    // Under way: a skeleton. Failed: one warn line in the place of the block.
+    let loading = neil_ui::brief::Lists {
+        load: neil_ui::brief::Load::Loading,
+        ..Default::default()
+    };
+    let failed = neil_ui::brief::Lists {
+        load: neil_ui::brief::Load::Failed("GitHub answered 502".into()),
+        ..Default::default()
+    };
+    let with = |lists: &neil_ui::brief::Lists, checks_error| {
+        let src = lens::PeekSrc {
+            detail: Some(&detail),
+            lists: Some(lists),
+            checks_error,
+        };
+        h.vm_with(S, false, &src).peek.unwrap()
+    };
+    assert_eq!(with(&loading, None).changed, Some(PeekBlock::Loading));
+    let p = with(&failed, Some("rate limit, retry at 14:05"));
+    assert_eq!(
+        p.changed,
+        Some(PeekBlock::Failed(
+            "Could not load changes — GitHub answered 502".into()
+        ))
+    );
+    assert_eq!(
+        p.checks,
+        Some(PeekBlock::Failed(
+            "Could not load checks — rate limit, retry at 14:05".into()
+        ))
+    );
+    assert_eq!(
+        neil_ui::stage::peek::warn_line("checks", "timeout"),
+        "Could not load checks — timeout"
+    );
+    assert!(
+        !p.facts.is_empty() && !p.lines.is_empty(),
+        "the other blocks stay"
+    );
+
+    // A needs-you row: its reason with `Enter`; a watched one has `CLOUD`, no terminal
+    // line and no last message.
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(1))));
+    let ask = h.vm(S, false).peek.unwrap();
+    assert_eq!(
+        ask.reason,
+        "Asks a question. `Enter` shows it on the stage."
+    );
+    assert_eq!(ask.reason_words, "asks a question");
+    assert_eq!(ask.state, "asks · waiting 11m");
+    assert_eq!(ask.lines, ["Compiling demo", "tests: ok"]);
+    assert!(ask.verdict.is_empty());
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(0))));
+    let away = h.vm(S, false).peek.unwrap();
+    assert_eq!(away.kind, PeekKind::Watched);
+    assert!(away.cloud && !away.hosted && away.lines.is_empty() && away.lines_head.is_empty());
+    assert_eq!(away.reason_words, "asks a question · on claude.ai");
+    assert_eq!(away.state, "asks · waiting ≥ 10m");
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(2))));
+    let stuck = h.vm(S, false).peek.unwrap();
+    assert_eq!(
+        stuck.reason,
+        "Stalled. No output for 17m. `Enter` shows it on the stage."
+    );
+
+    // An ended session: "Ended with exit 1." · next steps · Changed · the last lines.
+    let i = h.index[&nth(10)];
+    h.fx.views[i].facts.status = "exited".into();
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(10))));
+    let mut exit = event_at("session.exited", NOW - 7800 + 41 * 60);
+    exit.data = serde_json::json!({"code": 1});
+    let mut ended = detail.clone();
+    ended.events.push(exit);
+    let src = lens::PeekSrc {
+        detail: Some(&ended),
+        lists: Some(&lists),
+        checks_error: None,
+    };
+    let peek = h.vm_with(S, false, &src).peek.unwrap();
+    assert_eq!(peek.kind, PeekKind::Ended);
+    assert_eq!(peek.verdict, "Ended with exit 1.");
+    assert!(peek.state.starts_with("ended · "), "{}", peek.state);
+    assert!(!peek.next_steps.is_empty() && peek.changed.is_some());
+    assert_eq!(peek.lines, ["Compiling demo", "working"]);
+    ended.events.last_mut().unwrap().data = serde_json::json!({"code": 0});
+    let src = lens::PeekSrc {
+        detail: Some(&ended),
+        lists: Some(&lists),
+        checks_error: None,
+    };
+    assert_eq!(
+        h.vm_with(S, false, &src).peek.unwrap().verdict,
+        "Ended ok after 41 min."
+    );
+}
+
+/// §9.3 "Peek": a title row ("3 sessions · Add the CSV import · api", state counts, the
+/// table mark · branch · state or reason · where · age, "1 more is in Needs you"); a
+/// fold and a group head (verdict with counts, the table with why kept); §9.4: with
+/// marks the table of the marked sessions and "3 marked, 1 safe to archive.".
+#[test]
+fn the_peek_of_a_title_row_a_fold_a_head_and_the_marks_is_a_table() {
+    use neil_ui::stage::peek::{self, PeekKind};
+    let mut h = vm_fleet();
+    let title = (h.rows(S).iter())
+        .find_map(|r| match r {
+            LensRow::Title { id, .. } => Some(RowId::Title(id.clone())),
+            _ => None,
+        })
+        .expect("a title row");
+    select(&mut h, title);
+    let p = h.vm(S, false).peek.expect("a title row has a peek");
+    assert_eq!(p.kind, PeekKind::Title);
+    assert_eq!(p.title, "Add the CSV import");
+    assert_eq!(p.sub, "3 sessions · Add the CSV import · api");
+    let m = |i: usize| lens::STATES[i].1;
+    assert_eq!(
+        p.counts,
+        [(m(2), 1, "review"), (m(3), 1, "moving"), (m(4), 1, "quiet")]
+    );
+    let t = p.table.as_ref().unwrap();
+    assert_eq!(t.columns, ["", "Branch", "State", "Where", "Age"]);
+    let cells: Vec<Vec<&str>> = (t.rows.iter())
+        .map(|r| r.cells.iter().map(String::as_str).collect())
+        .collect();
+    assert_eq!(
+        cells,
+        [
+            vec!["", "review · #108", "lo", "3h 0m"],
+            vec!["csv-import-12", "quiet", "lo", "2d"],
+            vec!["", "moving", "cl", "37s"]
+        ]
+    );
+    assert!(t.rows.iter().all(|r| r.mark.is_some() && r.id.is_some()));
+    assert_eq!(
+        (t.more.as_str(), p.note.as_str()),
+        ("", "1 more is in Needs you")
+    );
+
+    // The stale fold: a verdict with counts and the table.
+    select(&mut h, RowId::Fold(lens::STALE_FOLD.into()));
+    let p = h.vm(S, false).peek.unwrap();
+    assert_eq!(p.kind, PeekKind::Set);
+    assert_eq!(p.title, "1 stale · no event for 14d or more");
+    assert_eq!(p.verdict, "1 session, 1 safe to archive.");
+    let t = p.table.as_ref().unwrap();
+    assert_eq!(t.columns, ["", "Title", "Branch", "PR", "Why kept", "Age"]);
+    assert_eq!(t.rows[0].cells, ["Older thing", "", "", "", "20d"]);
+
+    // A group head and the head of Needs you (a head is never selected: by its name).
+    let now = h.fx.now;
+    let p = peek::head_peek(h.st(), S, "api", now).expect("the group api");
+    assert_eq!(
+        p.verdict,
+        "6 sessions, 2 safe to archive. 1 has an open pull request."
+    );
+    let why: Vec<&str> = (p.table.as_ref().unwrap().rows.iter())
+        .map(|r| r.cells[3].as_str())
+        .collect();
+    assert_eq!(
+        why,
+        [
+            "kept · PR open",
+            "",
+            "kept · moving",
+            "kept · moving",
+            "kept · moving",
+            ""
+        ]
+    );
+    let mut today = h.st().rail[&nth(12)].clone();
+    assert_eq!(peek::why_kept(&today, now), None);
+    today.last_change = now - 3600;
+    assert_eq!(peek::why_kept(&today, now), Some("kept · moved today"));
+    let p = peek::head_peek(h.st(), S, lens::NEEDS_YOU, now).unwrap();
+    assert_eq!(p.verdict, "6 sessions wait for you. 4 ask, 2 are stuck.");
+    assert_eq!(p.table.as_ref().unwrap().rows.len(), 6);
+    assert!(peek::head_peek(h.st(), S, "no such group", now).is_none());
+
+    // Marks: the peek is the table of the marked sessions, whatever row is selected.
+    lens_state(&mut h).marks = [nth(1), nth(8), nth(12)].into();
+    let vm = h.vm(S, false);
+    let p = vm.peek.expect("with marks the peek is their table");
+    assert_eq!(p.kind, PeekKind::Marks);
+    assert_eq!(p.id, vm.selected);
+    assert_eq!(p.verdict, "3 marked, 1 safe to archive.");
+    let rows: Vec<(&str, &str)> = (p.table.as_ref().unwrap().rows.iter())
+        .map(|r| (r.cells[0].as_str(), r.cells[3].as_str()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Upgrade axum", "kept · asks"),
+            ("Add the CSV import", "kept · PR open"),
+            ("Older thing", "")
+        ]
+    );
+    assert_eq!(p.table.as_ref().unwrap().rows[1].cells[2], "#108");
+    // §16: a marked check box says "marked".
+    let page = h.page(S, false);
+    assert_eq!(lens::box_label(&row_of(&page, 1)), "marked");
+    assert_eq!(lens::box_label(&row_of(&page, 0)), "not marked");
+
+    // A long set: the first rows and "+n more".
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    select(&mut h, RowId::More);
+    let p = h.vm(S, false).peek.unwrap();
+    let t = p.table.unwrap();
+    assert_eq!(t.rows.len(), peek::TABLE_ROWS);
+    assert!(
+        t.more.starts_with('+') && t.more.ends_with(" more"),
+        "{}",
+        t.more
+    );
+}
+
+/// §9.3 "Compact and a lens in a pane": the foot has four lines of the selected row:
+/// title, state and age · verdict or reason · repository, branch, PR and checks in one
+/// line · the last terminal line above the question (hosted; a watched row has none).
+#[test]
+fn the_compact_foot_has_four_lines() {
+    let mut h = vm_fleet();
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(10))));
+    let (detail, lists) = loaded();
+    let src = lens::PeekSrc {
+        detail: Some(&detail),
+        lists: Some(&lists),
+        checks_error: None,
+    };
+    let wide = h.vm_with(S, false, &src);
+    assert!(wide.foot.is_none() && wide.peek.is_some());
+    let vm = h.vm_with(S, true, &src);
+    assert!(vm.peek.is_none(), "one column, no peek");
+    let foot = vm.foot.expect("the foot");
+    assert_eq!(
+        foot.lines(),
+        [
+            "Split the router module · moving · 40s ago",
+            "Working. 4 commits in the last hour.",
+            "acme/api · split-router-module · 3 of 5 passed",
+            "working"
+        ]
+    );
+    // A list in a pane with no room for a side peek has the foot too.
+    lens_state(&mut h).page.peek = stage::fit::Peek::Foot;
+    assert!(h.vm(S, false).foot.is_some() && h.vm(S, false).peek.is_none());
+    // A needs-you row: its reason; hosted: the line above the question, never the
+    // question. Watched: no last line.
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(1))));
+    let foot = h.vm(S, true).foot.unwrap();
+    assert_eq!(
+        foot.lines(),
+        [
+            "Upgrade axum · asks · waiting 11m",
+            "asks a question",
+            "acme/api",
+            "tests: ok"
+        ]
+    );
+    select(&mut h, RowId::Object(ObjectRef::Session(nth(0))));
+    let foot = h.vm(S, true).foot.unwrap();
+    assert_eq!(foot.verdict, "asks a question · on claude.ai");
+    assert_eq!(foot.last, "");
+    // A review row with no detail: the pull request and its checks in words.
+    select(&mut h, RowId::Fold(lens::STALE_FOLD.into()));
+    let foot = h.vm(S, true).foot.unwrap();
+    assert_eq!(foot.title, "1 stale · no event for 14d or more");
+    assert_eq!(foot.verdict, "1 session, 1 safe to archive.");
+}
+
+/// I10 over every view-model of the lens: no row, no label, no peek and no foot holds
+/// the question, an option or the command of a session, on F and F2, for every row of
+/// the page as the selected one. A reason is one of the fixed words.
+#[test]
+fn i10_no_question_text_in_any_row_peek_or_foot() {
+    const WORDS: [&str; 8] = [
+        "asks a question",
+        "needs a permission",
+        "asks to run a command locally",
+        "CI failed · #",
+        "stalled",
+        "failed",
+        "no event for ",
+        "opened ",
+    ];
+    for fx in [fixture_f(), fixture_f2()] {
+        let mut h = H::new(fx);
+        h.press("alt+s j k");
+        let questions: Vec<String> = (h.fx.meta.iter())
+            .filter_map(|m| m.ask.as_ref().map(|a| a.question.clone()))
+            .collect();
+        let clean = |what: &str, text: &str| {
+            assert!(
+                !text.contains("(y/n)") && !text.contains("Demo question"),
+                "{what}"
+            );
+            assert!(
+                questions.iter().all(|q| !text.contains(q.as_str())),
+                "{what}"
+            );
+        };
+        let ids: Vec<RowId> = (h.page(S, false).iter())
+            .filter_map(|r| r.id.clone())
+            .collect();
+        let mut needs = 0;
+        for id in ids.into_iter().take(24) {
+            lens_state(&mut h).selected = Some(id.clone());
+            for compact in [false, true] {
+                let vm = h.vm(S, compact);
+                clean("the lens", &format!("{vm:?}"));
+                for r in vm.columns.iter().flatten() {
+                    clean("a label", &lens::row_aria(r));
+                    if r.kind == RowKind::Needs {
+                        needs += 1;
+                        assert!(
+                            WORDS.iter().any(|w| r.reason.starts_with(w)),
+                            "not of the fixed list: {:?}",
+                            r.reason
+                        );
+                    } else {
+                        assert!(r.reason.is_empty() && r.sub.is_empty());
+                    }
+                }
+                assert_eq!(vm.peek.is_some(), !compact, "{id:?}");
+                assert_eq!(vm.foot.is_some(), compact, "{id:?}");
+            }
+        }
+        assert!(needs > 0);
+    }
+}
+
+/// §9.1 "Peek", §21 row 26: one detail load per rest of the selection (after the 120 ms
+/// of the follow), a generation number so a late result is dropped, the last 32 kept, a
+/// failed load as the cause of one warn line.
+#[test]
+fn the_peek_loader_loads_once_per_rest_drops_late_results_and_keeps_32() {
+    use neil_core::detail::{CACHE_MAX, CommitRow, Lists, Outcome, REST_MS};
+    use neil_ui::{brief::Load, stage::peek::PeekLoader};
+    assert_eq!(
+        REST_MS as i64,
+        lens::PEEK_FOLLOW_MS,
+        "the rest is the follow"
+    );
+    assert_eq!(CACHE_MAX, 32);
+    let row = |n: usize| RowId::Object(ObjectRef::Session(nth(n)));
+    let fresh = || Outcome::Fresh {
+        lists: Lists {
+            commits: vec![CommitRow {
+                sha7: "a41f9c2".into(),
+                subject: "Move read routes".into(),
+                at: NOW - 60,
+            }],
+            total_commits: 1,
+            ..Lists::default()
+        },
+        etag: None,
+    };
+    let mut l = PeekLoader::default();
+    // Not before the selection has rested; then one load, and no second one.
+    l.rest(Some(&row(1)), 7, 1_000);
+    assert_eq!(l.due_at(), Some(1_000 + REST_MS));
+    assert!(l.due(1_000 + REST_MS - 1).is_none(), "not before the rest");
+    let a = l.due(1_000 + REST_MS).expect("one load for the rest");
+    assert_eq!(
+        (a.id.as_str(), a.generation),
+        (nth(1).as_str(), l.generation())
+    );
+    assert!(
+        l.due(5_000).is_none() && l.due_at().is_none(),
+        "one load per rest"
+    );
+    assert_eq!(
+        l.lists(&nth(1), NOW).load,
+        Load::Loading,
+        "a skeleton meanwhile"
+    );
+    // The selection moves on before the result: the late result is dropped.
+    l.rest(Some(&row(2)), 7, 6_000);
+    assert_ne!(a.generation, l.generation());
+    assert!(!l.finish(&a, fresh(), 6_050), "a late result is dropped");
+    assert_eq!(l.kept(), 0);
+    assert_eq!(l.lists(&nth(1), NOW).load, Load::Loading);
+    let b = l.due(6_000 + REST_MS).unwrap();
+    assert!(l.finish(&b, fresh(), 6_300));
+    let lists = l.lists(&nth(2), NOW);
+    assert_eq!(lists.load, Load::Idle);
+    assert_eq!(lists.commits[0].1, "Move read routes");
+    // The same row again, unchanged: no load. A row that is no session: nothing waits.
+    l.rest(Some(&row(2)), 7, 7_000);
+    assert!(l.due(8_000).is_none());
+    l.rest(Some(&RowId::More), 0, 8_000);
+    assert!(l.due_at().is_none() && l.due(9_000).is_none());
+    l.rest(Some(&row(2)), 7, 9_000);
+    assert!(
+        l.due(9_000 + REST_MS).is_none(),
+        "kept and unchanged: no load"
+    );
+    // A failed load: the cause, for the one warn line of the block.
+    l.rest(Some(&row(3)), 1, 10_000);
+    let c = l.due(10_000 + REST_MS).unwrap();
+    let failed = Outcome::Failed {
+        cause: "GitHub answered 502".into(),
+    };
+    assert!(l.finish(&c, failed, 10_200));
+    assert_eq!(
+        l.lists(&nth(3), NOW).load,
+        Load::Failed("GitHub answered 502".into())
+    );
+    // The last 32 are kept, the oldest goes.
+    let mut t = 20_000;
+    for n in 100..100 + 2 * CACHE_MAX {
+        l.rest(Some(&row(n)), 1, t);
+        let r = l.due(t + REST_MS).unwrap();
+        assert!(l.finish(&r, fresh(), t + REST_MS + 1));
+        t += 1_000;
+        assert!(l.kept() <= CACHE_MAX);
+    }
+    assert_eq!(l.kept(), CACHE_MAX);
+    assert_eq!(
+        l.lists(&nth(2), NOW).load,
+        Load::Loading,
+        "the oldest is gone"
+    );
+    assert_eq!(l.lists(&nth(100 + 2 * CACHE_MAX - 1), NOW).load, Load::Idle);
 }

@@ -269,7 +269,7 @@ pub enum Pick {
 }
 
 /// The newest pull request of a session, if any.
-fn newest_pr(d: &SessionDetail) -> Option<&PrInfo> {
+pub(crate) fn newest_pr(d: &SessionDetail) -> Option<&PrInfo> {
     d.prs.iter().max_by_key(|p| p.updated_at)
 }
 
