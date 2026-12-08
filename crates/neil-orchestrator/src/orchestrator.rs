@@ -1,5 +1,5 @@
 use crate::{
-    archive::should_archive,
+    archive::{self, due as archive_due},
     queue::{QueueGate, QueueGateFn, SpawnQueue, admit},
     tree::subtree,
     watchdog::{WatchEvent, WatchState, assess, assess_screen},
@@ -585,6 +585,8 @@ pub struct Orchestrator {
     /// What `auto_archive` and `pending_question` need from each session's event log,
     /// kept up to date by reading only the events added since (blocking audit B7).
     scans: Mutex<HashMap<SessionId, EventScan>>,
+    /// When the auto-archive sweep runs (on a session ending, and every 60 s).
+    archive_gate: archive::Gate,
     /// The output pump thread: parked while no terminal is live, unparked when one starts.
     pump_thread: std::sync::OnceLock<std::thread::Thread>,
 }
@@ -769,6 +771,7 @@ impl Orchestrator {
             start_failures: Mutex::new(HashMap::new()),
             teleports: Mutex::new(HashMap::new()),
             scans: Mutex::default(),
+            archive_gate: Default::default(),
             pump_thread: std::sync::OnceLock::new(),
             settings: RwLock::new(Arc::new(Settings {
                 cfg: deps.cfg.clone(),
@@ -1853,6 +1856,7 @@ impl Orchestrator {
         }
         for r in rows.into_iter().filter(|r| r.archived_at.is_none()) {
             self.d.db.archive(&r.id, self.d.clock.now())?;
+            lock(&self.scans).remove(&r.id);
             // the status it had, so an unarchive can put it back
             self.emit(
                 &r.id,
@@ -2217,6 +2221,7 @@ impl Orchestrator {
             data["reason"] = json!(r);
         }
         self.emit(id, "session.exited", data).await;
+        self.archive_gate.exited();
         if let Some(screen) = cloud_screen
             && self.after_cloud_exit(id, code, terminating, &screen).await
             && st == Failed
@@ -2239,28 +2244,20 @@ impl Orchestrator {
         Some(s.clone())
     }
 
+    /// One query for every child that could be archived (see [`Db::archive_candidates`]),
+    /// run when a session ended and every minute, not every tick.
     async fn auto_archive(&self) {
         let now = self.d.clock.now();
-        let Ok(rows) = self.d.db.list_sessions(SessionFilter::default()) else {
+        if !self.archive_gate.due(now) {
+            return;
+        }
+        let Ok(cands) = self.d.db.archive_candidates() else {
             return;
         };
-        // Forget sessions no longer listed (archived, deleted).
-        {
-            let ids: HashSet<&SessionId> = rows.iter().map(|r| &r.id).collect();
-            lock(&self.scans).retain(|k, _| ids.contains(k));
-        }
-        for r in rows {
-            let Some(pid) = r.parent_id.clone() else {
-                continue;
-            };
-            let parent = self.d.db.get_session(&pid).ok();
-            let scan = self.scan(&r.id).unwrap_or_default();
-            if scan.unarchived {
-                continue; // a person brought it back; it stays until they archive it again
-            }
-            let ended = scan.exited_at;
-            if should_archive(&r, parent.as_ref(), ended, now, &self.cfg().thresholds) {
-                let _ = self.archive(&r.id).await;
+        let cfg = self.cfg();
+        for c in cands {
+            if archive_due(&c, now, &cfg.thresholds) {
+                let _ = self.archive(&c.row.id).await;
             }
         }
     }

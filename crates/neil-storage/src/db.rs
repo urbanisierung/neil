@@ -225,6 +225,11 @@ impl Db {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
     }
+    /// Run raw access that needs `&mut` (tests: statement tracing).
+    #[doc(hidden)]
+    pub fn with_conn_mut<T>(&self, f: impl FnOnce(&mut Connection) -> T) -> T {
+        f(&mut self.conn())
+    }
     /// Run raw access (tests/diagnostics).
     pub fn with_conn<T>(&self, f: impl FnOnce(&Connection) -> T) -> T {
         f(&self.conn())

@@ -17,6 +17,8 @@ thiserror.workspace = true
 [dev-dependencies]
 criterion = { version = "0.5", default-features = false }
 tempfile.workspace = true
+# statement counting in tests (`trace_v2`); the API only, no extra code in the binary
+rusqlite = { workspace = true, features = ["trace"] }
 
 [[bench]]
 name = "storage"
