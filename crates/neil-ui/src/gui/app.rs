@@ -943,6 +943,13 @@ fn Main() -> Element {
     let lists_sig = use_signal(|| (None::<SessionId>, neil_core::detail::Block::Loading));
     // 10b.9: what the peek of the lens in focus loaded for its selected session.
     let lens_sig = use_signal(LensSrc::default);
+    // 14.3: the pull requests whose detail is being read (stage-spec §6.3); a request is
+    // made once per id until it is answered, never per frame.
+    let pr_asked = use_hook(|| {
+        std::rc::Rc::new(std::cell::RefCell::new(
+            std::collections::BTreeSet::<String>::new(),
+        ))
+    });
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
     // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
@@ -3760,6 +3767,37 @@ fn Main() -> Element {
     let stage = st.layout == crate::model::LayoutKind::Stage;
     let line =
         stage.then(|| crate::stage::line::fit_line(crate::stage::line::line_of(&st), st.win_w));
+    // 14.3 (§6.3, §17 row 17): the detail of the pull request on the stage and of the next
+    // item, read once off the UI thread when it is wanted ([`crate::stage::pr_pane::wants`]);
+    // the answer is written back as one change of the stage state.
+    if stage {
+        let ids = crate::stage::pr_pane::wants(&st, &pr_asked.borrow());
+        let poll = st.hub.data.prs.now;
+        for id in ids {
+            let Some((repo, n)) = crate::stage::pr_pane::split_id(&id) else {
+                continue;
+            };
+            let (repo, n) = (repo.to_string(), n);
+            let hook = super::hub().and_then(|x| x.pr_detail.clone());
+            pr_asked.borrow_mut().insert(id.clone());
+            let asked = pr_asked.clone();
+            let mut ui = ui;
+            spawn(async move {
+                let read = match hook {
+                    Some(f) => match tokio::task::unconstrained(h.rt.spawn(f(repo, n))).await {
+                        Ok(r) => r,
+                        Err(_) => Err("the read did not finish".to_string()),
+                    },
+                    None => Err("GitHub is not read in this window".to_string()),
+                };
+                let mut w = ui.write();
+                w.stage_vm.pr.finish(&id, read, poll);
+                crate::stage::pr_pane::arrived(&mut w);
+                drop(w);
+                asked.borrow_mut().remove(&id);
+            });
+        }
+    }
     // Stage layout (phase 7): the pane or the clear screen, computed once per render (a signal
     // change), never per frame. Only the pane's own session gets the loaded detail and lists.
     let (stage_screen, stage_notice) = if stage {

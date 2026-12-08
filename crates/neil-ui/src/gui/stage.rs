@@ -460,6 +460,9 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
             }
             if let Some(sv) = vm.strip.as_ref() { {strip_el(sv, onchip)} }
             if let Some(sb) = vm.state.as_ref() { {state_el(sb)} }
+            if let Some(pr) = vm.pr.clone() {
+                super::stage_pr::PrBody { vm: pr, compact: vm.compact, right_px: vm.right_px }
+            } else {
             div { class: "stage-pbody",
                 div { class: "stage-main",
                     if main2.is_empty() {
@@ -478,6 +481,7 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                         {column(&right, onchip)}
                     }
                 }
+            }
             }
             if let Some(f) = vm.field.as_ref() {
                 div { class: "stage-over field", role: "dialog", aria_label: "{f.title}",

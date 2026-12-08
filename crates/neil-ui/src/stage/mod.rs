@@ -74,6 +74,7 @@ pub mod old_keys;
 pub mod pane;
 pub mod peek;
 pub mod pr_items;
+pub mod pr_pane;
 pub mod profile;
 pub mod queue;
 pub mod reach;
@@ -353,6 +354,8 @@ pub struct Pane {
     /// off; the keys are `i`, `t` and `Down` ([`recover::mark_handled`]).
     pub handled: Option<HandledAct>,
     pub input: PaneInput,
+    /// The view of a pull request pane: the evidence page, the diff view ([`pr_pane`]).
+    pub pr: pr_pane::PrView,
 }
 
 impl Pane {
@@ -369,6 +372,7 @@ impl Pane {
             visit: false,
             handled: None,
             input: PaneInput::default(),
+            pr: pr_pane::PrView::default(),
         }
     }
 }
@@ -683,6 +687,9 @@ pub struct StageVm {
     /// `ui.stage_hints` (§9.7, task 9.4): how many times the notice of each old chord was
     /// shown. In memory only (see [`old_keys`]).
     pub old_hints: BTreeMap<&'static str, u8>,
+    /// What the window read of the pull requests of the stage, and the files opened
+    /// ([`pr_pane`]).
+    pub pr: pr_pane::PrState,
 }
 
 impl StageVm {
@@ -1456,6 +1463,8 @@ fn act_on(
         return handoff::check(st, true, k.now_ms);
     } else if let Some(lens) = LensId::of_action(action) {
         open(st, ObjectRef::Lens(lens));
+    } else if pr_pane::on_find(st, action) {
+        // §6.3: `/` on a pull request is the search of its diff view.
     } else if let Some(layer) = Layer::opened_by(action) {
         st.stage_vm.layer = Some(layer);
     } else if *action == act::NEW_SESSION {
@@ -1484,6 +1493,10 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
         if std::mem::take(&mut i.why) {
             return;
         }
+    }
+    // §6.3: the diff view of a pull request goes back to its evidence first.
+    if pr_pane::peel(st) {
+        return;
     }
     // §9.5: a hub view in a lens peels its own layer (a picker, a prompt) first.
     if hub_lens::peel(st, ctx) {
@@ -1527,6 +1540,10 @@ fn layer_key(
     }
     // `/` in a lens: the filter field of the lens reads its keys.
     if layer == Layer::Find && lens::filter_key(st, action, k, ctx) {
+        return vec![];
+    }
+    // `/` over a pull request: the search field of its diff view (§6.3).
+    if layer == Layer::Find && pr_pane::find_key(st, action, k) {
         return vec![];
     }
     let Some(action) = action else {

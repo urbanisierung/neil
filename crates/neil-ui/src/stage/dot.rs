@@ -59,6 +59,10 @@ pub(super) fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef, ctx: &Reduce
     if is(&act::START_SESSION_ON) {
         return commit::start_on(st, o, ctx).is_some();
     }
+    // §6.1: the keys of a pull request by its row.
+    if let Some(r) = super::pr_pane::can_act(st, a, o) {
+        return r;
+    }
     let ObjectRef::Session(id) = o else {
         return true;
     };

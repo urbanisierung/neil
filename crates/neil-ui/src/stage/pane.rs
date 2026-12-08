@@ -786,6 +786,9 @@ pub struct PaneVm {
     /// words.
     pub note: Option<CardNote>,
     pub actions: ActionRow,
+    /// A pull request pane (§6.3): its main column, ready card and policy; the blocks
+    /// above hold nothing for it. `None` on every other object.
+    pub pr: Option<super::pr_pane::PrPaneVm>,
 }
 
 /// What the stage body shows.
@@ -1509,6 +1512,7 @@ fn pane_vm(
         state,
         note: p.input.note,
         actions: action_row(st, p, ctx, width_px, facts_at, watch.then_some(!compact)),
+        pr: super::pr_pane::vm(st),
     })
 }
 

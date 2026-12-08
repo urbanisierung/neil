@@ -56,6 +56,11 @@ pub enum CardNote {
     NotSent,
     /// §17 row 11: the item no longer asks. Nothing left.
     AnsweredElsewhere,
+    /// §17 row 16: `Shift+A` on a pull request that fails the gate; the reason is the
+    /// pane's ([`super::pr_pane::PrView::refused`]). Nothing was sent.
+    ApproveRefused,
+    /// `Shift+M` on a pull request that fails the gate of auto-merge.
+    AutoMergeRefused,
 }
 
 /// A layer that takes the keyboard (§9): while one is open, no key answers (I1). Phase 5
@@ -326,6 +331,10 @@ pub(super) fn on_pane(
     if is(&act::CONFIRM_ACCEPT) {
         // T1: the only key that accepts a confirm.
         return commit::accept(st, ctx);
+    }
+    // §6.3: the keys of a pull request pane (approve, auto-merge, the diff, paging, open).
+    if let Some(out) = super::pr_pane::key(st, action, k) {
+        return out;
     }
     let Some(p) = st.stage_vm.pane_mut() else {
         return vec![];
@@ -650,6 +659,8 @@ pub fn card(st: &UiState, ctx: &ReduceCtx) -> Option<Card> {
         return Some(match note {
             CardNote::NotSent => Card::NotSent,
             CardNote::AnsweredElsewhere => Card::AnsweredElsewhere,
+            // A pull request pane draws its own refused card; no session card here.
+            CardNote::ApproveRefused | CardNote::AutoMergeRefused => return None,
         });
     }
     let key = ask_key(id);

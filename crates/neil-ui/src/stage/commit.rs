@@ -392,7 +392,11 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
         return Some(lens::archive_text(ids, st, ctx));
     }
     if let Some(text) = super::hub_lens::confirm_text(c) {
-        return Some(text);
+        // §6.3: the confirm of a pull request says how many files were opened.
+        return Some(match super::pr_pane::confirm_note(st, c) {
+            Some(n) => format!("{text} {n}"),
+            None => text,
+        });
     }
     let ObjectRef::Session(id) = &p.object else {
         return None;

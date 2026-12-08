@@ -2652,7 +2652,9 @@ fn in_confirm(h: &Harness) -> bool {
 /// approvable. What the pair itself may send is `approve_from_stage_is_the_same_gate`.
 #[test]
 fn no_approve_without_approve_chord_and_confirm() {
-    const CHORDS: [&str; 2] = ["Shift+A", "Ctrl+Shift+A"];
+    // `Shift+M` is the auto-merge chord of the pull request pane (§6.1, task 14.3): its
+    // confirm commits by the same pair, and `Cmd::AutoMergePr` is held to the same rule.
+    const CHORDS: [&str; 3] = ["Shift+A", "Ctrl+Shift+A", "Shift+M"];
     let app_events = [
         Key::Advance(900),
         Key::Advance(60_000),
@@ -2666,22 +2668,28 @@ fn no_approve_without_approve_chord_and_confirm() {
     // holds unchanged.
     let run = |o: Other, sessions: bool, stream: &[Key]| {
         let mut h = o.start(sessions);
-        // The last key-down of the person was an approve chord.
-        let (mut armed, mut fed) = (false, vec![]);
+        // The last key-down of the person was an approve chord (taken out with its
+        // commit), or `Shift+M` (its commit is fed: it may turn on auto-merge, never
+        // approve).
+        let (mut armed, mut merge, mut fed) = (false, false, vec![]);
         for k in stream {
             let down = matches!(k, Key::Press(p) if !p.repeat);
-            if armed && pressed(k, "Ctrl+Enter") && in_confirm(&h) {
+            let commit = pressed(k, "Ctrl+Enter") && in_confirm(&h);
+            if armed && commit {
                 continue;
             }
+            let merge_commit = merge && commit;
             if down {
-                armed = CHORDS.iter().any(|c| pressed(k, c));
+                armed = CHORDS[..2].iter().any(|c| pressed(k, c));
+                merge = pressed(k, CHORDS[2]);
             }
             fed.push(k.clone());
             h.feed(std::slice::from_ref(k));
             let step = h.steps.len() - 1;
             for c in h.cmds_of(step) {
+                let ok = merge_commit && matches!(c, Cmd::AutoMergePr(_));
                 assert!(
-                    !matches!(c, Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_)),
+                    ok || !matches!(c, Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_)),
                     "{o:?}: {c:?} with no approve chord and confirm, after {}",
                     show(&fed)
                 );
@@ -3939,8 +3947,109 @@ fn approve_from_stage_is_the_same_gate() {
         }
     }
 
-    // Today: no stage path to approve exists, so none of the streams above approved.
-    assert_eq!(approved, 0, "the stage approves now: remove this block");
+    assert!(approved > 0, "the stage approves nothing from any stream");
+}
+
+/// §6.3 on the real reducer (task 14.3): `Shift+A` opens the confirm only when the gate
+/// passes, and says how many files were opened; `Ctrl+Enter` sends exactly one approve at
+/// the head shown when the confirm opened, whatever the board says by then; every other key
+/// closes it; an own pull request, one that is not ready and one with no known head show
+/// the refused card and open nothing; `Shift+M` is the same path for auto-merge.
+#[test]
+fn pr_pane_approve_keys_on_the_real_reducer() {
+    let confirm = |h: &Harness| match h
+        .fx
+        .state
+        .stage_vm
+        .pane()
+        .and_then(|p| p.input.confirm.clone())
+    {
+        Some(neil_ui::stage::Confirm::ApprovePrs(items, _)) => Some(items),
+        _ => None,
+    };
+    // Passes: the confirm names the head, says "You opened 0 of 0 files." (no detail yet),
+    // and `Ctrl+Enter` approves once, at that head.
+    let mut h = pr_stage(301);
+    h.press("Shift+A");
+    let items = confirm(&h).expect("the confirm of #301");
+    assert_eq!(
+        items
+            .iter()
+            .map(|t| (t.number, t.head.clone()))
+            .collect::<Vec<_>>(),
+        [(301, head_of(301))]
+    );
+    let text = confirm_text(&h).unwrap_or_default();
+    assert!(text.contains("Approve acme/api#301"), "{text}");
+    assert!(
+        text.contains("The files are not loaded: you opened none."),
+        "{text}"
+    );
+    // A push under the open confirm: the approve still goes at the head shown.
+    for w in &mut h.fx.state.hub.data.prs.watched {
+        w.head_sha = "f".repeat(40);
+    }
+    h.press("Ctrl+Enter");
+    let sent = approves(&h);
+    assert_eq!(sent.len(), 1, "{:?}", h.cmds);
+    assert_eq!(
+        sent[0].iter().map(|t| t.head.clone()).collect::<Vec<_>>(),
+        [head_of(301)]
+    );
+    assert!(!confirm_open(&h));
+    // Any other key closes it and is used up: nothing is sent.
+    for other in ["Esc", "y", "Enter", "Down", "Shift+A", "d", "o"] {
+        let mut h = pr_stage(301);
+        h.press("Shift+A");
+        assert!(confirm_open(&h), "{other}");
+        h.press(other);
+        assert!(!confirm_open(&h), "{other} left the confirm open");
+        h.press("Ctrl+Enter");
+        assert!(approves(&h).is_empty(), "{other} then Ctrl+Enter approved");
+    }
+    // The gate refuses: no confirm, the refused card with the reason, nothing sent.
+    for (pr, why) in [
+        (302, "Your own pull request: approve is never offered here."),
+        (303, "Not ready:"),
+        (305, "The head commit is unknown"),
+    ] {
+        let mut h = pr_stage(pr);
+        h.press("Shift+A");
+        assert!(!confirm_open(&h), "#{pr}");
+        let vm = h.read(
+            |st, ctx| match neil_ui::stage::pane::screen(st, ctx, 1200.0, 0) {
+                Some(neil_ui::stage::pane::StageScreen::Pane(p)) => p.pr.and_then(|p| p.refused),
+                _ => None,
+            },
+        );
+        let r = vm.unwrap_or_else(|| panic!("#{pr}: no refused card"));
+        assert!(r.reason.starts_with(why), "#{pr}: {}", r.reason);
+        assert_eq!(r.note, "Nothing was sent.");
+        h.press("Ctrl+Enter");
+        assert!(approves(&h).is_empty(), "#{pr}");
+    }
+    // Auto-merge: mine and ready only; the same pair sends it.
+    let mut h = pr_stage(302);
+    h.press("Shift+M");
+    assert!(h.fx.state.stage_vm.pane().is_some_and(|p| matches!(
+        p.input.confirm,
+        Some(neil_ui::stage::Confirm::AutoMergePr(_))
+    )));
+    h.press("Ctrl+Enter");
+    assert_eq!(
+        h.cmds
+            .iter()
+            .filter(|(_, c)| matches!(c, Cmd::AutoMergePr(_)))
+            .count(),
+        1
+    );
+    let mut h = pr_stage(301);
+    h.press("Shift+M Ctrl+Enter");
+    assert!(
+        h.cmds
+            .iter()
+            .all(|(_, c)| !matches!(c, Cmd::AutoMergePr(_)))
+    );
 }
 
 // ---------------------------------------------------------------------------------------

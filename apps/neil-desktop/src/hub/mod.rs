@@ -193,6 +193,26 @@ impl Hub {
         })
     }
 
+    /// What the stage's pull-request pane shows of one pull request (stage-spec §6.3): the
+    /// description, the files with their diff, the checks, the discussion and the commits,
+    /// by read-only `gh` shapes (`neil_github::pr_detail`; gh holds the login, Neil reads no
+    /// token), cleaned and redacted. Runs on the runtime, never on the UI thread. The demo
+    /// has no `gh`: made-up detail, the same on every start.
+    pub fn pr_detail(&self, repo: String, number: u64) -> neil_ui::gui::PrDetailFuture {
+        let ctx = self.ctx.clone();
+        if ctx.config_home.is_some() {
+            return Box::pin(
+                async move { Ok(neil_ui::stage::pr_pane::demo_detail(&repo, number)) },
+            );
+        }
+        Box::pin(async move {
+            let repo = repo
+                .parse::<neil_core::RepoSlug>()
+                .map_err(|_| "Not a repository name".to_string())?;
+            neil_github::pr_detail::load(&ctx.runner, &neil_core::PrRef { repo, number }).await
+        })
+    }
+
     /// The confirmed writes of the PRs view (`Cmd::ApprovePrs` / `Cmd::AutoMergePr`): only
     /// from the confirm dialog, never from a schedule. Each PR is pinned to the head the
     /// user saw; the runner's compare-and-set writer reads it again and verifies after.
@@ -307,7 +327,8 @@ impl Hub {
         detail: Option<Arc<neil_ui::gui::ListsFn>>,
     ) -> neil_ui::gui::HubHooks {
         let hub = Arc::new(self);
-        let (l, s, k, d, p, rec, art, pw) = (
+        let (l, s, k, d, p, rec, art, pw, pd) = (
+            hub.clone(),
             hub.clone(),
             hub.clone(),
             hub.clone(),
@@ -326,6 +347,7 @@ impl Hub {
             diary: Arc::new(move |c| d.diary(c)),
             pr_task: Arc::new(move |kind, repo, n| p.pr_task(kind, repo, n)),
             pr_write: Arc::new(move |w| pw.pr_write(w)),
+            pr_detail: Some(Arc::new(move |repo, n| pd.pr_detail(repo, n))),
             local_request,
             search: Some(crate::search_corpus::hook(
                 hub.ctx.db.clone(),

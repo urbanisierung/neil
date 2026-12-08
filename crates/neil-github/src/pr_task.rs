@@ -38,7 +38,7 @@ impl fmt::Display for Refusal {
     }
 }
 
-fn gh_err(e: RunnerError) -> Refusal {
+pub(crate) fn gh_err(e: RunnerError) -> Refusal {
     let e = GhError::Runner(e);
     Refusal::Gh(match e.unavailable() {
         Some(why) => why.to_string(),
@@ -48,7 +48,7 @@ fn gh_err(e: RunnerError) -> Refusal {
 
 /// Text from GitHub: no ANSI escape sequences, no control characters but `\n` and `\t`
 /// (a `\r` is dropped), no invisible direction marks.
-fn clean(s: &str) -> String {
+pub(crate) fn clean(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars().peekable();
     while let Some(c) = it.next() {
@@ -75,7 +75,7 @@ fn clean(s: &str) -> String {
     out
 }
 
-fn clip(s: &str, max: usize) -> String {
+pub(crate) fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
     }
