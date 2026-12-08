@@ -883,7 +883,7 @@ stop
 start_x 1920 1080
 WSIZE=1920x1080 NEIL_DEMO_FLEET=2000 NEIL_LAYOUT=stage launch demo; fit 1920 1080; sleep 4.0
 park
-key alt+s; sleep 1.0; key j; sleep 0.4
+key alt+s; sleep 1.0; key j; sleep 2.5   # 2,000 rows in a debug build: the peek follows after 120 ms, then the redraw
 shot 314-stage-lens-sessions-2000-1920
 # ASSUMPTION: most of the synthetic fleet is cloud (watched, no terminal); the `cloud` filter
 # word shows the watched rows only: where `cl`, age from the source, no last line (I19).

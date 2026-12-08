@@ -863,13 +863,18 @@ pub fn window(st: &UiState, lens: LensId) -> LensWindow {
     view::lens_window(&built(st, lens).lines, offset, p.height, p.cols)
 }
 
-/// The window found room for `cols` columns of `height` px. The offset moves only when
-/// the selection is not on its page any more.
+/// The window found room for `cols` columns of `height` px. A new room re-pages: the
+/// offset is the start of the page that holds the selected row (one paging offset, §9.1),
+/// so a width-class change never leaves the old page's offset under a new column count.
 pub fn set_page(st: &mut UiState, lens: LensId, height: u32, cols: usize) {
     let page = Page { height, cols };
     if paging(st, lens).1 != page {
-        state_mut(st, lens).page = page;
-        show(st, lens);
+        let b = sync(st, lens);
+        let at = selected_at(st, lens, &b.rows).unwrap_or(0);
+        let to = view::lens_page_start(&b.lines, at, height, cols);
+        let s = state_mut(st, lens);
+        s.page = page;
+        s.offset = to;
     }
 }
 
@@ -1152,6 +1157,8 @@ pub struct LensHead {
     pub states: Vec<(Mark, usize)>,
     /// `cloud 12s ago · age = last event`.
     pub right: String,
+    /// `name · columns`: the sort and the layout. Dropped when the head is short.
+    pub note: String,
 }
 
 /// The filter of a lens: its text, whether its field has the keyboard, its words.
@@ -1371,6 +1378,62 @@ fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
         summary: words.join(" · "),
         states: states.map(|(s, n)| (s.1, n)).collect(),
         right: right.collect::<Vec<_>>().join(" · "),
+        note: String::new(),
+    }
+}
+
+/// The head `width_px` wide (logical px at 100 % zoom): whole parts go in a fixed order
+/// until the estimate fits: the state counts, the `name · columns` note, `age = last
+/// event`, then the summary words from the end (the source age `cloud 5s ago` stays whole
+/// and is the last part to go). Never a part cut mid-word.
+pub fn fit_head(vm: &mut LensVm, width_px: f32) {
+    const FONT: f32 = 12.0;
+    const GAP: f32 = 12.0;
+    let px = |s: &str, f: f32| crate::stage::pane::text_px(s, f);
+    let filter = match (vm.filter.open, vm.filter.text.is_empty()) {
+        (true, _) => format!("/ {}  {}", vm.filter.text, vm.filter.words.join(" · ")),
+        (false, true) => String::new(),
+        (false, false) => format!("/ {}", vm.filter.text),
+    };
+    let marked = (vm.marked > 0).then(|| format!("{} marked", vm.marked));
+    let cost = |h: &LensHead| {
+        let words = [
+            (h.summary.as_str(), FONT),
+            (h.right.as_str(), FONT - 1.0),
+            (h.note.as_str(), FONT - 1.0),
+            (filter.as_str(), FONT - 1.0),
+            (marked.as_deref().unwrap_or(""), FONT),
+        ];
+        let mut w = 24.0 + px(h.title, FONT) * 1.1;
+        let mut n = 1;
+        for (t, f) in words.into_iter().filter(|t| !t.0.is_empty()) {
+            w += px(t, f);
+            n += 1;
+        }
+        for (_, c) in &h.states {
+            w += 8.0 + px(&c.to_string(), FONT) - 6.0;
+            n += 2;
+        }
+        w + GAP * n as f32
+    };
+    let h = &mut vm.head;
+    if cost(h) > width_px {
+        h.states.clear();
+    }
+    if cost(h) > width_px {
+        h.note.clear();
+    }
+    if cost(h) > width_px {
+        h.right = h.right.replace(" · age = last event", "");
+        if h.right == "age = last event" {
+            h.right.clear();
+        }
+    }
+    while cost(h) > width_px {
+        let Some((cut, _)) = h.summary.rsplit_once(" · ") else {
+            break;
+        };
+        h.summary.truncate(cut.len());
     }
 }
 
@@ -1740,8 +1803,14 @@ pub fn lens_vm(st: &UiState, lens: LensId, ctx: &ReduceCtx, now: i64, compact: b
         .flatten()
         .and_then(|id| peek_vm(st, lens, ctx, now, id));
     let (lock, confirm) = layers(st, lens, ctx);
+    let mut head = head(st, lens, &b, now);
+    head.note = format!(
+        "{} · {}",
+        s.map_or(Sort::default(), |s| s.sort).word(),
+        s.map_or(Layout::default(), |s| s.layout).word()
+    );
     LensVm {
-        head: head(st, lens, &b, now),
+        head,
         filter: LensFilter {
             text: b.filter.clone(),
             open: in_focus && st.stage_vm.layer == Some(Layer::Find),

@@ -78,7 +78,6 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
     } else {
         format!("/ {}", vm.filter.text)
     };
-    let note = format!("{} · {}", vm.sort.word(), vm.layout.word());
     let marked_note = (vm.marked > 0).then(|| format!("{} marked", vm.marked));
     rsx! {
         div { class: "lens",
@@ -92,7 +91,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                 if !filter_text.is_empty() { span { class: "lens-filter", "{filter_text}" } }
                 if let Some(n) = marked_note { span { class: "lens-marked", "{n}" } }
                 span { class: "spacer" }
-                span { class: "lens-note", "{note}" }
+                if !h.note.is_empty() { span { class: "lens-note", "{h.note}" } }
                 span { class: "lens-src", "{h.right}" }
             }
             div { class: "lens-body",
@@ -314,6 +313,7 @@ mod tests {
                 summary: "2,000 · 1,760 cloud (cl)".into(),
                 states: vec![(Mark::Blocked, 3), (Mark::Flowing, 40)],
                 right: "cloud 12s ago · age = last event".into(),
+                note: "name · columns".into(),
             },
             columns: (0..cols)
                 .map(|c| (0..lines).map(|l| row(c * lines + l)).collect())

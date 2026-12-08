@@ -1866,3 +1866,52 @@ fn filters_off_clears_the_lens_filter_and_stale_reads_the_config() {
             .all(|w| w.ends_with(&format!("for {days}d")))
     );
 }
+
+/// A resize from 3 columns to 1 (§4.1, §9.1): one paging offset, so the page is found
+/// again for the new room: the selected row stays on screen and the column is full.
+#[test]
+fn width_class_change_repages_and_fills_the_column() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    // Wide: 3 columns of 10 lines; go to a later page.
+    lens::set_page(&mut h.fx.state, S, 10 * LENS_LINE_PX, 3);
+    h.press("pagedown");
+    assert!(lens::window(h.st(), S).cols.len() == 3 && h.vm(S, false).offset > 0);
+    let sel = h.selected(S).expect("a selection");
+    // Compact: one column of 33 lines.
+    lens::set_page(&mut h.fx.state, S, 33 * LENS_LINE_PX, 1);
+    let vm = h.vm(S, true);
+    let col: Vec<&LensRowVm> = vm.columns.iter().flatten().collect();
+    assert_eq!(vm.columns.len(), 1);
+    assert!(col.iter().any(|r| r.selected), "selection on screen");
+    assert_eq!(vm.selected, Some(sel));
+    assert!(col.len() >= 25, "a full column: {}", col.len());
+}
+
+/// The head fits at compact: parts go in order (state counts, the note, `age = last
+/// event`, summary words) and the source age is never cut.
+#[test]
+fn head_fits_by_dropping_whole_parts() {
+    let mut h = H::new(fixture_f2());
+    h.fx.state.source_as_of.cloud = Some(h.fx.now - 5);
+    h.press("alt+s");
+    let full = {
+        let mut v = h.vm(S, false);
+        lens::fit_head(&mut v, 3000.0);
+        v.head
+    };
+    assert!(!full.states.is_empty() && !full.note.is_empty());
+    let at = |w: f32| {
+        let mut v = h.vm(S, true);
+        lens::fit_head(&mut v, w);
+        v.head
+    };
+    let m = at(760.0);
+    assert!(m.states.is_empty(), "{m:?}");
+    assert!(m.right.starts_with("cloud 5s ago"), "{m:?}");
+    let narrow = at(520.0);
+    assert!(narrow.note.is_empty() && narrow.right.contains("cloud 5s ago"));
+    let tiny = at(300.0);
+    assert_eq!(tiny.right, "cloud 5s ago");
+    assert!(!tiny.summary.ends_with(" ·") && tiny.summary.starts_with("2,000"));
+}

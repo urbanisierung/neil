@@ -1359,7 +1359,9 @@ fn Main() -> Element {
                     crate::stage::lens::fit_page(&mut st, win_w, hh);
                     crate::textfield::sync(&mut st, &h.cfg);
                 }
-                if *win_h_px.peek() != win_h.round() {
+                // `UiState::win_h` starts at 0 while the signal starts at the default window
+                // height: a window of that height must still tell the state (the lens page).
+                if *win_h_px.peek() != win_h.round() || (ui.peek().win_h - win_h).abs() > 0.5 {
                     win_h_px.set(win_h.round());
                     ui.write().win_h = win_h;
                     crate::stage::lens::fit_page(&mut ui.write(), win_w, win_h);

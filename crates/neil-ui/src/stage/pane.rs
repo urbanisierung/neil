@@ -1523,9 +1523,9 @@ pub fn screen_with(
 ) -> Option<StageScreen> {
     if let Some(l) = super::lens::lens_in_focus(st) {
         let compact = StageClass::of(width_px).right_col().is_none();
-        return Some(StageScreen::Lens(Box::new(super::lens::lens_vm(
-            st, l, ctx, now, compact,
-        ))));
+        let mut vm = super::lens::lens_vm(st, l, ctx, now, compact);
+        super::lens::fit_head(&mut vm, width_px);
+        return Some(StageScreen::Lens(Box::new(vm)));
     }
     if st.stage_vm.pane().is_some() {
         return pane_vm(st, ctx, src, width_px, now).map(|vm| StageScreen::Pane(Box::new(vm)));
