@@ -788,7 +788,7 @@ lifts the budget until the lens closes.
 | Session row | 1 | mark · title · `▸ +n` when it has children · unread dot · where · age |
 | Title row | 1 | `▸` · title · `× n` · a count with its mark for each state present (review, moving, quiet) · `+2 above` when sessions of this title are in Needs you · where · age of the newest |
 | Member row (under an open title row or parent row) | 1 | indent 16 · mark · title as given · branch (11 px mono, dim, cut with `…`) · unread dot · where · age |
-| Group head | 1 | `▾` name · session count · the five state counts with their marks (only counts above zero) |
+| Group head | 1 | `▾` name · session count · the five state counts with their marks (only counts above zero). The counts are of the whole group, with its sessions that are listed in Needs you. |
 | Continued head | 1 | name · `continued`, dim (§9.1) |
 | Fold line | 1 | `▸` text; a check box when `Space` can mark it |
 
@@ -857,7 +857,10 @@ A filter looks inside every fold and title row.
 local (lo)`; right: `by repository · name` · `rows 1–58 of 388 · page 1
 of 7` · `cloud 12s ago · age = last event`. Each state count is a
 button: a click writes its word into the filter; a second click removes
-it.
+it. Drop order when the head is narrow: source ages and `age = last
+event` → `by repository · name` → cloud and local counts → the words
+`review` `moving` `quiet` → `rows a–b of n`. Never dropped: the filter
+field, the session count, asks, stuck, the page.
 
 **Filter.** Words narrow by a fact; all words must match.
 
@@ -888,7 +891,10 @@ a group head. A session in an own group is not listed under its
 repository.
 
 **Peek.** Blocks top down; the first keeps its room, the terminal lines
-or Activity take what is left.
+or Activity take what is left. A peek of 880 or wider (a list in one
+column at mid or wide) has two inner columns: title, verdict and the
+terminal lines or Activity on the left; Changed, Checks and Facts on the
+right, 400 wide.
 
 | Selected | Blocks |
 |----------|--------|
@@ -926,7 +932,8 @@ all marked rows.
 - Archive confirm for watched rows: "Archive 8 sessions in Neil? They
   keep running on claude.ai. Neil stops showing them. `Ctrl+Enter`
   archive · `Esc`".
-- Budget: at most 1,200 nodes at 2 columns × 40 lines with a peek. The
+- Budget: at most 1,500 nodes at 2 columns × 40 lines with a peek (the
+  static render of `lens-r1/26` has 1,405). The
   lens never draws more than two columns, so there is no fall-back.
 
 ### 9.4 Marks
@@ -1711,7 +1718,8 @@ it.
 | Lock after a stray key | `mockups/round8/24-stray-key-lock.png` |
 | Approve confirm | `mockups/round7/25-confirm-approve.png` |
 | Sessions lens, 1920, 2,000 sessions grouped | `mockups/lens-r1/26-lens-sessions-1920.png` |
-| Sessions lens, narrow 1024, one column | `mockups/lens-r1/63-lens-sessions-1024.png` |
+| Sessions lens, narrow 1024, one column, watched peek | `mockups/lens-r1/63-lens-sessions-1024.png` |
+| Sessions lens, 1024, page 2 with a continued head | `mockups/lens-r1/64-lens-sessions-1024-page2.png` |
 | Sessions lens, compact 760 | `mockups/round6/27-lens-sessions-760.png` |
 | Queue lens at zoom 200 % | `mockups/round7/28-lens-queue-zoom200.png` |
 | Sessions lens, stale fold marked, archive confirm | `mockups/round8/29-lens-stale-confirm.png` |
