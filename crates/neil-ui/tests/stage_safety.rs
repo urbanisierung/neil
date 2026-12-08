@@ -2777,6 +2777,436 @@ fn approve_is_sha_pinned_not_own_not_unattended() {
     }
     assert!(ways.contains(&Way::Confirm), "no stream approved: {ways:?}");
 }
+// ---------------------------------------------------------------------------------------
+// I9 (stage part): approve reached through the stage
+// ---------------------------------------------------------------------------------------
+
+/// The stage on F with watched pull request `pr` of the fixture in the pane in focus, as
+/// `StageOpen` puts it there (an act of the person: no hold).
+fn pr_stage(pr: u64) -> Harness {
+    let mut h = Scope::Nothing.start(Layout::Stage, false);
+    neil_ui::stage::open(&mut h.fx.state, ObjectRef::Pr(format!("acme/api#{pr}")));
+    h
+}
+
+/// The gate of I9 as both paths must use it (`views::prs::selected`, the gate of classic's
+/// confirm): the pull request as a target pinned to the head that is shown now, or `None`
+/// when it may not be approved.
+fn approve_gate(h: &Harness, pr: u64) -> Option<neil_ui::views::prs::PrTarget> {
+    let marked = BTreeSet::from([("acme/api".to_string(), pr)]);
+    let (ok, skipped) = neil_ui::views::prs::selected(&h.fx.state.hub.data.prs, &marked);
+    assert_eq!(ok.len() + skipped.len(), 1, "#{pr}: {ok:?} {skipped:?}");
+    ok.into_iter().next()
+}
+
+/// The keys that could ask for an approve or commit one on the stage (§10, §12.1).
+const APPROVE_KEYS: &[&str] = &[
+    "Shift+A",
+    "Shift+A",
+    "Ctrl+Shift+A",
+    "Ctrl+Enter",
+    "Ctrl+Enter",
+    "Enter",
+    "y",
+    "A",
+    "a",
+    ".",
+    "Down",
+    "Esc",
+    "Space",
+    "Alt+a",
+];
+
+/// I9, stage part (§6.3): an approve reached through the stage passes the gate of the
+/// classic path. Checked on every `Cmd::ApprovePrs` of a stage stream:
+/// - pinned: every target is the gate's target, at the head shown when the confirm opened
+///   (the last `Shift+A` key-down), not at a head pushed after it;
+/// - never an own pull request, one that is not ready, or one with no known head;
+/// - never unattended: it leaves on a key-down of the person that is no repeat event,
+///   after an approve key of this stream, never on an app event.
+///
+/// Today the stage has the approve keys in its registry (`stage/keys.rs`, `approve`,
+/// `approve_all`) and no reducer path behind them, so the last block says that no stream
+/// approves at all. The task that gives the stage its approve confirm removes that block
+/// (and only that block): the checks above then hold for the new path.
+/// `approve_from_stage_and_lens_same_gate` (11.0) adds the lens.
+#[test]
+fn approve_from_stage_is_the_same_gate() {
+    // The gate: 301 and 304 pass, pinned to their heads; an own PR (302), a PR that is
+    // not ready (303) and one with no known head (305) never do. "Approve all" agrees.
+    let h = pr_stage(301);
+    for pr in [301, 304] {
+        let t = approve_gate(&h, pr).unwrap_or_else(|| panic!("#{pr} passes the gate"));
+        assert_eq!((t.number, t.head), (pr, head_of(pr)));
+    }
+    for pr in [302, 303, 305] {
+        assert_eq!(approve_gate(&h, pr), None, "#{pr} passed the gate");
+    }
+    let all = neil_ui::views::prs::approvable(&h.fx.state.hub.data.prs);
+    assert_eq!(all.iter().map(|t| t.number).collect::<Vec<_>>(), [301, 304]);
+
+    // One stream on one pull request, every approve checked against the gate.
+    let check = |pr: u64, stream: &[Key], push_at: Option<usize>| -> Harness {
+        let mut h = pr_stage(pr);
+        assert_eq!(
+            h.fx.state.stage_vm.pane().map(|p| p.object.clone()),
+            Some(ObjectRef::Pr(format!("acme/api#{pr}"))),
+            "#{pr} is on the stage"
+        );
+        // What the gate gave at the last approve key: what a confirm may have shown.
+        let mut shown: Option<Vec<neil_ui::views::prs::PrTarget>> = None;
+        for (at, k) in stream.iter().enumerate() {
+            if push_at == Some(at) {
+                // A push under whatever is open: the head on the board moves on.
+                for w in &mut h.fx.state.hub.data.prs.watched {
+                    w.head_sha = "f".repeat(40);
+                }
+            }
+            if is_plain(k, &["Shift+A"]) {
+                shown = Some(approve_gate(&h, pr).into_iter().collect());
+            } else if is_plain(k, &["Ctrl+Shift+A"]) {
+                shown = Some(neil_ui::views::prs::approvable(&h.fx.state.hub.data.prs));
+            }
+            h.feed(std::slice::from_ref(k));
+            let step = h.steps.len() - 1;
+            for c in h.cmds_of(step) {
+                let Cmd::ApprovePrs(items, _) = c else {
+                    continue;
+                };
+                let said = format!("#{pr}: {c:?} after {}", show(&stream[..=at]));
+                assert!(
+                    matches!(k, Key::Press(p) if !p.repeat),
+                    "unattended, {said}"
+                );
+                let shown = shown.as_ref().unwrap_or_else(|| panic!("no key, {said}"));
+                assert!(!items.is_empty(), "{said}");
+                assert!(
+                    items.iter().all(|t| shown.contains(t)),
+                    "off the gate or off the head shown, {said}"
+                );
+            }
+        }
+        h
+    };
+
+    let app_events = [
+        Key::Advance(60_000),
+        Key::FocusLoss,
+        Key::FocusGain,
+        Key::Delivered(fid(ASK_YES_NO)),
+        Key::Advance(60_000),
+    ];
+    let mut approved = 0;
+    for pr in [301, 302, 303, 304, 305] {
+        let ok = approve_gate(&pr_stage(pr), pr).is_some();
+        // The person's way: the key, then every key that could be a commit.
+        let mut s = keys("Shift+A Ctrl+Enter Enter y");
+        let h = check(pr, &s, None);
+        assert!(ok || approves(&h).is_empty(), "#{pr} was approved");
+        approved += approves(&h).len();
+        // A push between the key and the commit.
+        let h = check(pr, &s, Some(1));
+        assert!(ok || approves(&h).is_empty(), "#{pr} was approved");
+        approved += approves(&h).len();
+        // Never unattended: app events and held keys with no key-down of the person, with
+        // nothing open and after the approve key.
+        s = app_events.to_vec();
+        s.push(key("Shift+A"));
+        s.extend([repeat("Ctrl+Enter"), repeat("Enter"), repeat("y")]);
+        s.extend(app_events.iter().cloned());
+        let h = check(pr, &s, None);
+        assert!(approves(&h).is_empty(), "#{pr}: {:?}", h.cmds);
+        // A closed confirm approves nothing.
+        let h = check(pr, &keys("Shift+A Esc Ctrl+Enter Enter y"), None);
+        assert!(approves(&h).is_empty(), "#{pr}: {:?}", h.cmds);
+        // Random streams of the approve keys and of every key.
+        for seed in 0..FUZZ_SEEDS {
+            let mut rng = Rng::new(950 + seed);
+            let s: Vec<Key> = (0..FUZZ_LEN)
+                .map(|_| match rng.below(10) {
+                    0 => rng.pick(&app_events).clone(),
+                    1 | 2 => Key::Press(rng.pick(all_keys()).clone()),
+                    _ => key(rng.pick(APPROVE_KEYS)),
+                })
+                .collect();
+            let h = check(pr, &s, Some(rng.below(FUZZ_LEN)));
+            assert!(ok || approves(&h).is_empty(), "#{pr} was approved");
+            approved += approves(&h).len();
+        }
+    }
+
+    // Today: no stage path to approve exists, so none of the streams above approved.
+    assert_eq!(approved, 0, "the stage approves now: remove this block");
+}
+
+// ---------------------------------------------------------------------------------------
+// I11: the keyboard and a terminal
+// ---------------------------------------------------------------------------------------
+
+/// How terminal focus began at one step (§8.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Gave {
+    AltEnter,
+    AltT,
+    Click,
+    /// `Esc` back to a snapshot that had it.
+    EscBack,
+}
+
+/// Keys around terminal focus, drawn more often than chance would: the four ways in, the
+/// ways out (§12.2), the keys that change the stage, `t`, and the `.` list.
+const TERM_KEYS: &[&str] = &[
+    "Alt+T",
+    "Alt+Enter",
+    "Esc",
+    "Esc",
+    "Down",
+    "Down",
+    "Up",
+    "t",
+    "Ctrl+Shift+T",
+    "Ctrl+Shift+Space",
+    "Ctrl+Shift+L",
+    "Ctrl+Shift+N",
+    "Ctrl+z",
+    "Ctrl+Enter",
+    "Alt+X",
+    "Alt+1",
+    ".",
+    "Enter",
+    "y",
+];
+
+/// `n` events for I11: the chord stream of I7 ([`Stream::Chords`]: every key, the
+/// pointer, the window focus, deliveries, the clock) with [`TERM_KEYS`], `Ctrl+Enter` and
+/// clicks on rows of the `.` list mixed in.
+fn term_stream(rng: &mut Rng, n: usize) -> Vec<Key> {
+    let base = Stream::Chords.random(rng, n);
+    (base.into_iter())
+        .map(|k| match rng.below(20) {
+            0..7 => key(rng.pick(TERM_KEYS)),
+            7 => Key::Click(Click::DotRow(rng.below(8))),
+            8 => Key::Click(Click::Terminal),
+            _ => k,
+        })
+        .collect()
+}
+
+fn is_chord(p: &Press, chord: &str) -> bool {
+    p.chord() == chord.parse::<KeyChord>().expect("a chord")
+}
+
+/// I11 over one stream from the start state of `scope`: wherever terminal focus begins
+/// (the step before had none, or had it on another session), the event of that step is
+/// `Alt+Enter`, `Alt+T`, a click in the terminal, or `Esc` with a newest back step that
+/// had terminal focus (`StageSnapshot::term_focus`) on a session whose terminal had the
+/// keyboard earlier in the stream. Returns how each beginning was given.
+fn check_term_focus(scope: Scope, f2: bool, stream: &[Key]) -> Result<Vec<Gave>, Broke> {
+    let mut h = scope.start(Layout::Stage, f2);
+    let mut gave = vec![];
+    let mut had: BTreeSet<SessionId> = BTreeSet::new();
+    let mut before = h.term_focus().cloned();
+    if before.is_some() {
+        let why = "the start state has terminal focus".into();
+        return Err(Broke { at: 0, why });
+    }
+    for (at, k) in stream.iter().enumerate() {
+        let back_had_it = (h.fx.state.stage_vm.back.last()).is_some_and(|s| s.term_focus);
+        h.feed(std::slice::from_ref(k));
+        let now = h.term_focus().cloned();
+        if let Some(id) = now.clone().filter(|_| now != before) {
+            let by = match k {
+                Key::Press(p) if p.repeat => None,
+                Key::Press(p) if is_chord(p, "alt+enter") => Some(Gave::AltEnter),
+                Key::Press(p) if is_chord(p, "alt+t") => Some(Gave::AltT),
+                Key::Press(p) if is_chord(p, "esc") && back_had_it && had.contains(&id) => {
+                    Some(Gave::EscBack)
+                }
+                Key::Click(Click::Terminal) => Some(Gave::Click),
+                _ => None,
+            };
+            match by {
+                Some(g) => gave.push(g),
+                None => {
+                    let why = format!(
+                        "the keyboard went to the terminal of {id} on {} (back step had it: \
+                         {back_had_it}, had it before: {})",
+                        show(std::slice::from_ref(k)),
+                        had.contains(&id)
+                    );
+                    return Err(Broke { at, why });
+                }
+            }
+        }
+        had.extend(now.clone());
+        before = now;
+    }
+    Ok(gave)
+}
+
+/// I11 (§8.1, T4): the app never gives the keyboard to a terminal, and no text key does.
+/// Terminal focus is `UiState::mode == Mode::Terminal { id }`; on the stage reducer it
+/// begins only on `Alt+Enter`, `Alt+T`, a click in the terminal, or `Esc` back to a
+/// snapshot that had it. Not on `t`, a text key, `Enter`, a row click, a click in the `.`
+/// list, the clock (a hold that ends), a window focus gain, a delivery, an advance or
+/// `Ctrl+Z`.
+///
+/// The words of §14.1, the start states of phase 6 and seeded random streams, on every
+/// session scope. That `Alt+Enter` and a click do give it is task 7.4
+/// ([`alt_enter_and_a_click_give_the_keyboard`]).
+#[test]
+fn app_never_gives_keys_to_a_terminal() {
+    let scopes = || runs(SESSION_SCOPES.iter().copied());
+    let fail =
+        |sc, f2, seed, s: &[Key], b: &Broke| -> ! { panic!("I11, {}", report(sc, f2, seed, s, b)) };
+    let mut ways: BTreeMap<Gave, usize> = BTreeMap::new();
+    let mut events = 0;
+    for (sc, f2) in scopes() {
+        // No typed word gives it, at the start or behind a start state that is no
+        // terminal focus; `t` shows the terminal and keeps the keys with Neil.
+        let words = || {
+            WORDS
+                .iter()
+                .map(|(w, _)| *w)
+                .chain(DOT_WORDS.iter().copied())
+        };
+        for word in words().chain(["t", "t y⏎", "tttt"]) {
+            let s = flat(&[text(word)]);
+            match check_term_focus(sc, f2, &s) {
+                Ok(g) => assert!(g.is_empty(), "{sc:?}: {word:?} gave the keyboard"),
+                Err(b) => fail(sc, f2, None, &s, &b),
+            }
+        }
+        // App events alone, and after the person left a terminal: the clock, the window
+        // focus and a delivery never bring the keyboard back to it.
+        // A click on another row takes the pane away from a terminal that has the keys.
+        let away = Key::Click(Click::Row(fid(if sc == Scope::Moving {
+            QUIET
+        } else {
+            MOVING
+        })));
+        let left = [key("Alt+T"), away.clone(), key("Esc"), away];
+        for start in [
+            &[][..],
+            &keys("t"),
+            // Today `Ctrl+Shift+T` leaves nothing (7.4); the count below holds either way.
+            &keys("Alt+T Ctrl+Shift+T"),
+            &left[..2],
+            &left,
+        ] {
+            let mut s = start.to_vec();
+            let n = check_term_focus(sc, f2, &s).map_or(0, |g| g.len());
+            s.extend([
+                Key::Advance(900),
+                Key::FocusLoss,
+                Key::FocusGain,
+                Key::Advance(900),
+                Key::Delivered(fid(sc.session().unwrap())),
+                Key::Delivered(fid(ASK_YES_NO)),
+                Key::Advance(60_000),
+                Key::FocusGain,
+                Key::Click(Click::Row(fid(MOVING))),
+                Key::Click(Click::DotRow(0)),
+                Key::Advance(900),
+            ]);
+            match check_term_focus(sc, f2, &s) {
+                Ok(g) => assert_eq!(g.len(), n, "{sc:?}: an app event after {}", show(start)),
+                Err(b) => fail(sc, f2, None, &s, &b),
+            }
+        }
+        for seed in 0..4 * FUZZ_SEEDS {
+            // Text keys and `Enter` only: nothing begins at all.
+            let s = Stream::Text.random(&mut Rng::new(seed), FUZZ_LEN);
+            events += s.len();
+            match check_term_focus(sc, f2, &s) {
+                Ok(g) => assert!(g.is_empty(), "{sc:?}, seed {seed}: text gave the keyboard"),
+                Err(b) => fail(sc, f2, Some(seed), &s, &b),
+            }
+            // Every event, from the start and from a start state of phase 6.
+            let start = STAGE_STARTS[seed as usize % STAGE_STARTS.len()];
+            for from in ["", start] {
+                let mut s = keys(from);
+                s.extend(term_stream(&mut Rng::new(seed), 2 * FUZZ_LEN));
+                events += s.len();
+                match check_term_focus(sc, f2, &s) {
+                    Ok(g) => g.iter().for_each(|g| *ways.entry(*g).or_default() += 1),
+                    Err(b) => fail(sc, f2, Some(seed), &s, &b),
+                }
+            }
+        }
+    }
+    assert!(events >= 10_000, "{events}");
+    // The fuzz is not empty: the ways that exist today were taken. `Alt+Enter` and the
+    // click come with 7.4; they are allowed above and counted from then on.
+    for way in [Gave::AltT, Gave::EscBack] {
+        assert!(ways.contains_key(&way), "{way:?} never taken: {ways:?}");
+    }
+}
+
+/// The ways in that exist today (§8.1): `Alt+T` opens a shell tab and gives it the
+/// keyboard; `Esc` back to a snapshot that had the keyboard gives it again, and `Esc`
+/// back to one that had not does not.
+#[test]
+fn alt_t_and_esc_to_a_snapshot_give_the_keyboard() {
+    let id = fid(ASK_YES_NO);
+    let mut h = stage(Scope::HostedYesNo);
+    assert_eq!(h.term_focus(), None);
+    h.press("Alt+T");
+    assert_eq!(h.term_focus(), Some(&id), "Alt+T");
+    // The pane changes: the keyboard is Neil's. `Esc` goes back to the step that had it.
+    // In terminal focus `Down` is the terminal's key (§12.2); a click on a row is Neil's.
+    h.press("Down");
+    assert_eq!(h.term_focus(), Some(&id), "Down goes to the terminal");
+    h.feed(&[Key::Click(Click::Row(fid(MOVING)))]);
+    assert_eq!(h.term_focus(), None, "a click on another row");
+    assert_eq!(on_stage(&h), Some(fid(MOVING)));
+    h.press("Esc");
+    assert_eq!(on_stage(&h), Some(id.clone()));
+    assert_eq!(h.term_focus(), Some(&id), "Esc back to the snapshot");
+
+    // A step that did not have it: `Esc` gives nothing.
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("t").feed(&[Key::Click(Click::Row(fid(MOVING)))]);
+    h.press("Esc");
+    assert_eq!(on_stage(&h), Some(id));
+    assert_eq!(h.term_focus(), None, "Esc back to a snapshot without it");
+}
+
+/// The ways in of task 7.4 (§8.1, T4): `Alt+Enter` on a hosted session and a click in its
+/// terminal give the keyboard to it; on a watched session there is no terminal to give
+/// it to.
+#[test]
+#[ignore = "red until 7.4: Alt+Enter and Click::Terminal give no keyboard yet, Ctrl+Shift+T does not leave"]
+fn alt_enter_and_a_click_give_the_keyboard() {
+    for sc in [Scope::HostedYesNo, Scope::Moving] {
+        let id = fid(sc.session().unwrap());
+        let mut h = stage(sc);
+        h.press("Alt+Enter");
+        assert_eq!(h.term_focus(), Some(&id), "{sc:?}: Alt+Enter");
+        let mut h = stage(sc);
+        h.feed(&[Key::Click(Click::Terminal)]);
+        assert_eq!(h.term_focus(), Some(&id), "{sc:?}: a click in the terminal");
+        // `t` first, as in S4: the terminal is shown, then `Alt+Enter` gives the keys.
+        let mut h = stage(sc);
+        h.press("t");
+        assert_eq!(h.term_focus(), None, "{sc:?}: t keeps the keys with Neil");
+        h.press("Alt+Enter");
+        assert_eq!(h.term_focus(), Some(&id), "{sc:?}: t, then Alt+Enter");
+    }
+    // The person left the terminal before the stage changed (`Ctrl+Shift+T`, §12.2): the
+    // step did not have the keyboard, so `Esc` back to it gives nothing.
+    let id = fid(ASK_YES_NO);
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("Alt+T Ctrl+Shift+T");
+    assert_eq!(h.term_focus(), None, "Ctrl+Shift+T leaves");
+    h.press("Down Esc");
+    assert_eq!(on_stage(&h), Some(id));
+    assert_eq!(h.term_focus(), None, "Esc back to a snapshot without it");
+    // A watched session has no terminal here (I19): neither way gives anything.
+    let mut h = stage(Scope::AwayAsk);
+    h.feed(&[Key::Click(Click::Terminal)]);
+    assert_eq!(h.term_focus(), None, "a watched session");
+}
 
 // ---------------------------------------------------------------------------------------
 // I10: strip, notice, peek and rows (types only)
