@@ -43,6 +43,20 @@ pub fn api_state(state: &str) -> bool {
     )
 }
 
+/// The check on demand (stage-spec §11, I20): wakes the tasks that poll the `cloud_api`
+/// sources, so each polls now, not at the end of its wait. One for all logins.
+static CHECK_NOW: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Asks for one check of the cloud list now (the stage's `r` and a window focus gain;
+/// the stage reducer lets one through per 30 s). It never blocks and reads nothing: it
+/// only wakes the sources' own tasks. A source that is polling at this moment is not
+/// woken (its poll is the check), and a source that backs off after a failure keeps
+/// its wait ([`CloudApiSource::poll`]).
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub fn check_now() {
+    CHECK_NOW.notify_waiters();
+}
+
 /// Lists the sessions: `(now, adopt_max_age_secs)`. Blocking (starts a process).
 pub type Lister = Arc<dyn Fn(i64, i64) -> Result<CloudList, CloudHostError> + Send + Sync>;
 
@@ -625,6 +639,10 @@ pub fn limit_rows(
 impl Source for CloudApiSource {
     fn id(&self) -> &str {
         &self.id
+    }
+
+    fn on_demand(&self) -> Option<&'static tokio::sync::Notify> {
+        Some(&CHECK_NOW)
     }
 
     async fn poll(&self) -> Result<Vec<NewEvent>, SourceError> {

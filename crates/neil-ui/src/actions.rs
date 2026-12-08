@@ -110,6 +110,11 @@ pub enum Cmd {
         session: Option<SessionId>,
     },
     Refresh,
+    /// One check of the cloud list now (stage layout: `r` on a watched object, a window
+    /// focus gain). The app hands it to the cloud source's own task; nothing is read on
+    /// the UI thread. The stage reducer emits it at most once per
+    /// `stage::CLOUD_CHECK_MS` (stage-spec §11, I20).
+    CloudCheck,
     /// Start a workflow (the shell runs it through the workflow engine; trust and
     /// validation are checked there, fail closed).
     RunWorkflow(String),

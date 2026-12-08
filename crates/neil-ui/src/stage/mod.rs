@@ -26,19 +26,44 @@
 //! Queue order (5.5): `Down` marks the item skipped ([`skip`]) and takes the next; snooze
 //! and mute emit their overlay edit and take the next ([`answer::queue_order`]); pin keeps
 //! the item. Each pushes the item that left onto `back` (§6.5 rule 1).
+//!
+//! The notice (6.3; §6.5 rule 2, §11) stays until the next act of the person: a key-down
+//! or a click. Reading: a key that a hold drops and a repeat event that does not act (F5)
+//! are no act, and time, a focus change and a delivery never end it.
+//!
+//! Phase 6 (task 6.1 wrote the interface and its tests; the behaviour comes with the task
+//! named): the confirms of the stage and their commit ([`Confirm`], [`confirm_text`]; 6.2,
+//! `Alt+X` 6.8), the fields and dialogs ([`Field`], [`Dialog`], [`open_dialog`]; 6.2, 6.7;
+//! all three in [`commit`], where everything that `Ctrl+Enter` commits leaves),
+//! the notice, `Ctrl+Z`, Handled, the handled state and `ui.last_stage` ([`Notice`],
+//! [`HousekeepingAct`], [`HandledAct`], [`recover`]; 6.3; the start-up order in [`start`]),
+//! the hand-off, the opened state, the cloud check and its limiter ([`handoff`],
+//! [`CLOUD_CHECK_MS`], `Cmd::CloudCheck`; 6.4), the stage
+//! without an item ([`clear`]; 6.5), `Ctrl+Enter` in a terminal (`StageVm::commit_held`,
+//! `termkeys::stage_route`; 6.6), the `.` list and the why view ([`dot`]: [`dot_rows`],
+//! `StageVm::dot_row`, [`why`]; 6.7) and the fields of `f` and `b` ([`commit`]; 6.7).
 pub mod age;
 pub mod answer;
+pub mod clear;
+pub mod commit;
+pub mod dot;
 pub mod fit;
+pub mod handoff;
 pub mod keys;
 pub mod line;
 pub mod queue;
 pub mod reach;
+pub mod recover;
 
-use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, shells::TermTab};
-pub use answer::{Card, CardNote, Layer, Sent};
+use crate::termkeys::{StageRoute, stage_route};
+use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
+pub use answer::{Card, CardNote, Dialog, Layer, Sent};
+pub use commit::{confirm_text, open_dialog};
+pub use dot::{Why, note as dot_note, why};
 use keys::{FieldKind, LensKind, ObjectKind, Scope, StageAction, Stray, act};
 use neil_core::SessionId;
 use queue::{ItemKey, ItemKind};
+pub use recover::{LastStage, last_stage};
 use std::collections::BTreeMap;
 
 /// A hold lasts this long (§11): after an app-driven change of the stage and after a focus
@@ -46,6 +71,13 @@ use std::collections::BTreeMap;
 pub const HOLD_MS: i64 = 800;
 /// `StageVm::back` keeps at most this many snapshots (§2).
 pub const BACK_MAX: usize = 8;
+/// `StageVm::undo` keeps at most this many housekeeping acts (§6.5 rule 4).
+pub const UNDO_MAX: usize = 8;
+/// `StageVm::handled` (`ui.handled`) keeps at most this many acts (§2.2).
+pub const HANDLED_MAX: usize = 20;
+/// Two cloud checks on demand (`r`, a window focus gain) are at least this far apart
+/// (§11, I20): one limiter for both.
+pub const CLOUD_CHECK_MS: i64 = 30_000;
 
 /// Stage kind (§1).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -138,7 +170,7 @@ impl LensId {
 }
 
 /// The drawn selection of a decision card: what `Enter` will send.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AnswerKey {
     Yes,
     No,
@@ -160,15 +192,69 @@ pub enum PrevEvent {
     Text,
 }
 
-/// An open confirm (T2): it accepts `Ctrl+Enter` only and closes on every other key. The
-/// commit itself is phase 6.
+/// An open confirm (T2): it accepts `Ctrl+Enter` only and closes on every other key. It
+/// is about the object of its pane; [`confirm_text`] names it. What `Ctrl+Enter` does
+/// (task 6.2; `EndShell` 6.8):
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirm {
-    /// `a` archive…
+    /// `a` archive…: `Cmd::Archive`. Inside Neil; `Ctrl+Z` takes it back.
     Archive,
+    /// `Shift+X` on a hosted session, terminate…: `Cmd::Terminate`.
+    Terminate,
+    /// `Shift+X` on a run-locally request, skip…: the request is skipped
+    /// (`cloud_loop.skipped`), the session keeps waiting.
+    Skip,
+    /// `Shift+S` on a run-locally request: `LocalCmd::Open` with the command pasted, never
+    /// run (I15); the keyboard stays with Neil (T4).
+    ShellWithCommand,
+    /// `Shift+D` on a watched session, only while `reach.attach` is `offered`:
+    /// `Cmd::FollowCloud(_, Attach)`.
+    Attach,
+    /// `Alt+X` on shell tab `n` while a job runs in it (§10): `LocalCmd::Close`.
+    EndShell(u8),
 }
 
-/// The input state of one pane (§2). Phase 6 adds `field`.
+/// What an open field of a pane is for (§12.5). All but the note leave Neil, by
+/// `Ctrl+Enter` only (T1); plain `Enter` there is a new line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FieldUse {
+    /// `i` on a hosted ask or a handled hosted item: `Cmd::SendLine` through the guard
+    /// issued at the `Ctrl+Enter` press.
+    Reply,
+    /// `f` on a hosted session, follow up…: text into the session, by the route of the
+    /// reply.
+    FollowUp,
+    /// `i` on a run-locally request: the result of the command.
+    Result,
+    /// `f` on a pull request, a run or a failed watched session: start a session on it…
+    /// (`Cmd::Spawn`; a new session, not a send route).
+    StartSession,
+    /// `b` browser check…: the URL (`Cmd::Narro`).
+    BrowserCheck,
+    /// `e`: the personal note. Inside Neil; saved by `Enter`, one `Ctrl+Z` entry.
+    Note,
+}
+
+impl FieldUse {
+    /// The registry field that reads the keys of the field.
+    pub fn kind(self) -> FieldKind {
+        match self {
+            FieldUse::Note => FieldKind::Note,
+            _ => FieldKind::Reply,
+        }
+    }
+}
+
+/// An open text field of a pane (§2 `PaneInput.field`). While it is open the scope is
+/// `Scope::Field(what.kind())`: no key answers and no stray key locks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub what: FieldUse,
+    /// The draft. Multi-line for every use but the note.
+    pub buf: LineEdit,
+}
+
+/// The input state of one pane (§2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PaneInput {
     /// Lives for one key (R1).
@@ -180,6 +266,14 @@ pub struct PaneInput {
     /// What the card says in the place of its status line after an `Enter` that sent
     /// nothing (§17 rows 11 and 13).
     pub note: Option<CardNote>,
+    /// An open text field (tasks 6.2, 6.7). It takes every text key and `Enter`.
+    pub field: Option<Field>,
+    /// The drafts of fields that `Esc` closed (§12.5), one for a use at most. Like all of
+    /// the input state they go when the pane shows another object: "the draft is kept
+    /// until the item leaves".
+    pub drafts: Vec<Field>,
+    /// The why view is shown (`w`, [`why`]): `w` and `Esc` hide it.
+    pub why: bool,
 }
 
 /// A rectangle on the stage that shows one object (§2).
@@ -194,6 +288,9 @@ pub struct Pane {
     pub tab: TermTab,
     /// Opened from terminal focus by `Ctrl+Shift+L` (§8.3).
     pub visit: bool,
+    /// The handled state (§6.5 rule 3): the act that `Esc` came back to. Answer keys are
+    /// off; the keys are `i`, `t` and `Down` ([`recover::mark_handled`]).
+    pub handled: Option<HandledAct>,
     pub input: PaneInput,
 }
 
@@ -208,6 +305,7 @@ impl Pane {
             evidence_page: 0,
             tab: TermTab::Agent,
             visit: false,
+            handled: None,
             input: PaneInput::default(),
         }
     }
@@ -235,6 +333,126 @@ pub enum Advance {
     Key,
     /// The stage never advances by itself.
     Off,
+}
+
+/// What an act did to an item, for `Ctrl+Z` and Handled (§6.5). No variant holds text:
+/// an answer is its key, never its label (`handled_holds_no_text`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ActKind {
+    Answered(AnswerKey),
+    Replied,
+    /// The hand-off: the page was opened and the item set aside (§7.4).
+    Opened,
+    Snoozed,
+    Pinned,
+    Muted,
+    Archived,
+    Noted,
+}
+
+/// One entry of Handled (`ui.handled`, §2.2): item key, act, time. Never question, answer
+/// or message text, and no title.
+///
+/// Reading: `key` is the key of the queue item; for a session that is no queue item (a
+/// moving session that was pinned or archived) it is [`answer::ask_key`], as in
+/// `StageVm::sent`. The same holds for [`HousekeepingAct::key`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct HandledAct {
+    pub key: ItemKey,
+    pub act: ActKind,
+    /// Unix seconds (`ReduceCtx::now`).
+    pub at: i64,
+}
+
+/// A housekeeping act `Ctrl+Z` can take back (§6.5 rule 4): snooze, pin, mute, archive,
+/// the hand-off, a note. An answer is none. Taking it back emits the opposite command
+/// (overlay edit off, `Cmd::Unarchive`), removes an opened item from
+/// `StageData::opened`, and puts `stage` back ([`recover::undo`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HousekeepingAct {
+    pub key: ItemKey,
+    /// The other items of one bulk act on marked rows (phase 10): one entry, one step.
+    pub more: Vec<ItemKey>,
+    pub act: ActKind,
+    /// The stage before the act.
+    pub stage: StageSnapshot,
+    /// `Noted`: the note before the act, which `Ctrl+Z` writes again. In memory only;
+    /// Handled never holds it.
+    pub note: Option<String>,
+    /// `Snoozed` on an item that was snoozed already: until when (unix s). `Ctrl+Z` puts
+    /// that snooze back, not none.
+    pub snoozed_until: Option<i64>,
+}
+
+/// The notice (§6.5 rule 2, §11): one line that stays until the next act, never for a
+/// time. It never holds question, option or command text (I10).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// `r` inside the limiter (§11): nothing was checked. `ago_s`: seconds since the last
+    /// check when the key came; `next_at`: unix seconds of the first moment `r` checks
+    /// again. Both are written once, at the press.
+    Checked { ago_s: i64, next_at: i64 },
+    /// `Ctrl+Z` took an act back; the item's title.
+    TookBack { act: ActKind, title: String },
+    /// An answer was sent to `title` (§6.5 rule 2); `Esc` goes back to it.
+    Sent {
+        key: AnswerKey,
+        title: String,
+        delivered: bool,
+    },
+    /// The hand-off (§7.4): never "sent" or "delivered".
+    Opened { title: String },
+}
+
+impl Notice {
+    /// The words of the notice. `time` writes unix seconds as the window's clock time
+    /// (`14:02:41`); the reducer has no time zone.
+    pub fn text(&self, time: &dyn Fn(i64) -> String) -> String {
+        let key = |k: &AnswerKey| match k {
+            AnswerKey::Yes => "y".to_string(),
+            AnswerKey::No => "n".to_string(),
+            AnswerKey::Option(n) => format!("option {n}"),
+        };
+        match self {
+            Notice::Checked { ago_s, next_at } => {
+                format!("checked {ago_s}s ago · next check at {}", time(*next_at))
+            }
+            Notice::TookBack { act, title } => {
+                let what = match act {
+                    ActKind::Answered(_) | ActKind::Replied | ActKind::Opened => "put back",
+                    ActKind::Snoozed => "snooze off",
+                    ActKind::Pinned => "pin off",
+                    ActKind::Muted => "mute off",
+                    ActKind::Archived => "archive off",
+                    ActKind::Noted => "note back",
+                };
+                format!("{what}  {title}")
+            }
+            Notice::Sent {
+                key: k,
+                title,
+                delivered,
+            } => {
+                let state = if *delivered {
+                    "delivered"
+                } else {
+                    "not delivered yet"
+                };
+                format!("sent  {} to {title} · {state}", key(k))
+            }
+            Notice::Opened { title } => {
+                format!("opened  {title} on claude.ai · set aside 10 min   Ctrl+Z put back")
+            }
+        }
+    }
+}
+
+/// One row of the `.` list (§12.3): a key of the object in focus with its words. The list
+/// holds no answer key and no `Enter` send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DotRow {
+    pub chord: KeyChord,
+    pub action: &'static StageAction,
 }
 
 /// The stage (§2 `Stage`). Written only on a change. `put_off` is
@@ -265,6 +483,31 @@ pub struct StageVm {
     /// Neil's own act opened a page (F2): the next focus gain counts as a non-text event.
     /// Any key or click before it ends the wait.
     pub handed_off: bool,
+    /// Housekeeping acts `Ctrl+Z` takes back, the newest last; at most [`UNDO_MAX`]. An
+    /// answer in between does not empty it (§6.5 rule 4).
+    pub undo: Vec<HousekeepingAct>,
+    /// `ui.handled`: the newest first, at most [`HANDLED_MAX`].
+    pub handled: Vec<HandledAct>,
+    /// Stays until the next act of the person.
+    pub notice: Option<Notice>,
+    /// The reducer's clock (`now_ms`) when it last asked for a cloud check
+    /// (`Cmd::CloudCheck`): the one limiter of `r` and the window focus (I20).
+    pub cloud_checked: Option<i64>,
+    /// `Ctrl+Enter` came in terminal focus and was held back (§12.2, I21): the strip says
+    /// why until the next key. Set only in terminal focus; the next key-down of any
+    /// kind, and leaving the terminal, clear it.
+    pub commit_held: bool,
+    /// The chosen row of the open `.` list, an index into [`dot_rows`]. `None`: no row is
+    /// chosen (the list opens like that), `Enter` does nothing.
+    pub dot_row: Option<usize>,
+    /// The event before was `Up`, `Down` or a click on a row of the open `.` list: the
+    /// only time `Enter` there acts (§12.3). Every other event but the clock ends it.
+    pub dot_armed: bool,
+    /// The drafts of the dialogs (§9.7: `Esc` closes a dialog, "the draft is kept"). In
+    /// memory only; a dialog that committed has none.
+    pub drafts: Vec<(Dialog, LineEdit)>,
+    /// `ui.last_stage` as the prefs loaded it (§2.2): what [`start`] restores, once.
+    pub last_stage: Option<LastStage>,
 }
 
 impl StageVm {
@@ -309,6 +552,9 @@ pub enum Click {
     Row(SessionId),
     /// The terminal of the pane in focus (§8.1).
     Terminal,
+    /// A row of the open `.` list (§12.3): the row is chosen, the list stays open, and
+    /// `Enter` directly after it presses the row's key.
+    DotRow(usize),
 }
 
 /// One event for the stage reducer.
@@ -344,28 +590,56 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     // answers the first item without a wait. So no hold starts here. Phase 6 (the
     // all-clear stage) has to start one when an item arrives on a stage that was empty
     // in front of the person.
+    //
+    // Reading (task 6.5): an item that arrives while the all-clear stage is in front of
+    // the person (a board refresh puts an item into the empty queue) is an app-driven
+    // change: the stage takes it and the hold of §11 starts (I6). The all-clear counts as
+    // seen only after a board read (`rail_now`), so the first start still has no hold.
     if !matches!(ev, Input::Click(Click::Row(_))) {
-        start(st);
+        let vm = &st.stage_vm;
+        let empty = vm.panes.is_empty() && st.stage.queue.items.is_empty() && st.rail_now > 0;
+        if empty {
+            st.stage.clear_seen = true;
+        }
+        let was_seen = st.stage.clear_seen;
+        if start(st) && was_seen {
+            st.stage.clear_seen = false;
+            app_changed(st, now_ms);
+        }
     }
     // A hold ends by the clock of the event, whatever the event is (`Tick` too).
     if st.stage_vm.hold_until.is_some_and(|t| now_ms >= t) {
         st.stage_vm.hold_until = None;
         st.stage_vm.hold_restarts = false;
     }
+    // The opened state follows the clock and the last board read (§7.4). An item that
+    // came back needs the queue built again: the app reads the board.
+    let mut out = vec![];
+    if handoff::settle(st, ctx.view, ctx.now) {
+        out.push(Cmd::Refresh);
+    }
     answer::forget_left(st, ctx);
-    if matches!(ev, Input::Click(_)) {
-        // The pointer is the person: a layer closes, and a hand-off is over (F2).
-        if st.stage_vm.layer.is_some() {
+    recover::still_handled(st, ctx);
+    // §12.3: `Enter` in the `.` list acts only directly after `Up`, `Down` or a click on a
+    // row. Every event but the clock is "the event before" the next one.
+    let dot_armed = !matches!(ev, Input::Tick) && std::mem::take(&mut st.stage_vm.dot_armed);
+    if let Input::Click(c) = ev {
+        // The pointer is the person: a layer closes, a hand-off is over (F2), and the
+        // notice goes (§11: until the next act). A click on a row of the `.` list chooses
+        // the row and keeps the list.
+        let on_row = matches!(c, Click::DotRow(i) if dot::click(st, *i, ctx));
+        if !on_row && st.stage_vm.layer.is_some() {
             st.stage_vm.layer = None;
         }
         end_hand_off(st);
+        end_notice(st);
     }
-    match ev {
+    out.extend(match ev {
         Input::Key {
             chord,
             typed,
             repeat,
-        } => key(st, chord, typed, repeat, ctx, now_ms),
+        } => key(st, chord, typed, repeat, dot_armed, ctx, now_ms),
         Input::Click(Click::Row(id)) => {
             open(st, ObjectRef::Session(id.clone()));
             // F4, and R1: on the pane that has the focus now.
@@ -373,7 +647,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             vec![]
         }
         // Task 7.4 gives the keyboard to the terminal (T4); for T3 it is a click (F4).
-        Input::Click(Click::Terminal) => {
+        // `DotRow`: the row was chosen above.
+        Input::Click(Click::Terminal | Click::DotRow(_)) => {
             note_event(st, PrevEvent::NonText);
             vec![]
         }
@@ -389,34 +664,78 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             }
             st.stage_vm.hold_until = Some(now_ms + HOLD_MS);
             st.stage_vm.hold_restarts = true;
-            vec![]
+            // §7.4: one cloud check, in the cloud source's task, by the limiter of `r`.
+            handoff::check(st, false, now_ms)
         }
         Input::Delivered(id) => {
-            if answer::delivered(st, id) {
+            if answer::delivered(st, id, ctx) {
                 app_changed(st, now_ms);
             }
             vec![]
         }
         // A focus loss changes nothing (F1). The clock ended a hold above.
         Input::FocusLoss | Input::Tick => vec![],
+    });
+    // The `.` list opens with no row chosen: a list that closed keeps none.
+    let vm = &mut st.stage_vm;
+    if vm.layer != Some(Layer::DotList) && (vm.dot_row.is_some() || vm.dot_armed) {
+        vm.dot_row = None;
+        vm.dot_armed = false;
     }
+    out
 }
 
-/// §2.3 steps 3 and 4: with nothing on the stage, Triage on the queue's head; with an
-/// empty queue the stage stays empty (the all-clear stage, phase 6). Returns whether it
-/// put an item on the stage. The app calls it after a board read; [`event`] calls it too.
-/// Steps 1 and 2 (`ui.last_stage`) are phase 6.
+/// The start-up order (§2.3), with nothing on the stage:
+/// 1. Neil items exist: Triage on the first.
+/// 2. Else `ui.last_stage` can be restored (its item still waits, or a lens): the item on
+///    a stage of its kind, the lens over it.
+/// 3. Else the queue is not empty: Triage on its head.
+/// 4. Else the stage stays empty (the all-clear stage, task 6.5).
+///
+/// Returns whether it put something on the stage. The app calls it after a board read;
+/// [`event`] calls it too.
+///
+/// Readings: `ui.last_stage` is used once, by the first start that sees a queue with
+/// items in it (a lens needs no queue and is restored at once): before the first board
+/// read the queue is empty and says nothing about what waits. A Lens stage with no lens
+/// stored is no stage; its item comes back in Triage. Like every start it starts no hold
+/// (see [`event`]).
 pub fn start(st: &mut UiState) -> bool {
     if !st.stage_vm.panes.is_empty() {
         return false;
     }
-    let head = (st.stage.queue.items.iter()).find_map(|i| ObjectRef::of_item(&i.key));
-    let Some(head) = head else { return false };
-    let vm = &mut st.stage_vm;
-    vm.kind = StageKind::Triage;
-    vm.panes = vec![Pane::new(head, StageKind::Triage)];
-    vm.focus = 0;
-    true
+    let q = st.stage.queue.clone();
+    let waits = !q.items.is_empty();
+    let last = (st.stage_vm.last_stage)
+        .take_if(|l| waits || l.lens.is_some())
+        // Step 1 comes first, and uses the stored stage up.
+        .filter(|_| !q.items.iter().any(|i| i.kind == ItemKind::Neil));
+    let still_waits =
+        |k: &ItemKey| ObjectRef::of_item(k).filter(|o| q.items.iter().any(|i| o.is_item(&i.key)));
+    let (kind, item, lens) = match last {
+        Some(l) => match (l.item.as_ref().and_then(still_waits), l.lens) {
+            (None, None) => (StageKind::Triage, None, None),
+            (item, lens) => (l.kind, item, lens),
+        },
+        None => (StageKind::Triage, None, None),
+    };
+    // Steps 1 and 3: Neil items rank first (§3), so the head is the first of them.
+    let head = || (q.items.iter()).find_map(|i| ObjectRef::of_item(&i.key));
+    let object = item.or_else(|| lens.is_none().then(head).flatten());
+    if let Some(o) = object {
+        let kind = match kind {
+            StageKind::Focus => StageKind::Focus,
+            StageKind::Triage | StageKind::Lens => StageKind::Triage,
+        };
+        let vm = &mut st.stage_vm;
+        vm.kind = kind;
+        vm.panes = vec![Pane::new(o, kind)];
+        vm.focus = 0;
+    }
+    if let Some(l) = lens {
+        show(st, ObjectRef::Lens(l));
+    }
+    !st.stage_vm.panes.is_empty()
 }
 
 /// `Down` marks the queue item in the pane in focus as skipped (§3): it goes to the end of
@@ -424,8 +743,10 @@ pub fn start(st: &mut UiState) -> bool {
 /// else waits (the "skipped once" note of §3). A pane with no queue item marks nothing.
 fn skip(st: &mut UiState) {
     let Some(p) = st.stage_vm.pane() else { return };
+    // An opened item is set aside, not skipped: it comes back at its rank (§7.4).
+    let aside = matches!(&p.object, ObjectRef::Session(id) if st.stage.opened.contains_key(id));
     let key = (st.stage.queue.items.iter())
-        .find(|i| p.object.is_item(&i.key))
+        .find(|i| !aside && p.object.is_item(&i.key))
         .map(|i| i.key.clone());
     if let Some(key) = key.filter(|k| !st.stage.skipped.contains(k)) {
         st.stage.skipped.push(key);
@@ -483,6 +804,12 @@ pub fn back(st: &mut UiState, ctx: &ReduceCtx) -> bool {
     let Some(snap) = st.stage_vm.back.pop() else {
         return false;
     };
+    restore(st, snap, ctx);
+    true
+}
+
+/// The stage of a snapshot again ([`back`], [`recover::undo`]).
+fn restore(st: &mut UiState, snap: StageSnapshot, ctx: &ReduceCtx) {
     leave_terminal(st);
     let vm = &mut st.stage_vm;
     vm.kind = snap.kind;
@@ -495,11 +822,18 @@ pub fn back(st: &mut UiState, ctx: &ReduceCtx) -> bool {
         st.mode = Mode::Terminal { id };
         st.term_back = 0;
     }
-    true
+}
+
+/// The rows of the `.` list of the object in focus (§12.3), in the order drawn: every key
+/// that acts on the object in its state with its words, no answer key and no `Enter`
+/// send. `Enter` on a chosen row presses that row's key: an outside act opens its confirm
+/// or its field. The list ends with [`dot_note`]. Task 6.7 ([`dot`]).
+pub fn dot_rows(st: &UiState, ctx: &ReduceCtx) -> Vec<DotRow> {
+    dot::rows(st, ctx)
 }
 
 /// What has the keyboard, as a registry scope: a terminal, else an open layer, else the
-/// confirm, the lock or the object of the pane in focus. A sent item (`StageVm::sent`)
+/// open field, the confirm, the lock or the object of the pane in focus. A sent item (`StageVm::sent`)
 /// has lost its answer keys and its away-card `Enter` ([`object_kind`]).
 pub fn scope(st: &UiState, ctx: &ReduceCtx) -> Scope {
     if matches!(st.mode, Mode::Terminal { .. }) {
@@ -511,17 +845,33 @@ pub fn scope(st: &UiState, ctx: &ReduceCtx) -> Scope {
     let Some(p) = st.stage_vm.pane() else {
         return Scope::Normal;
     };
+    // An open field has every text key and `Enter` (§12.5): nothing answers, nothing locks.
+    if let Some(f) = &p.input.field {
+        return Scope::Field(f.what.kind());
+    }
     if p.input.confirm.is_some() {
         return Scope::Confirm;
     }
     if p.input.locked.is_some() {
         return Scope::Locked;
     }
+    pane_scope(st, p, ctx)
+}
+
+/// The scope of the object a pane shows, with no layer, field, confirm or lock over it.
+fn pane_scope(st: &UiState, p: &Pane, ctx: &ReduceCtx) -> Scope {
     match &p.object {
         ObjectRef::Lens(l) => Scope::Lens {
             kind: l.kind(),
             marks: false,
         },
+        // §6.5 rule 3: a handled item has `i` and `t` when Neil hosts it, else no key of
+        // its own; no answer key and no queue-order key either way.
+        o if p.handled.is_some() => Scope::Object(match live_kind(st, o, ctx) {
+            ObjectKind::Handled => ObjectKind::Handled,
+            k if k.is_watched() || k == ObjectKind::RunLocally => ObjectKind::Handled,
+            _ => ObjectKind::HandledHosted,
+        }),
         o if p.visit => Scope::Visit(object_kind(st, o, ctx)),
         o => Scope::Object(object_kind(st, o, ctx)),
     }
@@ -562,10 +912,13 @@ fn live_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
     if r.watched() {
         let asks = (st.stage.queue.items.iter())
             .any(|i| i.kind == ItemKind::Ask && i.key.id == id.as_str());
-        return if st.cloud_loop.found.contains_key(id) {
+        return if commit::request(st, id).is_some() {
             ObjectKind::RunLocally
         } else if asks && r.answer == reach::Answer::Away {
             ObjectKind::WatchedAsk
+        } else if commit::failed(&v) && commit::start_on(st, o, ctx).is_some() {
+            // §7.6: `f` start a session on its PR…, only when one can start.
+            ObjectKind::WatchedFailed
         } else {
             ObjectKind::WatchedSession
         };
@@ -580,12 +933,18 @@ fn live_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
 /// One key-down, as the parts of [`event`] read it.
 pub(crate) struct Press<'a> {
     pub chord: &'a KeyChord,
+    /// The text the window system made of the key.
+    pub typed: Option<&'a str>,
     /// The class of the key for T3 ([`answer::class`]).
     pub class: PrevEvent,
     /// The auto-repeat of a held key (F5).
     pub repeat: bool,
     /// The selection that was drawn when the key came; the key ended it (R1).
     pub sel: Option<AnswerKey>,
+    /// The reducer's clock at the key.
+    pub now_ms: i64,
+    /// The event before was `Up`, `Down` or a click on a row of the `.` list (§12.3).
+    pub dot_armed: bool,
 }
 
 /// One key-down: the registry says what the chord is in the scope that has the keyboard.
@@ -594,24 +953,45 @@ fn key(
     chord: &KeyChord,
     typed: Option<&str>,
     repeat: bool,
+    dot_armed: bool,
     ctx: &ReduceCtx,
     now_ms: i64,
 ) -> Vec<Cmd> {
     // A key before the focus came back: the page did not take the focus (F2).
     end_hand_off(st);
     let scope = scope(st, ctx);
+    // §12.2, I21: `Ctrl+Enter` in terminal focus is held back, in every tab. The window
+    // did not write it (`termkeys::stage_route`); here the strip notice flag is set and
+    // nothing else happens, a repeat event included. Any other key ends the notice, and
+    // with the keys at Neil there is none.
+    let in_terminal = scope == Scope::Terminal;
+    let held_back = in_terminal && stage_route(chord) == StageRoute::HeldBack;
+    if st.stage_vm.commit_held != held_back {
+        st.stage_vm.commit_held = held_back;
+    }
+    if held_back {
+        return vec![];
+    }
     let class = answer::class(scope, chord, typed);
-    if st.stage_vm.hold_until.is_some() && held(chord, class) {
+    if !in_terminal && st.stage_vm.hold_until.is_some() && held(chord, class) {
         drop_key(st, class, now_ms);
         return vec![];
     }
+    // §11: the notice stays until the next act. A repeat event is no new key-down; it
+    // is an act only where the registry lets it act (F5: a held `Down`).
+    if !repeat || scope.resolve(chord).is_some_and(StageAction::repeats) {
+        end_notice(st);
+    }
     let k = Press {
         chord,
+        typed,
         class,
         repeat,
         // R1: a selection lives for one key, whatever the key is (a repeat event too).
         // `Enter` gets it here and sends it.
         sel: (st.stage_vm.pane_mut()).and_then(|p| p.input.selection.take()),
+        now_ms,
+        dot_armed,
     };
     let out = run_key(st, scope, &k, ctx);
     // The key is the event before the next one (T3), on the pane that has the focus now.
@@ -623,9 +1003,18 @@ fn key(
 
 fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
     let action = scope.resolve(k.chord);
+    // A dialog and an open field have their keys first (task 6.2): the draft, and
+    // `Ctrl+Enter`, the only key that commits (T1).
+    if let Some(Layer::Dialog(d)) = st.stage_vm.layer
+        && let Some(out) = commit::dialog_key(st, d, action, k)
+    {
+        return out;
+    }
     if st.stage_vm.layer.is_some() {
-        layer_key(st, scope, action, k);
-        return vec![];
+        return layer_key(st, scope, action, k, ctx);
+    }
+    if let Some(out) = commit::field_key(st, action, k, ctx) {
+        return out;
     }
     let Some(action) = action else {
         answer::stray(st, scope, k);
@@ -635,18 +1024,40 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
     if k.repeat && !action.repeats() {
         return vec![];
     }
+    act_on(st, scope, action, k, ctx)
+}
+
+/// The action of a key of the scope that has the keyboard, with no layer and no field
+/// open: a key-down ([`run_key`]), or the key of a row of the `.` list ([`dot::enter`]).
+fn act_on(
+    st: &mut UiState,
+    scope: Scope,
+    action: &'static StageAction,
+    k: &Press,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
     if *action == act::NEXT_ITEM {
-        skip(st);
+        // §6.5 rule 3: `Down` on a handled item goes back to the queue; it skips nothing.
+        if st.stage_vm.pane().is_none_or(|p| p.handled.is_none()) {
+            skip(st);
+        }
         next(st);
     } else if *action == act::BACK {
         // `Esc` clears a selection first; with none it goes back (§6.2).
         if k.sel.is_none() {
             esc(st, ctx);
         }
+    } else if *action == act::UNDO {
+        return recover::undo(st, ctx);
+    } else if *action == act::CHECK_NOW {
+        // `r` (§11): one check by the limiter, else the notice. Nothing is read here.
+        return handoff::check(st, true, k.now_ms);
     } else if let Some(lens) = LensId::of_action(action) {
         open(st, ObjectRef::Lens(lens));
     } else if let Some(layer) = Layer::opened_by(action) {
         st.stage_vm.layer = Some(layer);
+    } else if *action == act::NEW_SESSION {
+        open_dialog(st, Dialog::NewSession);
     } else {
         return answer::on_pane(st, scope, action, k, ctx);
     }
@@ -661,17 +1072,32 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
         if i.confirm.take().is_some() || i.locked.take().is_some() || i.note.take().is_some() {
             return;
         }
+        // The why view is a layer of the pane too.
+        if std::mem::take(&mut i.why) {
+            return;
+        }
     }
-    back(st, ctx);
+    // §6.5 rule 3: the way back to an answered item shows it in the handled state.
+    if back(st, ctx) {
+        recover::mark_handled(st, ctx);
+    }
 }
 
-/// A key while a [`Layer`] has the keyboard. Phase 5 models a layer as open or closed:
+/// A key while a [`Layer`] has the keyboard (a dialog reads its own keys first,
+/// [`commit::dialog_key`]). Phase 5 models a layer as open or closed:
 /// `Esc` closes it, the chord that opened it closes it, another layer's chord and a lens
-/// chord replace it. Every other key is used up: text for its field, a row move, an
-/// `Enter` on a row that phases 6 and 10 give a meaning. Nothing here answers (I1).
-fn layer_key(st: &mut UiState, scope: Scope, action: Option<&'static StageAction>, k: &Press) {
+/// chord replace it. The `.` list has its rows ([`dot`]): `Up` `Down` choose, `Enter`
+/// presses the key of a chosen row. Every other key is used up: text for its field, a row
+/// move, an `Enter` on a row that phase 10 gives a meaning. Nothing here answers (I1).
+fn layer_key(
+    st: &mut UiState,
+    scope: Scope,
+    action: Option<&'static StageAction>,
+    k: &Press,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
     let Some(layer) = st.stage_vm.layer else {
-        return;
+        return vec![];
     };
     let Some(action) = action else {
         if k.repeat {
@@ -682,19 +1108,29 @@ fn layer_key(st: &mut UiState, scope: Scope, action: Option<&'static StageAction
             st.stage_vm.layer = None;
             answer::stray(st, scope, k);
         }
-        return;
+        return vec![];
     };
     if k.repeat && !action.repeats() {
-        return;
+        return vec![];
     }
     if *action == act::BACK {
         st.stage_vm.layer = None;
+    } else if *action == act::DOT_UP {
+        dot::move_row(st, -1, ctx);
+    } else if *action == act::DOT_DOWN {
+        dot::move_row(st, 1, ctx);
+    } else if *action == act::DOT_ENTER {
+        // §12.3: only on a chosen row, only directly after `Up`, `Down` or a click.
+        return dot::enter(st, k.dot_armed, k, ctx);
     } else if let Some(l) = Layer::opened_by(action) {
         st.stage_vm.layer = (l != layer).then_some(l);
+    } else if *action == act::NEW_SESSION {
+        open_dialog(st, Dialog::NewSession);
     } else if let Some(lens) = LensId::of_action(action) {
         st.stage_vm.layer = None;
         open(st, ObjectRef::Lens(lens));
     }
+    vec![]
 }
 
 /// An event that is no key still counts for T3 (`prev`) and ends a selection (R1): a
@@ -706,6 +1142,13 @@ fn note_event(st: &mut UiState, class: PrevEvent) {
     }
 }
 
+/// The next act of the person ends the notice (§11). Written only when there is one.
+fn end_notice(st: &mut UiState) {
+    if st.stage_vm.notice.is_some() {
+        st.stage_vm.notice = None;
+    }
+}
+
 /// A key or a click of the person ends the wait for the focus gain of a hand-off (F2).
 fn end_hand_off(st: &mut UiState) {
     if st.stage_vm.handed_off {
@@ -713,7 +1156,8 @@ fn end_hand_off(st: &mut UiState) {
     }
 }
 
-/// The app changed the stage (not an act of the person; today: the advance on delivery):
+/// The app changed the stage (not an act of the person: the advance on delivery and the
+/// advance of a hand-off):
 /// the hold of §11 starts (I6). It never ends a hold early, and a hold that a focus gain
 /// started keeps restarting on a dropped key. A click, `Down`, `Esc` and an open are the
 /// person's acts and start none; the start does not either (see [`event`]).
@@ -729,8 +1173,14 @@ fn app_changed(st: &mut UiState, now_ms: i64) {
 /// `Esc`, chords (`Ctrl+Z`, `Ctrl+Enter`, `Alt+…`) and the other keys without text
 /// (`Down`, `Tab`, the arrows) are live.
 ///
-/// Reading: `Shift+Enter` is an `Enter` here; in every scope, a layer, a field and
-/// terminal focus too (F3 says "after every focus gain").
+/// Readings: `Shift+Enter` is an `Enter` here, in every scope where Neil has the keys, a
+/// layer and a field too (F3 says "after every focus gain"). In terminal focus no key is
+/// held: §8.1 and §12.2 give every key but the reserved chords to the PTY, the window
+/// routes it before the reducer sees it (`termkeys::stage_route`), and the reserved
+/// chords are chords, which F3 never holds. The keyboard is there by the person's own
+/// act (I11), and the hold changes neither that nor I21. The hold still runs by the
+/// clock, so it is on for Neil's keys when the person leaves the terminal inside it; a
+/// key the PTY got is not a dropped key and does not restart it.
 fn held(chord: &KeyChord, class: PrevEvent) -> bool {
     let enter = chord.key == "enter" && !(chord.ctrl || chord.alt || chord.meta);
     class != PrevEvent::NonText || enter
@@ -788,6 +1238,8 @@ fn leave_terminal(st: &mut UiState) -> bool {
     let had = matches!(st.mode, Mode::Terminal { .. });
     if had {
         st.mode = Mode::Normal;
+        // The strip notice of a held-back `Ctrl+Enter` is about terminal focus (§12.2).
+        st.stage_vm.commit_held = false;
     }
     had
 }

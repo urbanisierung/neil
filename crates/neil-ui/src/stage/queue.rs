@@ -18,7 +18,7 @@
 //! - **Opened** is Neil's own state (`StageData::opened`: session → opened at), not a field
 //!   of the view. An ask opened less than [`OPENED_SECS`] ago is out of the queue and out
 //!   of the total, counted as `opened`. After that, or when it stopped asking, the entry
-//!   has no effect (the reducer of phase 6 removes it).
+//!   has no effect, and `stage::handoff::settle` takes it out ([`refresh`] runs it).
 //! - **The wait** counts from the rail's `since`: for an ask the time in `inbox_waits`
 //!   (the time of Neil's own event that first recorded the waiting state; for a watched
 //!   session that is its `session.cloud_status` event), else the last change. For a watched
@@ -213,6 +213,9 @@ pub struct Queue {
     /// Queue items outside the profile filter (the Line chip `profile filter: Work · 14
     /// hidden`).
     pub hidden_profile: usize,
+    /// Unix seconds the longest wait among the items the profile filter hides counts from
+    /// (the `Oldest 1d` of the all-clear card, §17 row 2); `None` when it hides none.
+    pub hidden_profile_since: Option<i64>,
     /// Queue items inside the profile filter that the `here` filter hides (`48 away hidden`).
     pub hidden_here: usize,
     /// Queue items per profile, without a filter (the Line's `Work 61 · Personal 14`).
@@ -229,6 +232,11 @@ pub struct Queue {
 pub struct StageData {
     /// Watched asks whose page Neil opened: session → opened at (unix s).
     pub opened: BTreeMap<SessionId, i64>,
+    /// Opened items that still waited after [`OPENED_SECS`]: back in the queue, with a
+    /// head note (`stage::handoff`). Session → opened at.
+    pub returned: BTreeMap<SessionId, i64>,
+    /// Opened items that a check saw moving (`stage::handoff`).
+    pub moved: BTreeMap<SessionId, crate::stage::handoff::Moved>,
     /// Items moved to the end with `Down`.
     pub skipped: Vec<ItemKey>,
     /// Items the strip stops naming. No rank and no count depends on it.
@@ -241,6 +249,10 @@ pub struct StageData {
     pub extra: Vec<ExtItem>,
     /// Written by [`refresh`] only when the value changed.
     pub queue: Arc<Queue>,
+    /// The all-clear stage was in front of the person (§17): the queue was empty after a
+    /// board read and nothing was on the stage. An item that arrives then takes the stage
+    /// with the hold of §11 (I6); the first start of the window does not (`stage::event`).
+    pub clear_seen: bool,
 }
 
 /// Where one session is counted.
@@ -362,11 +374,18 @@ impl Counts {
 struct Tally {
     watched: usize,
     hidden_profile: usize,
+    hidden_profile_since: Option<i64>,
     hidden_here: usize,
     by_profile: BTreeMap<String, usize>,
 }
 
 impl Tally {
+    /// A queued item the profile filter hides, waiting since `since`.
+    fn hide_profile(&mut self, since: i64) {
+        self.hidden_profile += 1;
+        self.hidden_profile_since = Some(self.hidden_profile_since.map_or(since, |t| t.min(since)));
+    }
+
     fn queued(&mut self, profile: &str) {
         match self.by_profile.get_mut(profile) {
             Some(n) => *n += 1,
@@ -401,7 +420,10 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
             tally.queued(&v.profile);
         }
         if !in_profile(&v.profile) {
-            tally.hidden_profile += usize::from(queued);
+            if queued {
+                let derived = matches!(class, Class::Stuck { derived: true });
+                tally.hide_profile(if derived { v.last_change } else { s.since });
+            }
             continue;
         }
         if input.here_only && !here {
@@ -443,7 +465,7 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
         all.outside(e.kind);
         tally.queued(&e.profile);
         if !in_profile(&e.profile) {
-            tally.hidden_profile += 1;
+            tally.hide_profile(e.since);
             continue;
         }
         shown.outside(e.kind);
@@ -499,6 +521,7 @@ pub fn build(input: &QueueInput) -> Queue {
         only_skipped: items.len() == 1 && items[0].skipped,
         hidden: all.total - counts.total,
         hidden_profile: tally.hidden_profile,
+        hidden_profile_since: tally.hidden_profile_since,
         hidden_here: tally.hidden_here,
         by_profile: tally.by_profile.into_iter().collect(),
         watched: tally.watched,
@@ -527,12 +550,20 @@ pub fn of(st: &UiState, views: &[SessionView], now: i64) -> Queue {
 }
 
 /// Recomputes the queue after a data change and writes it only when the value changed.
-/// Returns whether it wrote.
+/// Returns whether it wrote. The opened state is brought up to `now` first (§7.4): an
+/// item that still waits after 10 min is back, one that moved is done.
 pub fn refresh(st: &mut UiState, views: &[SessionView], now: i64) -> bool {
+    let view = |id: &SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
+    crate::stage::handoff::settle(st, &view, now);
     let q = of(st, views, now);
     let changed = *st.stage.queue != q;
     if changed {
         st.stage.queue = Arc::new(q);
+    }
+    // The all-clear stage is in front of the person (task 6.5): an item that arrives
+    // after this takes the stage with the hold of §11.
+    if st.stage.queue.items.is_empty() && st.stage_vm.panes.is_empty() && st.rail_now > 0 {
+        st.stage.clear_seen = true;
     }
     changed
 }

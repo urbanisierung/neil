@@ -717,6 +717,10 @@ const ITEM: &[Row] = &[
     b("shift+o", &RELATED),
 ];
 
+/// §12.3, "Any queue item or session": `Down` next. The chord is bound by [`NORMAL`]; this
+/// row only places it among the keys of an object ([`Scope::object_keys`]).
+const OBJECT_NEXT: &[Row] = &[b("down", &NEXT_ITEM)];
+
 const HOSTED_YES_NO: &[Row] = &[
     b("y", &ANSWER_SELECT),
     b("n", &ANSWER_SELECT),
@@ -772,6 +776,11 @@ const WATCHED_SESSION: &[Row] = &[
     b("[", &FACTS_PREV),
     b("]", &FACTS_NEXT),
 ];
+
+/// §7.5, §7.6: a watched session that failed, or whose pull request has failed checks,
+/// with a pull request. `f` starts a new session on that pull request: it is no key of
+/// the watched session itself and needs no send route.
+const WATCHED_FAILED: &[Row] = &[b("f", &START_SESSION_ON)];
 
 const RUN_LOCALLY: &[Row] = &[
     b("shift+s", &SHELL_WITH_COMMAND),
@@ -914,6 +923,9 @@ pub enum ObjectKind {
     /// A watched ask: the away card.
     WatchedAsk,
     WatchedSession,
+    /// A watched session that failed, or whose pull request has failed checks, and that
+    /// has a pull request (§7.6): the watched session's keys and `f`.
+    WatchedFailed,
     RunLocally,
     PullRequest,
     WorkflowRun,
@@ -926,12 +938,13 @@ pub enum ObjectKind {
 }
 
 impl ObjectKind {
-    pub const ALL: [ObjectKind; 12] = [
+    pub const ALL: [ObjectKind; 13] = [
         ObjectKind::HostedAskYesNo,
         ObjectKind::HostedAskNumbered,
         ObjectKind::HostedSession,
         ObjectKind::WatchedAsk,
         ObjectKind::WatchedSession,
+        ObjectKind::WatchedFailed,
         ObjectKind::RunLocally,
         ObjectKind::PullRequest,
         ObjectKind::WorkflowRun,
@@ -948,6 +961,7 @@ impl ObjectKind {
             ObjectKind::HostedSession => "hosted_session",
             ObjectKind::WatchedAsk => "watched_ask",
             ObjectKind::WatchedSession => "watched_session",
+            ObjectKind::WatchedFailed => "watched_failed",
             ObjectKind::RunLocally => "run_locally",
             ObjectKind::PullRequest => "pull_request",
             ObjectKind::WorkflowRun => "workflow_run",
@@ -966,7 +980,10 @@ impl ObjectKind {
     /// A watched object: `stream: none`, so nothing on it may need a stream or a send
     /// route (I19).
     pub fn is_watched(self) -> bool {
-        matches!(self, ObjectKind::WatchedAsk | ObjectKind::WatchedSession)
+        matches!(
+            self,
+            ObjectKind::WatchedAsk | ObjectKind::WatchedSession | ObjectKind::WatchedFailed
+        )
     }
 
     /// The tables of the kind, the most specific first.
@@ -977,6 +994,7 @@ impl ObjectKind {
             ObjectKind::HostedSession => &[HOSTED_SESSION],
             ObjectKind::WatchedAsk => &[WATCHED_ASK, WATCHED_SESSION],
             ObjectKind::WatchedSession => &[WATCHED_SESSION],
+            ObjectKind::WatchedFailed => &[WATCHED_FAILED, WATCHED_SESSION],
             ObjectKind::RunLocally => &[RUN_LOCALLY],
             ObjectKind::PullRequest => &[PULL_REQUEST],
             ObjectKind::WorkflowRun => &[WORKFLOW_RUN],
@@ -1256,6 +1274,28 @@ impl Scope {
                 .collect()
         });
         ALL.get(&self).map_or(&[], Vec::as_slice)
+    }
+
+    /// The keys of the object itself (§12.3), in the order of its tables: the keys of its
+    /// kind and state, `Down`, then the keys of any queue item. No key of §12.1 but
+    /// `Down`. Each is the binding that wins in this scope; a scope that is no object has
+    /// none. The `.` list is made from it.
+    pub fn object_keys(self) -> Vec<&'static Binding> {
+        let Some(k) = self.object_kind() else {
+            return vec![];
+        };
+        let item: &[Row] = if k.is_queue_item() { ITEM } else { &[] };
+        let rows = k.tables().iter().copied().chain([OBJECT_NEXT, item]);
+        let mut out: Vec<&'static Binding> = Vec::new();
+        for r in rows.flatten() {
+            let c = chord(r.0);
+            if !out.iter().any(|b| b.chord == c)
+                && let Some(b) = self.binding(&c)
+            {
+                out.push(b);
+            }
+        }
+        out
     }
 
     /// The binding of the chord in this scope, if the scope reserves it.

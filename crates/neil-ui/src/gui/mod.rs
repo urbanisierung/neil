@@ -423,7 +423,14 @@ pub struct HubHooks {
     /// The shell command history (`shells::ShellDb`). Blocking: called off the UI thread.
     /// `None`: no history (no database).
     pub shell_history: Option<Arc<ShellHistoryFn>>,
+    /// `Cmd::CloudCheck` (stage-spec §11, I20): asks the cloud source's own task for one
+    /// check now. It never blocks and reads nothing; the stage reducer limits how often.
+    /// `None`: no cloud source runs.
+    pub cloud_check: Option<Arc<CloudCheckFn>>,
 }
+
+/// See [`HubHooks::cloud_check`].
+pub type CloudCheckFn = dyn Fn() + Send + Sync;
 
 /// See [`HubHooks::shell_history`]: the rows of a `List`, else none.
 pub type ShellHistoryFn =

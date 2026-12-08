@@ -460,19 +460,10 @@ fn mode_word(st: &UiState, stage: &StageKind, now: i64) -> String {
     }
 }
 
-/// The stage without an item: `Stale` when every source with a good check is stale,
-/// `Filtered` when a filter hides items, else `Clear`.
+/// The stage without an item: the word of [`clear_vm`], the one computation (§17, I17).
+/// `Clear` when the queue has an item after all.
 fn clear_word(st: &UiState, now: i64) -> &'static str {
-    let a = &st.source_as_of;
-    let known = [a.cloud, a.github];
-    let known = || known.iter().flatten().copied();
-    if known().next().is_some() && known().all(|t| now - t > STALE_SECS) {
-        "Stale"
-    } else if st.stage.queue.hidden > 0 {
-        "Filtered"
-    } else {
-        "Clear"
-    }
+    crate::stage::clear::clear_vm(st, now).map_or("Clear", |v| v.state.word())
 }
 
 fn kinds(c: &crate::stage::queue::Counts) -> Vec<KindSeg> {

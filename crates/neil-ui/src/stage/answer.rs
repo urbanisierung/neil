@@ -28,8 +28,8 @@
 //! registry: the registry binds them to one action (`answer_select`) and cannot say which
 //! answer a chord is.
 use super::{
-    Advance, AnswerKey, Confirm, FieldKind, ObjectKind, ObjectRef, Pane, Press, PrevEvent, Scope,
-    StageAction, Stray, act, keys, next,
+    ActKind, Advance, AnswerKey, FieldKind, Notice, ObjectKind, ObjectRef, Pane, Press, PrevEvent,
+    Scope, StageAction, Stray, act, commit, handoff, keys, next, recover,
 };
 use crate::{
     Cmd, KeyChord, ReduceCtx, UiState,
@@ -70,6 +70,28 @@ pub enum Layer {
     Find,
     /// `.`: the list of all actions.
     DotList,
+    /// A dialog (§9.7), opened by [`super::open_dialog`].
+    Dialog(Dialog),
+}
+
+/// The dialogs whose content leaves Neil (§9.7, §10): committed by `Ctrl+Enter` only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Dialog {
+    /// `Ctrl+K`.
+    NewSession,
+    ResumeSession,
+    RunWorkflow,
+    /// Edit config with Claude….
+    EditConfig,
+}
+
+impl Dialog {
+    pub const ALL: [Dialog; 4] = [
+        Dialog::NewSession,
+        Dialog::ResumeSession,
+        Dialog::RunWorkflow,
+        Dialog::EditConfig,
+    ];
 }
 
 impl Layer {
@@ -80,6 +102,10 @@ impl Layer {
             Layer::Menu => Scope::FindField,
             Layer::Find => Scope::Field(FieldKind::Filter),
             Layer::DotList => Scope::DotList,
+            // Reading: the registry has no dialog scope yet (`keys.rs`, "Not in this
+            // table yet"). A dialog reads its keys like a field whose content leaves
+            // Neil: `Enter` stays inside, `Ctrl+Enter` commits, `Esc` closes.
+            Layer::Dialog(_) => Scope::Field(FieldKind::Reply),
         }
     }
 
@@ -109,6 +135,9 @@ pub struct Sent {
     pub ask: u64,
     /// The backend reported the delivery (§11). An away card has no delivery: true.
     pub delivered: bool,
+    /// The answer that was sent, for Handled and the notice at the delivery; `None` for a
+    /// reply and an away card. The key, never the option's text.
+    pub key: Option<AnswerKey>,
 }
 
 /// The key of a session's ask in `StageVm::sent`. It does not come from the queue: a
@@ -129,7 +158,7 @@ pub fn decision(id: &SessionId, ctx: &ReduceCtx) -> Option<Decision> {
 
 /// Which question this is, to tell it from the next one of the same session. In memory
 /// only; never `0`.
-fn ask_id(d: &Decision) -> u64 {
+pub(super) fn ask_id(d: &Decision) -> u64 {
     let mut h = DefaultHasher::new();
     d.question.hash(&mut h);
     for o in &d.options {
@@ -172,7 +201,10 @@ pub(super) fn forget_left(st: &mut UiState, ctx: &ReduceCtx) {
 /// Returns whether the app changed the stage (the hold of §11 follows, task 5.4).
 ///
 /// A delivery of nothing that was sent, and a second report, move nothing.
-pub(super) fn delivered(st: &mut UiState, id: &SessionId) -> bool {
+///
+/// The delivery is the moment the answer is an act (task 6.3): it goes into Handled, and
+/// the notice says `delivered` (§6.5 rule 2), in every [`Advance`] mode.
+pub(super) fn delivered(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> bool {
     let Some(sent) = st.stage_vm.sent.get_mut(&ask_key(id)) else {
         return false;
     };
@@ -180,6 +212,14 @@ pub(super) fn delivered(st: &mut UiState, id: &SessionId) -> bool {
         return false;
     }
     sent.delivered = true;
+    if let Some(key) = sent.key {
+        recover::did(st, id, ActKind::Answered(key), None, None, ctx);
+        st.stage_vm.notice = Some(Notice::Sent {
+            key,
+            title: recover::title(st, id, ctx),
+            delivered: true,
+        });
+    }
     let vm = &st.stage_vm;
     let on_stage =
         (vm.pane()).is_some_and(|p| matches!(&p.object, ObjectRef::Session(s) if s == id));
@@ -232,7 +272,8 @@ fn lock(p: &mut Pane, typed: &KeyChord) {
 ///   elsewhere".
 /// - In a confirm: the key closes it and is used up (T2).
 /// - In a locked pane: a text key is added to what the lock card shows.
-/// - In a field and in terminal focus: nothing here (phases 6 and 7).
+/// - In a field: the key edits the draft ([`commit::field_key`]), it never comes here.
+///   In terminal focus: nothing here; the key is the PTY's (`termkeys::stage_route`).
 pub(super) fn stray(st: &mut UiState, scope: Scope, k: &Press) {
     let Some(p) = st.stage_vm.pane_mut() else {
         return;
@@ -278,6 +319,10 @@ pub(super) fn on_pane(
     ctx: &ReduceCtx,
 ) -> Vec<Cmd> {
     let is = |a: &StageAction| action == a;
+    if is(&act::CONFIRM_ACCEPT) {
+        // T1: the only key that accepts a confirm.
+        return commit::accept(st, ctx);
+    }
     let Some(p) = st.stage_vm.pane_mut() else {
         return vec![];
     };
@@ -288,10 +333,7 @@ pub(super) fn on_pane(
         ObjectRef::Session(id) => Some(id.clone()),
         _ => None,
     };
-    if is(&act::CONFIRM_ACCEPT) {
-        // T1. The commit itself is phase 6: the confirm closes with no effect.
-        p.input.confirm = None;
-    } else if is(&act::FACTS_COLUMN) {
+    if is(&act::FACTS_COLUMN) {
         p.facts = !p.facts;
     } else if is(&act::FACTS_PREV) {
         p.facts_page = p.facts_page.saturating_sub(1);
@@ -301,6 +343,14 @@ pub(super) fn on_pane(
         p.evidence_page = p.evidence_page.saturating_sub(1);
     } else if is(&act::PAGE_DOWN) {
         p.evidence_page = p.evidence_page.saturating_add(1);
+    }
+    if is(&act::WHY) {
+        // `w` shows and hides the why view (`dot::why`). Nothing leaves.
+        p.input.why = !p.input.why;
+    } else if is(&act::START_SESSION_ON) {
+        // `f` on a pull request, a run or a failed watched session only opens its field.
+        commit::open_start(st, ctx);
+        return vec![];
     }
     let (Some(kind), Some(id)) = (kind, session) else {
         return vec![];
@@ -319,22 +369,65 @@ pub(super) fn on_pane(
         if !first_key {
             lock(p, k.chord);
         } else {
-            return open_claude(st, &id, true, ctx);
+            return open_claude(st, &id, Some(k.now_ms), ctx);
         }
     } else if is(&act::OPEN_CLAUDE) {
         // `Alt+Enter` does the same act as the away card's `Enter` (§7.2); a chord is
         // not held to T3.
-        return open_claude(st, &id, kind == ObjectKind::WatchedAsk, ctx);
+        let card = (kind == ObjectKind::WatchedAsk).then_some(k.now_ms);
+        return open_claude(st, &id, card, ctx);
     } else if is(&act::OPEN_ELSEWHERE) {
         return open_pr(st, &id, ctx);
-    } else if is(&act::ARCHIVE) {
-        p.input.confirm = Some(Confirm::Archive);
+    } else if let Some(out) = commit::shell_key(st, action, &id, ctx) {
+        // §10 "Shell tabs": `Alt+T` and `Alt+X`, by chord only.
+        return out;
+    } else if commit::ask(st, action, &id, ctx) {
+        // §10: `a` and the `Shift` keys only open their confirm.
+    } else if let Some(what) = commit::field_of(action) {
+        // §12.5: `i` and `f` follow up… only open their field.
+        commit::open_field(st, what);
+    } else if is(&act::BROWSER_CHECK) {
+        // `b` only opens its field, while browser checks are on.
+        commit::open_browser_check(st, &id, ctx);
+    } else if is(&act::NOTE) {
+        // `e` only opens its field (the note is saved by `Enter`).
+        commit::open_note(st, &id, ctx);
     } else {
         let cmds = queue_order(action, &id, ctx);
-        // §6.5 rule 1: snooze and mute are an advance; pin keeps the item. With the edit
-        // not allowed (`overlay.allow`) nothing was done and nothing advances.
-        if !cmds.is_empty() && (is(&act::SNOOZE) || is(&act::MUTE)) {
-            super::next(st);
+        // With the edit not allowed (`overlay.allow`) nothing was done and nothing
+        // advances.
+        let done = [
+            (&act::SNOOZE, ActKind::Snoozed),
+            (&act::MUTE, ActKind::Muted),
+            (&act::PIN, ActKind::Pinned),
+        ]
+        .into_iter()
+        .find_map(|(a, d)| (is(a) && !cmds.is_empty()).then_some(d));
+        if let Some(done) = done {
+            // A housekeeping act (§6.5 rule 4): `Ctrl+Z` takes it back, with the stage
+            // as it is now, to the state the item had. A pin on a pinned item and a
+            // mute on a muted one changed nothing: there is nothing to take back, and
+            // `Ctrl+Z` must not unpin or unmute. A snooze on a snoozed item goes back to
+            // the time it had.
+            let o = (ctx.view)(&id).map(|v| v.overlay);
+            let was = |f: fn(&neil_board::Overlay) -> bool| o.as_ref().is_some_and(f);
+            let changed = match done {
+                ActKind::Pinned => !was(|o| o.pinned),
+                ActKind::Muted => !was(|o| o.muted),
+                _ => true,
+            };
+            let before = changed.then(|| st.stage_vm.snapshot(false));
+            recover::did(st, &id, done, before, None, ctx);
+            let until = (o.and_then(|o| o.snooze_until)).filter(|t| *t > ctx.now);
+            if done == ActKind::Snoozed
+                && let Some(a) = st.stage_vm.undo.last_mut()
+            {
+                a.snoozed_until = until;
+            }
+            // §6.5 rule 1: snooze and mute are an advance; pin keeps the item.
+            if done != ActKind::Pinned {
+                super::next(st);
+            }
         }
         return cmds;
     }
@@ -390,8 +483,15 @@ fn enter(
             let sent = Sent {
                 ask,
                 delivered: false,
+                key: Some(sel),
             };
             st.stage_vm.sent.insert(ask_key(id), sent);
+            // §6.5 rule 2: the key, never the option's text (I10).
+            st.stage_vm.notice = Some(Notice::Sent {
+                key: sel,
+                title: recover::title(st, id, ctx),
+                delivered: false,
+            });
             vec![Cmd::Answer { guard, a }]
         }
         None => {
@@ -404,22 +504,42 @@ fn enter(
 }
 
 /// The hand-off (§7.4): the session's page on claude.ai opens. Neil's own act takes the
-/// focus away, so the next focus gain counts as a non-text event (F2). With `card`, the
-/// away card's `Enter` is off from now on (T3). Setting the item aside is task 6.4.
+/// focus away, so the next focus gain counts as a non-text event (F2). With `card` (the
+/// reducer's clock at the key), the away card's `Enter` is off from now on (T3), and the
+/// item is **opened**: set aside in `StageData::opened` (out of the queue at the next
+/// board read), in Handled, on the `Ctrl+Z` list with the stage as it is, and named by
+/// the notice. With `ui.advance = auto` the stage advances at once and the hold of §11
+/// follows; the item comes back after 10 min if it still waits ([`handoff`]).
 /// A session whose id makes no valid page address opens the session list of claude.ai
 /// (the card's `Enter` always opens a page of claude.ai, never anything else).
-fn open_claude(st: &mut UiState, id: &SessionId, card: bool, ctx: &ReduceCtx) -> Vec<Cmd> {
+pub(super) fn open_claude(
+    st: &mut UiState,
+    id: &SessionId,
+    card: Option<i64>,
+    ctx: &ReduceCtx,
+) -> Vec<Cmd> {
     let Some(v) = (ctx.view)(id) else {
         return vec![];
     };
     let link = crate::profiles::session_link(&v).unwrap_or_else(ClaudeLink::home);
     st.stage_vm.handed_off = true;
-    if card {
+    if let Some(now_ms) = card {
         let sent = Sent {
             ask: 0,
             delivered: true,
+            key: None,
         };
         st.stage_vm.sent.insert(ask_key(id), sent);
+        let before = st.stage_vm.snapshot(false);
+        recover::did(st, id, ActKind::Opened, Some(before), None, ctx);
+        handoff::opened(st, id, ctx.now);
+        st.stage_vm.notice = Some(Notice::Opened {
+            title: recover::title(st, id, ctx),
+        });
+        // §7.4: the next item comes now, as after a delivery, and the hold follows (I6).
+        if st.stage_vm.advance == Advance::Auto && next(st) {
+            super::app_changed(st, now_ms);
+        }
     }
     vec![Cmd::OpenClaude {
         link,
