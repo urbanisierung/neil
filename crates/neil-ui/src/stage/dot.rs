@@ -54,7 +54,7 @@ fn object_scope(st: &UiState, ctx: &ReduceCtx) -> Option<Scope> {
 
 /// Whether the key of `a` can act on object `o` in its state (§2.1 key rule). Each arm is
 /// the test the reducer makes when the key comes; an action it does not test acts.
-fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef, ctx: &ReduceCtx) -> bool {
+pub(super) fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef, ctx: &ReduceCtx) -> bool {
     let is = |x: &StageAction| a == x;
     if is(&act::START_SESSION_ON) {
         return commit::start_on(st, o, ctx).is_some();
@@ -90,7 +90,7 @@ fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef, ctx: &ReduceCtx) -> boo
 }
 
 /// A shell-tab row (`Alt+1`–`5`) whose shell does not exist.
-fn no_such_shell(st: &UiState, row: &DotRow, o: &ObjectRef) -> bool {
+pub(super) fn no_such_shell(st: &UiState, row: &DotRow, o: &ObjectRef) -> bool {
     let ObjectRef::Session(id) = o else {
         return false;
     };
@@ -212,7 +212,7 @@ fn kind_words(k: ItemKind) -> (&'static str, &'static str) {
 
 /// The head of a queue item (§6): the oldest of its kind says so, any other says its
 /// wait and the weight of its kind (§3).
-fn head(item: &QueueItem, items: &[QueueItem], now: i64) -> String {
+pub(super) fn head(item: &QueueItem, items: &[QueueItem], now: i64) -> String {
     let (one, many) = kind_words(item.kind);
     let wait = age::wait_text(item.since, now, item.wait_at_least);
     let oldest = (items.iter()).all(|i| i.kind != item.kind || i.since >= item.since);

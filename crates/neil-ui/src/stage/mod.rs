@@ -51,6 +51,9 @@ pub mod fit;
 pub mod handoff;
 pub mod keys;
 pub mod line;
+/// The pane view-model (PLAN phase 7; §4.3, §4.4, §6): head, blocks, cards, the action
+/// row and what the stage body shows ([`pane::screen`]).
+pub mod pane;
 pub mod queue;
 pub mod reach;
 pub mod recover;

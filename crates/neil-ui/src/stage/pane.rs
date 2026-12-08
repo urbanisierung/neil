@@ -1,0 +1,1692 @@
+//! The pane view-model (stage-spec §4.3 pane anatomy, §4.4 block priority, §6 Triage, §9.7
+//! the lock, §12.3 keys on an object, §17; PLAN phase 7). Feature-free and pure: the GUI
+//! maps a [`PaneVm`] to the `Pane` component and holds no logic.
+//!
+//! [`screen`] is the one entry: what the stage body shows, a pane ([`PaneVm`]) or the
+//! stage without an item ([`ClearVm`]). It is computed when the state changes, never per
+//! frame, and it is `O(visible)`: it reads the pane in focus, its session's view and
+//! screen, and a few rows of the queue; nothing scans the fleet. Every count of rows is
+//! bounded ([`TERMINAL_LINES`], [`FACTS_ROWS`], [`UP_NEXT_ROWS`], [`CHANGED_ROWS`],
+//! [`RECAP_LINES`], [`OPTIONS_MAX`]).
+//!
+//! **The action row** ([`ActionRow`], §4.3) is one chip list per object kind and state.
+//! Every chip comes from the registry: its chord from the scope that has the keyboard
+//! ([`super::scope`]), its words from the action. Order: the registry's row order
+//! ([`Scope::row_keys`]; the first chip is the primary act), then `.` and `,`. A chip is
+//! there only when its key acts now (the test of the `.` list, [`dot::can_act`], and the
+//! answer set of the question on the screen). [`fit_row`] drops chips whole from the end;
+//! the `.` chip then says `all actions (+n)`; `.` and `,` are never dropped.
+//!
+//! Readings (the choice that keeps the spec's rules):
+//! - **One chip for a run of keys with one action**: `y n select`, `1–3 select`,
+//!   `Alt+1–2 shell tab` (§12.3 writes them so). `n` of `(+n)` counts chips.
+//! - **`Enter send` with nothing selected** is in the row, `inert` (§6.2: "dim and
+//!   inert"); every other chip acts.
+//! - **A field, a confirm, the lock, the `.` list** have the keyboard: the row holds
+//!   their keys only (§9.7: a locked pane draws exactly three caps). `.` and `,` type or
+//!   close there, so they are no chips.
+//! - **Recap, Changed and the check evidence** need the session's detail, which the
+//!   window loads off the reducer ([`PaneSrc`]). Without it those blocks are absent and
+//!   Facts are the facts of the board ([`crate::view::session_details`]).
+//! - **Terminal lines** are the last lines of the session's screen text
+//!   (`ReduceCtx::screen`), redacted; no terminal handle is read (I14).
+//! - **The handled card** says the key that was sent (`y`, `option 2`), never its text
+//!   (§6.5 rule 2, I10).
+use super::{
+    ActKind, AnswerKey, Card, CardNote, DotRow, FieldUse, Layer, ObjectRef, Pane, Scope,
+    StageAction, Why, act, age, answer,
+    clear::{self, ClearVm},
+    dot,
+    fit::{CARD_PROSE_MAX, StageClass},
+    handoff,
+    line::{STALE_SECS, kind_tag},
+    queue::{AskKind, ItemKind, QueueItem},
+    reach,
+};
+use crate::{
+    KeyChord, ReduceCtx, UiState,
+    brief::{self, Lists, Load},
+    hints::hint_px,
+    model::SessionDetail,
+    rail::{self, Mark},
+    view::{Hint, char_em},
+};
+use neil_board::SessionView;
+use neil_core::SessionId;
+use neil_runner::Redactor;
+
+/// The terminal lines of a pane, at most.
+pub const TERMINAL_LINES: usize = 12;
+/// Compact (§4.4): the terminal lines keep at least this many.
+pub const TERMINAL_LINES_MIN: usize = 5;
+/// The short pane (§4.4, under [`SHORT_PANE_PX`]): three terminal lines.
+pub const TERMINAL_LINES_SHORT: usize = 3;
+/// A terminal line is cut to this many columns.
+pub const TERMINAL_COLS: usize = 200;
+/// Facts on one page (`[` `]` page them).
+pub const FACTS_ROWS: usize = 6;
+/// Facts on one page when room is short (§4.4: "down to three rows").
+pub const FACTS_ROWS_COMPACT: usize = 3;
+/// Up next: three rows, read only (§6.1).
+pub const UP_NEXT_ROWS: usize = 3;
+/// Changed: files shown.
+pub const CHANGED_ROWS: usize = 5;
+/// Recap: lines shown.
+pub const RECAP_LINES: usize = 6;
+/// Options of a decision card: all up to nine (§6.2).
+pub const OPTIONS_MAX: usize = 9;
+/// Evidence lines of the reason card.
+pub const EVIDENCE_LINES: usize = 3;
+/// Under this width a pane is the short pane (§4.4).
+pub const SHORT_PANE_PX: f32 = 560.0;
+/// The short pane: five chips and `all actions (+n)`.
+pub const SHORT_PANE_CHIPS: usize = 5;
+/// Changed is beside the recap above this width of the main column (§6.1).
+pub const CHANGED_BESIDE_PX: f32 = 900.0;
+
+/// Action row: side padding and the gap between chips (px at 100 % zoom).
+const ROW_PAD: f32 = 12.0 * 2.0;
+const CHIP_GAP: f32 = 12.0;
+/// The three caps of a locked pane (§9.7), each resolved in `Scope::Locked`: a chord the
+/// registry does not bind there has no cap.
+const LOCK_CAPS: [&str; 3] = ["esc", "ctrl+z", "ctrl+shift+space"];
+/// The question of a card: 16 px (§6.2).
+const QUESTION_FONT: f32 = 16.0;
+const OPTION_FONT: f32 = 13.0;
+/// Card padding, both sides.
+const CARD_PAD: f32 = 24.0;
+
+// ---------------------------------------------------------------------------------------
+// Chips and the action row
+// ---------------------------------------------------------------------------------------
+
+/// What a chip is in the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipRole {
+    /// A key of the object, or of what has the keyboard.
+    Act,
+    /// `.`: never dropped; says how many chips were dropped.
+    AllActions,
+    /// `,`: never dropped.
+    Menu,
+}
+
+/// One key chip: chord and words, both from the registry. A click presses `chords[0]`
+/// (a run of keys draws one cap a chord).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chip {
+    /// One chord, or a run of chords with the same action (`y` `n`; `1`–`3`).
+    pub chords: Vec<KeyChord>,
+    /// The cap as drawn: `y n`, `1–3`, `Shift+Down`.
+    pub cap: String,
+    /// The words of the action (`StageAction::label`); on `.` with dropped chips
+    /// `all actions (+n)`.
+    pub label: String,
+    /// `StageAction::name`.
+    pub action: &'static str,
+    pub role: ChipRole,
+    /// The first act of the object in its state.
+    pub primary: bool,
+    /// Drawn dim; the key does nothing now (`Enter send` with nothing selected).
+    pub inert: bool,
+}
+
+impl Chip {
+    /// Width of the chip (px at 100 % zoom), by the estimate of the footer hints.
+    pub fn px(&self) -> f32 {
+        hint_px(
+            &Hint {
+                keys: self.cap.clone(),
+                label: self.label.clone(),
+            },
+            true,
+        )
+    }
+}
+
+/// The action row of a pane after the fit.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActionRow {
+    /// Left to right.
+    pub chips: Vec<Chip>,
+    /// Chips that did not fit; they are in the `.` list.
+    pub dropped: usize,
+}
+
+fn digit(c: &KeyChord) -> Option<u8> {
+    c.key.parse::<u8>().ok().filter(|_| c.key.len() == 1)
+}
+
+/// The cap of a run of chords: one label, `1–3` for digits in a row, else the labels
+/// with a space between.
+fn cap_of(chords: &[KeyChord]) -> String {
+    let (Some(first), Some(last)) = (chords.first(), chords.last()) else {
+        return String::new();
+    };
+    let row = chords.len() > 1
+        && chords
+            .windows(2)
+            .all(|w| matches!((digit(&w[0]), digit(&w[1])), (Some(a), Some(b)) if b == a + 1));
+    if row {
+        format!("{}–{}", first.label(), last.key)
+    } else {
+        let v: Vec<String> = chords.iter().map(KeyChord::label).collect();
+        v.join(" ")
+    }
+}
+
+fn chip(chords: Vec<KeyChord>, a: &'static StageAction) -> Chip {
+    let role = if *a == act::ALL_ACTIONS {
+        ChipRole::AllActions
+    } else if *a == act::MENU {
+        ChipRole::Menu
+    } else {
+        ChipRole::Act
+    };
+    Chip {
+        cap: cap_of(&chords),
+        chords,
+        label: a.label.to_string(),
+        action: a.name,
+        role,
+        primary: false,
+        inert: false,
+    }
+}
+
+/// The chip of `chord` in `scope`. `None`: the scope does not bind the chord, or holds
+/// it back.
+pub fn chip_of(scope: Scope, chord: &KeyChord) -> Option<Chip> {
+    let a = scope.resolve(chord)?;
+    Some(chip(vec![chord.clone()], a))
+}
+
+/// The chip of the first chord of `scope` that does `a`.
+fn chip_for(scope: Scope, a: &StageAction) -> Option<Chip> {
+    let b = (scope.bindings().iter()).find(|b| b.action.is_some_and(|x| x == a))?;
+    Some(chip(vec![b.chord.clone()], b.action?))
+}
+
+/// Width of a row of chips.
+pub fn row_px(chips: &[Chip]) -> f32 {
+    let gaps = CHIP_GAP * chips.len().saturating_sub(1) as f32;
+    ROW_PAD + chips.iter().map(Chip::px).sum::<f32>() + gaps
+}
+
+/// Fit the chips of an action row into `width_px` (§4.3). `acts` are in rank order; they
+/// are dropped whole from the end until the row fits. `dot` and `menu` end the row and
+/// are never dropped, even when nothing fits. With dropped chips the `.` chip says
+/// `all actions (+n)`. Under [`SHORT_PANE_PX`] at most [`SHORT_PANE_CHIPS`] acts stay.
+pub fn fit_row(acts: Vec<Chip>, dot: Option<Chip>, menu: Option<Chip>, width_px: f32) -> ActionRow {
+    let total = acts.len();
+    let mut keep = if width_px < SHORT_PANE_PX {
+        total.min(SHORT_PANE_CHIPS)
+    } else {
+        total
+    };
+    let words = dot.as_ref().map(|d| d.label.clone()).unwrap_or_default();
+    loop {
+        let dropped = total - keep;
+        let mut chips: Vec<Chip> = acts[..keep].to_vec();
+        if let Some(mut d) = dot.clone() {
+            if dropped > 0 {
+                d.label = format!("{words} (+{dropped})");
+            }
+            chips.push(d);
+        }
+        chips.extend(menu.clone());
+        if keep == 0 || row_px(&chips) <= width_px {
+            return ActionRow { chips, dropped };
+        }
+        keep -= 1;
+    }
+}
+
+/// Whether the key of a binding of the object acts now (§2.1 key rule), and whether it
+/// is drawn inert. `None`: no chip.
+fn acts_now(
+    st: &UiState,
+    p: &Pane,
+    chord: &KeyChord,
+    a: &'static StageAction,
+    d: Option<&crate::decision::Decision>,
+    ctx: &ReduceCtx,
+) -> Option<bool> {
+    if *a == act::ANSWER_SELECT {
+        // The real answer set: a digit only when the question on the screen has it.
+        let ok = digit(chord).is_none_or(|n| d.is_some_and(|d| d.has_option(n)));
+        return ok.then_some(false);
+    }
+    if *a == act::ANSWER_ENTER {
+        return Some(p.input.selection.is_none());
+    }
+    if *a == act::NEXT_ITEM {
+        // §17 row 10: the only item was skipped; there is no next.
+        let q = &st.stage.queue;
+        let only = q.only_skipped && q.items.iter().any(|i| p.object.is_item(&i.key));
+        return (!only).then_some(false);
+    }
+    if a.first_key {
+        return Some(false);
+    }
+    let row = DotRow {
+        chord: chord.clone(),
+        action: a,
+    };
+    (dot::can_act(st, a, &p.object, ctx) && !dot::no_such_shell(st, &row, &p.object))
+        .then_some(false)
+}
+
+/// The chips of the object of pane `p` in `scope`, in rank order, before the fit.
+fn object_chips(st: &UiState, p: &Pane, scope: Scope, ctx: &ReduceCtx) -> Vec<Chip> {
+    let d = match &p.object {
+        ObjectRef::Session(id) => answer::decision(id, ctx),
+        _ => None,
+    };
+    let mut out: Vec<Chip> = Vec::new();
+    for b in scope.row_keys() {
+        let Some(a) = b.action else { continue };
+        let Some(inert) = acts_now(st, p, &b.chord, a, d.as_ref(), ctx) else {
+            continue;
+        };
+        match out.last_mut() {
+            Some(last) if last.action == a.name && last.inert == inert => {
+                last.chords.push(b.chord.clone());
+                last.cap = cap_of(&last.chords);
+            }
+            _ => {
+                let mut c = chip(vec![b.chord.clone()], a);
+                c.inert = inert;
+                out.push(c);
+            }
+        }
+    }
+    if let Some(first) = out.first_mut() {
+        first.primary = true;
+    }
+    out
+}
+
+/// The chips of a scope that is no object: the actions named, in that order.
+fn scope_chips(scope: Scope, actions: &[&StageAction]) -> Vec<Chip> {
+    (actions.iter())
+        .filter_map(|a| chip_for(scope, a))
+        .collect()
+}
+
+/// The action row of the pane in focus for what has the keyboard now.
+fn action_row(st: &UiState, p: &Pane, ctx: &ReduceCtx, width_px: f32) -> ActionRow {
+    let scope = super::scope(st, ctx);
+    let acts = match scope {
+        Scope::Object(_) | Scope::Visit(_) => {
+            let acts = object_chips(st, p, scope, ctx);
+            let dot = chip_for(scope, &act::ALL_ACTIONS);
+            let menu = chip_for(scope, &act::MENU);
+            return fit_row(acts, dot, menu, width_px);
+        }
+        Scope::Field(_) => field_chips(scope),
+        Scope::Confirm => scope_chips(scope, &[&act::CONFIRM_ACCEPT]),
+        // §9.7: exactly three caps.
+        Scope::Locked => (LOCK_CAPS.iter())
+            .filter_map(|c| chip_of(scope, &c.parse().ok()?))
+            .collect(),
+        Scope::DotList => {
+            let mut v = scope_chips(
+                scope,
+                &[&act::DOT_UP, &act::DOT_DOWN, &act::DOT_ENTER, &act::BACK],
+            );
+            // `Enter` acts only on a chosen row after `Up`, `Down` or a click (§12.3).
+            let armed = st.stage_vm.dot_armed && st.stage_vm.dot_row.is_some();
+            for c in v.iter_mut().filter(|c| c.action == act::DOT_ENTER.name) {
+                c.inert = !armed;
+            }
+            v
+        }
+        Scope::Terminal => scope_chips(scope, &[&act::LEAVE_TERMINAL]),
+        _ => vec![],
+    };
+    fit_row(acts, None, None, width_px)
+}
+
+/// The keys of an open field (§12.5): its own keys, then `Esc`.
+fn field_chips(scope: Scope) -> Vec<Chip> {
+    scope_chips(
+        scope,
+        &[
+            &act::FIELD_SEND,
+            &act::NOTE_SAVE,
+            &act::FIELD_NEWLINE,
+            &act::BACK,
+        ],
+    )
+}
+
+// ---------------------------------------------------------------------------------------
+// The pane
+// ---------------------------------------------------------------------------------------
+
+/// The look of a pane head (§6 rule 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeadTone {
+    /// A session: its mark.
+    Session,
+    /// Every other kind: raised, neutral, the kind as a boxed word.
+    Neutral,
+    /// A stuck session: the warn head and `STUCK`.
+    Warn,
+    /// A handled item: the green head and `HANDLED`.
+    Green,
+}
+
+/// The head of a pane (§4.3), left to right.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneHead {
+    /// `3 of 12` for a queue item, else the number of the pane.
+    pub position: String,
+    /// The mark of a session.
+    pub mark: Option<Mark>,
+    /// The inverse boxed word: `STUCK`, `HANDLED`, `PULL REQUEST`, `WORKFLOW RUN`,
+    /// `CONFIG CHANGE`, `NEIL`.
+    pub boxed: Option<&'static str>,
+    pub tone: HeadTone,
+    pub title: String,
+    /// The boxed `CLOUD` (§7.2): the session is not here, Neil watches it.
+    pub cloud: bool,
+    /// Short repository name; empty when unknown.
+    pub repo: String,
+    /// The label of the profile; empty when unknown.
+    pub profile: String,
+    /// The first pull request.
+    pub pr: Option<u64>,
+    /// `here because: oldest ask (2d)` ([`dot::why`] has the same words); empty for an
+    /// object that is no queue item.
+    pub because: String,
+    /// Head notes (§17 rows 6, 10, 19; §6.5 rule 3): `answered 14s ago`, `opened 10m ago
+    /// · still waits`, `cloud state 6m old`, `skipped once · nothing else waits, so it
+    /// is here again`.
+    pub notes: Vec<String>,
+}
+
+/// One option of a decision card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CardOption {
+    /// The answer key; `None`: the option is on the screen but no key answers it.
+    pub key: Option<AnswerKey>,
+    /// `y`, `n`, `2`.
+    pub cap: String,
+    /// One line, cut with " …".
+    pub label: String,
+    pub selected: bool,
+}
+
+/// The decision card of a hosted ask (§6.2). Question and options are the ones on the
+/// session's screen ([`answer::decision`]); nothing is made up.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DecisionCard {
+    /// `DECISION`, or `PERMISSION` (§6.1).
+    pub head: &'static str,
+    /// `asked 2d ago`; empty when unknown.
+    pub asked: String,
+    /// The question in lines; all of it with an option selected.
+    pub question: Vec<String>,
+    /// "Question cut at 3 lines. The full text is the end of the terminal."
+    pub question_cut: Option<String>,
+    pub options: Vec<CardOption>,
+    /// "3 more have no key. Name one in a reply."
+    pub more: Option<String>,
+    /// The status line ([`answer::card`]).
+    pub status: Card,
+    pub status_text: String,
+}
+
+/// The reason card of a stuck session (§6.1): no answer keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReasonCard {
+    pub reason: String,
+    /// The failed check and its first error lines, when the detail has them.
+    pub evidence: Vec<String>,
+    /// The item's keys: its first acts.
+    pub keys: Vec<Chip>,
+}
+
+/// The card of a handled item (§6.5 rule 3). It holds the key that was sent, never the
+/// text of the answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandledCard {
+    /// "You answered", "You replied".
+    pub head: &'static str,
+    /// `answered 14s ago`.
+    pub age: String,
+    /// `y`, `n`, `option 2`: drawn with the word `sent`.
+    pub sent: Option<String>,
+}
+
+/// The lock card (§9.7, T5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockCard {
+    /// "Keys are off. You typed `r`. Nothing was sent."
+    pub text: String,
+    /// In the place of the card's status line; else a 36 px bar over the action row.
+    pub in_card: bool,
+}
+
+/// An open text field (§12.5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldVm {
+    pub what: FieldUse,
+    /// The words of the key that opens it (`reply`, `follow up…`).
+    pub title: &'static str,
+    /// The draft.
+    pub text: String,
+    /// Byte offset of the cursor in `text`.
+    pub cursor: usize,
+    pub multiline: bool,
+    /// The commit hint: `Ctrl+Enter send`, `Enter new line`, `Esc back`.
+    pub hint: Vec<Chip>,
+}
+
+/// One row of the open `.` list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DotRowVm {
+    pub chip: Chip,
+    pub chosen: bool,
+}
+
+/// The open `.` list (§12.3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DotList {
+    pub rows: Vec<DotRowVm>,
+    /// The dim last line: why keys are missing.
+    pub note: Option<String>,
+}
+
+/// One row of Up next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpNextRow {
+    /// `ask`, `stuck`, `PR`…
+    pub tag: &'static str,
+    pub title: String,
+    pub wait: String,
+}
+
+/// The column of a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Col {
+    Main,
+    Right,
+}
+
+/// A block of the pane body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Block {
+    Decision(DecisionCard),
+    Reason(ReasonCard),
+    Handled(HandledCard),
+    /// What it did.
+    Recap(Vec<String>),
+    /// Changed files: (path, additions, deletions), the totals, and the load state.
+    Changed {
+        rows: Vec<(String, u64, u64)>,
+        total: u32,
+        add: u64,
+        del: u64,
+        load: Load,
+        /// Beside the recap (§6.1), not under it.
+        beside_recap: bool,
+    },
+    /// The last lines of the session's screen; with a question it ends with it.
+    Terminal(Vec<String>),
+    /// One page of facts.
+    Facts {
+        rows: Vec<(String, String)>,
+        page: usize,
+        pages: usize,
+    },
+    /// The next items of the queue, read only.
+    UpNext(Vec<UpNextRow>),
+}
+
+/// A block and where it is. The order of [`PaneVm::blocks`] is the priority of §4.4: the
+/// first keeps its room; later blocks of the same column yield.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Placed {
+    pub col: Col,
+    pub block: Block,
+}
+
+/// One pane: everything the `Pane` component draws.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneVm {
+    pub object: ObjectRef,
+    pub head: PaneHead,
+    /// One column (§4.1: no right column at this width).
+    pub compact: bool,
+    /// The short pane (§4.4).
+    pub short: bool,
+    pub blocks: Vec<Placed>,
+    /// The lock (§9.7). Block heads then lose their hints and options their caps.
+    pub lock: Option<LockCard>,
+    pub field: Option<FieldVm>,
+    /// The why view (`w`).
+    pub why: Option<Why>,
+    /// The open `.` list.
+    pub dot: Option<DotList>,
+    /// The words of the open confirm ([`super::confirm_text`]).
+    pub confirm: Option<String>,
+    /// Not sent / answered elsewhere (§17 rows 11 and 13); the card's status has the
+    /// words.
+    pub note: Option<CardNote>,
+    pub actions: ActionRow,
+}
+
+/// What the stage body shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StageScreen {
+    Pane(Box<PaneVm>),
+    /// No item (§17 rows 1 to 7): `Clear`, `Filtered` or `Stale`.
+    Clear(ClearVm),
+}
+
+/// What the window loaded for the session of the pane in focus, off the reducer. The
+/// caller gives the detail of that session and of no other.
+#[derive(Clone, Copy, Default)]
+pub struct PaneSrc<'a> {
+    pub detail: Option<&'a SessionDetail>,
+    pub lists: Option<&'a Lists>,
+}
+
+fn text_px(s: &str, font: f32) -> f32 {
+    s.chars().map(char_em).sum::<f32>() * font
+}
+
+/// One line, cut with " …" when it is wider than `px`.
+fn cut_line(s: &str, px: f32, font: f32) -> String {
+    if text_px(s, font) <= px {
+        return s.to_string();
+    }
+    let room = px - text_px(" …", font);
+    let (mut used, mut out) = (0.0, String::new());
+    for c in s.chars() {
+        used += char_em(c) * font;
+        if used > room {
+            break;
+        }
+        out.push(c);
+    }
+    format!("{} …", out.trim_end())
+}
+
+/// `text` wrapped at words into lines `px` wide; with `max` lines at most, the last one
+/// then ends with " …". Returns the lines and whether text was cut.
+fn wrap(text: &str, px: f32, font: f32, max: Option<usize>) -> (Vec<String>, bool) {
+    let mut lines: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for w in text.split_whitespace() {
+        if cur.is_empty() {
+            cur.push_str(w);
+        } else if text_px(&cur, font) + text_px(" ", font) + text_px(w, font) <= px {
+            cur.push(' ');
+            cur.push_str(w);
+        } else {
+            lines.push(std::mem::replace(&mut cur, w.to_string()));
+        }
+    }
+    if !cur.is_empty() {
+        lines.push(cur);
+    }
+    match max {
+        Some(n) if lines.len() > n => {
+            lines.truncate(n);
+            if let Some(last) = lines.last_mut() {
+                // Whole words go until " …" has room.
+                while text_px(last, font) + text_px(" …", font) > px && last.contains(' ') {
+                    let at = last.rfind(' ').unwrap_or(0);
+                    last.truncate(at);
+                }
+                last.push_str(" …");
+            }
+            (lines, true)
+        }
+        _ => (lines, false),
+    }
+}
+
+fn key_word(k: AnswerKey) -> String {
+    match k {
+        AnswerKey::Yes => "y".into(),
+        AnswerKey::No => "n".into(),
+        AnswerKey::Option(n) => format!("option {n}"),
+    }
+}
+
+/// The decision card of the pane in focus; `None` when it has no card state.
+#[allow(clippy::too_many_arguments)]
+fn decision_card(
+    st: &UiState,
+    p: &Pane,
+    id: &SessionId,
+    item: Option<&QueueItem>,
+    small: bool,
+    card_px: f32,
+    red: &Redactor,
+    ctx: &ReduceCtx,
+    now: i64,
+) -> Option<DecisionCard> {
+    let status = answer::card(st, ctx)?;
+    let d = answer::decision(id, ctx);
+    let sel = p.input.selection;
+    let permission = item.is_some_and(|i| i.ask == Some(AskKind::Permission))
+        || st.rail.get(id).is_some_and(|f| f.permission);
+    let asked = item
+        .map(|i| age::wait_text(i.since, now, i.wait_at_least))
+        .filter(|w| !w.is_empty())
+        .map_or_else(String::new, |w| format!("asked {w} ago"));
+    let px = (card_px - CARD_PAD).min(CARD_PROSE_MAX as f32);
+    let max = if small { 2 } else { 3 };
+    let (question, cut) = match &d {
+        Some(d) => wrap(
+            &red.redact(&d.question),
+            px,
+            QUESTION_FONT,
+            sel.is_none().then_some(max),
+        ),
+        None => (vec![], false),
+    };
+    let question_cut = cut
+        .then(|| format!("Question cut at {max} lines. The full text is the end of the terminal."));
+    let mut options = Vec::new();
+    let mut more = 0;
+    match &d {
+        // A yes/no ask: `y` and `n`, never digits.
+        Some(d) if d.options.is_empty() => {
+            for (key, cap, label) in [(AnswerKey::Yes, "y", "Yes"), (AnswerKey::No, "n", "No")] {
+                options.push(CardOption {
+                    key: Some(key),
+                    cap: cap.into(),
+                    label: label.into(),
+                    selected: sel == Some(key),
+                });
+            }
+        }
+        Some(d) => {
+            for o in &d.options {
+                if options.len() == OPTIONS_MAX {
+                    more += 1;
+                    continue;
+                }
+                // The parser's label is the row as drawn, `2. Label`.
+                let label = o.label.split_once(". ").map_or(&*o.label, |l| l.1);
+                let key = (d.has_option(o.number) && o.number <= 9)
+                    .then_some(AnswerKey::Option(o.number));
+                options.push(CardOption {
+                    key,
+                    cap: o.number.to_string(),
+                    label: cut_line(&red.redact(label), px - 40.0, OPTION_FONT),
+                    selected: key.is_some() && sel == key,
+                });
+            }
+        }
+        None => {}
+    }
+    Some(DecisionCard {
+        head: if permission { "PERMISSION" } else { "DECISION" },
+        asked,
+        question,
+        question_cut,
+        options,
+        more: (more > 0).then(|| format!("{more} more have no key. Name one in a reply.")),
+        status_text: status.text(),
+        status,
+    })
+}
+
+/// The last `n` lines of the session's screen that hold something to read, redacted.
+fn terminal_lines(id: &SessionId, n: usize, red: &Redactor, ctx: &ReduceCtx) -> Vec<String> {
+    let Some(screen) = (ctx.screen)(id) else {
+        return vec![];
+    };
+    // Redacted as one text: a secret that spans lines is only recognised whole.
+    let text = red.redact(&screen);
+    let mut v: Vec<String> = text
+        .lines()
+        .rev()
+        .filter(|l| !l.trim().is_empty())
+        .take(n)
+        .map(|l| l.trim_end().chars().take(TERMINAL_COLS).collect())
+        .collect();
+    v.reverse();
+    v
+}
+
+/// The facts of a session: the brief's facts when the detail is loaded, then the facts
+/// of the board; a name once.
+fn facts(v: &SessionView, src: &PaneSrc, hosted: bool, ctx: &ReduceCtx) -> Vec<(String, String)> {
+    let mut rows = match src.detail {
+        Some(d) => {
+            let parent = (v.parent.as_ref())
+                .and_then(|p| (ctx.view)(p))
+                .map(|p| rail::clean_title(&p.title));
+            brief::facts(v, d, parent.as_deref(), None)
+        }
+        None => vec![],
+    };
+    for r in crate::view::session_details(v, hosted) {
+        if !rows.iter().any(|x| x.0 == r.0) {
+            rows.push(r);
+        }
+    }
+    rows
+}
+
+fn facts_block(rows: Vec<(String, String)>, page: usize, per: usize) -> Option<Block> {
+    if rows.is_empty() {
+        return None;
+    }
+    let pages = rows.len().div_ceil(per);
+    let page = page.min(pages - 1);
+    Some(Block::Facts {
+        rows: rows.into_iter().skip(page * per).take(per).collect(),
+        page,
+        pages,
+    })
+}
+
+fn changed_block(l: &Lists, beside_recap: bool) -> Option<Block> {
+    if l.files.is_empty() && l.load == Load::Idle {
+        return None;
+    }
+    let (add, del) = l.add_del.unwrap_or_else(|| {
+        (
+            l.files.iter().map(|f| f.1).sum(),
+            l.files.iter().map(|f| f.2).sum(),
+        )
+    });
+    Some(Block::Changed {
+        rows: l.files.iter().take(CHANGED_ROWS).cloned().collect(),
+        total: l.files_total.unwrap_or(l.files.len() as u32),
+        add,
+        del,
+        load: l.load.clone(),
+        beside_recap,
+    })
+}
+
+fn up_next(items: &[QueueItem], at: Option<usize>, now: i64) -> Option<Block> {
+    let rows: Vec<UpNextRow> = (items.iter())
+        .skip(at.map_or(0, |i| i + 1))
+        .take(UP_NEXT_ROWS)
+        .map(|i| UpNextRow {
+            tag: kind_tag(i.kind),
+            title: i.title.clone(),
+            wait: age::wait_text(i.since, now, i.wait_at_least),
+        })
+        .collect();
+    (!rows.is_empty()).then_some(Block::UpNext(rows))
+}
+
+/// Why a stuck session is stuck, in words: the cause the board read wrote, else Neil's
+/// rule, else its state.
+fn stuck_reason(st: &UiState, id: &SessionId, v: Option<&SessionView>, item: &QueueItem) -> String {
+    if item.derived {
+        return "No event for longer than the stuck limit.".into();
+    }
+    if let Some(c) = st
+        .rail
+        .get(id)
+        .map(|f| f.cause.trim())
+        .filter(|c| !c.is_empty())
+    {
+        return c.to_string();
+    }
+    match v {
+        Some(v) if v.facts.status == "failed" => "Its process failed.".into(),
+        Some(v) => format!("It is {}.", crate::view::state_label(&v.facts.state)),
+        None => "Neil cannot read its state.".into(),
+    }
+}
+
+fn evidence(src: &PaneSrc, red: &Redactor) -> Vec<String> {
+    let Some(c) = src.detail.and_then(brief::checks) else {
+        return vec![];
+    };
+    (c.failed.iter())
+        .chain(c.lines.iter())
+        .take(EVIDENCE_LINES)
+        .map(|l| red.redact(l))
+        .collect()
+}
+
+fn handled_card(h: &super::HandledAct, now: i64) -> HandledCard {
+    let (head, word, sent) = match h.act {
+        ActKind::Answered(k) => ("You answered", "answered", Some(key_word(k))),
+        ActKind::Replied => ("You replied", "replied", None),
+        ActKind::Opened => ("You opened it", "opened", None),
+        ActKind::Snoozed => ("You snoozed it", "snoozed", None),
+        ActKind::Pinned => ("You pinned it", "pinned", None),
+        ActKind::Muted => ("You muted it", "muted", None),
+        ActKind::Archived => ("You archived it", "archived", None),
+        ActKind::Noted => ("You wrote a note", "noted", None),
+    };
+    HandledCard {
+        head,
+        age: format!("{word} {} ago", age::age_text(h.at.max(1), now)),
+        sent,
+    }
+}
+
+/// The words of the action that opens a field.
+fn field_title(u: FieldUse) -> &'static str {
+    match u {
+        FieldUse::Reply => act::REPLY.label,
+        FieldUse::FollowUp => act::FOLLOW_UP.label,
+        FieldUse::Result => act::RESULT.label,
+        FieldUse::StartSession => act::START_SESSION_ON.label,
+        FieldUse::BrowserCheck => act::BROWSER_CHECK.label,
+        FieldUse::Note => act::NOTE.label,
+    }
+}
+
+fn boxed_word(o: &ObjectRef) -> Option<&'static str> {
+    match o {
+        ObjectRef::Pr(_) => Some("PULL REQUEST"),
+        ObjectRef::Run(_) => Some("WORKFLOW RUN"),
+        ObjectRef::ConfigChange(_) => Some("CONFIG CHANGE"),
+        ObjectRef::NeilItem(_) => Some("NEIL"),
+        ObjectRef::Session(_) | ObjectRef::Lens(_) => None,
+    }
+}
+
+fn head(
+    st: &UiState,
+    p: &Pane,
+    v: Option<&SessionView>,
+    at: Option<usize>,
+    watched: bool,
+    now: i64,
+) -> PaneHead {
+    let items = &st.stage.queue.items;
+    let item = at.map(|i| &items[i]);
+    let mut notes = Vec::new();
+    let mut boxed = boxed_word(&p.object);
+    let mut tone = if boxed.is_some() {
+        HeadTone::Neutral
+    } else {
+        HeadTone::Session
+    };
+    let mut mark = None;
+    if let ObjectRef::Session(id) = &p.object {
+        mark = (st.rail.get(id).map(|f| f.mark)).or(item.map(|i| match i.kind {
+            ItemKind::Stuck => Mark::Stuck,
+            _ => Mark::Blocked,
+        }));
+        if item.is_some_and(|i| i.kind == ItemKind::Stuck) {
+            (boxed, tone) = (Some("STUCK"), HeadTone::Warn);
+        }
+        notes.extend(handoff::head_note(st, id));
+        let cloud = st.source_as_of.cloud;
+        if watched && let Some(t) = cloud.filter(|t| now - t > STALE_SECS) {
+            notes.push(format!("cloud state {} old", age::age_text(t, now)));
+        }
+    }
+    if let Some(h) = &p.handled {
+        (boxed, tone) = (Some("HANDLED"), HeadTone::Green);
+        notes.insert(0, handled_card(h, now).age);
+    }
+    if st.stage.queue.only_skipped && item.is_some() {
+        notes.push("skipped once · nothing else waits, so it is here again".into());
+    }
+    let title = match (v, item) {
+        (Some(v), _) => rail::clean_title(&v.title),
+        (None, Some(i)) => i.title.clone(),
+        (None, None) => match &p.object {
+            ObjectRef::Session(id) => id.to_string(),
+            ObjectRef::Pr(s)
+            | ObjectRef::Run(s)
+            | ObjectRef::ConfigChange(s)
+            | ObjectRef::NeilItem(s) => s.clone(),
+            ObjectRef::Lens(_) => String::new(),
+        },
+    };
+    let repo = (v
+        .and_then(|v| v.facts.repo.as_deref())
+        .map(rail::short_repo))
+    .map(str::to_string)
+    .or(item.map(|i| i.repo.clone()))
+    .unwrap_or_default();
+    let profile = (v.map(|v| v.profile.as_str()))
+        .or(item.map(|i| i.profile.as_str()))
+        .filter(|p| !p.is_empty())
+        .map_or_else(String::new, |p| crate::profiles::label_of(st, p));
+    PaneHead {
+        position: match at {
+            Some(i) => format!("{} of {}", i + 1, items.len()),
+            None => (st.stage_vm.focus + 1).to_string(),
+        },
+        mark,
+        boxed,
+        tone,
+        title,
+        cloud: watched,
+        repo,
+        profile,
+        pr: v.and_then(|v| v.prs.first()).map(|p| p.number),
+        because: item.map_or_else(String::new, |i| dot::head(i, items, now)),
+        notes,
+    }
+}
+
+/// The pane in focus as a view-model. `None`: no pane, or a lens (phase 10).
+fn pane_vm(
+    st: &UiState,
+    ctx: &ReduceCtx,
+    src: &PaneSrc,
+    width_px: f32,
+    now: i64,
+) -> Option<PaneVm> {
+    let p = st.stage_vm.pane()?;
+    if matches!(p.object, ObjectRef::Lens(_)) {
+        return None;
+    }
+    let class = StageClass::of(width_px);
+    let right = class.right_col().filter(|_| p.facts);
+    let compact = right.is_none();
+    let short = width_px < SHORT_PANE_PX;
+    let small = compact || short;
+    let items = &st.stage.queue.items;
+    let at = items.iter().position(|i| p.object.is_item(&i.key));
+    let item = at.map(|i| &items[i]);
+    let locked = p.input.locked.as_ref();
+    let mut blocks: Vec<Placed> = Vec::new();
+    let mut put = |col: Col, b: Option<Block>| blocks.extend(b.map(|block| Placed { col, block }));
+    let side = if compact { Col::Main } else { Col::Right };
+    let mut view = None;
+    let mut has_card = false;
+    if let ObjectRef::Session(id) = &p.object {
+        view = (ctx.view)(id);
+        let v = view.as_ref();
+        let hosted = v.is_some_and(|v| reach::reach(v, false).hosted());
+        let red = Redactor::default();
+        let card_px = right.map_or(width_px, |w| w as f32);
+        // The card: handled, else the decision, else the reason of a stuck session.
+        let card = if let Some(h) = &p.handled {
+            Some(Block::Handled(handled_card(h, now)))
+        } else if let Some(c) = decision_card(st, p, id, item, small, card_px, &red, ctx, now) {
+            has_card = true;
+            Some(Block::Decision(c))
+        } else {
+            item.filter(|i| i.kind == ItemKind::Stuck).map(|i| {
+                let scope = super::pane_scope(st, p, ctx);
+                let mut keys = object_chips(st, p, scope, ctx);
+                keys.truncate(3);
+                Block::Reason(ReasonCard {
+                    reason: stuck_reason(st, id, v, i),
+                    evidence: evidence(src, &red),
+                    keys,
+                })
+            })
+        };
+        let lines = if short {
+            TERMINAL_LINES_SHORT
+        } else {
+            TERMINAL_LINES
+        };
+        let term = Some(terminal_lines(id, lines, &red, ctx))
+            .filter(|l| !l.is_empty())
+            .map(Block::Terminal);
+        let recap = (src.lists.map(|l| l.recap.clone()).filter(|r| !r.is_empty()))
+            .or_else(|| src.detail.map(|d| brief::recap_of(&d.events)))
+            .filter(|r| !r.is_empty())
+            .map(|r| Block::Recap(r.into_iter().take(RECAP_LINES).collect()));
+        let main_px = width_px - right.unwrap_or(0) as f32;
+        let beside = !compact && recap.is_some() && main_px >= CHANGED_BESIDE_PX;
+        let changed = src.lists.and_then(|l| changed_block(l, beside));
+        let per = if small {
+            FACTS_ROWS_COMPACT
+        } else {
+            FACTS_ROWS
+        };
+        let fact_rows = v.map(|v| facts(v, src, hosted, ctx)).unwrap_or_default();
+        let facts = facts_block(fact_rows, p.facts_page, per);
+        let next = up_next(items, at, now).filter(|_| p.handled.is_none());
+        if short {
+            // §4.4: three terminal lines, then the card at full width.
+            put(Col::Main, term);
+            put(Col::Main, card);
+            put(Col::Main, facts);
+            put(Col::Main, recap);
+            put(Col::Main, changed);
+            put(Col::Main, next);
+        } else if compact {
+            // §4.4: card · terminal lines · facts row · recap.
+            put(Col::Main, card);
+            put(Col::Main, term);
+            put(Col::Main, facts);
+            put(Col::Main, recap);
+            put(Col::Main, changed);
+            put(Col::Main, next);
+        } else {
+            // §4.4, right column: decision card · Facts · Changed · Up next. The main
+            // column (§6.1): the recap, Changed beside it, the terminal lines.
+            put(side, card);
+            put(Col::Main, recap);
+            put(Col::Main, term);
+            put(side, facts);
+            put(if beside { Col::Main } else { side }, changed);
+            put(side, next);
+        }
+    } else {
+        put(side, up_next(items, at, now));
+    }
+    let v = view.as_ref();
+    let watched = v.is_some_and(|v| reach::reach(v, false).watched());
+    let lock = locked.map(|keys| {
+        let typed = keys.first().map_or_else(String::new, KeyChord::label);
+        LockCard {
+            text: format!("Keys are off. You typed `{typed}`. Nothing was sent."),
+            in_card: has_card,
+        }
+    });
+    let field = p.input.field.as_ref().map(|f| FieldVm {
+        what: f.what,
+        title: field_title(f.what),
+        text: f.buf.text.clone(),
+        cursor: f.buf.cursor,
+        multiline: f.buf.multiline,
+        hint: field_chips(Scope::Field(f.what.kind())),
+    });
+    let dot = (st.stage_vm.layer == Some(Layer::DotList)).then(|| DotList {
+        rows: (super::dot_rows(st, ctx).into_iter().enumerate())
+            .map(|(i, r)| DotRowVm {
+                chip: chip(vec![r.chord], r.action),
+                chosen: st.stage_vm.dot_row == Some(i),
+            })
+            .collect(),
+        note: dot::note(st, ctx),
+    });
+    Some(PaneVm {
+        object: p.object.clone(),
+        head: head(st, p, v, at, watched, now),
+        compact,
+        short,
+        blocks,
+        lock,
+        field,
+        why: dot::why(st, ctx),
+        dot,
+        confirm: super::confirm_text(st, ctx),
+        note: p.input.note,
+        actions: action_row(st, p, ctx, width_px),
+    })
+}
+
+/// [`screen`] with what the window loaded for the session of the pane in focus (recap,
+/// Changed, the check evidence).
+pub fn screen_with(
+    st: &UiState,
+    ctx: &ReduceCtx,
+    src: &PaneSrc,
+    width_px: f32,
+    now: i64,
+) -> Option<StageScreen> {
+    if st.stage_vm.pane().is_some() {
+        return pane_vm(st, ctx, src, width_px, now).map(|vm| StageScreen::Pane(Box::new(vm)));
+    }
+    clear::clear_vm(st, now).map(StageScreen::Clear)
+}
+
+/// What the stage body shows: the pane in focus, or the stage without an item (§17 rows
+/// 1 to 7). `None`: a lens has the pane (phase 10), or the queue has items and none is
+/// on the stage yet. `width_px` is the width of the pane (logical px at 100 % zoom);
+/// `now` is the age clock (`UiState::stage_clock`), so a text changes with the clock's
+/// step and never per frame. The caller runs it when the state changed.
+pub fn screen(st: &UiState, ctx: &ReduceCtx, width_px: f32, now: i64) -> Option<StageScreen> {
+    screen_with(st, ctx, &PaneSrc::default(), width_px, now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stage::{
+        Field, HandledAct, StageKind,
+        queue::{self, ItemKey},
+        reach::SourceAsOf,
+    };
+    use neil_core::{Light, config::Config};
+    use neil_rules::SessionFacts;
+    use std::sync::OnceLock;
+
+    const NOW: i64 = 2_000_000_000;
+    const YES_NO: &str = "Drop the legacy token table? (y/n)\n";
+    const NUMBERED: &str = "Which palette?\n❯ 1. Reuse the theme colours\n  2. Dedicated chart palette, 8 hues\n  3. Greys only\n";
+
+    fn cfg() -> &'static Config {
+        static C: OnceLock<Config> = OnceLock::new();
+        C.get_or_init(|| {
+            neil_core::config::load_str(include_str!("../../../../examples/neil.toml")).unwrap()
+        })
+    }
+
+    fn view(id: &str, light: Light, state: &str, age: i64) -> SessionView {
+        SessionView {
+            facts: SessionFacts {
+                id: id.parse().unwrap(),
+                repo: Some("acme/api".into()),
+                status: "running".into(),
+                state: state.into(),
+                light,
+                age_secs: 125,
+                unread: 0,
+                context: None,
+            },
+            parent: None,
+            title: format!("title of {id}"),
+            overlay: Default::default(),
+            prs: vec![],
+            archived: false,
+            attention: vec![],
+            profile: "default".into(),
+            cloud_session_id: None,
+            location: Default::default(),
+            agent: Default::default(),
+            discovered: false,
+            subagents: vec![],
+            branch: Some("fix/tokens".into()),
+            status_child: false,
+            last_change: NOW - age,
+            last_seen: None,
+            work_dir: None,
+        }
+    }
+
+    struct World {
+        st: UiState,
+        views: Vec<SessionView>,
+        screens: Vec<(SessionId, String)>,
+    }
+
+    impl World {
+        /// Hosted sessions that ask, the oldest first; each with its screen.
+        fn asks(screens: &[&str]) -> World {
+            let ids = ["a", "b", "c", "d"];
+            let views: Vec<SessionView> = (screens.iter().enumerate())
+                .map(|(i, _)| view(ids[i], Light::Red, "needs_me", 5000 - 1000 * i as i64))
+                .collect();
+            let screens = (views.iter().zip(screens))
+                .map(|(v, s)| (v.facts.id.clone(), s.to_string()))
+                .collect();
+            World::of(views, screens)
+        }
+
+        fn of(views: Vec<SessionView>, screens: Vec<(SessionId, String)>) -> World {
+            let mut st = UiState {
+                source_as_of: SourceAsOf {
+                    cloud: Some(NOW),
+                    github: Some(NOW),
+                },
+                stage_clock: NOW,
+                ..Default::default()
+            };
+            queue::refresh(&mut st, &views, NOW);
+            let mut w = World { st, views, screens };
+            let first = w.st.stage.queue.items.first();
+            if let Some(ObjectRef::Session(id)) = first.and_then(|i| ObjectRef::of_item(&i.key)) {
+                w.show(&id);
+            }
+            w
+        }
+
+        fn show(&mut self, id: &SessionId) {
+            let pane = Pane::new(ObjectRef::Session(id.clone()), StageKind::Triage);
+            self.st.stage_vm.panes = vec![pane];
+            self.st.stage_vm.focus = 0;
+        }
+
+        fn id(&self, i: usize) -> SessionId {
+            self.views[i].facts.id.clone()
+        }
+
+        fn pane(&mut self) -> &mut Pane {
+            &mut self.st.stage_vm.panes[0]
+        }
+
+        fn with<R>(&self, f: impl FnOnce(&UiState, &ReduceCtx) -> R) -> R {
+            let screen = |id: &SessionId| {
+                (self.screens.iter())
+                    .find(|s| &s.0 == id)
+                    .map(|s| s.1.clone())
+            };
+            let ctx = ReduceCtx {
+                cfg: cfg(),
+                guard: &|_| None,
+                has_decision: &|id| {
+                    screen(id)
+                        .and_then(|s| crate::decision::extract(&s))
+                        .is_some_and(|d| d.pending)
+                },
+                view: &|id| self.views.iter().find(|v| &v.facts.id == id).cloned(),
+                screen: &screen,
+                now: NOW,
+            };
+            f(&self.st, &ctx)
+        }
+
+        fn vm_at(&self, width: f32) -> PaneVm {
+            match self.with(|st, ctx| screen(st, ctx, width, NOW)) {
+                Some(StageScreen::Pane(p)) => *p,
+                other => panic!("no pane: {other:?}"),
+            }
+        }
+
+        fn vm(&self) -> PaneVm {
+            self.vm_at(10_000.0)
+        }
+    }
+
+    fn names(r: &ActionRow) -> Vec<&'static str> {
+        r.chips.iter().map(|c| c.action).collect()
+    }
+
+    fn caps(r: &ActionRow) -> Vec<&str> {
+        r.chips.iter().map(|c| c.cap.as_str()).collect()
+    }
+
+    fn decision_of(vm: &PaneVm) -> &DecisionCard {
+        (vm.blocks.iter())
+            .find_map(|b| match &b.block {
+                Block::Decision(d) => Some(d),
+                _ => None,
+            })
+            .expect("a decision card")
+    }
+
+    #[test]
+    fn chip_order_of_a_yes_no_ask() {
+        let w = World::asks(&[YES_NO]);
+        let vm = w.vm();
+        let n = names(&vm.actions);
+        // §6.1: y n · Enter send · i reply · Down next · snooze · pin · mute · session
+        // keys · `.` · `,`.
+        let want = [
+            "answer_select",
+            "answer_enter",
+            "reply",
+            "next_item",
+            "snooze",
+            "pin",
+            "mute",
+        ];
+        assert_eq!(&n[..want.len()], want, "{n:?}");
+        assert_eq!(&n[n.len() - 2..], ["all_actions", "menu"]);
+        assert!(n.iter().position(|a| *a == "terminal_view") > Some(6));
+        let c = &vm.actions.chips;
+        assert_eq!((c[0].cap.as_str(), c[0].label.as_str()), ("y n", "select"));
+        assert!(c[0].primary && c.iter().filter(|c| c.primary).count() == 1);
+        // Nothing selected: `Enter send` is there and inert; nothing else is.
+        assert!(c[1].inert && c.iter().filter(|c| c.inert).count() == 1);
+        assert_eq!(vm.actions.dropped, 0);
+        // Words and chords are the registry's.
+        let scope = w.with(crate::stage::scope);
+        for chip in c {
+            for chord in &chip.chords {
+                let a = scope.resolve(chord).expect("the key acts in the scope");
+                assert_eq!((a.name, a.label), (chip.action, chip.label.as_str()));
+            }
+        }
+    }
+
+    #[test]
+    fn a_selection_arms_enter() {
+        let mut w = World::asks(&[YES_NO]);
+        w.pane().input.selection = Some(AnswerKey::Yes);
+        let vm = w.vm();
+        assert!(vm.actions.chips.iter().all(|c| !c.inert));
+        let d = decision_of(&vm);
+        assert!(d.options[0].selected && !d.options[1].selected);
+        assert!(matches!(d.status, Card::WillSend { .. }));
+    }
+
+    #[test]
+    fn drop_math() {
+        let w = World::asks(&[YES_NO]);
+        let full = w.vm().actions;
+        let acts = full.chips.len() - 2;
+        let mut last = 0;
+        for width in [1400.0, 1000.0, 700.0, 560.0] {
+            let row = w.vm_at(width).actions;
+            let kept = row.chips.len() - 2;
+            assert_eq!(kept + row.dropped, acts, "at {width}");
+            assert!(row.dropped > 0 && row.dropped >= last, "at {width}");
+            last = row.dropped;
+            assert!(row_px(&row.chips) <= width, "at {width}");
+            // Whole chips go from the end of the rank order.
+            assert_eq!(row.chips[..kept], full.chips[..kept]);
+            let dot = &row.chips[kept];
+            assert_eq!(dot.role, ChipRole::AllActions);
+            assert_eq!(dot.label, format!("all actions (+{})", row.dropped));
+            assert_eq!(row.chips[kept + 1].role, ChipRole::Menu);
+        }
+        // The short pane: five chips and `all actions (+n)`.
+        let short = w.vm_at(559.0).actions;
+        assert!(short.chips.len() <= SHORT_PANE_CHIPS + 2);
+    }
+
+    #[test]
+    fn dot_and_menu_are_never_dropped() {
+        let w = World::asks(&[YES_NO]);
+        let acts = w.vm().actions.chips.len() - 2;
+        for width in [0.0, 40.0, 120.0] {
+            let row = w.vm_at(width).actions;
+            assert_eq!(caps(&row), [".", ","], "at {width}");
+            assert_eq!(row.dropped, acts);
+            assert_eq!(row.chips[0].label, format!("all actions (+{acts})"));
+        }
+        // Synthetic: no `.` in the scope, the count is still kept.
+        let c = chip_of(Scope::Normal, &"ctrl+k".parse().unwrap()).unwrap();
+        let row = fit_row(vec![c.clone(), c.clone()], None, None, 10.0);
+        assert_eq!((row.chips.len(), row.dropped), (0, 2));
+        let row = fit_row(vec![c.clone(), c], None, None, 10_000.0);
+        assert_eq!((row.chips.len(), row.dropped), (2, 0));
+    }
+
+    #[test]
+    fn card_options_are_the_real_answer_set() {
+        let w = World::asks(&[NUMBERED, YES_NO]);
+        let d = w.with(|_, ctx| answer::decision(&w.id(0), ctx)).unwrap();
+        assert!(d.anchored && d.options.len() == 3);
+        let vm = w.vm();
+        let card = decision_of(&vm);
+        assert_eq!(card.head, "DECISION");
+        assert_eq!(card.question, ["Which palette?"]);
+        let got: Vec<(Option<AnswerKey>, String)> = (card.options.iter())
+            .map(|o| (o.key, format!("{}. {}", o.cap, o.label)))
+            .collect();
+        let want: Vec<(Option<AnswerKey>, String)> = (d.options.iter())
+            .map(|o| (Some(AnswerKey::Option(o.number)), o.label.clone()))
+            .collect();
+        assert_eq!(got, want);
+        assert_eq!(card.status, Card::Nothing);
+        assert!(card.more.is_none() && card.question_cut.is_none());
+        // Digits for the options there are, and no `y` `n`.
+        let c = &vm.actions.chips[0];
+        assert_eq!((c.cap.as_str(), c.chords.len()), ("1–3", 3));
+        assert!(caps(&vm.actions).iter().all(|c| !c.contains('y')));
+        // A yes/no ask: `y` `n`, never digits.
+        let mut w = w;
+        let b = w.id(1);
+        w.show(&b);
+        let vm = w.vm();
+        let caps: Vec<&str> = (decision_of(&vm).options.iter())
+            .map(|o| o.cap.as_str())
+            .collect();
+        assert_eq!(caps, ["y", "n"]);
+    }
+
+    #[test]
+    fn a_long_question_is_cut_at_three_lines() {
+        let long = "Should the migration drop the legacy token table now ".repeat(12);
+        let w = World::asks(&[&format!("{long}? (y/n)\n")]);
+        let vm = w.vm();
+        let d = decision_of(&vm);
+        assert_eq!(d.question.len(), 3);
+        assert!(d.question[2].ends_with(" …"));
+        assert!(d.question_cut.as_deref().unwrap().contains("3 lines"));
+        // Compact: two lines. With a selection: all of it.
+        assert_eq!(decision_of(&w.vm_at(800.0)).question.len(), 2);
+        let mut w = w;
+        w.pane().input.selection = Some(AnswerKey::No);
+        let vm = w.vm();
+        let d = decision_of(&vm);
+        assert!(d.question.len() > 3 && d.question_cut.is_none());
+    }
+
+    #[test]
+    fn the_lock_draws_three_caps() {
+        let mut w = World::asks(&[YES_NO]);
+        w.pane().input.locked = Some(vec![KeyChord::plain("r")]);
+        let vm = w.vm();
+        assert_eq!(caps(&vm.actions), ["Esc", "Ctrl+Z", "Ctrl+Shift+Space"]);
+        let lock = vm.lock.unwrap();
+        assert!(lock.in_card);
+        assert_eq!(lock.text, "Keys are off. You typed `r`. Nothing was sent.");
+    }
+
+    #[test]
+    fn a_field_has_its_own_keys() {
+        let mut w = World::asks(&[YES_NO]);
+        let mut buf = crate::lineedit::LineEdit::new(true);
+        buf.set_text("use the new table");
+        w.pane().input.field = Some(Field {
+            what: FieldUse::Reply,
+            buf,
+        });
+        let vm = w.vm();
+        assert_eq!(
+            names(&vm.actions),
+            ["field_send", "field_newline", "back"],
+            "no answer key, no `.`, no `,`"
+        );
+        assert_eq!(caps(&vm.actions), ["Ctrl+Enter", "Enter", "Esc"]);
+        let f = vm.field.unwrap();
+        assert_eq!((f.title, f.text.as_str()), ("reply", "use the new table"));
+        assert_eq!(f.hint, vm.actions.chips);
+        // The note is saved by `Enter`.
+        w.pane().input.field.as_mut().unwrap().what = FieldUse::Note;
+        assert_eq!(names(&w.vm().actions), ["note_save", "back"]);
+    }
+
+    #[test]
+    fn a_confirm_and_the_dot_list() {
+        let mut w = World::asks(&[YES_NO]);
+        w.pane().input.confirm = Some(crate::stage::Confirm::Archive);
+        let vm = w.vm();
+        assert_eq!(names(&vm.actions), ["confirm_accept"]);
+        assert!(vm.confirm.unwrap().starts_with("Archive title of a"));
+        w.pane().input.confirm = None;
+        w.st.stage_vm.layer = Some(Layer::DotList);
+        w.st.stage_vm.dot_row = Some(1);
+        let vm = w.vm();
+        let dot = vm.dot.unwrap();
+        assert!(dot.rows.len() > 3 && dot.rows[1].chosen);
+        assert_eq!(dot.rows.iter().filter(|r| r.chosen).count(), 1);
+        // No answer key and no `Enter send` in the list.
+        assert!(
+            dot.rows
+                .iter()
+                .all(|r| !r.chip.action.starts_with("answer"))
+        );
+        let n = names(&vm.actions);
+        assert_eq!(n, ["dot_up", "dot_down", "dot_enter", "back"]);
+        assert!(vm.actions.chips[2].inert, "not armed");
+    }
+
+    #[test]
+    fn the_handled_state_holds_no_answer_text() {
+        let mut w = World::asks(&[NUMBERED]);
+        let id = w.id(0);
+        // The answer left: the screen moved on.
+        w.screens[0].1 = "working on it\n".into();
+        w.pane().handled = Some(HandledAct {
+            key: ItemKey::new(ItemKind::Ask, id.as_str()),
+            act: ActKind::Answered(AnswerKey::Option(2)),
+            at: NOW - 14,
+        });
+        let vm = w.vm();
+        assert_eq!(
+            (vm.head.boxed, vm.head.tone),
+            (Some("HANDLED"), HeadTone::Green)
+        );
+        assert_eq!(vm.head.notes[0], "answered 14s ago");
+        let card = (vm.blocks.iter())
+            .find_map(|b| match &b.block {
+                Block::Handled(h) => Some(h),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(card.head, "You answered");
+        assert_eq!(card.sent.as_deref(), Some("option 2"));
+        assert!(
+            !vm.blocks
+                .iter()
+                .any(|b| matches!(b.block, Block::Decision(_)))
+        );
+        let all = format!("{vm:?}");
+        assert!(
+            !all.contains("Dedicated") && !all.contains("palette"),
+            "{all}"
+        );
+        // §6.5 rule 3: `i` `t` `Down`; answer keys are off.
+        let n = names(&vm.actions);
+        assert_eq!(
+            n,
+            ["reply", "terminal_view", "next_item", "all_actions", "menu"]
+        );
+    }
+
+    #[test]
+    fn another_item_of_the_same_kind_is_another_vm() {
+        let mut w = World::asks(&[YES_NO, YES_NO]);
+        let a = w.vm();
+        let again = w.vm();
+        assert_eq!(a, again, "the same state gives the same value");
+        let b = w.id(1);
+        w.show(&b);
+        let b = w.vm();
+        assert_ne!(a, b);
+        assert_ne!(a.object, b.object);
+        assert_ne!(a.head, b.head);
+        assert_eq!(a.actions, b.actions, "one chip list per kind and state");
+        assert_eq!(a.head.position, "1 of 2");
+        assert_eq!(b.head.position, "2 of 2");
+        assert!(a.head.because.starts_with("here because: oldest ask"));
+        assert!(b.head.because.starts_with("here because: ask, waited"));
+        assert_eq!((a.head.repo.as_str(), a.head.cloud), ("api", false));
+    }
+
+    #[test]
+    fn rows_are_bounded() {
+        let mut long: String = (0..80).map(|i| format!("line {i}\n")).collect();
+        long.push_str(YES_NO);
+        let mut w = World::asks(&[&long, YES_NO, YES_NO, YES_NO]);
+        let term = |vm: &PaneVm| {
+            (vm.blocks.iter())
+                .find_map(|b| match &b.block {
+                    Block::Terminal(l) => Some(l.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let vm = w.vm();
+        let lines = term(&vm);
+        assert_eq!(lines.len(), TERMINAL_LINES);
+        assert_eq!(
+            lines.last().unwrap(),
+            YES_NO.trim_end(),
+            "ends with the question"
+        );
+        const { assert!(TERMINAL_LINES >= TERMINAL_LINES_MIN) };
+        assert_eq!(term(&w.vm_at(500.0)).len(), TERMINAL_LINES_SHORT);
+        let facts = |vm: &PaneVm| {
+            (vm.blocks.iter())
+                .find_map(|b| match &b.block {
+                    Block::Facts { rows, page, pages } => Some((rows.len(), *page, *pages)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (rows, page, pages) = facts(&vm);
+        assert!(rows <= FACTS_ROWS && page == 0 && pages >= 2);
+        // `]` pages; a page beyond the last is the last.
+        w.pane().facts_page = 99;
+        let (rows, page, pages2) = facts(&w.vm());
+        assert!((1..=FACTS_ROWS).contains(&rows) && page == pages - 1 && pages2 == pages);
+        assert!(facts(&w.vm_at(800.0)).0 <= FACTS_ROWS_COMPACT);
+        let next = (vm.blocks.iter())
+            .find_map(|b| match &b.block {
+                Block::UpNext(r) => Some(r.len()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(next, UP_NEXT_ROWS);
+        // §4.4: the card is first; compact puts all in one column.
+        assert!(matches!(vm.blocks[0].block, Block::Decision(_)));
+        assert_eq!(vm.blocks[0].col, Col::Right);
+        let compact = w.vm_at(800.0);
+        assert!(compact.compact && compact.blocks.iter().all(|b| b.col == Col::Main));
+        assert!(matches!(compact.blocks[0].block, Block::Decision(_)));
+        assert!(matches!(compact.blocks[1].block, Block::Terminal(_)));
+    }
+
+    #[test]
+    fn a_stuck_session_has_a_reason_card_and_no_answer_key() {
+        let v = view("s", Light::Yellow, "stalled", 4000);
+        let id = v.facts.id.clone();
+        let w = World::of(vec![v], vec![(id, "error: test failed\n".into())]);
+        let vm = w.vm();
+        assert_eq!(
+            (vm.head.boxed, vm.head.tone),
+            (Some("STUCK"), HeadTone::Warn)
+        );
+        assert_eq!(vm.head.mark, Some(Mark::Stuck));
+        let card = (vm.blocks.iter())
+            .find_map(|b| match &b.block {
+                Block::Reason(r) => Some(r),
+                _ => None,
+            })
+            .unwrap();
+        assert!(!card.reason.is_empty());
+        assert_eq!(card.keys[0].action, "terminal_view");
+        let n = names(&vm.actions);
+        assert!(!n.iter().any(|a| a.starts_with("answer")), "{n:?}");
+        assert!(n.contains(&"next_item"));
+        assert!(vm.lock.is_none());
+    }
+
+    #[test]
+    fn the_only_item_skipped_has_no_down_chip() {
+        let mut w = World::asks(&[YES_NO]);
+        let key = w.st.stage.queue.items[0].key.clone();
+        w.st.stage.skipped = vec![key];
+        let views = w.views.clone();
+        queue::refresh(&mut w.st, &views, NOW);
+        assert!(w.st.stage.queue.only_skipped);
+        let vm = w.vm();
+        assert!(!names(&vm.actions).contains(&"next_item"));
+        assert!(names(&vm.actions).contains(&"snooze"));
+        assert!(vm.head.notes.iter().any(|n| n.starts_with("skipped once")));
+    }
+
+    #[test]
+    fn card_notes_are_on_the_card() {
+        let mut w = World::asks(&[YES_NO]);
+        w.pane().input.note = Some(CardNote::NotSent);
+        let vm = w.vm();
+        assert_eq!(vm.note, Some(CardNote::NotSent));
+        assert_eq!(decision_of(&vm).status, Card::NotSent);
+        assert!(decision_of(&vm).status_text.starts_with("Not sent"));
+        // Answered elsewhere: no question is left, the card still says so.
+        w.screens[0].1 = "working\n".into();
+        w.pane().input.note = Some(CardNote::AnsweredElsewhere);
+        let vm = w.vm();
+        let d = decision_of(&vm);
+        assert_eq!(d.status, Card::AnsweredElsewhere);
+        assert!(d.options.is_empty() && d.question.is_empty());
+        assert!(!names(&vm.actions).contains(&"answer_select"));
+    }
+
+    #[test]
+    fn the_stage_without_an_item_is_clear() {
+        let w = World::of(vec![view("m", Light::Green, "working", 10)], vec![]);
+        let Some(StageScreen::Clear(c)) = w.with(|st, ctx| screen(st, ctx, 1400.0, NOW)) else {
+            panic!("not clear");
+        };
+        assert_eq!(c.text, "Nothing needs you.");
+        assert!(c.digest.is_empty());
+        assert_eq!(c.moving_rows.len(), 1);
+        assert_eq!(c.moving_rows[0].1, 1);
+        let start: Vec<(&str, &str)> = (c.start.iter())
+            .map(|c| (c.cap.as_str(), c.action))
+            .collect();
+        assert_eq!(start, [("Ctrl+K", "new_session")]);
+        assert_eq!(c.start[0].label, act::NEW_SESSION.label);
+    }
+}

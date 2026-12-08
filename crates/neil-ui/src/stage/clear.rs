@@ -9,7 +9,12 @@
 //! Task 6.1 wrote the types and the tests (`no_false_all_clear`); [`clear_vm`] is task 6.5.
 use crate::{
     model::UiState,
-    stage::{age::age_text, line::STALE_SECS},
+    stage::{
+        age::age_text,
+        keys::Scope,
+        line::{FleetKind, STALE_SECS},
+        pane::{self, Chip},
+    },
 };
 use neil_core::sync_status::Tone as SourceTone;
 
@@ -82,6 +87,17 @@ pub struct ClearVm {
     pub answer_keys_off: bool,
     /// Sessions moving now (the chip of row 1).
     pub moving: usize,
+    /// Row 1, "the digest": what changed since the person last saw the stage. Reading:
+    /// Neil keeps no record of that yet (`StageData::clear_seen` is a flag, no list), so
+    /// this is always empty and the block is not drawn.
+    pub digest: Vec<String>,
+    /// Row 1, "what is moving now": the fleet by state, from the counts of the queue
+    /// (moving, review, quiet; no zero row). Reading: the queue keeps counts and no row a
+    /// session, and nothing here scans the fleet, so a row is a state and its number.
+    pub moving_rows: Vec<(FleetKind, usize)>,
+    /// The start chips: the keys of [`Self::keys`] that act on the stage without an item
+    /// (`Scope::Normal`), with the words of the registry.
+    pub start: Vec<Chip>,
 }
 
 /// The state of the stage when the queue has no item for it; `None` while the queue has
@@ -128,6 +144,18 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
         keys: keys.to_vec(),
         answer_keys_off: false,
         moving,
+        digest: vec![],
+        moving_rows: [
+            (FleetKind::Moving, q.all.moving),
+            (FleetKind::Review, q.all.review),
+            (FleetKind::Quiet, q.all.quiet),
+        ]
+        .into_iter()
+        .filter(|r| r.1 > 0)
+        .collect(),
+        start: (keys.iter())
+            .filter_map(|k| pane::chip_of(Scope::Normal, &k.parse().ok()?))
+            .collect(),
     };
     // Row 4.
     if !cloud_ok && !github_ok {

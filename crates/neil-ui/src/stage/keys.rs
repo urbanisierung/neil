@@ -1298,6 +1298,31 @@ impl Scope {
         out
     }
 
+    /// [`Self::object_keys`] in the order of the action row (§4.3, §6.1), the rank of a
+    /// chip: the keys of the object's own state (its first table), `Down` and the keys
+    /// of any queue item, then the keys of the tables it shares (a hosted ask: the keys
+    /// of every hosted session). The same bindings as [`Self::object_keys`].
+    pub fn row_keys(self) -> Vec<&'static Binding> {
+        let Some(k) = self.object_kind() else {
+            return vec![];
+        };
+        let item: &[Row] = if k.is_queue_item() { ITEM } else { &[] };
+        let (own, shared) = k.tables().split_at(1.min(k.tables().len()));
+        let rows = (own.iter().copied())
+            .chain([OBJECT_NEXT, item])
+            .chain(shared.iter().copied());
+        let mut out: Vec<&'static Binding> = Vec::new();
+        for r in rows.flatten() {
+            let c = chord(r.0);
+            if !out.iter().any(|b| b.chord == c)
+                && let Some(b) = self.binding(&c)
+            {
+                out.push(b);
+            }
+        }
+        out
+    }
+
     /// The binding of the chord in this scope, if the scope reserves it.
     pub fn binding(self, c: &KeyChord) -> Option<&'static Binding> {
         self.bindings().iter().find(|b| b.chord == *c)
