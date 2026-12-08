@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 15.5 setup and safe mode on the stage: 352, 353. 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 15.5 setup and safe mode on the stage: 352, 353; phase 15 lenses and triage: 343 (Workflows lens), 344 (cancel window; NEIL_DEMO_SEND_DELAY=30), 345 (Triage at 1920x1080). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -948,6 +948,30 @@ stop
 NEIL_DEMO_SETUP=safe NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 1.5
 shot 353-stage-safe-mode         # the NEIL pane: banner, every problem, the keys; `o` open the fix
 stop
+# 343 (task 15.1): the Workflows lens (Alt+O): Enter opens the first workflow's runs, Enter its first
+# run's steps, so the output of the first step shows in the centre.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+o; sleep 1.0
+key Return; sleep 0.8; key Return; sleep 1.0
+shot 343-stage-lens-workflows
+stop
+# 344 (task 15.3): the cancel window. NEIL_DEMO_SEND_DELAY=30 writes `stage_send_delay_s = 30` to the demo's
+# prefs; `y` selects on the head ask, Enter starts the window, so the card shows "Sending … at hh:mm:ss".
+NEIL_DEMO_SEND_DELAY=30 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+sleep 1.0
+key y; sleep 0.8
+key Return; sleep 1.5
+shot 344-stage-cancel-window
+stop
+# 345 (task 15.4): the wide stage at 1920x1080: the Triage pane with the up-next column and the fleet table.
+start_x 1920 1080
+WSIZE=1920x1080 NEIL_LAYOUT=stage launch demo; fit 1920 1080; sleep 2.5
+park
+shot 345-stage-triage-wide-1920
+stop
+start_x "$W" "$H"
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
 # --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------

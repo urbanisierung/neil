@@ -2379,6 +2379,18 @@ pub async fn run() -> Result<ExitCode> {
                 s.opened.insert(aside.clone(), now - 100);
             })
         });
+    // `NEIL_DEMO_SEND_DELAY=<s>` (stage shot 344): the cancel window (`ui.send_delay_s`) in the
+    // demo's own prefs, which the app reads at start like the real file. Only 1 to 60 seconds.
+    if let Some(s) = std::env::var("NEIL_DEMO_SEND_DELAY")
+        .ok()
+        .and_then(|v| v.parse::<u8>().ok())
+        .filter(|n| (1..=60).contains(n))
+    {
+        std::fs::write(
+            dir.join(neil_ui::prefs::FILE),
+            format!("stage_send_delay_s = {s}\n"),
+        )?;
+    }
     let anu_file = dir.join("anu.toml");
     std::fs::write(&anu_file, ANU_TOML)?;
     let (schedules, schedule) = demo_schedules();
