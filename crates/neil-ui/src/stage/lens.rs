@@ -70,7 +70,7 @@ use crate::{
     lineedit::LineEdit,
     rail::{Bucket, Fact, Facts, Mark},
     rail_search::Index,
-    view::{self, LENS_HEAD, LENS_LINE_PX, LensWindow},
+    view::{self, LENS_FREE, LENS_HEAD, LENS_LINE_PX, LensWindow},
 };
 use neil_core::SessionId;
 use neil_orchestrator::OverlayEdit;
@@ -79,20 +79,75 @@ use std::{
     sync::Arc,
 };
 
-/// One line of a lens, in the order drawn.
+/// The name of the head of part 1 of the Sessions lens (§9.3).
+pub const NEEDS_YOU: &str = "Needs you";
+
+/// The key of the stale fold of the Sessions lens (§9.3 part 3): one fold for the stale
+/// sessions of every group, directly under Needs you and its more line.
+pub const STALE_FOLD: &str = "stale";
+
+/// What names a title row: its group (an own group or a repository) and the title key
+/// of its sessions ([`super::title_key`]). Title rows never span two groups (§21.1).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TitleId {
+    pub group: String,
+    pub key: String,
+}
+
+/// One row of a lens, in the order drawn (§9.3 "Rows"). A session is on one row, or
+/// behind the count of one row that is closed; never both, never twice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LensRow {
-    /// A group head (Sessions lens: a repository). Never selected.
+    /// A group head, one line: [`NEEDS_YOU`], an own group, a repository, a state (layout
+    /// "by state"), `Archived`. Never selected. The continued head of a column is no row
+    /// (`view::LensWindow::continued`).
     Head { name: String },
-    /// A fold line: `ids` are its rows, which follow it when `open`.
+    /// A fold line, one line: the stale fold ([`STALE_FOLD`]) and the seen fold at the
+    /// end of a group. `ids` are its sessions; they follow it as session rows when `open`.
     Fold {
         /// Stable for the run: the selection and the fold state are kept by it.
         key: String,
         ids: Vec<SessionId>,
         open: bool,
     },
-    /// A row that opens on the stage.
+    /// A row that opens on the stage, one line. A session here is a session row of a
+    /// group or of an open fold.
     Object(ObjectRef),
+    /// A needs-you row, two lines: a session that asks or is stuck, in queue order;
+    /// opened sessions last. Part 1 has no title rows and no fold; the rows over its
+    /// budget ([`needs_budget`]) are behind [`LensRow::More`].
+    NeedsYou(SessionId),
+    /// The more line, one line: `+294 more need you · oldest 3h`. `ids` are the sessions
+    /// of Needs you over the budget, in queue order. `l` lifts the budget until the lens
+    /// closes ([`LensState::budget_lifted`]); the line is then gone.
+    More { ids: Vec<SessionId> },
+    /// A title row, one line: two or more sessions of one group with the same title key
+    /// that are not in Needs you, not in the stale fold, not in the seen fold and not
+    /// children of a shown parent. An empty key makes no title row.
+    Title {
+        id: TitleId,
+        /// Its sessions that the filter keeps, in the order of the sort: `× n`. They
+        /// follow as [`LensRow::Member`] rows when `open`.
+        ids: Vec<SessionId>,
+        /// The sessions the row stands for with no filter: `× 3 of 12`. Equal to
+        /// `ids.len()` with no filter; the sessions in Needs you are not in it.
+        of: usize,
+        /// Sessions of this title and group that are listed in Needs you: `+2 above`.
+        above: usize,
+        open: bool,
+    },
+    /// A session with child sessions (the same parent, or the same branch), one line:
+    /// a session row with `▸ +n`. `children` follow as [`LensRow::Member`] rows when
+    /// `open` (kept in [`LensState::unfolded`] under the id of the session). Children are
+    /// not put into title rows.
+    Parent {
+        id: SessionId,
+        children: Vec<SessionId>,
+        open: bool,
+    },
+    /// A member row, one line: a session under an open title row or parent row (`of`).
+    /// `h` on it closes the row above.
+    Member { id: SessionId, of: RowId },
 }
 
 /// What names a row that can be selected.
@@ -100,6 +155,10 @@ pub enum LensRow {
 pub enum RowId {
     Object(ObjectRef),
     Fold(String),
+    /// A title row.
+    Title(TitleId),
+    /// The more line of Needs you.
+    More,
 }
 
 impl RowId {
@@ -107,6 +166,8 @@ impl RowId {
     pub fn key(&self) -> String {
         match self {
             RowId::Fold(k) => format!("fold:{k}"),
+            RowId::Title(t) => format!("title:{}/{}", t.group, t.key),
+            RowId::More => "more".into(),
             RowId::Object(ObjectRef::Session(id)) => id.as_str().into(),
             RowId::Object(o) => format!("{o:?}"),
         }
@@ -114,22 +175,65 @@ impl RowId {
 }
 
 impl LensRow {
-    /// The row as a selection; a head has none.
+    /// The row as a selection; a head has none. A needs-you row, a member row and a
+    /// parent row are selected as their session.
     pub fn id(&self) -> Option<RowId> {
         match self {
             LensRow::Head { .. } => None,
             LensRow::Fold { key, .. } => Some(RowId::Fold(key.clone())),
             LensRow::Object(o) => Some(RowId::Object(o.clone())),
+            LensRow::Title { id, .. } => Some(RowId::Title(id.clone())),
+            LensRow::More { .. } => Some(RowId::More),
+            LensRow::NeedsYou(id) | LensRow::Parent { id, .. } | LensRow::Member { id, .. } => {
+                Some(RowId::Object(ObjectRef::Session(id.clone())))
+            }
         }
     }
 
-    /// The session of a session row.
+    /// The session of a row that is one session: a session row, a needs-you row, a
+    /// member row, a parent row.
     pub fn session(&self) -> Option<&SessionId> {
         match self {
-            LensRow::Object(ObjectRef::Session(id)) => Some(id),
+            LensRow::Object(ObjectRef::Session(id))
+            | LensRow::NeedsYou(id)
+            | LensRow::Parent { id, .. }
+            | LensRow::Member { id, .. } => Some(id),
             _ => None,
         }
     }
+
+    /// The sessions behind the count of the row: a fold, a title row, the more line.
+    pub fn counted(&self) -> &[SessionId] {
+        match self {
+            LensRow::Fold { ids, .. } | LensRow::Title { ids, .. } | LensRow::More { ids } => ids,
+            _ => &[],
+        }
+    }
+}
+
+/// The budget of Needs you (§9.3): how many needs-you rows are shown before the more
+/// line, for a column of `lines` lines. Needs you with its head, its more line and the
+/// stale fold never takes more than the first column: floor((lines − 3) / 2) with two
+/// columns (33 lines: 15, 40 lines: 18). With one column it takes half of it:
+/// floor((lines / 2 − 3) / 2), at least 3. So the first group head is on the first page.
+pub fn needs_budget(lines: u32, cols: usize) -> usize {
+    let rows = |lines: u32| (lines.saturating_sub(3) / 2) as usize;
+    if cols >= 2 {
+        rows(lines)
+    } else {
+        rows(lines / 2).max(3)
+    }
+}
+
+/// Whether `a` is offered on `row` (§12.4, §9.3): a title row has the lens keys but the
+/// terminal view (`t`), "go type in it" (`Alt+Enter`) and the queue order (`Shift`+arrow:
+/// snooze, pin, mute); a head, a fold line and the more line have no queue order either.
+/// What is not offered is not bound there and not drawn (registry, `tests/stage_registry.rs`).
+///
+/// Not made yet (PLAN task 10b.5): every action is offered on every row.
+pub fn offered_on_row(a: &StageAction, row: &LensRow) -> bool {
+    let _ = (a, row);
+    true
 }
 
 /// The room of the list of a lens: the height of a column in px and the columns. The
@@ -157,8 +261,14 @@ pub struct LensState {
     pub selected: Option<RowId>,
     /// The marked rows (§9.4).
     pub marks: BTreeSet<SessionId>,
-    /// Fold lines that are unfolded (`l`).
+    /// Fold lines that are unfolded (`l`), and parent rows by the id of their session.
     pub unfolded: BTreeSet<String>,
+    /// Title rows the person opened (`l`, `Enter`, a click), kept for the run (§9.3).
+    /// Default: closed. Reading: when every row of the list fits its page a title row is
+    /// open by itself (§21.1), which this set does not record.
+    pub open_titles: BTreeSet<TitleId>,
+    /// `l` on the more line: Needs you shows all its rows until the lens closes (§9.3).
+    pub budget_lifted: bool,
     /// The row `Enter` opened last: `Esc` from it keeps the selection (§9.1).
     pub opened: Option<ObjectRef>,
     /// The one paging offset (§9.1): the first row drawn (`view::lens_window`).
@@ -266,6 +376,8 @@ pub struct Built {
     filter: String,
     sort: Sort,
     unfolded: BTreeSet<String>,
+    open_titles: BTreeSet<TitleId>,
+    budget_lifted: bool,
     /// The opened sessions, only when the filter asks for them.
     opened: Option<Vec<SessionId>>,
     pub rows: Vec<LensRow>,
@@ -288,6 +400,10 @@ impl Built {
             && self.filter == s.map_or("", |s| s.filter.text.as_str())
             && self.sort == s.map_or(Sort::default(), |s| s.sort)
             && s.map_or(self.unfolded.is_empty(), |s| s.unfolded == self.unfolded)
+            && s.map_or(self.open_titles.is_empty(), |s| {
+                s.open_titles == self.open_titles
+            })
+            && self.budget_lifted == s.is_some_and(|s| s.budget_lifted)
             && (self.opened.as_ref()).is_none_or(|o| o.iter().eq(st.stage.opened.keys()))
     }
 
@@ -442,6 +558,8 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         filter: filter.into(),
         sort: s.map_or(Sort::default(), |s| s.sort),
         unfolded: s.map_or_else(BTreeSet::new, |s| s.unfolded.clone()),
+        open_titles: s.map_or_else(BTreeSet::new, |s| s.open_titles.clone()),
+        budget_lifted: s.is_some_and(|s| s.budget_lifted),
         opened: (q.opened).then(|| st.stage.opened.keys().cloned().collect()),
         rows: vec![],
         lines: vec![],
@@ -563,7 +681,12 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
 /// §9.1: the first row that is not a group head or a fold line.
 pub fn first(rows: &[LensRow]) -> Option<RowId> {
     (rows.iter())
-        .find(|r| matches!(r, LensRow::Object(_)))
+        .find(|r| {
+            !matches!(
+                r,
+                LensRow::Head { .. } | LensRow::Fold { .. } | LensRow::More { .. }
+            )
+        })
         .and_then(LensRow::id)
 }
 
@@ -685,10 +808,9 @@ pub fn marked(st: &UiState, lens: LensId) -> Vec<SessionId> {
     let mut seen: HashSet<&SessionId> = HashSet::new();
     let b = built(st, lens);
     for r in &b.rows {
-        let ids = match r {
-            LensRow::Fold { ids, .. } => ids.as_slice(),
-            LensRow::Object(ObjectRef::Session(id)) => std::slice::from_ref(id),
-            _ => &[],
+        let ids = match r.session() {
+            Some(id) => std::slice::from_ref(id),
+            None => r.counted(),
         };
         for id in ids {
             if s.marks.contains(id) && seen.insert(id) {
@@ -842,12 +964,23 @@ pub(super) fn archive_text(ids: &[SessionId], st: &UiState, ctx: &ReduceCtx) -> 
     }
 }
 
-/// The lines of `rows` for `view::lens_window`: every row is one 24 px line (§9.1); a
-/// group head carries [`LENS_HEAD`].
+/// The lines of `rows` for `view::lens_window`: a needs-you row is two 24 px lines, every
+/// other row one (§9.1, §9.3). A group head carries [`LENS_HEAD`]; the stale fold and the
+/// rows of it that follow it carry [`LENS_FREE`] (they are in no group).
 pub fn lines(rows: &[LensRow]) -> Vec<u8> {
+    let mut free = 0;
     (rows.iter())
         .map(|r| match r {
             LensRow::Head { .. } => 1 | LENS_HEAD,
+            LensRow::Fold { key, ids, open } if key == STALE_FOLD => {
+                free = if *open { ids.len() } else { 0 };
+                1 | LENS_FREE
+            }
+            LensRow::NeedsYou(_) => 2,
+            _ if free > 0 => {
+                free -= 1;
+                1 | LENS_FREE
+            }
             _ => 1,
         })
         .collect()
@@ -991,10 +1124,7 @@ pub(super) fn key(
         }
         show(st, lens);
     } else if is(&act::MARK) {
-        let ids = match row {
-            Some(LensRow::Fold { ids, .. }) => ids,
-            _ => session.into_iter().collect(),
-        };
+        let ids = row.as_ref().map(row_sessions).unwrap_or_default();
         let s = state_mut(st, lens);
         // A fold whose rows are all marked, and a marked row: the mark goes.
         if ids.iter().all(|id| s.marks.contains(id)) {
@@ -1060,8 +1190,15 @@ fn open_row(
     action: &'static StageAction,
     ctx: &ReduceCtx,
 ) {
-    let Some(LensRow::Object(o)) = row else {
-        return;
+    // A title row, a fold and the more line open no object (§12.4): unfolding them is
+    // PLAN task 10b.5.
+    let o = match row {
+        Some(LensRow::Object(o)) => o,
+        Some(r) => match r.session() {
+            Some(id) => ObjectRef::Session(id.clone()),
+            None => return,
+        },
+        None => return,
     };
     let session = match &o {
         ObjectRef::Session(id) => Some(id.clone()),
@@ -1091,12 +1228,12 @@ pub struct Pointer {
     pub on_box: bool,
 }
 
-/// The sessions a row stands for: a fold's rows, a session row's session.
+/// The sessions a row stands for: the sessions of a fold, a title row or the more line,
+/// the session of a row that is one session.
 fn row_sessions(r: &LensRow) -> Vec<SessionId> {
-    match r {
-        LensRow::Fold { ids, .. } => ids.clone(),
-        LensRow::Object(ObjectRef::Session(id)) => vec![id.clone()],
-        _ => vec![],
+    match r.session() {
+        Some(id) => vec![id.clone()],
+        None => r.counted().to_vec(),
     }
 }
 
@@ -1440,7 +1577,44 @@ fn row_vm(
     (now, compact): (i64, bool),
 ) -> LensRowVm {
     let is_marked = |id: &SessionId| s.is_some_and(|s| s.marks.contains(id));
+    let session = |id: &SessionId| {
+        let f = st.rail.get(id);
+        LensRowVm {
+            kind: RowKind::Session,
+            id: row.id(),
+            mark: f.map(|f| f.mark),
+            title: f.map(|f| f.title.clone()).unwrap_or_default(),
+            place: match f {
+                Some(f) if f.local => "lo",
+                Some(_) => "cl",
+                None => "",
+            },
+            age: f.map_or_else(String::new, |f| age_text(f.last_change, now)),
+            marked: is_marked(id),
+            last_line: compact.then(|| last_line(st, id, ctx)).flatten(),
+            ..LensRowVm::default()
+        }
+    };
     match row {
+        // The kinds, the reason line, the counts of a title row and the words of the more
+        // line are PLAN task 10b.8; until then these rows are drawn as the nearest old kind.
+        LensRow::NeedsYou(id) | LensRow::Parent { id, .. } | LensRow::Member { id, .. } => {
+            session(id)
+        }
+        LensRow::Title { id, ids, open, .. } => LensRowVm {
+            kind: RowKind::Fold,
+            id: row.id(),
+            title: format!("{} × {}", id.key, ids.len()),
+            marked: ids.iter().all(is_marked),
+            open: *open,
+            ..LensRowVm::default()
+        },
+        LensRow::More { ids } => LensRowVm {
+            kind: RowKind::Fold,
+            id: row.id(),
+            title: format!("+{} more need you", group_digits(ids.len())),
+            ..LensRowVm::default()
+        },
         LensRow::Head { name } => LensRowVm {
             kind: RowKind::Head,
             title: name.clone(),
@@ -1455,24 +1629,7 @@ fn row_vm(
             open: *open,
             ..LensRowVm::default()
         },
-        LensRow::Object(ObjectRef::Session(id)) => {
-            let f = st.rail.get(id);
-            LensRowVm {
-                kind: RowKind::Session,
-                id: row.id(),
-                mark: f.map(|f| f.mark),
-                title: f.map(|f| f.title.clone()).unwrap_or_default(),
-                place: match f {
-                    Some(f) if f.local => "lo",
-                    Some(_) => "cl",
-                    None => "",
-                },
-                age: f.map_or_else(String::new, |f| age_text(f.last_change, now)),
-                marked: is_marked(id),
-                last_line: compact.then(|| last_line(st, id, ctx)).flatten(),
-                ..LensRowVm::default()
-            }
-        }
+        LensRow::Object(ObjectRef::Session(id)) => session(id),
         LensRow::Object(o) => LensRowVm {
             id: row.id(),
             title: match o {
@@ -1680,13 +1837,14 @@ fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAc
         return out;
     }
     let row = selected_at(st, lens, &b.rows).map(|i| &b.rows[i]);
-    match row {
-        Some(LensRow::Fold { open, .. }) => {
+    match (row, row.and_then(LensRow::session)) {
+        (Some(LensRow::Fold { open, .. } | LensRow::Title { open, .. }), _) => {
             let a = if *open { &act::FOLD } else { &act::UNFOLD };
             chip(&[a], a.label.into());
             chip(&[&act::MARK], act::MARK.label.into());
         }
-        Some(LensRow::Object(ObjectRef::Session(id))) => {
+        (Some(LensRow::More { .. }), _) => chip(&[&act::UNFOLD], act::UNFOLD.label.into()),
+        (_, Some(id)) => {
             let r = reach_of(st, id, ctx);
             for a in [&act::ROW_OPEN, &act::GO_TYPE, &act::TERMINAL_VIEW] {
                 if r.is_some_and(|r| offered(a, r)) {
@@ -1703,7 +1861,7 @@ fn actions(st: &UiState, lens: LensId, b: &Built, ctx: &ReduceCtx) -> Vec<LensAc
                 chip(&[&act::ARCHIVE], act::ARCHIVE.label.into());
             }
         }
-        Some(LensRow::Object(_)) => chip(&[&act::ROW_OPEN], act::ROW_OPEN.label.into()),
+        (Some(LensRow::Object(_)), _) => chip(&[&act::ROW_OPEN], act::ROW_OPEN.label.into()),
         _ => {}
     }
     chip(&[&act::FILTER], act::FILTER.label.into());

@@ -73,6 +73,8 @@ pub mod profile;
 pub mod queue;
 pub mod reach;
 pub mod recover;
+pub mod repeat;
+pub mod title_key;
 
 use crate::termkeys::{StageRoute, stage_route};
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};

@@ -378,7 +378,16 @@ fn cfg() -> Config {
     load_str(include_str!("../../../../examples/neil.toml")).unwrap()
 }
 
-fn base(n: usize, repo: &str, light: Light, state: &str, watched: bool, wait: i64) -> SessionView {
+/// Session `n` of a fixture: id `f{n:04}`, title `Task {n}`, last change `wait` seconds
+/// before [`NOW`]; watched or hosted (module doc).
+pub fn base(
+    n: usize,
+    repo: &str,
+    light: Light,
+    state: &str,
+    watched: bool,
+    wait: i64,
+) -> SessionView {
     let id = format!("f{n:04}");
     SessionView {
         facts: SessionFacts {
@@ -570,6 +579,47 @@ fn build_fixture(hosted_others: usize) -> Fixture {
         now: NOW,
         counts: F_COUNTS,
     }
+}
+
+/// A fixture of these sessions alone: no pull request, run or config item. `seen`: when
+/// the person last saw a session (the rail's `seen`). The counts are what was generated.
+pub fn fixture_of(
+    views: Vec<SessionView>,
+    meta: Vec<SessionMeta>,
+    seen: &std::collections::BTreeMap<neil_core::SessionId, i64>,
+) -> Fixture {
+    let mut state = UiState::default();
+    let rank = LightRank::default_rank();
+    let board = build(&neil_board::BoardInput {
+        cfg: &cfg(),
+        user_groups: &[],
+        rank: &rank,
+        sessions: &views,
+        now: NOW,
+        filter: BoardFilter::default(),
+    });
+    set_board(&mut state, board);
+    for (v, m) in views.iter().zip(&meta) {
+        if let Some(a) = &m.ask {
+            state.inbox_waits.insert(v.facts.id.clone(), NOW - a.wait);
+        }
+    }
+    state.rail = std::sync::Arc::new(neil_ui::rail::facts(&views, &state.inbox_waits, seen, NOW));
+    state.rail_now = NOW;
+    state.stage_clock = NOW;
+    fill_stage(&mut state, &views, &meta, vec![]);
+    let mut fx = Fixture {
+        views,
+        meta,
+        prs: vec![],
+        runs: vec![],
+        config: vec![],
+        state,
+        now: NOW,
+        counts: F_COUNTS,
+    };
+    fx.counts = fx.counted();
+    fx
 }
 
 /// Fixture F: 2,000 sessions in 3 repositories; the queue holds 75 items; only the 30 away

@@ -6,8 +6,9 @@
 #[path = "support/stage_fixture.rs"]
 mod stage_fixture;
 
+use neil_board::PrView;
 use neil_core::{
-    SessionId,
+    Light, SessionId,
     config::{Config, load_str},
 };
 use neil_orchestrator::OverlayEdit;
@@ -18,11 +19,12 @@ use neil_ui::{
     stage::{
         self, ActKind, Click, Confirm, Input, Layer, LensId, ObjectRef, StageKind,
         keys::{LensKind, Scope},
-        lens::{self, Layout, LensRow, LensRowVm, LensVm, Pointer, RowId, RowKind, Sort},
+        lens::{self, Layout, LensRow, LensRowVm, LensVm, Pointer, RowId, RowKind, Sort, TitleId},
+        title_key::{title_key, without_counters},
     },
     view::{
-        LENS_HEAD, LENS_LINE_PX, lens_page_back, lens_page_next, lens_page_start, lens_reveal,
-        lens_window,
+        LENS_FREE, LENS_HEAD, LENS_LINE_PX, lens_page_back, lens_page_next, lens_page_start,
+        lens_reveal, lens_window,
     },
 };
 use stage_fixture::*;
@@ -641,85 +643,165 @@ impl Rng {
     }
 }
 
-/// No line is lost or doubled under paging (property): for random row counts, row
-/// heights, column heights and column counts, the pages of `lens_window` from offset 0,
-/// each from the end of the one before, hold every row once, in order; every column but
-/// one with a single tall row fits its height; the fill is greedy.
+/// The flow of one list under paging, checked page by page from row 0 (§9.1): every row
+/// once and in order; a row is one or two lines and never cut by a column end; a column
+/// whose first row is inside a group starts with that group's head again (the continued
+/// head, one line, no row); a head is not the last line of a column while a row follows;
+/// a column takes rows while they fit; a page that is not the last one has all its
+/// columns. `lines` as `lens::lines` makes them; a column has room for three lines at least.
+fn flow_holds(lines: &[u8], height: u32, cols: usize, what: &str) {
+    let n = lines.len();
+    let cap = height / LENS_LINE_PX;
+    assert!(cap >= 3 && cols >= 1, "{what}");
+    let head = |i: usize| lines[i] & LENS_HEAD != 0;
+    let size = |i: usize| u32::from((lines[i] & !(LENS_HEAD | LENS_FREE)).max(1));
+    // The head of the group a row is in: none for a head, a row of no group and a row
+    // with no head before it.
+    let head_of = |i: usize| match lines[i] & (LENS_HEAD | LENS_FREE) {
+        0 => (0..i).rev().find(|j| head(*j)),
+        _ => None,
+    };
+    let (mut offset, mut seen, mut pages) = (0, vec![], 0);
+    while offset < n {
+        let w = lens_window(lines, offset, height, cols);
+        assert!(!w.cols.is_empty() && w.cols.len() <= cols, "{what}");
+        assert_eq!(w.continued.len(), w.cols.len(), "{what}");
+        assert_eq!(w.cols[0].start, offset, "{what}: one offset");
+        for (i, c) in w.cols.iter().enumerate() {
+            let at = format!("{what}: column {i} {c:?} of the page at {offset}");
+            assert!(c.start < c.end, "{at}: an empty column");
+            assert_eq!(
+                w.continued[i],
+                head_of(c.start),
+                "{at}: a column inside a group starts with its head, and only then"
+            );
+            let used = u32::from(w.continued[i].is_some()) + c.clone().map(size).sum::<u32>();
+            assert!(used <= cap, "{at}: a row is cut ({used} lines of {cap})");
+            assert!(
+                !head(c.end - 1) || c.end == n,
+                "{at}: a head is the last line of the column"
+            );
+            if let Some(next) = w.cols.get(i + 1) {
+                assert_eq!(c.end, next.start, "{at}: columns are contiguous");
+                // The next row did not fit, or it is a head that goes with its first row.
+                let e = c.end;
+                let need = match head(e) && e + 1 < n {
+                    true => size(e) + size(e + 1),
+                    false => size(e),
+                };
+                assert!(used + need > cap, "{at}: there was room for row {e}");
+            }
+            seen.extend(c.clone());
+        }
+        assert_eq!(w.cols.last().unwrap().end, w.end, "{what}");
+        if w.end < n {
+            assert_eq!(w.cols.len(), cols, "{what}: a page with columns left");
+        }
+        // The same call gives the same page (no state).
+        assert_eq!(w, lens_window(lines, offset, height, cols), "{what}");
+        offset = w.end;
+        pages += 1;
+        assert!(pages <= n, "{what}: paging does not end");
+    }
+    assert_eq!(seen, (0..n).collect::<Vec<_>>(), "{what}: lost or doubled");
+}
+
+/// A column starts with a head and cuts no row (property, PLAN task 10b.0; §9.1, §4.2):
+/// over random lists, heights and one and two columns the flow of [`flow_holds`] holds;
+/// the rows of the Sessions lens are one line, a needs-you row two, and its pages hold too.
+/// In the place of "no line lost or doubled under paging", which is one of its checks.
 #[test]
-fn no_line_lost_or_doubled_under_paging() {
+fn a_column_starts_with_a_head_and_cuts_no_row() {
     let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
     for case in 0..2000 {
         let n = match case % 4 {
             0 => rng.below(4) as usize,
             _ => rng.below(400) as usize,
         };
-        // Mostly one line a row (§9.1); a compact row has two, a few have more.
-        let tall = rng.below(4) == 0;
-        let lines: Vec<u8> = (0..n)
+        // One line a row; a needs-you row has two. Heads now and then, each with a row
+        // after it; a few rows of no group (the stale fold).
+        let tall = rng.below(3) != 0;
+        let mut lines: Vec<u8> = (0..n)
             .map(|_| match rng.below(10) {
-                0..7 => 1,
-                7..9 if tall => 2,
-                9 if tall => rng.below(6) as u8,
+                0..3 if tall => 2,
+                9 => 1 | LENS_FREE,
                 _ => 1,
             })
             .collect();
-        let height = rng.below(1100) as u32;
-        let cols = 1 + rng.below(4) as usize;
-        let cap = (height / LENS_LINE_PX).max(1);
-        let what = format!("case {case}: n={n} height={height} cols={cols}");
-        let size = |r: std::ops::Range<usize>| -> u32 {
-            lines[r].iter().map(|l| u32::from((*l).max(1))).sum()
-        };
-
-        let (mut offset, mut seen, mut pages) = (0, vec![], 0);
-        while offset < n {
-            let w = lens_window(&lines, offset, height, cols);
-            assert!(!w.cols.is_empty() && w.cols.len() <= cols, "{what}");
-            assert_eq!(w.cols[0].start, offset, "{what}: one offset");
-            for (i, c) in w.cols.iter().enumerate() {
-                assert!(c.start < c.end, "{what}: an empty column");
-                if let Some(next) = w.cols.get(i + 1) {
-                    assert_eq!(c.end, next.start, "{what}: columns are contiguous");
-                    // Greedy: the next row did not fit.
-                    assert!(
-                        size(c.start..c.end + 1) > cap,
-                        "{what}: column {i} had room for row {}",
-                        c.end
-                    );
-                }
-                assert!(
-                    size(c.clone()) <= cap || c.len() == 1,
-                    "{what}: column {i} overflows"
-                );
-                seen.extend(c.clone());
+        for i in 0..n.saturating_sub(1) {
+            if rng.below(9) == 0 && (i == 0 || lines[i - 1] & LENS_HEAD == 0) {
+                lines[i] = 1 | LENS_HEAD;
             }
-            assert_eq!(w.cols.last().unwrap().end, w.end, "{what}");
-            // A page that is not the last one is full.
-            if w.end < n {
-                assert_eq!(w.cols.len(), cols, "{what}: a page with columns left");
-            }
-            // The same call gives the same page (no state).
-            assert_eq!(w, lens_window(&lines, offset, height, cols), "{what}");
-            offset = w.end;
-            pages += 1;
-            assert!(pages <= n, "{what}: paging does not end");
         }
-        assert_eq!(seen, (0..n).collect::<Vec<_>>(), "{what}: lost or doubled");
-        // Past the end, and with no column asked for: nothing, and no panic.
+        let height = (3 + rng.below(43) as u32) * LENS_LINE_PX + rng.below(24) as u32;
+        let cols = 1 + rng.below(2) as usize;
+        let what = format!("case {case}: n={n} height={height} cols={cols}");
+        flow_holds(&lines, height, cols, &what);
+
+        // No room at all, no column, an offset past the end: no panic, no row lost.
+        let (small, mut offset, mut rows) = (rng.below(72) as u32, 0, 0);
+        while offset < n {
+            let w = lens_window(&lines, offset, small, cols);
+            assert_eq!(w.cols.first().map(|c| c.start), Some(offset), "{what}");
+            assert!(w.end > offset, "{what}: paging does not end");
+            rows += w.cols.iter().map(|c| c.len()).sum::<usize>();
+            offset = w.end;
+        }
+        assert_eq!(rows, n, "{what}: lost or doubled at {small} px");
         let end = lens_window(&lines, n + 3, height, cols);
         assert!(end.cols.is_empty() && end.end == n, "{what}");
         assert!(lens_window(&lines, 0, height, 0).cols.len() <= 1, "{what}");
     }
-    // The numbers of §9.3: 4 columns of 40 lines hold 160 rows of 2,000.
+
+    // The numbers of §4.1: two columns of 40 lines hold 80 rows of one line.
     let lines = vec![1u8; 2000];
-    let w = lens_window(&lines, 0, 40 * LENS_LINE_PX, 4);
-    assert_eq!(w.cols, [0..40, 40..80, 80..120, 120..160]);
-    assert_eq!(w.end, 160);
-    let last = lens_window(&lines, 1990, 40 * LENS_LINE_PX, 4);
-    assert_eq!(
-        (last.cols.len(), last.cols[0].clone(), last.end),
-        (1, 1990..2000, 2000)
-    );
+    let w = lens_window(&lines, 0, 40 * LENS_LINE_PX, 2);
+    assert_eq!((w.cols, w.end), (vec![0..40, 40..80], 80));
+    assert_eq!(w.continued, [None, None], "no head, no continued head");
+    // One group of 100 rows, two columns of 10 lines: the second column gives one line to
+    // the continued head.
+    let mut lines = vec![1u8; 101];
+    lines[0] |= LENS_HEAD;
+    let w = lens_window(&lines, 0, 10 * LENS_LINE_PX, 2);
+    assert_eq!((w.cols, w.end), (vec![0..10, 10..19], 19));
+    assert_eq!(w.continued, [None, Some(0)]);
+    // Rows of two lines in a column of six: head, two rows and a line that stays empty;
+    // then the continued head and two rows.
+    let lines = [1 | LENS_HEAD, 2, 2, 2, 2, 2];
+    let w = lens_window(&lines, 0, 6 * LENS_LINE_PX, 1);
+    assert_eq!((w.cols.len(), w.cols.first(), w.end), (1, Some(&(0..3)), 3));
+    assert_eq!(w.continued, [None]);
+    let w = lens_window(&lines, 3, 6 * LENS_LINE_PX, 1);
+    assert_eq!((w.cols.len(), w.cols.first(), w.end), (1, Some(&(3..5)), 5));
+    assert_eq!(w.continued, [Some(0)]);
+
+    // The Sessions lens on F: a needs-you row is two lines, every other row one; a group
+    // head is flagged; its pages hold at one and two columns.
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    for (lines, cols) in [(10, 1), (10, 2), (33, 1), (33, 2), (40, 2)] {
+        let what = format!("F, {cols} columns of {lines} lines");
+        lens::set_page(&mut h.fx.state, S, lines * LENS_LINE_PX, cols);
+        let b = lens::built(h.st(), S);
+        assert_eq!(b.lines, lens::lines(&b.rows), "{what}");
+        let mut tall = 0;
+        for (r, l) in b.rows.iter().zip(&b.lines) {
+            let want = match r {
+                LensRow::NeedsYou(_) => 2,
+                _ => 1,
+            };
+            tall += usize::from(want == 2);
+            assert_eq!(l & !(LENS_HEAD | LENS_FREE), want, "{what}: {r:?}");
+            let head = matches!(r, LensRow::Head { .. });
+            assert_eq!(l & LENS_HEAD != 0, head, "{what}: {r:?}");
+        }
+        assert!(tall > 0, "{what}: F has needs-you rows of two lines");
+        flow_holds(&b.lines, lines * LENS_LINE_PX, cols, &what);
+        // The lens draws by the same window.
+        let offset = lens::state(h.st(), S).map_or(0, |s| s.offset);
+        let page = lens_window(&b.lines, offset, lines * LENS_LINE_PX, cols);
+        assert_eq!(lens::window(h.st(), S), page, "{what}");
+    }
 }
 
 /// Paging with group heads (property, task 10.2): no row is lost or doubled; a head is
@@ -1789,4 +1871,1089 @@ fn filters_off_clears_the_lens_filter_and_stale_reads_the_config() {
             .iter()
             .all(|w| w.ends_with(&format!("for {days}d")))
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// PLAN task 10b.0: the Sessions lens for people (§9.1, §9.3, §12.4, §18, §21.1). Written
+// before the code of tasks 10b.2 to 10b.7.
+//
+// Readings:
+// - A title row is closed by default. §21.1 opens title rows by themselves when every
+//   row of the list fits its page; the tests of closed rows use a page the list does not
+//   fit (`SMALL`).
+// - The sessions of Needs you are the queue's asks and stuck sessions, in queue order,
+//   then the opened ones.
+// ---------------------------------------------------------------------------------------
+
+/// What a session of a made fleet is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Is {
+    /// Asks, hosted here.
+    AskHere,
+    /// Asks on claude.ai.
+    AskAway,
+    /// A watched ask the person opened: out of the queue, last in Needs you.
+    Opened,
+    Stuck,
+    Moving,
+    Review,
+    /// Quiet, changed two days ago, never seen.
+    Quiet,
+    /// Quiet, and seen since its last change: in the seen fold of its group.
+    Seen,
+    /// Quiet, no event for 20 days: in the stale fold.
+    Stale,
+    /// Quiet and archived: listed by the filter word `archived` only.
+    Archived,
+}
+
+/// A page the lists of the made fleets do not fit: one column of 8 lines.
+const SMALL: (u32, usize) = (8 * LENS_LINE_PX, 1);
+
+/// A fleet of (repository, title, what it is), in this order; ids `f0000`, `f0001`, …
+/// Every second session that can be either is watched.
+fn fleet(of: &[(&str, &str, Is)]) -> Fixture {
+    let (mut views, mut meta, mut seen) = (vec![], vec![], BTreeMap::new());
+    for (n, (repo, title, is)) in of.iter().enumerate() {
+        let t = n as i64;
+        let (light, here, away, wait, kind) = match is {
+            Is::AskHere | Is::AskAway => (
+                Light::Red,
+                "needs_me",
+                "cloud_waiting",
+                600 + 60 * t,
+                SessionKind::Ask,
+            ),
+            Is::Opened => (
+                Light::Red,
+                "needs_me",
+                "cloud_waiting",
+                3600 + t,
+                SessionKind::Opened,
+            ),
+            Is::Stuck => (
+                Light::Yellow,
+                "stalled",
+                "cloud_failed",
+                900 + 60 * t,
+                SessionKind::Stuck,
+            ),
+            Is::Moving => (
+                Light::Green,
+                "working",
+                "cloud_running",
+                30 + t,
+                SessionKind::Moving,
+            ),
+            Is::Review => (
+                Light::Grey,
+                "done",
+                "cloud_pr",
+                3 * 3600 + t,
+                SessionKind::Review,
+            ),
+            Is::Quiet | Is::Seen | Is::Archived => (
+                Light::Grey,
+                "done",
+                "cloud_done",
+                2 * 86_400 + t,
+                SessionKind::Quiet,
+            ),
+            Is::Stale => (
+                Light::Grey,
+                "done",
+                "cloud_done",
+                20 * 86_400 + t,
+                SessionKind::Quiet,
+            ),
+        };
+        let watched = match is {
+            Is::AskHere => false,
+            Is::AskAway | Is::Opened => true,
+            _ => n % 2 == 1,
+        };
+        let state = if watched { away } else { here };
+        let mut v = base(n, repo, light, state, watched, wait);
+        v.title = (*title).into();
+        v.archived = *is == Is::Archived;
+        if *is == Is::Review {
+            v.prs = vec![PrView {
+                repo: (*repo).into(),
+                number: 100 + n as u64,
+                light: Light::Blue,
+                stage: "open".into(),
+            }];
+        }
+        if *is == Is::Seen {
+            seen.insert(v.facts.id.clone(), NOW - 86_400);
+        }
+        let ask = matches!(is, Is::AskHere | Is::AskAway).then(|| AskInfo {
+            question: format!("Demo question {n}: apply the change?"),
+            options: AskOptions::YesNo,
+            here: !watched,
+            wait,
+        });
+        views.push(v);
+        meta.push(SessionMeta { kind, watched, ask });
+    }
+    fixture_of(views, meta, &seen)
+}
+
+/// The id of session `n` of a made fleet.
+fn nth(n: usize) -> SessionId {
+    format!("f{n:04}").parse().unwrap()
+}
+
+const FLEET_REPOS: [&str; 3] = ["acme/api", "acme/web", "acme/infra"];
+/// Titles that meet in a key, and titles that only look alike.
+const FLEET_TITLES: [&str; 12] = [
+    "Add the CSV import",
+    "add the  CSV import.",
+    "Fix #479",
+    "Fix #480",
+    "Fix 479",
+    "Fix 480",
+    "Deploy",
+    "Deploy…",
+    "Tidy up",
+    "Release notes",
+    "",
+    "Bump the dependencies",
+];
+const FLEET_TAILS: [&str; 8] = ["", "", "", " (2)", " (12)", " [3]", " (7) (1)", " (12345)"];
+const FLEET_KINDS: [Is; 20] = [
+    Is::AskHere,
+    Is::AskAway,
+    Is::AskAway,
+    Is::Opened,
+    Is::Stuck,
+    Is::Stuck,
+    Is::Moving,
+    Is::Moving,
+    Is::Moving,
+    Is::Moving,
+    Is::Review,
+    Is::Review,
+    Is::Quiet,
+    Is::Quiet,
+    Is::Quiet,
+    Is::Seen,
+    Is::Seen,
+    Is::Stale,
+    Is::Stale,
+    Is::Archived,
+];
+
+/// A seeded fleet of `n` sessions: few titles with and without counters, three
+/// repositories, every kind.
+fn random_fleet(rng: &mut Rng, n: usize) -> Fixture {
+    let pick = |rng: &mut Rng, of: usize| rng.below(of as u64) as usize;
+    let made: Vec<(&str, String, Is)> = (0..n)
+        .map(|_| {
+            let title = FLEET_TITLES[pick(rng, FLEET_TITLES.len())];
+            let tail = FLEET_TAILS[pick(rng, FLEET_TAILS.len())];
+            let repo = FLEET_REPOS[pick(rng, FLEET_REPOS.len())];
+            let is = FLEET_KINDS[pick(rng, FLEET_KINDS.len())];
+            (repo, format!("{title}{tail}"), is)
+        })
+        .collect();
+    let of: Vec<(&str, &str, Is)> = made.iter().map(|m| (m.0, m.1.as_str(), m.2)).collect();
+    fleet(&of)
+}
+
+/// The sessions of Needs you by the queue: its asks and stuck sessions in queue order,
+/// then the opened ones.
+fn needs_you(h: &H) -> Vec<SessionId> {
+    let q = &h.st().stage.queue;
+    let mut ids: Vec<SessionId> = (q.items.iter())
+        .filter_map(|i| match ObjectRef::of_item(&i.key) {
+            Some(ObjectRef::Session(id)) => Some(id),
+            _ => None,
+        })
+        .collect();
+    let opened = h.st().stage.opened.keys();
+    let late: Vec<SessionId> = opened.filter(|id| !ids.contains(id)).cloned().collect();
+    ids.extend(late);
+    ids
+}
+
+/// The filter of the Sessions lens is `text`, the keyboard is on the list.
+fn set_filter(h: &mut H, text: &str) {
+    if !seen_state(h).filter.text.is_empty() {
+        h.press("esc");
+    }
+    assert_eq!(seen_state(h).filter.text, "", "`Esc` clears the filter");
+    if text.is_empty() {
+        return;
+    }
+    h.press("/");
+    for c in text.chars() {
+        match c {
+            ' ' => h.press("space"),
+            c => h.press(&c.to_string()),
+        };
+    }
+    h.press("down");
+    assert_eq!(h.st().stage_vm.layer, None, "`Down` goes to the list");
+    assert_eq!(seen_state(h).filter.text, text);
+}
+
+/// The state of the Sessions lens; the state of a lens that was never used before it has one.
+fn seen_state(h: &H) -> lens::LensState {
+    lens::state(h.st(), S).cloned().unwrap_or_default()
+}
+
+/// Selects row `id` of the Sessions lens, as a click on it would.
+fn select(h: &mut H, id: RowId) {
+    // A lens that was never used has no state yet: a step gives it one.
+    if lens::state(h.st(), S).is_none() {
+        h.press("j k");
+    }
+    lens_state(h).selected = Some(id);
+    lens::refresh(&mut h.fx.state);
+}
+
+/// The rows of the group `name`: from the row after its head to the next head.
+fn group_rows(rows: &[LensRow], name: &str) -> Vec<LensRow> {
+    let head = |r: &LensRow| matches!(r, LensRow::Head { .. });
+    let at = (rows.iter())
+        .position(|r| matches!(r, LensRow::Head { name: n } if n == name))
+        .unwrap_or_else(|| panic!("no group {name:?}"));
+    let rest = &rows[at + 1..];
+    rest[..rest.iter().position(head).unwrap_or(rest.len())].to_vec()
+}
+
+/// Equal keys, one row inside a group, and only then (§9.3), on the rows as they are:
+/// no key is on two rows of a group (a title row, a session row); a title row has two
+/// sessions or more, all of its group and its key, and its key is not empty; its `× n` is
+/// the number of its sessions; an open one is followed by its sessions as member rows.
+/// The rows of a fold are no rows of the group. Returns the title rows.
+fn titles_hold(h: &H, filtered: bool, what: &str) -> Vec<TitleId> {
+    let (rows, rail) = (h.rows(S), h.st().rail.clone());
+    let key = |id: &SessionId| title_key(&rail[id].title);
+    let (mut group, mut keys, mut titles) = (String::new(), BTreeSet::new(), vec![]);
+    let mut i = 0;
+    while i < rows.len() {
+        let mut skip = 0;
+        match &rows[i] {
+            LensRow::Head { name } => {
+                group = name.clone();
+                keys.clear();
+            }
+            LensRow::Title {
+                id, ids, of, open, ..
+            } => {
+                assert_eq!(id.group, group, "{what}: {id:?}");
+                assert!(!id.key.is_empty(), "{what}: an empty key is no title row");
+                assert!(ids.len() >= 2, "{what}: {id:?} stands for {ids:?}");
+                assert!(*of >= ids.len(), "{what}: {id:?}");
+                assert!(filtered || *of == ids.len(), "{what}: {id:?} × n");
+                for s in ids {
+                    assert_eq!(key(s), id.key, "{what}: {s} in {id:?}");
+                    assert_eq!(rail[s].repo, group, "{what}: {s} of another group");
+                }
+                assert!(keys.insert(id.key.clone()), "{what}: {id:?} twice");
+                if *open {
+                    let members: Vec<LensRow> = (ids.iter())
+                        .map(|s| LensRow::Member {
+                            id: s.clone(),
+                            of: RowId::Title(id.clone()),
+                        })
+                        .collect();
+                    let next = &rows[i + 1..(i + 1 + ids.len()).min(rows.len())];
+                    assert_eq!(next, members, "{what}: the members of {id:?}");
+                    skip = ids.len();
+                }
+                titles.push(id.clone());
+            }
+            LensRow::Object(ObjectRef::Session(id)) => {
+                let k = key(id);
+                assert!(
+                    k.is_empty() || keys.insert(k.clone()),
+                    "{what}: {id} has the key {k:?} of a row above it in {group:?}"
+                );
+            }
+            LensRow::Fold {
+                ids, open: true, ..
+            } => skip = ids.len(),
+            LensRow::Parent {
+                children,
+                open: true,
+                ..
+            } => skip = children.len(),
+            _ => {}
+        }
+        i += 1 + skip;
+    }
+    titles
+}
+
+/// `title_key_groups_equal_titles_only` (§9.3, §18): the key of a title, and the rows it
+/// makes. Two titles are one row inside a group when their keys are equal, and only then.
+#[test]
+fn title_key_groups_equal_titles_only() {
+    // The key: counters go, `#n` and a bare number stay; one "." or "…" goes; lower
+    // case; white space runs are one blank.
+    for (title, key) in [
+        ("Add the CSV import (12)", "add the csv import"),
+        ("Add the CSV import (7)", "add the csv import"),
+        ("  add the\t CSV   import [3] (2) ", "add the csv import"),
+        ("Add the CSV import.", "add the csv import"),
+        ("Add the CSV import…", "add the csv import"),
+        ("Add the CSV import (1234)", "add the csv import"),
+        ("Add the CSV import (12345)", "add the csv import (12345)"),
+        ("Add the CSV import ()", "add the csv import ()"),
+        ("Add the CSV import (v2)", "add the csv import (v2)"),
+        ("Add the CSV import (2", "add the csv import (2"),
+        ("Add the CSV import 2)", "add the csv import 2)"),
+        ("Add the CSV import (2]", "add the csv import (2]"),
+        ("Fix #479", "fix #479"),
+        ("Fix #480", "fix #480"),
+        ("Fix 479", "fix 479"),
+        ("Fix 480", "fix 480"),
+        ("Fix #479 (3)", "fix #479"),
+        ("479", "479"),
+        ("v1.2", "v1.2"),
+        ("(3)", ""),
+        ("[12] (3)", ""),
+        ("…", ""),
+        ("   ", ""),
+        ("", ""),
+        // Reading (`stage::title_key`): the steps run until the text stays, so the key
+        // of a key is the key.
+        ("Tidy up (3).", "tidy up"),
+        ("Wait...", "wait"),
+    ] {
+        assert_eq!(title_key(title), key, "{title:?}");
+    }
+    assert_ne!(title_key("Fix #479"), title_key("Fix #480"));
+    assert_eq!(
+        without_counters(" Add the CSV import (12) [3] "),
+        "Add the CSV import"
+    );
+    assert_eq!(without_counters("Fix #479."), "Fix #479.");
+
+    let parts = [
+        "Add", "the", "CSV", "import", "Fix", "#479", "479", "É", "ß", " ", "  ", "\t", ".", "…",
+        "(12)", "[7]", "(1234)", "(12345)", "()", "[x]", "(", ")", "]", "v2",
+    ];
+    let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+    for case in 0..4000 {
+        let n = rng.below(9);
+        let title: String = (0..n)
+            .map(|_| parts[rng.below(parts.len() as u64) as usize])
+            .collect::<Vec<_>>()
+            .join(if case % 2 == 0 { " " } else { "" });
+        let key = title_key(&title);
+        let what = format!("case {case}: {title:?} -> {key:?}");
+        assert_eq!(title_key(&key), key, "{what}: not idempotent");
+        assert_eq!(key, key.to_lowercase(), "{what}");
+        assert_eq!(
+            key,
+            key.split_whitespace().collect::<Vec<_>>().join(" "),
+            "{what}"
+        );
+        // A counter at the end changes nothing, however many; `#n` and a number do.
+        let n = rng.below(10_000);
+        for tail in [
+            format!(" ({n})"),
+            format!("[{n}]"),
+            format!(" ({n}) [{n}]  "),
+        ] {
+            assert_eq!(title_key(&format!("{title}{tail}")), key, "{what} {tail:?}");
+        }
+        for tail in [format!(" #{n}"), format!(" {n}"), format!(" ({n}0000)")] {
+            assert_ne!(title_key(&format!("{title}{tail}")), key, "{what} {tail:?}");
+        }
+        // The title a title row shows keeps its case and loses its counters only.
+        let shown = without_counters(&title);
+        assert_eq!(title_key(shown), key, "{what}");
+        assert!(title.trim().starts_with(shown), "{what}: {shown:?}");
+    }
+
+    // The rows. `api`: four sessions of one key (one more asks: it is in Needs you);
+    // titles that only look alike; two empty keys; one alone; two stale and two seen ones
+    // with one key each. `web`: the key of `api` once, and one pair.
+    use Is::*;
+    let (api, web) = ("acme/api", "acme/web");
+    let mut h = H::new(fleet(&[
+        (api, "Add the CSV import (12)", Moving),
+        (api, "Add the CSV import (7)", Review),
+        (api, "add the  CSV import.", Quiet),
+        (api, "Add the CSV import [3] (2)", Moving),
+        (api, "Add the CSV import (99)", AskHere),
+        (api, "Fix #479", Moving),
+        (api, "Fix #480", Moving),
+        (api, "Fix 479", Moving),
+        (api, "Fix 480", Moving),
+        (api, "(3)", Moving),
+        (api, "[12]", Moving),
+        (api, "Solo task (2)", Moving),
+        (api, "Old thing", Stale),
+        (api, "Old thing (2)", Stale),
+        (api, "Seen thing", Seen),
+        (api, "Seen thing (2)", Seen),
+        (web, "Add the CSV import", Moving),
+        (web, "Deploy", Moving),
+        (web, "Deploy (2)", Quiet),
+    ]));
+    h.press("alt+s");
+    lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
+    let titles = titles_hold(&h, false, "the made fleet");
+    let csv = TitleId {
+        group: "api".into(),
+        key: "add the csv import".into(),
+    };
+    let deploy = TitleId {
+        group: "web".into(),
+        key: "deploy".into(),
+    };
+    assert_eq!(titles, [csv.clone(), deploy.clone()]);
+    let set = |v: &[usize]| v.iter().map(|n| nth(*n)).collect::<BTreeSet<_>>();
+    let rows = group_rows(&h.rows(S), "api");
+    let mut alone = BTreeSet::new();
+    for r in &rows {
+        match r {
+            LensRow::Title {
+                id,
+                ids,
+                of,
+                above,
+                open,
+            } => {
+                assert_eq!(id, &csv);
+                assert_eq!(
+                    ids.iter().cloned().collect::<BTreeSet<_>>(),
+                    set(&[0, 1, 2, 3])
+                );
+                assert_eq!(
+                    (*of, *above, *open),
+                    (4, 1, false),
+                    "× 4 · +1 above · closed"
+                );
+            }
+            LensRow::Object(ObjectRef::Session(id)) => assert!(alone.insert(id.clone())),
+            LensRow::Fold { .. } => {}
+            r => panic!("in api: {r:?}"),
+        }
+    }
+    assert_eq!(alone, set(&[5, 6, 7, 8, 9, 10, 11]), "one row each");
+    // The seen fold ends the group; the stale sessions are in the one stale fold.
+    let Some(LensRow::Fold { ids, open, .. }) = rows.last() else {
+        panic!("api ends with {:?}", rows.last());
+    };
+    assert_eq!(
+        (ids.iter().cloned().collect(), *open),
+        (set(&[14, 15]), false)
+    );
+    let folds = rows.iter().filter(|r| matches!(r, LensRow::Fold { .. }));
+    assert_eq!(folds.count(), 1, "the stale fold is no fold of a group");
+    let stale = (h.rows(S).into_iter())
+        .find_map(|r| match r {
+            LensRow::Fold { key, ids, .. } if key == lens::STALE_FOLD => Some(ids),
+            _ => None,
+        })
+        .expect("the stale fold");
+    assert_eq!(stale.into_iter().collect::<BTreeSet<_>>(), set(&[12, 13]));
+    // Never across two groups (§21.1): the same key in `web` is a session row.
+    let rows = group_rows(&h.rows(S), "web");
+    assert!(rows.contains(&LensRow::Object(ObjectRef::Session(nth(16)))));
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r, LensRow::Title { id, ids, .. }
+        if *id == deploy && ids.len() == 2))
+    );
+    assert_eq!(rows.len(), 2);
+
+    // With a filter the row counts what matches: `× 3 of 4` (one is quiet); one match is
+    // a session row.
+    set_filter(&mut h, "import");
+    let found = (h.rows(S).into_iter())
+        .find_map(|r| match r {
+            LensRow::Title { id, ids, of, .. } if id == csv => Some((ids.len(), of)),
+            _ => None,
+        })
+        .expect("the title row under a filter");
+    assert_eq!(found, (4, 4));
+    titles_hold(&h, true, "filter import");
+    set_filter(&mut h, "import moving");
+    titles_hold(&h, true, "filter import moving");
+    let rows = h.rows(S);
+    assert!(
+        rows.iter()
+            .any(|r| matches!(r, LensRow::Title { id, ids, of, .. }
+        if *id == csv && ids.len() == 2 && *of == 4))
+    );
+    assert!(rows.contains(&LensRow::Object(ObjectRef::Session(nth(16)))));
+    set_filter(&mut h, "");
+
+    // The property, over seeded fleets: with every sort and layout, and title rows open.
+    let mut rng = Rng(0x0123_4567_89AB_CDEF);
+    let mut seen_titles = 0;
+    for case in 0..60 {
+        let n = 20 + rng.below(140) as usize;
+        let mut h = H::new(random_fleet(&mut rng, n));
+        h.press("alt+s");
+        lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
+        let closed = titles_hold(&h, false, &format!("fleet {case}"));
+        seen_titles += closed.len();
+        for (k, id) in closed.iter().enumerate() {
+            // Open every second one, by `l`.
+            if k % 2 == 0 {
+                select(&mut h, RowId::Title(id.clone()));
+                h.press("l");
+            }
+        }
+        for keys in ["s", "v", "s v", "v"] {
+            h.press(keys);
+            let what = format!("fleet {case} after {keys:?}");
+            let layout = seen_state(&h).layout;
+            if layout == Layout::ByState {
+                // Groups are states there; the title rows are inside each.
+                continue;
+            }
+            let now = titles_hold(&h, false, &what);
+            let (a, b): (BTreeSet<_>, BTreeSet<_>) =
+                (now.iter().collect(), closed.iter().collect());
+            assert_eq!(a, b, "{what}: a sort or a layout made or lost a title row");
+        }
+    }
+    assert!(
+        seen_titles > 200,
+        "the fleets have title rows: {seen_titles}"
+    );
+}
+
+/// The sessions of the rows: each row that is one session, and the sessions behind the
+/// count of each closed row. Panics when a session is on two lines, behind two counts,
+/// or on a line and behind a count; when an open row is not followed by its sessions.
+fn listed(rows: &[LensRow], what: &str) -> BTreeSet<SessionId> {
+    let (mut own, mut behind) = (BTreeSet::new(), BTreeSet::new());
+    let follow = |i: usize, ids: &[SessionId]| {
+        let next = &rows[(i + 1).min(rows.len())..(i + 1 + ids.len()).min(rows.len())];
+        let next: Vec<Option<&SessionId>> = next.iter().map(LensRow::session).collect();
+        let want: Vec<Option<&SessionId>> = ids.iter().map(Some).collect();
+        assert_eq!(
+            next, want,
+            "{what}: row {i} is open, its sessions follow it"
+        );
+    };
+    for (i, r) in rows.iter().enumerate() {
+        if let Some(id) = r.session() {
+            assert!(own.insert(id.clone()), "{what}: {id} is on two lines");
+        }
+        let (ids, open) = match r {
+            LensRow::Fold { ids, open, .. } | LensRow::Title { ids, open, .. } => (ids, *open),
+            LensRow::Parent { children, open, .. } => (children, *open),
+            LensRow::More { ids } => (ids, false),
+            LensRow::Object(ObjectRef::Session(_))
+            | LensRow::NeedsYou(_)
+            | LensRow::Member { .. }
+            | LensRow::Head { .. } => continue,
+            LensRow::Object(o) => panic!("{what}: {o:?} in the Sessions lens"),
+        };
+        assert!(!ids.is_empty(), "{what}: row {i} counts nothing");
+        if open {
+            follow(i, ids);
+        } else {
+            for id in ids {
+                assert!(
+                    behind.insert(id.clone()),
+                    "{what}: {id} is behind two counts"
+                );
+            }
+        }
+    }
+    let both: Vec<_> = own.intersection(&behind).collect();
+    assert!(
+        both.is_empty(),
+        "{what}: on a line and behind a count: {both:?}"
+    );
+    own.extend(behind);
+    own
+}
+
+/// `every_session_is_on_one_line_or_behind_one_count` (§9.3 "A session is listed once",
+/// §18; with I16): over seeded fleets, filters, folds, sorts, layouts and pages, every
+/// session the filter keeps is on one line of its own or behind exactly one count (a
+/// title row, a fold, the more line, a closed parent row), and the sum is the count of
+/// the head. With no filter that is every session that is not archived, and Needs you
+/// holds what the queue counts as asks, stuck and opened.
+#[test]
+fn every_session_is_on_one_line_or_behind_one_count() {
+    use neil_ui::rail::Bucket;
+    let mut rng = Rng(0x6A09_E667_F3BC_C908);
+    let (mut titles, mut folds, mut more) = (0, 0, 0);
+    for case in 0..80 {
+        let n = match case % 8 {
+            0 => rng.below(6) as usize,
+            _ => 10 + rng.below(190) as usize,
+        };
+        let mut h = H::new(random_fleet(&mut rng, n));
+        h.press("alt+s");
+        let rail = h.st().rail.clone();
+        let all: BTreeSet<SessionId> = h.fx.views.iter().map(|v| v.facts.id.clone()).collect();
+        let kept = |keep: &dyn Fn(&neil_ui::rail::Fact) -> bool| -> BTreeSet<SessionId> {
+            (all.iter().filter(|id| keep(&rail[*id])).cloned()).collect()
+        };
+        let live = kept(&|f| !f.archived);
+        let mut filter = "";
+        for step in 0..14 {
+            let op = if step == 0 { 0 } else { 1 + rng.below(9) };
+            let what = format!("fleet {case} (n={n}), step {step}, op {op}, filter {filter:?}");
+            match op {
+                0 => {}
+                1 => {
+                    let lines = 6 + rng.below(40) as u32;
+                    let cols = 1 + rng.below(2) as usize;
+                    lens::set_page(&mut h.fx.state, S, lines * LENS_LINE_PX, cols);
+                }
+                2 => {
+                    let words = [
+                        "",
+                        "",
+                        "cloud",
+                        "local",
+                        "archived",
+                        "needs",
+                        "quiet",
+                        "stale",
+                        "import",
+                        "api",
+                        "fix cloud",
+                        "deploy quiet",
+                    ];
+                    filter = words[rng.below(words.len() as u64) as usize];
+                    set_filter(&mut h, filter);
+                }
+                3 => drop(h.press("s")),
+                4 => drop(h.press("v")),
+                5 | 6 => {
+                    // A row with a count: fold it or unfold it.
+                    let rows: Vec<RowId> = (h.rows(S).iter())
+                        .filter(|r| !matches!(r, LensRow::Head { .. }) && r.session().is_none())
+                        .filter_map(LensRow::id)
+                        .collect();
+                    if !rows.is_empty() {
+                        select(&mut h, rows[rng.below(rows.len() as u64) as usize].clone());
+                        h.press(if op == 5 { "l" } else { "h" });
+                    }
+                }
+                7 => drop(h.press("j j j l")),
+                8 => drop(h.press("end k h")),
+                _ => drop(h.press("pagedown l pageup")),
+            }
+            assert_eq!(
+                h.object(),
+                Some(ObjectRef::Lens(S)),
+                "{what}: left the lens"
+            );
+            let b = lens::built(h.st(), S);
+            let got = listed(&b.rows, &what);
+            for r in &b.rows {
+                titles += usize::from(matches!(r, LensRow::Title { .. }));
+                folds += usize::from(matches!(r, LensRow::Fold { .. }));
+                more += usize::from(matches!(r, LensRow::More { .. }));
+            }
+            // The sum is the count of the head.
+            assert_eq!(got.len(), b.totals.shown, "{what}: the sum and the head");
+            assert_eq!(b.totals.all, live.len(), "{what}");
+            let head = h.vm(S, false).head.summary;
+            let want = match filter {
+                // Under 1,000 sessions: no digit groups.
+                "" => format!("{} · ", live.len()),
+                _ => format!("{} of {} · ", got.len(), live.len()),
+            };
+            assert!(head.starts_with(&want), "{what}: {head:?}, not {want:?}");
+            // What the filter keeps (§9.3 "Filter").
+            let needs = |f: &neil_ui::rail::Fact| matches!(f.bucket, Bucket::Needs | Bucket::Stuck);
+            let want = match filter {
+                "" => Some(live.clone()),
+                "cloud" => Some(kept(&|f| !f.archived && !f.local)),
+                "local" => Some(kept(&|f| !f.archived && f.local)),
+                "archived" => Some(kept(&|f| f.archived)),
+                "needs" => Some(kept(&|f| !f.archived && needs(f))),
+                "quiet" => Some(kept(&|f| !f.archived && f.bucket == Bucket::Quiet)),
+                _ => None,
+            };
+            match want {
+                Some(want) => assert_eq!(got, want, "{what}: what is listed"),
+                None => assert!(got.is_subset(&live), "{what}: an archived session"),
+            }
+            // I16: Needs you is the queue's asks and stuck sessions and the opened ones.
+            if filter.is_empty() {
+                let q = h.st().stage.queue.counts;
+                assert_eq!(b.totals.all, q.sessions, "{what}: the head and the queue");
+                let part: Vec<SessionId> = (b.rows.iter())
+                    .flat_map(|r| match r {
+                        LensRow::NeedsYou(id) => vec![id.clone()],
+                        LensRow::More { ids } => ids.clone(),
+                        _ => vec![],
+                    })
+                    .collect();
+                assert_eq!(part, needs_you(&h), "{what}: Needs you, in queue order");
+                assert_eq!(part.len(), q.asks + q.stuck + q.opened, "{what}");
+            }
+        }
+    }
+    assert!(
+        titles > 100 && folds > 100 && more > 10,
+        "the fleets have title rows, folds and more lines: {titles} {folds} {more}"
+    );
+}
+
+/// `needs_you_is_first_open_and_within_its_budget` (§9.3 parts 1 to 3, "Budget of Needs
+/// you"; §21.1): Needs you is the first part and is open; it shows floor((lines − 3) / 2)
+/// rows with two columns and floor((lines / 2 − 3) / 2), at least 3, with one; the rest is
+/// behind `+n more need you · oldest …`; the stale fold is directly after; so the first
+/// group head is on the first page. `l` on the more line lifts the budget until the lens
+/// closes.
+#[test]
+fn needs_you_is_first_open_and_within_its_budget() {
+    // The numbers of §9.3: 900 high is 33 lines, 1080 high is 40.
+    assert_eq!(lens::needs_budget(33, 2), 15);
+    assert_eq!(lens::needs_budget(40, 2), 18);
+    assert_eq!(lens::needs_budget(33, 1), 6);
+    assert_eq!(lens::needs_budget(40, 1), 8);
+    assert_eq!(lens::needs_budget(10, 1), 3, "at least 3 with one column");
+    assert_eq!(lens::needs_budget(0, 1), 3);
+    assert_eq!(lens::needs_budget(2, 2), 0);
+
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    // Five quiet sessions had no event for 20 days: the stale fold.
+    let old: Vec<SessionId> = (h.fx.views.iter().zip(&h.fx.meta))
+        .filter(|(_, m)| m.kind == SessionKind::Quiet)
+        .map(|(v, _)| v.facts.id.clone())
+        .take(5)
+        .collect();
+    for id in &old {
+        let rail = std::sync::Arc::make_mut(&mut h.fx.state.rail);
+        rail.get_mut(id).unwrap().last_change = NOW - 20 * 86_400;
+    }
+    lens::refresh(&mut h.fx.state);
+    let needs = needs_you(&h);
+    assert_eq!(needs.len(), 40 + 23 + 2, "F: 40 asks, 23 stuck, 2 opened");
+    let opened: Vec<SessionId> = h.st().stage.opened.keys().cloned().collect();
+    assert_eq!(needs[63..], opened[..], "opened sessions are last");
+
+    // The parts of the list before the first group, and where that group's head is.
+    struct Top {
+        shown: Vec<SessionId>,
+        more: Vec<SessionId>,
+        /// The row of the first group head.
+        group: usize,
+    }
+    let top = |h: &H, what: &str| -> Top {
+        let rows = h.rows(S);
+        assert_eq!(
+            rows.first(),
+            Some(&LensRow::Head {
+                name: lens::NEEDS_YOU.into()
+            }),
+            "{what}: Needs you is part 1"
+        );
+        let mut at = 1;
+        let mut shown = vec![];
+        while let Some(LensRow::NeedsYou(id)) = rows.get(at) {
+            shown.push(id.clone());
+            at += 1;
+        }
+        let mut more = vec![];
+        if let Some(LensRow::More { ids }) = rows.get(at) {
+            more = ids.clone();
+            at += 1;
+        }
+        // The stale fold is directly after, closed.
+        let Some(LensRow::Fold { key, ids, open }) = rows.get(at) else {
+            panic!("{what}: row {at} is {:?}, not the stale fold", rows.get(at));
+        };
+        assert_eq!((key.as_str(), *open), (lens::STALE_FOLD, false), "{what}");
+        assert_eq!(
+            ids.iter().collect::<BTreeSet<_>>(),
+            old.iter().collect(),
+            "{what}"
+        );
+        let group = at + 1;
+        assert!(
+            matches!(rows.get(group), Some(LensRow::Head { name }) if name != lens::NEEDS_YOU),
+            "{what}: row {group} is {:?}, not a group head",
+            rows.get(group)
+        );
+        // No session of Needs you is listed again below.
+        let below: BTreeSet<&SessionId> = (rows[group..].iter())
+            .flat_map(|r| r.session().into_iter().chain(r.counted()))
+            .collect();
+        assert!(needs.iter().all(|id| !below.contains(id)), "{what}");
+        Top { shown, more, group }
+    };
+
+    for (lines, cols, budget) in [(33, 2, 15), (40, 2, 18), (33, 1, 6), (40, 1, 8), (9, 1, 3)] {
+        let what = format!("{cols} columns of {lines} lines");
+        lens::set_page(&mut h.fx.state, S, lines * LENS_LINE_PX, cols);
+        let t = top(&h, &what);
+        assert_eq!(t.shown.len(), budget, "{what}: the budget");
+        assert_eq!(t.shown[..], needs[..budget], "{what}: queue order");
+        assert_eq!(
+            t.more[..],
+            needs[budget..],
+            "{what}: the rest is behind the more line"
+        );
+        // The lens opens on the first row of Needs you (§9.1).
+        let first = RowId::Object(ObjectRef::Session(needs[0].clone()));
+        assert_eq!(h.selected(S), Some(first), "{what}");
+        // Head, rows of two lines, the more line and the stale fold: within the first
+        // column with two columns, within half of it with one (but 3 rows at least).
+        let b = lens::built(h.st(), S);
+        let used: u32 = b.lines[..t.group].iter().map(|l| u32::from(l & 3)).sum();
+        assert_eq!(used as usize, 2 * budget + 3, "{what}");
+        if cols == 2 {
+            assert!(used <= lines, "{what}: Needs you is over the first column");
+        } else if budget > 3 {
+            assert!(
+                used <= lines / 2,
+                "{what}: Needs you is over half the column"
+            );
+        }
+        // So the first group head is on the first page (but where "at least 3" rows are
+        // more than half of a short column).
+        let w = lens::window(h.st(), S);
+        assert_eq!(seen_state(&h).offset, 0, "{what}");
+        if cols == 2 || budget > 3 {
+            assert!(
+                t.group < w.end,
+                "{what}: the first group head is on page {w:?}"
+            );
+        }
+        // The more line says how many and how old.
+        let line = (h.page(S, false).into_iter())
+            .find(|r| r.id == Some(RowId::More))
+            .unwrap_or_else(|| panic!("{what}: the more line is on the first page"));
+        let words = format!("+{} more need you · oldest ", 65 - budget);
+        assert!(line.title.starts_with(&words), "{what}: {:?}", line.title);
+    }
+
+    // `l` on the more line lifts the budget: every row, no more line; the stale fold
+    // stays directly after. It stays lifted when the room changes.
+    lens::set_page(&mut h.fx.state, S, 33 * LENS_LINE_PX, 2);
+    select(&mut h, RowId::More);
+    assert!(h.press("l").is_empty());
+    assert!(seen_state(&h).budget_lifted);
+    let t = top(&h, "lifted");
+    assert_eq!((t.shown[..].to_vec(), t.more.len()), (needs.clone(), 0));
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    lens::set_page(&mut h.fx.state, S, 40 * LENS_LINE_PX, 1);
+    assert_eq!(top(&h, "lifted, another page").shown.len(), 65);
+    // Until the lens closes: opened again, it is within its budget.
+    h.press("alt+g alt+s");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert!(!seen_state(&h).budget_lifted);
+    assert_eq!(top(&h, "opened again").shown.len(), 8);
+
+    // Within the budget there is no more line; with nothing stale there is no stale fold;
+    // with nothing that needs the person there is no Needs you.
+    use Is::*;
+    let api = "acme/api";
+    let mut h = H::new(fleet(&[
+        (api, "One", AskHere),
+        (api, "Two", Stuck),
+        (api, "Three", Moving),
+    ]));
+    h.press("alt+s");
+    let rows = h.rows(S);
+    assert_eq!(
+        rows[..4],
+        [
+            LensRow::Head {
+                name: lens::NEEDS_YOU.into()
+            },
+            LensRow::NeedsYou(nth(0)),
+            LensRow::NeedsYou(nth(1)),
+            LensRow::Head { name: "api".into() },
+        ]
+    );
+    assert_eq!(rows[4..], [LensRow::Object(ObjectRef::Session(nth(2)))]);
+    let mut h = H::new(fleet(&[(api, "Three", Moving)]));
+    h.press("alt+s");
+    assert_eq!(
+        h.rows(S),
+        [
+            LensRow::Head { name: "api".into() },
+            LensRow::Object(ObjectRef::Session(nth(0)))
+        ]
+    );
+}
+
+/// `title_row_enter_only_unfolds` (§9.3, §12.4, §14.1): `Enter`, `l` and a double click on
+/// a title row unfold it and select its first session; they never open a session. `h` on
+/// the row or on a member closes it. `Space` marks all its sessions, `a` opens the archive
+/// confirm with all of them. `Shift`+arrow, `t` and `Alt+Enter` do nothing there and are
+/// not drawn. The I7 fuzz over title rows is in `stage_safety.rs`
+/// (`fuzz_no_outside_effect_without_own_key_and_commit_title_row`).
+#[test]
+fn title_row_enter_only_unfolds() {
+    use Is::*;
+    let api = "acme/api";
+    let made = || {
+        let mut of = vec![
+            (api, "Add the CSV import (12)", Moving),
+            (api, "Add the CSV import (7)", Moving),
+            (api, "Add the CSV import", Review),
+            (api, "Add the CSV import (3)", Quiet),
+            (api, "Asks", AskHere),
+        ];
+        of.extend((0..30).map(|_| (api, "", Moving)));
+        let mut h = H::new(fleet(&of));
+        h.press("alt+s");
+        lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
+        h
+    };
+    let title = TitleId {
+        group: "api".into(),
+        key: "add the csv import".into(),
+    };
+    let row = RowId::Title(title.clone());
+    // The title row as it is in the list, with the rows after it.
+    let found = |h: &H| -> (Vec<SessionId>, bool, Vec<LensRow>) {
+        let rows = h.rows(S);
+        let at = (rows.iter().position(|r| r.id().as_ref() == Some(&row))).expect("the title row");
+        let LensRow::Title { ids, open, .. } = &rows[at] else {
+            panic!("{:?}", rows[at]);
+        };
+        (ids.clone(), *open, rows[at + 1..].to_vec())
+    };
+    let member = |id: &SessionId| LensRow::Member {
+        id: id.clone(),
+        of: row.clone(),
+    };
+    let session = |id: &SessionId| RowId::Object(ObjectRef::Session(id.clone()));
+
+    for way in ["enter", "l", "double click"] {
+        let mut h = made();
+        let (ids, open, _) = found(&h);
+        assert_eq!((ids.len(), open), (4, false), "closed by default");
+        select(&mut h, row.clone());
+        assert_eq!(h.selected(S), Some(row.clone()));
+        let undo = h.st().stage_vm.undo.len();
+        let out = match way {
+            "double click" => h.click(&row, DOUBLE),
+            key => h.press(key),
+        };
+        assert!(out.is_empty(), "{way}: {out:?}");
+        assert_eq!(
+            h.object(),
+            Some(ObjectRef::Lens(S)),
+            "{way} opened a session"
+        );
+        let (_, open, after) = found(&h);
+        assert!(open, "{way} unfolds the title row");
+        assert!(seen_state(&h).open_titles.contains(&title), "{way}");
+        let members: Vec<LensRow> = ids.iter().map(member).collect();
+        assert_eq!(
+            after[..4],
+            members[..],
+            "{way}: its sessions follow as member rows"
+        );
+        assert_eq!(
+            h.selected(S),
+            Some(session(&ids[0])),
+            "{way}: the first is selected"
+        );
+        assert_eq!(h.st().stage_vm.undo.len(), undo, "{way} is no act");
+        assert!(h.marks(S).is_empty(), "{way}");
+
+        // `h` on a member closes the row and selects it.
+        h.press("j");
+        assert_eq!(h.selected(S), Some(session(&ids[1])));
+        assert!(h.press("h").is_empty());
+        assert!(!found(&h).1, "`h` on a member closes the title row");
+        assert_eq!(h.selected(S), Some(row.clone()));
+        assert!(!seen_state(&h).open_titles.contains(&title));
+        // `h` on the row itself closes it; on a closed row it does nothing.
+        h.press("l k");
+        assert_eq!(h.selected(S), Some(row.clone()));
+        assert!(found(&h).1);
+        h.press("h");
+        assert!(!found(&h).1, "`h` on the title row closes it");
+        h.press("h");
+        assert_eq!((found(&h).1, h.selected(S)), (false, Some(row.clone())));
+
+        // §14.1 `⏎⏎`: the first unfolds, the second opens that session.
+        assert!(h.press("enter").is_empty());
+        assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+        h.press("enter");
+        assert_eq!(h.object(), Some(ObjectRef::Session(ids[0].clone())));
+        // `Esc` comes back to the member; the row is still open (kept for the run).
+        h.press("esc");
+        assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+        assert_eq!((found(&h).1, h.selected(S)), (true, Some(session(&ids[0]))));
+    }
+
+    // A single click selects the row and opens no session.
+    let mut h = made();
+    assert!(h.click(&row, CLICK).is_empty());
+    assert_eq!(h.selected(S), Some(row.clone()));
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+
+    // `Space` marks all its sessions, and takes the marks off again.
+    let (ids, ..) = found(&h);
+    let all: BTreeSet<SessionId> = ids.iter().cloned().collect();
+    assert!(h.press("space").is_empty());
+    assert_eq!(h.marks(S).into_iter().collect::<BTreeSet<_>>(), all);
+    h.press("space");
+    assert!(h.marks(S).is_empty());
+    // `a`: the archive confirm with all its sessions; any other key closes it.
+    assert!(h.press("a").is_empty());
+    let confirm = |h: &H| h.st().stage_vm.pane().and_then(|p| p.input.confirm.clone());
+    let Some(Confirm::ArchiveRows(rows)) = confirm(&h) else {
+        panic!("`a` on a title row: {:?}", confirm(&h));
+    };
+    assert_eq!(rows.iter().cloned().collect::<BTreeSet<_>>(), all);
+    assert!(
+        h.vm(S, false)
+            .confirm
+            .expect("drawn")
+            .text
+            .starts_with("Archive 4 sessions in Neil?")
+    );
+    assert!(h.press("r").is_empty());
+    assert_eq!(confirm(&h), None);
+    assert_eq!(h.selected(S), Some(row.clone()));
+
+    // Not bound on a title row, and not drawn (§9.3, §12.4): the queue order, the
+    // terminal view, "go type in it". Nothing is sent, opened or changed.
+    for key in ["shift+down", "shift+up", "shift+right", "t", "alt+enter"] {
+        let mut h = made();
+        select(&mut h, row.clone());
+        let before = (h.rows(S), h.st().stage_vm.undo.len());
+        let out = h.press(key);
+        assert!(out.is_empty(), "{key} on a title row: {out:?}");
+        assert_eq!(h.object(), Some(ObjectRef::Lens(S)), "{key}");
+        let typing = matches!(h.st().mode, Mode::Terminal { .. });
+        assert!(!typing, "{key}: a terminal has the keyboard");
+        assert_eq!((h.rows(S), h.st().stage_vm.undo.len()), before, "{key}");
+        assert!(h.marks(S).is_empty(), "{key}");
+    }
+    let mut h = made();
+    select(&mut h, row.clone());
+    let vm = h.vm(S, false);
+    let labels: Vec<&str> = vm.actions.iter().map(|a| a.label.as_str()).collect();
+    for a in [
+        &stage::keys::act::SNOOZE,
+        &stage::keys::act::PIN,
+        &stage::keys::act::MUTE,
+        &stage::keys::act::TERMINAL_VIEW,
+        &stage::keys::act::GO_TYPE,
+    ] {
+        assert!(
+            !labels.contains(&a.label),
+            "{} is drawn on a title row",
+            a.label
+        );
+    }
+    // `Enter` is drawn with what it does there: `Enter show its 4`.
+    let enter = stage::keys::chord_text(&"enter".parse().unwrap());
+    let chip = (vm.actions.iter().find(|a| a.keys.contains(&enter))).expect("an Enter chip");
+    assert_eq!(chip.label, "show its 4");
+    assert_eq!(vm.selected, Some(row));
 }

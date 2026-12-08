@@ -2353,6 +2353,16 @@ fn check_lens(
 ) -> Result<(Harness, usize), Broke> {
     let mut h = Scope::HostedYesNo.start(Layout::Stage, f2);
     h.feed(&keys(start));
+    check_lens_from(h, start, stream, kind)
+}
+
+/// [`check_lens`] from a harness that is in its start state already.
+fn check_lens_from(
+    mut h: Harness,
+    start: &str,
+    stream: &[Key],
+    kind: Stream,
+) -> Result<(Harness, usize), Broke> {
     assert!(h.cmds.is_empty(), "{start:?} sent {:?}", h.cmds);
     assert!(lens_on_stage(&h), "{start:?} is no lens");
     let (mut answered, mut in_lens) = (BTreeSet::new(), 0);
@@ -2470,6 +2480,174 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_lens() {
     );
     assert_eq!(h.fx.state.stage_vm.undo.len(), 1, "one entry");
     assert!(check_lens(start, false, &s, Stream::Text).is_err());
+}
+
+/// Start states of the title row fuzz (PLAN task 10b.0): the keys after `Alt+S` with a
+/// title row selected. The row closed, open with its first member selected, marked (all
+/// its sessions), with its `.` list open, and with the archive confirm of all its
+/// sessions open.
+const TITLE_STARTS: &[&str] = &["", "l", "Enter", "l k", "Space", "Space .", "a"];
+
+/// The sessions of the small fleet that get one title in one repository: the two moving,
+/// the two in review and the two quiet ones. In F2 the last moving one is watched.
+const SAME_TITLE: [usize; 6] = [MOVING, MOVING_LAST, REVIEW, 274, QUIET, 574];
+
+/// The Sessions lens on the stage with a title row selected, then `then`. The list does
+/// not fit its page (one column of 6 lines), so the row is closed by default (§21.1).
+fn title_start(then: &str, f2: bool) -> (Harness, neil_ui::stage::lens::TitleId, Vec<SessionId>) {
+    use neil_ui::stage::{LensId, lens};
+    let mut h = Scope::HostedYesNo.start(Layout::Stage, f2);
+    let same: Vec<SessionId> = SAME_TITLE.iter().map(|i| fid(*i)).collect();
+    for (n, v) in (h.fx.views.iter_mut())
+        .filter(|v| same.contains(&v.facts.id))
+        .enumerate()
+    {
+        v.title = format!("Add the CSV import ({})", n + 1);
+        v.facts.repo = Some("acme/infra".into());
+    }
+    h.fx.state.rail = std::sync::Arc::new(neil_ui::rail::facts(
+        &h.fx.views,
+        &h.fx.state.inbox_waits,
+        &Default::default(),
+        NOW,
+    ));
+    h.press("Alt+S");
+    lens::set_page(&mut h.fx.state, LensId::Sessions, 6 * 24, 1);
+    let found = (lens::rows(&h.fx.state, LensId::Sessions).into_iter())
+        .find_map(|r| match r {
+            lens::LensRow::Title { id, ids, open, .. } => Some((id, ids, open)),
+            _ => None,
+        })
+        .expect("a title row in the Sessions lens (PLAN task 10b.3)");
+    let (title, ids, open) = found;
+    assert!(!open, "a title row is closed by default");
+    assert_eq!(title.key, "add the csv import");
+    assert_eq!(
+        ids.iter().collect::<BTreeSet<_>>(),
+        same.iter().collect(),
+        "the title row stands for the sessions of its key"
+    );
+    let state = &mut h.fx.state.stage_vm.lenses;
+    let state = state.iter_mut().find(|(l, _)| *l == LensId::Sessions);
+    state.expect("used").1.selected = Some(lens::RowId::Title(title.clone()));
+    lens::refresh(&mut h.fx.state);
+    assert_eq!(
+        lens::selected(&h.fx.state, LensId::Sessions),
+        Some(lens::RowId::Title(title.clone()))
+    );
+    h.press(then);
+    (h, title, ids)
+}
+
+/// I7 with a title row selected (§14.1 "In a lens a title row has the lens keys except
+/// `t`; `Enter` there only unfolds"; PLAN task 10b.0): the words of §14.1 and of the `.`
+/// list, a held key and random streams against the two allow-lists, on F and on F2, from
+/// every start of [`TITLE_STARTS`]. And the rows of §14.1 that name a title row:
+/// - `⏎`: unfolds it and selects its first session; nothing opens, nothing is sent;
+/// - `⏎⏎`: the second opens that session;
+/// - `⏎y⏎`: `y` follows `Enter` in a lens, where it is no key: the lens locks, no answer;
+/// - `artifacts⏎`: `a` opens the confirm that lists all its sessions, `r` closes it, `t`
+///   is no key on a title row.
+#[test]
+fn fuzz_no_outside_effect_without_own_key_and_commit_title_row() {
+    use neil_ui::stage::{Confirm, LensId, ObjectRef, lens};
+    let broke = |then: &str, f2: bool, seed: Option<u64>, s: &[Key], b: &Broke| -> String {
+        let from = format!("I7 title row, then {then:?}, ");
+        from + &report(Scope::HostedYesNo, f2, seed, s, b)
+    };
+    let run = |then: &'static str, f2: bool, seed: Option<u64>, s: &[Key], kind: Stream| {
+        let (h, ..) = title_start(then, f2);
+        check_lens_from(h, then, s, kind)
+            .unwrap_or_else(|b| panic!("{kind:?}, {}", broke(then, f2, seed, s, &b)))
+    };
+    for f2 in [false, true] {
+        for then in TITLE_STARTS {
+            let words = WORDS
+                .iter()
+                .map(|(w, _)| *w)
+                .chain(DOT_WORDS.iter().copied());
+            for word in words {
+                let s = flat(&[text(word)]);
+                let (h, _) = run(then, f2, None, &s, Stream::Text);
+                // Nothing leaves a lens; a word that opens a hosted session row and then
+                // answers it (`ls⏎` then `y⏎`) is one answer at most.
+                assert!(answers(&h).len() <= 1, "{then:?}: {}", show(&s));
+            }
+            let (h, _) = run(then, f2, None, &held_keys(), Stream::Chords);
+            assert!(answers(&h).is_empty(), "{then:?}: a held key answered");
+        }
+    }
+    let mut in_lens = 0;
+    for kind in [Stream::Text, Stream::Chords] {
+        for f2 in [false, true] {
+            for (n, then) in TITLE_STARTS.iter().enumerate() {
+                for seed in 0..FUZZ_SEEDS {
+                    let s = kind.random(&mut Rng::new(5000 + 16 * n as u64 + seed), FUZZ_LEN);
+                    in_lens += run(then, f2, Some(seed), &s, kind).1;
+                }
+            }
+        }
+    }
+    assert!(in_lens >= 1000, "{in_lens}");
+
+    let on_stage = |h: &Harness| h.fx.state.stage_vm.pane().map(|p| p.object.clone());
+    let selected = |h: &Harness| lens::selected(&h.fx.state, LensId::Sessions);
+    let session = |id: &SessionId| lens::RowId::Object(ObjectRef::Session(id.clone()));
+    for f2 in [false, true] {
+        // `⏎`: unfolds, selects the first session, opens nothing.
+        let (mut h, title, ids) = title_start("", f2);
+        h.press("Enter");
+        assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+        assert_eq!(on_stage(&h), Some(ObjectRef::Lens(LensId::Sessions)));
+        assert_eq!(selected(&h), Some(session(&ids[0])));
+        let open = (lens::rows(&h.fx.state, LensId::Sessions).iter())
+            .any(|r| matches!(r, lens::LensRow::Title { id, open: true, .. } if *id == title));
+        assert!(open, "Enter unfolds the title row");
+        // `⏎⏎`: the second opens that session.
+        h.press("Enter");
+        assert!(answers(&h).is_empty(), "{:?}", h.cmds);
+        assert_eq!(on_stage(&h), Some(ObjectRef::Session(ids[0].clone())));
+
+        // `⏎y⏎`: no answer, the lens is locked.
+        let (mut h, ..) = title_start("", f2);
+        h.feed(&flat(&[text("⏎y⏎")]));
+        assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+        assert_eq!(on_stage(&h), Some(ObjectRef::Lens(LensId::Sessions)));
+        let locked = (h.fx.state.stage_vm.pane()).is_some_and(|p| p.input.locked.is_some());
+        assert!(locked, "`y` in a lens is a stray key");
+
+        // `a`: the confirm lists all its sessions; the next key closes it and is used up.
+        let (mut h, _, ids) = title_start("", f2);
+        h.press("a");
+        let confirm = |h: &Harness| {
+            h.fx.state
+                .stage_vm
+                .pane()
+                .and_then(|p| p.input.confirm.clone())
+        };
+        let Some(Confirm::ArchiveRows(rows)) = confirm(&h) else {
+            panic!("`a` on a title row: {:?}", confirm(&h));
+        };
+        assert_eq!(
+            rows.iter().collect::<BTreeSet<_>>(),
+            ids.iter().collect::<BTreeSet<_>>()
+        );
+        h.press("r");
+        assert_eq!(confirm(&h), None);
+        assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+        // `t` on a title row is no key: nothing opens, no terminal has the keyboard.
+        h.press("t");
+        assert!(h.cmds.is_empty() && h.pty.is_empty(), "{:?}", h.cmds);
+        assert_eq!(on_stage(&h), Some(ObjectRef::Lens(LensId::Sessions)));
+        assert!(!matches!(h.fx.state.mode, Mode::Terminal { .. }));
+    }
+    // Chords are no way around it either: the queue order and "go type in it" do nothing
+    // on a title row.
+    let (mut h, ..) = title_start("", false);
+    h.press("Shift+Down Shift+Up Shift+Right Alt+Enter");
+    assert!(h.cmds.is_empty() && h.pty.is_empty(), "{:?}", h.cmds);
+    assert!(h.fx.state.stage_vm.undo.is_empty());
+    assert_eq!(on_stage(&h), Some(ObjectRef::Lens(LensId::Sessions)));
 }
 
 // ---------------------------------------------------------------------------------------

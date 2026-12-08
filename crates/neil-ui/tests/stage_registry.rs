@@ -961,3 +961,202 @@ fn menu_scope_lists_only_chords_that_match_normal() {
         }
     }
 }
+
+// --- PLAN task 10b.0: the Sessions lens for people (§12.4, §14.2, §14.3). Written before
+// --- the keys of task 10b.5.
+
+/// The rows of a lens whose keys differ (§12.4): a session row, a title row, a fold line,
+/// the more line of Needs you, a group head.
+fn lens_rows() -> [(&'static str, neil_ui::stage::lens::LensRow); 5] {
+    use neil_ui::stage::{ObjectRef, lens::LensRow, lens::TitleId};
+    let id = |n: u8| -> neil_core::SessionId { format!("f000{n}").parse().unwrap() };
+    [
+        ("session", LensRow::Object(ObjectRef::Session(id(0)))),
+        (
+            "title",
+            LensRow::Title {
+                id: TitleId {
+                    group: "api".into(),
+                    key: "add the csv import".into(),
+                },
+                ids: vec![id(1), id(2)],
+                of: 2,
+                above: 0,
+                open: false,
+            },
+        ),
+        (
+            "fold",
+            LensRow::Fold {
+                key: neil_ui::stage::lens::STALE_FOLD.into(),
+                ids: vec![id(3)],
+                open: false,
+            },
+        ),
+        ("more", LensRow::More { ids: vec![id(4)] }),
+        ("head", LensRow::Head { name: "api".into() }),
+    ]
+}
+
+/// §12.4: `[` and `]` are the group head before and the next one in a lens with groups
+/// (Sessions, Queue, pull requests), with and without marks; `Home` is the first row in
+/// every lens. All three only move: harmless, the verb of `End`, no housekeeping.
+#[test]
+fn lens_scope_has_group_and_home_keys() {
+    let lenses: Vec<Scope> = Scope::all().into_iter().filter(|s| s.is_lens()).collect();
+    assert_eq!(lenses.len(), 2 * keys::LensKind::ALL.len());
+    for scope in lenses {
+        let Scope::Lens { kind, .. } = scope else {
+            unreachable!()
+        };
+        let what = scope.name();
+        let end = scope.resolve(&k("end")).expect("End is the last row");
+        let home = scope.resolve(&k("home"));
+        assert_eq!(name(home), "row_home", "{what}: Home");
+        let home = home.unwrap();
+        assert_eq!((home.verb, home.risk), (end.verb, Risk::Harmless), "{what}");
+        if kind == keys::LensKind::Other {
+            // The Ledger keeps its period keys.
+            continue;
+        }
+        for (chord, action) in [("[", "group_prev"), ("]", "group_next")] {
+            let a = scope.resolve(&k(chord));
+            assert_eq!(name(a), action, "{what}: {chord}");
+            let a = a.unwrap();
+            assert_eq!(a.risk, Risk::Harmless, "{what}: {chord}");
+            assert!(!a.housekeeping && !a.terminal_focus, "{what}: {chord}");
+            assert!(!a.needs.stream && !a.needs.send, "{what}: {chord}");
+        }
+        let (prev, next) = (scope.resolve(&k("[")), scope.resolve(&k("]")));
+        assert_eq!(prev.map(|a| a.verb), next.map(|a| a.verb), "{what}");
+    }
+}
+
+/// §9.3, §12.4: no housekeeping chord on a title row. `Shift+Down`, `Shift+Up` and
+/// `Shift+Right` (snooze, pin, mute), `t` (terminal view) and `Alt+Enter` (go type in it)
+/// are not offered on a title row; every other key of the lens is ("a title row has the
+/// lens keys except `t`", §14.1). A head, a fold line and the more line have no queue
+/// order either. A session row has them all (`lens::offered_on_row`, the test the reducer
+/// and the action row make).
+#[test]
+fn no_housekeeping_chord_on_a_title_row() {
+    use neil_ui::stage::lens;
+    let rows = lens_rows();
+    let row = |name: &str| &rows.iter().find(|r| r.0 == name).unwrap().1;
+    let off: BTreeSet<&str> = ["snooze", "pin", "mute", "terminal_view", "go_type"].into();
+    let mut gated = BTreeSet::new();
+    for scope in Scope::all().into_iter().filter(|s| s.is_lens()) {
+        let Scope::Lens { marks, .. } = scope else {
+            unreachable!()
+        };
+        let what = scope.name();
+        for b in scope.bindings() {
+            let Some(a) = b.action else { continue };
+            let on = |name: &str| lens::offered_on_row(a, row(name));
+            assert!(on("session"), "{what}: {} on a session row", a.name);
+            assert_eq!(
+                on("title"),
+                !off.contains(a.name),
+                "{what}: {} ({}) on a title row",
+                text(&b.chord),
+                a.name
+            );
+            if a.housekeeping {
+                for r in ["fold", "more", "head"] {
+                    assert!(!on(r), "{what}: {} on a {r} row", a.name);
+                }
+            }
+            if !on("title") {
+                gated.insert(text(&b.chord));
+            }
+        }
+        // The chords by name, with no marks (with marks `Shift+Down` extends).
+        if !marks {
+            for c in ["shift+down", "shift+up", "shift+right", "t", "alt+enter"] {
+                let a = scope
+                    .resolve(&k(c))
+                    .unwrap_or_else(|| panic!("{what}: {c}"));
+                assert!(off.contains(a.name), "{what}: {c} is {}", a.name);
+                assert!(!lens::offered_on_row(a, row("title")), "{what}: {c}");
+            }
+        }
+        // What a title row keeps: unfold, fold, mark, archive, unread, the list keys.
+        for c in [
+            "enter", "l", "h", "space", "a", "u", "/", "v", "s", "j", "k",
+        ] {
+            let a = scope
+                .resolve(&k(c))
+                .unwrap_or_else(|| panic!("{what}: {c}"));
+            assert!(lens::offered_on_row(a, row("title")), "{what}: {c}");
+        }
+    }
+    let want: BTreeSet<String> = ["shift+down", "shift+up", "shift+right", "t", "alt+enter"]
+        .map(|c| text(&k(c)))
+        .into();
+    assert_eq!(gated, want);
+}
+
+/// Registry test 2 with the type (a) rows of §14.2 that the Sessions lens adds:
+/// - `[` `]`: facts page on an object, group head before and next in a lens. Two
+///   meanings, view only on every side: both harmless.
+/// - `a`: archive… on a session row, archive all in it… on a title row and a fold. One
+///   action, one verb; it only opens a confirm.
+/// - `Enter`: opens the row; on a title row, a fold and the more line the same key
+///   unfolds. The stated exception: harmless in a lens, and offered on every such row.
+#[test]
+fn same_verb_on_the_rows_of_a_lens() {
+    use neil_ui::stage::lens;
+    let rows = lens_rows();
+    let objects: Vec<Scope> = (Scope::all().into_iter())
+        .filter(|s| matches!(s, Scope::Object(_) | Scope::Visit(_)))
+        .collect();
+    let grouped = |s: &Scope| match s {
+        Scope::Lens { kind, .. } => *kind != keys::LensKind::Other,
+        _ => false,
+    };
+    let lenses: Vec<Scope> = Scope::all().into_iter().filter(grouped).collect();
+    assert_eq!(lenses.len(), 6);
+    let mut pages = 0;
+    for chord in ["[", "]"] {
+        for &lens in &lenses {
+            let here = lens.resolve(&k(chord));
+            assert!(harmless(here), "{}: {chord} is {}", lens.name(), name(here));
+            for &object in &objects {
+                let Some(there) = object.resolve(&k(chord)) else {
+                    continue;
+                };
+                pages += 1;
+                assert!(harmless(Some(there)), "{}: {chord}", object.name());
+                assert_ne!(
+                    name(here),
+                    there.name,
+                    "{chord}: one meaning, no row of §14.2"
+                );
+            }
+        }
+    }
+    assert!(pages > 20, "objects have facts pages on `[` `]`: {pages}");
+    for scope in Scope::all().into_iter().filter(|s| s.is_lens()) {
+        let Scope::Lens { marks, .. } = scope else {
+            unreachable!()
+        };
+        let what = scope.name();
+        let archive = scope.resolve(&k("a")).expect("a");
+        assert_eq!(archive.verb, Verb::Archive, "{what}");
+        assert_eq!(archive.name == "archive_marked", marks, "{what}");
+        let enter = scope.resolve(&k("enter")).expect("Enter");
+        assert_eq!(
+            (enter.name, enter.risk),
+            ("row_open", Risk::Harmless),
+            "{what}"
+        );
+        for (row, r) in &rows {
+            let on = |a: &StageAction| lens::offered_on_row(a, r);
+            let selects = *row != "head";
+            assert_eq!(on(enter), selects, "{what}: Enter on a {row} row");
+            // One verb: a session row, a title row and a fold are archived by `a`.
+            let archived = matches!(*row, "session" | "title" | "fold");
+            assert_eq!(on(archive), archived || marks, "{what}: a on a {row} row");
+        }
+    }
+}

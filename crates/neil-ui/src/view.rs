@@ -3726,15 +3726,25 @@ pub struct LensWindow {
     pub cols: Vec<std::ops::Range<usize>>,
     /// The first row after the page: the offset of the next page.
     pub end: usize,
+    /// Per column, the continued head (§9.1): the group head that is drawn again, dim,
+    /// with the word `continued`, as the first line of a column whose first row is inside
+    /// a group (a row that is no head and not [`LENS_FREE`], with a head before it). The
+    /// index of that head row. It takes one line of the column, cannot be selected and is
+    /// no row. `None`: the column starts with a head or with a row of no group.
+    pub continued: Vec<Option<usize>>,
 }
 
 /// A flag on a line count of [`lens_window`]: the row is a group head.
 pub const LENS_HEAD: u8 = 0x80;
 
+/// A flag on a line count of [`lens_window`]: the row is in no group (the stale fold of
+/// the Sessions lens and its rows), so a column that starts with it has no continued head.
+pub const LENS_FREE: u8 = 0x40;
+
 /// One column from row `start`: the row after it. Greedy; a head stays with its first
 /// row (see [`lens_window`]).
 fn lens_column(lines: &[u8], start: usize, cap: u32) -> usize {
-    let size = |i: usize| u32::from((lines[i] & !LENS_HEAD).max(1));
+    let size = |i: usize| u32::from((lines[i] & !(LENS_HEAD | LENS_FREE)).max(1));
     let (mut at, mut used) = (start, 0);
     while at < lines.len() && used < cap {
         let n = size(at);
@@ -3795,7 +3805,13 @@ pub fn lens_window(lines: &[u8], offset: usize, height: u32, cols: usize) -> Len
         out.push(at..end);
         at = end;
     }
-    LensWindow { cols: out, end: at }
+    // The continued head is made with the rows of two heights (PLAN task 10b.4).
+    let continued = vec![None; out.len()];
+    LensWindow {
+        cols: out,
+        end: at,
+        continued,
+    }
 }
 
 /// The start of the page that holds `row`, of the pages counted from row 0 (each starts
