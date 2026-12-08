@@ -418,7 +418,8 @@ pub enum HeadTone {
 /// The head of a pane (§4.3), left to right.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneHead {
-    /// `3 of 12` for a queue item, else the number of the pane.
+    /// `3 of 12` for a queue item (`1 of 2 Neil items` for a Neil item when two wait,
+    /// §17 row 9), else the number of the pane.
     pub position: String,
     /// The mark of a session.
     pub mark: Option<Mark>,
@@ -786,6 +787,12 @@ pub struct PaneVm {
     /// words.
     pub note: Option<CardNote>,
     pub actions: ActionRow,
+    /// A pull request pane (§6.3): its main column, ready card and policy; the blocks
+    /// above hold nothing for it. `None` on every other object.
+    pub pr: Option<super::pr_pane::PrPaneVm>,
+    /// The body of a run, a config change or a Neil item pane (§6.1); the blocks above
+    /// hold nothing for it. `None` on every other object.
+    pub other: Option<super::other_pane::OtherPaneVm>,
 }
 
 /// What the stage body shows.
@@ -1103,6 +1110,8 @@ fn handled_card(h: &super::HandledAct, now: i64) -> HandledCard {
         ActKind::Archived => ("You archived it", "archived", None),
         ActKind::Noted => ("You wrote a note", "noted", None),
         ActKind::Started => ("You started a session on it", "started", None),
+        ActKind::Kept => ("You kept it", "kept", None),
+        ActKind::Discarded => ("You discarded it", "discarded", None),
     };
     HandledCard {
         head,
@@ -1203,7 +1212,9 @@ fn head(
         .map_or_else(String::new, |p| crate::profiles::label_of(st, p));
     PaneHead {
         position: match at {
-            Some(i) => format!("{} of {}", i + 1, items.len()),
+            // §17 row 9: two Neil items say `1 of 2 Neil items`.
+            Some(i) => crate::stage::other_items::neil_position(items, i)
+                .unwrap_or_else(|| format!("{} of {}", i + 1, items.len())),
             None => (st.stage_vm.focus + 1).to_string(),
         },
         mark,
@@ -1509,6 +1520,8 @@ fn pane_vm(
         state,
         note: p.input.note,
         actions: action_row(st, p, ctx, width_px, facts_at, watch.then_some(!compact)),
+        pr: super::pr_pane::vm(st),
+        other: super::other_pane::vm(st, ctx, now),
     })
 }
 
@@ -2082,6 +2095,99 @@ mod tests {
         assert!(compact.compact && compact.blocks.iter().all(|b| b.col == Col::Main));
         assert!(matches!(compact.blocks[0].block, Block::Decision(_)));
         assert!(matches!(compact.blocks[1].block, Block::Terminal(_)));
+    }
+
+    /// §6.1, §17 row 9: with two Neil items the head of each says `1 of 2 Neil items`;
+    /// every other item, and a Neil item alone, has its place in the queue.
+    #[test]
+    fn two_neil_items_say_which_of_them() {
+        let mut w = World::of(vec![], vec![]);
+        w.st.layout = crate::model::LayoutKind::Stage;
+        w.st.stage.told.restart = Some(NOW - 600);
+        w.st.stage.told.config = Some(NOW - 60);
+        w.st.resumable = vec![("s-left".parse().unwrap(), "Left over".into())];
+        assert!(crate::stage::other_items::feed(&mut w.st, NOW));
+        queue::refresh(&mut w.st, &[], NOW);
+        let head = |w: &mut World, o: ObjectRef| {
+            w.st.stage_vm.panes = vec![Pane::new(o, StageKind::Triage)];
+            w.st.stage_vm.focus = 0;
+            w.vm().head
+        };
+        let first = head(&mut w, ObjectRef::NeilItem("restart".into()));
+        assert_eq!(first.position, "1 of 2 Neil items");
+        assert_eq!((first.boxed, first.tone), (Some("NEIL"), HeadTone::Neutral));
+        assert_eq!(first.title, "Restart to apply the config");
+        let second = head(&mut w, ObjectRef::NeilItem("resume".into()));
+        assert_eq!(second.position, "2 of 2 Neil items");
+        let config = head(&mut w, ObjectRef::ConfigChange("config".into()));
+        assert_eq!(config.position, "3 of 3");
+        assert_eq!(config.boxed, Some("CONFIG CHANGE"));
+        // One Neil item: its place in the queue, as every item.
+        w.st.resumable.clear();
+        assert!(crate::stage::other_items::feed(&mut w.st, NOW));
+        queue::refresh(&mut w.st, &[], NOW);
+        let alone = head(&mut w, ObjectRef::NeilItem("restart".into()));
+        assert_eq!(alone.position, "1 of 2");
+    }
+
+    /// §6 rule 4: every kind that is no session has the raised neutral head with the kind
+    /// as the inverse boxed word, and no mark; `here because:` says why in words.
+    #[test]
+    fn a_pull_request_has_the_neutral_kind_head() {
+        use crate::stage::pr_items::PrWhy;
+        let mut w = World::of(vec![], vec![]);
+        let ext = |kind, id: &str, pr| queue::ExtItem {
+            kind,
+            id: id.into(),
+            since: NOW - 7200,
+            pinned: false,
+            profile: "default".into(),
+            title: format!("Demo item {id}"),
+            repo: "acme/api".into(),
+            pr,
+            why: None,
+        };
+        w.st.stage.extra = vec![
+            ext(ItemKind::Pr, "acme/api#7", Some(PrWhy::Approve)),
+            ext(ItemKind::Run, "nightly", None),
+            ext(ItemKind::Config, "config-0", None),
+            ext(ItemKind::Neil, "restart", None),
+        ];
+        queue::refresh(&mut w.st, &[], NOW);
+        for (object, word) in [
+            (ObjectRef::Pr("acme/api#7".into()), "PULL REQUEST"),
+            (ObjectRef::Run("nightly".into()), "WORKFLOW RUN"),
+            (ObjectRef::ConfigChange("config-0".into()), "CONFIG CHANGE"),
+            (ObjectRef::NeilItem("restart".into()), "NEIL"),
+        ] {
+            w.st.stage_vm.panes = vec![Pane::new(object.clone(), StageKind::Triage)];
+            w.st.stage_vm.focus = 0;
+            let head = w.vm().head;
+            assert_eq!((head.boxed, head.tone), (Some(word), HeadTone::Neutral));
+            assert_eq!(head.mark, None, "{word}: only a session has a mark");
+            assert!(!head.cloud && head.pr.is_none());
+            assert!(
+                head.because.starts_with("here because: "),
+                "{}",
+                head.because
+            );
+            assert!(head.title.starts_with("Demo item "), "{}", head.title);
+        }
+        w.st.stage_vm.panes = vec![Pane::new(
+            ObjectRef::Pr("acme/api#7".into()),
+            StageKind::Triage,
+        )];
+        let head = w.vm().head;
+        assert_eq!(head.because, "here because: oldest pull request (2h 0m)");
+        assert_eq!(
+            (head.position.as_str(), head.repo.as_str()),
+            ("2 of 4", "acme/api")
+        );
+        // A pull request has no answer key: no chip of the row answers.
+        let n = names(&w.vm().actions);
+        for a in ["answer_select", "answer_enter", "reply"] {
+            assert!(!n.contains(&a), "{a} on a pull request: {n:?}");
+        }
     }
 
     #[test]

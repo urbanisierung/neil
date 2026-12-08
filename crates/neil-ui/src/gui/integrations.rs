@@ -240,6 +240,9 @@ impl Shell {
                     let info = HubInfo::from_reports(&r, hidden);
                     if self.ui.peek().integrations.as_ref() != Some(&info) {
                         self.ui.write().integrations = Some(info);
+                        // Stage layout: an integration that needs the person is a Neil
+                        // item (`stage::other_items`); the next board read feeds it.
+                        neil_core::activity::data_changed();
                     }
                     self.feed(HubEvent::Reports(r));
                 }

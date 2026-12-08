@@ -54,3 +54,8 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 | F4 | Marks peek table cuts titles; BRANCH / PR / WHY KEPT empty. | done · shot 349 (columns with no data are not drawn; the title takes the width) |
 | F5 | `≥ 2d` ages are noise. | done · shots 314, 313 (plain ages in rows, heads, Queue `why here`, peek) |
 | F6 | `repeat::runs` unused, activity folds `× n` itself. | done (activity uses `repeat::runs`) |
+
+## Phase 14 review (shots 327, 342)
+- B11. Confirm box (approve, run-locally) overlays the pane text at top-left; place it so it covers no evidence, or dim what it covers.
+- B12. Confirm footer shows only `Ctrl+Enter accept`; add `Esc cancel` so the way out is visible.
+- B13. Neil "resume" item opens the Sessions lens (no resume screen in stage); `.` list doesn't say muted/snoozed for non-session items.

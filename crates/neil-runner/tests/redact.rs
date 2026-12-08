@@ -278,3 +278,67 @@ fn ordinary_text_survives_the_new_patterns() {
         assert_eq!(r.redact(s), s);
     }
 }
+
+#[test]
+fn p7_patterns_redacted() {
+    let r = Redactor::default();
+    for (input, leak) in [
+        ("d=xoxc-1234567890-abcdefABCDEF-xyz", "xoxc-1234"),
+        ("d=xoxd-abc%2Bdef%2Fghi%3D", "xoxd-abc"),
+        ("auth ya29.a0AfH6SMBx_abcdefghijklmnop-QRSTUV", "ya29.a0"),
+        ("HF hf_abcdefghijklmnopqrstuvwxyzABCD", "hf_abcdef"),
+        (
+            "SG.abcdefghij1234567890.ABCDEFGHIJ1234567890_-xyz",
+            "SG.abcdef",
+        ),
+        ("pk_live_abcdefghij1234567890", "pk_live_abc"),
+        ("private_key=MIIEvQIBADANBgkq", "MIIEvQ"),
+        (r#"{"private_key":"abc123xyz"}"#, "abc123xyz"),
+        ("Cookie: sid=abc123; theme=dark", "abc123"),
+        ("Set-Cookie: __Host-s=zzz999; Path=/", "zzz999"),
+        ("curl 'https://x/?session=deadbeef99&a=1'", "deadbeef99"),
+        ("sessionid=0123456789abcdef", "0123456789abcdef"),
+    ] {
+        let out = r.redact(input);
+        assert!(!out.contains(leak), "{input:?} -> {out:?}");
+        assert!(out.contains("[REDACTED]"), "{input:?} -> {out:?}");
+    }
+    // Ordinary words stay.
+    for ok in [
+        "sessions=3 and the cookie jar",
+        "pk_live is a prefix",
+        "hf_x short",
+        "ya29. alone",
+    ] {
+        assert_eq!(r.redact(ok), ok);
+    }
+}
+
+#[test]
+fn wrapped_token_is_masked_on_a_screen() {
+    let r = Redactor::default();
+    let tok = "xoxc-1234567890-abcdefABCDEF-ghijklMNOPQR-stuvwxyz";
+    // Hard-wrapped by the terminal at 24 columns.
+    let wrapped: Vec<&str> = (0..tok.len())
+        .step_by(24)
+        .map(|i| &tok[i..(i + 24).min(tok.len())])
+        .collect();
+    let screen = format!("$ echo\n{}\ndone\n", wrapped.join("\n"));
+    let out = r.redact_screen(&screen);
+    for piece in &wrapped {
+        assert!(!out.contains(piece), "{piece} in {out:?}");
+    }
+    assert!(
+        out.contains("[REDACTED]") && out.contains("done"),
+        "{out:?}"
+    );
+    // No secret: the screen is returned as is (rows kept).
+    let plain = "line one\nline two is longer than sixteen\nabcdefghijklmnopqrstuvwx\nnext\n";
+    assert_eq!(r.redact_screen(plain), plain);
+    // A key=value token split over two rows.
+    let out = r.redact_screen("GH_TOKEN=ghp_ABCDEFGHIJKLMNOPQRS\nTUVWXYZ0123456789\nok");
+    assert!(
+        !out.contains("TUVWXYZ0123456789") && !out.contains("ghp_ABC"),
+        "{out:?}"
+    );
+}

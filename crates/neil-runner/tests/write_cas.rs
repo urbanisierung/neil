@@ -418,3 +418,50 @@ async fn auto_merge_without_gate_precondition_is_refused() {
         assert!(r.exec().calls().is_empty());
     }
 }
+
+fn by_me_op() -> WriteOp {
+    let mut op = comment_op();
+    op.expect = Precondition::NoCommentByMe {
+        login: "me".into(),
+        sha256: body_sha256(BODY),
+    };
+    op
+}
+
+#[tokio::test]
+async fn duplicate_comment_never_posted() {
+    // Long PR: my identical comment sits among 300 others (written from another machine).
+    let mut cs: Vec<_> = (0..300)
+        .map(|i| serde_json::json!({"body": format!("c{i}"), "author": {"login": "bob"}}))
+        .collect();
+    cs.insert(
+        7,
+        serde_json::json!({"body": "LGTM, ready for review.", "author": {"login": "Me"}}),
+    );
+    let view = serde_json::json!({"headRefOid":"abc","comments":cs}).to_string();
+    let r = runner();
+    r.exec().ok("gh_pr_view", &view);
+    let j = Journal::default();
+    assert_eq!(r.write(by_me_op(), &j).await, WriteOutcome::Verified);
+    assert_eq!(r.exec().count("gh_pr_comment"), 0);
+    assert_eq!(j.history(), vec![WriteState::Verified]);
+}
+
+#[tokio::test]
+async fn comment_by_other_or_other_body_is_posted() {
+    // Same body by someone else, and my different body: neither blocks the write.
+    let view = serde_json::json!({"headRefOid":"abc","comments":[
+        {"body": "LGTM, ready for review.", "author": {"login": "bob"}},
+        {"body": "other", "author": {"login": "me"}}]})
+    .to_string();
+    let r = runner();
+    r.exec()
+        .ok("gh_pr_view", &view)
+        .ok("gh_pr_comment", "")
+        .ok("gh_pr_last_comment", &last("LGTM, ready for review."));
+    assert_eq!(
+        r.write(by_me_op(), &Journal::default()).await,
+        WriteOutcome::Verified
+    );
+    assert_eq!(r.exec().count("gh_pr_comment"), 1);
+}

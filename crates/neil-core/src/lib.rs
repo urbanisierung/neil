@@ -23,8 +23,10 @@ pub mod limits;
 pub mod local;
 pub mod notify_rt;
 pub mod onboard;
+pub mod pr_detail;
 pub mod prompt;
 pub mod sync_status;
+pub mod text;
 
 pub use bus::EventBus;
 pub use error::{ConfigError, Located};

@@ -416,7 +416,7 @@ Shots: `343-stage-lens-workflows`, `344-stage-cancel-window`,
 | 16.6 | First-run card (`ui.stage_intro`); `docs/UX.md` stage chapter; keymap table generated from the registry; `docs_ux` test | `gui/stage_clear.rs`, `docs/`, `tests/docs_ux.rs` | H |
 | 16.7 | Scenario replay, complete: S1–S25 with the counts of §19.1 | `tests/stage_scenarios.rs` | S |
 | 16.8 | Full `ONLY=stage` shot set: 1024, 760, 1600, 1920, 200 %, light, 2,000 fleet; before / after composites | `scripts/ui-shots.sh`, `scripts/before-after.sh` | H |
-| 16.9 | OS notification as the announced channel for a new ask or stuck item (§16; `os-notify`); never question text (I10) | `apps/neil-desktop` notify path, `stage/queue.rs` | S |
+| 16.9 | OS notification as the announced channel for a new ask or stuck item (§16; `os-notify`); never question text (I10). Unify with S17's notify path: the first-ask toast still carries question text (tests pin it); the second-ask toast is title-only. Make both title-only and update those tests | `apps/neil-desktop` notify path, `stage/queue.rs` | S |
 | 16.10 | The build checks of §18 as tests in the app: text under 11 px, a bar that overflows, a prose line over 110 characters, a key cap outside the allow-list, `all actions` without `(+n)`, a dim `Enter send`, `Shift+O` with no related object | new `tests/stage_checks.rs` | S |
 
 Exit (the gate for phase 17): parity green; scenario replay green; no action "classic only"; the macOS and Windows rows of 3.2 are in `docs/UX.md` (3.2 needs people; a cloud session did only Linux); the numbers of 7.6, 10.5 and 13.6 are inside the budgets in `docs/BENCHMARKS.md`; the roles test of 16.4 is green.

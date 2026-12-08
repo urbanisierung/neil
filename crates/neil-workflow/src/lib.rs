@@ -25,4 +25,4 @@ pub use history::History;
 pub use host::{ClaudeReq, GhRead, GhWrite, Host, ProcOut, ProcSpec, SessionState};
 pub use kinds::{Outputs, Registry, StepCx, StepKind};
 pub use sched::Scheduler;
-pub use validate::validate;
+pub use validate::{validate, warnings};

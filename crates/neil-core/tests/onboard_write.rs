@@ -322,3 +322,22 @@ fn repairs_in_sequence_reach_valid() {
         "{t}"
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn write_never_follows_a_planted_tmp_symlink() {
+    let d = tempfile::tempdir().unwrap();
+    let victim = d.path().join("victim");
+    std::fs::write(&victim, "keep me").unwrap();
+    let path = d.path().join("neil.toml");
+    // Planted before the write: `<file>.tmp` points at another file (and a dangling one).
+    std::os::unix::fs::symlink(&victim, d.path().join("neil.toml.tmp")).unwrap();
+    write(&path, "a = 1\n").unwrap();
+    assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 1\n");
+    assert!(!d.path().join("neil.toml.tmp").exists());
+    // A stale regular tmp file does not block a later write.
+    std::fs::write(d.path().join("neil.toml.tmp"), "stale").unwrap();
+    write(&path, "a = 2\n").unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a = 2\n");
+}

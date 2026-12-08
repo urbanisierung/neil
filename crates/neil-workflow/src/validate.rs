@@ -185,3 +185,23 @@ pub fn validate(wf: &Workflow, reg: &Registry) -> Vec<String> {
     }
     errs
 }
+
+/// Non-fatal notices for a workflow that is valid: it still loads and runs as before.
+pub fn warnings(wf: &Workflow) -> Vec<String> {
+    let no_host = wf
+        .schedule
+        .as_ref()
+        .is_some_and(|sc| sc.host.as_deref().is_none_or(|h| h.trim().is_empty()));
+    let cloud = wf
+        .steps
+        .iter()
+        .any(|s| s.params.get("where").and_then(|v| v.as_str()) == Some("cloud"));
+    if no_host && cloud {
+        vec![format!(
+            "workflow {}: scheduled with a cloud step but no `host` in [schedule]; set it (a machine name) so machines sharing this file do not start the same cloud session together",
+            wf.name
+        )]
+    } else {
+        Vec::new()
+    }
+}
