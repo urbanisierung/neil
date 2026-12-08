@@ -30,7 +30,7 @@ new config section or command without an entry there fails CI.
 | Groups | Group sessions on the board by a field you choose. | `group` | - | [CONFIG.md](CONFIG.md) |
 | Traffic-light order | Which light colour outranks another when a session matches several rules. | `light` | - | [CONFIG.md](CONFIG.md) |
 | Repo overlays | Which settings a repository's own neil.toml may change (it can only narrow). | `overlay` | - | [SECURITY.md](SECURITY.md) |
-| Thresholds | Timings and limits: watchdog, context warning, polling speed. | `thresholds`, `ui` | - | [CONFIG.md](CONFIG.md) |
+| Thresholds | Timings and limits: watchdog, context warning, polling speed. | `thresholds`, `ui`, `retention` | - | [CONFIG.md](CONFIG.md) |
 | Checked writes | Name a write Neil may do, the shape it must have, and the check that proves it. | `write` | - | [CONFIG.md](CONFIG.md) |
 | Sources | Where Neil looks for work, such as your open pull requests, and how often. | `source` | - | [CONFIG.md](CONFIG.md) |
 | Subscriptions | Watch GitHub repositories or a Claude connector such as Slack and react to what is new. | `subscription` | `sub` | [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md) |

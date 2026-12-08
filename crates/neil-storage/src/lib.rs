@@ -14,6 +14,7 @@ mod names;
 mod overlay;
 mod prs;
 mod resume;
+mod retention;
 mod routines;
 mod sessions;
 mod shell;
@@ -36,6 +37,7 @@ pub use names::SessionNameRow;
 pub use overlay::OverlayRow;
 pub use prs::PrTrackerRow;
 pub use resume::{ResumeRow, ResumeState};
+pub use retention::{RetentionLimits, RetentionStats};
 pub use sessions::{SessionFilter, SessionRow, SessionStatus};
 pub use shell::{
     MAX_PER_SESSION as SHELL_MAX_PER_SESSION, MAX_TOTAL as SHELL_MAX_TOTAL, NewShellCommand,

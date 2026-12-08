@@ -31,6 +31,7 @@ mod open_cmd;
 #[cfg(feature = "gui")]
 mod organize;
 mod plugin;
+mod retention;
 mod routines;
 #[cfg(feature = "gui")]
 mod search_corpus;
@@ -1212,6 +1213,7 @@ async fn start_ready(
         stop.clone(),
     );
     spawn_auto_backup(&w, stop.clone());
+    retention::spawn(&w, stop.clone());
     #[cfg(feature = "gui")]
     spawn_data_watch(&w, wire::data_dir(&w.cfg), stop.clone());
     #[cfg(feature = "web")]

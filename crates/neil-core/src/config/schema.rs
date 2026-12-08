@@ -237,6 +237,45 @@ impl Default for UiCfg {
 }
 
 cfg!(
+    /// How much history Neil keeps (`[retention]`). Live sessions and asks are never cut.
+    pub struct RetentionCfg {
+        /// Newest events kept per archived session; older terminal noise is deleted.
+        #[serde(default = "d_keep_events")]
+        pub archived_events_keep: u32,
+        /// Decided learnings kept; the oldest are deleted first.
+        #[serde(default = "d_learnings_max")]
+        pub learnings_max: u32,
+        /// Machine-written summaries of archived sessions kept; the oldest go first.
+        #[serde(default = "d_summaries_max")]
+        pub summaries_max: u32,
+    }
+);
+/// `retention.archived_events_keep` unless set.
+pub const DEFAULT_KEEP_EVENTS: u32 = 200;
+/// `retention.learnings_max` unless set.
+pub const DEFAULT_LEARNINGS_MAX: u32 = 2_000;
+/// `retention.summaries_max` unless set.
+pub const DEFAULT_SUMMARIES_MAX: u32 = 5_000;
+fn d_keep_events() -> u32 {
+    DEFAULT_KEEP_EVENTS
+}
+fn d_learnings_max() -> u32 {
+    DEFAULT_LEARNINGS_MAX
+}
+fn d_summaries_max() -> u32 {
+    DEFAULT_SUMMARIES_MAX
+}
+impl Default for RetentionCfg {
+    fn default() -> Self {
+        Self {
+            archived_events_keep: DEFAULT_KEEP_EVENTS,
+            learnings_max: DEFAULT_LEARNINGS_MAX,
+            summaries_max: DEFAULT_SUMMARIES_MAX,
+        }
+    }
+}
+
+cfg!(
     pub struct OverlayCfg {
         #[serde(default = "d_overlay")]
         pub allow: Vec<String>,
@@ -888,6 +927,8 @@ pub struct Config {
     pub thresholds: Thresholds,
     /// What the stage layout reads (`[ui]`).
     pub ui: UiCfg,
+    /// How much history is kept (`[retention]`).
+    pub retention: RetentionCfg,
     /// Personal marks on sessions (`[overlay]`).
     pub overlay: OverlayCfg,
     /// Instructions added to sessions (`[prompts]`).
