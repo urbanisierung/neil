@@ -317,4 +317,214 @@ mod tests {
         // says so in its label (§16).
         assert!(html.contains("marked"));
     }
+
+    // ---- Release-ui: lens -> object -> Esc redraws (PLAN 10.5) ----
+
+    static LIVE: GlobalSignal<LensVm> = Signal::global(LensVm::default);
+
+    #[component]
+    fn LiveHost() -> Element {
+        rsx! { div { id: "host", LensPane { vm: LIVE(), onevent: |_| {} } } }
+    }
+
+    fn host_html(doc: &DioxusDocument) -> String {
+        let d = doc.inner.borrow();
+        let id = d.query_selector("#host").unwrap().expect("the host");
+        // The node ids of the live document differ from a fresh one; the markup must not.
+        let mut out = String::new();
+        let mut rest = d.get_node(id).unwrap().outer_html();
+        while let Some(i) = rest.find(" data-dioxus-id=\"") {
+            out.push_str(&rest[..i]);
+            let tail = &rest[i + 18..];
+            rest = tail[tail.find('"').unwrap() + 1..].to_string();
+        }
+        out + &rest
+    }
+
+    fn fresh(vm: &LensVm) -> String {
+        let mut doc = DioxusDocument::new(VirtualDom::new(LiveHost), DocumentConfig::default());
+        doc.vdom.in_runtime(|| *LIVE.write() = vm.clone());
+        doc.initial_build();
+        host_html(&doc)
+    }
+
+    /// A small fleet: hosted asks, flowing and quiet sessions across three repositories.
+    fn fleet(n: usize) -> Vec<neil_board::SessionView> {
+        use neil_core::Light;
+        let lights = [Light::Green, Light::Red, Light::Yellow, Light::Grey];
+        let states = ["working", "needs_me", "stalled", "done"];
+        (0..n)
+            .map(|i| neil_board::SessionView {
+                facts: neil_rules::SessionFacts {
+                    id: format!("s{i:05}").parse().unwrap(),
+                    repo: Some(format!("acme/repo{}", i % 3)),
+                    status: "running".into(),
+                    state: states[i % 4].into(),
+                    light: lights[i % 4],
+                    age_secs: (i as u64 * 37) % 4000,
+                    unread: 0,
+                    context: None,
+                },
+                parent: None,
+                title: format!("Task {i} unique-title-{i}"),
+                overlay: Default::default(),
+                prs: vec![],
+                archived: false,
+                profile: "default".into(),
+                cloud_session_id: None,
+                location: Default::default(),
+                agent: Default::default(),
+                discovered: false,
+                subagents: vec![],
+                branch: None,
+                status_child: false,
+                last_change: 0,
+                last_seen: None,
+                work_dir: None,
+                attention: vec![],
+            })
+            .collect()
+    }
+
+    /// Release builds merge identical components (gui/views/mod.rs): the lens pane must
+    /// redraw after every change of its model, not only the first one. Drives the real
+    /// reducer: Sessions lens, a moved selection (the object under the peek), another lens,
+    /// `Enter` on a row and `Esc` back to it, each drawn by one live document and compared
+    /// with a fresh draw of the same model.
+    #[test]
+    fn every_view_switch_redraws_the_body_lens_object_esc() {
+        use crate::stage::{Input, LensId, event, lens};
+        use blitz_dom::Document as _;
+        // The peek follow arms a one-shot timer: it needs a runtime, never run here.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let _rt = rt.enter();
+        let cfg =
+            neil_core::config::load_str(include_str!("../../../../examples/neil.toml")).unwrap();
+        let views = fleet(30);
+        let rank = neil_core::LightRank::default_rank();
+        let b = neil_board::build(&neil_board::BoardInput {
+            cfg: &cfg,
+            user_groups: &[],
+            rank: &rank,
+            sessions: &views,
+            now: 0,
+            filter: neil_board::BoardFilter::default(),
+        });
+        let mut st = crate::UiState::default();
+        crate::set_board(&mut st, b);
+        st.rail = std::sync::Arc::new(crate::rail::facts(
+            &views,
+            &Default::default(),
+            &Default::default(),
+            1_000_000,
+        ));
+        let view = |id: &neil_core::SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
+        let screen = |_: &neil_core::SessionId| Some("Compiling demo\nworking\n".to_string());
+        let ctx = crate::ReduceCtx {
+            cfg: &cfg,
+            guard: &|_| None,
+            has_decision: &|_| false,
+            view: &view,
+            screen: &screen,
+            now: 0,
+        };
+        let press = |st: &mut crate::UiState, keys: &str| {
+            for k in keys.split_whitespace() {
+                let c: crate::KeyChord = k.parse().unwrap();
+                let typed = (c.key.chars().count() == 1 && !c.alt).then(|| c.key.clone());
+                event(
+                    st,
+                    Input::Key {
+                        chord: &c,
+                        typed: typed.as_deref(),
+                        repeat: false,
+                    },
+                    &ctx,
+                    0,
+                );
+            }
+        };
+        // The window sets the page from the pane size; wide is 4 columns, as drawn.
+        let draw = |st: &mut crate::UiState, id: LensId| {
+            lens::set_page(st, id, 40 * crate::view::LENS_LINE_PX, 4);
+            lens::refresh(st);
+            lens::lens_vm(st, id, &ctx, 0, false)
+        };
+
+        let mut doc = DioxusDocument::new(VirtualDom::new(LiveHost), DocumentConfig::default());
+        doc.initial_build();
+        let mut last = host_html(&doc);
+        let mut check = |what: &str, vm: LensVm, doc: &mut DioxusDocument| {
+            doc.vdom.in_runtime(|| *LIVE.write() = vm.clone());
+            doc.poll(None);
+            // The peek follows the selection after 120 ms: let the timer run and draw.
+            rt.block_on(tokio::time::sleep(std::time::Duration::from_millis(150)));
+            doc.poll(None);
+            let got = host_html(doc);
+            assert!(got == fresh(&vm), "stale pane after {what}");
+            assert!(got != last, "the pane did not redraw after {what}");
+            last = got;
+        };
+
+        press(&mut st, "alt+s");
+        let first = draw(&mut st, LensId::Sessions);
+        assert!(first.peek.is_some());
+        check("opening the lens", first.clone(), &mut doc);
+        press(&mut st, "j j j");
+        let moved = draw(&mut st, LensId::Sessions);
+        assert_ne!(moved.selected, first.selected);
+        check(
+            "moving the selection (peek changes)",
+            moved.clone(),
+            &mut doc,
+        );
+        press(&mut st, "alt+g");
+        check("another lens", draw(&mut st, LensId::Queue), &mut doc);
+        press(&mut st, "alt+s");
+        press(&mut st, "enter");
+        press(&mut st, "esc");
+        let back = draw(&mut st, LensId::Sessions);
+        assert_eq!(back.selected, moved.selected, "Esc keeps the row it opened");
+        check("Esc back to the lens", back.clone(), &mut doc);
+        press(&mut st, "j");
+        check(
+            "a move after Esc",
+            draw(&mut st, LensId::Sessions),
+            &mut doc,
+        );
+    }
+
+    /// Renderer probe (§9.3, PLAN 10.5): the cost of the pane's DOM at 3 and 4 columns of 40
+    /// lines with a peek, headless: the first build and a redraw after the selection moved
+    /// (the model of a key). Layout and paint are the toolkit's and are not in it. The
+    /// fall-back to three columns at wide lives in `lens_cols`.
+    #[test]
+    fn renderer_probe_three_and_four_columns() {
+        use blitz_dom::Document as _;
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let _rt = rt.enter();
+        for cols in [3, 4] {
+            let mut doc = DioxusDocument::new(VirtualDom::new(LiveHost), DocumentConfig::default());
+            let a = page(cols, 40);
+            doc.vdom.in_runtime(|| *LIVE.write() = a.clone());
+            let t = Instant::now();
+            doc.initial_build();
+            let build = t.elapsed();
+            let mut moved = a;
+            moved.columns[0][5].selected = false;
+            moved.columns[0][6].selected = true;
+            doc.vdom.in_runtime(|| *LIVE.write() = moved);
+            let t = Instant::now();
+            doc.poll(None);
+            let redraw = t.elapsed();
+            eprintln!("probe {cols} columns: build {build:?}, redraw {redraw:?}");
+            assert!(build.as_millis() < 500 && redraw.as_millis() < 500);
+        }
+    }
 }
