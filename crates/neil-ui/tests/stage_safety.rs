@@ -183,6 +183,14 @@ pub enum Key {
     /// The backend reports the answer to this session as delivered. Stage: the stage
     /// advances now (§11). Classic advances at the send, so this changes nothing there.
     Delivered(SessionId),
+    /// A click on the chip of this key in the action row, or on an option of the card
+    /// (stage only, task 7.8).
+    Chip(Press),
+}
+
+/// A click on the chip of key `s`.
+pub fn chip(s: &str) -> Key {
+    Key::Chip(Press::parse(s))
 }
 
 pub fn key(s: &str) -> Key {
@@ -249,6 +257,8 @@ pub enum StageEvent<'a> {
     Delivered(&'a SessionId),
     /// The clock moved (`Key::Advance`); holds end by `now_ms`, never by a timer here.
     Tick,
+    /// A click on the chip of this chord (`Key::Chip`).
+    Chip(&'a KeyChord),
 }
 
 /// The seam of `Layout::Stage`. Phase 5 implements it with the real stage reducer.
@@ -287,6 +297,7 @@ impl StageReducer for RealStage {
             }
             StageEvent::Delivered(id) => Input::Delivered(id),
             StageEvent::Tick => Input::Tick,
+            StageEvent::Chip(c) => Input::Chip(c),
         };
         neil_ui::stage::event(st, ev, ctx, now)
     }
@@ -547,6 +558,11 @@ impl Harness {
                     };
                     out = stage.event(state, ev, &ctx, now_ms);
                     p.label()
+                }
+                (Key::Chip(p), Layout::Stage) => {
+                    let chord = p.chord();
+                    out = stage.event(state, StageEvent::Chip(&chord), &ctx, now_ms);
+                    format!("{k:?}")
                 }
                 (k, Layout::Stage) => {
                     let ev = match k {
@@ -8406,4 +8422,240 @@ fn scenarios_s17_s18_s19_replay_on_the_reducer() {
     let waits = "still waits · checked 12s ago".to_string();
     assert_eq!(said(ASK_AWAY_2), (h.title(ASK_AWAY_2), waits));
     assert_eq!(h.steps.len(), n, "S19 is 0 keys");
+}
+
+// ---------------------------------------------------------------------------------------
+// Phase 7: the hold timer, the pointer on chips, shell tabs, a started session, new session…
+// ---------------------------------------------------------------------------------------
+
+/// §11: a hold ends by the clock. The app sleeps once until `hold_until` and sends one
+/// `Tick` (`HoldTimer`); the tick ends the hold, emits nothing, and leaves no timer.
+#[test]
+fn a_tick_at_the_hold_end_ends_the_hold_and_arms_no_timer() {
+    use neil_ui::stage::{Arm, HoldTimer};
+    let hold = |h: &Harness| h.fx.state.stage_vm.hold_until;
+    let mut h = stage(Scope::HostedYesNo);
+    let mut timer = HoldTimer::default();
+    assert_eq!(timer.set(hold(&h)), Arm::Keep, "no hold: no timer");
+    h.feed(&[Key::FocusGain]);
+    let until = hold(&h).expect("a focus gain holds");
+    assert_eq!(timer.set(hold(&h)), Arm::Sleep(until));
+    // Events that leave the hold as it is ask for no second sleep.
+    h.feed(&[Key::Advance(100), Key::FocusLoss]);
+    assert_eq!(hold(&h), Some(until));
+    assert_eq!(timer.set(hold(&h)), Arm::Keep);
+    // A dropped key restarts the hold (F3): the one sleep is replaced.
+    h.press("y");
+    let later = hold(&h).expect("the hold restarted");
+    assert!(later > until);
+    assert_eq!(selection(&h), None, "the key was dropped");
+    assert_eq!(timer.set(hold(&h)), Arm::Sleep(later));
+    // A tick before the time changes nothing.
+    h.feed(&[Key::Advance(later - h.now_ms - 1)]);
+    assert_eq!(timer.set(hold(&h)), Arm::Keep);
+    // The tick at the time ends the hold with no command and nothing to sleep for.
+    let n = h.cmds.len();
+    h.feed(&[Key::Advance(1)]);
+    assert_eq!(h.now_ms, later);
+    assert_eq!(hold(&h), None, "the tick ended the hold");
+    assert_eq!(h.cmds.len(), n, "a tick emits nothing");
+    assert_eq!(timer.set(hold(&h)), Arm::Stop);
+    assert_eq!(timer.set(hold(&h)), Arm::Keep, "no timer is left");
+    h.feed(&[Key::Advance(5000)]);
+    assert_eq!(timer.set(hold(&h)), Arm::Keep, "a later tick arms none");
+    // After the hold the keys act again (`Left`, a non-text key: the dropped key was a
+    // text event, T3).
+    h.press("Left y");
+    assert_eq!(selection(&h), Some(AnswerKey::Yes));
+}
+
+/// PLAN 7.8, S14: a click on an option selects, a click on `Enter send` sends: 2 acts. A
+/// click is a non-text event (F4) and is never held (F3).
+#[test]
+fn scenario_s14_replays_with_the_pointer() {
+    // As S1: the stage starts on the oldest question.
+    let mut h = Harness::new(Layout::Stage, hosted_asks());
+    h.feed(&[chip("y")]);
+    assert_eq!(selection(&h), Some(AnswerKey::Yes), "a click selects");
+    assert!(h.cmds.is_empty(), "a click on an option sent {:?}", h.cmds);
+    h.feed(&[chip("Enter")]);
+    assert!(
+        matches!(outside(&h)[..], [Cmd::Answer { a: Answer::Yes, .. }]),
+        "{:?}",
+        h.cmds
+    );
+    assert_eq!(h.steps.len(), 2, "S14 is 2 acts");
+
+    // A numbered ask: the option's digit, then `Enter send`.
+    let mut h = stage(Scope::HostedNumbered);
+    h.feed(&[chip("2"), chip("Enter")]);
+    assert!(
+        matches!(outside(&h)[..], [Cmd::Answer { a: Answer::Option(d), .. }] if d.get() == 2),
+        "{:?}",
+        h.cmds
+    );
+
+    // `Enter send` with nothing selected sends nothing; a selection lives for one event.
+    let mut h = stage(Scope::HostedYesNo);
+    h.feed(&[chip("Enter")]);
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+    h.feed(&[chip("y"), chip("w"), chip("Enter")]);
+    assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+
+    // F4: after typed text a click on an option still selects, and locks nothing; the
+    // click is the non-text event before the `Enter` key.
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("w");
+    h.feed(&[chip("n")]);
+    assert_eq!(selection(&h), Some(AnswerKey::No));
+    assert!(!locked(&h));
+    h.press("Enter");
+    assert!(
+        matches!(outside(&h)[..], [Cmd::Answer { a: Answer::No, .. }]),
+        "{:?}",
+        h.cmds
+    );
+
+    // F3: a click is not held; the typed key in the same hold is.
+    let mut h = stage(Scope::HostedYesNo);
+    h.feed(&[Key::FocusGain]).press("y");
+    assert_eq!(selection(&h), None, "the hold drops the key");
+    h.feed(&[chip("y")]);
+    assert_eq!(
+        selection(&h),
+        Some(AnswerKey::Yes),
+        "the hold does not drop a click"
+    );
+
+    // A chip only does what its key does: `a` opens the confirm, the chip of
+    // `Ctrl+Enter` accepts it (T1). A chord with no action here does nothing.
+    let mut h = stage(Scope::HostedYesNo);
+    h.feed(&[chip("a")]);
+    assert!(confirm_open(&h) && h.cmds.is_empty(), "{:?}", h.cmds);
+    h.feed(&[chip("q")]);
+    assert!(confirm_open(&h) && !locked(&h), "a chip with no action");
+    h.feed(&[chip("Ctrl+Enter")]);
+    assert!(matches!(outside(&h)[..], [Cmd::Archive(_)]), "{:?}", h.cmds);
+}
+
+/// §12.2: `Ctrl+Shift+T` gives the keyboard back to Neil; the pane keeps its tab.
+/// §12.3 "Hosted session": `Alt+1`–`5` show shell n (again: the agent tab), `Alt+H` the
+/// history tab (again: the agent tab). None of them gives the keyboard to a terminal.
+#[test]
+fn shell_tab_chords_and_the_leave_chord() {
+    let id = fid(MOVING);
+    let tab = |h: &Harness| h.fx.state.stage_vm.pane().map(|p| p.tab);
+    let mut h = stage(Scope::Moving);
+    h.press("Alt+T");
+    assert_eq!(h.term_focus(), Some(&id), "Alt+T types in the new shell");
+    assert_eq!(tab(&h), Some(TermTab::Shell(1)));
+    h.press("Ctrl+Shift+T");
+    assert_eq!(h.term_focus(), None, "Ctrl+Shift+T leaves");
+    assert_eq!(tab(&h), Some(TermTab::Shell(1)), "the tab stays");
+    assert_eq!(on_stage(&h), Some(id.clone()));
+    let n = h.cmds.len();
+    h.press("Alt+1");
+    assert_eq!(
+        tab(&h),
+        Some(TermTab::Agent),
+        "Alt+1 on shell 1: the agent tab"
+    );
+    h.press("Alt+1");
+    assert_eq!(tab(&h), Some(TermTab::Shell(1)));
+    h.press("Alt+3");
+    assert_eq!(tab(&h), Some(TermTab::Shell(1)), "no shell 3: nothing");
+    assert_eq!(h.cmds.len(), n, "a tab change emits nothing");
+    h.press("Alt+H");
+    assert_eq!(tab(&h), Some(TermTab::History));
+    assert!(
+        matches!(
+            h.cmds[n..],
+            [(_, Cmd::Local(neil_ui::view::LocalCmd::History { .. }))]
+        ),
+        "the history is read: {:?}",
+        &h.cmds[n..]
+    );
+    h.press("Alt+H");
+    assert_eq!(tab(&h), Some(TermTab::Agent), "Alt+H again: the agent tab");
+    assert_eq!(h.term_focus(), None, "no tab chord gives the keyboard");
+    assert_eq!(h.cmds.len(), n + 1);
+}
+
+/// §6.5, §2.2: a session started on an item (`f` start a session on it…) is an act on
+/// the item: one entry of Handled, with the key of the item and no text.
+#[test]
+fn a_started_session_is_in_handled() {
+    let mut h = Harness::new(Layout::Stage, part(false, MINI, (2, 1, 0)));
+    let q = h.fx.state.stage.queue.clone();
+    let item = (q.items.iter().find(|i| i.kind == ItemKind::Pr)).expect("a pull request");
+    neil_ui::stage::open(&mut h.fx.state, ObjectRef::of_item(&item.key).unwrap());
+    h.press("f");
+    assert!(h.fx.state.stage_vm.handled.is_empty(), "the key only opens");
+    h.press("Ctrl+Enter");
+    assert!(h.fx.state.stage_vm.handled.is_empty(), "nothing started");
+    h.feed(&[text("fix the failing check")]).press("Ctrl+Enter");
+    assert_eq!(spawns(&h).len(), 1, "{:?}", h.cmds);
+    let handled = &h.fx.state.stage_vm.handled;
+    let [a] = &handled[..] else {
+        panic!("one entry: {handled:?}");
+    };
+    assert_eq!((&a.key, a.act), (&item.key, ActKind::Started));
+    assert_eq!(a.at, h.now_ms / 1000);
+    assert!(
+        h.fx.state.stage_vm.undo.is_empty(),
+        "a start is not taken back"
+    );
+}
+
+/// §9.7: new session… commits by `Ctrl+Enter` only, with the fields of the classic form
+/// in its draft (first line: repository and place; then the task), as classic's
+/// `Cmd::Spawn`. A draft that names no listed repository, or no task, starts nothing.
+#[test]
+fn new_session_dialog_starts_with_its_fields() {
+    let opened = || {
+        let mut h = stage(Scope::HostedYesNo);
+        h.press("Ctrl+K");
+        assert_eq!(layer(&h), Some(Layer::Dialog(Dialog::NewSession)));
+        h
+    };
+    for draft in [
+        "acme/api",
+        "acme/api\n",
+        "acme/api cloud\n\n",
+        "fix the retry loop",
+        "no/such-repo\nfix the retry loop",
+        "acme/api moon\nfix the retry loop",
+        "acme/api cloud more\nfix the retry loop",
+    ] {
+        let mut h = opened();
+        h.feed(&[text(draft)]).press("Ctrl+Enter");
+        assert!(h.cmds.is_empty(), "{draft:?}: {:?}", h.cmds);
+        assert_eq!(
+            layer(&h),
+            Some(Layer::Dialog(Dialog::NewSession)),
+            "{draft:?}"
+        );
+    }
+    for (head, place) in [
+        ("acme/api", None),
+        ("acme/api local", Some(neil_core::Location::Local)),
+        ("acme/api cloud", Some(neil_core::Location::Cloud)),
+    ] {
+        let mut h = opened();
+        h.feed(&[text(head), key("Enter"), text("fix the retry loop")]);
+        h.feed(&[key("Enter"), repeat("Ctrl+Enter")]);
+        assert!(h.cmds.is_empty(), "text, Enter and a repeat start nothing");
+        h.press("Ctrl+Enter");
+        let (out, started) = (outside(&h), spawns(&h));
+        assert_eq!(out.len(), 1, "{head:?}: one command: {out:?}");
+        let [r] = started[..] else {
+            panic!("{head:?}: {:?}", h.cmds);
+        };
+        assert_eq!(r.repo.as_ref().map(|r| r.as_str()), Some("acme/api"));
+        assert_eq!((r.task.as_str(), r.location), ("fix the retry loop", place));
+        assert_eq!((&r.parent, &r.dir, &r.agent), (&None, &None, &None));
+        assert_eq!(layer(&h), None, "the dialog closed");
+        h.press("Ctrl+Enter");
+        assert_eq!(spawns(&h).len(), 1, "started twice");
+    }
 }

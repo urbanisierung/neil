@@ -191,3 +191,213 @@ pub fn Line(vm: LineVm, onaction: EventHandler<Action>) -> Element {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// The pane (stage-spec §4.3, §4.4, §6.1, §9.7). Mapping only: `PaneVm` has the words.
+// ---------------------------------------------------------------------------------------
+
+use super::stage_hosted::HostedBlock;
+use crate::{
+    KeyChord,
+    rail::Mark,
+    stage::{
+        pane::Block,
+        pane::{ActionRow as RowVm, Chip, ChipRole, Col, HeadTone, PaneVm, Placed},
+    },
+};
+
+/// One chip as an element: the cap and its words. A click presses the chip's first chord;
+/// an inert chip is dim and does nothing.
+pub(super) fn chip_el(c: &Chip, onchip: EventHandler<KeyChord>) -> Element {
+    let chord = c.chords.first().cloned();
+    let inert = c.inert;
+    let class = match (inert, c.primary) {
+        (true, _) => "stage-key dim",
+        (false, true) => "stage-key click primary",
+        (false, false) => "stage-key click",
+    };
+    let label = if inert {
+        format!("{} {}, not available now", c.cap, c.label)
+    } else {
+        format!("{} {}", c.cap, c.label)
+    };
+    rsx! {
+        span {
+            key: "{c.action}{c.cap}",
+            class,
+            role: "button",
+            aria_label: "{label}",
+            onclick: move |_| {
+                if let (false, Some(ch)) = (inert, chord.clone()) {
+                    onchip.call(ch);
+                }
+            },
+            b { "{c.cap}" }
+            span { "{c.label}" }
+        }
+    }
+}
+
+/// The action row: chips, left to right. `.` and `,` keep their place at the end.
+#[component]
+pub fn ActionRow(row: RowVm, onchip: EventHandler<KeyChord>) -> Element {
+    rsx! {
+        div { class: "stage-acts", role: "toolbar", aria_label: "actions",
+            for c in row.chips.iter().filter(|c| c.role == ChipRole::Act) {
+                {chip_el(c, onchip)}
+            }
+            span { class: "spacer" }
+            for c in row.chips.iter().filter(|c| c.role != ChipRole::Act) {
+                {chip_el(c, onchip)}
+            }
+        }
+    }
+}
+
+fn mark_class(m: Mark) -> &'static str {
+    match m {
+        Mark::Blocked => "stage-mark asks",
+        Mark::Stuck => "stage-mark stuck",
+        Mark::Ready => "stage-mark review",
+        Mark::Flowing => "stage-mark moving",
+        Mark::Rest => "stage-mark quiet",
+    }
+}
+
+fn head_class(t: HeadTone) -> &'static str {
+    match t {
+        HeadTone::Session => "stage-phead",
+        HeadTone::Neutral => "stage-phead kind",
+        HeadTone::Warn => "stage-phead warnh",
+        HeadTone::Green => "stage-phead done",
+    }
+}
+
+fn block_tag(b: &Block) -> &'static str {
+    match b {
+        Block::Decision(_) => "decision",
+        Block::Reason(_) => "reason",
+        Block::Handled(_) => "handled",
+        Block::Recap(_) => "recap",
+        Block::Changed { .. } => "changed",
+        Block::Terminal(_) => "terminal",
+        Block::Facts { .. } => "facts",
+        Block::UpNext(_) => "upnext",
+    }
+}
+
+/// One column of blocks. In the main column a Changed block that sits beside the recap
+/// shares a row with it (§6.1).
+fn column(blocks: &[&Placed], onchip: EventHandler<KeyChord>) -> Element {
+    let mut out: Vec<Element> = Vec::new();
+    let mut i = 0;
+    while i < blocks.len() {
+        let b = &blocks[i].block;
+        let beside = matches!(
+            blocks.get(i + 1).map(|p| &p.block),
+            Some(Block::Changed {
+                beside_recap: true,
+                ..
+            })
+        );
+        if matches!(b, Block::Recap(_)) && beside {
+            let (r, c) = (b.clone(), blocks[i + 1].block.clone());
+            out.push(rsx! {
+                div { key: "pair{i}", class: "stage-pair",
+                    HostedBlock { key: "r{i}", b: r, onchip }
+                    HostedBlock { key: "c{i}", b: c, onchip }
+                }
+            });
+            i += 2;
+        } else {
+            let b = b.clone();
+            out.push(rsx! { HostedBlock { key: "{block_tag(&b)}", b, onchip } });
+            i += 1;
+        }
+    }
+    rsx! { for e in out { {e} } }
+}
+
+/// One pane: head, body (main | right), the lock bar, the notice and the action row; the
+/// field, why view, dot list and confirm draw over the body. One component for every
+/// kind of object: the enum inside decides (PLAN rule 4).
+#[component]
+pub fn Pane(vm: PaneVm, notice: Option<String>, onchip: EventHandler<KeyChord>) -> Element {
+    let h = &vm.head;
+    let main: Vec<&Placed> = vm
+        .blocks
+        .iter()
+        .filter(|p| vm.compact || p.col == Col::Main)
+        .collect();
+    let right: Vec<&Placed> = vm
+        .blocks
+        .iter()
+        .filter(|p| !vm.compact && p.col == Col::Right)
+        .collect();
+    let label = format!("{} {}", h.position, h.title);
+    rsx! {
+        div { class: "stage-pane", role: "region", aria_label: "{label}",
+            div { class: head_class(h.tone),
+                if let Some(m) = h.mark { span { class: mark_class(m) } }
+                if let Some(w) = h.boxed { span { class: "stage-kword", "{w}" } }
+                span { class: "stage-pos", "{h.position}" }
+                span { class: "stage-ttl", "{h.title}" }
+                if h.cloud { span { class: "stage-kword cloud", "CLOUD" } }
+                if !h.repo.is_empty() { span { class: "stage-dim", "{h.repo}" } }
+                if !h.profile.is_empty() { span { class: "stage-dim", "{h.profile}" } }
+                if let Some(n) = h.pr { span { class: "stage-dim", "#{n}" } }
+                span { class: "spacer" }
+                if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
+            }
+            if !h.notes.is_empty() {
+                div { class: "stage-notes",
+                    for n in h.notes.iter() { span { key: "{n}", "{n}" } }
+                }
+            }
+            div { class: "stage-pbody",
+                div { class: "stage-main", {column(&main, onchip)} }
+                if !right.is_empty() {
+                    div { class: "stage-side", {column(&right, onchip)} }
+                }
+            }
+            if let Some(f) = vm.field.as_ref() {
+                div { class: "stage-over field", role: "dialog", aria_label: "{f.title}",
+                    div { class: "stage-cap", "{f.title}" }
+                    div { class: "stage-fld", "{f.text}" }
+                    div { class: "stage-hints",
+                        for c in f.hint.iter() { {chip_el(c, onchip)} }
+                    }
+                }
+            }
+            if let Some(w) = vm.why.as_ref() {
+                div { class: "stage-over", role: "dialog", aria_label: "why it is here",
+                    div { class: "stage-cap", "{w.head}" }
+                    for l in w.lines.iter() { div { key: "{l}", "{l}" } }
+                }
+            }
+            if let Some(d) = vm.dot.as_ref() {
+                div { class: "stage-over", role: "menu", aria_label: "all actions",
+                    for r in d.rows.iter() {
+                        div {
+                            key: "{r.chip.action}",
+                            class: if r.chosen { "stage-dotrow on" } else { "stage-dotrow" },
+                            role: "menuitem",
+                            {chip_el(&r.chip, onchip)}
+                        }
+                    }
+                    if let Some(n) = d.note.as_ref() { div { class: "stage-dim", "{n}" } }
+                }
+            }
+            if let Some(c) = vm.confirm.as_ref() {
+                div { class: "stage-over warn", role: "alertdialog", aria_label: "confirm",
+                    "{c}"
+                }
+            }
+            if let Some(l) = vm.lock.as_ref().filter(|l| !l.in_card) {
+                div { class: "stage-lock", role: "status", "{l.text}" }
+            }
+            if let Some(n) = notice.as_ref() { div { class: "stage-notice", role: "status", "{n}" } }
+            ActionRow { row: vm.actions.clone(), onchip }
+        }
+    }
+}

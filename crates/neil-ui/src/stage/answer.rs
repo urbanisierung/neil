@@ -378,7 +378,7 @@ pub(super) fn on_pane(
         return open_claude(st, &id, card, ctx);
     } else if is(&act::OPEN_ELSEWHERE) {
         return open_pr(st, &id, ctx);
-    } else if let Some(out) = commit::shell_key(st, action, &id, ctx) {
+    } else if let Some(out) = commit::shell_key(st, action, k.chord, &id, ctx) {
         // §10 "Shell tabs": `Alt+T` and `Alt+X`, by chord only.
         return out;
     } else if commit::ask(st, action, &id, ctx) {

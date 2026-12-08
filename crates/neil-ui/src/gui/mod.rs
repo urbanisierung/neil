@@ -19,6 +19,8 @@ mod rail;
 mod setup;
 mod slack_thread;
 mod stage;
+mod stage_clear;
+mod stage_hosted;
 mod table;
 mod terminal;
 mod triage;

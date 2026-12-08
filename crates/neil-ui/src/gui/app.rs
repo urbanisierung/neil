@@ -145,6 +145,139 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
 /// Load view `v`'s data off the UI thread (the app's `hub::<v>::load`) and hand it to the
 /// view; its selection and filter stay. Without hub hooks (the demo) nothing happens.
 /// Write one audit event through the hub, off the UI thread (fire and forget).
+/// One event for the stage reducer, owned (`stage::Input` borrows).
+#[derive(Clone, Debug)]
+pub(super) enum StageIn {
+    Key {
+        chord: KeyChord,
+        typed: Option<String>,
+        repeat: bool,
+    },
+    FocusGain,
+    FocusLoss,
+    Click(crate::stage::Click),
+    /// A click on a chip of the action row or on an option (`stage::chip`).
+    Chip(KeyChord),
+    Delivered(SessionId),
+    Tick,
+}
+
+/// The pointer handlers of the stage layout, for its components (a context of `Main`):
+/// `chip` runs the action of a chip's key, `click` is a click on a row, the terminal or a
+/// row of the `.` list.
+// Read by the stage components (task 7.8: rows, heads, the terminal).
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+pub(super) struct StageHandlers {
+    pub chip: Callback<KeyChord>,
+    pub click: Callback<crate::stage::Click>,
+}
+
+/// What `Main`'s one command runner reduces: a classic action or a stage event.
+enum Do {
+    Act(Action),
+    Stage(StageIn),
+}
+
+/// The one hold timer of the stage layout: what is armed, and the task that sleeps.
+type HoldSlot =
+    std::rc::Rc<std::cell::RefCell<(crate::stage::HoldTimer, Option<dioxus::core::Task>)>>;
+
+/// The stage reducer's clock: unix milliseconds.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// One event through the stage reducer (`stage::event`), at `at` of its clock. Returns
+/// its commands for the caller to run, less `Cmd::Refresh`, which is asked for here. The
+/// hold timer follows `StageVm::hold_until` ([`arm_hold`]).
+fn stage_feed(
+    mut ui: Signal<UiState>,
+    views: Signal<Vec<SessionView>>,
+    mut kick: Signal<u32>,
+    hold: &HoldSlot,
+    ev: StageIn,
+    at: i64,
+) -> Vec<Cmd> {
+    use crate::stage::Input;
+    let h = handle();
+    let mut out = {
+        let mut st = ui.write();
+        let ctx = ReduceCtx {
+            cfg: &h.cfg,
+            guard: &|id| h.orch.issue_guard(id),
+            has_decision: &|id| {
+                views
+                    .peek()
+                    .iter()
+                    .any(|v| &v.facts.id == id && v.facts.state == "needs_me")
+            },
+            view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
+            screen: &|id| (h.term)(id, 0).map(|t| t.text),
+            now: at / 1000,
+        };
+        let input = match &ev {
+            StageIn::Key {
+                chord,
+                typed,
+                repeat,
+            } => Input::Key {
+                chord,
+                typed: typed.as_deref(),
+                repeat: *repeat,
+            },
+            StageIn::FocusGain => Input::FocusGain,
+            StageIn::FocusLoss => Input::FocusLoss,
+            StageIn::Click(c) => Input::Click(c),
+            StageIn::Chip(c) => Input::Chip(c),
+            StageIn::Delivered(id) => Input::Delivered(id),
+            StageIn::Tick => Input::Tick,
+        };
+        crate::stage::event(&mut st, input, &ctx, at)
+    };
+    arm_hold(ui, views, kick, hold);
+    if out.iter().any(|c| matches!(c, Cmd::Refresh)) {
+        out.retain(|c| !matches!(c, Cmd::Refresh));
+        kick += 1;
+    }
+    out
+}
+
+/// The end of a hold (stage-spec §11): the reducer has no timer, so one task sleeps until
+/// `StageVm::hold_until` and sends one `Input::Tick`. It is replaced when the time
+/// changes and cancelled when the hold is gone; nothing polls.
+fn arm_hold(
+    ui: Signal<UiState>,
+    views: Signal<Vec<SessionView>>,
+    kick: Signal<u32>,
+    hold: &HoldSlot,
+) {
+    use crate::stage::Arm;
+    let until = ui.peek().stage_vm.hold_until;
+    let arm = hold.borrow_mut().0.set(until);
+    if arm == Arm::Keep {
+        return;
+    }
+    if let Some(old) = hold.borrow_mut().1.take() {
+        old.cancel();
+    }
+    if let Arm::Sleep(t) = arm {
+        let slot = hold.clone();
+        let wait = Duration::from_millis(u64::try_from(t - now_ms()).unwrap_or(0));
+        let task = spawn(async move {
+            tokio::time::sleep(wait).await;
+            // The task is done with this: a new hold must not cancel it while it runs.
+            slot.borrow_mut().1 = None;
+            // The reducer's clock is the wall clock: never before the time slept for.
+            let cmds = stage_feed(ui, views, kick, &slot, StageIn::Tick, now_ms().max(t));
+            debug_assert!(cmds.is_empty(), "a tick has no command but a refresh");
+        });
+        hold.borrow_mut().1 = Some(task);
+    }
+}
+
 fn record_event(h: &'static super::GuiHandle, e: neil_core::NewEvent) {
     if let Some(f) = super::hub().and_then(|x| x.record.clone()) {
         h.rt.spawn_blocking(move || f(e));
@@ -623,6 +756,9 @@ fn Main() -> Element {
     let mut foot_w = use_signal(|| crate::Layout::WINDOW.0 as f32);
     // Bumped by the UI when the board should be re-read at once (filter toggles).
     let mut kick = use_signal(|| 0u32);
+    // Stage layout: the one timer that ends a hold (`arm_hold`).
+    let hold = use_hook(HoldSlot::default);
+    let loop_hold = hold.clone();
     // `--inbox`: set once by the first completed board read (see the effect below).
     let mut boot_inbox = use_signal(|| false);
     let win = dioxus_native::use_window();
@@ -634,6 +770,7 @@ fn Main() -> Element {
     let loop_hub = hub_shell.clone();
     use_future(move || {
         let win = win.clone();
+        let hold = loop_hold.clone();
         let mut sh = loop_shell.clone();
         let mut hsh = loop_hub.clone();
         let mut setup_rx = forward(setup_rx.borrow_mut().take());
@@ -1134,6 +1271,21 @@ fn Main() -> Element {
                         } else {
                             views.set(v);
                         }
+                    }
+                    // Stage layout, the start-up order (stage-spec §2.3): after the board
+                    // read an empty stage takes what the queue has, through the reducer
+                    // (an item that arrives on the all-clear stage starts the hold, I6).
+                    // Only when it can change something: an event is a write.
+                    let start = {
+                        let st = ui.peek();
+                        st.layout == crate::model::LayoutKind::Stage
+                            && st.stage_vm.panes.is_empty()
+                            && (!st.stage.queue.items.is_empty()
+                                || st.stage_vm.last_stage.is_some()
+                                || !st.stage.clear_seen)
+                    };
+                    if start {
+                        let _ = stage_feed(ui, views, kick, &hold, StageIn::Tick, now_ms());
                     }
                     // The start flag is used up by the first board read, empty or not.
                     if super::take_start_inbox() {
@@ -1742,23 +1894,28 @@ fn Main() -> Element {
     let undo_km = keymap.clone();
     let cmd_shell = shell.clone();
     let cmd_hub = hub_shell.clone();
-    let dispatch = use_callback(move |a: Action| {
-        let cmds = {
-            let mut st = ui.write();
-            let ctx = ReduceCtx {
-                cfg: &h.cfg,
-                guard: &|id| h.orch.issue_guard(id),
-                has_decision: &|id| {
-                    views
-                        .peek()
-                        .iter()
-                        .any(|v| &v.facts.id == id && v.facts.state == "needs_me")
-                },
-                view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
-                screen: &|id| (h.term)(id, 0).map(|t| t.text),
-                now: now(),
-            };
-            reduce(&mut st, a, &ctx)
+    let run_hold = hold.clone();
+    let run = use_callback(move |d: Do| {
+        let cmds = match d {
+            // Stage layout: the stage reducer; its commands run like every other.
+            Do::Stage(ev) => stage_feed(ui, views, kick, &run_hold, ev, now_ms()),
+            Do::Act(a) => {
+                let mut st = ui.write();
+                let ctx = ReduceCtx {
+                    cfg: &h.cfg,
+                    guard: &|id| h.orch.issue_guard(id),
+                    has_decision: &|id| {
+                        views
+                            .peek()
+                            .iter()
+                            .any(|v| &v.facts.id == id && v.facts.state == "needs_me")
+                    },
+                    view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
+                    screen: &|id| (h.term)(id, 0).map(|t| t.text),
+                    now: now(),
+                };
+                reduce(&mut st, a, &ctx)
+            }
         };
         let mut sh = cmd_shell.clone();
         let mut hsh = cmd_hub.clone();
@@ -2267,12 +2424,30 @@ fn Main() -> Element {
             }
             let label = view::cmd_label(&cmd, &ui.peek().all);
             let types = view::cmd_types(&cmd);
+            // Stage layout: the report of an answer goes back to the stage (§11).
+            let answered = match &cmd {
+                Cmd::Answer { guard, .. }
+                    if ui.peek().layout == crate::model::LayoutKind::Stage =>
+                {
+                    Some(guard.session_id.clone())
+                }
+                _ => None,
+            };
+            let hold = run_hold.clone();
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
             spawn(async move {
                 let res = match tokio::task::unconstrained(task).await {
                     Ok(r) => r,
                     Err(e) => Err(e.to_string()),
                 };
+                match answered {
+                    Some(id) if res.is_ok() => {
+                        let ev = StageIn::Delivered(id);
+                        let _ = stage_feed(ui, views, kick, &hold, ev, now_ms());
+                    }
+                    Some(id) => crate::stage::answer::not_delivered(&mut ui.write(), &id),
+                    None => {}
+                }
                 // Every command reports back: "… ✓" or why nothing happened.
                 if let Some(l) = label {
                     ui.write().toast = Some(view::cmd_feedback_for(&l, types, res));
@@ -2280,6 +2455,13 @@ fn Main() -> Element {
                 kick += 1;
             });
         }
+    });
+    let dispatch = use_callback(move |a: Action| run.call(Do::Act(a)));
+    // Stage layout: keys, the window focus and the pointer go to the stage reducer.
+    let stage_in = use_callback(move |e: StageIn| run.call(Do::Stage(e)));
+    use_context_provider(|| StageHandlers {
+        chip: Callback::new(move |c: KeyChord| stage_in.call(StageIn::Chip(c))),
+        click: Callback::new(move |c: crate::stage::Click| stage_in.call(StageIn::Click(c))),
     });
 
     // The UI loop sleeps until something happens: any change of the state it reads wakes it
@@ -2393,6 +2575,14 @@ fn Main() -> Element {
             neil_core::notify_rt::set_focused(*f);
             let a = neil_core::activity::get();
             neil_core::activity::set(neil_core::activity::Activity { focused: *f, ..a });
+            // Stage layout (F1 to F3): a focus gain starts the hold; a loss changes nothing.
+            if ui.peek().layout == crate::model::LayoutKind::Stage {
+                stage_in.call(if *f {
+                    StageIn::FocusGain
+                } else {
+                    StageIn::FocusLoss
+                });
+            }
             LOOP_WAKE.notify_one();
         }
         WindowEvent::Occluded(o) => {
@@ -2504,7 +2694,14 @@ fn Main() -> Element {
             // (The view is copied out first: no borrow of the state may live across the
             // dispatch, which writes it.)
             let on_view = ui.peek().view;
+            // Stage layout: the keys are the stage reducer's (the registry of
+            // `stage::keys`) while no classic overlay or mode has them.
+            let stage_keys = stage && {
+                let st = ui.peek();
+                matches!(st.mode, Mode::Normal | Mode::Terminal { .. }) && !st.help
+            };
             if (ctrl || alt)
+                && !stage_keys
                 && !is_meta
                 && !(text_open && crate::textfield::is_edit_chord(&c))
                 && !event.repeat
@@ -2621,6 +2818,25 @@ fn Main() -> Element {
                 }
                 return;
             }
+            // Stage layout: every key-down goes to the stage reducer. In terminal focus the
+            // route is asked first (§12.2, `termkeys::stage_route`): a reserved chord is
+            // Neil's only; every other key is the terminal's and is written below (the
+            // reducer still sees it: it ends the strip notice). Paste and copy are done by
+            // the window, as in classic.
+            if stage_keys {
+                use crate::termkeys::{StageRoute, stage_route};
+                let window_does = ctrl && shift && !alt && matches!(c.key.as_str(), "c" | "v");
+                let neil = matches!(stage_route(&c), StageRoute::Neil | StageRoute::HeldBack);
+                let to_pty = focus.is_some() && (!neil || window_does);
+                stage_in.call(StageIn::Key {
+                    chord: c.clone(),
+                    typed: typed.map(str::to_string),
+                    repeat: event.repeat,
+                });
+                if !to_pty {
+                    return;
+                }
+            }
             // Every text field (new session, palette, prompts, filter, search, help search) is a
             // `LineEdit`: its editing keys win over the keymap, so no editing chord can reach a
             // global shortcut. What the field does not use (up / down / tab for the choice list,
@@ -2699,7 +2915,10 @@ fn Main() -> Element {
             // Cmd+V paste and Ctrl+Shift+C copies the page (terminal-emulator chords: the
             // application gets the same byte for Ctrl+Shift+<key> as for Ctrl+<key>).
             if let Some(id) = focus {
-                if km.resolve_meta(&c, &ui.peek(), event.repeat, false) == Some(Action::TermLeave) {
+                if !stage_keys
+                    && km.resolve_meta(&c, &ui.peek(), event.repeat, false)
+                        == Some(Action::TermLeave)
+                {
                     dispatch.call(Action::TermLeave);
                     return;
                 }
@@ -3238,6 +3457,43 @@ fn Main() -> Element {
     let line = stage.then(|| {
         crate::stage::line::fit_line(crate::stage::line::line_vm(&st, None, None), st.win_w)
     });
+    // Stage layout (phase 7): the pane or the clear screen, computed once per render (a signal
+    // change), never per frame. Only the pane's own session gets the loaded detail and lists.
+    let (stage_screen, stage_notice) = if stage {
+        let ctx = ReduceCtx {
+            cfg: &h.cfg,
+            guard: &|_| None,
+            has_decision: &|id| {
+                views
+                    .peek()
+                    .iter()
+                    .any(|v| &v.facts.id == id && v.facts.state == "needs_me")
+            },
+            view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
+            screen: &|id| (h.term)(id, 0).map(|t| t.text),
+            now: now(),
+        };
+        let mine = matches!(
+            st.stage_vm.pane().map(|p| &p.object),
+            Some(crate::stage::ObjectRef::Session(id)) if Some(id) == sel.as_ref()
+        );
+        let src = crate::stage::pane::PaneSrc {
+            detail: mine.then_some(&det),
+            lists: mine.then_some(&brief_lists),
+        };
+        let off = h.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60;
+        let notice = st
+            .stage_vm
+            .notice
+            .as_ref()
+            .map(|n| n.text(&|t| crate::views::ledger::limits::clock(t, off)));
+        (
+            crate::stage::pane::screen_with(&st, &ctx, &src, st.win_w, st.stage_clock),
+            notice,
+        )
+    } else {
+        (None, None)
+    };
     crate::perf::frame_end(frame);
     rsx! {
         style { {CSS} }
@@ -3334,6 +3590,26 @@ fn Main() -> Element {
                     }
                 }
                 }
+                if let Some(scr) = stage_screen {
+                    div { class: "center",
+                        match scr {
+                            crate::stage::pane::StageScreen::Pane(vm) => rsx! {
+                                super::stage::Pane {
+                                    vm: *vm,
+                                    notice: stage_notice.clone(),
+                                    onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                                }
+                            },
+                            crate::stage::pane::StageScreen::Clear(vm) => rsx! {
+                                super::stage_clear::StageClear {
+                                    vm,
+                                    notice: stage_notice.clone(),
+                                    onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                                }
+                            },
+                        }
+                    }
+                } else if !stage {
                 div {
                     class: if drop_hover { "center drop-on" } else { "center" },
                     ondragover: {
@@ -3449,6 +3725,7 @@ fn Main() -> Element {
                         super::widgets::PromptBar { p, onaction: move |a| dispatch.call(a) }
                     }
                     }
+                }
                 }
                 if stage {
                 } else if fit.inspector && st.info {

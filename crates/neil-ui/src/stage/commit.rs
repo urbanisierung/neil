@@ -65,8 +65,10 @@
 //!   opens three of them). `Ctrl+Enter` commits what the draft names: run workflow… a
 //!   workflow by its name, resume session… a resumable session by its title or id; edit
 //!   config with Claude… starts the configure session (classic's command carries no
-//!   text). New session… commits nothing until it has the fields of the classic form
-//!   (repository, place, task): a start from a task alone would guess the rest.
+//!   text). New session… has the fields of the classic form in its one draft
+//!   ([`new_session_fields`]): the first line is the repository and, after a blank, the
+//!   place; the lines after it are the task. A draft without a listed repository or
+//!   without a task starts nothing: a start from a task alone would guess the rest.
 use super::{
     ActKind, Confirm, Dialog, Field, FieldUse, Layer, ObjectRef, Press, Sent, StageAction, act,
     answer, keys, reach, recover,
@@ -199,9 +201,37 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
 pub(super) fn shell_key(
     st: &mut UiState,
     action: &StageAction,
+    chord: &crate::KeyChord,
     id: &SessionId,
     ctx: &ReduceCtx,
 ) -> Option<Vec<Cmd>> {
+    if *action == act::SHELL_TAB {
+        // `Alt+1`–`5`: shell `n` of the session; on the shell that is shown, back to the
+        // agent tab. A shell that does not exist: nothing.
+        let n = chord.key.parse::<u8>().ok()?;
+        let shown = st.stage_vm.pane().map(|p| p.tab);
+        if shown == Some(TermTab::Shell(n)) {
+            crate::shells::select(st, id, TermTab::Agent);
+        } else if st.shells.get(id, n).is_some() {
+            crate::shells::select(st, id, TermTab::Shell(n));
+        }
+        show_selected(st, id);
+        return Some(vec![]);
+    }
+    if *action == act::SHELL_HISTORY {
+        // `Alt+H`: the history tab (classic's read of it, `LocalCmd::History`); on the
+        // history tab, back to the agent tab.
+        let shown = st.stage_vm.pane().map(|p| p.tab);
+        let out = if shown == Some(TermTab::History) {
+            crate::shells::select(st, id, TermTab::Agent);
+            vec![]
+        } else {
+            crate::shells::select(st, id, TermTab::History);
+            vec![crate::shells::load(st, id)]
+        };
+        show_selected(st, id);
+        return Some(out);
+    }
     if *action == act::SHELL_NEW {
         let v = (ctx.view)(id)?;
         let out = crate::shells::open(st, &v, String::new());
@@ -480,6 +510,10 @@ fn start_session(st: &mut UiState, o: &ObjectRef, text: &str, ctx: &ReduceCtx) -
     // As the wizard does when it is done.
     let by = t.profile.clone().unwrap_or_else(|| st.profile.clone());
     crate::recents::note(&mut st.recent_repos, &by, t.repo.as_str());
+    // §6.5: the start is an act on the item; Handled holds the act, never the task.
+    if let Some(key) = recover::key_of(st, o) {
+        recover::did_on(st, key, ActKind::Started, None, None, ctx);
+    }
     vec![Cmd::Spawn(neil_orchestrator::SpawnRequest {
         repo: Some(t.repo),
         task: task.to_string(),
@@ -675,6 +709,55 @@ fn send(
 // Dialogs
 // ---------------------------------------------------------------------------------------
 
+/// The fields of the new session… dialog, read from its draft: the first line names the
+/// repository and, after a blank, the place (`cloud` or `local`; none: the profile's
+/// default); the lines after it are the task. `None`: a field the start needs is missing
+/// or names nothing the spawn wizard lists, so nothing can start.
+pub fn new_session_fields(text: &str, ctx: &ReduceCtx) -> Option<NewSession> {
+    let (head, task) = text.trim().split_once('\n')?;
+    let mut words = head.split_whitespace();
+    let repo = words.next()?;
+    let place = match words.next() {
+        Some(w) => Some(w.parse::<neil_core::Location>().ok()?),
+        None => None,
+    };
+    let task = task.trim();
+    if words.next().is_some() || task.is_empty() {
+        return None;
+    }
+    crate::next_steps::prefilled_wizard(ctx.cfg, repo, place)?;
+    Some(NewSession {
+        repo: repo.parse().ok()?,
+        place,
+        task: task.to_string(),
+    })
+}
+
+/// What the new session… dialog starts ([`new_session_fields`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewSession {
+    pub repo: neil_core::RepoSlug,
+    pub place: Option<neil_core::Location>,
+    pub task: String,
+}
+
+/// `Ctrl+Enter` in new session… (T1): classic's `Cmd::Spawn`, in the shape the spawn
+/// wizard gives it when it is done, under the active login.
+fn new_session(st: &mut UiState, text: &str, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let Some(f) = new_session_fields(text, ctx) else {
+        return vec![];
+    };
+    let profile = Some(st.profile.clone()).filter(|p| !p.is_empty());
+    crate::recents::note(&mut st.recent_repos, &st.profile.clone(), f.repo.as_str());
+    vec![Cmd::Spawn(neil_orchestrator::SpawnRequest {
+        repo: Some(f.repo),
+        task: f.task,
+        location: f.place,
+        profile,
+        ..Default::default()
+    })]
+}
+
 /// Opens a dialog (§9.7): `Ctrl+K` calls it for new session…; the menu (phase 9) for the
 /// three that are found by name. Returns whether it opened. While it is open,
 /// `StageVm::layer` is `Layer::Dialog`: text and plain `Enter` stay in the dialog (`Enter`
@@ -700,6 +783,7 @@ pub(super) fn dialog_key(
     d: Dialog,
     action: Option<&'static StageAction>,
     k: &Press,
+    ctx: &ReduceCtx,
 ) -> Option<Vec<Cmd>> {
     let at = st.stage_vm.drafts.iter().position(|(x, _)| *x == d)?;
     let buf = &mut st.stage_vm.drafts[at].1;
@@ -717,7 +801,7 @@ pub(super) fn dialog_key(
         return None;
     }
     let text = buf.text.clone();
-    let out = start(st, d, text.trim());
+    let out = start(st, d, text.trim(), ctx);
     if !out.is_empty() {
         // Done: the dialog closes and its draft is used up.
         st.stage_vm.drafts.remove(at);
@@ -729,10 +813,9 @@ pub(super) fn dialog_key(
 /// `Ctrl+Enter` in a dialog (T1): the classic command of the act, when the draft names
 /// what to act on (module doc, "Dialogs"). Nothing named: nothing starts and the dialog
 /// stays open.
-fn start(st: &mut UiState, d: Dialog, text: &str) -> Vec<Cmd> {
+fn start(st: &mut UiState, d: Dialog, text: &str, ctx: &ReduceCtx) -> Vec<Cmd> {
     match d {
-        // Phase 6 has no form for it; see the module doc.
-        Dialog::NewSession => vec![],
+        Dialog::NewSession => new_session(st, text, ctx),
         Dialog::ResumeSession => {
             let mut hits =
                 (st.resumable.iter()).filter(|(id, title)| id.as_str() == text || title == text);

@@ -66,7 +66,7 @@ pub fn item_key(st: &UiState, id: &SessionId) -> ItemKey {
 }
 
 /// The key of an object that can be a queue item.
-fn key_of(st: &UiState, o: &ObjectRef) -> Option<ItemKey> {
+pub(super) fn key_of(st: &UiState, o: &ObjectRef) -> Option<ItemKey> {
     Some(match o {
         ObjectRef::Session(id) => item_key(st, id),
         ObjectRef::Pr(id) => ItemKey::new(ItemKind::Pr, id.as_str()),
@@ -102,7 +102,18 @@ pub(super) fn did(
     note: Option<String>,
     ctx: &ReduceCtx,
 ) {
-    let key = item_key(st, id);
+    did_on(st, item_key(st, id), act, before, note, ctx);
+}
+
+/// [`did`] on an item by its key: a pull request and a run are no session.
+pub(super) fn did_on(
+    st: &mut UiState,
+    key: ItemKey,
+    act: ActKind,
+    before: Option<StageSnapshot>,
+    note: Option<String>,
+    ctx: &ReduceCtx,
+) {
     let vm = &mut st.stage_vm;
     let at = ctx.now;
     vm.handled.insert(
@@ -146,7 +157,10 @@ fn opposite(a: &HousekeepingAct, id: &SessionId, ctx: &ReduceCtx) -> Result<Opti
         ActKind::Muted => OverlayEdit::Mute(false),
         ActKind::Noted => OverlayEdit::Note(note.clone()),
         ActKind::Archived => return Ok(Some(Cmd::Unarchive(id.clone()))),
-        ActKind::Opened | ActKind::Answered(_) | ActKind::Replied => return Ok(None),
+        // A started session is no housekeeping act: it is never on the undo list.
+        ActKind::Opened | ActKind::Answered(_) | ActKind::Replied | ActKind::Started => {
+            return Ok(None);
+        }
     };
     if !ctx.cfg.overlay.allow.iter().any(|a| a == edit.kind()) {
         return Err(());

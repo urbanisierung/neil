@@ -351,6 +351,8 @@ pub enum ActKind {
     Muted,
     Archived,
     Noted,
+    /// A session was started on the item (`f` start a session on it…, §6.5).
+    Started,
 }
 
 /// One entry of Handled (`ui.handled`, §2.2): item key, act, time. Never question, answer
@@ -422,7 +424,10 @@ impl Notice {
             }
             Notice::TookBack { act, title } => {
                 let what = match act {
-                    ActKind::Answered(_) | ActKind::Replied | ActKind::Opened => "put back",
+                    ActKind::Answered(_)
+                    | ActKind::Replied
+                    | ActKind::Opened
+                    | ActKind::Started => "put back",
                     ActKind::Snoozed => "snooze off",
                     ActKind::Pinned => "pin off",
                     ActKind::Muted => "mute off",
@@ -578,6 +583,50 @@ pub enum Input<'a> {
     Delivered(&'a SessionId),
     /// The clock moved. Holds end by `now_ms`; the reducer has no timer and never sleeps.
     Tick,
+    /// A click on a chip of the action row, or on an option of the card (§4.3, §12.4):
+    /// the action of that key in the scope that has the keyboard ([`chip`]).
+    Chip(&'a KeyChord),
+}
+
+/// A click on the chip of `chord` (task 7.8): it runs the action the key has right now,
+/// as [`event`] with [`Input::Chip`]. A click is a non-text event (F4) and is never held
+/// (F3), so a click on an option selects and a click on `Enter send` sends (S14 = 2). A
+/// chord with no action in the scope does nothing: a click types no text and locks
+/// nothing. The commit rules hold: a chip that only opens a confirm or a field does only
+/// that, and what leaves still leaves by the chip of `Ctrl+Enter` (T1).
+pub fn chip(st: &mut UiState, chord: &KeyChord, ctx: &ReduceCtx, now_ms: i64) -> Vec<Cmd> {
+    event(st, Input::Chip(chord), ctx, now_ms)
+}
+
+/// What the app does with its one hold timer ([`HoldTimer::set`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arm {
+    /// The timer that sleeps (or none) is the right one.
+    Keep,
+    /// No hold runs: the sleeping timer is cancelled, none starts.
+    Stop,
+    /// One sleep until this time of the reducer's clock, in place of the one before;
+    /// then one [`Input::Tick`].
+    Sleep(i64),
+}
+
+/// The app's side of a hold end (§11): the reducer has no timer, so the app sleeps once
+/// until `StageVm::hold_until` and sends one [`Input::Tick`]. Called after every event
+/// with the hold as it is then; it asks for a new sleep only when the time changed. No
+/// polling, nothing per frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HoldTimer {
+    armed: Option<i64>,
+}
+
+impl HoldTimer {
+    pub fn set(&mut self, hold_until: Option<i64>) -> Arm {
+        if self.armed == hold_until {
+            return Arm::Keep;
+        }
+        self.armed = hold_until;
+        hold_until.map_or(Arm::Stop, Arm::Sleep)
+    }
 }
 
 /// The stage reducer: one event in, backend commands out. `now_ms` is the only clock.
@@ -626,6 +675,12 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     // §12.3: `Enter` in the `.` list acts only directly after `Up`, `Down` or a click on a
     // row. Every event but the clock is "the event before" the next one.
     let dot_armed = !matches!(ev, Input::Tick) && std::mem::take(&mut st.stage_vm.dot_armed);
+    if let Input::Chip(_) = ev {
+        // The pointer is the person: a hand-off is over (F2), the notice goes (§11). The
+        // layer stays: the chip may be one of its own.
+        end_hand_off(st);
+        end_notice(st);
+    }
     if let Input::Click(c) = ev {
         // The pointer is the person: a layer closes, a hand-off is over (F2), and the
         // notice goes (§11: until the next act). A click on a row of the `.` list chooses
@@ -676,6 +731,7 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             }
             vec![]
         }
+        Input::Chip(chord) => click_chip(st, chord, ctx, now_ms),
         // A focus loss changes nothing (F1). The clock ended a hold above.
         Input::FocusLoss | Input::Tick => vec![],
     });
@@ -1004,12 +1060,44 @@ fn key(
     out
 }
 
+/// A click on a chip ([`chip`]): the action of the chord, as a non-text event. It is
+/// never held (F3), is no repeat, types nothing, and is not held to "first key" (T3 is
+/// about typed streams: the click is itself the non-text event before the action).
+fn click_chip(st: &mut UiState, chord: &KeyChord, ctx: &ReduceCtx, now_ms: i64) -> Vec<Cmd> {
+    let scope = scope(st, ctx);
+    if st.stage_vm.commit_held {
+        st.stage_vm.commit_held = false;
+    }
+    if scope.resolve(chord).is_none() {
+        note_event(st, PrevEvent::NonText);
+        return vec![];
+    }
+    let sel = st.stage_vm.pane_mut().and_then(|p| {
+        p.input.prev = PrevEvent::NonText;
+        p.input.selection.take()
+    });
+    let k = Press {
+        chord,
+        typed: None,
+        class: PrevEvent::NonText,
+        repeat: false,
+        sel,
+        now_ms,
+        dot_armed: false,
+    };
+    let out = run_key(st, scope, &k, ctx);
+    if let Some(p) = st.stage_vm.pane_mut() {
+        p.input.prev = PrevEvent::NonText;
+    }
+    out
+}
+
 fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
     let action = scope.resolve(k.chord);
     // A dialog and an open field have their keys first (task 6.2): the draft, and
     // `Ctrl+Enter`, the only key that commits (T1).
     if let Some(Layer::Dialog(d)) = st.stage_vm.layer
-        && let Some(out) = commit::dialog_key(st, d, action, k)
+        && let Some(out) = commit::dialog_key(st, d, action, k, ctx)
     {
         return out;
     }
@@ -1061,6 +1149,9 @@ fn act_on(
         st.stage_vm.layer = Some(layer);
     } else if *action == act::NEW_SESSION {
         open_dialog(st, Dialog::NewSession);
+    } else if *action == act::LEAVE_TERMINAL {
+        // §12.2: `Ctrl+Shift+T` gives the keyboard back to Neil. The pane stays.
+        leave_terminal(st);
     } else {
         return answer::on_pane(st, scope, action, k, ctx);
     }
