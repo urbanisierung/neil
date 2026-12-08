@@ -25,6 +25,7 @@ mod slack_thread;
 mod stage;
 mod stage_clear;
 mod stage_hosted;
+mod stage_other;
 mod stage_pr;
 mod stage_watched;
 mod table;

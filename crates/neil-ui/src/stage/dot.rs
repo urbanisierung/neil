@@ -63,6 +63,10 @@ pub(super) fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef, ctx: &Reduce
     if let Some(r) = super::pr_pane::can_act(st, a, o) {
         return r;
     }
+    // §6.1: the keys of a run, a config change and a Neil item.
+    if let Some(r) = super::other_pane::can_act(st, a, o) {
+        return r;
+    }
     let ObjectRef::Session(id) = o else {
         return true;
     };

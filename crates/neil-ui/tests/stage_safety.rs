@@ -963,6 +963,15 @@ pub fn effect_class(c: &Cmd) -> Effect {
         | Cmd::OpenSlackThread(_)
         | Cmd::OpenCloudGuide
         | Cmd::HubKv(..) => Text,
+
+        // The decision on a change Claude made to the config (task 14.8): `k` keeps it,
+        // inside Neil, so a typed word may; `Ctrl+Z` asks again (a chord); discard writes
+        // the config file back, so it is for `Shift+X`, the confirm and `Ctrl+Enter` only.
+        Cmd::Config(c) => match c {
+            neil_ui::stage::other_pane::ConfigEdit::Keep => Text,
+            neil_ui::stage::other_pane::ConfigEdit::Unkeep => Chord,
+            neil_ui::stage::other_pane::ConfigEdit::Discard => Out,
+        },
     }
 }
 
@@ -7534,6 +7543,9 @@ fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
         // The confirms of the hub lenses (`approve_from_stage_and_lens_same_gate`,
         // `tests/stage_lens.rs`): no session is their object.
         Confirm::ApprovePrs(..) | Confirm::AutoMergePr(_) | Confirm::DiscardSettings => false,
+        // The confirms of a run and a config change: no session is their object
+        // (`stage::other_pane` tests, `other_kinds_commit_only_by_confirm`).
+        Confirm::RerunRun(_) | Confirm::DiscardConfig => false,
     }
 }
 

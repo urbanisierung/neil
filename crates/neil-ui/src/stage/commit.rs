@@ -136,7 +136,9 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
         Confirm::ArchiveRows(_)
         | Confirm::ApprovePrs(..)
         | Confirm::AutoMergePr(_)
-        | Confirm::DiscardSettings => false,
+        | Confirm::DiscardSettings
+        | Confirm::RerunRun(_)
+        | Confirm::DiscardConfig => false,
     }
 }
 
@@ -173,6 +175,10 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     ) {
         return c.map_or_else(Vec::new, |c| super::hub_lens::accept(st, c));
     }
+    // The confirms of a run and a config change (§6.1; `other_pane`).
+    if matches!(c, Some(Confirm::RerunRun(_) | Confirm::DiscardConfig)) {
+        return c.map_or_else(Vec::new, |c| super::other_pane::accept(st, c, ctx));
+    }
     let (Some(c), ObjectRef::Session(id)) = (c, object) else {
         return vec![];
     };
@@ -205,7 +211,9 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         Confirm::ArchiveRows(_)
         | Confirm::ApprovePrs(..)
         | Confirm::AutoMergePr(_)
-        | Confirm::DiscardSettings => vec![],
+        | Confirm::DiscardSettings
+        | Confirm::RerunRun(_)
+        | Confirm::DiscardConfig => vec![],
     }
 }
 
@@ -398,6 +406,9 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
             None => text,
         });
     }
+    if let Some(text) = super::other_pane::confirm_text(st, c) {
+        return Some(text);
+    }
     let ObjectRef::Session(id) = &p.object else {
         return None;
     };
@@ -431,7 +442,9 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
         Confirm::ArchiveRows(_)
         | Confirm::ApprovePrs(..)
         | Confirm::AutoMergePr(_)
-        | Confirm::DiscardSettings => return None,
+        | Confirm::DiscardSettings
+        | Confirm::RerunRun(_)
+        | Confirm::DiscardConfig => return None,
     })
 }
 

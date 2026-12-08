@@ -149,7 +149,7 @@ pub struct Told {
 }
 
 /// The name of an integration, from a fixed list.
-fn integration_name(id: Id) -> &'static str {
+pub(super) fn integration_name(id: Id) -> &'static str {
     match id {
         Id::Claude => "Claude",
         Id::Github => "GitHub",

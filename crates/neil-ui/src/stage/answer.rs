@@ -336,6 +336,10 @@ pub(super) fn on_pane(
     if let Some(out) = super::pr_pane::key(st, action, k) {
         return out;
     }
+    // §6.1: the keys of a run, a config change and a Neil item.
+    if let Some(out) = super::other_pane::key(st, action, k, ctx) {
+        return out;
+    }
     let Some(p) = st.stage_vm.pane_mut() else {
         return vec![];
     };

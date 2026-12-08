@@ -462,6 +462,8 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
             if let Some(sb) = vm.state.as_ref() { {state_el(sb)} }
             if let Some(pr) = vm.pr.clone() {
                 super::stage_pr::PrBody { vm: pr, compact: vm.compact, right_px: vm.right_px }
+            } else if let Some(o) = vm.other.clone() {
+                super::stage_other::OtherBody { vm: o, compact: vm.compact, right_px: vm.right_px }
             } else {
             div { class: "stage-pbody",
                 div { class: "stage-main",

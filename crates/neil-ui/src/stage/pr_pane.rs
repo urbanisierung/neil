@@ -954,7 +954,7 @@ fn evidence(st: &UiState, id: &str, d: &PrDetail, v: &PrView, note: Option<Strin
     PrMain::Evidence { note, blocks, foot }
 }
 
-fn diff_kind(l: &str) -> DiffKind {
+pub(super) fn diff_kind(l: &str) -> DiffKind {
     if l.starts_with("@@") {
         DiffKind::Hunk
     } else if l.starts_with("+++")

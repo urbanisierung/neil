@@ -790,6 +790,9 @@ pub struct PaneVm {
     /// A pull request pane (§6.3): its main column, ready card and policy; the blocks
     /// above hold nothing for it. `None` on every other object.
     pub pr: Option<super::pr_pane::PrPaneVm>,
+    /// The body of a run, a config change or a Neil item pane (§6.1); the blocks above
+    /// hold nothing for it. `None` on every other object.
+    pub other: Option<super::other_pane::OtherPaneVm>,
 }
 
 /// What the stage body shows.
@@ -1107,6 +1110,8 @@ fn handled_card(h: &super::HandledAct, now: i64) -> HandledCard {
         ActKind::Archived => ("You archived it", "archived", None),
         ActKind::Noted => ("You wrote a note", "noted", None),
         ActKind::Started => ("You started a session on it", "started", None),
+        ActKind::Kept => ("You kept it", "kept", None),
+        ActKind::Discarded => ("You discarded it", "discarded", None),
     };
     HandledCard {
         head,
@@ -1516,6 +1521,7 @@ fn pane_vm(
         note: p.input.note,
         actions: action_row(st, p, ctx, width_px, facts_at, watch.then_some(!compact)),
         pr: super::pr_pane::vm(st),
+        other: super::other_pane::vm(st, ctx, now),
     })
 }
 

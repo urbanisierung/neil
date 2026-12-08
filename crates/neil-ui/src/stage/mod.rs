@@ -72,6 +72,8 @@ pub mod menu;
 pub mod old_keys;
 /// Workflow runs, config changes by Claude and Neil items as queue items (PLAN 14.4).
 pub mod other_items;
+/// The panes of a workflow run, a config change and a Neil item (PLAN 14.8; §6.1).
+pub mod other_pane;
 /// The pane view-model (PLAN phase 7; §4.3, §4.4, §6): head, blocks, cards, the action
 /// row and what the stage body shows ([`pane::screen`]).
 pub mod pane;
@@ -274,6 +276,12 @@ pub enum Confirm {
     AutoMergePr(crate::views::prs::PrTarget),
     /// `Shift+X` in the Settings lens: the draft is thrown away. Inside Neil.
     DiscardSettings,
+    /// `Shift+R` on a workflow run, rerun…: `Cmd::RunWorkflow` of its workflow (the name is
+    /// the workflow's own, as the run item shows it). Leaves Neil ([`other_pane`]).
+    RerunRun(String),
+    /// `Shift+X` on a config change, discard…: the config file goes back to how it was
+    /// before Claude's session (`Cmd::Config`, the discard classic's bar calls Undo).
+    DiscardConfig,
 }
 
 /// What an open field of a pane is for (§12.5). All but the note leave Neil, by
@@ -359,6 +367,8 @@ pub struct Pane {
     pub input: PaneInput,
     /// The view of a pull request pane: the evidence page, the diff view ([`pr_pane`]).
     pub pr: pr_pane::PrView,
+    /// The view of a run, config change or Neil item pane ([`other_pane`]).
+    pub other: other_pane::OtherView,
 }
 
 impl Pane {
@@ -376,6 +386,7 @@ impl Pane {
             handled: None,
             input: PaneInput::default(),
             pr: pr_pane::PrView::default(),
+            other: other_pane::OtherView::default(),
         }
     }
 }
@@ -417,8 +428,13 @@ pub enum ActKind {
     Muted,
     Archived,
     Noted,
-    /// A session was started on the item (`f` start a session on it…, §6.5).
+    /// A session was started on the item (`f` start a session on it…, §6.5), or a
+    /// workflow run was started again.
     Started,
+    /// `k` on a config change: kept as it is. `Ctrl+Z` asks for the decision again.
+    Kept,
+    /// `Shift+X` on a config change, accepted: the file is back as it was.
+    Discarded,
 }
 
 /// One entry of Handled (`ui.handled`, §2.2): item key, act, time. Never question, answer
@@ -505,6 +521,8 @@ impl Notice {
                     ActKind::Muted => "mute off",
                     ActKind::Archived => "archive off",
                     ActKind::Noted => "note back",
+                    ActKind::Kept => "keep off",
+                    ActKind::Discarded => "discard off",
                 };
                 format!("{what}  {title}")
             }
@@ -580,6 +598,8 @@ impl Notice {
                     ActKind::Muted => "mute off",
                     ActKind::Archived => "archive off",
                     ActKind::Noted => "note back",
+                    ActKind::Kept => "keep off",
+                    ActKind::Discarded => "discard off",
                 };
                 NoticeVm {
                     subject: title.clone(),
@@ -693,6 +713,8 @@ pub struct StageVm {
     /// What the window read of the pull requests of the stage, and the files opened
     /// ([`pr_pane`]).
     pub pr: pr_pane::PrState,
+    /// What `k` on a config change left for `Ctrl+Z` ([`other_pane`]).
+    pub other: other_pane::OtherState,
 }
 
 impl StageVm {

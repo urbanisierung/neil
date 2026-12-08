@@ -442,6 +442,8 @@ pub fn handled_word(act: crate::stage::ActKind) -> String {
         ActKind::Archived => "archived".into(),
         ActKind::Noted => "noted".into(),
         ActKind::Started => "started".into(),
+        ActKind::Kept => "kept".into(),
+        ActKind::Discarded => "discarded".into(),
     }
 }
 
@@ -477,7 +479,8 @@ pub fn handled_note(st: &UiState, h: &crate::stage::HandledAct, zone: i32) -> St
         ActKind::Pinned => by_undo("stays pinned", "stays pinned"),
         ActKind::Muted => by_undo("back when its state changes", "back when its state changes"),
         ActKind::Archived => by_undo("in Archived", "in Archived"),
-        ActKind::Noted | ActKind::Started => "Enter opens it".into(),
+        ActKind::Noted | ActKind::Started | ActKind::Discarded => "Enter opens it".into(),
+        ActKind::Kept => by_undo("kept as it is", "kept as it is"),
     }
 }
 
@@ -603,6 +606,8 @@ pub struct StageData {
     /// What the shell told of the config (`stage::other_items`): a restart is needed, a
     /// change by Claude waits.
     pub told: crate::stage::other_items::Told,
+    /// The diff of the change by Claude the shell read off the UI thread (`stage::other_pane`).
+    pub config_diff: Option<crate::stage::other_pane::DiffRead>,
     /// Written by [`refresh`] only when the value changed.
     pub queue: Arc<Queue>,
     /// The all-clear stage was in front of the person (§17): the queue was empty after a

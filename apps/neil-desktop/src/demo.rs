@@ -2383,6 +2383,12 @@ pub async fn run() -> Result<ExitCode> {
                 }
                 s.told.restart = Some(now - 3 * 3600);
                 s.told.config = Some(now - 20 * 60);
+                // The change the pane of the config item shows (read off the UI thread by
+                // the real shell; invented values).
+                s.config_diff = Some(neil_ui::stage::other_pane::DiffRead {
+                    text: DEMO_CONFIG_DIFF.to_string(),
+                    error: None,
+                });
             },
         ) as Arc<neil_ui::gui::StageSeedFn>),
     };
@@ -3309,6 +3315,10 @@ fn demo_integrations() -> Option<neil_ui::gui::IntegrationsHooks> {
         start,
     ))
 }
+
+/// The diff of the config change by Claude the demo's stage shows (`NEIL_DEMO_NEIL`).
+#[cfg(feature = "gui")]
+const DEMO_CONFIG_DIFF: &str = "--- ~/.config/neil/neil.toml\n+++ ~/.config/neil/neil.toml\n@@ -12,9 +12,14 @@\n [ui]\n layout = \"stage\"\n-advance = \"auto\"\n+advance = \"manual\"\n stuck_after_h = 2\n \n [overlay]\n-allow = [\"pin\", \"mute\"]\n+allow = [\"pin\", \"mute\", \"snooze\", \"note\"]\n \n+[sessions.local]\n+default_model = \"sonnet\"\n+max_parallel = 4\n+\n [notify]\n channel = \"desktop\"\n";
 
 /// Setup hooks on fixtures for `NEIL_DEMO_SETUP` (screenshots): detection is a fixture,
 /// writes go to the demo dir, the target is shown as the usual user path, nothing is opened

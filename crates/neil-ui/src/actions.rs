@@ -186,6 +186,9 @@ pub enum Cmd {
     /// One audit event of the hand-off (`local_request.*`: lengths only, no text). The window
     /// writes it off the UI thread.
     Record(neil_core::NewEvent),
+    /// The decision on a change Claude made to the config (stage layout, `stage::other_pane`).
+    /// The shell does what classic's bar does: keep, discard (its Undo) or ask again.
+    Config(crate::stage::other_pane::ConfigEdit),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),

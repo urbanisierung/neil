@@ -192,7 +192,12 @@ fn opposite(a: &HousekeepingAct, id: &SessionId, ctx: &ReduceCtx) -> Result<Opti
         ActKind::Noted => OverlayEdit::Note(note.clone()),
         ActKind::Archived => return Ok(Some(Cmd::Unarchive(id.clone()))),
         // A started session is no housekeeping act: it is never on the undo list.
-        ActKind::Opened | ActKind::Answered(_) | ActKind::Replied | ActKind::Started => {
+        ActKind::Opened
+        | ActKind::Answered(_)
+        | ActKind::Replied
+        | ActKind::Started
+        | ActKind::Kept
+        | ActKind::Discarded => {
             return Ok(None);
         }
     };
@@ -240,6 +245,10 @@ pub(super) fn undo(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     for (key, edit) in edits {
         st.stage.items.edit(&key, edit, ctx.now);
         out.push(Cmd::ItemOverlay { key, edit });
+    }
+    if a.act == ActKind::Kept {
+        // A kept config change waits for its decision again (`other_pane::unkeep`).
+        out.extend(super::other_pane::unkeep(st));
     }
     if a.act == ActKind::Opened {
         for id in &ids {

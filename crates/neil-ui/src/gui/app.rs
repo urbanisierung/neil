@@ -110,6 +110,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::Refresh
         // The store is in the state already; `stage_feed` asks for the board read.
         | Cmd::ItemOverlay { .. }
+        // The decision on a change by Claude: the signals of the window do it (`run`).
+        | Cmd::Config(_)
         // Handed to the cloud source's own task (see `dispatch`).
         | Cmd::CloudCheck
         | Cmd::ReloadView(_)
@@ -928,6 +930,8 @@ fn Main() -> Element {
     let mut cfg_edit = use_signal(|| None::<neil_core::onboard::snapshot::Snapshot>);
     let mut cfg_edit_changed = use_signal(|| false);
     let mut cfg_diff = use_signal(|| None::<String>);
+    // The snapshot a stage `k` (keep) set aside: `Ctrl+Z` puts it back (`Cmd::Config`).
+    let mut cfg_kept = use_signal(|| None::<neil_core::onboard::snapshot::Snapshot>);
     // First start on defaults: the plan opens by itself (once the loop runs; detection
     // fills it in from the background).
     let plan_boot = use_hook(|| super::setup::show_plan(&ui.peek(), &cfg_status.peek()));
@@ -1250,6 +1254,33 @@ fn Main() -> Element {
                         if new != told {
                             ui.write().stage.told = new;
                             neil_core::activity::data_changed();
+                            // The diff of a new change is read off the UI thread; the pane
+                            // of the config change shows it (`stage::other_pane`).
+                            if new.config.is_none() {
+                                ui.write().stage.config_diff = None;
+                            } else if told.config.is_none()
+                                && let Some(snap) = cfg_edit.peek().clone()
+                            {
+                                let task = h.rt.spawn_blocking(move || {
+                                    neil_core::onboard::snapshot::diff(&snap)
+                                });
+                                spawn(async move {
+                                    let read = match tokio::task::unconstrained(task).await {
+                                        Ok(text) if !text.is_empty() => {
+                                            crate::stage::other_pane::DiffRead { text, error: None }
+                                        }
+                                        Ok(_) => crate::stage::other_pane::DiffRead {
+                                            text: String::new(),
+                                            error: Some("the file could not be read".into()),
+                                        },
+                                        Err(e) => crate::stage::other_pane::DiffRead {
+                                            text: String::new(),
+                                            error: Some(e.to_string()),
+                                        },
+                                    };
+                                    ui.write().stage.config_diff = Some(read);
+                                });
+                            }
                         }
                     }
                 }
@@ -2259,6 +2290,32 @@ fn Main() -> Element {
             }
             if let Cmd::ReloadView(v) = cmd {
                 load_view(v, ui);
+                continue;
+            }
+            // Stage layout, the pane of a config change (PLAN 14.8): the three acts of
+            // classic's bar, by the same signals and the same undo. The reducer already
+            // changed what it told the queue; one board read makes the queue again.
+            if let Cmd::Config(edit) = cmd {
+                use crate::stage::other_pane::ConfigEdit;
+                match edit {
+                    ConfigEdit::Keep => {
+                        let snap = cfg_edit.peek().clone();
+                        cfg_kept.set(snap);
+                        cfg_edit.set(None);
+                        cfg_edit_changed.set(false);
+                        cfg_diff.set(None);
+                    }
+                    ConfigEdit::Unkeep => {
+                        let snap = cfg_kept.write().take();
+                        if snap.is_some() {
+                            cfg_edit.set(snap);
+                            cfg_edit_changed.set(true);
+                        }
+                    }
+                    ConfigEdit::Discard => undo_cfg_edit.call(()),
+                }
+                neil_core::activity::data_changed();
+                kick += 1;
                 continue;
             }
             // Stage layout (I20): the cloud source's own task checks; nothing is read here.

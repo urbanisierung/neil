@@ -44,6 +44,16 @@ pub struct RunResult {
     pub summary: String,
     /// Sessions the run's steps started (`session_id` outputs).
     pub sessions: Vec<String>,
+    /// The steps of the run, in order, as `wf_steps` recorded them (stage run pane, §6.1).
+    pub steps: Vec<RunStep>,
+}
+
+/// One step of a run: its id in the workflow file and how it ended (`ok`, `failed`,
+/// `running`, `skipped`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunStep {
+    pub id: String,
+    pub status: String,
 }
 
 impl RunResult {
@@ -543,6 +553,7 @@ mod tests {
             error: (status == "failed").then(|| "step build: exit 1".into()),
             summary: "pages: 3".into(),
             sessions: sessions.iter().map(|s| s.to_string()).collect(),
+            steps: vec![],
         }
     }
 
