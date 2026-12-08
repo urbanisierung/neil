@@ -75,6 +75,9 @@ pub mod profile;
 pub mod queue;
 pub mod reach;
 pub mod recover;
+/// The watch pane: Focus on a watched session (PLAN task 8.6; §7.3): strip, state block, the
+/// side column with State today and the ways to the page where it can be driven.
+pub mod watch_pane;
 /// What a watched session said, from what Neil has stored (PLAN task 8.2; §7): last
 /// message, away-card question, recap with its time, failure reason. Stage only (I10).
 pub mod watched;

@@ -165,9 +165,10 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
             load,
             head,
             row_px,
+            fills,
             ..
         } => rsx! {
-            div { class: if head.is_empty() { "stage-blk" } else { "stage-blk w fill" }, role: "group", aria_label: "changed files",
+            div { class: if head.is_empty() { "stage-blk" } else if fills { "stage-blk w fill" } else { "stage-blk w" }, role: "group", aria_label: "changed files",
                 if head.is_empty() {
                     div { class: "stage-cap", "changed · {total} files +{add} −{del}" }
                 } else {
@@ -212,6 +213,13 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
                         span { class: "k", "{r.0}" }
                         if r.0 == "Diff" {
                             span { {diff(&r.1)} }
+                        } else if r.1.contains('\n') {
+                            // The watch pane wraps a value itself (it knows the room).
+                            span { class: "stage-path lines",
+                                for (n , l) in r.1.split('\n').enumerate() {
+                                    div { key: "{n}", "{l}" }
+                                }
+                            }
                         } else {
                             span { class: "stage-path", "{r.1}" }
                         }
@@ -259,6 +267,8 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
         | Block::Aside(_)
         | Block::NoLink(_)
         | Block::Stuck(_)
-        | Block::NoPr(_) => rsx! { WatchedBlock { b, onchip } },
+        | Block::NoPr(_)
+        | Block::StateToday(_)
+        | Block::TypeInto(_) => rsx! { WatchedBlock { b, onchip } },
     }
 }

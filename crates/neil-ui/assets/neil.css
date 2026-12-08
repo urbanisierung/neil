@@ -1036,6 +1036,38 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-abtn b, .stage-abtn2 b { flex: none; height: 20px; padding: 0 6px; display: flex; flex-direction: row; align-items: center; border: 1px solid var(--cv-ctl); border-radius: 4px; background: var(--cv-st-raised); font-family: var(--cv-mono); font-size: 11px; font-weight: 400; color: var(--cv-fg); white-space: nowrap; }
 .stage-cmd { font-family: var(--cv-mono); font-size: 11px; color: var(--cv-faint); }
 .stage-abtn.click:hover, .stage-abtn2.click:hover { background: var(--cv-bg-hover); }
+/* the watch pane (stage-spec §7.3, §8.2; PLAN 8.6): head 28, strip 26, state block 52, side 270 */
+.stage-phead.focus { height: 28px; padding: 0 16px; gap: 10px; }
+.stage-phead.focus .stage-ttl { font-size: 13px; }
+.stage-phead.focus .stage-pos { padding: 0 6px; border-radius: 4px; background: var(--cv-acc); color: var(--cv-accfg); font-weight: 700; }
+.stage-strip { height: 26px; flex: none; box-sizing: border-box; display: flex; flex-direction: row; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--cv-bd); font-size: 12px; color: var(--cv-faint); white-space: nowrap; overflow: hidden; }
+.stage-strip.ask { background: var(--cv-st-redbg); border-bottom: 2px solid var(--cv-redbd); color: var(--cv-redfg); }
+.stage-strip.stuck, .stage-strip.stale { background: var(--cv-st-warnbg); border-bottom: 2px solid var(--cv-warnbd); color: var(--cv-yelfg); }
+.stage-skind { flex: none; display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 0 6px; height: 18px; border: 1px solid var(--cv-ctl); border-radius: 4px; font-family: var(--cv-mono); font-size: 11px; color: var(--cv-fg); }
+.stage-strip.ask .stage-skind { border-color: var(--cv-redbd); color: var(--cv-redfg); }
+.stage-strip.stuck .stage-skind, .stage-strip.stale .stage-skind { border-color: var(--cv-warnbd); color: var(--cv-yelfg); }
+.stage-stitle { flex: 0 1 auto; min-width: 0; overflow: hidden; font-weight: 700; }
+.stage-stext { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.stage-strip .stage-key { flex: none; }
+.stage-stblock { height: 52px; flex: none; box-sizing: border-box; display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--cv-bd); white-space: nowrap; overflow: hidden; }
+.stage-state { flex: none; font-size: 20px; font-weight: 600; color: var(--cv-dim); }
+.stage-state.moving { color: var(--cv-okfg); }
+.stage-state.asks { color: var(--cv-redfg); }
+.stage-state.warn { color: var(--cv-yelfg); }
+.stage-stinfo { flex: 1; min-width: 0; overflow: hidden; font-size: 13px; color: var(--cv-dim); }
+.stage-side.w.watch { padding: 12px 14px 12px 12px; }
+.stage-side.watch .stage-kv { height: auto; min-height: 24px; padding: 3px 0; box-sizing: border-box; align-items: flex-start; white-space: normal; }
+.stage-side.watch .stage-kv .k { width: 52px; }
+.stage-side.watch .stage-kv .stage-path.lines { display: flex; flex-direction: column; }
+.stage-dim.xs { font-size: 11px; color: var(--cv-faint); }
+.stage-tbar { display: flex; flex-direction: row; gap: 2px; height: 8px; padding: 4px 0 6px; flex: none; }
+.stage-tpart { flex: 1 1 0; height: 8px; min-width: 2px; }
+.stage-tpart.working { background: var(--cv-green); }
+.stage-tpart.waiting { background: var(--cv-red); }
+.stage-tpart.idle { background: var(--cv-grey); }
+.stage-blk.typeinto { gap: 8px; }
+.stage-tirow { display: flex; flex-direction: row; align-items: center; gap: 8px; font-size: 12px; }
+.stage-keycap { flex: none; height: 20px; padding: 0 6px; display: flex; flex-direction: row; align-items: center; border: 1px solid var(--cv-ctl); border-radius: 4px; background: var(--cv-st-raised); font-family: var(--cv-mono); font-size: 11px; font-weight: 400; color: var(--cv-fg); white-space: nowrap; }
 /* lens frame (stage-spec §9.1, §9.3, §9.7): head 36, every line 24, columns 330, the peek takes the rest */
 .lens { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; background: var(--cv-bg); }
 .lens-head { display: flex; flex-direction: row; align-items: center; gap: 12px; height: 36px; flex: none; padding: 0 12px; border-bottom: 1px solid var(--cv-bd); background: var(--cv-st-panel); font-size: var(--cv-fs-sm); color: var(--cv-dim); white-space: nowrap; overflow: hidden; }

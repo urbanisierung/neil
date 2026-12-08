@@ -656,6 +656,51 @@ fn a_watched_row_offers_no_stream_or_send_action() {
     assert_eq!(h.object(), Some(row));
 }
 
+/// §7.3: `Enter` on a watched row of the Sessions lens opens the watch pane (a Focus stage:
+/// the mode word is `Focus`, the pane has its strip and state block); `Esc` is the lens
+/// again with the row selected; `Alt+Enter` on the pane is the hand-off to claude.ai, and
+/// the pane has no key of a terminal or a send route.
+#[test]
+fn enter_on_a_watched_row_opens_the_watch_pane_and_esc_comes_back() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    let sessions = h.sessions(S);
+    let at = (sessions.iter())
+        .position(|id| h.watched(id))
+        .expect("F2 is mostly cloud");
+    for _ in 0..at {
+        h.press("j");
+    }
+    let id = sessions[at].clone();
+    h.press("enter");
+    assert_eq!(h.object(), Some(ObjectRef::Session(id.clone())));
+    assert_eq!(h.st().stage_vm.kind, StageKind::Focus);
+    assert_eq!(neil_ui::stage::line::line_of(h.st()).mode, "Focus");
+    let vm = h.read(|st, ctx| neil_ui::stage::pane::screen(st, ctx, 1440.0, h.fx.now));
+    let Some(neil_ui::stage::pane::StageScreen::Pane(p)) = vm else {
+        panic!("a pane");
+    };
+    assert!(p.strip.is_some() && p.state.is_some(), "the watch pane");
+    assert_eq!(p.head.position, "1");
+    let caps: Vec<&str> = p.actions.chips.iter().map(|c| c.cap.as_str()).collect();
+    for no in ["t", "i", "f", "b", "o", "Shift+X", "Alt+T", "Shift+O"] {
+        assert!(!caps.contains(&no), "{no} in {caps:?}");
+    }
+    // `Alt+Enter` opens the page (a command), and the pane stays.
+    if caps.contains(&"Alt+Enter") {
+        let out = h.press("alt+enter");
+        assert!(!out.is_empty(), "the hand-off");
+        assert_eq!(h.object(), Some(ObjectRef::Session(id.clone())));
+    }
+    h.press("esc");
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)));
+    assert_eq!(
+        h.selected(S),
+        Some(RowId::Object(ObjectRef::Session(id))),
+        "remembered"
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // §9.1: the column flow
 // ---------------------------------------------------------------------------------------

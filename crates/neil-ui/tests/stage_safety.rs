@@ -3858,13 +3858,15 @@ fn no_question_text_on(surfaces: &[Surface]) {
 #[test]
 fn last_message_is_read_by_the_stage_pane_only() {
     /// The reader itself, its module line, the pane view-model, the watched pane's
-    /// view-model (task 8.3), the watched pane, and the block component that hands its
+    /// view-model (task 8.3), the watch pane's (task 8.6; its strip says only words of its
+    /// own, never the text it reads), the watched pane, and the block component that hands its
     /// blocks to it (it names the module, not the text).
     const MAY_READ: &[&str] = &[
         "stage/watched.rs",
         "stage/mod.rs",
         "stage/pane.rs",
         "stage/cloud_pane.rs",
+        "stage/watch_pane.rs",
         "gui/stage_hosted.rs",
         "gui/stage_watched.rs",
     ];
@@ -7555,14 +7557,17 @@ fn chips_resolve_to_enabled_commands() {
             assert_eq!(ks.resolve(&r.chord), Some(r.action), "{what}: chip {c}");
             // Enabled: held back keys and a key the scope does not bind are not chips.
             assert!(!r.action.first_key, "{what}: chip {c} is a first key");
-            if *r.action == skeys::act::RELATED {
-                assert!(has_related, "{what}: Shift+O chip with no related object");
-            }
+            // Reading: `Shift+O` opens the related object in a pane beside (PLAN 12.2); the
+            // panes beside do not exist yet, so no list has a chip for it (§2.1).
+            assert!(
+                *r.action != skeys::act::RELATED,
+                "{what}: a Shift+O chip that does nothing"
+            );
         }
         let shift_o = dot_rows(&list)
             .iter()
             .any(|r| *r.action == skeys::act::RELATED);
-        assert_eq!(shift_o, has_related, "{what}: Shift+O chip");
+        assert!(!shift_o, "{what}: Shift+O chip");
         if has_related {
             related += 1;
         } else {

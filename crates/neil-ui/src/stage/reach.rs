@@ -145,6 +145,23 @@ pub fn source_as_of(snapshot: &[SourceAge], sources: &[Source]) -> SourceAsOf {
     out
 }
 
+/// Why the newest cloud read failed, from the same snapshot: the reason of the newest
+/// failure of a cloud source, when it is newer than its last good read. `None`: no cloud
+/// source failed (or it has no reason).
+pub fn cloud_why(snapshot: &[SourceAge], sources: &[Source]) -> Option<String> {
+    (snapshot.iter())
+        .filter(|s| {
+            let kind = (sources.iter().find(|c| c.id == s.id)).map(|c| c.kind.as_str());
+            matches!(kind, Some("cloud_api" | "cloud_discovery")) || s.id == "cloud"
+        })
+        .filter_map(|s| {
+            let (at, why) = s.failed.as_ref()?;
+            (s.ok_at.is_none_or(|ok| *at > ok) && !why.is_empty()).then(|| (*at, why.clone()))
+        })
+        .max_by_key(|f| f.0)
+        .map(|f| f.1)
+}
+
 /// The one source of a row of Facts, Changed, Checks, Commits and Activity (§7.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RowSource {

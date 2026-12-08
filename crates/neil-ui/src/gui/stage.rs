@@ -204,6 +204,7 @@ use crate::{
         NoticeVm,
         pane::Block,
         pane::{ActionRow as RowVm, Chip, ChipRole, Col, HeadTone, PaneVm, Placed},
+        watch_pane::{StateBlockVm, StateTone, StripTone, StripVm},
     },
 };
 
@@ -299,8 +300,9 @@ pub(super) fn mark_class(m: Mark) -> &'static str {
     }
 }
 
-fn head_class(t: HeadTone) -> &'static str {
+fn head_class(t: HeadTone, focus: bool) -> &'static str {
     match t {
+        HeadTone::Session if focus => "stage-phead focus",
         HeadTone::Session => "stage-phead",
         HeadTone::Neutral => "stage-phead kind",
         HeadTone::Warn => "stage-phead warnh",
@@ -328,6 +330,8 @@ fn block_tag(b: &Block) -> &'static str {
         Block::NoLink(_) => "nolink",
         Block::Stuck(_) => "stuck",
         Block::NoPr(_) => "nopr",
+        Block::StateToday(_) => "statetoday",
+        Block::TypeInto(_) => "typeinto",
     }
 }
 
@@ -367,6 +371,49 @@ fn column(blocks: &[&Placed], onchip: EventHandler<KeyChord>) -> Element {
     rsx! { for e in out { {e} } }
 }
 
+/// The strip under the head of a session pane in Focus (§8.2): the boxed word with its mark,
+/// the item, the words and the keys that act. It never shows a question or a command (I10).
+fn strip_el(s: &StripVm, onchip: EventHandler<KeyChord>) -> Element {
+    let label = s.label();
+    let class = match s.tone {
+        StripTone::Plain => "stage-strip",
+        StripTone::Ask => "stage-strip ask",
+        StripTone::Stuck => "stage-strip stuck",
+        StripTone::Stale => "stage-strip stale",
+    };
+    rsx! {
+        div { class, role: "status", aria_label: "{label}",
+            if let Some(w) = s.boxed {
+                span { class: "stage-skind",
+                    if let Some(m) = s.mark { span { class: mark_class(m) } }
+                    "{w}"
+                }
+            }
+            if !s.title.is_empty() { span { class: "stage-stitle", "{s.title}" } }
+            span { class: "stage-stext", "{s.text}" }
+            span { class: "spacer" }
+            for c in s.chips.iter() { {chip_el(c, onchip)} }
+        }
+    }
+}
+
+/// The state block of the watch pane (§7.3): mark, the state word in 20 px, its detail.
+fn state_el(b: &StateBlockVm) -> Element {
+    let class = match b.tone {
+        StateTone::Moving => "stage-state moving",
+        StateTone::Asks => "stage-state asks",
+        StateTone::Warn => "stage-state warn",
+        StateTone::Plain => "stage-state",
+    };
+    rsx! {
+        div { class: "stage-stblock", role: "group", aria_label: "state: {b.word}",
+            if let Some(m) = b.mark { span { class: mark_class(m) } }
+            span { class, "{b.word}" }
+            if !b.detail.is_empty() { span { class: "stage-stinfo", "{b.detail}" } }
+        }
+    }
+}
+
 /// One pane: head, body (main | right), the lock bar, the notice and the action row; the
 /// field, why view, dot list and confirm draw over the body. One component for every
 /// kind of object: the enum inside decides (PLAN rule 4).
@@ -391,14 +438,17 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
     let label = format!("{} {}", h.position, h.title);
     rsx! {
         div { class: "stage-pane", role: "region", aria_label: "{label}",
-            div { class: head_class(h.tone),
+            div { class: head_class(h.tone, vm.strip.is_some()),
+                // The watch pane's head has the number of the pane first (§7.3; mockup 42).
+                if vm.strip.is_some() { span { class: "stage-pos", "{h.position}" } }
                 if let Some(m) = h.mark { span { class: mark_class(m) } }
                 if let Some(w) = h.boxed { span { class: "stage-kword", "{w}" } }
-                span { class: "stage-pos", "{h.position}" }
+                if vm.strip.is_none() { span { class: "stage-pos", "{h.position}" } }
                 span { class: "stage-ttl", "{h.title}" }
                 if h.cloud { span { class: "stage-kword cloud", if h.github_only { "GITHUB ONLY" } else { "CLOUD" } } }
                 if !h.repo.is_empty() { span { class: "stage-dim", "{h.repo}" } }
                 if !h.profile.is_empty() { span { class: "stage-dim", "{h.profile}" } }
+                if !h.runs_on.is_empty() { span { class: "stage-dim", "{h.runs_on}" } }
                 if let Some(n) = h.pr { span { class: "stage-dim", "PR #{n}" } }
                 span { class: "spacer" }
                 // The notice is drawn over the right of the head (§4.2): what it would cover
@@ -408,6 +458,8 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                     if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
                 }
             }
+            if let Some(sv) = vm.strip.as_ref() { {strip_el(sv, onchip)} }
+            if let Some(sb) = vm.state.as_ref() { {state_el(sb)} }
             div { class: "stage-pbody",
                 div { class: "stage-main",
                     if main2.is_empty() {
@@ -421,7 +473,7 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                 }
                 if !right.is_empty() {
                     div {
-                        class: if h.cloud { "stage-side w" } else { "stage-side" },
+                        class: if vm.strip.is_some() { "stage-side w watch" } else if h.cloud { "stage-side w" } else { "stage-side" },
                         style: if vm.right_px > 0 { format!("width: {}px;", vm.right_px) } else { String::new() },
                         {column(&right, onchip)}
                     }

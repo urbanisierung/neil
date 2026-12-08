@@ -46,6 +46,7 @@ use super::{
     line::{STALE_SECS, kind_tag},
     queue::{AskKind, ItemKind, QueueItem},
     reach::{self, RowSource},
+    watch_pane::{self, StateBlockVm, StateTodayVm, StripVm, TypeIntoVm},
 };
 use crate::{
     KeyChord, ReduceCtx, UiState,
@@ -331,12 +332,29 @@ fn scope_chips(scope: Scope, actions: &[&StageAction]) -> Vec<Chip> {
 }
 
 /// The action row of the pane in focus for what has the keyboard now.
-fn action_row(st: &UiState, p: &Pane, ctx: &ReduceCtx, width_px: f32) -> ActionRow {
+/// `facts`: the page and the pages of the Facts block drawn (§2.1: `[` has a cap only with
+/// an earlier page, `]` only with a later one); `None`: no Facts block, so neither key.
+/// `watch_side`: the pane is the watch pane, and whether it has a side column.
+fn action_row(
+    st: &UiState,
+    p: &Pane,
+    ctx: &ReduceCtx,
+    width_px: f32,
+    facts: Option<(usize, usize)>,
+    watch_side: Option<bool>,
+) -> ActionRow {
     let scope = super::scope(st, ctx);
     let acts = match scope {
         Scope::Object(_) | Scope::Visit(_) => {
             let mut acts = object_chips(st, p, scope, ctx);
-            if scope.object_kind().is_some_and(|k| k.is_watched()) {
+            acts.retain(|c| match c.action {
+                "facts_prev" => facts.is_some_and(|(page, _)| page > 0),
+                "facts_next" => facts.is_some_and(|(page, pages)| page + 1 < pages),
+                _ => true,
+            });
+            if let Some(side) = watch_side {
+                watch_pane::order_row(&mut acts, side);
+            } else if scope.object_kind().is_some_and(|k| k.is_watched()) {
                 cloud_pane::order_row(&mut acts);
             }
             let dot = chip_for(scope, &act::ALL_ACTIONS);
@@ -413,6 +431,8 @@ pub struct PaneHead {
     pub cloud: bool,
     /// The boxed word is `GITHUB ONLY`, not `CLOUD`: no claude.ai link (§7.6; mockup 48).
     pub github_only: bool,
+    /// The watch pane's last word of the head: `runs on claude.ai` (§7.3); empty elsewhere.
+    pub runs_on: &'static str,
     /// Short repository name; empty when unknown.
     pub repo: String,
     /// The label of the profile; empty when unknown.
@@ -565,6 +585,9 @@ pub enum Block {
         head: String,
         /// A watched pane's row height; 0 on a hosted pane.
         row_px: u32,
+        /// The block takes the room that is left of its column (a watched pane's
+        /// Changed alone in column 2); false under Activity in the watch pane.
+        fills: bool,
     },
     /// The last lines of the session's screen; with a question it ends with it.
     Terminal(Vec<String>),
@@ -606,6 +629,10 @@ pub enum Block {
     /// A watched session with no pull request yet (§17 row 21): `No pull request yet.
     /// Neil looks again at {time}.`
     NoPr(String),
+    /// State today of the watch pane's side column (§7.3).
+    StateToday(StateTodayVm),
+    /// "To type into it" of the watch pane's side column (§7.3).
+    TypeInto(TypeIntoVm),
 }
 
 /// One tab of a hosted session's terminal (§8): `agent`, a shell, `history`.
@@ -751,6 +778,10 @@ pub struct PaneVm {
     pub dot: Option<DotList>,
     /// The words of the open confirm ([`super::confirm_text`]).
     pub confirm: Option<String>,
+    /// The strip under the head of a session pane in Focus (§8.2); `None` elsewhere.
+    pub strip: Option<StripVm>,
+    /// The state block of the watch pane (§7.3); `None` elsewhere.
+    pub state: Option<StateBlockVm>,
     /// Not sent / answered elsewhere (§17 rows 11 and 13); the card's status has the
     /// words.
     pub note: Option<CardNote>,
@@ -780,7 +811,7 @@ pub(super) fn text_px(s: &str, font: f32) -> f32 {
 }
 
 /// One line, cut with " …" when it is wider than `px`.
-fn cut_line(s: &str, px: f32, font: f32) -> String {
+pub(super) fn cut_line(s: &str, px: f32, font: f32) -> String {
     if text_px(s, font) <= px {
         return s.to_string();
     }
@@ -1001,6 +1032,7 @@ fn changed_block(l: &Lists, beside_recap: bool) -> Option<Block> {
         beside_recap,
         head: String::new(),
         row_px: 0,
+        fills: false,
     })
 }
 
@@ -1180,6 +1212,7 @@ fn head(
         title,
         cloud: watched,
         github_only: watched && v.is_some_and(|v| v.cloud_session_id.is_none()),
+        runs_on: "",
         repo,
         profile,
         pr: v.and_then(|v| v.prs.first()).map(|p| p.number),
@@ -1202,6 +1235,26 @@ fn head(
         }),
         notes,
     }
+}
+
+/// The width of the side column of the watch pane (§4.2); `None`: compact.
+fn right_of_watch(width_px: f32) -> Option<u32> {
+    StageClass::of(width_px)
+        .right_col()
+        .map(|_| watch_pane::SIDE_PX)
+}
+
+/// The head of the watch pane (§7.3): the pane number, the mark, the title, `CLOUD`, the
+/// repository, the profile and where it runs. Why it is here and the age of the cloud are
+/// the strip's and the state block's.
+fn watch_head(h: &mut PaneHead, focus: usize) {
+    h.position = (focus + 1).to_string();
+    h.because.clear();
+    h.boxed = None;
+    h.tone = HeadTone::Session;
+    h.pr = None;
+    h.notes.retain(|n| !n.starts_with("cloud state "));
+    h.runs_on = watch_pane::RUNS_ON;
 }
 
 /// The pane in focus as a view-model. `None`: no pane, or a lens (phase 10).
@@ -1230,9 +1283,42 @@ fn pane_vm(
     if let ObjectRef::Session(id) = &p.object {
         view = (ctx.view)(id);
     }
-    // §7.2: the watched layout; every word is made in `cloud_pane`.
+    // §7.2: the watched layout; every word is made in `cloud_pane`. On a Focus stage it is
+    // the watch pane (§7.3, `watch_pane`).
     let watched_layout = cloud_pane::applies(st, view.as_ref(), &p.object);
+    let watch = watch_pane::applies(st, p, view.as_ref());
+    let right = if watch {
+        right_of_watch(width_px)
+    } else {
+        right
+    };
+    let compact = right.is_none();
+    let mut strip = None;
+    let mut state = None;
     let mut blocks: Vec<Placed> = match view.as_ref().filter(|_| watched_layout) {
+        Some(v) if watch => {
+            let src = cloud_pane::Src {
+                st,
+                ctx,
+                pane: p,
+                src,
+                view: v,
+                item,
+                at,
+                room: cloud_pane::Room {
+                    width: width_px,
+                    height: if st.win_h > 0.0 { st.win_h } else { 900.0 },
+                    right,
+                },
+                now,
+            };
+            let h = head(st, p, view.as_ref(), at, true, compact, now);
+            let title = h.title.clone();
+            let l = watch_pane::layout(&src, h.mark, &title);
+            strip = Some(l.strip);
+            state = Some(l.state);
+            l.blocks
+        }
         Some(v) => cloud_pane::blocks(&cloud_pane::Src {
             st,
             ctx,
@@ -1399,9 +1485,17 @@ fn pane_vm(
             .collect(),
         note: dot::note(st, ctx),
     });
+    let facts_at = (blocks.iter()).find_map(|b| match &b.block {
+        Block::Facts { page, pages, .. } => Some((*page, *pages)),
+        _ => None,
+    });
+    let mut pane_head = head(st, p, v, at, watched, compact, now);
+    if watch {
+        watch_head(&mut pane_head, st.stage_vm.focus);
+    }
     Some(PaneVm {
         object: p.object.clone(),
-        head: head(st, p, v, at, watched, compact, now),
+        head: pane_head,
         compact,
         right_px: right.unwrap_or(0),
         short,
@@ -1411,8 +1505,10 @@ fn pane_vm(
         why: dot::why(st, ctx),
         dot,
         confirm: super::confirm_text(st, ctx),
+        strip,
+        state,
         note: p.input.note,
-        actions: action_row(st, p, ctx, width_px),
+        actions: action_row(st, p, ctx, width_px, facts_at, watch.then_some(!compact)),
     })
 }
 

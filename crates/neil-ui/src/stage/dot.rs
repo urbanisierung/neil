@@ -82,7 +82,9 @@ pub(super) fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef, ctx: &Reduce
     } else if is(&act::OPEN_CLAUDE) {
         // §7.6: with no claude.ai link there is no page to open and no key for it.
         v.as_ref().is_some_and(|v| v.cloud_session_id.is_some())
-    } else if is(&act::OPEN_ELSEWHERE) || is(&act::RELATED) {
+    } else if is(&act::RELATED) {
+        related_can_open(o, ctx)
+    } else if is(&act::OPEN_ELSEWHERE) {
         pr()
     } else if is(&act::SHELL_CLOSE) {
         let tab = st.stage_vm.pane().map(|p| p.tab);
@@ -90,6 +92,25 @@ pub(super) fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef, ctx: &Reduce
     } else {
         true
     }
+}
+
+/// Whether `Shift+O` (related beside) acts: the object has a related object (a pull
+/// request) and a pane beside can open for it.
+///
+/// Reading: the panes beside are task 12.2 of PLAN.md (spec §8: `Shift+O` opens the related
+/// object in a pane beside); until they exist the key does nothing, so by the key rule
+/// (§2.1: a key that cannot act is not drawn and not bound) it is in no action row, no card
+/// and no `.` list. Task 12.2 makes [`panes_beside_open`] true; no other change is needed.
+pub(super) fn related_can_open(o: &ObjectRef, ctx: &ReduceCtx) -> bool {
+    let ObjectRef::Session(id) = o else {
+        return false;
+    };
+    panes_beside_open() && (ctx.view)(id).is_some_and(|v| !v.prs.is_empty())
+}
+
+/// Whether a pane beside can open (PLAN 12.2). It cannot yet.
+pub(super) const fn panes_beside_open() -> bool {
+    false
 }
 
 /// A shell-tab row (`Alt+1`–`5`) whose shell does not exist.

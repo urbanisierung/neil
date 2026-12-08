@@ -673,7 +673,14 @@ pub fn item_on_stage(st: &UiState) -> Option<ItemKey> {
 /// [`line_vm`] of the screen as it is: the stage kind from the view and the item that is on
 /// the stage ([`item_on_stage`]). What the window draws.
 pub fn line_of(st: &UiState) -> LineVm {
-    line_vm(st, None, item_on_stage(st).as_ref())
+    // §8: a pane that was opened (from a lens, or by a split) is a Focus stage; the mode word
+    // says so, whatever the pane shows.
+    let focus = (st.view == ViewId::Sessions
+        && st.stage_vm.kind == super::StageKind::Focus
+        && super::lens::lens_in_focus(st).is_none()
+        && st.stage_vm.pane().is_some())
+    .then_some(StageKind::Focus);
+    line_vm(st, focus, item_on_stage(st).as_ref())
 }
 
 /// The whole Line for the UI state, nothing dropped yet ([`fit_line`] does that).

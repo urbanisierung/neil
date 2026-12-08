@@ -76,7 +76,7 @@ pub const NO_LINK_HEAD: &str = "NO CLAUDE.AI LINK";
 pub const NO_LINK_NOTE: &str = "Neil can show its pushes and its pull request. Whether it works, waits or has stopped is not known.";
 /// Its foot: why there is no key.
 pub const NO_LINK_FOOT: &str =
-    "Nothing here can open a page for this session, so there is no key for it.";
+    "Its pushes, checks and pull request are shown here. No page opens for it, so there is no key.";
 /// The words of its button.
 pub const NO_LINK_PR_WORDS: &str = "Show the pull request beside";
 /// The foot of the away card (§7.2).
@@ -234,7 +234,7 @@ pub struct CardButton {
 
 /// The card of a watched session that is stuck, or whose pull request is ready (§7.6;
 /// mockup 49): at the place of the away card, with its boundary. It has no answer key; its
-/// buttons are keys of the session that act (`Alt+Enter`, `f`, `Shift+O`).
+/// buttons are keys of the session that act (`Alt+Enter`, `f`; `Shift+O` with PLAN 12.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StuckCard {
     /// `FAILED ON CLAUDE.AI`, `NO EVENT BEYOND THE LIMIT`, `CHECKS FAILED ON ITS PR`,
@@ -329,7 +329,7 @@ pub struct Src<'a> {
     pub now: i64,
 }
 
-fn offset(ctx: &ReduceCtx) -> i32 {
+pub(super) fn offset(ctx: &ReduceCtx) -> i32 {
     ctx.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60
 }
 
@@ -346,12 +346,12 @@ fn prose_lines(text: &str, col: f32) -> usize {
     wrap(text, px, 13.0, None).0.len().max(1)
 }
 
-fn said_height(paras: &[String], col: f32) -> f32 {
+pub(super) fn said_height(paras: &[String], col: f32) -> f32 {
     let lines: usize = paras.iter().map(|p| prose_lines(p, col)).sum();
     BLOCK_CHROME + 6.0 + lines as f32 * PROSE_LINE
 }
 
-fn said_recap(r: &watched::Recap, time: &dyn Fn(i64) -> String) -> SaidVm {
+pub(super) fn said_recap(r: &watched::Recap, time: &dyn Fn(i64) -> String) -> SaidVm {
     let mut paras = vec![r.lines.first().cloned().unwrap_or_default()];
     if r.lines.len() > 1 {
         paras.push(r.lines[1..].join(" "));
@@ -378,7 +378,7 @@ fn newest_pr<'a>(src: &'a PaneSrc) -> Option<&'a crate::model::PrInfo> {
 }
 
 /// Unix seconds of the newest push GitHub reported for the session.
-fn last_push(src: &PaneSrc) -> Option<i64> {
+pub(super) fn last_push(src: &PaneSrc) -> Option<i64> {
     src.detail.and_then(|d| {
         (d.events.iter().rev())
             .find(|e| e.kind == "pr.pushed")
@@ -389,7 +389,7 @@ fn last_push(src: &PaneSrc) -> Option<i64> {
 /// "What it did" of a session found on GitHub only (§7.6, mockup 48): made of its pushes and
 /// its pull request, headed `github · {time}`, and it says that no state is reported.
 /// `None`: GitHub reported nothing of it yet.
-fn said_github(s: &Src, time: &dyn Fn(i64) -> String) -> Option<SaidVm> {
+pub(super) fn said_github(s: &Src, time: &dyn Fn(i64) -> String) -> Option<SaidVm> {
     let events = s.src.detail.map(|d| d.events.as_slice())?;
     let pushes = events.iter().filter(|e| e.kind == "pr.pushed").count();
     let newest = (events.iter().rev())
@@ -429,7 +429,11 @@ fn said_github(s: &Src, time: &dyn Fn(i64) -> String) -> Option<SaidVm> {
 
 /// The facts of a watched session (§7.2): State · Since · Last event · Branch · PR ·
 /// Checks · Diff · Origin. A fact that no source gave is left out; none is made up.
-fn fact_rows(s: &Src, read: &WatchedRead, checks: Option<&ChecksVm>) -> Vec<(String, String)> {
+pub(super) fn fact_rows(
+    s: &Src,
+    read: &WatchedRead,
+    checks: Option<&ChecksVm>,
+) -> Vec<(String, String)> {
     let v = s.view;
     let time = |t: i64| time_text(t, offset(s.ctx));
     let events = s.src.detail.map(|d| d.events.as_slice());
@@ -569,7 +573,7 @@ fn fact_rows(s: &Src, read: &WatchedRead, checks: Option<&ChecksVm>) -> Vec<(Str
     rows
 }
 
-fn facts_block(s: &Src, rows: Vec<(String, String)>, per: usize) -> Option<Block> {
+pub(super) fn facts_block(s: &Src, rows: Vec<(String, String)>, per: usize) -> Option<Block> {
     if rows.is_empty() {
         return None;
     }
@@ -608,7 +612,7 @@ fn up_next_fit(s: &Src, aside: usize, used: f32) -> usize {
 /// The height (px) the away card or the no-link card needs in the right column, from the
 /// lines its texts wrap to (about 34 characters of the title and 52 of the lines under it
 /// per line).
-fn card_height(card: Option<&Block>) -> f32 {
+pub(super) fn card_height(card: Option<&Block>) -> f32 {
     let lines = |t: &str, per: usize| t.chars().count().div_ceil(per).max(1) as f32;
     // Measured on the shots at 1440 × 900: a card is its head, title, lines, buttons and
     // foot, 14 px of padding each side, 10 px between parts.
@@ -715,7 +719,8 @@ fn away_card(s: &Src, read: &WatchedRead, time: &dyn Fn(i64) -> String) -> Optio
 }
 
 /// The card of a session with no claude.ai link, in the place of the away card (§7.6).
-/// Its one key is `Shift+O`, and only while a pull request exists and the key acts.
+/// Its one key is `Shift+O`, and only while a pull request exists and the key acts (it
+/// does not yet: PLAN 12.2, [`super::dot::related_can_open`]).
 fn no_link_card(s: &Src) -> Option<Block> {
     if s.view.cloud_session_id.is_some() {
         return None;
@@ -740,6 +745,13 @@ fn no_link_card(s: &Src) -> Option<Block> {
     }))
 }
 
+/// The card of the right column: no link, else the away card of an ask, else the stuck card.
+pub(super) fn card(s: &Src, read: &WatchedRead, time: &dyn Fn(i64) -> String) -> Option<Block> {
+    no_link_card(s)
+        .or_else(|| away_card(s, read, time))
+        .or_else(|| stuck_card(s, read))
+}
+
 /// §17 row 21: no pull request yet. GitHub is polled every [`POLL_SECS`]; the line names the
 /// time of the next poll, from the last good check (written once with the age clock, the
 /// time is a time of day, not a countdown).
@@ -757,7 +769,12 @@ fn no_pr(s: &Src) -> Option<Block> {
     Some(Block::NoPr(text))
 }
 
-fn activity_block(s: &Src, rows: &[activity::ActivityRow], per: usize) -> Block {
+pub(super) fn activity_block(
+    s: &Src,
+    rows: &[activity::ActivityRow],
+    per: usize,
+    fills: bool,
+) -> Block {
     let time = |t: i64| time_text(t, offset(s.ctx));
     let events = s.src.detail.map_or(&[][..], |d| &d.events[..]);
     let page = s.pane.evidence_page;
@@ -791,7 +808,7 @@ fn activity_block(s: &Src, rows: &[activity::ActivityRow], per: usize) -> Block 
         .collect();
     Block::Activity(ActivityBlock {
         head: vm.head.clone(),
-        fills: !s.room.compact(),
+        fills,
         empty: vm.empty_text(&time),
         archived: vm.archived.clone(),
         rows: (vm.rows.iter())
@@ -806,7 +823,7 @@ fn activity_block(s: &Src, rows: &[activity::ActivityRow], per: usize) -> Block 
     })
 }
 
-fn checks_block(vm: &ChecksVm, time: &dyn Fn(i64) -> String) -> Block {
+pub(super) fn checks_block(vm: &ChecksVm, time: &dyn Fn(i64) -> String) -> Block {
     Block::Checks(ChecksBlock {
         head: vm.head.clone(),
         summary: vm.summary.clone(),
@@ -829,14 +846,32 @@ fn checks_block(vm: &ChecksVm, time: &dyn Fn(i64) -> String) -> Block {
     })
 }
 
-fn commits_block(vm: &CommitsVm, time: &dyn Fn(i64) -> String) -> Block {
+/// The width (px) of a commit row of column 2: the column less the padding of its block.
+const COMMIT_ROW_PX: f32 = COL2_PX - 30.0;
+/// The width of the sha cell and the two gaps of a commit row (`neil.css`: `.stage-sha`,
+/// `.stage-tr`).
+const COMMIT_SHA_PX: f32 = 58.0;
+const COMMIT_GAP_PX: f32 = 10.0;
+
+/// Commits: the subject is cut with " …" to the room that is left of the time, so a long one
+/// never runs into it (measured like [`super::pane::cut_line`]).
+fn commits_block(vm: &CommitsVm, time: &dyn Fn(i64) -> String, row_px: f32) -> Block {
     Block::Commits(CommitsBlock {
         head: vm.head.clone(),
         rows: (vm.rows.iter())
-            .map(|r| CommitLine {
-                sha: r.sha.clone(),
-                subject: r.subject.clone(),
-                time: r.at.map_or_else(String::new, time),
+            .map(|r| {
+                let at = r.at.map_or_else(String::new, time);
+                let time_px = if at.is_empty() {
+                    0.0
+                } else {
+                    super::pane::text_px(&at, 12.0) + COMMIT_GAP_PX
+                };
+                let room = row_px - COMMIT_SHA_PX - COMMIT_GAP_PX - time_px - 6.0;
+                CommitLine {
+                    sha: r.sha.clone(),
+                    subject: super::pane::cut_line(&r.subject, room, 12.0),
+                    time: at,
+                }
             })
             .collect(),
     })
@@ -876,6 +911,7 @@ fn changed_block(s: &Src, avail: f32) -> Option<Block> {
         beside_recap: false,
         head: reach::changed_head(s.st.source_as_of, s.now, n, total as usize),
         row_px,
+        fills: true,
     })
 }
 
@@ -921,9 +957,7 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
         FACTS_ROWS_WATCHED
     };
     let facts = facts_block(s, fact_rows, per_facts);
-    let card = no_link_card(s)
-        .or_else(|| away_card(s, &read, &time))
-        .or_else(|| stuck_card(s, &read));
+    let card = card(s, &read, &time);
     let no_pr = no_pr(s);
 
     // The rows of Activity: what the window height leaves under the prose above it.
@@ -940,7 +974,7 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
     };
     let per = (((avail - above - BLOCK_CHROME - FOOT_ROW - 6.0) / ROW_H).floor() as i64)
         .max(ACTIVITY_ROWS_MIN as i64) as usize;
-    let activity = activity_block(s, &rows, per);
+    let activity = activity_block(s, &rows, per, !compact);
 
     let mut out: Vec<Placed> = Vec::new();
     let mut put = |col: Col, b: Option<Block>| out.extend(b.map(|block| Placed { col, block }));
@@ -969,7 +1003,9 @@ pub fn blocks(s: &Src) -> Vec<Placed> {
         put(Col::Main2, checks.as_ref().map(|c| checks_block(c, &time)));
         put(
             Col::Main2,
-            commits.as_ref().map(|c| commits_block(c, &time)),
+            commits
+                .as_ref()
+                .map(|c| commits_block(c, &time, COMMIT_ROW_PX)),
         );
     }
     let facts_h = match &facts {
@@ -1054,8 +1090,8 @@ fn limit_text(st: &UiState) -> String {
 /// |-------|------|
 /// | failed | `FAILED ON CLAUDE.AI`: the status detail as the reason; `Alt+Enter` (`f` is in the action row) |
 /// | running, no event beyond the limit | `NO EVENT BEYOND THE LIMIT`: Neil says it derived this; `Alt+Enter` |
-/// | checks failed on its PR | `CHECKS FAILED ON ITS PR`: the failing names, the last push; `f`, `Shift+O` |
-/// | review ready | `READY FOR REVIEW`: the PR card; `Shift+O` |
+/// | checks failed on its PR | `CHECKS FAILED ON ITS PR`: the failing names, the last push; `f` (`Shift+O` with PLAN 12.2) |
+/// | review ready | `READY FOR REVIEW`: the PR card (`Shift+O` with PLAN 12.2) |
 ///
 /// Reading: a button is drawn only when the chip is in the object's keys now, so a card
 /// never names a key that cannot act (§2.1).
@@ -1335,6 +1371,65 @@ pub(crate) mod fixture {
 
     pub const MESSAGE: &str = "Every active token now reads from tokens_v2. Dropping it cannot be undone from the branch. Drop the legacy token table? The options and the diff are on claude.ai.";
 
+    pub const REASON: &str =
+        "git push rejected: non-fast-forward on claude/rotate-auth-tokens. Fetch first.";
+
+    /// A session of each row of the §7.6 table.
+    #[derive(Clone, Copy, Debug)]
+    pub enum Row {
+        Failed,
+        Silent,
+        ChecksFailed,
+        ReviewReady,
+        Unknown,
+    }
+
+    pub fn row_world(row: Row) -> World {
+        let mut w = World::ask();
+        let v = &mut w.views[0];
+        let status = |at: i64, data: serde_json::Value| ev(9, "session.cloud_status", at, data);
+        match row {
+            Row::Failed => {
+                v.facts.state = "cloud_failed".into();
+                v.facts.light = Light::Yellow;
+                w.detail.events.push(status(
+                    NOW - 75_540,
+                    serde_json::json!({"state": "cloud_failed", "detail": REASON}),
+                ));
+                v.last_change = NOW - 75_540;
+            }
+            Row::Silent => {
+                v.facts.state = "cloud_busy".into();
+                v.facts.light = Light::Green;
+                v.last_change = NOW - 5 * 3600 - 600;
+            }
+            Row::ChecksFailed => {
+                v.facts.state = "cloud_busy".into();
+                v.facts.light = Light::Green;
+                v.last_change = NOW - 600;
+                v.prs[0].light = Light::Red;
+                w.detail.prs[0].check_runs = vec![
+                    ("lint".into(), "pass".into()),
+                    ("unit tests".into(), "fail".into()),
+                    ("integration tests".into(), "fail".into()),
+                ];
+            }
+            Row::ReviewReady => {
+                v.facts.state = "cloud_pr".into();
+                v.facts.light = Light::Blue;
+                v.prs[0].light = Light::Blue;
+                v.last_change = NOW - 600;
+            }
+            Row::Unknown => {
+                v.facts.state = "cloud_mystery".into();
+                v.facts.light = Light::Grey;
+                v.last_change = NOW - 86_400;
+            }
+        }
+        queue::refresh(&mut w.st, &w.views, NOW);
+        w
+    }
+
     pub struct World {
         pub st: UiState,
         pub views: Vec<SessionView>,
@@ -1448,6 +1543,14 @@ pub(crate) mod fixture {
                 detail,
                 lists,
             }
+        }
+
+        /// The stage is a Focus stage on the session `auth`: the watch pane (§7.3).
+        pub fn focus(&mut self) {
+            let id: SessionId = "auth".parse().unwrap();
+            self.st.stage_vm.kind = StageKind::Focus;
+            self.st.stage_vm.panes = vec![Pane::new(ObjectRef::Session(id), StageKind::Focus)];
+            self.st.stage_vm.focus = 0;
         }
 
         /// The caps of every key of the object in focus that acts now (the `.` list, not
@@ -1663,12 +1766,8 @@ mod tests {
             ],
             "{caps:?}"
         );
-        let pr = vm
-            .actions
-            .chips
-            .iter()
-            .find(|c| c.action == "related_beside");
-        assert_eq!(pr.map(|c| c.label.as_str()), Some("PR beside"));
+        // `Shift+O` is not drawn until a pane beside can open (PLAN 12.2, §2.1).
+        assert!(!names.contains(&"related_beside"), "{names:?}");
         assert_eq!(names.last(), Some(&"menu"));
         for forbidden in [
             "answer_select",
@@ -1900,7 +1999,7 @@ mod tests {
     }
 
     /// Row 20: no claude.ai link: the card says so; no `Enter`, no `Alt+Enter`, no attach;
-    /// `Shift+O` while a pull request exists.
+    /// no `Shift+O` until a pane beside can open (PLAN 12.2).
     #[test]
     fn row_20_no_link_has_the_card_and_no_key_to_open_a_page() {
         let mut w = World::ask();
@@ -1913,14 +2012,17 @@ mod tests {
             });
             let card = card.expect("the no-link card");
             assert_eq!(card.title, watched::NO_LINK);
-            assert_eq!(card.pr.as_ref().map(|c| c.cap.as_str()), Some("Shift+O"));
+            // Reading: `Shift+O` acts only when the panes beside exist (PLAN 12.2), so the
+            // card has no button for it (§2.1).
+            assert_eq!(card.pr, None);
             assert!(vm.blocks.iter().all(|b| !matches!(b.block, Block::Away(_))));
             let names: Vec<&str> = vm.actions.chips.iter().map(|c| c.action).collect();
             for no in ["away_open", "open_claude", "attach", "answer_enter"] {
                 assert!(!names.contains(&no), "{no} in {names:?} at {width}");
             }
             let keys = w.keys();
-            assert!(keys.contains(&"Shift+O".to_string()), "{keys:?}");
+            assert!(!keys.contains(&"Shift+O".to_string()), "{keys:?}");
+            assert!(card.foot.contains("pull request"), "{}", card.foot);
             for no in ["Enter", "Alt+Enter", "Shift+D"] {
                 assert!(!keys.contains(&no.to_string()), "{no} in {keys:?}");
             }
@@ -2018,65 +2120,6 @@ mod tests {
 
     // --- §7.6: stuck, failed, done and unknown -------------------------------------
 
-    const REASON: &str =
-        "git push rejected: non-fast-forward on claude/rotate-auth-tokens. Fetch first.";
-
-    /// A session of each row of the §7.6 table.
-    #[derive(Clone, Copy, Debug)]
-    enum Row {
-        Failed,
-        Silent,
-        ChecksFailed,
-        ReviewReady,
-        Unknown,
-    }
-
-    fn row_world(row: Row) -> World {
-        let mut w = World::ask();
-        let v = &mut w.views[0];
-        let status = |at: i64, data: serde_json::Value| ev(9, "session.cloud_status", at, data);
-        match row {
-            Row::Failed => {
-                v.facts.state = "cloud_failed".into();
-                v.facts.light = Light::Yellow;
-                w.detail.events.push(status(
-                    NOW - 75_540,
-                    serde_json::json!({"state": "cloud_failed", "detail": REASON}),
-                ));
-                v.last_change = NOW - 75_540;
-            }
-            Row::Silent => {
-                v.facts.state = "cloud_busy".into();
-                v.facts.light = Light::Green;
-                v.last_change = NOW - 5 * 3600 - 600;
-            }
-            Row::ChecksFailed => {
-                v.facts.state = "cloud_busy".into();
-                v.facts.light = Light::Green;
-                v.last_change = NOW - 600;
-                v.prs[0].light = Light::Red;
-                w.detail.prs[0].check_runs = vec![
-                    ("lint".into(), "pass".into()),
-                    ("unit tests".into(), "fail".into()),
-                    ("integration tests".into(), "fail".into()),
-                ];
-            }
-            Row::ReviewReady => {
-                v.facts.state = "cloud_pr".into();
-                v.facts.light = Light::Blue;
-                v.prs[0].light = Light::Blue;
-                v.last_change = NOW - 600;
-            }
-            Row::Unknown => {
-                v.facts.state = "cloud_mystery".into();
-                v.facts.light = Light::Grey;
-                v.last_change = NOW - 86_400;
-            }
-        }
-        queue::refresh(&mut w.st, &w.views, NOW);
-        w
-    }
-
     fn stuck(vm: &PaneVm) -> Option<&StuckCard> {
         vm.blocks.iter().find_map(|b| match &b.block {
             Block::Stuck(c) => Some(c),
@@ -2112,10 +2155,11 @@ mod tests {
             assert!(w.keys().contains(&"f".to_string()), "`f` stays a key");
             assert!(c.foot.starts_with("Neil cannot restart it."));
             assert!(c.warn);
-            // The row: the keys that lead off the page first, `Shift+O` after `f`.
+            // The row: the keys that lead off the page first (no `Shift+O` yet, PLAN 12.2).
             if width > 1000.0 {
                 let caps = caps(&vm);
-                assert_eq!(&caps[..3], ["Alt+Enter", "f", "Shift+O"], "{caps:?}");
+                assert_eq!(&caps[..2], ["Alt+Enter", "f"], "{caps:?}");
+                assert!(!caps.contains(&"Shift+O"), "{caps:?}");
             }
             assert!(vm.blocks.iter().all(|b| !matches!(b.block, Block::Away(_))));
         }
@@ -2184,7 +2228,7 @@ mod tests {
     }
 
     /// checks failed on its PR: stuck; the failing check names and the last push; `f` on
-    /// the PR and `Shift+O`.
+    /// the PR.
     #[test]
     fn row_checks_failed_names_the_checks_and_the_last_push() {
         let mut w = row_world(Row::ChecksFailed);
@@ -2198,9 +2242,9 @@ mod tests {
             "Checks failed on #482: unit tests, integration tests"
         );
         assert_eq!(c.lead, "Last push 2d ago.");
-        assert_eq!(button_caps(c), ["f", "Shift+O"]);
+        assert_eq!(button_caps(c), ["f"]);
         let caps = caps(&vm);
-        assert_eq!(&caps[..3], ["Alt+Enter", "f", "Shift+O"], "{caps:?}");
+        assert_eq!(&caps[..2], ["Alt+Enter", "f"], "{caps:?}");
         // The Checks block says the same, by name and result.
         let fails: Vec<&str> = (vm.blocks.iter())
             .filter_map(|b| match &b.block {
@@ -2214,7 +2258,8 @@ mod tests {
         assert_eq!(fails, ["unit tests", "integration tests"]);
     }
 
-    /// completed, review ready: a Line state, no queue item; the PR card with `Shift+O`.
+    /// completed, review ready: a Line state, no queue item; the PR card (its `Shift+O`
+    /// button comes with the panes beside, PLAN 12.2).
     #[test]
     fn row_review_ready_is_a_line_state_with_a_pr_card() {
         let mut w = row_world(Row::ReviewReady);
@@ -2232,10 +2277,10 @@ mod tests {
         let c = stuck(&vm).expect("the card");
         assert_eq!(c.head, HEAD_READY);
         assert_eq!(c.title, "Pull request #482 is ready for review.");
-        assert_eq!(button_caps(c), ["Shift+O"]);
+        assert!(button_caps(c).is_empty());
         assert!(!c.warn);
         assert!(vm.head.boxed.is_none());
-        assert!(w.keys().contains(&"Shift+O".to_string()));
+        assert!(!w.keys().contains(&"Shift+O".to_string()));
     }
 
     /// unknown: not in the queue; a quiet ring and "Unknown state"; `Alt+Enter`.
@@ -2263,7 +2308,7 @@ mod tests {
         assert_eq!(caps(&vm)[0], "Alt+Enter");
     }
 
-    /// No link: the card is the no-link card, whatever the PR does; `Shift+O` only.
+    /// No link: the card is the no-link card, whatever the PR does; no key at all for it.
     #[test]
     fn row_no_link_keeps_its_own_card_over_a_failed_pr() {
         let mut w = World::ask();
@@ -2281,7 +2326,7 @@ mod tests {
         for no in ["Enter", "Alt+Enter", "Shift+D"] {
             assert!(!keys.contains(&no.to_string()), "{no} in {keys:?}");
         }
-        assert!(keys.contains(&"Shift+O".to_string()));
+        assert!(!keys.contains(&"Shift+O".to_string()));
     }
 
     /// §2.1 and §7.5 for every row: each key drawn (the action row, a card button) acts
@@ -2304,12 +2349,8 @@ mod tests {
             assert!(!drawn.is_empty(), "{row:?}");
             for chip in drawn {
                 assert!(!chip.inert, "{row:?}: {} is dim", chip.cap);
-                // Reading: `Shift+O` (PR beside) is drawn as the spec has it (§7.2, §7.6) and
-                // acts when the panes beside exist (PLAN 12.2); until then it is the one key
-                // that does nothing here.
-                if chip.action == "related_beside" {
-                    continue;
-                }
+                // `Shift+O` (PR beside, §7.2, §7.6) is not drawn until it acts (PLAN 12.2).
+                assert_ne!(chip.action, "related_beside", "{row:?}: a dead key");
                 let chord = chip.chords.first().expect("a chord");
                 // A fresh world per key: a key may change what the next one means.
                 let mut fresh = row_world(row);
@@ -2397,8 +2438,73 @@ mod tests {
         assert_eq!(heads(560.0), 2);
     }
 
-    /// Row 21: no pull request yet: the line says when Neil looks again; no `Shift+O`;
-    /// `r` acts.
+    /// §2.1: `[` has a cap only with an earlier page of Facts and `]` only with a later one;
+    /// with one page the row has neither (a key that cannot act is not drawn).
+    #[test]
+    fn the_facts_page_keys_are_in_the_row_only_when_they_page() {
+        let mut w = World::ask();
+        let names = |vm: &PaneVm| -> Vec<&'static str> {
+            vm.actions.chips.iter().map(|c| c.action).collect()
+        };
+        let one = w.vm_at(1440.0, 900.0);
+        assert!(
+            one.blocks
+                .iter()
+                .any(|b| matches!(&b.block, Block::Facts { pages: 1, .. }))
+        );
+        assert!(
+            names(&one)
+                .iter()
+                .all(|n| !matches!(*n, "facts_prev" | "facts_next"))
+        );
+        // A compact pane has three facts a page, so it has pages to turn.
+        w.st.stage_vm.panes[0].facts_page = 1;
+        let mid = w.vm_at(760.0, 800.0);
+        let at = mid.blocks.iter().find_map(|b| match &b.block {
+            Block::Facts { page, pages, .. } => Some((*page, *pages)),
+            _ => None,
+        });
+        assert!(
+            at.is_some_and(|(page, pages)| page == 1 && pages > 2),
+            "{at:?}"
+        );
+    }
+
+    /// A subject that is wider than the room left of the time is cut with " …" (the time
+    /// is never run into); a short one is not touched.
+    #[test]
+    fn a_long_commit_subject_is_cut_with_a_mark_before_the_time() {
+        let mut w = World::ask();
+        w.lists.commits[0].1 =
+            "Link the release notes from the changelog and the index of every release".into();
+        w.lists.commits[1].1 = "Short one".into();
+        let vm = w.vm_at(1440.0, 900.0);
+        let rows = vm
+            .blocks
+            .iter()
+            .find_map(|b| match &b.block {
+                Block::Commits(c) => Some(c.rows.clone()),
+                _ => None,
+            })
+            .expect("commits");
+        assert!(rows[0].subject.ends_with(" …"), "{:?}", rows[0].subject);
+        assert!(rows[0].subject.starts_with("Link the release notes"));
+        assert_eq!(rows[1].subject, "Short one");
+        for r in &rows {
+            let room = COMMIT_ROW_PX
+                - COMMIT_SHA_PX
+                - COMMIT_GAP_PX
+                - super::super::pane::text_px(&r.time, 12.0)
+                - COMMIT_GAP_PX;
+            assert!(
+                super::super::pane::text_px(&r.subject, 12.0) <= room,
+                "{:?} is wider than {room}",
+                r.subject
+            );
+        }
+    }
+
+    /// Row 21: no pull request yet: the line says when Neil looks again; `r` acts.
     #[test]
     fn row_21_no_pull_request_yet_says_when_neil_looks_again() {
         let mut w = World::ask();
@@ -2408,7 +2514,6 @@ mod tests {
                 .iter()
                 .all(|b| !matches!(b.block, Block::NoPr(_)))
         );
-        assert!(w.keys().contains(&"Shift+O".to_string()));
         w.views[0].prs.clear();
         w.detail.prs.clear();
         for (width, h) in [(1440.0, 900.0), (1024.0, 768.0), (760.0, 800.0)] {

@@ -1471,6 +1471,13 @@ fn Main() -> Element {
                     if ui.peek().source_as_of != as_of {
                         ui.write().source_as_of = as_of;
                     }
+                    let why = crate::stage::reach::cloud_why(
+                        &neil_core::sync_status::snapshot(),
+                        &h.cfg.source,
+                    );
+                    if ui.peek().source_why_cloud != why {
+                        ui.write().source_why_cloud = why;
+                    }
                     // Ages between board reads: advanced in memory, written only when what
                     // they print changes (no read, no thread hop).
                     let t = now();

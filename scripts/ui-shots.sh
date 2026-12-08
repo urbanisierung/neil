@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (349). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (349), the watch pane (337). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -839,6 +839,21 @@ park
 STAGE_FAILED_DOWNS=${STAGE_FAILED_DOWNS:-2}
 for _ in $(seq "$STAGE_FAILED_DOWNS"); do key Down; sleep 0.6; done; sleep 1.0
 shot 349-stage-watched-stuck     # warn head STUCK, card FAILED ON CLAUDE.AI with the reason, Alt+Enter, f
+stop
+# 337 (task 8.6): the watch pane. "Add request tracing" is a watched session that works (not in the queue):
+# Alt+S opens the Sessions lens, `/` and the filter word pick the row, Enter goes to the list, Enter opens it as a
+# Focus stage: strip, state block, Activity, Changed, and the side with Checks, Facts, State today.
+NEIL_DEMO_WATCHED=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+key alt+s; sleep 1.0
+key slash; typ "tracing"
+key Return; sleep 0.6            # to the list: the one row
+key Return; sleep 1.5            # open it: the watch pane
+shot 337-stage-watch-pane        # mode Focus; strip `cloud … ago · github … ago · checks every 60s` and `r check now`
+if [[ -n "${SCRATCH_760:-}" ]]; then   # a scratch render of the compact width: not committed
+  fit 760 "$H"; sleep 1.2
+  DISPLAY=$DISP import -window root "$SCRATCH_760"
+fi
 stop
 # Not scripted (no demo switch for them yet; add NEIL_DEMO_* support, then add the shot):
 #   304-stage-all-clear: needs an empty queue with every source checked (§17 row 1).
