@@ -44,7 +44,8 @@
 //!   pin, mute and snooze are Neil's own (`stage::item_overlay`, task 14.5): a snoozed or
 //!   muted one is not given to [`build`], so it is in no item and in no count (a session
 //!   that is out is counted as quiet; these kinds have no count but the queue's).
-//! - `AskKind::RunLocally` cannot be derived from a `SessionView` today: not produced yet.
+//! - `AskKind::RunLocally` is not a `SessionView` fact: [`of`] marks an ask whose session has an
+//!   unskipped request in `cloud_loop.found` (task 14.6).
 use crate::{
     model::UiState,
     rail::{Bucket, Fact, Facts},
@@ -925,7 +926,7 @@ pub fn build(input: &QueueInput) -> Queue {
 pub fn of(st: &UiState, views: &[SessionView], now: i64) -> Queue {
     let reach = reach::reach_all(views, &st.attach_unavailable);
     let extra = crate::stage::item_overlay::shown(st, now);
-    build(&QueueInput {
+    let mut q = build(&QueueInput {
         views,
         rail: &st.rail,
         reach: &reach,
@@ -936,7 +937,27 @@ pub fn of(st: &UiState, views: &[SessionView], now: i64) -> Queue {
         here_only: st.stage.here_only,
         stuck_after: st.stage.stuck_after_secs(),
         now,
-    })
+    });
+    mark_run_locally(st, &mut q);
+    q
+}
+
+/// An ask whose session has a run-locally request the person has not skipped is a
+/// run-locally ask (§6.1; `stage::commit::request`). The request is read off the UI thread
+/// into `cloud_loop.found`, so the kind is a state fact, not a `SessionView` one; the item's
+/// place and count are unchanged, only its reason and object kind.
+fn mark_run_locally(st: &UiState, q: &mut Queue) {
+    if st.cloud_loop.found.is_empty() {
+        return;
+    }
+    for i in q.items.iter_mut().filter(|i| i.kind == ItemKind::Ask) {
+        let Ok(id) = i.key.id.parse::<SessionId>() else {
+            continue;
+        };
+        if crate::stage::commit::request(st, &id).is_some() {
+            i.ask = Some(AskKind::RunLocally);
+        }
+    }
 }
 
 /// Recomputes the queue after a data change and writes it only when the value changed.

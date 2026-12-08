@@ -5476,6 +5476,46 @@ fn cloud_command_is_pasted_never_run_stage() {
     }
 }
 
+/// PLAN 14.6: the run-locally request is an ask of kind `RunLocally` in the queue, and its
+/// card shows the command (this card only), with `Shift+S`, `Shift+X` and `i` and no
+/// answer key. A repeated `Ctrl+Enter` after the open sends nothing more.
+#[test]
+fn run_locally_card_shows_the_command_and_its_three_keys() {
+    use neil_ui::stage::pane::{Block, StageScreen};
+    use neil_ui::stage::queue::AskKind;
+    let id = fid(ASK_AWAY_2);
+    let mut h = Scope::RunLocally.start(Layout::Stage, false);
+    // The request is read after the board read: the queue is made again with it.
+    neil_ui::stage::queue::refresh(&mut h.fx.state, &h.fx.views, NOW);
+    let kind =
+        h.fx.state
+            .stage
+            .queue
+            .items
+            .iter()
+            .find(|i| i.key.id == id.as_str());
+    assert_eq!(kind.and_then(|i| i.ask), Some(AskKind::RunLocally));
+    let card = h.read(
+        |st, ctx| match neil_ui::stage::pane::screen(st, ctx, 1200.0, 0) {
+            Some(StageScreen::Pane(p)) => p.blocks.into_iter().find_map(|b| match b.block {
+                Block::Stuck(c) => Some(c),
+                _ => None,
+            }),
+            _ => None,
+        },
+    );
+    let card = card.expect("the run-locally card");
+    assert_eq!(card.head, "RUN LOCALLY");
+    assert_eq!(card.reason.as_deref(), Some(RUN_LOCALLY));
+    let caps: Vec<&str> = card.buttons.iter().map(|b| b.chip.cap.as_str()).collect();
+    assert_eq!(caps, ["Shift+S", "Shift+X", "i"], "{caps:?}");
+    h.press("Shift+S");
+    h.press("Ctrl+Enter");
+    let n = h.cmds.len();
+    h.press("Ctrl+Enter");
+    assert_eq!(h.cmds.len(), n, "a second Ctrl+Enter sent {:?}", h.cmds);
+}
+
 // ---------------------------------------------------------------------------------------
 // I16: counts agree
 // ---------------------------------------------------------------------------------------
