@@ -24,6 +24,14 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     if let Err(x) = LightRank::from_config(&cfg.light.rank) {
         e.push(x);
     }
+    for (k, v, max) in [
+        ("ui.stale_days", cfg.ui.stale_days, 3_650),
+        ("ui.stuck_after_h", cfg.ui.stuck_after_h, 720),
+    ] {
+        if !(1..=max).contains(&v) {
+            e.push(ConfigError::invalid(k, format!("{v} is not 1 to {max}")));
+        }
+    }
     dups(
         "environments",
         cfg.environments.iter().map(|x| x.id.as_str()),
@@ -671,5 +679,32 @@ mod tests {
             e.contains("tiles") && e.contains("classic") && e.contains("stage"),
             "{e}"
         );
+    }
+
+    /// `ui.stale_days` is 14 and `ui.stuck_after_h` 2 unless set (stage-spec §2.2).
+    #[test]
+    fn ui_stale_and_stuck_values() {
+        let d = load_str("").unwrap();
+        assert_eq!((d.ui.stale_days, d.ui.stuck_after_h), (14, 2));
+        let c = load_str("[ui]\nstale_days = 30\nstuck_after_h = 6\n").unwrap();
+        assert_eq!((c.ui.stale_days, c.ui.stuck_after_h), (30, 6));
+        let ctx = super::super::ValidateCtx {
+            ceiling: &super::super::GuardCeiling {
+                verbs: &[],
+                shapes: &[],
+                fields: &[],
+                overlay: &[],
+            },
+            compile_expr: &|_| Ok(()),
+        };
+        let zero = load_str("[ui]\nstuck_after_h = 0\n").unwrap();
+        let about_ui = |c: &crate::config::Config| {
+            let errs = super::super::validate(c, &ctx).err().unwrap_or_default();
+            errs.iter().any(|e| e.to_string().contains("ui."))
+        };
+        assert!(about_ui(&zero));
+        assert!(!about_ui(&c));
+        assert!(load_str("[ui]\nstale_days = -1\n").is_err());
+        assert!(load_str("[ui]\nstale = 3\n").is_err());
     }
 }

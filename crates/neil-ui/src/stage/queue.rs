@@ -11,8 +11,8 @@
 //!   (question, permission, run-locally request), `Stuck` is **stuck** (stalled, failed, CI
 //!   failed). A watched session that the rail lists as moving and whose last event is older
 //!   than the stuck limit is **stuck** too (`derived`: "the reason says Neil derived it").
-//!   The limit is `QueueInput::stuck_after`; the config key `ui.stuck_after_h` does not
-//!   exist yet, so the caller passes [`STUCK_AFTER_SECS`] (2 h).
+//!   The limit is `QueueInput::stuck_after`; the config key `ui.stuck_after_h` sets it
+//!   (`StageData::stuck_after_secs`; [`STUCK_AFTER_SECS`], 2 h, unless set).
 //! - **Snoozed and muted** come from the rail's `hushed` (muted, or snoozed at the board
 //!   read): out of the queue.
 //! - **Opened** is Neil's own state (`StageData::opened`: session → opened at), not a field
@@ -245,6 +245,10 @@ pub struct StageData {
     pub profile: Option<String>,
     /// The `here` filter.
     pub here_only: bool,
+    /// `ui.stuck_after_h`; `None`: the default ([`STUCK_AFTER_SECS`]).
+    pub stuck_after_h: Option<u32>,
+    /// `ui.stale_days`; `None`: [`DEFAULT_STALE_DAYS`]. Read by the stale fold (task 10.4).
+    pub stale_days: Option<u32>,
     /// Neil items, pull requests, runs and config changes (fed from phase 14 on).
     pub extra: Vec<ExtItem>,
     /// Written by [`refresh`] only when the value changed.
@@ -253,6 +257,32 @@ pub struct StageData {
     /// board read and nothing was on the stage. An item that arrives then takes the stage
     /// with the hold of §11 (I6); the first start of the window does not (`stage::event`).
     pub clear_seen: bool,
+}
+
+impl StageData {
+    /// Takes `ui.stuck_after_h` and `ui.stale_days` from the config.
+    pub fn set_limits(&mut self, ui: &neil_core::config::UiCfg) {
+        self.stuck_after_h = Some(ui.stuck_after_h);
+        self.stale_days = Some(ui.stale_days);
+    }
+
+    /// The stuck limit in seconds: `ui.stuck_after_h`, else 2 h.
+    pub fn stuck_after_secs(&self) -> i64 {
+        self.stuck_after_h
+            .map_or(STUCK_AFTER_SECS, |h| i64::from(h) * 3600)
+    }
+
+    /// `ui.stale_days`: the age in days from which a session is in the stale fold.
+    pub fn stale_days(&self) -> u32 {
+        self.stale_days
+            .unwrap_or(neil_core::config::DEFAULT_STALE_DAYS)
+    }
+
+    /// Every filter of the queue off: the profile filter and `here`.
+    pub fn filters_off(&mut self) {
+        self.profile = None;
+        self.here_only = false;
+    }
 }
 
 /// Where one session is counted.
@@ -544,7 +574,7 @@ pub fn of(st: &UiState, views: &[SessionView], now: i64) -> Queue {
         skipped: &st.stage.skipped,
         profile: st.stage.profile.as_deref(),
         here_only: st.stage.here_only,
-        stuck_after: STUCK_AFTER_SECS,
+        stuck_after: st.stage.stuck_after_secs(),
         now,
     })
 }

@@ -654,7 +654,7 @@ pub static ALL: &[Capability] = &[
         title: "Thresholds",
         summary: "Timings and limits: watchdog, context warning, polling speed.",
         category: Category::Rules,
-        sections: &["thresholds"],
+        sections: &["thresholds", "ui"],
         files: &[ConfigFile::NeilToml],
         commands: &[],
         docs: "docs/CONFIG.md",

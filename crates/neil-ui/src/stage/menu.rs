@@ -556,6 +556,7 @@ fn run(
     vec![]
 }
 
-/// Profile… (`Shift+P`, §9.7): a list; `Up` `Down` · `Enter` choose · `Esc`. Task 9.5
-/// builds the dialog and opens it here; until then the command opens nothing.
-pub(super) fn open_profile(_st: &mut UiState) {}
+/// Profile… (`Shift+P`, §9.7): a list; `Up` `Down` · `Enter` choose · `Esc` ([`super::profile`]).
+pub(super) fn open_profile(st: &mut UiState) {
+    super::profile::open(st);
+}

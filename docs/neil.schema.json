@@ -2620,6 +2620,31 @@
         }
       ]
     },
+    "UiCfg": {
+      "additionalProperties": false,
+      "description": "What the stage layout reads (`[ui]`, stage-spec §2.2).",
+      "properties": {
+        "stale_days": {
+          "default": 14,
+          "description": "A session this many days old is in the stale fold of the Sessions lens (stage layout).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`14`",
+          "x-neil-tier": "advanced"
+        },
+        "stuck_after_h": {
+          "default": 2,
+          "description": "A running cloud session with no event for this many hours is stuck (stage layout).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`2`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
     "UiLayout": {
       "description": "The window layout (`global.layout`). `classic` is the default; `stage` is the new layout.",
       "enum": [
@@ -3316,6 +3341,14 @@
         "watchdog_secs": 900
       },
       "description": "Timers and limits for watching sessions (`[thresholds]`)."
+    },
+    "ui": {
+      "$ref": "#/$defs/UiCfg",
+      "default": {
+        "stale_days": 14,
+        "stuck_after_h": 2
+      },
+      "description": "What the stage layout reads (`[ui]`)."
     },
     "update": {
       "$ref": "#/$defs/UpdateCfg",

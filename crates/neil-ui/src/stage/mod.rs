@@ -65,6 +65,7 @@ pub mod keys;
 pub mod line;
 pub mod menu;
 pub mod old_keys;
+pub mod profile;
 pub mod queue;
 pub mod reach;
 pub mod recover;
@@ -707,7 +708,9 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     });
     // The `.` list opens with no row chosen: a list that closed keeps none.
     let vm = &mut st.stage_vm;
-    if vm.layer != Some(Layer::DotList) && (vm.dot_row.is_some() || vm.dot_armed) {
+    if !matches!(vm.layer, Some(Layer::DotList | Layer::Profile))
+        && (vm.dot_row.is_some() || vm.dot_armed)
+    {
         vm.dot_row = None;
         vm.dot_armed = false;
     }
@@ -1035,6 +1038,14 @@ fn key(
 
 fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
     let action = scope.resolve(k.chord);
+    // `Ctrl+Shift+P` (§12.1, §): every filter off, in a layer and a field too. A view change.
+    if action.is_some_and(|a| *a == act::FILTERS_OFF) {
+        return if k.repeat {
+            vec![]
+        } else {
+            profile::filters_off(st)
+        };
+    }
     // A dialog and an open field have their keys first (task 6.2): the draft, and
     // `Ctrl+Enter`, the only key that commits (T1).
     if let Some(Layer::Dialog(d)) = st.stage_vm.layer
@@ -1105,6 +1116,8 @@ fn act_on(
         if k.sel.is_none() {
             esc(st, ctx);
         }
+    } else if *action == act::FILTERS_OFF {
+        return profile::filters_off(st);
     } else if *action == act::UNDO {
         return recover::undo(st, ctx);
     } else if *action == act::CHECK_NOW {
@@ -1178,6 +1191,12 @@ fn layer_key(
     }
     if *action == act::BACK {
         st.stage_vm.layer = None;
+    } else if layer == Layer::Profile && *action == act::DOT_UP {
+        profile::move_row(st, -1);
+    } else if layer == Layer::Profile && *action == act::DOT_DOWN {
+        profile::move_row(st, 1);
+    } else if layer == Layer::Profile && *action == act::DOT_ENTER {
+        return profile::choose(st, k.dot_armed);
     } else if *action == act::DOT_UP {
         dot::move_row(st, -1, ctx);
     } else if *action == act::DOT_DOWN {

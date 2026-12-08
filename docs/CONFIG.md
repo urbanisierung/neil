@@ -8,6 +8,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[backup]` | `dir` (absolute or `~/…`; default `<data_dir>/backups`), `keep` (rotation, default 7, ≥1), `interval_secs` (0 = off). Layers can only narrow: a later layer cannot introduce or move it. See [BACKUP.md](BACKUP.md) |
 | `[light]` | `rank` — permutation of `red blue yellow unknown pending green grey`, worst → best |
 | `[thresholds]` | `watchdog_secs` (no VT change ⇒ `vt.stall`), `context_warn_pct`, `poll_secs`, `auto_archive_after_secs` |
+| `[ui]` | `stale_days` (stage layout: age in days from which a session is in the stale fold; default 14, 1 to 3650), `stuck_after_h` (stage layout: hours without an event after which a running cloud session is stuck; default 2, 1 to 720) |
 | `[overlay]` | `allow` ⊆ `pin mute note snooze` |
 | `[prompts]` | `base`, `layers` (`base < environment < repo < task`) |
 | `[[environments]]` | `id`, `cloud_env_id`, `prompt` |
@@ -218,6 +219,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `thresholds.context_warn_pct` | Warn when a session's context is this full. | `80` |
 | `thresholds.poll_secs` | How often Neil reads each session's screen. | `5` |
 | `thresholds.auto_archive_after_secs` | A finished session leaves the list after this long. | `3600` |
+| `ui.stale_days` | A session this many days old is in the stale fold of the Sessions lens (stage layout). | `14` |
+| `ui.stuck_after_h` | A running cloud session with no event for this many hours is stuck (stage layout). | `2` |
 | `light.rank` | Which status colour wins when a group mixes several, worst first. | red ... grey |
 | `overlay.allow` | Personal marks you may put on a session. | `pin, mute, note, snooze` |
 | `source.id` | Short name of an outside feed Neil reads (pull requests). | none |
