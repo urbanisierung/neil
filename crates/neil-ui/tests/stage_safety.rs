@@ -238,6 +238,9 @@ pub struct Step {
     /// `Harness::cmds[cmds.0..cmds.1]` came from this step.
     pub cmds: (usize, usize),
     pub now_ms: i64,
+    /// `StageVm::grid_ask` after the step: the session a person's act gave its grid to,
+    /// and the count of those acts (I14).
+    pub grid_ask: Option<(SessionId, u32)>,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -597,6 +600,7 @@ impl Harness {
             window_focused: self.window_focused,
             cmds: (first, self.cmds.len()),
             now_ms: self.now_ms,
+            grid_ask: self.fx.state.stage_vm.grid_ask.clone(),
         });
     }
 }
@@ -3105,7 +3109,6 @@ fn app_never_gives_keys_to_a_terminal() {
         for start in [
             &[][..],
             &keys("t"),
-            // Today `Ctrl+Shift+T` leaves nothing (7.4); the count below holds either way.
             &keys("Alt+T Ctrl+Shift+T"),
             &left[..2],
             &left,
@@ -3152,9 +3155,8 @@ fn app_never_gives_keys_to_a_terminal() {
         }
     }
     assert!(events >= 10_000, "{events}");
-    // The fuzz is not empty: the ways that exist today were taken. `Alt+Enter` and the
-    // click come with 7.4; they are allowed above and counted from then on.
-    for way in [Gave::AltT, Gave::EscBack] {
+    // The fuzz is not empty: every way that exists was taken.
+    for way in [Gave::AltT, Gave::EscBack, Gave::AltEnter, Gave::Click] {
         assert!(ways.contains_key(&way), "{way:?} never taken: {ways:?}");
     }
 }
@@ -3192,7 +3194,6 @@ fn alt_t_and_esc_to_a_snapshot_give_the_keyboard() {
 /// terminal give the keyboard to it; on a watched session there is no terminal to give
 /// it to.
 #[test]
-#[ignore = "red until 7.4: Alt+Enter and Click::Terminal give no keyboard yet, Ctrl+Shift+T does not leave"]
 fn alt_enter_and_a_click_give_the_keyboard() {
     for sc in [Scope::HostedYesNo, Scope::Moving] {
         let id = fid(sc.session().unwrap());
@@ -3222,6 +3223,31 @@ fn alt_enter_and_a_click_give_the_keyboard() {
     let mut h = stage(Scope::AwayAsk);
     h.feed(&[Key::Click(Click::Terminal)]);
     assert_eq!(h.term_focus(), None, "a watched session");
+}
+
+/// §7.4, §11: the stage's one clock. The app sleeps until `stage::next_clock`: the end of
+/// a hold, or the time an opened item comes back; with neither there is no timer.
+#[test]
+fn the_clock_names_the_next_return_of_an_opened_item() {
+    use neil_ui::stage::{next_clock, queue::OPENED_SECS};
+    let away = fid(ASK_AWAY);
+    let mut h = stage(Scope::AwayAsk);
+    board_read(&mut h);
+    h.press("Enter");
+    let st = &mut h.fx.state;
+    assert!(st.stage.opened.contains_key(&away));
+    st.stage_vm.hold_until = None;
+    let first = *st.stage.opened.values().min().unwrap();
+    let back = (first + OPENED_SECS) * 1000;
+    assert_eq!(next_clock(st), Some(back));
+    // A hold that ends first is the next time.
+    st.stage_vm.hold_until = Some(h.now_ms + 800);
+    assert_eq!(next_clock(st), Some(h.now_ms + 800));
+    // At the return time one tick takes the item out of the opened state: no time that
+    // is over stays armed (the timer would spin).
+    h.feed(&[Key::Advance(OPENED_SECS * 1000)]);
+    assert!(!h.fx.state.stage.opened.contains_key(&away));
+    assert!(next_clock(&h.fx.state).is_none_or(|t| t > h.now_ms));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -3482,7 +3508,7 @@ fn gui_holds_no_pty_handle() {
 /// I14 as written: no file under `src/gui` names a PTY type at all. Phase 7 re-parents
 /// the terminal and the shell tabs (7.4) and feeds the job flag as a view-model (6.8).
 #[test]
-#[ignore = "phase 7: terminal in a pane (task 7.4); classic's gui/terminal.rs owns a PtyHost"]
+#[ignore = "the pane draws the terminal by session id (7.4), but gui/terminal.rs still owns the PtyHost of the person's shells; green when LocalShell moves out of src/gui"]
 fn gui_holds_no_pty_handle_stage() {
     for (file, lines) in gui_sources() {
         let names = pty_names(&lines);
@@ -3558,17 +3584,24 @@ fn app_events_never_resize_a_pty() {
     assert_eq!(calls, 2, "resize call sites in gui/app.rs");
 }
 
-/// What phase 7 gives the harness: the PTY resizes a step asked for (the session whose
-/// grid changed). Phase 2 stub: the stage reducer does not exist, nothing is resized.
-fn pty_resizes(_: &Harness, _step: usize) -> Vec<SessionId> {
-    vec![]
+/// The PTY resizes a step asked for: the session whose grid an act of the person changed
+/// (`StageVm::grid_ask` moved in the step). The window resizes a PTY of the stage layout
+/// for this and for a window resize only (`gui/terminal.rs`, `GridPace`).
+fn pty_resizes(h: &Harness, step: usize) -> Vec<SessionId> {
+    let before = step
+        .checked_sub(1)
+        .and_then(|i| h.steps[i].grid_ask.as_ref());
+    let after = h.steps[step].grid_ask.as_ref();
+    after
+        .filter(|a| Some(*a) != before)
+        .map(|a| vec![a.0.clone()])
+        .unwrap_or_default()
 }
 
 /// I14 as written (§8, §11): a session has one grid; it is resized only by an act of the
 /// person (terminal focus, a split, the facts column, a window resize). An advance after a
 /// delivery, a tick, a focus change of the window and a poll resize nothing.
 #[test]
-#[ignore = "phase 7: one grid per session, resize on acts of the person only (task 7.4)"]
 fn app_events_never_resize_a_pty_stage() {
     let mut h = Harness::new(Layout::Stage, hosted_asks());
     h.feed(&[Key::Click(Click::Row(fid(ASK_YES_NO)))]);

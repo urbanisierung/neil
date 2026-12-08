@@ -32,6 +32,56 @@ pub fn Terminal(html: String, focused: bool, onfocus: EventHandler<()>) -> Eleme
     }
 }
 
+/// §11: a terminal resize waits this long after the last act of the person.
+pub const GRID_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Stage layout, I14 (§8, §11): when a session's grid follows its pane. Only two things
+/// start it, both acts of the person: the reducer's count of them moved
+/// (`StageVm::grid_ask`: terminal focus, the facts column) or the window has another
+/// size. The grid follows once, [`GRID_DEBOUNCE`] after the last of them. The first pass
+/// only records what it sees: the start-up is no act. Nothing here reads a terminal.
+#[derive(Default)]
+pub struct GridPace {
+    /// The window (px) and the count at the last pass.
+    seen: Option<((u32, u32), u32)>,
+    /// The session the act was for, and when its wait ends.
+    wait: Option<(SessionId, std::time::Instant)>,
+}
+
+impl GridPace {
+    /// One pass of the window's loop. `pane`: the session of the pane in focus (a window
+    /// resize is for it). Returns the session whose grid follows its pane now.
+    pub fn pass(
+        &mut self,
+        win: (u32, u32),
+        ask: Option<&(SessionId, u32)>,
+        pane: Option<&SessionId>,
+        now: std::time::Instant,
+    ) -> Option<SessionId> {
+        let n = ask.map_or(0, |a| a.1);
+        if let Some((w, m)) = self.seen {
+            let by = if m != n {
+                ask.map(|a| &a.0)
+            } else if w != win {
+                pane
+            } else {
+                None
+            };
+            if let Some(id) = by {
+                self.wait = Some((id.clone(), now + GRID_DEBOUNCE));
+            }
+        }
+        self.seen = Some((win, n));
+        let due = self.wait.as_ref().is_some_and(|(_, t)| now >= *t);
+        due.then(|| self.wait.take().map(|(id, _)| id)).flatten()
+    }
+
+    /// When the loop has to run again for a wait that is on.
+    pub fn due(&self) -> Option<std::time::Instant> {
+        self.wait.as_ref().map(|(_, t)| *t)
+    }
+}
+
 /// The tab row of a session with shells: `Agent | sh 1 | sh 2 | + | History`, then what the
 /// selected shell can do. A dot marks a shell whose commands are recorded (D1).
 #[component]
@@ -754,6 +804,39 @@ fn history_write(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// I14, §11: a grid follows its pane only after an act of the person, once, 150 ms
+    /// after the last one; a pass with nothing new asks for nothing.
+    #[test]
+    fn grid_pace_waits_for_the_person_and_150_ms() {
+        let (a, b): (SessionId, SessionId) = ("a".parse().unwrap(), "b".parse().unwrap());
+        let t0 = std::time::Instant::now();
+        let at = |ms: u64| t0 + std::time::Duration::from_millis(ms);
+        let win = (1600, 900);
+        let mut p = GridPace::default();
+        // The start-up and app events (another session in the pane, time): nothing.
+        assert_eq!(p.pass(win, None, Some(&a), at(0)), None);
+        assert_eq!(p.pass(win, None, Some(&b), at(500)), None);
+        assert_eq!(p.due(), None);
+        // The person's act (terminal focus on `a`): after 150 ms, once.
+        let ask = (a.clone(), 1);
+        assert_eq!(p.pass(win, Some(&ask), Some(&a), at(1000)), None);
+        assert_eq!(p.due(), Some(at(1150)));
+        assert_eq!(p.pass(win, Some(&ask), Some(&a), at(1100)), None);
+        assert_eq!(p.pass(win, Some(&ask), Some(&a), at(1150)), Some(a.clone()));
+        assert_eq!(p.pass(win, Some(&ask), Some(&a), at(1200)), None);
+        assert_eq!(p.due(), None);
+        // A window drag: every new size starts the wait again; one resize at its end,
+        // for the session of the pane.
+        for (i, w) in (1601..1620).enumerate() {
+            assert_eq!(
+                p.pass((w, 900), Some(&ask), Some(&b), at(2000 + 16 * i as u64)),
+                None
+            );
+        }
+        assert_eq!(p.pass((1619, 900), Some(&ask), Some(&b), at(2400)), None);
+        assert_eq!(p.pass((1619, 900), Some(&ask), Some(&b), at(2500)), Some(b));
+    }
 
     #[test]
     fn paste_back_needs_bracketed_paste() {

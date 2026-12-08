@@ -218,4 +218,133 @@ mod tests {
             assert_eq!(got, want, "after switching to {v:?}");
         }
     }
+
+    /// Which hosted ask [`AskHost`] shows: 0 is A, 1 is B (both yes/no, the same kind).
+    static ASK: GlobalSignal<usize> = Signal::global(|| 0);
+    const ASKS: [&str; 2] = [
+        "Drop the legacy token table? (y/n)\n",
+        "Rotate the signing key tonight? (y/n)\n",
+    ];
+
+    /// The stage `Pane` for hosted ask `n` (PLAN rule 4: one component for every object).
+    fn ask_vm(n: usize) -> crate::stage::pane::PaneVm {
+        use crate::stage::{ObjectRef, Pane, StageKind, pane, queue, reach::SourceAsOf};
+        use neil_board::SessionView;
+        use neil_core::{Light, config::Config};
+        use neil_rules::SessionFacts;
+        const NOW: i64 = 2_000_000_000;
+        let cfg: Config =
+            neil_core::config::load_str(include_str!("../../../../../examples/neil.toml")).unwrap();
+        let views: Vec<SessionView> = ["a", "b"]
+            .iter()
+            .map(|id| SessionView {
+                facts: SessionFacts {
+                    id: id.parse().unwrap(),
+                    repo: Some("acme/api".into()),
+                    status: "running".into(),
+                    state: "needs_me".into(),
+                    light: Light::Red,
+                    age_secs: 125,
+                    unread: 0,
+                    context: None,
+                },
+                parent: None,
+                title: format!("title of {id}"),
+                overlay: Default::default(),
+                prs: vec![],
+                archived: false,
+                attention: vec![],
+                profile: "default".into(),
+                cloud_session_id: None,
+                location: Default::default(),
+                agent: Default::default(),
+                discovered: false,
+                subagents: vec![],
+                branch: Some("fix/tokens".into()),
+                status_child: false,
+                last_change: NOW - 5000,
+                last_seen: None,
+                work_dir: None,
+            })
+            .collect();
+        let mut st = UiState {
+            source_as_of: SourceAsOf {
+                cloud: Some(NOW),
+                github: Some(NOW),
+            },
+            stage_clock: NOW,
+            ..Default::default()
+        };
+        queue::refresh(&mut st, &views, NOW);
+        st.stage_vm.panes = vec![Pane::new(
+            ObjectRef::Session(views[n].facts.id.clone()),
+            StageKind::Triage,
+        )];
+        st.stage_vm.focus = 0;
+        let screen = |id: &neil_core::SessionId| {
+            let i = views.iter().position(|v| &v.facts.id == id)?;
+            Some(ASKS[i].to_string())
+        };
+        let ctx = crate::ReduceCtx {
+            cfg: &cfg,
+            guard: &|_| None,
+            has_decision: &|_| true,
+            view: &|id| views.iter().find(|v| &v.facts.id == id).cloned(),
+            screen: &screen,
+            now: NOW,
+        };
+        match pane::screen(&st, &ctx, 1200.0, NOW) {
+            Some(pane::StageScreen::Pane(p)) => *p,
+            other => panic!("no pane: {other:?}"),
+        }
+    }
+
+    #[component]
+    fn AskHost() -> Element {
+        let vm = ask_vm(ASK());
+        rsx! {
+            div { id: "host",
+                crate::gui::stage::Pane { vm, notice: None, onchip: EventHandler::new(|_| {}) }
+            }
+        }
+    }
+
+    /// Item A then item B of the same kind (two hosted yes/no asks): the pane must redraw
+    /// to B, not keep A (release LTO merges identical components; PLAN §0 rule 4).
+    #[test]
+    fn every_view_switch_redraws_the_body_hosted_ask_a_to_b() {
+        use blitz_dom::Document as _;
+        let mut doc = DioxusDocument::new(VirtualDom::new(AskHost), DocumentConfig::default());
+        doc.initial_build();
+        let q = |n: usize| ASKS[n].trim_end().trim_end_matches(" (y/n)").to_string();
+        for n in [0usize, 1, 0, 1, 1, 0] {
+            doc.vdom.in_runtime(|| *ASK.write() = n);
+            doc.poll(None);
+            let got = html(&doc);
+            assert!(got.contains(&q(n)), "ask {n} not drawn: {got}");
+            assert!(!got.contains(&q(1 - n)), "ask {n} still shows the other");
+            // PLAN 7.6: a Triage pane stays a small tree (<= 600 elements).
+            let nodes = got.matches("<div").count() + got.matches("<span").count();
+            assert!(nodes <= 600, "{nodes} nodes in the Triage pane");
+            let want = {
+                let mut d =
+                    DioxusDocument::new(VirtualDom::new(AskHost), DocumentConfig::default());
+                d.vdom.in_runtime(|| *ASK.write() = n);
+                d.initial_build();
+                html(&d)
+            };
+            // Node ids of listeners differ between an update and a fresh build.
+            let strip = |s: &str| {
+                let mut o = String::new();
+                let mut rest = s;
+                while let Some(i) = rest.find(" data-dioxus-id=\"") {
+                    o.push_str(&rest[..i]);
+                    let j = rest[i + 17..].find('"').unwrap();
+                    rest = &rest[i + 17 + j + 1..];
+                }
+                o + rest
+            };
+            assert_eq!(strip(&got), strip(&want), "after switching to ask {n}");
+        }
+    }
 }

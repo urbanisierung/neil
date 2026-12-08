@@ -3037,6 +3037,12 @@ pub fn term_grid(w: f32, h: f32) -> (u16, u16) {
     let (left, right) = (f.left as f32, f.right as f32);
     let pane_w = w - left - right - 2.0 - 2.0 * 16.0;
     let pane_h = h - 40.0 - 40.0 - 28.0 - 2.0 * 12.0;
+    grid_of(pane_w, pane_h)
+}
+
+/// Terminal grid (rows, cols) of a terminal area of `pane_w`×`pane_h` logical px inside
+/// its padding (the stage pane: `stage::pane::term_room`).
+pub fn grid_of(pane_w: f32, pane_h: f32) -> (u16, u16) {
     (
         (pane_h / CELL_H).floor().clamp(8.0, 200.0) as u16,
         (pane_w / CELL_W).floor().clamp(20.0, 400.0) as u16,

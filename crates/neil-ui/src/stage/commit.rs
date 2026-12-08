@@ -236,6 +236,13 @@ pub(super) fn shell_key(
         let v = (ctx.view)(id)?;
         let out = crate::shells::open(st, &v, String::new());
         show_selected(st, id);
+        if !out.is_empty() {
+            // The new tab is shown and has the keyboard (§8.1): the person's act (I14).
+            if let Some(p) = st.stage_vm.pane_mut() {
+                p.term = true;
+            }
+            super::ask_grid(st, id);
+        }
         return Some(out);
     }
     if *action != act::SHELL_CLOSE {

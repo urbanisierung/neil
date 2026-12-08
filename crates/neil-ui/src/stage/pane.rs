@@ -536,6 +536,8 @@ pub enum Block {
     },
     /// The last lines of the session's screen; with a question it ends with it.
     Terminal(Vec<String>),
+    /// The session's terminal itself (`t`, §8.1), in the place of the lines.
+    Live(LiveTerm),
     /// One page of facts.
     Facts {
         rows: Vec<(String, String)>,
@@ -544,6 +546,120 @@ pub enum Block {
     },
     /// The next items of the queue, read only.
     UpNext(Vec<UpNextRow>),
+}
+
+/// One tab of a hosted session's terminal (§8): `agent`, a shell, `history`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TermTabVm {
+    pub label: String,
+    pub shown: bool,
+    /// The chord a click presses (`Alt+1`–`5`, `Alt+H`); none where a click does nothing.
+    pub chord: Option<KeyChord>,
+}
+
+/// The session's terminal in the pane (§8, §8.1). The window draws the session's one
+/// grid here, by the session of the pane; this holds no handle and no screen (I14).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveTerm {
+    /// The session, as in `PaneVm::object`.
+    pub id: SessionId,
+    /// `agent` first; the tab row has its room with one tab too, so a new shell tab
+    /// moves no grid.
+    pub tabs: Vec<TermTabVm>,
+    /// The terminal has the keyboard (`Alt+Enter`, `Alt+T`, a click).
+    pub focused: bool,
+    /// §17 row 24: the words over a terminal that ended. It takes no keys.
+    pub ended: Option<String>,
+    /// The history tab: its commands, newest first, in the place of a grid.
+    pub history: Option<Vec<String>>,
+    /// The last lines of the screen, drawn until the window has read the grid.
+    pub lines: Vec<String>,
+}
+
+/// §8.1: the words over a terminal that ended.
+pub const TERMINAL_ENDED: &str =
+    "This terminal ended. What you see is its last screen. It takes no keys.";
+/// The rows of the history tab in a pane.
+pub const HISTORY_ROWS: usize = 40;
+
+/// The room of the terminal in a one-pane stage of a `w`×`h` px window, inside its own
+/// padding (§4.2, `neil.css`): what an act of the person sizes the session's grid to
+/// (`view::grid_of`). `facts`: the facts column is on. Nothing of the content is read.
+pub fn term_room(w: f32, h: f32, facts: bool) -> (f32, f32) {
+    let right = StageClass::of(w).right_col().filter(|_| facts);
+    // The main column's padding (2 × 20), the block's border, the terminal's padding.
+    let pw = w - right.unwrap_or(0) as f32 - 40.0 - 2.0 - 32.0;
+    // The Line, the pane head (44), the main column's padding (2 × 14), the tab row (28),
+    // the block's border, the terminal's padding (2 × 12), the action row (36).
+    let ph = h - super::fit::LINE_H as f32 - 44.0 - 28.0 - 28.0 - 2.0 - 24.0 - 36.0;
+    (pw, ph)
+}
+
+/// The terminal block of a hosted session whose pane shows its terminal.
+fn live_term(
+    st: &UiState,
+    id: &SessionId,
+    v: Option<&SessionView>,
+    lines: Vec<String>,
+) -> LiveTerm {
+    use crate::shells::TermTab;
+    let sel = st.shells.selected(id);
+    let alt = |key: String| KeyChord {
+        alt: true,
+        ..KeyChord::plain(&key)
+    };
+    let shells = st.shells.tabs(id);
+    // A click on `agent` presses the chord of the tab that is shown: it goes back.
+    let back = match sel {
+        TermTab::Agent => None,
+        TermTab::Shell(n) => Some(alt(n.to_string())),
+        TermTab::History => Some(alt("h".into())),
+    };
+    let mut tabs = vec![TermTabVm {
+        label: "agent".into(),
+        shown: sel == TermTab::Agent,
+        chord: back,
+    }];
+    if !shells.is_empty() || sel == TermTab::History {
+        tabs.extend(shells.iter().map(|t| {
+            let shown = sel == TermTab::Shell(t.n);
+            TermTabVm {
+                label: format!("shell {}", t.n),
+                shown,
+                chord: (!shown).then(|| alt(t.n.to_string())),
+            }
+        }));
+        tabs.push(TermTabVm {
+            label: "history".into(),
+            shown: sel == TermTab::History,
+            chord: (sel != TermTab::History).then(|| alt("h".into())),
+        });
+    }
+    let ended = match sel {
+        TermTab::History => false,
+        TermTab::Shell(n) => st.shells.get(id, n).is_some_and(|t| t.ended),
+        // A session with no agent terminal here shows its first shell.
+        TermTab::Agent => match shells.first() {
+            Some(t) if v.is_none_or(|v| crate::next_steps::ended(&v.facts.status)) => t.ended,
+            _ => v.is_some_and(|v| crate::next_steps::ended(&v.facts.status)),
+        },
+    };
+    let h = &st.shells.history;
+    let history = (sel == TermTab::History).then(|| {
+        let mine = h.for_id.as_ref() == Some(id);
+        (h.rows.iter().filter(|_| mine))
+            .take(HISTORY_ROWS)
+            .map(|r| r.cmd.chars().take(TERMINAL_COLS).collect())
+            .collect()
+    });
+    LiveTerm {
+        id: id.clone(),
+        tabs,
+        focused: matches!(&st.mode, crate::Mode::Terminal { id: f } if f == id),
+        ended: ended.then(|| TERMINAL_ENDED.to_string()),
+        history,
+        lines,
+    }
 }
 
 /// A block and where it is. The order of [`PaneVm::blocks`] is the priority of §4.4: the
@@ -1031,9 +1147,17 @@ fn pane_vm(
         } else {
             TERMINAL_LINES
         };
-        let term = Some(terminal_lines(id, lines, &red, ctx))
-            .filter(|l| !l.is_empty())
-            .map(Block::Terminal);
+        let term_lines = terminal_lines(id, lines, &red, ctx);
+        // `t`, and a terminal that has the keyboard: the terminal itself (§8.1).
+        let focused = matches!(&st.mode, crate::Mode::Terminal { id: f } if f == id);
+        let live = hosted && (p.term || focused);
+        let term = if live {
+            Some(Block::Live(live_term(st, id, v, term_lines)))
+        } else {
+            Some(term_lines)
+                .filter(|l| !l.is_empty())
+                .map(Block::Terminal)
+        };
         let recap = (src.lists.map(|l| l.recap.clone()).filter(|r| !r.is_empty()))
             .or_else(|| src.detail.map(|d| brief::recap_of(&d.events)))
             .filter(|r| !r.is_empty())
@@ -1049,7 +1173,17 @@ fn pane_vm(
         let fact_rows = v.map(|v| facts(v, src, hosted, ctx)).unwrap_or_default();
         let facts = facts_block(fact_rows, p.facts_page, per);
         let next = up_next(items, at, now).filter(|_| p.handled.is_none());
-        if short {
+        if live && (short || compact) {
+            // The terminal has the room of the pane; the card stays over it.
+            put(Col::Main, card);
+            put(Col::Main, term);
+        } else if live {
+            put(side, card);
+            put(Col::Main, term);
+            put(side, facts);
+            put(side, changed.filter(|_| !beside));
+            put(side, next);
+        } else if short {
             // §4.4: three terminal lines, then the card at full width.
             put(Col::Main, term);
             put(Col::Main, card);
@@ -1689,5 +1823,105 @@ mod tests {
             .collect();
         assert_eq!(start, [("Ctrl+K", "new_session")]);
         assert_eq!(c.start[0].label, act::NEW_SESSION.label);
+    }
+
+    fn live_of(vm: &PaneVm) -> Option<&LiveTerm> {
+        vm.blocks.iter().find_map(|b| match &b.block {
+            Block::Live(t) => Some(t),
+            _ => None,
+        })
+    }
+
+    /// §8.1: `t` puts the session's terminal in the place of the lines and gives no
+    /// keyboard; a terminal that has the keyboard is shown and marked. The block names the
+    /// session and its tabs, never a screen (I14).
+    #[test]
+    fn t_shows_the_terminal_without_the_keyboard() {
+        let mut w = World::asks(&[YES_NO]);
+        let id = w.id(0);
+        assert!(live_of(&w.vm()).is_none(), "Triage starts with the lines");
+        w.pane().term = true;
+        let vm = w.vm();
+        let t = live_of(&vm).expect("the terminal");
+        assert_eq!((&t.id, t.focused, &t.ended), (&id, false, &None));
+        let tabs: Vec<_> = t.tabs.iter().map(|t| (t.label.as_str(), t.shown)).collect();
+        assert_eq!(tabs, [("agent", true)]);
+        assert!(
+            !vm.blocks
+                .iter()
+                .any(|b| matches!(b.block, Block::Terminal(_)))
+        );
+        assert!(decision_of(&vm).status_text.len() > 1, "the card stays");
+        // Terminal focus shows it whatever `t` said.
+        w.pane().term = false;
+        w.st.mode = crate::Mode::Terminal { id: id.clone() };
+        assert!(live_of(&w.vm()).is_some_and(|t| t.focused));
+        // Focus panes show the terminal from the start (§8).
+        assert!(Pane::new(ObjectRef::Session(id), StageKind::Focus).term);
+    }
+
+    /// §17 row 24: a shell that ended says so over its last screen; the tabs press the
+    /// shell chords.
+    #[test]
+    fn an_ended_terminal_says_it_takes_no_keys() {
+        use crate::shells::TermTab;
+        let mut w = World::asks(&[YES_NO]);
+        let id = w.id(0);
+        let v = w.views[0].clone();
+        crate::shells::open(&mut w.st, &v, String::new());
+        w.st.mode = crate::Mode::Normal;
+        let Some(n) = w.st.shells.active(&id) else {
+            panic!("no shell tab");
+        };
+        assert_eq!(w.st.shells.selected(&id), TermTab::Shell(n));
+        w.pane().term = true;
+        let t = live_of(&w.vm()).cloned().unwrap();
+        assert_eq!(t.ended, None);
+        let tabs: Vec<_> = (t.tabs.iter())
+            .map(|t| {
+                (
+                    t.label.clone(),
+                    t.shown,
+                    t.chord.as_ref().map(KeyChord::label),
+                )
+            })
+            .collect();
+        let alt = |k: &str| Some(format!("Alt+{k}"));
+        assert_eq!(
+            tabs,
+            [
+                ("agent".to_string(), false, alt(&n.to_string())),
+                (format!("shell {n}"), true, None),
+                ("history".to_string(), false, alt("H")),
+            ]
+        );
+        w.st.shells.get_mut(&id, n).unwrap().ended = true;
+        let t = live_of(&w.vm()).cloned().unwrap();
+        assert_eq!(t.ended.as_deref(), Some(TERMINAL_ENDED));
+        // It takes no keys: neither `Alt+Enter` nor a click gives it the keyboard.
+        let gave = {
+            let (views, st) = (w.views.clone(), &mut w.st);
+            let ctx = ReduceCtx {
+                cfg: cfg(),
+                guard: &|_| None,
+                has_decision: &|_| true,
+                view: &|id| views.iter().find(|v| &v.facts.id == id).cloned(),
+                screen: &|_| None,
+                now: NOW,
+            };
+            crate::stage::give_terminal(st, &ctx)
+        };
+        assert!(!gave && matches!(w.st.mode, crate::Mode::Normal));
+    }
+
+    /// I14: the room of the terminal comes from the window and the facts column only.
+    #[test]
+    fn the_terminal_room_follows_the_window_and_the_facts_column() {
+        let (w, h) = term_room(1600.0, 900.0, false);
+        let (wf, hf) = term_room(1600.0, 900.0, true);
+        assert!(wf < w && hf == h, "{wf} {w}");
+        let (rows, cols) = crate::view::grid_of(w, h);
+        assert!(rows >= 30 && cols >= 150, "{rows}x{cols}");
+        assert_eq!(crate::view::grid_of(10.0, 10.0), (8, 20), "clamped");
     }
 }

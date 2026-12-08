@@ -4,7 +4,10 @@ use super::stage::chip_el;
 use crate::{
     KeyChord,
     brief::Load,
-    stage::{AnswerKey, pane::Block},
+    stage::{
+        AnswerKey,
+        pane::{Block, LiveTerm},
+    },
 };
 use dioxus::prelude::*;
 
@@ -18,6 +21,59 @@ fn option_chord(k: Option<AnswerKey>) -> Option<KeyChord> {
 
 fn lines(v: &[String]) -> Element {
     rsx! { for (i , l) in v.iter().enumerate() { div { key: "{i}", class: "stage-line-t", "{l}" } } }
+}
+
+/// The session's terminal in the pane (§8, §8.1): the classic terminal component with the
+/// session's one grid, as the window's loop read it (`StageHandlers::term`: the snapshot
+/// of the session of the pane, the same one classic draws). Only this component reads
+/// the snapshot. A click asks for the keyboard (`Click::Terminal`); the tab row presses
+/// the tab's chord.
+#[component]
+fn StageTerm(t: LiveTerm, onchip: EventHandler<KeyChord>) -> Element {
+    let h = try_use_context::<super::app::StageHandlers>();
+    let html = h.and_then(|h| {
+        let snap = h.term.read();
+        crate::model::snap_for(snap.as_ref(), Some(&t.id)).map(|s| s.html.clone())
+    });
+    rsx! {
+        div { class: "stage-live", role: "group", aria_label: "terminal",
+            div { class: "stage-tabs", role: "tablist",
+                for tab in t.tabs.iter() {
+                    span {
+                        key: "{tab.label}",
+                        class: if tab.shown { "stage-tab on" } else { "stage-tab click" },
+                        role: "tab",
+                        aria_selected: "{tab.shown}",
+                        onclick: {
+                            let ch = tab.chord.clone();
+                            move |_| if let Some(c) = ch.clone() { onchip.call(c) }
+                        },
+                        "{tab.label}"
+                    }
+                }
+            }
+            if let Some(e) = t.ended.as_ref() { div { class: "stage-ended", role: "status", "{e}" } }
+            if let Some(rows) = t.history.as_ref() {
+                div { class: "stage-term flat", role: "log", aria_label: "history",
+                    if rows.is_empty() { div { class: "stage-dim", "No commands yet." } }
+                    for (i , l) in rows.iter().enumerate() { div { key: "{i}", class: "stage-tl", "{l}" } }
+                }
+            } else if let Some(html) = html {
+                super::terminal::Terminal {
+                    html,
+                    focused: t.focused,
+                    onfocus: move |_| if let Some(h) = h { h.click.call(crate::stage::Click::Terminal) },
+                }
+            } else {
+                div {
+                    class: "stage-term flat",
+                    role: "log",
+                    onclick: move |_| if let Some(h) = h { h.click.call(crate::stage::Click::Terminal) },
+                    for (i , l) in t.lines.iter().enumerate() { div { key: "{i}", class: "stage-tl", "{l}" } }
+                }
+            }
+        }
+    }
 }
 
 /// A block of the pane body. `onchip` presses a key (an option, a reason card key); it is
@@ -111,6 +167,7 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
                 for (i , l) in v.iter().enumerate() { div { key: "{i}", class: "stage-tl", "{l}" } }
             }
         },
+        Block::Live(t) => rsx! { StageTerm { t, onchip } },
         Block::Facts { rows, page, pages } => rsx! {
             div { class: "stage-blk", role: "group", aria_label: "facts",
                 for r in rows.iter() {

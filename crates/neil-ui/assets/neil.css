@@ -951,6 +951,11 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-kv { display: flex; flex-direction: row; gap: 10px; height: 24px; align-items: center; font-size: 12px; border-top: 1px solid var(--cv-bd); white-space: nowrap; overflow: hidden; }
 .stage-kv .k { width: 64px; flex: none; color: var(--cv-faint); }
 .stage-term { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; padding: 8px 14px; background: var(--cv-st-term); border: 1px solid var(--cv-bd); border-radius: 6px; overflow: hidden; }
+.stage-term.flat { border: none; border-radius: 0; }
+.stage-live { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--cv-st-term); border: 1px solid var(--cv-bd); border-radius: 6px; overflow: hidden; }
+.stage-tabs { height: 28px; flex: none; display: flex; flex-direction: row; align-items: center; gap: 14px; padding: 0 14px; border-bottom: 1px solid var(--cv-bd); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.stage-tab.on { font-weight: 600; border-bottom: 2px solid var(--cv-acc); }
+.stage-ended { flex: none; padding: 6px 14px; font-size: 12px; background: var(--cv-st-warnbg); border-bottom: 1px solid var(--cv-warnbd); }
 .stage-tl { font-size: 12px; color: var(--cv-term-fg); white-space: pre; overflow: hidden; }
 .stage-tr { display: flex; flex-direction: row; align-items: center; gap: 10px; height: 24px; border-top: 1px solid var(--cv-bd); font-size: 12px; flex: none; white-space: nowrap; overflow: hidden; }
 .stage-path { flex: 1; min-width: 0; overflow: hidden; }

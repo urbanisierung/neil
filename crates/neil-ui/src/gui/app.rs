@@ -171,6 +171,21 @@ pub(super) enum StageIn {
 pub(super) struct StageHandlers {
     pub chip: Callback<KeyChord>,
     pub click: Callback<crate::stage::Click>,
+    /// The terminal snapshot the loop read last, of the session of the pane in focus: the
+    /// one classic draws. The pane's terminal reads it (one grid per session, §8).
+    pub term: Signal<Option<(SessionId, TermSnap)>>,
+}
+
+/// The session whose terminal and detail the window reads: the selection; in the stage
+/// layout the session of the pane in focus.
+fn shown_session(st: &UiState) -> Option<SessionId> {
+    if st.layout != crate::model::LayoutKind::Stage {
+        return st.selected.clone();
+    }
+    match st.stage_vm.pane().map(|p| &p.object) {
+        Some(crate::stage::ObjectRef::Session(id)) => Some(id.clone()),
+        _ => None,
+    }
 }
 
 /// What `Main`'s one command runner reduces: a classic action or a stage event.
@@ -245,9 +260,10 @@ fn stage_feed(
     out
 }
 
-/// The end of a hold (stage-spec §11): the reducer has no timer, so one task sleeps until
-/// `StageVm::hold_until` and sends one `Input::Tick`. It is replaced when the time
-/// changes and cancelled when the hold is gone; nothing polls.
+/// The stage's clock (stage-spec §11, §7.4): the reducer has no timer, so one task sleeps
+/// until `stage::next_clock` (the end of a hold, or an opened item that comes back after
+/// its ten minutes) and sends one `Input::Tick`. It is replaced when the time changes and
+/// cancelled when there is none; nothing polls.
 fn arm_hold(
     ui: Signal<UiState>,
     views: Signal<Vec<SessionView>>,
@@ -255,7 +271,7 @@ fn arm_hold(
     hold: &HoldSlot,
 ) {
     use crate::stage::Arm;
-    let until = ui.peek().stage_vm.hold_until;
+    let until = crate::stage::next_clock(&ui.peek());
     let arm = hold.borrow_mut().0.set(until);
     if arm == Arm::Keep {
         return;
@@ -795,6 +811,10 @@ fn Main() -> Element {
             let mut slash_done: Option<SessionId> = None;
             let (mut toast_seen, mut toast_left) = (None::<crate::Toast>, 0u32);
             let mut sized = HashMap::<(SessionId, u8), (u16, u16)>::new();
+            // Stage layout (I14): the grid an act of the person gave a session, and the
+            // 150 ms between the act and the resize.
+            let mut own_grids = HashMap::<SessionId, (u16, u16)>::new();
+            let mut grid_pace = super::terminal::GridPace::default();
             // The history list read last: its record generation (a new command was stored).
             let mut hist_gen = 0u64;
             let mut events = h.bus.subscribe();
@@ -1322,7 +1342,25 @@ fn Main() -> Element {
                 if ui.peek().rail_px != view::fleet_px(win_h) {
                     ui.write().rail_px = view::fleet_px(win_h);
                 }
-                let sel = ui.peek().selected.clone();
+                let sel = shown_session(&ui.peek());
+                // Stage layout: a session's grid follows its pane only by an act of the
+                // person (`StageVm::grid_ask`, a window resize), 150 ms after the last
+                // one. `own`: classic `None`; stage, the session's grid or none yet.
+                let stage_on = ui.peek().layout == crate::model::LayoutKind::Stage;
+                if stage_on {
+                    let st = ui.peek();
+                    let win = (win_w.round() as u32, win_h.round() as u32);
+                    let ask = st.stage_vm.grid_ask.as_ref();
+                    let now = std::time::Instant::now();
+                    let fit = grid_pace.pass(win, ask, sel.as_ref(), now);
+                    if let Some(id) = fit.filter(|id| Some(id) == sel.as_ref()) {
+                        let facts = st.stage_vm.pane().is_some_and(|p| p.facts);
+                        let (w, h) = crate::stage::pane::term_room(win_w, win_h, facts);
+                        own_grids.insert(id, view::grid_of(w, h));
+                        detail_job.ask();
+                    }
+                }
+                let own = stage_on.then(|| sel.as_ref().and_then(|id| own_grids.get(id).copied()));
                 // Search over the terminal history (B11): off the UI thread, once the query
                 // has been still for a moment, and again only when the output changed; the
                 // first match is jumped to once.
@@ -1549,9 +1587,10 @@ fn Main() -> Element {
                 // are marked on their tab (focus on an ended shell ends).
                 if let Some(id) = &sel {
                     let grid = view::term_grid(win_w, win_h);
+                    let grid = own.unwrap_or(Some(grid)).unwrap_or((0, 0));
                     for s in super::terminal::shells_of(id) {
                         let key = (s.for_id.clone(), s.n);
-                        if sized.get(&key) != Some(&grid) {
+                        if grid.0 > 0 && sized.get(&key) != Some(&grid) {
                             sized.insert(key, grid);
                             s.resize(grid.0, grid.1);
                         }
@@ -1651,7 +1690,8 @@ fn Main() -> Element {
                         // sideways.
                         if let (Some(id), true) = (sel.as_ref(), d.live) {
                             let grid = view::term_grid(win_w, win_h);
-                            if sized.get(&(id.clone(), 0)) != Some(&grid) {
+                            let grid = own.unwrap_or(Some(grid)).unwrap_or((0, 0));
+                            if grid.0 > 0 && sized.get(&(id.clone(), 0)) != Some(&grid) {
                                 sized.insert((id.clone(), 0), grid);
                                 let (o, id) = (h.orch.clone(), id.clone());
                                 h.rt.spawn(async move {
@@ -1814,6 +1854,7 @@ fn Main() -> Element {
                         clock_shown
                             .then(|| clock_at.map(|t| t + CLOCK_EVERY))
                             .flatten(),
+                        grid_pace.due(),
                     ],
                 );
                 let term_shown = sel.is_some();
@@ -2462,6 +2503,7 @@ fn Main() -> Element {
     use_context_provider(|| StageHandlers {
         chip: Callback::new(move |c: KeyChord| stage_in.call(StageIn::Chip(c))),
         click: Callback::new(move |c: crate::stage::Click| stage_in.call(StageIn::Click(c))),
+        term,
     });
 
     // The UI loop sleeps until something happens: any change of the state it reads wakes it
@@ -3040,7 +3082,7 @@ fn Main() -> Element {
     });
 
     let st = ui.read();
-    let sel = st.selected.clone();
+    let sel = shown_session(&st);
     let view = sel
         .as_ref()
         .and_then(|id| views.read().iter().find(|v| &v.facts.id == id).cloned());

@@ -335,6 +335,10 @@ pub(super) fn on_pane(
     };
     if is(&act::FACTS_COLUMN) {
         p.facts = !p.facts;
+    } else if is(&act::TERMINAL_VIEW) {
+        // `t` shows the terminal in the pane, and the blocks again (§8.1). Keys stay
+        // with Neil.
+        p.term = !p.term;
     } else if is(&act::FACTS_PREV) {
         p.facts_page = p.facts_page.saturating_sub(1);
     } else if is(&act::FACTS_NEXT) {
@@ -355,7 +359,13 @@ pub(super) fn on_pane(
     let (Some(kind), Some(id)) = (kind, session) else {
         return vec![];
     };
-    if is(&act::ANSWER_SELECT) {
+    if is(&act::FACTS_COLUMN) && ((ctx.guard)(&id).is_some() || st.shells.has(&id)) {
+        // The pane of a terminal changed its width by the person's key (§8, I14).
+        super::ask_grid(st, &id);
+    } else if is(&act::TYPE_IN_IT) {
+        // `Alt+Enter` gives the keyboard to the session's terminal (§8.1, T4).
+        super::give_terminal(st, ctx);
+    } else if is(&act::ANSWER_SELECT) {
         if !first_key {
             lock(p, k.chord);
         } else if let Some(key) = answer_key(kind, k.chord, &id, ctx) {

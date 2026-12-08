@@ -363,6 +363,10 @@ fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
 /// (a click, a board change, any move the app makes) the line is dropped, in words: what is
 /// typed never goes to a session that is not the one on screen.
 fn drop_stale_line(st: &mut UiState) {
+    // Stage layout: the pane, not the selection, says what is on screen (`stage`).
+    if st.layout == crate::model::LayoutKind::Stage {
+        return;
+    }
     match &st.mode {
         Mode::LineInput { id, .. } if st.selected.as_ref() != Some(id) => {
             st.mode = Mode::Normal;

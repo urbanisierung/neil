@@ -293,6 +293,24 @@ fn main() {
             }
         }
         assert_eq!(stage::scope(&st, &ctx), ask, "a hosted ask is on the stage");
+        // PLAN 7.6: the stage frame (Triage, a hosted ask on the stage, 2000 sessions):
+        // the line and the pane view-model, as the render fn makes them.
+        {
+            let frame = || {
+                let l = stage::line::fit_line(stage::line::line_vm(&st, None, None), 1440.0);
+                let p = stage::pane::screen(&st, &ctx, 1200.0, now);
+                std::hint::black_box((l, p));
+            };
+            assert!(
+                stage::pane::screen(&st, &ctx, 1200.0, now).is_some(),
+                "the pane draws"
+            );
+            checks.push((
+                "frame view-model, stage Triage @2000",
+                median(frame, 50),
+                ms(2),
+            ));
+        }
         let (mut slowest, mut moved) = (Duration::ZERO, false);
         for k in [
             "y", "esc", "down", "n", "left", "s", "esc", "?", "esc", "enter",

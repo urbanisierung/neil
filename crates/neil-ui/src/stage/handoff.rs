@@ -164,6 +164,12 @@ pub(super) fn forget(st: &mut UiState, id: &SessionId) {
     s.moved.remove(id);
 }
 
+/// The next time (unix s) an opened item comes back by the clock (§7.4): the oldest entry
+/// of `opened` plus [`OPENED_SECS`]. [`settle`] at that time takes it out of `opened`.
+pub fn next_return(st: &UiState) -> Option<i64> {
+    (st.stage.opened.values().min()).map(|at| at.saturating_add(OPENED_SECS))
+}
+
 /// Where the entries of `opened` and `returned` stand at `now` (unix s), by what the last
 /// board read said (module doc). `view` is asked only for a session the rail has no fact
 /// of. Returns whether an item came back into the queue: the cached queue is then out of

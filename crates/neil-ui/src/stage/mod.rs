@@ -289,6 +289,9 @@ pub struct Pane {
     pub evidence_page: usize,
     /// The shell tab of a hosted session.
     pub tab: TermTab,
+    /// The session's terminal is shown in the pane (`t`, §8.1): on in Focus, off in
+    /// Triage until `t` or until the terminal gets the keyboard. It gives no keyboard.
+    pub term: bool,
     /// Opened from terminal focus by `Ctrl+Shift+L` (§8.3).
     pub visit: bool,
     /// The handled state (§6.5 rule 3): the act that `Esc` came back to. Answer keys are
@@ -307,6 +310,7 @@ impl Pane {
             facts_page: 0,
             evidence_page: 0,
             tab: TermTab::Agent,
+            term: kind == StageKind::Focus,
             visit: false,
             handled: None,
             input: PaneInput::default(),
@@ -516,6 +520,11 @@ pub struct StageVm {
     pub drafts: Vec<(Dialog, LineEdit)>,
     /// `ui.last_stage` as the prefs loaded it (§2.2): what [`start`] restores, once.
     pub last_stage: Option<LastStage>,
+    /// I14 (§8): the session an act of the person last gave its grid to, and a count of
+    /// those acts ([`ask_grid`]: terminal focus, the facts column). The window sizes that
+    /// session's one grid when the count changes, 150 ms later (§11), and at no other
+    /// time but a window resize. No app event writes it.
+    pub grid_ask: Option<(SessionId, u32)>,
 }
 
 impl StageVm {
@@ -704,9 +713,15 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
             note_event(st, PrevEvent::NonText);
             vec![]
         }
-        // Task 7.4 gives the keyboard to the terminal (T4); for T3 it is a click (F4).
-        // `DotRow`: the row was chosen above.
-        Input::Click(Click::Terminal | Click::DotRow(_)) => {
+        // A click in the terminal gives it the keyboard (§8.1, T4); for T3 it is a click
+        // (F4).
+        Input::Click(Click::Terminal) => {
+            give_terminal(st, ctx);
+            note_event(st, PrevEvent::NonText);
+            vec![]
+        }
+        // The row was chosen above.
+        Input::Click(Click::DotRow(_)) => {
             note_event(st, PrevEvent::NonText);
             vec![]
         }
@@ -876,11 +891,70 @@ fn restore(st: &mut UiState, snap: StageSnapshot, ctx: &ReduceCtx) {
     vm.focus = snap.focus;
     if snap.term_focus
         && let Some(ObjectRef::Session(id)) = vm.pane().map(|p| p.object.clone())
-        && ((ctx.guard)(&id).is_some() || st.shells.has(&id))
+        && takes_keys(st, &id, ctx)
     {
+        ask_grid(st, &id);
         st.mode = Mode::Terminal { id };
         st.term_back = 0;
     }
+}
+
+/// The terminal the pane of `id` shows takes keys (§8.1): the agent's runs here, or the
+/// shell of the tab has not ended. The history tab is a list; a terminal that ended
+/// "takes no keys".
+pub fn takes_keys(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> bool {
+    let live = |t: Option<&crate::shells::ShellTab>| t.is_some_and(|t| !t.ended);
+    match st.shells.selected(id) {
+        TermTab::History => false,
+        TermTab::Shell(n) => live(st.shells.get(id, n)),
+        // A session with no agent terminal here shows its first shell.
+        TermTab::Agent => (ctx.guard)(id).is_some() || live(st.shells.tabs(id).first()),
+    }
+}
+
+/// §8.1, T4: the keyboard goes to the terminal of the hosted session in the pane in
+/// focus, and the pane shows it. Called for `Alt+Enter` and a click in the terminal only
+/// (I11); a watched session has no terminal here, and a pane with an open field, confirm
+/// or lock keeps its keys. Returns whether the terminal got the keyboard.
+pub(crate) fn give_terminal(st: &mut UiState, ctx: &ReduceCtx) -> bool {
+    let Some(p) = st.stage_vm.pane() else {
+        return false;
+    };
+    let ObjectRef::Session(id) = &p.object else {
+        return false;
+    };
+    let i = &p.input;
+    if i.locked.is_some() || i.confirm.is_some() || i.field.is_some() {
+        return false;
+    }
+    let id = id.clone();
+    let hosted = (ctx.view)(&id).is_some_and(|v| reach::reach(&v, false).hosted());
+    if !hosted || !takes_keys(st, &id, ctx) {
+        return false;
+    }
+    if let Some(p) = st.stage_vm.pane_mut() {
+        p.term = true;
+    }
+    ask_grid(st, &id);
+    st.mode = Mode::Terminal { id };
+    st.term_back = 0;
+    true
+}
+
+/// I14 (§8): an act of the person gives the session its grid: terminal focus and the
+/// facts column (a split comes with the panes, a window resize is the window's). Never
+/// called for an app event.
+pub(crate) fn ask_grid(st: &mut UiState, id: &SessionId) {
+    let n = st.stage_vm.grid_ask.as_ref().map_or(0, |a| a.1);
+    st.stage_vm.grid_ask = Some((id.clone(), n.wrapping_add(1)));
+}
+
+/// The next time of the reducer's clock (ms) at which the clock alone changes the stage:
+/// the end of a hold (§11) or an opened item that comes back (§7.4). The app sleeps once
+/// until then and sends one [`Input::Tick`] ([`HoldTimer`]); nothing polls.
+pub fn next_clock(st: &UiState) -> Option<i64> {
+    let back = handoff::next_return(st).map(|t| t.saturating_mul(1000));
+    [st.stage_vm.hold_until, back].into_iter().flatten().min()
 }
 
 /// The rows of the `.` list of the object in focus (§12.3), in the order drawn: every key
