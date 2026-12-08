@@ -573,6 +573,79 @@ fn terminal_scope_reserves_exactly_seven_chords() {
     }
 }
 
+/// §12.2 with §13 (K2, K3, K6): `Ctrl+Shift+L` and `Ctrl+Shift+N` are read as the same
+/// chord on every platform, whatever the layout types on the key (upper case with
+/// `Shift`, lower case with Caps Lock, a letter that is not ASCII), and the terminal scope
+/// resolves it to look and not now. Without `Shift` the key is the terminal's (`Ctrl+L`,
+/// `Ctrl+N`); with `Alt` too it is no chord of Neil's.
+#[test]
+fn terminal_look_and_not_now_are_read_on_every_platform() {
+    let held = |ctrl, shift, alt| KeyMods {
+        ctrl,
+        shift,
+        alt,
+        ..KeyMods::default()
+    };
+    let rows = [
+        ("KeyL", ["L", "l", "Д"], "ctrl+shift+l", "look"),
+        ("KeyN", ["N", "n", "Т"], "ctrl+shift+n", "not_now"),
+    ];
+    for p in PLATFORMS {
+        for (phys, typed, want, action) in rows {
+            for t in typed {
+                let ev =
+                    |m| chord_from_event(LogicalKey::Character(t), phys, m, p, &Scope::Terminal);
+                let what = format!("{p:?} {t} on {phys}");
+                let ChordOutcome::Chord(c) = ev(held(true, true, false)) else {
+                    panic!("{what}: Ctrl+Shift is no chord in terminal focus");
+                };
+                assert_eq!(c, k(want), "{what}");
+                assert_eq!(name(Scope::Terminal.resolve(&c)), action, "{what}");
+                // A missed Shift: the terminal's key.
+                let ChordOutcome::Chord(c) = ev(held(true, false, false)) else {
+                    panic!("{what}: Ctrl is no chord in terminal focus");
+                };
+                assert!(!c.shift && !Scope::Terminal.reserves(&c), "{what}: {c:?}");
+                // No modifier: text for the terminal.
+                assert!(
+                    matches!(ev(held(false, false, false)), ChordOutcome::Text(_)),
+                    "{what}"
+                );
+                // Ctrl+Alt is never a chord (registry test 10).
+                assert_eq!(ev(held(true, true, true)), ChordOutcome::Nothing, "{what}");
+            }
+        }
+    }
+    // macOS: `Cmd+Shift+L` and `Cmd+Shift+N` are not aliases (only `Cmd+C`, `Cmd+V` and
+    // `Cmd+Enter` are, §12.2).
+    let cmd = KeyMods {
+        meta: true,
+        shift: true,
+        ..KeyMods::default()
+    };
+    for (key, phys) in [("L", "KeyL"), ("N", "KeyN")] {
+        let o = chord_from_event(
+            LogicalKey::Character(key),
+            phys,
+            cmd,
+            Platform::MacOs,
+            &Scope::Terminal,
+        );
+        assert_eq!(o, ChordOutcome::Nothing, "Cmd+Shift+{key}");
+    }
+    // The action of each of the six chords that act, by name.
+    for (c, action) in [
+        ("ctrl+shift+t", "leave_terminal"),
+        ("ctrl+shift+space", "menu"),
+        ("ctrl+shift+l", "look"),
+        ("ctrl+shift+n", "not_now"),
+        ("ctrl+shift+c", "copy"),
+        ("ctrl+shift+v", "paste"),
+    ] {
+        assert_eq!(name(Scope::Terminal.resolve(&k(c))), action, "{c}");
+    }
+}
+
 #[test]
 fn terminal_scope_on_macos_reads_cmd_c_v_enter() {
     let cmd = KeyMods {

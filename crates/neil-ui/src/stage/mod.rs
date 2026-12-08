@@ -89,6 +89,8 @@ pub mod repeat;
 pub mod strip;
 pub mod title_key;
 pub mod verdict;
+/// Visits (PLAN tasks 12.4, 12.5; §8.3): where `Ctrl+Shift+L` arrives.
+mod visit;
 /// The watch pane: Focus on a watched session (PLAN task 8.6; §7.3): strip, state block, the
 /// side column with State today and the ways to the page where it can be driven.
 pub mod watch_pane;
@@ -1496,6 +1498,9 @@ fn act_on(
     } else if *action == act::LEAVE_TERMINAL {
         // §12.2: `Ctrl+Shift+T` gives the keyboard back to Neil. The pane stays.
         leave_terminal(st);
+    } else if let Some(item) = strip::look(st, action, k.now_ms) {
+        // §12.2: `Ctrl+Shift+L` looks at the strip's item (a visit, §8.3).
+        visit::look(st, &item, ctx, k.now_ms);
     } else if strip::key(st, action, k.now_ms) {
         // §12.2: `Ctrl+Shift+N` puts the strip's item off; both chords drop in the hold.
     } else if panes::key(st, action, ctx) {

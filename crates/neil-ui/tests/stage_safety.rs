@@ -10394,6 +10394,71 @@ fn the_strip_draws_no_chip_that_goes_to_the_pty() {
     assert!(neil_chips > 0, "no strip drew a chip with the keys at Neil");
 }
 
+/// §12.2 (PLAN task 12.4): `Ctrl+Shift+L` and `Ctrl+Shift+N` pressed in terminal focus are
+/// Neil's before the key is encoded, in the agent tab and in a shell tab: nothing is
+/// written to the PTY, the reducer gets the chord, and the terminal keeps the keyboard.
+/// With no item named and none put off both do nothing. `Ctrl+Shift+N` puts the strip's
+/// item off; a look puts nothing off and renames nothing. A missed `Shift` (`Ctrl+L`,
+/// `Ctrl+N`) is the terminal's key.
+///
+/// What a look opens is the visit of task 12.5 ([`strip_rename_holds_look_too`]).
+#[test]
+fn look_and_not_now_in_terminal_focus_reach_the_reducer_not_the_pty() {
+    let a = answer::ask_key(&fid(ASK_YES_NO));
+    let b = answer::ask_key(&fid(ASK_NUMBERED));
+    for chord in ["Ctrl+Shift+L", "Ctrl+Shift+N"] {
+        assert_eq!(stage_route(&kchord(chord)), StageRoute::Neil, "{chord}");
+        // Nothing waits: the chord does nothing, a repeat event too.
+        let (mut h, _) = strip_stage(true);
+        let before = stage_shown(&h);
+        h.press(chord);
+        h.feed(&[repeat(chord)]);
+        assert!(
+            h.pty.is_empty() && h.cmds.is_empty(),
+            "{chord}: {:?}",
+            h.cmds
+        );
+        assert_eq!(stage_shown(&h), before, "{chord}");
+        assert!(h.fx.state.stage.put_off.is_empty(), "{chord}");
+        assert_eq!(h.term_focus(), Some(&fid(MOVING)), "{chord}");
+        // In a shell tab the chord is Neil's too.
+        for shell in [false, true] {
+            let mut h = in_terminal(shell);
+            h.press(chord);
+            assert!(h.pty.is_empty(), "shell {shell}: {chord} was written");
+            assert_eq!(h.kscope(), KScope::Terminal, "shell {shell}: {chord}");
+        }
+    }
+    // Two asks wait. A look: nothing is put off, the strip names the same item.
+    let mut h = strip_two_asks(true);
+    h.press("Ctrl+Shift+L");
+    assert!(h.pty.is_empty() && h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(strip_named(&h), Some(a.clone()));
+    assert!(h.fx.state.stage.put_off.is_empty());
+    // Not now: the item is put off and the strip names the next arrival.
+    let mut h = strip_two_asks(true);
+    h.press("Ctrl+Shift+N");
+    assert!(h.pty.is_empty() && h.cmds.is_empty(), "{:?}", h.cmds);
+    assert_eq!(h.fx.state.stage.put_off, std::slice::from_ref(&a));
+    assert_eq!(strip_named(&h), Some(b));
+    assert_eq!(h.term_focus(), Some(&fid(MOVING)));
+    // A missed Shift is written, and Neil does nothing with it.
+    for (missed, byte) in [("Ctrl+L", 0x0c), ("Ctrl+N", 0x0e)] {
+        let mut h = strip_two_asks(true);
+        h.press(missed);
+        assert_eq!(h.pty.len(), 1, "{missed}: {:?}", h.pty);
+        assert_eq!(strip_named(&h), Some(a.clone()), "{missed}");
+        assert!(h.fx.state.stage.put_off.is_empty(), "{missed}");
+        let c = kchord(missed);
+        let m = neil_ui::termkeys::Mods {
+            ctrl: true,
+            ..Default::default()
+        };
+        let sent = neil_ui::termkeys::encode_key(&c.key, None, m, Default::default(), true);
+        assert_eq!(sent, Some(vec![byte]), "{missed}");
+    }
+}
+
 /// The same for the strip of a hosted pane (§8.2, the column "Chips, terminal focus"), in
 /// every state the harness reaches: idle, a new ask, a second one behind it, `changed`,
 /// put off, and the commit-chord notice. A new ask draws exactly `Ctrl+Shift+L look` and

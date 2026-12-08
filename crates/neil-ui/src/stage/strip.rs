@@ -235,12 +235,25 @@ fn put_off(st: &UiState) -> impl Iterator<Item = &QueueItem> {
     (st.stage.put_off.iter()).filter_map(|k| items.iter().find(|i| &i.key == k))
 }
 
+/// `Ctrl+Shift+L` (§12.2): the item a look opens. It is the item the strip names, else
+/// the put-off item the strip shows. `None` for every other action, while the strip's
+/// chords are held, and when the strip names no item and none is put off (the chord does
+/// nothing then).
+pub(super) fn look(st: &UiState, action: &StageAction, now_ms: i64) -> Option<ItemKey> {
+    if *action != act::LOOK || chords_held(st, now_ms) {
+        return None;
+    }
+    let named = st.stage_vm.strip.named.clone();
+    named.or_else(|| put_off(st).next().map(|i| i.key.clone()))
+}
+
 /// `Ctrl+Shift+N` (§12.2): the item the strip names is put off, at once, and the strip
 /// names the next arrival (no rename: it is the person's act). With nothing named the
 /// put-off item the strip shows goes behind the other put-off ones. Dropped while the
 /// strip's chords are held. Returns whether the action was the strip's.
 ///
-/// `Ctrl+Shift+L` is the visits' (task 12.5); here it is only dropped in the hold.
+/// `Ctrl+Shift+L` is the visits' ([`look`], `super::visit`); here it is only consumed: in
+/// the hold, and when there is no item to look at.
 pub(super) fn key(st: &mut UiState, action: &StageAction, now_ms: i64) -> bool {
     if *action != act::NOT_NOW && *action != act::LOOK {
         return false;
@@ -942,6 +955,43 @@ mod tests {
         sync(&mut st, 2);
         assert!(st.stage.put_off.is_empty());
         assert_eq!(draw(&st, Scope::Terminal, 1440.0).chips, []);
+    }
+
+    /// §12.2: `Ctrl+Shift+L` looks at the item the strip names, else at the put-off item
+    /// it shows; with neither, and in the hold, there is nothing to look at. The chord is
+    /// the strip's in every case (it never falls through to the pane's keys).
+    #[test]
+    fn look_is_for_the_item_named_else_the_put_off_one_shown() {
+        let (a, b) = (
+            ItemKey::new(ItemKind::Ask, "a"),
+            ItemKey::new(ItemKind::Ask, "b"),
+        );
+        let mut st = world(vec![]);
+        assert_eq!(look(&st, &act::LOOK, 0), None, "nothing waits");
+        assert!(key(&mut st, &act::LOOK, 0));
+        let mut st = world(vec![
+            item(ItemKind::Ask, "a", "First", 240),
+            item(ItemKind::Ask, "b", "Second", 120),
+        ]);
+        assert_eq!(look(&st, &act::LOOK, 0), Some(a.clone()));
+        assert_eq!(look(&st, &act::NOT_NOW, 0), None, "not the look chord");
+        assert_eq!(look(&st, &act::MENU, 0), None);
+        // A look puts nothing off and renames nothing.
+        assert_eq!(st.stage_vm.strip.named, Some(a.clone()));
+        assert!(st.stage.put_off.is_empty());
+        key(&mut st, &act::NOT_NOW, 0);
+        assert_eq!(look(&st, &act::LOOK, 0), Some(b.clone()));
+        key(&mut st, &act::NOT_NOW, 0);
+        assert_eq!(st.stage_vm.strip.named, None);
+        assert_eq!(look(&st, &act::LOOK, 0), Some(a), "the put-off item shown");
+        key(&mut st, &act::NOT_NOW, 0);
+        assert_eq!(look(&st, &act::LOOK, 0), Some(b), "the next one shown");
+        // In the hold after a rename the chord is dropped.
+        st.stage_vm.strip.held_until = Some(800);
+        assert!(chords_held(&st, 799));
+        assert_eq!(look(&st, &act::LOOK, 799), None);
+        assert!(key(&mut st, &act::LOOK, 799));
+        assert!(look(&st, &act::LOOK, 800).is_some());
     }
 
     #[test]
