@@ -537,11 +537,13 @@ pub fn archived_on_cloud(v: &SessionView, events: &[Event]) -> Archived {
 /// clock.
 pub fn session_rows(st: &UiState, v: &SessionView, src: &PaneSrc) -> Vec<ActivityRow> {
     let events = src.detail.map_or(&[][..], |d| &d.events);
+    // A session that runs here is no cloud session: no cloud look is said of it (313).
+    let local = v.location == neil_core::local::Location::Local;
     rows(&ActivitySrc {
         events,
         commits: src.lists.map_or(&[][..], |l| &l.commits),
         state: &v.facts.state,
-        cloud_checked: st.source_as_of.cloud,
+        cloud_checked: st.source_as_of.cloud.filter(|_| !local),
         hand_off: hand_off(st, &v.facts.id),
         first_seen: session_first_seen(st, v, events),
         now: st.stage_clock,
@@ -766,6 +768,57 @@ mod tests {
         assert_eq!(archived_on_cloud(&open, &[]), Archived::No);
         let hosted = view("needs_me", Location::Local, true);
         assert_eq!(archived_on_cloud(&hosted, &[]), Archived::No);
+    }
+
+    /// 313 (r4): a session that runs here shows what Neil read on its terminal, without
+    /// the text of the question or the answer, and no cloud look.
+    #[test]
+    fn a_local_session_has_its_terminal_rows_and_no_cloud_look() {
+        let mut v = view("stalled", Location::Local, false);
+        v.cloud_session_id = None;
+        let mut st = UiState::default();
+        st.stage_clock = NOW;
+        st.source_as_of.cloud = Some(NOW - 5);
+        let e = |kind: &str, at: i64, data: serde_json::Value| Event {
+            data,
+            ..ev(kind, at)
+        };
+        let d = SessionDetail {
+            events: vec![
+                e("session.spawned", NOW - 900, serde_json::json!({})),
+                e(
+                    "vt.decision",
+                    NOW - 800,
+                    serde_json::json!({"line": "Secret q? (y/n)"}),
+                ),
+                e(
+                    "user.answered",
+                    NOW - 790,
+                    serde_json::json!({"via": "Remote", "answer": "Yes"}),
+                ),
+                e("vt.context_high", NOW - 500, serde_json::json!({"pct": 84})),
+                e("vt.stall", NOW - 400, serde_json::json!({"secs": 60})),
+            ],
+            ..Default::default()
+        };
+        let src = PaneSrc {
+            detail: Some(&d),
+            lists: None,
+            snaps: None,
+        };
+        let got: Vec<String> = (session_rows(&st, &v, &src).into_iter())
+            .map(|r| r.text)
+            .collect();
+        assert_eq!(
+            got,
+            [
+                "output stopped",
+                "context 84 % used",
+                "answered from remote",
+                "asked a question in its terminal",
+                "started from Neil"
+            ]
+        );
     }
 
     #[test]

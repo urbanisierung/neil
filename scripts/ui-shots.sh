@@ -478,7 +478,7 @@ stop
 # 63 (1024). 313, 316, 317, 315 and 348, 349 run at 1440x900 (demo fleet of the seeds).
 launch demo; fit "$W" "$H"; sleep 2.0
 park
-key alt+s; sleep 0.8; key j; sleep 0.4   # the peek follows after 120 ms
+key alt+s; sleep 0.8; key j; sleep 2.0   # the peek follows after 120 ms; its detail read lands after it
 shot 313-stage-lens-sessions     # Needs you open, one title row open, hosted peek (§9.1, §9.3)
 key space; key shift+Down; key shift+Down; sleep 0.6
 shot 316-stage-lens-marks        # three marked rows; the action row says extend and `.` for 3
