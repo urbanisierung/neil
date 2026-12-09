@@ -1,20 +1,12 @@
 use super::{
-    CSS,
-    fleet::Fleet,
-    handle,
-    info::InfoPane,
-    inspector::InspectorPane,
-    terminal::Terminal,
-    triage::{EndedPane, InboxOverlay},
-    widgets::{
-        AnuCompose, ConfirmDialog, DecisionCard, Dot, Empty, Hints, Notices, Palette, PillView,
-        WfLog,
-    },
+    CSS, handle,
+    triage::InboxOverlay,
+    widgets::{AnuCompose, ConfirmDialog, Notices, Palette, WfLog},
 };
 use crate::registry::ViewId;
 use crate::{
-    Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, header,
-    reduce, set_board, view,
+    Action, Cmd, KeyChord, Keymap, Mode, ReduceCtx, SessionDetail, TermSnap, UiState, reduce,
+    set_board, view,
 };
 use dioxus::prelude::*;
 use dioxus_native::winit::{
@@ -193,12 +185,8 @@ pub(super) struct StageHandlers {
     pub snaps: Signal<crate::stage::snapshots::Snaps>,
 }
 
-/// The session whose terminal and detail the window reads: the selection; in the stage
-/// layout the session of the pane in focus.
+/// The session whose terminal and detail the window reads: the session of the pane in focus.
 fn shown_session(st: &UiState) -> Option<SessionId> {
-    if st.layout != crate::model::LayoutKind::Stage {
-        return st.selected.clone();
-    }
     match st.stage_vm.stage_pane().map(|p| &p.object) {
         Some(crate::stage::ObjectRef::Session(id)) => Some(id.clone()),
         _ => None,
@@ -620,12 +608,8 @@ fn detail_pass(
     let hook = hook?;
     let target_of = |id: &SessionId, d: &SessionDetail| {
         let v = views.iter().find(|v| &v.facts.id == id)?;
-        // The stage pane of a hosted cloud session shows Changed too (§6.1): the lists
-        // are read for it as for a brief; the classic layout reads them for a brief only.
-        (crate::brief::applies(v, d.live, false) || st.layout == crate::model::LayoutKind::Stage)
-            .then(|| crate::brief::detail_target(v, d))
-            .flatten()
-            .map(|t| (v.last_change, t))
+        // The stage pane of a hosted cloud session shows Changed too (§6.1).
+        crate::brief::detail_target(v, d).map(|t| (v.last_change, t))
     };
     let start = |req: neil_core::detail::Request, t: crate::brief::DetailTarget| {
         let (f, tx) = (hook.clone(), tx.clone());
@@ -682,9 +666,6 @@ struct LensSrc {
 /// The session of the selected row of the lens in focus: the one whose peek is shown.
 fn lens_session(st: &UiState) -> Option<SessionId> {
     use crate::stage::{ObjectRef, lens};
-    if st.layout != crate::model::LayoutKind::Stage {
-        return None;
-    }
     let l = lens::lens_in_focus(st)?;
     match lens::selected(st, l)? {
         lens::RowId::Object(ObjectRef::Session(id)) => Some(id),
@@ -821,7 +802,6 @@ impl LensPeekLoader {
 fn waits_of(
     waiting: &[SessionId],
     events: &HashMap<SessionId, Vec<neil_core::Event>>,
-    stage: bool,
     perms: &mut std::collections::BTreeSet<SessionId>,
 ) -> std::collections::BTreeMap<SessionId, i64> {
     waiting
@@ -831,7 +811,7 @@ fn waits_of(
             if crate::needs::is_permission(events) {
                 perms.insert(id.clone());
             }
-            let t = crate::inbox::wait_since(events, stage)?;
+            let t = crate::inbox::wait_since(events, true)?;
             Some((id.clone(), t))
         })
         .collect()
@@ -863,15 +843,14 @@ fn read_board(
     // Since when each waits, and which wait for a permission (round 3 §3.3 bucket table).
     let mut perms = std::collections::BTreeSet::new();
     // The stage's wait of a watched ask counts from Neil's own status event (§3).
-    let stage = narrow.layout == crate::model::LayoutKind::Stage;
     // A watched ask is not on the board's needs-you list (no terminal prompt): the stage
     // adds the cloud sessions that wait.
     let watched_asks = (v.iter())
-        .filter(|s| stage && !s.archived && s.facts.state == "cloud_waiting")
+        .filter(|s| !s.archived && s.facts.state == "cloud_waiting")
         .map(|s| &s.facts.id);
     // One batched read for all of them (improve 11.3), not a query per waiting session.
     let waiting: Vec<SessionId> = board.needs_me.iter().chain(watched_asks).cloned().collect();
-    let waits = waits_of(&waiting, &(h.events)(&waiting), stage, &mut perms);
+    let waits = waits_of(&waiting, &(h.events)(&waiting), &mut perms);
     // Search text (last screen line of live sessions) and the 24 h usage counts.
     let search_idx = crate::rail_search::index(&v, &board, |id| {
         h.orch
@@ -990,7 +969,6 @@ fn Main() -> Element {
             crate::perf::set_enabled(true);
         }
         let mut st = UiState {
-            layout: crate::model::layout_of(&h.cfg),
             profiles: crate::profiles::tags(&h.cfg),
             profile: h.orch.active_profile(),
             profile_pinned: neil_core::config::instance().is_some(),
@@ -1006,23 +984,18 @@ fn Main() -> Element {
             let earlier = crate::prefs::path(dir).exists();
             crate::prefs::load(dir).apply(&mut st);
             st.stage_vm.intro &= earlier;
-            // `ui.handled` and `ui.last_stage`: the stage layout only.
-            if st.layout == crate::model::LayoutKind::Stage {
-                crate::prefs::load_stage(dir).apply(&mut st);
-            }
+            // `ui.handled` and `ui.last_stage`.
+            crate::prefs::load_stage(dir).apply(&mut st);
             st.recent_repos = crate::recents::load(dir);
         }
         // Setup info and safe mode (onboarding), when the shell supplies them.
         super::setup::initial(&mut st);
         super::integrations::initial(&mut st);
         super::cloud_guide::initial(&mut st);
-        // The view shown last; first run and safe mode open Settings.
-        st.view = crate::views::start_view_for(
-            st.layout,
-            super::hub().and_then(|x| x.last_view.as_deref()),
-            super::setup::status_now().defaults,
-            st.safe_mode.is_some(),
-        );
+        // `global.layout = "classic"` (or `NEIL_LAYOUT=classic`) opens Stage: one notice.
+        if crate::model::classic_asked(&h.cfg) {
+            st.toast = Some(crate::Toast::warn(crate::model::CLASSIC_GONE));
+        }
         st
     });
     // The text fields find the state through the context (click to place the caret).
@@ -1084,8 +1057,7 @@ fn Main() -> Element {
     });
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
-    // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
-    let mut insp_px = use_signal(|| view::inspector_px(crate::Layout::WINDOW.1 as f32));
+    // Footer width in logical px at 100 % zoom (`zoom::logical`).
     let mut foot_w = use_signal(|| crate::Layout::WINDOW.0 as f32);
     // Bumped by the UI when the board should be re-read at once (filter toggles).
     let mut kick = use_signal(|| 0u32);
@@ -1229,8 +1201,7 @@ fn Main() -> Element {
                 // Ticks every 10 s while the window is shown (and the stage layout is on), once
                 // on show; stops while hidden. Written only when the value changed.
                 {
-                    let shown = neil_core::activity::get().visible
-                        && ui.peek().layout == crate::model::LayoutKind::Stage;
+                    let shown = neil_core::activity::get().visible;
                     let due = clock_at.is_none_or(|t| tick_at.duration_since(t) >= CLOCK_EVERY);
                     if shown && (due || !clock_shown) {
                         clock_at = Some(tick_at);
@@ -1274,7 +1245,6 @@ fn Main() -> Element {
                 if super::cfg_applied() != applied_seen {
                     applied_seen = super::cfg_applied();
                     let mut st = ui.write();
-                    st.layout = crate::model::layout_of(&h.cfg);
                     st.stage.set_limits(&h.cfg.ui);
                     st.profiles = crate::profiles::tags(&h.cfg);
                     st.profile = h.orch.active_profile();
@@ -1330,12 +1300,9 @@ fn Main() -> Element {
                             }
                         });
                     }
-                    // `ui.handled` and `ui.last_stage` (stage layout only): the same way,
-                    // on a change, so the file holds the last stage when Neil exits.
-                    let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
-                    let now = stage
-                        .then(|| crate::prefs::stage_changed(&mut stage_saved, &ui.peek()))
-                        .flatten();
+                    // `ui.handled` and `ui.last_stage`: the same way, on a change, so the
+                    // file holds the last stage when Neil exits.
+                    let now = crate::prefs::stage_changed(&mut stage_saved, &ui.peek());
                     if let Some(now) = now {
                         let dir = dir.to_path_buf();
                         h.rt.spawn_blocking(move || {
@@ -1444,10 +1411,8 @@ fn Main() -> Element {
                         safe_open.set(false);
                     }
                     ui.write().safe_mode = sm;
-                    // Stage layout: safe mode is a Neil item; the board read feeds it.
-                    if ui.peek().layout == crate::model::LayoutKind::Stage {
-                        neil_core::activity::data_changed();
-                    }
+                    // Safe mode is a Neil item; the board read feeds it.
+                    neil_core::activity::data_changed();
                     cfg_status.set(now);
                     // The file changed: the setup status follows.
                     sh.refresh();
@@ -1461,14 +1426,10 @@ fn Main() -> Element {
                 // takes it as a deep link to the session; classic opens the inbox, as above.
                 if let Some(id) = neil_core::notify_rt::take_session_request() {
                     win.focus_window();
-                    if ui.peek().layout == crate::model::LayoutKind::Stage {
-                        links.push(neil_core::deeplink::Link {
-                            instance: None,
-                            target: neil_core::deeplink::Target::Session(id),
-                        });
-                    } else {
-                        boot_inbox.set(true);
-                    }
+                    links.push(neil_core::deeplink::Link {
+                        instance: None,
+                        target: neil_core::deeplink::Target::Session(id),
+                    });
                 }
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
                 let mut dirty = tick == 0 || std::mem::take(&mut woke);
@@ -1542,7 +1503,7 @@ fn Main() -> Element {
                 // Stage layout: the digest counts the notifications shown while the window
                 // was away, and marks them seen after 1.5 s in focus (§11). Written only
                 // when the count changes.
-                let digest_left = if ui.peek().layout == crate::model::LayoutKind::Stage {
+                let digest_left = {
                     let ms = u64::try_from(seen_t0.elapsed().as_millis()).unwrap_or(u64::MAX);
                     let (focused, missed) = (
                         neil_core::notify_rt::focused(),
@@ -1556,8 +1517,6 @@ fn Main() -> Element {
                         ui.write().stage.missed = n;
                     }
                     digest_clock.left_ms(ms)
-                } else {
-                    0
                 };
                 // The board read (B4): off the UI thread; signals change only on real diffs.
                 // The 24 h token window moves on the hour.
@@ -1579,8 +1538,6 @@ fn Main() -> Element {
                             profile: st.profile.clone(),
                             profile_only: st.profile_only,
                             seen_mem: st.seen_mem.clone(),
-                            // The stage adds the waits of its watched asks (§3).
-                            layout: st.layout,
                             ..UiState::default()
                         };
                         (n, st.filter)
@@ -1686,7 +1643,7 @@ fn Main() -> Element {
                     // The queue (stage-spec §3): recomputed here, on the board read, never per
                     // frame; written only when its value changed. After `rail` and
                     // `attach_unavailable` of the same read.
-                    if ui.peek().layout == crate::model::LayoutKind::Stage {
+                    {
                         // The demo's first state of the stage, once, with the first board
                         // read: before it, the reducer forgets a hand-off of a session it
                         // has no view of (`handoff::settle`).
@@ -1762,8 +1719,7 @@ fn Main() -> Element {
                     // Only when it can change something: an event is a write.
                     let start = {
                         let st = ui.peek();
-                        st.layout == crate::model::LayoutKind::Stage
-                            && st.stage_vm.panes.is_empty()
+                        st.stage_vm.panes.is_empty()
                             && (!st.stage.queue.items.is_empty()
                                 || st.stage_vm.last_stage.is_some()
                                 || !st.stage.clear_seen)
@@ -1806,9 +1762,6 @@ fn Main() -> Element {
                 if *foot_w.peek() != win_w.round() {
                     foot_w.set(win_w.round());
                 }
-                if *insp_px.peek() != view::inspector_px(win_h) {
-                    insp_px.set(view::inspector_px(win_h));
-                }
                 if *fit.peek() != view::fit(win_w) {
                     fit.set(view::fit(win_w));
                 }
@@ -1819,11 +1772,10 @@ fn Main() -> Element {
                     ui.write().rail_px = view::fleet_px(win_h);
                 }
                 let sel = shown_session(&ui.peek());
-                // Stage layout: a session's grid follows its pane only by an act of the
-                // person (`StageVm::grid_ask`, a window resize), 150 ms after the last
-                // one. `own`: classic `None`; stage, the session's grid or none yet.
-                let stage_on = ui.peek().layout == crate::model::LayoutKind::Stage;
-                if stage_on {
+                // A session's grid follows its pane only by an act of the person
+                // (`StageVm::grid_ask`, a window resize), 150 ms after the last one. `own`:
+                // the session's grid, or none yet.
+                {
                     let st = ui.peek();
                     let win = (win_w.round() as u32, win_h.round() as u32);
                     let ask = st.stage_vm.grid_ask.as_ref();
@@ -1835,7 +1787,7 @@ fn Main() -> Element {
                         detail_job.ask();
                     }
                 }
-                let own = stage_on.then(|| sel.as_ref().and_then(|id| own_grids.get(id).copied()));
+                let own = sel.as_ref().and_then(|id| own_grids.get(id).copied());
                 // Search over the terminal history (B11): off the UI thread, once the query
                 // has been still for a moment, and again only when the output changed; the
                 // first match is jumped to once.
@@ -1950,8 +1902,7 @@ fn Main() -> Element {
                     let own = neil_core::config::instance();
                     // Stage layout: a session link goes through the stage reducer, an
                     // app-driven change with its hold (`stage::Input::Link`).
-                    let stage = ui.peek().layout == crate::model::LayoutKind::Stage
-                        && matches!(link.target, neil_core::deeplink::Target::Session(_));
+                    let stage = matches!(link.target, neil_core::deeplink::Target::Session(_));
                     if stage {
                         let found = crate::open_link::session(&ui.peek(), &link, own);
                         match found {
@@ -2017,8 +1968,7 @@ fn Main() -> Element {
                 }
                 // §8: a pane that just lost the focus keeps the screen it showed as its
                 // snapshot, until the first snapshot read for it comes (below).
-                if stage_on
-                    && let Some((id, was)) = term.peek().as_ref()
+                if let Some((id, was)) = term.peek().as_ref()
                     && sel.as_ref() != Some(id)
                     && was.back == 0
                     && snaps.peek().get(id).is_none()
@@ -2100,8 +2050,7 @@ fn Main() -> Element {
                 // Every shell of the selected session follows the pane size; ended shells
                 // are marked on their tab (focus on an ended shell ends).
                 if let Some(id) = &sel {
-                    let grid = view::term_grid(win_w, win_h);
-                    let grid = own.unwrap_or(Some(grid)).unwrap_or((0, 0));
+                    let grid = own.unwrap_or((0, 0));
                     for s in super::terminal::shells_of(id) {
                         let key = (s.for_id.clone(), s.n);
                         if grid.0 > 0 && sized.get(&key) != Some(&grid) {
@@ -2165,11 +2114,7 @@ fn Main() -> Element {
                 let mut snap_due = None::<std::time::Instant>;
                 {
                     use crate::stage::snapshots::{Gen, background_sessions};
-                    let want = if stage_on {
-                        background_sessions(&ui.peek())
-                    } else {
-                        vec![]
-                    };
+                    let want = background_sessions(&ui.peek());
                     if snaps.peek().has_other(&want) {
                         snaps.write().keep(&want);
                     }
@@ -2271,8 +2216,7 @@ fn Main() -> Element {
                         // Keep the PTY grid equal to the pane so the snapshot is never clipped
                         // sideways.
                         if let (Some(id), true) = (sel.as_ref(), d.live) {
-                            let grid = view::term_grid(win_w, win_h);
-                            let grid = own.unwrap_or(Some(grid)).unwrap_or((0, 0));
+                            let grid = own.unwrap_or((0, 0));
                             if grid.0 > 0 && sized.get(&(id.clone(), 0)) != Some(&grid) {
                                 sized.insert((id.clone(), 0), grid);
                                 let (o, id) = (h.orch.clone(), id.clone());
@@ -2915,9 +2859,8 @@ fn Main() -> Element {
             }
             // claude.ai: the opener takes only a validated link; the toast names the profile.
             if let Cmd::OpenClaude { link, profile, by } = cmd {
-                // Stage layout: the notice of the hand-off says it, a toast would cover the
-                // card; only a page that did not open is told.
-                let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
+                // The notice of the hand-off says it, a toast would cover the card; only a
+                // page that did not open is told.
                 // Starting the browser is a process spawn: off the UI thread.
                 let (open, l) = (h.open.clone(), link.clone());
                 let task =
@@ -2927,7 +2870,7 @@ fn Main() -> Element {
                         Ok(r) => r,
                         Err(e) => Err(e.to_string()),
                     };
-                    if !(stage && res.is_ok()) {
+                    if res.is_err() {
                         ui.write().toast = Some(crate::profiles::opened(&link, &profile, res));
                     }
                     // The opened item leaves the queue and the counts: one board read.
@@ -3129,24 +3072,18 @@ fn Main() -> Element {
             let types = view::cmd_types(&cmd);
             // Stage layout: the report of an answer goes back to the stage (§11).
             let answered = match &cmd {
-                Cmd::Answer { guard, .. }
-                    if ui.peek().layout == crate::model::LayoutKind::Stage =>
-                {
-                    Some(guard.session_id.clone())
-                }
+                Cmd::Answer { guard, .. } => Some(guard.session_id.clone()),
                 _ => None,
             };
             // Stage layout: an attach that fails says so on the stage (§17 row 22).
             let attached = matches!(
                 &cmd,
                 Cmd::FollowCloud(_, neil_orchestrator::CloudFollow::Attach)
-            ) && ui.peek().layout == crate::model::LayoutKind::Stage;
+            );
             let hold = run_hold.clone();
             // Stage layout: a local session that starts gets the notice of the allow rules
             // of its folder (improve 12.4).
-            if let (Cmd::Spawn(r), true) =
-                (&cmd, ui.peek().layout == crate::model::LayoutKind::Stage)
-            {
+            if let Cmd::Spawn(r) = &cmd {
                 let r = r.clone();
                 let hold = hold.clone();
                 super::allow::start(h, r, label, types, ui, move |i| {
@@ -3279,9 +3216,8 @@ fn Main() -> Element {
             let (x, y) = (crate::zoom::unzoom(x, z), crate::zoom::unzoom(y, z));
             let sz = wheel_win.surface_size();
             let w = crate::zoom::unzoom(sz.width as f32 / wheel_win.scale_factor() as f32, z);
-            // Stage (§4.3): the pane under the pointer takes the wheel, not the one in focus.
-            let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
-            if stage {
+            // §4.3: the pane under the pointer takes the wheel, not the one in focus.
+            {
                 use crate::stage::panes::{
                     Wheel, wheel_lens, wheel_pane, wheel_snap, wheel_target,
                 };
@@ -3317,42 +3253,31 @@ fn Main() -> Element {
                     Wheel::None => return,
                 }
             }
-            let rail = if stage { 0.0 } else { fit.peek().left as f32 };
-            let inspector = !stage && fit.peek().inspector && x > w - fit.peek().right as f32;
-            if x < rail {
-                let px = *fleet_px.peek();
-                view::scroll_fleet(&mut ui.write(), px, if up { -steps } else { steps });
-            } else if inspector {
-                dispatch.call(Action::InspScroll(if up { -steps } else { steps }));
-            } else {
-                // Terminal focus and the application asked for the mouse (a full-screen
-                // UI scrolling itself): the wheel is reported to it. Else Neil's scrollback.
-                if let Some(id) = focus {
-                    let h_px = sz.height as f32 / wheel_win.scale_factor() as f32;
-                    let h_px = crate::zoom::unzoom(h_px, z);
-                    let (col, row) = view::term_cell(w, h_px, x, y);
-                    let modes = h.orch.input_modes(&id).unwrap_or_default();
-                    if let Some(b) = crate::termkeys::encode_wheel(up, col, row, modes) {
-                        let n = (notches.abs().ceil() as usize).clamp(1, 5);
-                        let _ = wheel_tx.send((id, b.repeat(n)));
-                        return;
-                    }
+            // Terminal focus and the application asked for the mouse (a full-screen
+            // UI scrolling itself): the wheel is reported to it. Else Neil's scrollback.
+            if let Some(id) = focus {
+                let h_px = sz.height as f32 / wheel_win.scale_factor() as f32;
+                let h_px = crate::zoom::unzoom(h_px, z);
+                let (col, row) = view::term_cell(w, h_px, x, y);
+                let modes = h.orch.input_modes(&id).unwrap_or_default();
+                if let Some(b) = crate::termkeys::encode_wheel(up, col, row, modes) {
+                    let n = (notches.abs().ceil() as usize).clamp(1, 5);
+                    let _ = wheel_tx.send((id, b.repeat(n)));
+                    return;
                 }
-                dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
             }
+            dispatch.call(Action::ScrollTerm(if up { steps } else { -steps }));
         }
         WindowEvent::Focused(f) => {
             neil_core::notify_rt::set_focused(*f);
             let a = neil_core::activity::get();
             neil_core::activity::set(neil_core::activity::Activity { focused: *f, ..a });
-            // Stage layout (F1 to F3): a focus gain starts the hold; a loss changes nothing.
-            if ui.peek().layout == crate::model::LayoutKind::Stage {
-                stage_in.call(if *f {
-                    StageIn::FocusGain
-                } else {
-                    StageIn::FocusLoss
-                });
-            }
+            // F1 to F3: a focus gain starts the hold; a loss changes nothing.
+            stage_in.call(if *f {
+                StageIn::FocusGain
+            } else {
+                StageIn::FocusLoss
+            });
             LOOP_WAKE.notify_one();
         }
         WindowEvent::Occluded(o) => {
@@ -3400,9 +3325,7 @@ fn Main() -> Element {
                     return;
                 }
             }
-            let mut c = KeyChord::from_key_name(&name, ctrl, shift, alt);
-            let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
-            if stage {
+            let mut c = {
                 use crate::keymap::{ChordOutcome, KeyMods, LogicalKey};
                 let logical = match &event.logical_key {
                     Key::Named(_) => LogicalKey::Named(&name),
@@ -3437,14 +3360,14 @@ fn Main() -> Element {
                 drop(st);
                 match outcome {
                     ChordOutcome::Nothing => return,
-                    ChordOutcome::Text(t) => c = KeyChord::from_key_name(&t, false, shift, false),
-                    ChordOutcome::Chord(chord) => c = chord,
+                    ChordOutcome::Text(t) => KeyChord::from_key_name(&t, false, shift, false),
+                    ChordOutcome::Chord(chord) => chord,
                 }
-            }
+            };
             // Cmd chords (macOS) are the system's, except in a text field, where the usual
             // editing ones (a c x v z, arrows, backspace) are its own: mapped to ctrl / home / end.
-            // Stage: the platform rules already folded the meta key into the chord.
-            let mut is_meta = if stage { c.meta } else { *meta.peek() };
+            // The platform rules already folded the meta key into the chord.
+            let mut is_meta = c.meta;
             let text_open = {
                 let st = ui.peek();
                 crate::textfield::is_active(&st) || matches!(st.mode, Mode::ViewEdit)
@@ -3466,7 +3389,7 @@ fn Main() -> Element {
             let on_view = ui.peek().view;
             // Stage layout: the keys are the stage reducer's (the registry of
             // `stage::keys`) while no classic overlay or mode has them.
-            let stage_keys = stage && {
+            let stage_keys = {
                 let st = ui.peek();
                 matches!(st.mode, Mode::Normal | Mode::Terminal { .. }) && !st.help
             };
@@ -3829,17 +3752,6 @@ fn Main() -> Element {
             }
         }
     };
-    let live = view.is_some() && det.live;
-    let hdr = view.as_ref().map(header);
-    // Round 3: a selected rail line that is not a session shows its table (WP7).
-    let table_now = crate::table::for_state(&st);
-    // Fitted to the window: whole quiet chips go before anything is clipped.
-    let bar = crate::hints::fit_top_bar(view::top_bar_for(&st), foot_w());
-    // Only the rows of the visible window are annotated and rendered.
-    let mut rows = view::fleet_window_at(view::fleet_rows_for(&st), fleet_px(), st.fleet_top);
-    view::annotate_rows(&mut rows.rows, &views.read(), det.now, &st.moved);
-    view::annotate_tokens(&mut rows.rows, &st.board, &st.tokens, det.now);
-    crate::profiles::tag_rows(&mut rows.rows, &views.read(), &st);
     let inbox = matches!(st.mode, Mode::Inbox).then(|| {
         let vs = views.read();
         let live = |id: &SessionId| h.orch.is_live(id);
@@ -3855,50 +3767,20 @@ fn Main() -> Element {
     let palette = view::palette_view(&st, &keymap);
     let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
     let confirm = view::confirm_view(&st);
-    let why = (st.why && view.is_some()).then(|| view::why_view(&det.why, 6));
-    let mut acts = view
-        .as_ref()
-        .map(|v| view::session_actions(v, &h.cfg, &keymap, det.now, st.why))
-        .unwrap_or_default()
-        .into_iter()
-        .map(|mut c| {
-            if !st.marked.is_empty() && crate::bulk::targets_marks(&c.action) {
-                c.label = format!("{} ({} marked)", c.label, st.marked.len());
-            }
-            c
-        })
-        .collect::<Vec<_>>();
-    // A live Claude session: its slash commands (the palette, with `/` typed).
-    if live
-        && view
-            .as_ref()
-            .is_some_and(|v| v.agent == neil_core::local::Agent::Claude)
-    {
-        acts.push(view::Choice {
-            keys: keymap.key_for(&Action::SlashPicker).unwrap_or_default(),
-            label: "/ Commands".into(),
-            action: Action::SlashPicker,
-            primary: false,
-        });
-    }
+    let preview = st.cloud_loop.preview.clone();
+    let viewing = st.attach.viewing.clone();
     let fit = fit();
     // A view other than Sessions draws from its screen; its footer is its own.
     // A stage lens that shows a hub view (§9.5) draws the same body through the same
     // component; the confirm or the lock of the pane is its one line over the list.
-    let hub_lens = (st.layout == crate::model::LayoutKind::Stage)
-        .then(|| crate::stage::hub_lens::view_in_focus(&st))
-        .flatten();
+    let hub_lens = crate::stage::hub_lens::view_in_focus(&st);
     // The Workflows lens has no classic view: its body is the same screen of the same
     // component (`views::workflows`, stage-spec §9.5).
-    let wf_lens =
-        (st.layout == crate::model::LayoutKind::Stage) && crate::stage::wf_lens::in_focus(&st);
+    let wf_lens = crate::stage::wf_lens::in_focus(&st);
     // Artifacts and Notices, by name: the same screen of the same component (§9.5).
-    let named_lens = (st.layout == crate::model::LayoutKind::Stage)
-        .then(|| crate::stage::named_lens::in_focus(&st))
-        .flatten();
+    let named_lens = crate::stage::named_lens::in_focus(&st);
     // Allow rules, by name (improve 12.4): its screen carries the confirm and the result.
-    let allow_lens =
-        (st.layout == crate::model::LayoutKind::Stage) && crate::stage::allow_lens::in_focus(&st);
+    let allow_lens = crate::stage::allow_lens::in_focus(&st);
     let screen = if allow_lens {
         Some(crate::stage::allow_lens::screen(&st))
     } else if let Some(w) = named_lens {
@@ -3925,188 +3807,6 @@ fn Main() -> Element {
                 s
             })
     };
-    // WP8: one age per source at the right; at most 6 hints in the room left.
-    let ages = st.source_ages.clone();
-    let ages_px: f32 = ages
-        .iter()
-        .map(|(t, _)| t.chars().count() as f32 * 6.6 + 16.0)
-        .sum();
-    let foot = crate::hints::fit_hints(
-        {
-            let mut hs = match &screen {
-                Some(s) if !matches!(st.mode, Mode::ViewEdit) => s.footer.clone(),
-                _ => view::footer_hints(&st, &keymap, &h.cfg, view.as_ref(), live),
-            };
-            hs.truncate(crate::hints::MAX_FOOTER_HINTS);
-            hs
-        },
-        view::mode_label(&st),
-        (foot_w() - ages_px).max(200.0),
-        true,
-    );
-    // Cloud hand-off: the request card and the local terminal of the selected session.
-    let local_card = view
-        .as_ref()
-        .and_then(|v| view::local_card(&st, v, &keymap));
-    let shell_tabs = sel
-        .as_ref()
-        .filter(|id| st.shells.has(id) || st.shells.selected(id) == crate::shells::TermTab::History)
-        .map(|id| {
-            (
-                st.shells.tabs(id).to_vec(),
-                st.shells.selected(id),
-                st.shells.full(id).is_none(),
-            )
-        });
-    let local_on = shell_tabs.is_some();
-    // The History tab replaces the terminal with the list (the selected session's).
-    let history_v = sel
-        .as_ref()
-        .filter(|id| st.shells.selected(id) == crate::shells::TermTab::History)
-        .filter(|id| st.shells.history.for_id.as_ref() == Some(*id))
-        .map(|id| (st.shells.history.clone(), st.shells.tabs(id).to_vec()));
-    // Attachments: a local session whose terminal runs here (not the hand-off shell).
-    let attach_to = view
-        .as_ref()
-        .filter(|v| live && !local_on && v.location == neil_core::local::Location::Local)
-        .map(|v| v.facts.id.clone());
-    let staged = attach_to
-        .as_ref()
-        .map(|id| st.attach.staged_for(id).to_vec())
-        .unwrap_or_default();
-    let shown_imgs = sel
-        .as_ref()
-        .and_then(|id| st.attach.shown.get(id).cloned())
-        .unwrap_or_default();
-    let viewing = st.attach.viewing.clone();
-    let drop_hover = st.attach.hover && attach_to.is_some();
-    let preview = st.cloud_loop.preview.clone();
-    // Vitals (3.1) shows the context as a bar: the text row is not repeated in the card.
-    // Round 3 §3.3: a session without a live terminal here gets the brief.
-    let briefed = st.view == ViewId::Sessions
-        && view
-            .as_ref()
-            .is_some_and(|v| local_card.is_none() && crate::brief::applies(v, live, local_on));
-    let vitals = view
-        .as_ref()
-        .filter(|_| !briefed)
-        .and_then(|v| crate::vitals::vitals(&det, v.facts.context));
-    let details = view
-        .as_ref()
-        .map(|v| {
-            let mut d = view::session_details(v, live);
-            if vitals.as_ref().is_some_and(|x| x.context.is_some()) {
-                d.retain(|(k, _)| k != "Context");
-            }
-            crate::profiles::detail_rows(&mut d, v, &st);
-            let extra = crate::views::diary::sessions::rows(
-                &st,
-                v.facts.id.as_str(),
-                v.location == neil_core::Location::Cloud,
-                &det.events,
-                det.now,
-            );
-            crate::views::diary::sessions::insert(&mut d, extra);
-            d
-        })
-        .unwrap_or_default();
-    // Brief inspector (§3.4, D17): facts with a value only; pin, snooze and `.` stay.
-    let details = match view.as_ref().filter(|_| briefed) {
-        Some(v) => {
-            let parent = v.parent.as_ref().and_then(|p| {
-                views
-                    .read()
-                    .iter()
-                    .find(|x| &x.facts.id == p)
-                    .map(|x| x.title.clone())
-            });
-            let asked = matches!(v.facts.state.as_str(), "needs_me" | "cloud_waiting")
-                .then(|| format!("{} ago", crate::model::fmt_age(v.facts.age_secs)));
-            crate::brief::facts(v, &det, parent.as_deref(), asked)
-        }
-        None => details,
-    };
-    // D20: under 1100 px the inspector is one context line under the brief header.
-    let brief_context = (briefed && !fit.inspector).then(|| {
-        let mut parts: Vec<String> = details
-            .iter()
-            .filter(|(k, _)| k != "Parent")
-            .map(|(k, v)| match k.as_str() {
-                "Started" => format!("started {v}"),
-                "Asked" => format!("asked {v}"),
-                _ => v.clone(),
-            })
-            .collect();
-        if let Some(v) = view.as_ref().filter(|v| !v.profile.is_empty()) {
-            parts.push(crate::profiles::label_of(&st, &v.profile));
-        }
-        parts.join(" · ")
-    });
-    if briefed {
-        acts.retain(|c| matches!(c.action, Action::TogglePin | Action::Snooze));
-    }
-    let attention: Vec<String> = view
-        .as_ref()
-        .map(|v| {
-            v.attention
-                .iter()
-                .map(|a| a.name.replace('_', " "))
-                .collect()
-        })
-        .unwrap_or_default();
-    // The brief's chip already says why it waits (D17: one place per fact).
-    let attention = if briefed { vec![] } else { attention };
-    let mut prs = view::pr_cards(&det.prs, &h.cfg, det.now);
-    for c in &mut prs {
-        // Read-only: what the repo's policy would allow; the write path decides again.
-        if let Ok(repo) = c.repo.parse() {
-            let r = neil_core::PrRef {
-                repo,
-                number: c.number,
-            };
-            c.policy = view::policy_tags(&h.orch.policy_verdicts(&r));
-        }
-    }
-    let tl = view::timeline(&det.events, det.now, 14);
-    let checks = crate::narro::cards(&det.events, det.now);
-    let mut blocks = view::inspector_blocks(
-        &details,
-        !attention.is_empty(),
-        acts.len(),
-        why.as_ref(),
-        &prs,
-        &tl.iter().map(|t| !t.detail.is_empty()).collect::<Vec<_>>(),
-    );
-    crate::narro::insert_blocks(&mut blocks, crate::narro::blocks(&checks));
-    let results = sel
-        .as_ref()
-        .map(|id| crate::updates::session_cards(&st, id.as_str(), det.now.max(now())))
-        .unwrap_or_default();
-    crate::narro::insert_blocks(&mut blocks, crate::updates::blocks(&results));
-    let artifacts = sel
-        .as_ref()
-        .map(|id| crate::artifacts::session_rows(&st, id.as_str(), now()))
-        .unwrap_or_default();
-    crate::artifacts::insert_blocks(&mut blocks, crate::artifacts::blocks(&artifacts));
-    if briefed {
-        // D17: no row without a fact ("No pull request tracked").
-        blocks.retain(|(b, _)| !matches!(b, view::InspBlock::PrNone));
-    }
-    if let Some(v) = &vitals {
-        blocks.insert(
-            0,
-            (view::InspBlock::Vitals, crate::vitals::height(v) * 1.04),
-        );
-    }
-    let (page, top) = view::inspector_page(&blocks, st.insp_top, insp_px());
-    if top != st.insp_top {
-        // A scroll position is view state: write the clamped value back.
-        spawn(async move {
-            if ui.peek().insp_top != top {
-                ui.write().insp_top = top;
-            }
-        });
-    }
     let prompt = view::prompt_view(&st, &h.cfg);
     // A hub view draws the open prompt (topic, learning, note…) in its own center pane.
     let screen = screen.map(|mut s| {
@@ -4124,53 +3824,15 @@ fn Main() -> Element {
             }
         });
     }
-    // Never the previous session's terminal or prompt under a new selection.
-    let snap = crate::model::snap_for(term.read().as_ref(), sel.as_ref()).cloned();
-    let decision = view.as_ref().and_then(|v| {
-        view::decision_view(v, snap.as_ref().map(|t| t.text.as_str()), live, &keymap)
-    });
-    // D1: the selected answer option, shown on the card; `Enter` sends it.
-    let pick = crate::brief::pick_for(&st.pick, sel.as_ref());
-    let decision = decision.map(|mut d| {
-        use crate::brief::Pick;
-        for c in d
-            .choices
-            .iter_mut()
-            .filter(|c| c.action == Action::AnswerEnter)
-        {
-            c.label = match pick {
-                Some(Pick::Option(n)) => format!("send “{n}”"),
-                Some(Pick::Default) => "send the default".into(),
-                None => "select (Enter again sends)".into(),
-            };
-        }
-        if let Some(Pick::Option(n)) = pick {
-            for o in &mut d.options {
-                o.current = o
-                    .label
-                    .split_once(". ")
-                    .and_then(|(k, _)| k.trim().parse::<u8>().ok())
-                    == Some(n);
-            }
-        }
-        d
-    });
     // WP6: the loader's lists for this selection (a skeleton until they land: same height).
     let brief_lists = view
         .as_ref()
-        .filter(|_| briefed || st.layout == crate::model::LayoutKind::Stage)
         .map(|v| {
             use crate::brief::{Lists, Load};
             use neil_core::detail::Block;
-            let n = if st.layout == crate::model::LayoutKind::Stage {
-                // The stage's Changed block takes the rows its column has room for
-                // (`stage::cloud_pane`); the pane cuts to what fits.
-                crate::stage::cloud_pane::LISTS_LOADED
-            } else if foot_w() >= crate::model::Layout::WIDE_FROM_PX as f32 {
-                crate::brief::LIST_ROWS_WIDE
-            } else {
-                crate::brief::LIST_ROWS
-            };
+            // The stage's Changed block takes the rows its column has room for
+            // (`stage::cloud_pane`); the pane cuts to what fits.
+            let n = crate::stage::cloud_pane::LISTS_LOADED;
             let got = lists_sig.read();
             let mut l = match (got.0.as_ref() == sel.as_ref(), &got.1) {
                 (true, Block::Ready(x)) => {
@@ -4203,44 +3865,14 @@ fn Main() -> Element {
             l
         })
         .unwrap_or_default();
-    let brief_v = view.as_ref().filter(|_| briefed).map(|v| {
-        crate::brief::brief(
-            v,
-            &det,
-            &crate::brief::Ctx {
-                km: &keymap,
-                cfg: &h.cfg,
-                lists: &brief_lists,
-                screen: snap.as_ref().map(|t| t.text.as_str()),
-                live,
-                pick,
-            },
-        )
-    });
-    // What `Enter` does on this brief, for the reducer (written back like a scroll clamp).
-    let primary = view.as_ref().filter(|_| briefed).and_then(|v| {
-        let s = crate::brief::state(v, &det, live);
-        crate::brief::primary_of(s, v, &det, &h.cfg).map(|(p, _)| (v.facts.id.clone(), p))
-    });
-    if primary != st.brief_primary {
-        spawn(async move {
-            if ui.peek().brief_primary != primary {
-                ui.write().brief_primary = primary;
-            }
-        });
-    }
     let toast = st.toast.clone();
-    let since_left = st
-        .since_left
-        .clone()
-        .filter(|_| st.view == ViewId::Sessions);
     let setup_view = setup_sig
         .read()
         .as_ref()
         .and_then(super::setup::screen_view);
-    let stage_hosted = st.layout == crate::model::LayoutKind::Stage;
-    // Stage layout: safe mode and the setup pages are drawn in the stage frame, not over it.
-    let stage_safe = (stage_hosted && setup_view.is_none())
+    // Safe mode and the setup pages are drawn in the stage frame, not over it.
+    let stage_safe = setup_view
+        .is_none()
         .then(|| {
             crate::stage::safe_pane::safe_pane(
                 &st,
@@ -4249,11 +3881,7 @@ fn Main() -> Element {
             )
         })
         .flatten();
-    let safe_view = (safe_open() && setup_view.is_none() && !stage_hosted)
-        .then(|| st.safe_mode.as_ref().map(view::safe_mode_view))
-        .flatten();
     let banner = super::setup::banner(&cfg_status.read(), st.safe_mode.as_ref());
-    let data_note = cfg_status.read().data_dir_note.clone();
     let explain_q = explain.read().clone();
     let hub_view = hub_sig
         .read()
@@ -4267,32 +3895,20 @@ fn Main() -> Element {
     let slack_view = super::slack_thread::screen_view(&st);
     // Over a modal the toast must stay readable: drawn after it.
     let toast_top = setup_view.is_some()
-        || safe_view.is_some()
         || explain_q.is_some()
         || hub_view.is_some()
         || cap_view.is_some()
         || guide_view.is_some()
         || mem_view.is_some()
         || fb_view.is_some();
-    let fleet_empty =
-        view::fleet_rows(&st.all, None).is_empty() && st.query.as_str().trim().is_empty();
-    let checklist = st
-        .setup
-        .as_ref()
-        .filter(|_| fleet_empty)
-        .and_then(super::setup::checklist);
-    let fleet_empty_state = view::empty_fleet_setup(&st, &keymap, &h.cfg)
-        .unwrap_or_else(|| view::empty_fleet(&st.filter, st.query.as_str(), &keymap, &h.cfg));
-    // Stage layout: the Line replaces the top bar; no rail, no inspector (phase 1).
-    let stage = st.layout == crate::model::LayoutKind::Stage;
-    let line =
-        stage.then(|| crate::stage::line::fit_line(crate::stage::line::line_of(&st), st.win_w));
+    // The Line is the top of the window (phase 1).
+    let line = crate::stage::line::fit_line(crate::stage::line::line_of(&st), st.win_w);
     // §9.7: the first-run card, over the stage, while `ui.stage_intro` is due.
-    let intro = stage.then(|| crate::stage::clear::intro_vm(&st)).flatten();
+    let intro = crate::stage::clear::intro_vm(&st);
     // 14.3 (§6.3, §17 row 17): the detail of the pull request on the stage and of the next
     // item, read once off the UI thread when it is wanted ([`crate::stage::pr_pane::wants`]);
     // the answer is written back as one change of the stage state.
-    if stage {
+    {
         let ids = crate::stage::pr_pane::wants(&st, &pr_asked.borrow());
         let poll = st.hub.data.prs.now;
         for id in ids {
@@ -4322,7 +3938,7 @@ fn Main() -> Element {
     }
     // Stage layout (phase 7): the pane or the clear screen, computed once per render (a signal
     // change), never per frame. Only the pane's own session gets the loaded detail and lists.
-    let (stage_screen, stage_notice) = if stage {
+    let (stage_screen, stage_notice) = {
         let ctx = ReduceCtx {
             cfg: &h.cfg,
             guard: &|_| None,
@@ -4369,11 +3985,9 @@ fn Main() -> Element {
             crate::stage::pane::screens_with(&st, &ctx, &src, st.win_w, st.stage_clock),
             notice,
         )
-    } else {
-        (Vec::new(), None)
     };
     // Stage layout: the open menu (§9.6) and its band, the item the strip names (12.3).
-    let stage_menu = (st.stage_vm.menu.as_ref().filter(|_| stage))
+    let stage_menu = (st.stage_vm.menu.as_ref())
         .map(|m| (m.clone(), crate::stage::strip::band(&st, st.stage_clock)));
     // One pane of the stage body: the component of its object (PLAN rule 4). The pane in
     // focus of several panes and the only pane are drawn the same way.
@@ -4436,9 +4050,7 @@ fn Main() -> Element {
         div {
             class: crate::view::root_class(fit.class, fit.compact, light, reduce_motion),
             onmounted: move |e| root.set(e.data().downcast::<dioxus_native::NodeHandle>().cloned()),
-            if let Some(vm) = line {
-                super::stage::Line { vm, onaction: move |a| dispatch.call(a) }
-            }
+            super::stage::Line { vm: line, onaction: move |a| dispatch.call(a) }
             if let Some(vm) = intro {
                 super::stage_clear::IntroCard {
                     vm,
@@ -4448,33 +4060,6 @@ fn Main() -> Element {
                         }
                     },
                 }
-            }
-            if !stage {
-            div { class: "topbar",
-                span { class: "brand", "Neil" }
-                for t in bar.tabs {
-                    span {
-                        class: if t.active { "tab on click" } else { "tab click" },
-                        key: "{t.view.name()}",
-                        onclick: {
-                            let v = t.view;
-                            move |_| dispatch.call(Action::GoView(v))
-                        },
-                        span { class: "tab-digit", "{t.view.digit()}" }
-                        if !t.label.is_empty() { span { "{t.label}" } }
-                        if let Some(b) = t.badge.clone() {
-                            span { class: if b == "!" { "tab-badge warn" } else { "tab-badge" }, "{b}" }
-                        }
-                    }
-                }
-                for p in bar.pills {
-                    PillView { key: "{p.label}", pill: p, chip: false, onaction: move |a| dispatch.call(a) }
-                }
-                span { class: "spacer" }
-                for p in bar.filters {
-                    PillView { key: "{p.label}", pill: p, chip: true, onaction: move |a| dispatch.call(a) }
-                }
-            }
             }
             if let Some((text, warn)) = banner {
                 super::setup::ConfigBanner { text, warn, onopen: move |_| safe_open.set(true) }
@@ -4505,37 +4090,6 @@ fn Main() -> Element {
                 }}
             } else {
             div { class: "body",
-                if !stage {
-                div { class: "left",
-                    div { class: "section-label rail-head",
-                        span { "Sessions" }
-                        span {
-                            class: "rail-count click",
-                            title: "click: all / local / cloud",
-                            onclick: move |_| dispatch.call(Action::CycleWhere),
-                            "{crate::model::where_label(st.where_filter, st.where_counts)}"
-                        }
-                        if st.relevance.is_some() {
-                            span {
-                                class: "rail-group click",
-                                title: "group the folded sessions by repo / status",
-                                onclick: move |_| dispatch.call(Action::CycleGroupBy),
-                                "by {st.group_by.word()}"
-                            }
-                        }
-                    }
-                    Fleet {
-                        win: rows,
-                        compact: fit.compact,
-                        theme: super::chart::theme(&st),
-                        empty: fleet_empty_state,
-                        onaction: move |a| dispatch.call(a),
-                    }
-                    if let Some(items) = checklist {
-                        super::setup::SetupChecklist { items, onaction: move |a| dispatch.call(a) }
-                    }
-                }
-                }
                 if let Some(vm) = stage_safe {
                     div { class: "center",
                         super::setup::StageSafe {
@@ -4543,7 +4097,7 @@ fn Main() -> Element {
                             onfix: move |_| dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
                         }
                     }
-                } else if let (true, Some(v)) = (stage, setup_view.clone()) {
+                } else if let Some(v) = setup_view.clone() {
                     div { class: "center",
                         super::setup::SetupOverlay {
                             v,
@@ -4578,182 +4132,11 @@ fn Main() -> Element {
                             }
                         }
                     }
-                } else if !stage {
-                div {
-                    class: if drop_hover { "center drop-on" } else { "center" },
-                    ondragover: {
-                        let on = attach_to.is_some();
-                        move |_| if on && !ui.peek().attach.hover { ui.write().attach.hover = true; }
-                    },
-                    ondragleave: move |_| if ui.peek().attach.hover { ui.write().attach.hover = false; },
-                    ondrop: {
-                        let to = attach_to.clone();
-                        move |e: DragEvent| {
-                            use dioxus::html::HasFileData;
-                            if ui.peek().attach.hover {
-                                ui.write().attach.hover = false;
-                            }
-                            let paths: Vec<_> = e.data().files().iter().map(|f| f.path()).collect();
-                            match to.clone() {
-                                Some(id) if !paths.is_empty() => super::attach::stage(
-                                    ui,
-                                    h,
-                                    id,
-                                    super::attach::Source::Paths(paths),
-                                ),
-                                Some(_) => {}
-                                None => {
-                                    ui.write().toast = Some(crate::Toast::warn(
-                                        "Files can be attached to a local session running here",
-                                    ))
-                                }
-                            }
-                        }
-                    },
-                    if let Some(t) = table_now.clone() {
-                        super::table::TableView { t, onaction: move |a| dispatch.call(a) }
-                    } else {
-                    if let Some(t) = since_left {
-                        div { class: "since-left", "{t}" }
-                    }
-                    if let Some(hd) = hdr.filter(|_| brief_v.is_none()) {
-                        div { class: "header",
-                            Dot { light: hd.light }
-                            span { class: "header-title", "{hd.title}" }
-                            span { class: if hd.needs_me { "tag tag-red" } else { "tag" }, "{view::state_label(&hd.state)}" }
-                            if !live && hd.status == "running" { span { class: "tag", "not attached" } }
-                            if let Some(l) = snap.as_ref().and_then(|t| view::scroll_label(t.back, t.max_back, keymap.key_for(&Action::TermLive).as_deref())) {
-                                span {
-                                    class: "tag tag-scroll click",
-                                    onclick: move |_| dispatch.call(Action::TermLive),
-                                    "{l}"
-                                }
-                            }
-                            if let Some(l) = crate::search::label(st.search.as_str(), st.search_hit, st.search_matches.len(), None) {
-                                span { class: "tag tag-scroll", "{l}" }
-                            }
-                            span { class: "spacer" }
-                            if !fit.compact {
-                                if let Some(r) = hd.repo { span { class: "meta", "{r}" } }
-                                if let Some(u) = hd.context {
-                                    span { class: view::context_class(u.percent, &h.cfg), "context {u.label()}" }
-                                }
-                                span { class: "meta", "{hd.status}" }
-                                span { class: "meta", "{hd.age}" }
-                            }
-                        }
-                    }
-                    if let Some(d) = decision.filter(|_| brief_v.is_none()) {
-                        DecisionCard { d, onaction: move |a| dispatch.call(a) }
-                    }
-                    if let Some((tabs, tsel, can_add)) = shell_tabs {
-                        super::terminal::ShellTabBar {
-                            tabs,
-                            sel: tsel,
-                            agent: live,
-                            can_add,
-                            result_key: keymap.key_for(&Action::LocalResult),
-                            onaction: move |a| dispatch.call(a),
-                        }
-                    }
-                    if let Some(id) = attach_to.clone().filter(|_| !staged.is_empty()) {
-                        super::attach::AttachBar { id, items: staged.clone() }
-                    }
-                    if let Some((list, tabs)) = history_v {
-                        super::terminal::HistoryPane { list, tabs, onact: move |a| dispatch.call(Action::ShellHistoryAct(a)) }
-                    } else if let Some(b) = brief_v {
-                        super::brief::BriefPane { b, context: brief_context.clone(), onaction: move |a| dispatch.call(a) }
-                    } else if let Some(t) = snap {
-                        Terminal {
-                            html: view::mark_match(t.html, st.search.as_str(), &st.search_matches, st.search_hit, t.back),
-                            focused: matches!(st.mode, Mode::Terminal { .. }),
-                            // A click on a live terminal types into it (as `t` does).
-                            onfocus: move |_| {
-                                if (live || local_on) && matches!(ui.peek().mode, Mode::Normal) && !ui.peek().help {
-                                    dispatch.call(Action::TermFocus);
-                                }
-                            },
-                        }
-                    } else if let Some(v) = view.as_ref().filter(|v| crate::next_steps::ended(&v.facts.status) && view::cloud_live(v).is_none()) {
-                        EndedPane {
-                            state: view::empty_terminal(v, &det, &keymap, &h.cfg),
-                            steps: crate::next_steps::next_steps(v, &det.prs, &keymap, &h.cfg),
-                            onaction: move |a| dispatch.call(a),
-                        }
-                    } else if let Some(c) = local_card.as_ref() {
-                        Empty { state: view::local_empty(c, &keymap) }
-                    } else if let Some(v) = view.as_ref() {
-                        Empty { state: view::empty_terminal(v, &det, &keymap, &h.cfg) }
-                    } else {
-                        Empty { state: view::empty_center(&st, &keymap, &h.cfg) }
-                    }
-                    if !shown_imgs.is_empty() {
-                        super::attach::ImageStrip { items: shown_imgs.clone() }
-                    }
-                    if let Some(p) = prompt {
-                        super::widgets::PromptBar { p, onaction: move |a| dispatch.call(a) }
-                    }
-                    }
-                }
-                }
-                if stage {
-                } else if fit.inspector && st.info {
-                  div { class: "right info",
-                    InfoPane {
-                        info: view.as_ref().map(|v| crate::info::session_info(v, &det, sel.as_ref().and_then(|id| st.ctx_seen.get(id)))),
-                        close_key: keymap.key_for(&Action::ToggleInfo),
-                        onaction: move |a| dispatch.call(a),
-                    }
-                  }
-                } else if let (true, None, Some(t)) = (fit.inspector, view.as_ref(), table_now.as_ref()) {
-                  div { class: "right",
-                    super::table::TableInspector { rows: t.selection.clone(), note: t.note.clone() }
-                  }
-                } else if fit.inspector {
-                  div { class: "right",
-                    InspectorPane {
-                        selected: view.is_some(),
-                        details,
-                        attention,
-                        actions: acts,
-                        why,
-                        prs,
-                        checks,
-                        results,
-                        artifacts,
-                        page,
-                        page_keys: (keymap.key_for(&Action::InspScroll(-crate::keymap::INSP_PAGE)), keymap.key_for(&Action::InspScroll(crate::keymap::INSP_PAGE))),
-                        open_key: keymap.key_for(&Action::OpenPr),
-                        timeline: tl,
-                        local: local_card,
-                        vitals,
-                        theme: super::chart::theme(&st),
-                        onaction: move |a| dispatch.call(a),
-                    }
-                  }
                 }
             }
             }
             if let Some(p) = st.perf.as_ref() {
                 div { class: "perf", "{crate::perf::line(p)}" }
-            }
-            if !stage {
-            div { class: "footer",
-                span { class: "mode", "{view::mode_label(&st)}" }
-                Hints { hints: foot.hints, show: foot.show }
-                span { class: "spacer" }
-                for (i, (t, tone)) in ages.into_iter().enumerate() {
-                    span {
-                        key: "{i}",
-                        class: match tone {
-                            neil_core::sync_status::Tone::Quiet => "src-age",
-                            neil_core::sync_status::Tone::Stale => "src-age stale",
-                            neil_core::sync_status::Tone::Failed => "src-age failed",
-                        },
-                        "{t}"
-                    }
-                }
-            }
             }
             if let (Some(t), false) = (toast.clone(), toast_top) {
                 div {
@@ -4805,13 +4188,6 @@ fn Main() -> Element {
             if let Some(hv) = help {
                 super::widgets::HelpOverlay { v: hv, onaction: move |a| dispatch.call(a) }
             }
-            if let Some(v) = safe_view {
-                super::setup::SafePanel {
-                    v,
-                    note: data_note,
-                    onfix: move |_| dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
-                }
-            }
             if let Some(v) = hub_view {
                 super::integrations::HubOverlay { v }
             }
@@ -4840,15 +4216,6 @@ fn Main() -> Element {
             }
             if let Some(v) = cap_view {
                 super::capabilities::CapabilitiesOverlay { v, onaction: move |a| dispatch.call(a) }
-            }
-            if let (Some(v), false) = (setup_view, stage) {
-                super::setup::SetupOverlay {
-                    v,
-                    onevent: {
-                        let ev_shell = shell.clone();
-                        move |e| ev_shell.clone().feed(e)
-                    },
-                }
             }
             if let Some(d) = cfg_diff() {
                 super::configure::DiffOverlay {
@@ -5164,7 +4531,7 @@ mod bg_tests {
         );
         let waiting = vec![a.clone(), b.clone(), c.clone()];
         let mut perms = std::collections::BTreeSet::new();
-        let got = waits_of(&waiting, &by, true, &mut perms);
+        let got = waits_of(&waiting, &by, &mut perms);
         // Each as the read of that session alone would give it (`c` has no events).
         for id in &waiting {
             let one = by.get(id).cloned().unwrap_or_default();

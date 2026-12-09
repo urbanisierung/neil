@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Layout
+
+- The Stage layout is now the default (`global.layout = "stage"`): one pane of what needs you, lenses (`Alt`+letter) for every list, and a one-line strip. The first-run card explains the keys the first time it opens; `Esc` closes it. `layout = "classic"` still opens the old layout for this release; tell us what you miss (docs/FEEDBACK.md).
+
 ### Cloud routines
 
 - Runs of the claude login's scheduled tasks (`list_cloud_sessions {only_runs}`, same helper process as the `cloud_api` poll, no token) are cached locally (migration 0018, 30 days / 20 per routine / 500 per profile, per profile by `cloud_scope`) and shown in the Updates drawer: failed runs are unread and toast, filter `routines` lists one row per routine, `Enter` opens the last run, `o` the routine on claude.ai. Schedule, next run and enable/disable are not available without a token (docs/design/cloud-routines.md).

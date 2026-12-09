@@ -1432,7 +1432,6 @@ pub(in crate::gui) mod tests {
             filter: neil_board::BoardFilter::default(),
         });
         let mut st = crate::UiState {
-            layout: crate::model::LayoutKind::Stage,
             ..Default::default()
         };
         crate::set_board(&mut st, b);

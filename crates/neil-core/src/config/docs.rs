@@ -139,7 +139,7 @@ use Tier::{Advanced as A, Later as L, Required as R, Wizard as W};
 #[rustfmt::skip]
 pub static FIELDS: &[FieldDoc] = &[
     f("global.claude_bin", "The Claude Code program Neil runs for every session.", "`claude` (on PATH)", R, Some(S::Claude), FieldKind::Path),
-    f("global.layout", "Window layout: `classic` keeps the current one; `stage` is the new one.", "`classic`", L, None, FieldKind::Enum(&["classic", "stage"])),
+    f("global.layout", "Window layout: `stage` only; `classic` opens Stage with one notice.", "`stage`", L, None, FieldKind::Enum(&["classic", "stage"])),
     f("global.opencode_bin", "The opencode program Neil runs for opencode sessions.", "`opencode` (on PATH)", A, None, FieldKind::Path),
     f("global.data_dir", "Folder for Neil's database, logs and backups (`--instance NAME`: its `instances/NAME`).", "`~/.local/share/neil`", L, None, FieldKind::Path),
     f("global.max_concurrent_sessions", "How many sessions run at once; more wait in line.", "`4`", L, None, FieldKind::Int { min: 1, max: 1_000 }),

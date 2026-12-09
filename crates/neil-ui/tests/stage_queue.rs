@@ -844,7 +844,6 @@ fn pull_requests_of_pr_watch_are_queue_items_in_every_count() {
     };
     for (name, mut fx) in [("F", fixture_f()), ("F2", fixture_f2())] {
         let before = (*fx.state.stage.queue).clone();
-        fx.state.layout = neil_ui::model::LayoutKind::Stage;
         fx.state.hub.data.prs = pr_watch_data();
         // The fixture's hand-made pull requests are replaced by the fed ones; its runs
         // and config changes stay.
@@ -996,7 +995,6 @@ fn other_sources(st: &mut neil_ui::UiState, now: i64) {
         ended: Some(now - ago),
         ..Default::default()
     };
-    st.layout = neil_ui::model::LayoutKind::Stage;
     st.hub.data.feed.runs = vec![
         run("run-3", "weekly-metrics", "ok", 600),
         run("run-2", "release-notes", "failed", 3 * 3600),
@@ -1200,7 +1198,6 @@ fn fed_neil_items_rank_first_by_age_regardless_of_weight() {
     use neil_ui::stage::other_items;
     let mut fx = fixture_f();
     let now = fx.now;
-    fx.state.layout = neil_ui::model::LayoutKind::Stage;
     fx.state.safe_mode = Some(Default::default());
     assert!(other_items::feed(&mut fx.state, now - 30));
     // A later feed finds sessions to resume; the safe-mode item keeps its wait.

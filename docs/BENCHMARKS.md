@@ -121,7 +121,7 @@ without the compiler (default), **26.5 MB** with `--features plugin-compile`: cr
 | Binary size, absolute (default + GUI features) | `perf.yml` | fails above **44 MiB** | CI measured 45.29 MB (local 43.97 MB), so 1.9% headroom. |
 | Key bench, head vs base | `bench.yml` job `criterion`, step `Key bench gate` | fails above **+40%** twice in a row | Same-runner base and head cancel machine speed; run-to-run noise of the quick profile is 6% median, up to 55% on small benches. 40% with one automatic re-run keeps flakes rare. Slow benches (frame, probe, feed, `list_sessions`, `append_event`, rules attention) only. |
 | Per-op budgets | `budgets` job | see Budgets above | unchanged |
-| Desktop probe: first frame, idle CPU, switches/s, RSS (empty, demo 2000 classic and Stage) | `perf.yml` job `desktop-probe` (main, nightly, PRs labelled `perf` or touching `apps/` / `crates/neil-ui/`) | measured x 1.5; first frame 1000 / 2000 ms; floors for idle CPU and switches of near-zero runs | A 1.5x regression fails (PLAN 11.2). Numbers in [Desktop probe](#desktop-probe). |
+| Desktop probe: first frame, idle CPU, switches/s, RSS (empty, demo 2000; Stage only since PLAN 17) | `perf.yml` job `desktop-probe` (main, nightly, PRs labelled `perf` or touching `apps/` / `crates/neil-ui/`) | measured x 1.5; first frame 1000 / 2000 ms; floors for idle CPU and switches of near-zero runs | A 1.5x regression fails (PLAN 11.2). Numbers in [Desktop probe](#desktop-probe). |
 
 `scripts/perf-baseline.sh` prints the same numbers locally (sizes, `--version` and
 `sessions list` start time, idle RSS and threads of the host with an empty data dir and with
@@ -209,19 +209,23 @@ A key press in the rail filter scores prepared strings only, so it stays well un
 
 `scripts/perf-probe.sh` on the release window (`cargo build --release -p neil-desktop
 --features gui`), Xvfb + llvmpipe, `IDLE_SECS=20 RUNS=3` as in `perf.yml`; the range of two
-medians of 3 runs, Linux container, 4 cores, 2026-12-09. First frame is process start to
+medians of 3 runs, Linux container, 4 cores. Re-baselined for PLAN 17.4 (Stage the only
+layout) on 2026-12-09 in a second container; the earlier rows are kept below for reference. First frame is process start to
 the first frame that shows the first board read (`neil-perf first-frame`). Budgets
 (`perf.yml`) are these x 1.5 (PLAN 11.2), except the agreed first-frame budgets and the
 floors where 1.5x of a near-zero number is under shared-runner noise.
 
 | Run | First frame | Idle CPU | Switches/s | RSS | Budgets (frame / CPU / switches / RSS) |
 |---|---|---|---|---|---|
-| empty data dir | 597-598 ms | 0.00 % | 1.4 | 197 MB | 1000 ms / 0.5 % floor / 5 floor / 300 MB |
-| demo, 2000 sessions, classic | 1156-1236 ms | 0.25-0.30 % | 14.9-15.1 | 222-224 MB | 2000 ms / 0.5 % floor / 23 / 340 MB |
-| demo, 2000 sessions, Stage (`NEIL_LAYOUT=stage`) | 1160-1229 ms | 0.85-0.95 % | 23.1 | 239-242 MB | 2000 ms / 1.5 % / 35 / 360 MB |
+| **PLAN 17.4:** empty data dir (Stage) | 759-848 ms | 0.45-0.50 % | 9.0-9.2 | 214 MB | 1000 ms / 0.75 % / 14 / 321 MB |
+| **PLAN 17.4:** demo, 2000 sessions (Stage) | 1398-1595 ms | 1.15-1.20 % | 22.6-26.6 | 256-258 MB | 2000 ms / 1.8 % / 40 / 387 MB |
+| same container, base before the removal: demo 2000, Stage | 1394-1440 ms | 1.25 % | 22.9-23.2 | 256 MB | — |
+| earlier: empty data dir (classic) | 597-598 ms | 0.00 % | 1.4 | 197 MB | 1000 ms / 0.5 % floor / 5 floor / 300 MB |
+| earlier: demo, 2000 sessions, classic | 1156-1236 ms | 0.25-0.30 % | 14.9-15.1 | 222-224 MB | 2000 ms / 0.5 % floor / 23 / 340 MB |
+| earlier: demo, 2000 sessions, Stage (`NEIL_LAYOUT=stage`) | 1160-1229 ms | 0.85-0.95 % | 23.1 | 239-242 MB | 2000 ms / 1.5 % / 35 / 360 MB |
 
 The window's very first render (`neil-perf first-paint`, before any board read) came at
 about 550-960 ms in the same runs (demo: 900-960 ms; the read follows 40-200 ms later).
-Release binary: 47,758,600 B. GitHub runners have not been measured with these budgets yet:
+Release binary: 47,758,600 B then; 47,922,568 B after the classic removal (rustc 1.100.1; 48,968,072 B before it on the same toolchain). GitHub runners have not been measured with these budgets yet:
 if the first CI runs sit near a budget, re-measure there and set x 1.5 of the runner.
 

@@ -32,8 +32,7 @@ fn ids(st: &UiState) -> Vec<SessionId> {
 /// Whether the window can take a link now: not while a prompt, wizard or palette is open
 /// (the caller keeps the link and asks again).
 pub fn ready(st: &UiState) -> bool {
-    let stage = st.layout != crate::model::LayoutKind::Stage || crate::stage::link_ready(st);
-    matches!(st.mode, Mode::Normal) && stage
+    matches!(st.mode, Mode::Normal) && crate::stage::link_ready(st)
 }
 
 /// The one session a session link names (an id or the unique prefix of one). The Stage

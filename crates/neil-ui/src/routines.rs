@@ -196,19 +196,6 @@ mod tests {
     }
 
     #[test]
-    fn failed_runs_are_unread_and_feed_the_pill() {
-        let mut st = st();
-        assert_eq!(up::unread(&st), 1);
-        assert_eq!(up::pill_label(&st), "updates 1");
-        let all = up::all(&st, 1_000);
-        assert_eq!(all.len(), 3);
-        assert!(all.iter().all(|e| !e.title.contains("ghp_0123")));
-        let kv = up::mark_all_read(&mut st);
-        assert_eq!(kv, vec![(READ_KEY.to_string(), "900".to_string())]);
-        assert_eq!(up::unread(&st), 0);
-    }
-
-    #[test]
     fn routines_filter_lists_one_row_per_trigger_and_opens_links() {
         let mut st = st();
         up::toggle(&mut st);

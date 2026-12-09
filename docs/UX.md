@@ -1,5 +1,10 @@
 # Neil — UX design
 
+> **The Stage is the only layout** (PLAN phase 17). The chapter [Stage](#stage) is the
+> current window. The chapters before it describe the classic window (rail, inspector,
+> footer, top bar), which was removed; they stay as the record of the shared models,
+> keys and overlays that the Stage reuses.
+
 Companion to `SPEC.md` §9 and `PLAN.md`. Scope: the desktop GUI (`neil-ui`, feature `gui`).
 Safety invariants (`PLAN.md` §7) outrank everything here: answers only through a fresh
 guard, no write paths beyond compiled shapes, secrets never shown or logged.
@@ -21,7 +26,7 @@ One developer supervising 3–20 cloud sessions while doing other work. They gla
 | W8 | **Learn the keys** | `?`, footer hints, empty states | done (it. 1) |
 | W9 | **Housekeeping**: compact, archive, terminate, pin/mute/snooze/note | `Ctrl+Shift+M`, `a`, `x` (both ask first), `p` `m` `z` `e`, chips in the inspector | done (it. 3) |
 | W10 | **Why is it in this state?** (`neil explain`) | `w`, inspector | timeline + rule trace (it. 3) |
-| W10b | **Session info**: environment, context use, connectors, linked PR | `Shift+S`, palette "Session info", `GET /api/session/{id}/info` | replaces the inspector while on (`90-session-info`) |
+| W10b | **Session info**: environment, context use, connectors, linked PR | `Shift+S`, palette "Session info", `GET /api/session/{id}/info` | replaces the inspector while on |
 | W11 | **Notifications** (OS) → jump to session | bridge, `Shift+N`, `notices` chip | trace of what was sent, Enter jumps; the desktop notification carries the question (it. 4) |
 | W12 | **Command palette**: every action and session by name | `Ctrl+P` | done (it. 3): fuzzy, never offers answers |
 
@@ -87,9 +92,9 @@ Session → Pull requests → Timeline.
 
 ### Stage layout: the Sessions lens
 
-`global.layout = "stage"` replaces the Sessions screen above with a lens: one list of sessions,
-a peek of the selected one, and a filter field that is always in the head. `classic` stays the
-default. Reference shots: `313` (1440), `314` (2000 at 1920), `315` (760), `347` (1024), `348`
+The Stage (`global.layout = "stage"`, the only layout) replaces the Sessions screen above with a
+lens: one list of sessions, a peek of the selected one, and a filter field that is always in
+the head. Reference shots: `313` (1440), `314` (2000 at 1920), `315` (760), `347` (1024), `348`
 (filter), `349` (title row open), `316` (marks), `317` (archive confirm), `336` (mostly cloud).
 
 **Columns.** Never more than two. From 1320 px wide the list has two columns when it is longer
@@ -418,13 +423,12 @@ Extra presses per environment. "Expected" is a guess to compare with, not a resu
 
 ## Stage
 
-The Stage is the second window layout. It is off by default. The classic layout is the
-list of views with a rail. Both use the same sessions, the same data and the same keys
-for the things they share.
+The Stage is the window layout of Neil, and the only one. The classic layout (a list of
+views with a rail, an inspector and a footer) was removed in PLAN phase 17.
 
-Turn it on with `global.layout = "stage"` in `neil.toml`, or for one run with
-`NEIL_LAYOUT=stage`. The environment variable wins over the file. `classic` puts the old
-layout back.
+`global.layout = "stage"` is the default and needs no line in `neil.toml`. `NEIL_LAYOUT=stage`
+does the same for one run. `classic`, in the file or in the variable, opens the Stage and
+shows one notice that the classic layout is gone.
 
 ### The parts
 
@@ -469,7 +473,7 @@ layout back.
 ### First run
 
 The first time you start the Stage, a card lists the keys that moved from the classic
-layout. `Esc` closes it. It does not come back.
+layout. It is the notice of the switch. `Esc` closes it. It does not come back.
 
 ### Keys with no object in focus
 
@@ -614,7 +618,6 @@ Neil never runs a command a cloud session asks for: only your Enter in the termi
 
 In the Feed inspector the subscription of an event is labelled `SUB`.
 
-Shots: `141-cloud-tree` (root with its true child, the inferred child and two leaves, one running and one done), `142-cloud-child-inspector` (true child, Branch row), `143-cloud-inferred-inspector`. Run `ONLY=cloud scripts/ui-shots.sh` (also regenerates `02-fleet` and `33-subtree-folded`).
 
 ### PRs
 
@@ -975,7 +978,7 @@ The config file, section by section. `Enter` goes in (sections → entries → f
 
 Neil never needs a config to start. No config file means built-in defaults; the GUI shows a setup plan once (never again by itself), and `NEIL_NO_SETUP=1` turns that off. The same steps exist on the command line as `neil init` and `neil doctor`.
 
-- **Plan** (`80-setup-plan`): five lines (Claude, where sessions run, repositories, notifications, pull requests), each with the detected value. `Enter` accepts all, `c` customizes, `r` re-checks, `Esc` skips.
+- **Plan**: five lines (Claude, where sessions run, repositories, notifications, pull requests), each with the detected value. `Enter` accepts all, `c` customizes, `r` re-checks, `Esc` skips.
 - **Claude** (`81-setup-claude-missing`): found path and version, or the install command and a path field with an inline check.
 - **Profiles** (`82-setup-profiles`): cloud or local, and the folders local sessions may use.
 - **Summary** (`85-setup-summary`): the exact file text and its path, shown before anything is written. `Enter` writes (the old file is kept as `.bak`), `Esc` writes nothing.
@@ -996,7 +999,7 @@ Every capability in one list, grouped by category: title, one-line summary, stat
 - **Needs setup** (`102-integration-token`): numbered steps to get the token, `o` opens the page where the key is made, the scopes in words, a masked field (bullets and a length, never a character; `Ctrl+V` pastes; a value with spaces is refused while typing), required fields with their one-line help and where to find the value; optional fields under "More" (`m`). `Enter` stores the secret, saves the fields and runs the test.
 - **Slack** is read-only: the row says `via Claude (<server>)` when Claude has a Slack connector (agent sessions can use it), else `disabled for now` and one line on how to add it in Claude. No fields, no token, nothing to press.
 - **Error** (`103-integration-error`): each problem with why it matters and its one fix; `Enter` does the first (`y` copies a command, `o` opens a page, `e` opens a file); `t` tests again. `d` turns off/on, `x` forgets the stored secret, `?` names the docs page, `Esc` goes back.
-- Light theme (`104-integrations-light`), palette "connect" (`105-palette-connect`). `ONLY=integrations scripts/ui-shots.sh` makes these six on `NEIL_DEMO_INTEGRATIONS=mixed` (fixed reports, a failing fake test, nothing stored or written).
+- Light theme (`104-integrations-light`). `ONLY=integrations scripts/ui-shots.sh` makes these five on `NEIL_DEMO_INTEGRATIONS=mixed` (fixed reports, a failing fake test, nothing stored or written).
 
 ### Sessions left after a restart
 
@@ -1011,7 +1014,7 @@ Neil never kills a leftover process (a pid can be reused). It stores the pid and
 
 ### Session info panel
 
-`Shift+S` (or palette "Session info") swaps the inspector for a panel like Claude Code's session sidebar (`90-session-info`, `91-palette-info`). It shows only what Neil really has; anything else is `—` with the reason:
+`Shift+S` (or palette "Session info") swaps the inspector for a panel like Claude Code's session sidebar. It shows only what Neil really has; anything else is `—` with the reason:
 
 - **Environment**: the configured environment the session was started in, repository, branch (the linked PR's head branch; `—` before a PR exists), cloud or this machine.
 - **Context**: `N% used`. With only the status line Neil has the percent. When the session prints Claude Code's `/context` report, Neil reads it off the screen (passively; it never types `/context`) and keeps the newest one: `used / max tokens`, a stacked bar, legend rows (tokens, %), and expandable MCP tool and memory file lists. The source line says how old it is. Deferred tool counts are not printed by `/context` in a form Neil reads: not shown.
@@ -1020,17 +1023,17 @@ Neil never kills a leftover process (a pid can be reused). It stores the pid and
 
 The web surface has the same data read-only as JSON at `GET /api/session/{id}/info` (token required; repository, branch and PR only when `[surface.web].fields` has `repo`, the title only with `title`; never a local path). `NEIL_DEMO_INFO=1 neil demo` adds a `/context` report to the "Paginate list endpoints" session; `ONLY=info scripts/ui-shots.sh` makes the two shots.
 
-Setup never asks for secrets. Screenshots (generated by `scripts/ui-shots.sh`): `docs/screenshots/80-setup-plan.png`, `81-setup-claude-missing.png`, `82-setup-profiles.png`, `83-setup-repos.png`, `84-setup-notify.png`, `85-setup-summary.png`, `86-setup-agents.png`, `87-setup-empty.png`, `88-safe-mode.png`, `89-palette-setup.png` (`ONLY=setup scripts/ui-shots.sh` makes only these, on fixtures).
+Setup never asks for secrets. Screenshots (generated by `scripts/ui-shots.sh`): `docs/screenshots/81-setup-claude-missing.png`, `82-setup-profiles.png`, `83-setup-repos.png`, `84-setup-notify.png`, `85-setup-summary.png`, `86-setup-agents.png`, `87-setup-empty.png`, `88-safe-mode.png` (`ONLY=setup scripts/ui-shots.sh` makes only these, on fixtures).
 
-Picking instead of typing (spec: [design/onboarding.md §12](design/onboarding.md)): the folder step groups work folders, recent repositories and folders you added; `b` opens the OS folder picker (XDG desktop portal on Linux, native on macOS/Windows), `a` opens a path box with folder completions (`Up`/`Down`, `Tab`). The repositories step adds your GitHub repositories (`gh repo list`, loaded in the background) to the local ones and filters fuzzily. The new-session repository step is a list: recent picks of the profile first (`recent`), then configured repositories; typing filters at once, and after 250 ms of quiet a background search (work folders + `gh search repos`) adds a "Found" group; a typed `owner/name` in no list is offered too. Recents live in `recent-repos.txt` next to `ui-prefs.toml`, never in the config. `neil init` numbers its folder and repository suggestions (`--gh-repos` adds GitHub ones with `--yes`). Screenshots: `92-setup-workdirs-browse`, `93-setup-workdirs-complete`, `94-setup-repos-github`, `95-new-session-repo-search`, `96-new-session-repo-recent`, `97-setup-repos-no-gh` (`ONLY=pick scripts/ui-shots.sh`).
+Picking instead of typing (spec: [design/onboarding.md §12](design/onboarding.md)): the folder step groups work folders, recent repositories and folders you added; `b` opens the OS folder picker (XDG desktop portal on Linux, native on macOS/Windows), `a` opens a path box with folder completions (`Up`/`Down`, `Tab`). The repositories step adds your GitHub repositories (`gh repo list`, loaded in the background) to the local ones and filters fuzzily. The new-session repository step is a list: recent picks of the profile first (`recent`), then configured repositories; typing filters at once, and after 250 ms of quiet a background search (work folders + `gh search repos`) adds a "Found" group; a typed `owner/name` in no list is offered too. Recents live in `recent-repos.txt` next to `ui-prefs.toml`, never in the config. `neil init` numbers its folder and repository suggestions (`--gh-repos` adds GitHub ones with `--yes`). Screenshots: `92-setup-workdirs-browse`, `93-setup-workdirs-complete`, `94-setup-repos-github` (`ONLY=pick scripts/ui-shots.sh`).
 
 ### Claude commands
 
-`Ctrl+/` (palette "Claude commands", or the `/ Commands` chip in the inspector) opens the palette with `/` typed. For a live session whose agent is Claude, the palette also lists its slash commands: the built-ins (`/compact`, `/clear`, `/cost`, `/review`, ...), your commands (`.claude/commands/**/*.md` in the session's folder and in `~/.claude/commands`; a sub-folder gives `dir:name`) and skills (`.claude/skills/*/SKILL.md`). The detail column says where a command comes from. Typing `/` in the normal palette finds them too (`191-slash-picker`).
+`Ctrl+/` (palette "Claude commands", or the `/ Commands` chip in the inspector) opens the palette with `/` typed. For a live session whose agent is Claude, the palette also lists its slash commands: the built-ins (`/compact`, `/clear`, `/cost`, `/review`, ...), your commands (`.claude/commands/**/*.md` in the session's folder and in `~/.claude/commands`; a sub-folder gives `dir:name`) and skills (`.claude/skills/*/SKILL.md`). The detail column says where a command comes from. Typing `/` in the normal palette finds them too.
 
 - A command is sent as a line through the same guarded path as "Send a line" (local window only); nothing new is sent that you could not type.
-- A command with an argument hint (`/review [pr]`, your command's `argument-hint`) opens the line prompt filled with `/name `, the hint on its label; Enter sends (`192-slash-args`).
-- `/clear` (and `/reset`, `/new`), `/exit`, `/logout` and `/rewind` ask first (`193-slash-confirm`). Commands that open a menu in the terminal (`/model`, `/config`, `/mcp`, ...) say so; use terminal focus to answer the menu.
+- A command with an argument hint (`/review [pr]`, your command's `argument-hint`) opens the line prompt filled with `/name `, the hint on its label; Enter sends.
+- `/clear` (and `/reset`, `/new`), `/exit`, `/logout` and `/rewind` ask first. Commands that open a menu in the terminal (`/model`, `/config`, `/mcp`, ...) say so; use terminal focus to answer the menu.
 - Plugin commands are not scanned: type the line; "Send `/…` as typed" sends any line that starts with `/`.
 - Discovery reads only the front matter (first 4 KiB) of those `.md` files, at most 300 entries, on a background thread when the selection changes; settings and credentials are never read. `ONLY=sidebar scripts/ui-shots.sh` makes the shots.
 
@@ -1052,7 +1055,7 @@ One editor for every text input (new-session fields, palette, filters, search, n
 | `Enter` / `Shift+Enter` | commit (start) / new line in multi-line fields |
 | click | place the caret (`Shift`+click selects) |
 
-On macOS `Cmd` works as `Ctrl` for A/C/X/V/Z; `Cmd+←/→` = Home/End, `Cmd+↑/↓` = start/end, `Cmd+Backspace` = delete to line start. Text soft-wraps at the field width; the prompt shows up to 8 lines, then scrolls with the caret. Screenshots: `144-new-session-long-prompt.png`, `145-new-session-selection.png`.
+On macOS `Cmd` works as `Ctrl` for A/C/X/V/Z; `Cmd+←/→` = Home/End, `Cmd+↑/↓` = start/end, `Cmd+Backspace` = delete to line start. Text soft-wraps at the field width; the prompt shows up to 8 lines, then scrolls with the caret.
 
 ## 6. Backlog (≈45 min per iteration)
 
@@ -1081,72 +1084,36 @@ The demo has two profiles, "Work" (default, every repository) and "Personal" (on
 `acme/web`); four sessions carry a claude.ai id. `NEIL_DEMO_GROUP=profile` (demo only) groups
 the fleet by profile.
 
+The window is the Stage: each section of the script reaches its state with the Stage keys
+(lenses `Alt`+letter, `Ctrl+,`, the menu by name). Shots of the removed classic layout (rail,
+inspector, footer, top-bar tabs, palette, inbox) were deleted in PLAN phase 17; their numbers
+stay free. The stage shots (300-380) are listed in the `ONLY=stage` comment of the script.
+
 | Shot | Shows |
 |---|---|
-| `01-empty` | real app, empty DB: onboarding in all three panes |
-| `02-fleet` | needs-you session auto-selected: numbered decision card, terminal, PR indicators, session chips |
-| `03-not-attached` | stalled session without a terminal here: stated in words + its history |
-| `04-refused-toast` | `i` on it → warn toast "nothing was sent" |
-| `05-working-pr-problem` | working session; PR card with a `checks failed` tag |
-| `06-help` / `06b-help-search` | `?` overlay: grouped, paged; typed search |
-| `07-wizard` / `07e-wizard-invalid` / `07b-wizard-task` / `07d-wizard-back` | `Ctrl+K`: the new-session dialog with the preselected choice; inline "no repo matches"; the prompt field; `Backspace` back to the first field |
-| `07c-filter` | `/web`: fleet narrowed, filter chip, counts stay global |
-| `08-unread-filter` | `u`: chip active, board filtered |
-| `09-line-input` / `10-line-sent` | `i`, typed line (target named) → ok toast, agent reply, timeline entry |
-| `11-decision-hover` | pointer on option 2 of the menu |
-| `12-answered` | `1` → "Sent option 1 ✓", card gone, row marked "moved", timeline shows the exchange |
-| `13-ended` | finished session: no terminal, last events |
-| `14-narrow` / `15-compact` | 1000×700 (no inspector) and 700×520 (narrow rail, key-only hints) |
-| `16-palette` / `17-palette-query` / `26-compact-palette` | `Ctrl+P`; fuzzy "sno"; a session found by name at 700 px |
-| `18-note-input` / `19-pinned-muted-note` | `e` note prompt; pinned + muted row, active chips, note in the card |
-| `20-why` | `w`: rule trace; context pill past the warning threshold |
-| `21-confirm-terminate` / `24-confirm-archive` / `25-archived` | the two confirm questions; archive done |
-| `22-stable-order` / `23-group-folded` | `s` chip "by name"; `c` folded group |
-| `27-fleet-window` / `28-fleet-window-next` | 700×360: paged rail with "more" markers |
-| `29-archived-drawer` / `30-unarchived` | drawer at the end of the rail; `a` brings the session back |
-| `31-marks` / `32-confirm-bulk` | `Space` marks, chip "2 marked"; one question, skipped sessions counted |
-| `33-subtree-folded` | `h`: children folded into the parent (`+1`) |
-| `141-cloud-tree` / `142-cloud-child-inspector` / `143-cloud-inferred-inspector` | status layer: busy root, true and inferred child, subagent leaves (running, done dimmed); Branch row in the inspector |
-| `147-tree-parent-folded` / `148-tree-group-folded` | `h` on a parent folds its children (`+N`); `h` again on the root folds the group, whose header is then the cursor |
-| `149-cloud-scope-live` | a live capture (not from the script): sessions of `urbanisierung/neil` found on GitHub with `cloud_scope = ["urbanisierung/neil"]` and the built-in rules |
-| `150-cloud-api-tree` | `cloud_api` (`NEIL_DEMO_CLOUDAPI=1`): a running root with its two real children (idle, waiting for you), a phone session that waits, a failed one, one with no state (`in the cloud`) and an idle one |
-| `151-cloud-api-child-waiting` | a real child that waits for you: state, branch and the timeline in the inspector |
-| `152-cloud-api-phone-session` | a session started on the phone with no commit and no branch yet |
+| `01-empty` | real app, empty DB: the Stage with no session (a Neil item when a source fails on this machine) |
+| `18-note-input` | `e` on the Triage head: the note field over the pane |
+| `20-why` | `w`: why the item is here (queue place, the rule) |
+| `21-confirm-terminate` / `24-confirm-archive` | `Shift+X` and `a` on the head: the confirm under the pane (`Ctrl+Enter` accepts) |
+| `37-notices` | the Notices lens (menu: `notices`): what Neil notified you about |
+| `59-narro-prompt` | `b`: the URL field of a browser check; nothing runs before `Ctrl+Enter` |
 | `153-doctor-cloud-api` | the `cloud.api` lines of `neil doctor cloud` (rendered from the tested output, not a live capture): the list works, the organization refuses it, not signed in |
-| `34-snooze-prompt` / `35-snoozed` | `Shift+Z`, typed `90m`, presets; toast |
-| `36-scrollback` | `PgUp`: history, header tag "scrolled back … · End for live" |
-| `37-notices` | `Shift+N`: notification trace |
-| `38-light` / `39-light-palette` / `40-light-why` | light theme: decision card, palette, rule trace |
-| `41-inbox` / `42-inbox-skip` / `43-inbox-advanced` | `Shift+I`: opens on row 1 with terminal context; `s` skips; after `y` the next one is up |
-| `159-needs-me-queue` | `Shift+I`: the queue: session prompts, then "also waiting" with the cloud request card |
-| `44-ended-next-steps` / `45-follow-up-wizard` | ended session: PR state + next steps; `f` opens the wizard with the repo set |
-| `46-bulk-pin` | `Shift+J` ×2 then `p`: chips say "(2 marked)", toast "Pinned 2" |
-| `47-archive-undo` / `48-undone` | archive toast with `Ctrl+Z`; restored |
-| `50-footer-1100` / `51-footer-760` | hint bar fitted to the width |
-| `52-zoom-130` / `53-zoom-80` | zoom: layout follows (no inspector below 1100 logical px) |
-| `54-inspector-why` / `55-inspector-paged` | rule trace open: inspector paged, `]` moves it |
-| `56-search` / `57-copied` | `Ctrl+F` history search prompt + match tag; `Ctrl+Y` copy toast |
-| `60-profile-picker` / `61-profile-switched` | `Shift+P`: palette narrowed to the profiles; switched → toast, chip says `profile: Personal` |
-| `62-wizard-profile` | `Ctrl+K` as Personal: step tag `1/2 · as Personal`, only `acme/web` offered |
-| `63-profile-filter` | `Ctrl+Shift+P`: fleet narrowed to Personal, chip active, `Profile` row in the inspector |
-| `64-claude-opened` / `65-claude-no-link` | `Shift+O`: session opened (toast names the profile); no link yet → warn toast, nothing opened |
-| `66-palette-claude` | palette "claude": open claude.ai, open the session on claude.ai |
-| `67-fleet-by-profile` | `NEIL_DEMO_GROUP=profile neil demo`: groups "Personal" / "Work" |
-| `90-session-info` | `Shift+S`: session info panel (environment, `/context` breakdown, connectors `—`, PR with 7 failing checks) |
-| `91-palette-info` | palette "session info" |
-| `100-integrations-hub` | `Ctrl+,`: integrations hub, worst first, header counts |
-| `101-integration-connected` / `102-integration-token` / `103-integration-error` | cards: found facts + test; token steps, scopes, masked field with a refused bot token; problem with its fix + failed test |
-| `104-integrations-light` / `105-palette-connect` | the hub in the light theme; palette "connect" |
-| `120-palette-views` / `121-settings-by-chord` | the palette lists "Go to …" for every view; `Ctrl+,` opens Settings |
-| `122-prs` / `123-prs-detail` | PRs: needs me / waiting / mine / review requested; a PR with a failing check |
-| `124-feed` / `125-feed-read` | Feed: subscription events; `Space` marks read |
-| `260-updates-closed` / `261-updates-open` / `262-updates-session-result` | Updates: `updates N` chip; the drawer (`Shift+U`) with workflow results and subscription events; a run's result under "Workflow results" in the inspector |
-| `270-artifacts-closed` / `271-artifacts-open` / `272-artifacts-quicklook` | Artifacts: the inspector block after Pull request; the drawer (`Shift+W`) with published / linked rows, the note and "as of"; quick look of a published local markdown file |
-| `263-updates-routines` | Updates drawer, filter `routines`: one row per cloud routine (demo data), freshness line |
-| `126-ledger-days` … `128-ledger-models` | Ledger by day, session and model; cloud sessions "no cost data" |
+| `100-integrations-hub` | Settings (`Ctrl+,`) → Integrations: the hub, worst first, header counts |
+| `101-integration-connected` / `102-integration-token` / `103-integration-error` | cards (`NEIL_DEMO_INTEGRATIONS=<id>`): found facts + test; token steps, masked field with a refused value; problem with its fix + failed test |
+| `104-integrations-light` | the hub in the light theme |
+| `121-settings-by-chord` | `Ctrl+,` opens the Settings lens |
+| `122-prs` / `123-prs-detail` | the pull-request lens (`Alt+R`): needs me / waiting / mine / review requested / watched; the detail of a row |
+| `280-prs-watched` / `281-prs-approve-all-confirm` | the watched group; `Ctrl+Shift+A` approve all: the confirm line over the list |
+| `124-feed` / `125-feed-read` | the Feed lens (`Alt+F`): subscription events; menu `mark all read` |
+| `271-artifacts-open` / `272-artifacts-quicklook` | the Artifacts lens (menu: `artifacts`) with published / linked rows; `Enter` shows a published local markdown file |
+| `126-ledger-days` … `128-ledger-models` | the Ledger lens (`Alt+L`) by day, session and model; cloud sessions "no cost data" |
 | `129-ledger-learnings` | Ledger learnings mode: proposed (`?`) and accepted rows |
-| `130-diary` … `134-diary-topics` | Diary timeline, topic and learning prompts, memory overlay (CLAUDE.md and memory files), area / topic mode |
-| `136-settings` … `140-settings-undo` | Settings: sections, entries, a field edit, the draft ("1 change"), save and undo |
+| `173-ledger-charts` / `174-prs-charts` / `175-feed-charts` | the chart strips of the Ledger, PR and Feed lenses (a hover readout in 175) |
+| `130-diary` / `134-diary-topics` | the Diary lens (`Alt+D`): timeline; area / topic mode (`v`) |
+| `136-settings` / `137-settings-entries` | the Settings lens: sections; the entries of one |
+| `79`, `81`-`88`, `98`, `99`, `110`-`112` | setup pages, opened from the checklist of the Clear stage (see [ONBOARDING.md](ONBOARDING.md)) |
+| `92-94` | picking folders and repositories on the setup pages |
+| `144`-`146` | the "Try cloud discovery" guide (`NEIL_DEMO_CLOUDGUIDE`) |
 
 `CHECK=1 scripts/ui-shots.sh` is the visual regression gate: it renders into a temp dir,
 masks the clock-driven regions (header age, timeline "ago" column, plus per-shot rectangles

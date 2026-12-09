@@ -2,7 +2,7 @@
 //! shown comes from `inbox::inbox_view` / `next_steps::next_steps`; clicks dispatch the same
 //! actions as the keys.
 use super::widgets::{DecisionCard, Dot};
-use crate::{Action, EmptyState, inbox::InboxView, next_steps::NextSteps};
+use crate::{Action, inbox::InboxView};
 use dioxus::prelude::*;
 
 #[component]
@@ -103,35 +103,6 @@ pub fn InboxOverlay(v: InboxView, onaction: EventHandler<Action>) -> Element {
                     div { class: "inbox-foot",
                         span { class: "muted", "after your answer, on to  " }
                         span { class: "inbox-next", "{n}" }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Center pane of a session that has ended: what happened and what to do next.
-#[component]
-pub fn EndedPane(state: EmptyState, steps: NextSteps, onaction: EventHandler<Action>) -> Element {
-    rsx! {
-        div { class: "empty ended",
-            div { class: "empty-title", "{state.title}" }
-            div { class: "empty-body", "{state.body}" }
-            if let Some(p) = steps.pr.clone() {
-                div { class: "ended-pr",
-                    span { class: "tag", "{p.label}" }
-                    span { class: "muted", "pull request #{p.number}" }
-                }
-            }
-            div { class: "section-label ended-label", "Next steps" }
-            div { class: "decision-actions",
-                for c in steps.buttons.into_iter() {
-                    span {
-                        class: if c.primary { "btn primary" } else { "btn" },
-                        key: "{c.keys}{c.label}",
-                        onclick: move |_| onaction.call(c.action.clone()),
-                        span { class: "kbd", "{c.keys}" }
-                        span { class: "btn-label", "{c.label}" }
                     }
                 }
             }

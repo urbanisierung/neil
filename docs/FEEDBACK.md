@@ -25,8 +25,6 @@ again. A draft counts as one run against the shared daily limit
 (`organize.max_per_day`). Without `claude`, or when the limit is used up, Neil fills a plain
 template from your own words instead, and says so. Nothing is sent until you open the issue.
 
-![AI draft](screenshots/233-feedback-ai-draft.png)
-
 ### Agents can leave a draft
 
 An agent (or a script) can write feedback for you:
@@ -42,8 +40,6 @@ stores at most **5 drafts per day**, and puts a row "Feedback draft from NAME" i
 needs-me queue. You open it, edit it (or press `Ctrl+D` to discard it), and open the
 prefilled issue with `Ctrl+Enter`. The command never opens a browser and never submits. The
 text is data: Neil never gives it to a model or runs anything from it.
-
-![Draft in the queue](screenshots/234-feedback-queue.png)
 
 Paste this into your `CLAUDE.md` so agents know the command:
 
@@ -90,6 +86,27 @@ this (`crates/neil-runner/tests/feedback.rs`).
 
 Your text is yours: read the preview before you submit, and do not type private details
 that a pattern cannot recognise (a customer name, an internal host).
+
+## The Stage layout
+
+Stage is the default layout (`global.layout = "stage"`). Tell us what you miss or what gets in
+your way:
+
+- `neil feedback idea` (or `bug`) on the command line: it opens the prefilled issue page as
+  above. Start the title with `Stage:`.
+- Or open an issue on GitHub (`urbanisierung/neil`) by hand, with the title `Stage: …`.
+
+Say which key you pressed, what you expected and what the window did. A screenshot helps;
+look at it first for private text.
+
+What we watch most:
+
+| What | What to tell us |
+|------|-----------------|
+| `Shift+Down` in a lens | It opens the row in a pane below. Did it go to the wrong row, or did you expect it to move the selection? |
+| The lock card | Did it lock while you typed in the reply field, or did it not lock when a key went to the wrong place? |
+| The focus hold | After `Alt+Tab` back to Neil, keys wait 0.8 s. Did you lose a key that you wanted? |
+| Something only the old layout did | The name of the action. `global.layout = "classic"` no longer brings the old layout back; Neil shows one notice and opens Stage. |
 
 ## Limits
 

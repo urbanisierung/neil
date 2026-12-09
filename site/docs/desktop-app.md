@@ -4,11 +4,11 @@ The desktop app is mission control for your Claude Code cloud sessions, built fo
 
 Start it with `neil` (a build with the `gui` feature), or try it with `neil demo`. See [Install and update](install.md).
 
-## Three panes
+## The Stage
 
-The fleet is on the left: your sessions as a tree, with a traffic light each. The live terminal of the selected session is in the middle. The inspector is on the right: session facts, pull requests, and a timeline.
+The Line at the top counts what waits for you and names what is next. Under it, Triage shows the oldest item that waits: the question with its answer keys, what the session did, the files it changed, its facts and what is up next.
 
-![Sessions list with a decision card](../../docs/screenshots/02-fleet.png)
+![Triage: the oldest ask on the stage](../../docs/screenshots/302-stage-triage-ask.png)
 
 Red is the only loud colour. A session is always selected, so `y`, `n` and `i` work without a first keystroke.
 
@@ -25,7 +25,7 @@ The window has six views, shown as tabs at the top. Switch with `Ctrl+1` to `Ctr
 | Diary | Sessions by week or topic, with summaries and learnings |
 | Settings | The config file, edited in place |
 
-![The Ledger view](../../docs/screenshots/126-ledger-days.png)
+![The Ledger lens (Alt+L)](../../docs/screenshots/126-ledger-days.png)
 
 Each view uses the same three panes. Try them with `neil demo`: it fills every view with invented data.
 
@@ -49,7 +49,9 @@ The pills in the top bar count sessions per light. Click one to jump.
 
 Press `Shift+I`. The inbox lists everything that needs you, longest waiting first. Each row shows the repo, the wait, and the question. The highlighted row also shows the last lines of the terminal above the prompt. Answer with a key and Neil moves to the next one. `s` skips, `z` snoozes for an hour.
 
-![Inbox](../../docs/screenshots/41-inbox.png)
+The Queue lens (`Alt+G`) lists everything that waits, in rank order, with why each item is here.
+
+![Queue lens](../../docs/screenshots/318-stage-lens-queue.png)
 
 ## Decision card
 
@@ -66,11 +68,11 @@ Press `Ctrl+K` (or use the palette, or the empty fleet's button). A dialog opens
 - With several profiles, the header says who the session runs as; `Alt+P` switches (the fields start over, because profiles allow different things).
 - The dialog says what is wrong under the open field (no match for the repo, a path that is not a folder, an empty or too long prompt); `Enter` refuses with the same words.
 
-![New session dialog](../../docs/screenshots/07-wizard.png)
-
 When a session ends, its pane shows the PR state and the next steps: `o` open the PR, `f` follow up in the same repo, `a` archive.
 
-![Ended session: next steps](../../docs/screenshots/44-ended-next-steps.png)
+In the Sessions lens (`Alt+S`) an ended session says how it ended and lists the next steps.
+
+![Sessions lens: an ended session with its next steps](../../docs/screenshots/373-stage-terminal-ended.png)
 
 ## Inspector and PR flow
 
@@ -80,7 +82,9 @@ Each PR card shows the stage on your configured review flow, problem tags such a
 
 Press `w`. You see the timeline and the rule trace: which rule put the session in this state. The same information is available on the command line with `neil explain <SESSION_ID>`.
 
-![Rule trace](../../docs/screenshots/20-why.png)
+On the stage, `w` shows why the item is here: its place in the queue and the rule that put it there.
+
+![Why it is here](../../docs/screenshots/20-why.png)
 
 ## Housekeeping
 
@@ -90,13 +94,15 @@ Pin, mute, snooze and note a session with `p`, `m`, `z` and `e`. Mark several wi
 
 `Ctrl+P` opens a fuzzy list of every action and every session by name.
 
-![Command palette](../../docs/screenshots/16-palette.png)
+`,` (or `Ctrl+P`) opens the menu: a find field, the item that waits, and every action with its key.
+
+![The menu](../../docs/screenshots/312-stage-menu-band.png)
 
 ## Themes, zoom and small windows
 
 `Ctrl+T` switches between light and dark.
 
-![Light theme](../../docs/screenshots/38-light.png)
+![Light theme](../../docs/screenshots/366-stage-triage-light.png)
 
 `Ctrl+=`, `Ctrl+-` and `Ctrl+0` zoom. The layout adapts to the window: below 1100 px the inspector is hidden, and below 760 px the fleet narrows and hints shrink. The minimum window is 480 by 320.
 

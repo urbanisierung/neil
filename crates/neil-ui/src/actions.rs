@@ -374,28 +374,6 @@ fn toast(st: &mut UiState, m: &str) -> Vec<Cmd> {
     vec![]
 }
 
-/// A line being typed belongs to one session. When the selection is no longer that session
-/// (a click, a board change, any move the app makes) the line is dropped, in words: what is
-/// typed never goes to a session that is not the one on screen.
-fn drop_stale_line(st: &mut UiState) {
-    // Stage layout: the pane, not the selection, says what is on screen (`stage`).
-    if st.layout == crate::model::LayoutKind::Stage {
-        return;
-    }
-    match &st.mode {
-        Mode::LineInput { id, .. } if st.selected.as_ref() != Some(id) => {
-            st.mode = Mode::Normal;
-            st.toast = Some(Toast::warn("Selection changed — line not sent"));
-        }
-        // Keys never follow the selection to another session.
-        Mode::Terminal { id } if st.selected.as_ref() != Some(id) => {
-            st.mode = Mode::Normal;
-            st.toast = Some(Toast::warn("Selection changed — left the terminal"));
-        }
-        _ => {}
-    }
-}
-
 /// Pure reducer: side effects are returned as commands.
 pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
     reduce_from(st, a, ctx, false)
@@ -409,7 +387,6 @@ fn reduce_from(st: &mut UiState, a: Action, ctx: &ReduceCtx, palette: bool) -> V
         Some(cmds) => cmds,
         None => reduce_inner(st, a, ctx),
     };
-    drop_stale_line(st);
     // WP10: the first move by an action ends the start view ("since you left", start pick).
     if st.selected != was {
         st.start_settled = true;
@@ -2585,13 +2562,11 @@ pub fn refilter(st: &mut UiState) {
         st.selected = Some(first);
         st.mark_jumped();
     }
-    drop_stale_line(st);
 }
 
 /// The search index changed under a standing query: re-rank, keep the selection.
 pub fn rerank(st: &mut UiState) {
     rederive(st);
-    drop_stale_line(st);
 }
 
 /// Shown board = all sessions, narrowed by the text filter, in the chosen order.
@@ -2665,7 +2640,6 @@ pub fn set_board(st: &mut UiState, all: Board) {
     if st.selected != was {
         on_selection_changed(st);
     }
-    drop_stale_line(st);
     // Marks and folds of sessions that left the board go with them.
     let all = &st.all;
     st.marked.retain(|id| all.find(id).is_some());

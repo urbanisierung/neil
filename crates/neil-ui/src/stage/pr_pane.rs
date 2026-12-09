@@ -1401,7 +1401,6 @@ pub fn demo_detail(repo: &str, number: u64) -> PrDetail {
 mod tests {
     use super::*;
     use crate::{
-        model::LayoutKind,
         stage::{Pane, StageKind, queue},
         views::prs::{Data, RepoPolicy, Watched},
     };
@@ -1427,7 +1426,6 @@ mod tests {
 
     fn state() -> UiState {
         let mut st = UiState {
-            layout: LayoutKind::Stage,
             ..Default::default()
         };
         st.hub.data.prs = Data {

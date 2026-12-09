@@ -4,7 +4,7 @@
 //! them: a command the cloud session asks for is pasted into the prompt line (bracketed: never
 //! run); only the user's Enter runs it. Local surface only: the web surface cannot open or
 //! type into a shell.
-use crate::shells::{ShellTab, TermTab};
+use crate::shells::TermTab;
 use crate::view::{LocalCmd, ResultPreview};
 use crate::{TermSnap, UiState};
 use dioxus::prelude::*;
@@ -17,20 +17,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-
-/// `column-reverse` + a growing spacer: the snapshot sits at the top while it fits and is
-/// pinned to its last rows (where the prompt is) as soon as it is taller than the pane.
-/// `focused`: keys go straight to the session (terminal focus); a click asks for it.
-#[component]
-pub fn Terminal(html: String, focused: bool, onfocus: EventHandler<()>) -> Element {
-    let class = if focused { "term term-focused" } else { "term" };
-    rsx! {
-        div { class: "{class}", onclick: move |_| onfocus.call(()),
-            div { class: "term-fill" }
-            div { class: "term-body", dangerous_inner_html: "{html}" }
-        }
-    }
-}
 
 /// §11: a terminal resize waits this long after the last act of the person.
 pub const GRID_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150);
@@ -82,115 +68,16 @@ impl GridPace {
     }
 }
 
-/// The tab row of a session with shells: `Agent | sh 1 | sh 2 | + | History`, then what the
-/// selected shell can do. A dot marks a shell whose commands are recorded (D1).
+/// `column-reverse` + a growing spacer: the snapshot sits at the top while it fits and is
+/// pinned to its last rows (where the prompt is) as soon as it is taller than the pane.
+/// `focused`: keys go straight to the session (terminal focus); a click asks for it.
 #[component]
-pub fn ShellTabBar(
-    tabs: Vec<ShellTab>,
-    sel: TermTab,
-    /// The agent's terminal runs here (a cloud session has none).
-    agent: bool,
-    can_add: bool,
-    result_key: Option<String>,
-    onaction: EventHandler<crate::Action>,
-) -> Element {
-    use crate::Action;
-    let cur = match sel {
-        TermTab::Shell(n) => tabs.iter().find(|t| t.n == n).cloned(),
-        _ => None,
-    };
-    let class = |on: bool| if on { "shell-tab on" } else { "shell-tab" };
+pub fn Terminal(html: String, focused: bool, onfocus: EventHandler<()>) -> Element {
+    let class = if focused { "term term-focused" } else { "term" };
     rsx! {
-        div { class: "local-tab",
-            if agent {
-                span { class: class(sel == TermTab::Agent), onclick: move |_| onaction.call(Action::ShellTab(1)), "Agent" }
-            }
-            for (i, t) in tabs.iter().enumerate() {
-                span { key: "{t.n}", class: class(sel == TermTab::Shell(t.n)),
-                    onclick: move |_| onaction.call(Action::ShellTab(i as u8 + 2)),
-                    if t.recording { span { class: "rec-dot", title: "commands are recorded" } }
-                    "{t.label()}"
-                    if t.ended { span { class: "tag", "ended" } }
-                }
-            }
-            if can_add {
-                span { class: "shell-tab", title: "new shell", onclick: move |_| onaction.call(Action::ShellNew), "+" }
-            }
-            span { class: class(sel == TermTab::History), onclick: move |_| onaction.call(Action::ShellHistory), "History" }
-            if let Some(t) = cur {
-                span { class: "meta", "{t.dir}" }
-                span { class: "spacer" }
-                if !t.command.is_empty() {
-                    span { class: "act on", onclick: move |_| onaction.call(Action::LocalResult),
-                        if let Some(k) = result_key { span { class: "kbd", "{k}" } }
-                        span { "use output as result" }
-                    }
-                }
-                span { class: "act", onclick: move |_| onaction.call(Action::ShellClose),
-                    span { "close" }
-                }
-            }
-        }
-    }
-}
-
-/// The command history of a session's shells: newest first; copy, re-run (pastes, no
-/// Enter), delete, clear, export. The terminal search box filters it.
-#[component]
-pub fn HistoryPane(
-    list: crate::shells::HistoryList,
-    tabs: Vec<ShellTab>,
-    onact: EventHandler<crate::shells::HistoryAct>,
-) -> Element {
-    use crate::shells::{ExportKind, HistoryAct};
-    let n = list.rows.len();
-    let clear = if list.confirm_clear {
-        format!("delete all {n}? click again")
-    } else {
-        "clear".to_string()
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
-    rsx! {
-        div { class: "history",
-            div { class: "history-head",
-                span { class: "meta", "{n} commands" }
-                if !list.query.is_empty() { span { class: "tag", "search: {list.query}" } }
-                for t in tabs.iter().filter(|t| t.up) {
-                    span { key: "{t.n}", class: "act", onclick: { let k = t.n; move |_| onact.call(HistoryAct::Pause(k)) },
-                        if t.recording { "pause recording {t.label()}" } else { "resume recording {t.label()}" }
-                    }
-                }
-                span { class: "spacer" }
-                span { class: "act", onclick: move |_| onact.call(HistoryAct::Export(ExportKind::Markdown)), "export .md" }
-                span { class: "act", onclick: move |_| onact.call(HistoryAct::Export(ExportKind::Shell)), "export .sh" }
-                span { class: "act", onclick: move |_| onact.call(HistoryAct::Clear), "{clear}" }
-            }
-            if n > crate::shells::HISTORY_SHOWN {
-                div { class: "muted", "Newest {crate::shells::HISTORY_SHOWN} shown — search (Ctrl+F) to find older ones; export has the newest {crate::shells::HISTORY_LIMIT} that match." }
-            }
-            if list.rows.is_empty() {
-                div { class: "muted", "Nothing recorded yet. Commands typed in this session's shells (bash, zsh, fish) show here; a leading space skips one." }
-            }
-            for r in list.rows.iter().take(crate::shells::HISTORY_SHOWN) {
-                div { key: "{r.id}", class: "history-row",
-                    span { class: "meta", "{crate::shells::ago(now, r.ts_start)}" }
-                    span { class: "meta", "sh {r.term}" }
-                    if let Some(c) = &r.cwd { span { class: "meta", "{show_dir(Path::new(c))}" } }
-                    code { class: "history-cmd", "{r.cmd}" }
-                    match r.exit {
-                        Some(0) => rsx! { span { class: "tag ok", "0" } },
-                        Some(e) => rsx! { span { class: "tag bad", "{e}" } },
-                        None => rsx! { span { class: "tag", "?" } },
-                    }
-                    span { class: "meta", "{crate::shells::duration(r.ts_end - r.ts_start)}" }
-                    if r.redacted { span { class: "tag", title: "a secret was masked", "masked" } }
-                    span { class: "act", onclick: { let i = r.id; move |_| onact.call(HistoryAct::Copy(i)) }, "copy" }
-                    span { class: "act", onclick: { let i = r.id; move |_| onact.call(HistoryAct::Rerun(i)) }, "re-run" }
-                    span { class: "act", onclick: { let i = r.id; move |_| onact.call(HistoryAct::Delete(i)) }, "delete" }
-                }
-            }
+        div { class: "{class}", onclick: move |_| onfocus.call(()),
+            div { class: "term-fill" }
+            div { class: "term-body", dangerous_inner_html: "{html}" }
         }
     }
 }

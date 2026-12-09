@@ -159,7 +159,6 @@ fn archive_and_terminate_ask_first() {
     );
     let cv = confirm_view(&st).unwrap();
     assert!(cv.danger && cv.title.contains("Paginate list endpoints"));
-    assert_eq!(mode_label(&st), "CONFIRM");
     // only y / Enter / n / Esc mean anything while the question is open
     let key = |k: &str, st: &UiState| km.resolve(&KeyChord::plain(k), &st.mode);
     assert_eq!(key("y", &st), Some(Submit));
@@ -336,9 +335,6 @@ fn stable_order_keeps_rows_in_place_and_urgency_marks_the_moved_row() {
     set_board(&mut st, board(&c, &v, BoardFilter::default()));
     assert_eq!(order(&st), ["b", "a", "c"]);
     assert_eq!(st.moved, [sid("a")]);
-    let mut rows = fleet_rows(&st.board, None);
-    annotate_rows(&mut rows, &v, 0, &st.moved);
-    assert!(rows.iter().any(|r| r.moved && r.id == Some(sid("a"))));
 
     // by name: the same change moves nothing
     reduce(&mut st, ToggleStable, &ctx!(c, v));
@@ -352,40 +348,6 @@ fn stable_order_keeps_rows_in_place_and_urgency_marks_the_moved_row() {
     set_board(&mut st, board(&c, &v, BoardFilter::default()));
     assert_eq!(order(&st), ["b", "a", "c"]);
     assert!(st.moved.is_empty());
-    assert_eq!(top_bar_for(&st).filters[0].action, Some(ToggleStable));
-}
-
-#[test]
-fn fleet_window_shows_the_page_with_the_selection() {
-    let c = cfg();
-    let v: Vec<_> = (0..30)
-        .map(|i| view(&format!("s{i:02}"), Light::Green, "working", None))
-        .collect();
-    let b = board(&c, &v, BoardFilter::default());
-    let all = fleet_rows(&b, None);
-    // everything fits: untouched
-    let w = fleet_window(all.clone(), 10_000.0);
-    assert_eq!((w.rows.len(), w.above, w.below), (all.len(), 0, 0));
-    for pick in ["s00", "s14", "s29"] {
-        let rows = fleet_rows(&b, Some(&sid(pick)));
-        let w = fleet_window(rows, 400.0);
-        assert!(w.rows.iter().any(|r| r.selected), "{pick} is on screen");
-        assert_eq!(
-            w.above + w.below + w.rows.iter().filter(|r| r.id.is_some()).count(),
-            30
-        );
-        let px: f32 = w
-            .rows
-            .iter()
-            .map(|r| if r.id.is_some() { 42.0 } else { 30.0 })
-            .sum();
-        assert!(px <= 400.0 - 48.0 + 0.1, "{px}");
-    }
-    // neighbours on one page share the window: moving inside a page does not shift the list
-    let a = fleet_window(fleet_rows(&b, Some(&sid("s01"))), 400.0);
-    let z = fleet_window(fleet_rows(&b, Some(&sid("s02"))), 400.0);
-    assert_eq!((a.above, a.below), (z.above, z.below));
-    assert!(fleet_px(900.0) > 700.0);
 }
 
 #[test]
@@ -400,11 +362,6 @@ fn wizard_steps_back_with_backspace() {
     reduce(&mut st, Submit, &ctx); // take the highlighted repo
     let second = wizard::prompt(&st, &c).unwrap();
     assert_eq!(second.done.len(), 1);
-    let hints: Vec<_> = footer_hints(&st, &Keymap::defaults(), &c, None, false)
-        .into_iter()
-        .map(|h| h.label)
-        .collect();
-    assert!(hints.contains(&"back".to_string()));
     reduce(&mut st, WizardBack, &ctx);
     let again = wizard::prompt(&st, &c).unwrap();
     assert_eq!((again.label.clone(), again.done.len()), (first.label, 0));
@@ -453,73 +410,6 @@ fn pr_link_is_only_ever_a_github_pull_url() {
     let ctx = ctx!(c, v);
     assert!(reduce(&mut st, OpenPr, &ctx).is_empty());
     assert!(st.toast.is_some());
-}
-
-#[test]
-fn pr_indicators_and_why_view() {
-    let c = cfg();
-    let pr = PrInfo {
-        repo: "acme/api".into(),
-        number: 9,
-        stage: "review".into(),
-        light: Light::Blue,
-        checks: Some("failure".into()),
-        approved: Some(false),
-        review_requested: Some(true),
-        auto_merge: Some(true),
-        mergeable: Some("CONFLICTING".into()),
-        ..Default::default()
-    };
-    let card = pr_cards(&[pr, PrInfo::default()], &c, 100).remove(0);
-    let labels: Vec<_> = card.indicators.iter().map(|i| i.label.as_str()).collect();
-    assert_eq!(
-        labels,
-        [
-            "checks failed",
-            "review requested",
-            "auto-merge on",
-            "conflicts"
-        ]
-    );
-    assert_eq!(card.indicators[0].tone, Tone::Attention);
-    assert!(
-        pr_cards(&[PrInfo::default()], &c, 100)[0]
-            .indicators
-            .is_empty()
-    );
-
-    let why = Why {
-        trace: vec![
-            (
-                "unknown".into(),
-                "working".into(),
-                "activity".into(),
-                "event.kind == \"vt.activity\"".into(),
-            ),
-            (
-                "working".into(),
-                "needs_me".into(),
-                "decision".into(),
-                "token ghp_abcdefghijklmnopqrstuvwxyz0123456789".into(),
-            ),
-        ],
-        considered: vec![
-            ("decision".into(), "x".into(), Ok(true)),
-            ("stall".into(), "y".into(), Ok(false)),
-            ("broken".into(), "z".into(), Err("boom".into())),
-        ],
-        queues: vec!["needs-me".into()],
-    };
-    let w = why_view(&why, 8);
-    assert_eq!(w.trace[0].label, "working → needs you", "newest first");
-    assert!(
-        !w.trace[0].expr.contains("ghp_abcdefghijklmnopqrstuvwxyz"),
-        "redacted"
-    );
-    let tones: Vec<_> = w.considered.iter().map(|c| c.tone).collect();
-    assert_eq!(tones, [Tone::Good, Tone::Neutral, Tone::Attention]);
-    assert_eq!(context_class(90, &c), "tag tag-warn");
-    assert_eq!(context_class(10, &c), "tag");
 }
 
 #[test]

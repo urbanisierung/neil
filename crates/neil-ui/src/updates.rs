@@ -23,8 +23,6 @@ pub const MAX_RUNS: usize = 50;
 /// Lines and characters of one entry's detail.
 pub const DETAIL_LINES: usize = 6;
 pub const DETAIL_CHARS: usize = 400;
-/// Workflow result cards per session in the inspector.
-pub const SESSION_CARDS: usize = 3;
 /// Rows the drawer shows at once (it pages around the cursor).
 pub const ROWS: usize = 7;
 
@@ -279,14 +277,6 @@ pub fn unread(st: &UiState) -> usize {
     runs + feed::unread(st) + crate::routines::unread(st)
 }
 
-/// Top-bar pill label.
-pub fn pill_label(st: &UiState) -> String {
-    match unread(st) {
-        0 => "updates".into(),
-        n => format!("updates {n}"),
-    }
-}
-
 /// The drawer as drawn: the visible window of rows around the cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawerView {
@@ -487,57 +477,6 @@ pub fn on_feed_load(st: &mut UiState, new: &feed::Data) {
     }
 }
 
-/// One workflow result card of the selected session (inspector).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResultCard {
-    pub run: String,
-    pub workflow: String,
-    pub verdict: String,
-    pub tone: Tone,
-    pub detail: String,
-    pub ago: String,
-}
-
-/// The runs whose steps started session `id`, newest first, at most [`SESSION_CARDS`].
-pub fn session_cards(st: &UiState, id: &str, now: i64) -> Vec<ResultCard> {
-    let red = Redactor::default();
-    st.hub
-        .data
-        .feed
-        .runs
-        .iter()
-        .filter(|r| r.sessions.iter().any(|s| s == id))
-        .take(SESSION_CARDS)
-        .map(|r| {
-            let e = run_entry(st, &red, r, now);
-            ResultCard {
-                run: r.id.clone(),
-                workflow: e.title,
-                verdict: e.verdict,
-                tone: e.tone,
-                detail: e.detail,
-                ago: e.ago,
-            }
-        })
-        .collect()
-}
-
-/// Inspector heights of the cards (same rules as the Narro cards).
-pub fn blocks(cards: &[ResultCard]) -> Vec<(crate::view::InspBlock, f32)> {
-    cards
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let lead = if i == 0 { 34.0 } else { 0.0 };
-            let lines = c.detail.lines().count().max(1) as f32;
-            (
-                crate::view::InspBlock::Results(i),
-                (lead + 26.0 + 22.0 + 18.0 * lines) * 1.04,
-            )
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,32 +521,6 @@ mod tests {
             ..Default::default()
         };
         st
-    }
-
-    #[test]
-    fn merges_newest_first_and_counts_unread() {
-        let st = st();
-        let keys: Vec<_> = all(&st, 1_000).into_iter().map(|e| e.key).collect();
-        assert_eq!(keys, ["wf:r3", "ev:7", "wf:r2", "wf:r1", "ev:6"]);
-        // running is listed, never unread
-        assert_eq!(unread(&st), 4);
-        assert_eq!(pill_label(&st), "updates 4");
-    }
-
-    #[test]
-    fn mark_all_read_moves_both_watermarks() {
-        let mut st = st();
-        let kv = mark_all_read(&mut st);
-        assert_eq!(
-            kv,
-            vec![
-                (WF_READ_KEY.to_string(), "900".to_string()),
-                (feed::READ_KEY.to_string(), "7".to_string())
-            ]
-        );
-        assert_eq!(unread(&st), 0);
-        assert_eq!(pill_label(&st), "updates");
-        assert!(mark_all_read(&mut st).is_empty());
     }
 
     #[test]
@@ -664,16 +577,6 @@ mod tests {
             .map(|i| run(&i.to_string(), "ok", i, &[]))
             .collect();
         assert_eq!(all(&st, 1_000).len(), MAX_ENTRIES);
-    }
-
-    #[test]
-    fn session_cards_only_for_that_session() {
-        let st = st();
-        let c = session_cards(&st, "s-1", 1_000);
-        assert_eq!(c.len(), 2);
-        assert_eq!(c[0].verdict, "failed");
-        assert!(c[0].detail.contains("exit 1"));
-        assert!(session_cards(&st, "s-2", 1_000).is_empty());
     }
 
     #[test]

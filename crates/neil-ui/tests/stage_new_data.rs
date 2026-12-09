@@ -14,7 +14,7 @@ use neil_ui::stage::other_items::{
 };
 use neil_ui::stage::pane::{state_facts, state_words};
 use neil_ui::stage::queue::{ItemKind, Reason, needs_words, reason, refresh};
-use neil_ui::{UiState, model::LayoutKind, set_board};
+use neil_ui::{UiState, set_board};
 use std::sync::Arc;
 
 const NOW: i64 = 1_000_000;
@@ -29,7 +29,6 @@ fn session(id: &str, light: Light, state: &str) -> SessionView {
 /// The board read of `views`, as the window does it, then the queue.
 fn state(views: &[SessionView]) -> UiState {
     let mut st = UiState {
-        layout: LayoutKind::Stage,
         ..Default::default()
     };
     set_board(&mut st, board(&cfg(), views, BoardFilter::default()));
@@ -120,7 +119,6 @@ fn storage_degraded_is_a_neil_item_with_its_reason() {
     );
     assert_eq!(StorageWhy::of("something new"), StorageWhy::Other);
     let mut st = UiState {
-        layout: LayoutKind::Stage,
         ..Default::default()
     };
     st.stage.told = t;
@@ -157,7 +155,6 @@ fn untested_version_is_a_neil_item_with_digits_only() {
         assert_eq!(t.with_event("detect.untested_version", junk, NOW), None);
     }
     let mut st = UiState {
-        layout: LayoutKind::Stage,
         ..Default::default()
     };
     st.stage.told = t;

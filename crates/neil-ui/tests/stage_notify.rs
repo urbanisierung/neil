@@ -13,7 +13,7 @@ use neil_core::{
 use neil_ui::stage::clear::{DIGEST_SEEN_MS, DigestClock, clear_vm};
 use neil_ui::stage::queue::refresh;
 use neil_ui::stage::{self, HOLD_MS, Input, ObjectRef, PrevEvent};
-use neil_ui::{ReduceCtx, UiState, model::LayoutKind, open_link, set_board};
+use neil_ui::{ReduceCtx, UiState, open_link, set_board};
 use std::sync::Arc;
 
 const NOW: i64 = 1_000_000;
@@ -29,7 +29,6 @@ fn session(id: &str, light: Light, state: &str) -> SessionView {
 /// The board read of `views`, as the window does it, then the queue.
 fn state(views: &[SessionView]) -> UiState {
     let mut st = UiState {
-        layout: LayoutKind::Stage,
         ..Default::default()
     };
     set_board(&mut st, board(&cfg(), views, BoardFilter::default()));

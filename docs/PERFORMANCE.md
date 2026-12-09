@@ -8,10 +8,10 @@ Per-operation criterion benches and their budgets are in [BENCHMARKS.md](BENCHMA
 
 | What | Budget | Gate |
 |---|---|---|
-| Start to the first frame with data (Xvfb, software Vulkan) | 1000 ms empty, 2000 ms with 2000 sessions (classic and Stage) on CI; target < 300 ms on a desktop GPU | `perf.yml` desktop probe |
+| Start to the first frame with data (Xvfb, software Vulkan) | 1000 ms empty, 2000 ms with 2000 sessions on CI; target < 300 ms on a desktop GPU | `perf.yml` desktop probe |
 | Idle CPU, window open, nothing happening | 0.5 % on CI (llvmpipe; a floor, see below) | desktop probe |
 | Context switches per second, idle | 5 (a floor) | desktop probe |
-| Idle, demo fleet of 2000 sessions (CPU / switches/s / RSS) | classic 0.5 % / 23 / 340 MB, Stage 1.5 % / 35 / 360 MB | desktop probe (demo steps) |
+| Idle, demo fleet of 2000 sessions (CPU / switches/s / RSS) | 1.8 % / 40 / 387 MB (empty: 0.75 % / 14 / 321 MB) | desktop probe (demo steps) |
 | Board read change test at 2000 sessions (1 Hz) | 500 µs | `neil-ui` budgets bench |
 | RSS, idle | 300 MB | desktop probe |
 | Release binary | 60 MiB | desktop probe |
@@ -66,7 +66,7 @@ IDLE_SECS=30 RUNS=3 scripts/perf-probe.sh target/release/neil
 
 `NEIL_PERF=1` makes the app print `neil-perf first-frame <ms>` once: the time from process
 start (`/proc/self/stat`) to the first committed render that shows the window's first board
-read, in the classic and the Stage layout alike (an empty data dir reads nothing, and that
+read (an empty data dir reads nothing, and that
 read counts too). The hook is `perf::FirstFrame` in `neil-ui`: the first applied read flips
 it and forces one render, the effect after that render reports; without `NEIL_PERF` it is
 one atomic load per board read and nothing per frame. The window's very first render, often

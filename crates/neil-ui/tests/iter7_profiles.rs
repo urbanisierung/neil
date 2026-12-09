@@ -173,17 +173,11 @@ fn claude_home_names_the_active_profile() {
 }
 
 #[test]
-fn inspector_palette_help_and_footer_offer_claude_ai() {
+fn palette_and_help_offer_claude_ai() {
     let (c, v) = (cfg2(), views());
     let km = Keymap::defaults();
     let mut st = state(&c, &v);
     st.selected = Some(sid("a"));
-    let acts = view::session_actions(&v[0], &c, &km, 0, false);
-    let ca = acts.iter().find(|a| a.action == OpenClaude).unwrap();
-    assert_eq!(
-        (ca.keys.as_str(), ca.label.as_str()),
-        ("Shift+O", "claude.ai")
-    );
     let p = palette::snapshot(&st, &c, Some(&v[0]), Some(&km), 0);
     let label = |a: &Action| p.iter().find(|i| &i.action == a).map(|i| i.label.clone());
     assert_eq!(
@@ -202,10 +196,6 @@ fn inspector_palette_help_and_footer_offer_claude_ai() {
             .flat_map(|s| &s.hints)
             .any(|h| h.keys == "Shift+O")
     );
-    // footer: only when the selected session has a link
-    let foot = |s: &SessionView| view::footer_hints(&st, &km, &c, Some(s), true);
-    assert!(foot(&v[0]).iter().any(|h| h.label == "claude.ai"));
-    assert!(!foot(&v[1]).iter().any(|h| h.label == "claude.ai"));
 }
 
 // ---- profiles ----
@@ -222,42 +212,6 @@ fn tags_use_labels_and_the_implicit_default() {
     let t = profiles::tags(&cfg2());
     let labels: Vec<_> = t.iter().map(|p| p.label.as_str()).collect();
     assert_eq!(labels, ["Personal", "Work"]);
-}
-
-#[test]
-fn chips_only_with_several_profiles() {
-    let (c, v) = (cfg(), views());
-    let mut one = state(&c, &v);
-    one.profiles = profiles::tags(&c);
-    one.profile = "default".into();
-    let bar = view::top_bar_for(&one);
-    assert!(bar.filters.iter().all(|p| !p.label.starts_with("profile")));
-    assert!(bar.filters.iter().all(|p| p.label != "this profile only"));
-
-    let (c, v) = (cfg2(), views());
-    let mut st = state(&c, &v);
-    let bar = view::top_bar_for(&st);
-    assert_eq!(bar.filters[0].label, "profile: Work");
-    assert_eq!(bar.filters[0].action, Some(ProfilePicker));
-    assert!(!bar.filters[0].active, "quiet: red is the only loud thing");
-    let only = bar
-        .filters
-        .iter()
-        .position(|p| p.label == "this profile only")
-        .unwrap();
-    let arch = bar
-        .filters
-        .iter()
-        .position(|p| p.action == Some(ToggleArchived))
-        .unwrap();
-    assert_eq!(only, arch + 1, "next to the other fleet filters");
-    reduce(&mut st, ToggleProfileFilter, &ctx!(c, v));
-    let bar = view::top_bar_for(&st);
-    assert!(
-        bar.filters
-            .iter()
-            .any(|p| p.label == "this profile only" && p.active)
-    );
 }
 
 #[test]
@@ -281,39 +235,6 @@ fn the_filter_narrows_the_fleet_to_the_active_profile() {
     assert!(one.toast.is_some());
     one.profile_only = true;
     assert_eq!(profiles::narrow(&v, &one).len(), 2);
-}
-
-#[test]
-fn rows_carry_a_quiet_profile_tag_only_with_several_profiles() {
-    let (c, v) = (cfg2(), views());
-    let st = state(&c, &v);
-    let mut rows = view::fleet_rows_for(&st);
-    view::annotate_rows(&mut rows, &v, 0, &[]);
-    profiles::tag_rows(&mut rows, &v, &st);
-    let sub = |id: &str| {
-        rows.iter()
-            .find(|r| r.id == Some(sid(id)))
-            .unwrap()
-            .sub
-            .clone()
-    };
-    assert!(sub("a").ends_with(" · Work"), "{}", sub("a"));
-    assert!(sub("b").ends_with(" · Personal"), "{}", sub("b"));
-    // one profile: no tag
-    let c1 = cfg();
-    let mut one = state(&c1, &v);
-    one.profiles = profiles::tags(&c1);
-    let mut rows = view::fleet_rows_for(&one);
-    view::annotate_rows(&mut rows, &v, 0, &[]);
-    let before = rows.clone();
-    profiles::tag_rows(&mut rows, &v, &one);
-    assert_eq!(rows, before);
-    // the inspector names the profile (label only), after the repository
-    let mut d = view::session_details(&v[1], true);
-    profiles::detail_rows(&mut d, &v[1], &st);
-    let i = d.iter().position(|(k, _)| k == "Profile").unwrap();
-    assert_eq!(d[i - 1].0, "Repo");
-    assert_eq!(d[i].1, "Personal");
 }
 
 #[test]
@@ -482,79 +403,10 @@ fn group_by_profile_is_a_valid_config() {
 }
 
 #[test]
-fn groups_by_profile_are_headed_by_the_label() {
-    let mut c = cfg2();
-    for g in c.group.values_mut() {
-        g.by = "profile".into();
-        g.title = "{profile}".into();
-    }
-    let v = views();
-    let st = state(&c, &v);
-    let mut rows = view::fleet_rows_for(&st);
-    profiles::tag_rows(&mut rows, &v, &st);
-    let heads: Vec<_> = rows
-        .iter()
-        .filter(|r| r.id.is_none())
-        .map(|r| r.title.as_str())
-        .collect();
-    assert_eq!(heads, ["Personal", "Work"]);
-    // repository groups keep their titles
-    let c = cfg2();
-    let st = state(&c, &v);
-    let mut rows = view::fleet_rows_for(&st);
-    profiles::tag_rows(&mut rows, &v, &st);
-    assert_eq!(rows[0].title, "acme/api");
-}
-
-#[test]
-fn the_top_bar_drops_quiet_chips_before_it_would_clip() {
-    let (c, v) = (cfg2(), views());
-    let mut st = state(&c, &v);
-    let full = view::top_bar_for(&st);
-    assert_eq!(hints::fit_top_bar(full.clone(), 1440.0), full);
-    let narrow = hints::fit_top_bar(full.clone(), 760.0);
-    assert!(hints::top_bar_px(&narrow) <= 760.0);
-    assert!(
-        narrow
-            .filters
-            .iter()
-            .all(|p| p.label != "this profile only")
-    );
-    assert!(
-        narrow
-            .filters
-            .iter()
-            .any(|p| p.label.starts_with("notices"))
-    );
-    assert_eq!(narrow.pills.first(), full.pills.first(), "red stays");
-    // an active filter is never dropped
-    st.profile_only = true;
-    let on = hints::fit_top_bar(view::top_bar_for(&st), 500.0);
-    assert!(on.filters.iter().any(|p| p.label == "this profile only"));
-}
-
-#[test]
-fn a_row_sub_line_drops_whole_parts_first() {
-    let s = "working · 2m · #482 review · Work";
-    assert_eq!(view::fit_sub(s, 1000.0), s);
-    let cut = view::fit_sub(s, 120.0);
-    assert!(!cut.contains("Work") && !cut.ends_with('·'), "{cut}");
-    assert!(view::fit_sub("a-very-long-single-part-without-separators", 40.0).ends_with('…'));
-}
-
-#[test]
 fn a_pinned_instance_cannot_switch_and_says_why() {
     let (c, v) = (cfg2(), views());
     let mut st = state(&c, &v);
     st.profile_pinned = true;
-    // The chip stays (it names the profile) but does nothing and carries the reason.
-    let bar = view::top_bar_for(&st);
-    let chip = &bar.filters[0];
-    assert_eq!(chip.label, "profile: Work (pinned)");
-    assert_eq!(chip.action, None);
-    assert_eq!(profiles::pill_tip(chip), Some(profiles::PINNED_TIP));
-    // Other pills have no tooltip.
-    assert!(bar.pills.iter().all(|p| profiles::pill_tip(p).is_none()));
     // No switch entries in the palette; the picker and a bound switch refuse with the reason.
     let mut cmds = reduce(&mut st, ProfilePicker, &ctx!(c, v));
     cmds.extend(reduce(

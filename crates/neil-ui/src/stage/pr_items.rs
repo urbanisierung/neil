@@ -36,7 +36,7 @@
 //!   profile filter of the active profile keeps it.
 //! - **Classic** has no queue: [`fed`] gives nothing there and `extra` stays empty.
 use super::queue::{ExtItem, ItemKind};
-use crate::{UiState, model::LayoutKind, views::prs};
+use crate::{UiState, views::prs};
 use std::collections::BTreeSet;
 
 /// Why a pull request is a queue item (§3).
@@ -125,12 +125,9 @@ pub fn state(d: &prs::Data, e: &ExtItem) -> String {
 }
 
 /// `StageData::extra` with its pull requests made again from the loaded data, when that
-/// changes it; `None`: nothing to write (and always in the classic layout). The other
+/// changes it; `None`: nothing to write. The other
 /// kinds keep their place; the order of `extra` has no meaning (the queue has its own).
 pub fn fed(st: &UiState) -> Option<Vec<ExtItem>> {
-    if st.layout != LayoutKind::Stage {
-        return None;
-    }
     let profile = match st.profile.as_str() {
         "" => "default",
         p => p,
@@ -334,7 +331,6 @@ mod tests {
     #[test]
     fn feed_replaces_the_pull_requests_only_and_writes_on_a_change_only() {
         let mut st = UiState {
-            layout: LayoutKind::Stage,
             ..Default::default()
         };
         st.stage.extra = vec![
@@ -359,15 +355,6 @@ mod tests {
         st.hub.data.prs = data(vec![watched(1, false, true)]);
         assert!(feed(&mut st));
         assert_eq!(st.stage.extra[2].profile, "work");
-    }
-
-    #[test]
-    fn classic_feeds_nothing() {
-        let mut st = UiState::default();
-        assert_ne!(st.layout, LayoutKind::Stage, "classic is the default");
-        st.hub.data.prs = data(vec![watched(1, false, true)]);
-        assert!(!feed(&mut st));
-        assert!(st.stage.extra.is_empty());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The Updates drawer (docs/design/updates-panel.md): right edge, over the inspector column.
 //! Rows are text nodes only; the read marks go to `ui_kv` off the UI thread.
 use super::handle;
-use crate::updates::{self as up, DrawerView, Outcome, ResultCard, Source};
+use crate::updates::{self as up, DrawerView, Outcome, Source};
 use crate::{Action, KeyChord, UiState};
 use dioxus::prelude::*;
 
@@ -98,28 +98,6 @@ pub(crate) fn UpdatesDrawer(v: DrawerView, onaction: EventHandler<Action>) -> El
                 span { class: "kbd", "o" } " claude.ai "
                 span { class: "kbd", "r" } " mark all read "
                 span { class: "kbd", "Esc" } " close"
-            }
-        }
-    }
-}
-
-/// Inspector block: workflow results of the selected session.
-#[component]
-pub(crate) fn ResultCards(cards: Vec<ResultCard>, page: crate::view::InspPage) -> Element {
-    use crate::view::InspBlock as B;
-    rsx! {
-        if page.has(B::Results(0)) {
-            div { class: "section-label", "Workflow results" }
-        }
-        for (_, c) in cards.into_iter().enumerate().filter(|(i, _)| page.has(B::Results(*i))) {
-            div { class: "card narro", key: "{c.run}",
-                div { class: "pr-head",
-                    span { class: "tl-dot tl-{c.tone.class()}" }
-                    span { class: "pr-num", "{c.workflow}" }
-                    span { class: "tag verdict verdict-{c.verdict}", "{c.verdict}" }
-                    span { class: "pr-age", "{c.ago} ago" }
-                }
-                if !c.detail.is_empty() { div { class: "upd-detail", "{c.detail}" } }
             }
         }
     }

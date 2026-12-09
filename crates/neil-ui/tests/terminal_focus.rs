@@ -49,7 +49,6 @@ fn t_focuses_the_live_terminal_and_only_the_leave_key_comes_back() {
     assert!(reduce(&mut s, TermFocus, &ctx).is_empty());
     assert!(matches!(&s.mode, Mode::Terminal { id } if *id == sid("a")));
     assert_eq!(s.term_back, 0, "focus shows the live screen");
-    assert_eq!(view::mode_label(&s), "TERMINAL");
 
     // Esc, Enter, letters, Ctrl chords: all the terminal's.
     for k in [
@@ -76,7 +75,7 @@ fn t_focuses_the_live_terminal_and_only_the_leave_key_comes_back() {
 }
 
 #[test]
-fn not_live_is_refused_and_a_selection_change_leaves_focus() {
+fn not_live_is_refused() {
     let c = cfg();
     let dead = ReduceCtx {
         cfg: &c,
@@ -90,14 +89,4 @@ fn not_live_is_refused_and_a_selection_change_leaves_focus() {
     reduce(&mut s, TermFocus, &dead);
     assert!(matches!(s.mode, Mode::Normal));
     assert!(s.toast.is_some());
-
-    let live = ReduceCtx {
-        guard: &guard,
-        ..dead
-    };
-    let mut s = state(&c);
-    reduce(&mut s, TermFocus, &live);
-    reduce(&mut s, Select(sid("b")), &live);
-    assert!(matches!(s.mode, Mode::Normal));
-    assert!(s.toast.unwrap().text.contains("left the terminal"));
 }

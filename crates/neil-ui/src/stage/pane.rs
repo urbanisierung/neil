@@ -3112,7 +3112,6 @@ pub(crate) mod tests {
     #[test]
     fn two_neil_items_say_which_of_them() {
         let mut w = World::of(vec![], vec![]);
-        w.st.layout = crate::model::LayoutKind::Stage;
         w.st.stage.told.restart = Some(NOW - 600);
         w.st.stage.told.config = Some(NOW - 60);
         w.st.resumable = vec![("s-left".parse().unwrap(), "Left over".into())];

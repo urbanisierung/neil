@@ -23,7 +23,7 @@ neil doctor cloud --verbose            # name every session id (default: one sum
 | A cloud session's commits are authored by `claude`, not by you: the commit author cannot tell whose branch it is; the push actor can | checked |
 | A child cloud session's commit carries its own `Claude-Session` trailer; nothing on GitHub names its parent | checked |
 | `matching-refs/heads/claude/` with a trailing slash is refused by a cloud session's GitHub proxy; without it works (Neil uses the form without) | checked |
-| Neil built from this branch, real `gh`, `cloud_scope = ["urbanisierung/neil"]`, built-in rules: 15 sessions found, the child session as its own row, older sessions on a branch grey (`cloud_stale`), 2 "review" (shot `149-cloud-scope-live`); `neil doctor cloud --repo urbanisierung/neil` all `ok` / `skip` except the two endpoints below | checked |
+| Neil built from this branch, real `gh`, `cloud_scope = ["urbanisierung/neil"]`, built-in rules: 15 sessions found, the child session as its own row, older sessions on a branch grey (`cloud_stale`), 2 "review"; `neil doctor cloud --repo urbanisierung/neil` all `ok` / `skip` except the two endpoints below | checked |
 | `h` / `l` fold and unfold a session and its group in that live window | checked |
 | A branch cut from `main` no longer inherits the sessions of merged commits (read with `compare/<default>...<branch>`) | checked |
 | A session started FROM Neil (`neil spawn --cloud`) merging with its discovered branch | not checked live (no claude login here); unit test only |

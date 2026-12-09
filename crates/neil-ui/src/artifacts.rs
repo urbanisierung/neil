@@ -569,36 +569,6 @@ pub fn session_rows(st: &UiState, id: &str, now: i64) -> Vec<SessionRow> {
         .collect()
 }
 
-/// Inspector height of the block (nothing when the session has none).
-pub fn blocks(rows: &[SessionRow]) -> Vec<(crate::view::InspBlock, f32)> {
-    if rows.is_empty() {
-        return vec![];
-    }
-    vec![(
-        crate::view::InspBlock::Artifacts,
-        (34.0 + 18.0 + 28.0 * rows.len() as f32) * 1.04,
-    )]
-}
-
-/// Put the block right after the pull requests (round 3 §3.4), before browser checks,
-/// workflow results and the timeline.
-pub fn insert_blocks(
-    all: &mut Vec<(crate::view::InspBlock, f32)>,
-    mine: Vec<(crate::view::InspBlock, f32)>,
-) {
-    use crate::view::InspBlock as B;
-    let at = all
-        .iter()
-        .position(|b| {
-            matches!(
-                b.0,
-                B::Narro(_) | B::Results(_) | B::Timeline(_) | B::TimelineNone
-            )
-        })
-        .unwrap_or(all.len());
-    all.splice(at..at, mine);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -828,29 +798,5 @@ mod tests {
             ("https://claude.ai/code/artifact/aaaaaaaa01", "work")
         );
         assert!(link_for(&st, "nope").is_none());
-    }
-
-    #[test]
-    fn session_block_has_at_most_three_and_none_when_empty() {
-        let st = st();
-        let r = session_rows(&st, "s-1", 1_000);
-        assert_eq!(r.len(), SESSION_ROWS);
-        assert_eq!(r[0].id, "bbbbbbbb02");
-        assert_eq!(blocks(&r).len(), 1);
-        assert!(session_rows(&st, "s-2", 1_000).is_empty());
-        assert!(blocks(&[]).is_empty());
-    }
-
-    #[test]
-    fn block_sits_after_pull_requests() {
-        use crate::view::InspBlock as B;
-        let mut all = vec![
-            (B::Session, 1.0),
-            (B::Pr(0), 1.0),
-            (B::Narro(0), 1.0),
-            (B::Timeline(0), 1.0),
-        ];
-        insert_blocks(&mut all, vec![(B::Artifacts, 2.0)]);
-        assert_eq!(all[2].0, B::Artifacts);
     }
 }
