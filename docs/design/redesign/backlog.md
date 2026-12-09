@@ -99,3 +99,11 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B35. Folder path cut to "/home/(" — show the folder's last segment ("acme-api").
 - B36. One suggestion leaves the detail pane mostly empty — show the command examples or the sessions that asked.
 - B37. List views (PRs lens 122, allow rules 377, …) need one shared pass: grey tab marks under every group header (shared group-header CSS, same as B34); no key-hint row at the bottom (B33); row titles cut hard with no ellipsis ("Paginate list endpoints with o") — ellipsis or two lines; wide but sparse detail pane, right DETAILS column repeats whose/ready.
+
+## After phase 17 — critical (Stage is now the only layout)
+- B38. CRITICAL: Stage never renders Layer::Dialog (Ctrl+K new session / resume / run workflow), Layer::Help (`?`, F1) or Layer::Profile (Shift+P) — help and new session are unreachable.
+- B39. CRITICAL: PR lens panic — Alt+R then j×4 → "keyed siblings must each have a unique key" (likely gui/views/mod.rs:112 keys Details rows by a repeating label). Blocks shot 282.
+- B40. Setup never opens by itself (NEIL_DEMO_SETUP=plan/nogh shows no checklist); Settings "Get started" Enter does nothing.
+- B41. In a PR pane `f` says "Keys are off".
+- B42. Unreachable in Stage: charts, slash commands, Slack, attachments, feedback, anu, diary prompts, settings edit, updates drawer (overlaps B24 parity).
+- B43. Dead code: views::badge, UiState::waiting_by_profile, profiles::chips. docs/UX.md pre-Stage chapters marked history, not rewritten; ATTACHMENTS/FEEDBACK lost images.
