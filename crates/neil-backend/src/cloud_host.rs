@@ -100,6 +100,8 @@ struct Host {
     timeout: Duration,
     next: u32,
     live: Vec<LiveStatus>,
+    /// The CLI printed its `system`/`init` line: it runs headless and reads requests.
+    inited: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Host {
@@ -118,6 +120,8 @@ impl Host {
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let (tx, lines) = sync_channel::<String>(64);
+        let inited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let seen = inited.clone();
         std::thread::spawn(move || {
             let Some(out) = stdout else { return };
             let mut r = BufReader::new(out);
@@ -129,6 +133,9 @@ impl Host {
                 }
                 // Only control responses and limit events matter; other output is dropped here.
                 let line = String::from_utf8_lossy(&buf);
+                if line.contains("\"init\"") && line.contains("\"system\"") {
+                    seen.store(true, std::sync::atomic::Ordering::Release);
+                }
                 let keep = line.contains("control_response") || line.contains("rate_limit_event");
                 if keep && tx.send(line.into_owned()).is_err() {
                     return;
@@ -142,6 +149,7 @@ impl Host {
             timeout: spec.timeout,
             next: 0,
             live: vec![],
+            inited,
         })
     }
 
@@ -181,6 +189,13 @@ impl Host {
                     if let Some(a) = parse(&line, &id) {
                         return Ok(a);
                     }
+                }
+                // The helper exited before `initialize` (an old CLI refusing these flags):
+                // this version cannot list cloud sessions.
+                Err(RecvTimeoutError::Disconnected)
+                    if !self.inited.load(std::sync::atomic::Ordering::Acquire) =>
+                {
+                    return Err(CloudHostError::Unavailable(Unavailable::Unsupported));
                 }
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
                     return Err(CloudHostError::NoAnswer);

@@ -151,7 +151,7 @@ use super::{
     keys::{Scope, chord_text},
     line::group_digits,
     queue::{self, ItemFilter, ItemKind, Queue, QueueSort},
-    reach, recover,
+    reach, recover, sessions_head,
     title_key::{KeyTable, NO_KEY},
 };
 use crate::{
@@ -252,6 +252,15 @@ pub enum LensRow {
         kind: String,
         running: bool,
     },
+    /// A local session Neil did not start (`claude agents --json`, track B1), one line,
+    /// in the group [`OUTSIDE`] at the end. It is no session of Neil: no id, never
+    /// selected or marked; its state is in the counts of its head.
+    Outside {
+        title: String,
+        /// Line 2 in words: `waiting · acme-web · Should I also…`.
+        sub: String,
+        bucket: Bucket,
+    },
     /// A member row, one line: a session under an open title row or parent row (`of`).
     /// `h` on it closes the row above.
     Member { id: SessionId, of: RowId },
@@ -301,7 +310,7 @@ impl LensRow {
     /// parent row are selected as their session.
     pub fn id(&self) -> Option<RowId> {
         match self {
-            LensRow::Head { .. } | LensRow::Subagent { .. } => None,
+            LensRow::Head { .. } | LensRow::Subagent { .. } | LensRow::Outside { .. } => None,
             LensRow::Fold { key, .. } => Some(RowId::Fold(key.clone())),
             LensRow::Object(o) => Some(RowId::Object(o.clone())),
             LensRow::Title { id, .. } => Some(RowId::Title(id.clone())),
@@ -380,7 +389,7 @@ pub fn offered_on_row(a: &StageAction, row: &LensRow) -> bool {
         // A folded head: `Enter` unfolds it; no mark and no archive of a whole group.
         LensRow::Folded { .. } => *a != act::ARCHIVE && *a != act::MARK,
         // Never selected: nothing is offered on it.
-        LensRow::Subagent { .. } => false,
+        LensRow::Subagent { .. } | LensRow::Outside { .. } => false,
         LensRow::More { .. } => *a != act::ARCHIVE,
         _ => true,
     }
@@ -626,6 +635,9 @@ pub struct Built {
     opened: Vec<SessionId>,
     /// [`board_sig`] of the board the rows were made from.
     board: u64,
+    /// Track B: the local sessions and the cloud list state the rows were made from.
+    local: Vec<crate::model::LocalAgent>,
+    held: Option<i64>,
     pub rows: Vec<LensRow>,
     /// [`lines`] of `rows`.
     pub lines: Vec<u8>,
@@ -659,6 +671,8 @@ impl Built {
             && self.page == page_lines(lens, s)
             && self.opened.iter().eq(st.stage.opened.keys())
             && self.board == board_sig(st)
+            && self.held == sessions_head::held_since(st)
+            && self.local == st.local_agents
     }
 
     pub(super) fn counts(&self, row: usize) -> Option<StateCounts> {
@@ -949,6 +963,8 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         page: page_lines(lens, s),
         opened: st.stage.opened.keys().cloned().collect(),
         board: board_sig(st),
+        local: st.local_agents.clone(),
+        held: sessions_head::held_since(st),
         rows: vec![],
         lines: vec![],
         pages: vec![],
@@ -956,13 +972,88 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         totals: Totals::default(),
     };
     match lens {
-        LensId::Sessions => session_rows(st, &q, &mut b),
+        LensId::Sessions => {
+            session_rows(st, &q, &mut b);
+            outside_rows(st, &q, &mut b);
+        }
         LensId::Queue => queue_rows(st, filter, &mut b),
         _ => {}
     }
     b.lines = lines(&b.rows);
     b.pages = view::lens_pages(&b.lines, b.page.0 * LENS_LINE_PX, b.page.1);
     b
+}
+
+/// B2: a row of the cloud list: while the list is refused it is a row of the last good
+/// poll (greyed "as of", gone after a day, in no needs-you row).
+fn listed(f: &Fact) -> bool {
+    !f.local
+}
+
+/// The group of the local sessions Neil did not start (track B1), last in the lens.
+pub const OUTSIDE: &str = "Local, not started by Neil";
+
+/// The bucket of a local session by its `claude agents --json` status.
+fn outside_bucket(status: &str) -> Bucket {
+    match status {
+        "waiting" | "requires_action" => Bucket::Needs,
+        "busy" => Bucket::Moving,
+        _ => Bucket::Quiet,
+    }
+}
+
+/// B1: the group [`OUTSIDE`]: the rows of `claude agents --json` that are no session of
+/// Neil, in its order, with their counts in the head and the totals (as local sessions).
+fn outside_rows(st: &UiState, q: &Query, b: &mut Built) {
+    if q.archived || q.cloud {
+        return;
+    }
+    let mut counts = StateCounts::default();
+    let mut rows = vec![];
+    for a in st.local_agents.iter().filter(|a| a.session_id.is_none()) {
+        let bucket = outside_bucket(&a.status);
+        let place = a.cwd.rsplit('/').find(|p| !p.is_empty()).unwrap_or("");
+        let t = &mut b.totals;
+        t.all += 1;
+        t.local += 1;
+        t.states[bucket as usize] += 1;
+        let hay = format!("{} {place} {}", a.title, a.status).to_lowercase();
+        let kept = q.states & (1 << bucket as u8) != 0
+            && !q.stale
+            && !q.unread
+            && !q.opened
+            && q.rest
+                .iter()
+                .all(|w| crate::palette::score(w, &hay).is_some());
+        if !kept {
+            continue;
+        }
+        t.shown += 1;
+        counts[bucket as usize] += 1;
+        let status = if bucket == Bucket::Needs {
+            "waiting"
+        } else {
+            a.status.as_str()
+        };
+        let sub = [status, place, a.last.as_str()]
+            .into_iter()
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        rows.push(LensRow::Outside {
+            title: a.title.clone(),
+            sub,
+            bucket,
+        });
+    }
+    if rows.is_empty() {
+        return;
+    }
+    b.heads.push((b.rows.len(), counts));
+    b.rows.push(LensRow::Head {
+        name: OUTSIDE.into(),
+    });
+    b.rows.extend(rows);
 }
 
 /// The name of the head of Handled at the end of the Queue lens (§6.5 rule 5).
@@ -983,9 +1074,11 @@ fn queue_rows(st: &UiState, filter: &str, b: &mut Built) {
     let q = &st.stage.queue;
     let f = ItemFilter::of(filter);
     b.totals.all = q.items.len();
+    // B2: a refused cloud list makes no queue item of its rows of the last good poll.
+    let held = |item: &queue::QueueItem| b.held.is_some() && item.watched;
     for i in queue::sorted(&q.items, b.queue_sort) {
         let item = &q.items[i];
-        if !f.keeps_but_here(item) {
+        if held(item) || !f.keeps_but_here(item) {
             continue;
         }
         b.totals.away += usize::from(!item.here);
@@ -1264,8 +1357,15 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     let mut all: Vec<It> = Vec::with_capacity(rail.len());
     let t = &mut b.totals;
     debug_assert!(table.is_for(&st.rail));
+    let held = b.held;
     for ((id, f), rec) in rail.iter().zip(table.in_order()) {
-        let in_needs = !needs.is_empty() && needs.contains_key(&std::ptr::from_ref(f));
+        // B2: while the cloud list is refused, its rows of the last good poll stay a day
+        // (greyed, "as of") and ask nothing (no needs-you row, no queue item).
+        let held_row = held.is_some() && listed(f);
+        if held_row && held.is_some_and(|a| !sessions_head::kept(a, now)) {
+            continue;
+        }
+        let in_needs = !held_row && !needs.is_empty() && needs.contains_key(&std::ptr::from_ref(f));
         let state = state_in(f, in_needs);
         if !f.archived {
             t.all += 1;
@@ -1612,6 +1712,7 @@ pub fn first(rows: &[LensRow]) -> Option<RowId> {
                 | LensRow::Fold { .. }
                 | LensRow::More { .. }
                 | LensRow::Subagent { .. }
+                | LensRow::Outside { .. }
         )
     };
     (rows.iter().find(plain))
@@ -1948,7 +2049,7 @@ pub fn lines(rows: &[LensRow]) -> Vec<u8> {
                 free = if *open { ids.len() } else { 0 };
                 1 | LENS_FREE
             }
-            LensRow::NeedsYou(_) => 2,
+            LensRow::NeedsYou(_) | LensRow::Outside { .. } => 2,
             _ if free > 0 => {
                 free -= 1;
                 1 | LENS_FREE
@@ -2358,6 +2459,12 @@ pub(super) fn key(
             let ids = [from.session().cloned(), to.session().cloned()];
             state_mut(st, lens).marks.extend(ids.into_iter().flatten());
         }
+    } else if is(&act::GO_TYPE)
+        && let Some(id) = session.as_ref().filter(|id| on_claude_ai(st, id, ctx))
+    {
+        // B3: a cloud row has nothing to type in here; `Alt+Enter` opens its claude.ai
+        // page (the `Alt+Enter` of a watched pane, §7.2) and gives no keyboard.
+        return Some(answer::open_claude(st, id, None, ctx));
     } else if is(&act::ROW_OPEN) || is(&act::GO_TYPE) {
         open_row(st, lens, row, action, ctx);
     } else if is(&act::ARCHIVE) || is(&act::ARCHIVE_MARKED) {
@@ -2479,6 +2586,12 @@ fn open_row(
         s.opened = Some(o.clone());
         super::open(st, o);
     }
+}
+
+/// B3: a watched cloud row with a claude.ai link: `Alt+Enter` opens the page.
+fn on_claude_ai(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> bool {
+    reach_of(st, id, ctx).is_some_and(|r| r.watched() && !offered(&act::GO_TYPE, r))
+        && (ctx.view)(id).is_some_and(|v| v.cloud_session_id.is_some())
 }
 
 /// What the pointer did on a row (§12.4): the modifier and the part of the row.
@@ -2689,7 +2802,13 @@ impl LensHead {
                 w += text(s);
             }
         }
-        w + text(&self.page)
+        // The state lines are never dropped; each wraps to two lines (`.lens-note.stale`).
+        let stale: f32 = self
+            .stale
+            .iter()
+            .map(|s| (s.chars().count() as f32 / 2.0).ceil() * HEAD_CH + HEAD_GAP)
+            .sum();
+        w + text(&self.page) + stale
     }
 
     /// How many parts of [`HEAD_DROP`] a head `width_px` wide leaves out: 0 when all of it
@@ -3113,6 +3232,8 @@ fn title_px(t: &str) -> f32 {
 /// A chip of the action row: its keys as the registry writes them, and its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LensAction {
+    /// The [`StageAction::name`] of the chip (the first, for a chip of two keys).
+    pub action: &'static str,
     pub keys: Vec<String>,
     /// The caps as the screen writes them, one a key (`Enter`, `Shift+Down`, `t`;
     /// `KeyChord::label`, as the chips of a pane).
@@ -3121,8 +3242,9 @@ pub struct LensAction {
 }
 
 impl LensAction {
-    fn of(chords: &[&KeyChord], label: String) -> Self {
+    fn of(action: &'static str, chords: &[&KeyChord], label: String) -> Self {
         LensAction {
+            action,
             keys: chords.iter().map(|c| chord_text(c)).collect(),
             caps: chords.iter().map(|c| c.label()).collect(),
             label,
@@ -3652,6 +3774,14 @@ impl<'a> RowCx<'a> {
             }),
             ..LensRowVm::default()
         };
+        // B2: a cloud row of the last good poll while the list is refused: grey, "as of".
+        if let Some(at) = sessions_head::held_since(st).filter(|_| f.is_some_and(listed)) {
+            vm.dim = true;
+            if at > 0 {
+                let hm = super::send_delay::clock(at, self.zone);
+                vm.age = format!("as of {}", &hm[..5]);
+            }
+        }
         // C1 seam (Phase 0): line 2 of a linked session row.
         if let Some(link) = super::links::line(st, id) {
             vm.sub = link;
@@ -3938,6 +4068,15 @@ impl<'a> RowCx<'a> {
         match row {
             LensRow::NeedsYou(id) => self.needs(row, id),
             LensRow::Subagent { kind, running, .. } => subagent_row(kind, *running),
+            LensRow::Outside { title, sub, bucket } => LensRowVm {
+                kind: RowKind::Needs,
+                mark: STATES.iter().find(|s| s.0 == *bucket).map(|s| s.1),
+                title: title.clone(),
+                sub: sub.clone(),
+                place: "lo",
+                lines: 2,
+                ..LensRowVm::default()
+            },
             LensRow::Parent {
                 id,
                 children,
@@ -4057,6 +4196,10 @@ impl LensRowVm {
     /// subagent) and age, in one text of a monospace cell, so a row has one node less
     /// (node budget, §9.3).
     pub fn end(&self) -> String {
+        // B2: a held cloud row shows only "as of 10:42": the end cell has no room for both.
+        if self.age.starts_with("as of") {
+            return self.age.clone();
+        }
         let place = match self.state_word.is_empty() {
             true => self.place,
             false => self.state_word,
@@ -4228,7 +4371,7 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
             caps: [("ctrl+enter", "archive"), ("esc", "cancel")]
                 .map(|(k, label)| {
                     let c: KeyChord = k.parse().expect("a fixed chord");
-                    LensAction::of(&[&c], label.into())
+                    LensAction::of("", &[&c], label.into())
                 })
                 .to_vec(),
         }),
@@ -4262,10 +4405,24 @@ fn actions(
         Some(&b.chord)
     };
     let mut out = vec![];
+    // B2: while the cloud list is refused or missing, `open claude.ai` comes first: by its
+    // key, else by name (`,` then its words).
+    if matches!(lens, LensId::Sessions | LensId::Queue) && sessions_head::degraded(st) {
+        let home = &act::CLAUDE_HOME;
+        match key(home) {
+            Some(c) => out.push(LensAction::of(home.name, &[c], home.label.into())),
+            None => {
+                if let Some(c) = key(&act::MENU) {
+                    let label = format!("then {}", home.label);
+                    out.push(LensAction::of(home.name, &[c], label));
+                }
+            }
+        }
+    }
     let mut chip = |acts: &[&StageAction], label: String| {
         let chords: Vec<&KeyChord> = acts.iter().filter_map(|a| key(a)).collect();
         if chords.len() == acts.len() {
-            out.push(LensAction::of(&chords, label));
+            out.push(LensAction::of(acts[0].name, &chords, label));
         }
     };
     if !ids.is_empty() {
@@ -4322,6 +4479,9 @@ fn actions(
             if reach.is_some_and(|r| offered(a, r)) {
                 chip(&[a], a.label.into());
             }
+        }
+        if on_claude_ai(st, id, ctx) {
+            chip(&[&act::GO_TYPE], act::OPEN_CLAUDE.label.into());
         }
         for (a, _) in BULK {
             if !answer::queue_order(a, id, ctx).is_empty() {
@@ -4537,7 +4697,7 @@ pub fn lens_vm_with(
         })
         .collect();
     let mut head = head(st, lens, &b, now);
-    head.stale = source_notes(st, now);
+    head.stale.splice(0..0, source_notes(st, now));
     if !b.rows.is_empty() {
         // The page of the offset, of the pages counted from row 0.
         let page = b.pages.partition_point(|start| *start <= offset).max(1);

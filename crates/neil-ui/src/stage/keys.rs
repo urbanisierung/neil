@@ -983,6 +983,8 @@ const LENS: &[Row] = &[
     b("u", &UNREAD),
     b("c", &COLLAPSE),
     b("r", &REFRESH),
+    // Enterprise track B2: the claude.ai list, the chip of a refused or missing cloud list.
+    b("o", &CLAUDE_HOME),
 ];
 
 /// A lens with no marks: queue order on the row.

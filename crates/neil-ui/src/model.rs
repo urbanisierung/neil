@@ -680,6 +680,10 @@ pub struct LocalAgent {
     pub title: String,
     pub kind: String,
     pub status: String,
+    /// The working directory (`cwd`); the row names its last part.
+    pub cwd: String,
+    /// The last line of its transcript (bounded tail read off-thread); may be empty.
+    pub last: String,
 }
 
 /// B2: the state of the cloud session list.

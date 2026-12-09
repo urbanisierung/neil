@@ -159,6 +159,14 @@ async fn api_checks(cfg: &Config, now: i64) -> (Vec<Check>, HashSet<String>) {
         let names: Vec<String> = std::iter::once(profile.clone())
             .chain(login.serves.iter().cloned())
             .collect();
+        let program = login.spec.program.clone();
+        let version = tokio::task::spawn_blocking(move || {
+            neil_core::local::agent_version(std::path::Path::new(&program))
+        })
+        .await
+        .ok()
+        .flatten();
+        out.push(version_check(&profile, version.as_deref()));
         let listed = tokio::task::spawn_blocking(move || login.list(now, age))
             .await
             .unwrap_or(Err(neil_backend::CloudHostError::NoAnswer));
@@ -168,6 +176,67 @@ async fn api_checks(cfg: &Config, now: i64) -> (Vec<Check>, HashSet<String>) {
         out.push(api_check(&profile, &listed, now, age));
     }
     (out, served)
+}
+
+/// Lowest `claude` version each feature needs. Conservative floors (the first version known
+/// to work, not a measured boundary): a lower one may still work, a higher one is safe.
+const MIN_LIST_CLOUD: &str = "2.1.300";
+const MIN_AGENTS_JSON: &str = "2.1.330";
+const MIN_TELEPORT: &str = "1.0.60";
+const MIN_FROM_PR: &str = "2.0.0";
+
+/// `a >= b` for dotted numeric versions (`2.1.341`); a part that is not a number counts as 0.
+fn version_at_least(a: &str, b: &str) -> bool {
+    let n = |v: &str| -> Vec<u64> {
+        v.split(['.', '-', '+'])
+            .map(|p| p.parse().unwrap_or(0))
+            .collect()
+    };
+    let (mut a, mut b) = (n(a), n(b));
+    let len = a.len().max(b.len());
+    a.resize(len, 0);
+    b.resize(len, 0);
+    a >= b
+}
+
+/// The `cloud.cli` check of one login: the `claude` version against the minimum of each
+/// feature Neil uses. Pure.
+fn version_check(profile: &str, version: Option<&str>) -> Check {
+    let at = format!("[profile {profile}] ");
+    let Some(v) = version else {
+        return check(
+            "cloud.cli",
+            Status::Skip,
+            format!(
+                "{at}`claude --version` was not readable: the feature minimums are not compared"
+            ),
+            None,
+        );
+    };
+    let feats = [
+        ("cloud list (list_cloud_sessions)", MIN_LIST_CLOUD),
+        ("local sessions (agents --json)", MIN_AGENTS_JSON),
+        ("--teleport", MIN_TELEPORT),
+        ("--from-pr", MIN_FROM_PR),
+    ];
+    let lines: Vec<String> = feats
+        .iter()
+        .map(|(f, min)| {
+            let ok = if version_at_least(v, min) {
+                "ok"
+            } else {
+                "too old"
+            };
+            format!("{f} needs {min}+ ({ok})")
+        })
+        .collect();
+    let old = feats.iter().any(|(_, m)| !version_at_least(v, m));
+    check(
+        "cloud.cli",
+        if old { Status::Warn } else { Status::Ok },
+        format!("{at}claude {v}: {}", lines.join("; ")),
+        old.then_some("update `claude`"),
+    )
 }
 
 /// The `cloud.api` check of one login from what its CLI answered. Pure.
@@ -2299,5 +2368,33 @@ mod api_tests {
              fail cloud.api [profile personal] Not signed in: run `claude` and /login. GitHub discovery is used instead.\n                 \
              fix: run `claude` and /login\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::*;
+
+    #[test]
+    fn version_lines() {
+        assert!(version_at_least("2.1.341", "2.1.330"));
+        assert!(version_at_least("2.1.330", "2.1.330"));
+        assert!(!version_at_least("2.1.299", "2.1.300"));
+        assert!(version_at_least("10.0", "2.1.300"));
+        let ok = version_check("work", Some("2.1.341"));
+        assert_eq!(ok.status, Status::Ok);
+        assert_eq!(
+            ok.detail,
+            "[profile work] claude 2.1.341: cloud list (list_cloud_sessions) needs 2.1.300+ (ok); \
+             local sessions (agents --json) needs 2.1.330+ (ok); --teleport needs 1.0.60+ (ok); \
+             --from-pr needs 2.0.0+ (ok)"
+        );
+        let old = version_check("work", Some("2.1.310"));
+        assert_eq!(old.status, Status::Warn);
+        assert!(
+            old.detail
+                .contains("agents --json) needs 2.1.330+ (too old)")
+        );
+        assert_eq!(version_check("work", None).status, Status::Skip);
     }
 }
