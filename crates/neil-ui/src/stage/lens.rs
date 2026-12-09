@@ -3093,8 +3093,14 @@ fn session_room(r: &LensRowVm, col_w: u32) -> Option<(f32, f32)> {
     }
     fixed += cell(TROW_END);
     let room = col_w.saturating_sub(pad + fixed) as f32 - 4.0;
-    Some((room.max(40.0), font))
+    // `char_em` is a table for any face; Inter at 12–13 px draws about 0.76 of it (shot
+    // 313: "Cap the backoff at 30 s" is 110 px drawn, 145 estimated). 0.88 keeps a margin
+    // and does not cut a title that fits.
+    Some((room.max(40.0), font * SESSION_FACE))
 }
+
+/// The share of the [`view::char_em`] estimate the row face draws, with a margin.
+const SESSION_FACE: f32 = 0.88;
 
 /// Font size of a row's title (`.lrow`, `--cv-fs-sm`).
 const TITLE_FONT: f32 = 12.0;
