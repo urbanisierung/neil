@@ -151,7 +151,9 @@ Owns: `ui/stage/wf_lens.rs`, `ui/views/workflows/mod.rs`, `ui/routines.rs`,
 
 ## Phase 0 baseline
 - Release size (`cargo build --release -p neil-desktop --features gui`, `stat -c %s target/release/neil`,
-  Linux x86_64, Phase 0 commit): **46,708,360 B**. CI gate 48,758,784 B; headroom ≈ 2.05 MB.
+  Linux x86_64, local rustc 1.97; CI uses 1.100.1, so absolute numbers differ from CI, deltas are
+  comparable): base bd61569 **46,706,312 B**; Phase 0 + stub hide (227530b) **46,708,360 B**;
+  delta **+2,048 B**. CI gate 48,758,784 B; headroom ≈ 2.05 MB.
 - Bench medians (`cargo bench -p neil-ui --bench budgets`): skipped in Phase 0 (the release build
   alone took 11 min here); the first track to touch a bench records the Phase 0 numbers from this commit.
 - Deviation: `TELEPORT` has no chord yet, by name only. Every `Shift` outside letter is either
