@@ -2199,6 +2199,10 @@ pub(super) fn key(
             s.layout = s.layout.next();
         }
         show(st, lens);
+    } else if lens == LensId::Sessions && is(&act::UNREAD) {
+        // `u` (§12.4, B24): the word `unread` goes into the filter, or out of it, as a
+        // click on a count of the head does.
+        toggle_filter(st, lens, "unread");
     } else if is(&act::MARK) {
         let ids = row.as_ref().map(row_sessions).unwrap_or_default();
         let s = state_mut(st, lens);
@@ -2852,7 +2856,16 @@ pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
     // The words of the counts stay (`2 review · 3 moving · 13 quiet`); a narrow column
     // drops cells, never the title: first `n sessions` goes to `× n`, then the lowest
     // priority count (quiet, moving, review). `+n in Needs you` (asks and stuck) stays.
-    let fits = |no: &TitleCells| title_room(col_w, no) >= TITLE_ROW_MIN;
+    // B16: the room a title needs is its real width (the widest title of the page, bold),
+    // up to [`TITLE_ROW_MIN`]: a short title keeps the cells it has room for.
+    let widest = (columns
+        .iter()
+        .flatten()
+        .filter(|r| r.kind == RowKind::Title))
+    .map(|r| title_px(&r.title))
+    .fold(0.0_f32, f32::max);
+    let need = (widest.ceil() as u32 + 4).min(TITLE_ROW_MIN);
+    let fits = |no: &TitleCells| title_room(col_w, no) >= need;
     if !fits(&no) {
         no.short = true;
         for drop in [Mark::Rest, Mark::Flowing, Mark::Ready] {
@@ -2878,6 +2891,11 @@ pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
 
 /// Font size of a row's title (`.lrow`, `--cv-fs-sm`).
 const TITLE_FONT: f32 = 12.0;
+
+/// The drawn width of a title row's title (px, bold, the estimate of [`view::ellipsize`]).
+fn title_px(t: &str) -> f32 {
+    t.chars().map(view::char_em).sum::<f32>() * TITLE_FONT * 1.06
+}
 
 /// A chip of the action row: its keys as the registry writes them, and its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3972,7 +3990,7 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                 .map(|id| recover::title(st, id, ctx))
                 .collect(),
             more: ids.len().saturating_sub(CONFIRM_ROWS),
-            caps: [("ctrl+enter", "archive"), ("esc", "")]
+            caps: [("ctrl+enter", "archive"), ("esc", "cancel")]
                 .map(|(k, label)| {
                     let c: KeyChord = k.parse().expect("a fixed chord");
                     LensAction::of(&[&c], label.into())

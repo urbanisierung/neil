@@ -20,8 +20,8 @@
 //! Readings (the choice that keeps the spec's rules):
 //! - **One chip for a run of keys with one action**: `y n select`, `1–3 select`,
 //!   `Alt+1–2 shell tab` (§12.3 writes them so). `n` of `(+n)` counts chips.
-//! - **`Enter send` with nothing selected** is in the row, `inert` (§6.2: "dim and
-//!   inert"); every other chip acts.
+//! - **`Enter send` with nothing selected** is not in the row (§18: a chip is drawn only
+//!   when its key acts; B26 settled §6.2 that way). No chip is inert.
 //! - **A field, a confirm, the lock, the `.` list** have the keyboard: the row holds
 //!   their keys only (§9.7: a locked pane draws exactly three caps). `.` and `,` type or
 //!   close there, so they are no chips.
@@ -156,13 +156,16 @@ pub fn block_px(b: &Block) -> f32 {
 }
 
 /// The hint line for [`PaneVm::behind`] (§4.4): "facts, recap behind ]" when the pager
-/// reaches them (it pages Facts); else "no room for changed, up next" — no key is named that
-/// would not reach them. `None` when nothing yielded.
+/// reaches them (it pages Facts); else "no room for changed, up next · Alt+G the queue" —
+/// no key is named that would not reach them (Up next is the head of the Queue lens).
+/// `None` when nothing yielded.
 pub fn behind_text(behind: &[&str]) -> Option<String> {
     let names = behind.join(", ");
     match behind {
         [] => None,
         b if b.contains(&"facts") => Some(format!("{names} behind ]")),
+        // B27: Up next is the head of the queue; the Queue lens (`Alt+G`, §12.1) shows it.
+        b if b.contains(&"up next") => Some(format!("no room for {names} · Alt+G the queue")),
         _ => Some(format!("no room for {names}")),
     }
 }
@@ -176,7 +179,11 @@ fn behind_text_names_the_blocks_and_only_a_key_that_reaches_them() {
     );
     assert_eq!(
         behind_text(&["changed", "up next"]).as_deref(),
-        Some("no room for changed, up next")
+        Some("no room for changed, up next · Alt+G the queue")
+    );
+    assert_eq!(
+        behind_text(&["changed"]).as_deref(),
+        Some("no room for changed")
     );
 }
 
@@ -374,8 +381,13 @@ pub(super) fn chip_for(scope: Scope, a: &StageAction) -> Option<Chip> {
 
 /// Width of a row of chips.
 pub fn row_px(chips: &[Chip]) -> f32 {
+    ROW_PAD + chips_px(chips)
+}
+
+/// The width of `chips` side by side with their gaps, without a row's padding.
+pub fn chips_px(chips: &[Chip]) -> f32 {
     let gaps = CHIP_GAP * chips.len().saturating_sub(1) as f32;
-    ROW_PAD + chips.iter().map(Chip::px).sum::<f32>() + gaps
+    chips.iter().map(Chip::px).sum::<f32>() + gaps
 }
 
 /// Fit the chips of an action row into `width_px` (§4.3). `acts` are in rank order; they
@@ -423,7 +435,9 @@ fn acts_now(
         return ok.then_some(false);
     }
     if *a == act::ANSWER_ENTER {
-        return Some(p.input.selection.is_none());
+        // §18 (B26): a chip is drawn only when its key acts; `Enter send` comes with a
+        // selection. With none the options' `y n` / digits are the first chip.
+        return p.input.selection.is_some().then_some(false);
     }
     if *a == act::NEXT_ITEM {
         // §17 row 10: the only item was skipped; there is no next.
@@ -440,6 +454,22 @@ fn acts_now(
     };
     (dot::can_act(st, a, &p.object, ctx) && !dot::no_such_shell(st, &row, &p.object))
         .then_some(false)
+}
+
+/// B12: the way out of a confirm, named beside `accept`. The confirm binds `Ctrl+Enter`
+/// only; `Esc`, like every other key, closes it and is used up (I8, T2). A click on the
+/// chip sends `Esc`, which does the same.
+fn cancel_chip() -> Chip {
+    let esc: KeyChord = "esc".parse().expect("a fixed chord");
+    Chip {
+        cap: cap_of(std::slice::from_ref(&esc)),
+        chords: vec![esc],
+        label: "cancel".into(),
+        action: "confirm_cancel",
+        role: ChipRole::Act,
+        primary: false,
+        inert: false,
+    }
 }
 
 /// The chips of the object of pane `p` in `scope`, in rank order, before the fit.
@@ -510,7 +540,11 @@ fn action_row(
             return fit_row(acts, dot, menu, width_px);
         }
         Scope::Field(_) => field_chips(scope),
-        Scope::Confirm => scope_chips(scope, &[&act::CONFIRM_ACCEPT]),
+        Scope::Confirm => {
+            let mut v = scope_chips(scope, &[&act::CONFIRM_ACCEPT]);
+            v.push(cancel_chip());
+            v
+        }
         // §9.7: exactly three caps.
         Scope::Locked => (LOCK_CAPS.iter())
             .filter_map(|c| chip_of(scope, &c.parse().ok()?))
@@ -520,11 +554,10 @@ fn action_row(
                 scope,
                 &[&act::DOT_UP, &act::DOT_DOWN, &act::DOT_ENTER, &act::BACK],
             );
-            // `Enter` acts only on a chosen row after `Up`, `Down` or a click (§12.3).
+            // `Enter` acts only on a chosen row after `Up`, `Down` or a click (§12.3); a
+            // chip only when it acts (§18, B26).
             let armed = st.stage_vm.dot_armed && st.stage_vm.dot_row.is_some();
-            for c in v.iter_mut().filter(|c| c.action == act::DOT_ENTER.name) {
-                c.inert = !armed;
-            }
+            v.retain(|c| armed || c.action != act::DOT_ENTER.name);
             v
         }
         Scope::Terminal => scope_chips(scope, &[&act::LEAVE_TERMINAL]),
@@ -2375,11 +2408,10 @@ pub(crate) mod tests {
         let w = World::asks(&[YES_NO]);
         let vm = w.vm();
         let n = names(&vm.actions);
-        // §6.1: y n · Enter send · i reply · Down next · snooze · pin · mute · session
-        // keys · `.` · `,`.
+        // §6.1: y n · i reply · Down next · snooze · pin · mute · session keys · `.` ·
+        // `,`; `Enter send` only after a selection (§18, B26).
         let want = [
             "answer_select",
-            "answer_enter",
             "reply",
             "next_item",
             "snooze",
@@ -2388,12 +2420,12 @@ pub(crate) mod tests {
         ];
         assert_eq!(&n[..want.len()], want, "{n:?}");
         assert_eq!(&n[n.len() - 2..], ["all_actions", "menu"]);
-        assert!(n.iter().position(|a| *a == "terminal_view") > Some(6));
+        assert!(n.iter().position(|a| *a == "terminal_view") > Some(5));
         let c = &vm.actions.chips;
         assert_eq!((c[0].cap.as_str(), c[0].label.as_str()), ("y n", "select"));
         assert!(c[0].primary && c.iter().filter(|c| c.primary).count() == 1);
-        // Nothing selected: `Enter send` is there and inert; nothing else is.
-        assert!(c[1].inert && c.iter().filter(|c| c.inert).count() == 1);
+        // Nothing selected: no `Enter send` chip, and no chip is inert.
+        assert!(!n.contains(&"answer_enter") && c.iter().all(|c| !c.inert));
         assert_eq!(vm.actions.dropped, 0);
         // Words and chords are the registry's.
         let scope = w.with(crate::stage::scope);
@@ -2411,6 +2443,7 @@ pub(crate) mod tests {
         w.pane().input.selection = Some(AnswerKey::Yes);
         let vm = w.vm();
         assert!(vm.actions.chips.iter().all(|c| !c.inert));
+        assert!(names(&vm.actions).contains(&"answer_enter"));
         let d = decision_of(&vm);
         assert!(d.options[0].selected && !d.options[1].selected);
         assert!(matches!(d.status, Card::WillSend { .. }));
@@ -2607,7 +2640,8 @@ pub(crate) mod tests {
         let mut w = World::asks(&[YES_NO]);
         w.pane().input.confirm = Some(crate::stage::Confirm::Archive);
         let vm = w.vm();
-        assert_eq!(names(&vm.actions), ["confirm_accept"]);
+        assert_eq!(names(&vm.actions), ["confirm_accept", "confirm_cancel"]);
+        assert_eq!(caps(&vm.actions), ["Ctrl+Enter", "Esc"]);
         assert!(vm.confirm.unwrap().starts_with("Archive title of a"));
         w.pane().input.confirm = None;
         w.st.stage_vm.layer = Some(Layer::DotList);
@@ -2622,9 +2656,8 @@ pub(crate) mod tests {
                 .iter()
                 .all(|r| !r.chip.action.starts_with("answer"))
         );
-        let n = names(&vm.actions);
-        assert_eq!(n, ["dot_up", "dot_down", "dot_enter", "back"]);
-        assert!(vm.actions.chips[2].inert, "not armed");
+        // Not armed: no `Enter` chip (§18, B26).
+        assert_eq!(names(&vm.actions), ["dot_up", "dot_down", "back"]);
     }
 
     #[test]

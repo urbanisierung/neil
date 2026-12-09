@@ -64,7 +64,7 @@ means the keys go to the PTY of a local session in a single pane.
 | S3 | Answer a 3-option question with a typed reply of 10 characters | Triage | reply delivered | 12 | 13 |
 | S4 | Approve a named ready PR (row 3 of its group) while a terminal is in focus | terminal focus | approved; typing in the same terminal again | 5 | 8 |
 | S5 | A new question arrives while typing in a shell: answer it (yes) | terminal focus | delivered; typing in the same shell again | 5 | 7 |
-| S6 | Find session X among 2,000 and type in its terminal | Triage | terminal focus on X | 6 | 8 |
+| S6 | Find session X among 2,000 and type in its terminal | Triage | terminal focus on X | 7 | 8 |
 | S7 | Recover from a mis-answer: option 1 was sent, option 2 was meant; noticed after the advance | Triage, next item on stage | reply field or terminal of the answered session is open | 2 | 5 |
 | S8 | Put the PR of the session in focus next to its terminal | one pane, session | 2 panes: terminal and its PR | 3 | 5 |
 | S9 | Open the new-session dialog | any Normal mode | dialog open | 1 | 2 |
@@ -306,7 +306,7 @@ login. Counting rule: rubric §2, plus:
 | S19 | After S18, back in Neil: one opened ask was not answered. See which | Triage | title and "still waits" of that ask visible | 0 | 2 |
 | S20 | Put an opened item back in the queue (opened by mistake) | just opened | item back at its place, on stage | 1 | 2 |
 | S21 | Read state, age of the last event, and PR check result of a running cloud session | Focus pane on it | all three visible, each with the age of the data | 0 | 1 |
-| S22 | Find cloud session X among 2,000 and get to where it can be typed into | Triage, F2 | its page opened | 6 | 8 |
+| S22 | Find cloud session X among 2,000 and get to where it can be typed into | Triage, F2 | its page opened | 7 | 8 |
 | S23 | A cloud ask arrives while typing in a hosted shell: hand it off, type again | terminal focus | page opened; item shown as opened; typing in the same shell | 3 | 5 |
 | S24 | Answer the oldest ask that can be answered here (2 cloud asks are before it) | Triage, F2 | answer delivered | 4 | 6 |
 | S25 | Archive 8 quiet cloud sessions next to each other | Sessions lens, F2 | archived in Neil, confirm done; the confirm says they keep running | 8 | 12 |
@@ -337,3 +337,5 @@ Criteria wording to extend (weights unchanged):
 - C12: add to the ten: cloud list down; ask with unknown question text;
   opened and still waiting; session with no link.
 
+
+Note (2026-12-09): S6 and S22 targets are 7, not 6. The user decided that `Enter` in the find field acts only on a row chosen with `Up`/`Down` (stage-spec §9.6), which adds one `Down`.

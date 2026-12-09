@@ -972,6 +972,15 @@ pub fn peek_vm(
         vm.lines = lens::above_lines(st, sid, ctx, lines.max(MIN_LINES)).unwrap_or_default();
         if !vm.lines.is_empty() {
             vm.lines_head = format!("Terminal {} · last {} lines", place(f), vm.lines.len());
+        } else {
+            // B22: no screen to read here (a board row, a terminal not running in this
+            // process): what Neil recorded, so the person can judge "stuck" from it.
+            let psrc = PaneSrc {
+                detail: src.detail,
+                lists: src.lists,
+                snaps: None,
+            };
+            vm.activity = Some(peek_activity(st, ctx, &s, &psrc, (now, lines)));
         }
     }
     if s.ended
@@ -1042,7 +1051,6 @@ fn watched_blocks(
     };
     let linked = s.v.cloud_session_id.is_some();
     let as_of = st.source_as_of;
-    let events = src.detail.map_or(&[][..], |d| &d.events[..]);
     let checks = src.detail.and_then(|d| activity::checks_vm(d, as_of, now));
     let (state_block, facts) = with_cloud_src(st, ctx, s, &psrc, now, |cs| {
         let facts: Vec<(&'static str, String)> = (cloud_pane::fact_rows(cs, checks.as_ref()))
@@ -1054,29 +1062,7 @@ fn watched_blocks(
             .collect();
         (watch_pane::state_block(cs, Some(s.mark())), facts)
     });
-    let rows = activity::session_rows(st, &s.v, &psrc);
-    let a = activity::activity_vm(
-        &rows,
-        0,
-        lines.max(MIN_LINES),
-        as_of,
-        now,
-        activity::archived_on_cloud(&s.v, events),
-        activity::session_first_seen(st, &s.v, events),
-    );
-    let time = |t: i64| time_text(t, cloud_pane::offset(ctx));
-    vm.activity = Some(PeekActivity {
-        head: a.head.clone(),
-        rows: (a.rows.iter())
-            .map(|r| PeekActivityRow {
-                age: age_text(r.at, now),
-                text: r.text.clone(),
-                times: r.times(),
-            })
-            .collect(),
-        foot: a.foot.map(String::from).unwrap_or_default(),
-        empty: a.empty_text(&time).unwrap_or_default(),
-    });
+    vm.activity = Some(peek_activity(st, ctx, s, &psrc, (now, lines)));
     vm.state_block = Some(state_block);
     vm.facts_head = reach::head_ages(
         facts
@@ -1098,6 +1084,41 @@ fn watched_blocks(
     }
     if let Some(PeekBlock::Ready(c)) = vm.checks.as_mut() {
         c.age = github;
+    }
+}
+
+/// The Activity block of a peek (§9.3): at least [`MIN_LINES`] rows, as many as fit.
+fn peek_activity(
+    st: &UiState,
+    ctx: &ReduceCtx,
+    s: &Sess,
+    psrc: &PaneSrc,
+    (now, lines): (i64, usize),
+) -> PeekActivity {
+    let as_of = st.source_as_of;
+    let events = psrc.detail.map_or(&[][..], |d| &d.events[..]);
+    let rows = activity::session_rows(st, &s.v, psrc);
+    let a = activity::activity_vm(
+        &rows,
+        0,
+        lines.max(MIN_LINES),
+        as_of,
+        now,
+        activity::archived_on_cloud(&s.v, events),
+        activity::session_first_seen(st, &s.v, events),
+    );
+    let time = |t: i64| time_text(t, cloud_pane::offset(ctx));
+    PeekActivity {
+        head: a.head.clone(),
+        rows: (a.rows.iter())
+            .map(|r| PeekActivityRow {
+                age: age_text(r.at, now),
+                text: r.text.clone(),
+                times: r.times(),
+            })
+            .collect(),
+        foot: a.foot.map(String::from).unwrap_or_default(),
+        empty: a.empty_text(&time).unwrap_or_default(),
     }
 }
 

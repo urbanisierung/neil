@@ -178,14 +178,16 @@ const PROMPT_ASK: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m cargo test -p auth
   test expiry::clock_skew_tolerated ... \x1b[31mFAILED\x1b[0m\r\n\r\n\
 Re-run the expiry tests with --nocapture? (y/n) ";
 
-const AFTER_YES: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m cargo test -p auth\r\n\
+// The answer goes on under the transcript, as a real agent's does (the screen is not
+// cleared): the handled state keeps the lines that led to the question.
+const AFTER_YES: &str = "\r\n\x1b[1m● Bash\x1b[0m cargo test -p auth\r\n\
   \x1b[32m   Compiling\x1b[0m auth v0.4.1\r\n\
   \x1b[32m     Running\x1b[0m unittests src/lib.rs\r\n\
   test token::rotates_before_expiry ... \x1b[32mok\x1b[0m\r\n\
   test token::rejects_reused_refresh ... \x1b[32mok\x1b[0m\r\n\r\n\
 \x1b[35m✻\x1b[0m Running the test suite… \x1b[90m(6s · esc to interrupt)\x1b[0m\r\n";
 
-const AFTER_NO: &str = "\x1b[2J\x1b[H\x1b[1m●\x1b[0m Okay, I will not run that.\r\n\r\n\
+const AFTER_NO: &str = "\r\n\x1b[1m●\x1b[0m Okay, I will not run that.\r\n\r\n\
 \x1b[35m✻\x1b[0m Looking for another way to verify the change… \x1b[90m(2s · esc to interrupt)\x1b[0m\r\n";
 
 /// What `/context` prints (the info panel reads it off the screen; `NEIL_DEMO_INFO=1`).

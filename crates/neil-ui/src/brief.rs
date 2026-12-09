@@ -954,7 +954,7 @@ pub fn applies(v: &SessionView, live: bool, local_shell: bool) -> bool {
     ended_local || !live
 }
 
-/// Inspector facts of a brief (§3.4, D17): Branch, Started, Parent, Asked — only rows with a
+/// Inspector facts of a brief (§3.4, D17): Branch, Started (or First seen), Parent, Asked — only rows with a
 /// value.
 pub fn facts(
     v: &SessionView,
@@ -966,9 +966,19 @@ pub fn facts(
     if let Some(b) = branch(v, d) {
         out.push(("Branch".into(), b));
     }
-    if let Some(e) = d.events.first() {
+    // The oldest event is the start only when it is the spawn; otherwise it is where Neil's
+    // record begins (a session Neil adopted or found), and "Started 1m ago" on a session
+    // that asked 25 minutes ago would be false (B6).
+    // The oldest by time, not by id: an event can be written later with an earlier time
+    // (a question found on the first screen), and the session was there then.
+    if let Some(e) = d.events.iter().min_by_key(|e| e.ts) {
+        let label = if e.kind == "session.spawned" {
+            "Started"
+        } else {
+            "First seen"
+        };
         out.push((
-            "Started".into(),
+            label.into(),
             format!(
                 "{} ago",
                 fmt_age((d.now - e.ts.unix_timestamp()).max(0) as u64)

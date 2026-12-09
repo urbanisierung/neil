@@ -994,6 +994,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-notice .stage-key { flex: none; }
 .stage-over { position: absolute; left: 20px; top: 56px; width: 520px; max-width: calc(100% - 40px); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; background: var(--cv-st-raised); border: 2px solid var(--cv-ctl); border-radius: 8px; font-size: 13px; }
 .stage-over.warn { background: var(--cv-st-warnbg); border-color: var(--cv-warnbd); color: var(--cv-yelfg); }
+/* B11: the confirm is a bar over the bottom of the pane, above the action row (36 px), like .lens-confirm: it covers no head, card or top evidence. */
+.stage-confirm { position: absolute; left: 0; right: 0; bottom: 36px; padding: 12px 20px; background: var(--cv-st-warnbg); border-top: 2px solid var(--cv-warnbd); color: var(--cv-yelfg); font-size: 13px; line-height: 1.45; }
 .stage-fld { padding: 6px 10px; border: 2px solid var(--cv-acc); border-radius: 5px; background: var(--cv-bg); font-size: 13px; white-space: pre-wrap; }
 .stage-dotrow.on { background: var(--cv-st-sel); }
 .stage-hints { display: flex; flex-direction: row; gap: 12px; flex-wrap: wrap; }

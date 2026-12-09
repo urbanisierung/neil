@@ -304,6 +304,11 @@ action row  key chips for the object in its state; ends with  .  ,
 | Watch pane, compact | state block · Activity (at least 4 rows) · Checks as one summary row (`3 passed · 1 running · 1 queued`; `PgDn` by name) |
 | Short pane under 560 px | three terminal lines, then the card at full width; five chips and `all actions (+n)` |
 
+A block that yields is named in one dim line under the body with the key
+that reaches it: "facts, recap behind ]"; Up next: "no room for up next ·
+Alt+G the queue" (the Queue lens shows it). A block no key reaches is named
+"no room for …" and no key is drawn (B27).
+
 Empty area at 1440 and 1920 stays under 10 % of the screen.
 
 ## 5. The Line
@@ -403,8 +408,9 @@ Nothing selected. Nothing is sent yet.
 
 - Options come from the session's real answer set. A yes/no ask shows `y`
   `n`; a numbered ask shows digits; never both.
-- Nothing is selected when an item arrives. The `Enter send` chip is dim
-  and inert.
+- Nothing is selected when an item arrives. The `Enter send` chip is not
+  drawn until an option is selected (§18: a chip is drawn only when its
+  key acts; B26).
 - After a selection the option has a 2 px `--acc` boundary and the word
   `selected`, and the card says what will leave, in full and wrapped:
   "Will send **2 · Dedicated chart palette, 8 hues** to Dark mode —
@@ -792,7 +798,7 @@ lifts the budget until the lens closes.
 |-----|-------|------------------------|
 | Needs-you row | 2 | Line 1: mark · title (semibold) · unread dot · where · wait (a plain age: `2d`, no `≥` in a lens). Line 2, 12 px dim, under the title: reason · repo · profile (with more than one profile) |
 | Session row | 1 | mark · title · `▸ +n` when it has children · unread dot · where · age |
-| Title row | 1 | `▸` · title · `× n` · `12 sessions` · a count with its mark and its state word for each state present (`2 review · 3 moving · 13 quiet`; words, no legend needed) · `+2 in Needs you` when sessions of this title are listed in Needs you · where · age of the newest. **The title has the width** (F7): in a column where the cells with their words leave the title less than 230 px, the cells are short: `× 18` and a mark with its number (`2` `4` `12`); the words are the group head's and the lens head's (same marks), the hover text and the screen-reader label. A column that still leaves less than 230 px loses the `+n in Needs you` cell (those sessions are in Needs you). A title longer than its room ends with `…`, never a cut glyph (the cut is made in the view-model; the label keeps the whole title). At 1920 (columns of 640) and 1440 (480) "Document the billing export" is whole. |
+| Title row | 1 | `▸` · title · `× n` · `12 sessions` · a count with its mark and its state word for each state present (`2 review · 3 moving · 13 quiet`; words, no legend needed) · `+2 in Needs you` when sessions of this title are listed in Needs you · where · age of the newest. **The title has the width** (F7): in a column where the cells with their words leave the title less than it needs (the drawn width of the widest title row of the page, at most 230 px; B16), the cells are short: `× 18` and a mark with its number (`2` `4` `12`); the words are the group head's and the lens head's (same marks), the hover text and the screen-reader label. A column that still leaves less than that loses the `+n in Needs you` cell (those sessions are in Needs you). A title longer than its room ends with `…`, never a cut glyph (the cut is made in the view-model; the label keeps the whole title). At 1920 (columns of 640) and 1440 (480) "Document the billing export" is whole. |
 | Member row (under an open title row or parent row) | 1 | indent 16 · mark · title as given · branch (11 px mono, dim, cut with `…`) · unread dot · where · age |
 | Group head | 1 | `▾` name · session count · the five state counts with their marks (only counts above zero). The counts are of the whole group, with its sessions that are listed in Needs you. |
 | Continued head | 1 | name · `continued`, dim (§9.1) |
@@ -1040,7 +1046,10 @@ the field empty the panel shows a map.
 **Confirm.** Names the object and what will happen ("Approve #482 at
 77b0d13? You opened 2 of 23 files."). `Ctrl+Enter` accepts. Every other
 key closes it and is used up: it does nothing else and does not lock
-(T2). A confirm needs a key-down after it opened.
+(T2). A confirm needs a key-down after it opened. It is a bar over the
+bottom of the pane, right above the action row, as the lens confirm is:
+the head, the card and the top of the evidence stay in view. The action
+row then holds `Ctrl+Enter accept` and `Esc cancel` (B11, B12).
 
 **Dialogs.** New session… (`Ctrl+K`), resume session…, run workflow…,
 edit config with Claude…: `Tab` `Shift+Tab` field · `Enter` next field (a

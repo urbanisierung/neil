@@ -543,7 +543,10 @@ fn the_walk_reaches_the_states_the_checks_read() {
         any(&|o| o.panes.iter().any(|p| p.dropped > 0)),
         "no dropped chip"
     );
-    assert!(any(&|o| o.chips.iter().any(|c| c.inert)), "no dim chip");
+    assert!(
+        any(&|o| o.panes.iter().any(|p| !p.armed)),
+        "no pane with nothing selected"
+    );
     assert!(any(&|o| o.related.is_some()), "no Shift+O chip");
     assert!(
         any(&|o| o.panes.len() + o.lens.len() >= 2),
@@ -957,17 +960,14 @@ fn the_fit_of_the_action_row_keeps_the_dot_count() {
 // 6. A dim `Enter send` chip
 // ---------------------------------------------------------------------------------------
 
-/// §18 says a chip is drawn only when its key acts; §6.1 (line 400) keeps the one dim
-/// `Enter send` of a decision card with nothing selected (scores J4 lists the two as
-/// open). The rule tested is the one both agree on: a dim chip is that one, or the dim
-/// `Enter` of the `.` list before a row is chosen; never a dim chip once a selection
-/// arms `Enter`, and never any other chip.
+/// §18: a chip is drawn only when its key acts. B26 settled §6.1 the same way: with
+/// nothing selected there is no `Enter send` chip, and the `.` list draws `Enter` only
+/// once a row is chosen. No chip is ever dim.
 #[test]
-fn only_the_unarmed_enter_chips_are_dim() {
+fn no_chip_is_dim() {
     for o in obs() {
-        for c in o.chips.iter().filter(|c| c.inert) {
-            assert!(
-                matches!(c.action.as_str(), "answer_enter" | "dot_enter"),
+        if let Some(c) = o.chips.iter().find(|c| c.inert) {
+            panic!(
                 "{}: the chip `{}` ({}) is dim: its key does nothing, so it is not drawn",
                 o.at(),
                 c.cap,
@@ -975,14 +975,11 @@ fn only_the_unarmed_enter_chips_are_dim() {
             );
         }
         for p in &o.panes {
-            for c in p.row.iter().filter(|c| c.inert) {
-                assert!(
-                    (c.action == "answer_enter" && !p.armed) || c.action == "dot_enter",
-                    "{}: `{}` is dim with a selection armed",
-                    o.at(),
-                    c.cap
-                );
-            }
+            assert!(
+                p.armed || !p.row.iter().any(|c| c.action == "answer_enter"),
+                "{}: `Enter send` drawn with nothing selected",
+                o.at()
+            );
         }
     }
 }

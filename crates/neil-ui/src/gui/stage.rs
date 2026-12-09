@@ -500,7 +500,7 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                 }
             }
             if let Some(c) = vm.confirm.as_ref() {
-                div { class: "stage-over warn", role: "dialog", aria_label: "confirm",
+                div { class: "stage-confirm", role: "dialog", aria_label: "confirm",
                     "{c}"
                 }
             }
