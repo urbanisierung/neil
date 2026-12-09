@@ -323,6 +323,14 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .help-count { color: var(--cv-fg-dim); margin-left: var(--cv-s3); }
 .help-empty { height: 48px; display: flex; align-items: center; color: var(--cv-fg-dim); }
 .help-foot { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s4); height: 28px; margin-top: var(--cv-s2); }
+/* Stage layers (gui/stage_layers.rs, B38): profile list and dialogs on the palette frame; the help notes */
+.help-note { color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); line-height: 18px; }
+.layer-title { padding: var(--cv-s3) var(--cv-s4) var(--cv-s1); }
+.layer-guide { padding: 0 var(--cv-s4); color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); line-height: 20px; }
+.layer-panel .palette-input { min-height: 44px; height: auto; padding-top: var(--cv-s2); padding-bottom: var(--cv-s2); margin-top: var(--cv-s2); border-top: 1px solid var(--cv-border); }
+.layer-ready { padding: var(--cv-s2) var(--cv-s4); color: var(--cv-ok-fg); font-size: var(--cv-fs-sm); }
+.layer-missing { padding: var(--cv-s2) var(--cv-s4); color: var(--cv-fg-faint); font-size: var(--cv-fs-sm); }
+.layer-foot { padding: 0 var(--cv-s4) var(--cv-s2); border-top: 1px solid var(--cv-border); }
 .prompt-problem { color: var(--cv-warn-fg); font-size: var(--cv-fs-sm); }
 
 /* responsive: decided in `view::fit` and rendered conditionally (no display:none subtrees,

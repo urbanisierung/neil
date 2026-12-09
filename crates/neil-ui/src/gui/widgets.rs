@@ -454,11 +454,13 @@ pub fn HelpOverlay(v: crate::help::HelpView, onaction: EventHandler<crate::Actio
                         span { class: "tag", "{m}" }
                     }
                 }
-                div { class: "help-search",
-                    span { class: "prompt-label", "search ›" }
-                    TextField { edit: v.edit.clone(), cols: 28, click: true }
-                    if !v.query.is_empty() {
-                        span { class: "help-count", "{v.matches} of {v.total}" }
+                if v.search {
+                    div { class: "help-search",
+                        span { class: "prompt-label", "search ›" }
+                        TextField { edit: v.edit.clone(), cols: 28, click: true }
+                        if !v.query.is_empty() {
+                            span { class: "help-count", "{v.matches} of {v.total}" }
+                        }
                     }
                 }
                 if let Some(e) = v.empty.as_ref() {
@@ -486,6 +488,9 @@ pub fn HelpOverlay(v: crate::help::HelpView, onaction: EventHandler<crate::Actio
                             }
                         }
                     }
+                }
+                for (i, n) in v.notes.iter().enumerate() {
+                    div { class: "help-note", key: "{i}", "{n}" }
                 }
                 div { class: "help-foot",
                     for hn in v.hints.iter() {

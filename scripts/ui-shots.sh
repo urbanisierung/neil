@@ -18,7 +18,8 @@
 #   ONLY=charts scripts/ui-shots.sh        # the chart strips of the Ledger, PR and Feed lenses (173-175)
 #   ONLY=nav scripts/ui-shots.sh      # Settings by its chord, Ctrl+, (121)
 #   ONLY=prs scripts/ui-shots.sh      # the pull-request lens, Alt+R (122-123)
-#   ONLY=watch scripts/ui-shots.sh    # PR watch: watched rows (280), approve-all confirm (281)
+#   ONLY=watch scripts/ui-shots.sh    # PR watch: watched rows (280), approve-all confirm (281), a PR with two reasons (282)
+#   ONLY=stage-layers scripts/ui-shots.sh # help, profile list, new session dialog (383-385); ONLY=stage takes them too
 #   ONLY=feed scripts/ui-shots.sh     # the Feed lens, Alt+F (124-125)
 #   ONLY=artifacts scripts/ui-shots.sh # the Artifacts lens (menu: artifacts), quick look (271-272)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
@@ -283,6 +284,23 @@ key alt+r; sleep 1.5
 shot 280-prs-watched             # watched label: others' and mine, ready or why not (demo data)
 key ctrl+shift+a; sleep 1.0
 shot 281-prs-approve-all-confirm # approve all: the PR it approves, Ctrl+Enter does it, Esc keeps
+key Escape; sleep 0.6
+key j j j j; sleep 1.0
+shot 282-prs-watched-reasons     # B39: a watched PR with two reasons (Details rows share a label)
+stop
+fi
+# B38: the Stage layers help (`?`), profile (`Shift+P`) and new session (`Ctrl+K`), demo data.
+if [[ -z "$ONLY" || "$ONLY" == stage || "$ONLY" == stage-layers ]]; then
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+key question; sleep 1.0
+shot 383-stage-help              # the Stage keymap: here, GO, PANES, NEIL and the notes
+key Escape; sleep 0.6
+key shift+p; sleep 0.8; key Down; sleep 0.6
+shot 384-stage-profile           # profile list, first row chosen
+key Escape; sleep 0.6
+key ctrl+k; sleep 1.0; typ "acme"
+shot 385-stage-new-session       # new session dialog: guide, repositories narrowed by the draft
 key Escape; sleep 0.6
 stop
 fi

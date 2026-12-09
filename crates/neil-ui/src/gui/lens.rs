@@ -662,7 +662,7 @@ fn Peek(peek: PeekVm) -> Element {
                     span { class: "lpk-faint", "{peek.facts_head}" }
                 }
                 for (i , (k , v)) in peek.facts.iter().enumerate() {
-                    div { key: "{k}", class: if i == 0 { "lpk-kv first" } else { "lpk-kv" },
+                    div { key: "{i}", class: if i == 0 { "lpk-kv first" } else { "lpk-kv" },
                         span { class: "k", "{k}" }
                         span { class: if *k == "Branch" { "v mono" } else { "v" }, "{v}" }
                     }

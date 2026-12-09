@@ -77,6 +77,10 @@ pub struct HelpView {
     pub empty: Option<String>,
     /// Footer of the overlay: what the keys do here.
     pub hints: Vec<Hint>,
+    /// Statements under the keys (the Stage help: §13.3); empty in classic.
+    pub notes: Vec<String>,
+    /// The search field is drawn (classic); the Stage help has none.
+    pub search: bool,
 }
 
 fn clip(s: &str, max: usize) -> String {
@@ -195,7 +199,7 @@ fn columns(sections: &[HelpSection], rows: usize) -> Vec<Vec<HelpLine>> {
 /// The overlay as shown: `query` typed so far, `page` asked for (clamped here), `height`
 /// of the window in logical px at 100 % zoom.
 pub fn view(km: &Keymap, cfg: &Config, query: &str, page: usize, height: f32) -> HelpView {
-    view_of(km, sections(km, cfg), query, page, height)
+    view_of(Some(km), sections(km, cfg), query, page, height)
 }
 
 /// [`view`] in the current view: its own section first ([`sections_for`]).
@@ -207,7 +211,7 @@ pub fn view_in(
     height: f32,
 ) -> HelpView {
     let mut v = view_of(
-        km,
+        Some(km),
         sections_for(km, cfg, st),
         st.help_query.as_str(),
         page,
@@ -217,7 +221,22 @@ pub fn view_in(
     v
 }
 
-fn view_of(km: &Keymap, all: Vec<HelpSection>, query: &str, page: usize, height: f32) -> HelpView {
+/// The overlay of given sections with no search and no hints (the Stage help,
+/// `stage::layers::help`, sets its own).
+pub fn view_sections(all: Vec<HelpSection>, page: usize, height: f32) -> HelpView {
+    let mut v = view_of(None, all, "", page, height);
+    v.hints.clear();
+    v.search = false;
+    v
+}
+
+fn view_of(
+    km: Option<&Keymap>,
+    all: Vec<HelpSection>,
+    query: &str,
+    page: usize,
+    height: f32,
+) -> HelpView {
     let total = all.iter().map(|s| s.hints.len()).sum();
     let hit = filter(all, query);
     let matches = hit.iter().map(|s| s.hints.len()).sum();
@@ -243,7 +262,7 @@ fn view_of(km: &Keymap, all: Vec<HelpSection>, query: &str, page: usize, height:
         label: "search".into(),
     });
     // A link to the overview of everything Neil can do.
-    if let Some(keys) = km.key_for(&Action::OpenCapabilities) {
+    if let Some(keys) = km.and_then(|km| km.key_for(&Action::OpenCapabilities)) {
         hints.push(Hint {
             keys,
             label: "what can I do".into(),
@@ -251,7 +270,7 @@ fn view_of(km: &Keymap, all: Vec<HelpSection>, query: &str, page: usize, height:
     }
     // Feedback has no chord of its own: the palette finds it.
     hints.push(Hint {
-        keys: km.key_for(&Action::Palette).unwrap_or_else(|| ":".into()),
+        keys: (km.and_then(|km| km.key_for(&Action::Palette))).unwrap_or_else(|| ":".into()),
         label: "send feedback to Neil".into(),
     });
     hints.push(Hint {
@@ -275,6 +294,8 @@ fn view_of(km: &Keymap, all: Vec<HelpSection>, query: &str, page: usize, height:
         total,
         empty: (matches == 0).then(|| format!("no shortcut matches '{q}'")),
         hints,
+        notes: vec![],
+        search: true,
     }
 }
 

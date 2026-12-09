@@ -226,7 +226,7 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
             div { class: if head.is_empty() { "stage-blk" } else { "stage-blk w" }, role: "group", aria_label: "facts",
                 if !head.is_empty() { {head_row("Facts", &head)} }
                 for (i , r) in rows.iter().enumerate() {
-                    div { key: "{r.0}", class: if i == 0 && !head.is_empty() { "stage-kv first" } else { "stage-kv" },
+                    div { key: "{i}", class: if i == 0 && !head.is_empty() { "stage-kv first" } else { "stage-kv" },
                         span { class: "k", "{r.0}" }
                         if r.0 == "Diff" {
                             span { {diff(&r.1)} }

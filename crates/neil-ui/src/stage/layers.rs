@@ -1,0 +1,302 @@
+//! What the stage draws for the layers that are no panel of their own module (B38): help
+//! (`?`, `F1`), the profile list (`Shift+P`) and the dialogs (`Ctrl+K` new session…,
+//! resume session…, run workflow…, edit config with Claude…; stage-spec §9.7).
+//!
+//! The reducer already owns their state ([`super::Layer`], the drafts of
+//! [`super::commit::open_dialog`], the rows of [`super::profile`]); this module only
+//! reads it into one view-model, [`LayerVm`], that the GUI maps one to one. The menu,
+//! the find field and the `.` list are drawn by their own components and are not here.
+//!
+//! Readings:
+//! - **Help is the Stage keymap.** Its sections are the menu map (GO, PANES, NEIL, from
+//!   the registry), then the keys of what is under the layer ("Here": the scope of the
+//!   pane in focus, or of the clear stage), and under them the notes of §13.3
+//!   (`HELP_NOTES`). It
+//!   reuses the classic help overlay (`help::HelpView`); its search field is not used.
+//! - **A dialog names what `Ctrl+Enter` would do.** `ready` is the words of the start
+//!   when the draft names something to act on, else `None` and `missing` says what to
+//!   type. Nothing here starts anything (T1 stays in [`super::commit::dialog_key`]).
+use super::{Dialog, Layer, ReduceCtx};
+use crate::{
+    UiState,
+    help::HelpView,
+    lineedit::LineEdit,
+    view::{HelpSection, Hint},
+};
+
+/// The open layer as drawn; `None` for no layer and for the layers drawn elsewhere.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LayerVm {
+    Help(HelpView),
+    Profile(ProfileVm),
+    Dialog(DialogVm),
+}
+
+/// The profile list (§9.7): rows, the chosen one, the keys.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileVm {
+    pub rows: Vec<ProfileRowVm>,
+    pub hints: Vec<Hint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileRowVm {
+    pub label: String,
+    /// `14 items`.
+    pub items: String,
+    /// The filter in force.
+    pub current: bool,
+    /// Chosen with `Up` / `Down`: `Enter` acts on it.
+    pub chosen: bool,
+}
+
+/// An open dialog (§9.7).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DialogVm {
+    pub dialog: Dialog,
+    pub title: &'static str,
+    /// How to fill the field, one line each.
+    pub guide: Vec<String>,
+    pub edit: LineEdit,
+    pub placeholder: &'static str,
+    /// What the draft can name (repositories, sessions, workflows), narrowed by it.
+    pub choices: Vec<String>,
+    /// `Ctrl+Enter` would do this; `None`: nothing would start.
+    pub ready: Option<String>,
+    /// What is missing when `ready` is `None`.
+    pub missing: Option<String>,
+    pub hints: Vec<Hint>,
+}
+
+/// `PgDn` stops here; the drawn page is clamped to the real count.
+pub const MAX_HELP_PAGE: usize = 9;
+
+/// At most this many choices are listed.
+pub const CHOICES: usize = 8;
+
+/// The open layer, as drawn ([`LayerVm`]).
+pub fn view(st: &UiState, ctx: &ReduceCtx, height: f32) -> Option<LayerVm> {
+    match st.stage_vm.layer? {
+        Layer::Help => Some(LayerVm::Help(help(st, ctx, height))),
+        Layer::Profile => Some(LayerVm::Profile(profile(st))),
+        Layer::Dialog(d) => Some(LayerVm::Dialog(dialog(st, d, ctx))),
+        Layer::Menu | Layer::Find | Layer::DotList => None,
+    }
+}
+
+fn hint(keys: &str, label: &str) -> Hint {
+    Hint {
+        keys: keys.into(),
+        label: label.into(),
+    }
+}
+
+/// The help sections of the Stage: the menu map, the keys here, the notes.
+pub fn help_sections(st: &UiState, ctx: &ReduceCtx) -> Vec<HelpSection> {
+    use super::keys::key_words;
+    let mut out = crate::help::stage_first_page();
+    // The scope under the layer: what the keys do once help is closed.
+    let scope = super::scope_under_layer(st, ctx);
+    let mut here: Vec<Hint> = vec![];
+    for b in scope.bindings() {
+        let Some(a) = b.action else { continue };
+        let keys = key_words(&b.chord);
+        // One row per action: the first chord names it; the map rows are not repeated.
+        if here.iter().any(|h| h.label == a.label)
+            || out.iter().any(|s| s.hints.iter().any(|h| h.keys == keys))
+        {
+            continue;
+        }
+        here.push(Hint {
+            keys,
+            label: a.label.into(),
+        });
+    }
+    if !here.is_empty() {
+        out.insert(
+            0,
+            HelpSection {
+                title: "HERE".into(),
+                hints: here,
+            },
+        );
+    }
+    out
+}
+
+/// Help (`?`, `F1`): the Stage keymap on the classic overlay.
+pub fn help(st: &UiState, ctx: &ReduceCtx, height: f32) -> HelpView {
+    let mut v = crate::help::view_sections(help_sections(st, ctx), st.help_page, height);
+    let mut hints = vec![];
+    if v.pages > 1 {
+        hints.push(hint("PgDn PgUp", "next / previous page"));
+    }
+    hints.push(hint(",", "find anything"));
+    hints.push(hint("Esc", "close"));
+    v.hints = hints;
+    v.notes = (super::keys::HELP_NOTES.iter())
+        .map(|n| n.text.to_string())
+        .collect();
+    v
+}
+
+/// Profile… (`Shift+P`).
+pub fn profile(st: &UiState) -> ProfileVm {
+    let rows = (super::profile::rows(st).into_iter().enumerate())
+        .map(|(i, r)| ProfileRowVm {
+            items: match r.items {
+                1 => "1 item".into(),
+                n => format!("{n} items"),
+            },
+            label: r.label,
+            current: r.current,
+            chosen: st.stage_vm.dot_row == Some(i),
+        })
+        .collect();
+    ProfileVm {
+        rows,
+        hints: vec![
+            hint("Up Down", "choose"),
+            hint("Enter", "filter the queue"),
+            hint("Esc", "close"),
+        ],
+    }
+}
+
+/// The repositories new session… can start in: the choices of the spawn wizard's repo
+/// step.
+pub fn repo_choices(cfg: &neil_core::config::Config) -> Vec<String> {
+    let Some(w) = cfg.wizard.iter().find(|w| w.run == "spawn") else {
+        return vec![];
+    };
+    let Some(pos) = w.steps.iter().position(|s| s.ask == "repo") else {
+        return vec![];
+    };
+    let mut run = crate::wizard::WizardRun::start(w);
+    run.step = pos;
+    run.current(w, cfg).map(|s| s.choices).unwrap_or_default()
+}
+
+/// The words a choice is narrowed by: the first line of the draft, its first word.
+fn narrowing(text: &str) -> String {
+    let first = text.lines().next().unwrap_or("");
+    first.split_whitespace().next().unwrap_or("").to_lowercase()
+}
+
+fn narrow(all: impl IntoIterator<Item = String>, by: &str) -> Vec<String> {
+    (all.into_iter())
+        .filter(|c| by.is_empty() || c.to_lowercase().contains(by))
+        .take(CHOICES)
+        .collect()
+}
+
+/// An open dialog.
+pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
+    let edit = (st.stage_vm.drafts.iter())
+        .find(|(x, _)| *x == d)
+        .map(|(_, e)| e.clone())
+        .unwrap_or_else(|| LineEdit::new(true));
+    let text = edit.text.clone();
+    let by = narrowing(&text);
+    let t = text.trim();
+    let (title, guide, placeholder, choices, ready, missing, verb) = match d {
+        Dialog::NewSession => {
+            let f = super::commit::new_session_fields(&text, ctx);
+            let missing = f.is_none().then(|| {
+                if t.is_empty() {
+                    "Type a repository, then the task on the next line."
+                } else if !t.contains('\n') {
+                    "Press Enter, then type the task."
+                } else {
+                    "The first line names no repository Neil knows."
+                }
+                .to_string()
+            });
+            (
+                "New session",
+                vec![
+                    "First line: the repository, then cloud or local (optional).".to_string(),
+                    "Next lines: the task.".to_string(),
+                ],
+                "acme/api cloud",
+                narrow(repo_choices(ctx.cfg), &by),
+                f.map(|f| {
+                    let place = f.place.map(|p| format!(" · {p}")).unwrap_or_default();
+                    format!("starts a session in {}{place}", f.repo)
+                }),
+                missing,
+                "start",
+            )
+        }
+        Dialog::ResumeSession => {
+            let hit = (st.resumable.iter())
+                .filter(|(id, title)| id.as_str() == t || title == t)
+                .collect::<Vec<_>>();
+            let ready = match hit.as_slice() {
+                [(_, title)] => Some(format!("resumes {title}")),
+                _ => None,
+            };
+            let missing = ready.is_none().then(|| {
+                if st.resumable.is_empty() {
+                    "No session waits to be resumed."
+                } else {
+                    "Type the title of a session below."
+                }
+                .to_string()
+            });
+            (
+                "Resume session",
+                vec!["The session's title or id.".to_string()],
+                "session title",
+                narrow(st.resumable.iter().map(|(_, t)| t.clone()), &by),
+                ready,
+                missing,
+                "resume",
+            )
+        }
+        Dialog::RunWorkflow => {
+            let ready = (st.workflows.iter().any(|w| w == t)).then(|| format!("runs {t}"));
+            let missing = ready.is_none().then(|| {
+                if st.workflows.is_empty() {
+                    "No workflow can run without inputs."
+                } else {
+                    "Type the name of a workflow below."
+                }
+                .to_string()
+            });
+            (
+                "Run workflow",
+                vec!["The workflow's name.".to_string()],
+                "workflow name",
+                narrow(st.workflows.iter().cloned(), &by),
+                ready,
+                missing,
+                "run",
+            )
+        }
+        Dialog::EditConfig => (
+            "Edit config with Claude",
+            vec!["Opens a session that edits your Neil config; you review the diff.".to_string()],
+            "what to change (optional)",
+            vec![],
+            Some("opens the config session".to_string()),
+            None,
+            "send",
+        ),
+    };
+    DialogVm {
+        dialog: d,
+        title,
+        guide,
+        edit,
+        placeholder,
+        choices,
+        ready,
+        missing,
+        hints: vec![
+            hint("Ctrl+Enter", verb),
+            hint("Enter", "new line"),
+            hint("Esc", "close, the draft is kept"),
+        ],
+    }
+}

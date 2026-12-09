@@ -108,8 +108,10 @@ pub fn ViewScreen(
             if inspector {
                 div { class: "right",
                     div { class: "section-label", "Details" }
-                    for (k, v) in screen.inspector.iter().cloned() {
-                        div { class: "kv", key: "{k}",
+                    // Keyed by position: a label repeats (a watched PR has one `reason`
+                    // row per reason; B39).
+                    for (i, (k, v)) in screen.inspector.iter().cloned().enumerate() {
+                        div { class: "kv", key: "{i}",
                             span { class: "kv-k", "{k}" }
                             span { class: "kv-v", "{v}" }
                         }
@@ -221,6 +223,38 @@ mod tests {
             let got = html(&doc);
             let want = doc.vdom.in_runtime(|| fresh(v));
             assert_eq!(got, want, "after switching to {v:?}");
+        }
+    }
+
+    /// The inspector the B39 host draws: 0 has one `reason`, 1 has two.
+    static INSP: GlobalSignal<usize> = Signal::global(|| 0);
+
+    #[component]
+    fn InspHost() -> Element {
+        let mut scr = crate::views::screen(&UiState::default(), ViewId::Prs, &Keymap::defaults());
+        scr.inspector = vec![
+            ("whose".into(), "mine".into()),
+            ("ready".into(), "no".into()),
+        ];
+        for n in 0..=INSP() {
+            scr.inspector.push(("reason".into(), format!("reason {n}")));
+        }
+        rsx! { div { id: "host", {body(scr, true, 600.0, crate::chart::Theme::Dark, EventHandler::new(|_| {}))} } }
+    }
+
+    /// B39: a watched PR with two reasons has two `reason` rows in Details. Moving onto
+    /// it (`j` in the PR lens) must not panic with "keyed siblings must each have a
+    /// unique key".
+    #[test]
+    fn details_rows_with_a_repeated_label_draw_and_redraw() {
+        use blitz_dom::Document as _;
+        let mut doc = DioxusDocument::new(VirtualDom::new(InspHost), DocumentConfig::default());
+        doc.initial_build();
+        for n in [1, 0, 1] {
+            doc.vdom.in_runtime(|| *INSP.write() = n);
+            doc.poll(None);
+            let page = html(&doc);
+            assert_eq!(page.matches("reason ").count(), n + 1, "{page}");
         }
     }
 

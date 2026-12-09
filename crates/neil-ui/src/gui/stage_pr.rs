@@ -178,7 +178,7 @@ fn side(vm: &PrPaneVm) -> Element {
         div { class: "stage-blk w", role: "group", aria_label: "policy",
             div { class: "stage-cap", "Policy" }
             div { class: "stage-prtags",
-                for t in vm.policy.iter() { span { key: "{t}", class: "stage-prtag", "{t}" } }
+                for (i, t) in vm.policy.iter().enumerate() { span { key: "{i}", class: "stage-prtag", "{t}" } }
             }
         }
     }

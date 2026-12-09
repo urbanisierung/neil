@@ -147,6 +147,21 @@ impl H {
         self.menu().rows().map(|r| r.label.clone()).collect()
     }
 
+    /// The open layer as the stage draws it (B38).
+    fn drawn(&self) -> Option<neil_ui::stage::layers::LayerVm> {
+        let views = &self.fx.views;
+        let view = |id: &SessionId| views.iter().find(|v| &v.facts.id == id).cloned();
+        let ctx = ReduceCtx {
+            cfg: &self.cfg,
+            guard: &|_| None,
+            has_decision: &|_| false,
+            view: &view,
+            screen: &|_| None,
+            now: self.now_ms / 1000,
+        };
+        neil_ui::stage::layers::view(&self.fx.state, &ctx, 900.0)
+    }
+
     fn layer(&self) -> Option<Layer> {
         self.fx.state.stage_vm.layer
     }
@@ -563,4 +578,90 @@ fn answer_here_only_toggles_the_here_filter() {
     h.press(",").text("notices").press("down enter");
     assert!(h.cmds.is_empty() && h.layer().is_none());
     assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Notices)));
+}
+
+/// B38: help (`?`, `F1`), the profile list (`Shift+P`) and new session… (`Ctrl+K`) open
+/// as layers and each has a view the stage draws; `Esc` closes each.
+#[test]
+fn help_profile_and_dialogs_open_and_are_drawn() {
+    use neil_ui::stage::layers::LayerVm;
+    for (keys, want) in [
+        ("?", Layer::Help),
+        ("f1", Layer::Help),
+        ("shift+p", Layer::Profile),
+    ] {
+        for mut h in [H::new(), H::on_ask()] {
+            h.press(keys);
+            assert_eq!(h.layer(), Some(want), "{keys}");
+            match (want, h.drawn()) {
+                (Layer::Help, Some(LayerVm::Help(v))) => {
+                    let words: Vec<String> = (v.cols.iter().flatten())
+                        .map(|l| format!("{l:?}"))
+                        .collect();
+                    let all = words.join(" ");
+                    for w in ["GO", "Alt+G", "help"] {
+                        assert!(all.contains(w), "{w:?} not in help: {all}");
+                    }
+                    assert!(!v.notes.is_empty() && !v.search);
+                }
+                (Layer::Profile, Some(LayerVm::Profile(p))) => {
+                    assert_eq!(p.rows[0].label, "All profiles");
+                    assert!(p.rows.iter().all(|r| !r.chosen));
+                    h.press("down");
+                    match h.drawn() {
+                        Some(LayerVm::Profile(p)) => assert!(p.rows[0].chosen),
+                        other => panic!("{other:?}"),
+                    }
+                }
+                (_, other) => panic!("{keys}: not drawn: {other:?}"),
+            }
+            h.press("esc");
+            assert_eq!(h.layer(), None, "{keys}");
+            assert_eq!(h.drawn(), None);
+        }
+    }
+    // Every dialog, by `Ctrl+K` and by name in the menu.
+    let mut h = H::new();
+    h.press("ctrl+k");
+    assert_eq!(h.layer(), Some(Layer::Dialog(Dialog::NewSession)));
+    match h.drawn() {
+        Some(LayerVm::Dialog(d)) => {
+            assert_eq!(d.title, "New session");
+            assert!(d.ready.is_none() && d.missing.is_some());
+            assert!(d.hints.iter().any(|x| x.keys == "Ctrl+Enter"));
+        }
+        other => panic!("not drawn: {other:?}"),
+    }
+    h.text("acme");
+    match h.drawn() {
+        Some(LayerVm::Dialog(d)) => assert_eq!(d.edit.text, "acme"),
+        other => panic!("{other:?}"),
+    }
+    h.press("esc");
+    assert_eq!(h.drawn(), None);
+    for (typed, dialog, title) in [
+        ("resume", Dialog::ResumeSession, "Resume session"),
+        ("run workflow", Dialog::RunWorkflow, "Run workflow"),
+        ("edit config", Dialog::EditConfig, "Edit config with Claude"),
+    ] {
+        let mut h = H::new();
+        h.press(",").text(typed).press("down enter");
+        assert_eq!(h.layer(), Some(Layer::Dialog(dialog)), "{typed}");
+        match h.drawn() {
+            Some(LayerVm::Dialog(d)) => assert_eq!(d.title, title),
+            other => panic!("{typed}: not drawn: {other:?}"),
+        }
+    }
+}
+
+/// B38: `PgDn` pages help and `PgUp` goes back; nothing else changes.
+#[test]
+fn help_pages_with_page_keys() {
+    let mut h = H::on_ask();
+    h.press("?");
+    h.press("pagedown");
+    assert_eq!(h.fx.state.help_page, 1);
+    h.press("pageup pageup");
+    assert_eq!(h.fx.state.help_page, 0);
+    assert_eq!(h.layer(), Some(Layer::Help));
 }

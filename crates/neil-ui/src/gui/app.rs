@@ -3938,7 +3938,7 @@ fn Main() -> Element {
     }
     // Stage layout (phase 7): the pane or the clear screen, computed once per render (a signal
     // change), never per frame. Only the pane's own session gets the loaded detail and lists.
-    let (stage_screen, stage_notice) = {
+    let (stage_screen, stage_notice, stage_layer) = {
         let ctx = ReduceCtx {
             cfg: &h.cfg,
             guard: &|_| None,
@@ -3984,8 +3984,21 @@ fn Main() -> Element {
         (
             crate::stage::pane::screens_with(&st, &ctx, &src, st.win_w, st.stage_clock),
             notice,
+            // B38: help, the profile list and the dialogs (the menu is drawn below).
+            crate::stage::layers::view(&st, &ctx, win_h_px()),
         )
     };
+    if let Some(crate::stage::layers::LayerVm::Help(v)) = stage_layer.as_ref()
+        && v.page != st.help_page
+    {
+        // The Stage help page is clamped against the real content and written back.
+        let page = v.page;
+        spawn(async move {
+            if ui.peek().help_page != page {
+                ui.write().help_page = page;
+            }
+        });
+    }
     // Stage layout: the open menu (§9.6) and its band, the item the strip names (12.3).
     let stage_menu = (st.stage_vm.menu.as_ref())
         .map(|m| (m.clone(), crate::stage::strip::band(&st, st.stage_clock)));
@@ -4157,6 +4170,9 @@ fn Main() -> Element {
             }
             if let Some((menu, band)) = stage_menu {
                 super::menu::Menu { menu, band }
+            }
+            if let Some(vm) = stage_layer {
+                super::stage_layers::StageLayer { vm, onaction: move |a| dispatch.call(a) }
             }
             if let Some(p) = preview {
                 super::terminal::ResultPreviewCard { p, onaction: move |a| dispatch.call(a) }

@@ -483,7 +483,7 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
             if let Some(w) = vm.why.as_ref() {
                 div { class: "stage-over", role: "dialog", aria_label: "why it is here",
                     div { class: "stage-cap", "{w.head}" }
-                    for l in w.lines.iter() { div { key: "{l}", "{l}" } }
+                    for (i, l) in w.lines.iter().enumerate() { div { key: "{i}", "{l}" } }
                 }
             }
             if let Some(d) = vm.dot.as_ref() {

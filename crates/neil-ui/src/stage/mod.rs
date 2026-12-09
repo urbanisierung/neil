@@ -75,6 +75,7 @@ pub mod handoff;
 pub mod hub_lens;
 pub mod item_overlay;
 pub mod keys;
+pub mod layers;
 pub mod lens;
 pub mod line;
 pub mod menu;
@@ -1474,6 +1475,11 @@ pub fn scope(st: &UiState, ctx: &ReduceCtx) -> Scope {
     if let Some(l) = &st.stage_vm.layer {
         return l.scope();
     }
+    scope_under_layer(st, ctx)
+}
+
+/// [`scope`] as if no layer were open: what the keys do once it closes (help, B38).
+pub fn scope_under_layer(st: &UiState, ctx: &ReduceCtx) -> Scope {
     let Some(p) = st.stage_vm.pane() else {
         return Scope::Normal;
     };
@@ -1789,6 +1795,9 @@ fn act_on(
     } else if pr_pane::on_find(st, action) {
         // §6.3: `/` on a pull request is the search of its diff view.
     } else if let Some(layer) = Layer::opened_by(action) {
+        if layer == Layer::Help {
+            st.help_page = 0;
+        }
         st.stage_vm.layer = Some(layer);
     } else if *action == act::NEW_SESSION {
         open_dialog(st, Dialog::NewSession);
@@ -1891,7 +1900,14 @@ fn layer_key(
         return vec![];
     }
     let Some(action) = action else {
-        if k.repeat {
+        let plain = !(k.chord.ctrl || k.chord.alt || k.chord.shift);
+        if layer == Layer::Help && plain && matches!(k.chord.key.as_str(), "pagedown" | "pageup") {
+            // Help pages (B38): view only; the page is clamped where it is drawn.
+            st.help_page = match k.chord.key.as_str() {
+                "pagedown" => st.help_page.saturating_add(1).min(layers::MAX_HELP_PAGE),
+                _ => st.help_page.saturating_sub(1),
+            };
+        } else if k.repeat {
         } else if layer == Layer::Help && Layer::opened_by_chord(k.chord) == Some(Layer::Help) {
             st.stage_vm.layer = None;
         } else if scope.stray() == Stray::Lock && k.class != PrevEvent::NonText {
