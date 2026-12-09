@@ -673,6 +673,15 @@ pub mod act {
     /// Desktop notifications off until restart (the classic `notify_mute`): by name only;
     /// the Line has `notifications: muted` while it is on (§5). Again: on.
     pub const NOTIFY_MUTE: A = a("notify_mute", "mute notifications", V::FiltersOff, Harmless);
+    // B42, B24: the screens of the app that Stage had no route to, by name. Each opens a
+    // modal overlay (its own keys, `Esc` closes) or reads, and changes nothing.
+    pub const SETUP: A = a("setup", "setup", V::Open, Harmless);
+    pub const INTEGRATIONS: A = a("integrations", "integrations", V::Open, Harmless);
+    pub const CHARTS: A = a("charts", "charts", V::Open, Harmless);
+    pub const CLOUD_GUIDE: A = a("cloud_guide", "try cloud discovery", V::Open, Harmless);
+    pub const CONFIG_FILE: A = a("config_file", "open the config file", V::Open, Harmless);
+    pub const CHECK_CONFIG: A = a("check_config", "check the config", V::Refresh, Harmless);
+    pub const SHOW_PATHS: A = a("show_paths", "show Neil's paths", V::Open, Harmless);
 
     // the Allow rules lens: the two keys that write the user config, each through a
     // confirm that names the rule (§9.5, §10)
@@ -683,7 +692,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 9] = [
+pub const BY_NAME: [&StageAction; 16] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -693,6 +702,13 @@ pub const BY_NAME: [&StageAction; 9] = [
     &act::ANSWER_HERE_ONLY,
     &act::ALLOW_RULES,
     &act::NOTIFY_MUTE,
+    &act::SETUP,
+    &act::INTEGRATIONS,
+    &act::CHARTS,
+    &act::CLOUD_GUIDE,
+    &act::CONFIG_FILE,
+    &act::CHECK_CONFIG,
+    &act::SHOW_PATHS,
 ];
 
 // --- The chord table ---

@@ -589,6 +589,9 @@ fn run(
         } else {
             "Desktop notifications on"
         }));
+    } else if let Some(cmd) = screen_cmd(a) {
+        // B42: a screen of the app (setup, integrations, charts…): the app opens it.
+        return vec![cmd];
     } else if is(&act::ANSWER_HERE_ONLY) {
         // The `here` filter of the queue (§3): the app reads the board and ranks again.
         st.stage.here_only = !st.stage.here_only;
@@ -607,6 +610,20 @@ fn run(
         return super::act_on(st, scope, a, &press, ctx);
     }
     vec![]
+}
+
+/// The command of a by-name screen (B42): the same command the classic key gave.
+fn screen_cmd(a: &StageAction) -> Option<Cmd> {
+    Some(match a.name {
+        "setup" => Cmd::OpenSetup(None),
+        "integrations" => Cmd::OpenIntegrations(None),
+        "charts" => Cmd::OpenCharts,
+        "cloud_guide" => Cmd::OpenCloudGuide,
+        "config_file" => Cmd::OpenConfigFile(None),
+        "check_config" => Cmd::CheckConfig,
+        "show_paths" => Cmd::ShowPaths,
+        _ => return None,
+    })
 }
 
 /// Profile… (`Shift+P`, §9.7): a list; `Up` `Down` · `Enter` choose · `Esc` ([`super::profile`]).

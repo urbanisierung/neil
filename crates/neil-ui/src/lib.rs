@@ -75,6 +75,6 @@ pub use palette::PaletteItem;
 pub use render::{fleet_html, light_class, light_glyph};
 pub use view::{
     AnuView, Choice, ConfirmView, DecisionView, EmptyState, FleetRow, HelpSection, Hint, NoticeRow,
-    NoticesView, PaletteView, Pill, PromptView, TimelineItem, Tone,
+    NoticesView, PaletteView, PromptView, TimelineItem, Tone,
 };
 pub use wizard::{StepView, WizardProgress, WizardRun};

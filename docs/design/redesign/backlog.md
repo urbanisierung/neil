@@ -81,7 +81,7 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B23. (part r1 · 324: still cut by an estimate) Narrow strip cuts the title ("Paginate list e…") while there is free room; the title takes the slack before chips.
 
 ## Phase 16 review (shots 360-370, composites in before-after/)
-- B24. (r1: lens `u`; r2: lens `c` folds a group · 379, `mute notifications` by name · 375, gaps 67 → 66) Parity: 67 registry actions have no Stage route (listed with reasons in `tests/stage_parity.rs` GAPS, ratchet): settings form keys, setup/integrations screens, group keys (`Ctrl+N`, `Shift+G`, `F2`, `Alt+J/K`), terminal scrollback/search, charts, Slack thread, organize, feedback, anu, plugin commands. Lens keys `u` and `c` are in §12.4 but the lens reducer ignores them. Copy (`act::COPY`) has no stage handler.
+- B24. (r1: lens `u`; r2: lens `c` folds a group · 379, `mute notifications` by name · 375, gaps 67 → 66; r3: seven screens by name, gaps 66 → 59) Parity: 67 registry actions have no Stage route (listed with reasons in `tests/stage_parity.rs` GAPS, ratchet): settings form keys, setup/integrations screens, group keys (`Ctrl+N`, `Shift+G`, `F2`, `Alt+J/K`), terminal scrollback/search, charts, Slack thread, organize, feedback, anu, plugin commands. Lens keys `u` and `c` are in §12.4 but the lens reducer ignores them. Copy (`act::COPY`) has no stage handler.
 - B25. (resolved: §19.1 amended to 7, following the user decision in §9.6) Spec conflict: S6/S22 count 6 in §19.1 but §9.6 (user decision) needs a chosen row: 7. Amend §19.1 or reverse the decision.
 - B26. (done r1: no dim chip, §6.2 amended) §18 dim `Enter send`: §6.1 keeps a dim one with nothing selected, §18 forbids dim chips (J4).
 - B27. (part r1 · 360: Up next names `Alt+G`) §4.4 heights are view-model estimates (`block_px`); CSS is not tied to them. Recap/Changed/Up next that yield have no key ("no room for …").
@@ -94,16 +94,16 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B32. ui.reduce_motion defaults to true and the OS preference is not followed (Blitz has no @media for it).
 
 ## After phase 17 — Allow rules lens (shot 377, parent review)
-- B33. No key-hint row at the bottom; add `Shift+A` allow / `Shift+X` remove / `Esc`.
-- B34. Grey tab-like marks above and below the selected row look like a rendering glitch.
-- B35. Folder path cut to "/home/(" — show the folder's last segment ("acme-api").
-- B36. One suggestion leaves the detail pane mostly empty — show the command examples or the sessions that asked.
-- B37. List views (PRs lens 122, allow rules 377, …) need one shared pass: grey tab marks under every group header (shared group-header CSS, same as B34); no key-hint row at the bottom (B33); row titles cut hard with no ellipsis ("Paginate list endpoints with o") — ellipsis or two lines; wide but sparse detail pane, right DETAILS column repeats whose/ready.
+- B33. (done r3 · 377: key row from the registry, no dead chip) No key-hint row at the bottom; add `Shift+A` allow / `Shift+X` remove / `Esc`.
+- B34. (done r3: the fold triangle shared its element with the 18×42 box) Grey tab-like marks above and below the selected row look like a rendering glitch.
+- B35. (done r3) Folder path cut to "/home/(" — show the folder's last segment ("acme-api").
+- B36. (done r3: command, folder, Claude rule, applies to, kept in) One suggestion leaves the detail pane mostly empty — show the command examples or the sessions that asked.
+- B37. (done r3 · 122, 282, 377: key row, triangles, ellipsis, no repeated Details, empty Details column not drawn) List views (PRs lens 122, allow rules 377, …) need one shared pass: grey tab marks under every group header (shared group-header CSS, same as B34); no key-hint row at the bottom (B33); row titles cut hard with no ellipsis ("Paginate list endpoints with o") — ellipsis or two lines; wide but sparse detail pane, right DETAILS column repeats whose/ready.
 
 ## After phase 17 — critical (Stage is now the only layout)
-- B38. CRITICAL: Stage never renders Layer::Dialog (Ctrl+K new session / resume / run workflow), Layer::Help (`?`, F1) or Layer::Profile (Shift+P) — help and new session are unreachable.
-- B39. CRITICAL: PR lens panic — Alt+R then j×4 → "keyed siblings must each have a unique key" (likely gui/views/mod.rs:112 keys Details rows by a repeating label). Blocks shot 282.
-- B40. Setup never opens by itself (NEIL_DEMO_SETUP=plan/nogh shows no checklist); Settings "Get started" Enter does nothing.
-- B41. In a PR pane `f` says "Keys are off".
-- B42. Unreachable in Stage: charts, slash commands, Slack, attachments, feedback, anu, diary prompts, settings edit, updates drawer (overlaps B24 parity).
-- B43. Dead code: views::badge, UiState::waiting_by_profile, profiles::chips. docs/UX.md pre-Stage chapters marked history, not rewritten; ATTACHMENTS/FEEDBACK lost images.
+- B38. (done r3 · 383–385) CRITICAL: Stage never renders Layer::Dialog (Ctrl+K new session / resume / run workflow), Layer::Help (`?`, F1) or Layer::Profile (Shift+P) — help and new session are unreachable.
+- B39. (done r3 · 282; regression test reproduces the panic) CRITICAL: PR lens panic — Alt+R then j×4 → "keyed siblings must each have a unique key" (likely gui/views/mod.rs:112 keys Details rows by a repeating label). Blocks shot 282.
+- B40. (done r3: checklist on a first start; setup page over a lens) Setup never opens by itself (NEIL_DEMO_SETUP=plan/nogh shows no checklist); Settings "Get started" Enter does nothing.
+- B41. (done r3: `f` in the PR lens, §12.4 amended; PR pane outside the queue) In a PR pane `f` says "Keys are off".
+- B42. (part r3: setup, integrations, charts, cloud guide, config file, check config, paths by name; gaps 66 → 59) Unreachable in Stage: charts, slash commands, Slack, attachments, feedback, anu, diary prompts, settings edit, updates drawer (overlaps B24 parity).
+- B43. (part r3: profiles::chips, Pill, waiting_by_profile removed; views::badge is a decision) Dead code: views::badge, UiState::waiting_by_profile, profiles::chips. docs/UX.md pre-Stage chapters marked history, not rewritten; ATTACHMENTS/FEEDBACK lost images.

@@ -615,6 +615,20 @@ pub fn hub_lens_row(st: &UiState, ctx: &ReduceCtx, width_px: f32) -> ActionRow {
     if super::allow_lens::in_focus(st) {
         acts.retain(|c| c.action != act::ROW_OPEN.name && c.action != act::LAYOUT.name);
     }
+    // `v` cycles list modes; a view with one mode (Settings, the named lenses) has none.
+    use crate::registry::ViewId;
+    let modes = matches!(
+        super::hub_lens::view_in_focus(st),
+        Some(ViewId::Prs | ViewId::Feed | ViewId::Ledger | ViewId::Diary)
+    );
+    if !modes {
+        acts.retain(|c| c.action != act::LAYOUT.name);
+    }
+    // In a hub lens `Enter` opens what the row is: a session on the stage, a pull request
+    // in the browser, a Settings section.
+    if let Some(open) = acts.iter_mut().find(|c| c.action == act::ROW_OPEN.name) {
+        open.label = "open".into();
+    }
     // Movement first, as one chip: `j` `k`.
     let moves: Vec<KeyChord> = (scope.bindings().iter())
         .filter(|b| {

@@ -181,6 +181,14 @@ const ROUTES: &[Route] = &[
     S("InspScroll(-3)", Hosted, "]", K("[")),
     S("notifications", Home, "", M("notices")),
     S("notify_mute", Home, "", M("mute notifications")),
+    // B42: the app's screens by name.
+    S("open_integrations", Home, "", M("integrations")),
+    S("open_cloud_guide", Home, "", M("try cloud discovery")),
+    S("open_setup", Home, "", M("setup")),
+    S("OpenConfigFile", Home, "", M("open the config file")),
+    S("CheckConfig", Home, "", M("check the config")),
+    S("ShowPaths", Home, "", M("show Neil's paths")),
+    S("open_charts", Home, "", M("charts")),
     S("updates", Home, "", K("alt+f")),                            // updates are in the feed
     S("artifacts", Home, "", M("artifacts")),
     W("copy_match", Hosted, &act::COPY),
@@ -391,14 +399,6 @@ const GAPS: &[(&str, &str)] = &[
         "Stage snoozes for the preset hour (`Shift+Down`); a typed duration needs a field.",
     ),
     (
-        "open_integrations",
-        "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
-    ),
-    (
-        "open_cloud_guide",
-        "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
-    ),
-    (
         "add_tool",
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
@@ -407,27 +407,11 @@ const GAPS: &[(&str, &str)] = &[
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
     (
-        "open_setup",
-        "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
-    ),
-    (
         "OpenSetupPage(Config)",
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
     (
-        "OpenConfigFile",
-        "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
-    ),
-    (
         "ExplainSetting",
-        "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
-    ),
-    (
-        "CheckConfig",
-        "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
-    ),
-    (
-        "ShowPaths",
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
     (
@@ -453,10 +437,6 @@ const GAPS: &[(&str, &str)] = &[
     (
         "perf_overlay",
         "The performance overlay is drawn by the classic window only.",
-    ),
-    (
-        "open_charts",
-        "The charts overlay is a screen of the classic layout; Stage has charts in the peek only.",
     ),
     (
         "open_slack_thread",
@@ -1012,8 +992,9 @@ fn no_action_is_classic_only_without_a_listed_reason() {
     );
 }
 
-/// The number of listed gaps at the end of PLAN task 16.1.
-const MAX_GAPS: usize = 66;
+/// The number of listed gaps: 66 at the end of PLAN task 16.1, 59 after improve r3 (B42:
+/// setup, integrations, charts, cloud guide, config file, check config, paths by name).
+const MAX_GAPS: usize = 59;
 
 /// Plumbing is no command: nothing binds it, it has no config name and the palette does not
 /// offer it.

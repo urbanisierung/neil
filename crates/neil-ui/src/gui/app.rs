@@ -1694,11 +1694,6 @@ fn Main() -> Element {
                     if ui.peek().where_counts != counts {
                         ui.write().where_counts = counts;
                     }
-                    // WP8: waiting sessions per profile, for the profile control.
-                    let waiting = crate::profiles::waiting_by_profile(&v);
-                    if ui.peek().waiting_by_profile != waiting {
-                        ui.write().waiting_by_profile = waiting;
-                    }
                     if !crate::model::same_views(&views.peek(), &v) {
                         if crate::model::same_shown_views(&views.peek(), &v) {
                             // Only ages moved, inside what they print as: keep the exact

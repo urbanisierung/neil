@@ -596,16 +596,6 @@ pub fn ensure_selection(st: &mut UiState) -> bool {
     changed
 }
 
-/// A count shown as a pill in the top bar.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pill {
-    pub light: Option<Light>,
-    pub label: String,
-    pub active: bool,
-    /// What a click does (`None` = not clickable).
-    pub action: Option<Action>,
-}
-
 /// The plan limits the usage pill and the stage Line show: the active profile's lines, or
 /// every profile's when the active one has no measured window.
 pub fn usage_limits(st: &UiState) -> crate::views::ledger::limits::LimitsView {

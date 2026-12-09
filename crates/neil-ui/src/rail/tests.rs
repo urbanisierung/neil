@@ -496,20 +496,6 @@ fn since_left_counts_seen_sessions_that_changed_after() {
     assert_eq!(since_left(&facts), None);
 }
 
-#[test]
-fn waiting_by_profile_counts_asking_sessions() {
-    let mut a = sv("a", Light::Red, "needs_me");
-    a.profile = "work".into();
-    let mut b = sv("b", Light::Red, "cloud_waiting");
-    b.profile = "personal".into();
-    let mut c = sv("c", Light::Green, "working");
-    c.profile = "personal".into();
-    assert_eq!(
-        crate::profiles::waiting_by_profile(&[a, b, c]),
-        vec![("personal".to_string(), 1), ("work".to_string(), 1)]
-    );
-}
-
 // --- relevance rail (docs/design/sidebar-relevance.md)
 
 /// a: running (moving), b: changed 30 min ago, c: changed 5 h ago and seen, d: 3 days ago

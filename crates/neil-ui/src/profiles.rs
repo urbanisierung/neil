@@ -2,11 +2,7 @@
 //! and wording. Switching only changes which profile *new* sessions run under (an in-memory
 //! orchestrator setting); running sessions keep theirs. Nothing here shows a profile's
 //! paths or environment — only its label.
-use crate::{
-    keymap::Action,
-    model::{ClaudeLink, Toast, UiState},
-    view::Pill,
-};
+use crate::model::{ClaudeLink, Toast, UiState};
 use neil_board::SessionView;
 use neil_core::config::{self, Config};
 
@@ -38,17 +34,6 @@ pub fn label_of(st: &UiState, name: &str) -> String {
         .map_or_else(|| name.to_string(), |p| p.label.clone())
 }
 
-/// Waiting sessions (asking, or a permission) per profile name, sorted by name (WP8).
-pub fn waiting_by_profile(views: &[SessionView]) -> Vec<(String, usize)> {
-    let mut m = std::collections::BTreeMap::<String, usize>::new();
-    for v in views.iter().filter(|v| !v.archived) {
-        if matches!(v.facts.state.as_str(), "needs_me" | "cloud_waiting") {
-            *m.entry(v.profile.clone()).or_default() += 1;
-        }
-    }
-    m.into_iter().collect()
-}
-
 /// Label of the active profile.
 pub fn active_label(st: &UiState) -> String {
     label_of(st, &st.profile)
@@ -70,31 +55,6 @@ pub fn narrow(views: &[SessionView], st: &UiState) -> Vec<SessionView> {
         .filter(|v| v.profile == st.profile)
         .cloned()
         .collect()
-}
-
-/// Top-bar chips: the active profile (click = picker) and the "this profile only" filter.
-/// Both only exist with more than one profile: with one there is nothing to choose.
-pub fn chips(st: &UiState) -> (Option<Pill>, Option<Pill>) {
-    if !multi(st) {
-        return (None, None);
-    }
-    let who = Pill {
-        light: None,
-        label: if st.profile_pinned {
-            format!("profile: {} (pinned)", active_label(st))
-        } else {
-            format!("profile: {}", active_label(st))
-        },
-        active: false,
-        action: (!st.profile_pinned).then_some(Action::ProfilePicker),
-    };
-    let only = Pill {
-        light: None,
-        label: "this profile only".into(),
-        active: st.profile_only,
-        action: Some(Action::ToggleProfileFilter),
-    };
-    (Some(who), Some(only))
 }
 
 /// Why switching is off under `--instance NAME` (tooltip of the profile chip, toast text).

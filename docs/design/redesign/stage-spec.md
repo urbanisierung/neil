@@ -1040,7 +1040,10 @@ the field empty the panel shows a map.
 - Commands without a chord are found by name: "resume session…", "run
   workflow…", "edit config with Claude…", "profile…", "notices",
   "artifacts", "allow rules", "what can I do", "only what I can answer
-  here". A result
+  here", and the app's own screens (B42): "setup", "integrations",
+  "charts", "try cloud discovery", "open the config file", "check the
+  config", "show Neil's paths" (each a modal overlay with its own keys, or a
+  read; `Esc` closes it). A result
   row shows the command's own key when it has one.
 - By name, an act with an outside effect opens its dialog or its confirm.
   `Enter` in the find field never runs one.
