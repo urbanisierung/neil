@@ -158,7 +158,7 @@ fn the_listed_exceptions_exist() {
 
 /// The acts of the first way of §10, as its table lists them: a `Shift` key, then a
 /// confirm that names the object.
-const SHIFT_CONFIRM: [&str; 13] = [
+const SHIFT_CONFIRM: [&str; 11] = [
     "approve",
     "auto_merge",
     "rerun",
@@ -170,8 +170,6 @@ const SHIFT_CONFIRM: [&str; 13] = [
     "approve_all",
     "allow_accept",
     "allow_revoke",
-    "teleport",
-    "from_pr",
 ];
 
 /// The acts of the second way: a field or a dialog. `start_session_on` is "start a
@@ -344,17 +342,9 @@ fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
         .filter(|a| a.way.is_some())
         .map(|a| a.name)
         .collect();
-    // Enterprise PLAN Phase 0: `teleport` and `from_pr` are found by name too; there the
-    // menu opens their confirm and nothing more (I7).
     assert_eq!(
         by_name,
-        BTreeSet::from([
-            "resume_session",
-            "run_workflow",
-            "edit_config",
-            "teleport",
-            "from_pr"
-        ])
+        BTreeSet::from(["resume_session", "run_workflow", "edit_config"])
     );
     for a in keys::actions().into_iter().filter(|a| a.way.is_some()) {
         assert!(

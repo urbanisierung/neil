@@ -719,6 +719,7 @@ pub mod act {
     // Enterprise tracks A–D (docs/design/enterprise/PLAN.md, Phase 0 seams): the ids exist
     // here; each owning track replaces its "coming in this branch" handler.
     /// A2: `claude --teleport <id>` in a Neil terminal tab, through a confirm (C).
+    #[allow(dead_code)]
     pub const TELEPORT: A = a(
         "teleport",
         "work on it here…",
@@ -727,6 +728,7 @@ pub mod act {
     )
     .way(ShiftConfirm);
     /// C2: `claude --from-pr <n>` in a Neil terminal tab, through a confirm (C).
+    #[allow(dead_code)]
     pub const FROM_PR: A = a(
         "from_pr",
         "work on this PR here…",
@@ -735,15 +737,17 @@ pub mod act {
     )
     .way(ShiftConfirm);
     /// A2: the F1 key for the program in the terminal (A).
+    #[allow(dead_code)]
     pub const SEND_F1: A = a("send_f1", "send F1 to the terminal", V::Paste, Harmless);
     /// A1: the quick sheet (F1), its Do tab (A).
     pub const HELP_DO: A = a("help_do", "how do I…", V::Help, Harmless);
     /// D1: the Scheduled group of the Workflows lens (D).
+    #[allow(dead_code)]
     pub const SCHEDULED: A = a("scheduled", "scheduled", V::GoLens, Harmless);
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 29] = [
+pub const BY_NAME: [&StageAction; 25] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -769,10 +773,6 @@ pub const BY_NAME: [&StageAction; 29] = [
     &act::MEMORY,
     &act::ATTACH_FILES,
     &act::ATTACH_CLIPBOARD,
-    &act::TELEPORT,
-    &act::FROM_PR,
-    &act::SEND_F1,
-    &act::SCHEDULED,
 ];
 
 // --- The chord table ---
