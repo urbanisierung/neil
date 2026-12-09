@@ -9,8 +9,8 @@ Input for the post-implementation improvement rounds. Each item is checked again
 | B2 | Sessions lens (313) | Groups flow across columns; a group continues in the next column without a header. One group per column, or repeat the header at each column top. | review of e3108a7 | done · shots 313, 347 (`continued` head per column) |
 | B3 | Sessions lens (313) | Rows do not say what a session waits for (stuck list shows "CI failed · #479", "stalled"); add the wait reason on needs-you rows. | review of e3108a7 | done · shot 313 (reason line on needs-you rows) |
 | B4 | Sessions lens (313) | ~75 % of the frame empty below the rows; peek mostly empty. Denser rows or a bigger peek with last output lines. | review of e3108a7 | done · shots 313, 314 (two-line rows, peek with terminal lines and blocks) |
-| B5 | Triage (302) | Left 2/3 empty below a 5-line transcript. | review of e3108a7 | open |
-| B6 | Triage (302) | Started "<1m ago" vs ask 24m old; Up next "0s" (demo clock / unknown wait shown as 0s). Fix in phase 8 (a). | review of e3108a7 | open |
+| B5 | Triage (302) | Left 2/3 empty below a 5-line transcript. | review of e3108a7 | done · 302, 308 |
+| B6 | Triage (302) | Started "<1m ago" vs ask 24m old; Up next "0s" (demo clock / unknown wait shown as 0s). Fix in phase 8 (a). | review of e3108a7 | done r1 · 302 (`First seen 19h ago`) |
 | B7 | Lens at 1920 (314) | 1920 layout rendered into a 1440 capture. Phase 8 (c). | review of e3108a7 | open |
 | B8 | Line | Mode word says "Triage" while a lens is open. Phase 8 (b). | phase 7 report | open |
 | B9 | Lens marks (316) | Marked rows show no tick. Phase 8 (d). | phase 7 report | open |
@@ -57,14 +57,14 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 | F7 | Sessions lens at 1920: the title ("Document the billing expor") is cut because the count words take its width. | done · shot 314 (title row cells short when the title would get under 230 px: `× 18` and a mark with its number, words in the heads and the hover text; `+n in Needs you` goes in a narrow column; a long title ends with `…`; spec §9.3 Rows, §21.1 item 6) |
 
 ## Phase 14 review (shots 327, 342)
-- B11. Confirm box (approve, run-locally) overlays the pane text at top-left; place it so it covers no evidence, or dim what it covers.
-- B12. Confirm footer shows only `Ctrl+Enter accept`; add `Esc cancel` so the way out is visible.
+- B11. (done r1 · 327, 342: bar above the action row) Confirm box (approve, run-locally) overlays the pane text at top-left; place it so it covers no evidence, or dim what it covers.
+- B12. (done r1 · 327, 342, 317: `Esc cancel`) Confirm footer shows only `Ctrl+Enter accept`; add `Esc cancel` so the way out is visible.
 - B13. Neil "resume" item opens the Sessions lens (no resume screen in stage); `.` list doesn't say muted/snoozed for non-session items.
 
 ## Phase 15 review (shots 314, 344, 345, 352, 353)
-- B14. 352 setup list: no hint that `1`–`7` or a click opens a page; 352/353 use only the left 740 px.
+- B14. (hint done r1 · 352; width open) 352 setup list: no hint that `1`–`7` or a click opens a page; 352/353 use only the left 740 px.
 - B15. Plain session rows still hard-clip (only title rows ellipsize); I7 fuzz not run with the cancel window on; 343 workflow output short in demo.
-- B16. Lens title rows (314 @1920): moving/quiet cells dropped and total shown as "× 18" though the row has room; drop cells by the title's real width, not a fixed 230 px minimum. Re-check 315/348/349 title rows.
+- B16. (done r1 · 314) Lens title rows (314 @1920): moving/quiet cells dropped and total shown as "× 18" though the row has room; drop cells by the title's real width, not a fixed 230 px minimum. Re-check 315/348/349 title rows.
 
 ## Handed over from the improve plan (after Stage 16)
 - improve PLAN phase 11 (11.1–11.5) and 12.4 belong to the Stage improvement rounds. Inputs on the PR branch: unknown_screen, maybe_waiting, detect.untested_version, storage.degraded, mute state, tree::blocked_children; allow-rule suggestions read/revoke API (S19, PLAN 12.4 notes).
@@ -77,13 +77,13 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B19. Wheel-scrolled lens offset snaps back on refresh; wheel over a background snapshot or PR pane does nothing.
 - B20. Spec question: backquote acting as Esc in a terminal-focus visit (T4/I11 vs §9.7); its test is ignored.
 - B21. Re-take 352 (setup demo now seeds no PRs/runs); classic CHECK=1 shows Ledger demo-date drift.
-- B22. Out-of-focus stuck/hosted pane with no recent output: show its last N lines, not an empty body (a person judges "stuck" from them) — extends B17.
-- B23. Narrow strip cuts the title ("Paginate list e…") while there is free room; the title takes the slack before chips.
+- B22. (peek done r1 · 313; pane open · 324) Out-of-focus stuck/hosted pane with no recent output: show its last N lines, not an empty body (a person judges "stuck" from them) — extends B17.
+- B23. (part r1 · 324: still cut by an estimate) Narrow strip cuts the title ("Paginate list e…") while there is free room; the title takes the slack before chips.
 
 ## Phase 16 review (shots 360-370, composites in before-after/)
-- B24. Parity: 67 registry actions have no Stage route (listed with reasons in `tests/stage_parity.rs` GAPS, ratchet): settings form keys, setup/integrations screens, group keys (`Ctrl+N`, `Shift+G`, `F2`, `Alt+J/K`), terminal scrollback/search, charts, Slack thread, organize, feedback, anu, plugin commands. Lens keys `u` and `c` are in §12.4 but the lens reducer ignores them. Copy (`act::COPY`) has no stage handler.
+- B24. (r1: lens `u` acts; `c` needs a decision) Parity: 67 registry actions have no Stage route (listed with reasons in `tests/stage_parity.rs` GAPS, ratchet): settings form keys, setup/integrations screens, group keys (`Ctrl+N`, `Shift+G`, `F2`, `Alt+J/K`), terminal scrollback/search, charts, Slack thread, organize, feedback, anu, plugin commands. Lens keys `u` and `c` are in §12.4 but the lens reducer ignores them. Copy (`act::COPY`) has no stage handler.
 - B25. (resolved: §19.1 amended to 7, following the user decision in §9.6) Spec conflict: S6/S22 count 6 in §19.1 but §9.6 (user decision) needs a chosen row: 7. Amend §19.1 or reverse the decision.
-- B26. §18 dim `Enter send`: §6.1 keeps a dim one with nothing selected, §18 forbids dim chips (J4).
-- B27. §4.4 heights are view-model estimates (`block_px`); CSS is not tied to them. Recap/Changed/Up next that yield have no key ("no room for …").
+- B26. (done r1: no dim chip, §6.2 amended) §18 dim `Enter send`: §6.1 keeps a dim one with nothing selected, §18 forbids dim chips (J4).
+- B27. (part r1 · 360: Up next names `Alt+G`) §4.4 heights are view-model estimates (`block_px`); CSS is not tied to them. Recap/Changed/Up next that yield have no key ("no room for …").
 - B28. §17 row 16 GUI: `pr_write` returns a string, so a real GitHub refusal is a toast, not the head-moved card. Row 34 notice is never surfaced.
 - B29. First-run card shows on the first start after any earlier start (a prefs file), not only after a classic one.
