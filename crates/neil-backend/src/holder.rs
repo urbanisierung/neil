@@ -854,3 +854,71 @@ pub fn launch(keep: &HolderLayer, spec: &HolderSpec) -> Result<u32, BackendError
 pub fn new_nonce() -> Zeroizing<String> {
     Zeroizing::new(crate::shell_hooks::new_nonce())
 }
+
+/// One kept session, as `neil sessions holders` shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HolderInfo {
+    pub id: SessionId,
+    /// The session's program.
+    pub pid: u32,
+    pub version: u8,
+    /// A Neil is attached to it now.
+    pub attached: bool,
+}
+
+/// Asks one holder (`op`: [`OP_INFO`] or [`OP_STOP`]). `None` when it does not answer;
+/// a socket nobody listens on is removed with its key. Bounded, blocking.
+pub fn ask(dir: &Path, id: &SessionId, op: u8) -> Option<HolderInfo> {
+    let r = read_key(dir, id).and_then(|k| connect(dir, id, op, VERSION, &k));
+    match r {
+        Ok((_, h)) if h.status == ST_OK => Some(HolderInfo {
+            id: id.clone(),
+            pid: h.pid,
+            version: h.version,
+            attached: h.attached,
+        }),
+        Ok(_) => None,
+        Err(e) => {
+            use std::io::ErrorKind::{ConnectionRefused, NotFound};
+            if matches!(e.kind(), ConnectionRefused | NotFound) {
+                remove_stale(dir, id);
+            }
+            None
+        }
+    }
+}
+
+/// The kept sessions in `dir` that answer. Bounded per holder, blocking.
+pub fn status(dir: &Path) -> Vec<HolderInfo> {
+    list(dir)
+        .iter()
+        .filter_map(|id| ask(dir, id, OP_INFO))
+        .collect()
+}
+
+/// Stops every kept session in `dir` (its program's whole process tree) and waits up to
+/// `wait` for the holders to go: (stopped, still there). A holder that does not answer
+/// loses its socket path, which ends it too. Blocking.
+pub fn stop_all(dir: &Path, wait: Duration) -> (usize, Vec<SessionId>) {
+    let ids = list(dir);
+    let asked: Vec<&SessionId> = ids
+        .iter()
+        .filter(|id| ask(dir, id, OP_STOP).is_some())
+        .collect();
+    let end = Instant::now() + wait;
+    let left = loop {
+        let left: Vec<SessionId> = asked
+            .iter()
+            .filter(|id| sock_path(dir, id).exists())
+            .map(|id| (*id).clone())
+            .collect();
+        if left.is_empty() || Instant::now() >= end {
+            break left;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    for id in list(dir) {
+        remove_stale(dir, &id);
+    }
+    (asked.len() - left.len(), left)
+}

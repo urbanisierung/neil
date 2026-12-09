@@ -140,4 +140,32 @@ by CI but the local backend has not been exercised against a real `claude` there
 
 ## After a restart
 
-Local Claude Code sessions run with `--session-id <neil id>` so they can be resumed (`neil sessions resume`, or the palette) after Neil restarted; see [UX.md](UX.md#sessions-left-after-a-restart). Nothing is configured for this; there is no setting.
+By default a local session's process ends with Neil. Local Claude Code sessions run with `--session-id <neil id>` so they can be resumed (`neil sessions resume`, or the palette) after Neil restarted; see [UX.md](UX.md#sessions-left-after-a-restart). Nothing is configured for this.
+
+## Keep sessions across a restart
+
+Off by default. With `keep_sessions = true` under `[global]` (user config only, macOS and Linux) a local session's process does **not** end with Neil:
+
+- Each new local session runs under a small holder process (`neil pty-holder`). The holder owns the terminal and the agent. It is not a child of Neil's terminal session, so closing, restarting, updating or a crash of Neil does not end the agent.
+- At the next start Neil attaches again before it marks anything as lost. The session keeps its turn and a pending question. No `--resume` is needed.
+- While Neil is closed nobody answers the agent's questions and nothing is notified. The agent keeps working and spending.
+- `neil sessions holders` lists the kept sessions. `neil sessions holders --stop` ends every one of them, agent included, and leaves none. Do this before you uninstall Neil.
+
+A holder ends, and stops its agent's whole process tree, when:
+
+| Event | Result |
+|---|---|
+| The agent exits | Holder exits at once; exit code reported if Neil is attached |
+| Stop in Neil, or `holders --stop` | Agent's process tree stopped (SIGTERM, SIGKILL after 2 s) |
+| Its socket is gone (data folder deleted) | Same, within 2 s |
+| No Neil attached for 12 hours | Same |
+
+Limits:
+
+- The last 1 MB of output is kept in the holder's memory for the next attach. Nothing is written to disk. Older output of the time Neil was closed is gone.
+- A holder started by another Neil version is not attached to. Neil shows the session as left behind: stop it with `neil sessions holders --stop`, then resume it.
+- Sessions started while the setting was off are not kept. Cloud sessions do not need it (they run at Anthropic and are followed again).
+- A logout that kills all of the user's processes (systemd `KillUserProcesses=yes`) ends holders too. Resume works as before.
+- Windows: the setting is ignored.
+
+Files: `<data_dir>/holders/<session id>.sock` (0600) and `.key` (0600) in a 0700 folder; both are removed when the holder ends. Security notes: [SECURITY.md](SECURITY.md#threat-notes). Design and tests: [design/improve/holder-threat-check.md](design/improve/holder-threat-check.md).

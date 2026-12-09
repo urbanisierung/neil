@@ -62,6 +62,13 @@ pub struct HolderLayer {
     pub ttl: std::time::Duration,
 }
 
+impl HolderLayer {
+    /// The holders dir of a data dir.
+    pub fn dir_in(data_dir: &std::path::Path) -> PathBuf {
+        data_dir.join("holders")
+    }
+}
+
 impl std::fmt::Debug for LaunchExtras {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LaunchExtras")

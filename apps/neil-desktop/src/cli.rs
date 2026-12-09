@@ -263,6 +263,14 @@ pub enum SessionsCmd {
         #[arg(long, conflicts_with = "id")]
         all: bool,
     },
+    /// Sessions kept running while Neil is closed (`global.keep_sessions`): list them;
+    /// --stop ends every one of them (the agent process too) and leaves none
+    Holders {
+        #[arg(long)]
+        stop: bool,
+        #[arg(long, conflicts_with = "stop")]
+        json: bool,
+    },
     /// Cloud sessions' live status (optional `status_ref` layer): print the bash script for a
     /// claude.ai environment's setup script (user-level hook, nothing committed anywhere)
     CloudHook {
