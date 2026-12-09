@@ -427,7 +427,7 @@ Shots: `350-stage-*` to `379-stage-*` (sizes and light).
 | # | Task | Model |
 |---|------|-------|
 | 17.1 | Default `global.layout = "stage"`; changelog; the first-run card is the notice | H |
-| 17.2 | One release of soak with classic still selectable; feedback path `docs/FEEDBACK.md`. Watch: `Shift+Down` in a lens, the lock card, the focus hold. | — |
+| 17.2 | One release of soak with classic still selectable; feedback path `docs/FEEDBACK.md`. Watch: `Shift+Down` in a lens, the lock card, the focus hold. **Skipped by the owner's go-ahead (December 2026): no release of soak; the feedback path and the watch list are in `docs/FEEDBACK.md` ("The Stage layout").** | — |
 | 17.3 | Remove the classic body, rail pane, inspector pane, footer, top-bar tabs; keep the models that lenses reuse; drop dead CSS; keep the key as a no-op with a notice | S |
 | 17.4 | Re-baseline shots and budgets | H |
 | 17.5 | Lower the `perf.yml` desktop binary size gate back to ≤ 93 × 512 KiB (it was raised while classic and Stage both ship); measure with CI's rustc first | H |

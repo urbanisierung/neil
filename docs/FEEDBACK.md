@@ -91,6 +91,27 @@ this (`crates/neil-runner/tests/feedback.rs`).
 Your text is yours: read the preview before you submit, and do not type private details
 that a pattern cannot recognise (a customer name, an internal host).
 
+## The Stage layout
+
+Stage is the default layout (`global.layout = "stage"`). Tell us what you miss or what gets in
+your way:
+
+- `neil feedback idea` (or `bug`) on the command line: it opens the prefilled issue page as
+  above. Start the title with `Stage:`.
+- Or open an issue on GitHub (`urbanisierung/neil`) by hand, with the title `Stage: …`.
+
+Say which key you pressed, what you expected and what the window did. A screenshot helps;
+look at it first for private text.
+
+What we watch most:
+
+| What | What to tell us |
+|------|-----------------|
+| `Shift+Down` in a lens | It opens the row in a pane below. Did it go to the wrong row, or did you expect it to move the selection? |
+| The lock card | Did it lock while you typed in the reply field, or did it not lock when a key went to the wrong place? |
+| The focus hold | After `Alt+Tab` back to Neil, keys wait 0.8 s. Did you lose a key that you wanted? |
+| Something only the old layout did | The name of the action. `global.layout = "classic"` no longer brings the old layout back; Neil shows one notice and opens Stage. |
+
 ## Limits
 
 The link stays under 7000 bytes. Longer text is cut with a note ("cut by Neil to fit the
