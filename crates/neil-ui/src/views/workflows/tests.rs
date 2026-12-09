@@ -95,7 +95,7 @@ fn press(d: &Data, s: &mut State, a: Act) -> Out {
 #[test]
 fn rows_name_the_schedule_and_the_last_run() {
     let (d, s) = state();
-    let rows = rows_in(&d, &s, NOW);
+    let rows = rows_in(&d, &[], &s, NOW);
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].key, "nightly-docs");
     assert_eq!(rows[0].detail, "cron 30 2 * * * UTC · ok 2h ago");
@@ -107,7 +107,7 @@ fn rows_name_the_schedule_and_the_last_run() {
 fn a_workflow_that_cannot_run_says_why() {
     let mut d = data();
     d.items[0].problem = "step 2: unknown kind".into();
-    let rows = workflow_rows(&d, NOW);
+    let rows = workflow_rows(&d, &[], NOW);
     assert_eq!(rows[0].detail, "cannot run · step 2: unknown kind");
 }
 
@@ -119,7 +119,7 @@ fn opening_selects_the_first_row_at_the_top_level() {
     s.opened();
     assert_eq!((s.level, s.wf.sel), (Level::Workflows, 0));
     assert!(s.want_load, "the app is asked to read the data");
-    let w = selected_workflow(&d, &s, NOW).unwrap();
+    let w = selected_workflow(&d, &[], &s, NOW).unwrap();
     assert_eq!(w.name, "nightly-docs");
 }
 
@@ -144,12 +144,12 @@ fn enter_goes_down_a_level_and_esc_comes_back() {
     let (d, mut s) = state();
     press(&d, &mut s, Act::Open);
     assert_eq!(s.level, Level::Runs);
-    let rows = rows_in(&d, &s, NOW);
+    let rows = rows_in(&d, &[], &s, NOW);
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].text, "✓ ok · 2h ago");
     press(&d, &mut s, Act::Open);
     assert_eq!(s.level, Level::Steps);
-    assert_eq!(rows_in(&d, &s, NOW).len(), 2);
+    assert_eq!(rows_in(&d, &[], &s, NOW).len(), 2);
     assert_eq!(press(&d, &mut s, Act::Back), Out::Done);
     assert_eq!(s.level, Level::Runs);
     assert_eq!(press(&d, &mut s, Act::Back), Out::Done);
@@ -174,7 +174,7 @@ fn a_level_with_nothing_to_open_is_not_entered() {
     press(&d, &mut s, Act::Down);
     press(&d, &mut s, Act::Open);
     assert_eq!(s.level, Level::Runs);
-    let lines = detail_lines(&d, &s, NOW);
+    let lines = detail_lines(&d, &[], &s, NOW);
     assert!(lines.iter().any(|l| l.text.contains("not loaded")));
 }
 
@@ -186,7 +186,7 @@ fn the_selection_of_a_level_is_kept_when_it_is_left() {
     press(&d, &mut s, Act::Back);
     assert_eq!(s.wf.sel, 1);
     assert_eq!(
-        selected_workflow(&d, &s, NOW).unwrap().name,
+        selected_workflow(&d, &[], &s, NOW).unwrap().name,
         "release-notes"
     );
 }
@@ -197,12 +197,12 @@ fn filter_narrows_the_workflows_and_restarts_the_selection() {
     press(&d, &mut s, Act::End);
     s.set_filter("release");
     assert_eq!((s.level, s.wf.sel), (Level::Workflows, 0));
-    let shown = list::view(&workflow_rows(&d, NOW), &s.wf);
+    let shown = list::view(&workflow_rows(&d, &[], NOW), &s.wf);
     assert_eq!(shown.len(), 1);
     assert_eq!(shown[0].row.key, "release-notes");
     // The schedule is found too.
     s.set_filter("every");
-    let shown = list::view(&workflow_rows(&d, NOW), &s.wf);
+    let shown = list::view(&workflow_rows(&d, &[], NOW), &s.wf);
     assert_eq!(shown[0].row.key, "empty-one");
 }
 
@@ -246,7 +246,7 @@ fn output_is_windowed_and_cut() {
     press(&d, &mut s, Act::Open);
     press(&d, &mut s, Act::Open);
     press(&d, &mut s, Act::Down);
-    let lines = detail_lines(&d, &s, NOW);
+    let lines = detail_lines(&d, &[], &s, NOW);
     let out: Vec<_> = lines.iter().filter(|l| l.indent == 1).collect();
     assert_eq!(out.len(), WINDOW);
     assert_eq!(out[0].text.chars().count(), MAX_COLS);
@@ -281,7 +281,7 @@ fn a_step_with_no_output_says_so() {
     s.opened();
     press(&d, &mut s, Act::Open);
     press(&d, &mut s, Act::Open);
-    let lines = detail_lines(&d, &s, NOW);
+    let lines = detail_lines(&d, &[], &s, NOW);
     assert!(lines.iter().any(|l| l.text == "This step wrote no output."));
 }
 

@@ -43,6 +43,7 @@ Shift+F | change which pull requests show
 / | search inside the diff
 ## Routines & workflows
 , then | run workflow…
+, then | scheduled
 , then | allow rules
 [ | look back a period
 , then | edit config with Claude…

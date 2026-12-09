@@ -148,6 +148,56 @@ pub fn routine_entries(st: &UiState, now: i64) -> Vec<Entry> {
         .collect()
 }
 
+/// One row of the Scheduled group of the Workflows lens (D1): the routines of one name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sched {
+    /// Trigger id of the newest run (`Alt+Enter` opens it on claude.ai).
+    pub trigger: String,
+    pub name: String,
+    /// Runs and failed runs in the last seven days.
+    pub week: usize,
+    pub failed_week: usize,
+    pub last_verdict: String,
+    pub last_at: i64,
+    /// Cloud session of the newest run (`Enter`).
+    pub last_session: String,
+}
+
+/// Seven days.
+pub const WEEK_SECS: i64 = 7 * 24 * 3600;
+
+/// The routines of the cache, equal names grouped, the newest first. Pure; reads no token.
+pub fn scheduled(d: &Data, now: i64) -> Vec<Sched> {
+    let red = Redactor::default();
+    let runs: Vec<Run> = d.runs.iter().map(|r| r.run.clone()).collect();
+    let mut out: Vec<Sched> = vec![];
+    for g in cr::group(&runs) {
+        let name = clip(&plain(&red, &g.name).replace('\n', " "), 60);
+        let (mut week, mut failed) = (0, 0);
+        for r in runs.iter().filter(|r| r.trigger_id == g.trigger_id) {
+            if now - r.at() <= WEEK_SECS {
+                week += 1;
+                failed += usize::from(r.verdict == "failed");
+            }
+        }
+        if let Some(x) = out.iter_mut().find(|x| x.name.eq_ignore_ascii_case(&name)) {
+            x.week += week;
+            x.failed_week += failed;
+            continue;
+        }
+        out.push(Sched {
+            trigger: g.trigger_id,
+            name,
+            week,
+            failed_week: failed,
+            last_verdict: g.last_verdict,
+            last_at: g.last_at,
+            last_session: g.last_session,
+        });
+    }
+    out
+}
+
 /// The drawer's routines line: freshness, or why routines are not available. Empty when the
 /// login was never asked (no `cloud_api` source).
 pub fn note(st: &UiState, now: i64) -> String {

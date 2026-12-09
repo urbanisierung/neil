@@ -741,12 +741,11 @@ pub mod act {
     /// A1: the quick sheet (F1), its Do tab (A).
     pub const HELP_DO: A = a("help_do", "how do I…", V::Help, Harmless);
     /// D1: the Scheduled group of the Workflows lens (D).
-    #[allow(dead_code)]
     pub const SCHEDULED: A = a("scheduled", "scheduled", V::GoLens, Harmless);
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 26] = [
+pub const BY_NAME: [&StageAction; 27] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -773,6 +772,7 @@ pub const BY_NAME: [&StageAction; 26] = [
     &act::ATTACH_FILES,
     &act::ATTACH_CLIPBOARD,
     &act::SEND_F1,
+    &act::SCHEDULED,
 ];
 
 // --- The chord table ---

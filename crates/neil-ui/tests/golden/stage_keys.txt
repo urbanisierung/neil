@@ -143,6 +143,7 @@ memory | memory of this session | Open | Harmless | - |
 attach_files | attach files | Attach | Harmless | - | 
 attach_clipboard | attach the clipboard image | Attach | Harmless | - | 
 send_f1 | send F1 to the terminal | Paste | Harmless | - | 
+scheduled | scheduled | GoLens | Harmless | - | 
 ## menu map
 GO: alt+g lens_queue · alt+s lens_sessions · alt+r lens_prs · alt+o lens_workflows · alt+f lens_feed · alt+l lens_ledger · alt+d lens_diary · ctrl+, settings
 PANES: alt+v split_right · alt+c close_pane · alt+b facts_column · tab next_pane

@@ -11,7 +11,8 @@
 //!   chord that is not reserved to the PTY (§12.2), and a field, a confirm, the menu and a
 //!   `.` list have their own keys. None of them takes an old chord.
 //! - **`` ` `` and the `Shift` letters are text keys.** They act like any free key: `` ` ``
-//!   does `Esc`'s back, and `Shift+U` `Shift+N` `Shift+W` open the menu. Presetting the find
+//!   does `Esc`'s back, `Shift+U` opens the Workflows lens (`Alt+O`, the Scheduled group; D3)
+//!   and `Shift+N` `Shift+W` open the menu. Presetting the find
 //!   field with the name needs `stage/menu.rs`, which this task does not change, so the
 //!   name is written in the notice ("then “updates”") and the panel opens empty.
 //! - **The count is in memory** (`StageVm::old_hints`, per chord). `ui-stage.toml` is not
@@ -73,8 +74,8 @@ pub const OLD_CHORDS: &[OldKey] = &[
     },
     OldKey {
         chord: "shift+u",
-        action: &act::MENU,
-        now: "`,` then “updates” (updates are in the feed)",
+        action: &act::LENS_WORKFLOWS,
+        now: "`Alt+O`, Scheduled (routine runs)",
     },
     OldKey {
         chord: "shift+n",

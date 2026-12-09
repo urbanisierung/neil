@@ -87,7 +87,7 @@ pub const HOWTO: &[HowTo] = &[
     r(SESS, "see why Neil shows it", HOSTED, &act::WHY),
     r(SESS, "take back my last act", NORMAL, &act::UNDO),
     r(LOCAL, "type in a listed session", SESSIONS, &act::GO_TYPE),
-    // Rows for TELEPORT, FROM_PR and SCHEDULED return when their tracks un-hide those commands.
+    // Rows for TELEPORT and FROM_PR return when their tracks un-hide those commands.
     r(
         LOCAL,
         "start a session on a pull request",
@@ -125,6 +125,7 @@ pub const HOWTO: &[HowTo] = &[
     ),
     r(PULLS, "search inside the diff", PR, &act::FIND_IN_PANE),
     r(ROUT, "run a workflow", NORMAL, &act::RUN_WORKFLOW),
+    r(ROUT, "see scheduled workflows", NORMAL, &act::SCHEDULED),
     r(ROUT, "see allow rules", NORMAL, &act::ALLOW_RULES),
     r(ROUT, "look back a period", OTHER, &act::PERIOD_PREV),
     r(

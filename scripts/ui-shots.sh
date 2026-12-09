@@ -335,7 +335,14 @@ fi
 # ent-c end
 # ent-d begin (docs/design/enterprise/PLAN.md, track D; only that track edits here)
 if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-d ]]; then
-:
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+o; sleep 1.2
+shot 393-ent-scheduled           # Alt+O: the Scheduled group: workflows and cloud routines, "schedule on claude.ai"
+key ctrl+t; sleep 0.6            # light theme
+for _ in 1 2 3 4 5; do key j; done; sleep 0.6   # a routine whose last run failed
+shot 394-ent-scheduled-failed
+stop
 fi
 # ent-d end
 if [[ -z "$ONLY" || "$ONLY" == feed ]]; then
