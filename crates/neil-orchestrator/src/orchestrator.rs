@@ -1674,9 +1674,45 @@ impl Orchestrator {
         Ok(check_guard(g, self, GUARD_MAX_AGE)?)
     }
 
+    /// Suggested allow rules (improve PLAN 12.2; read API for the Stage surface, 12.4):
+    /// exact read-only commands the person answered yes to in enough sessions and days, not
+    /// yet in the config. Reads the event log on the blocking pool; empty on any error or
+    /// with `allow_rules.suggest = false`.
+    pub async fn allow_suggestions(&self) -> Vec<crate::allow::AllowSuggestion> {
+        let cfg = self.cfg();
+        if !cfg.allow_rules.suggest {
+            return vec![];
+        }
+        let db = self.d.db.clone();
+        tokio::task::spawn_blocking(move || {
+            db.recent_events(&["user.answered"], crate::allow::MAX_EVENTS)
+                .map(|ev| crate::allow::suggest(&ev, &cfg.allow_rules))
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    /// Accepts (`accept = true`) or revokes an allow rule in the user config at `path`
+    /// (improve PLAN 12.4 calls this; one key each). Runs on the blocking pool; the config
+    /// reload applies it to sessions started afterwards. Refuses a rule the deny-list or the
+    /// read-only check refuses.
+    pub async fn set_allow_rule(
+        path: std::path::PathBuf,
+        rule: neil_core::config::AllowRule,
+        accept: bool,
+    ) -> Result<(), String> {
+        tokio::task::spawn_blocking(move || {
+            neil_core::config::allow::edit_file(&path, &rule, accept)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
     pub async fn answer(&self, g: PtyGuard, a: Answer, via: Surface) -> Result<(), OrchError> {
         self.allow(via, Verb::Answer)?;
         self.guard(&g)?;
+        let ask: Option<String>;
         {
             // One lock for everything the answer depends on: all output received so far is
             // on the screen, the screen is the one the guard was issued for, it shows a
@@ -1723,17 +1759,28 @@ impl Orchestrator {
                     return Err(OrchError::Denied("no such option on screen"));
                 }
             }
+            // The person said yes to a Bash permission ask: its exact command, for the
+            // allow-rule counter (improve PLAN 12.2). Read from this same screen.
+            ask = (self.cfg().allow_rules.suggest
+                && l.agent == neil_core::Agent::Claude
+                && decision::extract_vt(&**vt).is_some_and(|d| crate::allow::is_plain_yes(a, &d)))
+            .then(|| crate::allow::bash_ask(&vt.screen_text()))
+            .flatten()
+            .filter(|c| crate::allow::recordable(c) && self.d.redactor.redact(c) == *c);
             let answered = prompt.fp;
             drop(vt);
             l.ack_fp = Some(answered);
         }
         self.d.backend.send_input(&g.session_id, a.bytes()).await?;
-        self.emit(
-            &g.session_id,
-            "user.answered",
-            json!({"via": format!("{via:?}"), "answer": a.name()}),
-        )
-        .await;
+        let mut data = json!({"via": format!("{via:?}"), "answer": a.name()});
+        if let Some(command) = ask
+            && let Ok(row) = self.d.db.get_session(&g.session_id)
+            && row.location == neil_core::Location::Local.as_str()
+            && let Some(cwd) = row.work_dir
+        {
+            data["allow_ask"] = json!({"cwd": cwd, "command": command});
+        }
+        self.emit(&g.session_id, "user.answered", data).await;
         Ok(())
     }
 

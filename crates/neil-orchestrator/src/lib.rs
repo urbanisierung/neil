@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Session lifecycle, FIFO spawn queue, zero-token watchdog, auto-archive.
+pub mod allow;
 pub mod archive;
 mod cloud_follow;
 mod csid;
@@ -14,6 +15,7 @@ pub mod resume;
 pub mod tree;
 pub mod watchdog;
 
+pub use allow::AllowSuggestion;
 pub use cloud_follow::{ATTACH_UNAVAILABLE, CloudFollow};
 pub use orchestrator::{
     AskedPrompt, Clock, Deps, GroupEdit, OrchError, Orchestrator, OverlayEdit, ProcProbe,

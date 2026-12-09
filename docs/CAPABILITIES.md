@@ -12,7 +12,7 @@ new config section or command without an entry there fails CI.
 |---|---|---|---|---|
 | Cloud sessions | Run Claude Code in Anthropic's cloud on your repos and watch every session. | - | `spawn`, `explain` | [CONFIG.md](CONFIG.md) |
 | Cloud discovery | Find cloud sessions you started on the phone or the web. Try it step by step. | `source` | - | [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md) |
-| Local sessions | Run Claude on this machine, in folders you allow, so it can use your local tools. | - | - | [LOCAL.md](LOCAL.md) |
+| Local sessions | Run Claude on this machine, in folders you allow, so it can use your local tools. | `allow_rules` | - | [LOCAL.md](LOCAL.md) |
 | opencode sessions | Use opencode instead of Claude for local sessions, per profile or per session. | - | - | [OPENCODE.md](OPENCODE.md) |
 | Resume after a restart | Pick up sessions a restart of Neil left behind with claude --resume. | - | `sessions` | [LOCAL.md](LOCAL.md) |
 | Attachments and images | Drop, paste or pick files for a local session; images in its output show as previews. | - | - | [ATTACHMENTS.md](ATTACHMENTS.md) |

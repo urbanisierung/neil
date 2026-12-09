@@ -169,3 +169,20 @@ Limits:
 - Windows: the setting is ignored.
 
 Files: `<data_dir>/holders/<session id>.sock` (0600) and `.key` (0600) in a 0700 folder; both are removed when the holder ends. Security notes: [SECURITY.md](SECURITY.md#threat-notes). Design and tests: [design/improve/holder-threat-check.md](design/improve/holder-threat-check.md).
+
+## Suggested allow rules
+
+When you answer **yes** to the same Bash permission ask of a local claude session in at least 3 sessions on at least 2 days, Neil can suggest it as an allow rule. Nothing is applied until you accept it; accepting writes it to your own config:
+
+```toml
+[[allow_rules.rule]]
+cwd = "/home/demo/app"     # the session's working directory, exactly
+command = "git status"     # the exact command; no wildcard, no shell syntax
+```
+
+- Exact match only (`Bash(git status)`); one approval never becomes a class of commands.
+- Read-only programs only (`ls`, `cat`, `head`, `tail`, `wc`, `grep`, `rg`, `stat`, `du`, `tree`, `diff`, `git status|diff|log|show`). A deny-list wins over everything (network, `rm`, `git push`, `gh`, interpreters, shells, pipes, `;`, `&&`, `$(`, redirection, paths outside the folder).
+- A project `./neil.toml` cannot set rules; a later config layer can only remove them.
+- Rules go to **new local** sessions in that exact folder only, through the per-session settings file in Neil's data dir (`permissions.allow`). Nothing is written to the repository or to `~/.claude`; a resumed session gets none.
+- Only asks you answered yes in Neil count (option 1 `Yes`, or Enter on it). The count reads the event log, so it covers what `[retention]` keeps.
+- `[allow_rules] suggest = false` turns suggestions off. Revoke a rule by removing it.
