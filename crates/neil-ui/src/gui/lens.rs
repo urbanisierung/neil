@@ -968,6 +968,7 @@ pub(in crate::gui) mod tests {
                 states: vec![(Mark::Blocked, 3), (Mark::Flowing, 40)],
                 right: "cloud 12s ago · age = last event".into(),
                 stale: vec![],
+                strip: String::new(),
                 order: "by repository · name".into(),
                 rows: "rows 1–61 of 388".into(),
                 page: "page 1 of 7".into(),
