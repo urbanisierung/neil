@@ -1823,14 +1823,39 @@ fn pane_vm_of(
                 true => (changed, None),
                 false => (None, changed),
             };
-            put(side, card);
+            put(side, card.clone());
             put(Col::Main, recap);
             put(Col::Main, beside_changed);
             put(Col::Main, term);
+            // The right column keeps the height of the body: the card first, then Facts
+            // (six rows, three when room is short; `]` pages the rest), then Changed, Up
+            // next and Set aside yield whole from the end.
+            let next = next.filter(|_| wide.is_none());
+            let rest = |f: &Option<Block>| {
+                [
+                    card.clone(),
+                    f.clone(),
+                    side_changed.clone(),
+                    next.clone(),
+                    aside.clone(),
+                ]
+            };
+            let px = |v: &[Option<Block>]| v.iter().flatten().map(block_px).sum::<f32>();
+            let mut facts = facts;
+            if px(&rest(&facts)) > body && p.handled.is_none() && !fact_rows.is_empty() {
+                facts = facts_block(fact_rows.clone(), !hosted, p.facts_page, FACTS_ROWS_COMPACT);
+            }
+            let used = px(&[card.clone(), facts.clone()]);
+            let mut tail: Vec<Placed> = [side_changed.clone(), next.clone(), aside.clone()]
+                .into_iter()
+                .flatten()
+                .map(|block| Placed { col: side, block })
+                .collect();
+            if !inset {
+                behind = yield_blocks(&mut tail, (body - used).max(0.0));
+            }
             put(side, facts);
-            put(side, side_changed);
-            put(side, next);
-            put(side, aside);
+            blocks.extend(tail);
         }
     } else {
         put(side, up_next(items, at, now, UP_NEXT_ROWS));

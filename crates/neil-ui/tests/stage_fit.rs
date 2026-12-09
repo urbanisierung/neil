@@ -503,3 +503,67 @@ fn the_line_of_the_fixture_fits_when_the_core_fits() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------------
+// §4.4 row 1: Triage, hosted, right column
+// ---------------------------------------------------------------------------------------
+
+/// The right column (card · Facts · Changed · Up next) fits the body: Facts goes from six
+/// rows to three, then Changed and Up next yield whole and are named in `behind`; the
+/// order is kept and Facts keeps three rows.
+#[test]
+fn the_right_column_of_hosted_triage_fits_the_height() {
+    let order = ["card", "facts", "changed", "upnext"];
+    for w in [900.0, 1024.0, 1100.0, 1440.0] {
+        let mut h = H::new();
+        h.hosted_ask();
+        let mut prev = order.len();
+        for ht in [1200.0, 900.0, 768.0, 700.0, 640.0, 560.0, 480.0, 400.0] {
+            let vm = h.pane(w, ht);
+            assert!(!vm.compact, "{w} x {ht}");
+            let right: Vec<&Block> = (vm.blocks.iter())
+                .filter(|b| b.col == stage::pane::Col::Right)
+                .map(|b| &b.block)
+                .collect();
+            let n: Vec<&str> = (right.iter())
+                .map(|b| match b {
+                    Block::Decision(_) => "card",
+                    Block::Facts { .. } => "facts",
+                    Block::Changed { .. } => "changed",
+                    Block::UpNext(_) => "upnext",
+                    _ => "other",
+                })
+                .filter(|n| *n != "other")
+                .collect();
+            // Changed sits beside the recap at 1440 and is not in the column.
+            let want: Vec<&str> = (order.iter().copied()).filter(|o| n.contains(o)).collect();
+            assert_eq!(n, want, "{w} x {ht}: order");
+            assert!(n[..2.min(n.len())] == order[..2.min(n.len())]);
+            assert!(n.len() <= prev, "{w} x {ht}: a block came back");
+            prev = n.len();
+            for b in &right {
+                if let Block::Facts { rows, .. } = b {
+                    assert!(
+                        (3..=6).contains(&rows.len()),
+                        "{w} x {ht}: {} rows",
+                        rows.len()
+                    );
+                }
+            }
+            let used: f32 = right.iter().map(|b| block_px(b)).sum();
+            let body = body_px(ht, false);
+            let floor: f32 = (right.iter().take(2)).map(|b| block_px(b)).sum();
+            if floor <= body {
+                assert!(used <= body, "{w} x {ht}: {used} px in {body}: {n:?}");
+            }
+            // At 1440 Changed is beside the recap, not in this column.
+            if w < 1100.0 && n.len() < order.len() {
+                assert!(!vm.behind.is_empty(), "{w} x {ht}: {n:?}");
+            }
+            assert!(
+                !vm.behind.contains(&"changed") || !n.contains(&"changed"),
+                "{w} x {ht}: named behind and shown"
+            );
+        }
+    }
+}
