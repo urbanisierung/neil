@@ -276,6 +276,27 @@ const QUEUE_ENDED: &[Seed] = &[
     working("page", "work", "Paginate list endpoints", WORKING),
     working("notes", "work", "Update the release notes", AFTER_YES),
 ];
+/// A session whose screen Neil cannot read (`NEIL_DEMO_QUEUE=unknown`).
+const QUEUE_UNKNOWN: &[Seed] = &[
+    working("page", "work", "Paginate list endpoints", WORKING),
+    Seed {
+        key: "unk",
+        profile: "work",
+        cloud: None,
+        parent: None,
+        repo: "acme/api",
+        title: "Migrate the billing tables",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "unknown_screen",
+            light: Light::Red,
+            status: SessionStatus::Running,
+            age: 900,
+            events: &[],
+        },
+    },
+];
 const QUEUE_LONG: &[Seed] = &[
     working("page", "work", "Paginate list endpoints", WORKING),
     working("dark", "work", "Dark mode for settings", PROMPT_LONG),
@@ -1892,7 +1913,7 @@ pub async fn run() -> Result<ExitCode> {
     // `NEIL_DEMO_SETUP=plan|missing|empty|safe|nogh|partial|broken`: the onboarding screens on fixtures (no
     // detection, nothing outside the demo dir is read or written), on an empty fleet.
     let setup_kind = std::env::var("NEIL_DEMO_SETUP").ok();
-    // `NEIL_DEMO_QUEUE=clear|one|filtered|long|ended` (stage edge-state shots, §17 rows 1, 2, 4, 10, 14):
+    // `NEIL_DEMO_QUEUE=clear|one|filtered|long|ended|unknown` (stage edge-state shots, §17 rows 1, 2, 4, 10, 14):
     // a small fleet with nothing waiting / one ask / an ask in the Personal profile only / one
     // ask with a long question. No pull requests or runs (the hub is not seeded).
     let queue_kind = std::env::var("NEIL_DEMO_QUEUE").ok();
@@ -1905,6 +1926,7 @@ pub async fn run() -> Result<ExitCode> {
             "filtered" => QUEUE_FILTERED,
             "long" => QUEUE_LONG,
             "ended" => QUEUE_ENDED,
+            "unknown" => QUEUE_UNKNOWN,
             other => anyhow::bail!("NEIL_DEMO_QUEUE: unknown fleet {other:?}"),
         }
     } else if std::env::var_os("NEIL_DEMO_CLOUDAPI").is_some() {
@@ -2591,6 +2613,62 @@ pub async fn run() -> Result<ExitCode> {
             let _ = fake.push_output(&id, PROMPT_ASK.as_bytes());
             orch.tick().await;
         });
+    }
+    // Stage shots 374-378 (demo data only). `NEIL_DEMO_TOLD=1`: 2 s after the start the bus
+    // carries `storage.degraded` and `detect.untested_version` (two Neil items).
+    // `NEIL_DEMO_MISSED=<n>`: the window is "away" for 2 s and n notifications were shown (the all-clear digest).
+    // `NEIL_DEMO_ALLOW=1`: yes answers to the same Bash command in 3 sessions on 2 days, so the
+    // Allow rules lens has a suggestion.
+    if std::env::var_os("NEIL_DEMO_TOLD").is_some() {
+        let bus = w.bus.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            for (kind, data) in [
+                ("storage.degraded", json!({"reason": "full"})),
+                ("detect.untested_version", json!({"version": "2.1.400"})),
+            ] {
+                bus.publish(neil_core::event::Event {
+                    id: 0,
+                    session_id: SessionId::new(),
+                    ts: time::OffsetDateTime::now_utc(),
+                    kind: kind.into(),
+                    data,
+                });
+                // The window loop takes one bus event per wake-up.
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+        });
+    }
+    // The window cannot lose its focus under the screenshot display (no window manager), so the
+    // demo reports the absence itself: away for 2 s, then back.
+    if let Some(n) = std::env::var("NEIL_DEMO_MISSED")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+    {
+        tokio::spawn(async move {
+            let nap = |s| tokio::time::sleep(std::time::Duration::from_secs(s));
+            nap(2).await;
+            neil_core::notify_rt::set_focused(false);
+            (0..n).for_each(|_| neil_core::notify_rt::note_missed());
+            neil_core::activity::data_changed();
+            nap(2).await;
+            neil_core::notify_rt::set_focused(true);
+            neil_core::activity::data_changed();
+        });
+    }
+    if std::env::var_os("NEIL_DEMO_ALLOW").is_some() {
+        let ask = json!({"cwd": "/home/demo/acme-api", "command": "git status"});
+        for (k, ago) in [("auth", 90_000), ("auth-tests", 5_000), ("page", 4_000)] {
+            if let Some(id) = ids.get(k) {
+                let data = json!({"via": "Local", "allow_ask": ask});
+                let ev = NewEvent {
+                    session_id: id.clone(),
+                    kind: "user.answered".into(),
+                    data,
+                };
+                let _ = w.db.append_event(&ev, now - ago);
+            }
+        }
     }
     // `NEIL_DEMO_FLIP_FILE=<path>` + `NEIL_DEMO_FLIP=elsewhere|question` (stage shots 305, 306):
     // when that file exists, "Dark mode for settings" (the queue head) is answered in its own
