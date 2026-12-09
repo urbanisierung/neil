@@ -247,8 +247,8 @@ mod tests {
             "/docs/config/"
         );
         assert_eq!(
-            r("screenshots/02-fleet.png", "docs/UX.md", true),
-            "/screenshots/02-fleet.png"
+            r("screenshots/302-stage-triage-ask.png", "docs/UX.md", true),
+            "/screenshots/302-stage-triage-ask.png"
         );
         assert_eq!(
             r("../examples/neil.toml", "docs/CONFIG.md", false),

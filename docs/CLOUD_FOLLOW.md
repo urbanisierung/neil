@@ -48,7 +48,7 @@ them, or you are not signed in, or your organization turned cloud sessions off, 
 reason once to the log and the GitHub discovery below does the work as before. GitHub discovery stays as the fallback
 for profiles where this does not work. Check your machine with `bash scripts/probe-cloud-api.sh`.
 
-![The sessions of the claude login](screenshots/150-cloud-api-tree.png)
+![Cloud sessions in the Sessions lens (`cl`: watched, age from the source)](screenshots/336-stage-lens-mostly-cloud.png)
 
 ![The cloud.api check](screenshots/153-doctor-cloud-api.png)
 

@@ -130,7 +130,6 @@ subagents; without the hook rows show cloud_active / quiet / stale and children 
 
 | | |
 |---|---|
-| First start | ![plan](screenshots/80-setup-plan.png) |
 | Profiles | ![profiles](screenshots/82-setup-profiles.png) |
 | Agents (saved, undo) | ![agents](screenshots/86-setup-agents.png) |
 | Agents, Claude missing | ![claude missing](screenshots/81-setup-claude-missing.png) |
@@ -140,8 +139,7 @@ subagents; without the hook rows show cloud_active / quiet / stale and children 
 | Notifications | ![notify](screenshots/84-setup-notify.png) |
 | Keys | ![keys](screenshots/112-setup-keys.png) |
 | Summary | ![summary](screenshots/85-setup-summary.png) |
-| Partial config: badge and checklist | ![partial](screenshots/98-setup-partial.png) |
+| Partial config: the setup checklist on the Clear stage (a click on a step opens its page) | ![partial](screenshots/98-setup-partial.png) |
 | Invalid config: repair | ![repair](screenshots/99-setup-repair.png) |
 | After the first fix | ![repair next](screenshots/79-setup-repair-next.png) |
 | Safe mode | ![safe mode](screenshots/88-safe-mode.png) |
-| Palette | ![palette](screenshots/89-palette-setup.png) |

@@ -3,8 +3,6 @@
 You can give a local session screenshots and other files, as in Claude's cloud sessions.
 Images that the session writes or refers to are shown as previews below its terminal.
 
-![Two attachments staged above the terminal](screenshots/210-attach-chips.png)
-
 ## Attach a file
 
 You can attach files only to a **local session that runs in this Neil**. A cloud session
@@ -53,9 +51,6 @@ below the terminal. This includes:
 Neil reads a relative path from the session's folder. The strip keeps the 12 newest images of
 each session. Click a preview to open a larger view. Press `Esc` or click again to close it.
 
-![The image strip below the terminal](screenshots/211-image-strip.png)
-
-![The large view of an image](screenshots/212-image-view.png)
 
 Neil shows only files on this machine. It never loads a URL, so a link in the output cannot
 make Neil connect to a server.
