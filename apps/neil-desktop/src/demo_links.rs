@@ -26,7 +26,8 @@ pub fn seed(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
         pid: None,
         cloud_session_id: Some("session_01DemoBillingExport7Q".into()),
         prompt_sha: String::new(),
-        created_at: now - 7_200,
+        // One time for both: Neil first saw it when it stopped (the activity and `Since`).
+        created_at: now - 600,
         updated_at: now - 600,
         archived_at: None,
         profile: "work".into(),
