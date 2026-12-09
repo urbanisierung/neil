@@ -309,3 +309,28 @@ fn transcript_reads_one_page() {
     assert!(cloud_transcript(&spec, "../x", 50).is_err());
     assert!(!d.path().join("args").exists());
 }
+
+/// Track B (enterprise PLAN B2): a CLI that exits before its `init` line (old flags) is an
+/// unsupported version, not a silent failure.
+#[test]
+fn helper_exit_before_initialize_is_unsupported() {
+    let _serial = serial();
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("claude");
+    std::fs::write(
+        &bin,
+        "#!/bin/sh\necho 'error: unknown option' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let spec = CloudHostSpec {
+        program: bin.to_string_lossy().into_owned(),
+        profile_env: vec![],
+        cwd: dir.path().to_path_buf(),
+        timeout: Duration::from_secs(10),
+    };
+    assert_eq!(
+        list_cloud_sessions(&spec, NOW, DAY),
+        Err(CloudHostError::Unavailable(Unavailable::Unsupported))
+    );
+}

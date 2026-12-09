@@ -54,7 +54,32 @@ static CHECK_NOW: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// its wait ([`CloudApiSource::poll`]).
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn check_now() {
+    // Track B: `r` also retries a refused list at once (its back-off is 30 min) and asks
+    // the local sessions again.
+    RETRY.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    crate::agents_source::poke();
     CHECK_NOW.notify_waiters();
+}
+
+/// Bumped by [`check_now`]: each source's next poll ignores a refusal's back-off once.
+static RETRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Back-off after the organization refused the list (enterprise PLAN B2).
+const POLICY_WAIT: i64 = 30 * 60;
+
+/// B2: the state of the cloud list the Sessions and Queue heads show for this failure;
+/// `None` for one that says nothing about the list (sign-in, provider, a hiccup).
+pub fn list_state(e: &CloudHostError, last_ok: i64) -> Option<neil_ui::model::CloudListState> {
+    use neil_ui::model::CloudListState as S;
+    match e {
+        CloudHostError::Unavailable(Unavailable::Policy) => Some(S::Refused {
+            reason: "policy".into(),
+            as_of: last_ok,
+        }),
+        CloudHostError::Unavailable(Unavailable::Unsupported) | CloudHostError::NoAnswer => {
+            Some(S::Unsupported)
+        }
+        _ => None,
+    }
 }
 
 /// Lists the sessions: `(now, adopt_max_age_secs)`. Blocking (starts a process).
@@ -89,6 +114,10 @@ struct St {
     reported: Option<String>,
     /// The implicit source said once why this login is not followed.
     quiet_said: bool,
+    /// Unix time of the last poll that listed the sessions (0: none this run).
+    last_ok: i64,
+    /// The [`RETRY`] count this source last saw.
+    retry_seen: u64,
     /// Last state emitted per row.
     memo: HashMap<SessionId, (&'static str, String)>,
 }
@@ -157,7 +186,13 @@ impl CloudApiSource {
             CloudHostError::Spawn(_) => (e.to_string(), true),
         };
         let mut st = self.st();
-        let wait = if user {
+        if let Some(s) = list_state(e, st.last_ok) {
+            neil_ui::stage::sessions_head::publish_state(&self.id, s);
+        }
+        let policy = matches!(e, CloudHostError::Unavailable(Unavailable::Policy));
+        let wait = if policy {
+            POLICY_WAIT
+        } else if user {
             USER_WAIT
         } else {
             st.backoff
@@ -743,7 +778,9 @@ impl Source for CloudApiSource {
 
     async fn poll(&self) -> Result<Vec<NewEvent>, SourceError> {
         let now = (self.now)();
-        if self.st().backoff.is_some_and(|(until, _)| now < until) {
+        let asked = RETRY.load(std::sync::atomic::Ordering::Acquire);
+        let retry = std::mem::replace(&mut self.st().retry_seen, asked) != asked;
+        if !retry && self.st().backoff.is_some_and(|(until, _)| now < until) {
             return Ok(vec![]);
         }
         let (lister, age) = (self.lister.clone(), self.adopt_max_age_secs);
@@ -758,7 +795,9 @@ impl Source for CloudApiSource {
             let mut st = self.st();
             st.backoff = None;
             st.reported = None;
+            st.last_ok = now;
         }
+        neil_ui::stage::sessions_head::publish_state(&self.id, neil_ui::model::CloudListState::Ok);
         self.set_served(true);
         // Database work: off the async worker, one read of the session table per poll.
         Ok(crate::source::off_worker(|| self.apply(&list, now)))
@@ -768,6 +807,25 @@ impl Source for CloudApiSource {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_and_an_old_cli_set_the_list_state() {
+        use neil_ui::model::CloudListState as S;
+        let p = CloudHostError::Unavailable(Unavailable::Policy);
+        assert_eq!(
+            list_state(&p, 7),
+            Some(S::Refused {
+                reason: "policy".into(),
+                as_of: 7
+            })
+        );
+        assert_eq!(
+            list_state(&CloudHostError::NoAnswer, 0),
+            Some(S::Unsupported)
+        );
+        let t = CloudHostError::Unavailable(Unavailable::Temporary);
+        assert_eq!(list_state(&t, 0), None);
+    }
     use std::sync::atomic::{AtomicI64, Ordering};
 
     const A: &str = "session_01AAAAAAAAAAAAAAAAAAAAAA";

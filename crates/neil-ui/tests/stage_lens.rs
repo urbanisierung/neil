@@ -688,9 +688,18 @@ fn a_watched_row_offers_no_stream_or_send_action() {
         scope.resolve(&chord("t").0).map(|a| a.name),
         Some("terminal_view")
     );
+    // B3 (enterprise PLAN): `Alt+Enter` on a cloud row opens its claude.ai page, if any.
+    let linked = h
+        .read(|_, ctx| (ctx.view)(&id))
+        .is_some_and(|v| v.cloud_session_id.is_some());
     for k in ["t", "alt+enter"] {
         let out = h.press(k);
-        assert!(out.is_empty(), "{k}: {out:?}");
+        match k {
+            "alt+enter" if linked => {
+                assert!(matches!(out[..], [Cmd::OpenClaude { .. }]), "{k}: {out:?}")
+            }
+            _ => assert!(out.is_empty(), "{k}: {out:?}"),
+        }
         assert_eq!(h.object(), Some(ObjectRef::Lens(S)), "{k}");
         assert!(!matches!(h.st().mode, Mode::Terminal { .. }), "{k}");
     }
@@ -2672,6 +2681,7 @@ fn listed(rows: &[LensRow], what: &str) -> BTreeSet<SessionId> {
             | LensRow::NeedsYou(_)
             | LensRow::Member { .. }
             | LensRow::Subagent { .. }
+            | LensRow::Outside { .. }
             | LensRow::Head { .. } => continue,
             LensRow::Object(o) => panic!("{what}: {o:?} in the Sessions lens"),
             r @ (LensRow::Queued { .. } | LensRow::Handled(_)) => {
@@ -6325,6 +6335,7 @@ fn short_titles_keep_their_cells() {
 #[test]
 fn the_action_row_drops_only_what_does_not_fit() {
     let act = |keys: &[&str], label: &str| lens::LensAction {
+        action: "",
         keys: keys.iter().map(|k| k.to_lowercase()).collect(),
         caps: keys.iter().map(|k| k.to_string()).collect(),
         label: label.into(),
@@ -6772,4 +6783,158 @@ fn f_in_the_pr_lens_starts_a_session_on_the_selected_pr() {
         "{:?}",
         f.buf.text
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// Enterprise track B (docs/design/enterprise/PLAN.md): the cloud list refused or missing,
+// local sessions not started by Neil, `Alt+Enter` on a cloud row.
+// ---------------------------------------------------------------------------------------
+
+fn outside(title: &str, status: &str) -> neil_ui::model::LocalAgent {
+    neil_ui::model::LocalAgent {
+        title: title.into(),
+        status: status.into(),
+        kind: "interactive".into(),
+        cwd: "/home/demo/src/acme-web".into(),
+        ..Default::default()
+    }
+}
+
+/// The head's state line is one sentence (no spinner, never blank) and the first chip
+/// opens claude.ai.
+fn assert_state_line(vm: &LensVm, want: &str) {
+    assert!(
+        vm.head.stale.iter().any(|l| l == want),
+        "{:?}",
+        vm.head.stale
+    );
+    for l in &vm.head.stale {
+        assert!(!l.trim().is_empty(), "a blank line");
+        let spinner = l
+            .chars()
+            .any(|c| ('\u{2800}'..='\u{28ff}').contains(&c) || "◐◓◑◒⟳↻".contains(c));
+        assert!(!spinner && !l.to_lowercase().contains("loading"), "{l}");
+    }
+    let first = vm.actions.first().expect("an action row");
+    assert_eq!(first.action, "claude_home", "{:?}", vm.actions);
+    assert!(first.label.ends_with("open claude.ai"), "{}", first.label);
+}
+
+#[test]
+fn refused_cloud_list_shows_a_state_line_and_a_claude_ai_chip() {
+    let mut h = H::new(fixture_f2());
+    let as_of = h.fx.now - 600;
+    h.fx.state.cloud_list_state = neil_ui::model::CloudListState::Refused {
+        reason: "policy".into(),
+        as_of,
+    };
+    h.fx.state.local_agents = vec![
+        outside("fix flaky login test", "waiting"),
+        outside("refactor billing client", "busy"),
+    ];
+    for (key, l) in [("alt+s", S), ("alt+g", LensId::Queue)] {
+        h.press(key);
+        assert_state_line(&h.vm(l, false), neil_ui::stage::sessions_head::REFUSED);
+    }
+    // Zero queue items of the cloud list: no watched row in the Queue lens or in Needs you.
+    for r in h.rows(LensId::Queue) {
+        assert!(r.session().is_none_or(|id| !h.watched(id)), "{r:?}");
+    }
+    h.press("alt+s");
+    for r in h.rows(S) {
+        if let LensRow::NeedsYou(id) = &r {
+            assert!(!h.watched(id), "{r:?}");
+        }
+    }
+    // Local rows are still drawn: the hosted ones and the two Neil did not start.
+    assert!(h.sessions(S).iter().any(|id| !h.watched(id)), "hosted rows");
+    let rows = h.rows(S);
+    let head = rows
+        .iter()
+        .position(|r| matches!(r, LensRow::Head { name } if name == lens::OUTSIDE));
+    let outside: Vec<_> = (rows.iter())
+        .filter_map(|r| match r {
+            LensRow::Outside { title, sub, .. } => Some((title.as_str(), sub.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert!(head.is_some(), "the group of outside sessions");
+    assert_eq!(
+        outside,
+        [
+            ("fix flaky login test", "waiting · acme-web"),
+            ("refactor billing client", "busy · acme-web")
+        ]
+    );
+    // The cloud rows of the last good poll: greyed, "as of".
+    let page = h.page(S, false);
+    assert!(
+        page.iter().any(|r| r.dim && r.age.starts_with("as of ")),
+        "a greyed row"
+    );
+    // After a day they go.
+    h.fx.state.cloud_list_state = neil_ui::model::CloudListState::Refused {
+        reason: "policy".into(),
+        as_of: h.fx.now - neil_ui::stage::sessions_head::KEEP_SECS - 1,
+    };
+    lens::refresh(&mut h.fx.state);
+    assert!(h.sessions(S).iter().all(|id| h.st().rail[id].local));
+}
+
+#[test]
+fn unsupported_cli_says_update_claude() {
+    let mut h = H::new(fixture_f());
+    h.fx.state.cloud_list_state = neil_ui::model::CloudListState::Unsupported;
+    h.press("alt+s");
+    let vm = h.vm(S, false);
+    assert_state_line(&vm, neil_ui::stage::sessions_head::OLD_CLI);
+    assert!(vm.head.stale.iter().any(|l| l.contains("update claude")));
+    // A list that works says nothing and has no claude.ai chip.
+    h.fx.state.cloud_list_state = neil_ui::model::CloudListState::Ok;
+    let vm = h.vm(S, false);
+    assert!(vm.head.stale.iter().all(|l| !l.contains("cloud sessions")));
+    assert!(vm.actions.iter().all(|a| a.action != "claude_home"));
+}
+
+#[test]
+fn alt_enter_on_a_cloud_row_opens_claude_ai_and_gives_no_keyboard() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    let linked = |h: &H, id: &SessionId| {
+        h.watched(id)
+            && h.read(|_, ctx| (ctx.view)(id))
+                .is_some_and(|v| v.cloud_session_id.is_some())
+    };
+    let mut steps = 0;
+    let id = loop {
+        if let Some(RowId::Object(ObjectRef::Session(id))) = h.selected(S)
+            && linked(&h, &id)
+        {
+            break id;
+        }
+        assert!(steps < 2000, "F2 has linked cloud rows");
+        h.press("j");
+        steps += 1;
+    };
+    let vm = h.vm(S, false);
+    assert!(
+        (vm.actions.iter()).any(|a| a.action == "go_type" && a.label == "open on claude.ai"),
+        "{:?}",
+        vm.actions
+    );
+    let out = h.press("alt+enter");
+    match &out[..] {
+        [Cmd::OpenClaude { link, .. }] => {
+            // The session page, or the list for an id claude.ai would not take.
+            assert!(
+                neil_core::claude_ai::is_claude_ai_url(&link.url()),
+                "{}",
+                link.url()
+            )
+        }
+        _ => panic!("{out:?}"),
+    }
+    assert_eq!(h.object(), Some(ObjectRef::Lens(S)), "the lens stays");
+    assert!(!matches!(h.st().mode, Mode::Terminal { .. }), "no keyboard");
+    let _ = id;
 }

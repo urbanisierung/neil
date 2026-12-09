@@ -312,7 +312,18 @@ fi
 # ent-a end
 # ent-b begin (docs/design/enterprise/PLAN.md, track B; only that track edits here)
 if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-b ]]; then
-:
+for cloud in ok policy old; do
+NEIL_DEMO_CLOUD=$cloud launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+s; sleep 1.2
+case $cloud in
+ok) key End; sleep 0.8
+shot 388-ent-sessions-local ;;  # Neil and outside local sessions; needs you in words
+policy) shot 389-ent-sessions-refused ;; # refused list: the sentence, open claude.ai, rows as of
+old) shot 390-ent-sessions-old-cli ;;   # CLI without the list: update claude
+esac
+stop
+done
 fi
 # ent-b end
 # ent-c begin (docs/design/enterprise/PLAN.md, track C; only that track edits here)

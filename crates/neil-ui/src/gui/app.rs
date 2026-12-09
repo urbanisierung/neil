@@ -1464,6 +1464,14 @@ fn Main() -> Element {
                     kicked = *kick.peek();
                     dirty = true;
                 }
+                // Enterprise track B: local sessions and the cloud list state, as published.
+                let fed = crate::stage::sessions_head::pass(&ui.peek());
+                if let Some(p) = fed {
+                    let mut w = ui.write();
+                    if p.apply(&mut w) {
+                        crate::stage::lens::refresh(&mut w);
+                    }
+                }
                 // Real elapsed time since the last pass: the loop sleeps until the next event
                 // or deadline, so countdowns must not assume a fixed period.
                 let real = u32::try_from(last_tick.elapsed().as_millis()).unwrap_or(u32::MAX);
