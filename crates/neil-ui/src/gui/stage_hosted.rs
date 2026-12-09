@@ -83,6 +83,7 @@ fn StageTerm(t: LiveTerm, live: bool, onchip: EventHandler<KeyChord>) -> Element
                 }
             }
             if let Some(e) = t.ended.as_ref() { div { class: "stage-ended", role: "status", "{e}" } }
+            if let Some(w) = t.scrolled.as_ref() { div { class: "stage-dim", role: "status", "{w}" } }
             if let Some(rows) = t.history.as_ref() {
                 div { class: "stage-term flat", role: "log", aria_label: "history",
                     if rows.is_empty() { div { class: "stage-dim", "No commands yet." } }
@@ -200,7 +201,7 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
                                 style: if row_px > 0 { format!("height: {row_px}px;") } else { String::new() },
                                 span { class: "stage-path", "{r.0}" }
                                 span { class: "stage-add", "+{r.1}" }
-                                span { class: "stage-del", "−{r.2}" }
+                                if r.2 > 0 { span { class: "stage-del", "−{r.2}" } }
                             }
                         }
                     },

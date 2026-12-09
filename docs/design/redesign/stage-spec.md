@@ -339,9 +339,11 @@ Rules:
 - The Line never shows question, option, command or last-message text
   (I10).
 - Drop order when narrow: repo in `next` → extra `next` entries →
-  profiles → count words, and `(10 here)` to `(10)` → usage 7d → fleet →
-  `next` → usage → the three boxed kinds, which become
-  `+12: 9 PR 2 run 1 config` and, under 700 px, `+12`.
+  profiles → usage 7d → fleet → `next` → usage → the three boxed kinds,
+  which become `+12: 9 PR 2 run 1 config` and, under 700 px, `+12` →
+  last, count words, and `(10 here)` to `(10)`. Counts are read as words,
+  not bare marks (user decision, improvement round 2): every other
+  segment goes first.
 - Never dropped: menu button, mode, total with oldest, asks, stuck,
   `[opened]`, a stale chip, a filter chip.
 - The Line is written only when one of its values changes.
@@ -633,6 +635,11 @@ session, or one with failed checks, has `f` start a session on its PR…
 - Only the terminal of the focused pane is live. Other panes show a
   snapshot, refreshed at most once a second and only when its generation
   changed.
+- The wheel over a snapshot scrolls it into its scrollback (head
+  `scrolled · 9 lines up`); while it is scrolled back, output does not
+  refresh it. The focus brings it back to the bottom. The wheel over a pull
+  request, or the whole log or diff of a run or config change, pages it as
+  `PgUp` `PgDn`. The wheel moves no focus and no selection.
 - A session has one grid. It is resized only by an act of the person
   (terminal focus, a split, a facts toggle, a window resize), debounced
   150 ms. No app event resizes a PTY. The GUI holds no PTY handle (I14).
@@ -798,9 +805,10 @@ lifts the budget until the lens closes.
 |-----|-------|------------------------|
 | Needs-you row | 2 | Line 1: mark · title (semibold) · unread dot · where · wait (a plain age: `2d`, no `≥` in a lens). Line 2, 12 px dim, under the title: reason · repo · profile (with more than one profile) |
 | Session row | 1 | mark · title · `▸ +n` when it has children · unread dot · where · age |
-| Title row | 1 | `▸` · title · `× n` · `12 sessions` · a count with its mark and its state word for each state present (`2 review · 3 moving · 13 quiet`; words, no legend needed) · `+2 in Needs you` when sessions of this title are listed in Needs you · where · age of the newest. **The title has the width** (F7): in a column where the cells with their words leave the title less than it needs (the drawn width of the widest title row of the page, at most 230 px; B16), the cells are short: `× 18` and a mark with its number (`2` `4` `12`); the words are the group head's and the lens head's (same marks), the hover text and the screen-reader label. A column that still leaves less than that loses the `+n in Needs you` cell (those sessions are in Needs you). A title longer than its room ends with `…`, never a cut glyph (the cut is made in the view-model; the label keeps the whole title). At 1920 (columns of 640) and 1440 (480) "Document the billing export" is whole. |
+| Title row | 1 | `▸` · title · `× n` · `12 sessions` · a count with its mark and its state word for each state present (`2 review · 3 moving · 13 quiet`; words, no legend needed) · `+2 in Needs you` when sessions of this title are listed in Needs you · where · age of the newest. **The title has the width** (F7): in a column where the cells with their words leave the title less than it needs (the drawn width of the widest title row of the page, at most 230 px; B16), cells drop in this order: the `+n in Needs you` cell (those sessions are in Needs you), then the counts quiet, moving, review (they stay in the group head, the hover text and the screen-reader label), and last `12 sessions` becomes `× 12`. Counts that are drawn keep their words (user decision, improvement round 2: counts are words, not bare marks). A title longer than its room ends with `…`, never a cut glyph (the cut is made in the view-model; the label keeps the whole title). At 1920 (columns of 640) and 1440 (480) "Document the billing export" is whole. |
 | Member row (under an open title row or parent row) | 1 | indent 16 · mark · title as given · branch (11 px mono, dim, cut with `…`) · unread dot · where · age |
 | Group head | 1 | `▾` name · session count · the five state counts with their marks (only counts above zero). The counts are of the whole group, with its sessions that are listed in Needs you. |
+| Folded group head | 1 | `▸` name · the same counts. `c` (or `h` on a session row) folds the group of the row: its rows go behind the head's count and the head is selected; `j` `k` `[` `]` stop on it; `c`, `l`, `Enter` or a click unfold it and select the group's first row. Kept for the run per grouping (by state; by repository and table). Needs you and the stale fold are no group: `c` does nothing there. |
 | Continued head | 1 | name · `continued`, dim (§9.1) |
 | Fold line | 1 | `▸` text; a check box when `Space` can mark it |
 

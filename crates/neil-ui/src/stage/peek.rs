@@ -604,7 +604,15 @@ fn changed(lists: Option<&Lists>, rows: usize) -> Option<PeekBlock<ChangedVm>> {
             .map(|c| (c.2.clone(), c.1.clone()))
             .collect(),
         files: (l.files.iter().take(rows))
-            .map(|f| (f.0.clone(), format!("+{}", f.1), format!("−{}", f.2)))
+            .map(|f| {
+                // No deletions: no `−0` cell (round 2), the additions say it.
+                let del = if f.2 == 0 {
+                    String::new()
+                } else {
+                    format!("−{}", f.2)
+                };
+                (f.0.clone(), format!("+{}", f.1), del)
+            })
             .collect(),
         foot: foot.join(" · "),
     }))
@@ -766,11 +774,19 @@ fn needs_peek(st: &UiState, ids: &[&SessionId], now: i64) -> PeekVm {
 /// never selected, so the list asks for it (a click on the head). `None`: no such head.
 pub fn head_peek(st: &UiState, lens: LensId, name: &str, now: i64) -> Option<PeekVm> {
     let b = lens::built(st, lens);
-    let at = (b.rows.iter()).position(|r| matches!(r, LensRow::Head { name: n } if n == name))?;
+    let at = (b.rows.iter()).position(|r| match r {
+        LensRow::Head { name: n } | LensRow::Folded { name: n, .. } => n == name,
+        _ => false,
+    })?;
+    // A folded group: its sessions are behind its count.
+    if let LensRow::Folded { ids, .. } = &b.rows[at] {
+        let ids: Vec<&SessionId> = ids.iter().collect();
+        return Some(set_peek(st, None, name.into(), &ids, now));
+    }
     let mut ids: Vec<&SessionId> = vec![];
     for r in &b.rows[at + 1..] {
         match r {
-            LensRow::Head { .. } => break,
+            LensRow::Head { .. } | LensRow::Folded { .. } => break,
             // The stale fold is in no group.
             LensRow::Fold { key, .. } if key == lens::STALE_FOLD => break,
             // The sessions of an open fold or title row follow it as rows.
@@ -899,6 +915,10 @@ pub fn peek_vm(
             LensRow::More { ids } => {
                 let title = lens::more_words(ids, st, now);
                 set_peek(st, Some(id.clone()), title, &all(ids), now)
+            }
+            // A folded group head (§12.4 `c`): the peek of its group.
+            LensRow::Folded { name, ids } => {
+                set_peek(st, Some(id.clone()), name.clone(), &all(ids), now)
             }
             LensRow::Title {
                 id: t,

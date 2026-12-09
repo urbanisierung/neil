@@ -34,8 +34,9 @@
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
 #   ONLY=stage-sizes scripts/ui-shots.sh # stage 360-370 (phase 16.8): 1024, 760, 1600, 760x600, zoom 200 %, light, 2,000 fleet, first-run card; ONLY=stage takes them too
+#   ONLY=stage-edge scripts/ui-shots.sh  # stage edge states (spec §17): 304-306, 309, 310, 371-374, 376-378 (NEIL_DEMO_QUEUE, _FLIP, _ALL_DOWN, _TOLD, _MISSED, _ALLOW); ONLY=stage takes them too
 #   ONLY=stage-compare scripts/ui-shots.sh # classic | stage composites (16.8) in docs/design/redesign/before-after/
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 12: 312 (the menu with its band); phase 13 panes: 320 (split), 324 (three panes at 1920x1080), visits 321-323, 325 (stacked at 1600); phase 14 other kinds: 326-329, 340-342 (PR, approve confirm, refused, run, config, two Neil items, run-locally confirm; ONLY=stage-other takes only these); phase 15.5 setup and safe mode on the stage: 352, 353; phase 15 lenses and triage: 343 (Workflows lens), 344 (cancel window; NEIL_DEMO_SEND_DELAY=30), 345 (Triage at 1920x1080). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 12: 312 (the menu with its band); phase 13 panes: 320 (split), 324 (three panes at 1920x1080), visits 321-323, 325 (stacked at 1600); phase 14 other kinds: 326-329, 340-342 (PR, approve confirm, refused, run, config, two Neil items, run-locally confirm; ONLY=stage-other takes only these); phase 15.5 setup and safe mode on the stage: 352, 353; phase 15 lenses and triage: 343 (Workflows lens), 344 (cancel window; NEIL_DEMO_SEND_DELAY=30), 345 (Triage at 1920x1080). phase 17 edge states (ONLY=stage-edge takes only these): 304 (all clear), 305 (answered elsewhere), 306 (not sent), 309 (filtered), 310 (stale), 371 (long question), 372 (only item skipped), 374, 376-378 (unknown screen, storage and untested items, Allow rules lens, away digest), 373 (an ended session: Ended ok…, next steps; NEIL_DEMO_QUEUE=ended)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -1081,6 +1082,96 @@ key shift+s; sleep 1.0
 shot 342-stage-run-locally-confirm # `Open a shell for … with the command pasted? Neil does not run it. The keyboard stays here.`
 stop
 start_x "$W" "$H"
+fi
+# --- stage edge states (spec §17 rows 1, 2, 4, 10, 11, 13, 14, 23, 24; demo data only; ONLY=stage-edge takes only these) ---
+# Small fleets from NEIL_DEMO_QUEUE=clear|one|filtered|long (no pull requests or runs in the queue).
+# NEIL_DEMO_FLIP_FILE=<flag file> NEIL_DEMO_FLIP=elsewhere|question: the head ask changes when the script
+# creates the file, so nothing is timed. NEIL_DEMO_ALL_DOWN=1: both sources fail (row 4).
+if [[ "$ONLY" == stage || "$ONLY" == stage-edge ]]; then
+FLIP="$TMP/flip"
+NEIL_DEMO_QUEUE=clear NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+shot 304-stage-all-clear          # row 1: `Clear`, "Nothing needs you.", what is moving now, start chips
+stop
+NEIL_DEMO_FLIP_FILE="$FLIP" NEIL_DEMO_FLIP=elsewhere NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+sleep 1.0                        # past the focus hold
+key y; sleep 0.8                 # a selection is drawn on the head ask
+: >"$FLIP"; sleep 2.0            # the session's own terminal answers it
+key Return; sleep 1.0            # Enter on the selection: nothing is sent
+shot 305-stage-answered-elsewhere # row 11: "Answered elsewhere. Nothing was sent from here."
+stop
+rm -f "$FLIP"
+NEIL_DEMO_FLIP_FILE="$FLIP" NEIL_DEMO_FLIP=question NEIL_DEMO_SEND_DELAY=30 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+sleep 1.0
+key y; sleep 0.8
+key Return; sleep 1.0            # the answer waits in the cancel window
+: >"$FLIP"; sleep 2.5            # the question on the screen changes meanwhile
+key Return; sleep 1.0            # Enter, "send now": the window finds another question and sends nothing
+shot 306-stage-not-sent          # row 13: "Not sent — the question on the screen changed…", selection cleared, no advance
+stop
+rm -f "$FLIP"
+NEIL_DEMO_QUEUE=filtered NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 3.0   # starts with the Work profile filter on
+park
+shot 309-stage-filtered           # row 2: `Filtered`, "Nothing in Work needs you.", the warn card for what Personal holds
+stop
+NEIL_DEMO_ALL_DOWN=1 NEIL_DEMO_QUEUE=clear NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 3.0
+park
+shot 310-stage-stale              # row 4: `Stale`, "Cannot check anything", the sources' reasons, answer keys off, `r`
+stop
+NEIL_DEMO_QUEUE=long NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+shot 371-stage-long-question      # §6.2: a long question cut at 3 lines, seven numbered options
+stop
+NEIL_DEMO_QUEUE=one NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+sleep 1.0
+key Down; sleep 0.5              # the only ask is marked skipped; the queue is ranked again at the next board read,
+key shift+p; sleep 0.8; key Down; key Down; key Down; key Return; sleep 1.5   # which a profile filter (Work) forces
+shot 372-stage-only-skipped       # row 10: "skipped once · nothing else waits, so it is here again", no `Down next` chip
+stop
+# 374-378 (backlog B30): the surfaces of improve r1b. NEIL_DEMO_QUEUE=unknown: a session whose screen Neil cannot
+# read. NEIL_DEMO_TOLD=1: storage.degraded and detect.untested_version arrive on the bus 2 s apart after start.
+# NEIL_DEMO_ALLOW=1: yes answers behind a suggested allow rule. NEIL_DEMO_MISSED=3: three notifications shown
+# while the window was away. 375: "mute notifications" by name in the menu; the Line has `notifications: muted`.
+NEIL_DEMO_QUEUE=unknown NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+shot 374-stage-unknown-screen     # an ask Neil could not read: its own words, no question text, no answer keys
+stop
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+key ctrl+shift+space; sleep 1.0; typ "mute notif"; key Down; key Return; sleep 1.0
+park
+shot 375-stage-notifications-muted # the Line chip `notifications: muted` (until restart)
+stop
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+key alt+s; sleep 1.2; key bracketright; key c; sleep 1.0; park
+shot 379-stage-lens-group-folded   # §12.4 `c`: the group head folded (▸, counts), selected; `c unfold` in the action row
+stop
+NEIL_DEMO_TOLD=1 NEIL_DEMO_QUEUE=clear NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 8.0
+park
+shot 376-stage-storage-untested   # two Neil items: data may not be saved (disk full) and an untested Claude version
+stop
+NEIL_DEMO_ALLOW=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+key ctrl+shift+space; sleep 1.0; typ "allow rules"; key Down; key Return; sleep 2.0
+shot 377-stage-allow-rules        # the Allow rules lens: the suggestion with its evidence (3 asks in 3 sessions over 2 days)
+stop
+NEIL_DEMO_MISSED=3 NEIL_DEMO_QUEUE=clear NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+sleep 4.0   # the demo reports the window away (2 s) and back
+park
+shot 378-stage-away-digest        # all clear with "3 notifications while you were away"
+stop
+# 373: NEIL_DEMO_QUEUE=ended: the process of a hosted session ended (the fake backend's own exit path). Its
+# row in the Sessions lens says "Ended ok after …" with the next steps (row 23). `Enter` on it shows the
+# pane with "This terminal ended …" (row 24); the backend drops the screen at exit, so that grid is empty.
+NEIL_DEMO_QUEUE=ended NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+key alt+s; sleep 1.5; park
+key slash; typ "release notes"; key Down; sleep 1.0
+shot 373-stage-terminal-ended     # row 23: "Ended ok after under a minute.", next steps f / a, nothing waits
+stop
 fi
 # --- stage phase 16.8: sizes, zoom, light, the big fleet, the first-run card (ONLY=stage-sizes, or stage) ---
 # The hosted ask on the queue head at each width class (§4.1), at 200 % zoom (§16: 10 presses of

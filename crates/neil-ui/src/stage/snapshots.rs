@@ -11,6 +11,11 @@
 //! - [`Snaps`]: what the panes draw. The window writes it only when a snapshot changed
 //!   (PLAN rule 5), so a pane out of the focus costs no read per render.
 //!
+//! The wheel over a snapshot scrolls it into its scrollback (§4.3; `panes::wheel_snap`):
+//! the pane keeps the offset ([`back_of`]), the window reads the snapshot at it at once,
+//! and while it is scrolled back new output does not read it again, so the lines the
+//! person scrolled to stay where they are. The pane in focus is always at the bottom.
+//!
 //! A snapshot is read-only: it takes no keys, a click gives it no terminal focus (I11)
 //! and nothing here sizes a grid (I14).
 use crate::{TermSnap, UiState};
@@ -72,6 +77,18 @@ pub fn background_sessions(st: &UiState) -> Vec<SessionId> {
     out
 }
 
+/// Lines the snapshot of `id` is scrolled back ([`super::Pane::snap_back`]): that of the
+/// first pane out of the focus that shows it, 0 when none is scrolled.
+pub fn back_of(st: &UiState, id: &SessionId) -> usize {
+    let vm = &st.stage_vm;
+    let focus = vm.focus.min(vm.panes.len().saturating_sub(1));
+    (vm.panes.iter().enumerate())
+        .filter(|(i, p)| *i != focus && matches!(&p.object, ObjectRef::Session(s) if s == id))
+        .map(|(_, p)| p.snap_back())
+        .next()
+        .unwrap_or(0)
+}
+
 /// What one pass of the loop does for the snapshots.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Pass {
@@ -90,24 +107,34 @@ pub struct Pass {
 /// - never sooner than [`EVERY_MS`] after the last read of that session.
 ///
 /// A session that left the set (its pane closed, or got the focus) is forgotten, so it is
-/// read at once when it comes back.
+/// read at once when it comes back. A snapshot scrolled back ([`back_of`]) is read at once
+/// when its offset changed, and not again while it stays there: output does not move it.
 #[derive(Debug, Default)]
 pub struct SnapPace {
-    /// The generation at the last read of a session and when that read started.
-    read: BTreeMap<SessionId, (Gen, u64)>,
+    /// The generation at the last read of a session, when that read started, and the
+    /// offset it was read at.
+    read: BTreeMap<SessionId, (Gen, u64, usize)>,
 }
 
 impl SnapPace {
     /// One pass. `want`: the sessions of [`background_sessions`], each with its
     /// generation now. `now_ms`: a clock that never goes back.
     pub fn pass(&mut self, want: &[(SessionId, Gen)], now_ms: u64) -> Pass {
+        let want: Vec<_> = (want.iter()).map(|(id, g)| (id.clone(), *g, 0)).collect();
+        self.pass_at(&want, now_ms)
+    }
+
+    /// [`Self::pass`] with the offset of each snapshot ([`back_of`]).
+    pub fn pass_at(&mut self, want: &[(SessionId, Gen, usize)], now_ms: u64) -> Pass {
         self.read.retain(|id, _| want.iter().any(|w| &w.0 == id));
         let mut out = Pass::default();
-        for (id, g) in want {
+        for (id, g, back) in want {
             let due = match self.read.get(id) {
                 None => true,
-                Some((was, _)) if !was.moved(*g) => false,
-                Some((_, at)) => {
+                Some((_, _, was)) if was != back => true,
+                Some(_) if *back > 0 => false,
+                Some((was, _, _)) if !was.moved(*g) => false,
+                Some((_, at, _)) => {
                     let next = at + EVERY_MS;
                     // No engine to ask: nothing says the screen changed, so the loop is
                     // not woken for it; a pass that comes anyway reads it.
@@ -118,7 +145,7 @@ impl SnapPace {
                 }
             };
             if due {
-                self.read.insert(id.clone(), (*g, now_ms));
+                self.read.insert(id.clone(), (*g, now_ms, *back));
                 out.read.push(id.clone());
             }
         }
@@ -353,6 +380,28 @@ mod tests {
         assert_eq!(p.pass(&none, 0).read, std::slice::from_ref(&a));
         assert_eq!(p.pass(&none, 999), Pass::default(), "no wake-up");
         assert_eq!(p.pass(&none, 1000).read, std::slice::from_ref(&a));
+    }
+
+    /// B19: a snapshot the wheel moved is read at once at its new offset; while it is
+    /// scrolled back, output does not read it again (the lines stay); back at the bottom
+    /// the pace of §8 holds again.
+    #[test]
+    fn a_scrolled_snapshot_is_read_on_a_wheel_and_not_on_output() {
+        let mut p = SnapPace::default();
+        let a = id("a");
+        let at = |g: u64, back: usize| vec![(a.clone(), Gen::Known(g), back)];
+        assert_eq!(p.pass_at(&at(1, 0), 0).read, std::slice::from_ref(&a));
+        // The wheel: at once, within the second.
+        assert_eq!(p.pass_at(&at(1, 12), 10).read, std::slice::from_ref(&a));
+        assert_eq!(p.pass_at(&at(1, 15), 20).read, std::slice::from_ref(&a));
+        // Output while scrolled back: no read, no wake-up.
+        for t in [30, 2000, 60_000] {
+            assert_eq!(p.pass_at(&at(t, 15), t), Pass::default(), "{t}");
+        }
+        // Back at the bottom: read at once, then once a second on output.
+        assert_eq!(p.pass_at(&at(7, 0), 60_010).read, std::slice::from_ref(&a));
+        let r = p.pass_at(&at(8, 0), 60_500);
+        assert_eq!((r.read.len(), r.due_ms), (0, Some(61_010)));
     }
 
     /// PLAN rule 5: the store changes only when a snapshot changed.

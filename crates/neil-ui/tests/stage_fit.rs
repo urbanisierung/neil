@@ -481,7 +481,7 @@ fn the_drop_order_is_the_one_of_section_5() {
     assert_eq!(
         Drop::ORDER,
         [
-            NextRepo, NextExtra, Profiles, CountWords, Usage7d, Fleet, Next, Usage, BoxedKinds
+            NextRepo, NextExtra, Profiles, Usage7d, Fleet, Next, Usage, BoxedKinds, CountWords
         ]
     );
 }

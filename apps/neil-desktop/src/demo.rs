@@ -219,6 +219,89 @@ fn none() -> Value {
     jv(stringify!({}))
 }
 
+/// A second, different y/n question: what the head ask shows after `NEIL_DEMO_FLIP=question`.
+const PROMPT_YN_OTHER: &str = "\x1b[2J\x1b[H\x1b[1m● Bash\x1b[0m pnpm test settings -u\r\n\
+  \x1b[32m✓ 2 snapshots written\x1b[0m\r\n\r\n\
+Stage the 2 rewritten snapshot files for the commit? (y/n) ";
+
+/// A numbered ask with a long question and seven options (`NEIL_DEMO_QUEUE=long`, stage-spec
+/// §6.2, §17 row 14). The question is one line of the screen, as the extractor reads it.
+const PROMPT_LONG: &str = "Which approach should the dark theme take for every chart on the settings and billing pages?\r\n\r\n\
+\x1b[36m❯ 1. Reuse the light palette on a dark surface behind each chart\x1b[0m\r\n\
+  2. Dedicated chart palette, 8 hues, tuned for the dark surface\r\n\
+  3. Derive every hue from the theme accent with a lightness ramp\r\n\
+  4. Two palettes: 8 hues for dark and 4 for high contrast\r\n\
+  5. Keep the light palette and lower its opacity on dark\r\n\
+  6. Let each chart choose its own colours from the tokens\r\n\
+  7. Postpone it and open a follow-up issue for the colours\r\n";
+
+/// Fleets of the stage edge-state shots, `NEIL_DEMO_QUEUE=clear|one|filtered|long`: nothing
+/// waits (and no pull requests or runs: the hub is not seeded), one lone ask, one Work session that only works plus an
+/// ask that only the Personal profile has (the window starts with the Work profile filter on), one lone ask with a long question.
+const fn working(
+    key: &'static str,
+    profile: &'static str,
+    title: &'static str,
+    screen: &'static str,
+) -> Seed {
+    Seed {
+        key,
+        profile,
+        cloud: None,
+        parent: None,
+        repo: if matches!(profile.as_bytes(), b"personal") {
+            "acme/web"
+        } else {
+            "acme/api"
+        },
+        title,
+        unread: 0,
+        pr: None,
+        kind: Kind::Live(screen),
+    }
+}
+const QUEUE_CLEAR: &[Seed] = &[
+    working("page", "work", "Paginate list endpoints", WORKING),
+    working("auth-tests", "work", "Add token expiry tests", WORKING_HOT),
+];
+const QUEUE_ONE: &[Seed] = &[
+    working("page", "work", "Paginate list endpoints", WORKING),
+    working("dark", "work", "Dark mode for settings", PROMPT_YN),
+];
+const QUEUE_FILTERED: &[Seed] = &[
+    working("auth-tests", "work", "Add token expiry tests", WORKING_HOT),
+    working("dark", "personal", "Dark mode for settings", PROMPT_YN),
+];
+const QUEUE_ENDED: &[Seed] = &[
+    working("page", "work", "Paginate list endpoints", WORKING),
+    working("notes", "work", "Update the release notes", AFTER_YES),
+];
+/// A session whose screen Neil cannot read (`NEIL_DEMO_QUEUE=unknown`).
+const QUEUE_UNKNOWN: &[Seed] = &[
+    working("page", "work", "Paginate list endpoints", WORKING),
+    Seed {
+        key: "unk",
+        profile: "work",
+        cloud: None,
+        parent: None,
+        repo: "acme/api",
+        title: "Migrate the billing tables",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "unknown_screen",
+            light: Light::Red,
+            status: SessionStatus::Running,
+            age: 900,
+            events: &[],
+        },
+    },
+];
+const QUEUE_LONG: &[Seed] = &[
+    working("page", "work", "Paginate list endpoints", WORKING),
+    working("dark", "work", "Dark mode for settings", PROMPT_LONG),
+];
+
 const SEEDS: &[Seed] = &[
     Seed {
         key: "auth",
@@ -1830,8 +1913,22 @@ pub async fn run() -> Result<ExitCode> {
     // `NEIL_DEMO_SETUP=plan|missing|empty|safe|nogh|partial|broken`: the onboarding screens on fixtures (no
     // detection, nothing outside the demo dir is read or written), on an empty fleet.
     let setup_kind = std::env::var("NEIL_DEMO_SETUP").ok();
+    // `NEIL_DEMO_QUEUE=clear|one|filtered|long|ended|unknown` (stage edge-state shots, §17 rows 1, 2, 4, 10, 14):
+    // a small fleet with nothing waiting / one ask / an ask in the Personal profile only / one
+    // ask with a long question. No pull requests or runs (the hub is not seeded).
+    let queue_kind = std::env::var("NEIL_DEMO_QUEUE").ok();
     let seeds: &[Seed] = if setup_kind.is_some() {
         &[]
+    } else if let Some(q) = queue_kind.as_deref() {
+        match q {
+            "clear" => QUEUE_CLEAR,
+            "one" => QUEUE_ONE,
+            "filtered" => QUEUE_FILTERED,
+            "long" => QUEUE_LONG,
+            "ended" => QUEUE_ENDED,
+            "unknown" => QUEUE_UNKNOWN,
+            other => anyhow::bail!("NEIL_DEMO_QUEUE: unknown fleet {other:?}"),
+        }
     } else if std::env::var_os("NEIL_DEMO_CLOUDAPI").is_some() {
         API_SEEDS
     } else {
@@ -2351,6 +2448,13 @@ pub async fn run() -> Result<ExitCode> {
             .await;
     }
     w.orchestrator.tick().await; // probe the first screens now: prompts become "needs you"
+    // `NEIL_DEMO_QUEUE=ended` (stage shot 373, §17 rows 23 and 24): the process of "Update the
+    // release notes" ends (code 0) after it printed its last screen.
+    if queue_kind.as_deref() == Some("ended")
+        && let Some(id) = ids.get("notes")
+    {
+        let _ = fake.exit(id, 0);
+    }
     // The "Dark mode" prompt has been open for a while: the inbox shows different waits.
     if let Some(id) = ids.get("dark") {
         let _ = w.db.append_event(
@@ -2387,7 +2491,7 @@ pub async fn run() -> Result<ExitCode> {
     }
 
     // The setup screens are on an empty fleet: no pull requests or runs in the queue either.
-    if setup_kind.is_none() {
+    if setup_kind.is_none() && queue_kind.is_none() {
         seed_hub(&w.db, &ids, now)?;
     }
     seed_artifacts(&w.db, &ids, now, &dir)?;
@@ -2426,11 +2530,18 @@ pub async fn run() -> Result<ExitCode> {
     // `NEIL_DEMO_CLOUD_DOWN=1` (stage shots of §17 rows 5 and 6): its last good read was 6
     // minutes ago and it reads nothing more; GitHub is not touched.
     let cloud_down = std::env::var_os("NEIL_DEMO_CLOUD_DOWN").is_some();
+    // `NEIL_DEMO_ALL_DOWN=1` (stage shot 310, §17 row 4): both sources fail with a reason; the
+    // cloud's last good read is 6 minutes old and GitHub never answered.
+    let all_down = std::env::var_os("NEIL_DEMO_ALL_DOWN").is_some();
     tokio::spawn(async move {
         let start = time::OffsetDateTime::now_utc().unix_timestamp();
         loop {
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
-            if cloud_down {
+            if all_down {
+                neil_core::sync_status::ok("cloud", start - 375);
+                neil_core::sync_status::failed("cloud", now, "claude.ai did not answer");
+                neil_core::sync_status::failed("github", now, "api.github.com is unreachable");
+            } else if cloud_down {
                 neil_core::sync_status::ok("cloud", start - 375);
             } else {
                 neil_core::sync_status::ok("cloud", now);
@@ -2503,6 +2614,85 @@ pub async fn run() -> Result<ExitCode> {
             orch.tick().await;
         });
     }
+    // Stage shots 374-378 (demo data only). `NEIL_DEMO_TOLD=1`: 2 s after the start the bus
+    // carries `storage.degraded` and `detect.untested_version` (two Neil items).
+    // `NEIL_DEMO_MISSED=<n>`: the window is "away" for 2 s and n notifications were shown (the all-clear digest).
+    // `NEIL_DEMO_ALLOW=1`: yes answers to the same Bash command in 3 sessions on 2 days, so the
+    // Allow rules lens has a suggestion.
+    if std::env::var_os("NEIL_DEMO_TOLD").is_some() {
+        let bus = w.bus.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            for (kind, data) in [
+                ("storage.degraded", json!({"reason": "full"})),
+                ("detect.untested_version", json!({"version": "2.1.400"})),
+            ] {
+                bus.publish(neil_core::event::Event {
+                    id: 0,
+                    session_id: SessionId::new(),
+                    ts: time::OffsetDateTime::now_utc(),
+                    kind: kind.into(),
+                    data,
+                });
+                // The window loop takes one bus event per wake-up.
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+        });
+    }
+    // The window cannot lose its focus under the screenshot display (no window manager), so the
+    // demo reports the absence itself: away for 2 s, then back.
+    if let Some(n) = std::env::var("NEIL_DEMO_MISSED")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+    {
+        tokio::spawn(async move {
+            let nap = |s| tokio::time::sleep(std::time::Duration::from_secs(s));
+            nap(2).await;
+            neil_core::notify_rt::set_focused(false);
+            (0..n).for_each(|_| neil_core::notify_rt::note_missed());
+            neil_core::activity::data_changed();
+            nap(2).await;
+            neil_core::notify_rt::set_focused(true);
+            neil_core::activity::data_changed();
+        });
+    }
+    if std::env::var_os("NEIL_DEMO_ALLOW").is_some() {
+        let ask = json!({"cwd": "/home/demo/acme-api", "command": "git status"});
+        for (k, ago) in [("auth", 90_000), ("auth-tests", 5_000), ("page", 4_000)] {
+            if let Some(id) = ids.get(k) {
+                let data = json!({"via": "Local", "allow_ask": ask});
+                let ev = NewEvent {
+                    session_id: id.clone(),
+                    kind: "user.answered".into(),
+                    data,
+                };
+                let _ = w.db.append_event(&ev, now - ago);
+            }
+        }
+    }
+    // `NEIL_DEMO_FLIP_FILE=<path>` + `NEIL_DEMO_FLIP=elsewhere|question` (stage shots 305, 306):
+    // when that file exists, "Dark mode for settings" (the queue head) is answered in its own
+    // terminal (`elsewhere`: the ask is gone) or asks another y/n question (`question`). The
+    // shot script creates the file at the moment it needs; nothing here is timed.
+    if let (Some(file), Some(kind), Some(id)) = (
+        std::env::var_os("NEIL_DEMO_FLIP_FILE").map(std::path::PathBuf::from),
+        std::env::var("NEIL_DEMO_FLIP").ok(),
+        ids.get("dark").cloned(),
+    ) {
+        let (fake, orch) = (fake.clone(), w.orchestrator.clone());
+        tokio::spawn(async move {
+            while !file.exists() {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            let screen = if kind == "question" {
+                PROMPT_YN_OTHER.to_string()
+            } else {
+                format!("\x1b[2J\x1b[H{AFTER_YES}")
+            };
+            let _ = fake.push_output(&id, screen.as_bytes());
+            orch.tick().await;
+        });
+    }
     // `NEIL_DEMO_HANDOFFS=1` (stage shots of an opened item that came back, §7.4): the window's
     // first state has two hand-offs of the past: "Rotate auth tokens" was opened 10 min ago and
     // still waits (it is back in the queue, with its head note), "Dark mode" was opened 100 s ago
@@ -2557,6 +2747,20 @@ pub async fn run() -> Result<ExitCode> {
                 });
             },
         ) as Arc<neil_ui::gui::StageSeedFn>),
+    };
+    // `NEIL_DEMO_QUEUE=filtered`: the window's first state has the Work profile filter on (the
+    // stage's own state, seeded like the app's prefs), so the Personal ask is hidden by it.
+    let stage_seed = if queue_kind.as_deref() == Some("filtered") {
+        Some(
+            Arc::new(move |s: &mut neil_ui::stage::queue::StageData, now: i64| {
+                if let Some(f) = stage_seed.as_ref() {
+                    f(s, now);
+                }
+                s.profile = Some("work".into());
+            }) as Arc<neil_ui::gui::StageSeedFn>,
+        )
+    } else {
+        stage_seed
     };
     let anu_file = dir.join("anu.toml");
     std::fs::write(&anu_file, ANU_TOML)?;

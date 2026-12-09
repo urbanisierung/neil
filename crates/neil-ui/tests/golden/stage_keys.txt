@@ -129,6 +129,7 @@ artifacts | artifacts | GoLens | Harmless | - |
 what_can_i_do | what can I do | Help | Harmless | - | 
 answer_here_only | only what I can answer here | FiltersOff | Harmless | - | 
 allow_rules | allow rules | GoLens | Harmless | - | 
+notify_mute | mute notifications | FiltersOff | Harmless | - | 
 ## menu map
 GO: alt+g lens_queue · alt+s lens_sessions · alt+r lens_prs · alt+o lens_workflows · alt+f lens_feed · alt+l lens_ledger · alt+d lens_diary · ctrl+, settings
 PANES: alt+v split_right · alt+c close_pane · alt+b facts_column · tab next_pane

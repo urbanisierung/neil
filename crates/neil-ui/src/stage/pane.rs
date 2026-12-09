@@ -233,6 +233,79 @@ fn yield_blocks(blocks: &mut Vec<Placed>, body: f32) -> Vec<&'static str> {
     behind
 }
 
+/// The short pane stacked (B18): `room` px for the blocks of one column. The card and the
+/// reason stay; the terminal block keeps the last lines that fit, or goes whole
+/// (`terminal lines`); Activity keeps the rows that fit, at least one. What yielded is
+/// named in `behind`.
+fn yield_short(blocks: &mut Vec<Placed>, room: f32, behind: &mut Vec<&'static str>) {
+    let fixed: f32 = (blocks.iter())
+        .filter(|b| !matches!(b.block, Block::Terminal(_) | Block::Activity(_)))
+        .map(|b| block_px(&b.block))
+        .sum();
+    let mut left = room - fixed;
+    // Activity first: its rows are the facts of a watched ask.
+    for b in blocks.iter_mut() {
+        let whole = block_px(&b.block);
+        if let Block::Activity(a) = &mut b.block {
+            let own = whole - 24.0 * a.rows.len() as f32;
+            let fit = (((left - own) / 24.0).floor().max(1.0)) as usize;
+            let kept = fit.min(a.rows.len());
+            if kept < a.rows.len() {
+                a.rows.truncate(kept);
+                behind.push("activity");
+            }
+            left -= own + 24.0 * kept as f32;
+        }
+    }
+    blocks.retain_mut(|b| {
+        let Block::Terminal(l) = &mut b.block else {
+            return true;
+        };
+        let fit = ((left - TERM_CHROME_PX) / TERM_LINE_PX).floor().max(0.0) as usize;
+        if fit >= l.len() {
+            return true;
+        }
+        behind.push("terminal lines");
+        if fit == 0 {
+            return false;
+        }
+        l.drain(..l.len() - fit);
+        true
+    });
+}
+
+#[test]
+fn the_stacked_short_pane_yields_terminal_lines_whole() {
+    let lines = |n: usize| (0..n).map(|i| format!("line {i}")).collect::<Vec<_>>();
+    let placed = |block| Placed {
+        col: Col::Main,
+        block,
+    };
+    let card = Block::Recap(lines(4));
+    let card_px = block_px(&card);
+    // Room for the card and two lines: the last two stay.
+    let mut b = vec![placed(Block::Terminal(lines(3))), placed(card.clone())];
+    let mut behind = Vec::new();
+    yield_short(
+        &mut b,
+        card_px + TERM_CHROME_PX + 2.0 * TERM_LINE_PX,
+        &mut behind,
+    );
+    assert_eq!(behind, ["terminal lines"]);
+    assert!(matches!(&b[0].block, Block::Terminal(l) if l == &lines(3)[1..]));
+    // No room for a line: the block goes whole; the card stays.
+    let mut b = vec![placed(Block::Terminal(lines(3))), placed(card.clone())];
+    let mut behind = Vec::new();
+    yield_short(&mut b, card_px + TERM_CHROME_PX, &mut behind);
+    assert_eq!(behind, ["terminal lines"]);
+    assert!(b.len() == 1 && matches!(b[0].block, Block::Recap(_)));
+    // Room enough: nothing yields.
+    let mut b = vec![placed(Block::Terminal(lines(3))), placed(card)];
+    let mut behind = Vec::new();
+    yield_short(&mut b, 1000.0, &mut behind);
+    assert!(behind.is_empty() && b.len() == 2);
+}
+
 /// Terminal lines of a one-column hosted pane (§4.4: at least 5; the card is first and keeps
 /// its room): what `body` leaves under the card, 5 to 12.
 fn compact_lines(body: f32, card: Option<&Block>) -> usize {
@@ -854,6 +927,17 @@ pub struct LiveTerm {
     pub history: Option<Vec<String>>,
     /// The last lines of the screen, drawn until the window has read the grid.
     pub lines: Vec<String>,
+    /// A snapshot the wheel scrolled back (§4.3, §8): `scrolled · 12 lines up`.
+    pub scrolled: Option<String>,
+}
+
+/// The words over a snapshot scrolled `back` lines into its scrollback.
+pub fn scrolled_words(back: usize) -> Option<String> {
+    match back {
+        0 => None,
+        1 => Some("scrolled · 1 line up".into()),
+        n => Some(format!("scrolled · {n} lines up")),
+    }
 }
 
 /// §8.1: the words over a terminal that ended.
@@ -981,6 +1065,7 @@ fn live_term(
         ended: ended.then(|| TERMINAL_ENDED.to_string()),
         history,
         lines,
+        scrolled: None,
     }
 }
 
@@ -1216,6 +1301,9 @@ fn decision_card(
         status_keys,
     })
 }
+
+/// The one line of a pane out of the focus whose screen has nothing on it (B17, B22).
+pub const EMPTY_SCREEN: &str = "No lines on its screen to show here.";
 
 /// The last `n` lines of the session's screen that hold something to read, redacted.
 fn terminal_lines(id: &SessionId, n: usize, red: &Redactor, ctx: &ReduceCtx) -> Vec<String> {
@@ -1825,11 +1913,18 @@ fn pane_vm_of(
         // `t`, and a terminal that has the keyboard: the terminal itself (§8.1).
         let focused = matches!(&st.mode, crate::Mode::Terminal { id: f } if f == id);
         let live = hosted && (p.term || (focused && !background));
-        let term = if live && background {
+        // B17/B22: a pane out of the focus with no line to show (an empty screen, or a
+        // terminal this process cannot read, so no snapshot ever comes) would be an empty
+        // box: it says so in one line and the Facts take the room.
+        let blank = background && live && term_lines.is_empty();
+        let term = if blank {
+            Some(Block::Terminal(vec![EMPTY_SCREEN.to_string()]))
+        } else if live && background {
             // §8: only the terminal of the pane in focus is live; this is its snapshot.
             let mut t = live_term(st, id, v, term_lines);
             t.focused = false;
             t.tabs.iter_mut().for_each(|tab| tab.chord = None);
+            t.scrolled = scrolled_words(p.snap_back());
             Some(Block::Snapshot(t))
         } else if live {
             Some(Block::Live(live_term(st, id, v, term_lines)))
@@ -1859,6 +1954,11 @@ fn pane_vm_of(
             // The terminal has the room of the pane; the card stays over it.
             put(Col::Main, card);
             put(Col::Main, term);
+            if blank {
+                // The room of the lines: every fact row on one page.
+                let all = fact_rows.len().max(1);
+                put(Col::Main, facts_block(fact_rows.clone(), !hosted, 0, all));
+            }
         } else if live {
             put(side, card);
             put(Col::Main, term);
@@ -2036,6 +2136,23 @@ fn pane_vm_of(
                 _ => false,
             }
         });
+    }
+    // B18: stacked, the blocks are one column over 340 px. What does not fit yields whole
+    // from the end (the card stays): the terminal lines go to what is left, or all of
+    // them, and Activity keeps the rows that fit. The hint names what went.
+    if inset && short {
+        let h = visit
+            .as_ref()
+            .map_or(super::visit::SHORT_STACKED_PX, |v| v.height_px as f32);
+        let note = visit.as_ref().is_some_and(|v| v.note.is_some());
+        let room = h
+            - super::visit::SHORT_CHROME_PX
+            - if note {
+                super::visit::SHORT_NOTE_PX
+            } else {
+                0.0
+            };
+        yield_short(&mut blocks, room, &mut behind);
     }
     Some(PaneVm {
         object: p.object.clone(),

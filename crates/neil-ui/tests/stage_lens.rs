@@ -2667,7 +2667,7 @@ fn listed(rows: &[LensRow], what: &str) -> BTreeSet<SessionId> {
                 }
                 continue;
             }
-            LensRow::More { ids } => (ids, false),
+            LensRow::More { ids } | LensRow::Folded { ids, .. } => (ids, false),
             LensRow::Object(ObjectRef::Session(_))
             | LensRow::NeedsYou(_)
             | LensRow::Member { .. }
@@ -2768,6 +2768,10 @@ fn every_session_is_on_one_line_or_behind_one_count() {
                 7 => drop(h.press("j j j l")),
                 8 => drop(h.press("end k h")),
                 _ => drop(h.press("pagedown l pageup")),
+            }
+            // `c` folds the group of the row, or unfolds a folded head (§12.4).
+            if step % 4 == 3 {
+                h.press("c");
             }
             assert_eq!(
                 h.object(),
@@ -4191,8 +4195,8 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
     assert_eq!(
         changed.files,
         [
-            ("src/router/read.rs", "+148", "−0"),
-            ("src/router/write.rs", "+131", "−0"),
+            ("src/router/read.rs", "+148", ""),
+            ("src/router/write.rs", "+131", ""),
             ("src/router/mod.rs", "+14", "−286")
         ]
         .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
@@ -6233,13 +6237,15 @@ fn a_title_row_gives_its_title_the_width() {
         .collect();
     assert_eq!(words, ["2 review", "4 moving", "12 quiet"]);
     let need = "Document the billing export";
-    // The drop order: (column, total short, review, moving, quiet dropped).
-    for (col_w, short, review, moving, quiet) in [
-        (860, false, false, false, false),
-        (700, true, false, false, true),
-        (640, true, false, true, true),
-        (560, true, true, true, true),
-        (480, true, true, true, true),
+    // The drop order (round 2, counts are words): `+n in Needs you`, quiet, moving,
+    // review, and the short total last. (column, above, short, review, moving, quiet).
+    for (col_w, above, short, review, moving, quiet) in [
+        (860, false, false, false, false, false),
+        (700, true, false, false, false, false),
+        (640, true, false, false, false, true),
+        (560, true, false, false, true, true),
+        (480, true, false, true, true, true),
+        (420, true, true, true, true, true),
     ] {
         let mut p = page(long);
         lens::title_cells(&mut p, col_w);
@@ -6254,7 +6260,10 @@ fn a_title_row_gives_its_title_the_width() {
             (short, review, moving, quiet),
             "{col_w}"
         );
-        assert!(!r.no_cells.above, "{col_w}: asks and stuck stay");
+        assert_eq!(
+            r.no_cells.above, above,
+            "{col_w}: `+n in Needs you` goes first"
+        );
         let room = lens::title_room(col_w, &r.no_cells);
         assert_eq!(
             ellipsize(need, room as f32, 12.0, true),
@@ -6305,7 +6314,9 @@ fn short_titles_keep_their_cells() {
     let mut p = page("Fix the CSV import");
     p[0].push(page("Document the billing export for the finance team")[0][0].clone());
     lens::title_cells(&mut p, 700);
-    assert!(p[0][0].no_cells.short && p[0][0].no_cells == p[0][1].no_cells);
+    // Round 2: `+n in Needs you` goes first; the total keeps its words.
+    let no = p[0][0].no_cells;
+    assert!(no.above && !no.short && no == p[0][1].no_cells);
 }
 
 /// §4.3, §9.3: the action row drops a chip only when it does not fit. The estimate is
@@ -6391,4 +6402,354 @@ fn u_filters_the_unread_sessions() {
     assert_eq!(text(&h), "unread");
     h.press("u");
     assert_eq!(text(&h), "");
+}
+
+/// A fleet for the group fold (§12.4 `c`): Needs you (one ask of api), the group api with
+/// a title of three, five plain rows and a seen fold, and the group web.
+fn fold_fleet() -> H {
+    use Is::*;
+    let mut of = vec![
+        ("acme/api", "Add the CSV import (12)", Moving),
+        ("acme/api", "Add the CSV import (7)", Moving),
+        ("acme/api", "Add the CSV import (3)", Quiet),
+        ("acme/api", "Asks", AskHere),
+        ("acme/api", "Seen one", Seen),
+        ("acme/web", "Web one", Moving),
+        ("acme/web", "Web two", Review),
+        ("acme/web", "Web three", Quiet),
+    ];
+    of.extend((0..5).map(|n| {
+        (
+            "acme/api",
+            ["Zed a", "Zed b", "Zed c", "Zed d", "Zed e"][n],
+            Moving,
+        )
+    }));
+    let mut h = H::new(fleet(&of));
+    h.press("alt+s");
+    h
+}
+
+/// The folded head `name` and its sessions, if the group is folded.
+fn folded(h: &H, name: &str) -> Option<Vec<SessionId>> {
+    h.rows(S).into_iter().find_map(|r| match r {
+        LensRow::Folded { name: n, ids } if n == name => Some(ids),
+        _ => None,
+    })
+}
+
+/// The first row that can be selected after the head of group `name`.
+fn first_of_group(h: &H, name: &str) -> Option<RowId> {
+    let rows = h.rows(S);
+    let at = (rows.iter()).position(|r| matches!(r, LensRow::Head { name: n } if n == name))?;
+    rows[at + 1..].iter().find_map(LensRow::id)
+}
+
+/// §12.4 `c` "collapse the group" (§9.3 "Rows", group head): `c` on any row of a group
+/// folds it; the head stays, with `▸` and its counts, takes the sessions behind its count
+/// and is selected. `c`, `l`, `Enter` and a click on the folded head unfold it, and the
+/// selection goes to the first row of the group. Needs you is part 1, no group: `c` there
+/// does nothing.
+#[test]
+fn c_folds_the_group_of_the_row_and_unfolds_it() {
+    let mut h = fold_fleet();
+    let group = RowId::Group("acme/api".into());
+    // Needs you: nothing folds.
+    let before = h.rows(S);
+    let sel = h.selected(S);
+    assert!(matches!(sel, Some(RowId::Object(_))));
+    assert!(h.press("c").is_empty());
+    assert_eq!(h.rows(S), before, "Needs you stays open");
+    assert_eq!(h.selected(S), sel);
+
+    // A row of api: the group folds; its sessions are behind the head's count.
+    h.press("]");
+    let first = first_of_group(&h, "acme/api");
+    assert_eq!(h.selected(S), first);
+    h.press("j");
+    assert!(h.press("c").is_empty(), "nothing leaves Neil");
+    let ids: BTreeSet<SessionId> = folded(&h, "acme/api")
+        .expect("folded")
+        .into_iter()
+        .collect();
+    assert_eq!(ids.len(), 9, "all of api but the ask in Needs you: {ids:?}");
+    assert_eq!(h.selected(S), Some(group.clone()));
+    let rows = h.rows(S);
+    let at = rows
+        .iter()
+        .position(|r| r.id().as_ref() == Some(&group))
+        .unwrap();
+    assert!(
+        matches!(&rows[at + 1], LensRow::Head { name } if name == "acme/web"),
+        "no row of api follows its head: {:?}",
+        rows[at + 1]
+    );
+    assert_eq!(lens::lines(&rows)[at], 1 | LENS_HEAD);
+
+    // The head as drawn: `▸`, the count of the whole group, its state counts, selected.
+    let page = h.page(S, false);
+    let head = page
+        .iter()
+        .find(|r| r.id.as_ref() == Some(&group))
+        .expect("drawn");
+    assert_eq!(head.kind, RowKind::Head);
+    assert_eq!(head.title, "acme/api");
+    assert_eq!(
+        (head.open, head.expanded, head.selected),
+        (false, Some(false), true)
+    );
+    assert_eq!(head.count, "10");
+    assert!(!head.states.is_empty());
+    assert!(
+        lens::row_aria(head).contains("10 sessions"),
+        "{}",
+        lens::row_aria(head)
+    );
+    // The action row: `Enter` shows its sessions, `c` unfolds.
+    let acts = h.vm(S, false).actions;
+    let has = |keys: &[&str], label: &str| acts.iter().any(|a| a.keys == keys && a.label == label);
+    assert!(has(&["c"], "unfold"), "{acts:?}");
+    assert!(has(&["enter"], "show its 9"), "{acts:?}");
+
+    // `j` `k` stop on the folded head; `]` and `[` too.
+    h.press("k");
+    assert_ne!(h.selected(S), Some(group.clone()));
+    h.press("j");
+    assert_eq!(h.selected(S), Some(group.clone()));
+    h.press("j");
+    assert_eq!(h.selected(S), first_of_group(&h, "acme/web"));
+    h.press("[");
+    assert_eq!(
+        h.selected(S),
+        Some(group.clone()),
+        "`[` stops on a folded head"
+    );
+    h.press("home ]");
+    assert_eq!(
+        h.selected(S),
+        Some(group.clone()),
+        "`]` stops on a folded head"
+    );
+    // Space, `a` and the queue-order keys do nothing on a head.
+    for k in ["space", "a", "shift+down", "t"] {
+        assert!(h.press(k).is_empty(), "{k}");
+        assert!(lens::marked(h.st(), S).is_empty(), "{k}");
+        assert!(
+            h.st().stage_vm.pane().unwrap().input.confirm.is_none(),
+            "{k}"
+        );
+    }
+
+    // `c` unfolds, the selection is the first row of the group.
+    h.press("c");
+    assert_eq!(folded(&h, "acme/api"), None);
+    assert_eq!(h.selected(S), first);
+    // `l`, `Enter`, a click on the head unfold it too.
+    for how in ["l", "enter", "click"] {
+        h.press("c");
+        assert!(folded(&h, "acme/api").is_some(), "{how}");
+        match how {
+            "click" => drop(h.click(
+                &group,
+                Pointer {
+                    double: true,
+                    ..Pointer::default()
+                },
+            )),
+            k => drop(h.press(k)),
+        }
+        assert_eq!(folded(&h, "acme/api"), None, "{how} unfolds");
+        assert_eq!(h.selected(S), first, "{how}");
+        assert_eq!(
+            h.object(),
+            Some(ObjectRef::Lens(S)),
+            "{how}: nothing opened"
+        );
+    }
+    // In an open group the action row names `c fold group`.
+    let acts = h.vm(S, false).actions;
+    assert!(
+        acts.iter()
+            .any(|a| a.keys == ["c"] && a.label == "fold group"),
+        "{acts:?}"
+    );
+}
+
+/// §12.4 `h` "fold (a group, …)": on a session row of a group (nothing to close there)
+/// `h` folds the group. On a member row it still closes its title row first, and on a
+/// closed title row it still does nothing (`title_row_enter_only_unfolds`).
+#[test]
+fn h_on_a_session_row_folds_its_group() {
+    let mut h = fold_fleet();
+    lens::set_page(&mut h.fx.state, S, SMALL.0, SMALL.1);
+    let title = RowId::Title(TitleId {
+        group: "acme/api".into(),
+        key: "add the csv import".into(),
+    });
+    select(&mut h, title.clone());
+    h.press("l");
+    assert!(
+        matches!(h.selected(S), Some(RowId::Object(_))),
+        "on a member row"
+    );
+    h.press("h");
+    assert_eq!(
+        h.selected(S),
+        Some(title.clone()),
+        "`h` on a member closes its title row"
+    );
+    h.press("h");
+    assert_eq!(folded(&h, "acme/api"), None, "a closed title row: nothing");
+    // A plain session row of api.
+    let zed = (h.rows(S).into_iter())
+        .find_map(|r| match r {
+            LensRow::Object(o @ ObjectRef::Session(_)) => Some(RowId::Object(o)),
+            _ => None,
+        })
+        .expect("a session row");
+    select(&mut h, zed);
+    h.press("h");
+    assert!(
+        folded(&h, "acme/api").is_some(),
+        "`h` on a session row folds the group"
+    );
+    assert_eq!(h.selected(S), Some(RowId::Group("acme/api".into())));
+    h.press("h");
+    assert!(
+        folded(&h, "acme/api").is_some(),
+        "`h` on a folded head keeps it folded"
+    );
+    h.press("l");
+    assert_eq!(folded(&h, "acme/api"), None);
+}
+
+/// The group fold is kept for the run (§2.2): through a board read and the rows made
+/// again, through a filter, by the grouping it is of (by repository and the table share
+/// one; by state has its own groups).
+#[test]
+fn a_folded_group_survives_a_refresh_a_filter_and_a_layout() {
+    let mut h = fold_fleet();
+    h.press("] c");
+    assert!(folded(&h, "acme/api").is_some());
+    // A board read: the rows are made again; the fold and the selection stay.
+    let was = lens::built(h.st(), S);
+    let now = h.fx.now;
+    std::sync::Arc::make_mut(&mut h.fx.state.rail)
+        .values_mut()
+        .for_each(|f| f.last_change = now - 60);
+    lens::refresh(&mut h.fx.state);
+    assert!(!std::sync::Arc::ptr_eq(&was, &lens::built(h.st(), S)));
+    assert!(folded(&h, "acme/api").is_some(), "a refresh keeps the fold");
+    assert_eq!(h.selected(S), Some(RowId::Group("acme/api".into())));
+    // A filter looks inside the folded group: its count is what matches.
+    set_filter(&mut h, "zed");
+    assert_eq!(folded(&h, "acme/api").map(|i| i.len()), Some(5));
+    set_filter(&mut h, "");
+    // By state: the groups are states; api is no group there.
+    h.press("v");
+    assert_eq!(seen_state(&h).layout, Layout::ByState);
+    assert!(
+        !h.rows(S)
+            .iter()
+            .any(|r| matches!(r, LensRow::Folded { .. }))
+    );
+    h.press("home ] c");
+    let name = match h.selected(S) {
+        Some(RowId::Group(n)) => n,
+        s => panic!("a folded state group is selected: {s:?}"),
+    };
+    assert!(folded(&h, &name).is_some());
+    // The table: the groups of by repository, with their fold.
+    h.press("v");
+    assert_eq!(seen_state(&h).layout, Layout::Table);
+    assert!(folded(&h, "acme/api").is_some());
+    assert!(folded(&h, &name).is_none());
+    h.press("v");
+    assert!(folded(&h, "acme/api").is_some());
+    h.press("v");
+    assert!(folded(&h, &name).is_some(), "by state kept its own fold");
+}
+
+/// B19: a wheel-scrolled page stays through a board read, with the selection off the page.
+/// A key that moves the selection shows it again.
+#[test]
+fn a_wheel_scrolled_offset_survives_a_refresh() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    lens::set_page(&mut h.fx.state, S, 10 * LENS_LINE_PX, 1);
+    assert_eq!(lens_state(&mut h).offset, 0);
+    assert!(lens::scroll(&mut h.fx.state, S, 25));
+    let moved = lens_state(&mut h).offset;
+    assert_eq!(moved, 25);
+    for _ in 0..3 {
+        lens::refresh(&mut h.fx.state);
+        assert_eq!(lens_state(&mut h).offset, moved, "refresh keeps the wheel");
+    }
+    // A key moves the selection, and the page shows it.
+    h.press("j");
+    let shown = lens_state(&mut h).offset;
+    assert!(shown < moved, "j shows the selection ({shown})");
+    lens::refresh(&mut h.fx.state);
+    assert_eq!(lens_state(&mut h).offset, shown);
+}
+
+/// B15: a session row and a needs-you row end a title that is too long for their column
+/// with `…`, computed from the column width; the label keeps the whole title.
+#[test]
+fn session_rows_end_a_long_title_with_an_ellipsis() {
+    use neil_ui::rail::Mark;
+    let long = "Document the billing export for the finance team and the audit trail";
+    let row = |kind: RowKind| LensRowVm {
+        kind,
+        title: long.into(),
+        mark: Some(Mark::Flowing),
+        place: "cl",
+        age: "3m".into(),
+        lines: if kind == RowKind::Needs { 2 } else { 1 },
+        ..LensRowVm::default()
+    };
+    for kind in [RowKind::Session, RowKind::Member, RowKind::Needs] {
+        // Wide: whole, no cut.
+        let mut p = vec![vec![row(kind)]];
+        lens::title_cells(&mut p, 1400);
+        assert!(p[0][0].cut.is_empty(), "{kind:?} wide");
+        assert_eq!(p[0][0].drawn_title(), long);
+        // Narrow: a cut that ends with `…`, shorter as the column is.
+        let mut last = long.chars().count();
+        for col_w in [480, 360, 280] {
+            let mut p = vec![vec![row(kind)]];
+            lens::title_cells(&mut p, col_w);
+            let r = &p[0][0];
+            assert!(r.cut.ends_with('…'), "{kind:?} {col_w}: {}", r.cut);
+            assert_eq!(r.drawn_title(), r.cut);
+            assert_eq!(r.title, long, "the label keeps the whole title");
+            assert!(r.cut.chars().count() <= last, "{kind:?} {col_w}");
+            last = r.cut.chars().count();
+            // The cut itself fits its room.
+            let font = if kind == RowKind::Needs { 13.0 } else { 12.0 };
+            let again = neil_ui::view::ellipsize(&r.cut, col_w as f32, font, true);
+            assert_eq!(again, r.cut, "{kind:?} {col_w}: inside the column");
+        }
+    }
+    // A short title is never cut; a branch cell takes room from the title.
+    let mut short = row(RowKind::Session);
+    short.title = "Fix the CSV import".into();
+    let mut p = vec![vec![short.clone()]];
+    lens::title_cells(&mut p, 480);
+    assert!(p[0][0].cut.is_empty());
+    let mut with_branch = row(RowKind::Session);
+    let mut plain = vec![vec![row(RowKind::Session)]];
+    lens::title_cells(&mut plain, 700);
+    with_branch.branch = "feature/billing-export".into();
+    let mut p = vec![vec![with_branch]];
+    lens::title_cells(&mut p, 700);
+    assert!(p[0][0].cut.chars().count() < plain[0][0].drawn_title().chars().count());
+    // Rows that are no session row are left to their own cells.
+    let mut other = vec![vec![LensRowVm {
+        kind: RowKind::Queued,
+        title: long.into(),
+        ..LensRowVm::default()
+    }]];
+    lens::title_cells(&mut other, 280);
+    assert!(other[0][0].cut.is_empty());
 }

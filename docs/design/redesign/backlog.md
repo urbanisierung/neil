@@ -63,7 +63,7 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 
 ## Phase 15 review (shots 314, 344, 345, 352, 353)
 - B14. (hint done r1 · 352; width open) 352 setup list: no hint that `1`–`7` or a click opens a page; 352/353 use only the left 740 px.
-- B15. Plain session rows still hard-clip (only title rows ellipsize); I7 fuzz not run with the cancel window on; 343 workflow output short in demo.
+- B15. (r2: session rows end with `…` · 313; I7 fuzz with the cancel window and 343 still open) Plain session rows still hard-clip (only title rows ellipsize); I7 fuzz not run with the cancel window on; 343 workflow output short in demo.
 - B16. (done r1 · 314) Lens title rows (314 @1920): moving/quiet cells dropped and total shown as "× 18" though the row has room; drop cells by the title's real width, not a fixed 230 px minimum. Re-check 315/348/349 title rows.
 
 ## Handed over from the improve plan (after Stage 16)
@@ -72,23 +72,23 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - Fable is unavailable until 2026-12-13: map F tasks to opus.
 
 ## Phase 13 review (shots 320–325)
-- B17. Background pane of a session with no screen draws an empty box (324 middle); PR/run/config panes outside focus draw without a body.
-- B18. Short pane: card cut at 340 px stacked; a half line of the pane below shows under its top edge (322).
-- B19. Wheel-scrolled lens offset snaps back on refresh; wheel over a background snapshot or PR pane does nothing.
+- B17. (done r2 · 324: one line + every fact row, no empty box) Background pane of a session with no screen draws an empty box (324 middle); PR/run/config panes outside focus draw without a body.
+- B18. (part r2: the stacked short pane yields whole blocks, `overflow: hidden`; the half line under the edge not re-checked) Short pane: card cut at 340 px stacked; a half line of the pane below shows under its top edge (322).
+- B19. (done r2: the offset survives a refresh; the wheel over a background snapshot scrolls its scrollback, over a PR or a full log/diff pages it; no focus or selection moves; spec §8) Wheel-scrolled lens offset snaps back on refresh; wheel over a background snapshot or PR pane does nothing.
 - B20. Spec question: backquote acting as Esc in a terminal-focus visit (T4/I11 vs §9.7); its test is ignored.
 - B21. Re-take 352 (setup demo now seeds no PRs/runs); classic CHECK=1 shows Ledger demo-date drift.
-- B22. (peek done r1 · 313; pane open · 324) Out-of-focus stuck/hosted pane with no recent output: show its last N lines, not an empty body (a person judges "stuck" from them) — extends B17.
+- B22. (done · peek r1 313, pane r2 324) Out-of-focus stuck/hosted pane with no recent output: show its last N lines, not an empty body (a person judges "stuck" from them) — extends B17.
 - B23. (part r1 · 324: still cut by an estimate) Narrow strip cuts the title ("Paginate list e…") while there is free room; the title takes the slack before chips.
 
 ## Phase 16 review (shots 360-370, composites in before-after/)
-- B24. (r1: lens `u` acts; `c` needs a decision) Parity: 67 registry actions have no Stage route (listed with reasons in `tests/stage_parity.rs` GAPS, ratchet): settings form keys, setup/integrations screens, group keys (`Ctrl+N`, `Shift+G`, `F2`, `Alt+J/K`), terminal scrollback/search, charts, Slack thread, organize, feedback, anu, plugin commands. Lens keys `u` and `c` are in §12.4 but the lens reducer ignores them. Copy (`act::COPY`) has no stage handler.
+- B24. (r1: lens `u`; r2: lens `c` folds a group · 379, `mute notifications` by name · 375, gaps 67 → 66) Parity: 67 registry actions have no Stage route (listed with reasons in `tests/stage_parity.rs` GAPS, ratchet): settings form keys, setup/integrations screens, group keys (`Ctrl+N`, `Shift+G`, `F2`, `Alt+J/K`), terminal scrollback/search, charts, Slack thread, organize, feedback, anu, plugin commands. Lens keys `u` and `c` are in §12.4 but the lens reducer ignores them. Copy (`act::COPY`) has no stage handler.
 - B25. (resolved: §19.1 amended to 7, following the user decision in §9.6) Spec conflict: S6/S22 count 6 in §19.1 but §9.6 (user decision) needs a chosen row: 7. Amend §19.1 or reverse the decision.
 - B26. (done r1: no dim chip, §6.2 amended) §18 dim `Enter send`: §6.1 keeps a dim one with nothing selected, §18 forbids dim chips (J4).
 - B27. (part r1 · 360: Up next names `Alt+G`) §4.4 heights are view-model estimates (`block_px`); CSS is not tied to them. Recap/Changed/Up next that yield have no key ("no room for …").
 - B28. §17 row 16 GUI: `pr_write` returns a string, so a real GitHub refusal is a toast, not the head-moved card. Row 34 notice is never surfaced.
-- B29. First-run card shows on the first start after any earlier start (a prefs file), not only after a classic one.
+- B29. (checked r2, no change: a first-ever Stage start saves `stage_intro = false` with its first prefs write, so only an earlier start without Stage shows the card) First-run card shows on the first start after any earlier start (a prefs file), not only after a classic one.
 
 ## improve r1b leftovers
-- B30. Demo seeds + shots for the new surfaces: unknown-screen card, `notifications: muted` chip, Neil storage/untested-version items, Allow rules lens, "while you were away" digest.
+- B30 (done r2 · shots 374-378; the mute toggle got a Stage name, "mute notifications", for 375). Demo seeds + shots for the new surfaces: unknown-screen card, `notifications: muted` chip, Neil storage/untested-version items, Allow rules lens, "while you were away" digest.
 - B31. storage.degraded arrives only via the bus (a lag can miss it); no event-log read-back for untested_version; runtime per-repo mutes not shown.
 - B32. ui.reduce_motion defaults to true and the OS preference is not followed (Blitz has no @media for it).
