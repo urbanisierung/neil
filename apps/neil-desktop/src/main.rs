@@ -1011,6 +1011,9 @@ async fn run_safe(
         &dd.dir,
         wire::safe_reason(&problems),
     )?);
+    // Safe mode starts nothing, but still attaches to sessions kept by an earlier run.
+    w.orchestrator
+        .enable_keep(&dd.dir, std::env::current_exe().ok());
     w.orchestrator.recover().await?;
     let stop = CancellationToken::new();
     let current = wire::Startup::Safe(problems.clone());
@@ -1236,7 +1239,11 @@ async fn start_ready(
     // here, in the process that holds the data dir's lock).
     w.orchestrator.enable_version_probe();
     if let Ok(exe) = std::env::current_exe() {
-        w.orchestrator.enable_hooks(&wire::data_dir(&w.cfg), exe);
+        w.orchestrator
+            .enable_hooks(&wire::data_dir(&w.cfg), exe.clone());
+        // Kept sessions (`global.keep_sessions`): recover attaches to their holders.
+        w.orchestrator
+            .enable_keep(&wire::data_dir(&w.cfg), Some(exe));
     }
     let stop = CancellationToken::new();
     spawn_recover(&w, stop.clone());

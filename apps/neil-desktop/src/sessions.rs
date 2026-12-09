@@ -107,6 +107,9 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
     let dir = wire::data_dir(&w.cfg);
     let mut lock = lock_data_dir(&dir).ok();
     let owner = lock.is_some();
+    // A kept session whose holder still runs is not "left behind": this command hosts
+    // nothing, so it is left for the next window (never marked lost here).
+    w.orchestrator.enable_keep(&dir, None);
     if owner {
         w.orchestrator.recover().await?;
     }

@@ -646,6 +646,8 @@ pub struct Orchestrator {
     pub(crate) out_seen: Arc<tokio::sync::Notify>,
     /// Hook layer and its counters (`crate::hooks`).
     pub(crate) hooks: crate::hooks::HookState,
+    /// Where kept sessions' holders live ([`Orchestrator::enable_keep`]).
+    keep: std::sync::OnceLock<keep::Cfg>,
     /// One probe pass at a time (the tick and the quiet-edge prober read and write the same
     /// watch state). Held for the read of the screens only, never across a notification.
     probing: tokio::sync::Mutex<()>,
@@ -801,6 +803,7 @@ pub fn system_checkout(
 
 /// `Orchestrator::send_keys` / `input_modes` (GUI terminal focus).
 mod groups;
+mod keep;
 mod raw_input;
 pub use groups::GroupEdit;
 
@@ -840,6 +843,7 @@ impl Orchestrator {
             pump_thread: std::sync::OnceLock::new(),
             out_seen: Arc::default(),
             hooks: Default::default(),
+            keep: Default::default(),
             probing: tokio::sync::Mutex::new(()),
             epoch: deps.clock.instant(),
             recovered: tokio::sync::watch::Sender::new(true),
@@ -1175,6 +1179,9 @@ impl Orchestrator {
                 self.d.db.set_resume_launch(&id, model, &r.allowed_tools)?;
             }
         }
+        if location == neil_core::Location::Local {
+            extra.keep = self.keep_layer();
+        }
         lock(&self.queue).push(
             id.clone(),
             SpawnSpec {
@@ -1295,38 +1302,9 @@ impl Orchestrator {
                     self.dbw(&id, self.d.db.set_resume_proc(&id, sp.pid, start));
                 }
                 self.dbw(&id, self.d.db.update_status(&id, Spawning, Running));
-                lock(&self.live).insert(
-                    id.clone(),
-                    Live {
-                        agent,
-                        vt: Arc::new(Mutex::new(neil_vt::new_engine(Size {
-                            rows: size.rows,
-                            cols: size.cols,
-                        }))),
-                        out: Arc::new(Mutex::new(Out::new(sp.output))),
-                        shown: Arc::default(),
-                        quiet: Arc::default(),
-                        wake: self.out_seen.clone(),
-                        hook_nonce,
-                        exit: Some(sp.exit),
-                        pid: sp.pid,
-                        watch: WatchState::default(),
-                        active: false,
-                        ack_fp: None,
-                        terminating: false,
-                        csid_known: false,
-                        csid_ignore,
-                        cloud,
-                        csid_pending: None,
-                        pr_seen: self.recorded_pr_urls(&id),
-                        pr_pending: vec![],
-                    },
-                );
-                if let Some(t) = self.pump_thread.get() {
-                    t.unpark();
-                }
-                self.emit(&id, "session.spawned", json!({"pid": sp.pid}))
-                    .await;
+                let pid = sp.pid;
+                self.go_live(&id, sp, agent, size, hook_nonce, csid_ignore, cloud);
+                self.emit(&id, "session.spawned", json!({"pid": pid})).await;
                 // Warn once per run: Neil cannot set or check opencode's permissions.
                 if agent == neil_core::Agent::Opencode
                     && !OPENCODE_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed)
@@ -1354,6 +1332,51 @@ impl Orchestrator {
                 self.emit(&id, "session.failed", json!({"error": why}))
                     .await;
             }
+        }
+    }
+
+    /// A started (or re-attached) program becomes a live session here: its screen, its
+    /// output queue, its exit. Wakes the output pump.
+    #[allow(clippy::too_many_arguments)]
+    fn go_live(
+        &self,
+        id: &SessionId,
+        sp: neil_backend::SpawnedSession,
+        agent: neil_core::Agent,
+        size: PtySize,
+        hook_nonce: Option<String>,
+        csid_ignore: Vec<String>,
+        cloud: bool,
+    ) {
+        lock(&self.live).insert(
+            id.clone(),
+            Live {
+                agent,
+                vt: Arc::new(Mutex::new(neil_vt::new_engine(Size {
+                    rows: size.rows,
+                    cols: size.cols,
+                }))),
+                out: Arc::new(Mutex::new(Out::new(sp.output))),
+                shown: Arc::default(),
+                quiet: Arc::default(),
+                wake: self.out_seen.clone(),
+                hook_nonce,
+                exit: Some(sp.exit),
+                pid: sp.pid,
+                watch: WatchState::default(),
+                active: false,
+                ack_fp: None,
+                terminating: false,
+                csid_known: false,
+                csid_ignore,
+                cloud,
+                csid_pending: None,
+                pr_seen: self.recorded_pr_urls(id),
+                pr_pending: vec![],
+            },
+        );
+        if let Some(t) = self.pump_thread.get() {
+            t.unpark();
         }
     }
 
@@ -2122,17 +2145,27 @@ impl Orchestrator {
 
     /// Rows left in Queued/Spawning/Running without a live PTY (previous run died) → Failed,
     /// each marked resumable or not (with the reason). Nothing is ever signalled or killed.
+    /// A session whose holder still runs is attached to again first and stays Running.
     /// Reads only the rows in a live status (one query), then opens the spawn gate.
     pub async fn recover(&self) -> Result<(), OrchError> {
         for r in self.d.db.live_status_sessions()? {
             let orphan =
                 !lock(&self.live).contains_key(&r.id) && !lock(&self.queue).contains(&r.id);
             if orphan {
+                // A kept session (`global.keep_sessions`) is attached to again, not lost.
+                let refused = match self.held(&r).await {
+                    keep::Held::Kept => continue,
+                    keep::Held::Refused(why) => Some(why),
+                    keep::Held::No => None,
+                };
                 self.d
                     .db
                     .update_status(&r.id, r.status, SessionStatus::Failed)?;
                 self.dbw(&r.id, self.d.db.set_pid(&r.id, None));
-                let (state, reason) = self.classify_lost(&r);
+                let (state, mut reason) = self.classify_lost(&r);
+                if let (ResumeState::Resumable, Some(why)) = (state, refused) {
+                    reason = why;
+                }
                 self.d.db.set_resume_state(&r.id, state, &reason)?;
                 self.emit(
                     &r.id,

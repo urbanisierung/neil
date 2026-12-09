@@ -217,6 +217,7 @@ impl Orchestrator {
                     hooks: (agent == neil_core::Agent::Claude)
                         .then(|| self.hook_layer())
                         .flatten(),
+                    keep: self.keep_layer(),
                     ..Default::default()
                 },
                 location: neil_core::Location::Local,

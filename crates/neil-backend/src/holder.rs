@@ -35,7 +35,7 @@ pub const VERSION: u8 = 1;
 /// Output kept for the next attach: RAM only, newest bytes.
 pub const RING_MAX: usize = 1 << 20;
 /// Default time a holder lives with nobody attached.
-pub const TTL: Duration = Duration::from_secs(12 * 3600);
+pub const TTL: Duration = crate::HOLDER_TTL;
 /// The CLI word that turns the program into a holder.
 pub const HOLDER_ARG: &str = "pty-holder";
 
