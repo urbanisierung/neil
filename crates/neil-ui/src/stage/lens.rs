@@ -3952,7 +3952,7 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                 .map(|id| recover::title(st, id, ctx))
                 .collect(),
             more: ids.len().saturating_sub(CONFIRM_ROWS),
-            caps: [("ctrl+enter", "archive"), ("esc", "")]
+            caps: [("ctrl+enter", "archive"), ("esc", "cancel")]
                 .map(|(k, label)| {
                     let c: KeyChord = k.parse().expect("a fixed chord");
                     LensAction::of(&[&c], label.into())

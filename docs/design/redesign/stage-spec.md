@@ -397,8 +397,9 @@ Nothing selected. Nothing is sent yet.
 
 - Options come from the session's real answer set. A yes/no ask shows `y`
   `n`; a numbered ask shows digits; never both.
-- Nothing is selected when an item arrives. The `Enter send` chip is dim
-  and inert.
+- Nothing is selected when an item arrives. The `Enter send` chip is not
+  drawn until an option is selected (§18: a chip is drawn only when its
+  key acts; B26).
 - After a selection the option has a 2 px `--acc` boundary and the word
   `selected`, and the card says what will leave, in full and wrapped:
   "Will send **2 · Dedicated chart palette, 8 hues** to Dark mode —
@@ -1000,7 +1001,10 @@ the field empty the panel shows a map.
 **Confirm.** Names the object and what will happen ("Approve #482 at
 77b0d13? You opened 2 of 23 files."). `Ctrl+Enter` accepts. Every other
 key closes it and is used up: it does nothing else and does not lock
-(T2). A confirm needs a key-down after it opened.
+(T2). A confirm needs a key-down after it opened. It is a bar over the
+bottom of the pane, right above the action row, as the lens confirm is:
+the head, the card and the top of the evidence stay in view. The action
+row then holds `Ctrl+Enter accept` and `Esc cancel` (B11, B12).
 
 **Dialogs.** New session… (`Ctrl+K`), resume session…, run workflow…,
 edit config with Claude…: `Tab` `Shift+Tab` field · `Enter` next field (a

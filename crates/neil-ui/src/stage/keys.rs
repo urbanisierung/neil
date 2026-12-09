@@ -573,6 +573,9 @@ pub mod act {
         a("visit_back", "back to the terminal", V::Back, Harmless).terminal_focus();
     pub const CONFIRM_ACCEPT: A =
         a("confirm_accept", "accept", V::Accept, OutsideEffect).way(ShiftConfirm);
+    /// B12: the way out of a confirm, drawn beside `accept`. Every other key closes it too
+    /// (I8); `Esc` is the one the row names.
+    pub const CONFIRM_CANCEL: A = a("confirm_cancel", "cancel", V::Back, Harmless);
     pub const DOT_UP: A = a("dot_up", "row up", V::Move, Harmless).repeat(Movement);
     pub const DOT_DOWN: A = a("dot_down", "row down", V::Next, Harmless).repeat(Movement);
     /// Presses the key of the chosen row; only directly after `Up`, `Down` or a click.
@@ -858,7 +861,7 @@ const HANDLED_HOSTED: &[Row] = &[b("i", &REPLY), b("t", &TERMINAL_VIEW)];
 
 const VISIT: &[Row] = &[b("ctrl+shift+l", &VISIT_FULL_PANE), b("esc", &VISIT_BACK)];
 
-const CONFIRM: &[Row] = &[b("ctrl+enter", &CONFIRM_ACCEPT)];
+const CONFIRM: &[Row] = &[b("ctrl+enter", &CONFIRM_ACCEPT), b("esc", &CONFIRM_CANCEL)];
 
 const DOT_LIST: &[Row] = &[
     b("up", &DOT_UP),
