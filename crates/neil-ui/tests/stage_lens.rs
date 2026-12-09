@@ -6081,7 +6081,9 @@ fn the_watched_peek_has_state_block_activity_ages_and_facts() {
     assert_eq!((b.word, b.tone), ("Failed", StateTone::Warn));
     select(&mut h, RowId::Object(ObjectRef::Session(nth(10))));
     let hosted = h.vm(S, false).peek.unwrap();
-    assert!(hosted.state_block.is_none() && hosted.activity.is_none());
+    assert!(hosted.state_block.is_none());
+    // B22: a hosted peek has Activity exactly when it has no screen lines to show.
+    assert_eq!(hosted.activity.is_some(), hosted.lines.is_empty());
     assert!(hosted.not_reported.is_empty());
 }
 
