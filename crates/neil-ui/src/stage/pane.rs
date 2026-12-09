@@ -1942,7 +1942,9 @@ fn pane_vm_of(
             put(Col::Main, card);
             put(Col::Main, term);
             if blank {
-                put(Col::Main, facts);
+                // The room of the lines: every fact row on one page.
+                let all = fact_rows.len().max(1);
+                put(Col::Main, facts_block(fact_rows.clone(), !hosted, 0, all));
             }
         } else if live {
             put(side, card);
