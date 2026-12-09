@@ -37,7 +37,7 @@ pub fn StageClear(
                     if !vm.setup.is_empty() {
                         // Row 7: the setup checklist (first-run), the classic rail card's items.
                         div { class: "stage-setup", role: "list", aria_label: "setup",
-                            div { class: "stage-dim", "Setup" }
+                            div { class: "stage-dim", "Setup · click a step to open its page" }
                             for (i , r) in vm.setup.iter().enumerate() {
                                 {
                                     let page = r.page;
