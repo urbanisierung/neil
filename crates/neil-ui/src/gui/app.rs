@@ -2183,6 +2183,7 @@ fn Main() -> Element {
                             let st = ui.peek();
                             (want.into_iter())
                                 .map(|id| {
+                                    let back = crate::stage::snapshots::back_of(&st, &id);
                                     let live = h.orch.is_live(&id);
                                     let shell = super::terminal::shown(&st, &id, live);
                                     let g = match &shell {
@@ -2195,24 +2196,24 @@ fn Main() -> Element {
                                         None if live || shell.is_some() => Gen::Changing,
                                         None => Gen::Unknown,
                                     };
-                                    (id, shell, g)
+                                    (id, shell, g, back)
                                 })
                                 .collect()
                         };
                         let now_ms =
                             u64::try_from(snap_t0.elapsed().as_millis()).unwrap_or(u64::MAX);
-                        let gens: Vec<_> = srcs.iter().map(|s| (s.0.clone(), s.2)).collect();
-                        let pass = snap_pace.pass(&gens, now_ms);
+                        let gens: Vec<_> = srcs.iter().map(|s| (s.0.clone(), s.2, s.3)).collect();
+                        let pass = snap_pace.pass_at(&gens, now_ms);
                         snap_due = pass.due_ms.map(|ms| snap_t0 + Duration::from_millis(ms));
                         srcs.retain(|s| pass.read.contains(&s.0));
                         if !srcs.is_empty() {
                             let th = h.term.clone();
                             snap_job.run(h.rt.spawn_blocking(move || {
                                 (srcs.into_iter())
-                                    .map(|(id, shell, g)| {
+                                    .map(|(id, shell, g, back)| {
                                         let t = match &shell {
-                                            Some(s) => Some(s.snap(0)),
-                                            None => th(&id, 0),
+                                            Some(s) => Some(s.snap(back)),
+                                            None => th(&id, back),
                                         };
                                         (id, g, now_ms, t)
                                     })
@@ -3281,13 +3282,36 @@ fn Main() -> Element {
             // Stage (§4.3): the pane under the pointer takes the wheel, not the one in focus.
             let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
             if stage {
-                use crate::stage::panes::{Wheel, wheel_lens, wheel_target};
-                let target = wheel_target(&ui.peek(), x);
+                use crate::stage::panes::{
+                    Wheel, wheel_lens, wheel_pane, wheel_snap, wheel_target,
+                };
+                let target = wheel_target(&ui.peek(), x, Some(&snaps.peek()));
+                let by = if up { -steps } else { steps };
                 match target {
                     Wheel::Terminal => {}
                     Wheel::Lens(l) => {
-                        let by = if up { -steps } else { steps };
                         wheel_lens(&mut ui.write(), l, by);
+                        return;
+                    }
+                    // A snapshot: only the pane's offset moves; the loop reads the
+                    // snapshot at it off the UI thread (no terminal is touched here).
+                    Wheel::Snapshot(at) => {
+                        let max_back = {
+                            let st = ui.peek();
+                            let id = match st.stage_vm.panes.get(at).map(|p| &p.object) {
+                                Some(crate::stage::ObjectRef::Session(id)) => Some(id.clone()),
+                                _ => None,
+                            };
+                            id.and_then(|id| snaps.peek().get(&id).map(|s| s.term.max_back))
+                                .unwrap_or(0)
+                        };
+                        if wheel_snap(&mut ui.write(), at, by, max_back) {
+                            LOOP_WAKE.notify_one();
+                        }
+                        return;
+                    }
+                    Wheel::Pages(at) => {
+                        wheel_pane(&mut ui.write(), at, by);
                         return;
                     }
                     Wheel::None => return,

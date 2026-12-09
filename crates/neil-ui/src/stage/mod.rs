@@ -423,6 +423,20 @@ pub struct Pane {
     pub pr: pr_pane::PrView,
     /// The view of a run, config change or Neil item pane ([`other_pane`]).
     pub other: other_pane::OtherView,
+    /// The wheel scrolled the snapshot of this pane out of the focus into its scrollback
+    /// (§4.3, §8; [`panes::wheel_snap`]). Kept with the session it was scrolled for, so a
+    /// pane that shows another object reads it as 0; the focus clears it.
+    pub snap_back: Option<SnapBack>,
+    /// Wheel rows not yet a page of a pane that pages ([`panes::wheel_pane`]).
+    pub wheel_rows: i32,
+}
+
+/// How far the snapshot of a pane out of the focus is scrolled back, and for which session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnapBack {
+    pub id: SessionId,
+    /// Lines into the scrollback, at least 1.
+    pub back: usize,
 }
 
 impl Pane {
@@ -441,6 +455,17 @@ impl Pane {
             input: PaneInput::default(),
             pr: pr_pane::PrView::default(),
             other: other_pane::OtherView::default(),
+            snap_back: None,
+            wheel_rows: 0,
+        }
+    }
+
+    /// Lines the snapshot of this pane is scrolled back for its session now (0: the
+    /// bottom). A pane that shows another object than the one it was scrolled for is at 0.
+    pub fn snap_back(&self) -> usize {
+        match (&self.object, &self.snap_back) {
+            (ObjectRef::Session(id), Some(s)) if &s.id == id => s.back,
+            _ => 0,
         }
     }
 }
@@ -989,6 +1014,8 @@ impl HoldTimer {
 pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<Cmd> {
     let in_settings = hub_lens::in_settings(st);
     let mut out = event_inner(st, ev, ctx, now_ms);
+    // §8: the pane in focus shows the live terminal; a snapshot scrolled back is over.
+    panes::settle_snap(st);
     // §9.5: the Settings lens was left with a draft: the notice names the way back.
     hub_lens::note_draft_kept(st, in_settings);
     // The word `here` of the Queue lens filter set or cleared the stage filter (§3): the app

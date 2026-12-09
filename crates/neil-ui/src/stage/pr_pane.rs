@@ -381,13 +381,64 @@ pub(super) fn key(st: &mut UiState, action: &'static StageAction, k: &Press) -> 
 /// `PgDn` and `PgUp`: the next page of the evidence, or of the diff (and then the next
 /// file). Pages are clamped to what the detail has.
 fn page(st: &mut UiState, id: &str, down: bool) {
-    let Some(d) = detail_of(st, id).cloned() else {
+    if st.stage_vm.inset.is_some() {
+        // The short pane of a visit: a pane of its own, not one of the stage.
+        let Some(d) = detail_of(st, id).cloned() else {
+            return;
+        };
+        if let Some(p) = st.stage_vm.pane_mut() {
+            turn(&mut p.pr, &d, down);
+        }
+        mark_shown(st);
         return;
+    }
+    let at = st.stage_vm.focus;
+    page_at(st, at, down);
+}
+
+/// One page down or up in stage pane `at`, as `PgDn` `PgUp` there (the wheel over it,
+/// §4.3). Returns whether the page changed. Neither the focus nor a selection moves.
+pub(super) fn page_at(st: &mut UiState, at: usize, down: bool) -> bool {
+    let Some(ObjectRef::Pr(id)) = st.stage_vm.panes.get(at).map(|p| p.object.clone()) else {
+        return false;
     };
-    let Some(p) = st.stage_vm.pane_mut() else {
-        return;
+    let Some(d) = detail_of(st, &id).cloned() else {
+        return false;
     };
-    let v = &mut p.pr;
+    let Some(p) = st.stage_vm.panes.get_mut(at) else {
+        return false;
+    };
+    let was = p.pr.clone();
+    turn(&mut p.pr, &d, down);
+    let moved = p.pr != was;
+    if p.pr.diff && p.pr.file < d.files.len() {
+        let file = p.pr.file;
+        st.stage_vm.pr.mark(&id, &d.head_sha, file);
+    }
+    moved
+}
+
+/// The pane `at` shows a pull request with more than one page in its main column: the
+/// wheel has something to page.
+pub(super) fn pages_more_than_one(st: &UiState, at: usize) -> bool {
+    let Some(p) = st.stage_vm.panes.get(at) else {
+        return false;
+    };
+    let ObjectRef::Pr(id) = &p.object else {
+        return false;
+    };
+    let Some(d) = detail_of(st, id) else {
+        return false;
+    };
+    if p.pr.diff {
+        let total: usize = (0..d.files.len()).map(|f| diff_pages(d.files.get(f))).sum();
+        total > 1
+    } else {
+        pages(d).len() > 1
+    }
+}
+
+fn turn(v: &mut PrView, d: &PrDetail, down: bool) {
     if v.diff {
         let pages_of = |f: usize| diff_pages(d.files.get(f));
         if down {
@@ -403,9 +454,8 @@ fn page(st: &mut UiState, id: &str, down: bool) {
             v.file -= 1;
             v.file_page = pages_of(v.file) - 1;
         }
-        mark_shown(st);
     } else {
-        let last = pages(&d).len().saturating_sub(1);
+        let last = pages(d).len().saturating_sub(1);
         v.page = if down {
             (v.page + 1).min(last)
         } else {
@@ -1438,6 +1488,48 @@ mod tests {
             PrMain::Diff { foot, .. } => foot,
             PrMain::State { text, .. } => text,
         }
+    }
+
+    /// B19, §4.3: the wheel over a pull request pane out of the focus pages it as `PgDn`
+    /// `PgUp` there, two notches a page; the focus and the pane in focus stay.
+    #[test]
+    fn the_wheel_pages_a_pull_request_pane_out_of_the_focus() {
+        use crate::stage::panes::{WHEEL_PAGE_ROWS, Wheel, wheel_pane, wheel_target};
+        let mut st = state();
+        st.win_w = 302.0;
+        show(&mut st, 301);
+        let s = ObjectRef::Session(neil_core::SessionId::new());
+        st.stage_vm.panes.insert(0, Pane::new(s, StageKind::Focus));
+        st.stage_vm.focus = 0;
+        assert_eq!(wheel_target(&st, 250.0, None), Wheel::None, "no detail yet");
+        load(&mut st, 301, detail(23, 5, 3));
+        assert_eq!(wheel_target(&st, 250.0, None), Wheel::Pages(1));
+        let half = WHEEL_PAGE_ROWS / 2;
+        assert!(!wheel_pane(&mut st, 1, half), "half a page");
+        assert!(wheel_pane(&mut st, 1, half));
+        assert_eq!(st.stage_vm.panes[1].pr.page, 1);
+        // A turn the other way starts again; up past the first page stays there.
+        assert!(!wheel_pane(&mut st, 1, half) && !wheel_pane(&mut st, 1, -half));
+        assert!(wheel_pane(&mut st, 1, -half));
+        assert_eq!(st.stage_vm.panes[1].pr.page, 0);
+        assert!(!wheel_pane(&mut st, 1, -10 * WHEEL_PAGE_ROWS));
+        // Far down: the last page, no further.
+        assert!(wheel_pane(&mut st, 1, 99 * WHEEL_PAGE_ROWS));
+        assert_eq!(st.stage_vm.panes[1].pr.page, 4);
+        assert_eq!(st.stage_vm.focus, 0, "the focus stays");
+        assert!(matches!(st.stage_vm.panes[0].object, ObjectRef::Session(_)));
+        // The diff view: file by file, and a file the wheel showed counts as opened.
+        st.stage_vm.panes[1].pr.diff = true;
+        let head = "a".repeat(40);
+        assert_eq!(st.stage_vm.pr.opened("acme/api#301", &head), 0);
+        assert!(wheel_pane(&mut st, 1, WHEEL_PAGE_ROWS));
+        let v = &st.stage_vm.panes[1].pr;
+        assert_eq!((v.file, v.file_page), (1, 0));
+        assert_eq!(st.stage_vm.pr.opened("acme/api#301", &head), 1);
+        // A pane with one page has nothing to page.
+        st.stage_vm.panes[1].pr.diff = false;
+        load(&mut st, 301, detail(1, 0, 0));
+        assert_eq!(wheel_target(&st, 250.0, None), Wheel::None);
     }
 
     #[test]

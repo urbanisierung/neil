@@ -13,6 +13,10 @@
 //! - **The pane count** is at most [`max`] of the width class (§4.1: 1, 1, 2, 3). When
 //!   the class shrinks, panes close from the right and the stage before goes onto `back`
 //!   ([`fit_width`]; the window calls it when its width changed).
+//! - **The wheel** ([`wheel_target`]) goes to the pane under the pointer (§4.3) and moves
+//!   neither the focus nor a selection: a lens list scrolls, the snapshot of a session
+//!   pane out of the focus scrolls into its scrollback ([`wheel_snap`]), a pull request,
+//!   or the whole log or diff of a run or config change, pages ([`wheel_pane`]).
 //! - **`Alt+B`** is `answer::on_pane` (the facts column of the pane in focus).
 //!
 //! Readings (the spec is silent; the choice that keeps the invariants):
@@ -38,7 +42,7 @@
 //! - **One pane that is a lens** is a Lens stage: after a close or a shrink the kind says so.
 use super::{
     HousekeepingAct, ObjectRef, Pane, StageAction, StageKind, StageSnapshot, UNDO_MAX, act,
-    fit::StageClass, lens, recover,
+    fit::StageClass, lens, recover, snapshots::Snaps,
 };
 use crate::{ReduceCtx, UiState};
 
@@ -230,24 +234,65 @@ pub enum Wheel {
     Terminal,
     /// Over a lens pane: its list scrolls ([`wheel_lens`]).
     Lens(super::LensId),
-    /// Nothing takes it: a snapshot is read-only, and the other panes are no scroll lists.
+    /// Over stage pane `n` out of the focus that shows the snapshot of a session with lines
+    /// on it: the snapshot scrolls into its scrollback ([`wheel_snap`]). No terminal gets
+    /// the wheel, a key or a size (I11, I14).
+    Snapshot(usize),
+    /// Over stage pane `n` that shows a pull request, or a run or config change in the
+    /// whole view, with more than one page: it pages as `PgUp` `PgDn` there
+    /// ([`wheel_pane`]).
+    Pages(usize),
+    /// Nothing takes it: nothing under the pointer scrolls.
     None,
 }
+
+/// Wheel rows to one page of a pane that pages ([`wheel_pane`]): two notches.
+pub const WHEEL_PAGE_ROWS: i32 = 2 * crate::view::WHEEL_ROWS;
 
 /// The wheel at `x` px over the stage (§4.3: "the wheel goes to the pane or column under the
 /// pointer"). Reading: the pane under the pointer takes it, whatever pane has the focus,
 /// and it changes neither focus nor selection. A session pane gets [`Wheel::Terminal`] only
 /// when it is the pane in focus: a pane out of the focus shows a snapshot, and no PTY of it
-/// gets a wheel (I11). Read-only, so the window can ask without a write.
-pub fn wheel_target(st: &UiState, x: f32) -> Wheel {
-    let n = st.stage_vm.panes.len();
+/// gets a wheel (I11); the wheel scrolls that snapshot ([`Wheel::Snapshot`]) when `snaps`
+/// holds one with lines. Read-only, so the window can ask without a write.
+pub fn wheel_target(st: &UiState, x: f32, snaps: Option<&Snaps>) -> Wheel {
+    let vm = &st.stage_vm;
+    let n = vm.panes.len();
     if n == 0 {
         return Wheel::None;
     }
     let at = pane_at(st.win_w, n, x);
-    match st.stage_vm.panes.get(at).map(|p| &p.object) {
-        Some(ObjectRef::Lens(l)) => Wheel::Lens(*l),
-        Some(ObjectRef::Session(_)) if at == st.stage_vm.focus.min(n - 1) => Wheel::Terminal,
+    let focus = vm.focus.min(n - 1);
+    let Some(p) = vm.panes.get(at) else {
+        return Wheel::None;
+    };
+    match &p.object {
+        ObjectRef::Lens(l) => Wheel::Lens(*l),
+        ObjectRef::Session(_) if at == focus => Wheel::Terminal,
+        ObjectRef::Session(id) => {
+            let snap = snaps.and_then(|s| s.get(id));
+            let shows = p.term
+                && super::snapshots::background_sessions(st).contains(id)
+                && st.shells.selected(id) != crate::shells::TermTab::History;
+            match snap {
+                Some(s)
+                    if shows
+                        && !s.term.text.trim().is_empty()
+                        && (s.term.max_back > 0 || p.snap_back() > 0) =>
+                {
+                    Wheel::Snapshot(at)
+                }
+                _ => Wheel::None,
+            }
+        }
+        // The short pane of a visit covers the pane in focus.
+        _ if at == focus && vm.inset.is_some() => Wheel::None,
+        ObjectRef::Pr(_) if super::pr_pane::pages_more_than_one(st, at) => Wheel::Pages(at),
+        ObjectRef::Run(_) | ObjectRef::ConfigChange(_)
+            if super::other_pane::pages_more_than_one(st, at) =>
+        {
+            Wheel::Pages(at)
+        }
         _ => Wheel::None,
     }
 }
@@ -255,6 +300,85 @@ pub fn wheel_target(st: &UiState, x: f32) -> Wheel {
 /// The wheel over a lens pane: its page moves by `rows` (up: negative).
 pub fn wheel_lens(st: &mut UiState, lens: super::LensId, rows: i32) -> bool {
     lens::scroll(st, lens, rows)
+}
+
+/// The wheel over the snapshot of stage pane `at` ([`Wheel::Snapshot`]): it goes `rows`
+/// into the scrollback (up: negative, so back grows), from 0 (the bottom) to `max_back`
+/// (of the snapshot the window holds). Only the pane's offset changes: the window reads
+/// the snapshot at it off the UI thread ([`super::snapshots::back_of`]). The focus, the
+/// selection, the mode and every terminal stay as they are. Returns whether it moved.
+pub fn wheel_snap(st: &mut UiState, at: usize, rows: i32, max_back: usize) -> bool {
+    let n = st.stage_vm.panes.len();
+    if at >= n || at == st.stage_vm.focus.min(n.saturating_sub(1)) {
+        return false;
+    }
+    let p = &mut st.stage_vm.panes[at];
+    let ObjectRef::Session(id) = &p.object else {
+        return false;
+    };
+    let was = p.snap_back();
+    let by = rows.unsigned_abs() as usize;
+    let to = if rows < 0 {
+        was.saturating_add(by).min(max_back).max(was)
+    } else {
+        was.saturating_sub(by)
+    };
+    if to == was {
+        return false;
+    }
+    p.snap_back = (to > 0).then(|| super::SnapBack {
+        id: id.clone(),
+        back: to,
+    });
+    true
+}
+
+/// The wheel over stage pane `at` that pages ([`Wheel::Pages`]): `rows` add up, and each
+/// [`WHEEL_PAGE_ROWS`] of them is one `PgDn` (down: positive) or `PgUp` there. A turn the
+/// other way starts the count again. The focus and the selection stay. Returns whether
+/// the page changed.
+pub fn wheel_pane(st: &mut UiState, at: usize, rows: i32) -> bool {
+    let Some(p) = st.stage_vm.panes.get_mut(at) else {
+        return false;
+    };
+    if rows == 0 {
+        return false;
+    }
+    if p.wheel_rows.signum() * rows.signum() < 0 {
+        p.wheel_rows = 0;
+    }
+    p.wheel_rows = p.wheel_rows.saturating_add(rows);
+    let turns = p.wheel_rows / WHEEL_PAGE_ROWS;
+    p.wheel_rows %= WHEEL_PAGE_ROWS;
+    let object = p.object.clone();
+    let mut moved = false;
+    for _ in 0..turns.unsigned_abs() {
+        moved |= match object {
+            ObjectRef::Pr(_) => super::pr_pane::page_at(st, at, turns > 0),
+            ObjectRef::Run(_) | ObjectRef::ConfigChange(_) => {
+                super::other_pane::page_at(st, at, turns > 0)
+            }
+            _ => false,
+        };
+    }
+    moved
+}
+
+/// §8: the pane in focus shows the live terminal, so a snapshot offset it kept is over;
+/// it starts at the bottom when the pane is out of the focus again. Called after every
+/// event of the reducer; writes only on a change.
+pub(super) fn settle_snap(st: &mut UiState) {
+    let vm = &mut st.stage_vm;
+    let n = vm.panes.len();
+    if n == 0 {
+        return;
+    }
+    let focus = vm.focus.min(n - 1);
+    for (i, p) in vm.panes.iter_mut().enumerate() {
+        if p.snap_back.is_some() && (i == focus || p.snap_back() == 0) {
+            p.snap_back = None;
+        }
+    }
 }
 
 /// The related object of `o` (§12.3): session → its pull request; pull request → its
@@ -407,15 +531,111 @@ mod wheel_tests {
             Pane::new(ObjectRef::Pr("p".into()), StageKind::Focus),
         ];
         st.stage_vm.focus = 0;
-        assert_eq!(wheel_target(&st, 50.0), Wheel::Terminal);
+        assert_eq!(wheel_target(&st, 50.0, None), Wheel::Terminal);
         // The lens pane scrolls though the focus is elsewhere.
-        assert_eq!(wheel_target(&st, 150.0), Wheel::Lens(lens));
+        assert_eq!(wheel_target(&st, 150.0, None), Wheel::Lens(lens));
         assert_eq!(st.stage_vm.focus, 0);
-        // A pane out of the focus that shows a session gets no wheel, and so no PTY.
+        // A pane out of the focus that shows a session with no snapshot gets no wheel, and
+        // so no PTY; a pull request with no detail has nothing to page.
         st.stage_vm.focus = 1;
-        assert_eq!(wheel_target(&st, 50.0), Wheel::None);
-        assert_eq!(wheel_target(&st, 280.0), Wheel::None);
+        assert_eq!(wheel_target(&st, 50.0, None), Wheel::None);
+        assert_eq!(wheel_target(&st, 280.0, None), Wheel::None);
         st.stage_vm.panes.clear();
-        assert_eq!(wheel_target(&st, 50.0), Wheel::None);
+        assert_eq!(wheel_target(&st, 50.0, None), Wheel::None);
+    }
+
+    fn snap(text: &str, back: usize, max_back: usize) -> crate::TermSnap {
+        crate::TermSnap {
+            html: format!("<pre>{text}</pre>"),
+            text: text.into(),
+            back,
+            max_back,
+        }
+    }
+
+    /// Two session panes and a run; the focus on the run.
+    fn two_sessions() -> (UiState, neil_core::SessionId, neil_core::SessionId) {
+        let (a, b) = (neil_core::SessionId::new(), neil_core::SessionId::new());
+        let mut st = UiState {
+            win_w: 302.0,
+            ..UiState::default()
+        };
+        st.stage_vm.panes = vec![
+            Pane::new(ObjectRef::Session(a.clone()), StageKind::Focus),
+            Pane::new(ObjectRef::Session(b.clone()), StageKind::Focus),
+            Pane::new(ObjectRef::Run("r".into()), StageKind::Focus),
+        ];
+        st.stage_vm.focus = 2;
+        (st, a, b)
+    }
+
+    /// B19: the wheel over a snapshot scrolls it into its scrollback, within what the
+    /// snapshot has; the focus, the mode and the other pane stay.
+    #[test]
+    fn the_wheel_scrolls_a_snapshot_out_of_the_focus() {
+        use super::super::snapshots::{Gen, Snaps, back_of};
+        let (mut st, a, b) = two_sessions();
+        let mut snaps = Snaps::default();
+        snaps.put(&a, Some(snap("a line", 0, 40)), Gen::Known(1), 0);
+        // `b` has an empty screen (B17) and nothing in its scrollback.
+        snaps.put(&b, Some(snap("  \n", 0, 9)), Gen::Known(1), 0);
+        assert_eq!(wheel_target(&st, 50.0, Some(&snaps)), Wheel::Snapshot(0));
+        assert_eq!(wheel_target(&st, 150.0, Some(&snaps)), Wheel::None);
+        assert_eq!(wheel_target(&st, 50.0, None), Wheel::None);
+        // Up three times 15 rows: 40 at most.
+        assert!(wheel_snap(&mut st, 0, -15, 40));
+        assert_eq!(back_of(&st, &a), 15);
+        assert!(wheel_snap(&mut st, 0, -15, 40) && wheel_snap(&mut st, 0, -15, 40));
+        assert_eq!(back_of(&st, &a), 40);
+        assert!(!wheel_snap(&mut st, 0, -15, 40), "at the top");
+        assert_eq!((st.stage_vm.focus, back_of(&st, &b)), (2, 0));
+        assert!(matches!(st.mode, crate::Mode::Normal));
+        // Down to the bottom: no offset is kept.
+        assert!(wheel_snap(&mut st, 0, 100, 40));
+        assert_eq!(
+            (back_of(&st, &a), st.stage_vm.panes[0].snap_back.clone()),
+            (0, None)
+        );
+        assert!(!wheel_snap(&mut st, 0, 3, 40), "at the bottom");
+        // A snapshot with no scrollback has nothing to scroll.
+        snaps.put(&a, Some(snap("a line", 0, 0)), Gen::Known(2), 0);
+        assert_eq!(wheel_target(&st, 50.0, Some(&snaps)), Wheel::None);
+        // Without the terminal shown (`t` off) the pane draws lines, no snapshot to scroll.
+        snaps.put(&a, Some(snap("a line", 0, 40)), Gen::Known(3), 0);
+        st.stage_vm.panes[0].term = false;
+        assert_eq!(wheel_target(&st, 50.0, Some(&snaps)), Wheel::None);
+        // The pane in focus never takes a snapshot wheel.
+        st.stage_vm.panes[0].term = true;
+        st.stage_vm.focus = 0;
+        assert!(!wheel_snap(&mut st, 0, -3, 40));
+        assert_eq!(wheel_target(&st, 50.0, Some(&snaps)), Wheel::Terminal);
+    }
+
+    /// The offset is over when the pane gets the focus or shows another object.
+    #[test]
+    fn a_snapshot_offset_ends_with_the_focus_or_another_object() {
+        let (mut st, a, _) = two_sessions();
+        assert!(wheel_snap(&mut st, 0, -6, 40));
+        settle_snap(&mut st);
+        assert_eq!(
+            st.stage_vm.panes[0].snap_back(),
+            6,
+            "out of the focus: kept"
+        );
+        st.stage_vm.focus = 0;
+        settle_snap(&mut st);
+        assert_eq!(st.stage_vm.panes[0].snap_back, None);
+        st.stage_vm.focus = 2;
+        assert_eq!(st.stage_vm.panes[0].snap_back(), 0, "back at the bottom");
+        assert!(wheel_snap(&mut st, 0, -6, 40));
+        st.stage_vm.panes[0].object = ObjectRef::Session(neil_core::SessionId::new());
+        assert_eq!(st.stage_vm.panes[0].snap_back(), 0);
+        settle_snap(&mut st);
+        st.stage_vm.panes[0].object = ObjectRef::Session(a);
+        assert_eq!(
+            st.stage_vm.panes[0].snap_back(),
+            0,
+            "the session again: at the bottom"
+        );
     }
 }

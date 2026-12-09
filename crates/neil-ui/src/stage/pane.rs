@@ -927,6 +927,17 @@ pub struct LiveTerm {
     pub history: Option<Vec<String>>,
     /// The last lines of the screen, drawn until the window has read the grid.
     pub lines: Vec<String>,
+    /// A snapshot the wheel scrolled back (§4.3, §8): `scrolled · 12 lines up`.
+    pub scrolled: Option<String>,
+}
+
+/// The words over a snapshot scrolled `back` lines into its scrollback.
+pub fn scrolled_words(back: usize) -> Option<String> {
+    match back {
+        0 => None,
+        1 => Some("scrolled · 1 line up".into()),
+        n => Some(format!("scrolled · {n} lines up")),
+    }
 }
 
 /// §8.1: the words over a terminal that ended.
@@ -1054,6 +1065,7 @@ fn live_term(
         ended: ended.then(|| TERMINAL_ENDED.to_string()),
         history,
         lines,
+        scrolled: None,
     }
 }
 
@@ -1912,6 +1924,7 @@ fn pane_vm_of(
             let mut t = live_term(st, id, v, term_lines);
             t.focused = false;
             t.tabs.iter_mut().for_each(|tab| tab.chord = None);
+            t.scrolled = scrolled_words(p.snap_back());
             Some(Block::Snapshot(t))
         } else if live {
             Some(Block::Live(live_term(st, id, v, term_lines)))

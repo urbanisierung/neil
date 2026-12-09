@@ -2057,3 +2057,191 @@ fn the_terminal_room_is_the_room_of_the_pane_in_focus() {
     let (_, h1) = stage::pane::term_room(1920.0, 1080.0, false);
     assert_eq!(h3 - h1, 16.0 - 26.0);
 }
+
+/// The snapshots of the panes out of the focus with `max_back` lines of scrollback each.
+fn snaps_back(r: &Run, max_back: usize) -> stage::snapshots::Snaps {
+    let mut snaps = stage::snapshots::Snaps::default();
+    for id in stage::snapshots::background_sessions(r.st()) {
+        let term = neil_ui::TermSnap {
+            html: "<pre>a line</pre>".into(),
+            text: "a line\n".into(),
+            back: 0,
+            max_back,
+        };
+        snaps.put(&id, Some(term), stage::snapshots::Gen::Known(1), 0);
+    }
+    snaps
+}
+
+/// The middle of pane `i` of `n` on the stage, in px.
+fn pane_x(r: &Run, i: usize) -> f32 {
+    let n = r.st().stage_vm.panes.len() as f32;
+    (i as f32 + 0.5) * r.st().win_w / n
+}
+
+/// What the wheel must never move: the focus, the mode (who has the keyboard), the
+/// selection, what each pane shows and its answer state, the scrollback of the live
+/// terminal.
+fn wheel_fixed(r: &Run) -> String {
+    let st = r.st();
+    format!(
+        "{:?}",
+        (
+            st.stage_vm.focus,
+            &st.mode,
+            &st.selected,
+            st.term_back,
+            (st.stage_vm.panes.iter())
+                .map(|p| (&p.object, &p.input, p.term, &p.tab))
+                .collect::<Vec<_>>(),
+        )
+    )
+}
+
+/// B19, §4.3: "the wheel goes to the pane or column under the pointer". Over a session
+/// pane out of the focus the wheel scrolls its snapshot into its scrollback; the head of
+/// the snapshot says so; nothing else moves, nothing leaves Neil, and no terminal gets
+/// the keyboard (I11). The focus ends the offset: the pane is live and at the bottom.
+#[test]
+fn the_wheel_scrolls_the_snapshot_of_a_pane_out_of_the_focus() {
+    use stage::panes::{Wheel, wheel_snap, wheel_target};
+    let mut r = three_panes(1920.0);
+    terminals_on(&mut r);
+    let snaps = snaps_back(&r, 50);
+    let focus = r.st().stage_vm.focus;
+    let other = (focus + 1) % 3;
+    let (fixed, cmds) = (wheel_fixed(&r), r.cmds.len());
+    assert_eq!(
+        wheel_target(r.st(), pane_x(&r, focus), Some(&snaps)),
+        Wheel::Terminal
+    );
+    assert_eq!(
+        wheel_target(r.st(), pane_x(&r, other), Some(&snaps)),
+        Wheel::Snapshot(other)
+    );
+    assert!(wheel_snap(&mut r.fx.state, other, -9, 50));
+    assert_eq!(wheel_fixed(&r), fixed);
+    assert_eq!(r.cmds.len(), cmds, "nothing leaves Neil");
+    let ObjectRef::Session(id) = r.st().stage_vm.panes[other].object.clone() else {
+        panic!("a session pane")
+    };
+    // The window reads the snapshot at the offset.
+    assert_eq!(stage::snapshots::back_of(r.st(), &id), 9);
+    let src = PaneSrc {
+        snaps: Some(&snaps),
+        ..Default::default()
+    };
+    let st = r.st();
+    let panes = with_ctx(&r, |ctx| {
+        stage::pane::screens_with(st, ctx, &src, st.win_w, r.fx.now)
+    });
+    for (i, p) in panes.iter().enumerate() {
+        let (live, snap) = terminals(p);
+        let words = (live.iter().chain(&snap)).map(|t| t.scrolled.clone());
+        let want = (i == other).then(|| "scrolled · 9 lines up".to_string());
+        assert!(words.into_iter().all(|w| w == want), "pane {i}");
+    }
+    // An event that is no focus change keeps it; the focus on the pane ends it.
+    r.event(Input::Tick);
+    assert_eq!(stage::snapshots::back_of(r.st(), &id), 9);
+    while r.st().stage_vm.focus != other {
+        r.keys_free("tab");
+    }
+    assert_eq!(r.st().stage_vm.panes[other].snap_back, None);
+    r.keys_free("tab");
+    assert_eq!(
+        stage::snapshots::back_of(r.st(), &id),
+        0,
+        "at the bottom again"
+    );
+}
+
+/// B19, B17: a pane out of the focus with no snapshot, an empty screen or no scrollback
+/// has nothing to scroll: the wheel there is no one's.
+#[test]
+fn the_wheel_over_a_snapshot_with_nothing_to_scroll_does_nothing() {
+    use stage::panes::{Wheel, wheel_target};
+    let mut r = three_panes(1920.0);
+    terminals_on(&mut r);
+    let other = (r.st().stage_vm.focus + 1) % 3;
+    let x = pane_x(&r, other);
+    assert_eq!(wheel_target(r.st(), x, None), Wheel::None);
+    assert_eq!(
+        wheel_target(r.st(), x, Some(&snaps_back(&r, 0))),
+        Wheel::None
+    );
+    let mut empty = stage::snapshots::Snaps::default();
+    for id in stage::snapshots::background_sessions(r.st()) {
+        let term = neil_ui::TermSnap {
+            html: String::new(),
+            text: "\n\n".into(),
+            back: 0,
+            max_back: 30,
+        };
+        empty.put(&id, Some(term), stage::snapshots::Gen::Known(1), 0);
+    }
+    assert_eq!(wheel_target(r.st(), x, Some(&empty)), Wheel::None);
+}
+
+/// I11, §4.3 (fuzz): a stream of wheel turns anywhere over three panes, with the focus
+/// moved by `Tab` and the keyboard given by `Alt+Enter` in between, never moves the focus,
+/// the mode, the selection or what a pane shows, never sends a command, and only the
+/// pane in focus ever has the wheel go to its terminal.
+#[test]
+fn the_wheel_never_moves_the_focus_or_reaches_a_terminal_out_of_the_focus() {
+    use stage::panes::{Wheel, wheel_lens, wheel_pane, wheel_snap, wheel_target};
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let mut r = three_panes(1920.0);
+    terminals_on(&mut r);
+    for step in 0..2000 {
+        match next(40) {
+            0 => {
+                r.keys_free("tab");
+                continue;
+            }
+            1 => {
+                r.keys_free("alt+enter");
+                continue;
+            }
+            2 => {
+                r.keys_free("esc");
+                continue;
+            }
+            _ => {}
+        }
+        let snaps = snaps_back(&r, 1 + next(80) as usize);
+        let x = next(2100) as f32 - 90.0;
+        let rows = (next(31) as i32 - 15) * 3;
+        let (fixed, cmds) = (wheel_fixed(&r), r.cmds.len());
+        let focus = r.st().stage_vm.focus;
+        let target = wheel_target(r.st(), x, Some(&snaps));
+        let st = &mut r.fx.state;
+        match target {
+            Wheel::Terminal => {
+                let at = stage::panes::pane_at(st.win_w, st.stage_vm.panes.len(), x);
+                assert_eq!(at, focus, "step {step}: a terminal out of the focus");
+            }
+            Wheel::Snapshot(at) => {
+                assert_ne!(at, focus, "step {step}");
+                wheel_snap(st, at, rows, 80);
+            }
+            Wheel::Pages(at) => {
+                wheel_pane(st, at, rows);
+            }
+            Wheel::Lens(l) => {
+                wheel_lens(st, l, rows);
+            }
+            Wheel::None => {}
+        }
+        assert_eq!(wheel_fixed(&r), fixed, "step {step}: {target:?}");
+        assert_eq!(r.cmds.len(), cmds, "step {step}");
+        // The pane in focus is never scrolled as a snapshot.
+        assert_eq!(r.st().stage_vm.panes[focus].snap_back(), 0, "step {step}");
+    }
+}

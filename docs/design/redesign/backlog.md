@@ -74,7 +74,7 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 ## Phase 13 review (shots 320–325)
 - B17. (done r2 · 324: one line + every fact row, no empty box) Background pane of a session with no screen draws an empty box (324 middle); PR/run/config panes outside focus draw without a body.
 - B18. (part r2: the stacked short pane yields whole blocks, `overflow: hidden`; the half line under the edge not re-checked) Short pane: card cut at 340 px stacked; a half line of the pane below shows under its top edge (322).
-- B19. (part r2: the offset survives a refresh; the wheel over a background or PR pane still does nothing — needs a per-pane scroll design) Wheel-scrolled lens offset snaps back on refresh; wheel over a background snapshot or PR pane does nothing.
+- B19. (done r2: the offset survives a refresh; the wheel over a background snapshot scrolls its scrollback, over a PR or a full log/diff pages it; no focus or selection moves; spec §8) Wheel-scrolled lens offset snaps back on refresh; wheel over a background snapshot or PR pane does nothing.
 - B20. Spec question: backquote acting as Esc in a terminal-focus visit (T4/I11 vs §9.7); its test is ignored.
 - B21. Re-take 352 (setup demo now seeds no PRs/runs); classic CHECK=1 shows Ledger demo-date drift.
 - B22. (done · peek r1 313, pane r2 324) Out-of-focus stuck/hosted pane with no recent output: show its last N lines, not an empty body (a person judges "stuck" from them) — extends B17.

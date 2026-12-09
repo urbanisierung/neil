@@ -855,6 +855,47 @@ fn paging(st: &mut UiState, action: &StageAction) -> Option<Vec<Cmd>> {
     Some(vec![])
 }
 
+/// The pages of the whole diff or log of stage pane `at` (`d` or `l` on): `None` in the
+/// compact view, where nothing pages. As [`run_vm`] and [`config_vm`] count them.
+fn wide_pages(st: &UiState, at: usize) -> Option<usize> {
+    let p = st.stage_vm.panes.get(at).filter(|p| p.other.wide)?;
+    let lines = match &p.object {
+        ObjectRef::Run(id) => output_of(run_of(st, id)?).len().max(1),
+        ObjectRef::ConfigChange(_) => {
+            st.stage.told.config?;
+            st.stage.config_diff.as_ref()?.text.lines().count()
+        }
+        _ => return None,
+    };
+    Some(lines.div_ceil(DIFF_PAGE).max(1))
+}
+
+/// Stage pane `at` shows the whole diff or log in more than one page: the wheel pages it.
+pub(super) fn pages_more_than_one(st: &UiState, at: usize) -> bool {
+    wide_pages(st, at).is_some_and(|n| n > 1)
+}
+
+/// One page down or up in stage pane `at`, as `PgDn` `PgUp` there (the wheel over it,
+/// §4.3), clamped to the last page. Returns whether the page changed. Neither the focus
+/// nor a selection moves.
+pub(super) fn page_at(st: &mut UiState, at: usize, down: bool) -> bool {
+    let Some(n) = wide_pages(st, at) else {
+        return false;
+    };
+    let Some(p) = st.stage_vm.panes.get_mut(at) else {
+        return false;
+    };
+    let shown = p.other.page.min(n - 1);
+    let to = if down {
+        (shown + 1).min(n - 1)
+    } else {
+        shown.saturating_sub(1)
+    };
+    let moved = to != p.other.page;
+    p.other.page = to;
+    moved
+}
+
 /// `k`: the change stays as Claude wrote it. The shell drops its snapshot (classic's
 /// Keep); here the item leaves the queue at the next board read, the act is one entry of
 /// Handled and of `Ctrl+Z`, and the stage moves on (§6.5 rule 1).
@@ -1061,6 +1102,36 @@ mod tests {
 
     fn texts(b: &[OtherBlock]) -> String {
         format!("{b:?}")
+    }
+
+    /// B19, §4.3: the wheel pages the whole diff of a config change out of the focus, as
+    /// `PgDn` `PgUp`, within its pages; the compact view has nothing to page.
+    #[test]
+    fn the_wheel_pages_the_whole_diff_and_never_the_compact_view() {
+        use crate::stage::panes::{WHEEL_PAGE_ROWS, Wheel, wheel_pane, wheel_target};
+        let mut st = world();
+        st.win_w = 302.0;
+        let long: String = (0..60).map(|i| format!("+line {i}\n")).collect();
+        st.stage.config_diff = Some(DiffRead {
+            text: long,
+            error: None,
+        });
+        show(&mut st, ObjectRef::ConfigChange("c".into()));
+        let lens = ObjectRef::Lens(LensId::Queue);
+        st.stage_vm
+            .panes
+            .insert(0, Pane::new(lens, StageKind::Focus));
+        st.stage_vm.focus = 0;
+        assert_eq!(wheel_target(&st, 250.0, None), Wheel::None, "compact");
+        assert!(!wheel_pane(&mut st, 1, WHEEL_PAGE_ROWS));
+        st.stage_vm.panes[1].other.wide = true;
+        assert_eq!(wheel_target(&st, 250.0, None), Wheel::Pages(1));
+        assert!(wheel_pane(&mut st, 1, 10 * WHEEL_PAGE_ROWS));
+        // 60 lines in pages of 24: the third page is the last.
+        assert_eq!(st.stage_vm.panes[1].other.page, 2);
+        assert!(wheel_pane(&mut st, 1, -WHEEL_PAGE_ROWS));
+        assert_eq!(st.stage_vm.panes[1].other.page, 1);
+        assert_eq!(st.stage_vm.focus, 0);
     }
 
     #[test]

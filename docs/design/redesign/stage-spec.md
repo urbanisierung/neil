@@ -635,6 +635,11 @@ session, or one with failed checks, has `f` start a session on its PR…
 - Only the terminal of the focused pane is live. Other panes show a
   snapshot, refreshed at most once a second and only when its generation
   changed.
+- The wheel over a snapshot scrolls it into its scrollback (head
+  `scrolled · 9 lines up`); while it is scrolled back, output does not
+  refresh it. The focus brings it back to the bottom. The wheel over a pull
+  request, or the whole log or diff of a run or config change, pages it as
+  `PgUp` `PgDn`. The wheel moves no focus and no selection.
 - A session has one grid. It is resized only by an act of the person
   (terminal focus, a split, a facts toggle, a window resize), debounced
   150 ms. No app event resizes a PTY. The GUI holds no PTY handle (I14).
