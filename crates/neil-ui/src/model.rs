@@ -414,9 +414,6 @@ pub fn where_label(w: Where, counts: (usize, usize)) -> String {
 
 #[derive(Debug, Default)]
 pub struct UiState {
-    /// The shell in use (`global.layout`, `NEIL_LAYOUT`): read once at start and on config
-    /// reload ([`resolve_layout`]), never per frame.
-    pub layout: LayoutKind,
     /// The one age clock (stage-spec §7.1, I22): unix seconds at 10 s steps, written by the one
     /// app timer only when the step changes; 0 before the first tick. View-models make age
     /// texts from this, never from the wall clock (`stage::age`).
@@ -937,53 +934,27 @@ pub fn age_shown(secs: u64) -> (u8, u64) {
     }
 }
 
-/// Which shell the window shows. `Classic` is the rail + center + inspector; `Stage` is the
-/// round 3 stage (docs/design/redesign/round3.md).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum LayoutKind {
-    Classic,
-    #[default]
-    Stage,
+/// The notice when the config (or `NEIL_LAYOUT`) asks for the classic layout, which is gone
+/// (PLAN 17.3): the window opens Stage and says so once.
+pub const CLASSIC_GONE: &str =
+    "The classic layout is gone: Neil opens Stage. Remove `layout = \"classic\"` from [global].";
+
+/// Whether the config or `NEIL_LAYOUT` asks for the classic layout. The key is a no-op now
+/// (Stage is the only layout); this only decides the one notice at start.
+pub fn classic_asked(cfg: &neil_core::config::Config) -> bool {
+    classic_in(
+        cfg.global.layout,
+        std::env::var("NEIL_LAYOUT").ok().as_deref(),
+    )
 }
 
-impl LayoutKind {
-    /// `classic` or `stage`, case-insensitive, surrounding spaces ignored.
-    pub fn parse(s: &str) -> Option<Self> {
-        let s = s.trim();
-        if s.eq_ignore_ascii_case("classic") {
-            Some(Self::Classic)
-        } else if s.eq_ignore_ascii_case("stage") {
-            Some(Self::Stage)
-        } else {
-            None
-        }
+/// [`classic_asked`] without the environment: `NEIL_LAYOUT` wins when it names a layout.
+pub fn classic_in(cfg: neil_core::config::UiLayout, env: Option<&str>) -> bool {
+    match env.map(str::trim) {
+        Some(e) if e.eq_ignore_ascii_case("classic") => true,
+        Some(e) if e.eq_ignore_ascii_case("stage") => false,
+        _ => cfg == neil_core::config::UiLayout::Classic,
     }
-}
-
-impl From<neil_core::config::UiLayout> for LayoutKind {
-    fn from(l: neil_core::config::UiLayout) -> Self {
-        match l {
-            neil_core::config::UiLayout::Classic => Self::Classic,
-            neil_core::config::UiLayout::Stage => Self::Stage,
-        }
-    }
-}
-
-/// The layout a config asks for, with `NEIL_LAYOUT` applied. Read at start and on reload.
-pub fn layout_of(cfg: &neil_core::config::Config) -> LayoutKind {
-    resolve_layout(cfg.global.layout.into(), env_layout().as_deref())
-}
-
-/// The layout for a config value and the `NEIL_LAYOUT` value (`None` when unset): the
-/// environment wins; an invalid environment value is ignored. Pure: callers read the
-/// environment once ([`env_layout`]) at start and on reload.
-pub fn resolve_layout(cfg: LayoutKind, env: Option<&str>) -> LayoutKind {
-    env.and_then(LayoutKind::parse).unwrap_or(cfg)
-}
-
-/// The raw `NEIL_LAYOUT` value, if set and valid unicode.
-pub fn env_layout() -> Option<String> {
-    std::env::var("NEIL_LAYOUT").ok()
 }
 
 pub struct Layout;

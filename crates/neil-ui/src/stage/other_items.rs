@@ -67,7 +67,7 @@
 //! - **Classic** has no queue: [`fed`] gives nothing there and `extra` stays empty.
 //! - **No answer keys**: these kinds are no session (§6 rule 3). The panes are task 14.8.
 use super::queue::{ExtItem, ItemKind, Queue, QueueItem};
-use crate::{UiState, model::LayoutKind};
+use crate::UiState;
 use neil_core::integrations::{Id, Status};
 use std::collections::BTreeSet;
 
@@ -460,12 +460,8 @@ fn mine(k: ItemKind) -> bool {
 }
 
 /// `StageData::extra` with its runs, config change and Neil items made again from the
-/// state, when that changes it; `None`: nothing to write (and always in the classic
-/// layout). The pull requests keep their place; the order of `extra` has no meaning.
+/// state, when that changes it; `None`: nothing to write. The pull requests keep their place; the order of `extra` has no meaning.
 pub fn fed(st: &UiState, now: i64) -> Option<Vec<ExtItem>> {
-    if st.layout != LayoutKind::Stage {
-        return None;
-    }
     let extra = &st.stage.extra;
     let new = items(st, extra, now);
     if extra.iter().filter(|e| mine(e.kind)).eq(new.iter()) {
@@ -517,7 +513,6 @@ mod tests {
 
     fn stage() -> UiState {
         UiState {
-            layout: LayoutKind::Stage,
             ..Default::default()
         }
     }
@@ -733,18 +728,6 @@ mod tests {
         st.stage.told = Told::default();
         assert!(feed(&mut st, NOW + 60));
         assert_eq!(st.stage.extra, [pr]);
-    }
-
-    #[test]
-    fn classic_feeds_nothing() {
-        let mut st = UiState {
-            layout: LayoutKind::Classic,
-            ..UiState::default()
-        };
-        st.safe_mode = Some(SafeMode::default());
-        st.stage.told.config = Some(NOW);
-        assert!(!feed(&mut st, NOW));
-        assert!(st.stage.extra.is_empty());
     }
 
     #[test]

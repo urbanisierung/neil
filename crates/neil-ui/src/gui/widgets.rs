@@ -1,6 +1,5 @@
 use crate::{
-    Action, ConfirmView, DecisionView, EmptyState, Hint, NoticesView, PaletteView, Pill,
-    light_class,
+    Action, ConfirmView, DecisionView, EmptyState, Hint, NoticesView, PaletteView, light_class,
 };
 use dioxus::prelude::*;
 use neil_core::Light;
@@ -38,27 +37,6 @@ pub fn Empty(state: EmptyState) -> Element {
                     }
                 }
             }
-        }
-    }
-}
-
-#[component]
-pub fn PillView(pill: Pill, chip: bool, onaction: EventHandler<Action>) -> Element {
-    let kind = if chip { "chip" } else { "pill" };
-    let on = if pill.active { " on" } else { "" };
-    let click = if pill.action.is_some() { " click" } else { "" };
-    let action = pill.action.clone();
-    rsx! {
-        span {
-            class: "{kind}{on}{click}",
-            title: crate::profiles::pill_tip(&pill),
-            onclick: move |_| {
-                if let Some(a) = action.clone() {
-                    onaction.call(a);
-                }
-            },
-            if let Some(l) = pill.light { Dot { light: l } }
-            "{pill.label}"
         }
     }
 }

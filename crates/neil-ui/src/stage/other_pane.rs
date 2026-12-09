@@ -1041,7 +1041,6 @@ mod tests {
     /// fleet; the pane shows `o`.
     fn world() -> UiState {
         let mut st = UiState {
-            layout: crate::model::LayoutKind::Stage,
             source_as_of: SourceAsOf {
                 cloud: Some(NOW - 30),
                 github: Some(NOW - 30),

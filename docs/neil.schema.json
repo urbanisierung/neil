@@ -364,7 +364,7 @@
         "layout": {
           "$ref": "#/$defs/UiLayout",
           "default": "stage",
-          "description": "Window layout: `stage` (the default) or `classic`.",
+          "description": "Window layout: `stage` only; `classic` opens Stage with one notice.",
           "enum": [
             "classic",
             "stage"
@@ -2771,7 +2771,7 @@
       "type": "object"
     },
     "UiLayout": {
-      "description": "The window layout (`global.layout`). `stage` is the default.",
+      "description": "The window layout (`global.layout`). `stage` is the only layout; `classic` is kept so old\nfiles load, and opens Stage with one notice.",
       "enum": [
         "classic",
         "stage"

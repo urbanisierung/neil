@@ -214,7 +214,6 @@ fn main() {
         // and the build with its order.
         use neil_ui::stage::other_items;
         let mut st = neil_ui::UiState {
-            layout: neil_ui::model::LayoutKind::Stage,
             ..Default::default()
         };
         st.hub.data.feed.runs = (0..50)

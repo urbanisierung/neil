@@ -1,23 +1,24 @@
-//! `global.layout` / `NEIL_LAYOUT` resolution, as used at start and on config reload.
-use neil_ui::model::{LayoutKind, UiState, resolve_layout};
+//! `global.layout` is a no-op (PLAN 17.3): Stage is the only layout. A config or
+//! `NEIL_LAYOUT` that asks for the classic layout gets Stage and one notice at start.
+use neil_core::config::UiLayout;
+use neil_ui::model::{CLASSIC_GONE, classic_in};
 
 #[test]
-fn env_wins_and_invalid_is_ignored() {
-    use LayoutKind::*;
-    assert_eq!(resolve_layout(Classic, None), Classic);
-    assert_eq!(resolve_layout(Stage, None), Stage);
-    assert_eq!(resolve_layout(Classic, Some("Stage")), Stage);
-    assert_eq!(resolve_layout(Stage, Some(" CLASSIC ")), Classic);
-    assert_eq!(resolve_layout(Stage, Some("bogus")), Stage);
-    assert_eq!(resolve_layout(Classic, Some("")), Classic);
+fn classic_asked_by_the_file_or_the_environment() {
+    use UiLayout::*;
+    assert!(!classic_in(Stage, None));
+    assert!(classic_in(Classic, None));
+    assert!(classic_in(Stage, Some(" CLASSIC ")));
+    assert!(!classic_in(Classic, Some("Stage")), "the environment wins");
+    assert!(
+        classic_in(Classic, Some("bogus")),
+        "an invalid value is ignored"
+    );
+    assert!(!classic_in(Stage, Some("")));
 }
 
 #[test]
-fn switch_round_trips_through_reload() {
-    let mut st = UiState::default();
-    assert_eq!(st.layout, LayoutKind::Stage);
-    for cfg in [LayoutKind::Stage, LayoutKind::Classic, LayoutKind::Stage] {
-        st.layout = resolve_layout(cfg, None);
-        assert_eq!(st.layout, cfg);
-    }
+fn the_notice_names_the_key() {
+    assert!(CLASSIC_GONE.contains("layout = \"classic\""));
+    assert!(CLASSIC_GONE.len() <= 110, "one prose line (§18)");
 }

@@ -5442,16 +5442,12 @@ fn enum_block<'a>(text: &'a str, name: &str) -> &'a str {
     &text[from..from + len]
 }
 
-/// I14 on classic, what holds today:
+/// I14 in the source:
 /// - the reducer cannot ask for a resize: no `Cmd` and no `LocalCmd` is one;
 /// - the window resizes a PTY in two places only, both in `gui/app.rs`, both with the
-///   grid of the window size (`view::term_grid(win_w, win_h)`) and nothing else, and both
-///   once per terminal and grid (the `sized` map). No content, state or count sets a size.
-///
-/// Classic exception: those two places run when a terminal is first shown at a grid,
-/// not only when the window changes size. The app moves the selection by itself (the
-/// advance after an answer, the inbox), so an app event can lead to a resize of the
-/// next session's PTY. "No app event resizes a PTY" is the stage form below.
+///   session's own grid (`own`, set only by an act of the person through `GridPace`) and
+///   nothing else, and both once per terminal and grid (the `sized` map). No content,
+///   state or count sets a size. "No app event resizes a PTY" is the stage form below.
 #[test]
 fn app_events_never_resize_a_pty() {
     let src = |f: &str| {
@@ -5479,8 +5475,8 @@ fn app_events_never_resize_a_pty() {
                     assert!(l.contains("grid.0, grid.1"), "app.rs:{}: {l}", i + 1);
                     let ctx = before(8);
                     assert!(
-                        ctx.contains("let grid = view::term_grid(win_w, win_h);"),
-                        "app.rs:{}: the size is not the window's grid",
+                        ctx.contains("let grid = own.unwrap_or((0, 0));"),
+                        "app.rs:{}: the size is not the session's own grid",
                         i + 1
                     );
                     assert!(
@@ -5970,7 +5966,6 @@ fn counts_agree_all_kinds() {
         // The sources: some runs (some of them wait), now and then a config change, and
         // 0 to 5 Neil items.
         let st = &mut fx.state;
-        st.layout = neil_ui::model::LayoutKind::Stage;
         let n_runs = rng.below(6);
         st.hub.data.feed.runs = (0..n_runs)
             .map(|i| RunResult {

@@ -100,7 +100,8 @@ fn d_order() -> String {
     "oldest".into()
 }
 
-/// The window layout (`global.layout`). `stage` is the default.
+/// The window layout (`global.layout`). `stage` is the only layout; `classic` is kept so old
+/// files load, and opens Stage with one notice.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -112,7 +113,7 @@ pub enum UiLayout {
 
 cfg!(
     pub struct Global {
-        /// Window layout: `stage` (default) or `classic`. The `NEIL_LAYOUT` variable overrides it.
+        /// Window layout: `stage` (the only one). `classic` opens Stage with one notice.
         #[serde(default)]
         pub layout: UiLayout,
         #[serde(default = "d_data_dir", deserialize_with = "de_data_dir")]

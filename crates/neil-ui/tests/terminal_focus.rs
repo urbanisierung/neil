@@ -27,7 +27,6 @@ fn state(c: &neil_core::config::Config) -> UiState {
     UiState {
         board: board(c, &v, BoardFilter::default()),
         selected: Some(sid("a")),
-        layout: neil_ui::model::LayoutKind::Classic,
         ..Default::default()
     }
 }
@@ -77,7 +76,7 @@ fn t_focuses_the_live_terminal_and_only_the_leave_key_comes_back() {
 }
 
 #[test]
-fn not_live_is_refused_and_a_selection_change_leaves_focus() {
+fn not_live_is_refused() {
     let c = cfg();
     let dead = ReduceCtx {
         cfg: &c,
@@ -91,14 +90,4 @@ fn not_live_is_refused_and_a_selection_change_leaves_focus() {
     reduce(&mut s, TermFocus, &dead);
     assert!(matches!(s.mode, Mode::Normal));
     assert!(s.toast.is_some());
-
-    let live = ReduceCtx {
-        guard: &guard,
-        ..dead
-    };
-    let mut s = state(&c);
-    reduce(&mut s, TermFocus, &live);
-    reduce(&mut s, Select(sid("b")), &live);
-    assert!(matches!(s.mode, Mode::Normal));
-    assert!(s.toast.unwrap().text.contains("left the terminal"));
 }

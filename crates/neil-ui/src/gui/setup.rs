@@ -1,15 +1,14 @@
-//! First-run setup overlay (S01–S04), the safe-mode panel (S06), the config banner, the
-//! "explain a setting" list and the setup checklist of the empty fleet. No setup logic lives
+//! First-run setup pages (S01–S04), safe mode on the stage (S06), the config banner and the
+//! "explain a setting" list. No setup logic lives
 //! here: `crate::setup::reduce` decides, this module draws its views and carries out its
 //! commands, every slow one (detection, field checks, writes, undo, the clipboard, the editor)
 //! on `rt.spawn_blocking`. Results come back as [`Msg`]s that the app loop drains, so the
 //! window never waits on the machine.
 use super::{ConfigStatus, SetupHooks, handle, widgets::Hints};
 use crate::{
-    Action, Hint, KeyChord, Toast, UiState,
+    Hint, KeyChord, Toast, UiState,
     model::{SafeMode, SetupInfo},
     setup::{self, Screen, SetupCmd, SetupEvent, SetupUi, Snapshot},
-    view::SafeModeView,
 };
 use dioxus::prelude::*;
 use neil_core::onboard::{Detected, Page, State, write::Undo};
@@ -254,7 +253,7 @@ impl Shell {
         self.refresh();
     }
 
-    /// The first status after start: open setup when it should open by itself.
+    /// The first status after start: the config warnings, as a toast.
     fn on_boot_status(&mut self, snap: &Snapshot) {
         if !self.boot.swap(false, Ordering::Relaxed) || self.setup.peek().is_some() {
             return;
@@ -262,26 +261,8 @@ impl Shell {
         if let Some(t) = setup::config_warnings_toast(&snap.checklist) {
             self.toast(Toast::warn(t));
         }
-        let Some(h) = hooks() else { return };
-        if h.no_setup {
-            return;
-        }
-        let (dismissed, seen) = self
-            .ui
-            .peek()
-            .setup
-            .as_ref()
-            .map_or((false, false), |i| (i.dismissed, i.state.seen_plan));
-        let safe = self.ui.peek().safe_mode.is_some();
-        let first = self.first_run.load(Ordering::Relaxed) && !seen;
-        let layout = self.ui.peek().layout;
-        if setup::should_open_in(layout, first, &snap.checklist, dismissed, safe) {
-            self.open(if safe {
-                Some(Page::Config)
-            } else {
-                snap.checklist.first_attention()
-            });
-        }
+        // Nothing opens by itself: the stage draws the setup checklist on its clear screen
+        // and safe mode in the NEIL pane (stage-spec §17 row 7, §9.7).
     }
 
     /// One event into the setup reducer, then its commands.
@@ -759,11 +740,6 @@ pub(crate) fn screen_view(s: &SetupUi) -> Option<SetupScreen> {
     }
 }
 
-/// The setup checklist under an empty fleet (dismissible; `None` once nothing is open).
-pub(crate) fn checklist(info: &SetupInfo) -> Option<Vec<setup::RailItem>> {
-    setup::rail_checklist(info)
-}
-
 #[component]
 fn Rail(items: Vec<setup::RailItem>, onevent: EventHandler<SetupEvent>) -> Element {
     rsx! {
@@ -1090,48 +1066,6 @@ pub(crate) fn ConfigBanner(text: String, warn: bool, onopen: EventHandler<()>) -
     }
 }
 
-/// S06: every problem, its place and a plain explanation; quick fixes ask first.
-#[component]
-pub(crate) fn SafePanel(v: SafeModeView, note: Option<String>, onfix: EventHandler<()>) -> Element {
-    rsx! {
-        div { class: "overlay",
-            div { class: "setup-card setup-wide",
-                div { class: "banner-warn", span { class: "toast-dot" } span { class: "banner-text", "{v.banner}" } }
-                div { class: "setup-sub",
-                    "Existing sessions can still be viewed, answered and stopped. New sessions, workflows, bridges, the web page and plugins are off. The file is watched: fix it and Neil notices."
-                }
-                if let Some(n) = note { div { class: "setup-note", "{n}" } }
-                div { class: "setup-lines",
-                    for r in v.rows.into_iter() {
-                        div { class: "setup-line setup-problem", key: "{r.n}",
-                            span { class: if r.fix.is_some() { "kbd" } else { "setup-num" }, "{r.n}" }
-                            div { class: "setup-line-text",
-                                div { class: "setup-line-head",
-                                    span { class: "setup-mono setup-dim", "{r.location}" }
-                                    if let Some(k) = r.key.clone() { span { class: "tag", "{k}" } }
-                                }
-                                div { class: "setup-line-title", "{r.message}" }
-                                if let Some(e) = r.explanation.clone() { div { class: "setup-line-help", "{e}" } }
-                                if let Some(f) = r.fix.clone() { div { class: "setup-fix", "Quick fix ({r.n}): {f.summary}" } }
-                            }
-                        }
-                    }
-                }
-                if let Some(q) = v.confirm { div { class: "banner-warn", span { class: "banner-text", "{q}" } } }
-                div { class: "setup-buttons",
-                    span { class: "btn primary", onclick: move |_| onfix.call(()),
-                        span { class: "kbd", "f" }
-                        span { class: "btn-label", "Fix in setup" }
-                    }
-                }
-                div { class: "setup-foot",
-                    Hints { show: vec![true; v.hints.len()], hints: v.hints }
-                }
-            }
-        }
-    }
-}
-
 /// Safe mode on the stage (stage-spec §17 row 8): the `NEIL` pane in the stage frame, with the
 /// same rows as [`SafePanel`] (`view::safe_mode_view`) and an action row of registry chips.
 /// Mapping only: `SafePaneVm` has the words; the keys are the panel's (the window handles
@@ -1247,35 +1181,6 @@ pub(crate) fn ExplainOverlay(query: String) -> Element {
                 div { class: "setup-foot",
                     Hints { hints: vec![Hint { keys: "Esc".into(), label: "close".into() }], show: vec![true] }
                 }
-            }
-        }
-    }
-}
-
-/// The setup checklist of the empty fleet.
-#[component]
-pub(crate) fn SetupChecklist(
-    items: Vec<setup::RailItem>,
-    onaction: EventHandler<Action>,
-) -> Element {
-    rsx! {
-        div { class: "setup-rail-card",
-            div { class: "setup-label", "Setup" }
-            div { class: "setup-steps",
-                for (i, r) in items.into_iter().enumerate() {
-                    div {
-                        class: "setup-step click",
-                        key: "{i}",
-                        onclick: move |_| onaction.call(Action::OpenSetupPage(r.page)),
-                        span { class: "setup-num", "{i + 1}" }
-                        span { class: "setup-step-title", "{r.title}" }
-                        span { class: "setup-status setup-{r.tone.class()}", "{r.status}" }
-                    }
-                }
-            }
-            div { class: "setup-rail-foot",
-                span { class: "chip click", onclick: move |_| onaction.call(Action::OpenSetup(None)), "Continue" }
-                span { class: "chip click", onclick: move |_| onaction.call(Action::DismissSetup), "Hide" }
             }
         }
     }

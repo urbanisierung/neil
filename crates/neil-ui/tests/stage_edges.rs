@@ -649,16 +649,11 @@ fn other_text(vm: &PaneVm) -> String {
     format!("{:?} {:?}", o.main, o.side)
 }
 
-fn stage_layout(fx: &mut Fixture) {
-    fx.state.layout = neil_ui::model::LayoutKind::Stage;
-}
-
 /// Row 8: safe mode is a Neil item. "Config has a problem — Neil started in safe mode." +
 /// the reason; the head `NEIL`; `o` opens the fix.
 #[test]
 fn edge_08_safe_mode_is_a_neil_item() {
     let mut fx = quiet_fleet();
-    stage_layout(&mut fx);
     let problem = neil_core::Located {
         file: Some("/home/u/.config/neil/neil.toml".into()),
         line: Some(4),
@@ -702,7 +697,6 @@ fn edge_08_safe_mode_is_a_neil_item() {
 #[test]
 fn edge_09_two_neil_items() {
     let mut fx = fixture_f();
-    stage_layout(&mut fx);
     fx.state.stage.told.restart = Some(NOW - 600);
     fx.state.resumable = vec![("s-left".parse().unwrap(), "left".into())];
     // The two Neil items join the 75 items of F (the feed would replace its runs).
@@ -1025,7 +1019,6 @@ fn edge_15_stray_key_locks_the_pane() {
 fn pr_pane(was: &str) -> H {
     use neil_ui::views::prs::{Data, RepoPolicy, Watched};
     let mut fx = quiet_fleet();
-    stage_layout(&mut fx);
     fx.state.hub.data.prs = Data {
         watched: vec![Watched {
             repo: "acme/api".into(),
@@ -1531,7 +1524,6 @@ fn strip(h: &mut H) -> stage::strip::StripVm {
 #[test]
 fn edge_24_terminal_ended() {
     let mut h = H::new(part(false, &[ASK_YES_NO], (0, 0, 0)));
-    h.fx.state.layout = neil_ui::model::LayoutKind::Stage;
     h.refresh();
     h.start();
     let id = fid(ASK_YES_NO);
