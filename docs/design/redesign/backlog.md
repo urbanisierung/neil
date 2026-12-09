@@ -98,3 +98,4 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B34. Grey tab-like marks above and below the selected row look like a rendering glitch.
 - B35. Folder path cut to "/home/(" — show the folder's last segment ("acme-api").
 - B36. One suggestion leaves the detail pane mostly empty — show the command examples or the sessions that asked.
+- B37. List views (PRs lens 122, allow rules 377, …) need one shared pass: grey tab marks under every group header (shared group-header CSS, same as B34); no key-hint row at the bottom (B33); row titles cut hard with no ellipsis ("Paginate list endpoints with o") — ellipsis or two lines; wide but sparse detail pane, right DETAILS column repeats whose/ready.
