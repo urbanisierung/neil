@@ -92,3 +92,9 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B30 (done r2 · shots 374-378; the mute toggle got a Stage name, "mute notifications", for 375). Demo seeds + shots for the new surfaces: unknown-screen card, `notifications: muted` chip, Neil storage/untested-version items, Allow rules lens, "while you were away" digest.
 - B31. storage.degraded arrives only via the bus (a lag can miss it); no event-log read-back for untested_version; runtime per-repo mutes not shown.
 - B32. ui.reduce_motion defaults to true and the OS preference is not followed (Blitz has no @media for it).
+
+## After phase 17 — Allow rules lens (shot 377, parent review)
+- B33. No key-hint row at the bottom; add `Shift+A` allow / `Shift+X` remove / `Esc`.
+- B34. Grey tab-like marks above and below the selected row look like a rendering glitch.
+- B35. Folder path cut to "/home/(" — show the folder's last segment ("acme-api").
+- B36. One suggestion leaves the detail pane mostly empty — show the command examples or the sessions that asked.
