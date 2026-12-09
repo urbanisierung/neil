@@ -194,7 +194,7 @@ pub fn audit(css: &str, light: bool) -> Vec<Check> {
 /// `stage-spec.md` §15, one row per pair: `(text token, grounds it is drawn on, minimum,
 /// expected dark, expected light)`. The expected values are the lowest ratio over the
 /// grounds, as `tokens.cjs` in the mockups prints them. Grounds are `--cv-*` names;
-/// `on-fg` is the inverse kind word (`--bg` text on `--fg`).
+/// `bg` on `fg` is the inverse kind word (`.stage-kword`).
 // 3.14 is a contrast ratio (the `ctl` row), not pi.
 #[allow(clippy::approx_constant)]
 #[cfg(test)]
@@ -213,7 +213,7 @@ const STAGE_PAIRS: [(&str, &[&str], f64, f64, f64); 19] = [
         12.82,
         13.11,
     ),
-    ("on-fg", &["fg"], 7.0, 15.87, 15.44),
+    ("bg", &["fg"], 7.0, 15.87, 15.44),
     (
         "dim",
         &[
@@ -332,9 +332,87 @@ const STAGE_PAIRS: [(&str, &[&str], f64, f64, f64); 19] = [
     ("okbd", &["bg", "st-okbg"], 3.0, 3.74, 3.52),
 ];
 
+/// `stage-spec.md` §15 hex values, `(token, dark, light)`, one row per token that has one.
+#[cfg(test)]
+const SECTION_15_HEX: [(&str, &str, &str); 19] = [
+    ("fg", "#e7e8ec", "#1c1d22"),
+    ("dim", "#a9acb8", "#4b4d55"),
+    ("faint", "#9194a0", "#5c5e66"),
+    ("acc", "#8aa6ff", "#2a48b8"),
+    ("accfg", "#0b1020", "#ffffff"),
+    ("redfg", "#ffa3a6", "#8a1b18"),
+    ("yelfg", "#f2d37a", "#5e4700"),
+    ("okfg", "#7fd6a8", "#15593a"),
+    ("red", "#f2555a", "#c9302c"),
+    ("yel", "#f2c037", "#8a6700"),
+    ("green", "#3fb97f", "#1c7d4f"),
+    ("teal", "#3bb4c6", "#0b7285"),
+    ("violet", "#a78bfa", "#6d3fd0"),
+    ("grey", "#7d808c", "#6c6e76"),
+    ("ctl", "#6b6f7d", "#7d7868"),
+    ("redbd", "#c05a60", "#b8554e"),
+    ("warnbd", "#9c7f2a", "#8a6f1f"),
+    ("okbd", "#2f8a60", "#3d8a63"),
+    ("bd", "#23252e", "#d6d2c6"),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every §15 failure in `css`, both themes. Each theme reads only its own block (no
+    /// fallback to the dark value), so a token the light block lacks is a failure.
+    fn stage_failures(css: &str) -> Vec<String> {
+        let mut out = vec![];
+        for light in [false, true] {
+            let theme = if light { "light" } else { "dark" };
+            let head = if light {
+                ".app.theme-light {"
+            } else {
+                ":root {"
+            };
+            let mut t = HashMap::new();
+            declarations(block(css, head), &mut t);
+            let hex_of = |k: &str| t.get(k).and_then(|v| parse_hex(v));
+            for (name, dark, lite) in SECTION_15_HEX {
+                let want = if light { lite } else { dark };
+                match t.get(name) {
+                    None => out.push(format!("{theme} --{name} missing")),
+                    Some(v) if !v.eq_ignore_ascii_case(want) => {
+                        out.push(format!("{theme} --{name} is {v}, §15 says {want}"));
+                    }
+                    _ => {}
+                }
+            }
+            for (fg, grounds, min, dark, lite) in STAGE_PAIRS {
+                let want = if light { lite } else { dark };
+                let Some(f) = hex_of(fg) else {
+                    out.push(format!("{theme} --{fg} missing or not hex"));
+                    continue;
+                };
+                let mut lowest = f64::INFINITY;
+                let mut complete = true;
+                for g in grounds {
+                    let Some(b) = hex_of(g) else {
+                        out.push(format!("{theme} --{g} missing or not hex"));
+                        complete = false;
+                        continue;
+                    };
+                    let r = ratio(f, b);
+                    if r < min {
+                        out.push(format!("{theme} --{fg} on --{g}: {r:.2} < {min}"));
+                    }
+                    lowest = lowest.min(r);
+                }
+                if complete && (lowest - want).abs() > 0.02 {
+                    out.push(format!(
+                        "{theme} --{fg}: lowest {lowest:.2}, §15 says {want:.2}"
+                    ));
+                }
+            }
+        }
+        out
+    }
 
     fn hex(t: &HashMap<String, String>, k: &str) -> [u8; 3] {
         let v = t.get(k).unwrap_or_else(|| panic!("missing --cv-{k}"));
@@ -343,24 +421,41 @@ mod tests {
 
     #[test]
     fn stage_pairs_meet_section_15_in_both_themes() {
-        let css = include_str!("../assets/neil.css");
-        for light in [false, true] {
-            let t = tokens(css, light);
-            let theme = if light { "light" } else { "dark" };
-            for (fg, grounds, min, dark, lite) in STAGE_PAIRS {
-                let want = if light { lite } else { dark };
-                let mut lowest = f64::INFINITY;
-                for g in grounds {
-                    let r = ratio(hex(&t, fg), hex(&t, g));
-                    assert!(r >= min, "{theme} --{fg} on --{g}: {r:.2} < {min}");
-                    lowest = lowest.min(r);
-                }
-                assert!(
-                    (lowest - want).abs() <= 0.02,
-                    "{theme} --{fg}: lowest {lowest:.2}, §15 says {want:.2}"
-                );
-            }
-        }
+        let failures = stage_failures(include_str!("../assets/neil.css"));
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn a_token_missing_from_the_light_block_fails() {
+        // the light block must define it itself, not inherit the dark value
+        let css = include_str!("../assets/neil.css").replacen("--cv-dim: #4b4d55;", "", 1);
+        let f = stage_failures(&css);
+        assert!(f.iter().any(|m| m.contains("light --dim")), "{f:?}");
+    }
+
+    #[test]
+    fn a_hex_off_the_section_15_table_fails() {
+        let css = include_str!("../assets/neil.css").replacen(
+            "--cv-fg: #1c1d22;",
+            "--cv-fg: #1c1d23;",
+            1,
+        );
+        let f = stage_failures(&css);
+        assert!(f.iter().any(|m| m.starts_with("light --fg is")), "{f:?}");
+    }
+
+    #[test]
+    fn a_low_contrast_pair_fails() {
+        let css = include_str!("../assets/neil.css").replacen(
+            "--cv-fg: #1c1d22;",
+            "--cv-fg: #9194a0;",
+            1,
+        );
+        let f = stage_failures(&css);
+        assert!(
+            f.iter().any(|m| m.starts_with("light --fg on --bg")),
+            "{f:?}"
+        );
     }
 
     #[test]
