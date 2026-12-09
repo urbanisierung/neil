@@ -1685,6 +1685,29 @@ fn screens(r: &Run) -> Vec<PaneScreen> {
     })
 }
 
+/// [`screens`] with a snapshot of one line for each pane out of the focus, as the window
+/// keeps them (a pane with no line to show has none, B17).
+fn screens_snapped(r: &Run) -> Vec<PaneScreen> {
+    let st = r.st();
+    let mut snaps = stage::snapshots::Snaps::default();
+    for id in stage::snapshots::background_sessions(st) {
+        let term = neil_ui::TermSnap {
+            html: "<pre>a line</pre>".into(),
+            text: "a line\n".into(),
+            back: 0,
+            max_back: 0,
+        };
+        snaps.put(&id, Some(term), stage::snapshots::Gen::Known(1), 0);
+    }
+    let src = PaneSrc {
+        snaps: Some(&snaps),
+        ..Default::default()
+    };
+    with_ctx(r, |ctx| {
+        stage::pane::screens_with(st, ctx, &src, st.win_w, r.fx.now)
+    })
+}
+
 fn chips_of(s: &PaneScreen) -> usize {
     match &s.screen {
         StageScreen::Pane(p) => p.actions.chips.len(),
@@ -1789,7 +1812,7 @@ fn exactly_one_terminal_is_live_and_the_others_are_snapshots() {
         terminals_on(&mut r);
         assert_eq!(r.st().stage_vm.panes.len(), n);
         for step in 0..n + 1 {
-            let panes = screens(&r);
+            let panes = screens_snapped(&r);
             let focus = r.st().stage_vm.focus;
             let live: Vec<usize> = (0..n)
                 .filter(|i| !terminals(&panes[*i]).0.is_empty())
@@ -1823,7 +1846,7 @@ fn exactly_one_terminal_is_live_and_the_others_are_snapshots() {
     terminals_on(&mut r);
     r.keys_free("alt+enter");
     assert!(matches!(r.st().mode, neil_ui::Mode::Terminal { .. }));
-    let panes = screens(&r);
+    let panes = screens_snapped(&r);
     let focus = r.st().stage_vm.focus;
     for (i, p) in panes.iter().enumerate() {
         let (live, snap) = terminals(p);
@@ -1898,20 +1921,20 @@ fn a_pane_out_of_the_focus_reads_its_snapshot_and_never_the_terminal() {
             assert_eq!(snap[0].lines, [format!("from the snapshot {at}")]);
         }
     }
-    // No snapshot yet (or no store): nothing of the terminal, and still no read.
+    // No snapshot (or no store): nothing of the terminal, no empty box (B17), and still
+    // no read.
     for none in [None, Some(&stage::snapshots::Snaps::default())] {
         let panes = render(none);
         assert!(asked.borrow().iter().all(|id| id == &ids[focus]));
         for (i, p) in panes.iter().enumerate() {
             let (_, snap) = terminals(p);
-            assert!(i == focus || snap[0].lines.is_empty());
+            assert!(i == focus || snap.is_empty());
         }
     }
 }
 
 /// B17/B22: a pane out of the focus whose snapshot has no line draws no empty terminal
-/// box: it says the screen is empty and its Facts take the room. Before the first
-/// snapshot it keeps the snapshot box (it fills within a second).
+/// box: it says the screen is empty and its Facts take the room.
 #[test]
 fn a_background_pane_with_an_empty_screen_says_so_and_shows_facts() {
     use stage::pane::Block;
