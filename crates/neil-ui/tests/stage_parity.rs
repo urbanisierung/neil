@@ -184,7 +184,7 @@ const ROUTES: &[Route] = &[
     S("artifacts", Home, "", M("artifacts")),
     W("copy_match", Hosted, &act::COPY),
     W("CopyTerm", Hosted, &act::COPY),
-    W("toggle_theme", Home, &act::THEME),
+    S("toggle_theme", Home, "", K("ctrl+t")),
     W("ZoomIn", Home, &act::ZOOM_IN),
     W("ZoomOut", Home, &act::ZOOM_OUT),
     W("ZoomReset", Home, &act::ZOOM_RESET),

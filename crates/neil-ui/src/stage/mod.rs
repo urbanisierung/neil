@@ -1664,6 +1664,10 @@ fn act_on(
         st.stage_vm.layer = Some(layer);
     } else if *action == act::NEW_SESSION {
         open_dialog(st, Dialog::NewSession);
+    } else if *action == act::THEME {
+        // `Ctrl+T` (§12.1): the theme is the app's state; the window draws it, the prefs keep
+        // it (16.8: the stage had no route, the key did nothing).
+        st.light_theme = !st.light_theme;
     } else if *action == act::LEAVE_TERMINAL {
         // §12.2: `Ctrl+Shift+T` gives the keyboard back to Neil. The pane stays.
         leave_terminal(st);
@@ -1795,6 +1799,10 @@ fn layer_key(
         st.stage_vm.layer = (l != layer).then_some(l);
     } else if *action == act::NEW_SESSION {
         open_dialog(st, Dialog::NewSession);
+    } else if *action == act::THEME {
+        // `Ctrl+T` (§12.1): the theme is the app's state; the window draws it, the prefs keep
+        // it (16.8: the stage had no route, the key did nothing).
+        st.light_theme = !st.light_theme;
     } else if let Some(lens) = LensId::of_action(action) {
         st.stage_vm.layer = None;
         open(st, ObjectRef::Lens(lens));

@@ -106,7 +106,8 @@ pub fn IntroCard(vm: IntroVm, onclose: EventHandler<()>) -> Element {
                     }
                 }
                 div { class: "stage-intro-foot",
-                    button { class: "stage-key click", onclick: move |_| onclose.call(()),
+                    span { class: "stage-key click", role: "button", aria_label: "{vm.close}, close",
+                        onclick: move |_| onclose.call(()),
                         b { "{vm.close}" }
                         "close"
                     }

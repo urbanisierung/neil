@@ -2521,10 +2521,15 @@ pub async fn run() -> Result<ExitCode> {
         .and_then(|v| v.parse::<u8>().ok())
         .filter(|n| (1..=60).contains(n))
     {
+        // The first-run card stays off: the file alone would mark an earlier start (§2.3).
         std::fs::write(
             dir.join(neil_ui::prefs::FILE),
-            format!("stage_send_delay_s = {s}\n"),
+            format!("stage_intro = \"false\"\nstage_send_delay_s = {s}\n"),
         )?;
+    } else if std::env::var_os("NEIL_DEMO_INTRO").is_some() {
+        // `NEIL_DEMO_INTRO=1` (stage shot 369): a prefs file from an earlier start, so the
+        // first-run card (§9.7) is due on this one.
+        std::fs::write(dir.join(neil_ui::prefs::FILE), "")?;
     }
     // `NEIL_DEMO_NEIL=1` (stage shots of the other queue kinds, stage-spec §6.1, §17 row 9):
     // the window's first state says what the shell would tell the queue's sources

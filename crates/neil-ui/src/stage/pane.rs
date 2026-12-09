@@ -155,18 +155,28 @@ pub fn block_px(b: &Block) -> f32 {
     }
 }
 
-/// The hint line for [`PaneVm::behind`] (§4.4: what yielded moves behind `]`): "facts, recap
-/// behind ]"; `None` when nothing yielded.
+/// The hint line for [`PaneVm::behind`] (§4.4): "facts, recap behind ]" when the pager
+/// reaches them (it pages Facts); else "no room for changed, up next" — no key is named that
+/// would not reach them. `None` when nothing yielded.
 pub fn behind_text(behind: &[&str]) -> Option<String> {
-    (!behind.is_empty()).then(|| format!("{} behind ]", behind.join(", ")))
+    let names = behind.join(", ");
+    match behind {
+        [] => None,
+        b if b.contains(&"facts") => Some(format!("{names} behind ]")),
+        _ => Some(format!("no room for {names}")),
+    }
 }
 
 #[test]
-fn behind_text_names_the_blocks_and_the_key() {
+fn behind_text_names_the_blocks_and_only_a_key_that_reaches_them() {
     assert_eq!(behind_text(&[]), None);
     assert_eq!(
         behind_text(&["facts", "recap"]).as_deref(),
         Some("facts, recap behind ]")
+    );
+    assert_eq!(
+        behind_text(&["changed", "up next"]).as_deref(),
+        Some("no room for changed, up next")
     );
 }
 

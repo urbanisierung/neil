@@ -33,6 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
+#   ONLY=stage-sizes scripts/ui-shots.sh # stage 360-370 (phase 16.8): 1024, 760, 1600, 760x600, zoom 200 %, light, 2,000 fleet, first-run card; ONLY=stage takes them too
 #   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 12: 312 (the menu with its band); phase 13 panes: 320 (split), 324 (three panes at 1920x1080), visits 321-323, 325 (stacked at 1600); phase 14 other kinds: 326-329, 340-342 (PR, approve confirm, refused, run, config, two Neil items, run-locally confirm; ONLY=stage-other takes only these); phase 15.5 setup and safe mode on the stage: 352, 353; phase 15 lenses and triage: 343 (Workflows lens), 344 (cancel window; NEIL_DEMO_SEND_DELAY=30), 345 (Triage at 1920x1080). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -1079,6 +1080,51 @@ key shift+s; sleep 1.0
 shot 342-stage-run-locally-confirm # `Open a shell for … with the command pasted? Neil does not run it. The keyboard stays here.`
 stop
 start_x "$W" "$H"
+fi
+# --- stage phase 16.8: sizes, zoom, light, the big fleet, the first-run card (ONLY=stage-sizes, or stage) ---
+# The hosted ask on the queue head at each width class (§4.1), at 200 % zoom (§16: 10 presses of
+# ctrl+=), in the light theme (ctrl+t), with 2,000 synthetic sessions, and the first-run card
+# (NEIL_DEMO_INTRO=1: a prefs file from an earlier start, §2.3). Demo data only.
+if [[ "$ONLY" == stage || "$ONLY" == stage-sizes ]]; then
+stage_at() { # name width height: the queue head at that size
+  local name=$1 w=$2 h=$3
+  start_x "$w" "$h"
+  WSIZE="${w}x${h}" NEIL_LAYOUT=stage launch demo; fit "$w" "$h"; sleep 2.5
+  park
+  shot "$name"
+}
+stage_at 360-stage-triage-1024 1024 768; stop
+stage_at 361-stage-triage-760 760 900; stop
+stage_at 362-stage-triage-1600 1600 900
+key alt+s; sleep 1.2; park
+shot 363-stage-lens-sessions-1600   # two columns from 1320 wide (§9.3)
+stop
+stage_at 364-stage-triage-760-short 760 600   # §4.4: later blocks yield, the hint names them, `]` pages
+stop
+start_x "$W" "$H"
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+for _ in $(seq 10); do key ctrl+equal; done; sleep 1.0; park
+shot 365-stage-triage-zoom-200       # 1440 at 200 %: the compact class of 720 logical px
+stop
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+key ctrl+t; sleep 1.0; park
+shot 366-stage-triage-light
+key alt+s; sleep 1.2; park
+shot 367-stage-lens-sessions-light
+key Escape; sleep 0.6; key ctrl+shift+space; sleep 1.0
+shot 368-stage-menu-light
+stop
+start_x 1920 1080
+WSIZE=1920x1080 NEIL_DEMO_FLEET=2000 NEIL_LAYOUT=stage launch demo; fit 1920 1080; sleep 4.0
+park
+shot 369-stage-triage-2000-1920      # the Line and the queue head with 2,000 sessions
+stop
+start_x "$W" "$H"
+NEIL_DEMO_INTRO=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+shot 370-stage-first-run-card        # §9.7: old keys and new ones, once; Esc closes it
+stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
 # --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------
