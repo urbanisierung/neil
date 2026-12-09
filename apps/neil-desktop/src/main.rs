@@ -1436,6 +1436,12 @@ fn launch_gui(
     paths: &[std::path::PathBuf],
 ) {
     neil_ui::gui::set_hub(wire::start_hub(w).hooks());
+    // Enterprise track B1: the local sessions of `claude agents --json`, off the UI thread.
+    agents_source::spawn(
+        &tokio::runtime::Handle::current(),
+        w.db.clone(),
+        "claude".into(),
+    );
     let h = gui_handle(w, wf, profile, plugins, status, paths);
     startup::span("hub");
     neil_ui::gui::launch(h);

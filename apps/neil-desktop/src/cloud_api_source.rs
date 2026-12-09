@@ -1078,12 +1078,18 @@ mod tests {
         assert!(!served(&served_set, "work"));
         // inside the wait: no call, no message
         assert!(s.poll().await.unwrap().is_empty());
-        // after the wait, the same reason is not said again
+        // after the wait (30 min for a refusal, enterprise PLAN B2), the same reason is not
+        // said again
         clock.fetch_add(USER_WAIT + 1, Ordering::SeqCst);
+        assert!(
+            s.poll().await.unwrap().is_empty(),
+            "still inside the policy wait"
+        );
+        clock.fetch_add(POLICY_WAIT, Ordering::SeqCst);
         assert!(s.poll().await.unwrap().is_empty());
         // it works again
         answers.lock().unwrap()[0] = list(vec![sess(A, "idle", 60)]);
-        clock.fetch_add(USER_WAIT + 1, Ordering::SeqCst);
+        clock.fetch_add(POLICY_WAIT + 1, Ordering::SeqCst);
         assert_eq!(s.poll().await.unwrap().len(), 2);
         assert!(served(&served_set, "work"));
     }

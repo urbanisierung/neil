@@ -95,6 +95,7 @@ sort | sort | Sort | Harmless | - |
 unread | unread | Unread | InsideNeil | - | 
 collapse | collapse | Collapse | Harmless | - | 
 refresh | refresh / check now | Refresh | Harmless | - | 
+claude_home | open claude.ai | Open | Harmless | - | 
 approve_all | approve all… | Approve | OutsideEffect | - | way:ShiftConfirm
 pr_scope | scope | Scope | Harmless | - | 
 period_prev | earlier period | Move | Harmless | - | 
@@ -138,7 +139,6 @@ slack_thread | slack thread | Open | Harmless | - |
 feedback | send feedback | Open | Harmless | - | 
 perf | performance overlay | Open | Harmless | - | 
 agent_guide | copy the agent config guide | Copy | Harmless | - | 
-claude_home | open claude.ai | Open | Harmless | - | 
 memory | memory of this session | Open | Harmless | - | 
 attach_files | attach files | Attach | Harmless | - | 
 attach_clipboard | attach the clipboard image | Attach | Harmless | - | 
@@ -1576,6 +1576,7 @@ a [Plain] => archive | Archive | InsideNeil | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
@@ -1638,6 +1639,7 @@ a [Plain] => archive | Archive | InsideNeil | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
@@ -1705,6 +1707,7 @@ a [Plain] => archive | Archive | InsideNeil | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
@@ -1768,6 +1771,7 @@ a [Plain] => archive | Archive | InsideNeil | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
@@ -1830,6 +1834,7 @@ a [Plain] => archive | Archive | InsideNeil | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
@@ -1891,6 +1896,7 @@ t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
@@ -1952,6 +1958,7 @@ t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
@@ -2018,6 +2025,7 @@ t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
@@ -2080,6 +2088,7 @@ t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
@@ -2141,6 +2150,7 @@ t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
+o [Plain] => claude_home | Open | Harmless | - | once
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
 ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
