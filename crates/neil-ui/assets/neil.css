@@ -77,6 +77,9 @@
 }
 html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-fg); font-family: var(--cv-font); font-size: var(--cv-fs); line-height: 1.4; }
 .app { display: flex; flex-direction: column; height: 100vh; position: relative; outline: none; background: var(--cv-bg); color: var(--cv-fg); }
+/* No motion anywhere (stage-spec §11): there is none today, this keeps it so (no @media here, `view::fit` decides). */
+.reduce-motion, .reduce-motion * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+
 .spacer { flex: 1; }
 
 /* top bar */

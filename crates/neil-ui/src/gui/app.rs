@@ -112,6 +112,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::ItemOverlay { .. }
         // The decision on a change by Claude: the signals of the window do it (`run`).
         | Cmd::Config(_)
+        // Run by `gui::allow` on the runtime (see `run`).
+        | Cmd::Allow(_)
         // Handed to the cloud source's own task (see `dispatch`).
         | Cmd::CloudCheck
         | Cmd::ReloadView(_)
@@ -167,6 +169,10 @@ pub(super) enum StageIn {
     Chip(KeyChord),
     Delivered(SessionId),
     Tick,
+    /// A deep link to this session (`neil open`, a click on an OS notification).
+    Link(SessionId),
+    /// The answer to a `Cmd::Allow`, or a local session the stage started (improve 12.4).
+    Allow(crate::stage::allow_lens::AllowIn),
 }
 
 /// The pointer handlers of the stage layout, for its components (a context of `Main`):
@@ -287,6 +293,8 @@ fn stage_feed(
             StageIn::Chip(c) => Input::Chip(c),
             StageIn::Delivered(id) => Input::Delivered(id),
             StageIn::Tick => Input::Tick,
+            StageIn::Link(id) => Input::Link(id),
+            StageIn::Allow(a) => Input::Allow(a),
         };
         let out = crate::stage::event(&mut st, input, &ctx, at);
         // A change of pane: the lens in front gets the page of the window.
@@ -497,6 +505,20 @@ static LOOP_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// loop at 4 Hz before, and in this window every wake of a vdom task costs a full repaint
 /// (dioxus-native reports a polled task as a change).
 const LOOP_CAP: Duration = Duration::from_secs(1);
+
+/// Bus events that become Neil items of the stage (`stage::other_items::Told`).
+const TOLD_KINDS: [&str; 2] = ["storage.degraded", "detect.untested_version"];
+
+/// Output marks the board out of date; it is read this long after the last read at most
+/// (improve 11.3: was 1 s). While output is pending the loop has this deadline, so the
+/// read is on time; with no output there is no deadline and idle is unchanged.
+const OUT_HOLD: Duration = Duration::from_millis(250);
+
+/// The board read that output asked for is due: output is pending and the last read is
+/// [`OUT_HOLD`] old.
+fn out_read_due(pending: bool, since_read: Duration) -> bool {
+    pending && since_read >= OUT_HOLD
+}
 
 /// Which sessions' ages (`SessionView::facts.age_secs`) are on screen. The round-3 rail
 /// prints its own ages (rail facts, clocked per minute), so there only the selected session
@@ -793,6 +815,28 @@ impl LensPeekLoader {
     }
 }
 
+/// Since when each of `waiting` waits, from the events of a batched read (`events`: by
+/// session; a session without events is absent), and which wait for a permission. As the
+/// per-session read did: same order, same rules.
+fn waits_of(
+    waiting: &[SessionId],
+    events: &HashMap<SessionId, Vec<neil_core::Event>>,
+    stage: bool,
+    perms: &mut std::collections::BTreeSet<SessionId>,
+) -> std::collections::BTreeMap<SessionId, i64> {
+    waiting
+        .iter()
+        .filter_map(|id| {
+            let events = events.get(id).map_or(&[][..], |v| v.as_slice());
+            if crate::needs::is_permission(events) {
+                perms.insert(id.clone());
+            }
+            let t = crate::inbox::wait_since(events, stage)?;
+            Some((id.clone(), t))
+        })
+        .collect()
+}
+
 fn read_board(
     h: &super::GuiHandle,
     narrow: &UiState,
@@ -825,19 +869,9 @@ fn read_board(
     let watched_asks = (v.iter())
         .filter(|s| stage && !s.archived && s.facts.state == "cloud_waiting")
         .map(|s| &s.facts.id);
-    let waits = board
-        .needs_me
-        .iter()
-        .chain(watched_asks)
-        .filter_map(|id| {
-            let events = (h.events)(id);
-            if crate::needs::is_permission(&events) {
-                perms.insert(id.clone());
-            }
-            let t = crate::inbox::wait_since(&events, stage)?;
-            Some((id.clone(), t))
-        })
-        .collect();
+    // One batched read for all of them (improve 11.3), not a query per waiting session.
+    let waiting: Vec<SessionId> = board.needs_me.iter().chain(watched_asks).cloned().collect();
+    let waits = waits_of(&waiting, &(h.events)(&waiting), stage, &mut perms);
     // Search text (last screen line of live sessions) and the 24 h usage counts.
     let search_idx = crate::rail_search::index(&v, &board, |id| {
         h.orch
@@ -864,9 +898,17 @@ fn read_board(
     let mut rail = crate::rail::facts(&v, &waits, &narrow.seen_mem, now);
     crate::rail::mark_permissions(&mut rail, &perms);
     // Since when a stalled terminal gave no output: the stall fact, not the newest event.
-    let stalls = (rail.iter())
+    // One batched read as well.
+    let stuck: Vec<SessionId> = (rail.iter())
         .filter(|(_, f)| f.bucket == crate::rail::Bucket::Stuck)
-        .filter_map(|(id, _)| Some((id.clone(), crate::rail::stalled_output_at(&(h.events)(id))?)))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let stuck_events = (h.events)(&stuck);
+    let stalls = (stuck.iter())
+        .filter_map(|id| {
+            let t = crate::rail::stalled_output_at(stuck_events.get(id).map_or(&[][..], |v| v))?;
+            Some((id.clone(), t))
+        })
         .collect();
     crate::rail::mark_stalls(&mut rail, &stalls);
     BoardRead {
@@ -911,21 +953,17 @@ pub fn App() -> Element {
             }
         }
     });
-    // NEIL_PERF=1: report once when the first render has been committed (NEIL_PERF_EXIT=1: then exit).
+    // NEIL_PERF=1: the first committed render is `first-paint`; the first frame with the
+    // first board read's data reports `first-frame` (`Main`, `report_first_frame`).
+    use_hook(|| {
+        if std::env::var_os("NEIL_PERF").is_some() {
+            crate::perf::FIRST_FRAME.arm();
+        }
+    });
     use_effect(|| {
         static ONCE: std::sync::Once = std::sync::Once::new();
         if std::env::var_os("NEIL_PERF").is_some() {
-            ONCE.call_once(|| {
-                let ms = perf_start().elapsed().as_secs_f64() * 1000.0;
-                eprintln!("neil-perf first-frame {ms:.0}");
-                // NEIL_PERF=probe (scripts/stage-probe.sh): frame times and PTY resizes, once a second.
-                if std::env::var("NEIL_PERF").is_ok_and(|v| v == "probe") {
-                    crate::perf::start_probe();
-                }
-                if std::env::var_os("NEIL_PERF_EXIT").is_some() {
-                    std::process::exit(0);
-                }
-            });
+            ONCE.call_once(|| eprintln!("neil-perf first-paint {:.0}", since_start_ms()));
         }
     });
     let g = generation();
@@ -1018,6 +1056,14 @@ fn Main() -> Element {
     // Window height in logical px at 100 % zoom: pages the help overlay.
     let mut win_h_px = use_signal(|| crate::Layout::WINDOW.1 as f32);
     let mut views = use_signal(Vec::<SessionView>::new);
+    // NEIL_PERF: set once by the first applied board read; the effect after the render that
+    // follows reports the first frame with data (`perf::FirstFrame`). Unset without NEIL_PERF.
+    let mut first_data = use_signal(|| false);
+    use_effect(move || {
+        if first_data() && crate::perf::FIRST_FRAME.committed() {
+            report_first_frame();
+        }
+    });
     // The snapshot with the session it was taken for (`model::snap_for`).
     let mut term = use_signal(|| None::<(SessionId, TermSnap)>);
     // Stage layout, §8: the snapshots of the session panes that have not the focus.
@@ -1094,6 +1140,8 @@ fn Main() -> Element {
             let (mut seen_clock, seen_t0) =
                 (crate::rail::SeenClock::default(), std::time::Instant::now());
             let mut jumped_left = 0u32;
+            // Stage layout: the "while you were away" digest (PLAN 11.4, §11).
+            let mut digest_clock = crate::stage::clear::DigestClock::default();
             let mut jump_seen = 0u64;
             let mut prefs_saved = crate::prefs::Prefs::of(&ui.peek());
             let mut stage_saved = crate::prefs::StagePrefs::of(&ui.peek());
@@ -1103,6 +1151,8 @@ fn Main() -> Element {
             let mut applied_seen = super::cfg_applied();
             // (restart needed, a config change by Claude waits) as last told to the stage.
             let mut told_seen = (false, false);
+            // Bus events the stage's Neil items are made of, since the last pass.
+            let mut told_ev: Vec<(String, String)> = vec![];
             // Hub views: load each once, then reload one when the app says its data changed;
             // remember the view on screen.
             let mut views_rx = super::hub().map(|x| x.changed.subscribe());
@@ -1335,6 +1385,7 @@ fn Main() -> Element {
                         let new = crate::stage::other_items::Told {
                             restart: at(is.0, told.restart),
                             config: at(is.1, told.config),
+                            ..told
                         };
                         if new != told {
                             ui.write().stage.told = new;
@@ -1406,6 +1457,19 @@ fn Main() -> Element {
                     win.focus_window();
                     boot_inbox.set(true);
                 }
+                // A clicked notification about one session (PLAN 11.4): the stage layout
+                // takes it as a deep link to the session; classic opens the inbox, as above.
+                if let Some(id) = neil_core::notify_rt::take_session_request() {
+                    win.focus_window();
+                    if ui.peek().layout == crate::model::LayoutKind::Stage {
+                        links.push(neil_core::deeplink::Link {
+                            instance: None,
+                            target: neil_core::deeplink::Target::Session(id),
+                        });
+                    } else {
+                        boot_inbox.set(true);
+                    }
+                }
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
                 let mut dirty = tick == 0 || std::mem::take(&mut woke);
                 loop {
@@ -1475,13 +1539,33 @@ fn Main() -> Element {
                     }
                     seen_clock.left_ms(ms)
                 };
+                // Stage layout: the digest counts the notifications shown while the window
+                // was away, and marks them seen after 1.5 s in focus (§11). Written only
+                // when the count changes.
+                let digest_left = if ui.peek().layout == crate::model::LayoutKind::Stage {
+                    let ms = u64::try_from(seen_t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    let (focused, missed) = (
+                        neil_core::notify_rt::focused(),
+                        neil_core::notify_rt::missed(),
+                    );
+                    let (n, seen) = digest_clock.tick(&ui.peek(), focused, missed, ms);
+                    if seen {
+                        neil_core::notify_rt::clear_missed();
+                    }
+                    if ui.peek().stage.missed != n {
+                        ui.write().stage.missed = n;
+                    }
+                    digest_clock.left_ms(ms)
+                } else {
+                    0
+                };
                 // The board read (B4): off the UI thread; signals change only on real diffs.
                 // The 24 h token window moves on the hour.
                 if now() / 3600 != hour_seen {
                     hour_seen = now() / 3600;
                     dirty = true;
                 }
-                let out_due = out_pending && board_at.elapsed() >= Duration::from_secs(1);
+                let out_due = out_read_due(out_pending, board_at.elapsed());
                 if dirty || data_due || out_due || (slow_due && poll) {
                     board_job.ask();
                     board_at = std::time::Instant::now();
@@ -1691,6 +1775,10 @@ fn Main() -> Element {
                     if super::take_start_inbox() {
                         boot_inbox.set(true);
                     }
+                    // NEIL_PERF: this read (empty or not) is on screen after the next render.
+                    if crate::perf::FIRST_FRAME.read_applied() {
+                        first_data.set(true);
+                    }
                 }
                 let (sz, sf) = (win.surface_size(), win.scale_factor() as f32);
                 // One scale: the window size at 100 % zoom drives every layout decision.
@@ -1859,17 +1947,36 @@ fn Main() -> Element {
                 }
                 if !links.is_empty() && crate::open_link::ready(&ui.peek()) {
                     let link = links.remove(0);
-                    let mut st = ui.write();
-                    let ctx = ReduceCtx {
-                        cfg: &h.cfg,
-                        guard: &|id| h.orch.issue_guard(id),
-                        has_decision: &|_| false,
-                        view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
-                        screen: &|_| None,
-                        now: now(),
-                    };
                     let own = neil_core::config::instance();
-                    crate::open_link::open_or_toast(&mut st, &link, own, &ctx);
+                    // Stage layout: a session link goes through the stage reducer, an
+                    // app-driven change with its hold (`stage::Input::Link`).
+                    let stage = ui.peek().layout == crate::model::LayoutKind::Stage
+                        && matches!(link.target, neil_core::deeplink::Target::Session(_));
+                    if stage {
+                        let found = crate::open_link::session(&ui.peek(), &link, own);
+                        match found {
+                            Ok(id) => {
+                                let ev = StageIn::Link(id);
+                                // The reducer's own: no command (a link starts no work).
+                                let _ = stage_feed(ui, views, kick, &hold, ev, now_ms());
+                            }
+                            Err(m) => {
+                                let t = crate::model::Toast::warn(format!("Link not opened — {m}"));
+                                ui.write().toast = Some(t);
+                            }
+                        }
+                    } else {
+                        let mut st = ui.write();
+                        let ctx = ReduceCtx {
+                            cfg: &h.cfg,
+                            guard: &|id| h.orch.issue_guard(id),
+                            has_decision: &|_| false,
+                            view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
+                            screen: &|_| None,
+                            now: now(),
+                        };
+                        crate::open_link::open_or_toast(&mut st, &link, own, &ctx);
+                    }
                 }
                 {
                     use std::sync::atomic::Ordering::Relaxed;
@@ -2333,7 +2440,7 @@ fn Main() -> Element {
                     } else {
                         cap
                     },
-                    &[toast_left, moved_left, jump_left, seen_left],
+                    &[toast_left, moved_left, jump_left, seen_left, digest_left],
                     &[
                         typed_due,
                         query_due,
@@ -2344,6 +2451,7 @@ fn Main() -> Element {
                             .flatten(),
                         grid_pace.due(),
                         snap_due,
+                        out_pending.then_some(board_at + OUT_HOLD),
                     ],
                 );
                 let term_shown = sel.is_some();
@@ -2356,6 +2464,14 @@ fn Main() -> Element {
                         r = events.recv() => {
                             woke = r.is_ok()
                                 || matches!(r, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)));
+                            // App-level news for the stage's Neil items (improve 11.3).
+                            if let Ok(e) = r
+                                && TOLD_KINDS.contains(&e.kind.as_str())
+                            {
+                                let field = if e.kind == TOLD_KINDS[0] { "reason" } else { "version" };
+                                let v = e.data[field].as_str().unwrap_or_default().to_string();
+                                told_ev.push((e.kind.clone(), v));
+                            }
                             None
                         }
                         _ = LOOP_WAKE.notified() => None,
@@ -2395,6 +2511,15 @@ fn Main() -> Element {
                 .await;
                 if let Some(v) = view_msg {
                     load_view(v, ui);
+                }
+                // `storage.degraded`, `detect.untested_version`: told to the stage's Neil
+                // items (`other_items::Told`); the board read then feeds the queue.
+                for (kind, value) in told_ev.drain(..) {
+                    let told = ui.peek().stage.told;
+                    if let Some(t) = told.with_event(&kind, &value, now()) {
+                        ui.write().stage.told = t;
+                        data_due = true;
+                    }
                 }
                 // At most one pass per frame (25 fps): a flood of output or UI writes never
                 // turns the loop into a busy one.
@@ -2485,6 +2610,17 @@ fn Main() -> Element {
                 }
                 neil_core::activity::data_changed();
                 kick += 1;
+                continue;
+            }
+            // Stage layout, the Allow rules lens (improve 12.4): the read and the write run
+            // on the runtime; the answer comes back to the stage reducer as an input.
+            if let Cmd::Allow(a) = cmd {
+                super::allow::run(h, a, {
+                    let hold = run_hold.clone();
+                    move |i| {
+                        let _ = stage_feed(ui, views, kick, &hold, StageIn::Allow(i), now_ms());
+                    }
+                });
                 continue;
             }
             // Stage layout (I20): the cloud source's own task checks; nothing is read here.
@@ -3005,6 +3141,21 @@ fn Main() -> Element {
                 Cmd::FollowCloud(_, neil_orchestrator::CloudFollow::Attach)
             ) && ui.peek().layout == crate::model::LayoutKind::Stage;
             let hold = run_hold.clone();
+            // Stage layout: a local session that starts gets the notice of the allow rules
+            // of its folder (improve 12.4).
+            if let (Cmd::Spawn(r), true) =
+                (&cmd, ui.peek().layout == crate::model::LayoutKind::Stage)
+            {
+                let r = r.clone();
+                let hold = hold.clone();
+                super::allow::start(h, r, label, types, ui, move |i| {
+                    if let Some(i) = i {
+                        let _ = stage_feed(ui, views, kick, &hold, StageIn::Allow(i), now_ms());
+                    }
+                    kick += 1;
+                });
+                continue;
+            }
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
             spawn(async move {
                 let res = match tokio::task::unconstrained(task).await {
@@ -3675,7 +3826,8 @@ fn Main() -> Element {
     let updates_view = super::updates::screen_view(&st);
     let artifacts_view = super::artifacts::screen_view(&st);
     let anu = view::anu_view(&st);
-    let theme = if st.light_theme { " theme-light" } else { "" };
+    let light = st.light_theme;
+    let reduce_motion = h.cfg.ui.reduce_motion;
     let palette = view::palette_view(&st, &keymap);
     let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
     let confirm = view::confirm_view(&st);
@@ -3720,7 +3872,12 @@ fn Main() -> Element {
     let named_lens = (st.layout == crate::model::LayoutKind::Stage)
         .then(|| crate::stage::named_lens::in_focus(&st))
         .flatten();
-    let screen = if let Some(w) = named_lens {
+    // Allow rules, by name (improve 12.4): its screen carries the confirm and the result.
+    let allow_lens =
+        (st.layout == crate::model::LayoutKind::Stage) && crate::stage::allow_lens::in_focus(&st);
+    let screen = if allow_lens {
+        Some(crate::stage::allow_lens::screen(&st))
+    } else if let Some(w) = named_lens {
         let mut s = crate::views::named::screen(&st, w, &keymap);
         if let Some(words) = crate::stage::hub_lens::layer_words(&st) {
             s.error = Some(words);
@@ -4253,7 +4410,7 @@ fn Main() -> Element {
     rsx! {
         style { {CSS} }
         div {
-            class: format!("app {}{}{theme}", fit.class, if fit.compact { " compact" } else { "" }),
+            class: crate::view::root_class(fit.class, fit.compact, light, reduce_motion),
             onmounted: move |e| root.set(e.data().downcast::<dioxus_native::NodeHandle>().cloned()),
             if let Some(vm) = line {
                 super::stage::Line { vm, onaction: move |a| dispatch.call(a) }
@@ -4689,24 +4846,28 @@ fn Main() -> Element {
     }
 }
 
-/// Process start time for `NEIL_PERF` (Linux: from /proc, else first call).
-fn perf_start() -> std::time::Instant {
-    let up = std::fs::read_to_string("/proc/self/stat")
-        .ok()
-        .and_then(|t| {
-            let f: Vec<&str> = t.rsplit_once(')')?.1.split_whitespace().collect();
-            let ticks: f64 = f.get(19)?.parse().ok()?;
-            let boot: f64 = std::fs::read_to_string("/proc/uptime")
-                .ok()?
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()?;
-            Some((boot - ticks / 100.0).max(0.0))
-        });
-    let now = std::time::Instant::now();
-    now.checked_sub(std::time::Duration::from_secs_f64(up.unwrap_or(0.0)))
-        .unwrap_or(now)
+/// Milliseconds since process start (`NEIL_PERF`).
+fn since_start_ms() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(crate::perf::process_start)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0
+}
+
+/// The first frame with the first board read's data was committed (`perf::FirstFrame`):
+/// print `neil-perf first-frame <ms>` (scripts parse it), then start the frame probe
+/// (`NEIL_PERF=probe`) or exit (`NEIL_PERF_EXIT=1`).
+fn report_first_frame() {
+    eprintln!("neil-perf first-frame {:.0}", since_start_ms());
+    // NEIL_PERF=probe (scripts/stage-probe.sh): frame times and PTY resizes, once a second.
+    if std::env::var("NEIL_PERF").is_ok_and(|v| v == "probe") {
+        crate::perf::start_probe();
+    }
+    if std::env::var_os("NEIL_PERF_EXIT").is_some() {
+        std::process::exit(0);
+    }
 }
 
 /// The renderer draws at the model's zoom level. The shell has no zoom keys of its own (K9).
@@ -4939,5 +5100,52 @@ mod bg_tests {
         let soon = std::time::Instant::now() + Duration::from_millis(100);
         assert!(next_deadline(cap, &[], &[Some(soon)]) <= Duration::from_millis(100));
         assert_eq!(LOOP_CAP, cap);
+    }
+
+    #[test]
+    fn output_is_read_within_250ms_and_idle_has_no_deadline() {
+        assert!(OUT_HOLD <= Duration::from_millis(250));
+        assert!(!out_read_due(true, Duration::from_millis(249)));
+        assert!(out_read_due(true, OUT_HOLD));
+        assert!(
+            !out_read_due(false, Duration::from_secs(60)),
+            "no output, no read"
+        );
+        // The loop's deadline while output is pending: the hold, not the 1 s cap.
+        let read_at = std::time::Instant::now();
+        let d = next_deadline(LOOP_CAP, &[], &[Some(read_at + OUT_HOLD)]);
+        assert!(d <= OUT_HOLD, "{d:?}");
+        // Idle: no deadline from output, the cap stays.
+        let none: Option<std::time::Instant> = false.then_some(read_at + OUT_HOLD);
+        assert_eq!(next_deadline(LOOP_CAP, &[], &[none]), LOOP_CAP);
+    }
+
+    #[test]
+    fn batched_waits_are_the_per_session_waits() {
+        use neil_core::Event;
+        let ev = |id: &SessionId, t: i64, kind: &str, data: serde_json::Value| Event {
+            id: t,
+            session_id: id.clone(),
+            ts: time::OffsetDateTime::from_unix_timestamp(t).unwrap(),
+            kind: kind.into(),
+            data,
+        };
+        let (a, b, c) = (SessionId::new(), SessionId::new(), SessionId::new());
+        let q = serde_json::json!({"question": "Proceed?", "options": []});
+        let mut by = HashMap::new();
+        by.insert(a.clone(), vec![ev(&a, 100, "vt.decision", q.clone())]);
+        by.insert(
+            b.clone(),
+            vec![ev(&b, 50, "vt.activity", serde_json::json!({}))],
+        );
+        let waiting = vec![a.clone(), b.clone(), c.clone()];
+        let mut perms = std::collections::BTreeSet::new();
+        let got = waits_of(&waiting, &by, true, &mut perms);
+        // Each as the read of that session alone would give it (`c` has no events).
+        for id in &waiting {
+            let one = by.get(id).cloned().unwrap_or_default();
+            assert_eq!(got.get(id).copied(), crate::inbox::wait_since(&one, true));
+            assert_eq!(perms.contains(id), crate::needs::is_permission(&one));
+        }
     }
 }

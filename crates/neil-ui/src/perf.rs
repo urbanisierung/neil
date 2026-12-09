@@ -3,7 +3,7 @@
 //! `global.perf_overlay`. Off costs one relaxed atomic load per frame and per wakeup: no
 //! clock reads, no `/proc` reads, no allocation, no state in the UI.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -176,10 +176,100 @@ pub fn line(s: &PerfStats) -> String {
     )
 }
 
+/// When the process started (Linux: from /proc, so the time before `main` and before a
+/// re-exec counts); elsewhere, now.
+pub fn process_start() -> Instant {
+    let up = std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|t| {
+            // field 22, `starttime`, in clock ticks since boot (USER_HZ, 100 on Linux)
+            let f: Vec<&str> = t.rsplit_once(')')?.1.split_whitespace().collect();
+            let ticks: f64 = f.get(19)?.parse().ok()?;
+            let boot: f64 = std::fs::read_to_string("/proc/uptime")
+                .ok()?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()?;
+            Some((boot - ticks / 100.0).max(0.0))
+        });
+    let now = Instant::now();
+    now.checked_sub(Duration::from_secs_f64(up.unwrap_or(0.0)))
+        .unwrap_or(now)
+}
+
+/// The first frame with data: `neil-perf first-frame <ms>` is the time from process start to
+/// the first render committed after the window applied its first board read (an empty read
+/// counts). The window's first render, often before any read, is `first-paint`.
+/// Disarmed (no `NEIL_PERF`) each call is one relaxed atomic load.
+pub struct FirstFrame(AtomicU8);
+
+const FF_OFF: u8 = 0;
+const FF_WAIT: u8 = 1;
+const FF_READ: u8 = 2;
+const FF_DONE: u8 = 3;
+
+impl FirstFrame {
+    pub const fn new() -> Self {
+        Self(AtomicU8::new(FF_OFF))
+    }
+
+    /// `NEIL_PERF` is set: wait for the first board read.
+    pub fn arm(&self) {
+        let _ = self.0.compare_exchange(FF_OFF, FF_WAIT, Relaxed, Relaxed);
+    }
+
+    /// The window applied a board read. True once, for the first read after [`Self::arm`]:
+    /// the caller then makes a render follow (a read that changed nothing writes nothing).
+    pub fn read_applied(&self) -> bool {
+        self.step(FF_WAIT, FF_READ)
+    }
+
+    /// A render was committed. True once, for the first one after [`Self::read_applied`].
+    pub fn committed(&self) -> bool {
+        self.step(FF_READ, FF_DONE)
+    }
+
+    fn step(&self, from: u8, to: u8) -> bool {
+        self.0.load(Relaxed) == from && self.0.compare_exchange(from, to, Relaxed, Relaxed).is_ok()
+    }
+}
+
+impl Default for FirstFrame {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The window's [`FirstFrame`] (process-wide: a safe-mode swap does not report again).
+pub static FIRST_FRAME: FirstFrame = FirstFrame::new();
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    /// Backlog "first-frame hook": the number counts to the first frame showing the first
+    /// board read, not the first (empty) render; nothing happens unarmed.
+    #[test]
+    fn first_frame_waits_for_the_first_read_then_one_commit() {
+        let f = FirstFrame::new();
+        // unarmed (no NEIL_PERF): never reports
+        assert!(!f.committed());
+        assert!(!f.read_applied());
+        assert!(!f.committed());
+        f.arm();
+        // the first render, before any read: not the first frame
+        assert!(!f.committed());
+        assert!(f.read_applied(), "the first read");
+        assert!(!f.read_applied(), "only the first");
+        assert!(f.committed(), "the render after it reports");
+        assert!(!f.committed(), "once");
+        // a second arm (a safe-mode swap) does not start over
+        f.arm();
+        assert!(!f.read_applied());
+        assert!(!f.committed());
+    }
 
     // The counters are process-wide: the tests take turns.
     static LOCK: Mutex<()> = Mutex::new(());

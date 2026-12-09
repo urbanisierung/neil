@@ -33,6 +33,41 @@ fn ne(id: &SessionId, kind: &str, n: i64) -> NewEvent {
     }
 }
 
+/// Improve 11.3: the batched read of the board is the per-session read, for every id at
+/// once (more ids than one statement holds, sessions with fewer events than `n`, none).
+#[test]
+fn last_events_many_is_last_events_of_each() {
+    let db = Db::open_in_memory().unwrap();
+    let mut ids = vec![];
+    for _ in 0..230 {
+        let s = sess();
+        db.insert_session(&s).unwrap();
+        ids.push(s.id);
+    }
+    // Interleaved writes: the ids of one session are not contiguous.
+    for i in 0..7i64 {
+        for (k, id) in ids.iter().enumerate() {
+            if i < k as i64 % 7 {
+                db.append_event(&ne(id, "a", i), i).unwrap();
+            }
+        }
+    }
+    ids.push(SessionId::new());
+    for n in [1, 3, 40] {
+        let many = db.last_events_many(&ids, n).unwrap();
+        for id in &ids {
+            let one = db.last_events(id, n).unwrap();
+            let got = many.get(id).cloned().unwrap_or_default();
+            assert_eq!(
+                got.iter().map(|e| e.id).collect::<Vec<_>>(),
+                one.iter().map(|e| e.id).collect::<Vec<_>>()
+            );
+        }
+    }
+    assert!(db.last_events_many(&ids, 0).unwrap().is_empty());
+    assert!(db.last_events_many(&[], 5).unwrap().is_empty());
+}
+
 #[test]
 fn last_events_and_kind() {
     let db = Db::open_in_memory().unwrap();

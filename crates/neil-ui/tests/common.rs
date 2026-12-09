@@ -24,6 +24,7 @@ pub fn view(id: &str, light: Light, state: &str, parent: Option<&str>) -> Sessio
                 percent: 40,
                 is_estimate: false,
             }),
+            blocked_children: 0,
         },
         parent: parent.map(|p| p.parse().unwrap()),
         title: format!("t-{id}<x>"),

@@ -221,6 +221,10 @@ cfg!(
         /// A running cloud session with no event for this many hours is stuck.
         #[serde(default = "d_stuck_after_h")]
         pub stuck_after_h: u32,
+        /// Keep the UI free of animation, transitions and smooth scrolling (stage-spec §11:
+        /// no motion anywhere). On unless set to `false`.
+        #[serde(default = "d_reduce_motion")]
+        pub reduce_motion: bool,
     }
 );
 /// `ui.stale_days` unless set.
@@ -233,11 +237,15 @@ fn d_stale_days() -> u32 {
 fn d_stuck_after_h() -> u32 {
     DEFAULT_STUCK_AFTER_H
 }
+fn d_reduce_motion() -> bool {
+    true
+}
 impl Default for UiCfg {
     fn default() -> Self {
         Self {
             stale_days: DEFAULT_STALE_DAYS,
             stuck_after_h: DEFAULT_STUCK_AFTER_H,
+            reduce_motion: true,
         }
     }
 }

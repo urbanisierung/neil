@@ -46,6 +46,16 @@
 //!     data of the usage segment of the Line).
 //!   - [`NeilWhy::Resume`], id `resume`: sessions left by a restart can be resumed
 //!     (`UiState::resumable`).
+//!   - [`NeilWhy::Storage`], id `storage`: a write to Neil's database failed
+//!     (`storage.degraded` on the bus, once per kind of fault; [`Told::storage`]). Data may
+//!     not be saved. The reason is one of a fixed list ([`StorageWhy`]), never the error
+//!     text. Until restart: nothing tells Neil the fault is gone.
+//!   - [`NeilWhy::Untested`], id `untested-version`: a local claude is a version Neil's
+//!     screen reading was not tested with (`detect.untested_version`, once per run;
+//!     [`Told::untested`]). PLAN 3.5 names it a Neil item (class 0, by age, as every
+//!     one); a question may be missed but nothing failed yet, so `Down` or a mute puts
+//!     it aside, and a mute holds until another version is seen. The title holds the version as digits and dots only
+//!     ([`ClaudeVersion`]).
 //! - **The wait** of an item with no time in its source counts from the feed that first
 //!   found it (the `since` of the item already in the queue is kept), so a later feed never
 //!   resets a wait. A pin is kept the same way.
@@ -82,6 +92,81 @@ pub enum NeilWhy {
     Integration,
     Limit,
     Resume,
+    Storage,
+    Untested,
+}
+
+/// Why a write to Neil's database failed, from the fixed list of
+/// `neil_storage::WriteFault` (the `reason` of `storage.degraded`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StorageWhy {
+    Locked,
+    ReadOnly,
+    Full,
+    Io,
+    Corrupt,
+    /// A reason this build does not know.
+    Other,
+}
+
+impl StorageWhy {
+    pub fn of(reason: &str) -> StorageWhy {
+        match reason {
+            "locked" => StorageWhy::Locked,
+            "read_only" => StorageWhy::ReadOnly,
+            "full" => StorageWhy::Full,
+            "io" => StorageWhy::Io,
+            "corrupt" => StorageWhy::Corrupt,
+            _ => StorageWhy::Other,
+        }
+    }
+
+    /// Fixed words: `the disk is full`.
+    pub fn words(self) -> &'static str {
+        match self {
+            StorageWhy::Locked => "the database stayed locked",
+            StorageWhy::ReadOnly => "the data folder cannot be written",
+            StorageWhy::Full => "the disk is full",
+            StorageWhy::Io => "the disk reported an error",
+            StorageWhy::Corrupt => "the database is damaged",
+            StorageWhy::Other => "a write failed",
+        }
+    }
+}
+
+/// A claude version as digits and dots only (at most four parts), so a title never holds
+/// text from outside (I10). `Copy`, as [`Told`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ClaudeVersion {
+    parts: [u32; 4],
+    len: u8,
+}
+
+impl ClaudeVersion {
+    /// `2.1.339` (a leading `v` and anything after the first space are left out); `None`
+    /// when it is not one.
+    pub fn parse(s: &str) -> Option<ClaudeVersion> {
+        let s = s.split_whitespace().next()?;
+        let s = s.strip_prefix('v').unwrap_or(s);
+        let mut v = ClaudeVersion::default();
+        for p in s.split('.') {
+            if usize::from(v.len) == v.parts.len() || p.is_empty() || p.len() > 9 {
+                return None;
+            }
+            v.parts[usize::from(v.len)] = p.parse().ok()?;
+            v.len += 1;
+        }
+        (v.len > 0).then_some(v)
+    }
+}
+
+impl std::fmt::Display for ClaudeVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let parts: Vec<String> = (self.parts[..usize::from(self.len)].iter())
+            .map(u32::to_string)
+            .collect();
+        f.write_str(&parts.join("."))
+    }
 }
 
 /// Why an item that is no session and no pull request waits.
@@ -105,6 +190,8 @@ impl Why {
             Why::Neil(NeilWhy::Integration) => "an integration needs a token or setup",
             Why::Neil(NeilWhy::Limit) => "usage limit hit",
             Why::Neil(NeilWhy::Resume) => "sessions to resume",
+            Why::Neil(NeilWhy::Storage) => "data may not be saved",
+            Why::Neil(NeilWhy::Untested) => "claude version not tested",
         }
     }
 
@@ -125,6 +212,8 @@ impl NeilWhy {
             "restart" => NeilWhy::Restart,
             "limit" => NeilWhy::Limit,
             "resume" => NeilWhy::Resume,
+            STORAGE_ID => NeilWhy::Storage,
+            UNTESTED_ID => NeilWhy::Untested,
             _ => return integration_of(id).map(|_| NeilWhy::Integration),
         })
     }
@@ -146,7 +235,42 @@ pub struct Told {
     /// "Configure with Claude" changed the config and the person has neither kept nor
     /// discarded it: since when (unix s).
     pub config: Option<i64>,
+    /// A write to the database failed (`storage.degraded`): since when (unix s), and the
+    /// first reason. Until restart.
+    pub storage: Option<(i64, StorageWhy)>,
+    /// A local claude is an untested version (`detect.untested_version`): since when (unix
+    /// s), and the version. The newest one seen this run.
+    pub untested: Option<(i64, ClaudeVersion)>,
 }
+
+impl Told {
+    /// What a bus event tells at `now`: `storage.degraded` with its `reason`,
+    /// `detect.untested_version` with its `version` (`value`); `None` when it tells nothing
+    /// new. A second storage fault keeps the first reason and time; another untested
+    /// version replaces the one shown.
+    pub fn with_event(self, kind: &str, value: &str, now: i64) -> Option<Told> {
+        let mut t = self;
+        match kind {
+            "storage.degraded" if self.storage.is_none() => {
+                t.storage = Some((now, StorageWhy::of(value)));
+            }
+            "detect.untested_version" => {
+                let v = ClaudeVersion::parse(value)?;
+                if self.untested.is_some_and(|(_, was)| was == v) {
+                    return None;
+                }
+                t.untested = Some((now, v));
+            }
+            _ => return None,
+        }
+        Some(t)
+    }
+}
+
+/// The id of the storage Neil item.
+pub const STORAGE_ID: &str = "storage";
+/// The id of the untested-version Neil item.
+pub const UNTESTED_ID: &str = "untested-version";
 
 /// The name of an integration, from a fixed list.
 pub(super) fn integration_name(id: Id) -> &'static str {
@@ -253,6 +377,14 @@ fn neil(st: &UiState, out: &mut Vec<Found>) {
             None => "Usage limit hit".into(),
         };
         push(NeilWhy::Limit, "limit".into(), title, None);
+    }
+    if let Some((at, why)) = st.stage.told.storage {
+        let t = format!("Data may not be saved · {}", why.words());
+        push(NeilWhy::Storage, STORAGE_ID.into(), t, Some(at));
+    }
+    if let Some((at, v)) = st.stage.told.untested {
+        let t = format!("Claude {v} is not a tested version");
+        push(NeilWhy::Untested, UNTESTED_ID.into(), t, Some(at));
     }
     match st.resumable.len() {
         0 => {}

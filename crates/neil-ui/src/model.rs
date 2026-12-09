@@ -632,6 +632,9 @@ pub struct UiState {
     pub setup: Option<SetupInfo>,
     /// The config failed to load: sessions cannot start (onboarding S06).
     pub safe_mode: Option<SafeMode>,
+    /// Desktop notifications are muted until restart (the palette toggle; the runtime flag
+    /// is `neil_core::notify_rt::muted`). The stage's Line has a chip for it.
+    pub notify_muted: bool,
     /// The integrations hub as the shell knows it. `None` (the default): no hub, no palette
     /// entries, no top-bar pill.
     pub integrations: Option<crate::integrations::HubInfo>,
@@ -865,6 +868,7 @@ fn same_but_age(x: &SessionView, y: &SessionView) -> bool {
                 age_secs,
                 unread,
                 context,
+                blocked_children,
             },
         parent,
         title,
@@ -893,6 +897,7 @@ fn same_but_age(x: &SessionView, y: &SessionView) -> bool {
         && *light == f.light
         && *unread == f.unread
         && *context == f.context
+        && *blocked_children == f.blocked_children
         && *parent == y.parent
         && *title == y.title
         && *overlay == y.overlay

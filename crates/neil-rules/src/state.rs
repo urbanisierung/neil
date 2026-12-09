@@ -61,6 +61,11 @@ pub struct SessionFacts {
     pub age_secs: u64,
     pub unread: u32,
     pub context: Option<ContextUsage>,
+    /// Direct children that are alive and wait on someone (`neil_orchestrator::tree`'s
+    /// rule), counted by the board read from the rows it has. Not in [`Self::vars`]: the
+    /// orchestrator's own facts (rule evaluation per event) do not count them, so a rule
+    /// on it would see 0 there.
+    pub blocked_children: u32,
 }
 
 impl SessionFacts {

@@ -158,7 +158,7 @@ fn the_listed_exceptions_exist() {
 
 /// The acts of the first way of §10, as its table lists them: a `Shift` key, then a
 /// confirm that names the object.
-const SHIFT_CONFIRM: [&str; 9] = [
+const SHIFT_CONFIRM: [&str; 11] = [
     "approve",
     "auto_merge",
     "rerun",
@@ -168,6 +168,8 @@ const SHIFT_CONFIRM: [&str; 9] = [
     "attach",
     "shell_with_command",
     "approve_all",
+    "allow_accept",
+    "allow_revoke",
 ];
 
 /// The acts of the second way: a field or a dialog. `start_session_on` is "start a
@@ -1427,6 +1429,19 @@ fn lens_scope_has_group_and_home_keys() {
             assert_eq!(name(scope.resolve(&k("shift+x"))), "discard", "{what}");
             continue;
         }
+        if kind == keys::LensKind::AllowRules {
+            // Allow rules (improve 12.4): no groups; `Shift+A` and `Shift+X` only open the
+            // confirm that writes the user config.
+            for chord in ["[", "]"] {
+                assert!(!scope.reserves(&k(chord)), "{what}: {chord}");
+            }
+            for (chord, action) in [("shift+a", "allow_accept"), ("shift+x", "allow_revoke")] {
+                let a = scope.resolve(&k(chord));
+                assert_eq!(name(a), action, "{what}: {chord}");
+                assert_eq!(a.unwrap().way, Some(keys::Way::ShiftConfirm), "{what}");
+            }
+            continue;
+        }
         for (chord, action) in [("[", "group_prev"), ("]", "group_next")] {
             let a = scope.resolve(&k(chord));
             assert_eq!(name(a), action, "{what}: {chord}");
@@ -1519,7 +1534,9 @@ fn same_verb_on_the_rows_of_a_lens() {
         .filter(|s| matches!(s, Scope::Object(_) | Scope::Visit(_)))
         .collect();
     let grouped = |s: &Scope| match s {
-        Scope::Lens { kind, .. } => *kind != keys::LensKind::Other,
+        Scope::Lens { kind, .. } => {
+            !matches!(kind, keys::LensKind::Other | keys::LensKind::AllowRules)
+        }
         _ => false,
     };
     let lenses: Vec<Scope> = Scope::all().into_iter().filter(grouped).collect();

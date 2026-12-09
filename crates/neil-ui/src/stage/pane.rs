@@ -741,6 +741,9 @@ pub struct DecisionCard {
 /// The reason card of a stuck session (§6.1): no answer keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReasonCard {
+    /// The card of an ask that has no question to show (an unknown screen; improve 11.3):
+    /// the ask's card, headed `WAITS FOR YOU`. Else a stuck session's, headed `STUCK`.
+    pub ask: bool,
     pub reason: String,
     /// The failed check and its first error lines, when the detail has them.
     pub evidence: Vec<String>,
@@ -1325,6 +1328,49 @@ fn facts(v: &SessionView, src: &PaneSrc, hosted: bool, ctx: &ReduceCtx) -> Vec<(
             rows.push(r);
         }
     }
+    let extra = state_facts(v, &ctx.cfg.notify.mute_repos);
+    // The stage's own words for the state, and the rows of improve 11.3 under it, so they
+    // are on the first page.
+    let at = match rows.iter().position(|r| r.0 == "State") {
+        Some(i) => {
+            if let Some(w) = state_words(&v.facts.state) {
+                rows[i].1 = w.into();
+            }
+            i + 1
+        }
+        None => 0,
+    };
+    rows.splice(at..at, extra);
+    rows
+}
+
+/// The State fact in the stage's words, for the states the screen reader names
+/// ([`rail::ScreenHint`]); `None`: the plain state label.
+pub fn state_words(state: &str) -> Option<&'static str> {
+    match rail::ScreenHint::of(state) {
+        rail::ScreenHint::Unreadable => Some("waits · Neil could not read its screen"),
+        // A hint only: no mark, no count, gone with the next output.
+        rail::ScreenHint::MaybeWaiting => {
+            Some("may be waiting · a hint, gone with the next output")
+        }
+        rail::ScreenHint::Read => None,
+    }
+}
+
+/// Facts the board read has and the plain details do not (improve 11.3): the live children
+/// that wait on someone, and a repository whose notifications are muted
+/// (`[notify] mute_repos`).
+pub fn state_facts(v: &SessionView, mute_repos: &[String]) -> Vec<(String, String)> {
+    let mut rows = vec![];
+    match v.facts.blocked_children {
+        0 => {}
+        1 => rows.push(("Blocks".into(), "1 session that waits".into())),
+        n => rows.push(("Blocks".into(), format!("{n} sessions that wait"))),
+    }
+    let repo = v.facts.repo.as_deref().unwrap_or_default();
+    if !repo.is_empty() && mute_repos.iter().any(|m| m.eq_ignore_ascii_case(repo)) {
+        rows.push(("Notifications".into(), "muted for this repository".into()));
+    }
     rows
 }
 
@@ -1397,6 +1443,15 @@ fn up_next(items: &[QueueItem], at: Option<usize>, now: i64, rows: usize) -> Opt
         })
         .collect();
     (!rows.is_empty()).then_some(Block::UpNext(rows))
+}
+
+/// The card of a hosted ask whose screen Neil could not read (§17 row 18, hosted).
+pub const UNREADABLE_CARD: &str = "It waits for you. Neil could not read what it asks: the \
+     screen is of a claude version Neil does not know. The terminal shows it.";
+
+/// The session waits and Neil could not read its screen (`unknown_screen`).
+fn unreadable(v: Option<&SessionView>) -> bool {
+    v.is_some_and(|v| rail::ScreenHint::of(&v.facts.state) == rail::ScreenHint::Unreadable)
 }
 
 /// Why a stuck session is stuck, in words: the cause the board read wrote, else Neil's
@@ -1791,12 +1846,26 @@ fn pane_vm_of(
         } else if let Some(c) = decision_card(st, p, id, item, small, card_px, &red, ctx, now) {
             has_card = true;
             Some(Block::Decision(c))
+        } else if item.is_some_and(|i| i.kind == ItemKind::Ask) && unreadable(v) {
+            // §17 row 18 for a hosted session: it waits, and its screen could not be read.
+            // No question text and no answer keys (I10, §6 rule 3); the terminal shows it.
+            let scope = super::pane_scope(st, p, ctx);
+            let keys = (object_chips(st, p, scope, ctx).into_iter())
+                .filter(|c| [act::TERMINAL_VIEW.name, act::TYPE_IN_IT.name].contains(&c.action))
+                .collect();
+            Some(Block::Reason(ReasonCard {
+                ask: true,
+                reason: UNREADABLE_CARD.into(),
+                evidence: vec![],
+                keys,
+            }))
         } else {
             item.filter(|i| i.kind == ItemKind::Stuck).map(|i| {
                 let scope = super::pane_scope(st, p, ctx);
                 let mut keys = object_chips(st, p, scope, ctx);
                 keys.truncate(3);
                 Block::Reason(ReasonCard {
+                    ask: false,
                     reason: stuck_reason(st, id, v, i),
                     evidence: evidence(src, &red),
                     keys,
@@ -2298,6 +2367,7 @@ pub(crate) mod tests {
                 age_secs: 125,
                 unread: 0,
                 context: None,
+                blocked_children: 0,
             },
             parent: None,
             title: format!("title of {id}"),
@@ -3140,6 +3210,70 @@ pub(crate) mod tests {
         assert!(!n.iter().any(|a| a.starts_with("answer")), "{n:?}");
         assert!(n.contains(&"next_item"));
         assert!(vm.lock.is_none());
+    }
+
+    /// Improve 11.3: an ask whose screen Neil could not read (`unknown_screen`) waits in
+    /// the queue with the ask's card: no question text, no answer key, the terminal keys.
+    #[test]
+    fn an_unknown_screen_is_an_ask_with_the_terminal_keys_and_no_question() {
+        let v = view("u", Light::Red, "unknown_screen", 3000);
+        let id = v.facts.id.clone();
+        let w = World::of(vec![v], vec![(id, "  ⎿ Running hook…\n".into())]);
+        assert_eq!(
+            w.st.stage.queue.counts.asks, 1,
+            "needs-you: counted as an ask"
+        );
+        let vm = w.vm();
+        assert_eq!(vm.head.mark, Some(Mark::Blocked));
+        let card = (vm.blocks.iter())
+            .find_map(|b| match &b.block {
+                Block::Reason(r) => Some(r),
+                _ => None,
+            })
+            .expect("the card says why there is no question");
+        assert!(card.ask);
+        assert_eq!(card.reason, UNREADABLE_CARD);
+        assert!(card.evidence.is_empty());
+        let keys: Vec<&str> = card.keys.iter().map(|c| c.action).collect();
+        assert!(keys.contains(&"terminal_view"), "{keys:?}");
+        assert!(
+            !vm.blocks
+                .iter()
+                .any(|b| matches!(b.block, Block::Decision(_)))
+        );
+        let n = names(&vm.actions);
+        assert!(!n.iter().any(|a| a.starts_with("answer")), "{n:?}");
+        // The State fact in the stage's words.
+        let facts = (vm.blocks.iter())
+            .find_map(|b| match &b.block {
+                Block::Facts { rows, .. } => Some(rows.clone()),
+                _ => None,
+            })
+            .unwrap();
+        assert!(
+            facts
+                .iter()
+                .any(|r| r.0 == "State" && r.1.contains("could not read")),
+            "{facts:?}"
+        );
+    }
+
+    /// Improve 11.3: `maybe_waiting` is a hint in the facts, never a queue item.
+    #[test]
+    fn maybe_waiting_is_a_fact_and_no_item() {
+        let mut v = view("m", Light::Blue, "maybe_waiting", 30);
+        v.facts.blocked_children = 2;
+        let w = World::of(vec![v.clone()], vec![]);
+        assert!(w.st.stage.queue.items.is_empty());
+        assert_eq!(w.st.stage.queue.counts.total, 0);
+        let rows = w.with(|_, c| facts(&v, &PaneSrc::default(), true, c));
+        let state = rows.iter().position(|r| r.0 == "State").unwrap();
+        assert!(rows[state].1.starts_with("may be waiting"), "{rows:?}");
+        assert_eq!(
+            rows[state + 1],
+            ("Blocks".into(), "2 sessions that wait".into()),
+            "under the state, on the first page"
+        );
     }
 
     #[test]

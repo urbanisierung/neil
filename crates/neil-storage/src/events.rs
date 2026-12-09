@@ -2,6 +2,9 @@ use crate::{Db, Result};
 use neil_core::{Event, NewEvent, SessionId};
 use time::OffsetDateTime;
 
+/// Sessions per statement of [`Db::last_events_many`] (SQLite allows 500 compound terms).
+const MANY_CHUNK: usize = 100;
+
 fn ev(r: &rusqlite::Row) -> rusqlite::Result<Event> {
     let data: String = r.get(4)?;
     Ok(Event {
@@ -59,6 +62,47 @@ impl Db {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         v.reverse();
         Ok(v)
+    }
+    /// [`Self::last_events`] of each of `ids` in one statement per [`MANY_CHUNK`] ids (a
+    /// `UNION ALL` of the indexed per-session reads), not one query per session. Sessions
+    /// without events are absent.
+    pub fn last_events_many(
+        &self,
+        ids: &[SessionId],
+        n: usize,
+    ) -> Result<std::collections::HashMap<SessionId, Vec<Event>>> {
+        let mut out = std::collections::HashMap::<SessionId, Vec<Event>>::new();
+        if n == 0 {
+            return Ok(out);
+        }
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        let c = self.rconn();
+        for chunk in ids.chunks(MANY_CHUNK) {
+            let sql = (0..chunk.len())
+                .map(|i| {
+                    format!(
+                        "SELECT * FROM (SELECT id,session_id,ts,kind,data FROM session_events \
+                         WHERE session_id=?{} ORDER BY id DESC LIMIT ?1)",
+                        i + 2
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" UNION ALL ");
+            // Full chunks share one cached statement.
+            let mut st = c.prepare_cached(&sql)?;
+            let mut p: Vec<&dyn rusqlite::ToSql> = vec![&n];
+            let keys: Vec<&str> = chunk.iter().map(|id| id.as_str()).collect();
+            p.extend(keys.iter().map(|k| k as &dyn rusqlite::ToSql));
+            for e in st.query_map(p.as_slice(), ev)? {
+                let e = e?;
+                out.entry(e.session_id.clone()).or_default().push(e);
+            }
+        }
+        // Oldest first, as `last_events`.
+        for v in out.values_mut() {
+            v.sort_by_key(|e| e.id);
+        }
+        Ok(out)
     }
     /// The newest event of a kind across all sessions (uses `session_events_kind_id`).
     pub fn last_event_of_kind(&self, kind: &str) -> Result<Option<Event>> {

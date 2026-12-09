@@ -845,6 +845,7 @@ impl Wire {
             unread,
             // read-only: what the watchdog last saw on a terminal hosted here
             context: self.orchestrator.context_usage(&r.id),
+            blocked_children: 0,
         }
     }
 
@@ -899,7 +900,9 @@ impl Wire {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let rules_key = Arc::as_ptr(&rules) as usize;
-        let out: Vec<SessionView> = rows
+        // Live children that wait, per parent: from the rows in hand, not a query per row.
+        let blocked = neil_orchestrator::tree::blocked_counts(&rows);
+        let mut out: Vec<SessionView> = rows
             .iter()
             .map(|r| {
                 let fp = (r.archived_at.is_some()
@@ -953,6 +956,11 @@ impl Wire {
             .map(|r| &r.id)
             .collect();
         cache.map.retain(|id, _| archived_now.contains(id));
+        drop(cache);
+        // After the archived cache, which does not key on it.
+        for v in out.iter_mut() {
+            v.facts.blocked_children = blocked.get(&v.facts.id).copied().unwrap_or(0);
+        }
         out
     }
 
@@ -1093,10 +1101,16 @@ impl Wire {
     }
 
     /// Read-only detail for the GUI's center pane and inspector (and the web info route).
-    /// The events part of [`Self::detail`] alone (newest [`DETAIL_EVENTS`], oldest first).
+    /// The events part of [`Self::detail`] alone (newest [`DETAIL_EVENTS`], oldest first),
+    /// for many sessions in one read.
     #[cfg(feature = "gui")]
-    pub fn events(&self, id: &neil_core::SessionId) -> Vec<neil_core::Event> {
-        self.db.last_events(id, DETAIL_EVENTS).unwrap_or_default()
+    pub fn events(
+        &self,
+        ids: &[neil_core::SessionId],
+    ) -> std::collections::HashMap<neil_core::SessionId, Vec<neil_core::Event>> {
+        self.db
+            .last_events_many(ids, DETAIL_EVENTS)
+            .unwrap_or_default()
     }
 
     pub fn detail(&self, id: &neil_core::SessionId) -> neil_ui::SessionDetail {

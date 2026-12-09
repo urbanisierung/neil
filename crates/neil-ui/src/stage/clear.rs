@@ -91,8 +91,9 @@ pub struct ClearVm {
     /// Sessions moving now (the chip of row 1).
     pub moving: usize,
     /// Row 1, "the digest": what changed since the person last saw the stage. Reading:
-    /// Neil keeps no record of that yet (`StageData::clear_seen` is a flag, no list), so
-    /// this is always empty and the block is not drawn.
+    /// Neil keeps no list of changes (`StageData::clear_seen` is a flag); the one line is
+    /// the count of the OS notifications shown while the window was away ([`digest`]).
+    /// Empty on every other row; an empty digest is not drawn.
     pub digest: Vec<String>,
     /// Row 1, "what is moving now": the fleet by state, from the counts of the queue
     /// (moving, review, quiet; no zero row). Reading: the queue keeps counts and no row a
@@ -321,13 +322,93 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
         ));
     }
     let text = "Nothing needs you.".to_string();
-    Some(mk(
-        ClearState::Clear,
-        ClearWhy::Empty,
-        text,
-        None,
-        &["Ctrl+K"],
-    ))
+    let mut vm = mk(ClearState::Clear, ClearWhy::Empty, text, None, &["Ctrl+K"]);
+    vm.digest = digest(st.stage.missed);
+    Some(vm)
+}
+
+/// The digest of row 1 (§17, §11): "3 notifications while you were away". A count only,
+/// never what a notification said (I10).
+pub fn digest(missed: usize) -> Vec<String> {
+    match missed {
+        0 => vec![],
+        1 => vec!["1 notification while you were away".into()],
+        n => vec![format!(
+            "{} notifications while you were away",
+            group_digits(n)
+        )],
+    }
+}
+
+/// §11: the digest is marked seen after this long in focus.
+pub const DIGEST_SEEN_MS: u64 = 1500;
+
+/// The window's side of the digest (PLAN 11.4): it brings `StageData::missed` up to the
+/// notifier's count (`neil_core::notify_rt::missed`) and says when the count is marked
+/// seen. In memory, no clock of its own: the loop passes its milliseconds.
+///
+/// Readings:
+/// - Away (no focus), the digest follows the count.
+/// - In focus the digest drawn does not change (no motion, §11): marked seen clears the
+///   notifier's count, and the line goes with the next absence.
+/// - In focus with an item in the queue the digest is dropped: the person reads the items
+///   the notifications were about, and an all-clear later must not say they were away.
+/// - Marked seen once per stretch in focus, whatever the stage shows.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DigestClock {
+    since: Option<u64>,
+    done: bool,
+}
+
+impl DigestClock {
+    /// One step of the loop, read only. `missed`: the notifier's count now. Returns the
+    /// count the digest says now and whether it is marked seen now with a count that was
+    /// not zero (the caller then clears the notifier's count). The caller writes the count
+    /// only when it changed: a write is a repaint.
+    pub fn tick(
+        &mut self,
+        st: &UiState,
+        focused: bool,
+        missed: usize,
+        now_ms: u64,
+    ) -> (usize, bool) {
+        if !focused {
+            self.since = None;
+            self.done = false;
+            return (missed, false);
+        }
+        let t0 = *self.since.get_or_insert(now_ms);
+        let shown = if st.stage.queue.items.is_empty() {
+            st.stage.missed
+        } else {
+            0
+        };
+        if !self.done && now_ms.saturating_sub(t0) >= DIGEST_SEEN_MS {
+            self.done = true;
+            return (shown, missed > 0);
+        }
+        (shown, false)
+    }
+
+    /// [`Self::tick`] with its count written into `st`.
+    pub fn apply(&mut self, st: &mut UiState, focused: bool, missed: usize, now_ms: u64) -> bool {
+        let (n, seen) = self.tick(st, focused, missed, now_ms);
+        if st.stage.missed != n {
+            st.stage.missed = n;
+        }
+        seen
+    }
+
+    /// Milliseconds until the count is marked seen (0: nothing pending), for the loop's
+    /// next wake-up.
+    pub fn left_ms(&self, now_ms: u64) -> u32 {
+        match self.since {
+            Some(t0) if !self.done => DIGEST_SEEN_MS
+                .saturating_sub(now_ms.saturating_sub(t0))
+                .max(1) as u32,
+            _ => 0,
+        }
+    }
 }
 
 /// The first-run card (§9.7, `ui.stage_intro`): what it shows. Words only; the GUI draws it.

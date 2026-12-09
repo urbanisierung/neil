@@ -518,12 +518,8 @@ pub fn archive_drawer(mut b: Board, archived: &BTreeSet<SessionId>) -> Board {
     if drawer.is_empty() {
         return b;
     }
-    drawer.sort_by(|a, b| {
-        a.title
-            .to_lowercase()
-            .cmp(&b.title.to_lowercase())
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    // Lowercase once per node, not per comparison.
+    drawer.sort_by_cached_key(|n| (n.title.to_lowercase(), n.id.clone()));
     let gone = Board {
         groups: vec![neil_board::GroupNode {
             by: String::new(),
@@ -567,11 +563,12 @@ pub fn group_of(b: &Board, id: &SessionId) -> Option<String> {
 /// Order siblings by pin, then name: a row keeps its place when its light changes.
 pub fn sort_stable(b: &mut Board) {
     fn go(v: &mut [TreeNode]) {
-        v.sort_by(|a, b| {
-            b.pinned
-                .cmp(&a.pinned)
-                .then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase()))
-                .then_with(|| a.id.cmp(&b.id))
+        v.sort_by_cached_key(|n| {
+            (
+                std::cmp::Reverse(n.pinned),
+                n.title.to_lowercase(),
+                n.id.clone(),
+            )
         });
         v.iter_mut().for_each(|n| go(&mut n.children));
     }
@@ -3172,7 +3169,8 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::HubKv(..)
         | Cmd::Record(_)
         | Cmd::ItemOverlay { .. }
-        | Cmd::Config(_) => {
+        | Cmd::Config(_)
+        | Cmd::Allow(_) => {
             return None;
         }
         Cmd::RunWorkflow(n) => format!("Workflow {n} started"),
@@ -3932,4 +3930,102 @@ pub fn lens_reveal(lines: &[u8], offset: usize, row: usize, height: u32, cols: u
         return offset;
     }
     lens_page_start(lines, row, height, cols)
+}
+
+/// The class list of the root element: width class, `compact`, `theme-light`, and
+/// `reduce-motion` when `ui.reduce_motion` is on (stage-spec §11; no look changes).
+pub fn root_class(fit: &str, compact: bool, light: bool, reduce_motion: bool) -> String {
+    let mut c = format!("app {fit}");
+    for (on, w) in [
+        (compact, "compact"),
+        (light, "theme-light"),
+        (reduce_motion, "reduce-motion"),
+    ] {
+        if on {
+            c.push(' ');
+            c.push_str(w);
+        }
+    }
+    c
+}
+
+#[cfg(test)]
+mod root_class_tests {
+    use super::root_class;
+
+    #[test]
+    fn reduce_motion_class_follows_the_flag() {
+        assert_eq!(
+            root_class("w-wide", false, false, true),
+            "app w-wide reduce-motion"
+        );
+        assert_eq!(
+            root_class("w-wide", true, true, false),
+            "app w-wide compact theme-light"
+        );
+        assert_eq!(
+            root_class("w-narrow", true, true, true),
+            "app w-narrow compact theme-light reduce-motion"
+        );
+    }
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use super::*;
+
+    fn node(id: &str, title: &str, pinned: bool) -> TreeNode {
+        TreeNode {
+            id: id.parse().unwrap(),
+            title: title.into(),
+            repo: None,
+            own_light: Light::Grey,
+            light: Light::Grey,
+            state: String::new(),
+            unread: 0,
+            pinned,
+            silenced: false,
+            location: Location::Local,
+            agent: Default::default(),
+            discovered: false,
+            subagents: vec![],
+            status_child: false,
+            children: vec![],
+        }
+    }
+
+    // Pin first, then case-insensitive title, then id on equal titles; kids sorted too.
+    #[test]
+    fn sort_stable_orders_pin_then_folded_title_then_id() {
+        let mut kid = node("p", "root", false);
+        kid.children = vec![node("k2", "Kid", false), node("k1", "kid", false)];
+        let mut b = Board {
+            groups: vec![neil_board::GroupNode {
+                by: String::new(),
+                key: "k".into(),
+                title: "g".into(),
+                light: Light::Grey,
+                roots: vec![
+                    node("z", "alpha", false),
+                    node("c", "Beta", false),
+                    node("b", "beta", false),
+                    node("y", "zulu", true),
+                    kid,
+                ],
+                user: None,
+                stats: Default::default(),
+                collapsed: false,
+            }],
+            needs_me: vec![],
+        };
+        sort_stable(&mut b);
+        let ids: Vec<String> = b.groups[0].roots.iter().map(|n| n.id.to_string()).collect();
+        assert_eq!(ids, ["y", "z", "b", "c", "p"]);
+        let kids: Vec<String> = b.groups[0].roots[4]
+            .children
+            .iter()
+            .map(|n| n.id.to_string())
+            .collect();
+        assert_eq!(kids, ["k1", "k2"]);
+    }
 }

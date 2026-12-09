@@ -1404,6 +1404,7 @@ impl Orchestrator {
             context: lock(&self.live)
                 .get(&row.id)
                 .and_then(|l| l.watch.context_usage()),
+            blocked_children: 0,
         }
     }
 

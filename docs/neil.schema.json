@@ -2742,6 +2742,13 @@
       "additionalProperties": false,
       "description": "What the stage layout reads (`[ui]`, stage-spec §2.2).",
       "properties": {
+        "reduce_motion": {
+          "default": true,
+          "description": "Keep the UI free of animation, transitions and smooth scrolling (stage layout).",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "advanced"
+        },
         "stale_days": {
           "default": 14,
           "description": "A session this many days old is in the stale fold of the Sessions lens (stage layout).",
@@ -3484,6 +3491,7 @@
     "ui": {
       "$ref": "#/$defs/UiCfg",
       "default": {
+        "reduce_motion": true,
         "stale_days": 14,
         "stuck_after_h": 2
       },

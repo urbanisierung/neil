@@ -628,13 +628,21 @@ impl Notifier {
         })
     }
 
-    /// Show a notification if the policy allows. A click asks the GUI to open the inbox.
+    /// Show a notification if the policy allows. A click asks the GUI to show its session
+    /// (a deep link to it, [`notify_rt::request_session`]), else to open the inbox.
     pub fn send(&self, r: &NotifyRequest) -> Result<Outcome, BridgeError> {
-        self.send_with(
-            r,
-            Ctx::live(&self.cfg()),
-            Box::new(notify_rt::request_inbox),
-        )
+        self.send_with(r, Ctx::live(&self.cfg()), Self::click_action(r))
+    }
+
+    /// What a click on the notification of `r` asks of the GUI: its session, else the inbox.
+    pub fn click_action(r: &NotifyRequest) -> Box<dyn FnOnce() + Send> {
+        match r.session.as_ref() {
+            Some(id) => {
+                let id = id.to_string();
+                Box::new(move || notify_rt::request_session(&id))
+            }
+            None => Box::new(notify_rt::request_inbox),
+        }
     }
 
     pub fn send_with(
@@ -649,6 +657,10 @@ impl Notifier {
                 self.show(t, on_click)?;
                 if r.kind != Kind::Test {
                     self.record(r, ctx);
+                    // Shown while the window was away: the stage's digest counts it.
+                    if !ctx.focused {
+                        notify_rt::note_missed();
+                    }
                 }
                 Ok(Outcome::Shown)
             }

@@ -690,6 +690,7 @@ mod tests {
                 age_secs: 600,
                 unread: 0,
                 context: None,
+                blocked_children: 0,
             },
             parent: None,
             title: "Rotate auth tokens".into(),

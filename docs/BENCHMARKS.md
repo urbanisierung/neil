@@ -121,6 +121,7 @@ without the compiler (default), **26.5 MB** with `--features plugin-compile`: cr
 | Binary size, absolute (default + GUI features) | `perf.yml` | fails above **44 MiB** | CI measured 45.29 MB (local 43.97 MB), so 1.9% headroom. |
 | Key bench, head vs base | `bench.yml` job `criterion`, step `Key bench gate` | fails above **+40%** twice in a row | Same-runner base and head cancel machine speed; run-to-run noise of the quick profile is 6% median, up to 55% on small benches. 40% with one automatic re-run keeps flakes rare. Slow benches (frame, probe, feed, `list_sessions`, `append_event`, rules attention) only. |
 | Per-op budgets | `budgets` job | see Budgets above | unchanged |
+| Desktop probe: first frame, idle CPU, switches/s, RSS (empty, demo 2000 classic and Stage) | `perf.yml` job `desktop-probe` (main, nightly, PRs labelled `perf` or touching `apps/` / `crates/neil-ui/`) | measured x 1.5; first frame 1000 / 2000 ms; floors for idle CPU and switches of near-zero runs | A 1.5x regression fails (PLAN 11.2). Numbers in [Desktop probe](#desktop-probe). |
 
 `scripts/perf-baseline.sh` prints the same numbers locally (sizes, `--version` and
 `sessions list` start time, idle RSS and threads of the host with an empty data dir and with
@@ -154,7 +155,7 @@ comparing.
 | ui `fleet_window_at` 2000 | 81 µs |
 | ui frame (rows+window+annotate) 20 / 200 / 2000 | 7.6 / 36 / 322 µs |
 | ui stage Triage frame view-model (line + pane) 2000, budget 2 ms | 53 µs |
-| stage Triage renderer probe (`NEIL_LAYOUT=stage neil demo`, 2000 sessions: first frame, idle CPU, RSS) | probe added; CI fills |
+| stage Triage renderer probe (`NEIL_LAYOUT=stage neil demo`, 2000 sessions: first frame, idle CPU, RSS) | 1160-1229 ms, 0.85-0.95 %, 239-242 MB (see [Desktop probe](#desktop-probe)) |
 | stage over a running terminal (PLAN 13.6, `scripts/stage-probe.sh`, `NEIL_PERF=probe`; demo with `NEIL_DEMO_TICKER=1`, `NEIL_DEMO_ARRIVAL`; 1920x1080, Xvfb + llvmpipe, container, `ci-opt` build): PTY resizes added by an ask arriving / Ctrl+Shift+N / a visit opening / a send (`y`, Enter) / Esc, budget exactly 0 each (I14); a person's own act, Alt+Enter, added 1 | 0 / 0 / 0 / 0 / 0 (Alt+Enter: 1) |
 | same probe, window render (`perf::frame_end`) with one / two / three panes while the terminal prints every 100 ms, p50 and worst per-second p95, budget p95 2 ms | 0.66 ms, 1.0 ms / 0.68 ms, 0.76 ms / 0.83 ms, 0.86 ms (the terminal text paints outside this render; about 1 render a second) |
 | ui three panes at 1920, headless `blitz-dom` (`gui::views` test `three_panes_stay_under_the_node_budget`, budget 1,000) | 100 nodes |
@@ -203,3 +204,24 @@ A key press in the rail filter scores prepared strings only, so it stays well un
 - The frame itself builds rows for the whole fleet and windows afterwards
   (`fleet_rows_for`, 232 µs at 2000): under budget, but it grows with the fleet.
 - [Allocator study](design/alloc-study.md): system allocator kept; container numbers, local repro script.
+
+## Desktop probe
+
+`scripts/perf-probe.sh` on the release window (`cargo build --release -p neil-desktop
+--features gui`), Xvfb + llvmpipe, `IDLE_SECS=20 RUNS=3` as in `perf.yml`; the range of two
+medians of 3 runs, Linux container, 4 cores, 2026-12-09. First frame is process start to
+the first frame that shows the first board read (`neil-perf first-frame`). Budgets
+(`perf.yml`) are these x 1.5 (PLAN 11.2), except the agreed first-frame budgets and the
+floors where 1.5x of a near-zero number is under shared-runner noise.
+
+| Run | First frame | Idle CPU | Switches/s | RSS | Budgets (frame / CPU / switches / RSS) |
+|---|---|---|---|---|---|
+| empty data dir | 597-598 ms | 0.00 % | 1.4 | 197 MB | 1000 ms / 0.5 % floor / 5 floor / 300 MB |
+| demo, 2000 sessions, classic | 1156-1236 ms | 0.25-0.30 % | 14.9-15.1 | 222-224 MB | 2000 ms / 0.5 % floor / 23 / 340 MB |
+| demo, 2000 sessions, Stage (`NEIL_LAYOUT=stage`) | 1160-1229 ms | 0.85-0.95 % | 23.1 | 239-242 MB | 2000 ms / 1.5 % / 35 / 360 MB |
+
+The window's very first render (`neil-perf first-paint`, before any board read) came at
+about 550-960 ms in the same runs (demo: 900-960 ms; the read follows 40-200 ms later).
+Release binary: 47,758,600 B. GitHub runners have not been measured with these budgets yet:
+if the first CI runs sit near a budget, re-measure there and set x 1.5 of the runner.
+

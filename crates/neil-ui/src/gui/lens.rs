@@ -550,6 +550,7 @@ fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -
                 }
             }
             if !row.branch.is_empty() { span { class: "lbr", "{row.branch}" } }
+            if !row.hint.is_empty() { span { class: "lbr", "{row.hint}" } }
             if let Some(c) = row.cells.as_ref() {
                 span { class: "lc lc1", "{c.repository}" }
                 span { class: "lc lc2", "{c.branch}" }
@@ -1236,6 +1237,7 @@ pub(in crate::gui) mod tests {
                     age_secs: (i as u64 * 37) % 4000,
                     unread: 0,
                     context: None,
+                    blocked_children: 0,
                 },
                 parent: None,
                 title: format!("Task {i} unique-title-{i}"),

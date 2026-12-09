@@ -31,6 +31,7 @@ fn board() -> Board {
             age_secs: 1,
             unread: 7,
             context: None,
+            blocked_children: 0,
         },
         parent: p.map(|p| p.parse().unwrap()),
         title: format!("title-{i}"),

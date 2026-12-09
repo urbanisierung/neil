@@ -1496,7 +1496,7 @@ fn gui_handle(
         detail: Arc::new(move |id| d.detail(id)),
         events: {
             let e = w.clone();
-            Arc::new(move |id| e.events(id))
+            Arc::new(move |ids: &[neil_core::SessionId]| e.events(ids))
         },
         why: Arc::new(move |id| y.why(id)),
         open: {

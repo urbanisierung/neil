@@ -331,6 +331,9 @@ pub struct UsageSeg {
     pub tone: Tone,
 }
 
+/// The chip while desktop notifications are muted (the palette toggle, until restart).
+pub const NOTIFY_MUTED: &str = "notifications: muted";
+
 /// A chip; exists only while its condition is true.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chip {
@@ -619,6 +622,10 @@ fn chips(st: &UiState, q: &Queue, now: i64) -> (Option<String>, Vec<Chip>) {
     }
     if crate::views::settings::changes(st) > 0 {
         chip("settings: unsaved".into(), Tone::Warn, None);
+    }
+    // Toasts are off until restart: said where status is, as long as it is true.
+    if st.notify_muted {
+        chip(NOTIFY_MUTED.into(), Tone::Plain, None);
     }
     if let Some(name) = st.stage.profile.as_deref() {
         let label = st

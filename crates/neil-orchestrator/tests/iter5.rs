@@ -59,6 +59,7 @@ async fn a_prompt_answered_in_the_terminal_leaves_needs_you() {
             age_secs: 0,
             unread: 0,
             context: None,
+            blocked_children: 0,
         };
         let (st, light, _) = sm.replay(&evs[..=upto], &facts).unwrap();
         assert_ne!((st.as_str(), light), ("needs_me", Light::Red));

@@ -1648,6 +1648,7 @@ pub(super) fn opened(st: &mut UiState, lens: LensId) {
     super::hub_lens::opened(st, lens);
     super::wf_lens::opened(st, lens);
     super::named_lens::opened(st, lens);
+    super::allow_lens::opened(st, lens);
 }
 
 /// `Esc` put a lens back on the stage; `from` is the object that was in focus. The
@@ -1709,6 +1710,7 @@ fn filtered(st: &mut UiState, lens: LensId) {
     super::hub_lens::filtered(st, lens);
     super::wf_lens::filtered(st, lens);
     super::named_lens::filtered(st, lens);
+    super::allow_lens::filtered(st, lens);
     sync(st, lens);
 }
 
@@ -2280,6 +2282,10 @@ pub(super) fn key(
     if let Some(w) = super::named_lens::which(lens) {
         return super::named_lens::key(st, w, action);
     }
+    // §9.5: Allow rules, by name (improve 12.4).
+    if lens == LensId::AllowRules {
+        return super::allow_lens::key(st, action);
+    }
     let is = |a: &StageAction| action == a;
     let b = sync(st, lens);
     let at = selected_at(st, lens, &b.rows);
@@ -2786,6 +2792,9 @@ pub struct LensRowVm {
     pub place: &'static str,
     /// A subagent child: its state word (`running`, `done`) in the place of where.
     pub state_word: &'static str,
+    /// A session row: a quiet hint after the title (`may be waiting`, improve 11.3). No
+    /// mark and no count change: the row stays in its group.
+    pub hint: &'static str,
     /// The age of the last event, as text of the 10 s clock; a title row: of its newest
     /// session; a needs-you row: its wait, with `≥` when it is watched.
     pub age: String,
@@ -3257,6 +3266,7 @@ pub fn title(lens: LensId) -> &'static str {
         LensId::Settings => "Settings",
         LensId::Artifacts => "Artifacts",
         LensId::Notices => "Notices",
+        LensId::AllowRules => "Allow rules",
     }
 }
 
@@ -3611,6 +3621,10 @@ impl<'a> RowCx<'a> {
             age: f.map_or_else(String::new, |f| age_short(f.last_change, now)),
             marked: self.marked(id),
             can_mark: true,
+            hint: match f.map(|f| f.screen) {
+                Some(crate::rail::ScreenHint::MaybeWaiting) => MAYBE_WAITING,
+                _ => "",
+            },
             lines: 1,
             last_line: (self.compact)
                 .then(|| last_line(st, id, self.ctx))
@@ -3972,6 +3986,9 @@ impl<'a> RowCx<'a> {
     }
 }
 
+/// The hint of a session row whose quiet screen shows the cursor (`maybe_waiting`).
+pub const MAYBE_WAITING: &str = "may be waiting";
+
 /// The name of a repository without its owner: `acme/api` is `api`.
 fn short_repo(full: &str) -> String {
     full.rsplit_once('/').map_or(full, |r| r.1).into()
@@ -4130,6 +4147,9 @@ pub fn row_aria(r: &LensRowVm) -> String {
     }
     if !r.state_word.is_empty() {
         v.push(r.state_word.into());
+    }
+    if !r.hint.is_empty() {
+        v.push(r.hint.into());
     }
     if !r.age.is_empty() {
         v.push(r.age.clone());
@@ -4461,6 +4481,7 @@ fn fills(l: LensId) -> &'static str {
         LensId::Settings => "Settings are listed here.",
         LensId::Artifacts => "Files that sessions made are listed here.",
         LensId::Notices => "What Neil told you is listed here.",
+        LensId::AllowRules => "Suggested and allowed rules are listed here.",
     }
 }
 

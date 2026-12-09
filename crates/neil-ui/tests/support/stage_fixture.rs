@@ -404,6 +404,7 @@ pub fn base(
                 percent: 40,
                 is_estimate: false,
             }),
+            blocked_children: 0,
         },
         parent: None,
         title: format!("Task {n}"),

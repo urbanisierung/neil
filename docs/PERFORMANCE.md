@@ -8,12 +8,12 @@ Per-operation criterion benches and their budgets are in [BENCHMARKS.md](BENCHMA
 
 | What | Budget | Gate |
 |---|---|---|
-| Start to first frame (Xvfb, software Vulkan) | 3 s on CI, target < 300 ms on a desktop GPU | `perf.yml` desktop probe |
-| Idle CPU, window open, nothing happening | 1 % on CI (llvmpipe), target < 0.5 % | desktop probe |
-| Context switches per second, idle | 15 | desktop probe |
-| Idle, demo fleet of 2000 sessions (CPU / switches/s / RSS) | 12 % / 250 / 500 MB | desktop probe (demo step) |
+| Start to the first frame with data (Xvfb, software Vulkan) | 1000 ms empty, 2000 ms with 2000 sessions (classic and Stage) on CI; target < 300 ms on a desktop GPU | `perf.yml` desktop probe |
+| Idle CPU, window open, nothing happening | 0.5 % on CI (llvmpipe; a floor, see below) | desktop probe |
+| Context switches per second, idle | 5 (a floor) | desktop probe |
+| Idle, demo fleet of 2000 sessions (CPU / switches/s / RSS) | classic 0.5 % / 23 / 340 MB, Stage 1.5 % / 35 / 360 MB | desktop probe (demo steps) |
 | Board read change test at 2000 sessions (1 Hz) | 500 µs | `neil-ui` budgets bench |
-| RSS, idle | 400 MB | desktop probe |
+| RSS, idle | 300 MB | desktop probe |
 | Release binary | 60 MiB | desktop probe |
 | Frame view-model at 2000 sessions | 2 ms | `neil-ui` budgets bench |
 | `probe` of one 50x200 terminal (per tick) | 3 ms | `neil-vt` budgets |
@@ -24,11 +24,15 @@ Per-operation criterion benches and their budgets are in [BENCHMARKS.md](BENCHMA
 | Last PTY byte → `notify.sent`, p95 (fake backend) | 500 ms | `neil-orchestrator` tick bench |
 | Heartbeat delay on the shared runtime while the write lock is held, p99 | 5 ms | `neil-orchestrator` heartbeat bench |
 
-The desktop probe takes ~15 min, so it runs on pushes to `main`, nightly, on demand and on
-PRs labelled `perf` (not on every PR). CI budgets sit 3-5x above the baseline so a shared
-runner does not flake. They catch an
-order-of-magnitude regression (a busy loop, a leak, a blocking start), not 10 %. The
-criterion diff on each PR (`critcmp`, >10 %) reports the small ones.
+The desktop probe takes ~15 min, so it runs on pushes to `main`, nightly, on demand, on
+PRs labelled `perf` and on PRs that change `apps/` or `crates/neil-ui/` (not on every PR).
+Its budgets are the measured baseline x 1.5 (PLAN 11.2; numbers in
+[BENCHMARKS.md](BENCHMARKS.md#desktop-probe)), so a 1.5x regression fails. Where 1.5x of a
+near-zero baseline is below what a shared runner reaches by noise alone (idle CPU and
+switches of the empty window), a floor stands instead, with its reason in `perf.yml`. The
+first-frame budgets are the agreed 1000 ms / 2000 ms. `perf-probe.sh` prints each median
+with its budget and ratio. The criterion diff on each PR (`critcmp`, >10 %) reports the
+small ones.
 
 ## Rules
 
@@ -60,15 +64,21 @@ cargo build --release -p neil-desktop --features gui
 IDLE_SECS=30 RUNS=3 scripts/perf-probe.sh target/release/neil
 ```
 
-`NEIL_PERF=1` makes the app print `neil-perf first-frame <ms>` once, at the first committed
-render (from process start). `NEIL_PERF_EXIT=1` exits right after. The probe runs each
+`NEIL_PERF=1` makes the app print `neil-perf first-frame <ms>` once: the time from process
+start (`/proc/self/stat`) to the first committed render that shows the window's first board
+read, in the classic and the Stage layout alike (an empty data dir reads nothing, and that
+read counts too). The hook is `perf::FirstFrame` in `neil-ui`: the first applied read flips
+it and forces one render, the effect after that render reports; without `NEIL_PERF` it is
+one atomic load per board read and nothing per frame. The window's very first render, often
+before any read, prints `neil-perf first-paint <ms>` (the old meaning of `first-frame`).
+`NEIL_PERF_EXIT=1` exits right after `first-frame`. The probe runs each
 start in a fresh, isolated `HOME`/XDG tree, so it reads no real config, database or token.
 
 With `NEIL_PERF=1` every start step also prints `neil-perf span <name> <ms> at <ms>`: the
 time the step took and the time since process start (`exec`, `login-path`, `runtime`,
-`config`, `gpu-backend`, `preflight`, `wire`, `watchers`, `plugins`, `workflows`, `hub`, then
-the window's `first-frame`; `recover`, `first-read` and `deferred` come from background
-tasks). Measured 2026-12-09 (4 cores, Xvfb + llvmpipe): everything before `hub` takes
+`config`, `gpu-backend`, `preflight`, `wire`, `watchers`, `plugins`, `workflows`, `hub`,
+then the window's `first-paint` and `first-frame`; `recover`, `first-read` and `deferred`
+come from background tasks). Measured 2026-12-09 (4 cores, Xvfb + llvmpipe): everything before `hub` takes
 55-80 ms on an empty home and 50-70 ms on a 2,000-session database; the window toolkit
 takes the rest of the 600-720 ms to the first frame. What the first frame does not need
 (update check, web surface, sources, subscriptions, workflow scheduler) starts 250 ms after

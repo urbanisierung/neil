@@ -17,6 +17,7 @@ fn facts(i: usize, state: &str) -> SessionFacts {
             percent: (i % 100) as u8,
             is_estimate: false,
         }),
+        blocked_children: 0,
     }
 }
 

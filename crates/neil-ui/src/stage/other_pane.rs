@@ -559,6 +559,43 @@ fn wrong(st: &UiState, id: &str, why: NeilWhy) -> (&'static str, Vec<OtherRow>) 
                 ],
             )
         }
+        NeilWhy::Storage => {
+            let why = st
+                .stage
+                .told
+                .storage
+                .map_or("a write failed", |(_, w)| w.words());
+            (
+                "What is wrong",
+                vec![
+                    t("Neil could not write to its database. Data may not be saved."),
+                    OtherRow::Warn(format!("Reason: {why}.")),
+                    d(
+                        "Sessions keep running. New events and states may be lost until it is fixed and Neil restarts.",
+                    ),
+                ],
+            )
+        }
+        NeilWhy::Untested => {
+            let v = st.stage.told.untested.map(|(_, v)| v.to_string());
+            let first = match v {
+                Some(v) => {
+                    format!("Claude {v} is not a version Neil's screen reading was tested with.")
+                }
+                None => {
+                    "A claude version Neil's screen reading was not tested with is running.".into()
+                }
+            };
+            (
+                "What is wrong",
+                vec![
+                    t(&first),
+                    d(
+                        "Neil may miss a question. A session whose screen Neil cannot read waits in the queue and says so.",
+                    ),
+                ],
+            )
+        }
     }
 }
 
@@ -588,6 +625,16 @@ fn fix(id: &str, why: NeilWhy) -> (String, String) {
         NeilWhy::Resume => (
             "Resume the sessions.".into(),
             "Opens the Sessions list. Nothing starts until you choose.".into(),
+        ),
+        NeilWhy::Storage => (
+            "See where Neil keeps its data.".into(),
+            "Shows the paths of the config and the data, to free space or fix the rights. Nothing is changed."
+                .into(),
+        ),
+        NeilWhy::Untested => (
+            "Look over the sessions.".into(),
+            "Opens the Sessions list, to check a session that looks stuck. Nothing is changed."
+                .into(),
         ),
     }
 }
@@ -846,10 +893,11 @@ fn open_fix(st: &mut UiState, id: &str) -> Vec<Cmd> {
             super::open(st, ObjectRef::Lens(LensId::Ledger));
             vec![]
         }
-        Some(NeilWhy::Resume) => {
+        Some(NeilWhy::Resume | NeilWhy::Untested) => {
             super::open(st, ObjectRef::Lens(LensId::Sessions));
             vec![]
         }
+        Some(NeilWhy::Storage) => vec![Cmd::ShowPaths],
         None => vec![],
     }
 }

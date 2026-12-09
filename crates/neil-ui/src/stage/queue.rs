@@ -170,6 +170,9 @@ pub enum Reason {
     Question,
     Permission,
     RunLocally,
+    /// It waits, and Neil could not read its screen (`unknown_screen`, a claude version
+    /// Neil does not know): the terminal shows what it asks (§17 row 18, hosted).
+    Unreadable,
     /// The checks of this pull request failed.
     CiFailed(u64),
     /// No output (hosted) or no event (watched) since this time (unix s).
@@ -189,6 +192,12 @@ pub enum Reason {
 pub fn reason(f: &Fact, ask: Option<AskKind>, opened: Option<i64>) -> Reason {
     if let Some(at) = opened {
         return Reason::Opened { at };
+    }
+    if f.bucket == Bucket::Needs
+        && f.screen == crate::rail::ScreenHint::Unreadable
+        && ask != Some(AskKind::RunLocally)
+    {
+        return Reason::Unreadable;
     }
     match (f.bucket, ask) {
         (_, Some(AskKind::RunLocally)) => Reason::RunLocally,
@@ -215,7 +224,7 @@ impl Reason {
     pub fn asks(self) -> bool {
         matches!(
             self,
-            Reason::Question | Reason::Permission | Reason::RunLocally
+            Reason::Question | Reason::Permission | Reason::RunLocally | Reason::Unreadable
         )
     }
 
@@ -232,6 +241,7 @@ impl Reason {
             Reason::Question => away("asks a question"),
             Reason::Permission => away("needs a permission"),
             Reason::RunLocally => away("asks to run a command locally"),
+            Reason::Unreadable => away("Neil could not read its screen"),
             Reason::CiFailed(n) => format!("CI failed · #{n}"),
             Reason::Failed => "failed".into(),
             Reason::Conflict => "conflict with main".into(),
@@ -251,6 +261,7 @@ impl Reason {
             Reason::Question => "Asks a question.".into(),
             Reason::Permission => "Needs a permission.".into(),
             Reason::RunLocally => "Asks to run a command locally.".into(),
+            Reason::Unreadable => "It waits for you. Neil could not read its screen.".into(),
             Reason::CiFailed(n) => format!("CI failed on #{n}."),
             Reason::Failed => "Failed.".into(),
             Reason::Conflict => "Conflict with main.".into(),
@@ -621,6 +632,9 @@ pub struct StageData {
     /// board read and nothing was on the stage. An item that arrives then takes the stage
     /// with the hold of §11 (I6); the first start of the window does not (`stage::event`).
     pub clear_seen: bool,
+    /// The OS notifications shown while the window had no focus (PLAN 11.4): the count the
+    /// all-clear digest says (§17 row 1). Written by [`crate::stage::clear::DigestClock`].
+    pub missed: usize,
     /// The title keys of the sessions as numbers (§9.3 "Cost"): brought up to `st.rail`
     /// when a lens makes its rows after a board read (`stage::lens`), never for a frame.
     pub titles: Arc<crate::stage::title_key::KeyTable>,
