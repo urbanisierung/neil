@@ -55,7 +55,6 @@ pub mod textfield;
 pub mod updates;
 pub mod view;
 pub mod views;
-pub mod vitals;
 pub mod wizard;
 pub mod zoom;
 
@@ -75,8 +74,7 @@ pub use model::{
 pub use palette::PaletteItem;
 pub use render::{fleet_html, light_class, light_glyph};
 pub use view::{
-    AnuView, Choice, ConfirmView, DecisionView, EmptyState, FleetRow, FleetWindow, HelpSection,
-    Hint, Indicator, NoticeRow, NoticesView, PaletteView, Pill, PrCard, PromptView, Step,
-    TimelineItem, Tone, TopBar, WhyLine, WhyView,
+    AnuView, Choice, ConfirmView, DecisionView, EmptyState, FleetRow, HelpSection, Hint, NoticeRow,
+    NoticesView, PaletteView, Pill, PromptView, TimelineItem, Tone,
 };
 pub use wizard::{StepView, WizardProgress, WizardRun};

@@ -15,7 +15,7 @@ use neil_ui::{
         hints, list_view, reduce,
     },
     keymap::KeyChord,
-    palette, view,
+    palette,
 };
 
 const TOKEN: &str = "anu_key_1234567890abcdef";
@@ -618,19 +618,7 @@ fn setup_steps_that_are_integrations_open_their_card() {
 #[test]
 fn top_bar_pill_only_when_something_needs_you() {
     // The pill became the Settings tab's `!` badge (plan 3 §3.1).
-    let badge = |st: &UiState| {
-        view::top_bar_for(st)
-            .tabs
-            .into_iter()
-            .find(|t| t.view == neil_ui::registry::ViewId::Settings)
-            .and_then(|t| t.badge)
-    };
-    assert!(
-        view::top_bar_for(&with_hub(3, false))
-            .filters
-            .iter()
-            .all(|p| !p.label.starts_with("Integrations"))
-    );
+    let badge = |st: &UiState| neil_ui::views::badge(st, neil_ui::registry::ViewId::Settings);
     assert_eq!(badge(&with_hub(3, false)).as_deref(), Some("!"));
     assert!(badge(&with_hub(0, false)).is_none());
     assert!(badge(&with_hub(3, true)).is_none());

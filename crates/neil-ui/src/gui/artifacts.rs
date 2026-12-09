@@ -2,7 +2,7 @@
 //! the "Artifacts" inspector block. Rows and quick look are text nodes only; the rows are
 //! loaded and a quick look file is read on the runtime's blocking pool, never on the UI thread.
 use super::handle;
-use crate::artifacts::{self as art, DrawerView, Outcome, SessionRow};
+use crate::artifacts::{self as art, DrawerView, Outcome};
 use crate::{Action, KeyChord, UiState};
 use dioxus::prelude::*;
 
@@ -139,38 +139,6 @@ pub(crate) fn ArtifactsDrawer(v: DrawerView, onaction: EventHandler<Action>) -> 
                     span { class: "kbd", "g" } " session "
                     span { class: "kbd", "f" } " filter "
                     span { class: "kbd", "Esc" } " close"
-                }
-            }
-        }
-    }
-}
-
-/// Inspector block: the artifacts of the selected session (not drawn when it has none).
-#[component]
-pub(crate) fn ArtifactRows(
-    rows: Vec<SessionRow>,
-    page: crate::view::InspPage,
-    onaction: EventHandler<Action>,
-) -> Element {
-    use crate::view::InspBlock as B;
-    if rows.is_empty() || !page.has(B::Artifacts) {
-        return rsx! {};
-    }
-    rsx! {
-        div { class: "section-label", "Artifacts" }
-        div { class: "card art-card",
-            for r in rows {
-                div {
-                    class: "art-row click",
-                    key: "{r.id}",
-                    title: "open in the browser",
-                    onclick: {
-                        let id = r.id.clone();
-                        move |_| onaction.call(Action::OpenArtifact(id.clone()))
-                    },
-                    span { class: "art-row-title", "{r.title}" }
-                    span { class: if r.rel == "published" { "tag art-rel art-pub" } else { "tag art-rel" }, "{r.rel}" }
-                    span { class: "pr-age", "{r.ago} ago" }
                 }
             }
         }

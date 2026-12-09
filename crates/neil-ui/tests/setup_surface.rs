@@ -160,20 +160,8 @@ fn search_setup() {
 fn badge() {
     // The setup chip became the Settings tab's `!` badge (plan 3 §3.1); the model's badge
     // text still says what is open.
-    let badge = |st: &UiState| {
-        view::top_bar_for(st)
-            .tabs
-            .into_iter()
-            .find(|t| t.view == neil_ui::registry::ViewId::Settings)
-            .and_then(|t| t.badge)
-    };
+    let badge = |st: &UiState| neil_ui::views::badge(st, neil_ui::registry::ViewId::Settings);
     let st = with_setup(info(State::default(), found()));
-    assert!(
-        view::top_bar_for(&st)
-            .filters
-            .iter()
-            .all(|p| !p.label.starts_with("Setup"))
-    );
     let b = badge(&st).expect("badge while something is incomplete");
     assert_eq!(b, "!");
     assert_eq!(
@@ -207,11 +195,6 @@ fn badge() {
     ]));
     let done = with_setup(i);
     assert!(badge(&done).is_none());
-    // and then the bar is exactly the bar of a UI that knows nothing of setup
-    assert_eq!(
-        view::top_bar_for(&done),
-        view::top_bar_for(&UiState::default())
-    );
     assert!(badge(&UiState::default()).is_none());
 }
 
@@ -439,12 +422,6 @@ fn actions() {
         .unwrap();
     let cmds = reduce(&mut st, hit.action, &ctx(&c));
     assert!(matches!(cmds.as_slice(), [Cmd::DismissSetup]));
-    assert!(
-        view::top_bar_for(&st)
-            .filters
-            .iter()
-            .all(|p| !p.label.starts_with("Setup"))
-    );
 }
 
 const FILE: &str = "# my config\n[global]\nmax_sessions = 5 # cap\ndefault_environment = \"gone\"\n\n[[repos]]\nslug = \"acme/api\"\nenvironment = \"gone\"\n";

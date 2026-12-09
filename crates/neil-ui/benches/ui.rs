@@ -1,4 +1,4 @@
-//! Per-frame UI view-model work: rail rows, window, annotate, filter, top bar, palette.
+//! Per-frame UI view-model work: rail rows, palette.
 mod common;
 use common::*;
 use criterion::{BenchmarkId, Criterion, black_box, criterion_group, criterion_main};
@@ -6,9 +6,7 @@ use neil_board::{BoardFilter, BoardInput, build};
 use neil_core::LightRank;
 use neil_ui::fleet_html;
 use neil_ui::palette::{score, search};
-use neil_ui::view::{
-    annotate_rows, filter_board, fleet_rows_for, fleet_window_at, top_bar_for, visible_ids,
-};
+use neil_ui::view::{fleet_rows_for, visible_ids};
 
 const SIZES: [usize; 3] = [20, 200, 2000];
 
@@ -53,29 +51,8 @@ fn frame(c: &mut Criterion) {
             BenchmarkId::new("fleet_rows_for_relevance_status", n),
             |b| b.iter(|| black_box(fleet_rows_for(&rel))),
         );
-        g.bench_function(BenchmarkId::new("fleet_window_at", n), |b| {
-            b.iter_batched(
-                || fleet_rows_for(&st),
-                |r| black_box(fleet_window_at(r, 800.0, Some(n / 3))),
-                criterion::BatchSize::SmallInput,
-            )
-        });
-        g.bench_function(BenchmarkId::new("frame_rows_window_annotate", n), |b| {
-            b.iter(|| {
-                let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
-                let mut rows = w.rows;
-                annotate_rows(&mut rows, &views, 0, &st.moved);
-                black_box(rows)
-            })
-        });
-        g.bench_function(BenchmarkId::new("top_bar", n), |b| {
-            b.iter(|| black_box(top_bar_for(&st)))
-        });
         g.bench_function(BenchmarkId::new("visible_ids", n), |b| {
             b.iter(|| black_box(visible_ids(&st)))
-        });
-        g.bench_function(BenchmarkId::new("filter_board", n), |b| {
-            b.iter(|| black_box(filter_board(&st.all, "repo7 refactor")))
         });
         // The 1 Hz board read: is the new read a change? Ages one second older and still
         // printed the same, the common idle case (the whole fleet is compared).
@@ -196,13 +173,6 @@ fn rail_500(c: &mut Criterion) {
     }
     g.bench_function("fleet_rows_for", |b| {
         b.iter(|| black_box(fleet_rows_for(&st)))
-    });
-    g.bench_function("fleet_window_at", |b| {
-        b.iter_batched(
-            || fleet_rows_for(&st),
-            |r| black_box(fleet_window_at(r, 800.0, Some(150))),
-            criterion::BatchSize::SmallInput,
-        )
     });
     g.finish();
 }

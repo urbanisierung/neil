@@ -1,4 +1,4 @@
-//! Iteration 5 polish: footer fitting, zoom as one scale, inspector paging, contrast.
+//! Iteration 5 polish: zoom as one scale, contrast.
 mod common;
 use common::*;
 use neil_board::{BoardFilter, SessionView};
@@ -6,9 +6,7 @@ use neil_core::Light;
 use neil_runner::PtyGuard;
 use neil_ui::{
     Action::*,
-    hints::{badge_px, fit_hints, footer_px},
     keymap::INSP_PAGE,
-    paging,
     view::*,
     zoom::{self, Zoom},
     *,
@@ -41,126 +39,6 @@ fn state() -> UiState {
         selected: Some(sid("a")),
         ..Default::default()
     }
-}
-
-/// Every mode / context the footer can be in.
-fn contexts() -> Vec<UiState> {
-    let mut out = vec![];
-    let mut st = state();
-    out.push(st);
-    st = state();
-    st.marked.insert(sid("b"));
-    st.term_back = 12;
-    st.query = "x".into();
-    out.push(st);
-    for mode in [
-        Mode::Wizard,
-        Mode::Filter,
-        Mode::Palette,
-        Mode::Note {
-            buf: Default::default(),
-            id: sid("a"),
-        },
-        Mode::Snooze {
-            buf: Default::default(),
-            id: sid("a"),
-        },
-        Mode::Notices,
-        Mode::Search,
-        Mode::Inbox,
-        Mode::LineInput {
-            buf: Default::default(),
-            id: sid("a"),
-        },
-        Mode::Confirm(Confirm {
-            kind: ConfirmKind::ArchiveMany,
-            id: sid("a"),
-            ids: vec![],
-        }),
-    ] {
-        let mut st = state();
-        st.mode = mode;
-        out.push(st);
-    }
-    let mut st = state();
-    st.help = true;
-    out.push(st);
-    out
-}
-
-#[test]
-fn footer_never_overflows_at_any_width_and_mode() {
-    let (c, km) = (cfg(), Keymap::defaults());
-    let v = views();
-    for st in contexts() {
-        let label = mode_label(&st);
-        for live in [true, false] {
-            let hints = footer_hints(&st, &km, &c, Some(&v[0]), live);
-            for width in (480..=1600).step_by(10) {
-                for labels_wanted in [true, false] {
-                    let f = fit_hints(hints.clone(), label, width as f32, labels_wanted);
-                    let px = footer_px(label, &f.hints, &f.show);
-                    assert!(
-                        px <= width as f32,
-                        "{label} live={live} w={width}: {px} px, hints {:?}",
-                        f.hints
-                    );
-                    // the last hint (`?` in normal mode, `Esc` / `n` elsewhere) survives
-                    assert_eq!(f.hints.last(), hints.last(), "{label} w={width}");
-                    assert!(labels_wanted || f.labels() == 0);
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn footer_drops_labels_one_by_one_then_hints() {
-    let (c, km) = (cfg(), Keymap::defaults());
-    let v = views();
-    let st = state();
-    let hints = footer_hints(&st, &km, &c, Some(&v[0]), true);
-    let n = hints.len();
-    let all = vec![true; n];
-    let none = vec![false; n];
-    let full = footer_px("NORMAL", &hints, &all);
-    let f = fit_hints(hints.clone(), "NORMAL", full, true);
-    assert!(f.labels() == n && f.hints == hints, "fits: nothing dropped");
-    // a little less room: only the lowest-priority label goes, the first ones keep theirs
-    let f = fit_hints(hints.clone(), "NORMAL", full - 1.0, true);
-    assert_eq!(f.hints.len(), n);
-    assert!(f.labels() >= n - 2, "{}", f.labels());
-    assert!(
-        f.show[0] && f.show[n - 1],
-        "top priority and `?` keep labels"
-    );
-    assert!(!f.show[n - 2], "lowest priority goes first");
-    let keys_only = footer_px("NORMAL", &hints, &none);
-    let f = fit_hints(hints.clone(), "NORMAL", keys_only - 1.0, true);
-    assert!(f.hints.len() < n && f.labels() == 0);
-    assert_eq!(f.hints[0], hints[0]);
-    assert_eq!(f.hints.last(), hints.last());
-    let f = fit_hints(hints.clone(), "NORMAL", 10.0, true);
-    assert_eq!(f.hints, vec![hints.last().unwrap().clone()]);
-    assert!(badge_px("NORMAL") > 40.0);
-}
-
-#[test]
-fn footer_keeps_most_labels_at_1100_and_all_at_1440() {
-    let (c, km) = (cfg(), Keymap::defaults());
-    let v = views();
-    let st = state();
-    let hints = footer_hints(&st, &km, &c, Some(&v[0]), true);
-    let n = hints.len();
-    let at = |w: f32| fit_hints(hints.clone(), "NORMAL", w, true);
-    let f = at(1440.0);
-    assert_eq!((f.labels(), f.hints.len()), (n, n), "all labels at 1440");
-    let f = at(1100.0);
-    assert_eq!(f.hints.len(), n, "no hint dropped at 1100");
-    assert!(f.labels() >= n / 2, "1100: {} of {n} labels", f.labels());
-    assert!(at(900.0).labels() >= 2);
-    // compact windows keep what fits instead of dropping every label
-    assert!(at(760.0).labels() >= 1, "760: {}", at(760.0).labels());
 }
 
 #[test]
@@ -229,7 +107,6 @@ fn zoom_drives_fit_grid_paging_and_wheel_x_from_one_scale() {
     // rail paging: the same rows need more pages when zoomed in
     assert!(fleet_px(at(125).1) < fleet_px(at(100).1));
     assert!(fleet_px(at(80).1) > fleet_px(at(100).1));
-    assert!(inspector_px(at(125).1) < inspector_px(at(80).1));
     // wheel routing by x: a pointer at 1000 px on a 125 % window is at 800 logical
     assert_eq!(zoom::unzoom(1000.0, Zoom(125)), 800.0);
     let inspector_edge = |z: Zoom| 1400.0 - 300.0 * z.factor();
@@ -239,61 +116,6 @@ fn zoom_drives_fit_grid_paging_and_wheel_x_from_one_scale() {
         zoom::unzoom(1025.0, Zoom(125)),
         zoom::logical(1400.0, 0.0, Zoom(125)).0 - 300.0
     );
-}
-
-fn blocks(trace: usize, n_tl: usize) -> Vec<(InspBlock, f32)> {
-    let w = why_view(
-        &Why {
-            trace: (0..trace)
-                .map(|i| {
-                    (
-                        "a".into(),
-                        "b".into(),
-                        format!("rule{i}"),
-                        "x == 1".repeat(8),
-                    )
-                })
-                .collect(),
-            considered: vec![],
-            queues: vec![],
-        },
-        trace,
-    );
-    inspector_blocks(
-        &[("State".into(), "needs you".into())],
-        false,
-        3,
-        Some(&w),
-        &[],
-        &vec![true; n_tl],
-    )
-}
-
-#[test]
-fn inspector_pages_with_markers_and_clamps() {
-    let b = blocks(6, 14);
-    let total: f32 = b.iter().map(|x| x.1).sum();
-    let avail = 600.0;
-    assert!(total > avail, "the trace + timeline overflow: {total}");
-    let (p, top) = inspector_page(&b, 0, avail);
-    assert_eq!((p.above, top), (0, 0));
-    assert!(p.below > 0 && p.has(InspBlock::Session));
-    let shown: f32 = b.iter().filter(|x| p.has(x.0)).map(|x| x.1).sum();
-    assert!(shown <= avail - 2.0 * paging::MORE_PX);
-    // far past the end: clamped to the last full page, written back
-    let (p, top) = inspector_page(&b, 10_000, avail);
-    assert!(top < b.len() && p.below == 0 && p.above == top);
-    assert!(p.has(InspBlock::Timeline(13)));
-    let last: f32 = b[top..].iter().map(|x| x.1).sum();
-    assert!(last <= avail - 2.0 * paging::MORE_PX);
-    // scrolling is clamped at both ends and stays put when everything fits
-    let h: Vec<f32> = b.iter().map(|x| x.1).collect();
-    assert_eq!(paging::scroll(&h, 0, -INSP_PAGE, avail), 0);
-    assert_eq!(paging::scroll(&h, 0, INSP_PAGE, avail), INSP_PAGE as usize);
-    assert_eq!(paging::scroll(&h, top, 50, avail), top);
-    assert_eq!(paging::scroll(&h, 5, 3, 100_000.0), 0);
-    let (p, _) = inspector_page(&b, 3, 100_000.0);
-    assert_eq!((p.above, p.below, p.shown.len()), (0, 0, b.len()));
 }
 
 #[test]
@@ -396,7 +218,6 @@ fn search_mode_types_keys_and_moves_only_on_chords() {
     let mut st = state();
     reduce(&mut st, SearchOpen, &ctx);
     assert!(matches!(st.mode, Mode::Search));
-    assert_eq!(mode_label(&st), "SEARCH");
     // answer keys are text here, and never resolve to an answer
     for k in ["y", "n", "1", "g", "j"] {
         assert_eq!(km.resolve(&KeyChord::plain(k), &st.mode), None, "{k}");
@@ -422,11 +243,6 @@ fn search_mode_types_keys_and_moves_only_on_chords() {
     // Enter keeps the query, Esc clears it
     reduce(&mut st, Submit, &ctx);
     assert!(matches!(st.mode, Mode::Normal) && !st.search.is_empty());
-    assert!(
-        footer_hints(&st, &km, &c, None, true)
-            .iter()
-            .any(|h| h.label == "next match")
-    );
     reduce(&mut st, Cancel, &ctx);
     assert!(st.search.is_empty(), "Esc clears the search");
     reduce(&mut st, SearchOpen, &ctx);
@@ -547,32 +363,4 @@ fn clipboard_helper_is_argv_only() {
             );
         }
     }
-}
-
-#[test]
-fn policy_tags_show_flow_actions_only_and_stay_quiet() {
-    use neil_orchestrator::{GhAction, PolicyVerdict};
-    let v: Vec<PolicyVerdict> = GhAction::ALL
-        .iter()
-        .map(|&a| PolicyVerdict {
-            action: a,
-            allowed: a == GhAction::Comment,
-            reason: "needs review_flow.auto_merge",
-        })
-        .collect();
-    let t = policy_tags(&v);
-    assert_eq!(
-        t.len(),
-        GhAction::FLOW.len(),
-        "forbidden actions are not shown"
-    );
-    assert_eq!(t[0].label, "comment ✓");
-    assert!(t[0].allowed);
-    assert_eq!(t[3].label, "auto-merge — needs review_flow.auto_merge");
-    assert!(!t[3].allowed);
-    assert!(
-        t.iter()
-            .all(|x| !x.label.contains("force") && !x.label.contains("delete"))
-    );
-    assert!(policy_tags(&[]).is_empty());
 }

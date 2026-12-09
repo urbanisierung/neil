@@ -63,7 +63,6 @@ fn h_on_a_childless_root_folds_its_group_and_l_unfolds_it() {
     assert!(ids(&st).is_empty(), "group folded: {:?}", ids(&st));
     let h = header(&st);
     assert!(h.collapsed && h.selected);
-    assert!(row_a11y(&h).ends_with(", selected"), "{}", row_a11y(&h));
     // h again: nothing
     reduce(&mut st, FoldTree, &ctx!(c, v));
     assert!(header(&st).collapsed);

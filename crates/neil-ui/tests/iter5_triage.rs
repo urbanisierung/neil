@@ -544,8 +544,8 @@ fn every_pr_card_opens_its_own_pull_request_and_nothing_else() {
 }
 
 #[test]
-fn inbox_and_new_keys_are_in_help_and_footer() {
-    let (c, v) = (cfg(), views());
+fn inbox_and_new_keys_are_in_help() {
+    let c = cfg();
     let km = Keymap::defaults();
     let help: String = help_sections(&km, &c)
         .iter()
@@ -565,17 +565,6 @@ fn inbox_and_new_keys_are_in_help_and_footer() {
             "{needle}: {help}"
         );
     }
-    let mut st = state(&v);
-    st.mode = Mode::Inbox;
-    let keys: Vec<_> = footer_hints(&st, &km, &c, None, true)
-        .iter()
-        .map(|h| h.keys.clone())
-        .collect();
-    assert!(
-        keys.contains(&"y".to_string()) && keys.contains(&"Shift+I".to_string()),
-        "{keys:?}"
-    );
-    assert_eq!(mode_label(&st), "INBOX");
     let _ = Action::Cancel;
 }
 

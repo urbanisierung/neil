@@ -106,30 +106,3 @@ fn last_line_is_the_last_non_empty_line() {
     assert_eq!(last_line("one\n  two  \n\n").as_deref(), Some("two"));
     assert_eq!(last_line("\n \n"), None);
 }
-
-#[test]
-fn tokens_sum_per_session_and_per_group() {
-    use neil_ui::view::{annotate_tokens, fleet_rows};
-    let v = views();
-    let b = board(&v);
-    let now = 100 * 3600 + 5;
-    let t: std::collections::HashMap<_, _> = [
-        (sid("c"), vec![(99 * 3600, 1000u64), (100 * 3600, 500)]),
-        (sid("a"), vec![(10 * 3600, 9)]), // older than 24 h: dropped
-    ]
-    .into();
-    let mut rows = fleet_rows(&b, None);
-    annotate_tokens(&mut rows, &b, &t, now);
-    let c = rows.iter().find(|r| r.id == Some(sid("c"))).unwrap();
-    assert_eq!(c.tokens, 1500);
-    assert_eq!(c.spark.as_ref().unwrap().0.len(), 24);
-    let g = rows
-        .iter()
-        .find(|r| r.id.is_none() && r.title == "Auth epic")
-        .unwrap();
-    assert_eq!(g.tokens, 1500);
-    assert_eq!(
-        rows.iter().find(|r| r.id == Some(sid("a"))).unwrap().tokens,
-        0
-    );
-}

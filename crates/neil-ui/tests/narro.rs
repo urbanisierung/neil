@@ -225,19 +225,7 @@ fn thumbnails_only_for_run_paths() {
 }
 
 #[test]
-fn blocks_go_before_the_timeline_and_timeline_words() {
-    let cards = narro::cards(
-        &[ev(
-            1,
-            "narro.requested",
-            json!({"run": "1", "kind": "ui_test", "url": "x"}),
-        )],
-        10_000,
-    );
-    let mut all = view::inspector_blocks(&[], false, 0, None, &[], &[true]);
-    narro::insert_blocks(&mut all, narro::blocks(&cards));
-    let pos = |b: view::InspBlock| all.iter().position(|x| x.0 == b).unwrap();
-    assert!(pos(view::InspBlock::Narro(0)) < pos(view::InspBlock::Timeline(0)));
+fn timeline_words() {
     let tl = view::timeline(
         &[
             ev(2, "narro.requested", json!({"kind": "ui_test"})),

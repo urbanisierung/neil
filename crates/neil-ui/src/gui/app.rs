@@ -1057,8 +1057,7 @@ fn Main() -> Element {
     });
     let mut fit = use_signal(|| view::fit(crate::Layout::WINDOW.0 as f32));
     let mut fleet_px = use_signal(|| view::fleet_px(crate::Layout::WINDOW.1 as f32));
-    // Inspector height and footer width, both in logical px at 100 % zoom (`zoom::logical`).
-    let mut insp_px = use_signal(|| view::inspector_px(crate::Layout::WINDOW.1 as f32));
+    // Footer width in logical px at 100 % zoom (`zoom::logical`).
     let mut foot_w = use_signal(|| crate::Layout::WINDOW.0 as f32);
     // Bumped by the UI when the board should be re-read at once (filter toggles).
     let mut kick = use_signal(|| 0u32);
@@ -1762,9 +1761,6 @@ fn Main() -> Element {
                 }
                 if *foot_w.peek() != win_w.round() {
                     foot_w.set(win_w.round());
-                }
-                if *insp_px.peek() != view::inspector_px(win_h) {
-                    insp_px.set(view::inspector_px(win_h));
                 }
                 if *fit.peek() != view::fit(win_w) {
                     fit.set(view::fit(win_w));

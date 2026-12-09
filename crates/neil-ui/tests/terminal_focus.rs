@@ -49,7 +49,6 @@ fn t_focuses_the_live_terminal_and_only_the_leave_key_comes_back() {
     assert!(reduce(&mut s, TermFocus, &ctx).is_empty());
     assert!(matches!(&s.mode, Mode::Terminal { id } if *id == sid("a")));
     assert_eq!(s.term_back, 0, "focus shows the live screen");
-    assert_eq!(view::mode_label(&s), "TERMINAL");
 
     // Esc, Enter, letters, Ctrl chords: all the terminal's.
     for k in [

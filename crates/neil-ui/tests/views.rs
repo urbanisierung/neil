@@ -5,7 +5,7 @@ use common::*;
 use neil_board::BoardFilter;
 use neil_core::{Light, config::Bind};
 use neil_ui::registry::{SPECS, Scope, ViewId, spec_of};
-use neil_ui::{Action, KeyChord, Keymap, Mode, ReduceCtx, UiState, hints, palette, reduce, view};
+use neil_ui::{Action, KeyChord, Keymap, Mode, ReduceCtx, UiState, palette, reduce};
 
 fn k(s: &str) -> KeyChord {
     s.parse().unwrap()
@@ -337,61 +337,11 @@ fn a_view_bind_that_shadows_a_global_chord_is_a_conflict() {
     assert!(err.to_string().contains("view"), "{err}");
 }
 
-fn tabs(w: f32) -> String {
-    let mut st = with_board();
-    st.view = ViewId::Prs;
-    let bar = hints::fit_top_bar(view::top_bar_for(&st), w);
-    bar.tabs
-        .iter()
-        .map(|t| {
-            let mut s = t.view.digit().to_string();
-            if !t.label.is_empty() {
-                s.push(' ');
-                s.push_str(&t.label);
-            }
-            if let Some(b) = &t.badge {
-                s.push(' ');
-                s.push_str(b);
-            }
-            if t.active {
-                s = format!("[{s}]");
-            }
-            s
-        })
-        .collect::<Vec<_>>()
-        .join("  ")
-}
-
-#[test]
-fn top_bar_tabs_fit_the_width() {
-    assert_eq!(
-        tabs(1400.0),
-        "1 Sessions 1  [2 PRs]  3 Feed  4 Ledger  5 Diary  6 Settings"
-    );
-    assert_eq!(
-        tabs(1000.0),
-        "1 Ses 1  [2 PRs]  3 Feed  4 Led  5 Dia  6 Set"
-    );
-    assert_eq!(tabs(700.0), "1 1  [2]  3  4  5  6");
-}
-
 #[test]
 fn the_settings_badge_replaces_the_setup_and_integrations_chips() {
     let mut st = with_board();
     st.safe_mode = None;
-    let bar = view::top_bar_for(&st);
-    assert!(bar.filters.iter().all(|p| !matches!(
-        p.action,
-        Some(Action::OpenSetup(_) | Action::OpenIntegrations(_))
-    )));
-    let settings = |st: &UiState| {
-        view::top_bar_for(st)
-            .tabs
-            .into_iter()
-            .find(|t| t.view == ViewId::Settings)
-            .unwrap()
-            .badge
-    };
+    let settings = |st: &UiState| neil_ui::views::badge(st, ViewId::Settings);
     assert_eq!(settings(&st), None);
     st.integrations = Some(neil_ui::integrations::HubInfo {
         need_you: 1,
@@ -426,12 +376,6 @@ fn each_placeholder_view_shows_its_empty_state() {
     let s = neil_ui::views::screen(&st, ViewId::Settings, &km);
     assert!(s.empty.is_none());
     assert!(s.rows.iter().any(|r| r.row.text == "Integrations"));
-    // The footer's badge is the view's name.
-    let st = UiState {
-        view: ViewId::Ledger,
-        ..Default::default()
-    };
-    assert_eq!(view::mode_label(&st), "LEDGER");
 }
 
 #[test]

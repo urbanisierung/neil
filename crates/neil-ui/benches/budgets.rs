@@ -3,7 +3,7 @@
 mod common;
 use common::*;
 use neil_ui::palette::search;
-use neil_ui::view::{annotate_rows, fleet_rows_for, fleet_window_at, top_bar_for};
+use neil_ui::view::fleet_rows_for;
 use std::time::{Duration, Instant};
 
 fn median(mut f: impl FnMut(), n: usize) -> Duration {
@@ -71,13 +71,10 @@ fn main() {
         ),
         // The frame budget (60 fps = 16 ms) minus the GUI toolkit: view-model gets 2 ms.
         (
-            "frame view-model (rows+window+annotate+top bar+line) @2000",
+            "frame view-model (rows+line) @2000",
             median(
                 || {
-                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
-                    let mut rows = w.rows;
-                    annotate_rows(&mut rows, &views, 0, &st.moved);
-                    std::hint::black_box((rows, top_bar_for(&st), line(&st)));
+                    std::hint::black_box((fleet_rows_for(&st), line(&st)));
                 },
                 50,
             ),
@@ -613,10 +610,7 @@ fn main() {
             Box::leak(format!("frame view-model, round-3 rail {label}").into_boxed_str()),
             median(
                 || {
-                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
-                    let mut rows = w.rows;
-                    annotate_rows(&mut rows, &views, 0, &st.moved);
-                    std::hint::black_box((rows, top_bar_for(&st), line(&st)));
+                    std::hint::black_box((fleet_rows_for(&st), line(&st)));
                 },
                 50,
             ),
@@ -628,10 +622,7 @@ fn main() {
             Box::leak(format!("frame view-model, relevance rail {label}").into_boxed_str()),
             median(
                 || {
-                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
-                    let mut rows = w.rows;
-                    annotate_rows(&mut rows, &views, 0, &st.moved);
-                    std::hint::black_box((rows, top_bar_for(&st), line(&st)));
+                    std::hint::black_box((fleet_rows_for(&st), line(&st)));
                 },
                 50,
             ),
@@ -643,10 +634,7 @@ fn main() {
             Box::leak(format!("frame view-model, status rail {label}").into_boxed_str()),
             median(
                 || {
-                    let w = fleet_window_at(fleet_rows_for(&st), 800.0, st.fleet_top);
-                    let mut rows = w.rows;
-                    annotate_rows(&mut rows, &views, 0, &st.moved);
-                    std::hint::black_box((rows, top_bar_for(&st), line(&st)));
+                    std::hint::black_box((fleet_rows_for(&st), line(&st)));
                 },
                 50,
             ),
