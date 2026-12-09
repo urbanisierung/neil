@@ -276,6 +276,7 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.update.auto = base.update.auto && over.update.auto;
     c.integrations.narro = merge_narro(base.integrations.narro, over.integrations.narro);
     c.notify = merge_notify(base.notify, over.notify);
+    c.allow_rules = super::allow::merge(base.allow_rules, over.allow_rules);
     c.profiles = merge_profiles(base.profiles, over.profiles, &base.global);
     c.backup = merge_backup(base.backup, over.backup, &base.global.data_dir);
     let mut flow = base.flow;

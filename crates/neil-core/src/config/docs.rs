@@ -314,6 +314,8 @@ pub static FIELDS: &[FieldDoc] = &[
     f("rail.group_by", "Split collapsed groups by `repo` or `status`; the sidebar switch is remembered.", "`repo`", L, None, FieldKind::Enum(&super::schema::RAIL_GROUP_BY)),
     f("keys.go_modifier", "Linux: modifier of the go chords; `super` keeps `alt` where the desktop takes Super.", "`alt`", L, None, FieldKind::Enum(&["alt", "super", "super!"])),
     f("shell.history", "Record commands typed in session shells (bash, zsh, fish; redacted, local only).", "`true`", L, None, FieldKind::Bool),
+    f("allow_rules.suggest", "Suggest an exact read-only command after you answered yes to it in 3 sessions on 2 days.", "`true`", L, None, FieldKind::Bool),
+    f("allow_rules.rule", "Exact read-only commands new local sessions in that folder run without asking.", "none", L, None, FieldKind::Opaque),
     f("config_agent.model", "The Claude model for Configure with agent (`--model` overrides once).", "`haiku`", L, None, FieldKind::Text),
 ];
 
@@ -329,6 +331,10 @@ pub const OPAQUE: &[(&str, &str)] = &[
         "table of rule name to notification kind",
     ),
     ("light.rank", "ordered list of colour names"),
+    (
+        "allow_rules.rule",
+        "list of folder and exact command; accept or revoke a suggestion",
+    ),
     ("prompts.layers", "ordered list of layer names"),
     ("state.name", "part of a state rule table"),
     ("state.light", "part of a state rule table"),

@@ -331,6 +331,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `rail.group_by` | Split collapsed groups by `repo` or `status`; the sidebar switch is remembered. | `repo` |
 | `keys.go_modifier` | Linux: modifier of the go chords; `super` keeps `alt` where the desktop takes Super. | `alt` |
 | `shell.history` | Record commands typed in session shells (bash, zsh, fish; redacted, local only). | `true` |
+| `allow_rules.suggest` | Suggest an exact read-only command after you answered yes to it in 3 sessions on 2 days. | `true` |
+| `allow_rules.rule` | Exact read-only commands new local sessions in that folder run without asking. | none |
 | `config_agent.model` | The Claude model for Configure with agent (`--model` overrides once). | `haiku` |
 <!-- config-docs:end -->
 

@@ -1,3 +1,4 @@
+pub mod allow;
 pub mod defaults;
 pub mod docs;
 pub mod hot;

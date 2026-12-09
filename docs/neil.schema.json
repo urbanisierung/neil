@@ -8,6 +8,49 @@
       ],
       "type": "string"
     },
+    "AllowRule": {
+      "additionalProperties": false,
+      "description": "One exact read-only command in one working directory (`[[allow_rules.rule]]`).",
+      "properties": {
+        "command": {
+          "description": "The exact command (no wildcard, no shell syntax; read-only programs only).",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "The session's working directory (absolute), exactly as Neil starts it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "command"
+      ],
+      "type": "object"
+    },
+    "AllowRulesCfg": {
+      "additionalProperties": false,
+      "description": "`[allow_rules]`: Neil suggests an exact command after you answered yes to it in at\nleast 3 sessions on at least 2 days; nothing is applied until it is listed here.",
+      "properties": {
+        "rule": {
+          "default": [],
+          "description": "Exact read-only commands new local sessions in that folder run without asking.",
+          "items": {
+            "$ref": "#/$defs/AllowRule"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "suggest": {
+          "default": true,
+          "description": "Suggest an exact read-only command after you answered yes to it in 3 sessions on 2 days.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "Attention": {
       "additionalProperties": false,
       "properties": {
@@ -3067,6 +3110,14 @@
     }
   ],
   "properties": {
+    "allow_rules": {
+      "$ref": "#/$defs/AllowRulesCfg",
+      "default": {
+        "rule": [],
+        "suggest": true
+      },
+      "description": "Exact read-only commands new local sessions may run without asking\n(`[allow_rules]`, docs/CONFIG.md). Your own config only."
+    },
     "attention": {
       "default": [],
       "description": "Rules for when a session needs you (`[[attention]]`).",

@@ -252,6 +252,16 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         }
     }
 
+    // allow rules: exact read-only commands only (`allow.rs`); the deny-list wins
+    for (i, r) in cfg.allow_rules.rule.iter().enumerate() {
+        if let Some(why) = super::allow::refuse_rule(r) {
+            e.push(ConfigError::WidensGuard {
+                path: format!("allow_rules.rule[{i}]"),
+                msg: format!("{:?}: {why}", r.command),
+            });
+        }
+    }
+
     // guard ceiling: config may only narrow
     let c = ctx.ceiling;
     let mut widen = |path: String, items: &[String], ceil: &[&str]| {
