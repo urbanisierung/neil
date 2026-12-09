@@ -350,20 +350,39 @@ fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -
             if row.indent > 0 { " in" } else { "" },
         )
     };
-    // A group head and the continued head: one line, no row to select.
+    // A group head and the continued head: one line, no row to select. A folded head
+    // (§12.4 `c`) is a row: selected by the keys, a click on it unfolds it.
     match row.kind {
         RowKind::Head => {
             let needs = row.counts.is_none();
+            let unfold = {
+                let id = row.id.clone();
+                move |_| {
+                    send(
+                        id.clone(),
+                        Pointer {
+                            double: true,
+                            ..Pointer::default()
+                        },
+                    )
+                }
+            };
             return rsx! {
                 div {
-                    class: if needs { "lhd nh" } else { "lhd" },
+                    class: match (needs, row.selected) {
+                        (true, _) => "lhd nh",
+                        (false, true) => "lhd sel",
+                        (false, false) => "lhd",
+                    },
                     role: "option",
                     aria_label: "{label}",
+                    aria_selected: row.id.is_some().then(|| row.selected.to_string()),
                     aria_expanded: expanded,
+                    onclick: unfold,
                     if needs {
                         span { class: "lh-n", {head_words(&row)} }
                     } else {
-                        span { class: "chev chev-down" }
+                        span { class: if row.open { "chev chev-down" } else { "chev chev-right" } }
                         span { class: "lh-n", "{row.title}" }
                         span { class: "lh-c", "{row.count}" }
                         span { class: "spacer" }

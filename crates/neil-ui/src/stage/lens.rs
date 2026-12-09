@@ -192,6 +192,12 @@ pub enum LensRow {
     /// "by state"), `Archived`. Never selected. The continued head of a column is no row
     /// (`view::LensWindow::continued`).
     Head { name: String },
+    /// The head of a group the person folded (`c`, `h`; §12.4), one line: `▸` name · count
+    /// · the state counts, as [`LensRow::Head`]. No row of the group follows it: `ids` are
+    /// its sessions (not those in Needs you), behind its count. It is selected as
+    /// [`RowId::Group`]; `c`, `l`, `Enter` and a click unfold it. Kept in
+    /// [`LensState::folded`].
+    Folded { name: String, ids: Vec<SessionId> },
     /// A fold line, one line: the stale fold ([`STALE_FOLD`]) and the seen fold at the
     /// end of a group. `ids` are its sessions; they follow it as session rows when `open`.
     Fold {
@@ -267,6 +273,8 @@ pub enum RowId {
     Title(TitleId),
     /// The more line of Needs you.
     More,
+    /// A folded group head ([`LensRow::Folded`]), by the name of its group.
+    Group(String),
     /// A row of Handled: the act, its item and its time name it.
     Handled(HandledAct),
 }
@@ -278,6 +286,7 @@ impl RowId {
             RowId::Fold(k) => format!("fold:{k}"),
             RowId::Title(t) => format!("title:{}/{}", t.group, t.key),
             RowId::More => "more".into(),
+            RowId::Group(g) => format!("group:{g}"),
             RowId::Handled(h) => {
                 format!("handled:{:?}/{}/{:?}/{}", h.key.kind, h.key.id, h.act, h.at)
             }
@@ -297,6 +306,7 @@ impl LensRow {
             LensRow::Object(o) => Some(RowId::Object(o.clone())),
             LensRow::Title { id, .. } => Some(RowId::Title(id.clone())),
             LensRow::More { .. } => Some(RowId::More),
+            LensRow::Folded { name, .. } => Some(RowId::Group(name.clone())),
             LensRow::Queued { object, .. } => Some(RowId::Object(object.clone())),
             LensRow::Handled(h) => Some(RowId::Handled(h.clone())),
             LensRow::NeedsYou(id) | LensRow::Parent { id, .. } | LensRow::Member { id, .. } => {
@@ -321,10 +331,14 @@ impl LensRow {
         }
     }
 
-    /// The sessions behind the count of the row: a fold, a title row, the more line.
+    /// The sessions behind the count of the row: a fold, a title row, the more line, a
+    /// folded group head.
     pub fn counted(&self) -> &[SessionId] {
         match self {
-            LensRow::Fold { ids, .. } | LensRow::Title { ids, .. } | LensRow::More { ids } => ids,
+            LensRow::Fold { ids, .. }
+            | LensRow::Title { ids, .. }
+            | LensRow::More { ids }
+            | LensRow::Folded { ids, .. } => ids,
             _ => &[],
         }
     }
@@ -363,11 +377,22 @@ pub fn offered_on_row(a: &StageAction, row: &LensRow) -> bool {
     }
     match row {
         LensRow::Head { .. } => *a != act::ROW_OPEN && *a != act::ARCHIVE,
+        // A folded head: `Enter` unfolds it; no mark and no archive of a whole group.
+        LensRow::Folded { .. } => *a != act::ARCHIVE && *a != act::MARK,
         // Never selected: nothing is offered on it.
         LensRow::Subagent { .. } => false,
         LensRow::More { .. } => *a != act::ARCHIVE,
         _ => true,
     }
+}
+
+/// What names a group of the Sessions lens for its fold ([`LensState::folded`]): its
+/// name and its grouping. The layout by state groups by state; by repository and the
+/// table group alike (own groups, repositories, `Archived`), so they share their folds.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct GroupKey {
+    pub by_state: bool,
+    pub name: String,
 }
 
 /// The room of the list of a lens: the height of a column in px, the columns (1 or 2),
@@ -405,6 +430,9 @@ pub struct LensState {
     /// Default: closed. Reading: when every row of the list fits its page a title row is
     /// open by itself (§21.1), which this set does not record.
     pub open_titles: BTreeSet<TitleId>,
+    /// Groups the person folded (`c`, `h`; §12.4), by the grouping they are of; kept for
+    /// the run, through a board read, a filter and a change of layout. Default: open.
+    pub folded: BTreeSet<GroupKey>,
     /// `l` on the more line: Needs you shows all its rows until the lens closes (§9.3).
     pub budget_lifted: bool,
     /// The row `Enter` opened last: `Esc` from it keeps the selection (§9.1).
@@ -584,6 +612,9 @@ pub struct Built {
     layout: Layout,
     unfolded: BTreeSet<String>,
     open_titles: BTreeSet<TitleId>,
+    folded: BTreeSet<GroupKey>,
+    /// The groups are states (layout by state, no `archived` word): [`GroupKey::by_state`].
+    by_state: bool,
     budget_lifted: bool,
     /// The lines of a column and the columns of the page: the budget of Needs you and
     /// what is open by itself depend on them.
@@ -620,6 +651,7 @@ impl Built {
             && s.map_or(self.open_titles.is_empty(), |s| {
                 s.open_titles == self.open_titles
             })
+            && s.map_or(self.folded.is_empty(), |s| s.folded == self.folded)
             && self.budget_lifted == s.is_some_and(|s| s.budget_lifted)
             && self.page == page_lines(lens, s)
             && self.opened.iter().eq(st.stage.opened.keys())
@@ -900,6 +932,8 @@ fn build(st: &UiState, lens: LensId, s: Option<&LensState>) -> Built {
         layout: layout_in(st, s),
         unfolded: s.map_or_else(BTreeSet::new, |s| s.unfolded.clone()),
         open_titles: s.map_or_else(BTreeSet::new, |s| s.open_titles.clone()),
+        folded: s.map_or_else(BTreeSet::new, |s| s.folded.clone()),
+        by_state: false,
         budget_lifted: s.is_some_and(|s| s.budget_lifted),
         page: page_lines(lens, s),
         opened: st.stage.opened.keys().cloned().collect(),
@@ -1106,6 +1140,8 @@ enum Planned<'a> {
     ),
     Title(usize),
     Seen(u32, Vec<SessionId>),
+    /// A folded group: its head and its sessions.
+    Folded(u32, Vec<SessionId>),
 }
 
 struct TitleRow {
@@ -1164,6 +1200,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             .all(|w| crate::palette::score(w, hay).is_some())
     };
     let by_state = b.layout == Layout::ByState && !q.archived;
+    b.by_state = by_state;
     // The board: the own groups in the person's order, and the sessions with children.
     let mut names: Vec<&str> = vec![];
     let mut own: HashMap<&SessionId, u32> = HashMap::new();
@@ -1358,6 +1395,18 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     let mut titles: Vec<TitleRow> = vec![];
     for group in sorted.chunk_by(|x, y| all[*x as usize].group == all[*y as usize].group) {
         let g = all[group[0] as usize].group;
+        // A folded group (§12.4 `c`): its head, its sessions behind the count.
+        if !b.folded.is_empty() && b.folded.contains(&group_key(by_state, names[g as usize])) {
+            let mut ids = Vec::with_capacity(group.len());
+            for it in group.iter().map(|i| &all[*i as usize]) {
+                ids.push(it.id.clone());
+                if it.part == Part::Parent {
+                    ids.extend(children.remove(it.id).unwrap_or_default());
+                }
+            }
+            plan.push(Planned::Folded(g, ids));
+            continue;
+        }
         plan.push(Planned::Head(g));
         let mut seen = vec![];
         for it in group.iter().map(|i| &all[*i as usize]) {
@@ -1515,6 +1564,13 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
                 let under = under.into_iter().flatten();
                 out.extend(under.map(|id| LensRow::Member { id, of: of.clone() }));
             }
+            Planned::Folded(g, ids) => {
+                b.heads.push((out.len(), counts[g as usize]));
+                out.push(LensRow::Folded {
+                    name: names[g as usize].into(),
+                    ids,
+                });
+            }
             Planned::Seen(g, ids) => {
                 let key = seen_key(g);
                 let open = unfolded.contains(&key);
@@ -1526,6 +1582,14 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     }
 }
 
+/// The key of group `name` in [`LensState::folded`].
+fn group_key(by_state: bool, name: &str) -> GroupKey {
+    GroupKey {
+        by_state,
+        name: name.into(),
+    }
+}
+
 /// §9.1: the first row that is not a group head or a fold line. A list of fold lines
 /// only starts at its first fold line, so that a key can move in it.
 pub fn first(rows: &[LensRow]) -> Option<RowId> {
@@ -1533,6 +1597,7 @@ pub fn first(rows: &[LensRow]) -> Option<RowId> {
         !matches!(
             r,
             LensRow::Head { .. }
+                | LensRow::Folded { .. }
                 | LensRow::Fold { .. }
                 | LensRow::More { .. }
                 | LensRow::Subagent { .. }
@@ -1865,7 +1930,7 @@ pub fn lines(rows: &[LensRow]) -> Vec<u8> {
     let mut free = 0;
     (rows.iter())
         .map(|r| match r {
-            LensRow::Head { .. } => 1 | LENS_HEAD,
+            LensRow::Head { .. } | LensRow::Folded { .. } => 1 | LENS_HEAD,
             LensRow::Fold { key, ids, open } if key == STALE_FOLD => {
                 free = if *open { ids.len() } else { 0 };
                 1 | LENS_FREE
@@ -2104,8 +2169,50 @@ fn fold(st: &mut UiState, lens: LensId, row: Option<LensRow>, open: bool, enter:
     show(st, lens);
 }
 
-/// `[` and `]` (§12.4): the group head before and the next one. A head is never selected,
-/// so the selection goes to the first row of that group that can be.
+/// The head of the group row `at` is in (§9.3 part 4): a [`LensRow::Head`] or a
+/// [`LensRow::Folded`]. `None` for Needs you, its more line, the stale fold and its rows:
+/// they are in no group `c` folds. The cost is the rows of the group above `at`.
+fn group_of(rows: &[LensRow], at: usize) -> Option<usize> {
+    for i in (0..=at.min(rows.len().checked_sub(1)?)).rev() {
+        match &rows[i] {
+            LensRow::Head { name } => return (name != NEEDS_YOU).then_some(i),
+            LensRow::Folded { .. } => return (i == at).then_some(i),
+            LensRow::Fold { key, .. } if key == STALE_FOLD => return None,
+            LensRow::More { .. } => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// `c` (§12.4 "collapse the group"), `h` on a row with nothing open, and the unfold of a
+/// folded head (`c`, `l`, `Enter`, a click). Folded: the head is selected. Unfolded: the
+/// first row of the group is. Only the fold state and the selection change.
+fn fold_group(st: &mut UiState, lens: LensId, name: &str, fold: bool) {
+    let key = group_key(sync(st, lens).by_state, name);
+    let s = state_mut(st, lens);
+    if fold {
+        s.folded.insert(key);
+        s.selected = Some(RowId::Group(name.into()));
+    } else {
+        s.folded.remove(&key);
+        let b = sync(st, lens);
+        let at = (b.rows.iter()).position(|r| matches!(r, LensRow::Head { name: n } if n == name));
+        let to = at.and_then(|h| {
+            (b.rows[h + 1..].iter())
+                .take_while(|r| !matches!(r, LensRow::Head { .. } | LensRow::Folded { .. }))
+                .find_map(LensRow::id)
+        });
+        if let Some(to) = to {
+            state_mut(st, lens).selected = Some(to);
+        }
+    }
+    show(st, lens);
+}
+
+/// `[` and `]` (§12.4): the group head before and the next one. An open head is never
+/// selected, so the selection goes to the first row of that group that can be; a folded
+/// head is that row.
 ///
 /// Reading: `[` inside a group goes to the first row of that group, and from there to
 /// the first row of the group before; with no head above, to the first row of the list.
@@ -2116,9 +2223,9 @@ fn group_step(st: &mut UiState, lens: LensId, next: bool) {
     let Some(at) = selected_at(st, lens, rows) else {
         return;
     };
-    let head = |i: &usize| matches!(rows[*i], LensRow::Head { .. });
+    let head = |i: &usize| matches!(rows[*i], LensRow::Head { .. } | LensRow::Folded { .. });
     let stop = |i: &usize| rows[*i].id().is_some();
-    let first_of = |h: usize| (h + 1..rows.len()).find(stop);
+    let first_of = |h: usize| (h..rows.len()).find(stop);
     let to = if next {
         (at + 1..rows.len()).find(head).and_then(first_of)
     } else {
@@ -2159,7 +2266,8 @@ pub(super) fn key(
     }
     let is = |a: &StageAction| action == a;
     let b = sync(st, lens);
-    let row = selected_at(st, lens, &b.rows).map(|i| b.rows[i].clone());
+    let at = selected_at(st, lens, &b.rows);
+    let row = at.map(|i| b.rows[i].clone());
     // §9.3, §12.4: a key that is not offered on the selected row is not bound there.
     if row.as_ref().is_some_and(|r| !offered_on_row(action, r)) {
         return Some(vec![]);
@@ -2177,8 +2285,24 @@ pub(super) fn key(
         group_step(st, lens, is(&act::GROUP_NEXT));
     } else if is(&act::PAGE_DOWN) || is(&act::PAGE_UP) {
         page(st, lens, is(&act::PAGE_DOWN));
+    } else if let (Some(LensRow::Folded { name, .. }), true) = (&row, is(&act::UNFOLD)) {
+        fold_group(st, lens, name, false);
+    } else if is(&act::FOLD) && lens == LensId::Sessions && row.as_ref().is_some_and(shut) {
+        // `h` on a session row of a group folds the group (§12.4).
+        let head = at.and_then(|i| group_of(&b.rows, i));
+        if let Some(LensRow::Head { name }) = head.map(|h| &b.rows[h]) {
+            fold_group(st, lens, name, true);
+        }
     } else if is(&act::FOLD) || is(&act::UNFOLD) {
         fold(st, lens, row, is(&act::UNFOLD), false);
+    } else if lens == LensId::Sessions && is(&act::COLLAPSE) {
+        // `c` (§12.4): the group of the row folds; on a folded head it unfolds. Needs you
+        // and the stale fold are in no group: nothing.
+        match at.and_then(|i| group_of(&b.rows, i)).map(|h| &b.rows[h]) {
+            Some(LensRow::Head { name }) => fold_group(st, lens, name, true),
+            Some(LensRow::Folded { name, .. }) => fold_group(st, lens, name, false),
+            _ => {}
+        }
     } else if lens == LensId::Queue && is(&act::SORT) {
         // `s` (§9.2): rank, age, kind. The selected row stays selected; the window follows it.
         let s = state_mut(st, lens);
@@ -2265,6 +2389,12 @@ pub(super) fn key(
     Some(vec![])
 }
 
+/// A row `h` folds the group of (§12.4): a plain session row of a group, which has
+/// nothing to close. A closed title row, parent row or fold keeps `h` a no-op there.
+fn shut(r: &LensRow) -> bool {
+    matches!(r, LensRow::Object(ObjectRef::Session(_)))
+}
+
 /// `Enter` / `Alt+Enter` on `row` (§12.4): an object row opens on the stage and is the
 /// row `Esc` comes back to (§9.1).
 fn open_row(
@@ -2279,6 +2409,13 @@ fn open_row(
     if let Some(LensRow::Title { .. } | LensRow::Fold { .. } | LensRow::More { .. }) = row {
         if *action == act::ROW_OPEN {
             fold(st, lens, row, true, true);
+        }
+        return;
+    }
+    // A folded group head: `Enter` and a click unfold it (§12.4).
+    if let Some(LensRow::Folded { name, .. }) = &row {
+        if *action == act::ROW_OPEN {
+            fold_group(st, lens, name, false);
         }
         return;
     }
@@ -3729,6 +3866,13 @@ impl<'a> RowCx<'a> {
                 ..LensRowVm::default()
             },
             LensRow::Head { name } => self.head(i, name),
+            // A folded head: the same head, `▸`, a row that is selected (§12.4 `c`).
+            LensRow::Folded { name, .. } => LensRowVm {
+                id: row.id(),
+                open: false,
+                expanded: Some(false),
+                ..self.head(i, name)
+            },
             LensRow::Fold { key, ids, open } => LensRowVm {
                 kind: RowKind::Fold,
                 id: row.id(),
@@ -4032,7 +4176,12 @@ fn actions(
     let session = row.and_then(LensRow::session);
     let reach = session.and_then(|id| reach_of(st, id, ctx));
     match row {
-        Some(LensRow::Title { ids, .. } | LensRow::Fold { ids, .. } | LensRow::More { ids }) => {
+        Some(
+            LensRow::Title { ids, .. }
+            | LensRow::Fold { ids, .. }
+            | LensRow::More { ids }
+            | LensRow::Folded { ids, .. },
+        ) => {
             chip(
                 &[&act::ROW_OPEN],
                 format!("show its {}", group_digits(ids.len())),
@@ -4073,7 +4222,7 @@ fn actions(
     if on(&act::ARCHIVE) && archive_offered(&ids, ctx) {
         chip(&[&act::ARCHIVE], act::ARCHIVE.label.into());
     }
-    if !ids.is_empty() && !matches!(row, Some(LensRow::More { .. })) {
+    if on(&act::MARK) && !ids.is_empty() && !matches!(row, Some(LensRow::More { .. })) {
         chip(&[&act::MARK], act::MARK.label.into());
     }
     // 4. `[` `]` in a list with group heads; `h` `l` on a row that folds.
@@ -4087,6 +4236,16 @@ fn actions(
         Some(LensRow::Member { .. }) => chip(&[&act::FOLD], act::FOLD.label.into()),
         Some(LensRow::More { .. }) => chip(&[&act::UNFOLD], act::UNFOLD.label.into()),
         _ => {}
+    }
+    // `c` (§12.4): fold the group of the row; unfold a folded head.
+    if lens == LensId::Sessions {
+        match selected_at(st, lens, &b.rows).and_then(|i| group_of(&b.rows, i)) {
+            Some(h) if matches!(b.rows[h], LensRow::Folded { .. }) => {
+                chip(&[&act::COLLAPSE], act::UNFOLD.label.into());
+            }
+            Some(_) => chip(&[&act::COLLAPSE], "fold group".into()),
+            None => {}
+        }
     }
     // 5. All actions, the menu and back (mockup 12: `. all actions · , menu · Esc back`).
     chip(&[&act::ALL_ACTIONS], act::ALL_ACTIONS.label.into());

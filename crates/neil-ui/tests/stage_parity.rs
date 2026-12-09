@@ -165,7 +165,7 @@ const ROUTES: &[Route] = &[
     S("select_up", Lens("alt+s"), "j", K("k")),
     S("filter", Lens("alt+s"), "", K("/")),
     S("clear_filter", Lens("alt+s"), "/ y enter", K("ctrl+shift+p")),
-    S("toggle_collapse", Lens("alt+s"), "j j j j j j j j j j j j j j j j j j", K("l")),
+    S("toggle_collapse", Lens("alt+s"), "]", K("c")),
     S("fold_tree", Lens("alt+s"), "", K("h")),
     S("unfold_tree", Lens("alt+s"), "", K("l")),
     S("toggle_mark", Lens("alt+s"), "", K("space")),

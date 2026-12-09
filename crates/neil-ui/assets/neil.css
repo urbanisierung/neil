@@ -1202,6 +1202,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 /* a group head, the head of Needs you, the continued head */
 .lhd { display: flex; flex-direction: row; align-items: center; gap: 8px; height: 24px; flex: none; padding: 0 10px; box-sizing: border-box; border-top: 1px solid var(--cv-bd); font-size: var(--cv-fs-sm); color: var(--cv-fg); white-space: nowrap; overflow: hidden; }
 .lhd.nh { border-top: none; border-bottom: 1px solid var(--cv-bd); font-weight: 600; }
+.lhd.sel { background: var(--cv-st-sel); box-shadow: inset 2px 0 0 var(--cv-acc); font-weight: 600; }
 .lhd.cont { color: var(--cv-faint); }
 .lh-n { flex: none; font-weight: 600; }
 .lhd.cont .lh-n { font-weight: 400; }
