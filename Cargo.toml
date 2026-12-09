@@ -19,7 +19,7 @@ codegen-units = 1
 strip = "symbols"
 debug = 0
 
-# Cold code at opt-level "z" (also: naga, toml*, cel-parser/antlr, usvg/image decoders, neil-backend/bridge/runner; -354 KB, budgets hold): the CLI, the plugin runtime (wasmtime), D-Bus (portal,
+# Cold code at opt-level "z" (also: naga, cel-parser/antlr, usvg/image decoders, fontconfig, x11-dl, subsecond, blitz-html; hot-path crates left at default, budgets hold): the CLI, the plugin runtime (wasmtime), D-Bus (portal,
 # keychain), the HTTP server and clients, TLS, the updater. Start-up, I/O or once-per-command
 # paths only; everything else (the GUI renderer, tokio, serde, the session pump) stays at "s".
 # Saving and benches: docs/design/size-2026-12.md.
@@ -135,14 +135,6 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.naga]
 opt-level = "z"
-[profile.release.package.toml]
-opt-level = "z"
-[profile.release.package.toml_edit]
-opt-level = "z"
-[profile.release.package.toml_parser]
-opt-level = "z"
-[profile.release.package.toml_writer]
-opt-level = "z"
 [profile.release.package.cel-parser]
 opt-level = "z"
 [profile.release.package.antlr4rust]
@@ -159,8 +151,6 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.png]
 opt-level = "z"
-[profile.release.package.jiff]
-opt-level = "z"
 [profile.release.package.fontconfig-parser]
 opt-level = "z"
 [profile.release.package.x11-dl]
@@ -168,12 +158,6 @@ opt-level = "z"
 [profile.release.package.subsecond]
 opt-level = "z"
 [profile.release.package.blitz-html]
-opt-level = "z"
-[profile.release.package.neil-backend]
-opt-level = "z"
-[profile.release.package.neil-bridge]
-opt-level = "z"
-[profile.release.package.neil-runner]
 opt-level = "z"
 
 # Hot paths stay at opt-level 3 (frame view-model, terminal feed/probe, rules, SQLite engine).
