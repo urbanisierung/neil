@@ -70,3 +70,10 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - improve PLAN phase 11 (11.1–11.5) and 12.4 belong to the Stage improvement rounds. Inputs on the PR branch: unknown_screen, maybe_waiting, detect.untested_version, storage.degraded, mute state, tree::blocked_children; allow-rule suggestions read/revoke API (S19, PLAN 12.4 notes).
 - First-frame hook in neil-ui with budgets: empty ~1000 ms, demo-2000 ~2000 ms (S17 suggestion).
 - Fable is unavailable until 2026-12-13: map F tasks to opus.
+
+## Phase 13 review (shots 320–325)
+- B17. Background pane of a session with no screen draws an empty box (324 middle); PR/run/config panes outside focus draw without a body.
+- B18. Short pane: card cut at 340 px stacked; a half line of the pane below shows under its top edge (322).
+- B19. Wheel-scrolled lens offset snaps back on refresh; wheel over a background snapshot or PR pane does nothing.
+- B20. Spec question: backquote acting as Esc in a terminal-focus visit (T4/I11 vs §9.7); its test is ignored.
+- B21. Re-take 352 (setup demo now seeds no PRs/runs); classic CHECK=1 shows Ledger demo-date drift.
