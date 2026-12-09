@@ -752,8 +752,6 @@ pub enum Drop {
     /// All `next` entries but the first.
     NextExtra,
     Profiles,
-    /// The count words, and `(10 here)` becomes `(10)`.
-    CountWords,
     Usage7d,
     /// Moving, review, quiet, and the source age.
     Fleet,
@@ -761,6 +759,9 @@ pub enum Drop {
     Usage,
     /// PR, run and config become `+12: 9 PR 2 run 1 config`.
     BoxedKinds,
+    /// The count words, and `(10 here)` becomes `(10)`. Last: the person reads counts as
+    /// words, not bare marks (user decision, round 2).
+    CountWords,
 }
 
 impl Drop {
@@ -768,12 +769,12 @@ impl Drop {
         Drop::NextRepo,
         Drop::NextExtra,
         Drop::Profiles,
-        Drop::CountWords,
         Drop::Usage7d,
         Drop::Fleet,
         Drop::Next,
         Drop::Usage,
         Drop::BoxedKinds,
+        Drop::CountWords,
     ];
 
     /// Take this segment out of `vm`. True when something changed.

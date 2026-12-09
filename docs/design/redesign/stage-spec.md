@@ -339,9 +339,11 @@ Rules:
 - The Line never shows question, option, command or last-message text
   (I10).
 - Drop order when narrow: repo in `next` → extra `next` entries →
-  profiles → count words, and `(10 here)` to `(10)` → usage 7d → fleet →
-  `next` → usage → the three boxed kinds, which become
-  `+12: 9 PR 2 run 1 config` and, under 700 px, `+12`.
+  profiles → usage 7d → fleet → `next` → usage → the three boxed kinds,
+  which become `+12: 9 PR 2 run 1 config` and, under 700 px, `+12` →
+  last, count words, and `(10 here)` to `(10)`. Counts are read as words,
+  not bare marks (user decision, improvement round 2): every other
+  segment goes first.
 - Never dropped: menu button, mode, total with oldest, asks, stuck,
   `[opened]`, a stale chip, a filter chip.
 - The Line is written only when one of its values changes.

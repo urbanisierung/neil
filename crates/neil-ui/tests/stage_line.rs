@@ -823,12 +823,12 @@ fn every_drop_step_is_the_last_applied_at_its_width() {
             Drop::NextRepo,
             Drop::NextExtra,
             Drop::Profiles,
-            Drop::CountWords,
             Drop::Usage7d,
             Drop::Fleet,
             Drop::Next,
             Drop::Usage,
             Drop::BoxedKinds,
+            Drop::CountWords,
         ]
     );
     // Exactly what each step takes.
@@ -924,33 +924,30 @@ fn what_each_width_has_lost() {
         );
         assert_eq!(
             s.next.len() == 1 && s.next_more == 74,
-            (1..=5).contains(&i),
+            (1..=4).contains(&i),
             "{d:?}"
         );
         assert_eq!(s.profiles.is_empty(), i >= 2, "{d:?}");
-        assert_eq!(!s.words, i >= 3, "{d:?}");
-        assert_eq!(s.usage.iter().any(|u| u.label == "7d"), i < 4, "{d:?}");
-        assert_eq!(s.fleet.is_empty(), i >= 5, "{d:?}");
+        assert_eq!(s.usage.iter().any(|u| u.label == "7d"), i < 3, "{d:?}");
+        assert_eq!(s.fleet.is_empty(), i >= 4, "{d:?}");
         assert_eq!(
             s.source.is_none(),
-            i >= 5,
+            i >= 4,
             "{d:?}: the source age goes with the fleet"
         );
-        assert_eq!(s.next.is_empty(), i >= 6, "{d:?}");
-        assert_eq!(s.usage.is_empty(), i >= 7, "{d:?}");
-        assert_eq!(s.more_kinds.is_some(), i >= 8, "{d:?}");
+        assert_eq!(s.next.is_empty(), i >= 5, "{d:?}");
+        assert_eq!(s.usage.is_empty(), i >= 6, "{d:?}");
+        assert_eq!(s.more_kinds.is_some(), i >= 7, "{d:?}");
+        assert_eq!(!s.words, i >= 8, "{d:?}: the count words go last");
         prev = v.clone();
     }
-    // The text of the 4th step: `(10 here)` is `(10)`, the words are gone.
-    let s = &steps[3].1;
+    // Up to the last step the counts keep their words; the last makes `(10 here)` `(10)`.
+    let s = &steps[7].1;
+    assert_eq!(s.kinds[0].text(s.words), "40 asks (10 here)");
+    assert_eq!(s.kinds[1].text(s.words), "23 stuck");
+    let s = &steps[8].1;
     assert_eq!(s.kinds[0].text(s.words), "40 (10)");
     assert_eq!(s.kinds[1].text(s.words), "23");
-    assert_eq!(s.fleet[0].text(s.words), "208");
-    assert_eq!(
-        s.kinds[2].text(s.words),
-        "PR 9",
-        "boxed kinds keep their tag"
-    );
 }
 
 #[test]
@@ -959,7 +956,7 @@ fn boxed_kinds_become_plus_12_and_under_700_px_plus_12_alone() {
     let full = line_vm(&st, None, None);
     // Everything before the boxed kinds is gone; the Line is wider than 700 px.
     let steps = chain(&wide(&full));
-    let before = &steps[7].1;
+    let before = &steps[6].1;
     assert!(line_px(before) > 700.0, "{}", line_px(before));
     let at700 = fit_line(full.clone(), 700.0);
     let m = at700.more_kinds.as_ref().expect("collapsed at 700");
@@ -1002,8 +999,9 @@ fn width_classes_start_the_line_differently() {
     // Wide: two entries and the profiles (when they fit).
     let w = fit_line(full.clone(), 2400.0);
     assert_eq!((w.next.len(), w.profiles.len()), (2, 2));
-    // Mid: one entry, no profiles.
-    let m = fit_line(full.clone(), 1500.0);
+    // Mid: one entry, no profiles (the class's start; this fixture's chips and words take
+    // the room of `next` at 1500 px).
+    let m = fit_for(full.clone(), f32::MAX, StageClass::Mid);
     assert_eq!((m.next.len(), m.profiles.len()), (1, 0));
     // Narrow and compact start with one entry as well; the overflow takes it when needed.
     for w in [1050.0, 850.0] {
