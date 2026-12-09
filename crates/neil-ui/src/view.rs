@@ -3017,7 +3017,7 @@ pub fn fit(w: f32) -> Fit {
 }
 
 const CELL_W: f32 = 7.83; // 13px mono, 0.602em advance
-const CELL_H: f32 = 17.55; // 13px * 1.35 line-height
+pub(crate) const CELL_H: f32 = 17.55; // 13px * 1.35 line-height
 
 /// The terminal cell (col, row), 0-based, under logical point (`x`, `y`) of a `w`×`h`
 /// window, clamped to [`term_grid`]. Approximate (the pane is laid out by the same

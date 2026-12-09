@@ -403,6 +403,7 @@ fn act_word(a: ActKind) -> String {
         ActKind::Archived => "archived".into(),
         ActKind::Noted => "noted".into(),
         ActKind::Started => "started".into(),
+        ActKind::ClosedPane => "closed_pane".into(),
         ActKind::Kept => "kept".into(),
         ActKind::Discarded => "discarded".into(),
     }
@@ -420,6 +421,7 @@ fn act_of(w: &str) -> Option<ActKind> {
         "archived" => ActKind::Archived,
         "noted" => ActKind::Noted,
         "started" => ActKind::Started,
+        "closed_pane" => ActKind::ClosedPane,
         "kept" => ActKind::Kept,
         "discarded" => ActKind::Discarded,
         w => {

@@ -501,15 +501,16 @@ mod tests {
             ] {
                 assert!(page.contains(want), "{want} at {width}");
             }
-            for no in [
-                "Alt+T",
-                "Alt+X",
-                "Shift+X",
-                "Ctrl+Shift+T",
-                "Shift+O",
-                "terminate",
-            ] {
+            for no in ["Alt+T", "Alt+X", "Shift+X", "Ctrl+Shift+T", "terminate"] {
                 assert!(!page.contains(no), "{no} at {width}");
+            }
+            // §7.3 action row: `Shift+O` PR beside only when a PR exists (task 12.2).
+            let has_pr = !w.views[0].prs.is_empty();
+            // Narrower rows drop cells by priority, so only the widest is exact.
+            if width >= 1440.0 {
+                assert_eq!(page.contains("Shift+O"), has_pr, "Shift+O at {width}");
+            } else if !has_pr {
+                assert!(!page.contains("Shift+O"), "Shift+O at {width}");
             }
             if width >= 900.0 {
                 for want in ["To type into it", "attach here…"] {

@@ -219,7 +219,7 @@ pub fn chip_of(scope: Scope, chord: &KeyChord) -> Option<Chip> {
 }
 
 /// The chip of the first chord of `scope` that does `a`.
-fn chip_for(scope: Scope, a: &StageAction) -> Option<Chip> {
+pub(super) fn chip_for(scope: Scope, a: &StageAction) -> Option<Chip> {
     let b = (scope.bindings().iter()).find(|b| b.action.is_some_and(|x| x == a))?;
     Some(chip(vec![b.chord.clone()], b.action?))
 }
@@ -799,6 +799,11 @@ pub struct PaneVm {
     /// words.
     pub note: Option<CardNote>,
     pub actions: ActionRow,
+    /// The pane is a visit (§8.3): where it is drawn and its note.
+    pub visit: Option<super::visit::VisitVm>,
+    /// The short pane of a visit over this pane, with the keys: this pane then has no
+    /// action row, and its strip says `open below`.
+    pub inset: Option<Box<PaneVm>>,
     /// A pull request pane (§6.3): its main column, ready card and policy; the blocks
     /// above hold nothing for it. `None` on every other object.
     pub pr: Option<super::pr_pane::PrPaneVm>,
@@ -881,7 +886,7 @@ pub(super) fn wrap(text: &str, px: f32, font: f32, max: Option<usize>) -> (Vec<S
     }
 }
 
-fn key_word(k: AnswerKey) -> String {
+pub(super) fn key_word(k: AnswerKey) -> String {
     match k {
         AnswerKey::Yes => "y".into(),
         AnswerKey::No => "n".into(),
@@ -902,7 +907,7 @@ fn decision_card(
     ctx: &ReduceCtx,
     now: i64,
 ) -> Option<DecisionCard> {
-    let status = answer::card(st, ctx)?;
+    let status = answer::card_of(st, p, ctx)?;
     let d = answer::decision(id, ctx);
     // §11: inside the cancel window the answer that waits is the one drawn.
     let (sel, status_keys) = match &status {
@@ -1130,6 +1135,7 @@ fn handled_card(h: &super::HandledAct, now: i64) -> HandledCard {
         ActKind::Archived => ("You archived it", "archived", None),
         ActKind::Noted => ("You wrote a note", "noted", None),
         ActKind::Started => ("You started a session on it", "started", None),
+        ActKind::ClosedPane => ("You closed its pane", "closed", None),
         ActKind::Kept => ("You kept it", "kept", None),
         ActKind::Discarded => ("You discarded it", "discarded", None),
     };
@@ -1288,7 +1294,9 @@ fn watch_head(h: &mut PaneHead, focus: usize) {
     h.runs_on = watch_pane::RUNS_ON;
 }
 
-/// The pane in focus as a view-model. `None`: no pane, or a lens (phase 10).
+/// The pane in focus as a view-model. `None`: no pane, or a lens (phase 10). With the
+/// short pane of a visit open (§8.3) it is the pane under it, and the short pane, which
+/// has the keys, is `PaneVm::inset`.
 fn pane_vm(
     st: &UiState,
     ctx: &ReduceCtx,
@@ -1296,10 +1304,37 @@ fn pane_vm(
     width_px: f32,
     now: i64,
 ) -> Option<PaneVm> {
-    let p = st.stage_vm.pane()?;
+    let vm = &st.stage_vm;
+    let Some(over) = &vm.inset else {
+        return pane_vm_of(st, vm.pane()?, true, ctx, src, width_px, now);
+    };
+    let mut under = pane_vm_of(st, vm.stage_pane()?, false, ctx, src, width_px, now)?;
+    // The window loaded `src` for the session under the short pane, not for the visit.
+    let none = PaneSrc::default();
+    under.inset = pane_vm_of(st, over, true, ctx, &none, width_px, now).map(Box::new);
+    Some(under)
+}
+
+/// Pane `p` as a view-model. `keys`: it is the pane that has the keys (`StageVm::pane`);
+/// the pane under the short pane of a visit is not, and has no action row, no `.` list,
+/// no confirm and no why view.
+fn pane_vm_of(
+    st: &UiState,
+    p: &Pane,
+    keys: bool,
+    ctx: &ReduceCtx,
+    src: &PaneSrc,
+    width_px: f32,
+    now: i64,
+) -> Option<PaneVm> {
     if matches!(p.object, ObjectRef::Lens(_)) {
         return None;
     }
+    // §8.3: the short pane of a visit.
+    let visit = super::visit::vm(st, p, width_px);
+    let inset = visit
+        .as_ref()
+        .is_some_and(|v| v.place == super::visit::Place::Short);
     let class = StageClass::of(width_px);
     let right = class.right_col().filter(|_| p.facts);
     let compact = right.is_none();
@@ -1376,6 +1411,22 @@ fn pane_vm(
         }),
         None => Vec::new(),
     };
+    // §8.2: every session pane in Focus has the strip; a hosted one gets it here.
+    if strip.is_none()
+        && st.stage_vm.kind == super::StageKind::Focus
+        && matches!(p.object, ObjectRef::Session(_))
+        && !p.visit
+    {
+        strip = Some(super::strip::vm(&super::strip::Src {
+            st,
+            scope: super::scope(st, ctx),
+            pane: p,
+            work_dir: view.as_ref().and_then(|v| v.work_dir.as_deref()),
+            width_px,
+            now,
+            utc_offset: ctx.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60,
+        }));
+    }
     let mut put = |col: Col, b: Option<Block>| blocks.extend(b.map(|block| Placed { col, block }));
     let side = if compact { Col::Main } else { Col::Right };
     if watched_layout && view.is_some() {
@@ -1421,6 +1472,8 @@ fn pane_vm(
             .unwrap_or_default();
         let lines = if short {
             TERMINAL_LINES_SHORT
+        } else if inset {
+            super::visit::SHORT_LINES
         } else {
             TERMINAL_LINES
         };
@@ -1540,7 +1593,7 @@ fn pane_vm(
         multiline: f.buf.multiline,
         hint: field_chips(Scope::Field(f.what.kind())),
     });
-    let dot = (st.stage_vm.layer == Some(Layer::DotList)).then(|| DotList {
+    let dot = (keys && st.stage_vm.layer == Some(Layer::DotList)).then(|| DotList {
         rows: (super::dot_rows(st, ctx).into_iter().enumerate())
             .map(|(i, r)| DotRowVm {
                 chip: chip(vec![r.chord], r.action),
@@ -1553,29 +1606,65 @@ fn pane_vm(
         Block::Facts { page, pages, .. } => Some((*page, *pages)),
         _ => None,
     });
+    let mine = (st.stage_vm.pane()).is_some_and(|q| q.object == p.object);
     let mut pane_head = head(st, p, v, at, watched, compact, now);
     if watch {
         watch_head(&mut pane_head, st.stage_vm.focus);
     }
+    // §8.3: the short pane shows the card and the lines of the item (a hosted ask: six
+    // terminal lines and the decision card; a watched ask: the away card and four
+    // Activity rows; other kinds: the card), in one column.
+    if inset {
+        blocks.retain_mut(|b| {
+            b.col = Col::Main;
+            match &mut b.block {
+                Block::Activity(a) => {
+                    a.rows.truncate(super::visit::SHORT_ACTIVITY_ROWS);
+                    a.fills = false;
+                    true
+                }
+                Block::Decision(_)
+                | Block::Reason(_)
+                | Block::Handled(_)
+                | Block::Terminal(_)
+                | Block::Away(_)
+                | Block::NoLink(_)
+                | Block::Stuck(_) => true,
+                _ => false,
+            }
+        });
+    }
     Some(PaneVm {
         object: p.object.clone(),
         head: pane_head,
-        compact,
-        right_px: right.unwrap_or(0),
+        compact: compact || inset,
+        right_px: if inset { 0 } else { right.unwrap_or(0) },
         short,
         blocks,
         wide,
         lock,
         field,
-        why: dot::why(st, ctx),
+        why: if keys { dot::why(st, ctx) } else { None },
         dot,
-        confirm: super::confirm_text(st, ctx),
+        confirm: if keys {
+            super::confirm_text(st, ctx)
+        } else {
+            None
+        },
         strip,
         state,
         note: p.input.note,
-        actions: action_row(st, p, ctx, width_px, facts_at, watch.then_some(!compact)),
-        pr: super::pr_pane::vm(st),
-        other: super::other_pane::vm(st, ctx, now),
+        actions: if keys {
+            action_row(st, p, ctx, width_px, facts_at, watch.then_some(!compact))
+        } else {
+            ActionRow::default()
+        },
+        visit,
+        inset: None,
+        // Both read the pane that has the keys: in a visit that is the short pane (§8.3),
+        // never the pane under it.
+        pr: (super::pr_pane::vm(st)).filter(|_| mine),
+        other: (super::other_pane::vm(st, ctx, now)).filter(|_| mine),
     })
 }
 

@@ -1243,6 +1243,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .menu-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .menu-head { color: var(--cv-fg-faint); font-size: 10px; font-weight: 600; letter-spacing: 0.08em; }
 .menu-map-row { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); min-height: 22px; }
+.menu-band { border-top: 1px solid var(--cv-bd); }
+.menu-band-key { flex: none; display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); }
 .menu-map-label { min-width: 0; overflow: hidden; white-space: nowrap; color: var(--cv-fg-dim); font-size: var(--cv-fs-sm); }
 /* the pull-request pane (stage-spec §6.3; PLAN 14.3): evidence pages, the diff, the ready card with its lower boundary and 12 px under it */
 .stage-prseen { width: 14px; flex: none; color: var(--cv-faint); }

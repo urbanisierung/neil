@@ -1,9 +1,10 @@
 //! Registry tests of stage-spec §14.3 and invariant I13 (§18) against the Stage key table
 //! (`neil_ui::stage::keys`). Every test walks every scope of `Scope::all()`; none of them
-//! reads a hand-copied copy of the table. Tests 4 and 5 are in other files; test 9 (`chips_resolve_to_enabled_commands`)
-//! is in `stage_safety.rs`, which has the fixtures and the harness.
+//! reads a hand-copied copy of the table. Test 9 (`chips_resolve_to_enabled_commands`) is in
+//! `stage_safety.rs`, which has the fixtures and the harness; so is what the reducer does
+//! with the ways of test 4 (I7, I8: the fuzz, the confirms, the fields, `Alt+X`).
 use neil_ui::stage::keys::{
-    self, Binding, KeyClass, ObjectKind, Repeat, Risk, Scope, StageAction, Verb,
+    self, Binding, KeyClass, ObjectKind, Repeat, Risk, Scope, StageAction, Verb, Way,
 };
 use neil_ui::{
     ALT_LETTERS, ChordOutcome, KeyChord, KeyMods, LogicalKey, Platform, chord_from_event,
@@ -153,6 +154,307 @@ fn the_listed_exceptions_exist() {
     assert!(verbs.len() > 1, "Enter: {verbs:?}");
 }
 
+// --- registry test 4 (complete: PLAN task 12.1) ---
+
+/// The acts of the first way of §10, as its table lists them: a `Shift` key, then a
+/// confirm that names the object.
+const SHIFT_CONFIRM: [&str; 9] = [
+    "approve",
+    "auto_merge",
+    "rerun",
+    "discard",
+    "terminate",
+    "skip",
+    "attach",
+    "shell_with_command",
+    "approve_all",
+];
+
+/// The acts of the second way: a field or a dialog. `start_session_on` is "start a
+/// session on it…"; `new_session`, `resume_session`, `run_workflow` and `edit_config` are
+/// the dialogs.
+const FIELD_OR_DIALOG: [&str; 9] = [
+    "reply",
+    "follow_up",
+    "start_session_on",
+    "browser_check",
+    "result",
+    "new_session",
+    "resume_session",
+    "run_workflow",
+    "edit_config",
+];
+
+/// The final key of the first two ways: `Ctrl+Enter`, as the action of a confirm scope and
+/// of a field whose content leaves Neil.
+const FINAL_KEYS: [(&str, Way); 2] = [
+    ("confirm_accept", Way::ShiftConfirm),
+    ("field_send", Way::Field),
+];
+
+/// A hosted object: Neil has its terminal, so it can have shell tabs (§10 "Shell tabs").
+fn hosted_kind(k: ObjectKind) -> bool {
+    matches!(
+        k,
+        ObjectKind::HostedAskYesNo
+            | ObjectKind::HostedAskNumbered
+            | ObjectKind::HostedSession
+            | ObjectKind::HostedSending
+    )
+}
+
+/// Registry test 4, first half: every action with an outside effect, and every destroy, is
+/// reached by exactly one of the three ways of §10, and the chords that reach it are the
+/// chords of that way. The shell tab chords `Alt+T` and `Alt+X` are the stated case of I7.
+#[test]
+fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
+    let ctrl_enter = k("ctrl+enter");
+    let finals: BTreeSet<&str> = FINAL_KEYS.iter().map(|(n, _)| *n).collect();
+    let mut by_way: std::collections::BTreeMap<String, BTreeSet<&str>> = Default::default();
+    for a in keys::actions() {
+        // One way each, and no way without an outside effect (but `Alt+T`: a new shell is
+        // inside Neil and still the stated case, by chord only).
+        match a.way {
+            Some(w) => {
+                assert!(
+                    a.is_outside() || (w == Way::ShellChord && a.name == "shell_new"),
+                    "{}: a way of §10 ({w:?}) on an act with risk {:?}",
+                    a.name,
+                    a.risk
+                );
+                by_way.entry(format!("{w:?}")).or_default().insert(a.name);
+            }
+            None => assert!(
+                !a.is_outside(),
+                "{}: {:?} with none of the three ways",
+                a.name,
+                a.risk
+            ),
+        }
+    }
+    let names = |w: Way| by_way.get(&format!("{w:?}")).cloned().unwrap_or_default();
+    let with_final = |list: &[&'static str], w: Way| -> BTreeSet<&str> {
+        let last = FINAL_KEYS
+            .iter()
+            .filter(|(_, fw)| *fw == w)
+            .map(|(n, _)| *n);
+        list.iter().copied().chain(last).collect()
+    };
+    assert_eq!(
+        names(Way::ShiftConfirm),
+        with_final(&SHIFT_CONFIRM, Way::ShiftConfirm),
+        "the first way of §10"
+    );
+    assert_eq!(
+        names(Way::Field),
+        with_final(&FIELD_OR_DIALOG, Way::Field),
+        "the second way of §10"
+    );
+    // `send_now` is `Enter` in the cancel window (§11, task 15.3): the same answer path.
+    assert_eq!(
+        names(Way::AnswerPath),
+        BTreeSet::from(["answer_enter", "send_now"])
+    );
+    assert_eq!(
+        names(Way::ShellChord),
+        BTreeSet::from(["shell_new", "shell_close"])
+    );
+
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for (scope, b) in keys::all_bindings() {
+        let Some(a) = b.action else { continue };
+        let Some(way) = a.way else { continue };
+        seen.insert(a.name);
+        let c = &b.chord;
+        let at = format!("{}: {} is {}", scope.name(), text(c), a.name);
+        match way {
+            // The final key: `Ctrl+Enter` and nothing else, in a confirm or in a field
+            // whose content leaves Neil.
+            _ if finals.contains(a.name) => {
+                assert_eq!(*c, ctrl_enter, "{at}");
+                let home = match a.name {
+                    "confirm_accept" => scope.is_confirm(),
+                    _ => scope.is_outside_effect_field(),
+                };
+                assert!(home, "{at}");
+            }
+            // A `Shift` key (`Ctrl+Shift+A` for approve all, in the PR lens only): never
+            // a key without `Shift`, never `Alt`, never `Enter`. It opens the confirm; it
+            // is bound where an object or a row has the keyboard, in no field, no layer
+            // and not in a terminal.
+            Way::ShiftConfirm => {
+                assert!(c.shift && !c.alt && !c.meta, "{at}");
+                assert!(c.key.chars().all(|ch| ch.is_ascii_alphabetic()), "{at}");
+                assert_eq!(c.ctrl, a.name == "approve_all", "{at}");
+                assert!(scope.is_object(), "{at}");
+            }
+            // The key that opens the field or the dialog. It sends nothing: a text key of
+            // the object, or `Ctrl+K`. Never `Enter`, never `Ctrl+Enter`; inside a field
+            // only the chord that works in every field (`Ctrl+K`).
+            Way::Field => {
+                assert!(c.key != "enter", "{at}");
+                let opener = match a.name {
+                    "new_session" => *c == k("ctrl+k"),
+                    _ => keys::is_text_key(c) && scope.is_object(),
+                };
+                assert!(opener, "{at}");
+            }
+            // The answer path: plain `Enter` on a hosted ask on the stage (a visit is a
+            // stage pane), gated by T3.
+            // `send_now` is `Enter` again while the cancel window holds that answer (§11):
+            // T3 gated the first `Enter`.
+            Way::AnswerPath if a.name == "send_now" => {
+                assert_eq!(*c, k("enter"), "{at}");
+                assert_eq!(scope.object_kind(), Some(ObjectKind::HostedSending), "{at}");
+            }
+            Way::AnswerPath => {
+                assert_eq!(*c, k("enter"), "{at}");
+                assert!(a.first_key, "{at}: not gated by T3");
+                assert!(
+                    matches!(
+                        scope.object_kind(),
+                        Some(ObjectKind::HostedAskYesNo | ObjectKind::HostedAskNumbered)
+                    ),
+                    "{at}"
+                );
+            }
+            // `Alt+T`, `Alt+X`: by chord only, on a hosted object only. No text key
+            // reaches them, in terminal focus the keys are the PTY's (§12.2), and a
+            // watched session has neither.
+            Way::ShellChord => {
+                let want = if a.name == "shell_new" {
+                    "alt+t"
+                } else {
+                    "alt+x"
+                };
+                assert_eq!(*c, k(want), "{at}");
+                assert!(!keys::is_text_key(c), "{at}");
+                assert!(scope.object_kind().is_some_and(hosted_kind), "{at}");
+            }
+        }
+    }
+    // Every act with a way has a chord, but the three dialogs that are found by name in
+    // the menu (§9.6): there the find field's `Enter` only opens the dialog.
+    let by_name: BTreeSet<&str> = keys::BY_NAME
+        .iter()
+        .filter(|a| a.way.is_some())
+        .map(|a| a.name)
+        .collect();
+    assert_eq!(
+        by_name,
+        BTreeSet::from(["resume_session", "run_workflow", "edit_config"])
+    );
+    for a in keys::actions().into_iter().filter(|a| a.way.is_some()) {
+        assert!(
+            seen.contains(a.name) != by_name.contains(a.name),
+            "{}: bound {} and by name {}",
+            a.name,
+            seen.contains(a.name),
+            by_name.contains(a.name)
+        );
+    }
+
+    // No text key and no plain `Enter` is the last key of an act, but `Enter` on the
+    // answer path. A text key with an outside-effect tag only opens: a letter opens a
+    // field (the second way), a capital letter opens a confirm (the first).
+    for (scope, b) in keys::all_bindings() {
+        let Some(a) = b.action.filter(|a| a.is_outside()) else {
+            continue;
+        };
+        let c = &b.chord;
+        let opens = match a.way {
+            Some(Way::AnswerPath) => *c == k("enter"),
+            Some(Way::Field) => keys::is_text_key(c) && !c.shift,
+            Some(Way::ShiftConfirm) => keys::is_text_key(c) && c.shift,
+            _ => false,
+        };
+        if keys::is_text_key(c) || *c == k("enter") {
+            assert!(opens, "{}: {} is {}", scope.name(), text(c), a.name);
+        }
+    }
+
+    // `Alt+X` (§10 "Shell tabs"): a destroy, on every hosted object and in its visit, with
+    // `Alt+T` beside it; in no lens, no layer, no field, not in a locked pane and not in
+    // terminal focus. `Alt+C` closes the pane, not the process: no way, no destroy.
+    let alt_x = k("alt+x");
+    for scope in Scope::all() {
+        let got = scope.resolve(&alt_x).map(|a| a.name);
+        let want = scope
+            .object_kind()
+            .is_some_and(hosted_kind)
+            .then_some("shell_close");
+        assert_eq!(got, want, "{}: Alt+X", scope.name());
+        let alt_t = scope.resolve(&k("alt+t")).map(|a| a.name);
+        assert_eq!(alt_t, want.map(|_| "shell_new"), "{}: Alt+T", scope.name());
+    }
+    let close = keys::action("shell_close").unwrap();
+    assert_eq!(
+        (close.risk, close.way),
+        (Risk::Destroy, Some(Way::ShellChord))
+    );
+    let pane = Scope::Normal.resolve(&k("alt+c")).unwrap();
+    assert_eq!(
+        (pane.name, pane.risk, pane.way),
+        ("close_pane", Risk::Harmless, None)
+    );
+}
+
+/// Registry test 4, second half: every confirm scope binds exactly `Ctrl+Enter`, to the
+/// accept, and treats every other key as cancel-and-consume (T2). Over every table of the
+/// scope, not only the winning one: no chord of §12.1 is under it (no `Esc` back, no
+/// `Ctrl+Z`, no zoom, no lens chord), so nothing but `Ctrl+Enter` acts while it is open.
+#[test]
+fn confirm_scope_binds_exactly_ctrl_enter() {
+    let ctrl_enter = k("ctrl+enter");
+    let confirms: Vec<Scope> = (Scope::all().into_iter())
+        .filter(|s| s.is_confirm())
+        .collect();
+    assert!(!confirms.is_empty());
+    for scope in &confirms {
+        let all: Vec<Binding> = scope.layers().into_iter().flatten().collect();
+        assert_eq!(all.len(), 1, "{}: {all:?}", scope.name());
+        assert_eq!(scope.bindings().len(), 1, "{}", scope.name());
+        let b = &scope.bindings()[0];
+        assert_eq!(b.chord, ctrl_enter, "{}", scope.name());
+        let a = b.action.expect("Ctrl+Enter accepts");
+        assert_eq!(a.name, "confirm_accept", "{}", scope.name());
+        assert!(a.is_outside() && !a.repeats() && !a.first_key, "{}", a.name);
+        assert_eq!(
+            scope.stray(),
+            keys::Stray::CloseAndConsume,
+            "{}",
+            scope.name()
+        );
+        // Every other chord any scope knows, and the keys a person answers with: not
+        // reserved here, so the stray rule takes them.
+        let others = (keys::all_bindings().map(|(_, b)| b.chord.clone()))
+            .chain(["enter", "y", "n", "1", "esc", "space", "shift+enter"].map(k));
+        for c in others.filter(|c| *c != ctrl_enter) {
+            assert!(
+                !scope.reserves(&c),
+                "{}: {} is bound",
+                scope.name(),
+                text(&c)
+            );
+        }
+    }
+    // The accept has no other chord and no other scope, and no other scope closes on a
+    // stray key.
+    for (scope, b) in keys::all_bindings() {
+        if name(b.action) == "confirm_accept" {
+            assert!(scope.is_confirm(), "{}", scope.name());
+        }
+    }
+    for scope in Scope::all() {
+        assert_eq!(
+            scope.stray() == keys::Stray::CloseAndConsume,
+            scope.is_confirm(),
+            "{}",
+            scope.name()
+        );
+    }
+}
+
 // --- registry test 6 ---
 
 #[test]
@@ -281,6 +583,79 @@ fn terminal_scope_reserves_exactly_seven_chords() {
         "y",
     ] {
         assert!(!Scope::Terminal.reserves(&k(c)), "{c} reserved in terminal");
+    }
+}
+
+/// §12.2 with §13 (K2, K3, K6): `Ctrl+Shift+L` and `Ctrl+Shift+N` are read as the same
+/// chord on every platform, whatever the layout types on the key (upper case with
+/// `Shift`, lower case with Caps Lock, a letter that is not ASCII), and the terminal scope
+/// resolves it to look and not now. Without `Shift` the key is the terminal's (`Ctrl+L`,
+/// `Ctrl+N`); with `Alt` too it is no chord of Neil's.
+#[test]
+fn terminal_look_and_not_now_are_read_on_every_platform() {
+    let held = |ctrl, shift, alt| KeyMods {
+        ctrl,
+        shift,
+        alt,
+        ..KeyMods::default()
+    };
+    let rows = [
+        ("KeyL", ["L", "l", "Д"], "ctrl+shift+l", "look"),
+        ("KeyN", ["N", "n", "Т"], "ctrl+shift+n", "not_now"),
+    ];
+    for p in PLATFORMS {
+        for (phys, typed, want, action) in rows {
+            for t in typed {
+                let ev =
+                    |m| chord_from_event(LogicalKey::Character(t), phys, m, p, &Scope::Terminal);
+                let what = format!("{p:?} {t} on {phys}");
+                let ChordOutcome::Chord(c) = ev(held(true, true, false)) else {
+                    panic!("{what}: Ctrl+Shift is no chord in terminal focus");
+                };
+                assert_eq!(c, k(want), "{what}");
+                assert_eq!(name(Scope::Terminal.resolve(&c)), action, "{what}");
+                // A missed Shift: the terminal's key.
+                let ChordOutcome::Chord(c) = ev(held(true, false, false)) else {
+                    panic!("{what}: Ctrl is no chord in terminal focus");
+                };
+                assert!(!c.shift && !Scope::Terminal.reserves(&c), "{what}: {c:?}");
+                // No modifier: text for the terminal.
+                assert!(
+                    matches!(ev(held(false, false, false)), ChordOutcome::Text(_)),
+                    "{what}"
+                );
+                // Ctrl+Alt is never a chord (registry test 10).
+                assert_eq!(ev(held(true, true, true)), ChordOutcome::Nothing, "{what}");
+            }
+        }
+    }
+    // macOS: `Cmd+Shift+L` and `Cmd+Shift+N` are not aliases (only `Cmd+C`, `Cmd+V` and
+    // `Cmd+Enter` are, §12.2).
+    let cmd = KeyMods {
+        meta: true,
+        shift: true,
+        ..KeyMods::default()
+    };
+    for (key, phys) in [("L", "KeyL"), ("N", "KeyN")] {
+        let o = chord_from_event(
+            LogicalKey::Character(key),
+            phys,
+            cmd,
+            Platform::MacOs,
+            &Scope::Terminal,
+        );
+        assert_eq!(o, ChordOutcome::Nothing, "Cmd+Shift+{key}");
+    }
+    // The action of each of the six chords that act, by name.
+    for (c, action) in [
+        ("ctrl+shift+t", "leave_terminal"),
+        ("ctrl+shift+space", "menu"),
+        ("ctrl+shift+l", "look"),
+        ("ctrl+shift+n", "not_now"),
+        ("ctrl+shift+c", "copy"),
+        ("ctrl+shift+v", "paste"),
+    ] {
+        assert_eq!(name(Scope::Terminal.resolve(&k(c))), action, "{c}");
     }
 }
 

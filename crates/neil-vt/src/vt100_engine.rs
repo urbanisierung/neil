@@ -231,6 +231,9 @@ impl VtEngine for Vt100Engine {
     fn input_modes(&self) -> InputModes {
         modes_of(&self.screen())
     }
+    fn alt_screen(&self) -> Option<bool> {
+        Some(self.screen().alternate_screen())
+    }
     fn generation(&self) -> u64 {
         self.settle();
         self.gen_.get()

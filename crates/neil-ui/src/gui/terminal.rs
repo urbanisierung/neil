@@ -498,6 +498,11 @@ impl LocalShell {
         self.vt().input_modes()
     }
 
+    /// The cursor row and whether the alternate screen is shown (stage-spec §8.3).
+    pub fn place(&self) -> neil_vt::CursorPlace {
+        neil_vt::CursorPlace::of(&**self.vt())
+    }
+
     /// Keys typed by the user. Their first Enter marks where the result starts.
     pub fn write(&self, bytes: &[u8]) {
         if bytes.contains(&b'\r') {

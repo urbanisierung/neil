@@ -47,6 +47,14 @@ impl Orchestrator {
     pub fn input_modes(&self, id: &SessionId) -> Option<InputModes> {
         Some(self.live_pump(id)?.input_modes())
     }
+
+    /// The cursor row, the rows of the grid and whether the alternate screen is shown
+    /// (DEC mode 1049), after everything received so far (stage-spec §8.3: where a visit
+    /// is placed). Never waits for the parser. `None` when the session is not running
+    /// here, or nothing could be read yet.
+    pub fn cursor_place(&self, id: &SessionId) -> Option<neil_vt::CursorPlace> {
+        self.live_pump(id)?.cursor_place()
+    }
 }
 
 #[cfg(test)]
@@ -112,6 +120,17 @@ mod tests {
         assert!(fake.inputs(&id).iter().any(|b| b == b"\x1b[A\x03"));
         let m = o.input_modes(&id).unwrap();
         assert!(m.bracketed_paste && m.app_cursor);
+    }
+
+    #[tokio::test]
+    async fn the_cursor_place_follows_the_output() {
+        let (o, _fake) = orch(vec![b"one\r\ntwo\r\n$ ".to_vec()]);
+        let id = o.spawn(req("t")).await.unwrap();
+        o.tick().await;
+        let p = o.cursor_place(&id).unwrap();
+        assert_eq!((p.alt_screen, p.cursor_row), (Some(false), 2));
+        assert!(p.rows > 2);
+        assert!(o.cursor_place(&SessionId::new()).is_none());
     }
 
     #[tokio::test]

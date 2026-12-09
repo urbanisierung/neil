@@ -24,11 +24,18 @@ const MAX_PARAMS: usize = 16;
 pub struct ModeTracker {
     st: St,
     modes: InputModes,
+    /// The alternate screen is shown (`DECSET 47 / 1047 / 1049`).
+    alt: bool,
 }
 
 impl ModeTracker {
     pub fn modes(&self) -> InputModes {
         self.modes
+    }
+
+    /// Whether the application switched to the alternate screen.
+    pub fn alt_screen(&self) -> bool {
+        self.alt
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
@@ -50,6 +57,7 @@ impl ModeTracker {
                 },
                 b'c' => {
                     self.modes = InputModes::default();
+                    self.alt = false;
                     St::Ground
                 }
                 0x1b => St::Esc,
@@ -118,6 +126,10 @@ impl ModeTracker {
     }
 
     fn set(&mut self, mode: u32, on: bool) {
+        if matches!(mode, 47 | 1047 | 1049) {
+            self.alt = on;
+            return;
+        }
         let m = &mut self.modes;
         let mouse = match mode {
             1 => {
@@ -165,6 +177,19 @@ mod tests {
         assert_eq!(m.mouse, MouseMode::PressRelease);
         let m = fed(&[b"\x1b[?1h\x1b[?2004h\x1b[?1000h\x1b[?1l\x1b[?2004l\x1b[?1000l"]);
         assert_eq!(m, InputModes::default());
+    }
+
+    #[test]
+    fn reads_the_alternate_screen() {
+        let mut t = ModeTracker::default();
+        assert!(!t.alt_screen());
+        t.feed(b"\x1b[?10");
+        t.feed(b"49h");
+        assert!(t.alt_screen());
+        t.feed(b"\x1b[?1049l");
+        assert!(!t.alt_screen());
+        t.feed(b"\x1b[?47h\x1bc");
+        assert!(!t.alt_screen(), "a full reset shows the main screen");
     }
 
     #[test]

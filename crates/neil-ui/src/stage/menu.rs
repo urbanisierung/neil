@@ -48,7 +48,8 @@
 //! - **`Enter` on a session starts no hold**: it is the person's act, like a click on a
 //!   row (§11). `ls⏎` then `y⏎` opens a session and then answers it, by T3 (§14.1,
 //!   "Result").
-//! - **`Shift+Enter` open beside** opens on the stage: panes are phase 12.
+//! - **`Shift+Enter` open beside** is `panes::open_beside`: a pane beside the pane in focus,
+//!   the focus stays; at a one-pane width the row opens on the stage.
 //! - **`Alt+Enter` go type in it** opens the session, then does what `Alt+Enter` does on
 //!   it (§12.1). On another kind of row it does nothing.
 //! - **Zoom and theme** keep the panel open: the window does them, nothing on the stage
@@ -431,11 +432,14 @@ pub(super) fn key(
         m.edit(|buf| {
             buf.handle(k.chord);
         });
-    } else if is(&act::FIND_OPEN) || is(&act::FIND_OPEN_BESIDE) {
-        // Reading: open beside is open on the stage until there are panes (phase 12).
-        return enter(st, false, k, ctx);
+    } else if is(&act::FIND_OPEN_BESIDE) {
+        // §12.5: the row in a pane beside (`panes::open_beside`); at a one-pane width it
+        // is open on the stage.
+        return enter(st, Enter::Beside, k, ctx);
+    } else if is(&act::FIND_OPEN) {
+        return enter(st, Enter::Open, k, ctx);
     } else if is(&act::GO_TYPE) {
-        return enter(st, true, k, ctx);
+        return enter(st, Enter::TypeIn, k, ctx);
     } else if matches!(action.verb, Verb::Zoom | Verb::Theme) {
         // The window's; the panel stays.
     } else {
@@ -454,10 +458,26 @@ fn shut(st: &mut UiState) {
     st.stage_vm.menu = None;
 }
 
+/// What an `Enter` of the find field does with its row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Enter {
+    /// `Enter`: on the stage.
+    Open,
+    /// `Shift+Enter`: in a pane beside; the focus stays.
+    Beside,
+    /// `Alt+Enter`: on the stage, and go type in it.
+    TypeIn,
+}
+
 /// `Enter` (and `Alt+Enter`, `type_in`) in the find field: the chosen row, only directly
 /// after the `Up` or `Down` that chose it (`k.dot_armed`; module doc, first reading).
 /// Else the key is used up and the panel stays.
-fn enter(st: &mut UiState, type_in: bool, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
+fn enter(st: &mut UiState, how: Enter, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let type_in = how == Enter::TypeIn;
+    let open = |st: &mut UiState, o: ObjectRef| match how {
+        Enter::Beside => super::panes::open_beside(st, o, ctx),
+        _ => open(st, o),
+    };
     let row = st.stage_vm.menu.as_ref().and_then(Menu::target).cloned();
     let (true, Some(row)) = (k.dot_armed, row) else {
         return vec![];

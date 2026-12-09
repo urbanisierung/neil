@@ -223,7 +223,7 @@ pub struct NoLinkCard {
     /// [`watched::NO_LINK`].
     pub title: &'static str,
     pub note: &'static str,
-    /// `Shift+O`: only while a pull request exists and the key acts.
+    /// `Shift+O`: only while a pull request exists (the key acts, §2.1).
     pub pr: Option<Chip>,
     pub foot: &'static str,
 }
@@ -237,7 +237,7 @@ pub struct CardButton {
 
 /// The card of a watched session that is stuck, or whose pull request is ready (§7.6;
 /// mockup 49): at the place of the away card, with its boundary. It has no answer key; its
-/// buttons are keys of the session that act (`Alt+Enter`, `f`; `Shift+O` with PLAN 12.2).
+/// buttons are keys of the session that act (`Alt+Enter`, `f`, `Shift+O`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StuckCard {
     /// `FAILED ON CLAUDE.AI`, `NO EVENT BEYOND THE LIMIT`, `CHECKS FAILED ON ITS PR`,
@@ -717,8 +717,8 @@ fn away_card(s: &Src, read: &WatchedRead, time: &dyn Fn(i64) -> String) -> Optio
 }
 
 /// The card of a session with no claude.ai link, in the place of the away card (§7.6).
-/// Its one key is `Shift+O`, and only while a pull request exists and the key acts (it
-/// does not yet: PLAN 12.2, [`super::dot::related_can_open`]).
+/// Its one key is `Shift+O`, and only while a pull request exists
+/// ([`super::dot::related_can_open`]).
 fn no_link_card(s: &Src) -> Option<Block> {
     if s.view.cloud_session_id.is_some() {
         return None;
@@ -1138,8 +1138,8 @@ fn limit_text(st: &UiState) -> String {
 /// |-------|------|
 /// | failed | `FAILED ON CLAUDE.AI`: the status detail as the reason; `Alt+Enter` (`f` is in the action row) |
 /// | running, no event beyond the limit | `NO EVENT BEYOND THE LIMIT`: Neil says it derived this; `Alt+Enter` |
-/// | checks failed on its PR | `CHECKS FAILED ON ITS PR`: the failing names, the last push; `f` (`Shift+O` with PLAN 12.2) |
-/// | review ready | `READY FOR REVIEW`: the PR card (`Shift+O` with PLAN 12.2) |
+/// | checks failed on its PR | `CHECKS FAILED ON ITS PR`: the failing names, the last push; `f`, `Shift+O` |
+/// | review ready | `READY FOR REVIEW`: the PR card with `Shift+O` |
 ///
 /// Reading: a button is drawn only when the chip is in the object's keys now, so a card
 /// never names a key that cannot act (§2.1).
@@ -1620,7 +1620,8 @@ pub(crate) mod fixture {
         }
 
         /// Whether pressing the chord of a chip (a click on it) does something now: a
-        /// command, a notice, a layer or a change of what the pane in focus shows. A chip
+        /// command, a notice, a layer, a pane more or fewer, or a change of what the pane in
+        /// focus shows. A chip
         /// whose key does nothing is a dead key (§2.1).
         pub fn acts(&mut self, chord: &crate::KeyChord) -> bool {
             let ctx = ReduceCtx {
@@ -1633,6 +1634,7 @@ pub(crate) mod fixture {
             };
             let st = &mut self.st;
             let before = st.stage_vm.pane().cloned();
+            let panes_before = st.stage_vm.panes.len();
             let stage_before = format!("{:?}", st.stage);
             let cmds = crate::stage::chip(st, chord, &ctx, 1_000_000);
             let mut after = st.stage_vm.pane().cloned();
@@ -1642,6 +1644,7 @@ pub(crate) mod fixture {
             }
             !cmds.is_empty()
                 || after != before
+                || st.stage_vm.panes.len() != panes_before
                 || st.stage_vm.notice.is_some()
                 || st.stage_vm.layer.is_some()
                 || format!("{:?}", st.stage) != stage_before
@@ -1814,8 +1817,9 @@ mod tests {
             ],
             "{caps:?}"
         );
-        // `Shift+O` is not drawn until a pane beside can open (PLAN 12.2, §2.1).
-        assert!(!names.contains(&"related_beside"), "{names:?}");
+        // `Shift+O` (the PR beside) comes after the keys every queue item has.
+        let at = |n: &str| names.iter().position(|x| *x == n);
+        assert!(at("related_beside") > at("mute"), "{names:?}");
         assert_eq!(names.last(), Some(&"menu"));
         for forbidden in [
             "answer_select",
@@ -2047,7 +2051,7 @@ mod tests {
     }
 
     /// Row 20: no claude.ai link: the card says so; no `Enter`, no `Alt+Enter`, no attach;
-    /// no `Shift+O` until a pane beside can open (PLAN 12.2).
+    /// `Shift+O` (its pull request in a pane beside) is its one key.
     #[test]
     fn row_20_no_link_has_the_card_and_no_key_to_open_a_page() {
         let mut w = World::ask();
@@ -2060,16 +2064,17 @@ mod tests {
             });
             let card = card.expect("the no-link card");
             assert_eq!(card.title, watched::NO_LINK);
-            // Reading: `Shift+O` acts only when the panes beside exist (PLAN 12.2), so the
-            // card has no button for it (§2.1).
-            assert_eq!(card.pr, None);
+            // `Shift+O` acts at every width (one pane: it replaces the pane), so the card
+            // has its button (§2.1).
+            let cap = card.pr.as_ref().map(|c| c.cap.as_str());
+            assert_eq!(cap, Some("Shift+O"), "{width}");
             assert!(vm.blocks.iter().all(|b| !matches!(b.block, Block::Away(_))));
             let names: Vec<&str> = vm.actions.chips.iter().map(|c| c.action).collect();
             for no in ["away_open", "open_claude", "attach", "answer_enter"] {
                 assert!(!names.contains(&no), "{no} in {names:?} at {width}");
             }
             let keys = w.keys();
-            assert!(!keys.contains(&"Shift+O".to_string()), "{keys:?}");
+            assert!(keys.contains(&"Shift+O".to_string()), "{keys:?}");
             assert!(card.foot.contains("pull request"), "{}", card.foot);
             for no in ["Enter", "Alt+Enter", "Shift+D"] {
                 assert!(!keys.contains(&no.to_string()), "{no} in {keys:?}");
@@ -2203,11 +2208,10 @@ mod tests {
             assert!(w.keys().contains(&"f".to_string()), "`f` stays a key");
             assert!(c.foot.starts_with("Neil cannot restart it."));
             assert!(c.warn);
-            // The row: the keys that lead off the page first (no `Shift+O` yet, PLAN 12.2).
+            // The row: the keys that lead off the page first.
             if width > 1000.0 {
                 let caps = caps(&vm);
-                assert_eq!(&caps[..2], ["Alt+Enter", "f"], "{caps:?}");
-                assert!(!caps.contains(&"Shift+O"), "{caps:?}");
+                assert_eq!(&caps[..3], ["Alt+Enter", "f", "Shift+O"], "{caps:?}");
             }
             assert!(vm.blocks.iter().all(|b| !matches!(b.block, Block::Away(_))));
         }
@@ -2290,9 +2294,9 @@ mod tests {
             "Checks failed on #482: unit tests, integration tests"
         );
         assert_eq!(c.lead, "Last push 2d ago.");
-        assert_eq!(button_caps(c), ["f"]);
+        assert_eq!(button_caps(c), ["f", "Shift+O"]);
         let caps = caps(&vm);
-        assert_eq!(&caps[..2], ["Alt+Enter", "f"], "{caps:?}");
+        assert_eq!(&caps[..3], ["Alt+Enter", "f", "Shift+O"], "{caps:?}");
         // The Checks block says the same, by name and result.
         let fails: Vec<&str> = (vm.blocks.iter())
             .filter_map(|b| match &b.block {
@@ -2306,8 +2310,8 @@ mod tests {
         assert_eq!(fails, ["unit tests", "integration tests"]);
     }
 
-    /// completed, review ready: a Line state, no queue item; the PR card (its `Shift+O`
-    /// button comes with the panes beside, PLAN 12.2).
+    /// completed, review ready: a Line state, no queue item; the PR card with its `Shift+O`
+    /// button.
     #[test]
     fn row_review_ready_is_a_line_state_with_a_pr_card() {
         let mut w = row_world(Row::ReviewReady);
@@ -2325,10 +2329,10 @@ mod tests {
         let c = stuck(&vm).expect("the card");
         assert_eq!(c.head, HEAD_READY);
         assert_eq!(c.title, "Pull request #482 is ready for review.");
-        assert!(button_caps(c).is_empty());
+        assert_eq!(button_caps(c), ["Shift+O"]);
         assert!(!c.warn);
         assert!(vm.head.boxed.is_none());
-        assert!(!w.keys().contains(&"Shift+O".to_string()));
+        assert!(w.keys().contains(&"Shift+O".to_string()));
     }
 
     /// unknown: not in the queue; a quiet ring and "Unknown state"; `Alt+Enter`.
@@ -2374,7 +2378,7 @@ mod tests {
         for no in ["Enter", "Alt+Enter", "Shift+D"] {
             assert!(!keys.contains(&no.to_string()), "{no} in {keys:?}");
         }
-        assert!(!keys.contains(&"Shift+O".to_string()));
+        assert!(keys.contains(&"Shift+O".to_string()));
     }
 
     /// §2.1 and §7.5 for every row: each key drawn (the action row, a card button) acts
@@ -2397,8 +2401,6 @@ mod tests {
             assert!(!drawn.is_empty(), "{row:?}");
             for chip in drawn {
                 assert!(!chip.inert, "{row:?}: {} is dim", chip.cap);
-                // `Shift+O` (PR beside, §7.2, §7.6) is not drawn until it acts (PLAN 12.2).
-                assert_ne!(chip.action, "related_beside", "{row:?}: a dead key");
                 let chord = chip.chords.first().expect("a chord");
                 // A fresh world per key: a key may change what the next one means.
                 let mut fresh = row_world(row);

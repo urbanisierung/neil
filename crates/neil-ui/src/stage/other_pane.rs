@@ -693,8 +693,8 @@ pub(super) fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef) -> Option<bo
             if *a == act::RERUN {
                 Some(can_rerun(st, id))
             } else if *a == act::RELATED {
-                // The session a run started, beside: when a pane beside can open.
-                Some(super::dot::panes_beside_open() && started_session(st, id).is_some())
+                // The session a run started, beside (§12.3).
+                Some(started_session(st, id).is_some())
             } else if *a == act::LOG || *a == act::OPEN_PAGE {
                 Some(run_of(st, id).is_some())
             } else {

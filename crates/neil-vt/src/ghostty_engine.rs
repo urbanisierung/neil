@@ -158,6 +158,9 @@ impl VtEngine for GhosttyEngine {
     fn input_modes(&self) -> InputModes {
         self.modes.modes()
     }
+    fn alt_screen(&self) -> Option<bool> {
+        Some(self.modes.alt_screen())
+    }
 }
 
 #[cfg(test)]

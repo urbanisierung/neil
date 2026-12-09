@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens). phase 14 other kinds: 326-329, 340-342 (PR, approve confirm, refused, run, config, two Neil items, run-locally confirm; ONLY=stage-other takes only these); phase 15.5 setup and safe mode on the stage: 352, 353; phase 15 lenses and triage: 343 (Workflows lens), 344 (cancel window; NEIL_DEMO_SEND_DELAY=30), 345 (Triage at 1920x1080). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 12: 312 (the menu with its band); phase 14 other kinds: 326-329, 340-342 (PR, approve confirm, refused, run, config, two Neil items, run-locally confirm; ONLY=stage-other takes only these); phase 15.5 setup and safe mode on the stage: 352, 353; phase 15 lenses and triage: 343 (Workflows lens), 344 (cancel window; NEIL_DEMO_SEND_DELAY=30), 345 (Triage at 1920x1080). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -920,6 +920,19 @@ NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
 park
 key alt+r; sleep 1.0
 shot 351-stage-lens-prs
+stop
+# --- stage phase 12: the menu with its band (spec §9.6, §8.2; task 12.3) -------------------------
+# 312: a session opened from the Sessions lens is a Focus stage; the strip names the oldest ask that
+# waits. `,` opens the menu: the find field, the band (boxed kind, title, repo, age, `+n more`, and
+# the strip's two chords `Ctrl+Shift+L look` · `Ctrl+Shift+N not now`), then the map.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+s; sleep 1.0
+key slash; typ "jitter"
+key Down; sleep 0.6
+key Return; sleep 1.5
+key comma; sleep 1.2
+shot 312-stage-menu-band
 stop
 # 2,000 synthetic sessions (NEIL_DEMO_FLEET, demo.rs), 1920 wide: the capture is 1920x1080, so
 # the display is restarted at that size (Xvfb cannot grow a window past its screen). Two columns.

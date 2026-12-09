@@ -300,7 +300,7 @@ pub(super) fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef) -> Option<bo
     } else if *a == act::AUTO_MERGE {
         Some(why_of(st, id) == Some(PrWhy::MergeMine))
     } else if *a == act::RELATED {
-        Some(super::dot::panes_beside_open() && related_session(st, id).is_some())
+        Some(related_session(st, id).is_some())
     } else {
         None
     }

@@ -380,6 +380,10 @@ fn strip_el(s: &StripVm, onchip: EventHandler<KeyChord>) -> Element {
         StripTone::Ask => "stage-strip ask",
         StripTone::Stuck => "stage-strip stuck",
         StripTone::Stale => "stage-strip stale",
+        StripTone::Neil => "stage-strip neil",
+        StripTone::Sent => "stage-strip sent",
+        StripTone::Warn => "stage-strip warn",
+        StripTone::Accent => "stage-strip accent",
     };
     rsx! {
         div { class, role: "status", aria_label: "{label}",
@@ -392,6 +396,7 @@ fn strip_el(s: &StripVm, onchip: EventHandler<KeyChord>) -> Element {
             if !s.title.is_empty() { span { class: "stage-stitle", "{s.title}" } }
             span { class: "stage-stext", "{s.text}" }
             span { class: "spacer" }
+            if !s.right.is_empty() { span { class: "stage-stext", "{s.right}" } }
             for c in s.chips.iter() { {chip_el(c, onchip)} }
         }
     }
@@ -436,14 +441,16 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
         .filter(|p| !vm.compact && p.col == Col::Right)
         .collect();
     let label = format!("{} {}", h.position, h.title);
+    // The watch pane (§7.3): the only pane with a state block.
+    let watch = vm.state.is_some();
     rsx! {
         div { class: "stage-pane", role: "region", aria_label: "{label}",
-            div { class: head_class(h.tone, vm.strip.is_some()),
+            div { class: head_class(h.tone, watch),
                 // The watch pane's head has the number of the pane first (§7.3; mockup 42).
-                if vm.strip.is_some() { span { class: "stage-pos", "{h.position}" } }
+                if watch { span { class: "stage-pos", "{h.position}" } }
                 if let Some(m) = h.mark { span { class: mark_class(m) } }
                 if let Some(w) = h.boxed { span { class: "stage-kword", "{w}" } }
-                if vm.strip.is_none() { span { class: "stage-pos", "{h.position}" } }
+                if !watch { span { class: "stage-pos", "{h.position}" } }
                 span { class: "stage-ttl", "{h.title}" }
                 if h.cloud { span { class: "stage-kword cloud", if h.github_only { "GITHUB ONLY" } else { "CLOUD" } } }
                 if !h.repo.is_empty() { span { class: "stage-dim", "{h.repo}" } }
@@ -458,7 +465,9 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                     if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
                 }
             }
-            if let Some(sv) = vm.strip.as_ref() { {strip_el(sv, onchip)} }
+            // The strip of a hosted pane is the view-model's (`stage::strip`); its
+            // component, with the room of the grid, is task 13.3.
+            if let Some(sv) = vm.strip.as_ref().filter(|_| watch) { {strip_el(sv, onchip)} }
             if let Some(sb) = vm.state.as_ref() { {state_el(sb)} }
             if let Some(pr) = vm.pr.clone() {
                 super::stage_pr::PrBody { vm: pr, compact: vm.compact, right_px: vm.right_px }
@@ -479,7 +488,7 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                 if let Some(w) = vm.wide.as_ref() { super::stage_wide::WideColumn { w: w.clone() } }
                 if !right.is_empty() {
                     div {
-                        class: if vm.strip.is_some() { "stage-side w watch" } else if h.cloud { "stage-side w" } else { "stage-side" },
+                        class: if watch { "stage-side w watch" } else if h.cloud { "stage-side w" } else { "stage-side" },
                         style: if vm.right_px > 0 { format!("width: {}px;", vm.right_px) } else { String::new() },
                         {column(&right, onchip)}
                     }

@@ -52,6 +52,31 @@ pub struct InputModes {
     pub sgr_mouse: bool,
 }
 
+/// Where the cursor is on the screen that is shown (stage-spec §8.3: a visit is a short
+/// pane over the top rows only when the terminal is on its main screen and the cursor row
+/// is below the pane). Three small values, read without touching a cell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct CursorPlace {
+    /// The alternate screen is shown (`DECSET 47 / 1047 / 1049`); `None` when the engine
+    /// cannot tell.
+    pub alt_screen: Option<bool>,
+    /// The row of the cursor, 0 at the top.
+    pub cursor_row: u16,
+    /// The rows of the grid.
+    pub rows: u16,
+}
+
+impl CursorPlace {
+    #[must_use]
+    pub fn of(vt: &dyn VtEngine) -> Self {
+        CursorPlace {
+            alt_screen: vt.alt_screen(),
+            cursor_row: vt.cursor().0,
+            rows: vt.size().rows,
+        }
+    }
+}
+
 /// A borrowed view of one cell (no allocation), see [`VtEngine::for_row_cells`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CellRef<'a> {
@@ -138,6 +163,11 @@ pub trait VtEngine: Send {
     /// does not know.
     fn input_modes(&self) -> InputModes {
         InputModes::default()
+    }
+    /// Whether the alternate screen is shown (`DECSET 47 / 1047 / 1049`). `None` when the
+    /// engine does not know.
+    fn alt_screen(&self) -> Option<bool> {
+        None
     }
     /// Incremented on any feed that changes the screen.
     fn generation(&self) -> u64;

@@ -349,7 +349,7 @@ fn archive(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> Vec<Cmd> {
     let out = vec![Cmd::Archive(id.clone())];
     let before = st.stage_vm.snapshot(false);
     recover::did(st, id, ActKind::Archived, Some(before), None, ctx);
-    super::next(st);
+    super::visit::advance(st);
     out
 }
 

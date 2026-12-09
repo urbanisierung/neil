@@ -418,6 +418,59 @@ fn main() {
             slowest,
             Duration::from_micros(50),
         ));
+        // The strip (PLAN 12.3, stage-spec §8.2): a hosted pane in Focus over the queue
+        // of this state, two of its items put off. One case is what a data change
+        // costs: `strip::sync`, the strip view-model in terminal focus and the menu's band.
+        {
+            use stage::strip;
+            let quiet = (views.iter().map(|v| &v.facts.id))
+                .find(|id| !(st.stage.queue.items.iter()).any(|i| i.key.id == id.as_str()))
+                .expect("a session that is no queue item");
+            st.stage_vm.kind = stage::StageKind::Focus;
+            st.stage_vm.panes = vec![stage::Pane::new(
+                stage::ObjectRef::Session(quiet.clone()),
+                stage::StageKind::Focus,
+            )];
+            st.stage_vm.focus = 0;
+            st.stage.put_off = (st.stage.queue.items.iter().take(2))
+                .map(|i| i.key.clone())
+                .collect();
+            strip::sync(&mut st, 0);
+            let named = st.stage_vm.strip.named.clone();
+            assert!(named.is_some(), "the strip names an item");
+            let pane = st.stage_vm.panes[0].clone();
+            let strip_vm = |st: &neil_ui::UiState, width_px: f32| {
+                strip::vm(&strip::Src {
+                    st,
+                    scope: stage::keys::Scope::Terminal,
+                    pane: &pane,
+                    work_dir: Some("/home/demo/src/api"),
+                    width_px,
+                    now,
+                    utc_offset: 0,
+                })
+            };
+            let drawn = strip_vm(&st, 1440.0);
+            assert_eq!((drawn.boxed.is_some(), drawn.chips.len()), (true, 2));
+            assert!(drawn.text.contains("more"), "{}", drawn.text);
+            checks.push((
+                "strip vm @2000 (sync + strip x2 + band)",
+                median(
+                    || {
+                        strip::sync(&mut st, 0);
+                        // The narrow width takes every step of the drop order.
+                        let s = (strip_vm(&st, 1440.0), strip_vm(&st, 420.0));
+                        std::hint::black_box((s, strip::band(&st, now)));
+                    },
+                    200,
+                ),
+                Duration::from_micros(50),
+            ));
+            assert_eq!(
+                st.stage_vm.strip.named, named,
+                "sync writes on a change only"
+            );
+        }
     }
     // The age clock (task 4.6): one tick, then 2000 age texts re-made, written when changed.
     {

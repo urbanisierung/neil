@@ -238,6 +238,108 @@ mod tests {
         }
     }
 
+    /// Every key name the window can pass, with every set of modifiers.
+    fn every_chord() -> Vec<crate::KeyChord> {
+        let mut names: Vec<String> = ('a'..='z')
+            .chain('A'..='Z')
+            .chain('0'..='9')
+            .chain("`~!@#$%^&*()-_=+[]{}\\|;:'\",<.>/?éжß".chars())
+            .map(String::from)
+            .collect();
+        let named = [
+            "Enter",
+            "Escape",
+            "Tab",
+            "Backspace",
+            "Space",
+            "Delete",
+            "Insert",
+            "Home",
+            "End",
+            "PageUp",
+            "PageDown",
+            "ArrowUp",
+            "ArrowDown",
+            "ArrowLeft",
+            "ArrowRight",
+            "CapsLock",
+            "Dead",
+        ];
+        names.extend(named.map(String::from));
+        names.extend((1..=12).map(|n| format!("F{n}")));
+        let mut out = vec![];
+        for name in &names {
+            for bits in 0..16u8 {
+                let on = |b: u8| bits & b != 0;
+                out.push(crate::KeyChord {
+                    meta: on(8),
+                    ..crate::KeyChord::from_key_name(name, on(1), on(2), on(4))
+                });
+            }
+        }
+        out
+    }
+
+    /// §12.2, §14.3 test 7: in terminal focus Neil keeps seven chords and zoom. Every
+    /// other key, with every set of modifiers, is the terminal's.
+    #[test]
+    fn the_stage_keeps_seven_chords_and_zoom_and_all_else_is_the_ptys() {
+        use crate::stage::keys::chord_text;
+        use std::collections::BTreeSet;
+        let all = every_chord();
+        let route = |r: StageRoute| -> BTreeSet<String> {
+            (all.iter().filter(|c| stage_route(c) == r))
+                .map(chord_text)
+                .collect()
+        };
+        let set = |v: &[&str]| -> BTreeSet<String> { v.iter().map(|s| s.to_string()).collect() };
+        let seven = [
+            "ctrl+shift+t",
+            "ctrl+shift+space",
+            "ctrl+shift+l",
+            "ctrl+shift+n",
+            "ctrl+shift+c",
+            "ctrl+shift+v",
+            "ctrl+enter",
+        ];
+        let zoom = ["ctrl+=", "ctrl+-", "ctrl+0"];
+        assert_eq!(route(StageRoute::HeldBack), set(&["ctrl+enter"]));
+        assert_eq!(route(StageRoute::Neil), set(&[&seven[..6], &zoom].concat()));
+        let kept: BTreeSet<String> = (all.iter().filter(|c| stage_route(c) != StageRoute::Pty))
+            .map(chord_text)
+            .filter(|c| !zoom.contains(&c.as_str()))
+            .collect();
+        assert_eq!(kept, set(&seven), "the reserved set is exactly seven");
+        // All else: the count says nothing was skipped.
+        let pty = all.iter().filter(|c| stage_route(c) == StageRoute::Pty);
+        let mine = all.iter().filter(|c| stage_route(c) != StageRoute::Pty);
+        assert!(pty.count() > 1_500);
+        // The key names of one chord: five letters in both cases, Space, Enter, and zoom
+        // (`=` and `-` with and without `Shift`, which their chord does not carry).
+        let mine: Vec<_> = mine.collect();
+        assert_eq!(mine.len(), 5 * 2 + 1 + 1 + 2 + 2 + 1, "{mine:?}");
+    }
+
+    /// §12.2 "Why these letters": the legacy encoding has no `Shift`, so a missed `Shift`
+    /// on look or not now sends `Ctrl+L` (redraw) or `Ctrl+N` (next history line). Those
+    /// are the terminal's, and the reserved chords themselves are never encoded.
+    #[test]
+    fn look_and_not_now_with_a_missed_shift_are_ctrl_l_and_ctrl_n() {
+        let ctrl = m(true, false, false);
+        for (name, byte, action) in [("l", 0x0c, "look"), ("n", 0x0e, "not_now")] {
+            let missed = crate::KeyChord::from_key_name(name, true, false, false);
+            assert_eq!(stage_route(&missed), StageRoute::Pty, "Ctrl+{name}");
+            assert_eq!(key(name, None, ctrl).unwrap(), [byte]);
+            // The key name of the platform is the upper case letter with Shift held.
+            for held in [name.to_string(), name.to_uppercase()] {
+                let c = crate::KeyChord::from_key_name(&held, true, true, false);
+                assert_eq!(stage_route(&c), StageRoute::Neil, "Ctrl+Shift+{held}");
+                let a = crate::stage::keys::Scope::Terminal.resolve(&c);
+                assert_eq!(a.map(|a| a.name), Some(action));
+            }
+        }
+    }
+
     #[test]
     fn printable_text_is_sent_as_typed_in_any_script() {
         assert_eq!(key("a", Some("a"), NONE).unwrap(), b"a");
