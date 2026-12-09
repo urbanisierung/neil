@@ -12,8 +12,8 @@
 # keys (lenses Alt+letter, Ctrl+, settings, `,` the menu with names). Numbers are stable: shots
 # of the removed classic layout (rail, inspector, footer, top-bar tabs) are gone, their numbers left free.
 #   ONLY=main scripts/ui-shots.sh  # empty state (01); on the Triage head: note, why, terminate and archive confirms, browser check URL (18, 20, 21, 24, 59); the Notices lens (37)
-#   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (79-88, 98-99, 110-112)
-#   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-94, 97)
+#   ONLY=setup scripts/ui-shots.sh # only the onboarding shots (79, 81-88, 98-99, 110-112; pages opened from the Clear checklist)
+#   ONLY=pick scripts/ui-shots.sh  # only the folder / repository picking shots (92-94)
 #   ONLY=integrations scripts/ui-shots.sh  # the integrations hub from Settings, three cards, light (100-104)
 #   ONLY=charts scripts/ui-shots.sh        # the chart strips of the Ledger, PR and Feed lenses (173-175)
 #   ONLY=nav scripts/ui-shots.sh      # Settings by its chord, Ctrl+, (121)
@@ -135,6 +135,8 @@ shot() {
 }
 fit() { DISPLAY=$DISP xdotool windowsize "$WIN" "$1" "$2"; sleep 1; }
 park() { DISPLAY=$DISP xdotool mousemove 700 640; sleep 0.4; }   # move the pointer off hover targets
+# A step of the setup checklist on the Clear stage (1440x900: 33 px apart, step 1 at y 127): opens its page.
+setup_step() { click 60 $((94 + 33 * $1)); sleep 1.5; park; }
 
 ONLY=${ONLY:-}
 start_x "$W" "$H"
@@ -174,50 +176,49 @@ stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == setup ]]; then
 # --- onboarding (`NEIL_DEMO_SETUP`: fixture detection, writes only into the demo dir) -------
-NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
-shot 80-setup-plan               # first start without a config: the plan opens by itself
-key Return; sleep 0.6            # Profiles: the built-in profile
-key 2; sleep 0.4                 # local sessions: Enter would write exactly this key
-shot 82-setup-profiles
-key Return; sleep 1.2            # saved (into the demo dir): toast with undo, on to Agents
+# The Stage opens no setup page by itself: the Clear stage lists the setup checklist and a click
+# on a step opens its page (setup_step). Safe mode: `f` opens the repair page.
+NEIL_DEMO_SETUP=partial launch demo; fit "$W" "$H"; sleep 1.5
+shot 98-setup-partial            # a valid file, nothing required open: the setup checklist on the Clear stage
+setup_step 1
+shot 82-setup-profiles           # Profiles: where sessions run, the agent, the profiles
+key Return; sleep 1.2            # on to Agents
 shot 86-setup-agents
-key Return; sleep 0.6            # Work folders: the best detected folder is prefilled
+key Return; sleep 1.2            # Work folders: the folders of the profile, detected ones to add
 shot 110-setup-workdirs
-key Return; sleep 1.2            # saved; Repositories: detected ones, GitHub ones loading
+key Return; sleep 1.5            # Repositories: detected ones, GitHub ones
 shot 83-setup-repos
-key Return; sleep 1.2            # saved; Integrations: gh / Narro state, the hub is one key away
+key Return; sleep 1.5            # saved (into the demo dir); Integrations: gh / Narro state, the hub is one key away
 shot 111-setup-integrations
-key Return; sleep 0.6            # Notifications
+key Return; sleep 0.8            # Notifications
 shot 84-setup-notify
-key Return; sleep 0.6            # Keys: bindings that shadow a built-in key
+key Return; sleep 0.8            # Keys: bindings that shadow a built-in key
 shot 112-setup-keys
-key Return; sleep 0.8            # the summary
+key Return; sleep 6.0            # the summary (after the "Saved" toast is gone: it covered the Done button)
 shot 85-setup-summary
 stop
-NEIL_DEMO_SETUP=missing launch demo; fit "$W" "$H"; sleep 0.8
-sleep 0.8                        # setup opens on its own at the first page that needs you: Agents, Claude missing
+NEIL_DEMO_SETUP=missing launch demo; fit "$W" "$H"; sleep 1.5
+setup_step 2                     # Agents: Claude missing
 shot 81-setup-claude-missing
 stop
-NEIL_DEMO_SETUP=empty launch demo; fit "$W" "$H"; sleep 0.8
+NEIL_DEMO_SETUP=empty launch demo; fit "$W" "$H"; sleep 1.5
 park
 shot 87-setup-empty              # plan seen before: no sessions yet, the Clear stage
 stop
-NEIL_DEMO_SETUP=safe launch demo; fit "$W" "$H"; sleep 0.8
+NEIL_DEMO_SETUP=safe launch demo; fit "$W" "$H"; sleep 1.5
 shot 88-safe-mode                # two broken layers: every problem, quick fix where certain
 stop
-NEIL_DEMO_SETUP=partial launch demo; fit "$W" "$H"; sleep 1.5
-shot 98-setup-partial            # a valid file, nothing required open: the setup checklist on the Clear stage, no overlay
-stop
 NEIL_DEMO_SETUP=broken launch demo; fit "$W" "$H"; sleep 1.5
-shot 99-setup-repair             # an invalid file: setup opens on the repair page
+key f; sleep 1.5                 # an invalid file: `f` opens setup on the repair page
+shot 99-setup-repair
 key Return; sleep 1.5            # fix the first problem; the next one is listed
 shot 79-setup-repair-next
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == pick ]]; then
 # --- picking folders and repositories (onboarding §12; fixed demo answers) ---------------
-NEIL_DEMO_SETUP=plan launch demo; fit "$W" "$H"; sleep 0.8
-key Return; key 2; key Return; sleep 1.2; key Return; sleep 0.6   # local; Work folders
+NEIL_DEMO_SETUP=partial launch demo; fit "$W" "$H"; sleep 1.5
+setup_step 3                     # Work folders
 key b; sleep 1.0                 # browse: the demo's picker answers ~/clients/acme
 shot 92-setup-workdirs-browse
 key a; typ "~/s"                 # type a path: folder completions under the box
@@ -225,10 +226,6 @@ key Down; sleep 0.4
 shot 93-setup-workdirs-complete
 key Escape; key Return; sleep 1.5   # saved; repositories: local rows, then GitHub ones
 shot 94-setup-repos-github
-stop
-NEIL_DEMO_SETUP=nogh launch demo; fit "$W" "$H"; sleep 0.8
-key Return; sleep 0.6; key Return; sleep 0.6; key Return; sleep 0.6; key Return; sleep 1.2
-shot 97-setup-repos-no-gh        # gh not logged in: local rows and how to sign in
 stop
 fi
 if [[ -z "$ONLY" || "$ONLY" == integrations ]]; then
