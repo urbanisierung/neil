@@ -65,3 +65,8 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B14. 352 setup list: no hint that `1`–`7` or a click opens a page; 352/353 use only the left 740 px.
 - B15. Plain session rows still hard-clip (only title rows ellipsize); I7 fuzz not run with the cancel window on; 343 workflow output short in demo.
 - B16. Lens title rows (314 @1920): moving/quiet cells dropped and total shown as "× 18" though the row has room; drop cells by the title's real width, not a fixed 230 px minimum. Re-check 315/348/349 title rows.
+
+## Handed over from the improve plan (after Stage 16)
+- improve PLAN phase 11 (11.1–11.5) and 12.4 belong to the Stage improvement rounds. Inputs on the PR branch: unknown_screen, maybe_waiting, detect.untested_version, storage.degraded, mute state, tree::blocked_children; allow-rule suggestions read/revoke API (S19, PLAN 12.4 notes).
+- First-frame hook in neil-ui with budgets: empty ~1000 ms, demo-2000 ~2000 ms (S17 suggestion).
+- Fable is unavailable until 2026-12-13: map F tasks to opus.
