@@ -33,7 +33,7 @@
 #   ONLY=diary scripts/ui-shots.sh    # the Diary view, its prompt and the memory overlay (130-135)
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
-#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 12: 312 (the menu with its band); phase 14 other kinds: 326-329, 340-342 (PR, approve confirm, refused, run, config, two Neil items, run-locally confirm; ONLY=stage-other takes only these); phase 15.5 setup and safe mode on the stage: 352, 353; phase 15 lenses and triage: 343 (Workflows lens), 344 (cancel window; NEIL_DEMO_SEND_DELAY=30), 345 (Triage at 1920x1080). 304, 305, 306, 309, 310 are not scripted yet (see the block)
+#   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 12: 312 (the menu with its band); phase 13 panes: 320 (split), 324 (three panes at 1920x1080); phase 14 other kinds: 326-329, 340-342 (PR, approve confirm, refused, run, config, two Neil items, run-locally confirm; ONLY=stage-other takes only these); phase 15.5 setup and safe mode on the stage: 352, 353; phase 15 lenses and triage: 343 (Workflows lens), 344 (cancel window; NEIL_DEMO_SEND_DELAY=30), 345 (Triage at 1920x1080). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT=docs/screenshots
@@ -934,6 +934,24 @@ key Return; sleep 1.5
 key comma; sleep 1.2
 shot 312-stage-menu-band
 stop
+# --- stage phase 13: panes (spec §4.1, §8; task 13.1) -------------------------------------------
+# 320: Triage on the first ask; Alt+V splits: the stage is a Focus stage, the new pane on the right
+# shows the Queue lens and has the focus (2 px accent border); the left pane keeps its session.
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+v; sleep 1.5
+shot 320-stage-focus-split
+stop
+# 324: 1920 wide has room for three panes: the ask, then two more items opened from the Queue lens
+# of each new pane (Down to the next row, Enter opens it in that pane).
+start_x 1920 1080
+WSIZE=1920x1080 NEIL_LAYOUT=stage launch demo; fit 1920 1080; sleep 2.0
+park
+key alt+v; sleep 1.0; key Down; key Return; sleep 1.2
+key alt+v; sleep 1.0; key Down; key Down; key Return; sleep 1.5
+shot 324-stage-three-panes-1920
+stop
+start_x "$W" "$H"
 # 2,000 synthetic sessions (NEIL_DEMO_FLEET, demo.rs), 1920 wide: the capture is 1920x1080, so
 # the display is restarted at that size (Xvfb cannot grow a window past its screen). Two columns.
 start_x 1920 1080
