@@ -6375,3 +6375,20 @@ fn compact_head_placeholder_is_short() {
         FILTER_PLACEHOLDER
     );
 }
+
+/// §12.4 (B24): `u` in the Sessions lens puts the word `unread` into the filter, and a
+/// second `u` takes it out.
+#[test]
+fn u_filters_the_unread_sessions() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    let text = |h: &H| {
+        lens::state(h.st(), S)
+            .map(|s| s.filter.text.clone())
+            .unwrap_or_default()
+    };
+    h.press("u");
+    assert_eq!(text(&h), "unread");
+    h.press("u");
+    assert_eq!(text(&h), "");
+}

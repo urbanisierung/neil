@@ -2193,6 +2193,10 @@ pub(super) fn key(
             s.layout = s.layout.next();
         }
         show(st, lens);
+    } else if lens == LensId::Sessions && is(&act::UNREAD) {
+        // `u` (§12.4, B24): the word `unread` goes into the filter, or out of it, as a
+        // click on a count of the head does.
+        toggle_filter(st, lens, "unread");
     } else if is(&act::MARK) {
         let ids = row.as_ref().map(row_sessions).unwrap_or_default();
         let s = state_mut(st, lens);
