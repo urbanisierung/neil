@@ -386,6 +386,10 @@ pub(super) fn settle_snap(st: &mut UiState) {
 pub(super) fn related(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> Option<ObjectRef> {
     match o {
         ObjectRef::Session(id) => {
+            // C1: a linked session first, either way.
+            if let Some(o) = super::links::linked_session(st, id) {
+                return Some(ObjectRef::Session(o));
+            }
             let v = (ctx.view)(id)?;
             let red = v.prs.iter().find(|p| p.light == neil_core::Light::Red);
             let pr = red.or(v.prs.first())?;

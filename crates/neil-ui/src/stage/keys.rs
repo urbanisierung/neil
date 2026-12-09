@@ -719,7 +719,6 @@ pub mod act {
     // Enterprise tracks A–D (docs/design/enterprise/PLAN.md, Phase 0 seams): the ids exist
     // here; each owning track replaces its "coming in this branch" handler.
     /// A2: `claude --teleport <id>` in a Neil terminal tab, through a confirm (C).
-    #[allow(dead_code)]
     pub const TELEPORT: A = a(
         "teleport",
         "work on it here…",
@@ -728,7 +727,6 @@ pub mod act {
     )
     .way(ShiftConfirm);
     /// C2: `claude --from-pr <n>` in a Neil terminal tab, through a confirm (C).
-    #[allow(dead_code)]
     pub const FROM_PR: A = a(
         "from_pr",
         "work on this PR here…",
@@ -745,7 +743,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 27] = [
+pub const BY_NAME: [&StageAction; 29] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -773,6 +771,8 @@ pub const BY_NAME: [&StageAction; 27] = [
     &act::ATTACH_CLIPBOARD,
     &act::SEND_F1,
     &act::SCHEDULED,
+    &act::TELEPORT,
+    &act::FROM_PR,
 ];
 
 // --- The chord table ---

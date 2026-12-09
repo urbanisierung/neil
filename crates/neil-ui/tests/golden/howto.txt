@@ -29,6 +29,8 @@ w | see why Neil shows it
 Ctrl+Z | take back my last act
 ## Work locally
 Alt+Enter | type in a listed session
+, then | work on it here…
+, then | work on this PR here…
 f | start a session on a pull request
 Alt+T | open a shell in the checkout
 Alt+Enter | open a watched session on claude.ai

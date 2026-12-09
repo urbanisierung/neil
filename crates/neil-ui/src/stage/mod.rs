@@ -309,6 +309,12 @@ pub enum Confirm {
     /// `Shift+D` on a watched session, only while `reach.attach` is `offered`:
     /// `Cmd::FollowCloud(_, Attach)`.
     Attach,
+    /// `work on it here…` (by name) on a cloud session that has ended here and has a checkout:
+    /// `Cmd::FollowCloud(_, Teleport)` (enterprise PLAN C2).
+    Teleport,
+    /// `work on this PR here…` (by name), as `Teleport` with its first PR:
+    /// `Cmd::FollowCloud(_, FromPr(n))`.
+    FromPr,
     /// `Alt+X` on shell tab `n` while a job runs in it (§10): `LocalCmd::Close`.
     EndShell(u8),
     /// `a` in a lens (§9.3, §9.4): archive these rows, the row or the marked rows
@@ -1767,7 +1773,8 @@ fn old_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Option
 /// Phase 0 seams (docs/design/enterprise/PLAN.md): the enterprise actions whose owning
 /// track has not landed say so and do nothing. Each track removes its name here.
 pub(super) fn coming(st: &mut UiState, a: &StageAction) -> bool {
-    let pending = [&act::TELEPORT, &act::FROM_PR];
+    // Every enterprise track has landed: nothing is pending.
+    let pending: [&StageAction; 0] = [];
     if !pending.contains(&a) {
         return false;
     }

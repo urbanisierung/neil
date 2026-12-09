@@ -87,7 +87,8 @@ pub const HOWTO: &[HowTo] = &[
     r(SESS, "see why Neil shows it", HOSTED, &act::WHY),
     r(SESS, "take back my last act", NORMAL, &act::UNDO),
     r(LOCAL, "type in a listed session", SESSIONS, &act::GO_TYPE),
-    // Rows for TELEPORT and FROM_PR return when their tracks un-hide those commands.
+    r(LOCAL, "work on it here", WATCHED, &act::TELEPORT),
+    r(LOCAL, "work on this PR here", PR, &act::FROM_PR),
     r(
         LOCAL,
         "start a session on a pull request",

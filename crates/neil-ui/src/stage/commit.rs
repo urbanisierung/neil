@@ -103,6 +103,8 @@ pub(super) fn confirm_of(a: &StageAction) -> Option<Confirm> {
         (&act::SKIP, Confirm::Skip),
         (&act::SHELL_WITH_COMMAND, Confirm::ShellWithCommand),
         (&act::ATTACH, Confirm::Attach),
+        (&act::TELEPORT, Confirm::Teleport),
+        (&act::FROM_PR, Confirm::FromPr),
     ]
     .into_iter()
     .find_map(|(l, c)| (l == a).then_some(c))
@@ -131,6 +133,8 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
             let r = reach::reach(&v, st.attach_unavailable.contains(&v.profile));
             r.attach == reach::Attach::Offered
         }
+        Confirm::Teleport => teleport_why(&v, false).is_none(),
+        Confirm::FromPr => teleport_why(&v, true).is_none(),
         Confirm::EndShell(n) => st.shells.get(id, *n).is_some(),
         // Of a lens, not of a session ([`accept`]).
         Confirm::ArchiveRows(_)
@@ -154,8 +158,31 @@ pub(super) fn ask(st: &mut UiState, action: &StageAction, id: &SessionId, ctx: &
         && let Some(p) = st.stage_vm.pane_mut()
     {
         p.input.confirm = Some(c);
+    } else if matches!(c, Confirm::Teleport | Confirm::FromPr)
+        && let Some(why) = (ctx.view)(id).and_then(|v| teleport_why(&v, c == Confirm::FromPr))
+    {
+        st.toast = Some(crate::Toast::warn(why));
     }
     true
+}
+
+/// Why a teleport (or a from-PR) of `v` cannot start now; `None` when it can. The same
+/// rules as classic's `CloudTeleport`, plus a checkout (claude works in it).
+fn teleport_why(v: &neil_board::SessionView, pr: bool) -> Option<&'static str> {
+    let csid = v.cloud_session_id.as_deref();
+    if v.location != neil_core::Location::Cloud
+        || !csid.is_some_and(neil_core::claude_ai::valid_session_id)
+    {
+        Some("Only a cloud session with a known claude.ai id can be worked on here")
+    } else if v.archived || matches!(v.facts.status.as_str(), "queued" | "spawning" | "running") {
+        Some("The session is still running here (or archived)")
+    } else if v.work_dir.is_none() {
+        Some("Neil knows no checkout of this session: open it on claude.ai")
+    } else if pr && v.prs.is_empty() {
+        Some("Neil has found no pull request of this session yet")
+    } else {
+        None
+    }
 }
 
 /// `Ctrl+Enter` in an open confirm (T1): the confirm closes and its act is done, when it
@@ -212,6 +239,17 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.stage_vm.attach_tried = (ctx.view)(&id).map(|v| v.profile);
             vec![Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach)]
         }
+        Confirm::Teleport => vec![Cmd::FollowCloud(
+            id,
+            neil_orchestrator::CloudFollow::Teleport,
+        )],
+        Confirm::FromPr => match (ctx.view)(&id).and_then(|v| v.prs.first().map(|p| p.number)) {
+            Some(n) => vec![Cmd::FollowCloud(
+                id,
+                neil_orchestrator::CloudFollow::FromPr(n as u32),
+            )],
+            None => vec![],
+        },
         Confirm::EndShell(n) => end_shell(st, &id, n),
         Confirm::ArchiveRows(_)
         | Confirm::ApprovePrs(..)
@@ -449,6 +487,19 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
             let login = (v.as_ref())
                 .map_or_else(String::new, |v| crate::profiles::label_of(st, &v.profile));
             format!("Attach {title} here as {login}? Neil starts a process for it on this machine.")
+        }
+        Confirm::Teleport | Confirm::FromPr => {
+            let v = v.as_ref()?;
+            let pr = (*c == Confirm::FromPr)
+                .then(|| v.prs.first().map(|p| p.number))
+                .flatten();
+            let repo = st.rail.get(id).map_or("", |f| f.repo_full.as_str());
+            super::links::teleport_words(
+                &title,
+                repo,
+                v.cloud_session_id.as_deref().unwrap_or(""),
+                pr,
+            )
         }
         Confirm::EndShell(n) => format!("End shell {n} and its running job?"),
         Confirm::ArchiveRows(_)

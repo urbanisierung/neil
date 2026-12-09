@@ -32,6 +32,9 @@ pub enum CloudFollow {
     Attach,
     /// `claude --teleport <id>`: continue the session locally in its checkout.
     Teleport,
+    /// `claude --from-pr <n>`: continue the session's pull request locally (enterprise PLAN
+    /// C2); the same checkout rules as `Teleport`.
+    FromPr(u32),
 }
 
 impl CloudFollow {
@@ -39,7 +42,13 @@ impl CloudFollow {
         match self {
             Self::Attach => "session.cloud_attached",
             Self::Teleport => "session.teleported",
+            Self::FromPr(_) => "session.from_pr",
         }
+    }
+
+    /// Continues the work on this machine (the session becomes local).
+    fn local(self) -> bool {
+        !matches!(self, Self::Attach)
     }
 }
 
@@ -98,8 +107,8 @@ impl Orchestrator {
             .ok_or_else(|| ConfigError::invalid("environment", format!("unknown {env}")))?;
         let (location, prompt, args) = match how {
             // CloudCliBackend passes the prompt right after `--cloud`: here the id.
-            CloudFollow::Attach => (Location::Cloud, csid, vec![]),
-            CloudFollow::Teleport => {
+            CloudFollow::Attach => (Location::Cloud, csid.clone(), vec![]),
+            CloudFollow::Teleport | CloudFollow::FromPr(_) => {
                 if checkout.is_none() {
                     return Err(OrchError::NotResumable(
                         "teleport needs the session's checkout, and it is gone".into(),
@@ -107,21 +116,31 @@ impl Orchestrator {
                 }
                 // Plain `--teleport <id>` (verified on a real account); the local copy's own
                 // id is read from its transcript afterwards (`find_teleported`).
-                (
-                    Location::Local,
-                    String::new(),
-                    vec!["--teleport".to_string(), csid],
-                )
+                let args = match how {
+                    CloudFollow::FromPr(n) => vec!["--from-pr".to_string(), n.to_string()],
+                    _ => vec!["--teleport".to_string(), csid.clone()],
+                };
+                (Location::Local, String::new(), args)
             }
         };
         // Never Neil's own cwd: attach falls back to the profile's folder, as at create.
         let dir = match how {
             CloudFollow::Attach => checkout.or_else(|| profile.work_dir(home.as_deref())),
-            CloudFollow::Teleport => checkout,
+            // A checkout with uncommitted work is left alone: a worktree under Neil's data
+            // dir takes the branch instead (never a stash or a reset).
+            _ => match checkout {
+                Some(c) => {
+                    let data =
+                        neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref());
+                    let wt = worktree_path(&data, row.repo.as_deref(), &csid);
+                    Some(work_here(c, wt).await.map_err(OrchError::NotResumable)?)
+                }
+                None => None,
+            },
         };
         let agent = neil_core::Agent::Claude;
         self.d.db.update_status(id, from, SessionStatus::Queued)?;
-        if how == CloudFollow::Teleport {
+        if how.local() {
             // From here the work is local: a restart must not re-attach to the cloud copy.
             self.d.db.set_location(id, Location::Local.as_str())?;
             if let Some(d) = &dir {
@@ -166,9 +185,37 @@ impl Orchestrator {
                 granted_env: profile.local_env.clone(),
             },
         );
+        if how.local() {
+            // C1: Neil's own link row (its database only).
+            let (other, kind) = match how {
+                CloudFollow::FromPr(n) => (format!("pr:{n}"), "from_pr"),
+                _ => (csid_of(&row), "teleport"),
+            };
+            let now = self.d.clock.now();
+            self.dbw(id, self.d.db.add_link(id.as_str(), &other, kind, now));
+        }
         self.emit(id, how.event(), json!({})).await;
         self.start_ready_now().await;
         Ok(())
+    }
+
+    /// Every link row by session, both ways: a link to another Neil session shows on it too.
+    pub fn links_all(&self) -> std::collections::BTreeMap<SessionId, Vec<(String, String, i64)>> {
+        let mut out: std::collections::BTreeMap<SessionId, Vec<(String, String, i64)>> =
+            Default::default();
+        for l in self.d.db.links_all().unwrap_or_default() {
+            if let Ok(a) = l.local_session_id.parse::<SessionId>() {
+                (out.entry(a).or_default()).push((
+                    l.other_id.clone(),
+                    l.kind.clone(),
+                    l.created_at,
+                ));
+            }
+            if let Ok(b) = l.other_id.parse::<SessionId>() {
+                (out.entry(b).or_default()).push((l.local_session_id, l.kind, l.created_at));
+            }
+        }
+        out
     }
 
     /// PR links already recorded for `id` (a re-attach replays the transcript: no duplicates).
@@ -238,6 +285,103 @@ impl Orchestrator {
             return true;
         }
         false
+    }
+}
+
+fn csid_of(r: &SessionRow) -> String {
+    r.cloud_session_id.clone().unwrap_or_default()
+}
+
+/// Where a teleport goes when the checkout has uncommitted work:
+/// `<data dir>/worktrees/<repo name>/<claude.ai id>`.
+pub fn worktree_path(data: &std::path::Path, repo: Option<&str>, csid: &str) -> std::path::PathBuf {
+    let name = repo
+        .and_then(|r| r.rsplit('/').next())
+        .filter(|n| !n.is_empty() && !n.starts_with('.'))
+        .unwrap_or("repo");
+    let safe = |s: &str| -> String {
+        s.chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect()
+    };
+    data.join("worktrees").join(safe(name)).join(safe(csid))
+}
+
+/// The git calls of a teleport: read the status, add a detached worktree. Nothing else (no
+/// stash, no reset, no checkout of the person's folder).
+const GIT_STATUS: [&str; 3] = ["status", "--porcelain", "--untracked-files=no"];
+const GIT_WORKTREE_ADD: [&str; 3] = ["worktree", "add", "--detach"];
+const GIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The folder a teleport works in: `checkout` when it has no uncommitted change, else the
+/// worktree `wt` (made once, then reused). Off the async threads, bounded by [`GIT_TIMEOUT`].
+async fn work_here(
+    checkout: std::path::PathBuf,
+    wt: std::path::PathBuf,
+) -> Result<std::path::PathBuf, String> {
+    let run = move || -> Result<std::path::PathBuf, String> {
+        // Not a git checkout (or git missing): claude says what it needs, Neil changes nothing.
+        let Ok(status) = git(&checkout, &GIT_STATUS, None) else {
+            return Ok(checkout);
+        };
+        if status.trim().is_empty() {
+            return Ok(checkout);
+        }
+        if wt.is_dir() {
+            return Ok(wt);
+        }
+        if let Some(p) = wt.parent() {
+            neil_storage::private_data_dir(p).map_err(|e| e.to_string())?;
+        }
+        git(&checkout, &GIT_WORKTREE_ADD, Some(&wt))?;
+        Ok(wt)
+    };
+    tokio::task::spawn_blocking(run)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// `git -C <dir> <args> [path]` with a deadline; stdout on success.
+fn git(
+    dir: &std::path::Path,
+    args: &[&str],
+    path: Option<&std::path::Path>,
+) -> Result<String, String> {
+    let mut c = std::process::Command::new("git");
+    c.arg("-C").arg(dir).args(args);
+    if let Some(p) = path {
+        c.arg(p);
+    }
+    let mut child = c
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("git: {e}"))?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) if st.success() => {
+                let mut out = String::new();
+                if let Some(mut o) = child.stdout.take() {
+                    let _ = std::io::Read::read_to_string(&mut o, &mut out);
+                }
+                return Ok(out);
+            }
+            Some(_) => return Err(format!("git {} failed in {}", args[0], dir.display())),
+            None if start.elapsed() > GIT_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("git {} took too long", args[0]));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(25)),
+        }
     }
 }
 
@@ -379,6 +523,62 @@ impl Teleport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worktree_is_under_the_data_dir_and_git_never_stashes() {
+        let p = worktree_path(
+            std::path::Path::new("/d"),
+            Some("acme/api"),
+            "session_01AbC",
+        );
+        assert_eq!(p, std::path::Path::new("/d/worktrees/api/session_01AbC"));
+        let p = worktree_path(std::path::Path::new("/d"), Some("../.."), "a/../b");
+        assert!(p.starts_with("/d/worktrees/") && !p.to_str().unwrap().contains(".."));
+        for a in GIT_STATUS.iter().chain(GIT_WORKTREE_ADD.iter()) {
+            assert!(!["stash", "reset", "checkout", "clean", "push"].contains(a));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_dirty_checkout_gets_a_worktree_and_stays_dirty() {
+        let t = tempfile::tempdir().unwrap();
+        let repo = t.path().join("r");
+        std::fs::create_dir(&repo).unwrap();
+        let g = |a: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(a)
+                .output()
+                .unwrap()
+        };
+        if !g(&["init", "-q"]).status.success() {
+            return; // no git here
+        }
+        std::fs::write(repo.join("f"), "1").unwrap();
+        g(&["add", "f"]);
+        g(&[
+            "-c",
+            "user.name=n",
+            "-c",
+            "user.email=e@x",
+            "commit",
+            "-qm",
+            "m",
+        ]);
+        let wt = t.path().join("data/worktrees/r/s");
+        assert_eq!(work_here(repo.clone(), wt.clone()).await.unwrap(), repo);
+        std::fs::write(repo.join("f"), "2").unwrap();
+        assert_eq!(work_here(repo.clone(), wt.clone()).await.unwrap(), wt);
+        assert!(wt.join("f").is_file());
+        assert_eq!(
+            std::fs::read_to_string(repo.join("f")).unwrap(),
+            "2",
+            "never reset"
+        );
+        // reused, not made again
+        assert_eq!(work_here(repo.clone(), wt.clone()).await.unwrap(), wt);
+    }
 
     #[test]
     fn project_dir_encodes_like_claude() {
