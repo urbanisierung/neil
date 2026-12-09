@@ -381,8 +381,13 @@ pub(super) fn chip_for(scope: Scope, a: &StageAction) -> Option<Chip> {
 
 /// Width of a row of chips.
 pub fn row_px(chips: &[Chip]) -> f32 {
+    ROW_PAD + chips_px(chips)
+}
+
+/// The width of `chips` side by side with their gaps, without a row's padding.
+pub fn chips_px(chips: &[Chip]) -> f32 {
     let gaps = CHIP_GAP * chips.len().saturating_sub(1) as f32;
-    ROW_PAD + chips.iter().map(Chip::px).sum::<f32>() + gaps
+    chips.iter().map(Chip::px).sum::<f32>() + gaps
 }
 
 /// Fit the chips of an action row into `width_px` (§4.3). `acts` are in rank order; they

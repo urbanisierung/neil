@@ -562,7 +562,8 @@ fn item_row(s: &Src, i: &QueueItem, more: usize, chips: Vec<Chip>) -> StripVm {
         String::new()
     };
     // The padding, the boxed word with its mark, the gaps, the chips.
-    let fixed = 32.0 + px(boxed) + 34.0 + 30.0 + super::pane::row_px(&chips);
+    // B23: the chips' own width, not an action row's (whose padding is the strip's 32).
+    let fixed = 32.0 + px(boxed) + 34.0 + 30.0 + super::pane::chips_px(&chips);
     let room = s.width_px - fixed;
     let join = |title: &str, repo: bool, profile: bool, long: bool| -> (String, f32) {
         let more = match (more, long) {
