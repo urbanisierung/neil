@@ -67,6 +67,30 @@ impl StageClass {
 }
 
 // Measures in logical px (stage-spec.md §4.2).
+/// The facts column of a pane in Focus (§4.2; the watch pane's side is 270).
+pub const FOCUS_SIDE_PX: u32 = 280;
+/// A pane of a stage with several panes has room for the facts column from this width.
+pub const FOCUS_SIDE_MIN_PANE_PX: f32 = 560.0;
+/// The pane head: Triage 44, Focus 28 (§4.2).
+pub const HEAD_TRIAGE_PX: f32 = 44.0;
+pub const HEAD_FOCUS_PX: f32 = 28.0;
+
+/// The width of the facts column of a pane `w` px wide. Triage: the column of the width
+/// class. Focus: 280; one pane keeps the class rule (no column in compact), several panes
+/// need [`FOCUS_SIDE_MIN_PANE_PX`]. `None`: one column.
+pub fn facts_col(w: f32, focus: bool, multi: bool) -> Option<u32> {
+    let class = StageClass::of(w);
+    if !focus {
+        return class.right_col();
+    }
+    let room = if multi {
+        w >= FOCUS_SIDE_MIN_PANE_PX
+    } else {
+        class.right_col().is_some()
+    };
+    room.then_some(FOCUS_SIDE_PX)
+}
+
 pub const LINE_H: u32 = 32;
 pub const PANE_HEAD_TRIAGE: u32 = 44;
 pub const PANE_HEAD_FOCUS: u32 = 28;

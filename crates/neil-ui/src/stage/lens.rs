@@ -1925,15 +1925,31 @@ fn list_lines(st: &UiState, lens: LensId) -> u32 {
         .sum()
 }
 
-/// [`set_page`] for the lens in focus, from the window size (§4.1: [`fit::lens_page`]).
-/// Compact is one column and the foot. Only for a resize or a change of pane, never per
-/// frame; idempotent.
+/// [`set_page`] for every lens pane, from the window size (§4.1: [`fit::lens_page`]); a
+/// pane has its own width (the window's, divided by the pane count). Compact is one
+/// column and the foot. Only for a resize or a change of pane, never per frame;
+/// idempotent.
 pub fn fit_page(st: &mut UiState, win_w: f32, win_h: f32) {
-    if let Some(l) = lens_in_focus(st) {
-        let foot = StageClass::of(win_w) == StageClass::Compact;
+    let n = st.stage_vm.panes.len();
+    let widths = super::panes::widths(win_w, n);
+    let focus = st.stage_vm.focus;
+    let mut lenses: Vec<(LensId, f32)> = Vec::new();
+    for (i, p) in st.stage_vm.panes.iter().enumerate() {
+        if let ObjectRef::Lens(l) = p.object {
+            lenses.push((l, widths[i.min(widths.len() - 1)]));
+        }
+    }
+    let focused = (st.stage_vm.panes.get(focus)).and_then(|p| match p.object {
+        ObjectRef::Lens(l) => Some(l),
+        _ => None,
+    });
+    // The lens in focus is last: with the same lens twice, the pane in focus wins.
+    lenses.sort_by_key(|(l, _)| Some(*l) == focused);
+    for (l, w) in lenses {
+        let foot = StageClass::of(w) == StageClass::Compact;
         let m = match l {
-            LensId::Queue => fit::queue_page(win_w, win_h, foot),
-            _ => fit::lens_page(win_w, win_h, foot, list_lines(st, l)),
+            LensId::Queue => fit::queue_page(w, win_h, foot),
+            _ => fit::lens_page(w, win_h, foot, list_lines(st, l)),
         };
         let height = m.lines.max(1) * LENS_LINE_PX;
         set_measures(

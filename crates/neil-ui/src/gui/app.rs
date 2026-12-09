@@ -1710,8 +1710,7 @@ fn Main() -> Element {
                     let now = std::time::Instant::now();
                     let fit = grid_pace.pass(win, ask, sel.as_ref(), now);
                     if let Some(id) = fit.filter(|id| Some(id) == sel.as_ref()) {
-                        let facts = st.stage_vm.stage_pane().is_some_and(|p| p.facts);
-                        let (w, h) = crate::stage::pane::term_room(win_w, win_h, facts);
+                        let (w, h) = crate::stage::pane::term_room_of(&st, win_w, win_h);
                         own_grids.insert(id, view::grid_of(w, h));
                         detail_job.ask();
                     }
@@ -4048,15 +4047,58 @@ fn Main() -> Element {
             .as_ref()
             .map(|n| n.parts(&|t| crate::views::ledger::limits::clock(t, off)));
         (
-            crate::stage::pane::screen_with(&st, &ctx, &src, st.win_w, st.stage_clock),
+            crate::stage::pane::screens_with(&st, &ctx, &src, st.win_w, st.stage_clock),
             notice,
         )
     } else {
-        (None, None)
+        (Vec::new(), None)
     };
     // Stage layout: the open menu (§9.6) and its band, the item the strip names (12.3).
     let stage_menu = (st.stage_vm.menu.as_ref().filter(|_| stage))
         .map(|m| (m.clone(), crate::stage::strip::band(&st, st.stage_clock)));
+    // One pane of the stage body: the component of its object (PLAN rule 4). The pane in
+    // focus of several panes and the only pane are drawn the same way.
+    let stage_slot = |scr: crate::stage::pane::StageScreen,
+                      notice: Option<crate::stage::NoticeVm>|
+     -> Element {
+        rsx! {
+                        match scr {
+                            crate::stage::pane::StageScreen::Pane(vm) => rsx! {
+                                super::stage::Pane {
+                                    vm: *vm,
+                                    notice: notice.clone(),
+                                    onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                                }
+                            },
+                            crate::stage::pane::StageScreen::Lens(vm) => rsx! {
+                                super::lens::LensPane {
+                                    vm: *vm,
+                                    onevent: move |e: super::lens::LensEvent| match e {
+                                        super::lens::LensEvent::Row(r, p) => {
+                                            stage_in.call(StageIn::Click(crate::stage::Click::Lens(r, p)))
+                                        }
+                                        super::lens::LensEvent::Key(k) => {
+                                            if let Ok(c) = k.parse::<KeyChord>() {
+                                                stage_in.call(StageIn::Chip(c));
+                                            }
+                                        }
+                                        super::lens::LensEvent::Word(w) => {
+                                            stage_in.call(StageIn::Click(crate::stage::Click::FilterWord(w)))
+                                        }
+                                    },
+                                }
+                            },
+                            crate::stage::pane::StageScreen::Clear(vm) => rsx! {
+                                super::stage_clear::StageClear {
+                                    vm,
+                                    notice: notice.clone(),
+                                    onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                                    onpage: move |p| dispatch.call(Action::OpenSetupPage(p)),
+                                }
+                            },
+                        }
+        }
+    };
     crate::perf::frame_end(frame);
     rsx! {
         style { {CSS} }
@@ -4171,42 +4213,23 @@ fn Main() -> Element {
                             },
                         }
                     }
-                } else if let Some(scr) = stage_screen {
+                } else if let [one] = stage_screen.as_slice() {
                     div { class: "center",
-                        match scr {
-                            crate::stage::pane::StageScreen::Pane(vm) => rsx! {
-                                super::stage::Pane {
-                                    vm: *vm,
-                                    notice: stage_notice.clone(),
-                                    onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                        {stage_slot(one.screen.clone(), stage_notice.clone())}
+                    }
+                } else if !stage_screen.is_empty() {
+                    div { class: "center",
+                        div { class: "stage-panes",
+                            for (i, p) in stage_screen.iter().enumerate() {
+                                div {
+                                    key: "{p.key}",
+                                    class: if i > 0 { "stage-cell sep" } else { "stage-cell" },
+                                    div {
+                                        class: if p.focused { "stage-slot focus" } else { "stage-slot" },
+                                        {stage_slot(p.screen.clone(), stage_notice.clone().filter(|_| p.focused))}
+                                    }
                                 }
-                            },
-                            crate::stage::pane::StageScreen::Lens(vm) => rsx! {
-                                super::lens::LensPane {
-                                    vm: *vm,
-                                    onevent: move |e: super::lens::LensEvent| match e {
-                                        super::lens::LensEvent::Row(r, p) => {
-                                            stage_in.call(StageIn::Click(crate::stage::Click::Lens(r, p)))
-                                        }
-                                        super::lens::LensEvent::Key(k) => {
-                                            if let Ok(c) = k.parse::<KeyChord>() {
-                                                stage_in.call(StageIn::Chip(c));
-                                            }
-                                        }
-                                        super::lens::LensEvent::Word(w) => {
-                                            stage_in.call(StageIn::Click(crate::stage::Click::FilterWord(w)))
-                                        }
-                                    },
-                                }
-                            },
-                            crate::stage::pane::StageScreen::Clear(vm) => rsx! {
-                                super::stage_clear::StageClear {
-                                    vm,
-                                    notice: stage_notice.clone(),
-                                    onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
-                                    onpage: move |p| dispatch.call(Action::OpenSetupPage(p)),
-                                }
-                            },
+                            }
                         }
                     }
                 } else if !stage {

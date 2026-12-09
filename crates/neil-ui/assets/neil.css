@@ -1053,6 +1053,14 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-abtn.click:hover, .stage-abtn2.click:hover { background: var(--cv-bg-hover); }
 /* the watch pane (stage-spec §7.3, §8.2; PLAN 8.6): head 28, strip 26, state block 52, side 270 */
 .stage-phead.focus { height: 28px; padding: 0 16px; gap: 10px; }
+.stage-phead.fh { height: 28px; padding: 0 16px; gap: 10px; }
+.stage-phead.fh .stage-ttl { font-size: 13px; }
+/* panes of a Focus stage (stage-spec §4.1, §4.2): equal widths, 1 px dividers, 2 px --acc border on the one in focus */
+.stage-panes { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: row; }
+.stage-slot { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; box-sizing: border-box; border: 2px solid transparent; }
+.stage-slot.focus { border-color: var(--cv-acc); }
+.stage-cell { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: row; box-sizing: border-box; }
+.stage-cell.sep { border-left: 1px solid var(--cv-bd); }
 .stage-phead.focus .stage-ttl { font-size: 13px; }
 .stage-phead.focus .stage-pos { padding: 0 6px; border-radius: 4px; background: var(--cv-acc); color: var(--cv-accfg); font-weight: 700; }
 .stage-strip { height: 26px; flex: none; box-sizing: border-box; display: flex; flex-direction: row; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--cv-bd); font-size: 12px; color: var(--cv-faint); white-space: nowrap; overflow: hidden; }

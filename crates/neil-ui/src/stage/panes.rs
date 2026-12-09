@@ -46,6 +46,28 @@ pub fn max(st: &UiState) -> usize {
     usize::from(StageClass::of(st.win_w).panes_max())
 }
 
+/// The divider between two panes (§4.2).
+pub const DIVIDER_PX: f32 = 1.0;
+
+/// The widths of `n` panes in a stage `w` px wide (§4.1: 1; ½ + ½; ⅓ + ⅓ + ⅓ of the
+/// width without the dividers). One pane has the whole width, exactly.
+pub fn widths(w: f32, n: usize) -> Vec<f32> {
+    let n = n.max(1);
+    let each = if n == 1 {
+        w
+    } else {
+        (w - DIVIDER_PX * (n - 1) as f32) / n as f32
+    };
+    vec![each; n]
+}
+
+/// The width of the pane in focus.
+pub fn focus_width(st: &UiState) -> f32 {
+    let vm = &st.stage_vm;
+    let w = widths(st.win_w, vm.panes.len());
+    w[vm.focus.min(w.len() - 1)]
+}
+
 /// A key of the panes ([`super::act_on`]). `false`: the action is none of them.
 pub(super) fn key(st: &mut UiState, action: &StageAction, ctx: &ReduceCtx) -> bool {
     if *action == act::SPLIT_RIGHT {
@@ -53,9 +75,9 @@ pub(super) fn key(st: &mut UiState, action: &StageAction, ctx: &ReduceCtx) -> bo
     } else if *action == act::CLOSE_PANE {
         close(st, ctx);
     } else if *action == act::NEXT_PANE {
-        step(st, true);
+        step(st, true, ctx);
     } else if *action == act::PREV_PANE {
-        step(st, false);
+        step(st, false, ctx);
     } else if *action == act::RELATED {
         let o = st.stage_vm.pane().map(|p| p.object.clone());
         if let Some(rel) = o.and_then(|o| related(st, &o, ctx)) {
@@ -154,7 +176,7 @@ pub(super) fn closed_title(st: &UiState, snap: &StageSnapshot, ctx: &ReduceCtx) 
 }
 
 /// `Tab` and `Shift+Tab`: the focus goes to the next or the previous pane, round.
-pub(super) fn step(st: &mut UiState, forward: bool) -> bool {
+pub(super) fn step(st: &mut UiState, forward: bool, ctx: &ReduceCtx) -> bool {
     let n = st.stage_vm.panes.len();
     if n < 2 {
         return false;
@@ -163,6 +185,9 @@ pub(super) fn step(st: &mut UiState, forward: bool) -> bool {
     let vm = &mut st.stage_vm;
     let at = vm.focus.min(n - 1);
     vm.focus = if forward { at + 1 } else { at + n - 1 } % n;
+    // The pane in focus is the one whose terminal is live: its grid fits it (I14).
+    let at = vm.focus;
+    grid(st, at, ctx);
     true
 }
 

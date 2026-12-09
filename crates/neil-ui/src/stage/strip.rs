@@ -601,7 +601,7 @@ fn idle(s: &Src) -> StripVm {
     }
     if s.pane.term {
         if st.win_w > 0.0 && st.win_h > 0.0 {
-            let (w, h) = super::pane::term_room(st.win_w, st.win_h, s.pane.facts);
+            let (w, h) = super::pane::term_room_of(st, st.win_w, st.win_h);
             let (rows, cols) = crate::view::grid_of(w, h);
             parts.push(format!("{cols}×{rows}"));
         }

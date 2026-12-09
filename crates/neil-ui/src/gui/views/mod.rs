@@ -231,13 +231,18 @@ mod tests {
         "Rotate the signing key tonight? (y/n)\n",
     ];
 
-    /// The stage `Pane` for hosted ask `n` (PLAN rule 4: one component for every object).
-    fn ask_vm(n: usize) -> crate::stage::pane::PaneVm {
-        use crate::stage::{ObjectRef, Pane, StageKind, pane, queue, reach::SourceAsOf};
+    const NOW: i64 = 2_000_000_000;
+
+    /// Two hosted asks, as the reducer has them.
+    fn world() -> (
+        neil_core::config::Config,
+        Vec<neil_board::SessionView>,
+        UiState,
+    ) {
+        use crate::stage::{queue, reach::SourceAsOf};
         use neil_board::SessionView;
         use neil_core::{Light, config::Config};
         use neil_rules::SessionFacts;
-        const NOW: i64 = 2_000_000_000;
         let cfg: Config =
             neil_core::config::load_str(include_str!("../../../../../examples/neil.toml")).unwrap();
         let views: Vec<SessionView> = ["a", "b"]
@@ -281,6 +286,13 @@ mod tests {
             ..Default::default()
         };
         queue::refresh(&mut st, &views, NOW);
+        (cfg, views, st)
+    }
+
+    /// The stage `Pane` for hosted ask `n` (PLAN rule 4: one component for every object).
+    fn ask_vm(n: usize) -> crate::stage::pane::PaneVm {
+        use crate::stage::{ObjectRef, Pane, StageKind, pane};
+        let (cfg, views, mut st) = world();
         st.stage_vm.panes = vec![Pane::new(
             ObjectRef::Session(views[n].facts.id.clone()),
             StageKind::Triage,
@@ -301,6 +313,64 @@ mod tests {
         match pane::screen(&st, &ctx, 1200.0, NOW) {
             Some(pane::StageScreen::Pane(p)) => *p,
             other => panic!("no pane: {other:?}"),
+        }
+    }
+
+    /// The order of the two panes of [`PanesHost`]: 0 is A then B, 1 is B then A; the pane
+    /// in focus is the first.
+    static ORDER: GlobalSignal<usize> = Signal::global(|| 0);
+
+    /// The two panes of a Focus stage at 1600 px, as the window draws them: the same kind
+    /// of object twice, each keyed by its object.
+    fn two_panes(order: usize) -> Vec<crate::stage::pane::PaneScreen> {
+        use crate::stage::{ObjectRef, Pane, StageKind, pane};
+        let (cfg, views, mut st) = world();
+        let ids = [
+            views[order].facts.id.clone(),
+            views[1 - order].facts.id.clone(),
+        ];
+        st.win_w = 1600.0;
+        st.stage_vm.kind = StageKind::Focus;
+        st.stage_vm.panes = ids
+            .iter()
+            .map(|id| Pane::new(ObjectRef::Session(id.clone()), StageKind::Focus))
+            .collect();
+        st.stage_vm.focus = 0;
+        let screen = |id: &neil_core::SessionId| {
+            let i = views.iter().position(|v| &v.facts.id == id)?;
+            Some(ASKS[i].to_string())
+        };
+        let ctx = crate::ReduceCtx {
+            cfg: &cfg,
+            guard: &|_| None,
+            has_decision: &|_| true,
+            view: &|id| views.iter().find(|v| &v.facts.id == id).cloned(),
+            screen: &screen,
+            now: NOW,
+        };
+        pane::screens_with(&st, &ctx, &pane::PaneSrc::default(), st.win_w, NOW)
+    }
+
+    #[component]
+    fn PanesHost() -> Element {
+        let panes = two_panes(ORDER());
+        rsx! {
+            div { id: "host",
+                div { class: "stage-panes",
+                    for (i, p) in panes.into_iter().enumerate() {
+                        div {
+                            key: "{p.key}",
+                            class: if i > 0 { "stage-cell sep" } else { "stage-cell" },
+                            div {
+                                class: if p.focused { "stage-slot focus" } else { "stage-slot" },
+                                if let crate::stage::pane::StageScreen::Pane(vm) = p.screen {
+                                    crate::gui::stage::Pane { vm: *vm, notice: None, onchip: EventHandler::new(|_| {}) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -350,6 +420,52 @@ mod tests {
                 o + rest
             };
             assert_eq!(strip(&got), strip(&want), "after switching to ask {n}");
+        }
+    }
+
+    /// Two panes of the same kind side by side (PLAN Phase 13): each draws its own object
+    /// after the order changed, and only the pane in focus has the border and the keys.
+    #[test]
+    fn every_view_switch_redraws_the_body_two_panes_of_one_kind() {
+        use blitz_dom::Document as _;
+        let mut doc = DioxusDocument::new(VirtualDom::new(PanesHost), DocumentConfig::default());
+        doc.initial_build();
+        let q = |n: usize| ASKS[n].trim_end().trim_end_matches(" (y/n)").to_string();
+        for o in [0usize, 1, 0, 0, 1] {
+            doc.vdom.in_runtime(|| *ORDER.write() = o);
+            doc.poll(None);
+            let got = html(&doc);
+            let (first, second) = (got.find(&q(o)), got.find(&q(1 - o)));
+            assert!(
+                first.is_some() && second.is_some(),
+                "both asks drawn: {got}"
+            );
+            assert!(first < second, "order {o}: the focused pane is on the left");
+            assert_eq!(got.matches("stage-slot focus").count(), 1);
+            assert_eq!(got.matches("stage-cell sep").count(), 1);
+            // Every pane has its action row (the keys are the focused pane's chips).
+            assert_eq!(got.matches("stage-acts").count(), 2, "{got}");
+            // PLAN Phase 13: a pane of the stage stays a small tree.
+            let nodes = got.matches("<div").count() + got.matches("<span").count();
+            assert!(nodes <= 1_000, "{nodes} nodes in two panes");
+            let want = {
+                let mut d =
+                    DioxusDocument::new(VirtualDom::new(PanesHost), DocumentConfig::default());
+                d.vdom.in_runtime(|| *ORDER.write() = o);
+                d.initial_build();
+                html(&d)
+            };
+            let strip = |s: &str| {
+                let mut o = String::new();
+                let mut rest = s;
+                while let Some(i) = rest.find(" data-dioxus-id=\"") {
+                    o.push_str(&rest[..i]);
+                    let j = rest[i + 17..].find('"').unwrap();
+                    rest = &rest[i + 17 + j + 1..];
+                }
+                o + rest
+            };
+            assert_eq!(strip(&got), strip(&want), "after switching to order {o}");
         }
     }
 }

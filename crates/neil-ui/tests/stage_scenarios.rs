@@ -1526,3 +1526,199 @@ fn s21_state_block_checks_and_source_ages_need_no_key() {
     assert_eq!(r.cost.0, before);
     r.cost.is(0.0, "S21");
 }
+
+// ---------------------------------------------------------------------------------------
+// The panes as view-models (PLAN 13.1; §4.1, §4.2, §8): one screen per pane, each at its
+// own width; only the pane in focus has the keys
+// ---------------------------------------------------------------------------------------
+
+use stage::pane::{PaneScreen, PaneSrc, StageScreen};
+
+/// The reducer context of the window, with the views of the fixture.
+fn with_ctx<R>(r: &Run, f: impl FnOnce(&ReduceCtx) -> R) -> R {
+    let (views, index) = (&r.fx.views, &r.index);
+    let meta = &r.fx.meta;
+    let hosted = |id: &SessionId| index.get(id).filter(|i| !meta[**i].watched).copied();
+    let guard = |id: &SessionId| {
+        hosted(id).map(|i| PtyGuard {
+            session_id: id.clone(),
+            pid: 9,
+            state: views[i].facts.state.clone(),
+            generation: 3,
+            fingerprint: None,
+            issued_at: Instant::now(),
+        })
+    };
+    let has_decision = |id: &SessionId| {
+        index
+            .get(id)
+            .is_some_and(|i| views[*i].facts.state == "needs_me")
+    };
+    let view = |id: &SessionId| index.get(id).map(|i| views[*i].clone());
+    let screen = |id: &SessionId| {
+        hosted(id).map(|i| match &meta[i].ask {
+            Some(a) => format!("{} (y/n)\n", a.question),
+            None => "working\n".into(),
+        })
+    };
+    let ctx = ReduceCtx {
+        cfg: &r.cfg,
+        guard: &guard,
+        has_decision: &has_decision,
+        view: &view,
+        screen: &screen,
+        now: r.fx.now,
+    };
+    f(&ctx)
+}
+
+/// What the window builds for the stage body, with the views of the fixture.
+fn screens(r: &Run) -> Vec<PaneScreen> {
+    let st = r.st();
+    with_ctx(r, |ctx| {
+        stage::pane::screens_with(st, ctx, &PaneSrc::default(), st.win_w, r.fx.now)
+    })
+}
+
+fn chips_of(s: &PaneScreen) -> usize {
+    match &s.screen {
+        StageScreen::Pane(p) => p.actions.chips.len(),
+        _ => 0,
+    }
+}
+
+/// §4.1: 1; ½ + ½; ⅓ + ⅓ + ⅓ of the width without the 1 px dividers; one screen per pane,
+/// one of them in focus.
+#[test]
+fn the_stage_has_one_screen_per_pane_at_the_width_of_its_fraction() {
+    for (w, n) in [(1100.0, 2), (1600.0, 3), (1920.0, 3), (1600.0, 2)] {
+        let mut r = if n == 3 {
+            three_panes(w)
+        } else {
+            panes_run(w, false)
+        };
+        if n == 2 {
+            r.keys_free("alt+v");
+            r.event(Input::Click(&Click::Row(fid(ASK_NUMBERED))));
+        }
+        let panes = screens(&r);
+        assert_eq!(panes.len(), n, "{w}");
+        let each = ((w - (n - 1) as f32) / n as f32).round() as u32;
+        assert!(panes.iter().all(|p| p.px == each), "{w}: {panes:?}");
+        assert_eq!(panes.iter().filter(|p| p.focused).count(), 1);
+        assert_eq!(
+            panes.iter().position(|p| p.focused),
+            Some(r.st().stage_vm.focus)
+        );
+        let keys: BTreeSet<_> = panes.iter().map(|p| p.key.clone()).collect();
+        assert_eq!(keys.len(), n, "each pane is keyed by its object");
+    }
+    // One pane: the whole width.
+    let r = panes_run(1100.0, false);
+    assert_eq!(screens(&r)[0].px, 1100);
+}
+
+/// Only the pane in focus has an action row: the others are for reading.
+#[test]
+fn only_the_pane_in_focus_has_an_action_row() {
+    let mut r = three_panes(1920.0);
+    for _ in 0..3 {
+        let panes = screens(&r);
+        assert_eq!(panes.len(), 3);
+        for p in &panes {
+            let StageScreen::Pane(vm) = &p.screen else {
+                panic!("a session pane")
+            };
+            assert_eq!(!vm.actions.chips.is_empty(), p.focused, "{:?}", p.key);
+            assert!(
+                p.focused || (vm.why.is_none() && vm.dot.is_none() && vm.confirm.is_none()),
+                "no why, dot list or confirm outside the focus"
+            );
+            assert!(
+                p.focused
+                    || !vm
+                        .blocks
+                        .iter()
+                        .any(|b| matches!(b.block, stage::pane::Block::Live(_))),
+                "only the focused pane has a live terminal"
+            );
+        }
+        assert!(chips_of(&panes[r.st().stage_vm.focus]) > 0);
+        r.keys_free("tab");
+    }
+}
+
+/// A lens in a pane that has not the focus renders as well.
+#[test]
+fn a_lens_pane_without_the_focus_renders() {
+    let mut r = panes_run(1600.0, false);
+    r.keys_free("alt+v");
+    assert_eq!(objects(&r), [sess(ASK_YES_NO), QUEUE]);
+    r.keys_free("tab");
+    assert_eq!(r.st().stage_vm.focus, 0);
+    let panes = screens(&r);
+    assert_eq!(panes.len(), 2);
+    assert!(matches!(panes[0].screen, StageScreen::Pane(_)) && panes[0].focused);
+    let StageScreen::Lens(l) = &panes[1].screen else {
+        panic!("the Queue lens: {:?}", panes[1].screen)
+    };
+    assert!(!panes[1].focused && !l.columns.is_empty());
+    // And the other way round.
+    r.keys_free("tab");
+    let panes = screens(&r);
+    assert!(matches!(panes[1].screen, StageScreen::Lens(_)) && panes[1].focused);
+    assert!(matches!(panes[0].screen, StageScreen::Pane(_)) && !panes[0].focused);
+}
+
+/// One pane is what `screen_with` gives, at the width of the window.
+#[test]
+fn one_pane_is_the_screen_of_the_pane_in_focus() {
+    for w in [720.0, 1024.0, 1440.0, 1920.0] {
+        let r = panes_run(w, false);
+        let panes = screens(&r);
+        let st = r.st();
+        let one = with_ctx(&r, |ctx| {
+            stage::pane::screen_with(st, ctx, &PaneSrc::default(), w, r.fx.now)
+        });
+        assert_eq!(panes.len(), 1);
+        assert!(panes[0].focused && panes[0].px == w as u32);
+        assert_eq!(Some(&panes[0].screen), one.as_ref(), "{w}");
+    }
+}
+
+/// §4.2: the pane head is 28 in Focus and 44 in Triage; the facts column of a Focus pane
+/// is 280 and off until `Alt+B`.
+#[test]
+fn a_focus_pane_has_a_28_head_and_a_280_facts_column() {
+    let mut r = panes_run(1440.0, false);
+    let head = |r: &Run| match &screens(r)[0].screen {
+        StageScreen::Pane(p) => (p.focus_head, p.right_px),
+        s => panic!("{s:?}"),
+    };
+    assert_eq!(head(&r), (false, 400), "Triage: the column of the class");
+    r.keys_free("alt+s");
+    r.event(Input::Click(&Click::Row(fid(ASK_YES_NO))));
+    assert_eq!(r.st().stage_vm.kind, stage::StageKind::Focus);
+    assert_eq!(head(&r), (true, 0), "off by default in Focus");
+    r.keys_free("alt+b");
+    assert_eq!(head(&r), (true, 280));
+    r.keys_free("alt+b");
+    assert_eq!(head(&r).1, 0);
+}
+
+/// §8, I14: the grid follows the pane in focus.
+#[test]
+fn the_terminal_room_is_the_room_of_the_pane_in_focus() {
+    let one = panes_run(1920.0, false);
+    let (w1, _) = stage::pane::term_room_of(one.st(), 1920.0, 1080.0);
+    assert_eq!(
+        (w1, stage::pane::term_room_of(one.st(), 1920.0, 1080.0).1),
+        stage::pane::term_room(1920.0, 1080.0, one.st().stage_vm.panes[0].facts)
+    );
+    let three = three_panes(1920.0);
+    let (w3, h3) = stage::pane::term_room_of(three.st(), 1920.0, 1080.0);
+    assert!(w3 < w1, "{w3} {w1}");
+    // The head is 28 in Focus, 44 in Triage.
+    let (_, h1) = stage::pane::term_room(1920.0, 1080.0, false);
+    assert_eq!(h3 - h1, 16.0);
+}

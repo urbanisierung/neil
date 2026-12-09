@@ -676,20 +676,54 @@ pub const HISTORY_ROWS: usize = 40;
 /// The room of the terminal in a one-pane stage of a `w`×`h` px window, inside its own
 /// padding (§4.2, `neil.css`): what an act of the person sizes the session's grid to
 /// (`view::grid_of`). `facts`: the facts column is on. Nothing of the content is read.
+/// A Triage pane; [`term_room_of`] is the room of the pane in focus of the stage.
 pub fn term_room(w: f32, h: f32, facts: bool) -> (f32, f32) {
-    let right = StageClass::of(w).right_col().filter(|_| facts);
+    term_room_in(w, w, h, facts, false)
+}
+
+/// The room of the terminal of the pane in focus: the width of that pane (§4.1), the
+/// head of its stage (§4.2: 44 in Triage, 28 in Focus) and its facts column. For the
+/// one pane of a Triage stage it is [`term_room`].
+pub fn term_room_of(st: &UiState, win_w: f32, win_h: f32) -> (f32, f32) {
+    let vm = &st.stage_vm;
+    let n = vm.panes.len().max(1);
+    let w = super::panes::widths(win_w, n);
+    let pane_w = w[vm.focus.min(n - 1)];
+    let focus = vm.kind == super::StageKind::Focus;
+    let facts = vm.stage_pane().is_some_and(|p| p.facts);
+    if n == 1 {
+        term_room_in(win_w, pane_w, win_h, facts, focus)
+    } else {
+        // Several panes: the pane has no third column and the facts rule of a pane.
+        let right = super::fit::facts_col(pane_w, true, true).filter(|_| facts);
+        let pw = pane_w - right.unwrap_or(0) as f32 - 40.0 - 2.0 - 32.0;
+        (pw, term_height(win_h, true))
+    }
+}
+
+fn term_height(h: f32, focus: bool) -> f32 {
+    let head = if focus {
+        super::fit::HEAD_FOCUS_PX
+    } else {
+        super::fit::HEAD_TRIAGE_PX
+    };
+    // The Line, the pane head, the main column's padding (2 × 14), the tab row (28),
+    // the block's border, the terminal's padding (2 × 12), the action row (36).
+    h - super::fit::LINE_H as f32 - head - 28.0 - 28.0 - 2.0 - 24.0 - 36.0
+}
+
+fn term_room_in(win_w: f32, pane_w: f32, h: f32, facts: bool, focus: bool) -> (f32, f32) {
+    let class = StageClass::of(win_w);
+    let right = super::fit::facts_col(pane_w, focus, false).filter(|_| facts);
     // The main column's padding (2 × 20), the block's border, the terminal's padding.
     // The wide Triage's third column (§6.4) sits beside it.
-    let third = if right.is_some() && super::wide::applies(StageClass::of(w)) {
+    let third = if right.is_some() && super::wide::applies(class) {
         super::fit::UP_NEXT_COL as f32
     } else {
         0.0
     };
-    let pw = w - right.unwrap_or(0) as f32 - third - 40.0 - 2.0 - 32.0;
-    // The Line, the pane head (44), the main column's padding (2 × 14), the tab row (28),
-    // the block's border, the terminal's padding (2 × 12), the action row (36).
-    let ph = h - super::fit::LINE_H as f32 - 44.0 - 28.0 - 28.0 - 2.0 - 24.0 - 36.0;
-    (pw, ph)
+    let pw = pane_w - right.unwrap_or(0) as f32 - third - 40.0 - 2.0 - 32.0;
+    (pw, term_height(h, focus))
 }
 
 /// The terminal block of a hosted session whose pane shows its terminal.
@@ -771,6 +805,8 @@ pub struct Placed {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaneVm {
     pub object: ObjectRef,
+    /// The head is the head of a Focus pane: 28 high (§4.2); Triage 44.
+    pub focus_head: bool,
     pub head: PaneHead,
     /// One column (§4.1: no right column at this width).
     pub compact: bool,
@@ -1275,10 +1311,13 @@ fn head(
 }
 
 /// The width of the side column of the watch pane (§4.2); `None`: compact.
-fn right_of_watch(width_px: f32) -> Option<u32> {
-    StageClass::of(width_px)
-        .right_col()
-        .map(|_| watch_pane::SIDE_PX)
+fn right_of_watch(width_px: f32, multi: bool) -> Option<u32> {
+    let room = if multi {
+        width_px >= super::fit::FOCUS_SIDE_MIN_PANE_PX
+    } else {
+        StageClass::of(width_px).right_col().is_some()
+    };
+    room.then_some(watch_pane::SIDE_PX)
 }
 
 /// The head of the watch pane (§7.3): the pane number, the mark, the title, `CLOUD`, the
@@ -1336,8 +1375,12 @@ fn pane_vm_of(
         .as_ref()
         .is_some_and(|v| v.place == super::visit::Place::Short);
     let class = StageClass::of(width_px);
-    let right = class.right_col().filter(|_| p.facts);
+    let focus_stage = st.stage_vm.kind == super::StageKind::Focus;
+    let multi = st.stage_vm.panes.len() > 1;
+    let right = super::fit::facts_col(width_px, focus_stage, multi).filter(|_| p.facts);
     let compact = right.is_none();
+    // A pane of the stage that is not the pane in focus: no live terminal, no strip.
+    let background = !keys && !(st.stage_vm.stage_pane()).is_some_and(|f| std::ptr::eq(f, p));
     let short = width_px < SHORT_PANE_PX;
     let small = compact || short;
     let items = &st.stage.queue.items;
@@ -1354,7 +1397,7 @@ fn pane_vm_of(
     let watched_layout = cloud_pane::applies(st, view.as_ref(), &p.object);
     let watch = watch_pane::applies(st, p, view.as_ref());
     let right = if watch {
-        right_of_watch(width_px)
+        right_of_watch(width_px, multi)
     } else {
         right
     };
@@ -1413,6 +1456,7 @@ fn pane_vm_of(
     };
     // §8.2: every session pane in Focus has the strip; a hosted one gets it here.
     if strip.is_none()
+        && !background
         && st.stage_vm.kind == super::StageKind::Focus
         && matches!(p.object, ObjectRef::Session(_))
         && !p.visit
@@ -1492,7 +1536,7 @@ fn pane_vm_of(
         let term_lines = terminal_lines(id, lines, &red, ctx);
         // `t`, and a terminal that has the keyboard: the terminal itself (§8.1).
         let focused = matches!(&st.mode, crate::Mode::Terminal { id: f } if f == id);
-        let live = hosted && (p.term || focused);
+        let live = hosted && !background && (p.term || focused);
         let term = if live {
             Some(Block::Live(live_term(st, id, v, term_lines)))
         } else {
@@ -1636,6 +1680,7 @@ fn pane_vm_of(
     }
     Some(PaneVm {
         object: p.object.clone(),
+        focus_head: focus_stage,
         head: pane_head,
         compact: compact || inset,
         right_px: if inset { 0 } else { right.unwrap_or(0) },
@@ -1693,6 +1738,84 @@ pub fn screen_with(
         return pane_vm(st, ctx, src, width_px, now).map(|vm| StageScreen::Pane(Box::new(vm)));
     }
     clear::clear_screen(st, now).map(StageScreen::Clear)
+}
+
+/// One pane of the stage body: what it shows, whether it has the focus, and its width.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaneScreen {
+    /// The object of the pane: what the window keys the one `Pane` component by.
+    pub key: String,
+    pub screen: StageScreen,
+    /// The pane in focus of a stage with several panes has the 2 px `--acc` border (§4.2).
+    pub focused: bool,
+    /// The width of the pane in px (§4.1).
+    pub px: u32,
+}
+
+/// What the window keys a pane by: its object.
+fn key_of(o: &ObjectRef) -> String {
+    match o {
+        ObjectRef::Session(id) => format!("s:{id}"),
+        ObjectRef::Lens(l) => format!("l:{}", super::lens::title(*l)),
+        ObjectRef::Pr(s) => format!("p:{s}"),
+        ObjectRef::Run(s) => format!("r:{s}"),
+        ObjectRef::ConfigChange(s) => format!("c:{s}"),
+        ObjectRef::NeilItem(s) => format!("n:{s}"),
+    }
+}
+
+/// The panes of the stage as view-models (§4.1, §8): one screen for each pane of
+/// `StageVm::panes`, each at its own width (fractions 1; ½ + ½; ⅓ + ⅓ + ⅓ of `width_px`
+/// without the 1 px dividers, [`super::panes::widths`]). The pane in focus is
+/// [`screen_with`] at its width, with the loaded detail; every other pane has no loaded
+/// detail, no action row and no live terminal (the terminal of the pane in focus is the
+/// only live one, §8). A stage with one pane, or none, is exactly [`screen_with`] at
+/// `width_px` (empty when that has no screen). Never more than one screen is the clear
+/// screen.
+pub fn screens_with(
+    st: &UiState,
+    ctx: &ReduceCtx,
+    src: &PaneSrc,
+    width_px: f32,
+    now: i64,
+) -> Vec<PaneScreen> {
+    let vm = &st.stage_vm;
+    let n = vm.panes.len();
+    if n < 2 {
+        let key = vm.pane().map(|p| key_of(&p.object)).unwrap_or_default();
+        return (screen_with(st, ctx, src, width_px, now).into_iter())
+            .map(|screen| PaneScreen {
+                key: key.clone(),
+                screen,
+                focused: true,
+                px: width_px.round() as u32,
+            })
+            .collect();
+    }
+    let focus = vm.focus.min(n - 1);
+    let widths = super::panes::widths(width_px, n);
+    let mut out = Vec::with_capacity(n);
+    for (i, (p, w)) in vm.panes.iter().zip(widths).enumerate() {
+        let screen = if i == focus {
+            screen_with(st, ctx, src, w, now)
+        } else if let ObjectRef::Lens(l) = p.object {
+            let compact = StageClass::of(w).right_col().is_none();
+            let peek = super::peek::PeekSrc::default();
+            Some(StageScreen::Lens(Box::new(super::lens::lens_vm_with(
+                st, l, ctx, now, compact, &peek,
+            ))))
+        } else {
+            pane_vm_of(st, p, false, ctx, &PaneSrc::default(), w, now)
+                .map(|v| StageScreen::Pane(Box::new(v)))
+        };
+        out.extend(screen.map(|screen| PaneScreen {
+            key: key_of(&p.object),
+            screen,
+            focused: i == focus,
+            px: w.round() as u32,
+        }));
+    }
+    out
 }
 
 /// What the stage body shows: the pane in focus, or the stage without an item (§17 rows

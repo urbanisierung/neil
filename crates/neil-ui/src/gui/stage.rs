@@ -300,13 +300,18 @@ pub(super) fn mark_class(m: Mark) -> &'static str {
     }
 }
 
-fn head_class(t: HeadTone, focus: bool) -> &'static str {
-    match t {
-        HeadTone::Session if focus => "stage-phead focus",
-        HeadTone::Session => "stage-phead",
-        HeadTone::Neutral => "stage-phead kind",
-        HeadTone::Warn => "stage-phead warnh",
-        HeadTone::Green => "stage-phead done",
+/// The head: the watch pane's own look (`focus`), and 28 px high in a Focus stage (`fh`).
+fn head_class(t: HeadTone, watch: bool, focus_head: bool) -> &'static str {
+    match (t, watch, focus_head) {
+        (HeadTone::Session, true, _) => "stage-phead focus",
+        (HeadTone::Session, false, false) => "stage-phead",
+        (HeadTone::Session, false, true) => "stage-phead fh",
+        (HeadTone::Neutral, _, false) => "stage-phead kind",
+        (HeadTone::Neutral, _, true) => "stage-phead kind fh",
+        (HeadTone::Warn, _, false) => "stage-phead warnh",
+        (HeadTone::Warn, _, true) => "stage-phead warnh fh",
+        (HeadTone::Green, _, false) => "stage-phead done",
+        (HeadTone::Green, _, true) => "stage-phead done fh",
     }
 }
 
@@ -445,7 +450,7 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
     let watch = vm.state.is_some();
     rsx! {
         div { class: "stage-pane", role: "region", aria_label: "{label}",
-            div { class: head_class(h.tone, watch),
+            div { class: head_class(h.tone, watch, vm.focus_head),
                 // The watch pane's head has the number of the pane first (§7.3; mockup 42).
                 if watch { span { class: "stage-pos", "{h.position}" } }
                 if let Some(m) = h.mark { span { class: mark_class(m) } }
