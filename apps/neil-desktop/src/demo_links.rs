@@ -1,6 +1,6 @@
 //! C1: demo link rows and pull requests of sessions (track C). Demo data only: a cloud
 //! session that ended here with a checkout (so `work on it here…` is offered), its pull
-//! request, and Neil's link of the local session `flaky` to it.
+//! request, and Neil's link of the session `deps` (a grouped row, so its line 2 shows the link) to it.
 
 use anyhow::Result;
 use neil_core::{Light, SessionId};
@@ -44,7 +44,7 @@ pub fn seed(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
             "checks": "failing", "draft": false}),
         updated_at: now - 600,
     })?;
-    if let Some(local) = ids.get("flaky") {
+    if let Some(local) = ids.get("deps") {
         db.add_link(local.as_str(), id.as_str(), "manual", now - 300)?;
     }
     Ok(())

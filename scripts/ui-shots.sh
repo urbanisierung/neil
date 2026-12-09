@@ -320,7 +320,7 @@ if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-c ]]; then
 launch demo; fit "$W" "$H"; sleep 2.0
 park
 key alt+s; sleep 1.5
-shot 391-ent-local-linked        # Sessions lens: "linked to Billing export retries · PR 1234 · checks failing"
+shot 391-ent-local-linked        # Sessions lens: Bump dependencies "linked to Billing export retries"
 key Escape; sleep 0.6
 key comma; sleep 0.6; typ "Billing export"; key Down Return; sleep 1.0
 key comma; sleep 0.6; typ "work on it here"; key Down Return; sleep 1.0

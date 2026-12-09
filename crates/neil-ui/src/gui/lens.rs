@@ -471,7 +471,11 @@ fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -
             }
         };
     }
-    if row.kind == RowKind::Needs {
+    // Enterprise C1: a linked session row has its link on line 2 (`stage::links::line`).
+    let linked = matches!(row.kind, RowKind::Session | RowKind::Member)
+        && row.lines == 2
+        && !row.sub.is_empty();
+    if row.kind == RowKind::Needs || linked {
         let c_needs = cls("lnr");
         return rsx! {
             div {
