@@ -608,7 +608,8 @@ fn help_profile_and_dialogs_open_and_are_drawn() {
                     for w in ["GO", "Alt+G", "help"] {
                         assert!(all.contains(w), "{w:?} not in help: {all}");
                     }
-                    assert!(!v.notes.is_empty() && !v.search);
+                    // The §13.3 notes are on the "What can I do" tab (r4, 383).
+                    assert!(v.notes.is_empty() && !v.search);
                 }
                 (Layer::Profile, Some(LayerVm::Profile(p))) => {
                     assert_eq!(p.rows[0].label, "All profiles");

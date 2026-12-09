@@ -1359,7 +1359,8 @@ keys draw today (K9).
 ### 13.3 Help text
 
 Help states: Option chords follow the QWERTY position on macOS; only the
-left `Alt` makes a chord with AltGr layouts; how to rebind.
+left `Alt` makes a chord with AltGr layouts; how to rebind. (r4: these notes are on the "What can I do" tab of help, under "About
+the keys"; the key page keeps only the keys.)
 
 ### 13.4 `keys.go_modifier`
 

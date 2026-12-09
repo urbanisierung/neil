@@ -142,6 +142,14 @@ pub(crate) fn CapabilitiesOverlay(v: CapView, onaction: EventHandler<Action>) ->
                     }
                     if let Some(e) = empty { div { class: "setup-note hub-empty", "{e}" } }
                 }
+                if !v.notes.is_empty() {
+                    div { class: "cap-notes", role: "note", aria_label: "about the keys",
+                        div { class: "setup-label cap-group", "About the keys" }
+                        for (i, n) in v.notes.iter().enumerate() {
+                            div { class: "help-note", key: "{i}", "{n}" }
+                        }
+                    }
+                }
                 div { class: "setup-foot",
                     super::widgets::Hints { hints: v.hints.clone(), show: vec![true; v.hints.len()] }
                 }

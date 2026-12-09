@@ -568,6 +568,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .cap-card { width: 1040px; }
 .cap-filter { flex: none; }
 .cap-group { padding: var(--cv-s2) var(--cv-s2) 0; }
+.cap-notes { flex: none; display: flex; flex-direction: column; gap: 2px; padding: var(--cv-s2) var(--cv-s4) var(--cv-s3); border-top: 1px solid var(--cv-border); }
 .cap-status { min-width: 150px; justify-content: flex-start; }
 .cap-light { font-family: var(--cv-mono); }
 .cap-meta { padding-left: 202px; }

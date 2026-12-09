@@ -10,9 +10,8 @@
 //! Readings:
 //! - **Help is the Stage keymap.** Its sections are the menu map (GO, PANES, NEIL, from
 //!   the registry), then the keys of what is under the layer ("Here": the scope of the
-//!   pane in focus, or of the clear stage), and under them the notes of §13.3
-//!   (`HELP_NOTES`). It
-//!   reuses the classic help overlay (`help::HelpView`); its search field is not used.
+//!   pane in focus, or of the clear stage). The notes of §13.3 (`HELP_NOTES`) are on the
+//!   "What can I do" tab (r4, 383: the key page was too dense). It reuses the classic help overlay (`help::HelpView`); its search field is not used.
 //! - **A dialog names what `Ctrl+Enter` would do.** `ready` is the words of the start
 //!   when the draft names something to act on, else `None` and `missing` says what to
 //!   type. Nothing here starts anything (T1 stays in [`super::commit::dialog_key`]).
@@ -134,9 +133,8 @@ pub fn help(st: &UiState, ctx: &ReduceCtx, height: f32) -> HelpView {
     hints.push(hint(",", "find anything"));
     hints.push(hint("Esc", "close"));
     v.hints = hints;
-    v.notes = (super::keys::HELP_NOTES.iter())
-        .map(|n| n.text.to_string())
-        .collect();
+    // The notes of §13.3 are on the "What can I do" tab (383: the key page was too dense).
+    v.notes = vec![];
     v
 }
 

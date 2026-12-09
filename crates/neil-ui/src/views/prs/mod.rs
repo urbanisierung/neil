@@ -1089,6 +1089,40 @@ pub fn detail(ui: &UiState) -> Vec<String> {
     lines(ui).iter().map(DetailLine::plain).collect()
 }
 
+/// The conditions of `neil_runner::ready::not_ready`, in words, with the reason texts
+/// that say each is not met.
+const READY_WHEN: [(&str, &[&str]); 6] = [
+    ("open and not a draft", &["not open", "draft"]),
+    (
+        "no merge conflicts",
+        &["merge conflicts", "mergeability unknown"],
+    ),
+    ("up to date with its base", &["behind base"]),
+    (
+        "required checks pass",
+        &["check(s) failing", "check(s) pending"],
+    ),
+    ("no changes requested", &["changes requested"]),
+    ("conversations resolved", &["unresolved conversation"]),
+];
+
+/// The reasons a watched PR is not ready, as one line: `behind base · 1 required check
+/// pending` (the plural made right, no `(s)`).
+fn why_not(reasons: &[String]) -> String {
+    let plural = |r: &str| -> String {
+        let n: Option<u64> = r.split_whitespace().next().and_then(|w| w.parse().ok());
+        match n {
+            Some(1) => r.replace("(s)", ""),
+            _ => r.replace("(s)", "s"),
+        }
+    };
+    reasons
+        .iter()
+        .map(|r| plural(r))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
 pub fn lines(ui: &UiState) -> Vec<DetailLine> {
     let d = &ui.hub.data.prs;
     let Some((repo, n)) = selected_pr(ui) else {
@@ -1126,13 +1160,12 @@ pub fn lines(ui: &UiState) -> Vec<DetailLine> {
             DetailLine::new(LineStyle::Meta, format!("{repo} #{n}")),
             DetailLine::field("Author", w.author.clone()),
             DetailLine::field("Whose", if w.mine { "mine" } else { "someone else's" }),
-            DetailLine::field("Ready", if w.ready { "yes" } else { "not ready" }),
         ];
-        v.extend(
-            w.reasons
-                .iter()
-                .map(|r| DetailLine::field("Reason", r.clone())),
-        );
+        // One row: ready, or why not (282: two `Reason` rows).
+        v.push(match w.reasons.is_empty() {
+            true => DetailLine::field("Ready", "yes"),
+            false => DetailLine::field("Why not ready", why_not(&w.reasons)),
+        });
         if !w.head_sha.is_empty() {
             v.push(DetailLine::field("Head", sha7(&w.head_sha)));
         }
@@ -1148,6 +1181,17 @@ pub fn lines(ui: &UiState) -> Vec<DetailLine> {
             ));
         } else {
             v.push(DetailLine::field("Policy", "approve off · auto-merge off"));
+        }
+        // What "ready to approve" checks, each met or not (`neil_runner::ready`): the
+        // watch list reads these facts only, so this is all Neil knows of the PR.
+        v.push(DetailLine::new(LineStyle::Meta, "Ready to approve when:"));
+        for (cond, blocks) in READY_WHEN {
+            let open = w
+                .reasons
+                .iter()
+                .any(|r| blocks.iter().any(|b| r.contains(b)));
+            let mark = if open { "○" } else { "✓" };
+            v.push(DetailLine::field(mark, cond.to_string()));
         }
         return v;
     }
@@ -1171,14 +1215,15 @@ pub fn inspector(ui: &UiState) -> Vec<(String, String)> {
     if let Some(w) = d.watched.iter().find(|p| p.repo == repo && p.number == n)
         && !d.neil.iter().any(|p| p.repo == repo && p.number == n)
     {
-        let mut v = vec![
-            (
-                "whose".into(),
-                if w.mine { "mine" } else { "others" }.into(),
-            ),
-            ("ready".into(), if w.ready { "yes" } else { "no" }.into()),
-        ];
-        v.extend(w.reasons.iter().map(|r| ("reason".into(), r.clone())));
+        let mut v = vec![(
+            "whose".into(),
+            if w.mine { "mine" } else { "others" }.into(),
+        )];
+        // Ready, or why not: one fact, as the detail has it.
+        v.push(match w.reasons.is_empty() {
+            true => ("ready".into(), if w.ready { "yes" } else { "no" }.into()),
+            false => ("why not ready".into(), why_not(&w.reasons)),
+        });
         return v;
     }
     match d.neil.iter().find(|p| p.repo == repo && p.number == n) {
@@ -1253,4 +1298,46 @@ pub fn badge(ui: &UiState) -> Option<String> {
 /// Extra palette entries of this view (listed in every view).
 pub fn palette(_ui: &UiState) -> Vec<(String, Action)> {
     vec![]
+}
+
+#[cfg(test)]
+mod r4_tests {
+    use super::*;
+
+    /// 282: one "why not ready" line, the plural made right.
+    #[test]
+    fn why_not_ready_is_one_line() {
+        let r = |v: &[&str]| why_not(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            r(&["behind base", "1 required check(s) pending"]),
+            "behind base · 1 required check pending"
+        );
+        assert_eq!(
+            r(&["3 required check(s) failing"]),
+            "3 required checks failing"
+        );
+    }
+
+    /// Every reason `neil_runner::ready` gives marks one condition of the checklist.
+    #[test]
+    fn each_reason_marks_a_condition() {
+        use neil_runner::ready::NotReady::*;
+        for n in [
+            NotOpen,
+            Draft,
+            Conflicts,
+            MergeUnknown,
+            Behind,
+            ChecksFailing(2),
+            ChecksPending(1),
+            ChangesRequested,
+            Unresolved(3),
+        ] {
+            let l = n.label();
+            let hits = (READY_WHEN.iter())
+                .filter(|(_, b)| b.iter().any(|b| l.contains(b)))
+                .count();
+            assert_eq!(hits, 1, "{l}");
+        }
+    }
 }

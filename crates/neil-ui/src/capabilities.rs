@@ -304,6 +304,9 @@ pub struct CapView {
     pub marker: Option<String>,
     pub empty: Option<String>,
     pub hints: Vec<Hint>,
+    /// Notes on the keys (stage-spec §13.3: macOS Option, AltGr, `[[bind]]`, …): here, not
+    /// under the key table, which they made too dense (383).
+    pub notes: Vec<String>,
 }
 
 pub fn view(ui: &CapUi) -> CapView {
@@ -364,5 +367,19 @@ pub fn view(ui: &CapUi) -> CapView {
             .then(|| format!("Nothing matches '{}'", ui.filter.as_str().trim())),
         groups,
         hints,
+        notes: (crate::stage::keys::HELP_NOTES.iter())
+            .map(|n| n.text.to_string())
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod r4_tests {
+    /// 383: the notes on the keys are on this tab, not under the key table.
+    #[test]
+    fn the_key_notes_are_here() {
+        let v = super::view(&super::CapUi::default());
+        assert_eq!(v.notes.len(), crate::stage::keys::HELP_NOTES.len());
+        assert!(v.notes.iter().any(|n| n.contains("[[bind]]")));
     }
 }

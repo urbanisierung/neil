@@ -88,9 +88,16 @@ pub(crate) fn ChartView(
         l.hover
             .get(active.unwrap_or(l.hover.len().saturating_sub(1)))
             .map(|c| {
+                // With a legend the names are already in the head: the readout gives the
+                // values in legend order (282: "12-08 · opene" was cut).
+                let named = l.legend.len() <= 1;
                 let mut s = c.label.clone();
                 for (n, v, _) in &c.values {
-                    s.push_str(&format!(" · {n} {v}"));
+                    s.push_str(&if named {
+                        format!(" · {n} {v}")
+                    } else {
+                        format!(" · {v}")
+                    });
                 }
                 s
             })
