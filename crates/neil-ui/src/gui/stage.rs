@@ -35,6 +35,9 @@ fn action_of(t: &LineTarget) -> Option<Action> {
         LineTarget::Profiles => Action::ProfilePicker,
         LineTarget::Filter => Action::Filter,
         LineTarget::Ledger => Action::GoView(ViewId::Ledger),
+        LineTarget::Setup => Action::OpenSetup(None),
+        LineTarget::Integrations => Action::OpenIntegrations(None),
+        LineTarget::Settings => Action::GoView(ViewId::Settings),
         LineTarget::Item(k) => match k.kind {
             ItemKind::Ask | ItemKind::Stuck => Action::Select(k.id.parse().ok()?),
             ItemKind::Pr => Action::GoView(ViewId::Prs),
@@ -276,6 +279,9 @@ pub(super) fn notice_el(n: NoticeVm, onchip: EventHandler<KeyChord>) -> Element 
 pub fn ActionRow(row: RowVm, onchip: EventHandler<KeyChord>) -> Element {
     rsx! {
         div { class: "stage-acts", role: "toolbar", aria_label: "actions",
+            if let Some(q) = row.quiet {
+                span { class: "stage-dim", "{q}" }
+            }
             for c in row.chips.iter().filter(|c| c.role == ChipRole::Act) {
                 {chip_el(c, onchip)}
             }

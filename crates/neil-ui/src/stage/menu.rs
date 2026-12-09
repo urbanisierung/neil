@@ -578,7 +578,9 @@ fn run(
     } else if is(&act::PROFILE) {
         open_profile(st);
     } else if is(&act::WHAT_CAN_I_DO) {
-        st.stage_vm.layer = Some(Layer::Help);
+        // The capabilities overlay (modal, its own keys; r4 decision 2): what Neil can do,
+        // not the key table (`?` has that).
+        return vec![Cmd::OpenCapabilities];
     } else if is(&act::NOTIFY_MUTE) {
         // The classic `notify_mute`: until restart; the Line shows the chip while on.
         let m = !st.notify_muted;
@@ -589,7 +591,19 @@ fn run(
         } else {
             "Desktop notifications on"
         }));
-    } else if let Some(cmd) = screen_cmd(a) {
+    } else if let Some(out) = session_cmd(st, a, ctx) {
+        // B42 (r4): a screen or act of the session in focus (memory, Slack thread, files).
+        return out;
+    } else if is(&act::PERF) {
+        let on = !crate::perf::enabled();
+        crate::perf::set_enabled(on);
+        st.perf = None;
+        st.toast = Some(crate::Toast::ok(if on {
+            "Performance overlay on"
+        } else {
+            "Performance overlay off"
+        }));
+    } else if let Some(cmd) = screen_cmd(st, a) {
         // B42: a screen of the app (setup, integrations, charts…): the app opens it.
         return vec![cmd];
     } else if is(&act::ANSWER_HERE_ONLY) {
@@ -612,9 +626,55 @@ fn run(
     vec![]
 }
 
+/// The session of the pane in focus, if it is one.
+fn focused_session(st: &UiState) -> Option<neil_core::SessionId> {
+    match &st.stage_vm.pane()?.object {
+        ObjectRef::Session(id) => Some(id.clone()),
+        _ => None,
+    }
+}
+
+/// A by-name act on the session in focus (B42, r4). With no session in focus it says so.
+fn session_cmd(st: &mut UiState, a: &StageAction, ctx: &ReduceCtx) -> Option<Vec<Cmd>> {
+    let name = a.name;
+    if !matches!(
+        name,
+        "memory" | "slack_thread" | "attach_files" | "attach_clipboard"
+    ) {
+        return None;
+    }
+    let id = focused_session(st);
+    Some(match (name, id) {
+        // A Slack thread can start from nothing: the form is empty then.
+        ("slack_thread", id) => {
+            let v = id.as_ref().and_then(|id| (ctx.view)(id));
+            vec![Cmd::OpenSlackThread(crate::actions::slack_prefill(
+                v.as_ref(),
+            ))]
+        }
+        ("memory", Some(id)) => vec![Cmd::OpenMemory(id)],
+        ("attach_files", Some(id)) => vec![Cmd::Attach(id, false)],
+        ("attach_clipboard", Some(id)) => vec![Cmd::Attach(id, true)],
+        _ => {
+            st.toast = Some(crate::Toast::warn(
+                "Open a session first: this acts on the session in focus",
+            ));
+            vec![]
+        }
+    })
+}
+
 /// The command of a by-name screen (B42): the same command the classic key gave.
-fn screen_cmd(a: &StageAction) -> Option<Cmd> {
+fn screen_cmd(st: &UiState, a: &StageAction) -> Option<Cmd> {
     Some(match a.name {
+        "organize" => Cmd::OpenOrganize,
+        "feedback" => Cmd::OpenFeedback,
+        "agent_guide" => Cmd::CopyText(crate::configure::AGENT_GUIDE.to_string()),
+        "claude_home" => Cmd::OpenClaude {
+            link: crate::model::ClaudeLink::home(),
+            profile: crate::profiles::active_label(st),
+            by: st.profile.clone(),
+        },
         "setup" => Cmd::OpenSetup(None),
         "integrations" => Cmd::OpenIntegrations(None),
         "charts" => Cmd::OpenCharts,

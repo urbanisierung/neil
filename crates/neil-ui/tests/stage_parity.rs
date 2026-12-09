@@ -189,6 +189,16 @@ const ROUTES: &[Route] = &[
     S("CheckConfig", Home, "", M("check the config")),
     S("ShowPaths", Home, "", M("show Neil's paths")),
     S("open_charts", Home, "", M("charts")),
+    // B42 (r4): the rest of the screens a person would look for, by name.
+    S("open_organize", Home, "", M("organize sessions")),
+    S("open_slack_thread", Hosted, "", M("slack thread")),
+    S("send_feedback", Home, "", M("send feedback")),
+    S("perf_overlay", Home, "", M("performance overlay")),
+    S("copy_agent_config_guide", Home, "", M("copy the agent config guide")),
+    S("open_claude_home", Home, "", M("open claude.ai")),
+    S("open_memory", Hosted, "", M("memory of this session")),
+    S("AttachFiles", Hosted, "", M("attach files")),
+    S("AttachClipboard", Hosted, "", M("attach the clipboard image")),
     S("updates", Home, "", K("alt+f")),                            // updates are in the feed
     S("artifacts", Home, "", M("artifacts")),
     W("copy_match", Hosted, &act::COPY),
@@ -355,10 +365,6 @@ const GAPS: &[(&str, &str)] = &[
         "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
     ),
     (
-        "open_memory",
-        "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
-    ),
-    (
         "diary.topic",
         "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
     ),
@@ -419,40 +425,8 @@ const GAPS: &[(&str, &str)] = &[
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
     (
-        "AttachFiles",
-        "Attaching files to the next message needs the classic composer; the Stage reply field is text only.",
-    ),
-    (
-        "AttachClipboard",
-        "Attaching the clipboard image needs the classic composer; the Stage reply field is text only.",
-    ),
-    (
-        "open_claude_home",
-        "Opening the claude.ai home page has no object in Stage; a session opens its own page (`Alt+Enter`).",
-    ),
-    (
         "slash_picker",
         "The picker of Claude's slash commands is a classic overlay; Stage sends a typed line in the reply field.",
-    ),
-    (
-        "perf_overlay",
-        "The performance overlay is drawn by the classic window only.",
-    ),
-    (
-        "open_slack_thread",
-        "The Slack thread form is a screen of the classic layout.",
-    ),
-    (
-        "open_organize",
-        "The organize overlay is a screen of the classic layout.",
-    ),
-    (
-        "copy_agent_config_guide",
-        "Copying the agent guide has no key or name in Stage.",
-    ),
-    (
-        "send_feedback",
-        "The feedback form is a screen of the classic layout.",
     ),
     (
         "AnuComposeOpen",
@@ -994,7 +968,7 @@ fn no_action_is_classic_only_without_a_listed_reason() {
 
 /// The number of listed gaps: 66 at the end of PLAN task 16.1, 59 after improve r3 (B42:
 /// setup, integrations, charts, cloud guide, config file, check config, paths by name).
-const MAX_GAPS: usize = 59;
+const MAX_GAPS: usize = 50;
 
 /// Plumbing is no command: nothing binds it, it has no config name and the palette does not
 /// offer it.

@@ -13,6 +13,7 @@
 //! | `cloud` | the session's `session.cloud_status` and `session.cloud_activity` events (written by the cloud sources): state changes and the commit count |
 //! | `github` | the session's `pr.*` events (the PR tracker's diff of two snapshots): found, push, checks, review, comments, merge; a push takes its subject from the loaded commit list |
 //! | `neil` | `session.discovered` / `session.spawned` (first seen), `session.archived` / `session.unarchived`, the last good cloud check when it saw no change, and the hand-off (§7.4) |
+//! | `neil` (terminal, r4) | what Neil read on a session's own terminal: `vt.decision` (it asked), `user.answered` (answered, and from where), `vt.context_high` (context used), `vt.stall` (output stopped). No text of the question or the answer (below). 313: a local session's peek had one line. |
 //!
 //! Readings (the spec names the block; these are the rules on today's data):
 //! - **A session with no claude.ai link** (§7.6) has no `cloud` row: the cloud never saw
@@ -288,6 +289,28 @@ pub fn rows(src: &ActivitySrc) -> Vec<ActivityRow> {
                     push(Github, t);
                 }
             }
+            "vt.decision" => push(Neil, "asked a question in its terminal".into()),
+            "user.answered" => {
+                // Where from, as one short word; never the answer.
+                let via: String = (e.data["via"].as_str().unwrap_or_default().chars())
+                    .filter(char::is_ascii_alphabetic)
+                    .take(12)
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                push(
+                    Neil,
+                    match via.is_empty() {
+                        true => "answered".into(),
+                        false => format!("answered from {via}"),
+                    },
+                );
+            }
+            "vt.context_high" => {
+                if let Some(p) = e.data["pct"].as_u64().filter(|p| *p <= 100) {
+                    push(Neil, format!("context {p} % used"));
+                }
+            }
+            "vt.stall" => push(Neil, "output stopped".into()),
             _ => {}
         }
     }

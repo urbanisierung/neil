@@ -190,6 +190,17 @@ fn narrow(all: impl IntoIterator<Item = String>, by: &str) -> Vec<String> {
         .collect()
 }
 
+/// What `Ctrl+Enter` does in a dialog: the word of its hint and of the action row's chip
+/// (385: the dialog said "start", the row "send").
+pub fn verb_of(d: Dialog) -> &'static str {
+    match d {
+        Dialog::NewSession => "start",
+        Dialog::ResumeSession => "resume",
+        Dialog::RunWorkflow => "run",
+        Dialog::EditConfig => "send",
+    }
+}
+
 /// An open dialog.
 pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
     let edit = (st.stage_vm.drafts.iter())
@@ -225,7 +236,7 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
                     format!("starts a session in {}{place}", f.repo)
                 }),
                 missing,
-                "start",
+                verb_of(d),
             )
         }
         Dialog::ResumeSession => {
@@ -251,7 +262,7 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
                 narrow(st.resumable.iter().map(|(_, t)| t.clone()), &by),
                 ready,
                 missing,
-                "resume",
+                verb_of(d),
             )
         }
         Dialog::RunWorkflow => {
@@ -271,7 +282,7 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
                 narrow(st.workflows.iter().cloned(), &by),
                 ready,
                 missing,
-                "run",
+                verb_of(d),
             )
         }
         Dialog::EditConfig => (
@@ -281,7 +292,7 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
             vec![],
             Some("opens the config session".to_string()),
             None,
-            "send",
+            verb_of(d),
         ),
     };
     DialogVm {

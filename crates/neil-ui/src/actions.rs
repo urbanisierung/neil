@@ -226,7 +226,7 @@ fn selected_view(st: &mut UiState, ctx: &ReduceCtx) -> Option<SessionView> {
 
 /// The Slack dialog's start text from the selected session (nothing private: the title and
 /// PR numbers only, never a local path). Empty without a session.
-fn slack_prefill(v: Option<&SessionView>) -> crate::slack_thread::Prefill {
+pub(crate) fn slack_prefill(v: Option<&SessionView>) -> crate::slack_thread::Prefill {
     let Some(v) = v else {
         return Default::default();
     };

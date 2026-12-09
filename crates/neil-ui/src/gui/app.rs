@@ -1125,6 +1125,26 @@ fn Main() -> Element {
             let mut told_seen = (false, false);
             // Bus events the stage's Neil items are made of, since the last pass.
             let mut told_ev: Vec<(String, String)> = vec![];
+            // B31: what was published before this subscribe (or lost to a lag) is read back
+            // from the bus; `Told::with_event` takes a repeat as nothing new.
+            let told_of = |e: &neil_core::event::Event| {
+                let field = if e.kind == TOLD_KINDS[0] {
+                    "reason"
+                } else {
+                    "version"
+                };
+                (
+                    e.kind.clone(),
+                    e.data[field].as_str().unwrap_or_default().to_string(),
+                )
+            };
+            let bus = h.bus.clone();
+            let told_back = move |out: &mut Vec<(String, String)>| {
+                (bus.retained().iter())
+                    .filter(|e| TOLD_KINDS.contains(&e.kind.as_str()))
+                    .for_each(|e| out.push(told_of(e)));
+            };
+            told_back(&mut told_ev);
             // Hub views: load each once, then reload one when the app says its data changed;
             // remember the view on screen.
             let mut views_rx = super::hub().map(|x| x.changed.subscribe());
@@ -2405,12 +2425,14 @@ fn Main() -> Element {
                             woke = r.is_ok()
                                 || matches!(r, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)));
                             // App-level news for the stage's Neil items (improve 11.3).
-                            if let Ok(e) = r
-                                && TOLD_KINDS.contains(&e.kind.as_str())
-                            {
-                                let field = if e.kind == TOLD_KINDS[0] { "reason" } else { "version" };
-                                let v = e.data[field].as_str().unwrap_or_default().to_string();
-                                told_ev.push((e.kind.clone(), v));
+                            match r {
+                                Ok(e) if TOLD_KINDS.contains(&e.kind.as_str()) => {
+                                    told_ev.push(told_of(&e));
+                                }
+                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                                    told_back(&mut told_ev);
+                                }
+                                _ => {}
                             }
                             None
                         }

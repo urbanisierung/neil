@@ -816,7 +816,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-key b { padding: 1px 6px; border: 1px solid var(--cv-ctl); border-radius: 4px; background: var(--cv-st-raised); font-weight: 600; }
 .stage-key.primary b { background: var(--cv-acc); border-color: var(--cv-acc); color: var(--cv-accfg); }
 .stage-key.dim { color: var(--cv-faint); }
-.stage-pbody.clear .stage-main { max-width: 720px; }
+/* C6 (r4): the clear, filtered, stale and setup states are a centred card, not a strip on the left (304, 310, 352). */
+.stage-pbody.clear { align-items: flex-start; }
+.stage-pbody.clear .stage-main { flex: 0 1 760px; max-width: 760px; margin: 56px auto 0; padding: 20px 24px; border: 1px solid var(--cv-bd); border-radius: 8px; background: var(--cv-bg-panel); overflow: hidden; max-height: calc(100% - 80px); }
 /* watched pane (stage-spec §7.1, §7.2; mockups round8 40, 41, 52, 53): two main columns, block heads with the age of their sources, Activity rows of 24 px, the away card */
 .stage-side.w { box-sizing: border-box; }
 .stage-mcols { flex: 1; min-height: 0; display: flex; flex-direction: row; gap: 12px; }

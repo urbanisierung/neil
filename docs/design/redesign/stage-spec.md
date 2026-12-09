@@ -329,7 +329,7 @@ Neil ▾ Triage | 75 waiting · oldest ≥ 2d  ■ 40 asks (10 here)  □ 23 stu
 | fleet | moving, review, quiet with their marks | Sessions lens |
 | profiles | `Work 61 · Personal 14`, from 1600 wide, only with more than one profile | profile list |
 | source age | `cloud {age}` whenever one session is watched. Older than 3 polls: chip `stale: cloud 6m` in warn style. `stale: github 4m` likewise. | — |
-| chips, only when true | `settings: unsaved` · `notifications: muted` (until restart) · `profile filter: Work · 14 hidden` · `filter: here · 48 away hidden` · `filter: …` (a lens filter) | the filter |
+| chips, only when true | one of `config: safe mode` · `config: 2 problems` · `setup: 3 open` · `integrations: 1 needs you` · `settings: restart to apply` · `settings: file changed` · `settings: unsaved` (the most urgent; r4: the classic tab badge in words) · `notifications: muted` (until restart) · `profile filter: Work · 14 hidden` · `filter: here · 48 away hidden` · `filter: …` (a lens filter) | the filter; `setup: …` the setup checklist, `integrations: …` the hub, `config:`/`settings:` the Settings lens (also by name: `setup`, `integrations`, `Ctrl+,`) |
 | next | each entry: kind tag · title · repo · `cloud` when watched · wait; then `+n`. One entry at mid, two at wide. | puts that item on the stage |
 | usage | `5h 62% · 7d 31%` (warn from 75, red from 90) | Ledger lens |
 
@@ -1039,10 +1039,15 @@ the field empty the panel shows a map.
   nothing (user decision, keeps test `a_layer_takes_the_keyboard_and_esc_closes_it`).
 - Commands without a chord are found by name: "resume session…", "run
   workflow…", "edit config with Claude…", "profile…", "notices",
-  "artifacts", "allow rules", "what can I do", "only what I can answer
+  "artifacts", "allow rules", "what can I do" (the capabilities overlay;
+  `?` is the key table), "only what I can answer
   here", and the app's own screens (B42): "setup", "integrations",
   "charts", "try cloud discovery", "open the config file", "check the
-  config", "show Neil's paths" (each a modal overlay with its own keys, or a
+  config", "show Neil's paths", "organize sessions", "slack thread", "send
+  feedback", "performance overlay", "copy the agent config guide", "open
+  claude.ai", and on the session in focus "memory of this session", "attach
+  files", "attach the clipboard image" (staged for the next message typed
+  in its terminal) (each a modal overlay with its own keys, a copy, or a
   read; `Esc` closes it). A result
   row shows the command's own key when it has one.
 - By name, an act with an outside effect opens its dialog or its confirm.

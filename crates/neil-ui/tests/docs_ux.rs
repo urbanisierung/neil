@@ -1,99 +1,62 @@
-//! `docs/UX.md` lists the keys of each view ("Keys per view"). Every chord listed there must
-//! be a built-in binding that works only in that view, and every built-in view-scoped chord
-//! must be listed. `DUMP_UX_KEYS=1 cargo test -p neil-ui --test docs_ux -- --nocapture`
-//! prints the tables from the live registry.
-use neil_ui::registry::{SPECS, Scope, ViewId};
+//! `docs/UX.md` lists the keys of each Stage object and lens ("Keys per view"). Every chord
+//! listed there must be bound in the Stage key table (`neil_ui::stage::keys`, the golden
+//! `tests/golden/stage_keys.txt`), so the doc names no key that does nothing.
+use neil_ui::{
+    KeyChord,
+    stage::keys::{Scope, chord_text},
+};
 use std::collections::BTreeSet;
 
-const VIEWS: [ViewId; 6] = [
-    ViewId::Sessions,
-    ViewId::Prs,
-    ViewId::Feed,
-    ViewId::Ledger,
-    ViewId::Diary,
-    ViewId::Settings,
-];
-
-/// (chord, label) of the built-in chords that work only in `v`.
-fn live(v: ViewId) -> Vec<(String, String)> {
-    let mut out = vec![];
-    for s in SPECS {
-        if s.scope == Scope::View(v) {
-            for c in s.default_chords {
-                let c = if *c == " " { "space" } else { c };
-                out.push((c.to_string(), s.label.to_string()));
-            }
-        }
-    }
-    out.sort();
-    out
-}
-
-/// The chords listed under `### <View label>` of the "Keys per view" section.
-fn documented(md: &str, v: ViewId) -> BTreeSet<String> {
+/// The chords in backticks in the tables and notes of the "Keys per view" section, as the
+/// key table writes them (`shift+down`). Words that are not a chord (`Shift` of
+/// `Shift`+click) are left out.
+fn documented(md: &str) -> BTreeSet<String> {
     let start = md
         .find("## Keys per view")
         .expect("section `## Keys per view`");
     let section = &md[start..];
     let end = section[3..].find("\n## ").map_or(section.len(), |i| i + 3);
     let section = &section[..end];
-    let head = format!("### {}", v.label());
-    let Some(at) = section.find(&head) else {
-        return BTreeSet::new();
-    };
-    let body = &section[at + head.len()..];
-    let body = &body[..body.find("\n### ").unwrap_or(body.len())];
-    body.lines()
-        .filter(|l| l.starts_with("| `"))
-        .filter_map(|l| {
-            let cell = l.trim_start_matches('|').split('|').next()?.trim();
-            // a cell may list several chords: `a` `b`
-            Some(
-                cell.split('`')
-                    .skip(1)
-                    .step_by(2)
-                    .map(str::to_lowercase)
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .flatten()
+    let mut out = BTreeSet::new();
+    for l in section.lines().filter(|l| l.starts_with('|')) {
+        for w in l.split('`').skip(1).step_by(2) {
+            let w = w.to_lowercase();
+            let w = w.replace("pgup", "pageup").replace("pgdn", "pagedown");
+            let w = if w == "space" { " ".to_string() } else { w };
+            if w == "shift" || w == "ctrl" || w == "alt" {
+                continue;
+            }
+            let c: KeyChord = w
+                .parse()
+                .unwrap_or_else(|_| panic!("docs/UX.md Keys per view: `{w}` is no chord"));
+            out.insert(chord_text(&c));
+        }
+    }
+    out
+}
+
+/// Every chord bound in some scope of the Stage, to an action (not only held back).
+fn bound() -> BTreeSet<String> {
+    Scope::all()
+        .into_iter()
+        .flat_map(|s| s.bindings().iter())
+        .filter(|b| b.action.is_some())
+        .map(|b| chord_text(&b.chord))
         .collect()
 }
 
 #[test]
-fn dump() {
-    if std::env::var_os("DUMP_UX_KEYS").is_none() {
-        return;
-    }
-    for v in VIEWS {
-        println!("### {}\n\n| Key | Action |\n|---|---|", v.label());
-        for (c, l) in live(v) {
-            println!("| `{c}` | {l} |");
-        }
-        println!();
-    }
-}
-
-#[test]
-fn every_view_chord_in_the_docs_is_a_live_binding_and_none_is_missing() {
+fn every_chord_in_keys_per_view_is_a_stage_binding() {
     let md =
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/UX.md")).unwrap();
-    for v in VIEWS {
-        let docs = documented(&md, v);
-        let live: BTreeSet<String> = live(v).into_iter().map(|(c, _)| c.to_lowercase()).collect();
-        let missing_in_registry: Vec<_> = docs.difference(&live).collect();
-        let missing_in_docs: Vec<_> = live.difference(&docs).collect();
-        assert!(
-            missing_in_registry.is_empty(),
-            "{}: chords in docs/UX.md that are not built-in view keys: {missing_in_registry:?}",
-            v.label()
-        );
-        assert!(
-            missing_in_docs.is_empty(),
-            "{}: built-in view keys missing from docs/UX.md: {missing_in_docs:?}",
-            v.label()
-        );
-    }
+    let docs = documented(&md);
+    assert!(docs.len() > 30, "the section lists the keys: {docs:?}");
+    let live = bound();
+    let unknown: Vec<_> = docs.difference(&live).collect();
+    assert!(
+        unknown.is_empty(),
+        "chords in docs/UX.md Keys per view that the Stage does not bind: {unknown:?}"
+    );
 }
 
 fn ux_path() -> std::path::PathBuf {

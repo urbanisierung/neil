@@ -617,9 +617,12 @@ fn setup_steps_that_are_integrations_open_their_card() {
 
 #[test]
 fn top_bar_pill_only_when_something_needs_you() {
-    // The pill became the Settings tab's `!` badge (plan 3 §3.1).
+    // The pill became the Settings badge, a Line chip in words (r4 decision 1).
     let badge = |st: &UiState| neil_ui::views::badge(st, neil_ui::registry::ViewId::Settings);
-    assert_eq!(badge(&with_hub(3, false)).as_deref(), Some("!"));
+    assert_eq!(
+        badge(&with_hub(3, false)).as_deref(),
+        Some("integrations: 3 need you")
+    );
     assert!(badge(&with_hub(0, false)).is_none());
     assert!(badge(&with_hub(3, true)).is_none());
     assert!(badge(&UiState::default()).is_none());

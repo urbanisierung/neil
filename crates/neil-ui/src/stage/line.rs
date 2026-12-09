@@ -85,6 +85,12 @@ pub enum LineTarget {
     Ledger,
     /// Put that item on the stage.
     Item(ItemKey),
+    /// The setup checklist.
+    Setup,
+    /// The integrations hub.
+    Integrations,
+    /// The Settings lens.
+    Settings,
 }
 
 /// A poll of a source takes this long (stage-spec §7.1).
@@ -620,8 +626,16 @@ fn chips(st: &UiState, q: &Queue, now: i64) -> (Option<String>, Vec<Chip>) {
             chip(format!("stale: {name} failed"), Tone::Hot, None);
         }
     }
-    if crate::views::settings::changes(st) > 0 {
-        chip("settings: unsaved".into(), Tone::Warn, None);
+    // Setup, an integration or the config needs the person (the classic tab badge, in
+    // words; r4 decision 1): a click opens what needs it.
+    if let Some((text, leads)) = crate::views::settings::attention(st) {
+        use crate::views::settings::Leads;
+        let target = match leads {
+            Leads::Setup => LineTarget::Setup,
+            Leads::Integrations => LineTarget::Integrations,
+            Leads::Settings => LineTarget::Settings,
+        };
+        chip(text, Tone::Warn, Some(target));
     }
     // Toasts are off until restart: said where status is, as long as it is true.
     if st.notify_muted {

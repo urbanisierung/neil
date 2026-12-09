@@ -153,8 +153,10 @@ pub fn chord_text(c: &KeyChord) -> String {
 }
 
 /// The chord as the screen writes it (`Ctrl+Shift+Space`, `Alt+Enter`, `Shift+U`): the
-/// modifiers in the order of the spec, the key with a capital where it is a word.
+/// modifiers in the order of the spec, the key with a capital where it is a word. A plain
+/// letter stays as it is typed (`y`, not `Y`: a capital reads as `Shift+Y`, 383).
 pub fn key_words(c: &KeyChord) -> String {
+    let plain = !(c.ctrl || c.meta || c.shift || c.alt);
     let mods = [
         (c.ctrl, "Ctrl+"),
         (c.meta, "Super+"),
@@ -169,6 +171,7 @@ pub fn key_words(c: &KeyChord) -> String {
         "tab" => "Tab".to_string(),
         "pageup" => "PgUp".to_string(),
         "pagedown" => "PgDn".to_string(),
+        k if k.chars().count() == 1 && plain => k.to_string(),
         k if k.chars().count() == 1 => k.to_uppercase(),
         k => {
             let mut w = k.chars();
@@ -682,6 +685,28 @@ pub mod act {
     pub const CONFIG_FILE: A = a("config_file", "open the config file", V::Open, Harmless);
     pub const CHECK_CONFIG: A = a("check_config", "check the config", V::Refresh, Harmless);
     pub const SHOW_PATHS: A = a("show_paths", "show Neil's paths", V::Open, Harmless);
+    // B42 (r4): the rest of the app's screens a person would look for. Each opens a modal
+    // overlay with its own keys (`Esc` closes), or copies, or stages files for the next
+    // message typed in the terminal; none sends anything.
+    pub const ORGANIZE: A = a("organize", "organize sessions", V::Open, Harmless);
+    pub const SLACK_THREAD: A = a("slack_thread", "slack thread", V::Open, Harmless);
+    pub const FEEDBACK: A = a("feedback", "send feedback", V::Open, Harmless);
+    pub const PERF: A = a("perf", "performance overlay", V::Open, Harmless);
+    pub const AGENT_GUIDE: A = a(
+        "agent_guide",
+        "copy the agent config guide",
+        V::Copy,
+        Harmless,
+    );
+    pub const CLAUDE_HOME: A = a("claude_home", "open claude.ai", V::Open, Harmless);
+    pub const MEMORY: A = a("memory", "memory of this session", V::Open, Harmless);
+    pub const ATTACH_FILES: A = a("attach_files", "attach files", V::Attach, Harmless);
+    pub const ATTACH_CLIPBOARD: A = a(
+        "attach_clipboard",
+        "attach the clipboard image",
+        V::Attach,
+        Harmless,
+    );
 
     // the Allow rules lens: the two keys that write the user config, each through a
     // confirm that names the rule (§9.5, §10)
@@ -692,7 +717,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 16] = [
+pub const BY_NAME: [&StageAction; 25] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -709,6 +734,15 @@ pub const BY_NAME: [&StageAction; 16] = [
     &act::CONFIG_FILE,
     &act::CHECK_CONFIG,
     &act::SHOW_PATHS,
+    &act::ORGANIZE,
+    &act::SLACK_THREAD,
+    &act::FEEDBACK,
+    &act::PERF,
+    &act::AGENT_GUIDE,
+    &act::CLAUDE_HOME,
+    &act::MEMORY,
+    &act::ATTACH_FILES,
+    &act::ATTACH_CLIPBOARD,
 ];
 
 // --- The chord table ---
@@ -1604,6 +1638,16 @@ pub fn keymap_markdown() -> String {
 #[cfg(test)]
 mod keymap_doc_tests {
     use super::*;
+
+    /// A plain letter is drawn as typed; a capital would read as `Shift+Y` (383).
+    #[test]
+    fn a_plain_letter_cap_is_lowercase() {
+        let w = |s: &str| key_words(&s.parse().unwrap());
+        assert_eq!(w("y"), "y");
+        assert_eq!(w("shift+x"), "Shift+X");
+        assert_eq!(w("alt+t"), "Alt+T");
+        assert_eq!(w("enter"), "Enter");
+    }
 
     /// The table has a header and one row per bound chord, and each row names a chord
     /// and an action (no empty cell, no pipe inside a cell).

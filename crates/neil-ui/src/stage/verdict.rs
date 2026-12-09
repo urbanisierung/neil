@@ -53,6 +53,9 @@ pub enum Facts {
         sessions: usize,
         safe: usize,
         open_pr: usize,
+        /// A folded group: its sessions listed in Needs you, which the head counts too
+        /// (379: the head said 3, the peek 1).
+        needs: usize,
     },
     /// The head of Needs you.
     NeedsYou { asks: usize, stuck: usize },
@@ -136,10 +139,27 @@ pub fn verdict(f: &Facts) -> String {
             sessions,
             safe,
             open_pr,
+            needs: 0,
         } => {
             let head = format!(
                 "{}, {safe} safe to archive.",
                 n(*sessions as u64, "session", "sessions")
+            );
+            match open_pr {
+                0 => head,
+                1 => format!("{head} 1 has an open pull request."),
+                k => format!("{head} {k} have open pull requests."),
+            }
+        }
+        Facts::Set {
+            sessions,
+            safe,
+            open_pr,
+            needs,
+        } => {
+            let head = format!(
+                "{} · {needs} in Needs you. Of the {sessions} below, {safe} safe to archive.",
+                n((sessions + needs) as u64, "session", "sessions")
             );
             match open_pr {
                 0 => head,
@@ -308,12 +328,24 @@ mod tests {
             sessions: 9,
             safe: 8,
             open_pr,
+            needs: 0,
         };
         assert_eq!(
             verdict(&f(1)),
             "9 sessions, 8 safe to archive. 1 has an open pull request."
         );
         assert_eq!(verdict(&f(0)), "9 sessions, 8 safe to archive.");
+        // A folded group counts what is in Needs you, as its head does (379).
+        let g = Facts::Set {
+            sessions: 1,
+            safe: 0,
+            open_pr: 0,
+            needs: 2,
+        };
+        assert_eq!(
+            verdict(&g),
+            "3 sessions · 2 in Needs you. Of the 1 below, 0 safe to archive."
+        );
         assert!(verdict(&f(3)).ends_with("3 have open pull requests."));
     }
 

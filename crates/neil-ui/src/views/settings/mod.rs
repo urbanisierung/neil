@@ -2117,33 +2117,64 @@ pub fn footer(ui: &UiState, km: &Keymap) -> Vec<Hint> {
     super::footer_with(km, h)
 }
 
-/// `!`: something needs a look (safe mode, a config problem, a pending restart, setup
-/// incomplete, an integration needs you); `●`: an unsaved draft.
+/// What needs a look (safe mode, a config problem, setup incomplete, an integration needs
+/// you, a pending restart, a changed file, an unsaved draft), in words: the text of the
+/// Line chip ([`attention`]).
 pub fn badge(ui: &UiState) -> Option<String> {
-    let setup = ui
-        .setup
-        .as_ref()
-        .and_then(crate::model::SetupInfo::badge)
-        .is_some();
-    let hub = ui
-        .integrations
-        .as_ref()
-        .and_then(crate::integrations::HubInfo::pill)
-        .is_some();
-    let s = st(ui);
-    if ui.safe_mode.is_some()
-        || setup
-        || hub
-        || !data(ui).problems.is_empty()
-        || !s.restart.is_empty()
-        || s.stale
-    {
-        Some("!".into())
-    } else if draft::changes(&s.edits) > 0 && s.pending.is_none() {
-        Some("●".into())
-    } else {
-        None
+    attention(ui).map(|(text, _)| text)
+}
+
+/// Where the Line chip of [`attention`] leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Leads {
+    /// The setup checklist.
+    Setup,
+    /// The integrations hub.
+    Integrations,
+    /// The Settings lens.
+    Settings,
+}
+
+/// What of setup, the integrations or the config needs the person, in words (the Line chip
+/// of spec §5; the classic tab showed it as `!` or `●`). The most urgent one only.
+pub fn attention(ui: &UiState) -> Option<(String, Leads)> {
+    let n_of = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let problems = data(ui).problems.len();
+    if ui.safe_mode.is_some() {
+        return Some(("config: safe mode".into(), Leads::Settings));
     }
+    if problems > 0 {
+        return Some((
+            format!("config: {}", n_of(problems, "problem", "problems")),
+            Leads::Settings,
+        ));
+    }
+    if let Some(n) = (ui.setup.as_ref())
+        .filter(|s| s.badge().is_some())
+        .map(crate::model::SetupInfo::left)
+    {
+        return Some((format!("setup: {n} open"), Leads::Setup));
+    }
+    if let Some(n) = (ui.integrations.as_ref())
+        .filter(|h| h.pill().is_some())
+        .map(|h| h.need_you)
+    {
+        let text = if n == 1 {
+            "integrations: 1 needs you".to_string()
+        } else {
+            format!("integrations: {n} need you")
+        };
+        return Some((text, Leads::Integrations));
+    }
+    let s = st(ui);
+    if !s.restart.is_empty() {
+        return Some(("settings: restart to apply".into(), Leads::Settings));
+    }
+    if s.stale {
+        return Some(("settings: file changed".into(), Leads::Settings));
+    }
+    (draft::changes(&s.edits) > 0 && s.pending.is_none())
+        .then(|| ("settings: unsaved".into(), Leads::Settings))
 }
 
 pub fn palette(_ui: &UiState) -> Vec<(String, Action)> {

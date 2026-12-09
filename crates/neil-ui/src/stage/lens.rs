@@ -661,7 +661,7 @@ impl Built {
             && self.board == board_sig(st)
     }
 
-    fn counts(&self, row: usize) -> Option<StateCounts> {
+    pub(super) fn counts(&self, row: usize) -> Option<StateCounts> {
         let at = self.heads.binary_search_by_key(&row, |h| h.0).ok()?;
         Some(self.heads[at].1)
     }

@@ -137,6 +137,15 @@ cloud_guide | try cloud discovery | Open | Harmless | - |
 config_file | open the config file | Open | Harmless | - | 
 check_config | check the config | Refresh | Harmless | - | 
 show_paths | show Neil's paths | Open | Harmless | - | 
+organize | organize sessions | Open | Harmless | - | 
+slack_thread | slack thread | Open | Harmless | - | 
+feedback | send feedback | Open | Harmless | - | 
+perf | performance overlay | Open | Harmless | - | 
+agent_guide | copy the agent config guide | Copy | Harmless | - | 
+claude_home | open claude.ai | Open | Harmless | - | 
+memory | memory of this session | Open | Harmless | - | 
+attach_files | attach files | Attach | Harmless | - | 
+attach_clipboard | attach the clipboard image | Attach | Harmless | - | 
 ## menu map
 GO: alt+g lens_queue · alt+s lens_sessions · alt+r lens_prs · alt+o lens_workflows · alt+f lens_feed · alt+l lens_ledger · alt+d lens_diary · ctrl+, settings
 PANES: alt+v split_right · alt+c close_pane · alt+b facts_column · tab next_pane

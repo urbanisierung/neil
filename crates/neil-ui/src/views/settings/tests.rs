@@ -91,7 +91,7 @@ fn an_edit_changes_the_draft_not_the_file_and_x_and_discard_undo_it() {
     assert_eq!(u.hub.data.settings.text.as_deref(), Some(TWO_ENVS));
     assert_eq!(cfg(&u).environments[0].cloud_env_id, "env_02");
     assert!(title(&u).ends_with("1 change"), "{}", title(&u));
-    assert_eq!(badge(&u).as_deref(), Some("●"));
+    assert_eq!(badge(&u).as_deref(), Some("settings: unsaved"));
     // x removes the key.
     run(&mut u, s(Act::Reset));
     assert_eq!(cfg(&u).environments[0].cloud_env_id, "");
@@ -318,7 +318,7 @@ fn a_changed_file_offers_reload_and_reapply() {
     }));
     run(&mut u, Action::SelectDown);
     assert!(u.hub.settings.stale);
-    assert_eq!(badge(&u).as_deref(), Some("!"));
+    assert_eq!(badge(&u).as_deref(), Some("settings: file changed"));
     assert!(
         run(&mut u, s(Act::Save)).is_empty(),
         "no save over a changed file"
@@ -350,7 +350,7 @@ fn safe_mode_opens_settings_and_saves_repairs_that_add_no_problem() {
     let mut u = ui(Some(BROKEN));
     u.safe_mode = Some(crate::model::SafeMode::default());
     u.hub.data.settings.problems = vec!["unknown environment ghost".into()];
-    assert_eq!(badge(&u).as_deref(), Some("!"));
+    assert_eq!(badge(&u).as_deref(), Some("config: safe mode"));
     run(&mut u, s(Act::Go(Sec::Repos)));
     run(&mut u, Action::AnswerEnter);
     u.hub.settings.field = form::fields(Sec::Repos)
@@ -420,7 +420,7 @@ fn restart_banner_for_web_not_for_notify() {
         },
     }));
     run(&mut u, Action::SelectDown);
-    assert_eq!(badge(&u).as_deref(), Some("!"));
+    assert_eq!(badge(&u).as_deref(), Some("settings: restart to apply"));
     assert!(error(&u).unwrap().contains("Restart to apply: web"));
 }
 

@@ -716,6 +716,24 @@ fn set_peek(
     ids: &[&SessionId],
     now: i64,
 ) -> PeekVm {
+    set_peek_of(st, id, title, ids, 0, now)
+}
+
+/// The sessions of the folded group head at `row` that are listed in Needs you: the head
+/// counts them, the fold does not hold them.
+fn folded_needs(b: &lens::Built, row: usize, held: usize) -> usize {
+    (b.counts(row)).map_or(0, |c| c.iter().sum::<usize>().saturating_sub(held))
+}
+
+/// [`set_peek`] of a folded group, `needs` of its sessions in Needs you.
+fn set_peek_of(
+    st: &UiState,
+    id: Option<RowId>,
+    title: String,
+    ids: &[&SessionId],
+    needs: usize,
+    now: i64,
+) -> PeekVm {
     let (table, safe, open_pr) = set_table(st, ids, now);
     PeekVm {
         id,
@@ -725,6 +743,7 @@ fn set_peek(
             sessions: ids.len(),
             safe,
             open_pr,
+            needs,
         }),
         table: Some(table),
         ..PeekVm::default()
@@ -780,8 +799,9 @@ pub fn head_peek(st: &UiState, lens: LensId, name: &str, now: i64) -> Option<Pee
     })?;
     // A folded group: its sessions are behind its count.
     if let LensRow::Folded { ids, .. } = &b.rows[at] {
+        let needs = folded_needs(&b, at, ids.len());
         let ids: Vec<&SessionId> = ids.iter().collect();
-        return Some(set_peek(st, None, name.into(), &ids, now));
+        return Some(set_peek_of(st, None, name.into(), &ids, needs, now));
     }
     let mut ids: Vec<&SessionId> = vec![];
     for r in &b.rows[at + 1..] {
@@ -918,7 +938,11 @@ pub fn peek_vm(
             }
             // A folded group head (§12.4 `c`): the peek of its group.
             LensRow::Folded { name, ids } => {
-                set_peek(st, Some(id.clone()), name.clone(), &all(ids), now)
+                let at = (b.rows.iter())
+                    .position(|r| std::ptr::eq(r, row))
+                    .unwrap_or(0);
+                let needs = folded_needs(&b, at, ids.len());
+                set_peek_of(st, Some(id.clone()), name.clone(), &all(ids), needs, now)
             }
             LensRow::Title {
                 id: t,

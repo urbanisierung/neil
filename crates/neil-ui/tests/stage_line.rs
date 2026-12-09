@@ -729,6 +729,46 @@ fn other_chips_only_when_true() {
     );
 }
 
+/// r4 decision 1: setup incomplete and an integration that needs the person are a Line chip
+/// in words (the classic tab badge), and a click opens what needs them.
+#[test]
+fn setup_and_integrations_are_a_chip_that_opens_them() {
+    use neil_core::onboard::{
+        State,
+        status::{Checklist, Item, ItemState, Need, Page},
+    };
+    let mut st = state(&fleet());
+    let item = |id: &str| Item {
+        id: id.into(),
+        page: Page::Agents,
+        need: Need::Required,
+        state: ItemState::Missing,
+        title: id.into(),
+        detail: String::new(),
+        fix: None,
+    };
+    st.setup = Some(neil_ui::model::SetupInfo {
+        state: State::default(),
+        detected: Default::default(),
+        dismissed: false,
+        hidden: false,
+        checklist: Some(Checklist {
+            items: vec![item("agent.claude"), item("github.auth")],
+        }),
+    });
+    let vm = line_vm(&st, None, None);
+    let chip = vm.chips.iter().find(|c| c.text.starts_with("setup:"));
+    let chip = chip.expect("a setup chip");
+    assert_eq!(chip.text, "setup: 2 open");
+    assert_eq!(chip.target, Some(LineTarget::Setup));
+    // Dismissed: no chip.
+    if let Some(s) = st.setup.as_mut() {
+        s.dismissed = true;
+    }
+    let vm = line_vm(&st, None, None);
+    assert!(!vm.chips.iter().any(|c| c.text.starts_with("setup:")));
+}
+
 // ---------------------------------------------------------------------------------------
 // Drop order: one test per step
 // ---------------------------------------------------------------------------------------

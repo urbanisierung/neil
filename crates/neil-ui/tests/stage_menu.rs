@@ -570,10 +570,16 @@ fn answer_here_only_toggles_the_here_filter() {
     assert!(h.fx.state.stage.here_only);
     assert!(matches!(h.cmds[..], [Cmd::Refresh]), "{:?}", h.cmds);
     assert!(!h.open());
-    // "what can I do" is help; notices and artifacts open their lenses (task 15.2).
+    // "what can I do" is the capabilities overlay (r4 decision 2; `?` is the key table);
+    // notices and artifacts open their lenses (task 15.2).
     let mut h = H::on_ask();
     h.press(",").text("what can").press("down enter");
-    assert_eq!(h.layer(), Some(Layer::Help));
+    assert!(
+        matches!(h.cmds[..], [Cmd::OpenCapabilities]),
+        "{:?}",
+        h.cmds
+    );
+    assert_eq!(h.layer(), None);
     let mut h = H::on_ask();
     h.press(",").text("notices").press("down enter");
     assert!(h.cmds.is_empty() && h.layer().is_none());

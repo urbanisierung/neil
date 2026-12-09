@@ -390,7 +390,13 @@ pub struct ActionRow {
     pub chips: Vec<Chip>,
     /// Chips that did not fit; they are in the `.` list.
     pub dropped: usize,
+    /// A pane without the keys: one quiet line in place of chips (324: the bar was an
+    /// empty strip; no dim action chips, B26).
+    pub quiet: Option<&'static str>,
 }
+
+/// The words in the row of a pane that has not the keys.
+pub const QUIET_ROW: &str = "Tab or a click to focus";
 
 fn digit(c: &KeyChord) -> Option<u8> {
     c.key.parse::<u8>().ok().filter(|_| c.key.len() == 1)
@@ -486,7 +492,11 @@ pub fn fit_row(acts: Vec<Chip>, dot: Option<Chip>, menu: Option<Chip>, width_px:
         }
         chips.extend(menu.clone());
         if keep == 0 || row_px(&chips) <= width_px {
-            return ActionRow { chips, dropped };
+            return ActionRow {
+                chips,
+                dropped,
+                quiet: None,
+            };
         }
         keep -= 1;
     }
@@ -683,7 +693,16 @@ fn action_row(
             let menu = chip_for(scope, &act::MENU);
             return fit_row(acts, dot, menu, width_px);
         }
-        Scope::Field(_) => field_chips(scope),
+        Scope::Field(_) => {
+            let mut v = field_chips(scope);
+            // A dialog names its own `Ctrl+Enter` (start, resume, run): the row says the same.
+            if let Some(super::Layer::Dialog(d)) = st.stage_vm.layer
+                && let Some(c) = v.iter_mut().find(|c| c.action == act::FIELD_SEND.name)
+            {
+                c.label = super::layers::verb_of(d).into();
+            }
+            v
+        }
         Scope::Confirm => {
             let mut v = scope_chips(scope, &[&act::CONFIRM_ACCEPT]);
             v.push(cancel_chip());
@@ -2250,7 +2269,10 @@ fn pane_vm_of(
         actions: if keys {
             action_row(st, p, ctx, width_px, facts_at, watch.then_some(!compact))
         } else {
-            ActionRow::default()
+            ActionRow {
+                quiet: Some(QUIET_ROW),
+                ..ActionRow::default()
+            }
         },
         visit,
         inset: None,

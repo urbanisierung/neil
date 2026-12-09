@@ -347,7 +347,7 @@ fn the_settings_badge_replaces_the_setup_and_integrations_chips() {
         need_you: 1,
         ..Default::default()
     });
-    assert_eq!(settings(&st).as_deref(), Some("!"));
+    assert_eq!(settings(&st).as_deref(), Some("integrations: 1 needs you"));
 }
 
 #[test]

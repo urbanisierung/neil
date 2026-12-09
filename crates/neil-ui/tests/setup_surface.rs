@@ -158,12 +158,12 @@ fn search_setup() {
 
 #[test]
 fn badge() {
-    // The setup chip became the Settings tab's `!` badge (plan 3 §3.1); the model's badge
-    // text still says what is open.
+    // The setup chip is the Settings badge, a Line chip in words (r4 decision 1); the
+    // model's badge text still says what is open.
     let badge = |st: &UiState| neil_ui::views::badge(st, neil_ui::registry::ViewId::Settings);
     let st = with_setup(info(State::default(), found()));
     let b = badge(&st).expect("badge while something is incomplete");
-    assert_eq!(b, "!");
+    assert_eq!(b, "setup: 1 open");
     assert_eq!(
         st.setup.as_ref().and_then(|s| s.badge()).as_deref(),
         Some("Setup incomplete · 1")
