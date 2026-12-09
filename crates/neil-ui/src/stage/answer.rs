@@ -346,13 +346,6 @@ pub(super) fn on_pane(
         // T1: the only key that accepts a confirm.
         return commit::accept(st, ctx);
     }
-    if is(&act::CONFIRM_CANCEL) {
-        // B12: `Esc` closes the confirm; nothing else happens (I8).
-        if let Some(p) = st.stage_vm.pane_mut() {
-            p.input.confirm = None;
-        }
-        return vec![];
-    }
     // §6.3: the keys of a pull request pane (approve, auto-merge, the diff, paging, open).
     if let Some(out) = super::pr_pane::key(st, action, k) {
         return out;

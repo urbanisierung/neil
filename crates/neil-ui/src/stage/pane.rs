@@ -444,6 +444,22 @@ fn acts_now(
         .then_some(false)
 }
 
+/// B12: the way out of a confirm, named beside `accept`. The confirm binds `Ctrl+Enter`
+/// only; `Esc`, like every other key, closes it and is used up (I8, T2). A click on the
+/// chip sends `Esc`, which does the same.
+fn cancel_chip() -> Chip {
+    let esc: KeyChord = "esc".parse().expect("a fixed chord");
+    Chip {
+        cap: cap_of(std::slice::from_ref(&esc)),
+        chords: vec![esc],
+        label: "cancel".into(),
+        action: "confirm_cancel",
+        role: ChipRole::Act,
+        primary: false,
+        inert: false,
+    }
+}
+
 /// The chips of the object of pane `p` in `scope`, in rank order, before the fit.
 pub(super) fn object_chips(st: &UiState, p: &Pane, scope: Scope, ctx: &ReduceCtx) -> Vec<Chip> {
     let d = match &p.object {
@@ -512,7 +528,11 @@ fn action_row(
             return fit_row(acts, dot, menu, width_px);
         }
         Scope::Field(_) => field_chips(scope),
-        Scope::Confirm => scope_chips(scope, &[&act::CONFIRM_ACCEPT, &act::CONFIRM_CANCEL]),
+        Scope::Confirm => {
+            let mut v = scope_chips(scope, &[&act::CONFIRM_ACCEPT]);
+            v.push(cancel_chip());
+            v
+        }
         // §9.7: exactly three caps.
         Scope::Locked => (LOCK_CAPS.iter())
             .filter_map(|c| chip_of(scope, &c.parse().ok()?))
