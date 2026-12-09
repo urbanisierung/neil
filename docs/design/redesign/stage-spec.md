@@ -1647,7 +1647,7 @@ Counting rule and fixtures F and F2: `rubric.md` §2, §3, §5.
 | S3 | `i`, 10 characters, `Ctrl+Enter` | 12 | 12 / 13 |
 | S4 | `Ctrl+Shift+Space` `Alt+R` `j` `j` `Shift+A` `Ctrl+Enter` `Esc` | 7.5 | 5 / 8 |
 | S5 | `Ctrl+Shift+L` `y` `Enter` `Esc` | 4.5 | 5 / 7 |
-| S6 | `,`, 4 characters, `Alt+Enter` | 6 | 6 / 8 |
+| S6 | `,`, 4 characters, `Down`, `Alt+Enter` | 7 | 7 / 8 (§9.6: `Enter`/`Alt+Enter` act only on a chosen row) |
 | S7 | `Esc` `i` | 2 | 2 / 5 |
 | S8 | `Shift+O` (`t` first when the pane does not show the terminal: 2) | 1–2 | 3 / 5 |
 | S9 | `Ctrl+K` | 1 | 1 / 2 |
@@ -1663,7 +1663,7 @@ Counting rule and fixtures F and F2: `rubric.md` §2, §3, §5.
 | S19 | nothing: Set aside row "still waits · checked 12s ago" | 0 | 0 / 2 |
 | S20 | `Ctrl+Z` | 1 | 1 / 2 |
 | S21 | nothing: state block, Checks by name, source ages | 0 | 0 / 1 |
-| S22 | `,`, 4 characters, `Alt+Enter` | 6 | 6 / 8 |
+| S22 | `,`, 4 characters, `Down`, `Alt+Enter` | 7 | 7 / 8 (§9.6) |
 | S23 | `Ctrl+Shift+L` `Enter` `Esc` | 3.5 | 3 / 5 |
 | S24 | `Down` `Down` `y` `Enter` (2 with the `here` filter) | 4 | 4 / 6 |
 | S25 | click the first row (2), `Shift`+click the last (1), `a`, `Ctrl+Enter` | 5 | 8 / 12 |

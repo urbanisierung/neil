@@ -81,9 +81,9 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B23. Narrow strip cuts the title ("Paginate list e…") while there is free room; the title takes the slack before chips.
 
 ## Phase 16 review (shots 360-370, composites in before-after/)
-- B22. Parity: 67 registry actions have no Stage route (listed with reasons in `tests/stage_parity.rs` GAPS, ratchet): settings form keys, setup/integrations screens, group keys (`Ctrl+N`, `Shift+G`, `F2`, `Alt+J/K`), terminal scrollback/search, charts, Slack thread, organize, feedback, anu, plugin commands. Lens keys `u` and `c` are in §12.4 but the lens reducer ignores them. Copy (`act::COPY`) has no stage handler.
-- B23. Spec conflict: S6/S22 count 6 in §19.1 but §9.6 (user decision) needs a chosen row: 7. Amend §19.1 or reverse the decision.
-- B24. §18 dim `Enter send`: §6.1 keeps a dim one with nothing selected, §18 forbids dim chips (J4).
-- B25. §4.4 heights are view-model estimates (`block_px`); CSS is not tied to them. Recap/Changed/Up next that yield have no key ("no room for …").
-- B26. §17 row 16 GUI: `pr_write` returns a string, so a real GitHub refusal is a toast, not the head-moved card. Row 34 notice is never surfaced.
-- B27. First-run card shows on the first start after any earlier start (a prefs file), not only after a classic one.
+- B24. Parity: 67 registry actions have no Stage route (listed with reasons in `tests/stage_parity.rs` GAPS, ratchet): settings form keys, setup/integrations screens, group keys (`Ctrl+N`, `Shift+G`, `F2`, `Alt+J/K`), terminal scrollback/search, charts, Slack thread, organize, feedback, anu, plugin commands. Lens keys `u` and `c` are in §12.4 but the lens reducer ignores them. Copy (`act::COPY`) has no stage handler.
+- B25. (resolved: §19.1 amended to 7, following the user decision in §9.6) Spec conflict: S6/S22 count 6 in §19.1 but §9.6 (user decision) needs a chosen row: 7. Amend §19.1 or reverse the decision.
+- B26. §18 dim `Enter send`: §6.1 keeps a dim one with nothing selected, §18 forbids dim chips (J4).
+- B27. §4.4 heights are view-model estimates (`block_px`); CSS is not tied to them. Recap/Changed/Up next that yield have no key ("no room for …").
+- B28. §17 row 16 GUI: `pr_write` returns a string, so a real GitHub refusal is a toast, not the head-moved card. Row 34 notice is never surfaced.
+- B29. First-run card shows on the first start after any earlier start (a prefs file), not only after a classic one.
