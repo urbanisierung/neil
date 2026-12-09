@@ -604,6 +604,15 @@ fn plain(text: String, chips: Vec<Chip>) -> StripVm {
 
 /// The idle strip of a hosted pane: tab · directory · grid size · `live`; right:
 /// `nothing new since {time}`, or the quiet arrivals since then.
+/// The strip of a hosted pane out of the focus: its idle line only. What arrives, a
+/// visit, a send or a put off is named on the strip of the pane in focus, where the keys
+/// are; a pane out of the focus never names an item (and draws no chip).
+pub fn idle_only(s: &Src) -> StripVm {
+    let mut v = idle(s);
+    v.chips.clear();
+    v
+}
+
 fn idle(s: &Src) -> StripVm {
     use crate::shells::TermTab;
     let st = s.st;

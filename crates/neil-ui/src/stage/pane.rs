@@ -1474,7 +1474,7 @@ fn pane_vm_of(
         && matches!(p.object, ObjectRef::Session(_))
         && !p.visit
     {
-        strip = Some(super::strip::vm(&super::strip::Src {
+        let src = super::strip::Src {
             watched: watched.as_ref(),
             st,
             scope: super::scope(st, ctx),
@@ -1483,15 +1483,14 @@ fn pane_vm_of(
             width_px,
             now,
             utc_offset: ctx.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60,
-        }));
-        // A chip presses a key of the scope that has the keyboard: a hosted pane out of the
-        // focus draws its strip without them.
-        if background
-            && watched.is_none()
-            && let Some(sv) = strip.as_mut()
-        {
-            sv.chips.clear();
-        }
+        };
+        // A hosted pane out of the focus has its idle line, no chip: arrivals and visits
+        // are named where the keys are.
+        strip = Some(if background && watched.is_none() {
+            super::strip::idle_only(&src)
+        } else {
+            super::strip::vm(&src)
+        });
     }
     let mut put = |col: Col, b: Option<Block>| blocks.extend(b.map(|block| Placed { col, block }));
     let side = if compact { Col::Main } else { Col::Right };
