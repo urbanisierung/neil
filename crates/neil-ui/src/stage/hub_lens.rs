@@ -210,6 +210,50 @@ pub(super) fn key(
     Some(run(st, v, &a, ctx))
 }
 
+/// §9.6: the acts of a hub view that §12.4 gives no key and that have no outside effect, by
+/// their registry names. A lens in focus offers them by name in the menu ([`by_name`]); the
+/// menu runs the view's own act ([`run_by_name`]), with the view's own gate. Not here, on
+/// purpose: what needs a field or a dialog of its own (a topic, a learning, a form
+/// value), what starts a run (`diary.summarise`) and what writes the config
+/// (`settings.save`). The act that approves goes through the stage confirm ([`settle`]).
+const BY_NAME: &[&str] = &[
+    "ledger.larger",
+    "ledger.smaller",
+    "ledger.usd",
+    "ledger.learning_accept",
+    "ledger.learning_reject",
+    "ledger.learning_copy",
+    "feed.mark_read",
+    "feed.mark_all_read",
+    "feed.toggle_pause",
+    "prs_toggle_watch_filter",
+    "prs_toggle_mark",
+    "prs_approve_selected",
+    "diary.accept",
+    "diary.reject",
+];
+
+/// The rows the menu offers by name while a hub lens is in focus: the label of the
+/// registry row and its act. Nothing while another object has the stage.
+pub(super) fn by_name(st: &UiState) -> Vec<(&'static str, Action)> {
+    let Some(v) = view_in_focus(st) else {
+        return vec![];
+    };
+    (BY_NAME.iter())
+        .filter_map(|n| crate::registry::SPECS.iter().find(|s| s.name == *n))
+        .filter(|s| s.scope == crate::registry::Scope::View(v))
+        .map(|s| (s.label, (s.action)()))
+        .collect()
+}
+
+/// A row of [`by_name`], chosen in the menu: the view's act on the lens in focus.
+pub(super) fn run_by_name(st: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Vec<Cmd> {
+    match view_in_focus(st) {
+        Some(v) => run(st, v, a, ctx),
+        None => vec![],
+    }
+}
+
 /// Rows a `PgUp` or `PgDn` moves.
 const PAGE: i32 = 10;
 

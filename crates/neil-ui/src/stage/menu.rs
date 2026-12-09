@@ -56,6 +56,9 @@
 //!   changes. Every other chord of the map closes the panel and acts as in Normal.
 //! - **Pull requests** are those the queue holds (`StageData::queue`); the full list
 //!   comes with the pull-request lens (phase 14).
+//! - **A hub lens in focus** adds the acts of its view that have no key and no outside
+//!   effect ([`super::hub_lens::by_name`]: `longer period`, `mark all read`, …). `Enter`
+//!   runs the view's own act; the act that approves opens the stage confirm.
 //! - **Notices, artifacts** open their lenses by name (§9.5, phase 15.2). **What can I do**
 //!   opens help.
 //!   **Profile…** is [`open_profile`], which task 9.5 fills.
@@ -65,7 +68,7 @@ use super::{
     open, open_dialog,
     queue::ItemKind,
 };
-use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, palette};
+use crate::{Action, Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, palette};
 use neil_core::SessionId;
 use std::sync::Arc;
 
@@ -81,6 +84,8 @@ pub enum Target {
     Command(&'static StageAction),
     /// A key of the object in focus, pressed: an outside act opens its confirm or field.
     Key(&'static StageAction),
+    /// An act of the view of the hub lens in focus that has no key (§9.6, [`hub_lens`]).
+    LensAct(Action),
 }
 
 /// One row of the name list.
@@ -284,6 +289,16 @@ fn snapshot(st: &UiState, ctx: &ReduceCtx) -> Vec<MenuRow> {
             out.push(command(a, chord, "command", false));
         }
     }
+    out.extend(
+        super::hub_lens::by_name(st)
+            .into_iter()
+            .map(|(label, a)| MenuRow {
+                label: label.to_string(),
+                detail: "in this lens".to_string(),
+                chord: None,
+                target: Target::LensAct(a),
+            }),
+    );
     let prs = st
         .stage
         .queue
@@ -503,6 +518,7 @@ fn enter(st: &mut UiState, how: Enter, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Target::Command(a) => run(st, a, row.chord.as_ref(), k, ctx),
+        Target::LensAct(a) => super::hub_lens::run_by_name(st, &a, ctx),
         Target::Key(a) => match &row.chord {
             Some(c) => press(st, a, c, k, ctx),
             None => vec![],
