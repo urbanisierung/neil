@@ -146,8 +146,11 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
             }
         },
         Block::Reason(r) => rsx! {
-            div { class: "stage-dec warn", role: "group", aria_label: "why it is stuck",
-                div { class: "stage-cap", "STUCK" }
+            div {
+                class: if r.ask { "stage-dec" } else { "stage-dec warn" },
+                role: "group",
+                aria_label: if r.ask { "it waits for you" } else { "why it is stuck" },
+                div { class: "stage-cap", if r.ask { "WAITS FOR YOU" } else { "STUCK" } }
                 div { class: "stage-qn", "{r.reason}" }
                 {lines(&r.evidence)}
                 if !r.keys.is_empty() {

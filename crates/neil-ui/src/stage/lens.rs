@@ -2629,6 +2629,9 @@ pub struct LensRowVm {
     pub place: &'static str,
     /// A subagent child: its state word (`running`, `done`) in the place of where.
     pub state_word: &'static str,
+    /// A session row: a quiet hint after the title (`may be waiting`, improve 11.3). No
+    /// mark and no count change: the row stays in its group.
+    pub hint: &'static str,
     /// The age of the last event, as text of the 10 s clock; a title row: of its newest
     /// session; a needs-you row: its wait, with `≥` when it is watched.
     pub age: String,
@@ -3386,6 +3389,10 @@ impl<'a> RowCx<'a> {
             age: f.map_or_else(String::new, |f| age_short(f.last_change, now)),
             marked: self.marked(id),
             can_mark: true,
+            hint: match f.map(|f| f.screen) {
+                Some(crate::rail::ScreenHint::MaybeWaiting) => MAYBE_WAITING,
+                _ => "",
+            },
             lines: 1,
             last_line: (self.compact)
                 .then(|| last_line(st, id, self.ctx))
@@ -3740,6 +3747,9 @@ impl<'a> RowCx<'a> {
     }
 }
 
+/// The hint of a session row whose quiet screen shows the cursor (`maybe_waiting`).
+pub const MAYBE_WAITING: &str = "may be waiting";
+
 /// The name of a repository without its owner: `acme/api` is `api`.
 fn short_repo(full: &str) -> String {
     full.rsplit_once('/').map_or(full, |r| r.1).into()
@@ -3898,6 +3908,9 @@ pub fn row_aria(r: &LensRowVm) -> String {
     }
     if !r.state_word.is_empty() {
         v.push(r.state_word.into());
+    }
+    if !r.hint.is_empty() {
+        v.push(r.hint.into());
     }
     if !r.age.is_empty() {
         v.push(r.age.clone());

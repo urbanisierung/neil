@@ -1391,6 +1391,7 @@ pub(crate) mod fixture {
                 age_secs: 186_000,
                 unread: 0,
                 context: None,
+                blocked_children: 0,
             },
             parent: None,
             title: "Rotate auth tokens".into(),

@@ -230,6 +230,7 @@ fn main() {
         st.stage.told = other_items::Told {
             restart: Some(now - 300),
             config: Some(now - 1200),
+            ..Default::default()
         };
         st.integrations = Some(neil_ui::integrations::HubInfo {
             need_you: 1,

@@ -17,6 +17,7 @@ fn sv(state: &str, status: &str) -> SessionView {
             age_secs: 18 * 60,
             unread: 0,
             context: None,
+            blocked_children: 0,
         },
         parent: None,
         title: "Fix the import paths".into(),

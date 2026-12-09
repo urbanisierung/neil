@@ -31,5 +31,6 @@ pub fn facts(state: &str, light: Light, age: u64) -> SessionFacts {
         age_secs: age,
         unread: 0,
         context: None,
+        blocked_children: 0,
     }
 }

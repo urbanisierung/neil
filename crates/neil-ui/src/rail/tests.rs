@@ -16,6 +16,7 @@ fn sv(id: &str, light: Light, state: &str) -> SessionView {
             age_secs: 0,
             unread: 0,
             context: None,
+            blocked_children: 0,
         },
         parent: None,
         title: format!("Session {id}"),

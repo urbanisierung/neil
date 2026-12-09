@@ -498,6 +498,20 @@ static LOOP_WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// (dioxus-native reports a polled task as a change).
 const LOOP_CAP: Duration = Duration::from_secs(1);
 
+/// Bus events that become Neil items of the stage (`stage::other_items::Told`).
+const TOLD_KINDS: [&str; 2] = ["storage.degraded", "detect.untested_version"];
+
+/// Output marks the board out of date; it is read this long after the last read at most
+/// (improve 11.3: was 1 s). While output is pending the loop has this deadline, so the
+/// read is on time; with no output there is no deadline and idle is unchanged.
+const OUT_HOLD: Duration = Duration::from_millis(250);
+
+/// The board read that output asked for is due: output is pending and the last read is
+/// [`OUT_HOLD`] old.
+fn out_read_due(pending: bool, since_read: Duration) -> bool {
+    pending && since_read >= OUT_HOLD
+}
+
 /// Which sessions' ages (`SessionView::facts.age_secs`) are on screen. The round-3 rail
 /// prints its own ages (rail facts, clocked per minute), so there only the selected session
 /// shows one (header, inspector); the older rail prints every row's.
@@ -793,6 +807,28 @@ impl LensPeekLoader {
     }
 }
 
+/// Since when each of `waiting` waits, from the events of a batched read (`events`: by
+/// session; a session without events is absent), and which wait for a permission. As the
+/// per-session read did: same order, same rules.
+fn waits_of(
+    waiting: &[SessionId],
+    events: &HashMap<SessionId, Vec<neil_core::Event>>,
+    stage: bool,
+    perms: &mut std::collections::BTreeSet<SessionId>,
+) -> std::collections::BTreeMap<SessionId, i64> {
+    waiting
+        .iter()
+        .filter_map(|id| {
+            let events = events.get(id).map_or(&[][..], |v| v.as_slice());
+            if crate::needs::is_permission(events) {
+                perms.insert(id.clone());
+            }
+            let t = crate::inbox::wait_since(events, stage)?;
+            Some((id.clone(), t))
+        })
+        .collect()
+}
+
 fn read_board(
     h: &super::GuiHandle,
     narrow: &UiState,
@@ -825,19 +861,9 @@ fn read_board(
     let watched_asks = (v.iter())
         .filter(|s| stage && !s.archived && s.facts.state == "cloud_waiting")
         .map(|s| &s.facts.id);
-    let waits = board
-        .needs_me
-        .iter()
-        .chain(watched_asks)
-        .filter_map(|id| {
-            let events = (h.events)(id);
-            if crate::needs::is_permission(&events) {
-                perms.insert(id.clone());
-            }
-            let t = crate::inbox::wait_since(&events, stage)?;
-            Some((id.clone(), t))
-        })
-        .collect();
+    // One batched read for all of them (improve 11.3), not a query per waiting session.
+    let waiting: Vec<SessionId> = board.needs_me.iter().chain(watched_asks).cloned().collect();
+    let waits = waits_of(&waiting, &(h.events)(&waiting), stage, &mut perms);
     // Search text (last screen line of live sessions) and the 24 h usage counts.
     let search_idx = crate::rail_search::index(&v, &board, |id| {
         h.orch
@@ -864,9 +890,17 @@ fn read_board(
     let mut rail = crate::rail::facts(&v, &waits, &narrow.seen_mem, now);
     crate::rail::mark_permissions(&mut rail, &perms);
     // Since when a stalled terminal gave no output: the stall fact, not the newest event.
-    let stalls = (rail.iter())
+    // One batched read as well.
+    let stuck: Vec<SessionId> = (rail.iter())
         .filter(|(_, f)| f.bucket == crate::rail::Bucket::Stuck)
-        .filter_map(|(id, _)| Some((id.clone(), crate::rail::stalled_output_at(&(h.events)(id))?)))
+        .map(|(id, _)| id.clone())
+        .collect();
+    let stuck_events = (h.events)(&stuck);
+    let stalls = (stuck.iter())
+        .filter_map(|id| {
+            let t = crate::rail::stalled_output_at(stuck_events.get(id).map_or(&[][..], |v| v))?;
+            Some((id.clone(), t))
+        })
         .collect();
     crate::rail::mark_stalls(&mut rail, &stalls);
     BoardRead {
@@ -1103,6 +1137,8 @@ fn Main() -> Element {
             let mut applied_seen = super::cfg_applied();
             // (restart needed, a config change by Claude waits) as last told to the stage.
             let mut told_seen = (false, false);
+            // Bus events the stage's Neil items are made of, since the last pass.
+            let mut told_ev: Vec<(String, String)> = vec![];
             // Hub views: load each once, then reload one when the app says its data changed;
             // remember the view on screen.
             let mut views_rx = super::hub().map(|x| x.changed.subscribe());
@@ -1335,6 +1371,7 @@ fn Main() -> Element {
                         let new = crate::stage::other_items::Told {
                             restart: at(is.0, told.restart),
                             config: at(is.1, told.config),
+                            ..told
                         };
                         if new != told {
                             ui.write().stage.told = new;
@@ -1481,7 +1518,7 @@ fn Main() -> Element {
                     hour_seen = now() / 3600;
                     dirty = true;
                 }
-                let out_due = out_pending && board_at.elapsed() >= Duration::from_secs(1);
+                let out_due = out_read_due(out_pending, board_at.elapsed());
                 if dirty || data_due || out_due || (slow_due && poll) {
                     board_job.ask();
                     board_at = std::time::Instant::now();
@@ -2344,6 +2381,7 @@ fn Main() -> Element {
                             .flatten(),
                         grid_pace.due(),
                         snap_due,
+                        out_pending.then_some(board_at + OUT_HOLD),
                     ],
                 );
                 let term_shown = sel.is_some();
@@ -2356,6 +2394,14 @@ fn Main() -> Element {
                         r = events.recv() => {
                             woke = r.is_ok()
                                 || matches!(r, Err(tokio::sync::broadcast::error::RecvError::Lagged(_)));
+                            // App-level news for the stage's Neil items (improve 11.3).
+                            if let Ok(e) = r
+                                && TOLD_KINDS.contains(&e.kind.as_str())
+                            {
+                                let field = if e.kind == TOLD_KINDS[0] { "reason" } else { "version" };
+                                let v = e.data[field].as_str().unwrap_or_default().to_string();
+                                told_ev.push((e.kind.clone(), v));
+                            }
                             None
                         }
                         _ = LOOP_WAKE.notified() => None,
@@ -2395,6 +2441,15 @@ fn Main() -> Element {
                 .await;
                 if let Some(v) = view_msg {
                     load_view(v, ui);
+                }
+                // `storage.degraded`, `detect.untested_version`: told to the stage's Neil
+                // items (`other_items::Told`); the board read then feeds the queue.
+                for (kind, value) in told_ev.drain(..) {
+                    let told = ui.peek().stage.told;
+                    if let Some(t) = told.with_event(&kind, &value, now()) {
+                        ui.write().stage.told = t;
+                        data_due = true;
+                    }
                 }
                 // At most one pass per frame (25 fps): a flood of output or UI writes never
                 // turns the loop into a busy one.
@@ -4939,5 +4994,52 @@ mod bg_tests {
         let soon = std::time::Instant::now() + Duration::from_millis(100);
         assert!(next_deadline(cap, &[], &[Some(soon)]) <= Duration::from_millis(100));
         assert_eq!(LOOP_CAP, cap);
+    }
+
+    #[test]
+    fn output_is_read_within_250ms_and_idle_has_no_deadline() {
+        assert!(OUT_HOLD <= Duration::from_millis(250));
+        assert!(!out_read_due(true, Duration::from_millis(249)));
+        assert!(out_read_due(true, OUT_HOLD));
+        assert!(
+            !out_read_due(false, Duration::from_secs(60)),
+            "no output, no read"
+        );
+        // The loop's deadline while output is pending: the hold, not the 1 s cap.
+        let read_at = std::time::Instant::now();
+        let d = next_deadline(LOOP_CAP, &[], &[Some(read_at + OUT_HOLD)]);
+        assert!(d <= OUT_HOLD, "{d:?}");
+        // Idle: no deadline from output, the cap stays.
+        let none: Option<std::time::Instant> = false.then_some(read_at + OUT_HOLD);
+        assert_eq!(next_deadline(LOOP_CAP, &[], &[none]), LOOP_CAP);
+    }
+
+    #[test]
+    fn batched_waits_are_the_per_session_waits() {
+        use neil_core::Event;
+        let ev = |id: &SessionId, t: i64, kind: &str, data: serde_json::Value| Event {
+            id: t,
+            session_id: id.clone(),
+            ts: time::OffsetDateTime::from_unix_timestamp(t).unwrap(),
+            kind: kind.into(),
+            data,
+        };
+        let (a, b, c) = (SessionId::new(), SessionId::new(), SessionId::new());
+        let q = serde_json::json!({"question": "Proceed?", "options": []});
+        let mut by = HashMap::new();
+        by.insert(a.clone(), vec![ev(&a, 100, "vt.decision", q.clone())]);
+        by.insert(
+            b.clone(),
+            vec![ev(&b, 50, "vt.activity", serde_json::json!({}))],
+        );
+        let waiting = vec![a.clone(), b.clone(), c.clone()];
+        let mut perms = std::collections::BTreeSet::new();
+        let got = waits_of(&waiting, &by, true, &mut perms);
+        // Each as the read of that session alone would give it (`c` has no events).
+        for id in &waiting {
+            let one = by.get(id).cloned().unwrap_or_default();
+            assert_eq!(got.get(id).copied(), crate::inbox::wait_since(&one, true));
+            assert_eq!(perms.contains(id), crate::needs::is_permission(&one));
+        }
     }
 }

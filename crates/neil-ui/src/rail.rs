@@ -135,6 +135,35 @@ pub struct Fact {
     /// the newest event of any kind (a note, a pin, the stall event itself), so "no output
     /// for N" is counted from here ([`mark_stalls`]).
     pub output_at: i64,
+    /// What Neil read of the screen, when the state says it could not read it well
+    /// (improve 11.3): the stage names it in its own words.
+    pub screen: ScreenHint,
+    /// Live children that wait on someone (`SessionFacts::blocked_children`).
+    pub blocks: u32,
+}
+
+/// A screen state that the stage names in its own words (stage-spec §6.1, §17; improve
+/// 11.3). From the session's state, in the board read.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ScreenHint {
+    #[default]
+    Read,
+    /// `unknown_screen`: a hook said a prompt is up and Neil read none off the screen (a
+    /// claude version it does not know). It needs the person.
+    Unreadable,
+    /// `maybe_waiting`: a quiet screen with the cursor showing. A low-confidence hint, gone
+    /// with the next output; it needs no one and is in no count.
+    MaybeWaiting,
+}
+
+impl ScreenHint {
+    pub fn of(state: &str) -> ScreenHint {
+        match state {
+            "unknown_screen" => ScreenHint::Unreadable,
+            "maybe_waiting" => ScreenHint::MaybeWaiting,
+            _ => ScreenHint::Read,
+        }
+    }
 }
 
 /// Which sessions the ACTIVE section lists (`[rail]` config; docs/design/sidebar-relevance.md).
@@ -473,6 +502,8 @@ pub fn facts(
                 hushed: v.overlay.muted || v.overlay.snooze_until.is_some_and(|t| t > now),
                 ended: v.facts.status != "running",
                 output_at: 0,
+                screen: ScreenHint::of(&v.facts.state),
+                blocks: v.facts.blocked_children,
             };
             (v.facts.id.clone(), f)
         })

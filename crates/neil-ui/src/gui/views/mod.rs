@@ -257,6 +257,7 @@ mod tests {
                     age_secs: 125,
                     unread: 0,
                     context: None,
+                    blocked_children: 0,
                 },
                 parent: None,
                 title: format!("title of {id}"),

@@ -146,7 +146,7 @@ profiles.
 
 | Kind | Source | Weight | Mark or word |
 |------|--------|--------|--------------|
-| Neil item (safe mode, restart needed, integration needs a token, limit hit, sessions to resume) | Neil | class 0 | boxed `Neil` |
+| Neil item (safe mode, restart needed, integration needs a token, limit hit, sessions to resume, data may not be saved, an untested claude version) | Neil | class 0 | boxed `Neil` |
 | ask (question, permission, run-locally request) | session | 4 | filled red square |
 | stuck (stalled, failed, CI failed, conflict; a watched session with no event beyond the stuck limit) | session | 2 | hollow yellow square |
 | pull request (to approve, to review, mine ready to merge) | GitHub | 1 | boxed `PR` |
@@ -324,7 +324,7 @@ Neil ▾ Triage | 75 waiting · oldest ≥ 2d  ■ 40 asks (10 here)  □ 23 stu
 | fleet | moving, review, quiet with their marks | Sessions lens |
 | profiles | `Work 61 · Personal 14`, from 1600 wide, only with more than one profile | profile list |
 | source age | `cloud {age}` whenever one session is watched. Older than 3 polls: chip `stale: cloud 6m` in warn style. `stale: github 4m` likewise. | — |
-| chips, only when true | `settings: unsaved` · `profile filter: Work · 14 hidden` · `filter: here · 48 away hidden` · `filter: …` (a lens filter) | the filter |
+| chips, only when true | `settings: unsaved` · `notifications: muted` (until restart) · `profile filter: Work · 14 hidden` · `filter: here · 48 away hidden` · `filter: …` (a lens filter) | the filter |
 | next | each entry: kind tag · title · repo · `cloud` when watched · wait; then `+n`. One entry at mid, two at wide. | puts that item on the stage |
 | usage | `5h 62% · 7d 31%` (warn from 75, red from 90) | Ledger lens |
 
@@ -379,6 +379,12 @@ Rules for every kind:
 | Workflow run | step list · output | run facts · sessions started | `Shift+R` rerun… · `l` log · `f` · `o` · `Shift+O` session beside |
 | Config change | the diff | keep or discard card | `k` keep · `Shift+X` discard… · `d` diff |
 | Neil item | what is wrong · "75 others wait" with five up-next rows and the last-known fleet | the fix as one act; head `1 of 2 Neil items` | `o` open the fix |
+
+A hosted ask whose screen Neil could not read (state `unknown_screen`) has no
+decision card: the card `WAITS FOR YOU` says "It waits for you. Neil could not
+read what it asks" with `t` and `Alt+Enter`, and no answer keys. A screen that
+may wait (`maybe_waiting`, a hint) is no item and in no count; its row and its
+State fact say `may be waiting`.
 
 Every queue item also has `Down` and the three queue-order keys.
 `Shift+O` is present only with a related object (§12.3).

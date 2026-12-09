@@ -29,6 +29,7 @@ pub fn fleet(n: usize) -> Vec<SessionView> {
                         percent: (i % 100) as u8,
                         is_estimate: false,
                     }),
+                    blocked_children: 0,
                 },
                 // every 10th session is a parent of the next nine
                 parent: (i % 10 != 0).then(|| format!("s{:05}", i - i % 10).parse().unwrap()),

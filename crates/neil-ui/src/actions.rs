@@ -1320,6 +1320,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::ToggleNotifyMute => {
             let m = !neil_core::notify_rt::muted();
             neil_core::notify_rt::set_muted(m);
+            st.notify_muted = m;
             st.toast = Some(Toast::ok(if m {
                 "Desktop notifications muted until restart ([notify] in the config sets it for good)"
             } else {
