@@ -156,13 +156,16 @@ pub fn block_px(b: &Block) -> f32 {
 }
 
 /// The hint line for [`PaneVm::behind`] (§4.4): "facts, recap behind ]" when the pager
-/// reaches them (it pages Facts); else "no room for changed, up next" — no key is named that
-/// would not reach them. `None` when nothing yielded.
+/// reaches them (it pages Facts); else "no room for changed, up next · Alt+G the queue" —
+/// no key is named that would not reach them (Up next is the head of the Queue lens).
+/// `None` when nothing yielded.
 pub fn behind_text(behind: &[&str]) -> Option<String> {
     let names = behind.join(", ");
     match behind {
         [] => None,
         b if b.contains(&"facts") => Some(format!("{names} behind ]")),
+        // B27: Up next is the head of the queue; the Queue lens (`Alt+G`, §12.1) shows it.
+        b if b.contains(&"up next") => Some(format!("no room for {names} · Alt+G the queue")),
         _ => Some(format!("no room for {names}")),
     }
 }
@@ -176,7 +179,11 @@ fn behind_text_names_the_blocks_and_only_a_key_that_reaches_them() {
     );
     assert_eq!(
         behind_text(&["changed", "up next"]).as_deref(),
-        Some("no room for changed, up next")
+        Some("no room for changed, up next · Alt+G the queue")
+    );
+    assert_eq!(
+        behind_text(&["changed"]).as_deref(),
+        Some("no room for changed")
     );
 }
 

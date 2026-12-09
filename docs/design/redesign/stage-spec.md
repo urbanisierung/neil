@@ -304,6 +304,11 @@ action row  key chips for the object in its state; ends with  .  ,
 | Watch pane, compact | state block · Activity (at least 4 rows) · Checks as one summary row (`3 passed · 1 running · 1 queued`; `PgDn` by name) |
 | Short pane under 560 px | three terminal lines, then the card at full width; five chips and `all actions (+n)` |
 
+A block that yields is named in one dim line under the body with the key
+that reaches it: "facts, recap behind ]"; Up next: "no room for up next ·
+Alt+G the queue" (the Queue lens shows it). A block no key reaches is named
+"no room for …" and no key is drawn (B27).
+
 Empty area at 1440 and 1920 stays under 10 % of the screen.
 
 ## 5. The Line
