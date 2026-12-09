@@ -604,7 +604,15 @@ fn changed(lists: Option<&Lists>, rows: usize) -> Option<PeekBlock<ChangedVm>> {
             .map(|c| (c.2.clone(), c.1.clone()))
             .collect(),
         files: (l.files.iter().take(rows))
-            .map(|f| (f.0.clone(), format!("+{}", f.1), format!("−{}", f.2)))
+            .map(|f| {
+                // No deletions: no `−0` cell (round 2), the additions say it.
+                let del = if f.2 == 0 {
+                    String::new()
+                } else {
+                    format!("−{}", f.2)
+                };
+                (f.0.clone(), format!("+{}", f.1), del)
+            })
             .collect(),
         foot: foot.join(" · "),
     }))

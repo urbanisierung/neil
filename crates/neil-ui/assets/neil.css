@@ -1170,6 +1170,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .lcb { display: block; flex: none; width: 12px; height: 12px; box-sizing: border-box; border: 1px solid var(--cv-ctl); border-radius: 2px; }
 .lcb.on { background: var(--cv-acc); border-color: var(--cv-acc); }
 .lud { display: block; flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--cv-acc); }
+.ludw { flex: none; font-size: var(--cv-fs-sm); color: var(--cv-acc); }
 .lend { flex: none; width: 72px; white-space: pre; text-align: right; font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-dim); }
 .lx.s { width: 44px; }
 .lx { flex: none; width: 64px; text-align: right; white-space: nowrap; font-size: var(--cv-fs-xs); color: var(--cv-dim); }

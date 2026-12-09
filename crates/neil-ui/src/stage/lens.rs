@@ -2958,9 +2958,9 @@ pub fn title_room(col_w: u32, no: &TitleCells) -> u32 {
 
 /// Set [`LensRowVm::no_cells`] on the title rows of a page of columns `col_w` px wide, and
 /// [`LensRowVm::cut`] on a title that is longer than its room. A column that leaves a
-/// title less than [`TITLE_ROW_MIN`] draws `× n` for the total, then drops the counts
-/// `quiet`, `moving`, `review` in that order until the title has its room. The counts that
-/// stay are words; `+n in Needs you` is never dropped.
+/// title less than [`TITLE_ROW_MIN`] drops `+n in Needs you`, then the counts `quiet`,
+/// `moving`, `review` in that order, and last draws `× n` for the total, until the title
+/// has its room. The counts that stay are words.
 pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
     let mut no = TitleCells {
         review: true,
@@ -2982,8 +2982,7 @@ pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
         no.above &= r.above.is_empty();
     }
     // The words of the counts stay (`2 review · 3 moving · 13 quiet`); a narrow column
-    // drops cells, never the title: first `n sessions` goes to `× n`, then the lowest
-    // priority count (quiet, moving, review). `+n in Needs you` (asks and stuck) stays.
+    // drops cells, never the title.
     // B16: the room a title needs is its real width (the widest title of the page, bold),
     // up to [`TITLE_ROW_MIN`]: a short title keeps the cells it has room for.
     let widest = (columns
@@ -2994,17 +2993,19 @@ pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
     .fold(0.0_f32, f32::max);
     let need = (widest.ceil() as u32 + 4).min(TITLE_ROW_MIN);
     let fits = |no: &TitleCells| title_room(col_w, no) >= need;
-    if !fits(&no) {
-        no.short = true;
-        for drop in [Mark::Rest, Mark::Flowing, Mark::Ready] {
-            if fits(&no) {
-                break;
-            }
-            match drop {
-                Mark::Rest => no.quiet = true,
-                Mark::Flowing => no.moving = true,
-                _ => no.review = true,
-            }
+    // Round 2 (counts are words, not bare marks): `+n in Needs you` goes first (those
+    // sessions are listed in Needs you), then quiet, moving, review; `× n` for `n sessions`
+    // only when nothing else is left to drop.
+    for step in 0..5 {
+        if fits(&no) {
+            break;
+        }
+        match step {
+            0 => no.above = true,
+            1 => no.quiet = true,
+            2 => no.moving = true,
+            3 => no.review = true,
+            _ => no.short = true,
         }
     }
     // A title that does not fit ends with `…` (the renderer paints none): the estimate

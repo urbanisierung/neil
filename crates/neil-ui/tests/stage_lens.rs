@@ -4195,8 +4195,8 @@ fn the_hosted_peek_has_its_blocks_and_a_failed_block_is_one_warn_line() {
     assert_eq!(
         changed.files,
         [
-            ("src/router/read.rs", "+148", "−0"),
-            ("src/router/write.rs", "+131", "−0"),
+            ("src/router/read.rs", "+148", ""),
+            ("src/router/write.rs", "+131", ""),
             ("src/router/mod.rs", "+14", "−286")
         ]
         .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()))
@@ -6237,13 +6237,15 @@ fn a_title_row_gives_its_title_the_width() {
         .collect();
     assert_eq!(words, ["2 review", "4 moving", "12 quiet"]);
     let need = "Document the billing export";
-    // The drop order: (column, total short, review, moving, quiet dropped).
-    for (col_w, short, review, moving, quiet) in [
-        (860, false, false, false, false),
-        (700, true, false, false, true),
-        (640, true, false, true, true),
-        (560, true, true, true, true),
-        (480, true, true, true, true),
+    // The drop order (round 2, counts are words): `+n in Needs you`, quiet, moving,
+    // review, and the short total last. (column, above, short, review, moving, quiet).
+    for (col_w, above, short, review, moving, quiet) in [
+        (860, false, false, false, false, false),
+        (700, true, false, false, false, false),
+        (640, true, false, false, false, true),
+        (560, true, false, false, true, true),
+        (480, true, false, true, true, true),
+        (420, true, true, true, true, true),
     ] {
         let mut p = page(long);
         lens::title_cells(&mut p, col_w);
@@ -6258,7 +6260,10 @@ fn a_title_row_gives_its_title_the_width() {
             (short, review, moving, quiet),
             "{col_w}"
         );
-        assert!(!r.no_cells.above, "{col_w}: asks and stuck stay");
+        assert_eq!(
+            r.no_cells.above, above,
+            "{col_w}: `+n in Needs you` goes first"
+        );
         let room = lens::title_room(col_w, &r.no_cells);
         assert_eq!(
             ellipsize(need, room as f32, 12.0, true),
@@ -6309,7 +6314,9 @@ fn short_titles_keep_their_cells() {
     let mut p = page("Fix the CSV import");
     p[0].push(page("Document the billing export for the finance team")[0][0].clone());
     lens::title_cells(&mut p, 700);
-    assert!(p[0][0].no_cells.short && p[0][0].no_cells == p[0][1].no_cells);
+    // Round 2: `+n in Needs you` goes first; the total keeps its words.
+    let no = p[0][0].no_cells;
+    assert!(no.above && !no.short && no == p[0][1].no_cells);
 }
 
 /// §4.3, §9.3: the action row drops a chip only when it does not fit. The estimate is

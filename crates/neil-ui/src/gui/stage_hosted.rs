@@ -197,7 +197,7 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
                                 style: if row_px > 0 { format!("height: {row_px}px;") } else { String::new() },
                                 span { class: "stage-path", "{r.0}" }
                                 span { class: "stage-add", "+{r.1}" }
-                                span { class: "stage-del", "−{r.2}" }
+                                if r.2 > 0 { span { class: "stage-del", "−{r.2}" } }
                             }
                         }
                     },

@@ -485,7 +485,8 @@ fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -
                     {check}
                     if let Some(m) = row.mark { span { class: mark_class(m) } }
                     span { class: "ltitle b", "{row.title}" }
-                    if row.unread { span { class: "lud" } }
+                    // Counts and marks are words (round 2): the dot says what it is.
+                    if row.unread { span { class: "lud", title: "unread" } span { class: "ludw", "unread" } }
                     span { class: "lend", {row.end()} }
                 }
                 div { class: if row.mark == Some(Mark::Stuck) { "l2 yel" } else { "l2" },
@@ -556,7 +557,7 @@ fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -
                 span { class: "lc lc4", "{c.reason}" }
             }
             if let Some(l) = row.last_line.as_ref() { span { class: "llast", "{l}" } }
-            if row.unread { span { class: "lud" } }
+            if row.unread { span { class: "lud", title: "unread" } }
             if let Some((k , w)) = key_word {
                 span { class: "lkl",
                     span { class: "kbd", "{k}" }
