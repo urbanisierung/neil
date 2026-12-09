@@ -99,3 +99,24 @@ fn the_checklist_is_for_row_7_only() {
     assert_eq!(vm.text, "Nothing needs you.");
     assert!(vm.setup.is_empty());
 }
+
+/// B40: a first start on built-in defaults (the plan never seen) lists the checklist even
+/// when nothing is missing, so setup is in sight from the start; once the plan was seen
+/// and nothing is left it goes.
+#[test]
+fn a_first_start_with_nothing_missing_still_lists_the_checklist() {
+    let mut st = first_run();
+    let info = st.setup.as_mut().unwrap();
+    for i in info.checklist.as_mut().unwrap().items.iter_mut() {
+        i.state = ItemState::Done;
+    }
+    assert_eq!(info.left(), 0);
+    let vm = clear_screen(&st, NOW).unwrap();
+    assert!(!vm.setup.is_empty(), "no checklist on a first start");
+    st.setup.as_mut().unwrap().state.seen_plan = true;
+    assert!(clear_screen(&st, NOW).unwrap().setup.is_empty());
+    // Hidden (`NEIL_NO_SETUP`) wins.
+    let mut st = first_run();
+    st.setup.as_mut().unwrap().hidden = true;
+    assert!(clear_screen(&st, NOW).unwrap().setup.is_empty());
+}

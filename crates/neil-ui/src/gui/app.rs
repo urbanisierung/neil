@@ -3881,6 +3881,9 @@ fn Main() -> Element {
             )
         })
         .flatten();
+    // B40: an open setup page is drawn in the frame over a lens too (Settings › Get
+    // started opens it from the Settings lens).
+    let screen = screen.filter(|_| setup_view.is_none());
     let banner = super::setup::banner(&cfg_status.read(), st.safe_mode.as_ref());
     let explain_q = explain.read().clone();
     let hub_view = hub_sig

@@ -267,7 +267,11 @@ fn step_of(p: Page) -> Option<Step> {
 /// gone: dismissed, hidden or nothing left). One computation for the classic rail card and
 /// for the stage's first-run screen (stage-spec §17 row 7).
 pub fn rail_checklist(info: &crate::model::SetupInfo) -> Option<Vec<RailItem>> {
-    info.badge()?;
+    // B40: a first start (the plan never seen) lists it too, even with nothing missing.
+    let first = !info.state.seen_plan && !info.hidden && !info.dismissed;
+    if info.badge().is_none() && !first {
+        return None;
+    }
     let c = info.checklist.as_ref()?;
     Some(
         Page::ALL
