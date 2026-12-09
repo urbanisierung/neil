@@ -20,7 +20,7 @@
 #   ONLY=prs scripts/ui-shots.sh      # the pull-request lens, Alt+R (122-123)
 #   ONLY=watch scripts/ui-shots.sh    # PR watch: watched rows (280), approve-all confirm (281), a PR with two reasons (282)
 #   ONLY=stage-layers scripts/ui-shots.sh # help, profile list, new session dialog (383-385); ONLY=stage takes them too
-#   ONLY=ent-a|ent-b|ent-c|ent-d scripts/ui-shots.sh # the enterprise tracks A-D (386-394); ONLY=ent runs all four
+#   ONLY=ent-a|ent-b|ent-c|ent-d scripts/ui-shots.sh # the enterprise tracks A-D (386-395); ONLY=ent runs all four
 #   ONLY=feed scripts/ui-shots.sh     # the Feed lens, Alt+F (124-125)
 #   ONLY=artifacts scripts/ui-shots.sh # the Artifacts lens (menu: artifacts), quick look (271-272)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
@@ -330,9 +330,8 @@ NEIL_DEMO_CLOUD=$cloud launch demo; fit "$W" "$H"; sleep 2.0
 park
 key alt+s; sleep 1.2
 case $cloud in
-ok) key End; sleep 0.8
-shot 388-ent-sessions-local ;;  # Neil and outside local sessions; needs you in words
-policy) shot 389-ent-sessions-refused ;; # refused list: the sentence, open claude.ai, rows as of
+ok) shot 388-ent-sessions-local ;;  # one list column + peek; the outside session that waits is in Needs you
+policy) shot 389-ent-sessions-refused ;; # refused list: the strip says it once (as of), o open claude.ai
 old) shot 390-ent-sessions-old-cli ;;   # CLI without the list: update claude
 esac
 stop
@@ -358,10 +357,12 @@ if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-d ]]; then
 launch demo; fit "$W" "$H"; sleep 2.0
 park
 key alt+o; sleep 1.2
-shot 393-ent-scheduled           # Alt+O: the Scheduled group: workflows and cloud routines, "schedule on claude.ai"
+shot 393-ent-scheduled           # Alt+O: opens on the first routine of Scheduled, schedules in words
 key ctrl+t; sleep 0.6            # light theme
-for _ in 1 2 3 4 5; do key j; done; sleep 0.6   # a routine whose last run failed
+for _ in 1 2 3 4; do key j; done; sleep 0.6   # a routine whose last run failed
 shot 394-ent-scheduled-failed
+key Home; sleep 0.6              # the Scheduled head: its summary
+shot 395-ent-scheduled-summary
 stop
 fi
 # ent-d end
