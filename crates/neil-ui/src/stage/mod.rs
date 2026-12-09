@@ -877,6 +877,10 @@ pub enum Input<'a> {
     Delivered(&'a SessionId),
     /// The clock moved. Holds end by `now_ms`; the reducer has no timer and never sleeps.
     Tick,
+    /// A deep link names this session (`neil open`, a `neil://` URL, a click on an OS
+    /// notification; PLAN 11.4): it goes onto the stage as by `StageOpen`, but the app
+    /// moved it ([`link`]).
+    Link(&'a SessionId),
     /// A click on a chip of the action row, or on an option of the card (§4.3, §12.4):
     /// the action of that key in the scope that has the keyboard ([`chip`]).
     Chip(&'a KeyChord),
@@ -954,7 +958,7 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
     // the person (a board refresh puts an item into the empty queue) is an app-driven
     // change: the stage takes it and the hold of §11 starts (I6). The all-clear counts as
     // seen only after a board read (`rail_now`), so the first start still has no hold.
-    if !matches!(ev, Input::Click(Click::Row(_))) {
+    if !matches!(ev, Input::Click(Click::Row(_)) | Input::Link(_)) {
         let vm = &st.stage_vm;
         let empty = vm.panes.is_empty() && st.stage.queue.items.is_empty() && st.rail_now > 0;
         if empty {
@@ -1079,6 +1083,10 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
             vec![]
         }
         Input::Chip(chord) => click_chip(st, chord, ctx, now_ms),
+        Input::Link(id) => {
+            link(st, id, now_ms);
+            vec![]
+        }
         // A focus loss changes nothing (F1).
         Input::FocusLoss => vec![],
         // The clock ended a hold above. §11: an answer whose cancel window is over leaves.
@@ -1210,6 +1218,36 @@ pub fn open(st: &mut UiState, object: ObjectRef) -> bool {
     }
     show(st, object);
     true
+}
+
+/// A deep link to session `id` ([`Input::Link`]): the session goes into the pane in focus
+/// (its queue item when it is one, else the session), and the stage before onto `back`.
+///
+/// Readings (PLAN 11.4): the person did not act inside Neil, so it is an app-driven change
+/// of the stage: the hold of §11 starts (I6). A click on a notification is outside Neil
+/// and no act of Neil's caused the focus gain after it, so it arms no answer key (I18):
+/// the pane counts it as a text event, and a non-text key must come first. Only called
+/// when [`link_ready`]: no layer, field, confirm or waiting send is under it.
+fn link(st: &mut UiState, id: &SessionId, now_ms: i64) {
+    if open(st, ObjectRef::Session(id.clone())) {
+        app_changed(st, now_ms);
+    }
+    note_event(st, PrevEvent::Text);
+}
+
+/// Whether the stage can take a deep link now ([`Input::Link`]): nothing has the keys but
+/// the stage itself (no layer, no visit, no open field or confirm, no locked pane), and no
+/// answer waits in its cancel window. The caller keeps the link and asks again.
+pub fn link_ready(st: &UiState) -> bool {
+    let vm = &st.stage_vm;
+    let busy = |p: &Pane| {
+        let i = &p.input;
+        i.field.is_some() || i.confirm.is_some() || i.locked.is_some()
+    };
+    vm.layer.is_none()
+        && vm.inset.is_none()
+        && vm.pending_send.is_none()
+        && !vm.pane().is_some_and(busy)
 }
 
 /// `StageBack` (`Esc` with nothing else to undo, §6.5, §12.1): the newest step of `back`

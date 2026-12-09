@@ -1110,7 +1110,7 @@ Guards per act:
 | Stale | a source older than 3 polls | chip in the Line |
 | Opened item | back after 10 min if it still waits | §7.4 |
 | Age clock | one value every 10 s | §7.1 |
-| Digest "while you were away" | marked seen after 1.5 s in focus | all-clear and feed |
+| Digest "while you were away" | marked seen after 1.5 s in focus | all-clear and feed. The all-clear's line counts the OS notifications shown while the window had no focus: "3 notifications while you were away". A count only, never what one said (I10). It stays while the person is here and goes with the next absence; coming back to items drops it. |
 | Cancel window | `ui.send_delay_s`, off by default | With a delay, `Enter` shows "Sending 2 · {option} to {title} at 14:02:09 — `Esc` cancel · `Enter` send now". The time is written once. One timer, off the UI thread. The stage does not advance before delivery. The send is cancelled when the app loses the item. |
 
 No motion anywhere. A state change is shown by content.
@@ -1527,7 +1527,10 @@ out. The tree is rebuilt per change only while a tool is connected.
 - Reading order: Line, pane head, main column, right column top to
   bottom (the decision is last, before the action row), action row.
 - Announcing an arrival cannot rest on the strip: the OS notification is
-  the announced channel for a new ask.
+  the announced channel for a new ask. A click on it is a deep link to its
+  session: the session comes onto the stage as an app-driven change (the
+  hold of I6) and arms no answer key (I18). It waits while a layer, field
+  or confirm is open.
 - Every pointer act has a key. `.` lists the object's acts; `F1`
   searches all.
 - Focus is always visible: 2 px accent border on the pane, accent bar on

@@ -32,7 +32,36 @@ fn ids(st: &UiState) -> Vec<SessionId> {
 /// Whether the window can take a link now: not while a prompt, wizard or palette is open
 /// (the caller keeps the link and asks again).
 pub fn ready(st: &UiState) -> bool {
-    matches!(st.mode, Mode::Normal)
+    let stage = st.layout != crate::model::LayoutKind::Stage || crate::stage::link_ready(st);
+    matches!(st.mode, Mode::Normal) && stage
+}
+
+/// The one session a session link names (an id or the unique prefix of one). The Stage
+/// layout puts it on the stage (`stage::Input::Link`); [`open`] selects it in classic.
+pub fn session(st: &UiState, link: &Link, own: Option<&str>) -> Result<SessionId, String> {
+    own_instance(link, own)?;
+    let Target::Session(p) = &link.target else {
+        return Err("not a session link".into());
+    };
+    let hits: Vec<SessionId> = ids(st)
+        .into_iter()
+        .filter(|i| i.as_str().starts_with(p.as_str()))
+        .collect();
+    match hits.as_slice() {
+        [id] => Ok(id.clone()),
+        [] => Err(format!(
+            "no session {p} on this board (archived or other profile?)"
+        )),
+        _ => Err(format!("{p} matches several sessions: use more of the id")),
+    }
+}
+
+/// A link made for another instance is refused (posted to the wrong data dir, or edited).
+fn own_instance(link: &Link, own: Option<&str>) -> Result<(), String> {
+    match link.instance.as_deref() {
+        Some(n) if Some(n) != own => Err(format!("link is for instance {n:?}, not this one")),
+        _ => Ok(()),
+    }
 }
 
 /// Show what `link` names. `own` is this window's instance name: a link made for another
@@ -44,11 +73,7 @@ pub fn open(
     own: Option<&str>,
     ctx: &ReduceCtx,
 ) -> Result<(), String> {
-    if let Some(n) = link.instance.as_deref()
-        && Some(n) != own
-    {
-        return Err(format!("link is for instance {n:?}, not this one"));
-    }
+    own_instance(link, own)?;
     let nav = |st: &mut UiState, a: Action| {
         let cmds = reduce(st, a, ctx);
         debug_assert!(cmds.is_empty(), "a link never starts work: {cmds:?}");
@@ -70,22 +95,11 @@ pub fn open(
             );
             Ok(())
         }
-        Target::Session(p) => {
-            let hits: Vec<SessionId> = ids(st)
-                .into_iter()
-                .filter(|i| i.as_str().starts_with(p.as_str()))
-                .collect();
-            match hits.as_slice() {
-                [id] => {
-                    nav(st, Action::GoView(ViewId::Sessions));
-                    nav(st, Action::Select(id.clone()));
-                    Ok(())
-                }
-                [] => Err(format!(
-                    "no session {p} on this board (archived or other profile?)"
-                )),
-                _ => Err(format!("{p} matches several sessions: use more of the id")),
-            }
+        Target::Session(_) => {
+            let id = session(st, link, own)?;
+            nav(st, Action::GoView(ViewId::Sessions));
+            nav(st, Action::Select(id));
+            Ok(())
         }
     }
 }

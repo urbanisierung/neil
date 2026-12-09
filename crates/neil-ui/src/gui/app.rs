@@ -167,6 +167,8 @@ pub(super) enum StageIn {
     Chip(KeyChord),
     Delivered(SessionId),
     Tick,
+    /// A deep link to this session (`neil open`, a click on an OS notification).
+    Link(SessionId),
 }
 
 /// The pointer handlers of the stage layout, for its components (a context of `Main`):
@@ -287,6 +289,7 @@ fn stage_feed(
             StageIn::Chip(c) => Input::Chip(c),
             StageIn::Delivered(id) => Input::Delivered(id),
             StageIn::Tick => Input::Tick,
+            StageIn::Link(id) => Input::Link(id),
         };
         let out = crate::stage::event(&mut st, input, &ctx, at);
         // A change of pane: the lens in front gets the page of the window.
@@ -1128,6 +1131,8 @@ fn Main() -> Element {
             let (mut seen_clock, seen_t0) =
                 (crate::rail::SeenClock::default(), std::time::Instant::now());
             let mut jumped_left = 0u32;
+            // Stage layout: the "while you were away" digest (PLAN 11.4, §11).
+            let mut digest_clock = crate::stage::clear::DigestClock::default();
             let mut jump_seen = 0u64;
             let mut prefs_saved = crate::prefs::Prefs::of(&ui.peek());
             let mut stage_saved = crate::prefs::StagePrefs::of(&ui.peek());
@@ -1443,6 +1448,19 @@ fn Main() -> Element {
                     win.focus_window();
                     boot_inbox.set(true);
                 }
+                // A clicked notification about one session (PLAN 11.4): the stage layout
+                // takes it as a deep link to the session; classic opens the inbox, as above.
+                if let Some(id) = neil_core::notify_rt::take_session_request() {
+                    win.focus_window();
+                    if ui.peek().layout == crate::model::LayoutKind::Stage {
+                        links.push(neil_core::deeplink::Link {
+                            instance: None,
+                            target: neil_core::deeplink::Target::Session(id),
+                        });
+                    } else {
+                        boot_inbox.set(true);
+                    }
+                }
                 // Anything on the bus (or a lagged receiver) means the board may have changed.
                 let mut dirty = tick == 0 || std::mem::take(&mut woke);
                 loop {
@@ -1511,6 +1529,26 @@ fn Main() -> Element {
                         dirty = true;
                     }
                     seen_clock.left_ms(ms)
+                };
+                // Stage layout: the digest counts the notifications shown while the window
+                // was away, and marks them seen after 1.5 s in focus (§11). Written only
+                // when the count changes.
+                let digest_left = if ui.peek().layout == crate::model::LayoutKind::Stage {
+                    let ms = u64::try_from(seen_t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    let (focused, missed) = (
+                        neil_core::notify_rt::focused(),
+                        neil_core::notify_rt::missed(),
+                    );
+                    let (n, seen) = digest_clock.tick(&ui.peek(), focused, missed, ms);
+                    if seen {
+                        neil_core::notify_rt::clear_missed();
+                    }
+                    if ui.peek().stage.missed != n {
+                        ui.write().stage.missed = n;
+                    }
+                    digest_clock.left_ms(ms)
+                } else {
+                    0
                 };
                 // The board read (B4): off the UI thread; signals change only on real diffs.
                 // The 24 h token window moves on the hour.
@@ -1896,17 +1934,36 @@ fn Main() -> Element {
                 }
                 if !links.is_empty() && crate::open_link::ready(&ui.peek()) {
                     let link = links.remove(0);
-                    let mut st = ui.write();
-                    let ctx = ReduceCtx {
-                        cfg: &h.cfg,
-                        guard: &|id| h.orch.issue_guard(id),
-                        has_decision: &|_| false,
-                        view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
-                        screen: &|_| None,
-                        now: now(),
-                    };
                     let own = neil_core::config::instance();
-                    crate::open_link::open_or_toast(&mut st, &link, own, &ctx);
+                    // Stage layout: a session link goes through the stage reducer, an
+                    // app-driven change with its hold (`stage::Input::Link`).
+                    let stage = ui.peek().layout == crate::model::LayoutKind::Stage
+                        && matches!(link.target, neil_core::deeplink::Target::Session(_));
+                    if stage {
+                        let found = crate::open_link::session(&ui.peek(), &link, own);
+                        match found {
+                            Ok(id) => {
+                                let ev = StageIn::Link(id);
+                                // The reducer's own: no command (a link starts no work).
+                                let _ = stage_feed(ui, views, kick, &hold, ev, now_ms());
+                            }
+                            Err(m) => {
+                                let t = crate::model::Toast::warn(format!("Link not opened — {m}"));
+                                ui.write().toast = Some(t);
+                            }
+                        }
+                    } else {
+                        let mut st = ui.write();
+                        let ctx = ReduceCtx {
+                            cfg: &h.cfg,
+                            guard: &|id| h.orch.issue_guard(id),
+                            has_decision: &|_| false,
+                            view: &|id| views.peek().iter().find(|v| &v.facts.id == id).cloned(),
+                            screen: &|_| None,
+                            now: now(),
+                        };
+                        crate::open_link::open_or_toast(&mut st, &link, own, &ctx);
+                    }
                 }
                 {
                     use std::sync::atomic::Ordering::Relaxed;
@@ -2370,7 +2427,7 @@ fn Main() -> Element {
                     } else {
                         cap
                     },
-                    &[toast_left, moved_left, jump_left, seen_left],
+                    &[toast_left, moved_left, jump_left, seen_left, digest_left],
                     &[
                         typed_due,
                         query_due,
