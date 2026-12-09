@@ -523,8 +523,17 @@ fn inspector_facts_have_no_empty_rows() {
         None,
     );
     let keys: Vec<_> = f.iter().map(|(k, _)| k.as_str()).collect();
-    assert_eq!(keys, ["Branch", "Started", "Parent"]);
+    // The oldest event is a commit, not the spawn: Neil's record starts there (B6).
+    assert_eq!(keys, ["Branch", "First seen", "Parent"]);
     assert!(f.iter().all(|(_, v)| !v.is_empty()));
+}
+
+#[test]
+fn started_only_from_the_spawn_event() {
+    let mut d = quiet_with_commits(2);
+    d.events[0].kind = "session.spawned".into();
+    let f = facts(&sv("cloud_quiet", "exited"), &d, None, None);
+    assert_eq!(f[1].0, "Started");
 }
 
 #[test]
