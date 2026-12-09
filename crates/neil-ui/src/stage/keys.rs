@@ -77,7 +77,8 @@ impl KeyClass {
     }
 
     /// The members the class table of §12 names. `None` for the plain class, whose
-    /// members are the tables of §12.3 and §12.4.
+    /// members are the tables of §12.3 and §12.4. `Shift+G`, `Alt+J`, `Alt+K` and `Ctrl+N`
+    /// (the own-group keys) are left out while they are not bound (B49, r4).
     pub fn members(self) -> Option<Vec<KeyChord>> {
         let list = |prefix: &str, keys: &str| {
             keys.split(' ')
@@ -88,9 +89,9 @@ impl KeyClass {
             KeyClass::Plain => return None,
             KeyClass::ShiftArrow => list("shift+", "down up right"),
             KeyClass::ShiftOutside => list("shift+", "a m r x d s"),
-            KeyClass::ShiftInside => list("shift+", "o p j k g f"),
-            KeyClass::Alt => list("alt+", "g s r o f l d v c b t x h 1 2 3 4 5 j k enter"),
-            KeyClass::Ctrl => list("ctrl+", "k p z t n , = - 0 enter"),
+            KeyClass::ShiftInside => list("shift+", "o p j k f"),
+            KeyClass::Alt => list("alt+", "g s r o f l d v c b t x h 1 2 3 4 5 enter"),
+            KeyClass::Ctrl => list("ctrl+", "k p z t , = - 0 enter"),
             KeyClass::CtrlShift => list("ctrl+shift+", "t space l n c v p a"),
         })
     }
@@ -996,13 +997,10 @@ const LENS_PRS_ROWS: &[Row] = &[
 /// Each opens a confirm that names the rule; only `Ctrl+Enter` writes the user config.
 const LENS_ALLOW_ROWS: &[Row] = &[b("shift+a", &ALLOW_ACCEPT), b("shift+x", &ALLOW_REVOKE)];
 
-const LENS_SESSIONS_ROWS: &[Row] = &[
-    b("shift+g", &GROUP_MOVE_TO),
-    b("ctrl+n", &GROUP_NEW),
-    b("f2", &GROUP_RENAME),
-    b("alt+j", &GROUP_DOWN),
-    b("alt+k", &GROUP_UP),
-];
+/// B49 (r4): the own-group keys of §9.3 (`Shift+G`, `Ctrl+N`, `F2`, `Alt+J`, `Alt+K`) are
+/// not bound: the lens reducer does not build them (no title field, no group picker), and
+/// a bound key that does nothing would be listed by `.` and help. Building them is backlog.
+const LENS_SESSIONS_ROWS: &[Row] = &[];
 
 /// §12.5, every field: `Ctrl+Z` is the field's own undo.
 const FIELD_COMMON: &[Row] = &[b("ctrl+z", &FIELD_UNDO)];

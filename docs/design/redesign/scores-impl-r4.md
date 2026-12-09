@@ -67,3 +67,16 @@ diary/ledger text fields, terminal scrollback keys and search. C6 100 %: the cle
 are a card on an empty frame. 324: background snapshot panes show the screen only, no
 scrollback. 282: checks, reviewers and files of watched PRs are not fetched. C8/C10/C3: user, screen-reader and 5-second tests (outside
 this container). ATTACHMENTS/FEEDBACK docs images (B43).
+
+## Release batch (after the review)
+
+- B49: the Sessions-lens own-group keys (`Shift+G`, `Ctrl+N`, `F2`, `Alt+J`, `Alt+K`) are
+  unbound (key table, golden, class members, `.` and help follow; spec §9.3 and §12.4
+  notes). Backlog: build them, then bind them again.
+- `ui/fleet_rows_for` vs 918c83d (criterion, this container, two A/B rounds, each base
+  then head): round 1 head was 16-42 % faster (a noisy base run); round 2 200: +0.7 %
+  (p = 0.52, no change), 2000: +2.3 % (CI −0.4…+4.6 %), 20: −4.4 %. Within +3 %; the code
+  on that path (view.rs, rail, groups, board) is unchanged since 918c83d (only dead code
+  removed), so nothing was hoisted.
+- Budgets bench after the batch: all ok (Triage 82.5 µs, three panes 121 µs, age tick
+  93 µs of 100, lens_rows 511 µs, title_key 178 µs of 200).

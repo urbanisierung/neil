@@ -132,11 +132,6 @@ pub(super) fn idle(a: &StageAction) -> bool {
         &act::SNOOZE,
         &act::PIN,
         &act::MUTE,
-        &act::GROUP_MOVE_TO,
-        &act::GROUP_NEW,
-        &act::GROUP_RENAME,
-        &act::GROUP_UP,
-        &act::GROUP_DOWN,
         &act::MARK,
     ]
     .into_iter()

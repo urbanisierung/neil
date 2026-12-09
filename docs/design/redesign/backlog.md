@@ -114,4 +114,4 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B46. (done r4) Folded group peek: "3 sessions · 2 in Needs you. Of the 1 below, …" counts as its head does (379).
 - B47. (done r4) Help and action caps: a plain letter is drawn lowercase (383); the new-session footer says `start` (385).
 - B48. (done r4) Activity reads the terminal events without their text (asked, answered from, context used, output stopped): a local peek is not one line (313).
-- B49. Group keys of the Sessions lens (`Shift+G`, `Ctrl+N`, `F2`, `Alt+J/K`) are bound in the Stage table but the reducer ignores them (parity gaps); docs/UX.md no longer lists them.
+- B49. (r4: unbound; decision: build them) Group keys of the Sessions lens (`Shift+G`, `Ctrl+N`, `F2`, `Alt+J/K`) were bound in the Stage table but the reducer ignored them. r4 removed the bindings (key table, help, `.`, docs). Open: **build them** (a title field for new/rename, a group picker for move, the order keys), then bind them again (parity gaps `group_*`, `move_up`, `move_down`).
