@@ -104,6 +104,16 @@ pub enum BackendError {
 #[async_trait]
 pub trait SessionBackend: Send + Sync {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError>;
+    /// Attaches again to a local session an earlier Neil kept under a holder
+    /// ([`LaunchExtras::keep`]). Backends without holders refuse.
+    async fn reattach(
+        &self,
+        _id: &SessionId,
+        _agent: neil_core::Agent,
+        _keep: &HolderLayer,
+    ) -> Result<SpawnedSession, BackendError> {
+        Err(BackendError::NotSupported("kept sessions"))
+    }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError>;
     async fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), BackendError>;
     async fn terminate(&self, id: &SessionId) -> Result<(), BackendError>;

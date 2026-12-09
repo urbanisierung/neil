@@ -35,7 +35,10 @@ pub fn start(script: &str, opts: ServeOpts, ttl: Duration) -> Held {
         argv: vec!["/bin/sh".into(), "-c".into(), script.into()],
         env: vec![
             ("PATH".into(), "/usr/bin:/bin".to_string().into()),
-            ("OUT".into(), tmp.path().to_str().unwrap().to_string().into()),
+            (
+                "OUT".into(),
+                tmp.path().to_str().unwrap().to_string().into(),
+            ),
         ],
         cwd: Some(tmp.path().to_str().unwrap().into()),
         size: PtySize { rows: 24, cols: 80 },
@@ -65,7 +68,12 @@ impl Held {
     pub fn out(&self) -> &Path {
         self._tmp.path()
     }
-    pub fn connect(&self, op: u8, version: u8, nonce: &str) -> std::io::Result<(UnixStream, Hello)> {
+    pub fn connect(
+        &self,
+        op: u8,
+        version: u8,
+        nonce: &str,
+    ) -> std::io::Result<(UnixStream, Hello)> {
         connect(&self.dir, &self.id, op, version, nonce)
     }
 }
@@ -75,11 +83,19 @@ pub fn output_until(s: &mut UnixStream, needle: &str, for_: Duration) -> String 
     let end = Instant::now() + for_;
     let mut acc = String::new();
     while !acc.contains(needle) && Instant::now() < end {
-        s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        s.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
         let mut head = [0u8; 5];
         match s.read_exact(&mut head) {
             Ok(()) => {}
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
             Err(_) => break,
         }
         s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -99,12 +115,17 @@ pub fn raw_bytes(s: &mut UnixStream, for_: Duration) -> Vec<u8> {
     let end = Instant::now() + for_;
     let mut acc = vec![];
     let mut buf = [0u8; 4096];
-    s.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+    s.set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
     while Instant::now() < end {
         match s.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => acc.extend_from_slice(&buf[..n]),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
             Err(_) => break,
         }
     }
@@ -123,6 +144,10 @@ pub fn alive(pid: u32) -> bool {
     // A zombie counts as gone.
     std::fs::read_to_string(format!("/proc/{pid}/stat"))
         .ok()
-        .and_then(|s| s.rsplit(')').next().map(|r| !r.trim_start().starts_with('Z')))
+        .and_then(|s| {
+            s.rsplit(')')
+                .next()
+                .map(|r| !r.trim_start().starts_with('Z'))
+        })
         .unwrap_or(false)
 }

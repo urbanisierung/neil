@@ -71,6 +71,8 @@ pub const IO_TIMEOUT: Duration = Duration::from_secs(2);
 /// A client that takes no output for this long is dropped (it attaches again).
 const CLIENT_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a holder whose program has already ended waits for its first attach.
+const FIRST_ATTACH_WAIT: Duration = Duration::from_secs(5);
 
 fn id_ok(id: &SessionId) -> bool {
     let s = id.as_str();
@@ -99,7 +101,11 @@ pub struct HolderSpec {
 
 impl HolderSpec {
     pub fn to_json(&self) -> Zeroizing<String> {
-        let env: Vec<Value> = self.env.iter().map(|(k, v)| json!([k, v.as_str()])).collect();
+        let env: Vec<Value> = self
+            .env
+            .iter()
+            .map(|(k, v)| json!([k, v.as_str()]))
+            .collect();
         Zeroizing::new(
             json!({
                 "id": self.id.as_str(), "dir": self.dir, "nonce": self.nonce.as_str(),
@@ -125,7 +131,12 @@ impl HolderSpec {
             .as_array()
             .ok_or("no env")?
             .iter()
-            .filter_map(|p| Some((p[0].as_str()?.to_string(), p[1].as_str()?.to_string().into())))
+            .filter_map(|p| {
+                Some((
+                    p[0].as_str()?.to_string(),
+                    p[1].as_str()?.to_string().into(),
+                ))
+            })
             .collect();
         let nonce = Zeroizing::new(text("nonce")?);
         if !id_ok(&id) || argv.is_empty() || nonce.len() != NONCE_LEN {
@@ -224,6 +235,8 @@ struct State {
     ring: VecDeque<u8>,
     client: Option<Client>,
     generation: u64,
+    /// Somebody attached at least once (the Neil that started it).
+    ever_attached: bool,
     idle_since: Instant,
     /// Set once the program has exited.
     exit: Option<Option<i32>>,
@@ -379,11 +392,7 @@ fn bind(dir: &Path, sock: &Path) -> std::io::Result<(UnixListener, u64)> {
 
 /// Runs a holder for `spec` until its program is gone; `ready` gets the program's pid (or
 /// why nothing started) once the socket listens and the program runs. Blocking.
-pub fn serve(
-    spec: HolderSpec,
-    opts: ServeOpts,
-    ready: impl FnOnce(Result<u32, String>),
-) -> Ended {
+pub fn serve(spec: HolderSpec, opts: ServeOpts, ready: impl FnOnce(Result<u32, String>)) -> Ended {
     let sock = sock_path(&spec.dir, &spec.id);
     let key = key_path(&spec.dir, &spec.id);
     let fail = |ready: Box<dyn FnOnce(Result<u32, String>) + '_>, why: String| {
@@ -432,6 +441,7 @@ pub fn serve(
             ring: VecDeque::new(),
             client: None,
             generation: 0,
+            ever_attached: false,
             idle_since: Instant::now(),
             exit: None,
             why: None,
@@ -506,14 +516,24 @@ pub fn serve(
     let code = child.wait().ok().map(|s| s.exit_code() as i32);
     // The last output first (bounded: a grandchild may keep the terminal open).
     let _ = read_done.recv_timeout(Duration::from_millis(500));
-    let (client, why) = {
+    let take = |first: bool| {
         let mut g = lock(&sh.st);
-        g.exit = Some(code);
+        if first {
+            g.exit = Some(code);
+        }
         if let Some(c) = &g.client {
             c.out.close();
         }
-        (g.client.take(), g.why)
+        (g.client.take(), g.why, g.ever_attached)
     };
+    let (mut client, why, mut attached_once) = take(true);
+    // A program that ended before its Neil attached: wait (bounded) for that first attach,
+    // so the output and the exit code are not lost.
+    let end = Instant::now() + FIRST_ATTACH_WAIT;
+    while client.is_none() && !attached_once && why.is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+        (client, _, attached_once) = take(false);
+    }
     // The attached client gets the rest of the output and the exit code.
     if let Some(c) = client {
         let _ = c.done.recv_timeout(Duration::from_secs(1));
@@ -585,11 +605,9 @@ fn attach(sh: &Arc<Shared>, mut s: UnixStream, read_write: bool, opts: ServeOpts
     // missed and nothing comes twice. One client: a new one replaces the old.
     let generation = {
         let mut g = lock(&sh.st);
-        if g.exit.is_some() {
-            return;
-        }
         Shared::drop_client(&mut g);
         g.generation += 1;
+        g.ever_attached = true;
         let (a, b) = g.ring.as_slices();
         out.push(a);
         out.push(b);
@@ -599,6 +617,9 @@ fn attach(sh: &Arc<Shared>, mut s: UnixStream, read_write: bool, opts: ServeOpts
             sock: keep,
             done,
         });
+        if g.exit.is_some() {
+            out.close(); // the program is gone: the ring, the exit code, the end
+        }
         g.generation
     };
     let ws = sh.clone();
@@ -634,7 +655,10 @@ fn attach(sh: &Arc<Shared>, mut s: UnixStream, read_write: bool, opts: ServeOpts
             }
         }
         let mut g = lock(&rs.st);
-        if g.client.as_ref().is_some_and(|c| c.generation == generation) {
+        if g.client
+            .as_ref()
+            .is_some_and(|c| c.generation == generation)
+        {
             Shared::drop_client(&mut g);
         }
     });

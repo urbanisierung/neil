@@ -4114,6 +4114,7 @@ dependencies = [
  "neil-vt",
  "neil-workflow",
  "notify",
+ "portable-pty",
  "rpassword",
  "rustix",
  "serde",

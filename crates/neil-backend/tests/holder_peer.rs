@@ -58,7 +58,10 @@ fn another_uid_is_dropped_before_a_byte_even_with_the_nonce() {
 #[test]
 fn a_wrong_nonce_gets_no_output_and_types_nothing() {
     let h = start(SCRIPT, ServeOpts::default(), TTL);
-    for bad in ["ffffffffffffffffffffffffffffffff", "0123456789abcdef0123456789abcdeF"] {
+    for bad in [
+        "ffffffffffffffffffffffffffffffff",
+        "0123456789abcdef0123456789abcdeF",
+    ] {
         let mut s = UnixStream::connect(sock_path(&h.dir, &h.id)).unwrap();
         s.write_all(&hello_bytes(VERSION, OP_ATTACH, bad)).unwrap();
         let _ = s.write_all(&touch_frame("forged"));
@@ -71,7 +74,10 @@ fn a_wrong_nonce_gets_no_output_and_types_nothing() {
         assert_eq!(raw_bytes(&mut s, Duration::from_millis(300))[1], ST_REFUSED);
     }
     // No hello at all, a wrong magic, input frames first: nothing comes back.
-    for junk in [touch_frame("forged"), b"HTTP/1.1 demo demo demo demo demo demo demo demo".to_vec()] {
+    for junk in [
+        touch_frame("forged"),
+        b"HTTP/1.1 demo demo demo demo demo demo demo demo".to_vec(),
+    ] {
         let mut s = UnixStream::connect(sock_path(&h.dir, &h.id)).unwrap();
         let _ = s.write_all(&junk);
         let _ = s.write_all(&[0u8; 64]);
@@ -79,7 +85,10 @@ fn a_wrong_nonce_gets_no_output_and_types_nothing() {
     }
     let seen = owner_can_type(&h);
     assert!(seen.contains("demo-ready"));
-    assert!(!h.out().join("forged").exists(), "forged input reached the program");
+    assert!(
+        !h.out().join("forged").exists(),
+        "forged input reached the program"
+    );
     assert!(alive(h.pid));
 }
 
@@ -89,7 +98,10 @@ fn info_is_not_an_input_path() {
     let (mut s, hi) = h.connect(OP_INFO, VERSION, NONCE).unwrap();
     assert_eq!((hi.status, hi.pid, hi.attached), (ST_OK, h.pid, false));
     let _ = s.write_all(&touch_frame("forged"));
-    assert!(raw_bytes(&mut s, Duration::from_millis(400)).is_empty(), "info gives no output");
+    assert!(
+        raw_bytes(&mut s, Duration::from_millis(400)).is_empty(),
+        "info gives no output"
+    );
     owner_can_type(&h);
     assert!(!h.out().join("forged").exists());
 }
@@ -103,7 +115,10 @@ fn socket_and_dir_are_private_and_the_nonce_is_not_the_programs() {
     let (mut s, _) = h.connect(OP_ATTACH, VERSION, NONCE).unwrap();
     let env = output_until(&mut s, "demo-ready", Duration::from_secs(10));
     assert!(env.contains("PATH=/usr/bin:/bin"), "{env}");
-    assert!(!env.contains(NONCE), "the nonce is in the program's environment");
+    assert!(
+        !env.contains(NONCE),
+        "the nonce is in the program's environment"
+    );
     let cmdline = std::fs::read(format!("/proc/{}/cmdline", h.pid)).unwrap();
     assert!(!String::from_utf8_lossy(&cmdline).contains(NONCE));
 }

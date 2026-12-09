@@ -25,11 +25,18 @@ fn skewed(holder_version: u8, client_version: u8) {
     std::thread::sleep(Duration::from_millis(500));
     assert!(!h.out().join("typed").exists(), "a read-only attach typed");
     let (_, info) = h.connect(OP_INFO, client_version, NONCE).unwrap();
-    assert_eq!((info.size.rows, info.size.cols), (24, 80), "a read-only attach resized");
+    assert_eq!(
+        (info.size.rows, info.size.cols),
+        (24, 80),
+        "a read-only attach resized"
+    );
     // Stop keeps working across versions: the old program can be closed, then resumed.
     let (_, st) = h.connect(OP_STOP, client_version, NONCE).unwrap();
     assert_eq!(st.status, ST_OK);
-    assert_eq!(h.ended.recv_timeout(Duration::from_secs(10)).unwrap(), Ended::Stopped);
+    assert_eq!(
+        h.ended.recv_timeout(Duration::from_secs(10)).unwrap(),
+        Ended::Stopped
+    );
     wait_for("program gone", || !alive(h.pid));
 }
 
