@@ -820,7 +820,7 @@ fn keep(st: &mut UiState, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
     st.stage_vm.other.kept = Some(at);
     let key = ItemKey::new(ItemKind::Config, other_items::CONFIG_ID);
     recover::did_on(st, key, ActKind::Kept, Some(before), None, ctx);
-    super::next(st);
+    super::visit::put_away(st);
     vec![Cmd::Config(ConfigEdit::Keep)]
 }
 
@@ -881,7 +881,7 @@ pub(super) fn accept(st: &mut UiState, c: Confirm, ctx: &ReduceCtx) -> Vec<Cmd> 
             st.stage_vm.other.kept = None;
             let key = ItemKey::new(ItemKind::Config, other_items::CONFIG_ID);
             recover::did_on(st, key, ActKind::Discarded, None, None, ctx);
-            super::next(st);
+            super::visit::put_away(st);
             vec![Cmd::Config(ConfigEdit::Discard)]
         }
         _ => vec![],

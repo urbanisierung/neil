@@ -36,6 +36,12 @@
 //! - **A sent item stays sent while its visit is open**: its answer keys do not come back
 //!   when the session asks the next question (§8.3 "A late `Enter` or `y` reaches
 //!   nothing").
+//! - **`Alt+T` in the short pane** makes it the full pane first too, for the same reason:
+//!   the new shell gets the keyboard (§8.1) in the pane that shows it, never under the
+//!   open short pane (I11). It is still the visit: `Esc` goes back as before.
+//! - **After a snooze, a mute or an archive in a visit** the answer keys of the card are
+//!   off (`PaneInput::put_away`) until `Ctrl+Z` takes the act back: the pane stays, and a
+//!   late `Enter` or `y` reaches nothing. A pin keeps the item and its keys.
 //! - **`Esc` on "Not sent"** closes the visit at once (the strip then says `not sent`, §17
 //!   row 26); it does not first clear the card's note.
 //! - **A send that is not reported yet when the visit closes** writes its outcome for the
@@ -331,6 +337,37 @@ pub(super) fn advance(st: &mut UiState) -> bool {
         return false;
     }
     super::next(st)
+}
+
+/// The advance after a housekeeping act that takes the item out of the queue (snooze,
+/// mute, archive, keep, discard; §6.5 rule 1). In a visit nothing advances (§8.3): the
+/// pane stays with the notice, and the answer keys of its card are off from here on
+/// (`PaneInput::put_away`): "A late `Enter` or `y` reaches nothing." Returns whether
+/// the stage changed.
+pub(super) fn put_away(st: &mut UiState) -> bool {
+    if let Some(p) = st.stage_vm.pane_mut().filter(|p| p.visit) {
+        p.input.put_away = true;
+        return false;
+    }
+    super::next(st)
+}
+
+/// `Ctrl+Z` took a housekeeping act on `key` back: a visit on that item has the keys of
+/// its card again.
+pub(super) fn took_back(st: &mut UiState, key: &ItemKey) {
+    let Some(p) = st.stage_vm.pane().filter(|p| p.visit && p.input.put_away) else {
+        return;
+    };
+    let of = match &p.object {
+        ObjectRef::Session(id) => Some(answer::ask_key(id)),
+        o => super::recover::key_of(st, o),
+    };
+    let same = of.is_some_and(|k| {
+        (k.kind == key.kind || (k.kind.session() && key.kind.session())) && k.id == key.id
+    });
+    if same && let Some(p) = st.stage_vm.pane_mut() {
+        p.input.put_away = false;
+    }
 }
 
 /// What the window draws of a visit beside its pane (§8.3; the drawing is phase 13.3).

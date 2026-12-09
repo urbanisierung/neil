@@ -292,6 +292,12 @@ pub(super) fn shell_key(
     if *action == act::SHELL_NEW {
         let v = (ctx.view)(id)?;
         let out = crate::shells::open(st, &v, String::new());
+        if !out.is_empty() {
+            // The short pane of a visit has no terminal of its own (§8.3): it is the full
+            // pane first, as for `Alt+Enter`, so no terminal has the keyboard under it
+            // (I11).
+            super::visit::fill(st);
+        }
         show_selected(st, id);
         if !out.is_empty() {
             // The new tab is shown and has the keyboard (§8.1): the person's act (I14).
@@ -349,7 +355,7 @@ fn archive(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> Vec<Cmd> {
     let out = vec![Cmd::Archive(id.clone())];
     let before = st.stage_vm.snapshot(false);
     recover::did(st, id, ActKind::Archived, Some(before), None, ctx);
-    super::visit::advance(st);
+    super::visit::put_away(st);
     out
 }
 

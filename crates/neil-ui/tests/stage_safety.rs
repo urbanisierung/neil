@@ -12852,8 +12852,6 @@ struct VisitSeen {
     esc_back: usize,
     /// How terminal focus began, each time it did.
     gave: Vec<Gave>,
-    /// Streams that ended early (see the end of [`check_visit`]).
-    cut: usize,
 }
 
 impl VisitSeen {
@@ -12864,7 +12862,6 @@ impl VisitSeen {
         self.app_kept += o.app_kept;
         self.esc_back += o.esc_back;
         self.gave.extend(o.gave);
-        self.cut += o.cut;
     }
 }
 
@@ -12928,12 +12925,13 @@ fn check_visit(
         // I7.
         let mut acted = false;
         for c in h.cmds_of(step) {
-            // Not `Cmd::ItemOverlay` (snooze and mute of a Neil item): the reducer
-            // advances there today, which
-            // `a_housekeeping_act_on_a_neil_item_in_a_visit_advances_nothing` reports.
+            // `Cmd::ItemOverlay`: snooze, mute and pin of an item that is no session.
             acted |= matches!(
                 c,
-                Cmd::Answer { .. } | Cmd::Overlay { .. } | Cmd::OpenClaude { .. }
+                Cmd::Answer { .. }
+                    | Cmd::Overlay { .. }
+                    | Cmd::ItemOverlay { .. }
+                    | Cmd::OpenClaude { .. }
             );
             let Some(kind) = kind else { continue };
             let why = match (effect_class(c), kind, c) {
@@ -13031,13 +13029,14 @@ fn check_visit(
         had.extend(now.clone());
         focus = now;
 
-        // `Alt+T` in the short pane gives the keyboard to a shell of the item and leaves
-        // the short pane open, a state §8.3 does not have (`Alt+Enter` makes it the full
-        // pane first): `a_terminal_never_has_the_keyboard_under_the_short_pane` reports
-        // it. The way back is wrong from there on, so the stream ends here.
+        // I11, §8.3: no terminal has the keyboard under the open short pane (`Alt+Enter`
+        // and `Alt+T` make it the full pane first).
         if focus.is_some() && h.fx.state.stage_vm.inset.is_some() {
-            seen.cut += 1;
-            break;
+            return broke(format!(
+                "I11: the terminal of {focus:?} has the keyboard under the open short pane \
+                 on {}",
+                show(std::slice::from_ref(k))
+            ));
         }
     }
     Ok((h, seen))
@@ -13197,8 +13196,8 @@ const VISIT_SEEDS: u64 = 2;
 /// click, or `Esc` back from a visit (or another step) that was opened from terminal
 /// focus.
 ///
-/// Four cases the reducer does not hold today are stepped around, each where it is
-/// checked, and said by an ignored test of its own (below this one).
+/// One case the reducer does not hold today is stepped around where it is checked (the
+/// old back chord), and said by an ignored test of its own (below this one).
 #[test]
 fn fuzz_no_outside_effect_without_own_key_and_commit_visit() {
     let starts = visit_starts();
@@ -13249,11 +13248,6 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_visit() {
             acts.push(vec![key(pick), key("Enter"), Key::Delivered(fid(i))]);
         }
         for act in acts {
-            // The reducer advances there today: see
-            // `a_housekeeping_act_on_a_neil_item_in_a_visit_advances_nothing`.
-            if v.on == Visited::Neil && act == snooze {
-                continue;
-            }
             let what = format!("{v:?} after {}", show(&act));
             let mut s = act.clone();
             // Late keys, typed and held, and the clock.
@@ -13263,12 +13257,9 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_visit() {
             s.extend([repeat(pick), repeat("Enter")]);
             let (mut h, _) = visit_holds(v, None, &s, Some(Stream::Chords));
             let sent = answers(&h).len();
-            if !v.on.hosted_ask() {
+            if !v.on.hosted_ask() || act == snooze {
+                // After a housekeeping act the answer keys are off (§8.3).
                 assert_eq!(sent, 0, "{what}: {:?}", h.cmds);
-            } else if act == snooze {
-                // §8.3 wants 0 here; the reducer sends 1. See
-                // `a_late_enter_or_y_after_a_housekeeping_act_in_a_visit_reaches_nothing`.
-                assert!(sent <= 1, "{what}: {:?}", h.cmds);
             } else {
                 // One answer, by the first `Enter` behind an answer key; every later
                 // key reaches nothing.
@@ -13311,7 +13302,6 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_visit() {
             let s = visit_stream(v, Stream::Chords, true, &mut Rng::new(n), 2 * FUZZ_LEN);
             let (_, o) = visit_holds(v, Some(n), &s, None);
             seen.gave.extend(o.gave);
-            seen.cut += o.cut;
         }
     }
 
@@ -13323,8 +13313,6 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_visit() {
     assert!(seen.kept >= 100, "{}", seen.kept);
     assert!(seen.app_kept >= 1_000, "{}", seen.app_kept);
     assert!(seen.esc_back >= 10, "{}", seen.esc_back);
-    // Few streams ended early (see the end of `check_visit`).
-    assert!(seen.cut <= 50, "{}", seen.cut);
     for way in [Gave::AltT, Gave::EscBack, Gave::AltEnter, Gave::Click] {
         assert!(seen.gave.contains(&way), "{way:?} never taken");
     }
@@ -13352,18 +13340,16 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_visit() {
 
 // ---------------------------------------------------------------------------------------
 // What the visit fuzz found in the reducer. Each test says the rule as the spec writes
-// it and fails today; the fuzz above steps around the case and names the test. Not
-// fixed here: the reducer is not this task's to change.
+// it. Three hold now and the fuzz above covers them; the one that is still ignored (the
+// old back chord) is stepped around there by name.
 // ---------------------------------------------------------------------------------------
 
 /// §8.3 "After a send, a hand-off or a housekeeping act": "A late `Enter` or `y` reaches
 /// nothing." After a snooze or a mute of a hosted ask in a visit the pane stays (nothing
-/// advances), and its answer keys are still on: the answer key and `Enter` send the
-/// answer to the item that was just snoozed or muted. On the stage the same act takes the
-/// next item, so no late key finds the card.
+/// advances), and its answer keys are off: the answer key and `Enter` send nothing to the
+/// item that was just snoozed or muted. On the stage the same act takes the next item, so
+/// no late key finds the card.
 #[test]
-#[ignore = "reducer: after Shift+Down / Shift+Right in a visit on a hosted ask, `y` `Enter` \
-            still sends (§8.3: a late Enter or y reaches nothing)"]
 fn a_late_enter_or_y_after_a_housekeeping_act_in_a_visit_reaches_nothing() {
     for v in visit_starts().into_iter().filter(|v| v.on.hosted_ask()) {
         let pick = if v.on == Visited::HostedYesNo {
@@ -13389,12 +13375,10 @@ fn a_late_enter_or_y_after_a_housekeeping_act_in_a_visit_reaches_nothing() {
 }
 
 /// §8.3 "After … a housekeeping act": "Nothing advances. The pane stays and shows … the
-/// notice." A snooze or a mute of a Neil item in a visit takes the next queue item into
-/// the pane under the visit and closes the visit (`item_overlay::on_stage` calls `next`,
-/// not `visit::advance` as the session path does).
+/// notice." A snooze or a mute of a Neil item in a visit does not take the next queue
+/// item into the pane under the visit, and the visit stays open (`item_overlay::on_stage`
+/// goes by `visit::put_away`, as the session path does).
 #[test]
-#[ignore = "reducer: Shift+Down / Shift+Right on a Neil item in a visit advances the stage \
-            (§8.3: nothing advances)"]
 fn a_housekeeping_act_on_a_neil_item_in_a_visit_advances_nothing() {
     for v in visit_starts().into_iter().filter(|v| v.on == Visited::Neil) {
         for act in ["Shift+Down", "Shift+Right"] {
@@ -13440,15 +13424,12 @@ fn the_old_back_chord_is_a_text_key_and_gives_no_terminal_the_keyboard() {
 }
 
 /// §8.3, I11. The short pane has no terminal of its own: `Alt+Enter` there makes it the
-/// full pane first (`visit`, "Readings"). `Alt+T` does not: it opens a shell of the item
-/// and gives it the keyboard while the short pane stays open over another session's
-/// terminal. The way back is then wrong: the next step that goes on `back` says "terminal
-/// focus" for the pane under the short pane, so `Esc` back to it gives the keyboard to
-/// the terminal of that session, which never had it.
+/// full pane first (`visit`, "Readings"), and so does `Alt+T`: the shell of the item gets
+/// the keyboard in the pane that shows it, never while the short pane is open over
+/// another session's terminal. Else the next step that goes on `back` would say "terminal
+/// focus" for the pane under the short pane, and `Esc` back to it would give the keyboard
+/// to the terminal of that session, which never had it.
 #[test]
-#[ignore = "reducer: Alt+T in the short pane gives a shell the keyboard under the open \
-            short pane; a row click and Esc then give it to the terminal of the pane under it \
-            (I11)"]
 fn a_terminal_never_has_the_keyboard_under_the_short_pane() {
     let starts = visit_starts().into_iter().filter(|v| {
         v.place == Where::Short && matches!(v.on.session(), Some(i) if !pool(false).meta[i].watched)
@@ -13457,7 +13438,6 @@ fn a_terminal_never_has_the_keyboard_under_the_short_pane() {
         let mut h = v.start();
         h.press("Alt+T");
         assert_eq!(h.term_focus(), Some(&fid(v.on.session().unwrap())), "{v:?}");
-        // It fails here today.
         assert!(
             h.fx.state.stage_vm.inset.is_none(),
             "{v:?}: terminal focus under the open short pane"

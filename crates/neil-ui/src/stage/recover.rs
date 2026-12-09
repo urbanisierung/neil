@@ -273,6 +273,10 @@ pub(super) fn undo(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         )
     };
     put_back(st, a.stage, ctx);
+    // §8.3: a visit on the item has the keys of its card again.
+    for key in std::iter::once(&a.key).chain(&a.more) {
+        super::visit::took_back(st, key);
+    }
     st.stage_vm.notice = Some(Notice::TookBack {
         act: a.act,
         title: name,

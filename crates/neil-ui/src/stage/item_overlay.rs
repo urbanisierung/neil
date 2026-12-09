@@ -348,14 +348,15 @@ pub(super) fn press(
 }
 
 /// The key on the item of the pane in focus ([`press`]); after snooze and mute the stage
-/// takes the next item (§6.5 rule 1). A pane that shows a session or a lens: nothing.
+/// takes the next item (§6.5 rule 1), but never in a visit (§8.3). A pane that shows a session or a lens: nothing.
 pub(super) fn on_stage(st: &mut UiState, action: &StageAction, ctx: &ReduceCtx) -> Vec<Cmd> {
     let key = (st.stage_vm.pane()).and_then(|p| recover::key_of(st, &p.object));
     let Some((did, cmds)) = key.and_then(|k| press(st, action, &k, ctx)) else {
         return vec![];
     };
     if did.advances() {
-        super::next(st);
+        // Never in a visit (§8.3 "Nothing advances").
+        super::visit::put_away(st);
     }
     cmds
 }

@@ -472,7 +472,7 @@ pub(super) fn on_pane(
             }
             // §6.5 rule 1: snooze and mute are an advance; pin keeps the item.
             if done != ActKind::Pinned {
-                super::visit::advance(st);
+                super::visit::put_away(st);
             }
         }
         return cmds;

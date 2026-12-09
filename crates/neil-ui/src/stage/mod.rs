@@ -379,6 +379,10 @@ pub struct PaneInput {
     /// A visit that was opened on an item the strip had renamed to by itself (§8.2, R6):
     /// the pane starts with the note "Not the item the strip named before".
     pub renamed: bool,
+    /// A visit whose item was put away there by a housekeeping act (snooze, mute,
+    /// archive; §8.3): the pane stays and the answer keys of its card are off, so a late
+    /// `Enter` or `y` reaches nothing. `Ctrl+Z` on that act ends it ([`visit::took_back`]).
+    pub put_away: bool,
 }
 
 /// A rectangle on the stage that shows one object (§2).
@@ -1350,7 +1354,17 @@ fn pane_scope(st: &UiState, p: &Pane, ctx: &ReduceCtx) -> Scope {
             k if k.is_watched() || k == ObjectKind::RunLocally => ObjectKind::Handled,
             _ => ObjectKind::HandledHosted,
         }),
-        o if p.visit => Scope::Visit(object_kind(st, o, ctx)),
+        o if p.visit => {
+            // §8.3: after a housekeeping act the pane stays, with no answer key.
+            let kind = object_kind(st, o, ctx);
+            Scope::Visit(match kind {
+                ObjectKind::HostedAskYesNo | ObjectKind::HostedAskNumbered if p.input.put_away => {
+                    ObjectKind::HostedSession
+                }
+                ObjectKind::WatchedAsk if p.input.put_away => ObjectKind::WatchedSession,
+                _ => kind,
+            })
+        }
         o => Scope::Object(object_kind(st, o, ctx)),
     }
 }
