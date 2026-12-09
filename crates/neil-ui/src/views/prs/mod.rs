@@ -639,7 +639,7 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
 }
 
 /// The PR under the cursor (not a header, not a "paused" note).
-fn selected_pr(ui: &UiState) -> Option<(String, u64)> {
+pub fn selected_pr(ui: &UiState) -> Option<(String, u64)> {
     let r = list::selected(&rows(ui), &ui.hub.prs.list)?;
     if r.header {
         return None;

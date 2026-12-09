@@ -6753,3 +6753,23 @@ fn session_rows_end_a_long_title_with_an_ellipsis() {
     lens::title_cells(&mut other, 280);
     assert!(other[0][0].cut.is_empty());
 }
+
+/// B41: `f` in the PR lens is start a session on it… for the selected pull request: its
+/// pane opens with the field naming it. It never locks the lens ("Keys are off"); nothing
+/// leaves until `Ctrl+Enter` with a task.
+#[test]
+fn f_in_the_pr_lens_starts_a_session_on_the_selected_pr() {
+    let mut h = hub_h();
+    let out = h.press("alt+r f");
+    assert!(out.is_empty(), "{out:?}");
+    let p = h.st().stage_vm.pane().expect("a pane");
+    assert!(p.input.locked.is_none(), "f locked the lens");
+    assert_eq!(h.object(), Some(ObjectRef::Pr("acme/api#301".into())));
+    let f = p.input.field.as_ref().expect("the start field");
+    assert!(f.buf.text.contains("acme/api#301"), "{:?}", f.buf.text);
+    assert!(
+        f.buf.text.contains("Demo pull request 301"),
+        "{:?}",
+        f.buf.text
+    );
+}

@@ -938,6 +938,8 @@ const LENS_PRS_ROWS: &[Row] = &[
     b("shift+m", &AUTO_MERGE),
     b("ctrl+shift+a", &APPROVE_ALL),
     b("shift+f", &PR_SCOPE),
+    // B41: the selected pull request's key of §12.3, as on its pane.
+    b("f", &START_SESSION_ON),
 ];
 
 /// The Allow rules lens (§9.5): `Shift+A` allow… a suggestion, `Shift+X` revoke… a rule.

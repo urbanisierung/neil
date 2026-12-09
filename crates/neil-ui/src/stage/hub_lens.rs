@@ -187,6 +187,9 @@ pub(super) fn key(
         classic(Action::Prs(prs::Act::ApproveAll))
     } else if v == ViewId::Prs && is(&act::PR_SCOPE) {
         classic(Action::Prs(prs::Act::ToggleScope))
+    } else if v == ViewId::Prs && is(&act::START_SESSION_ON) {
+        start_on_selected(st, ctx);
+        return Some(vec![]);
     } else if v == ViewId::Ledger && is(&act::PERIOD_PREV) {
         classic(Action::Ledger(ledger::Act::PeriodPrev))
     } else if v == ViewId::Ledger && is(&act::PERIOD_NEXT) {
@@ -208,6 +211,20 @@ pub(super) fn key(
     let a = mapped?;
     let _ = lens;
     Some(run(st, v, &a, ctx))
+}
+
+/// `f` in the PR lens (B41): the selected pull request opens on the stage with its start a
+/// session on it… field, as `f` on its pane. Nothing opens when it names nothing that can
+/// start (an unknown repository); the key never locks.
+fn start_on_selected(st: &mut UiState, ctx: &ReduceCtx) {
+    let Some((repo, n)) = prs::selected_pr(st) else {
+        return;
+    };
+    let o = ObjectRef::Pr(format!("{repo}#{n}"));
+    if super::commit::start_on(st, &o, ctx).is_some() {
+        super::open(st, o);
+        super::commit::open_start(st, ctx);
+    }
 }
 
 /// §9.6: the acts of a hub view that §12.4 gives no key and that have no outside effect, by

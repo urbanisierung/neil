@@ -1952,3 +1952,17 @@ fn every_row_has_exactly_one_test() {
         .collect();
     assert_eq!(rows, ROWS, "the rows of the spec");
 }
+
+/// B41: `f` on a pull request pane opened from the lens (no queue item) opens the start a
+/// session on it… field with the PR named; it never locks the pane ("Keys are off").
+#[test]
+fn f_on_a_pr_pane_opens_the_start_field() {
+    let mut h = pr_pane("77b0d13");
+    let out = h.press("f");
+    assert!(out.is_empty(), "{out:?}");
+    let vm = h.pane();
+    assert!(vm.lock.is_none(), "f locked the PR pane");
+    let f = vm.field.expect("the start a session on it… field");
+    assert!(f.text.contains("acme/api#301"), "{:?}", f.text);
+    assert!(f.text.contains("pr 301"), "{:?}", f.text);
+}

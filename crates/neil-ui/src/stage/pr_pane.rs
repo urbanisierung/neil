@@ -171,6 +171,18 @@ fn pane_id(st: &UiState) -> Option<&str> {
     }
 }
 
+/// The title of pull request `repo#n` in the hub's data (watched, Neil's, external).
+pub fn title_of(st: &UiState, repo: &str, n: u64) -> Option<String> {
+    let d = &st.hub.data.prs;
+    let hit = |r: &str, m: u64| r == repo && m == n;
+    (d.watched
+        .iter()
+        .find(|p| hit(&p.repo, p.number))
+        .map(|p| p.title.clone()))
+    .or_else(|| (d.neil.iter().find(|p| hit(&p.repo, p.number))).map(|p| p.title.clone()))
+    .or_else(|| (d.ext.iter().find(|p| hit(&p.repo, p.number))).map(|p| p.title.clone()))
+}
+
 /// `owner/name#N` as (repository, number).
 pub fn split_id(id: &str) -> Option<(&str, u64)> {
     let (repo, n) = id.rsplit_once('#')?;

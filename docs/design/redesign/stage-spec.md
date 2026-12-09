@@ -1270,7 +1270,7 @@ marked rows (§9.4).
 | `Shift+Down` `Shift+Up` `Shift+Right` | no marks: snooze, pin, mute the session row (not bound on a title row, a head or a fold). Marks set: §9.4. |
 | `/` · `v` · `s` | filter (the field in the lens head) · layout · sort |
 | `t` (hosted row) · `a` · `u` · `c` · `r` | terminal view · archive… (a title row: all its sessions, the confirm lists them) · unread · collapse the group · refresh / check now |
-| `Shift+A` `Shift+M` `Ctrl+Shift+A` | PR lens: approve…, auto-merge…, approve all… |
+| `Shift+A` `Shift+M` `Ctrl+Shift+A` · `f` | PR lens: approve…, auto-merge…, approve all… · start a session on it… (the selected PR opens on the stage with the field, as `f` on its pane; B41) |
 | `Shift+G` `Ctrl+N` `F2` `Alt+J` `Alt+K` · `Shift+F` | Sessions lens: groups, group order · PR lens: scope |
 | `Shift+A` `Shift+X` · `r` | Allow rules lens: allow… a suggestion, revoke… a rule (each a confirm) · read the suggestions again |
 | pointer | click selects · check box marks · `Shift`+click range · double click opens |

@@ -564,18 +564,28 @@ pub(super) fn start_on(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> Option<S
                 _ => (ItemKind::Run, "Workflow run"),
             };
             let q = &st.stage.queue.items;
-            let item = q.iter().find(|i| i.kind == kind && i.key.id == *id)?;
-            let title: String = (item.title.chars())
-                .filter(|c| !c.is_control())
-                .take(80)
-                .collect();
+            let clean =
+                |t: &str| -> String { t.chars().filter(|c| !c.is_control()).take(80).collect() };
+            if let Some(item) = q.iter().find(|i| i.kind == kind && i.key.id == *id) {
+                return Some(StartOn {
+                    repo: listed(&item.repo, None)?,
+                    place: None,
+                    profile: Some(item.profile.clone())
+                        .filter(|p| known(p))
+                        .or_else(active),
+                    note: format!("{word} {id}: {}", clean(&item.title)),
+                });
+            }
+            // B41: a pull request opened from the lens is no queue item; the hub's data
+            // names it.
+            let ObjectRef::Pr(_) = o else { return None };
+            let (repo, n) = super::pr_pane::split_id(id)?;
+            let title = super::pr_pane::title_of(st, repo, n)?;
             Some(StartOn {
-                repo: listed(&item.repo, None)?,
+                repo: listed(repo, None)?,
                 place: None,
-                profile: Some(item.profile.clone())
-                    .filter(|p| known(p))
-                    .or_else(active),
-                note: format!("{word} {id}: {title}"),
+                profile: active(),
+                note: format!("{word} {id}: {}", clean(&title)),
             })
         }
         _ => None,
