@@ -783,6 +783,7 @@ mod tests {
         let src = PaneSrc {
             detail: Some(&d),
             lists: None,
+            snaps: None,
         };
         let r = session_rows(&st, &v, &src);
         let got: Vec<&str> = r.iter().map(|x| x.text.as_str()).collect();

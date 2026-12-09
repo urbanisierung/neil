@@ -99,6 +99,8 @@ pub mod repeat;
 pub mod safe_pane;
 /// The cancel window `ui.send_delay_s` (PLAN task 15.3; §11).
 pub mod send_delay;
+/// The terminal snapshots of the panes out of the focus (PLAN task 13.2; §8).
+pub mod snapshots;
 /// The strip of a session pane in Focus (PLAN phase 12; §8.2): what it names, the hold on
 /// its chords after a rename.
 pub mod strip;

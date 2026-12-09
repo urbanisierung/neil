@@ -405,6 +405,79 @@ fn main() {
                 ms(2),
             ));
         }
+        // PLAN phase 13: the frame of a Focus stage with three hosted panes at 1920, as
+        // the render fn makes it: the line and one screen per pane. The pane in focus has
+        // the live terminal; the two others draw the snapshot the window keeps (§8).
+        {
+            use stage::{pane, snapshots};
+            let asks: Vec<_> = (fleet.iter())
+                .filter(|v| v.facts.state == "needs_me")
+                .map(|v| v.facts.id.clone())
+                .take(3)
+                .collect();
+            assert_eq!(asks.len(), 3);
+            // The stage is put back after the measurement.
+            let was = (
+                st.win_w,
+                st.stage_vm.kind,
+                std::mem::take(&mut st.stage_vm.panes),
+                st.stage_vm.focus,
+            );
+            st.win_w = 1920.0;
+            st.stage_vm.kind = stage::StageKind::Focus;
+            st.stage_vm.panes = (asks.iter())
+                .map(|id| {
+                    stage::Pane::new(
+                        stage::ObjectRef::Session(id.clone()),
+                        stage::StageKind::Focus,
+                    )
+                })
+                .collect();
+            st.stage_vm.focus = 1;
+            let st3 = &st;
+            let mut snaps = snapshots::Snaps::default();
+            for id in snapshots::background_sessions(st3) {
+                let term = neil_ui::TermSnap {
+                    html: "<pre>Apply the change? (y/n)</pre>".into(),
+                    text: "Apply the change? (y/n)\n".into(),
+                    back: 0,
+                    max_back: 0,
+                };
+                snaps.put(&id, Some(term), snapshots::Gen::Known(1), 0);
+            }
+            assert_eq!(snaps.len(), 2);
+            let src = pane::PaneSrc {
+                snaps: Some(&snaps),
+                ..Default::default()
+            };
+            let panes = pane::screens_with(st3, &ctx, &src, 1920.0, now);
+            let count = |want_live: bool| {
+                (panes.iter())
+                    .filter(|p| match &p.screen {
+                        pane::StageScreen::Pane(vm) => vm.blocks.iter().any(|b| match b.block {
+                            pane::Block::Live(_) => want_live,
+                            pane::Block::Snapshot(_) => !want_live,
+                            _ => false,
+                        }),
+                        _ => false,
+                    })
+                    .count()
+            };
+            assert_eq!((panes.len(), count(true), count(false)), (3, 1, 2));
+            let frame = || {
+                let l = stage::line::fit_line(stage::line::line_vm(st3, None, None), 1920.0);
+                let p = pane::screens_with(st3, &ctx, &src, 1920.0, now);
+                std::hint::black_box((l, p));
+            };
+            let took = median(frame, 50);
+            checks.push(("frame view-model, stage three panes @2000", took, ms(2)));
+            (
+                st.win_w,
+                st.stage_vm.kind,
+                st.stage_vm.panes,
+                st.stage_vm.focus,
+            ) = was;
+        }
         let (mut slowest, mut moved) = (Duration::ZERO, false);
         for k in [
             "y", "esc", "down", "n", "left", "s", "esc", "?", "esc", "enter",

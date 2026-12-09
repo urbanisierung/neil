@@ -544,6 +544,13 @@ impl Pump {
             None => cached,
         }
     }
+
+    /// The generation of the terminal's screen (it moves when the screen changed). `None`
+    /// while output is being fed: the screen is changing, and the caller never waits for
+    /// the parser.
+    pub(crate) fn generation(&self) -> Option<u64> {
+        self.try_vt(true).map(|vt| vt.generation())
+    }
 }
 
 impl Live {

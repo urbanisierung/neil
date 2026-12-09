@@ -597,6 +597,11 @@ pub enum Block {
     Terminal(Vec<String>),
     /// The session's terminal itself (`t`, §8.1), in the place of the lines.
     Live(LiveTerm),
+    /// The terminal of a session pane that has not the focus (§8): the snapshot the
+    /// window keeps for it ([`super::snapshots::Snaps`]), in the place of the live
+    /// terminal. Read-only: never focused, its tabs have no chord and a click on it
+    /// gives no terminal focus (I11).
+    Snapshot(LiveTerm),
     /// One page of facts.
     Facts {
         rows: Vec<(String, String)>,
@@ -864,6 +869,10 @@ pub enum StageScreen {
 pub struct PaneSrc<'a> {
     pub detail: Option<&'a SessionDetail>,
     pub lists: Option<&'a Lists>,
+    /// The terminal snapshots of the session panes that have not the focus (§8). Such a
+    /// pane reads its screen here and never from `ReduceCtx::screen`: `None`, or no
+    /// snapshot yet, and it shows no terminal content.
+    pub snaps: Option<&'a super::snapshots::Snaps>,
 }
 
 pub(super) fn text_px(s: &str, font: f32) -> f32 {
@@ -1536,8 +1545,14 @@ fn pane_vm_of(
         let term_lines = terminal_lines(id, lines, &red, ctx);
         // `t`, and a terminal that has the keyboard: the terminal itself (§8.1).
         let focused = matches!(&st.mode, crate::Mode::Terminal { id: f } if f == id);
-        let live = hosted && !background && (p.term || focused);
-        let term = if live {
+        let live = hosted && (p.term || (focused && !background));
+        let term = if live && background {
+            // §8: only the terminal of the pane in focus is live; this is its snapshot.
+            let mut t = live_term(st, id, v, term_lines);
+            t.focused = false;
+            t.tabs.iter_mut().for_each(|tab| tab.chord = None);
+            Some(Block::Snapshot(t))
+        } else if live {
             Some(Block::Live(live_term(st, id, v, term_lines)))
         } else {
             Some(term_lines)
@@ -1769,7 +1784,8 @@ fn key_of(o: &ObjectRef) -> String {
 /// without the 1 px dividers, [`super::panes::widths`]). The pane in focus is
 /// [`screen_with`] at its width, with the loaded detail; every other pane has no loaded
 /// detail, no action row and no live terminal (the terminal of the pane in focus is the
-/// only live one, §8). A stage with one pane, or none, is exactly [`screen_with`] at
+/// only live one, §8): a session pane out of the focus reads its screen from
+/// [`PaneSrc::snaps`], and `ctx.screen` is never asked for it. A stage with one pane, or none, is exactly [`screen_with`] at
 /// `width_px` (empty when that has no screen). Never more than one screen is the clear
 /// screen.
 pub fn screens_with(
@@ -1805,7 +1821,18 @@ pub fn screens_with(
                 st, l, ctx, now, compact, &peek,
             ))))
         } else {
-            pane_vm_of(st, p, false, ctx, &PaneSrc::default(), w, now)
+            // §8: a pane out of the focus reads the snapshot the window keeps for its
+            // session, never the terminal: no read per render.
+            let snap = |id: &SessionId| src.snaps.and_then(|s| s.text(id));
+            let bg = ReduceCtx {
+                cfg: ctx.cfg,
+                guard: ctx.guard,
+                has_decision: ctx.has_decision,
+                view: ctx.view,
+                screen: &snap,
+                now: ctx.now,
+            };
+            pane_vm_of(st, p, false, &bg, &PaneSrc::default(), w, now)
                 .map(|v| StageScreen::Pane(Box::new(v)))
         };
         out.extend(screen.map(|screen| PaneScreen {

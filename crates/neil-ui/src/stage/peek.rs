@@ -1038,6 +1038,7 @@ fn watched_blocks(
     let psrc = PaneSrc {
         detail: src.detail,
         lists: src.lists,
+        snaps: None,
     };
     let linked = s.v.cloud_session_id.is_some();
     let as_of = st.source_as_of;
@@ -1107,6 +1108,7 @@ fn last_activity(st: &UiState, s: &Sess, src: &PeekSrc, now: i64) -> String {
     let psrc = PaneSrc {
         detail: src.detail,
         lists: src.lists,
+        snaps: None,
     };
     let rows = activity::session_rows(st, &s.v, &psrc);
     let events = src.detail.map_or(&[][..], |d| &d.events[..]);

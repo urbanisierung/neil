@@ -520,6 +520,17 @@ impl LocalShell {
         let _ = self.host.resize(&self.pty, rows, cols);
     }
 
+    /// The generation of the shell's screen (it moves when the screen changed), for the
+    /// snapshot of a pane out of the focus (stage-spec §8). Never waits: `None` while the
+    /// screen is taking output or is being read.
+    pub fn generation(&self) -> Option<u64> {
+        match self.vt.try_lock() {
+            Ok(vt) => Some(vt.generation()),
+            Err(std::sync::TryLockError::Poisoned(p)) => Some(p.into_inner().generation()),
+            Err(std::sync::TryLockError::WouldBlock) => None,
+        }
+    }
+
     /// The pane's snapshot (`back` lines into history), like a session's.
     pub fn snap(&self, back: usize) -> TermSnap {
         let vt = self.vt();

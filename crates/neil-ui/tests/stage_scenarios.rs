@@ -1536,6 +1536,13 @@ use stage::pane::{PaneScreen, PaneSrc, StageScreen};
 
 /// The reducer context of the window, with the views of the fixture.
 fn with_ctx<R>(r: &Run, f: impl FnOnce(&ReduceCtx) -> R) -> R {
+    with_ctx_on(r, None, f)
+}
+
+type ScreenFn<'a> = &'a dyn Fn(&SessionId) -> Option<String>;
+
+/// [`with_ctx`]; `on` is asked in the place of the fixture's screens.
+fn with_ctx_on<R>(r: &Run, on: Option<ScreenFn>, f: impl FnOnce(&ReduceCtx) -> R) -> R {
     let (views, index) = (&r.fx.views, &r.index);
     let meta = &r.fx.meta;
     let hosted = |id: &SessionId| index.get(id).filter(|i| !meta[**i].watched).copied();
@@ -1556,6 +1563,9 @@ fn with_ctx<R>(r: &Run, f: impl FnOnce(&ReduceCtx) -> R) -> R {
     };
     let view = |id: &SessionId| index.get(id).map(|i| views[*i].clone());
     let screen = |id: &SessionId| {
+        if let Some(on) = on {
+            return on(id);
+        }
         hosted(id).map(|i| match &meta[i].ask {
             Some(a) => format!("{} (y/n)\n", a.question),
             None => "working\n".into(),
@@ -1645,6 +1655,162 @@ fn only_the_pane_in_focus_has_an_action_row() {
         }
         assert!(chips_of(&panes[r.st().stage_vm.focus]) > 0);
         r.keys_free("tab");
+    }
+}
+
+/// Every pane of the stage shows its terminal (`t`, §8.1).
+fn terminals_on(r: &mut Run) {
+    (r.fx.state.stage_vm.panes.iter_mut()).for_each(|p| p.term = true);
+}
+
+/// The terminal blocks of a pane: (live, snapshot).
+fn terminals(s: &PaneScreen) -> (Vec<&stage::pane::LiveTerm>, Vec<&stage::pane::LiveTerm>) {
+    use stage::pane::Block;
+    let StageScreen::Pane(vm) = &s.screen else {
+        return (vec![], vec![]);
+    };
+    let mut out = (vec![], vec![]);
+    for b in &vm.blocks {
+        match &b.block {
+            Block::Live(t) => out.0.push(t),
+            Block::Snapshot(t) => out.1.push(t),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// §8 (PLAN 13.2): "Only the terminal of the focused pane is live. Other panes show a
+/// snapshot." With two and with three hosted panes, wherever the focus is: exactly one
+/// pane has the live terminal, each other pane has one snapshot of its own session, and a
+/// snapshot is never focused and has no key on a tab (I11).
+#[test]
+fn exactly_one_terminal_is_live_and_the_others_are_snapshots() {
+    for n in [2, 3] {
+        let mut r = three_panes(1920.0);
+        if n == 2 {
+            r.keys_free("alt+c");
+        }
+        terminals_on(&mut r);
+        assert_eq!(r.st().stage_vm.panes.len(), n);
+        for step in 0..n + 1 {
+            let panes = screens(&r);
+            let focus = r.st().stage_vm.focus;
+            let live: Vec<usize> = (0..n)
+                .filter(|i| !terminals(&panes[*i]).0.is_empty())
+                .collect();
+            assert_eq!(live, [focus], "{n} panes, step {step}: one live terminal");
+            for (i, p) in panes.iter().enumerate() {
+                let (live, snap) = terminals(p);
+                assert_eq!(
+                    (live.len(), snap.len()),
+                    if i == focus { (1, 0) } else { (0, 1) }
+                );
+                let ObjectRef::Session(id) = &r.st().stage_vm.panes[i].object else {
+                    panic!("a session pane")
+                };
+                for t in snap {
+                    assert_eq!(&t.id, id, "the snapshot of the pane's own session");
+                    assert!(!t.focused && t.tabs.iter().all(|tab| tab.chord.is_none()));
+                }
+                assert!(live.iter().all(|t| &t.id == id));
+            }
+            assert_eq!(
+                stage::snapshots::background_sessions(r.st()).len(),
+                n - 1,
+                "the window keeps a snapshot for each pane out of the focus"
+            );
+            r.keys_free("tab");
+        }
+    }
+    // Terminal focus in the pane in focus: still one live terminal, and no snapshot has it.
+    let mut r = three_panes(1920.0);
+    terminals_on(&mut r);
+    r.keys_free("alt+enter");
+    assert!(matches!(r.st().mode, neil_ui::Mode::Terminal { .. }));
+    let panes = screens(&r);
+    let focus = r.st().stage_vm.focus;
+    for (i, p) in panes.iter().enumerate() {
+        let (live, snap) = terminals(p);
+        assert_eq!(
+            (live.len(), snap.len()),
+            if i == focus { (1, 0) } else { (0, 1) }
+        );
+        assert!(live.iter().all(|t| t.focused) && snap.iter().all(|t| !t.focused));
+    }
+}
+
+/// §8 (PLAN 13.2): a render never reads the terminal of a pane out of the focus. Its
+/// lines are those of the snapshot the window keeps (`PaneSrc::snaps`); without one it
+/// shows no terminal content.
+#[test]
+fn a_pane_out_of_the_focus_reads_its_snapshot_and_never_the_terminal() {
+    use std::cell::RefCell;
+    let mut r = three_panes(1920.0);
+    terminals_on(&mut r);
+    let st = r.st();
+    let focus = st.stage_vm.focus;
+    let ids: Vec<SessionId> = (st.stage_vm.panes.iter())
+        .map(|p| match &p.object {
+            ObjectRef::Session(id) => id.clone(),
+            o => panic!("a session pane: {o:?}"),
+        })
+        .collect();
+    let background = stage::snapshots::background_sessions(st);
+    assert_eq!(background.len(), 2);
+    assert!(!background.contains(&ids[focus]));
+    let mut snaps = stage::snapshots::Snaps::default();
+    for (i, id) in background.iter().enumerate() {
+        let term = neil_ui::TermSnap {
+            html: format!("<pre>snapshot {i}</pre>"),
+            text: format!("from the snapshot {i}\n"),
+            back: 0,
+            max_back: 0,
+        };
+        assert!(snaps.put(id, Some(term), stage::snapshots::Gen::Known(1), 0));
+    }
+    let asked = RefCell::new(Vec::<SessionId>::new());
+    let screen = |id: &SessionId| {
+        asked.borrow_mut().push(id.clone());
+        Some("the live screen\n".to_string())
+    };
+    let render = |snaps: Option<&stage::snapshots::Snaps>| {
+        asked.borrow_mut().clear();
+        let src = PaneSrc {
+            snaps,
+            ..Default::default()
+        };
+        with_ctx_on(&r, Some(&screen), |ctx| {
+            stage::pane::screens_with(st, ctx, &src, st.win_w, r.fx.now)
+        })
+    };
+    let panes = render(Some(&snaps));
+    assert!(
+        !asked.borrow().is_empty(),
+        "the pane in focus reads its screen"
+    );
+    assert!(
+        asked.borrow().iter().all(|id| id == &ids[focus]),
+        "only the terminal of the pane in focus is read: {:?}",
+        asked.borrow()
+    );
+    for (i, p) in panes.iter().enumerate() {
+        let (live, snap) = terminals(p);
+        if i == focus {
+            assert_eq!(live[0].lines, ["the live screen"]);
+        } else {
+            let at = background.iter().position(|b| b == &ids[i]).unwrap();
+            assert_eq!(snap[0].lines, [format!("from the snapshot {at}")]);
+        }
+    }
+    // No snapshot yet (or no store): nothing of the terminal, and still no read.
+    for none in [None, Some(&stage::snapshots::Snaps::default())] {
+        let panes = render(none);
+        assert!(asked.borrow().iter().all(|id| id == &ids[focus]));
+        for (i, p) in panes.iter().enumerate() {
+            let (_, snap) = terminals(p);
+            assert!(i == focus || snap[0].lines.is_empty());
+        }
     }
 }
 

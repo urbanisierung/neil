@@ -1665,6 +1665,7 @@ pub(crate) mod fixture {
             let src = PaneSrc {
                 detail: Some(&self.detail),
                 lists: Some(&self.lists),
+                snaps: None,
             };
             match screen_with(st, &ctx, &src, w, NOW) {
                 Some(StageScreen::Pane(p)) => *p,

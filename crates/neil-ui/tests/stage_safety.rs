@@ -4994,6 +4994,7 @@ fn stage_reads_the_watched_texts(v: &neil_board::SessionView, a: &AskInfo) {
     let src = PaneSrc {
         detail: Some(&d),
         lists: None,
+        snaps: None,
     };
     let r = watched::watched_read(&v.facts.state, &src);
     let m = r.last_message.expect("the stage shows the last message");

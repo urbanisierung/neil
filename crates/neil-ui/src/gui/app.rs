@@ -181,6 +181,10 @@ pub(super) struct StageHandlers {
     /// The terminal snapshot the loop read last, of the session of the pane in focus: the
     /// one classic draws. The pane's terminal reads it (one grid per session, §8).
     pub term: Signal<Option<(SessionId, TermSnap)>>,
+    /// The terminal snapshots of the session panes that have not the focus (§8): read by
+    /// the loop, at most once a second each and only when the generation moved; written
+    /// only when one changed.
+    pub snaps: Signal<crate::stage::snapshots::Snaps>,
 }
 
 /// The session whose terminal and detail the window reads: the selection; in the stage
@@ -392,6 +396,15 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
 
 /// One background read at a time (B4): asks made while it runs fold into one more read
 /// after it, so a burst of bus events never queues a pile of blocking jobs.
+/// One snapshot read for a pane out of the focus: the session, the generation asked
+/// before the read, the time of the pace's clock (ms) and the screen (`None`: no frame).
+type SnapRead = (
+    SessionId,
+    crate::stage::snapshots::Gen,
+    u64,
+    Option<TermSnap>,
+);
+
 struct Bg<T> {
     job: Option<tokio::task::JoinHandle<T>>,
     /// A finished read caught by [`Self::poll_done`], kept for [`Self::take`].
@@ -433,6 +446,10 @@ impl<T: Send + 'static> Bg<T> {
     fn run(&mut self, j: tokio::task::JoinHandle<T>) {
         self.again = false;
         self.job = Some(j);
+    }
+    /// No read runs and no result waits for [`Self::take`].
+    fn idle(&self) -> bool {
+        self.job.is_none() && self.done.is_none()
     }
     /// The result of a finished read (never waits; a panicked read gives `None`).
     async fn take(&mut self) -> Option<T> {
@@ -995,6 +1012,8 @@ fn Main() -> Element {
     let mut views = use_signal(Vec::<SessionView>::new);
     // The snapshot with the session it was taken for (`model::snap_for`).
     let mut term = use_signal(|| None::<(SessionId, TermSnap)>);
+    // Stage layout, §8: the snapshots of the session panes that have not the focus.
+    let mut snaps = use_signal(crate::stage::snapshots::Snaps::default);
     // The detail with the session it was read for: a read still under way after a selection
     // change must not show the previous session's events or answer for it.
     let mut detail = use_signal(|| (None::<SessionId>, SessionDetail::default()));
@@ -1092,6 +1111,11 @@ fn Main() -> Element {
             let mut lens_peek = LensPeekLoader::new();
             let mut search_job = Bg::new();
             let mut term_job = Bg::new();
+            // §8: the snapshots of the panes out of the focus (`stage::snapshots`): one
+            // read job, its pace and the clock the pace counts in.
+            let mut snap_job = Bg::<Vec<SnapRead>>::new();
+            let mut snap_pace = crate::stage::snapshots::SnapPace::default();
+            let snap_t0 = std::time::Instant::now();
             let mut status_job = Bg::new();
             // Search everything (palette): one job at a time; the newest query wins and a
             // stale running one is told to stop (`pal_gen`).
@@ -1876,6 +1900,19 @@ fn Main() -> Element {
                         st.search_for = q;
                     }
                 }
+                // §8: a pane that just lost the focus keeps the screen it showed as its
+                // snapshot, until the first snapshot read for it comes (below).
+                if stage_on
+                    && let Some((id, was)) = term.peek().as_ref()
+                    && sel.as_ref() != Some(id)
+                    && was.back == 0
+                    && snaps.peek().get(id).is_none()
+                    && crate::stage::snapshots::background_sessions(&ui.peek()).contains(id)
+                {
+                    let at = u64::try_from(snap_t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+                    let g = crate::stage::snapshots::Gen::Unknown;
+                    snaps.write().put(id, Some(was.clone()), g, at);
+                }
                 let back = ui.peek().term_back;
                 // A shell tab shows that shell; a cloud session (no agent terminal here)
                 // shows its first shell.
@@ -2001,6 +2038,73 @@ fn Main() -> Element {
                     }
                     out_gen = out_gen.wrapping_add(1);
                     term.set(t);
+                }
+                // §8: only the terminal of the pane in focus is live. A session pane out
+                // of the focus draws a snapshot, read here (never in a render) on a
+                // blocking thread: at most once a second each, and only when the
+                // generation of its screen moved (`SnapPace`). The generation is asked
+                // without a wait for the parser. `snaps` is written only when a snapshot
+                // changed (PLAN rule 5). Nothing here sizes a grid (I14). `snap_due`: when
+                // the loop has to pass again for a screen that changed within the second;
+                // while a read runs, its end wakes the loop and the pace is asked then.
+                let mut snap_due = None::<std::time::Instant>;
+                {
+                    use crate::stage::snapshots::{Gen, background_sessions};
+                    let want = if stage_on {
+                        background_sessions(&ui.peek())
+                    } else {
+                        vec![]
+                    };
+                    if snaps.peek().has_other(&want) {
+                        snaps.write().keep(&want);
+                    }
+                    for (id, g, at, t) in snap_job.take().await.unwrap_or_default() {
+                        if want.contains(&id) && snaps.peek().differs(&id, t.as_ref()) {
+                            snaps.write().put(&id, t, g, at);
+                        }
+                    }
+                    if snap_job.idle() {
+                        let mut srcs: Vec<_> = {
+                            let st = ui.peek();
+                            (want.into_iter())
+                                .map(|id| {
+                                    let live = h.orch.is_live(&id);
+                                    let shell = super::terminal::shown(&st, &id, live);
+                                    let g = match &shell {
+                                        Some(s) => s.generation(),
+                                        None if live => h.orch.screen_generation(&id),
+                                        None => None,
+                                    };
+                                    let g = match g {
+                                        Some(g) => Gen::Known(g),
+                                        None if live || shell.is_some() => Gen::Changing,
+                                        None => Gen::Unknown,
+                                    };
+                                    (id, shell, g)
+                                })
+                                .collect()
+                        };
+                        let now_ms =
+                            u64::try_from(snap_t0.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        let gens: Vec<_> = srcs.iter().map(|s| (s.0.clone(), s.2)).collect();
+                        let pass = snap_pace.pass(&gens, now_ms);
+                        snap_due = pass.due_ms.map(|ms| snap_t0 + Duration::from_millis(ms));
+                        srcs.retain(|s| pass.read.contains(&s.0));
+                        if !srcs.is_empty() {
+                            let th = h.term.clone();
+                            snap_job.run(h.rt.spawn_blocking(move || {
+                                (srcs.into_iter())
+                                    .map(|(id, shell, g)| {
+                                        let t = match &shell {
+                                            Some(s) => Some(s.snap(0)),
+                                            None => th(&id, 0),
+                                        };
+                                        (id, g, now_ms, t)
+                                    })
+                                    .collect()
+                            }));
+                        }
+                    }
                 }
                 // Detail (events, PRs, live flag): asked at once on a selection change or a bus
                 // event, else 1 Hz (its ages count in seconds); read off the UI thread (B4). A
@@ -2231,6 +2335,7 @@ fn Main() -> Element {
                             .then(|| clock_at.map(|t| t + CLOCK_EVERY))
                             .flatten(),
                         grid_pace.due(),
+                        snap_due,
                     ],
                 );
                 let term_shown = sel.is_some();
@@ -2265,6 +2370,7 @@ fn Main() -> Element {
                             any |= lens_peek.job.poll_done(cx).is_ready();
                             any |= search_job.poll_done(cx).is_ready();
                             any |= term_job.poll_done(cx).is_ready();
+                            any |= snap_job.poll_done(cx).is_ready();
                             any |= status_job.poll_done(cx).is_ready();
                             any |= palette_job.poll_done(cx).is_ready();
                             any |= edit_job.poll_done(cx).is_ready();
@@ -2927,6 +3033,7 @@ fn Main() -> Element {
         chip: Callback::new(move |c: KeyChord| stage_in.call(StageIn::Chip(c))),
         click: Callback::new(move |c: crate::stage::Click| stage_in.call(StageIn::Click(c))),
         term,
+        snaps,
     });
 
     // The UI loop sleeps until something happens: any change of the state it reads wakes it
@@ -4028,7 +4135,11 @@ fn Main() -> Element {
         // A lens in focus: the detail and Changed of the session of its selected row.
         let lens_src = lens_sig.read();
         let lens_mine = lens_src.id.is_some() && lens_src.id == lens_session(&st);
+        // §8: a session pane out of the focus reads the snapshot the loop keeps for it,
+        // never the terminal (this signal changes only when a snapshot changed).
+        let snaps_now = snaps.read();
         let src = crate::stage::pane::PaneSrc {
+            snaps: Some(&snaps_now),
             detail: if mine {
                 Some(&det)
             } else {

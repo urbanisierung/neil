@@ -771,6 +771,7 @@ mod tests {
         let src = PaneSrc {
             detail: Some(&d),
             lists: None,
+            snaps: None,
         };
         let r = watched_read("cloud_waiting", &src);
         assert_eq!(r.last_message.as_ref().unwrap().text, MESSAGE);

@@ -55,6 +55,15 @@ impl Orchestrator {
     pub fn cursor_place(&self, id: &SessionId) -> Option<neil_vt::CursorPlace> {
         self.live_pump(id)?.cursor_place()
     }
+
+    /// The generation of the session's screen after everything received so far: it moves
+    /// when the screen changed (stage-spec §8: a pane out of the focus reads its snapshot
+    /// again only then). Never waits for the parser. `None` when the session is not
+    /// running here ([`Self::is_live`] tells), or while its terminal is taking output
+    /// right now: the screen is changing.
+    pub fn screen_generation(&self, id: &SessionId) -> Option<u64> {
+        self.live_pump(id)?.generation()
+    }
 }
 
 #[cfg(test)]
@@ -131,6 +140,18 @@ mod tests {
         assert_eq!((p.alt_screen, p.cursor_row), (Some(false), 2));
         assert!(p.rows > 2);
         assert!(o.cursor_place(&SessionId::new()).is_none());
+    }
+
+    #[tokio::test]
+    async fn the_screen_generation_moves_only_with_the_screen() {
+        let (o, _fake) = orch(vec![b"one\r\n$ ".to_vec()]);
+        let id = o.spawn(req("t")).await.unwrap();
+        o.tick().await;
+        let g = o.screen_generation(&id).unwrap();
+        // Reads change nothing.
+        let _ = (o.vt_html(&id), o.screen_text(&id), o.cursor_place(&id));
+        assert_eq!(o.screen_generation(&id), Some(g));
+        assert!(o.screen_generation(&SessionId::new()).is_none());
     }
 
     #[tokio::test]

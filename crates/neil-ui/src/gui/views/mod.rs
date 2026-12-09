@@ -348,7 +348,21 @@ mod tests {
             screen: &screen,
             now: NOW,
         };
-        pane::screens_with(&st, &ctx, &pane::PaneSrc::default(), st.win_w, NOW)
+        // The pane out of the focus draws the snapshot the window keeps for it (§8).
+        let mut snaps = crate::stage::snapshots::Snaps::default();
+        for id in crate::stage::snapshots::background_sessions(&st) {
+            let term = screen(&id).map(|text| crate::TermSnap {
+                html: format!("<pre>{text}</pre>"),
+                text,
+                ..Default::default()
+            });
+            snaps.put(&id, term, crate::stage::snapshots::Gen::Known(1), 0);
+        }
+        let src = pane::PaneSrc {
+            snaps: Some(&snaps),
+            ..Default::default()
+        };
+        pane::screens_with(&st, &ctx, &src, st.win_w, NOW)
     }
 
     #[component]

@@ -40,24 +40,38 @@ fn lines(v: &[String]) -> Element {
 }
 
 /// The session's terminal in the pane (§8, §8.1): the classic terminal component with the
-/// session's one grid, as the window's loop read it (`StageHandlers::term`: the snapshot
-/// of the session of the pane, the same one classic draws). Only this component reads
-/// the snapshot. A click asks for the keyboard (`Click::Terminal`); the tab row presses
-/// the tab's chord.
+/// session's one grid. `live`: the pane in focus, drawn from the snapshot the window's
+/// loop read last (`StageHandlers::term`, the same one classic draws); a click asks for
+/// the keyboard (`Click::Terminal`) and the tab row presses the tab's chord. Not `live`:
+/// a pane out of the focus, drawn from the snapshot the loop keeps for its session
+/// (`StageHandlers::snaps`, at most one read a second); read-only, a click does nothing
+/// here (I11). Only this component reads the snapshots.
 #[component]
-fn StageTerm(t: LiveTerm, onchip: EventHandler<KeyChord>) -> Element {
+fn StageTerm(t: LiveTerm, live: bool, onchip: EventHandler<KeyChord>) -> Element {
     let h = try_use_context::<super::app::StageHandlers>();
     let html = h.and_then(|h| {
-        let snap = h.term.read();
-        crate::model::snap_for(snap.as_ref(), Some(&t.id)).map(|s| s.html.clone())
+        if live {
+            let snap = h.term.read();
+            crate::model::snap_for(snap.as_ref(), Some(&t.id)).map(|s| s.html.clone())
+        } else {
+            h.snaps.read().html(&t.id).map(str::to_string)
+        }
     });
+    let click = move || {
+        if let Some(h) = h.filter(|_| live) {
+            h.click.call(crate::stage::Click::Terminal);
+        }
+    };
     rsx! {
-        div { class: "stage-live", role: "group", aria_label: "terminal",
+        div {
+            class: if live { "stage-live" } else { "stage-live snap" },
+            role: "group",
+            aria_label: if live { "terminal" } else { "terminal snapshot" },
             div { class: "stage-tabs", role: "tablist",
                 for tab in t.tabs.iter() {
                     span {
                         key: "{tab.label}",
-                        class: if tab.shown { "stage-tab on" } else { "stage-tab click" },
+                        class: if tab.shown { "stage-tab on" } else if tab.chord.is_some() { "stage-tab click" } else { "stage-tab" },
                         role: "tab",
                         aria_selected: "{tab.shown}",
                         onclick: {
@@ -75,16 +89,9 @@ fn StageTerm(t: LiveTerm, onchip: EventHandler<KeyChord>) -> Element {
                     for (i , l) in rows.iter().enumerate() { div { key: "{i}", class: "stage-tl", "{l}" } }
                 }
             } else if let Some(html) = html {
-                super::terminal::Terminal {
-                    html,
-                    focused: t.focused,
-                    onfocus: move |_| if let Some(h) = h { h.click.call(crate::stage::Click::Terminal) },
-                }
+                super::terminal::Terminal { html, focused: live && t.focused, onfocus: move |_| click() }
             } else {
-                div {
-                    class: "stage-term flat",
-                    role: "log",
-                    onclick: move |_| if let Some(h) = h { h.click.call(crate::stage::Click::Terminal) },
+                div { class: "stage-term flat", role: "log", onclick: move |_| click(),
                     for (i , l) in t.lines.iter().enumerate() { div { key: "{i}", class: "stage-tl", "{l}" } }
                 }
             }
@@ -202,7 +209,8 @@ pub fn HostedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
                 for (i , l) in v.iter().enumerate() { div { key: "{i}", class: "stage-tl", "{l}" } }
             }
         },
-        Block::Live(t) => rsx! { StageTerm { t, onchip } },
+        Block::Live(t) => rsx! { StageTerm { t, live: true, onchip } },
+        Block::Snapshot(t) => rsx! { StageTerm { t, live: false, onchip } },
         Block::Facts {
             rows,
             page,

@@ -187,6 +187,7 @@ async fn a_flooding_session_does_not_stall_others_or_the_ui() {
                 ("screen_text", Duration::ZERO),
                 ("vt_html", Duration::ZERO),
                 ("cursor_place", Duration::ZERO),
+                ("screen_generation", Duration::ZERO),
             ];
             let end = Instant::now() + Duration::from_secs(2);
             let mut calls = 0;
@@ -210,6 +211,9 @@ async fn a_flooding_session_does_not_stall_others_or_the_ui() {
                 });
                 time(4, &mut || {
                     let _ = o.cursor_place(&flood);
+                });
+                time(5, &mut || {
+                    let _ = o.screen_generation(&flood);
                 });
                 calls += 1;
                 std::thread::sleep(Duration::from_millis(10));
