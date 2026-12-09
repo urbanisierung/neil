@@ -53,6 +53,9 @@ impl Mods {
 
 const ESC: u8 = 0x1b;
 
+/// What a terminal sends for a bare F1 (`ESC O P`): `send F1 to the terminal` writes it.
+pub const F1: [u8; 3] = [ESC, b'O', b'P'];
+
 /// `ESC [ <n> ~` or, with modifiers, `ESC [ <n> ; <m> ~`.
 fn tilde(n: u8, m: Mods) -> Vec<u8> {
     match m.param() {

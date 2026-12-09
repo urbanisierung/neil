@@ -1,0 +1,64 @@
+## Views
+Alt+G | see what needs me
+Alt+S | see all sessions
+Alt+R | see pull requests
+Alt+O | see workflows
+Alt+F | see the feed
+Alt+L | see the ledger
+Alt+D | see the diary
+Ctrl+, | open settings
+, | find a command by name
+. | see every action here
+Alt+V | split the stage
+Alt+C | close a pane
+Tab | move to the next pane
+Esc | go back
+Ctrl+T | switch the theme
+Ctrl+= | make the text bigger
+## Sessions
+Ctrl+K | start a session
+, then resume session… | resume a session
+Enter | open the chosen row
+Space | mark rows
+/ | filter the rows
+r | check for news now
+a | archive a session
+Shift+Up | pin a row
+Shift+Down | snooze a row
+w | see why Neil shows it
+Ctrl+Z | take back my last act
+## Work locally
+Alt+Enter | type in a session's terminal
+, then work on it here… | work on a cloud session here
+, then work on this PR here… | work on a pull request here
+f | start a session on a pull request
+Alt+T | open a shell in the checkout
+Alt+Enter | open the session on claude.ai
+, then open claude.ai | open claude.ai
+## Pull requests
+d | read the diff
+Shift+A | approve
+Shift+M | merge when checks pass
+Shift+R | rerun a workflow run
+Ctrl+Shift+A | approve all marked
+Shift+F | change which pull requests show
+/ | search inside the diff
+## Routines & workflows
+, then run workflow… | run a workflow
+, then scheduled | see what is scheduled
+, then allow rules | see allow rules
+[ | look back a period
+, then edit config with Claude… | edit my config with Claude
+## Terminal
+Ctrl+Shift+T | leave the terminal
+F1 | open this sheet
+, then send F1 to the terminal | send F1 to the program
+Ctrl+Shift+C | copy
+Ctrl+Shift+V | paste
+Ctrl+= | zoom in
+## Text fields
+Ctrl+Enter | send what I wrote
+Enter | start a new line
+Ctrl+Z | undo in the field
+Enter | save a note
+Esc | leave without sending

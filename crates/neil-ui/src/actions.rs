@@ -33,6 +33,12 @@ pub enum Cmd {
     Compact {
         guard: PtyGuard,
     },
+    /// Keys the person chose to send, as the terminal encodes them (`send F1 to the
+    /// terminal`, stage `send_f1`): written as they are, to the terminal the pane shows.
+    SendKeys {
+        id: SessionId,
+        bytes: Vec<u8>,
+    },
     Spawn(SpawnRequest),
     Archive(SessionId),
     /// Bring an archived session back to the fleet (local, reversible, no terminal).

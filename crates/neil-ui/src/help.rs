@@ -22,6 +22,8 @@ pub const COLS: usize = 2;
 /// ([`crate::capabilities`], the same rows as Ctrl+Shift+H shows).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HelpTab {
+    /// "How do I…": tasks, each with its live key (the Stage quick sheet, F1).
+    Do,
     Keys,
     Capabilities,
 }
@@ -48,6 +50,20 @@ pub fn tabs(active: HelpTab) -> Vec<TabView> {
             action: Action::OpenCapabilities,
         },
     ]
+}
+
+/// The three tabs of the Stage sheet (`Tab` cycles them): tasks, keys, overview.
+pub fn stage_tabs(active: HelpTab) -> Vec<TabView> {
+    let mut v = tabs(active);
+    v.insert(
+        0,
+        TabView {
+            label: "How do I",
+            active: active == HelpTab::Do,
+            action: Action::OpenHelp,
+        },
+    );
+    v
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
