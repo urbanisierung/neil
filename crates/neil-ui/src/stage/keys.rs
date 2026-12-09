@@ -715,10 +715,35 @@ pub mod act {
         a("allow_accept", "allow…", V::Approve, OutsideEffect).way(ShiftConfirm);
     pub const ALLOW_REVOKE: A =
         a("allow_revoke", "revoke…", V::Reject, OutsideEffect).way(ShiftConfirm);
+
+    // Enterprise tracks A–D (docs/design/enterprise/PLAN.md, Phase 0 seams): the ids exist
+    // here; each owning track replaces its "coming in this branch" handler.
+    /// A2: `claude --teleport <id>` in a Neil terminal tab, through a confirm (C).
+    pub const TELEPORT: A = a(
+        "teleport",
+        "work on it here…",
+        V::PastedShell,
+        OutsideEffect,
+    )
+    .way(ShiftConfirm);
+    /// C2: `claude --from-pr <n>` in a Neil terminal tab, through a confirm (C).
+    pub const FROM_PR: A = a(
+        "from_pr",
+        "work on this PR here…",
+        V::PastedShell,
+        OutsideEffect,
+    )
+    .way(ShiftConfirm);
+    /// A2: the F1 key for the program in the terminal (A).
+    pub const SEND_F1: A = a("send_f1", "send F1 to the terminal", V::Paste, Harmless);
+    /// A1: the quick sheet (F1), its Do tab (A).
+    pub const HELP_DO: A = a("help_do", "how do I…", V::Help, Harmless);
+    /// D1: the Scheduled group of the Workflows lens (D).
+    pub const SCHEDULED: A = a("scheduled", "scheduled", V::GoLens, Harmless);
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 25] = [
+pub const BY_NAME: [&StageAction; 29] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -744,6 +769,10 @@ pub const BY_NAME: [&StageAction; 25] = [
     &act::MEMORY,
     &act::ATTACH_FILES,
     &act::ATTACH_CLIPBOARD,
+    &act::TELEPORT,
+    &act::FROM_PR,
+    &act::SEND_F1,
+    &act::SCHEDULED,
 ];
 
 // --- The chord table ---
@@ -797,7 +826,7 @@ const NORMAL: &[Row] = &[
     b("/", &FIND_IN_PANE),
     b(".", &ALL_ACTIONS),
     b("?", &HELP),
-    m("f1", &HELP, FIELD),
+    m("f1", &HELP_DO, FIELD | TERM),
     m("esc", &BACK, FIELD),
     held("ctrl+enter", FIELD | TERM),
     b("ctrl+z", &UNDO),

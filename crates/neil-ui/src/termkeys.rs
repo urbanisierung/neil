@@ -280,10 +280,11 @@ mod tests {
         out
     }
 
-    /// §12.2, §14.3 test 7: in terminal focus Neil keeps seven chords and zoom. Every
-    /// other key, with every set of modifiers, is the terminal's.
+    /// §12.2, §14.3 test 7: in terminal focus Neil keeps eight chords (F1 opens the quick
+    /// sheet, enterprise PLAN Phase 0) and zoom. Every other key, with every set of
+    /// modifiers, is the terminal's.
     #[test]
-    fn the_stage_keeps_seven_chords_and_zoom_and_all_else_is_the_ptys() {
+    fn the_stage_keeps_eight_chords_and_zoom_and_all_else_is_the_ptys() {
         use crate::stage::keys::chord_text;
         use std::collections::BTreeSet;
         let all = every_chord();
@@ -293,7 +294,8 @@ mod tests {
                 .collect()
         };
         let set = |v: &[&str]| -> BTreeSet<String> { v.iter().map(|s| s.to_string()).collect() };
-        let seven = [
+        let eight = [
+            "f1",
             "ctrl+shift+t",
             "ctrl+shift+space",
             "ctrl+shift+l",
@@ -304,20 +306,20 @@ mod tests {
         ];
         let zoom = ["ctrl+=", "ctrl+-", "ctrl+0"];
         assert_eq!(route(StageRoute::HeldBack), set(&["ctrl+enter"]));
-        assert_eq!(route(StageRoute::Neil), set(&[&seven[..6], &zoom].concat()));
+        assert_eq!(route(StageRoute::Neil), set(&[&eight[..7], &zoom].concat()));
         let kept: BTreeSet<String> = (all.iter().filter(|c| stage_route(c) != StageRoute::Pty))
             .map(chord_text)
             .filter(|c| !zoom.contains(&c.as_str()))
             .collect();
-        assert_eq!(kept, set(&seven), "the reserved set is exactly seven");
+        assert_eq!(kept, set(&eight), "the reserved set is exactly eight");
         // All else: the count says nothing was skipped.
         let pty = all.iter().filter(|c| stage_route(c) == StageRoute::Pty);
         let mine = all.iter().filter(|c| stage_route(c) != StageRoute::Pty);
         assert!(pty.count() > 1_500);
-        // The key names of one chord: five letters in both cases, Space, Enter, and zoom
+        // The key names of one chord: F1, five letters in both cases, Space, Enter, and zoom
         // (`=` and `-` with and without `Shift`, which their chord does not carry).
         let mine: Vec<_> = mine.collect();
-        assert_eq!(mine.len(), 5 * 2 + 1 + 1 + 2 + 2 + 1, "{mine:?}");
+        assert_eq!(mine.len(), 1 + 5 * 2 + 1 + 1 + 2 + 2 + 1, "{mine:?}");
     }
 
     /// §12.2 "Why these letters": the legacy encoding has no `Shift`, so a missed `Shift`

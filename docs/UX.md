@@ -154,7 +154,7 @@ are shown by `.` on that object.
 | `/` | find inside the pane |
 | `.` | all actions |
 | `?` | help |
-| `F1` | help |
+| `F1` | how do I… |
 | `Esc` | back |
 | `Ctrl+Z` | take back my last act |
 | `Ctrl+K` | new session… |

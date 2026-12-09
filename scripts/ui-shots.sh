@@ -20,6 +20,7 @@
 #   ONLY=prs scripts/ui-shots.sh      # the pull-request lens, Alt+R (122-123)
 #   ONLY=watch scripts/ui-shots.sh    # PR watch: watched rows (280), approve-all confirm (281), a PR with two reasons (282)
 #   ONLY=stage-layers scripts/ui-shots.sh # help, profile list, new session dialog (383-385); ONLY=stage takes them too
+#   ONLY=ent-a|ent-b|ent-c|ent-d scripts/ui-shots.sh # the enterprise tracks A-D (386-394); ONLY=ent runs all four
 #   ONLY=feed scripts/ui-shots.sh     # the Feed lens, Alt+F (124-125)
 #   ONLY=artifacts scripts/ui-shots.sh # the Artifacts lens (menu: artifacts), quick look (271-272)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
@@ -304,6 +305,26 @@ shot 385-stage-new-session       # new session dialog: guide, repositories narro
 key Escape; sleep 0.6
 stop
 fi
+# ent-a begin (docs/design/enterprise/PLAN.md, track A; only that track edits here)
+if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-a ]]; then
+:
+fi
+# ent-a end
+# ent-b begin (docs/design/enterprise/PLAN.md, track B; only that track edits here)
+if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-b ]]; then
+:
+fi
+# ent-b end
+# ent-c begin (docs/design/enterprise/PLAN.md, track C; only that track edits here)
+if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-c ]]; then
+:
+fi
+# ent-c end
+# ent-d begin (docs/design/enterprise/PLAN.md, track D; only that track edits here)
+if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-d ]]; then
+:
+fi
+# ent-d end
 if [[ -z "$ONLY" || "$ONLY" == feed ]]; then
 launch demo; fit "$W" "$H"; sleep 2.0
 park

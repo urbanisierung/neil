@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod agents_source;
 mod anu;
 mod capabilities;
 mod check_cmd;
@@ -12,6 +13,12 @@ mod config_cmd;
 mod connect;
 #[cfg(feature = "gui")]
 mod demo;
+#[cfg(feature = "gui")]
+mod demo_agents;
+#[cfg(feature = "gui")]
+mod demo_links;
+#[cfg(feature = "gui")]
+mod demo_scheduled;
 mod detach;
 #[cfg(feature = "gui")]
 mod detail_hook;

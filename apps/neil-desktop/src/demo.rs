@@ -2495,6 +2495,10 @@ pub async fn run() -> Result<ExitCode> {
         seed_hub(&w.db, &ids, now)?;
     }
     seed_artifacts(&w.db, &ids, now, &dir)?;
+    // Enterprise tracks B, C, D (docs/design/enterprise/PLAN.md): their demo rows.
+    crate::demo_agents::seed(&w.db, &ids, now)?;
+    crate::demo_links::seed(&w.db, &ids, now)?;
+    crate::demo_scheduled::seed(&w.db, &ids, now)?;
     // The hub views read the seeded rows only: no background task, and Settings uses a config
     // under the demo dir (written below), never the real one.
     let config_home = dir.join("xdg");

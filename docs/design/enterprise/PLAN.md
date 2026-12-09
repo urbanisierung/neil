@@ -148,3 +148,16 @@ Owns: `ui/stage/wf_lens.rs`, `ui/views/workflows/mod.rs`, `ui/routines.rs`,
 ## Phase Z — integrate (lead, opus)
 `docs/UX.md` (Stage keys: F1, teleport, Scheduled), `docs/design/redesign/stage-spec.md` §12.2
 (eight terminal chords), `ONLY=ent scripts/ui-shots.sh`, `CHECK=1 ONLY=stage`; checklist; size: delta vs Phase 0 < 300 KB and local + 74 KB ≤ 48,758,784 B; bench table in the PR.
+
+## Phase 0 baseline
+- Release size (`cargo build --release -p neil-desktop --features gui`, `stat -c %s target/release/neil`,
+  Linux x86_64, Phase 0 commit): **46,708,360 B**. CI gate 48,758,784 B; headroom ≈ 2.05 MB.
+- Bench medians (`cargo bench -p neil-ui --bench budgets`): skipped in Phase 0 (the release build
+  alone took 11 min here); the first track to touch a bench records the Phase 0 numbers from this commit.
+- Deviation: `TELEPORT` has no chord yet, by name only. Every `Shift` outside letter is either
+  barred on a watched object (`stage_safety::watched_object_offers_no_stream_or_send_action`:
+  `Shift+S`, `Shift+X`) or carries another verb (`Shift+A` approve, `Shift+M` auto-merge, `Shift+R`
+  rerun, `Shift+D` attach; `stage_registry::same_verb_across_object_scopes`). The lead picks the
+  chord before track C binds it.
+- F1 in `TERM`: the terminal scope now keeps eight chords (`stage_registry`, `termkeys` tests
+  updated); `HELP_DO` opens the help layer until track A adds the Do tab.

@@ -72,12 +72,14 @@ pub mod commit;
 pub mod dot;
 pub mod fit;
 pub mod handoff;
+pub mod howto;
 pub mod hub_lens;
 pub mod item_overlay;
 pub mod keys;
 pub mod layers;
 pub mod lens;
 pub mod line;
+pub mod links;
 pub mod menu;
 pub mod named_lens;
 pub mod old_keys;
@@ -102,6 +104,7 @@ pub mod repeat;
 pub mod safe_pane;
 /// The cancel window `ui.send_delay_s` (PLAN task 15.3; §11).
 pub mod send_delay;
+pub mod sessions_head;
 /// The terminal snapshots of the panes out of the focus (PLAN task 13.2; §8).
 pub mod snapshots;
 /// The strip of a session pane in Focus (PLAN phase 12; §8.2): what it names, the hold on
@@ -1760,6 +1763,25 @@ fn old_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Option
 
 /// The action of a key of the scope that has the keyboard, with no layer and no field
 /// open: a key-down ([`run_key`]), or the key of a row of the `.` list ([`dot::enter`]).
+/// Phase 0 seams (docs/design/enterprise/PLAN.md): the enterprise actions whose owning
+/// track has not landed say so and do nothing. Each track removes its name here.
+pub(super) fn coming(st: &mut UiState, a: &StageAction) -> bool {
+    let pending = [
+        &act::TELEPORT,
+        &act::FROM_PR,
+        &act::SEND_F1,
+        &act::SCHEDULED,
+    ];
+    if !pending.contains(&a) {
+        return false;
+    }
+    st.toast = Some(crate::Toast::warn(format!(
+        "{}: coming in this branch",
+        a.label
+    )));
+    true
+}
+
 fn act_on(
     st: &mut UiState,
     scope: Scope,
@@ -1771,6 +1793,9 @@ fn act_on(
     let first_key = (st.stage_vm.pane()).is_some_and(|p| p.input.prev != PrevEvent::Text);
     if let Some(out) = send_delay::key(st, action, first_key, ctx) {
         return out;
+    }
+    if coming(st, action) {
+        return vec![];
     }
     if *action == act::NEXT_ITEM {
         // §6.5 rule 3: `Down` on a handled item goes back to the queue; it skips nothing.

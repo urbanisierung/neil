@@ -331,7 +331,7 @@ fn help_first_page_is_the_map() {
     assert!(
         page.iter()
             .flat_map(|s| &s.hints)
-            .any(|h| h.keys == "F1" && h.label == "help")
+            .any(|h| h.keys == "F1" && h.label == "how do I…")
     );
 }
 

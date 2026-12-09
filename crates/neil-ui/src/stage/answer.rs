@@ -124,6 +124,8 @@ impl Layer {
     pub fn opened_by(a: &StageAction) -> Option<Layer> {
         [
             (&act::HELP, Layer::Help),
+            // Phase 0 seam: F1 opens help until track A adds the Do tab.
+            (&act::HELP_DO, Layer::Help),
             (&act::MENU, Layer::Menu),
             (&act::FIND_IN_PANE, Layer::Find),
             (&act::FILTER, Layer::Find),

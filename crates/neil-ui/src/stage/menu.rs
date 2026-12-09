@@ -571,7 +571,9 @@ fn run(
     ctx: &ReduceCtx,
 ) -> Vec<Cmd> {
     let is = |x: &StageAction| a == x;
-    if let Some(d) = dialog_of(a) {
+    if super::coming(st, a) {
+        // Phase 0 seam: the notice only.
+    } else if let Some(d) = dialog_of(a) {
         open_dialog(st, d);
     } else if a.is_outside() {
         // Never by `Enter` in the find field.

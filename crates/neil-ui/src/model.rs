@@ -664,6 +664,46 @@ pub struct UiState {
     pub cloud_loop: crate::view::CloudLoop,
     /// Manual shell tabs of the sessions (`shells.rs`); the PTYs live in the GUI.
     pub shells: crate::shells::Shells,
+    // Enterprise tracks (docs/design/enterprise/PLAN.md, Phase 0 seams); filled by B and C.
+    /// B1: the local sessions `claude agents --json` lists.
+    pub local_agents: Vec<LocalAgent>,
+    /// B2: whether the cloud session list can be read.
+    pub cloud_list_state: CloudListState,
+    /// C1: Neil's link rows, by local session.
+    pub links: std::collections::BTreeMap<SessionId, Vec<Link>>,
+}
+
+/// B1: one row of `claude agents --json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalAgent {
+    pub session_id: Option<SessionId>,
+    pub title: String,
+    pub kind: String,
+    pub status: String,
+}
+
+/// B2: the state of the cloud session list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum CloudListState {
+    Ok,
+    /// The organization refused it; `as_of` is the unix time of the last good poll.
+    Refused {
+        reason: String,
+        as_of: i64,
+    },
+    /// This claude version cannot list cloud sessions.
+    Unsupported,
+    #[default]
+    Unknown,
+}
+
+/// C1: a row of Neil's links table.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Link {
+    pub other_id: String,
+    /// teleport, from_pr or manual.
+    pub kind: String,
+    pub created_at: i64,
 }
 
 /// A palette command a plugin contributed (from its manifest; listing it never calls

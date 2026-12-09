@@ -3281,6 +3281,15 @@ pub(super) fn count_word(n: usize, one: &str, many: &str) -> String {
 }
 
 fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
+    let mut h = head_of(st, lens, b, now);
+    // B2 seam (Phase 0): the state line of the cloud list on the Sessions and Queue head.
+    if matches!(lens, LensId::Sessions | LensId::Queue) {
+        h.stale.extend(super::sessions_head::line(st));
+    }
+    h
+}
+
+fn head_of(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
     let title = title(lens);
     if lens == LensId::Queue {
         return queue_head(st, b, now);
@@ -3613,7 +3622,7 @@ impl<'a> RowCx<'a> {
     fn session(&self, row: &LensRow, id: &SessionId, kind: RowKind) -> LensRowVm {
         let (st, now) = (self.st, self.now);
         let f = st.rail.get(id);
-        LensRowVm {
+        let mut vm = LensRowVm {
             kind,
             id: row.id(),
             mark: f.map(|f| f.mark),
@@ -3642,7 +3651,13 @@ impl<'a> RowCx<'a> {
                 reason: f.cause.clone(),
             }),
             ..LensRowVm::default()
+        };
+        // C1 seam (Phase 0): line 2 of a linked session row.
+        if let Some(link) = super::links::line(st, id) {
+            vm.sub = link;
+            vm.lines = 2;
         }
+        vm
     }
 
     /// A needs-you row (§9.3 "Rows"): line 1 with the wait, line 2 reason · repo · profile.

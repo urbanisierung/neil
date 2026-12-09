@@ -158,7 +158,7 @@ fn the_listed_exceptions_exist() {
 
 /// The acts of the first way of §10, as its table lists them: a `Shift` key, then a
 /// confirm that names the object.
-const SHIFT_CONFIRM: [&str; 11] = [
+const SHIFT_CONFIRM: [&str; 13] = [
     "approve",
     "auto_merge",
     "rerun",
@@ -170,6 +170,8 @@ const SHIFT_CONFIRM: [&str; 11] = [
     "approve_all",
     "allow_accept",
     "allow_revoke",
+    "teleport",
+    "from_pr",
 ];
 
 /// The acts of the second way: a field or a dialog. `start_session_on` is "start a
@@ -342,9 +344,17 @@ fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
         .filter(|a| a.way.is_some())
         .map(|a| a.name)
         .collect();
+    // Enterprise PLAN Phase 0: `teleport` and `from_pr` are found by name too; there the
+    // menu opens their confirm and nothing more (I7).
     assert_eq!(
         by_name,
-        BTreeSet::from(["resume_session", "run_workflow", "edit_config"])
+        BTreeSet::from([
+            "resume_session",
+            "run_workflow",
+            "edit_config",
+            "teleport",
+            "from_pr"
+        ])
     );
     for a in keys::actions().into_iter().filter(|a| a.way.is_some()) {
         assert!(
@@ -508,8 +518,9 @@ fn no_outside_effect_field_binds_plain_enter() {
 // --- registry test 7 ---
 
 #[test]
-fn terminal_scope_reserves_exactly_seven_chords() {
+fn terminal_scope_reserves_exactly_eight_chords() {
     let want: BTreeSet<String> = [
+        "f1",
         "ctrl+shift+t",
         "ctrl+shift+space",
         "ctrl+shift+l",
@@ -529,15 +540,15 @@ fn terminal_scope_reserves_exactly_seven_chords() {
         .map(|b| text(&b.chord))
         .collect();
     assert_eq!(got, want, "terminal scope chords");
-    assert_eq!(Scope::Terminal.bindings().len(), 10);
-    // Seven chords, then zoom.
+    assert_eq!(Scope::Terminal.bindings().len(), 11);
+    // Eight chords (F1 opens the quick sheet from anywhere), then zoom.
     let zoom: Vec<&str> = ["ctrl+=", "ctrl+-", "ctrl+0"].to_vec();
-    let seven = Scope::Terminal
+    let eight = Scope::Terminal
         .bindings()
         .iter()
         .filter(|b| !zoom.contains(&text(&b.chord).as_str()))
         .count();
-    assert_eq!(seven, 7);
+    assert_eq!(eight, 8);
     for z in zoom {
         let a = Scope::Terminal.resolve(&k(z));
         assert!(a.is_some_and(|a| a.verb == Verb::Zoom), "{z}: {}", name(a));
@@ -547,7 +558,7 @@ fn terminal_scope_reserves_exactly_seven_chords() {
     assert!(b.action.is_none());
     assert!(Scope::Terminal.reserves(&k("ctrl+enter")));
     assert!(Scope::Terminal.resolve(&k("ctrl+enter")).is_none());
-    // The other six do something.
+    // The other seven do something.
     for c in want.iter().filter(|c| *c != "ctrl+enter") {
         assert!(
             Scope::Terminal.resolve(&k(c)).is_some(),
