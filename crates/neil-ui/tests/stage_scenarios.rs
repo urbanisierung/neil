@@ -5,8 +5,7 @@
 //! the page that opened, the information in the view-model) and the counted cost must equal
 //! the Count column of §19.1. The counting rule is written once, in [`Cost`].
 //!
-//! Scenarios whose screens do not exist yet are in [`GAPS`] and as `#[ignore]`d tests, so
-//! the gap shows in the test output.
+//! Every scenario has its test (`every_scenario_has_its_test`); [`GAPS`] is empty.
 #[path = "support/stage_fixture.rs"]
 mod stage_fixture;
 
@@ -31,21 +30,8 @@ use std::{
     time::Instant,
 };
 
-/// The scenarios whose screens do not exist yet: (scenario, phase, reason). Each has an
-/// `#[ignore]`d test below with the same words.
-pub const GAPS: &[(&str, &str, &str)] = &[
-    (
-        "S4",
-        "13",
-        "terminal pane of the stage and the PR pane (14.3): approve while a PTY has the keys, `Esc` back into it",
-    ),
-    ("S9", "14", "the new-session dialog on the stage (`Ctrl+K`)"),
-    (
-        "S15",
-        "14",
-        "1024x768 frame: the facts of the item beside the card need the renderer",
-    ),
-];
+/// The scenarios whose screens do not exist yet: (scenario, phase, reason). None.
+pub const GAPS: &[(&str, &str, &str)] = &[];
 
 // ---------------------------------------------------------------------------------------
 // The counting rule (rubric §2), once
@@ -1383,25 +1369,8 @@ fn s23_hand_off_in_a_hosted_shell() {
 }
 
 // ---------------------------------------------------------------------------------------
-// The gaps: screens that do not exist yet
+// S4 and the table of the tests
 // ---------------------------------------------------------------------------------------
-
-macro_rules! gap {
-    ($name:ident, $s:literal, $phase:literal, $why:literal) => {
-        #[test]
-        #[ignore = concat!("phase ", $phase, ": ", $why)]
-        fn $name() {
-            unreachable!(concat!($s, " has no screen yet"));
-        }
-    };
-}
-
-gap!(
-    s4_approve_a_ready_pr_in_terminal_focus,
-    "S4",
-    "13",
-    "terminal pane and PR pane on the stage (14.3); counts 7.5"
-);
 
 fn ready_pr(n: u64) -> neil_ui::views::prs::Watched {
     neil_ui::views::prs::Watched {
@@ -1418,12 +1387,15 @@ fn ready_pr(n: u64) -> neil_ui::views::prs::Watched {
     }
 }
 
-/// The part of S4 that exists: after the menu, `Alt+R` `j` `j` `Shift+A` `Ctrl+Enter` = 5
-/// approves the third ready pull request; `Ctrl+Shift+Space` (1.5) out of a terminal and
-/// `Esc` (1) back are added to reach 7.5.
+/// S4 (§19.1): in terminal focus on a hosted session, `Ctrl+Shift+Space` (1.5) `Alt+R` `j`
+/// `j` `Shift+A` `Ctrl+Enter` `Esc` (1) = 7.5: the third ready pull request is approved
+/// (`Shift+A` only opens the confirm, `Ctrl+Enter` commits it), and `Esc` leads back to
+/// the terminal pane; the keyboard is the person's to give (I11).
 #[test]
-fn s4_the_lens_part_approves_a_ready_pr_with_a_confirm() {
-    let mut fx = fixture_f();
+fn s4_approve_a_ready_pr_in_terminal_focus() {
+    let moving = hosted_moving(false);
+    let host = pool(false).views[moving].facts.id.clone();
+    let mut fx = part(false, &[moving, ASK_YES_NO]);
     fx.state.hub.data.prs = neil_ui::views::prs::Data {
         watched: (301..=304).map(ready_pr).collect(),
         policies: vec![neil_ui::views::prs::RepoPolicy {
@@ -1434,8 +1406,13 @@ fn s4_the_lens_part_approves_a_ready_pr_with_a_confirm() {
         configured: vec!["acme/api".into()],
         ..Default::default()
     };
-    let mut r = Run::new(fx);
-    r.keys("alt+r j j");
+    let mut r = typing_in(fx, &host, false, false);
+    let from = r.keys("ctrl+shift+space");
+    assert!(r.since(from).is_empty());
+    assert!(matches!(r.st().mode, Mode::Normal), "the terminal let go");
+    r.keys("alt+r");
+    assert_eq!(r.object(), Some(ObjectRef::Lens(LensId::PullRequests)));
+    r.keys("j j");
     let from = r.keys("shift+a");
     assert!(r.since(from).is_empty(), "`Shift+A` only opens the confirm");
     let from = r.keys("ctrl+enter");
@@ -1447,31 +1424,93 @@ fn s4_the_lens_part_approves_a_ready_pr_with_a_confirm() {
         (t[0].number, t[0].head.as_str()),
         (303, format!("{:040x}", 303).as_str())
     );
-    r.cost.is(5.0, "S4 without the terminal");
-    r.cost.keys("ctrl+shift+space");
-    r.cost.keys("esc");
+    r.keys("esc");
+    assert_eq!(
+        r.on_stage(),
+        Some(host.clone()),
+        "back at the terminal pane"
+    );
+    assert!(
+        !matches!(r.st().mode, Mode::Terminal { .. }),
+        "no key was given back by the app (I11): {:?}",
+        r.st().mode
+    );
+    assert_eq!(r.opens(), 0);
     r.cost.is(7.5, "S4");
 }
 
-gap!(
-    s9_new_session_dialog,
-    "S9",
-    "14",
-    "new-session dialog on the stage; counts 1"
-);
-gap!(
-    s15_narrow_frame,
-    "S15",
-    "14",
-    "1024x768 frame needs the renderer; counts 2"
-);
-
-/// The table is the list of the ignored scenarios above: one row each, no scenario twice.
+/// S9: `Ctrl+K` = 1 from any Normal mode (Triage, a lens, a Focus pane): the new-session
+/// dialog is open, nothing left.
 #[test]
-fn gaps_table_lists_each_scenario_once() {
-    let names: BTreeSet<_> = GAPS.iter().map(|g| g.0).collect();
-    assert_eq!(names.len(), GAPS.len());
-    assert!(GAPS.iter().all(|g| g.1.parse::<u32>().is_ok()));
+fn s9_new_session_dialog() {
+    use stage::{Dialog, Layer};
+    let mut r = Run::new(hosted_asks());
+    for before in ["", "alt+s", "alt+g"] {
+        r.keys_free(before);
+        r.cost = Cost::default();
+        let n = r.cmds.len();
+        r.keys("ctrl+k");
+        assert_eq!(
+            r.st().stage_vm.layer,
+            Some(Layer::Dialog(Dialog::NewSession)),
+            "after {before:?}"
+        );
+        assert!(r.since(n).is_empty(), "{:?}", r.since(n));
+        r.cost.is(1.0, "S9");
+        r.keys_free("esc");
+        assert!(r.st().stage_vm.layer.is_none(), "Esc closes it");
+    }
+}
+
+/// S15 at 1024x768 (Narrow, one pane, the right column of 340): the facts of the item on
+/// stage are in the view-model beside the card, so the person reads them with no key; then
+/// `y` `Enter` = 2 answers it. The reading costs nothing (rubric §2); the 4 of the target
+/// is its budget.
+#[test]
+fn s15_facts_beside_the_card_at_1024_then_answer() {
+    use stage::pane::{Block, Col};
+    let mut r = panes_run(1024.0, false);
+    let panes = screens(&r);
+    assert_eq!(panes.len(), 1);
+    let StageScreen::Pane(vm) = &panes[0].screen else {
+        panic!("a session pane")
+    };
+    assert_eq!(panes[0].px, 1024);
+    assert!(
+        !vm.compact && vm.right_px == 340,
+        "{} {}",
+        vm.compact,
+        vm.right_px
+    );
+    // The main column reads the screen; the card and the facts are the right column.
+    let right: Vec<&Block> = (vm.blocks.iter())
+        .filter(|p| p.col == Col::Right)
+        .map(|p| &p.block)
+        .collect();
+    let card = right.iter().position(|b| matches!(b, Block::Decision(_)));
+    let facts = right
+        .iter()
+        .position(|b| matches!(b, Block::Facts { rows, .. } if !rows.is_empty()));
+    assert!(
+        card.is_some() && facts > card,
+        "the card, then the facts of the item, in the column beside the screen"
+    );
+    r.keys("y Enter");
+    assert_eq!(sent(&r), [Answer::Yes.bytes()]);
+    assert_eq!(answered_ids(&r), [fid(ASK_YES_NO)]);
+    r.cost.is(2.0, "S15");
+}
+
+/// §19.1 has 25 scenarios and each has a test in this file (none is `#[ignore]`d for a
+/// missing screen: the S6 and S22 findings are variants, their live tests are the `_7` ones).
+#[test]
+fn every_scenario_has_its_test() {
+    assert!(GAPS.is_empty());
+    let src = include_str!("stage_scenarios.rs");
+    for n in 1..=25 {
+        let name = format!("fn s{n}_");
+        assert!(src.contains(&name), "S{n} has no test");
+    }
 }
 
 /// S21 (F2): nothing to press. A watched working session is selected in the Sessions lens;
