@@ -117,6 +117,29 @@ pub fn layered_settings(args: &[String], file: &Path, exe: &Path) -> Option<(Vec
     Some((out, v))
 }
 
+/// Pure. Appends `rules` to `permissions.allow` of settings `v` (the user's own entries
+/// first, no duplicates). `None` when theirs do not have the documented shape (the layer is
+/// then skipped, like [`layered_settings`]).
+pub fn add_allow(v: &mut Value, rules: &[String]) -> Option<()> {
+    if rules.is_empty() {
+        return Some(());
+    }
+    let allow = v
+        .as_object_mut()?
+        .entry("permissions")
+        .or_insert_with(|| json!({}))
+        .as_object_mut()?
+        .entry("allow")
+        .or_insert_with(|| json!([]))
+        .as_array_mut()?;
+    for r in rules {
+        if !allow.iter().any(|a| a.as_str() == Some(r)) {
+            allow.push(r.as_str().into());
+        }
+    }
+    Some(())
+}
+
 /// The settings file of session `id` in the hooks dir.
 pub fn settings_path(dir: &Path, id: &SessionId) -> PathBuf {
     dir.join(format!("{id}.json"))
@@ -166,7 +189,8 @@ pub(crate) fn install(extra: &mut LaunchExtras, id: &SessionId) -> Option<Instal
     use std::os::unix::fs::OpenOptionsExt;
     let h = extra.hooks.as_ref()?;
     let file = settings_path(&h.dir, id);
-    let (args, v) = layered_settings(&extra.args, &file, &h.exe)?;
+    let (args, mut v) = layered_settings(&extra.args, &file, &h.exe)?;
+    add_allow(&mut v, &extra.allow)?;
     let sock = h.sock.to_str()?.to_string();
     let write = || -> std::io::Result<()> {
         private_dir(&h.dir)?;

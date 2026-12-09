@@ -46,6 +46,10 @@ pub struct LaunchExtras {
     pub env: Vec<(String, zeroize::Zeroizing<String>)>,
     /// Hook layer of a local `claude` (wake hints; see [`crate::HookLayer`]).
     pub hooks: Option<crate::HookLayer>,
+    /// Claude permission rules (`Bash(<exact command>)`) the person accepted for this
+    /// directory (improve PLAN 12.3). Written into the hook layer's settings file
+    /// (`permissions.allow`) only: no file, no rules; never argv, never `~/.claude`.
+    pub allow: Vec<String>,
     /// Keep the session's process across a restart of Neil (`global.keep_sessions`; unix,
     /// local sessions): it runs under a holder process (see `crate::holder`).
     pub keep: Option<HolderLayer>,
@@ -78,6 +82,7 @@ impl std::fmt::Debug for LaunchExtras {
                 &self.env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
             )
             .field("hooks", &self.hooks.is_some())
+            .field("allow", &self.allow.len())
             .field("keep", &self.keep.is_some())
             .finish()
     }

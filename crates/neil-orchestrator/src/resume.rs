@@ -217,6 +217,8 @@ impl Orchestrator {
                     hooks: (agent == neil_core::Agent::Claude)
                         .then(|| self.hook_layer())
                         .flatten(),
+                    // Allow rules go to new sessions only (improve PLAN 12.3).
+                    allow: vec![],
                     keep: self.keep_layer(),
                     ..Default::default()
                 },

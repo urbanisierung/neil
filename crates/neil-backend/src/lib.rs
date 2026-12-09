@@ -23,7 +23,7 @@ pub use backend::*;
 /// Default time a kept session's holder lives with no Neil attached.
 pub const HOLDER_TTL: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
 pub use claude_hooks::{
-    HookLayer, hook_settings, layered_settings, prepare_hooks_dir, remove_hook_settings,
+    HookLayer, add_allow, hook_settings, layered_settings, prepare_hooks_dir, remove_hook_settings,
     settings_path,
 };
 pub use cloud_cli::{

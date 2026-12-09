@@ -1171,6 +1171,11 @@ impl Orchestrator {
         if location == neil_core::Location::Local && agent == neil_core::Agent::Claude {
             extra.args = vec!["--session-id".into(), id.to_string()];
             extra.hooks = self.hook_layer();
+            // Allow rules the person accepted for this exact directory (improve PLAN 12.3);
+            // they reach claude only through the hook layer's settings file.
+            if let Some(d) = work_dir.as_ref().and_then(|d| d.to_str()) {
+                extra.allow = neil_core::config::allow::rules_for(&cfg.allow_rules, d);
+            }
             self.d.db.set_resume_claude_id(&id, id.as_str())?;
             let model = r.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
             extra.args.extend(launch_args(model, &r.allowed_tools));
