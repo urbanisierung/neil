@@ -327,7 +327,7 @@ park
 key alt+o; sleep 1.2
 shot 393-ent-scheduled           # Alt+O: the Scheduled group: workflows and cloud routines, "schedule on claude.ai"
 key ctrl+t; sleep 0.6            # light theme
-key j; key j; key j; sleep 0.6   # a routine whose last run failed
+for _ in 1 2 3 4 5; do key j; done; sleep 0.6   # a routine whose last run failed
 shot 394-ent-scheduled-failed
 stop
 fi

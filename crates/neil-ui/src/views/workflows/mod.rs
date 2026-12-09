@@ -362,15 +362,14 @@ fn runs_week(n: usize) -> String {
     }
 }
 
-/// `nightly — 4 runs this week · last failed 2 hours ago`, the text of a routine row.
-fn sched_text(x: &Sched, now: i64) -> String {
+/// `4 runs this week · last failed 2h 0m ago`, the detail of a routine row.
+fn sched_detail(x: &Sched, now: i64) -> String {
     let age = match crate::stage::age::age_text(x.last_at, now) {
         a if a.is_empty() => String::new(),
         a => format!(" {a} ago"),
     };
     format!(
-        "{} — {} · last {}{age}",
-        x.name,
+        "{} · last {}{age}",
         runs_week(x.week),
         word(&x.last_verdict)
     )
@@ -378,15 +377,7 @@ fn sched_text(x: &Sched, now: i64) -> String {
 
 fn sched_lines(x: &Sched, now: i64) -> Vec<DetailLine> {
     vec![
-        field("This week", runs_week(x.week)),
-        field(
-            "Last run",
-            sched_text(x, now)
-                .split("last ")
-                .nth(1)
-                .unwrap_or("")
-                .to_string(),
-        ),
+        field("Runs", sched_detail(x, now)),
         field("Schedule", "schedule on claude.ai"),
         plain("Enter opens the last run. Alt+Enter opens the routine on claude.ai."),
     ]
@@ -414,8 +405,8 @@ fn group_rows(rows: &mut Vec<list::Row>, d: &Data, sched: &[Sched], now: i64) {
         }
     }
     for x in sched {
-        let mut r = list::Row::new(format!("rt:{}", x.trigger), sched_text(x, now));
-        r.detail = "schedule on claude.ai".into();
+        let mut r = list::Row::new(format!("rt:{}", x.trigger), x.name.clone());
+        r.detail = sched_detail(x, now);
         r.group = Some("hdr:scheduled".into());
         out.push(r);
     }

@@ -152,28 +152,33 @@ mod tests {
             rr(5, "trig_01DDDDDDDD", "Old one", "ok", 20 * 86_400),
         ]);
         let r = rows(&st);
-        let text: Vec<&str> = r.iter().map(|r| r.text.as_str()).collect();
-        assert_eq!(text[0], "Scheduled");
+        let t: Vec<(&str, &str)> = r
+            .iter()
+            .map(|r| (r.text.as_str(), r.detail.as_str()))
+            .collect();
+        assert_eq!(t[0].0, "Scheduled");
         assert_eq!(
-            text[1],
-            "Nightly triage — 3 runs this week · last failed 2h 0m ago"
+            t[1],
+            ("Nightly triage", "3 runs this week · last failed 2h 0m ago")
         );
         assert_eq!(
-            text[2],
-            "Weekly digest — one run this week · last ok 3d ago"
+            t[2],
+            ("Weekly digest", "one run this week · last ok 3d ago")
         );
-        assert_eq!(text[3], "Old one — no runs this week · last ok 20d ago");
-        assert_eq!(text[4], "Other routines are on claude.ai");
+        assert_eq!(t[3], ("Old one", "no runs this week · last ok 20d ago"));
+        assert_eq!(t[4].0, "Other routines are on claude.ai");
     }
 
     #[test]
     fn no_cron_says_schedule_on_claude_ai() {
-        let st = st(vec![rr(1, "trig_01AAAAAAAA", "Nightly", "ok", 60)]);
-        let r = rows(&st);
+        let mut st = st(vec![rr(1, "trig_01AAAAAAAA", "Nightly", "ok", 60)]);
+        st.hub.workflows.wf.sel = 1;
+        let km = crate::keymap::Keymap::defaults();
+        let sc = crate::views::workflows::screen(&st, &km);
         assert!(
-            r.iter()
-                .filter(|r| r.key.starts_with("rt:trig"))
-                .all(|r| r.detail == "schedule on claude.ai")
+            sc.lines
+                .iter()
+                .any(|l| l.plain().contains("schedule on claude.ai"))
         );
     }
 }
