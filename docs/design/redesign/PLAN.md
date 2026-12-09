@@ -430,7 +430,7 @@ Shots: `350-stage-*` to `379-stage-*` (sizes and light).
 | 17.1 | Default `global.layout = "stage"`; changelog; the first-run card is the notice | H |
 | 17.2 | One release of soak with classic still selectable; feedback path `docs/FEEDBACK.md`. Watch: `Shift+Down` in a lens, the lock card, the focus hold. **Skipped by the owner's go-ahead (December 2026): no release of soak; the feedback path and the watch list are in `docs/FEEDBACK.md` ("The Stage layout").** | — |
 | 17.3 | Remove the classic body, rail pane, inspector pane, footer, top-bar tabs; keep the models that lenses reuse; drop dead CSS; keep the key as a no-op with a notice. **Done:** the GUI panes and their CSS (190 rules) are gone; the classic reducer stays (overlays and hub views use it), so the parity gaps did not change; `stage_safety.rs` keeps its classic harness as a model of that reducer | S |
-| 17.4 | Re-baseline shots and budgets | H |
+| 17.4 | Re-baseline shots and budgets. **Done:** desktop probe budgets x1.5 of new medians (`perf.yml`, docs/BENCHMARKS.md "Desktop probe"); the classic demo step is gone; bench budgets are design budgets (2 ms frame) and stay | H |
 | 17.5 | Lower the `perf.yml` desktop binary size gate back to ≤ 93 × 512 KiB (it was raised while classic and Stage both ship); measure with CI's rustc first. **Done:** 48,968,072 B -> 47,922,568 B (rustc 1.100.1, local; CI about +74 KB); gate 48,758,784 B | H |
 
 ## Phase 18 — multi-window (optional, separate decision)
