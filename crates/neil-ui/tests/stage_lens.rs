@@ -4882,7 +4882,8 @@ fn a_title_row_leaves_out_the_cells_no_row_of_the_page_fills() {
             moving: true,
             quiet: false,
             above: true,
-            short: true,
+            // B16: "Bump dependencies" is short; the long total fits beside it.
+            short: false,
         }
     );
 }
@@ -6280,6 +6281,31 @@ fn a_title_row_gives_its_title_the_width() {
             "{col_w}: it fits"
         );
     }
+}
+
+/// B16: cells drop by the real width of the page's titles, not by a fixed minimum: a
+/// short title keeps every count and the long total where they fit beside it whole.
+#[test]
+fn short_titles_keep_their_cells() {
+    use neil_ui::rail::Mark;
+    let page = |title: &str| {
+        vec![vec![LensRowVm {
+            kind: RowKind::Title,
+            title: title.into(),
+            states: vec![(Mark::Ready, 2), (Mark::Flowing, 4), (Mark::Rest, 12)],
+            above: "+1 in Needs you".into(),
+            ..LensRowVm::default()
+        }]]
+    };
+    let mut p = page("Fix the CSV import");
+    lens::title_cells(&mut p, 700);
+    assert_eq!(p[0][0].no_cells, lens::TitleCells::default());
+    assert_eq!(p[0][0].drawn_title(), "Fix the CSV import");
+    // A page with one long title drops for that title (the cells stay aligned).
+    let mut p = page("Fix the CSV import");
+    p[0].push(page("Document the billing export for the finance team")[0][0].clone());
+    lens::title_cells(&mut p, 700);
+    assert!(p[0][0].no_cells.short && p[0][0].no_cells == p[0][1].no_cells);
 }
 
 /// §4.3, §9.3: the action row drops a chip only when it does not fit. The estimate is

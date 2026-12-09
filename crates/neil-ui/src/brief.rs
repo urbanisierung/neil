@@ -969,7 +969,9 @@ pub fn facts(
     // The oldest event is the start only when it is the spawn; otherwise it is where Neil's
     // record begins (a session Neil adopted or found), and "Started 1m ago" on a session
     // that asked 25 minutes ago would be false (B6).
-    if let Some(e) = d.events.first() {
+    // The oldest by time, not by id: an event can be written later with an earlier time
+    // (a question found on the first screen), and the session was there then.
+    if let Some(e) = d.events.iter().min_by_key(|e| e.ts) {
         let label = if e.kind == "session.spawned" {
             "Started"
         } else {
