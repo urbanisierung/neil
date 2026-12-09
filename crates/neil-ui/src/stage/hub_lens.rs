@@ -332,7 +332,7 @@ fn settle(st: &mut UiState, v: ViewId, before: &Mode) {
         (Some(c), Some(p)) => p.input.confirm = Some(c),
         _ => {
             st.toast = Some(Toast::warn(
-                "This key needs a text field: use the classic layout for it",
+                "This key needs a text field, which this lens does not have yet",
             ));
         }
     }
