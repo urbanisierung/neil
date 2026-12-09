@@ -178,7 +178,17 @@ fn archived_views_cached_until_a_fact_changes() {
     assert_eq!(w.archived_cache_hits(), 0);
     let second = w.views();
     assert_eq!(w.archived_cache_hits(), 90, "every archived row hit");
-    assert_eq!(first, second);
+    // `age_secs` is "now − last event" and may tick between the two reads; the rest must match.
+    let no_age = |vs: &[_]| -> Vec<_> {
+        vs.iter()
+            .cloned()
+            .map(|mut v: neil_board::SessionView| {
+                v.facts.age_secs = 0;
+                v
+            })
+            .collect()
+    };
+    assert_eq!(no_age(&first), no_age(&second));
     // an archived session changes (a pin) → only its view is rebuilt
     let id = sid(3);
     assert!(first.iter().find(|v| v.facts.id == id).unwrap().archived);
