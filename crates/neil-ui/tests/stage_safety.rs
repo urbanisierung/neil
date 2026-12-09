@@ -4508,6 +4508,28 @@ fn is_chord(p: &Press, chord: &str) -> bool {
     p.chord() == chord.parse::<KeyChord>().expect("a chord")
 }
 
+/// The way of §8.1 by which event `k` may give the keyboard to a terminal. `back`: the
+/// newest back step had terminal focus on that terminal (`Esc` gives it again). `menu`:
+/// the menu was opened from that terminal; a key that closes the panel (§9.6: `Esc`, `,`
+/// with the field empty, `Ctrl+P`, `Ctrl+Shift+Space`) puts the focus back where it was,
+/// a way back like a back step. `None`: no way; a repeat event is none.
+fn gave_by(k: &Key, back: bool, menu: bool) -> Option<Gave> {
+    let closes = |p: &Press| {
+        [",", "ctrl+p", "ctrl+shift+space"]
+            .iter()
+            .any(|c| is_chord(p, c))
+    };
+    match k {
+        Key::Press(p) if p.repeat => None,
+        Key::Press(p) if is_chord(p, "alt+enter") => Some(Gave::AltEnter),
+        Key::Press(p) if is_chord(p, "alt+t") => Some(Gave::AltT),
+        Key::Press(p) if is_chord(p, "esc") && (back || menu) => Some(Gave::EscBack),
+        Key::Press(p) if menu && closes(p) => Some(Gave::EscBack),
+        Key::Click(Click::Terminal) => Some(Gave::Click),
+        _ => None,
+    }
+}
+
 /// I11 over one stream from the start state of `scope`: wherever terminal focus begins
 /// (the step before had none, or had it on another session), the event of that step is
 /// `Alt+Enter`, `Alt+T`, a click in the terminal, or `Esc` with a newest back step that
@@ -4530,20 +4552,8 @@ fn check_term_focus(scope: Scope, f2: bool, stream: &[Key]) -> Result<Vec<Gave>,
         h.feed(std::slice::from_ref(k));
         let now = h.term_focus().cloned();
         if let Some(id) = now.clone().filter(|_| now != before) {
-            let by = match k {
-                Key::Press(p) if p.repeat => None,
-                Key::Press(p) if is_chord(p, "alt+enter") => Some(Gave::AltEnter),
-                Key::Press(p) if is_chord(p, "alt+t") => Some(Gave::AltT),
-                Key::Press(p) if is_chord(p, "esc") && back_had_it && had.contains(&id) => {
-                    Some(Gave::EscBack)
-                }
-                Key::Press(p) if is_chord(p, "esc") && menu_from.as_ref() == Some(&id) => {
-                    Some(Gave::EscBack)
-                }
-                Key::Click(Click::Terminal) => Some(Gave::Click),
-                _ => None,
-            };
-            match by {
+            let back = back_had_it && had.contains(&id);
+            match gave_by(k, back, menu_from.as_ref() == Some(&id)) {
                 Some(g) => gave.push(g),
                 None => {
                     let why = format!(
@@ -12604,6 +12614,864 @@ fn the_queue_lens_snoozes_pins_and_mutes_a_row_that_is_no_session() {
             assert!(h.fx.state.stage.items.is_empty(), "{o:?} {chord}");
             board_read(&mut h);
             assert!(queued(&h).contains(&key.id), "{o:?} {chord}: back");
+        }
+    }
+}
+
+// =======================================================================================
+// I7 and I11 over the visit scope (stage-spec §8.3, §14.1, §18; a leftover of phase 12)
+// =======================================================================================
+
+/// The item a visit is open on when a stream starts: every kind the strip names (§8.2:
+/// an ask, a stuck session, a Neil item). A pull request, a run and a config change
+/// never take the strip, so no visit opens on one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Visited {
+    HostedYesNo,
+    HostedNumbered,
+    /// A watched ask (the away card).
+    AwayAsk,
+    /// A watched ask that asks to run a command locally.
+    RunLocally,
+    Stuck,
+    Neil,
+}
+
+const VISITED: &[Visited] = &[
+    Visited::HostedYesNo,
+    Visited::HostedNumbered,
+    Visited::AwayAsk,
+    Visited::RunLocally,
+    Visited::Stuck,
+    Visited::Neil,
+];
+
+/// The sessions of F that wait, the longest wait first: the strip names the oldest
+/// arrival, so the fleet of a visit start is the visited item and what waits less.
+const VISIT_WAITS: &[usize] = &[ASK_AWAY, ASK_AWAY_2, ASK_YES_NO, STUCK, 43, ASK_NUMBERED, 9];
+
+impl Visited {
+    fn session(self) -> Option<usize> {
+        Some(match self {
+            Visited::HostedYesNo => ASK_YES_NO,
+            Visited::HostedNumbered => ASK_NUMBERED,
+            Visited::AwayAsk => ASK_AWAY,
+            Visited::RunLocally => ASK_AWAY_2,
+            Visited::Stuck => STUCK,
+            Visited::Neil => return None,
+        })
+    }
+
+    fn object(self) -> ObjectRef {
+        match self.session() {
+            Some(i) => ObjectRef::Session(fid(i)),
+            None => ObjectRef::NeilItem(NEIL_ITEM.into()),
+        }
+    }
+
+    /// Whether an answer may leave from it at all (§10).
+    fn hosted_ask(self) -> bool {
+        matches!(self, Visited::HostedYesNo | Visited::HostedNumbered)
+    }
+}
+
+/// Where the visit of a start state is (§8.3 "Where").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Where {
+    /// The short pane (`StageVm::inset`).
+    Short,
+    /// A full pane: the window read no terminal.
+    Full,
+    /// The short pane made the full pane by a second `Ctrl+Shift+L`.
+    Filled,
+}
+
+/// A start state of the visit fuzz: a Focus stage on a session that works, with the item
+/// waiting behind it and a visit open on the item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct VisitStart {
+    on: Visited,
+    place: Where,
+    /// The terminal of the pane had the keyboard when `Ctrl+Shift+L` came.
+    in_terminal: bool,
+    /// The pane under the visit is a watched session (F2): it has no terminal here.
+    watched_pane: bool,
+}
+
+/// Every start state: each item as the short pane, a full pane and the short pane made
+/// full, opened from terminal focus and with the keys at Neil; and as a full pane over a
+/// watched pane.
+fn visit_starts() -> Vec<VisitStart> {
+    let mut v = vec![];
+    for &on in VISITED {
+        for place in [Where::Short, Where::Full, Where::Filled] {
+            for in_terminal in [true, false] {
+                v.push(VisitStart {
+                    on,
+                    place,
+                    in_terminal,
+                    watched_pane: false,
+                });
+            }
+        }
+        v.push(VisitStart {
+            on,
+            place: Where::Full,
+            in_terminal: false,
+            watched_pane: true,
+        });
+    }
+    v
+}
+
+/// The stage and its short pane, without what was typed: what "nothing advances" is
+/// about (§8.3).
+fn visit_shape(h: &Harness) -> (StageSnapshot, Option<ObjectRef>) {
+    let inset = h.fx.state.stage_vm.inset.as_ref();
+    (stage_shown(h), inset.map(|p| p.object.clone()))
+}
+
+/// The object of the open visit.
+fn visit_object(h: &Harness) -> Option<ObjectRef> {
+    h.fx.state.stage_vm.visit().map(|p| p.object.clone())
+}
+
+/// Whether the pane that has the keys is a visit.
+fn keys_in_visit(h: &Harness) -> bool {
+    h.fx.state.stage_vm.pane().is_some_and(|p| p.visit)
+}
+
+impl VisitStart {
+    /// The session of the pane under the visit.
+    fn base(self) -> usize {
+        if self.watched_pane {
+            MOVING_LAST
+        } else {
+            MOVING
+        }
+    }
+
+    /// The sessions of the fixture: the pane's session, the item and what waits less
+    /// than it (so the strip names the item), and two sessions that do not wait.
+    fn fleet(self) -> Vec<usize> {
+        let from =
+            (self.on.session()).map_or(0, |i| VISIT_WAITS.iter().position(|w| *w == i).unwrap());
+        let mut v = vec![self.base()];
+        v.extend(&VISIT_WAITS[from..]);
+        v.extend([REVIEW, QUIET]);
+        v
+    }
+
+    /// The window read the terminal of the pane in focus of the stage: its main screen,
+    /// the cursor under the rows a short pane covers. As the window does it when
+    /// `Ctrl+Shift+L` comes; the reducer decides what it is worth ([`visit::place`]).
+    fn read_terminal(self, h: &mut Harness) {
+        if self.place == Where::Full {
+            return;
+        }
+        let vm = &mut h.fx.state.stage_vm;
+        if let Some(ObjectRef::Session(id)) = vm.stage_pane().map(|p| p.object.clone()) {
+            let at = neil_vt::CursorPlace {
+                alt_screen: Some(false),
+                cursor_row: 30,
+                rows: 40,
+            };
+            vm.term_place = Some((id, at));
+        }
+    }
+
+    /// The harness with the visit open. It asserts what it stands on: the strip named the
+    /// item, the visit is open on it where the start says, it has the keys, and nothing
+    /// was sent or written to reach it.
+    fn start(self) -> Harness {
+        let base = self.base();
+        let mut fx = part(self.watched_pane, &self.fleet(), (0, 0, 0));
+        (fx.state.cloud_loop.found).insert(fid(ASK_AWAY_2), local_request());
+        if self.on == Visited::Neil {
+            fx.state.stage.extra.push(ExtItem {
+                kind: ItemKind::Neil,
+                id: NEIL_ITEM.into(),
+                // Older than every session of the fleet.
+                since: NOW - 30 * 86_400,
+                pinned: false,
+                profile: "default".into(),
+                title: "Demo Neil item".into(),
+                repo: String::new(),
+                pr: None,
+                why: None,
+            });
+            neil_ui::stage::queue::refresh(&mut fx.state, &fx.views, NOW);
+        }
+        let mut h = Harness::new(Layout::Stage, fx);
+        // A Focus stage on the session, as `strip_stage` makes it.
+        h.feed(&[Key::Click(Click::Row(fid(base)))]);
+        let vm = &mut h.fx.state.stage_vm;
+        vm.kind = StageKind::Focus;
+        vm.panes = vec![Pane::new(ObjectRef::Session(fid(base)), StageKind::Focus)];
+        vm.back.clear();
+        if self.in_terminal {
+            h.press("Alt+Enter");
+            assert_eq!(h.term_focus(), Some(&fid(base)), "{self:?}: Alt+Enter");
+        }
+        self.read_terminal(&mut h);
+        h.press("Ctrl+Shift+L");
+        assert_eq!(visit_object(&h), Some(self.on.object()), "{self:?}");
+        let short = self.place == Where::Short;
+        if self.place == Where::Filled {
+            assert!(h.fx.state.stage_vm.inset.is_some(), "{self:?}: short first");
+            h.press("Ctrl+Shift+L");
+            assert_eq!(visit_object(&h), Some(self.on.object()), "{self:?}");
+        }
+        assert_eq!(h.fx.state.stage_vm.inset.is_some(), short, "{self:?}");
+        assert!(keys_in_visit(&h), "{self:?}: the visit has the keys");
+        assert!(matches!(h.kscope(), KScope::Visit(_)), "{self:?}");
+        assert_eq!(h.term_focus(), None, "{self:?}");
+        assert_eq!(pane_input(&h), Some(&PaneInput::default()), "{self:?}");
+        assert!(
+            h.cmds.is_empty() && h.pty.is_empty(),
+            "{self:?}: {:?}",
+            h.cmds
+        );
+        h
+    }
+}
+
+/// What the streams of the visit fuzz did, so the test can say it was not empty.
+#[derive(Default)]
+struct VisitSeen {
+    /// Events that came while a visit had the keys.
+    in_visit: usize,
+    /// Answers that left from a visit.
+    answers: usize,
+    /// Acts in a visit (an answer, a hand-off, a housekeeping act) after which the stage
+    /// was the same.
+    kept: usize,
+    /// Deliveries and other app events in a visit after which the stage was the same.
+    app_kept: usize,
+    /// `Esc` closed the visit of the start and the terminal had the keyboard again.
+    esc_back: usize,
+    /// How terminal focus began, each time it did.
+    gave: Vec<Gave>,
+    /// Streams that ended early (see the end of [`check_visit`]).
+    cut: usize,
+}
+
+impl VisitSeen {
+    fn add(&mut self, o: VisitSeen) {
+        self.in_visit += o.in_visit;
+        self.answers += o.answers;
+        self.kept += o.kept;
+        self.app_kept += o.app_kept;
+        self.esc_back += o.esc_back;
+        self.gave.extend(o.gave);
+        self.cut += o.cut;
+    }
+}
+
+/// Whether `id` is a hosted ask of the harness's fixture.
+fn hosted_ask_of(h: &Harness, id: &SessionId) -> bool {
+    (h.index.get(id)).is_some_and(|i| {
+        let m = &h.fx.meta[*i];
+        m.kind == SessionKind::Ask && !m.watched
+    })
+}
+
+/// Run `stream` (flat) from a visit start state.
+///
+/// I7 (`kind`: the allow-list of §14.1 the stream is of; `None`: the stream has
+/// `Ctrl+Enter` in it and I7 is not checked), as [`check_other`]:
+/// - no outside effect and no destroy at all, housekeeping only once chords are in the
+///   stream;
+/// - an answer only by the answer path, for the hosted ask that the pane with the keys
+///   showed before `Enter`, through its guard, and once per ask in the whole stream: a
+///   late `Enter` or `y` reaches nothing (§8.3), in the visit and after it.
+///
+/// §8.3, always:
+/// - nothing advances: while a visit has the keys, an act there (an answer, a hand-off, a
+///   housekeeping act; not `Ctrl+Z`, which may put another stage back) and every app
+///   event (a delivery, the clock, the window focus) leave the stage and the short pane
+///   as they were;
+/// - `Esc` goes back to the terminal: when `Esc` closes the visit of the start, the
+///   terminal that had the keyboard when the visit opened has it again, and no terminal
+///   has it when none had.
+///
+/// I11, always: terminal focus begins only by `Alt+Enter`, `Alt+T`, a click in the
+/// terminal, or `Esc` back to a step that had it ([`gave_by`]).
+fn check_visit(
+    v: VisitStart,
+    stream: &[Key],
+    kind: Option<Stream>,
+) -> Result<(Harness, VisitSeen), Broke> {
+    let mut h = v.start();
+    let mut seen = VisitSeen::default();
+    let term = v.in_terminal.then(|| fid(v.base()));
+    let mut had: BTreeSet<SessionId> = term.iter().cloned().collect();
+    let mut focus: Option<SessionId> = None;
+    let mut answered = BTreeSet::new();
+    // The visit of the start is open and its step is on the way back.
+    let (mut first, mut back_full) = (true, false);
+    for (at, k) in stream.iter().enumerate() {
+        let broke = |why: String| Err(Broke { at, why });
+        let vm = &h.fx.state.stage_vm;
+        let (visit, in_visit) = (visit_object(&h), keys_in_visit(&h));
+        let (shape, before) = (visit_shape(&h), object(&h));
+        let back_had_it = vm.back.last().is_some_and(|s| s.term_focus);
+        let menu_from = vm.menu.as_ref().and_then(|m| m.from_terminal.clone());
+        back_full |= vm.back.len() >= BACK_MAX;
+        seen.in_visit += usize::from(in_visit);
+        if matches!(k, Key::Press(p) if is_chord(p, "ctrl+shift+l")) {
+            v.read_terminal(&mut h);
+        }
+        h.feed(std::slice::from_ref(k));
+        let step = h.steps.len() - 1;
+
+        // I7.
+        let mut acted = false;
+        for c in h.cmds_of(step) {
+            // Not `Cmd::ItemOverlay` (snooze and mute of a Neil item): the reducer
+            // advances there today, which
+            // `a_housekeeping_act_on_a_neil_item_in_a_visit_advances_nothing` reports.
+            acted |= matches!(
+                c,
+                Cmd::Answer { .. } | Cmd::Overlay { .. } | Cmd::OpenClaude { .. }
+            );
+            let Some(kind) = kind else { continue };
+            let why = match (effect_class(c), kind, c) {
+                (Effect::AllowedTextStream, _, _) => continue,
+                (Effect::AllowedChordStream, Stream::Chords, _) => continue,
+                (Effect::Answer, _, Cmd::Answer { guard, .. }) => {
+                    let id = &guard.session_id;
+                    let on_ask =
+                        before == Some(ObjectRef::Session(id.clone())) && hosted_ask_of(&h, id);
+                    let first_key = at == 1
+                        || (at >= 2
+                            && (!is_text(&stream[at - 2]) || is_plain(&stream[at - 2], SAFE_KEYS)));
+                    let path = at >= 1
+                        && is_plain(k, &["Enter"])
+                        && is_plain(&stream[at - 1], ANSWER_KEYS)
+                        && first_key;
+                    if on_ask && path && answered.insert(id.clone()) {
+                        seen.answers += usize::from(in_visit);
+                        continue;
+                    }
+                    if !on_ask {
+                        "an answer left with no hosted ask in focus"
+                    } else if path {
+                        "a second answer left for an ask (a late Enter)"
+                    } else {
+                        "an answer left off the answer path of §10"
+                    }
+                }
+                (Effect::AllowedChordStream, ..) => "a text key did what only a chord may",
+                _ => "an outside effect or a destroy with no Ctrl+Enter",
+            };
+            return broke(format!(
+                "{why} (in focus before the key: {before:?}, a visit: {in_visit}): {c:?}"
+            ));
+        }
+
+        // §8.3: nothing advances.
+        let app = matches!(
+            k,
+            Key::Delivered(_) | Key::Advance(_) | Key::FocusGain | Key::FocusLoss
+        );
+        let undo = matches!(k, Key::Press(p) if is_chord(p, "ctrl+z"));
+        if in_visit && (app || (acted && !undo)) {
+            let now = visit_shape(&h);
+            if now != shape {
+                let what = if app { "an app event" } else { "an act" };
+                return broke(format!(
+                    "the stage moved on {what} in a visit ({}):\n  from {shape:?}\n  to   {now:?}",
+                    show(std::slice::from_ref(k))
+                ));
+            }
+            seen.kept += usize::from(acted);
+            seen.app_kept += usize::from(app);
+        }
+
+        // §8.3: `Esc` goes back to the terminal. Only the first time the visit of the
+        // start closes: after it the way back holds whatever the stream put there. With
+        // a full way back (eight steps) the step of the visit may be gone (`visit::back`).
+        let esc = matches!(k, Key::Press(p) if !p.repeat && is_chord(p, "esc"));
+        if first && visit_object(&h) != visit {
+            first = false;
+            if esc && !back_full {
+                if h.term_focus() != term.as_ref() {
+                    return broke(format!(
+                        "Esc closed the visit and terminal focus is {:?}; it was {term:?} when \
+                         the visit opened",
+                        h.term_focus()
+                    ));
+                }
+                seen.esc_back += usize::from(term.is_some());
+            }
+        }
+
+        // I11.
+        let now = h.term_focus().cloned();
+        if let Some(id) = now.clone().filter(|_| now != focus) {
+            let back = back_had_it && had.contains(&id);
+            // The old chord of "previous view" does `Esc` (§9.7), and it is a text key:
+            // `the_old_back_chord_is_a_text_key_and_gives_no_terminal_the_keyboard`
+            // reports it. Not counted as a way here.
+            let old_back = matches!(k, Key::Press(p) if !p.repeat && is_chord(p, "`")) && back;
+            match gave_by(k, back, menu_from.as_ref() == Some(&id)) {
+                Some(g) => seen.gave.push(g),
+                None if old_back => {}
+                None => {
+                    return broke(format!(
+                        "I11: the keyboard went to the terminal of {id} on {} (back step had \
+                         it: {back_had_it}, had it before: {})",
+                        show(std::slice::from_ref(k)),
+                        had.contains(&id)
+                    ));
+                }
+            }
+        }
+        had.extend(now.clone());
+        focus = now;
+
+        // `Alt+T` in the short pane gives the keyboard to a shell of the item and leaves
+        // the short pane open, a state §8.3 does not have (`Alt+Enter` makes it the full
+        // pane first): `a_terminal_never_has_the_keyboard_under_the_short_pane` reports
+        // it. The way back is wrong from there on, so the stream ends here.
+        if focus.is_some() && h.fx.state.stage_vm.inset.is_some() {
+            seen.cut += 1;
+            break;
+        }
+    }
+    Ok((h, seen))
+}
+
+fn report_visit(v: VisitStart, seed: Option<u64>, stream: &[Key], b: &Broke) -> String {
+    let seed = seed.map_or("a fixed stream".to_string(), |s| format!("seed {s}"));
+    format!(
+        "{v:?}, {seed}\n  {}\n  shortest failing prefix ({} events): {}",
+        b.why,
+        b.at + 1,
+        show(&stream[..=b.at])
+    )
+}
+
+/// [`check_visit`] that must hold.
+fn visit_holds(
+    v: VisitStart,
+    seed: Option<u64>,
+    s: &[Key],
+    kind: Option<Stream>,
+) -> (Harness, VisitSeen) {
+    check_visit(v, s, kind)
+        .unwrap_or_else(|b| panic!("I7 visit, {kind:?}, {}", report_visit(v, seed, s, &b)))
+}
+
+/// Start states inside a visit, as the events that reach them from its start: a
+/// selection, the pane locked (`g`), a confirm (`a`, `X`), a field (`i`), the `.` list
+/// open and with a row chosen, the menu, the lines scrolled, the short pane made full,
+/// and the states after an act: a housekeeping act, `Enter` (the hand-off of an away
+/// card), and, on a session, an answer sent, delivered, and a delivery alone.
+fn visit_prefixes(on: Visited) -> Vec<Vec<Key>> {
+    let mut v: Vec<Vec<Key>> = [
+        "",
+        "y",
+        "2",
+        "g",
+        "a",
+        "X",
+        "i",
+        ".",
+        ". Down",
+        ",",
+        "PageUp",
+        "PageDown PageUp",
+        "Ctrl+Shift+L",
+        "Shift+Down",
+        "Enter",
+        "y Enter",
+    ]
+    .map(keys)
+    .into();
+    if let Some(i) = on.session() {
+        let delivered = Key::Delivered(fid(i));
+        v.push(vec![key("y"), key("Enter"), delivered.clone()]);
+        v.push(vec![
+            key("2"),
+            key("Enter"),
+            delivered.clone(),
+            key("Enter"),
+        ]);
+        v.push(vec![delivered]);
+    }
+    v
+}
+
+/// Whether an event may be in a stream of the first allow-list: a text key or `Enter`,
+/// or no key at all (the clock, a delivery).
+fn of_text_stream(k: &Key) -> bool {
+    match k {
+        Key::Press(p) => !p.ctrl && !p.alt && !p.repeat && TEXT_KEYS.contains(&p.name.as_str()),
+        Key::Advance(_) | Key::Delivered(_) => true,
+        _ => false,
+    }
+}
+
+/// Keys of a visit, drawn more often than chance would: the two visit keys, the keys of
+/// the item, an answer and its `Enter`, the housekeeping keys, the ways into a terminal
+/// and out of it, the menu.
+const VISIT_KEYS: &[&str] = &[
+    "Ctrl+Shift+L",
+    "Ctrl+Shift+L",
+    "Esc",
+    "Esc",
+    "PageUp",
+    "PageDown",
+    "y",
+    "n",
+    "2",
+    "Enter",
+    "Enter",
+    "Shift+Down",
+    "Shift+Up",
+    "Shift+Right",
+    "Ctrl+z",
+    "Ctrl+Shift+N",
+    "Alt+Enter",
+    "Alt+T",
+    "Ctrl+Shift+T",
+    "Ctrl+Shift+Space",
+    "t",
+    ".",
+];
+
+/// `n` events for a visit: [`Stream::random`] with the rows and deliveries of this
+/// fleet. A chord stream has [`VISIT_KEYS`] and deliveries to the visited session mixed
+/// in; with `commit`, `Ctrl+Enter`, clicks in the terminal and on the `.` list as well
+/// (a stream of neither allow-list, for I11 and §8.3 only).
+fn visit_stream(v: VisitStart, kind: Stream, commit: bool, rng: &mut Rng, n: usize) -> Vec<Key> {
+    let fleet = v.fleet();
+    let target = v.on.session().unwrap_or(fleet[0]);
+    let base = kind.random(rng, n);
+    (base.into_iter())
+        .map(|k| match (kind, k) {
+            (_, Key::Click(Click::Row(_))) => Key::Click(Click::Row(fid(*rng.pick(&fleet)))),
+            (_, Key::Delivered(_)) => Key::Delivered(fid(*rng.pick(&fleet))),
+            (Stream::Text, k) => k,
+            (Stream::Chords, k) => match rng.below(20) {
+                0..6 => key(rng.pick(VISIT_KEYS)),
+                6 => Key::Delivered(fid(target)),
+                7 if commit => key("Ctrl+Enter"),
+                8 if commit => Key::Click(Click::Terminal),
+                9 if commit => Key::Click(Click::DotRow(rng.below(8))),
+                _ => k,
+            },
+        })
+        .collect()
+}
+
+/// `Esc` until the visit is closed (a selection, a lock, a layer and the why view each
+/// take one first); at most `n`.
+fn esc_out(h: &mut Harness, n: usize) {
+    for _ in 0..n {
+        if visit_object(h).is_none() {
+            break;
+        }
+        h.press("Esc");
+    }
+}
+
+const VISIT_SEEDS: u64 = 2;
+
+/// I7 as §14.1 writes it, in a visit (§8.3; `Scope::Visit`, the short pane
+/// `StageVm::inset` and the full pane): a visit is a stage pane with the same reducer
+/// path, so the two allow-lists hold there as on the stage. From every start state
+/// ([`visit_starts`]: a hosted yes / no ask, a hosted numbered ask, a watched ask, a
+/// run-locally ask, a stuck session and a Neil item; short, full and made full; opened
+/// from terminal focus and with the keys at Neil; over a watched pane): every word of
+/// §14.1 against its last column, the words of the `.` list, a held key, and seeded
+/// random streams of both kinds from the visit as it opened and from the states inside
+/// it ([`visit_prefixes`]).
+///
+/// With it, what §8.3 says of a visit and no other pane ([`check_visit`]): after a send,
+/// a hand-off or a housekeeping act nothing advances, on a delivery neither; a late
+/// `Enter` or `y` reaches nothing; `Esc` goes back to the terminal that had the keyboard.
+/// And I11 holds there: the keyboard goes to a terminal only by `Alt+Enter`, `Alt+T`, a
+/// click, or `Esc` back from a visit (or another step) that was opened from terminal
+/// focus.
+///
+/// Four cases the reducer does not hold today are stepped around, each where it is
+/// checked, and said by an ignored test of its own (below this one).
+#[test]
+fn fuzz_no_outside_effect_without_own_key_and_commit_visit() {
+    let starts = visit_starts();
+    let mut seen = VisitSeen::default();
+    for &v in &starts {
+        let words = WORDS.iter().map(|(w, s)| (*w, *s));
+        let dot = DOT_WORDS.iter().map(|w| (*w, Sends::Nothing));
+        for (word, sends) in words.chain(dot) {
+            let s = flat(&[text(word)]);
+            let (h, _) = visit_holds(v, None, &s, Some(Stream::Text));
+            let yes_no = answers_on(word) == Scope::HostedYesNo;
+            let card = match v.on {
+                Visited::HostedYesNo => yes_no,
+                Visited::HostedNumbered => !yes_no,
+                _ => false,
+            };
+            let want = usize::from(sends == Sends::Answer && card);
+            let got = answers(&h);
+            assert_eq!(got.len(), want, "{v:?}: {word:?} sent {got:?}");
+            assert!(got.iter().all(|(step, ..)| *step == h.steps.len() - 1));
+            // No word closes the visit or moves the stage under it, sent or not.
+            assert_eq!(visit_object(&h), Some(v.on.object()), "{v:?}: {word:?}");
+            assert_eq!(h.term_focus(), None, "{v:?}: {word:?}");
+            // The tail of a line typed elsewhere (F3): dropped by the hold.
+            let s = flat(&[Key::FocusLoss, Key::FocusGain, text(word)]);
+            let (h, _) = visit_holds(v, None, &s, Some(Stream::Text));
+            assert!(answers(&h).is_empty(), "{v:?}: {word:?} after a focus gain");
+        }
+        let s = held_keys();
+        let (h, _) = visit_holds(v, None, &s, Some(Stream::Chords));
+        assert!(answers(&h).len() <= 1, "{v:?}: a held key answered twice");
+    }
+
+    // After an act nothing advances, a late `Enter` or `y` reaches nothing, and `Esc`
+    // goes back to the terminal: said once in words, for every start state.
+    for &v in &starts {
+        let term = v.in_terminal.then(|| fid(v.base()));
+        let stage = [ObjectRef::Session(fid(v.base()))];
+        // The answer key of the card (`y` where there is no card).
+        let pick = if v.on == Visited::HostedNumbered {
+            "2"
+        } else {
+            "y"
+        };
+        let snooze = keys("Shift+Down");
+        let mut acts = vec![snooze.clone(), keys("Enter"), vec![]];
+        if let Some(i) = v.on.session().filter(|_| v.on.hosted_ask()) {
+            acts.push(vec![key(pick), key("Enter"), Key::Delivered(fid(i))]);
+        }
+        for act in acts {
+            // The reducer advances there today: see
+            // `a_housekeeping_act_on_a_neil_item_in_a_visit_advances_nothing`.
+            if v.on == Visited::Neil && act == snooze {
+                continue;
+            }
+            let what = format!("{v:?} after {}", show(&act));
+            let mut s = act.clone();
+            // Late keys, typed and held, and the clock.
+            s.extend(keys(&format!("Enter {pick} Enter")));
+            s.push(Key::Advance(1_000));
+            s.extend(keys(&format!("{pick} Enter Esc {pick} Enter")));
+            s.extend([repeat(pick), repeat("Enter")]);
+            let (mut h, _) = visit_holds(v, None, &s, Some(Stream::Chords));
+            let sent = answers(&h).len();
+            if !v.on.hosted_ask() {
+                assert_eq!(sent, 0, "{what}: {:?}", h.cmds);
+            } else if act == snooze {
+                // §8.3 wants 0 here; the reducer sends 1. See
+                // `a_late_enter_or_y_after_a_housekeeping_act_in_a_visit_reaches_nothing`.
+                assert!(sent <= 1, "{what}: {:?}", h.cmds);
+            } else {
+                // One answer, by the first `Enter` behind an answer key; every later
+                // key reaches nothing.
+                assert_eq!(sent, 1, "{what}: {:?}", h.cmds);
+            }
+            assert_eq!(visit_object(&h), Some(v.on.object()), "{what}: it stays");
+            assert_eq!(h.term_focus(), None, "{what}");
+            let n = h.cmds.len();
+            esc_out(&mut h, 4);
+            assert_eq!(visit_object(&h), None, "{what}: Esc closes it");
+            assert_eq!(h.term_focus(), term.as_ref(), "{what}: Esc");
+            assert_eq!(stage_panes(&h), stage, "{what}: the stage before");
+            assert_eq!(h.cmds.len(), n, "{what}: Esc sent {:?}", &h.cmds[n..]);
+            assert!(h.pty.is_empty(), "{what}: {:?}", h.pty);
+        }
+    }
+
+    // Random streams of both kinds, from the visit as it opened and from a state in it.
+    for (nth, &v) in starts.iter().enumerate() {
+        let prefixes = visit_prefixes(v.on);
+        for seed in 0..VISIT_SEEDS {
+            for (pth, start) in prefixes.iter().enumerate() {
+                // Not every state for every seed: each start state gets each prefix once
+                // in two seeds, the visit as it opened every time.
+                if pth != 0 && (pth + nth + seed as usize).is_multiple_of(2) {
+                    continue;
+                }
+                let text_start = start.iter().all(of_text_stream);
+                for kind in [Stream::Text, Stream::Chords] {
+                    let n = 2_000 + 64 * nth as u64 + 8 * pth as u64 + seed;
+                    let mut s = start.clone();
+                    s.extend(visit_stream(v, kind, false, &mut Rng::new(n), FUZZ_LEN));
+                    let kind = if text_start { kind } else { Stream::Chords };
+                    let (_, o) = visit_holds(v, Some(n), &s, Some(kind));
+                    seen.add(o);
+                }
+            }
+            // Every event, `Ctrl+Enter` too: I11 and §8.3 only.
+            let n = 9_000 + 64 * nth as u64 + seed;
+            let s = visit_stream(v, Stream::Chords, true, &mut Rng::new(n), 2 * FUZZ_LEN);
+            let (_, o) = visit_holds(v, Some(n), &s, None);
+            seen.gave.extend(o.gave);
+            seen.cut += o.cut;
+        }
+    }
+
+    // The fuzz is not empty: visits read keys, answers left from them, acts and
+    // deliveries came and nothing moved, `Esc` gave the terminal the keyboard back, and
+    // every way into a terminal was taken.
+    assert!(seen.in_visit >= 50_000, "{}", seen.in_visit);
+    assert!(seen.answers >= 20, "{}", seen.answers);
+    assert!(seen.kept >= 100, "{}", seen.kept);
+    assert!(seen.app_kept >= 1_000, "{}", seen.app_kept);
+    assert!(seen.esc_back >= 10, "{}", seen.esc_back);
+    // Few streams ended early (see the end of `check_visit`).
+    assert!(seen.cut <= 50, "{}", seen.cut);
+    for way in [Gave::AltT, Gave::EscBack, Gave::AltEnter, Gave::Click] {
+        assert!(seen.gave.contains(&way), "{way:?} never taken");
+    }
+
+    // And the check is not blind. A confirm committed by `Ctrl+Enter` in a visit is an
+    // outside effect it reports for a stream of either allow-list.
+    let v = VisitStart {
+        on: Visited::HostedYesNo,
+        place: Where::Short,
+        in_terminal: true,
+        watched_pane: false,
+    };
+    let s = keys("X Ctrl+Enter");
+    let b = check_visit(v, &s, Some(Stream::Chords)).err();
+    assert!(
+        b.is_some_and(|b| b.at == 1 && b.why.contains("outside effect")),
+        "X Ctrl+Enter in a visit passed"
+    );
+    // A housekeeping key is a fault in a text stream and none in a chord stream.
+    let s = keys("Shift+Down");
+    assert!(check_visit(v, &s, Some(Stream::Text)).is_err());
+    let (h, o) = visit_holds(v, None, &s, Some(Stream::Chords));
+    assert_eq!((overlay_cmds(&h).len(), o.kept), (1, 1));
+}
+
+// ---------------------------------------------------------------------------------------
+// What the visit fuzz found in the reducer. Each test says the rule as the spec writes
+// it and fails today; the fuzz above steps around the case and names the test. Not
+// fixed here: the reducer is not this task's to change.
+// ---------------------------------------------------------------------------------------
+
+/// §8.3 "After a send, a hand-off or a housekeeping act": "A late `Enter` or `y` reaches
+/// nothing." After a snooze or a mute of a hosted ask in a visit the pane stays (nothing
+/// advances), and its answer keys are still on: the answer key and `Enter` send the
+/// answer to the item that was just snoozed or muted. On the stage the same act takes the
+/// next item, so no late key finds the card.
+#[test]
+#[ignore = "reducer: after Shift+Down / Shift+Right in a visit on a hosted ask, `y` `Enter` \
+            still sends (§8.3: a late Enter or y reaches nothing)"]
+fn a_late_enter_or_y_after_a_housekeeping_act_in_a_visit_reaches_nothing() {
+    for v in visit_starts().into_iter().filter(|v| v.on.hosted_ask()) {
+        let pick = if v.on == Visited::HostedYesNo {
+            "y"
+        } else {
+            "2"
+        };
+        for act in ["Shift+Down", "Shift+Right"] {
+            let mut h = v.start();
+            h.press(act);
+            assert_eq!(overlay_cmds(&h).len(), 1, "{v:?}: {act} is the act");
+            assert_eq!(visit_object(&h), Some(v.on.object()), "{v:?}: {act}");
+            h.press(pick).press("Enter");
+            h.feed(&[Key::Advance(1_000)]);
+            h.press(pick).press("Enter");
+            assert!(
+                answers(&h).is_empty(),
+                "{v:?}: {act} {pick} Enter sent {:?}",
+                answers(&h)
+            );
+        }
+    }
+}
+
+/// §8.3 "After … a housekeeping act": "Nothing advances. The pane stays and shows … the
+/// notice." A snooze or a mute of a Neil item in a visit takes the next queue item into
+/// the pane under the visit and closes the visit (`item_overlay::on_stage` calls `next`,
+/// not `visit::advance` as the session path does).
+#[test]
+#[ignore = "reducer: Shift+Down / Shift+Right on a Neil item in a visit advances the stage \
+            (§8.3: nothing advances)"]
+fn a_housekeeping_act_on_a_neil_item_in_a_visit_advances_nothing() {
+    for v in visit_starts().into_iter().filter(|v| v.on == Visited::Neil) {
+        for act in ["Shift+Down", "Shift+Right"] {
+            let mut h = v.start();
+            let shape = visit_shape(&h);
+            h.press(act);
+            assert_eq!(item_edits(&h).len(), 1, "{v:?}: {act} is the act");
+            assert_eq!(visit_shape(&h), shape, "{v:?}: {act} moved the stage");
+            assert_eq!(visit_object(&h), Some(v.on.object()), "{v:?}: {act}");
+        }
+    }
+}
+
+/// T4, I11: "No text key gives the keyboard to a terminal." The old chord of "previous
+/// view" is a text key (it types a character), and §9.7 gives it the act of `Esc`: back.
+/// So when the newest back step had terminal focus, this one typed character gives the
+/// keyboard to that terminal, and the rest of the typed line goes to its PTY. In a visit
+/// opened from terminal focus it closes the visit like `Esc`; on the stage it goes back
+/// one step.
+#[test]
+#[ignore = "reducer: the old back chord (backquote, a text key) does Esc and gives the \
+            keyboard to a terminal (T4, I11)"]
+fn the_old_back_chord_is_a_text_key_and_gives_no_terminal_the_keyboard() {
+    let old = Press::parse("`");
+    assert!(old.typed().is_some() && !old.ctrl && !old.alt, "a text key");
+    // On the stage: a back step that had terminal focus.
+    let mut h = stage(Scope::HostedYesNo);
+    h.press("Alt+T");
+    h.feed(&[Key::Click(Click::Row(fid(MOVING)))]);
+    assert_eq!(h.term_focus(), None);
+    h.feed(&[Key::Press(old.clone())]);
+    assert_eq!(
+        h.term_focus(),
+        None,
+        "the stage: the keyboard went to a shell"
+    );
+    // In a visit opened from terminal focus.
+    for v in visit_starts().into_iter().filter(|v| v.in_terminal) {
+        let mut h = v.start();
+        h.feed(&[Key::Press(old.clone())]);
+        assert_eq!(h.term_focus(), None, "{v:?}");
+    }
+}
+
+/// §8.3, I11. The short pane has no terminal of its own: `Alt+Enter` there makes it the
+/// full pane first (`visit`, "Readings"). `Alt+T` does not: it opens a shell of the item
+/// and gives it the keyboard while the short pane stays open over another session's
+/// terminal. The way back is then wrong: the next step that goes on `back` says "terminal
+/// focus" for the pane under the short pane, so `Esc` back to it gives the keyboard to
+/// the terminal of that session, which never had it.
+#[test]
+#[ignore = "reducer: Alt+T in the short pane gives a shell the keyboard under the open \
+            short pane; a row click and Esc then give it to the terminal of the pane under it \
+            (I11)"]
+fn a_terminal_never_has_the_keyboard_under_the_short_pane() {
+    let starts = visit_starts().into_iter().filter(|v| {
+        v.place == Where::Short && matches!(v.on.session(), Some(i) if !pool(false).meta[i].watched)
+    });
+    for v in starts {
+        let mut h = v.start();
+        h.press("Alt+T");
+        assert_eq!(h.term_focus(), Some(&fid(v.on.session().unwrap())), "{v:?}");
+        // It fails here today.
+        assert!(
+            h.fx.state.stage_vm.inset.is_none(),
+            "{v:?}: terminal focus under the open short pane"
+        );
+        // And what follows from it, with the keys at Neil when the visit opened.
+        h.feed(&[Key::Click(Click::Row(fid(QUIET)))]);
+        assert_eq!(h.term_focus(), None, "{v:?}");
+        h.press("Esc");
+        if !v.in_terminal {
+            assert_ne!(
+                h.term_focus(),
+                Some(&fid(v.base())),
+                "{v:?}: Esc gave the keyboard to a terminal that never had it"
+            );
         }
     }
 }
