@@ -516,6 +516,7 @@ impl LocalShell {
     }
 
     pub fn resize(&self, rows: u16, cols: u16) {
+        neil_core::activity::pty_resized();
         self.vt().resize(Size { rows, cols });
         let _ = self.host.resize(&self.pty, rows, cols);
     }

@@ -155,6 +155,9 @@ comparing.
 | ui frame (rows+window+annotate) 20 / 200 / 2000 | 7.6 / 36 / 322 µs |
 | ui stage Triage frame view-model (line + pane) 2000, budget 2 ms | 53 µs |
 | stage Triage renderer probe (`NEIL_LAYOUT=stage neil demo`, 2000 sessions: first frame, idle CPU, RSS) | probe added; CI fills |
+| stage over a running terminal (PLAN 13.6, `scripts/stage-probe.sh`, `NEIL_PERF=probe`; demo with `NEIL_DEMO_TICKER=1`, `NEIL_DEMO_ARRIVAL`; 1920x1080, Xvfb + llvmpipe, container, `ci-opt` build): PTY resizes added by an ask arriving / Ctrl+Shift+N / a visit opening / a send (`y`, Enter) / Esc, budget exactly 0 each (I14); a person's own act, Alt+Enter, added 1 | 0 / 0 / 0 / 0 / 0 (Alt+Enter: 1) |
+| same probe, window render (`perf::frame_end`) with one / two / three panes while the terminal prints every 100 ms, p50 and worst per-second p95, budget p95 2 ms | 0.66 ms, 1.0 ms / 0.68 ms, 0.76 ms / 0.83 ms, 0.86 ms (the terminal text paints outside this render; about 1 render a second) |
+| ui three panes at 1920, headless `blitz-dom` (`gui::views` test `three_panes_stay_under_the_node_budget`, budget 1,000) | 100 nodes |
 | ui Sessions lens (`budgets`, 2000 sessions): `lens_rows` / `lens_rows` no fold / `title_key` x2000 / `lens_window` | 0.47 ms / 0.47 ms / 166 µs / 0.25 µs (budgets 1 ms / 1 ms / 200 µs / 300 µs) |
 | ui lens frame view-model (2 columns + peek / with the loaded detail / 1 column + peek), budget 2 ms | 30 / 32 / 24 µs |
 | ui strip (`budgets`, 2000 sessions, a queue of 1,197): `strip::sync` + the strip view-model at 1440 and 420 px + the menu band, budget 50 µs | 15 µs |

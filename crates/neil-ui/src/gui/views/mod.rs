@@ -323,13 +323,24 @@ mod tests {
     /// The two panes of a Focus stage at 1600 px, as the window draws them: the same kind
     /// of object twice, each keyed by its object.
     fn two_panes(order: usize) -> Vec<crate::stage::pane::PaneScreen> {
+        let ids = |views: &[neil_board::SessionView]| {
+            vec![
+                views[order].facts.id.clone(),
+                views[1 - order].facts.id.clone(),
+            ]
+        };
+        panes_of(ids, 1600.0)
+    }
+
+    /// The panes of a Focus stage of `width` px over the sessions `pick` names.
+    fn panes_of(
+        pick: impl Fn(&[neil_board::SessionView]) -> Vec<neil_core::SessionId>,
+        width: f32,
+    ) -> Vec<crate::stage::pane::PaneScreen> {
         use crate::stage::{ObjectRef, Pane, StageKind, pane};
         let (cfg, views, mut st) = world();
-        let ids = [
-            views[order].facts.id.clone(),
-            views[1 - order].facts.id.clone(),
-        ];
-        st.win_w = 1600.0;
+        let ids = pick(&views);
+        st.win_w = width;
         st.stage_vm.kind = StageKind::Focus;
         st.stage_vm.panes = ids
             .iter()
@@ -386,6 +397,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Three panes at 1920 px (PLAN phase 13 bench: at most 1,000 nodes). The sessions of
+    /// `world()` are two, so the third pane shows the first again.
+    #[component]
+    fn ThreePanesHost() -> Element {
+        let panes = panes_of(
+            |v| {
+                vec![
+                    v[0].facts.id.clone(),
+                    v[1].facts.id.clone(),
+                    v[0].facts.id.clone(),
+                ]
+            },
+            1920.0,
+        );
+        rsx! {
+            div { id: "host",
+                div { class: "stage-panes",
+                    for (i, p) in panes.into_iter().enumerate() {
+                        div {
+                            key: "{i}",
+                            class: if i > 0 { "stage-cell sep" } else { "stage-cell" },
+                            div {
+                                class: if p.focused { "stage-slot focus" } else { "stage-slot" },
+                                if let crate::stage::pane::StageScreen::Pane(vm) = p.screen {
+                                    crate::gui::stage::Pane { vm: *vm, notice: None, onchip: EventHandler::new(|_| {}) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn three_panes_stay_under_the_node_budget() {
+        let mut doc =
+            DioxusDocument::new(VirtualDom::new(ThreePanesHost), DocumentConfig::default());
+        doc.initial_build();
+        let got = html(&doc);
+        assert_eq!(got.matches("stage-acts").count(), 3, "{got}");
+        let nodes = got.matches("<div").count() + got.matches("<span").count();
+        eprintln!("three panes at 1920: {nodes} nodes");
+        assert!(nodes <= 1_000, "{nodes} nodes in three panes");
     }
 
     #[component]

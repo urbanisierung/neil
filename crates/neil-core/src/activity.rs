@@ -173,6 +173,20 @@ pub async fn output_ready() {
     out().notified().await;
 }
 
+static PTY_RESIZES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A PTY was asked to change size (a session's grid or a shell's). One relaxed add; the
+/// stage probe (`NEIL_PERF=1`, PLAN 13.6) reads the total: no app event may move it
+/// (stage-spec §8, I14).
+pub fn pty_resized() {
+    PTY_RESIZES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many PTY resizes were asked since the process started.
+pub fn pty_resizes() -> u64 {
+    PTY_RESIZES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

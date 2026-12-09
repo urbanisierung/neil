@@ -3,13 +3,18 @@
 //! `global.perf_overlay`. Off costs one relaxed atomic load per frame and per wakeup: no
 //! clock reads, no `/proc` reads, no allocation, no state in the UI.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 static ON: AtomicBool = AtomicBool::new(false);
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 static FRAME_LAST_US: AtomicU64 = AtomicU64::new(0);
 static FRAME_MAX_US: AtomicU64 = AtomicU64::new(0);
+/// `NEIL_PERF=1` (the stage probe, PLAN 13.6): frames are timed into a ring and one line a
+/// second goes to stderr from a thread of its own (see [`start_probe`]).
+static PROBE: AtomicBool = AtomicBool::new(false);
+const RING: usize = 1024;
+static RING_US: [AtomicU32; RING] = [const { AtomicU32::new(0) }; RING];
 
 pub fn enabled() -> bool {
     ON.load(Relaxed)
@@ -21,17 +26,61 @@ pub fn set_enabled(on: bool) {
 
 /// Start of a render: `None` (and no clock read) while the overlay is off.
 pub fn frame_start() -> Option<Instant> {
-    enabled().then(Instant::now)
+    (enabled() || PROBE.load(Relaxed)).then(Instant::now)
 }
 
 /// End of a render started with [`frame_start`].
 pub fn frame_end(start: Option<Instant>) {
     if let Some(t) = start {
         let us = t.elapsed().as_micros() as u64;
-        FRAMES.fetch_add(1, Relaxed);
+        let n = FRAMES.fetch_add(1, Relaxed);
+        RING_US[n as usize % RING].store(us.min(u64::from(u32::MAX)) as u32, Relaxed);
         FRAME_LAST_US.store(us, Relaxed);
         FRAME_MAX_US.fetch_max(us, Relaxed);
     }
+}
+
+/// Percentile `p` (0..=100) of a sorted slice, nearest rank.
+fn pct(sorted: &[u32], p: usize) -> u32 {
+    sorted
+        .get((sorted.len() * p).div_ceil(100).saturating_sub(1))
+        .copied()
+        .unwrap_or(0)
+}
+
+/// Frames timed since `since` (a [`FRAMES`] count; the last [`RING`] at most): count, median,
+/// p95 and slowest, in microseconds.
+fn frame_summary(since: u64, now: u64) -> (u64, u32, u32, u32) {
+    let n = now - since;
+    let mut v: Vec<u32> = (since.max(now.saturating_sub(RING as u64))..now)
+        .map(|i| RING_US[i as usize % RING].load(Relaxed))
+        .collect();
+    v.sort_unstable();
+    (n, pct(&v, 50), pct(&v, 95), v.last().copied().unwrap_or(0))
+}
+
+/// Starts the probe: from now frames are timed, and a thread prints once a second
+/// `neil-perf probe resizes=<total PTY resizes> frames=<n> p50_us=<> p95_us=<> max_us=<>`
+/// for the frames of that second. Nothing runs on the UI thread besides the ring store.
+pub fn start_probe() {
+    if PROBE.swap(true, Relaxed) {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("neil-probe".into())
+        .spawn(|| {
+            let mut last = FRAMES.load(Relaxed);
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+                let now = FRAMES.load(Relaxed);
+                let (n, p50, p95, max) = frame_summary(last, now);
+                last = now;
+                eprintln!(
+                    "neil-perf probe resizes={} frames={n} p50_us={p50} p95_us={p95} max_us={max}",
+                    neil_core::activity::pty_resizes()
+                );
+            }
+        });
 }
 
 /// One sample of the numbers, taken about once per second.
@@ -182,6 +231,16 @@ mod tests {
         let l = line(&s);
         assert!(l.contains("RSS 80 MB") && l.contains("2 wakeups/s"), "{l}");
         assert!(line(&PerfStats::default()).contains("RSS n/a"));
+    }
+
+    #[test]
+    fn frame_summary_ranks() {
+        let _g = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        for i in 0..100u64 {
+            RING_US[i as usize].store(i as u32 + 1, Relaxed);
+        }
+        assert_eq!(frame_summary(0, 100), (100, 50, 95, 100));
+        assert_eq!(frame_summary(0, 0), (0, 0, 0, 0));
     }
 
     #[test]

@@ -2441,6 +2441,32 @@ pub async fn run() -> Result<ExitCode> {
         });
     }
 
+    // Probe switches (scripts/stage-probe.sh, PLAN 13.6), demo data only. `NEIL_DEMO_TICKER=1`:
+    // "Paginate list endpoints" prints a line every 100 ms, so its terminal keeps changing.
+    // `NEIL_DEMO_ARRIVAL=<s>`: after that many seconds "Add token expiry tests" raises an ask.
+    if std::env::var_os("NEIL_DEMO_TICKER").is_some()
+        && let Some(id) = ids.get("page").cloned()
+    {
+        let fake = fake.clone();
+        tokio::spawn(async move {
+            for n in 1u64.. {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                let _ = fake.push_output(&id, format!("tick {n:06} streaming\r\n").as_bytes());
+            }
+        });
+    }
+    if let Some(secs) = std::env::var("NEIL_DEMO_ARRIVAL")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        && let Some(id) = ids.get("auth-tests").cloned()
+    {
+        let (fake, orch) = (fake.clone(), w.orchestrator.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+            let _ = fake.push_output(&id, PROMPT_ASK.as_bytes());
+            orch.tick().await;
+        });
+    }
     // `NEIL_DEMO_HANDOFFS=1` (stage shots of an opened item that came back, §7.4): the window's
     // first state has two hand-offs of the past: "Rotate auth tokens" was opened 10 min ago and
     // still waits (it is back in the queue, with its head note), "Dark mode" was opened 100 s ago

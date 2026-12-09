@@ -2053,6 +2053,7 @@ impl Orchestrator {
             .ok_or(OrchError::NotRunning)?
             .vt
             .clone();
+        neil_core::activity::pty_resized();
         lock(&vt).resize(Size { rows, cols });
         self.d.backend.resize(id, rows, cols).await?;
         Ok(())

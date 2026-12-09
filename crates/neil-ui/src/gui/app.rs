@@ -918,6 +918,10 @@ pub fn App() -> Element {
             ONCE.call_once(|| {
                 let ms = perf_start().elapsed().as_secs_f64() * 1000.0;
                 eprintln!("neil-perf first-frame {ms:.0}");
+                // NEIL_PERF=probe (scripts/stage-probe.sh): frame times and PTY resizes, once a second.
+                if std::env::var("NEIL_PERF").is_ok_and(|v| v == "probe") {
+                    crate::perf::start_probe();
+                }
                 if std::env::var_os("NEIL_PERF_EXIT").is_some() {
                     std::process::exit(0);
                 }
