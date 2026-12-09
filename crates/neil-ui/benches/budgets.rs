@@ -521,6 +521,7 @@ fn main() {
                     width_px,
                     now,
                     utc_offset: 0,
+                    watched: None,
                 })
             };
             let drawn = strip_vm(&st, 1440.0);

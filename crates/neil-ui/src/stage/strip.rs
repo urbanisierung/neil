@@ -392,6 +392,24 @@ impl StripVm {
     }
 }
 
+/// The rows a watched pane (the watch pane, §7.3) brings to the one strip machine: what is
+/// the pane's own session (ask, stuck, cloud not checked, no link, idle with ages). They are
+/// made in `watch_pane`, which has the reducer's context to know which key acts now; the
+/// machine ([`vm`]) gives them their place in the order of §8.2. A watch pane has no
+/// terminal focus: its chips are the ones of the keys with Neil.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Watched {
+    /// `watch pane, this session asks` or `quiet too long`: the pane's own item. It sits
+    /// in the place of the new ask and the new stuck, after the arrivals elsewhere.
+    pub own: Option<StripVm>,
+    /// `cloud not checked`; `None` with no link (the cloud is not read for it).
+    pub stale: Option<StripVm>,
+    /// `idle, watched` or `no link`: the idle strip of the pane.
+    pub idle: StripVm,
+    /// The session has a claude.ai link. Without one the idle strip has no right end.
+    pub linked: bool,
+}
+
 /// What [`vm`] reads. No terminal text and no way to it.
 pub struct Src<'a> {
     pub st: &'a UiState,
@@ -407,6 +425,8 @@ pub struct Src<'a> {
     pub now: i64,
     /// Seconds east of UTC, for the clock times.
     pub utc_offset: i32,
+    /// `Some`: the pane is a watch pane; its own rows take the place of the hosted ones.
+    pub watched: Option<&'a Watched>,
 }
 
 const BLOCKED: Option<Mark> = Some(Mark::Blocked);
@@ -607,29 +627,35 @@ fn idle(s: &Src) -> StripVm {
         }
         parts.push("live".into());
     }
-    let mut right = String::new();
-    if let Some(q) = st.stage_vm.strip.quiet {
-        let all = &st.stage.queue.all;
-        let time = crate::views::ledger::limits::clock(q.since, s.utc_offset);
-        let new: Vec<String> = [
-            (all.prs.saturating_sub(q.prs), "PR"),
-            (all.runs.saturating_sub(q.runs), "run"),
-            (all.config.saturating_sub(q.config), "config change"),
-        ]
-        .into_iter()
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, w)| format!("+{n} {w}"))
-        .collect();
-        right = if new.is_empty() {
-            format!("nothing new since {time}")
-        } else {
-            format!("since {time}: {}", new.join(" · "))
-        };
-    }
     StripVm {
         text: parts.join(" · "),
-        right,
+        right: quiet_right(s),
         ..StripVm::default()
+    }
+}
+
+/// The right end of an idle strip: `nothing new since 14:02`, or what the quiet arrivals
+/// (PR, run, config) added since then.
+fn quiet_right(s: &Src) -> String {
+    let st = s.st;
+    let Some(q) = st.stage_vm.strip.quiet else {
+        return String::new();
+    };
+    let all = &st.stage.queue.all;
+    let time = crate::views::ledger::limits::clock(q.since, s.utc_offset);
+    let new: Vec<String> = [
+        (all.prs.saturating_sub(q.prs), "PR"),
+        (all.runs.saturating_sub(q.runs), "run"),
+        (all.config.saturating_sub(q.config), "config change"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, w)| format!("+{n} {w}"))
+    .collect();
+    if new.is_empty() {
+        format!("nothing new since {time}")
+    } else {
+        format!("since {time}: {}", new.join(" · "))
     }
 }
 
@@ -751,6 +777,10 @@ pub fn vm(s: &Src) -> StripVm {
             ..StripVm::default()
         };
     }
+    // A watch pane: its own session asks, or is quiet too long.
+    if let Some(own) = s.watched.and_then(|w| w.own.clone()) {
+        return own;
+    }
     let waits = put_off(st).next();
     // Opened: the newest hand-off, while it is set aside.
     if let Some((id, _)) = st.stage.opened.iter().max_by_key(|(_, at)| **at) {
@@ -781,9 +811,15 @@ pub fn vm(s: &Src) -> StripVm {
             ..StripVm::default()
         };
     }
-    // Cloud not checked.
-    let cloud = st.source_as_of.cloud.filter(|t| s.now - t > STALE_SECS);
-    if let Some(t) = cloud.filter(|_| st.stage.queue.watched > 0) {
+    // Cloud not checked. A watch pane says it from its own read (no link: not at all).
+    if let Some(w) = s.watched {
+        if let Some(stale) = w.stale.clone() {
+            return stale;
+        }
+    } else if let Some(t) = (st.source_as_of.cloud)
+        .filter(|t| s.now - t > STALE_SECS)
+        .filter(|_| st.stage.queue.watched > 0)
+    {
         let mut text = format!("cloud states are {} old", age::age_text(t, s.now));
         if let Some(why) = st.source_why_cloud.as_deref().filter(|w| !w.is_empty()) {
             // Neil's own words of why the check failed, on one line of the strip.
@@ -817,6 +853,17 @@ pub fn vm(s: &Src) -> StripVm {
     if st.term_back > 0 && s.pane.term {
         let n = st.term_back;
         return plain(format!("scrolled back {n} lines · answers are off"), vec![]);
+    }
+    if let Some(w) = s.watched {
+        let right = if w.linked {
+            quiet_right(s)
+        } else {
+            String::new()
+        };
+        return StripVm {
+            right,
+            ..w.idle.clone()
+        };
     }
     idle(s)
 }
@@ -858,6 +905,7 @@ pub fn band(st: &UiState, now: i64) -> Option<Band> {
             width_px: BAND_PX,
             now,
             utc_offset: 0,
+            watched: None,
         },
         i,
         more,
@@ -939,6 +987,7 @@ mod tests {
             width_px,
             now: NOW,
             utc_offset: 0,
+            watched: None,
         })
     }
 

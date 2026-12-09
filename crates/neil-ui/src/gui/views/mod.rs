@@ -564,6 +564,48 @@ mod tests {
         assert!(nodes <= 1_000 / 3, "{nodes} nodes in a pane");
     }
 
+    #[component]
+    fn WatchHost(vm: crate::stage::pane::PaneVm) -> Element {
+        rsx! {
+            div { id: "host",
+                crate::gui::stage::Pane { vm, notice: None, onchip: EventHandler::new(|_| {}) }
+            }
+        }
+    }
+
+    /// §8.2: the watch pane draws the same strip component: `role=status`, the label of
+    /// its state (the ages), and the one key that acts now (`r check now`), no terminal.
+    #[test]
+    fn a_watch_pane_draws_the_strip_with_its_label() {
+        use crate::stage::cloud_pane::fixture::World;
+        use blitz_dom::Document as _;
+        let mut w = World::ask();
+        w.views[0].facts.state = "cloud_busy".into();
+        w.focus();
+        let vm = w.vm_at(1440.0, 900.0);
+        let strip = vm.strip.clone().expect("a strip");
+        assert_eq!(
+            strip.text,
+            "cloud 12s ago · github 41s ago · checks every 60s"
+        );
+        let mut doc = DioxusDocument::new(
+            VirtualDom::new_with_props(WatchHost, WatchHostProps { vm }),
+            DocumentConfig::default(),
+        );
+        doc.initial_build();
+        doc.poll(None);
+        let got = html(&doc);
+        assert_eq!(got.matches("class=\"stage-strip").count(), 1, "{got}");
+        assert!(got.contains("role=\"status\""), "{got}");
+        let label = strip.label();
+        assert!(
+            got.contains(&format!("aria-label=\"{label}\"")),
+            "{label}: {got}"
+        );
+        assert!(got.contains("check now"), "{got}");
+        assert!(!got.contains("stage-term"), "a watch pane has no terminal");
+    }
+
     /// §8.3: the short pane is drawn over the pane under it, which keeps its terminal and
     /// its layout (I14); the pane under says `open below` and has no short pane of its own.
     #[test]

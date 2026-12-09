@@ -1423,6 +1423,7 @@ fn pane_vm_of(
         0.0
     };
     let mut strip = None;
+    let mut watched = None;
     let mut state = None;
     let mut blocks: Vec<Placed> = match view.as_ref().filter(|_| watched_layout) {
         Some(v) if watch => {
@@ -1444,7 +1445,7 @@ fn pane_vm_of(
             let h = head(st, p, view.as_ref(), at, true, compact, now);
             let title = h.title.clone();
             let l = watch_pane::layout(&src, h.mark, &title);
-            strip = Some(l.strip);
+            watched = Some(l.strip);
             state = Some(l.state);
             l.blocks
         }
@@ -1466,13 +1467,16 @@ fn pane_vm_of(
         None => Vec::new(),
     };
     // §8.2: every session pane in Focus has the strip; a hosted one gets it here.
+    // A watch pane has its own rows in the same machine, and it has the strip also when it
+    // is not the pane in focus.
     if strip.is_none()
-        && !background
+        && (watched.is_some() || !background)
         && st.stage_vm.kind == super::StageKind::Focus
         && matches!(p.object, ObjectRef::Session(_))
         && !p.visit
     {
         strip = Some(super::strip::vm(&super::strip::Src {
+            watched: watched.as_ref(),
             st,
             scope: super::scope(st, ctx),
             pane: p,

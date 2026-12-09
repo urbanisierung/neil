@@ -94,7 +94,7 @@ const CHECKS_SUMMARY_H: f32 = BLOCK_CHROME + 30.0;
 // The strip
 // ---------------------------------------------------------------------------------------
 
-pub use super::strip::{StripTone, StripVm};
+pub use super::strip::{StripTone, StripVm, Watched};
 
 fn relabel(chips: &[Chip], action: &str, label: &str) -> Option<Chip> {
     (chips.iter().find(|c| c.action == action)).map(|c| Chip {
@@ -122,11 +122,18 @@ fn ages_text(s: &Src, linked: bool) -> String {
     parts.join(" · ")
 }
 
-/// The strip of the pane (§8.2 rows "idle, watched", "watch pane, this session asks",
-/// "watch pane, quiet too long", "cloud not checked", "no link"). Order when several
-/// apply: ask, stuck, stale, idle; a session with no link has its own plain row.
-fn strip(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> StripVm {
+/// The rows of the pane's own strip (§8.2 rows "idle, watched", "watch pane, this session
+/// asks", "watch pane, quiet too long", "cloud not checked", "no link"). They are given to
+/// the one strip machine ([`super::strip::vm`]), which puts them in the order of §8.2 with
+/// the arrivals elsewhere. Several rows of the pane: ask, stuck (`own`), stale, idle; a
+/// session with no link has no own row and no stale row, only its plain idle row.
+fn watched_rows(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> Watched {
     let linked = s.view.cloud_session_id.is_some();
+    let plain = |text: String, chips: Vec<Chip>| StripVm {
+        text,
+        chips,
+        ..StripVm::default()
+    };
     if !linked {
         let push = cloud_pane::last_push(s.src)
             .map(|t| age::age_text(t, s.now))
@@ -135,24 +142,24 @@ fn strip(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> StripVm {
         if let Some(a) = push {
             text.push_str(&format!(" · last push {a} ago"));
         }
-        return StripVm {
-            tone: StripTone::Plain,
-            boxed: None,
-            mark: None,
-            title: String::new(),
-            text,
-            right: String::new(),
-            chips: vec![],
+        return Watched {
+            idle: plain(text, vec![]),
+            linked,
+            ..Watched::default()
         };
     }
-    if read.ask.is_some() {
-        return StripVm {
+    let check = || {
+        relabel(chips, act::CHECK_NOW.name, "check now")
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let own = if read.ask.is_some() {
+        Some(StripVm {
             tone: StripTone::Ask,
             boxed: Some("ask"),
             mark: Some(Mark::Blocked),
             title: title.to_string(),
             text: "answer on claude.ai".to_string(),
-            right: String::new(),
             chips: [
                 relabel(chips, act::AWAY_OPEN.name, "open"),
                 relabel(chips, act::SNOOZE.name, "snooze"),
@@ -160,49 +167,44 @@ fn strip(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> StripVm {
             .into_iter()
             .flatten()
             .collect(),
-        };
-    }
-    if let Some(text) = stuck_text(s, read) {
-        return StripVm {
+            ..StripVm::default()
+        })
+    } else {
+        stuck_text(s, read).map(|text| StripVm {
             tone: StripTone::Stuck,
             boxed: Some("stuck"),
             mark: Some(Mark::Stuck),
             title: title.to_string(),
             text,
-            right: String::new(),
             chips: relabel(chips, act::OPEN_CLAUDE.name, OPEN_WORDS)
                 .into_iter()
                 .collect(),
-        };
-    }
-    if let Some(t) = s.st.source_as_of.cloud.filter(|t| s.now - t > STALE_SECS) {
-        let age = age::age_text(t, s.now);
-        let mut text = format!("cloud states are {age} old");
-        if let Some(why) = s.st.source_why_cloud.as_deref().filter(|w| !w.is_empty()) {
-            text.push_str(&format!(" · {}", watched::cut(why, 60)));
-        }
-        return StripVm {
-            tone: StripTone::Stale,
-            boxed: Some("stale"),
-            mark: None,
-            title: String::new(),
-            text,
-            right: String::new(),
-            chips: relabel(chips, act::CHECK_NOW.name, "check now")
-                .into_iter()
-                .collect(),
-        };
-    }
-    StripVm {
-        tone: StripTone::Plain,
-        boxed: None,
-        mark: None,
-        title: String::new(),
-        text: ages_text(s, linked),
-        right: String::new(),
-        chips: relabel(chips, act::CHECK_NOW.name, "check now")
-            .into_iter()
-            .collect(),
+            ..StripVm::default()
+        })
+    };
+    let stale =
+        s.st.source_as_of
+            .cloud
+            .filter(|t| s.now - t > STALE_SECS)
+            .map(|t| {
+                let age = age::age_text(t, s.now);
+                let mut text = format!("cloud states are {age} old");
+                if let Some(why) = s.st.source_why_cloud.as_deref().filter(|w| !w.is_empty()) {
+                    text.push_str(&format!(" · {}", watched::cut(why, 60)));
+                }
+                StripVm {
+                    tone: StripTone::Stale,
+                    boxed: Some("stale"),
+                    text,
+                    chips: check(),
+                    ..StripVm::default()
+                }
+            });
+    Watched {
+        own,
+        stale,
+        idle: plain(ages_text(s, linked), check()),
+        linked,
     }
 }
 
@@ -527,7 +529,7 @@ fn type_into(s: &Src, chips: &[Chip]) -> Option<TypeIntoVm> {
 
 /// What [`layout`] makes for the pane.
 pub struct Layout {
-    pub strip: StripVm,
+    pub strip: Watched,
     pub state: StateBlockVm,
     pub blocks: Vec<Placed>,
 }
@@ -694,7 +696,7 @@ pub fn layout(s: &Src, mark: Option<Mark>, title: &str) -> Layout {
     // keyboard. With the pane locked, or a confirm, a field or a layer over it, the keys
     // of the object do not act, so the strip draws none of them.
     let keys_here = super::scope(s.st, s.ctx) == scope;
-    let strip = strip(s, &read, if keys_here { &chips } else { &[] }, title);
+    let strip = watched_rows(s, &read, if keys_here { &chips } else { &[] }, title);
     let state = state_block(s, mark);
 
     let rows = activity::session_rows(s.st, s.view, s.src);
@@ -1103,6 +1105,166 @@ mod tests {
         }
         // Its pull request in a pane beside is the one way on from here.
         assert!(caps.contains(&"Shift+O"), "{caps:?}");
+    }
+
+    /// A new ask of another session that the pane does not show.
+    fn arrival(kind: ItemKind, id: &str, title: &str, waits: i64) -> queue::QueueItem {
+        queue::QueueItem {
+            key: queue::ItemKey::new(kind, id),
+            kind,
+            ask: None,
+            since: NOW - waits,
+            wait_at_least: false,
+            pinned: false,
+            skipped: false,
+            derived: false,
+            profile: "Work".into(),
+            here: true,
+            watched: false,
+            title: title.into(),
+            repo: "acme/api".into(),
+            pr: None,
+            why: None,
+        }
+    }
+
+    fn arrive(w: &mut World, items: Vec<queue::QueueItem>) {
+        let q = std::sync::Arc::make_mut(&mut w.st.stage.queue);
+        // The fixture has an ask of a second session ("dark"): the test names its own.
+        q.items.retain(|i| i.key.id == "auth");
+        q.items.extend(items);
+        let n = |q: &queue::Queue, k| q.items.iter().filter(|i| i.kind == k).count();
+        q.counts.asks = n(q, ItemKind::Ask);
+        q.counts.stuck = n(q, ItemKind::Stuck);
+        q.counts.neil = n(q, ItemKind::Neil);
+        crate::stage::strip::sync(&mut w.st, 0);
+    }
+
+    /// §8.2: one machine for both panes. An arrival elsewhere takes the strip of the watch
+    /// pane as it takes the hosted one's: boxed kind, title, age, `+n more`, and the two
+    /// chords as chips (the watch pane has the keys with Neil, never a terminal).
+    #[test]
+    fn an_arrival_elsewhere_takes_the_watch_pane_strip() {
+        let mut w = World::ask();
+        running(&mut w);
+        focus(&mut w);
+        arrive(
+            &mut w,
+            vec![
+                arrival(ItemKind::Ask, "other", "Pick the region", 240),
+                arrival(ItemKind::Stuck, "late", "Fix the flaky test", 120),
+            ],
+        );
+        let vm = w.vm_at(1440.0, 900.0);
+        let s = strip_of(&vm);
+        assert_eq!((s.tone, s.boxed), (StripTone::Ask, Some("ask")));
+        assert_eq!(s.title, "Pick the region");
+        assert!(
+            s.text.contains("acme/api") && s.text.contains("+1 more"),
+            "{}",
+            s.text
+        );
+        let caps: Vec<String> = s
+            .chips
+            .iter()
+            .map(|c| format!("{} {}", c.cap, c.label))
+            .collect();
+        assert_eq!(caps, ["Ctrl+Shift+L look", "Ctrl+Shift+N not now"]);
+        assert!(s.label().starts_with("status: ask · Pick the region"));
+        // The pane's own state stays in the state block.
+        assert_eq!(vm.state.as_ref().unwrap().word, "Working");
+        // It never carries a question or an option (I10).
+        for t in s.texts() {
+            assert!(!t.contains('?'), "{t}");
+        }
+    }
+
+    /// The arrival goes ahead of the pane's own ask in the order of §8.2 (new ask first);
+    /// the own row comes back when nothing else is named, and is the same ask row.
+    #[test]
+    fn the_own_ask_row_waits_behind_the_arrivals_and_returns() {
+        let mut w = World::ask();
+        focus(&mut w);
+        assert_eq!(
+            strip_of(&w.vm_at(1440.0, 900.0)).text,
+            "answer on claude.ai"
+        );
+        arrive(
+            &mut w,
+            vec![arrival(ItemKind::Neil, "n", "Sign in again", 30)],
+        );
+        let vm = w.vm_at(1440.0, 900.0);
+        let s = strip_of(&vm);
+        assert_eq!((s.boxed, s.title.as_str()), (Some("Neil"), "Sign in again"));
+        // Not now: put off; the pane's own ask is the strip again, with its own keys.
+        let mut st = std::mem::take(&mut w.st);
+        assert!(crate::stage::strip::key(&mut st, &act::NOT_NOW, 0));
+        w.st = st;
+        let vm = w.vm_at(1440.0, 900.0);
+        let s = strip_of(&vm);
+        assert_eq!(
+            (s.boxed, s.text.as_str()),
+            (Some("ask"), "answer on claude.ai")
+        );
+        assert_eq!(strip_caps(&vm), ["Enter", "Shift+Down"]);
+    }
+
+    /// §8.2 order "stale, put off, ... idle": put off beats the idle ages, stale beats put
+    /// off; the quiet arrivals of the Line end the idle strip on the right.
+    #[test]
+    fn put_off_and_stale_take_the_idle_place_in_the_order_of_the_spec() {
+        let mut w = World::ask();
+        running(&mut w);
+        focus(&mut w);
+        arrive(
+            &mut w,
+            vec![arrival(ItemKind::Ask, "other", "Pick the region", 240)],
+        );
+        let mut st = std::mem::take(&mut w.st);
+        assert!(crate::stage::strip::key(&mut st, &act::NOT_NOW, 0));
+        w.st = st;
+        let s = strip_of(&w.vm_at(1440.0, 900.0)).clone();
+        assert_eq!(s.tone, StripTone::Plain);
+        assert_eq!(s.text, "1 put off · oldest: [ask] Pick the region · 4m");
+        let caps: Vec<&str> = s.chips.iter().map(|c| c.cap.as_str()).collect();
+        assert_eq!(caps, ["Ctrl+Shift+L", "Ctrl+Shift+N"]);
+        w.st.source_as_of.cloud = Some(NOW - 360);
+        let s = strip_of(&w.vm_at(1440.0, 900.0)).clone();
+        assert_eq!((s.tone, s.boxed), (StripTone::Stale, Some("stale")));
+        assert_eq!(s.text, "cloud states are 6m old");
+    }
+
+    /// The idle watched strip ends with the quiet arrivals, as the hosted one (§8.2).
+    #[test]
+    fn the_idle_watched_strip_says_what_the_quiet_arrivals_added() {
+        let mut w = World::ask();
+        running(&mut w);
+        focus(&mut w);
+        arrive(&mut w, vec![]);
+        let right = strip_of(&w.vm_at(1440.0, 900.0)).right.clone();
+        assert!(right.starts_with("nothing new since "), "{right}");
+        std::sync::Arc::make_mut(&mut w.st.stage.queue).all.prs += 1;
+        let right = strip_of(&w.vm_at(1440.0, 900.0)).right.clone();
+        assert!(right.contains("+1 PR"), "{right}");
+    }
+
+    /// A pane with no keys at Neil (a confirm over it) draws no chip of the pane; the
+    /// words stay. The own rows too (§8.2: a chip resolves in the scope with the keyboard).
+    #[test]
+    fn a_pane_without_the_keyboard_draws_no_own_chip() {
+        let mut w = World::ask();
+        focus(&mut w);
+        w.st.stage_vm.panes[0].input.locked = Some(Default::default());
+        let vm = w.vm_at(1440.0, 900.0);
+        let s = strip_of(&vm);
+        assert_eq!(s.text, "answer on claude.ai");
+        assert!(
+            s.chips
+                .iter()
+                .all(|c| c.cap != "Enter" && c.cap != "Shift+Down"),
+            "{:?}",
+            strip_caps(&vm)
+        );
     }
 
     /// "To type into it" (§7.3): `Alt+Enter` open on claude.ai; `Shift+D` when offered; else

@@ -4847,6 +4847,7 @@ fn strip_vm(of: &ShownFor) -> StripVm {
         width_px: 1440.0,
         now: fx.state.rail_now,
         utc_offset: 0,
+        watched: None,
     })
 }
 /// The notice after an answer to the session was sent.
