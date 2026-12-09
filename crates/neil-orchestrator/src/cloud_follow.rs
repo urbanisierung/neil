@@ -357,7 +357,7 @@ impl Orchestrator {
         };
         for (id, found, old) in pending {
             if let Some(c) = &found {
-                let _ = self.d.db.set_resume_claude_id(&id, c);
+                self.dbw(&id, self.d.db.set_resume_claude_id(&id, c));
             }
             if found.is_some() || old {
                 lock(&self.teleports).remove(&id);

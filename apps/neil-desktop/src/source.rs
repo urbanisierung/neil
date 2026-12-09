@@ -476,6 +476,25 @@ pub fn off_worker<R>(f: impl FnOnce() -> R) -> R {
     }
 }
 
+/// A source that answered `NotSupported` is not polled again until the config in effect is
+/// another one (improve 8.3: it used to stop for good).
+#[derive(Default)]
+struct Parked(Option<Arc<neil_core::config::Config>>);
+
+impl Parked {
+    fn park(&mut self, cfg: Arc<neil_core::config::Config>) {
+        self.0 = Some(cfg);
+    }
+    /// Whether to poll now; un-parks when `cfg` is not the config it was parked under.
+    fn poll_now(&mut self, cfg: &Arc<neil_core::config::Config>) -> bool {
+        if self.0.as_ref().is_some_and(|seen| Arc::ptr_eq(seen, cfg)) {
+            return false;
+        }
+        self.0 = None;
+        true
+    }
+}
+
 pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     let mut all: Vec<(Box<dyn Source>, u64)> = vec![];
     let api_served = crate::cloud_api_source::ApiServed::default();
@@ -584,7 +603,15 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
             Duration::from_secs(every_secs.max(1)),
         );
         tokio::spawn(async move {
+            let mut parked = Parked::default();
             loop {
+                // An unsupported source is asked again only after a config reload.
+                if !parked.poll_now(&w.orchestrator.cfg()) {
+                    if !wait(None, every, &stop).await {
+                        return;
+                    }
+                    continue;
+                }
                 let res = src.poll().await;
                 let at = time::OffsetDateTime::now_utc().unix_timestamp();
                 // The footer's source ages (round 3 WP8): last good read, or why it failed.
@@ -602,14 +629,17 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                         let now = at;
                         for e in evs {
                             let e = redacted(e);
-                            if let Ok(ev) = w.db.append_event(&e, now) {
+                            if let Ok(ev) = w.db.track(w.db.append_event(&e, now)) {
                                 w.bus.publish(ev);
                             }
                         }
                     }
                     Err(SourceError::NotSupported(m)) => {
-                        tracing::warn!("source {}: {m}", src.id());
-                        return;
+                        tracing::warn!(
+                            "source {}: {m}; checked again when the config changes",
+                            src.id()
+                        );
+                        parked.park(w.orchestrator.cfg());
                     }
                     Err(e) => tracing::warn!("source {}: {e}", src.id()),
                 }
@@ -1163,5 +1193,19 @@ mod implicit_cloud_api_tests {
         assert!(!c.source[0].enabled);
         let c = cfg("[[source]]\nid = \"g\"\nkind = \"github_pr\"\n");
         assert!(implicit_cloud_api(&c).is_some());
+    }
+
+    /// Improve 8.3: `NotSupported` parks a source until the config is reloaded.
+    #[test]
+    fn not_supported_is_rechecked_after_a_config_reload() {
+        let cfg = std::sync::Arc::new(neil_core::config::Config::default());
+        let mut p = super::Parked::default();
+        assert!(p.poll_now(&cfg));
+        p.park(cfg.clone());
+        assert!(!p.poll_now(&cfg), "same config: not asked again");
+        assert!(!p.poll_now(&cfg));
+        let reloaded = std::sync::Arc::new(neil_core::config::Config::default());
+        assert!(p.poll_now(&reloaded), "a reload asks again");
+        assert!(p.poll_now(&reloaded), "and it stays un-parked");
     }
 }

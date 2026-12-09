@@ -3,7 +3,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU8, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -25,6 +28,66 @@ pub enum StorageError {
     Unsafe(PathBuf, &'static str),
 }
 
+/// Why a write did not reach the disk (improve 8.1). Logic errors (not found, conflict,
+/// a failed constraint) are not faults.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteFault {
+    /// Another connection held the write lock longer than the busy timeout.
+    Locked,
+    /// The file or its directory cannot be written.
+    ReadOnly,
+    /// No space left (disk or quota).
+    Full,
+    /// The OS failed a read, write or open.
+    Io,
+    /// The file is damaged or not a database.
+    Corrupt,
+}
+
+impl WriteFault {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Locked => "locked",
+            Self::ReadOnly => "read_only",
+            Self::Full => "full",
+            Self::Io => "io",
+            Self::Corrupt => "corrupt",
+        }
+    }
+}
+
+impl StorageError {
+    /// The storage fault behind this error, if it is one.
+    pub fn write_fault(&self) -> Option<WriteFault> {
+        use rusqlite::ErrorCode as C;
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(f, _)) => match f.code {
+                C::DatabaseBusy | C::DatabaseLocked => Some(WriteFault::Locked),
+                C::ReadOnly | C::PermissionDenied => Some(WriteFault::ReadOnly),
+                C::DiskFull => Some(WriteFault::Full),
+                C::SystemIoFailure | C::CannotOpen => Some(WriteFault::Io),
+                C::DatabaseCorrupt | C::NotADatabase => Some(WriteFault::Corrupt),
+                _ => None,
+            },
+            Self::Migration { msg, .. } if is_corrupt_msg(msg) => Some(WriteFault::Corrupt),
+            _ => None,
+        }
+    }
+}
+
+fn is_corrupt_msg(m: &str) -> bool {
+    m.contains("malformed") || m.contains("not a database")
+}
+
+/// Write faults seen through [`Db::track`], shared by every clone.
+#[derive(Default)]
+struct Health {
+    errors: AtomicU64,
+    /// One bit per [`WriteFault`] already handed out by [`Db::take_new_fault`].
+    told: AtomicU8,
+    fresh: Mutex<Option<(WriteFault, String)>>,
+}
+
 #[derive(Clone)]
 pub struct Db {
     /// The only writer. Never held across IO other than the statement itself.
@@ -36,6 +99,7 @@ pub struct Db {
     pub(crate) path: Option<PathBuf>,
     #[allow(dead_code)]
     lock: Option<Arc<File>>,
+    health: Arc<Health>,
 }
 
 /// A writer waits this long for another process's write lock. Writes are short.
@@ -92,6 +156,45 @@ pub(crate) fn open_lock_file(db_path: &Path) -> std::io::Result<File> {
 
 fn sidecar(p: &Path, sfx: &str) -> PathBuf {
     PathBuf::from(format!("{}{sfx}", p.display()))
+}
+
+/// Whether `path` can be a database: missing, empty, unreadable (the open then says why)
+/// or starting with SQLite's magic. A symlink is left to [`prepare_db_file`] to refuse.
+fn has_sqlite_header(path: &Path) -> bool {
+    use io::Read;
+    let Ok(m) = fs::symlink_metadata(path) else {
+        return true;
+    };
+    if !m.file_type().is_file() || m.len() == 0 {
+        return true;
+    }
+    let mut b = [0u8; 16];
+    match File::open(path).and_then(|mut f| f.read_exact(&mut b)) {
+        Ok(()) => &b == b"SQLite format 3\0",
+        Err(e) => e.kind() != io::ErrorKind::UnexpectedEof,
+    }
+}
+
+/// Rename a damaged database and its sidecars to a name nothing else uses.
+fn quarantine(path: &Path, now: i64) -> io::Result<PathBuf> {
+    let stamp = crate::backup::stamp(now);
+    let mut to = sidecar(path, &format!(".corrupt-{stamp}"));
+    let mut n = 1;
+    while ["", "-wal", "-shm", "-journal"]
+        .iter()
+        .any(|s| fs::symlink_metadata(sidecar(&to, s)).is_ok())
+    {
+        n += 1;
+        to = sidecar(path, &format!(".corrupt-{stamp}.{n}"));
+    }
+    fs::rename(path, &to)?;
+    for sfx in ["-wal", "-shm", "-journal"] {
+        let from = sidecar(path, sfx);
+        if fs::symlink_metadata(&from).is_ok() {
+            fs::rename(from, sidecar(&to, sfx))?;
+        }
+    }
+    Ok(to)
 }
 
 /// Before SQLite touches `path`: refuse symlinks (db and sidecars), pre-create the db
@@ -165,6 +268,32 @@ impl Db {
         db.path = Some(path.to_path_buf());
         Ok(db)
     }
+    /// [`Db::open`] for the app's own start (it holds the data dir's lock): a file that is
+    /// damaged or not a database is renamed `<name>.corrupt-<UTC time>` (sidecars too),
+    /// never deleted, and a fresh database is opened. Returns where the old file went.
+    pub fn open_or_quarantine(path: &Path, now: i64) -> crate::Result<(Self, Option<PathBuf>)> {
+        let aside = |p: &Path| {
+            quarantine(p, now).map_err(|_| {
+                StorageError::Unsafe(p.into(), "it is damaged and cannot be moved aside")
+            })
+        };
+        // Not SQLite at all: move it before SQLite sees (and may drop) its sidecars.
+        if !has_sqlite_header(path) {
+            // Not while a restore is swapping the file in.
+            let lock = open_lock_file(path).map_err(|_| StorageError::Restoring)?;
+            lock.try_lock_shared()
+                .map_err(|_| StorageError::Restoring)?;
+            let to = aside(path)?;
+            return Ok((Self::open(path)?, Some(to)));
+        }
+        match Self::open(path) {
+            Err(e) if e.write_fault() == Some(WriteFault::Corrupt) => {
+                let to = aside(path)?;
+                Ok((Self::open(path)?, Some(to)))
+            }
+            r => Ok((r?, None)),
+        }
+    }
     /// Open an existing database for reading only (diagnostics): never creates, migrates or
     /// writes anything, takes no lock. Queries fail when the schema is older than this build.
     pub fn open_read_only(path: &Path) -> crate::Result<Self> {
@@ -179,6 +308,7 @@ impl Db {
             r: None,
             path: None,
             lock: None,
+            health: Arc::default(),
         })
     }
     pub fn open_in_memory() -> crate::Result<Self> {
@@ -211,7 +341,35 @@ impl Db {
             r: None,
             path: None,
             lock: None,
+            health: Arc::default(),
         })
+    }
+    /// Pass a write's result through: a storage fault is counted and, the first time for
+    /// its kind, kept for [`Db::take_new_fault`]. Use instead of `let _ =` on a write.
+    pub fn track<T>(&self, r: crate::Result<T>) -> crate::Result<T> {
+        if let Err(e) = &r
+            && let Some(f) = e.write_fault()
+        {
+            self.health.errors.fetch_add(1, Ordering::Relaxed);
+            let bit = 1u8 << f as u8;
+            if self.health.told.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+                *self.health.fresh.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some((f, e.to_string()));
+            }
+        }
+        r
+    }
+    /// Storage faults counted by [`Db::track`] since this database was opened.
+    pub fn write_errors(&self) -> u64 {
+        self.health.errors.load(Ordering::Relaxed)
+    }
+    /// A fault kind not reported before, with the error text. `Some` once per kind.
+    pub fn take_new_fault(&self) -> Option<(WriteFault, String)> {
+        self.health
+            .fresh
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
     }
     /// The writer connection (use for anything that writes).
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
