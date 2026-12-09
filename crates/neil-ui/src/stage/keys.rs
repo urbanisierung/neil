@@ -737,7 +737,6 @@ pub mod act {
     )
     .way(ShiftConfirm);
     /// A2: the F1 key for the program in the terminal (A).
-    #[allow(dead_code)]
     pub const SEND_F1: A = a("send_f1", "send F1 to the terminal", V::Paste, Harmless);
     /// A1: the quick sheet (F1), its Do tab (A).
     pub const HELP_DO: A = a("help_do", "how do I…", V::Help, Harmless);
@@ -747,7 +746,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 25] = [
+pub const BY_NAME: [&StageAction; 26] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -773,6 +772,7 @@ pub const BY_NAME: [&StageAction; 25] = [
     &act::MEMORY,
     &act::ATTACH_FILES,
     &act::ATTACH_CLIPBOARD,
+    &act::SEND_F1,
 ];
 
 // --- The chord table ---
