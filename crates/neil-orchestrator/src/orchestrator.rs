@@ -2544,6 +2544,36 @@ impl Orchestrator {
         }
     }
 
+    /// [`Self::run`] on a thread of its own (`neil-orch`) with a current-thread runtime
+    /// (improve 8.4): the loops write to the database synchronously, and a write can wait
+    /// seconds for another process's lock. On the caller's runtime that wait would hold one
+    /// of its few workers; here it holds only the orchestrator. The receiver resolves when
+    /// the loops have ended (after `shutdown`).
+    pub fn run_isolated(
+        self: Arc<Self>,
+        shutdown: CancellationToken,
+    ) -> std::io::Result<oneshot::Receiver<()>> {
+        // Its blocking pool serves the few `spawn_blocking` calls the loops make (process
+        // start, version probe, socket bind); idle threads end after the keep-alive.
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(4)
+            .thread_keep_alive(Duration::from_secs(5))
+            .thread_name("neil-orch-blocking")
+            .enable_all()
+            .build()?;
+        let (tx, rx) = oneshot::channel();
+        std::thread::Builder::new()
+            .name("neil-orch".into())
+            .spawn(move || {
+                rt.block_on(self.run(shutdown));
+                // Tasks the loops spawned (bridge inbound) end with the runtime; a blocking
+                // call still running is not waited for longer than this.
+                rt.shutdown_timeout(Duration::from_secs(2));
+                let _ = tx.send(());
+            })?;
+        Ok(rx)
+    }
+
     pub async fn run(self: Arc<Self>, shutdown: CancellationToken) {
         for b in &self.d.bridges {
             if let Some(mut rx) = b.inbound().await {

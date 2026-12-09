@@ -59,7 +59,8 @@ use neil_storage::SessionStatus;
 use std::{process::ExitCode, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-/// The one runtime (P3): 2 async workers and at most 8 blocking threads instead of one
+/// The shared runtime (P3; the orchestrator's loops have their own thread, see
+/// [`spawn_orchestrator`]): 2 async workers and at most 8 blocking threads instead of one
 /// worker per core and 512 blocking threads. Everything slow runs on the blocking pool or its
 /// own thread, so a small pool keeps RSS and thread count low. Several instances on one
 /// machine multiply this, which is why it is small.
@@ -70,6 +71,25 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .thread_name("neil-rt")
         .enable_all()
         .build()
+}
+
+/// The orchestrator's loops on their own thread and current-thread runtime (improve 8.4):
+/// their database writes are synchronous and may wait for another process's lock, which
+/// must not hold one of the two workers above. Falls back to this runtime when the thread
+/// cannot be started. The handle ends when the loops have ended.
+fn spawn_orchestrator(
+    o: &Arc<neil_orchestrator::Orchestrator>,
+    stop: &CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    match o.clone().run_isolated(stop.clone()) {
+        Ok(done) => tokio::spawn(async move {
+            let _ = done.await;
+        }),
+        Err(e) => {
+            tracing::warn!("orchestrator thread not started ({e}); using the shared runtime");
+            tokio::spawn(o.clone().run(stop.clone()))
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -998,7 +1018,7 @@ async fn run_safe(
         wire::StartupStatus::safe(problems, dd.note).with_db_note(w.db_note.clone()),
     );
     let mut changes = spawn_config_watch(paths, current, status_tx, stop.clone());
-    let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    let orch = spawn_orchestrator(&w.orchestrator, &stop);
     #[cfg(feature = "gui")]
     let end = if !gui_available() {
         headless_safe(quit, &mut changes, status_rx).await
@@ -1235,7 +1255,7 @@ async fn start_ready(
     #[cfg(feature = "gui")]
     spawn_data_watch(&w, wire::data_dir(&w.cfg), stop.clone());
     startup::span("watchers");
-    let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    let orch = spawn_orchestrator(&w.orchestrator, &stop);
     // Plugins run on their own threads; the orchestrator only ever try_sends to them.
     #[cfg(feature = "plugins")]
     let plugins = plugin::start(&w, stop.clone());
