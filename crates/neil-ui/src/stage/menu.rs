@@ -571,6 +571,9 @@ fn run(
     ctx: &ReduceCtx,
 ) -> Vec<Cmd> {
     let is = |x: &StageAction| a == x;
+    if is(&act::SEND_F1) {
+        return super::send_f1(st);
+    }
     if super::coming(st, a) {
         // Phase 0 seam: the notice only.
     } else if let Some(d) = dialog_of(a) {

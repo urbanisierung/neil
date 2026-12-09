@@ -605,7 +605,13 @@ fn help_profile_and_dialogs_open_and_are_drawn() {
                         .map(|l| format!("{l:?}"))
                         .collect();
                     let all = words.join(" ");
-                    for w in ["GO", "Alt+G", "help"] {
+                    // F1 opens the Do tab (track A), `?` the keys.
+                    let words_in: &[&str] = if keys == "f1" {
+                        &["Views", "Alt+G", "Sessions"]
+                    } else {
+                        &["GO", "Alt+G", "help"]
+                    };
+                    for w in words_in.iter() {
                         assert!(all.contains(w), "{w:?} not in help: {all}");
                     }
                     // The §13.3 notes are on the "What can I do" tab (r4, 383).

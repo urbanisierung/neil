@@ -70,6 +70,30 @@ pub struct DialogVm {
 /// `PgDn` stops here; the drawn page is clamped to the real count.
 pub const MAX_HELP_PAGE: usize = 9;
 
+/// The Do tab of the sheet is the pages from here up (`UiState::help_page` holds the tab and
+/// the page in one number; the keys tab is 0..`DO_PAGE`).
+pub const DO_PAGE: usize = 1000;
+
+/// The tab a help page number is on.
+pub fn tab_of(page: usize) -> crate::help::HelpTab {
+    if page >= DO_PAGE {
+        crate::help::HelpTab::Do
+    } else {
+        crate::help::HelpTab::Keys
+    }
+}
+
+/// `PgDn` (+1) and `PgUp` (-1) inside the tab the page number is on.
+pub fn page_step(page: usize, down: bool) -> usize {
+    let base = if page >= DO_PAGE { DO_PAGE } else { 0 };
+    let p = page - base;
+    base + if down {
+        (p + 1).min(MAX_HELP_PAGE)
+    } else {
+        p.saturating_sub(1)
+    }
+}
+
 /// At most this many choices are listed.
 pub const CHOICES: usize = 8;
 
@@ -125,11 +149,21 @@ pub fn help_sections(st: &UiState, ctx: &ReduceCtx) -> Vec<HelpSection> {
 
 /// Help (`?`, `F1`): the Stage keymap on the classic overlay.
 pub fn help(st: &UiState, ctx: &ReduceCtx, height: f32) -> HelpView {
-    let mut v = crate::help::view_sections(help_sections(st, ctx), st.help_page, height);
+    let do_tab = tab_of(st.help_page) == crate::help::HelpTab::Do;
+    let (sections, page, base) = if do_tab {
+        (super::howto::sections(), st.help_page - DO_PAGE, DO_PAGE)
+    } else {
+        (help_sections(st, ctx), st.help_page, 0)
+    };
+    let mut v = crate::help::view_sections(sections, page, height);
+    // The page number written back keeps the tab (`DO_PAGE`).
+    v.page += base;
+    v.tabs = crate::help::stage_tabs(tab_of(st.help_page));
     let mut hints = vec![];
     if v.pages > 1 {
         hints.push(hint("PgDn PgUp", "next / previous page"));
     }
+    hints.push(hint("Tab", "next tab"));
     hints.push(hint(",", "find anything"));
     hints.push(hint("Esc", "close"));
     v.hints = hints;

@@ -1766,12 +1766,7 @@ fn old_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Option
 /// Phase 0 seams (docs/design/enterprise/PLAN.md): the enterprise actions whose owning
 /// track has not landed say so and do nothing. Each track removes its name here.
 pub(super) fn coming(st: &mut UiState, a: &StageAction) -> bool {
-    let pending = [
-        &act::TELEPORT,
-        &act::FROM_PR,
-        &act::SEND_F1,
-        &act::SCHEDULED,
-    ];
+    let pending = [&act::TELEPORT, &act::FROM_PR, &act::SCHEDULED];
     if !pending.contains(&a) {
         return false;
     }
@@ -1780,6 +1775,29 @@ pub(super) fn coming(st: &mut UiState, a: &StageAction) -> bool {
         a.label
     )));
     true
+}
+
+/// `send F1 to the terminal` (A2): F1 is Neil's in a terminal (it opens the sheet), so a
+/// program that wants F1 (htop, mc) gets it by name. The bytes are what the terminal sends
+/// for F1 ([`crate::termkeys::F1`]), to the terminal the pane shows; with none it says so.
+pub(super) fn send_f1(st: &mut UiState) -> Vec<Cmd> {
+    let id = match (&st.mode, st.stage_vm.pane()) {
+        (Mode::Terminal { id }, _) => Some(id.clone()),
+        (_, Some(p)) if p.term => match &p.object {
+            ObjectRef::Session(id) => Some(id.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(id) = id else {
+        st.toast = Some(crate::Toast::warn("No terminal is shown in this pane"));
+        return vec![];
+    };
+    st.stage_vm.layer = None;
+    vec![Cmd::SendKeys {
+        id,
+        bytes: crate::termkeys::F1.to_vec(),
+    }]
 }
 
 fn act_on(
@@ -1793,6 +1811,9 @@ fn act_on(
     let first_key = (st.stage_vm.pane()).is_some_and(|p| p.input.prev != PrevEvent::Text);
     if let Some(out) = send_delay::key(st, action, first_key, ctx) {
         return out;
+    }
+    if *action == act::SEND_F1 {
+        return send_f1(st);
     }
     if coming(st, action) {
         return vec![];
@@ -1821,7 +1842,15 @@ fn act_on(
         // §6.3: `/` on a pull request is the search of its diff view.
     } else if let Some(layer) = Layer::opened_by(action) {
         if layer == Layer::Help {
-            st.help_page = 0;
+            // From a terminal the sheet has the keyboard: typing never reaches the program
+            // under it (I11); the pane keeps showing it, `send F1 to the terminal` finds it.
+            leave_terminal(st);
+            // F1 opens the Do tab, `?` the keys.
+            st.help_page = if *action == act::HELP_DO {
+                layers::DO_PAGE
+            } else {
+                0
+            };
         }
         st.stage_vm.layer = Some(layer);
     } else if *action == act::NEW_SESSION {
@@ -1924,14 +1953,34 @@ fn layer_key(
     if layer == Layer::Find && pr_pane::find_key(st, action, k) {
         return vec![];
     }
+    // `,` in the sheet is the menu, as its hint says (find anything by name).
+    if layer == Layer::Help && k.chord.key == "," && !(k.chord.ctrl || k.chord.alt || k.chord.meta)
+    {
+        if !k.repeat {
+            st.stage_vm.layer = Some(Layer::Menu);
+        }
+        return vec![];
+    }
+    // `Tab` in the sheet: How do I → Keys → What can I do (its own overlay).
+    if layer == Layer::Help
+        && k.chord.key == "tab"
+        && !(k.chord.ctrl || k.chord.alt || k.chord.shift || k.chord.meta)
+    {
+        if k.repeat {
+            return vec![];
+        }
+        if layers::tab_of(st.help_page) == crate::help::HelpTab::Do {
+            st.help_page = 0;
+            return vec![];
+        }
+        st.stage_vm.layer = None;
+        return vec![Cmd::OpenCapabilities];
+    }
     let Some(action) = action else {
         let plain = !(k.chord.ctrl || k.chord.alt || k.chord.shift);
         if layer == Layer::Help && plain && matches!(k.chord.key.as_str(), "pagedown" | "pageup") {
             // Help pages (B38): view only; the page is clamped where it is drawn.
-            st.help_page = match k.chord.key.as_str() {
-                "pagedown" => st.help_page.saturating_add(1).min(layers::MAX_HELP_PAGE),
-                _ => st.help_page.saturating_sub(1),
-            };
+            st.help_page = layers::page_step(st.help_page, k.chord.key == "pagedown");
         } else if k.repeat {
         } else if layer == Layer::Help && Layer::opened_by_chord(k.chord) == Some(Layer::Help) {
             st.stage_vm.layer = None;
@@ -1964,6 +2013,17 @@ fn layer_key(
     } else if *action == act::DOT_ENTER {
         // §12.3: only on a chosen row, only directly after `Up`, `Down` or a click.
         return dot::enter(st, k.dot_armed, k, ctx);
+    } else if layer == Layer::Help
+        && (*action == act::HELP_DO || *action == act::HELP)
+        && (layers::tab_of(st.help_page) == crate::help::HelpTab::Do) != (*action == act::HELP_DO)
+    {
+        // F1 on the keys tab shows the tasks, `?` on the tasks shows the keys; on its own tab
+        // the chord closes the sheet.
+        st.help_page = if *action == act::HELP_DO {
+            layers::DO_PAGE
+        } else {
+            0
+        };
     } else if let Some(l) = Layer::opened_by(action) {
         st.stage_vm.layer = (l != layer).then_some(l);
     } else if *action == act::NEW_SESSION {

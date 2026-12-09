@@ -307,7 +307,20 @@ stop
 fi
 # ent-a begin (docs/design/enterprise/PLAN.md, track A; only that track edits here)
 if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-a ]]; then
-:
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+key F1; sleep 1.0
+shot 386-ent-help-do             # F1 on the Clear stage: How do I, tasks with their live keys
+key Escape; sleep 0.6
+key alt+s; sleep 1.0
+key slash; typ "paginate"
+key Down; sleep 0.6
+key Return; sleep 1.5
+key alt+Return; sleep 1.2        # the session's terminal has the keyboard
+key F1; sleep 1.0
+shot 387-ent-help-do-terminal    # F1 from a terminal pane: Neil's, the program under it gets no key
+key Escape; sleep 0.6
+stop
 fi
 # ent-a end
 # ent-b begin (docs/design/enterprise/PLAN.md, track B; only that track edits here)

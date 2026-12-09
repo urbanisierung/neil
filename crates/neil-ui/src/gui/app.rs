@@ -36,6 +36,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         Cmd::Answer { guard, a } => o.answer(guard, a, Surface::Local).await,
         Cmd::SendLine { guard, line } => o.send_line(guard, &line, Surface::Local).await,
         Cmd::Compact { guard } => o.compact(guard).await,
+        Cmd::SendKeys { id, bytes } => o.send_keys(&id, &bytes, Surface::Local).await,
         // A session that is stored but fails to start reports why, not just "queued".
         Cmd::Spawn(r) => match o.spawn(r).await {
             Ok(id) => {

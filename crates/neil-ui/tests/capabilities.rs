@@ -219,6 +219,19 @@ fn help_overlay_has_both_tabs_and_the_capabilities_tab_lists_every_row() {
         help::tabs(HelpTab::Capabilities)[0].action,
         Action::OpenHelp
     );
+    // The Stage sheet has three tabs: the tasks first (F1), the keys, the overview.
+    let three: Vec<_> = help::stage_tabs(HelpTab::Do)
+        .iter()
+        .map(|t| (t.label, t.active))
+        .collect();
+    assert_eq!(
+        three,
+        [
+            ("How do I", true),
+            ("Keys", false),
+            ("What can I do", false)
+        ]
+    );
 
     // The capabilities tab is the same view: every registry row, paged.
     let mut ui = cap::CapUi::new(rows());

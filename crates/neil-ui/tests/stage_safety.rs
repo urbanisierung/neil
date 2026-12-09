@@ -882,6 +882,9 @@ pub fn effect_class(c: &Cmd) -> Effect {
 
         // Words and commands that reach an agent, a process or another system.
         Cmd::SendLine { .. } | Cmd::Compact { .. } => Out,
+        // `send F1 to the terminal` (track A): the bytes of one key, by a menu row the person
+        // chose and `Enter` on it; never from a typed word.
+        Cmd::SendKeys { .. } => Chord,
         Cmd::Spawn(_) | Cmd::Resume(_) | Cmd::FollowCloud(..) => Out,
         Cmd::Terminate(_) => Out,
         Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_) => Out,

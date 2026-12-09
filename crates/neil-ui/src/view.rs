@@ -2006,6 +2006,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         }
         Cmd::SendLine { guard, .. } => format!("Line sent{}", title(&guard.session_id)),
         Cmd::Compact { guard } => format!("Sent /compact{}", title(&guard.session_id)),
+        Cmd::SendKeys { id, .. } => format!("F1 sent{}", title(id)),
         Cmd::Spawn(r) => format!(
             "Session queued{}",
             r.repo
@@ -2074,7 +2075,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
 pub fn cmd_types(c: &Cmd) -> bool {
     matches!(
         c,
-        Cmd::Answer { .. } | Cmd::SendLine { .. } | Cmd::Compact { .. }
+        Cmd::Answer { .. } | Cmd::SendLine { .. } | Cmd::Compact { .. } | Cmd::SendKeys { .. }
     )
 }
 
