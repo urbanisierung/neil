@@ -29,6 +29,8 @@ use crate::stage::age::age_short;
 use crate::view::{EmptyState, Hint};
 use crate::views::{DetailLine, LineStyle, Screen, list};
 
+pub mod cron;
+
 /// Runs kept for each workflow.
 pub const MAX_RUNS: usize = 8;
 /// Of those, the newest this many carry their steps and output.
@@ -164,6 +166,9 @@ pub struct State {
     /// The app is asked to load the data: set when the lens opens and by `r`, cleared by
     /// [`crate::views::Hub::set_workflows`]. The app reads it on its tick.
     pub want_load: bool,
+    /// Opened and no key yet: a group head at the selection is passed for its first row,
+    /// so the lens opens on the first routine with its detail (the data may come later).
+    pub fresh: bool,
 }
 
 impl State {
@@ -175,6 +180,19 @@ impl State {
         self.step.sel = 0;
         self.out_top = 0;
         self.want_load = true;
+        self.fresh = true;
+    }
+
+    /// [`State::fresh`]: the selection on the first row under a group head at the top.
+    fn land(&mut self, d: &Data, sched: &[Sched], now: i64) {
+        if !self.fresh || self.level != Level::Workflows {
+            return;
+        }
+        let vis = list::visible(&workflow_rows(d, sched, now), &self.wf);
+        let at = self.wf.sel.min(vis.len().saturating_sub(1));
+        if vis.get(at).is_some_and(|r| r.header) && at + 1 < vis.len() {
+            self.wf.sel = at + 1;
+        }
     }
 
     /// The text of the lens filter changed: the workflows narrow, the selection restarts.
@@ -262,8 +280,8 @@ fn last_run(w: &Workflow, now: i64) -> String {
 fn schedule_of(w: &Workflow) -> String {
     match (w.rule.is_empty(), w.enabled) {
         (true, _) => "manual".into(),
-        (false, true) => w.rule.clone(),
-        (false, false) => format!("{} (off)", w.rule),
+        (false, true) => cron::words(&w.rule),
+        (false, false) => format!("{} (off)", cron::words(&w.rule)),
     }
 }
 
@@ -396,7 +414,7 @@ fn group_rows(rows: &mut Vec<list::Row>, d: &Data, sched: &[Sched], now: i64) {
         h.header = true;
         h
     };
-    out.push(head("hdr:scheduled", "Scheduled"));
+    out.push(head(SCHED_KEY, "Scheduled"));
     for (w, r) in d.items.iter().zip(rows.iter()) {
         if is_sched(w) {
             let mut r = r.clone();
@@ -414,7 +432,7 @@ fn group_rows(rows: &mut Vec<list::Row>, d: &Data, sched: &[Sched], now: i64) {
     f.group = Some("hdr:scheduled".into());
     out.push(f);
     if d.items.iter().any(|w| !is_sched(w)) {
-        out.push(head("hdr:manual", "Manual"));
+        out.push(head(MANUAL_KEY, "Manual"));
         for (w, r) in d.items.iter().zip(rows.iter()) {
             if !is_sched(w) {
                 let mut r = r.clone();
@@ -469,6 +487,8 @@ pub fn reduce(d: &Data, s: &mut State, a: Act, now: i64) -> Out {
 
 /// [`reduce`] with the scheduled cloud routines of the lens (D1).
 pub fn reduce_with(d: &Data, sched: &[Sched], s: &mut State, a: Act, now: i64) -> Out {
+    s.land(d, sched, now);
+    s.fresh = false;
     let rows = rows_in(d, sched, s, now);
     let n = list::visible(&rows, s.list()).len();
     let last = n.saturating_sub(1) as i64;
@@ -575,7 +595,7 @@ fn workflow_lines(w: &Workflow, now: i64) -> Vec<DetailLine> {
     }
     v.push(field("Schedule", schedule_of(w)));
     if !w.next.is_empty() {
-        v.push(field("Next", w.next.clone()));
+        v.push(field("Next", cron::next_words(&w.next)));
     }
     if !w.problem.is_empty() {
         v.push(field("Cannot run", clip(&w.problem)));
@@ -687,7 +707,99 @@ fn step_lines(x: &Step, top: usize, now: i64) -> Vec<DetailLine> {
     v
 }
 
+const SCHED_KEY: &str = "hdr:scheduled";
+const MANUAL_KEY: &str = "hdr:manual";
+
+/// `9 runs`, `one run`, `no runs`.
+fn runs_n(n: usize) -> String {
+    match n {
+        0 => "no runs".into(),
+        1 => "one run".into(),
+        n => format!("{n} runs"),
+    }
+}
+
+/// The runs of `w` in the last seven days, and of those the failed ones.
+fn week_of(w: &Workflow, now: i64) -> (usize, usize) {
+    let r = w
+        .runs
+        .iter()
+        .filter(|r| now - r.started <= crate::routines::WEEK_SECS);
+    r.fold((0, 0), |(n, f), r| {
+        (n + 1, f + usize::from(r.status == "failed"))
+    })
+}
+
+/// The detail of a group head (Z): the runs of its rows this week, the failures, and when
+/// each scheduled row runs next (`schedule on claude.ai` for a cloud routine: Neil never
+/// asks claude.ai for it).
+fn group_lines(key: &str, d: &Data, sched: &[Sched], now: i64) -> Vec<DetailLine> {
+    let scheduled = key == SCHED_KEY;
+    let ws: Vec<&Workflow> = d
+        .items
+        .iter()
+        .filter(|w| w.rule.is_empty() != scheduled)
+        .collect();
+    let (mut runs, mut failed) = ws.iter().fold((0, 0), |(n, f), w| {
+        let (a, b) = week_of(w, now);
+        (n + a, f + b)
+    });
+    if scheduled {
+        runs += sched.iter().map(|x| x.week).sum::<usize>();
+        failed += sched.iter().map(|x| x.failed_week).sum::<usize>();
+    }
+    let rows = ws.len() + if scheduled { sched.len() } else { 0 };
+    let what = match (scheduled, rows) {
+        (true, 1) => "1 scheduled".to_string(),
+        (true, n) => format!("{n} scheduled"),
+        (false, 1) => "1 run by hand".to_string(),
+        (false, n) => format!("{n} run by hand"),
+    };
+    let fails = match failed {
+        0 => "none failed".to_string(),
+        n => format!("{n} failed"),
+    };
+    let mut v = vec![
+        field("Rows", what),
+        field("This week", format!("{} · {fails}", runs_n(runs))),
+    ];
+    if scheduled {
+        v.push(plain(""));
+        v.push(plain("Next runs"));
+        for w in &ws {
+            let next = match (w.enabled, w.next.is_empty()) {
+                (false, _) => "off".to_string(),
+                (true, true) => schedule_of(w),
+                (true, false) => cron::next_words(&w.next)
+                    .trim_start_matches("next ")
+                    .to_string(),
+            };
+            v.push(plain(format!("{} · {next}", w.name)).indent(1));
+        }
+        for x in sched {
+            v.push(plain(format!("{} · schedule on claude.ai", x.name)).indent(1));
+        }
+    } else {
+        v.push(plain(""));
+        v.push(plain("These run when you start them (“run a workflow”)."));
+    }
+    v
+}
+
+fn group_of(d: &Data, sched: &[Sched], s: &State, now: i64) -> Option<String> {
+    if s.level != Level::Workflows {
+        return None;
+    }
+    let k = selected_key(d, sched, s, now);
+    (k == SCHED_KEY || k == MANUAL_KEY).then_some(k)
+}
+
 fn title_of(d: &Data, sched: &[Sched], s: &State, now: i64) -> String {
+    match group_of(d, sched, s, now).as_deref() {
+        Some(SCHED_KEY) => return "Scheduled".into(),
+        Some(_) => return "Manual".into(),
+        None => {}
+    }
     if let Some(x) = selected_sched(d, sched, s, now) {
         return x.name;
     }
@@ -723,6 +835,9 @@ fn short(id: &str) -> String {
 }
 
 fn detail_lines(d: &Data, sched: &[Sched], s: &State, now: i64) -> Vec<DetailLine> {
+    if let Some(k) = group_of(d, sched, s, now) {
+        return group_lines(&k, d, sched, now);
+    }
     if let Some(x) = selected_sched(d, sched, s, now) {
         return sched_lines(&x, now);
     }
@@ -739,26 +854,6 @@ fn detail_lines(d: &Data, sched: &[Sched], s: &State, now: i64) -> Vec<DetailLin
             .map(|x| step_lines(x, s.out_top, now))
             .unwrap_or_default(),
     }
-}
-
-fn inspector(d: &Data, sched: &[Sched], s: &State, now: i64) -> Vec<(String, String)> {
-    if let Some(x) = selected_sched(d, sched, s, now) {
-        return vec![
-            ("Routine".into(), x.name.clone()),
-            ("This week".into(), runs_week(x.week)),
-            ("Failed".into(), x.failed_week.to_string()),
-        ];
-    }
-    let Some(w) = selected_workflow(d, sched, s, now) else {
-        return vec![];
-    };
-    let failed = w.runs.iter().filter(|r| r.status == "failed").count();
-    vec![
-        ("Workflow".into(), w.name.clone()),
-        ("Schedule".into(), schedule_of(w)),
-        ("Runs kept".into(), w.runs.len().to_string()),
-        ("Failed".into(), failed.to_string()),
-    ]
 }
 
 /// §17 row 33 and row 29: no workflows, or none that match the filter.
@@ -820,9 +915,12 @@ fn footer(s: &State, km: &Keymap) -> Vec<Hint> {
 
 /// Everything the lens draws: the one [`Screen`] of the shared `ViewScreen`.
 pub fn screen(ui: &UiState, km: &Keymap) -> Screen {
-    let (d, s, now) = (&ui.hub.data.workflows, &ui.hub.workflows, ui.stage_clock);
+    let (d, now) = (&ui.hub.data.workflows, ui.stage_clock);
     let sched = crate::routines::scheduled(&ui.hub.data.feed.routines, now);
     let sched = sched.as_slice();
+    let mut landed = ui.hub.workflows.clone();
+    landed.land(d, sched, now);
+    let s = &landed;
     let all = rows_in(d, sched, s, now);
     let l = s.list();
     let shown = list::view(&all, l);
@@ -842,7 +940,8 @@ pub fn screen(ui: &UiState, km: &Keymap) -> Screen {
         title: title_of(d, sched, s, now),
         detail: lines.iter().map(DetailLine::plain).collect(),
         lines,
-        inspector: inspector(d, sched, s, now),
+        // Z (stage rubric: at most 2 columns): the detail says it all; no third column.
+        inspector: vec![],
         empty,
         error: d
             .error

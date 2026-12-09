@@ -98,7 +98,7 @@ fn rows_name_the_schedule_and_the_last_run() {
     let rows = rows_in(&d, &[], &s, NOW);
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].key, "nightly-docs");
-    assert_eq!(rows[0].detail, "cron 30 2 * * * UTC · ok 2h ago");
+    assert_eq!(rows[0].detail, "daily 02:30 UTC · ok 2h ago");
     assert_eq!(rows[1].detail, "manual · failed 15m ago");
     assert_eq!(rows[2].detail, "every 6h · never run");
 }
@@ -329,4 +329,52 @@ fn a_failed_load_keeps_the_last_known_rows() {
     let scr = screen(&ui, &Keymap::defaults());
     assert_eq!(scr.rows.len(), 3);
     assert!(scr.error.unwrap().contains("database is locked"));
+}
+
+fn routine(name: &str, week: usize, failed: usize) -> Sched {
+    Sched {
+        trigger: format!("trig_{name}"),
+        name: name.into(),
+        week,
+        failed_week: failed,
+        last_verdict: "ok".into(),
+        last_at: NOW - 60,
+        last_session: "session_01X".into(),
+    }
+}
+
+/// Z: the lens opens on the first routine (its detail shows), not on the empty group head.
+#[test]
+fn opens_on_the_first_routine_not_the_group_head() {
+    let (d, mut s) = state();
+    let sched = vec![routine("Issue sweep", 2, 1)];
+    s.land(&d, &sched, NOW);
+    let row = list::selected(&workflow_rows(&d, &sched, NOW), &s.wf).unwrap();
+    assert_eq!(row.key, "nightly-docs");
+    assert!(!detail_lines(&d, &sched, &s, NOW).is_empty());
+    // Up from there selects the head: it is a row of its own once a key was pressed.
+    reduce_with(&d, &sched, &mut s, Act::Up, NOW);
+    assert_eq!(selected_key(&d, &sched, &s, NOW), SCHED_KEY);
+}
+
+/// Z: the head of Scheduled sums its rows: runs this week, failures, the next runs, and
+/// "schedule on claude.ai" for a cloud routine (Neil never asks claude.ai for it).
+#[test]
+fn the_scheduled_head_shows_a_summary() {
+    let (d, mut s) = state();
+    let sched = vec![routine("Issue sweep", 2, 1)];
+    s.fresh = false;
+    assert_eq!(selected_key(&d, &sched, &s, NOW), SCHED_KEY);
+    assert_eq!(title_of(&d, &sched, &s, NOW), "Scheduled");
+    let text: Vec<String> = detail_lines(&d, &sched, &s, NOW)
+        .iter()
+        .map(DetailLine::plain)
+        .collect();
+    let all = text.join("\n");
+    // nightly-docs: two runs in the week, one failed; the routine two, one failed.
+    assert!(all.contains("4 runs · 2 failed"), "{all}");
+    assert!(all.contains("3 scheduled"), "{all}");
+    assert!(all.contains("Issue sweep · schedule on claude.ai"), "{all}");
+    assert!(all.contains("nightly-docs · Wed 9 Dec 02:30 UTC"), "{all}");
+    assert!(!all.contains("cron"), "{all}");
 }

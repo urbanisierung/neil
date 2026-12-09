@@ -42,6 +42,25 @@ fn demo(ctx: &HubCtx) -> Data {
         next: next.into(),
         problem: String::new(),
     };
+    // The next runs from today, so the demo never shows a next run in the past.
+    let next = |days_ahead: i64, at: &str| {
+        let t = crate::ledger_cmd::now_unix() + days_ahead * 86_400;
+        let d = time::OffsetDateTime::from_unix_timestamp(t)
+            .map(|t| t.date())
+            .unwrap_or(time::Date::MIN);
+        format!(
+            "next {}-{:02}-{:02} {at} Europe/Berlin",
+            d.year(),
+            u8::from(d.month()),
+            d.day()
+        )
+    };
+    let monday = {
+        let today = time::OffsetDateTime::from_unix_timestamp(crate::ledger_cmd::now_unix())
+            .map_or(0, |t| i64::from(t.weekday().number_days_from_monday()));
+        7 - today
+    };
+    let (daily, weekly) = (next(1, "02:30"), next(monday, "09:00"));
     let defs = vec![
         def(
             "dependency-audit",
@@ -55,7 +74,7 @@ fn demo(ctx: &HubCtx) -> Data {
             "Rebuild the docs and check every link",
             "cron 30 2 * * * Europe/Berlin",
             true,
-            "next 2026-12-09 02:30 Europe/Berlin",
+            &daily,
         ),
         def(
             "release-notes",
@@ -76,7 +95,7 @@ fn demo(ctx: &HubCtx) -> Data {
             "Collect the week's numbers into a report",
             "cron 0 9 * * 1 Europe/Berlin",
             true,
-            "next 2026-12-14 09:00 Europe/Berlin",
+            &weekly,
         ),
     ];
     build(&ctx.redactor, &h, defs, "~/.config/neil/workflows".into())
