@@ -1009,7 +1009,7 @@ fn outside_rows(st: &UiState, q: &Query, b: &mut Built) {
         return;
     }
     let mut counts = StateCounts::default();
-    let mut rows = vec![];
+    let (mut rows, mut needs) = (vec![], vec![]);
     for a in st.local_agents.iter().filter(|a| a.session_id.is_none()) {
         let bucket = outside_bucket(&a.status);
         let place = a.cwd.rsplit('/').find(|p| !p.is_empty()).unwrap_or("");
@@ -1029,7 +1029,6 @@ fn outside_rows(st: &UiState, q: &Query, b: &mut Built) {
             continue;
         }
         t.shown += 1;
-        counts[bucket as usize] += 1;
         let status = if bucket == Bucket::Needs {
             "waiting"
         } else {
@@ -1040,12 +1039,21 @@ fn outside_rows(st: &UiState, q: &Query, b: &mut Built) {
             .filter(|w| !w.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
-        rows.push(LensRow::Outside {
+        let row = LensRow::Outside {
             title: a.title.clone(),
             sub,
             bucket,
-        });
+        };
+        // Z: one that waits for the person is in Needs you (goal 1: which ones need me),
+        // not in the group; a session is listed once.
+        if bucket == Bucket::Needs {
+            needs.push(row);
+        } else {
+            counts[bucket as usize] += 1;
+            rows.push(row);
+        }
     }
+    needs_outside(b, needs);
     if rows.is_empty() {
         return;
     }
@@ -1054,6 +1062,40 @@ fn outside_rows(st: &UiState, q: &Query, b: &mut Built) {
         name: OUTSIDE.into(),
     });
     b.rows.extend(rows);
+}
+
+/// Z: the outside local sessions that wait for the person go last in Needs you (after its
+/// needs-you rows, before its more line); with no Needs you yet, it starts the list. The
+/// heads after them move down.
+fn needs_outside(b: &mut Built, rows: Vec<LensRow>) {
+    if rows.is_empty() {
+        return;
+    }
+    let has = matches!(b.rows.first(), Some(LensRow::Head { name }) if name == NEEDS_YOU);
+    let at = match has {
+        true => {
+            1 + (b.rows[1..].iter())
+                .take_while(|r| matches!(r, LensRow::NeedsYou(_)))
+                .count()
+        }
+        false => 0,
+    };
+    let mut add = rows;
+    if !has {
+        add.insert(
+            0,
+            LensRow::Head {
+                name: NEEDS_YOU.into(),
+            },
+        );
+    }
+    let n = add.len();
+    for h in &mut b.heads {
+        if h.0 >= at {
+            h.0 += n;
+        }
+    }
+    b.rows.splice(at..at, add);
 }
 
 /// The name of the head of Handled at the end of the Queue lens (§6.5 rule 5).
@@ -2140,10 +2182,15 @@ pub fn fit_page(st: &mut UiState, win_w: f32, win_h: f32) {
     });
     // The lens in focus is last: with the same lens twice, the pane in focus wins.
     lenses.sort_by_key(|(l, _)| Some(*l) == focused);
+    // B2/Z: the strip of a refused or missing cloud list takes one line of the lens.
+    let strip = sessions_head::degraded(st) as u32 as f32 * LENS_LINE_PX as f32;
     for (l, w) in lenses {
         let foot = StageClass::of(w) == StageClass::Compact;
         let m = match l {
-            LensId::Queue => fit::queue_page(w, win_h, foot),
+            LensId::Queue => fit::queue_page(w, win_h - strip, foot),
+            // Z (stage rubric: at most 2 columns): the Sessions list is one column beside
+            // its peek; a longer list pages.
+            LensId::Sessions => fit::lens_page(w, win_h - strip, foot, 0),
             _ => fit::lens_page(w, win_h, foot, list_lines(st, l)),
         };
         let height = m.lines.max(1) * LENS_LINE_PX;
@@ -2459,6 +2506,12 @@ pub(super) fn key(
             let ids = [from.session().cloned(), to.session().cloned()];
             state_mut(st, lens).marks.extend(ids.into_iter().flatten());
         }
+    } else if is(&act::CLAUDE_HOME)
+        && let Some(id) = session.as_ref().filter(|id| cloud_row(st, id))
+    {
+        // Z: `o` on a cloud row opens that session on claude.ai, whether the cloud list
+        // works or is refused; on any other row it opens claude.ai.
+        return Some(answer::open_claude(st, id, None, ctx));
     } else if is(&act::GO_TYPE)
         && let Some(id) = session.as_ref().filter(|id| on_claude_ai(st, id, ctx))
     {
@@ -2589,6 +2642,12 @@ fn open_row(
 }
 
 /// B3: a watched cloud row with a claude.ai link: `Alt+Enter` opens the page.
+/// Z: a row of a cloud session: `o` opens it on claude.ai (the same key in every state of
+/// the cloud list).
+fn cloud_row(st: &UiState, id: &SessionId) -> bool {
+    st.rail.get(id).is_some_and(|f| !f.local)
+}
+
 fn on_claude_ai(st: &UiState, id: &SessionId, ctx: &ReduceCtx) -> bool {
     reach_of(st, id, ctx).is_some_and(|r| r.watched() && !offered(&act::GO_TYPE, r))
         && (ctx.view)(id).is_some_and(|v| v.cloud_session_id.is_some())
@@ -2686,6 +2745,10 @@ pub struct LensHead {
     pub buttons: Vec<CountButton>,
     /// `1,614 cloud (cl) · 401 local (lo)` ([`HeadPart::Places`]).
     pub places: String,
+    /// B2/Z: the state of the cloud list while it is refused or missing, one line under
+    /// the head (its own strip, not beside the page count), with the time of the last good
+    /// poll once: `… still work. Cloud rows as of 21:26.` Empty while the list works.
+    pub strip: String,
 }
 
 /// The filter field of the head (§9.1 "Filter field").
@@ -3403,12 +3466,25 @@ pub(super) fn count_word(n: usize, one: &str, many: &str) -> String {
 }
 
 fn head(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
-    let mut h = head_of(st, lens, b, now);
-    // B2 seam (Phase 0): the state line of the cloud list on the Sessions and Queue head.
-    if matches!(lens, LensId::Sessions | LensId::Queue) {
-        h.stale.extend(super::sessions_head::line(st));
+    head_of(st, lens, b, now)
+}
+
+/// B2/Z: [`LensHead::strip`] of `lens`: the sentence of a refused or missing cloud list,
+/// and the time of its last good poll once (the rows show their own end cell).
+fn strip_of(st: &UiState, lens: LensId, zone: i32) -> String {
+    if !matches!(lens, LensId::Sessions | LensId::Queue) {
+        return String::new();
     }
-    h
+    let Some(line) = sessions_head::line(st) else {
+        return String::new();
+    };
+    match sessions_head::held_since(st).filter(|at| *at > 0) {
+        Some(at) => {
+            let hm = super::send_delay::clock(at, zone);
+            format!("{line} Cloud rows as of {}.", &hm[..5])
+        }
+        None => line,
+    }
 }
 
 fn head_of(st: &UiState, lens: LensId, b: &Built, now: i64) -> LensHead {
@@ -3774,13 +3850,10 @@ impl<'a> RowCx<'a> {
             }),
             ..LensRowVm::default()
         };
-        // B2: a cloud row of the last good poll while the list is refused: grey, "as of".
-        if let Some(at) = sessions_head::held_since(st).filter(|_| f.is_some_and(listed)) {
+        // B2: a cloud row of the last good poll while the list is refused: grey; the time
+        // of that poll is said once, in the strip under the head ([`LensHead::strip`]).
+        if sessions_head::held_since(st).is_some() && f.is_some_and(listed) {
             vm.dim = true;
-            if at > 0 {
-                let hm = super::send_delay::clock(at, self.zone);
-                vm.age = format!("as of {}", &hm[..5]);
-            }
         }
         // C1 seam (Phase 0): line 2 of a linked session row.
         if let Some(link) = super::links::line(st, id) {
@@ -3884,13 +3957,17 @@ impl<'a> RowCx<'a> {
                     (oldest, at_least) = (since, item.map_or(!f.local, |i| i.watched));
                 }
             };
+            let mut outside = 0;
             for r in &self.b.rows[i + 1..] {
                 match r {
                     LensRow::NeedsYou(id) => see(id),
                     LensRow::More { ids } => ids.iter().for_each(&mut see),
+                    // Z: an outside local session that waits (no time known: not in oldest).
+                    LensRow::Outside { .. } => outside += 1,
                     _ => break,
                 }
             }
+            n += outside;
             vm.count = group_digits(n);
             if n > 0 {
                 let wait = super::age::wait_short(oldest, self.now);
@@ -4196,10 +4273,6 @@ impl LensRowVm {
     /// subagent) and age, in one text of a monospace cell, so a row has one node less
     /// (node budget, §9.3).
     pub fn end(&self) -> String {
-        // B2: a held cloud row shows only "as of 10:42": the end cell has no room for both.
-        if self.age.starts_with("as of") {
-            return self.age.clone();
-        }
         let place = match self.state_word.is_empty() {
             true => self.place,
             false => self.state_word,
@@ -4405,9 +4478,20 @@ fn actions(
         Some(&b.chord)
     };
     let mut out = vec![];
+    let row = selected_at(st, lens, &b.rows).map(|i| &b.rows[i]);
+    let session = row.and_then(LensRow::session);
+    // Z: a cloud row says `o` open on claude.ai first, in every state of the cloud list.
+    let cloud = session.filter(|id| cloud_row(st, id)).is_some() && ids.is_empty();
+    if cloud && let Some(c) = key(&act::CLAUDE_HOME) {
+        out.push(LensAction::of(
+            act::CLAUDE_HOME.name,
+            &[c],
+            act::OPEN_CLAUDE.label.into(),
+        ));
+    }
     // B2: while the cloud list is refused or missing, `open claude.ai` comes first: by its
     // key, else by name (`,` then its words).
-    if matches!(lens, LensId::Sessions | LensId::Queue) && sessions_head::degraded(st) {
+    if !cloud && matches!(lens, LensId::Sessions | LensId::Queue) && sessions_head::degraded(st) {
         let home = &act::CLAUDE_HOME;
         match key(home) {
             Some(c) => out.push(LensAction::of(home.name, &[c], home.label.into())),
@@ -4439,9 +4523,7 @@ fn actions(
         chip(&[&act::BACK], "clear the marks".into());
         return out;
     }
-    let row = selected_at(st, lens, &b.rows).map(|i| &b.rows[i]);
     // 1. `Enter`, with what it does on the row.
-    let session = row.and_then(LensRow::session);
     let reach = session.and_then(|id| reach_of(st, id, ctx));
     match row {
         Some(
@@ -4479,9 +4561,6 @@ fn actions(
             if reach.is_some_and(|r| offered(a, r)) {
                 chip(&[a], a.label.into());
             }
-        }
-        if on_claude_ai(st, id, ctx) {
-            chip(&[&act::GO_TYPE], act::OPEN_CLAUDE.label.into());
         }
         for (a, _) in BULK {
             if !answer::queue_order(a, id, ctx).is_empty() {
@@ -4698,6 +4777,7 @@ pub fn lens_vm_with(
         .collect();
     let mut head = head(st, lens, &b, now);
     head.stale.splice(0..0, source_notes(st, now));
+    head.strip = strip_of(st, lens, super::cloud_pane::offset(ctx));
     if !b.rows.is_empty() {
         // The page of the offset, of the pages counted from row 0.
         let page = b.pages.partition_point(|start| *start <= offset).max(1);

@@ -179,6 +179,9 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                 for n in h.stale.iter() { span { key: "{n}", class: "lens-note stale", "{n}" } }
                 if !ages.is_empty() { span { class: "lens-note", "{ages}" } }
             }
+            if !h.strip.is_empty() {
+                div { class: "lens-strip", role: "status", title: "{h.strip}", "{h.strip}" }
+            }
             div { class: "lens-body",
                 div { class: "lens-cols", role: "listbox", aria_label: "{h.title}",
                     for (c , col) in vm.columns.iter().enumerate() {

@@ -1485,6 +1485,9 @@ fn Main() -> Element {
                     let mut w = ui.write();
                     if p.apply(&mut w) {
                         crate::stage::lens::refresh(&mut w);
+                        // The strip of a refused or missing cloud list takes a line.
+                        let (ww, wh) = (w.win_w, w.win_h);
+                        crate::stage::lens::fit_page(&mut w, ww, wh);
                     }
                 }
                 // Real elapsed time since the last pass: the loop sleeps until the next event

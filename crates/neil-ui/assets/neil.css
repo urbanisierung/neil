@@ -962,6 +962,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .lens-marked { flex: none; color: var(--cv-acc); }
 .lens-note { flex: none; color: var(--cv-faint); font-size: var(--cv-fs-xs); }
 .lens-note.stale { color: var(--cv-yelfg); flex: 0 1 auto; min-width: 0; max-width: 420px; white-space: normal; line-height: 1.25; }
+.lens-strip { height: 24px; line-height: 24px; flex: none; padding: 0 10px; border-bottom: 1px solid var(--cv-bd); background: var(--cv-st-warnbg); color: var(--cv-yelfg); font-size: var(--cv-fs-sm); white-space: nowrap; overflow: hidden; box-sizing: border-box; }
 .lens-body { display: flex; flex-direction: row; flex: 1; min-height: 0; overflow: hidden; }
 .lens-cols { display: flex; flex-direction: row; flex: none; overflow: hidden; }
 .lcol { display: flex; flex-direction: column; flex: none; box-sizing: border-box; overflow: hidden; border-right: 1px solid var(--cv-bd); }

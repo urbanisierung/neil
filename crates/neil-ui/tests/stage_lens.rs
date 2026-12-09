@@ -6800,15 +6800,17 @@ fn outside(title: &str, status: &str) -> neil_ui::model::LocalAgent {
     }
 }
 
-/// The head's state line is one sentence (no spinner, never blank) and the first chip
-/// opens claude.ai.
+/// The state line is one sentence in its own strip under the head (no spinner, never
+/// blank, not beside the page count) and the first chip opens claude.ai (`o`: the row on
+/// claude.ai for a cloud row, else the claude.ai list).
 fn assert_state_line(vm: &LensVm, want: &str) {
+    assert!(vm.head.strip.starts_with(want), "{:?}", vm.head.strip);
     assert!(
-        vm.head.stale.iter().any(|l| l == want),
+        vm.head.stale.iter().all(|l| !l.contains("cloud sessions")),
         "{:?}",
         vm.head.stale
     );
-    for l in &vm.head.stale {
+    for l in vm.head.stale.iter().chain([&vm.head.strip]) {
         assert!(!l.trim().is_empty(), "a blank line");
         let spinner = l
             .chars()
@@ -6817,7 +6819,7 @@ fn assert_state_line(vm: &LensVm, want: &str) {
     }
     let first = vm.actions.first().expect("an action row");
     assert_eq!(first.action, "claude_home", "{:?}", vm.actions);
-    assert!(first.label.ends_with("open claude.ai"), "{}", first.label);
+    assert!(first.label.ends_with("claude.ai"), "{}", first.label);
 }
 
 #[test]
@@ -6859,6 +6861,7 @@ fn refused_cloud_list_shows_a_state_line_and_a_claude_ai_chip() {
         })
         .collect();
     assert!(head.is_some(), "the group of outside sessions");
+    // Z: the one that waits is in Needs you (first), the busy one in the group.
     assert_eq!(
         outside,
         [
@@ -6866,11 +6869,23 @@ fn refused_cloud_list_shows_a_state_line_and_a_claude_ai_chip() {
             ("refactor billing client", "busy · acme-web")
         ]
     );
-    // The cloud rows of the last good poll: greyed, "as of".
+    let waits = (rows.iter()).position(
+        |r| matches!(r, LensRow::Outside { title, .. } if title == "fix flaky login test"),
+    );
+    assert!(waits.is_some() && waits < head, "{rows:?}");
+    // The cloud rows of the last good poll: greyed, with their own end cell; the time of
+    // that poll is said once, in the strip.
     let page = h.page(S, false);
+    assert!(page.iter().any(|r| r.dim), "a greyed row");
     assert!(
-        page.iter().any(|r| r.dim && r.age.starts_with("as of ")),
-        "a greyed row"
+        page.iter().all(|r| !r.end().contains("as of")),
+        "as of on a row"
+    );
+    let vm = h.vm(S, false);
+    assert!(
+        vm.head.strip.contains("Cloud rows as of "),
+        "{}",
+        vm.head.strip
     );
     // After a day they go.
     h.fx.state.cloud_list_state = neil_ui::model::CloudListState::Refused {
@@ -6881,6 +6896,51 @@ fn refused_cloud_list_shows_a_state_line_and_a_claude_ai_chip() {
     assert!(h.sessions(S).iter().all(|id| h.st().rail[id].local));
 }
 
+/// Z (goal 1, "see which ones need me"): an outside local session that waits is counted
+/// in Needs you, its head count and its rows, and not in the group of outside sessions.
+#[test]
+fn an_outside_session_that_waits_needs_you() {
+    let mut h = H::new(fixture_f());
+    h.press("alt+s");
+    let count = |h: &H| {
+        let vm = h.vm(S, false);
+        let head = (vm.columns.iter().flatten())
+            .find(|r| r.title == lens::NEEDS_YOU)
+            .map(|r| r.count.clone());
+        head.unwrap_or_default()
+    };
+    let before = count(&h);
+    h.fx.state.local_agents = vec![
+        outside("fix flaky login test", "waiting"),
+        outside("draft release notes", "idle"),
+    ];
+    lens::refresh(&mut h.fx.state);
+    let after = count(&h);
+    let n = |s: &str| s.replace(',', "").parse::<usize>().unwrap_or(0);
+    assert_eq!(n(&after), n(&before) + 1, "{before} -> {after}");
+    let rows = h.rows(S);
+    let needs_end = (rows.iter().skip(1))
+        .position(|r| !matches!(r, LensRow::NeedsYou(_) | LensRow::Outside { .. }))
+        .map_or(rows.len(), |p| p + 1);
+    assert!(matches!(&rows[0], LensRow::Head { name } if name == lens::NEEDS_YOU));
+    assert!(
+        rows[..needs_end].iter().any(
+            |r| matches!(r, LensRow::Outside { title, .. } if title == "fix flaky login test")
+        ),
+        "{rows:?}"
+    );
+    let group =
+        (rows.iter()).position(|r| matches!(r, LensRow::Head { name } if name == lens::OUTSIDE));
+    let in_group: Vec<_> = rows[group.expect("the group") + 1..]
+        .iter()
+        .filter_map(|r| match r {
+            LensRow::Outside { title, .. } => Some(title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(in_group, ["draft release notes"]);
+}
+
 #[test]
 fn unsupported_cli_says_update_claude() {
     let mut h = H::new(fixture_f());
@@ -6888,12 +6948,25 @@ fn unsupported_cli_says_update_claude() {
     h.press("alt+s");
     let vm = h.vm(S, false);
     assert_state_line(&vm, neil_ui::stage::sessions_head::OLD_CLI);
-    assert!(vm.head.stale.iter().any(|l| l.contains("update claude")));
-    // A list that works says nothing and has no claude.ai chip.
+    assert!(vm.head.strip.contains("update claude"));
+    assert!(
+        !vm.head.strip.contains("as of"),
+        "no poll time for an old CLI"
+    );
+    // A list that works says nothing; the claude.ai chip is only a cloud row's.
     h.fx.state.cloud_list_state = neil_ui::model::CloudListState::Ok;
     let vm = h.vm(S, false);
-    assert!(vm.head.stale.iter().all(|l| !l.contains("cloud sessions")));
-    assert!(vm.actions.iter().all(|a| a.action != "claude_home"));
+    assert!(vm.head.strip.is_empty());
+    let cloud = match h.selected(S) {
+        Some(RowId::Object(ObjectRef::Session(id))) => !h.st().rail[&id].local,
+        _ => false,
+    };
+    assert_eq!(
+        vm.actions.iter().any(|a| a.action == "claude_home"),
+        cloud,
+        "{:?}",
+        vm.actions
+    );
 }
 
 #[test]
@@ -6916,12 +6989,22 @@ fn alt_enter_on_a_cloud_row_opens_claude_ai_and_gives_no_keyboard() {
         h.press("j");
         steps += 1;
     };
+    // Z: the visible key of a cloud row is `o` (the same while the list is refused).
     let vm = h.vm(S, false);
-    assert!(
-        (vm.actions.iter()).any(|a| a.action == "go_type" && a.label == "open on claude.ai"),
+    let first = vm.actions.first().expect("an action row");
+    assert_eq!(
+        (first.action, first.label.as_str()),
+        ("claude_home", "open on claude.ai"),
         "{:?}",
         vm.actions
     );
+    match &h.press("o")[..] {
+        [Cmd::OpenClaude { link, .. }] => {
+            // The session page, or the list for an id claude.ai would not take.
+            assert!(neil_core::claude_ai::is_claude_ai_url(&link.url()));
+        }
+        out => panic!("{out:?}"),
+    }
     let out = h.press("alt+enter");
     match &out[..] {
         [Cmd::OpenClaude { link, .. }] => {
