@@ -19,15 +19,15 @@ fn ev(r: &rusqlite::Row) -> rusqlite::Result<Event> {
 impl Db {
     pub fn append_event(&self, e: &NewEvent, now: i64) -> Result<Event> {
         let c = self.conn();
-        c.execute(
+        c.prepare_cached(
             "INSERT INTO session_events(session_id,ts,kind,data) VALUES (?1,?2,?3,?4)",
-            rusqlite::params![
-                e.session_id.as_str(),
-                now,
-                e.kind,
-                serde_json::to_string(&e.data)?
-            ],
-        )?;
+        )?
+        .execute(rusqlite::params![
+            e.session_id.as_str(),
+            now,
+            e.kind,
+            serde_json::to_string(&e.data)?
+        ])?;
         Ok(Event {
             id: c.last_insert_rowid(),
             session_id: e.session_id.clone(),
