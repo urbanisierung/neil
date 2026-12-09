@@ -363,8 +363,10 @@ mod tests {
 
     #[test]
     fn classic_feeds_nothing() {
-        let mut st = UiState::default();
-        assert_ne!(st.layout, LayoutKind::Stage, "classic is the default");
+        let mut st = UiState {
+            layout: LayoutKind::Classic,
+            ..UiState::default()
+        };
         st.hub.data.prs = data(vec![watched(1, false, true)]);
         assert!(!feed(&mut st));
         assert!(st.stage.extra.is_empty());

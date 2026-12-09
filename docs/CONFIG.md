@@ -4,7 +4,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 
 | Section | Keys |
 |---|---|
-| `[global]` | `layout` (`classic` by default, or `stage`; the `NEIL_LAYOUT` variable overrides it), `data_dir` (sqlite lives here), `max_concurrent_sessions` (FIFO beyond), `claude_bin`, `default_environment` (unset by default; see "Which environment a session gets"), `default_profile` (unset with > 1 profile: the first by name, with a warning) |
+| `[global]` | `layout` (`stage` by default, or `classic`; the `NEIL_LAYOUT` variable overrides it), `data_dir` (sqlite lives here), `max_concurrent_sessions` (FIFO beyond), `claude_bin`, `default_environment` (unset by default; see "Which environment a session gets"), `default_profile` (unset with > 1 profile: the first by name, with a warning) |
 | `[backup]` | `dir` (absolute or `~/…`; default `<data_dir>/backups`), `keep` (rotation, default 7, ≥1), `interval_secs` (0 = off). Layers can only narrow: a later layer cannot introduce or move it. See [BACKUP.md](BACKUP.md) |
 | `[light]` | `rank` — permutation of `red blue yellow unknown pending green grey`, worst → best |
 | `[thresholds]` | `watchdog_secs` (no VT change ⇒ `vt.stall`), `context_warn_pct`, `poll_secs`, `auto_archive_after_secs` |
@@ -146,7 +146,7 @@ gives a warning and the first profile by name.
 
 No file is needed: with no config Neil runs on these defaults. `neil config explain [KEY]` prints the same text with the current value and the layer that set it; `neil init` writes only the keys you change. This table is generated from the code (`neil_core::config::docs`) and a test keeps it current. `neil config schema [--format md|json|json-schema]` prints the whole schema for tools (`json-schema`: JSON Schema draft 2020-12 generated from the code, with workflow files under `$defs/Workflow`; `neil config explain <key>` also prints its type, allowed values and an example), and `neil config prompt [--item ID] [--file PATH]` prints a ready prompt for asking Claude to edit your config (secret-like values shown as "set", output redacted). `neil config agent [--profile P] [--model M] [REQUEST…]` (palette: "Configure with agent") starts a local Claude session of that profile in your config directory with [AGENTS-CONFIG.md](AGENTS-CONFIG.md) as its first message, the path of the running `neil` binary and your request (without one the agent asks what to change); say e.g. "only include acme/api and acme/web in the work profile". The session runs `claude --model <M>` (`--model`, else `config_agent.model`, default `haiku`) and shows the model in its title; no other session changes, opencode ignores it. Neil stores the model and the `--allowedTools` rule with the session, so a session resumed after a restart (`claude --resume`) runs on the same model with the same rule (sessions without them resume as before). If `config check` fails twice, the guide tells the person to re-run with `--model sonnet` (no automatic switch). The session uses the profile's permission mode (default: asks before edits), except that this one session is also started with `--allowedTools "Bash(<neil exe> config:*)"`, so it runs only the `config` subcommand of the exact running binary without asking (everything else still asks; the profile and other sessions are unchanged; no rule if the path is relative or contains a comma). It writes only your user config, never a repository's `./neil.toml`, and the "config changed" bar and diff apply as for "Configure with Claude".
 
-`global.layout` picks the window layout: `classic` (the default, the current one) or `stage`. The environment variable `NEIL_LAYOUT` overrides the file for one run (shots and tests).
+`global.layout` picks the window layout: `stage` (the default) or `classic`. The environment variable `NEIL_LAYOUT` overrides the file for one run (shots and tests).
 
 `global.browser` and `profiles.<p>.browser` choose the browser for links Neil opens: a command list (`{url}` placeholder, else the link is added last), no shell, user config only. Recipes: [PROFILES.md](PROFILES.md#browser-per-profile).
 
@@ -156,7 +156,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | Key | Explanation | Default |
 |---|---|---|
 | `global.claude_bin` | The Claude Code program Neil runs for every session. | `claude` (on PATH) |
-| `global.layout` | Window layout: `classic` keeps the current one; `stage` is the new one. | `classic` |
+| `global.layout` | Window layout: `stage` (the default) or `classic`. | `stage` |
 | `global.opencode_bin` | The opencode program Neil runs for opencode sessions. | `opencode` (on PATH) |
 | `global.data_dir` | Folder for Neil's database, logs and backups (`--instance NAME`: its `instances/NAME`). | `~/.local/share/neil` |
 | `global.max_concurrent_sessions` | How many sessions run at once; more wait in line. | `4` |

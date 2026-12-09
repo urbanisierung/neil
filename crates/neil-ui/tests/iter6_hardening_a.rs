@@ -42,7 +42,10 @@ fn views() -> Vec<SessionView> {
 
 fn state(v: &[SessionView]) -> UiState {
     let c = cfg();
-    let mut st = UiState::default();
+    let mut st = UiState {
+        layout: neil_ui::model::LayoutKind::Classic,
+        ..UiState::default()
+    };
     set_board(&mut st, board(&c, v, BoardFilter::default()));
     st.inbox_waits.insert(sid("a"), 100);
     st.inbox_waits.insert(sid("b"), 900);

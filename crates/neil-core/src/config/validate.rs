@@ -691,11 +691,11 @@ mod tests {
         assert!(load_str("[keys]\nmodifier = \"alt\"\n").is_err());
     }
 
-    /// `global.layout` is a serde enum: the default is `classic`, and any other word is a
+    /// `global.layout` is a serde enum: the default is `stage`, and any other word is a
     /// parse error that names the allowed values.
     #[test]
     fn layout_values() {
-        assert_eq!(load_str("").unwrap().global.layout, UiLayout::Classic);
+        assert_eq!(load_str("").unwrap().global.layout, UiLayout::Stage);
         let stage = load_str("[global]\nlayout = \"stage\"\n").unwrap();
         assert_eq!(stage.global.layout, UiLayout::Stage);
         let e = load_str("[global]\nlayout = \"tiles\"\n")

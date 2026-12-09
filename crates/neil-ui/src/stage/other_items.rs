@@ -737,8 +737,10 @@ mod tests {
 
     #[test]
     fn classic_feeds_nothing() {
-        let mut st = UiState::default();
-        assert_ne!(st.layout, LayoutKind::Stage, "classic is the default");
+        let mut st = UiState {
+            layout: LayoutKind::Classic,
+            ..UiState::default()
+        };
         st.safe_mode = Some(SafeMode::default());
         st.stage.told.config = Some(NOW);
         assert!(!feed(&mut st, NOW));

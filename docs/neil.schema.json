@@ -363,13 +363,13 @@
         },
         "layout": {
           "$ref": "#/$defs/UiLayout",
-          "default": "classic",
-          "description": "Window layout: `classic` keeps the current one; `stage` is the new one.",
+          "default": "stage",
+          "description": "Window layout: `stage` (the default) or `classic`.",
           "enum": [
             "classic",
             "stage"
           ],
-          "x-neil-default": "`classic`",
+          "x-neil-default": "`stage`",
           "x-neil-tier": "later"
         },
         "max_concurrent_sessions": {
@@ -2771,7 +2771,7 @@
       "type": "object"
     },
     "UiLayout": {
-      "description": "The window layout (`global.layout`). `classic` is the default; `stage` is the new layout.",
+      "description": "The window layout (`global.layout`). `stage` is the default.",
       "enum": [
         "classic",
         "stage"
@@ -3202,7 +3202,7 @@
         "data_dir": "~/.local/share/neil",
         "default_profile": "",
         "keep_sessions": false,
-        "layout": "classic",
+        "layout": "stage",
         "max_concurrent_sessions": 4,
         "opencode_bin": "opencode",
         "perf_overlay": false

@@ -27,6 +27,7 @@ fn state(c: &neil_core::config::Config) -> UiState {
     UiState {
         board: board(c, &v, BoardFilter::default()),
         selected: Some(sid("a")),
+        layout: neil_ui::model::LayoutKind::Classic,
         ..Default::default()
     }
 }

@@ -941,8 +941,8 @@ pub fn age_shown(secs: u64) -> (u8, u64) {
 /// round 3 stage (docs/design/redesign/round3.md).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LayoutKind {
-    #[default]
     Classic,
+    #[default]
     Stage,
 }
 

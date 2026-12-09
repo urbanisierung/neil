@@ -15,7 +15,7 @@ fn env_wins_and_invalid_is_ignored() {
 #[test]
 fn switch_round_trips_through_reload() {
     let mut st = UiState::default();
-    assert_eq!(st.layout, LayoutKind::Classic);
+    assert_eq!(st.layout, LayoutKind::Stage);
     for cfg in [LayoutKind::Stage, LayoutKind::Classic, LayoutKind::Stage] {
         st.layout = resolve_layout(cfg, None);
         assert_eq!(st.layout, cfg);
