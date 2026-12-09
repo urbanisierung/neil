@@ -224,6 +224,7 @@ const ROUTES: &[Route] = &[
     S("RunWorkflow(\"\")", Home, "", M("run workflow")),
     S("ToggleWfLog", Lens("alt+o"), "", K("l")),
     S("attach_cloud", Watched, "", K("shift+d")),
+    S("CloudTeleport", Watched, "", M("work on it here")),          // by name, its confirm (enterprise C2)
     S("local_run", RunLocally, "", K("shift+s")),                  // open a shell with it…
     S("local_skip", RunLocally, "", K("shift+x")),
     S("local_result", RunLocally, "", K("i")),
@@ -439,10 +440,6 @@ const GAPS: &[(&str, &str)] = &[
     (
         "RunPlugin { plugin: \"\", command: \"\" }",
         "Plugin commands are listed by the classic palette only.",
-    ),
-    (
-        "CloudTeleport",
-        "Teleport continues a cloud session here; Stage offers `attach here…` only.",
     ),
     (
         "group_delete",

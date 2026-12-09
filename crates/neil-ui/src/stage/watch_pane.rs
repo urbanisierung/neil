@@ -64,6 +64,9 @@ pub const RUNS_ON: &str = "runs on claude.ai";
 pub const TYPE_INTO_HEAD: &str = "To type into it";
 /// Its line while attach is not offered yet (§7.3).
 pub const ATTACH_LATER: &str = "Attach here is offered when it stops.";
+/// Enterprise C2: attach is off for the login, the session has a checkout here: the route
+/// that stays (`work on it here…` has no chord; it is found by name).
+pub const ATTACH_OFF_TELEPORT: &str = "Attach here is not available for this login. To continue it on this machine: `,` then work on it here…";
 /// The words of the page chip (§7.3).
 pub const OPEN_WORDS: &str = "open on claude.ai";
 
@@ -519,6 +522,9 @@ fn type_into(s: &Src, chips: &[Chip]) -> Option<TypeIntoVm> {
     let note = match (&attach, r.attach) {
         (Some(_), _) => None,
         (None, reach::Attach::WhenStopped) => Some(ATTACH_LATER),
+        (None, reach::Attach::Off) if s.view.work_dir.is_some() && !s.view.archived => {
+            Some(ATTACH_OFF_TELEPORT)
+        }
         (None, reach::Attach::Off) => Some(cloud_pane::ATTACH_OFF),
         (None, reach::Attach::Offered) => None,
     };

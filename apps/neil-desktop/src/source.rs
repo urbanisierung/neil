@@ -154,6 +154,17 @@ fn checkout_branch(dir: &Path) -> Option<String> {
     (!matches!(b, "main" | "master")).then(|| b.to_string())
 }
 
+/// The branch of a cloud session as the cloud API named it (event `session.discovered`, no
+/// other read); `None` for `main` / `master` or a name `gh` would refuse.
+fn discovered_branch(db: &Db, id: &SessionId) -> Option<BranchName> {
+    let e = db.latest_event(id, "session.discovered").ok()??;
+    let b = e.data.get("branch")?.as_str()?;
+    if matches!(b, "main" | "master") {
+        return None;
+    }
+    BranchName::new(b).ok()
+}
+
 impl<E: Exec + 'static> GithubPrSource<E> {
     /// New PR links (session's own repository only) in events not scanned yet.
     fn linked_prs(&self, s: &SessionRow, repo: &str) -> Result<Vec<PrRef>, SourceError> {
@@ -186,8 +197,19 @@ impl<E: Exec + 'static> GithubPrSource<E> {
         }
         let csid = CloudSessionRef::new(s.cloud_session_id.as_deref()?).ok()?;
         let key = csid.to_string();
-        self.rate_limited(s, key, self.gh.find_session_pr(repo, &csid), repo)
-            .await
+        // Enterprise PLAN C3: the branch the cloud API named (`session.discovered`) is asked
+        // first (`gh pr list --head`), then the search by id. One back-off for both.
+        let head = discovered_branch(&self.db, &s.id);
+        let gh = &self.gh;
+        let find = async move {
+            if let Some(h) = &head
+                && let Ok(Some(n)) = gh.find_pr(repo, h).await
+            {
+                return Ok(Some(n));
+            }
+            gh.find_session_pr(repo, &csid).await
+        };
+        self.rate_limited(s, key, find, repo).await
     }
 
     /// The open PR for a local session's checked-out branch, rate limited per session.
@@ -1070,6 +1092,48 @@ mod tests {
         clock.store(5000, Ordering::SeqCst);
         src.poll().await.unwrap();
         assert_eq!(m.count("gh_pr_search"), 2, "no lookups once tracked");
+    }
+
+    /// C3: a cloud session's branch from `session.discovered` is asked first; the search by
+    /// its claude.ai id only when no PR has that head.
+    #[tokio::test]
+    async fn branch_lookup_before_search_fallback() {
+        let db = Db::open_in_memory().unwrap();
+        let id = session(&db, "cloud", None);
+        db.set_cloud_session_id(&id, "session_013rdtRmtj82hdAobEo7kNqu")
+            .unwrap();
+        db.append_event(
+            &NewEvent {
+                session_id: id.clone(),
+                kind: "session.discovered".into(),
+                data: serde_json::json!({"repo": "acme/api", "branch": "claude/fix-login"}),
+            },
+            1,
+        )
+        .unwrap();
+        let m = Arc::new(MockExec::new());
+        m.ok("gh_pr_list", "[]")
+            .ok("gh_pr_search", "[]")
+            .ok("gh_pr_list", r#"[{"number":77}]"#)
+            .ok("gh_pr_view", VIEW)
+            .ok("gh_pr_checks", "[]");
+        let clock = Arc::new(AtomicI64::new(1000));
+        let src = source(ArcExec(m.clone()), &db, clock.clone());
+        assert!(src.poll().await.unwrap().is_empty());
+        let calls: Vec<String> = m.calls().iter().map(|c| c.argv().join(" ")).collect();
+        assert!(calls[0].contains("--head claude/fix-login"), "{calls:?}");
+        assert!(
+            calls[1].contains("--search session_013rdtRmtj82hdAobEo7kNqu"),
+            "{calls:?}"
+        );
+        clock.store(1061, Ordering::SeqCst);
+        let evs = src.poll().await.unwrap();
+        assert_eq!(kinds(&evs), ["session.cloud_pr", "pr.seen"]);
+        assert_eq!(
+            m.count("gh_pr_search"),
+            1,
+            "found by branch: no second search"
+        );
     }
 
     #[tokio::test]

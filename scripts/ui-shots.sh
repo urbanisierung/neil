@@ -317,7 +317,16 @@ fi
 # ent-b end
 # ent-c begin (docs/design/enterprise/PLAN.md, track C; only that track edits here)
 if [[ -z "$ONLY" || "$ONLY" == ent || "$ONLY" == ent-c ]]; then
-:
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+s; sleep 1.5
+shot 391-ent-local-linked        # Sessions lens: "linked to Billing export retries · PR 1234 · checks failing"
+key Escape; sleep 0.6
+key comma; sleep 0.6; typ "Billing export"; key Down Return; sleep 1.0
+key comma; sleep 0.6; typ "work on it here"; key Down Return; sleep 1.0
+shot 392-ent-teleport-confirm    # the confirm names the worktree path; nothing is stashed or reset
+key Escape; sleep 0.6
+stop
 fi
 # ent-c end
 # ent-d begin (docs/design/enterprise/PLAN.md, track D; only that track edits here)

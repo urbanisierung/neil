@@ -1965,6 +1965,9 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Teleport) => {
             format!("Teleporting here{}", name(id))
         }
+        Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::FromPr(n)) => {
+            format!("Working on PR {n} here{}", name(id))
+        }
         Cmd::Local(_) => return None,
         Cmd::Group(e) => match e {
             neil_orchestrator::GroupEdit::Create { title, .. } => {

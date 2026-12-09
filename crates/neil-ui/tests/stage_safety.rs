@@ -7777,6 +7777,14 @@ fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
             out[..],
             [Cmd::Local(LocalCmd::Close { for_id, n: m })] if for_id == id && m == n
         ),
+        Confirm::Teleport => matches!(
+            out[..],
+            [Cmd::FollowCloud(i, neil_orchestrator::CloudFollow::Teleport)] if i == id
+        ),
+        Confirm::FromPr => matches!(
+            out[..],
+            [Cmd::FollowCloud(i, neil_orchestrator::CloudFollow::FromPr(_))] if i == id
+        ),
         // The confirm of a lens (`tests/stage_lens.rs`); here for one row.
         Confirm::ArchiveRows(ids) => {
             matches!(out[..], [Cmd::Archive(i)] if ids[..] == [i.clone()])
@@ -7901,6 +7909,47 @@ fn confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key() {
     assert_eq!(confirm(&h), None, "the login is marked unavailable");
     h.press("Ctrl+Enter");
     assert!(h.cmds.is_empty(), "{:?}", h.cmds);
+}
+
+/// Enterprise PLAN C2: `work on it here…` has no chord; by name it only opens its confirm,
+/// which names the worktree and says nothing is stashed. Only `Ctrl+Enter` starts the
+/// teleport, and only on a cloud session that ended here and has a checkout.
+#[test]
+fn teleport_runs_only_after_shift_confirm_and_never_stashes() {
+    let ready = |h: &mut Harness| {
+        let i = h.at(ASK_AWAY);
+        let v = &mut h.fx.views[i];
+        v.facts.status = "exited".into();
+        v.work_dir = Some("/home/demo/acme-api".into());
+        v.cloud_session_id = Some("session_01AbCdEfGhJkMnPqRsTuVw".into());
+    };
+    let id = fid(ASK_AWAY);
+    // No checkout: the confirm does not open, nothing leaves.
+    let mut h = stage(Scope::AwayAsk);
+    h.feed(&menu_keys(",", "work on it here"));
+    h.press("Down Enter");
+    assert_eq!(confirm(&h), None);
+    h.press("Ctrl+Enter");
+    assert!(outside(&h).is_empty(), "{:?}", h.cmds);
+
+    let mut h = stage(Scope::AwayAsk);
+    ready(&mut h);
+    h.feed(&menu_keys(",", "work on it here"));
+    h.press("Down Enter");
+    assert_eq!(confirm(&h), Some(Confirm::Teleport));
+    assert!(outside(&h).is_empty(), "the name only asks: {:?}", h.cmds);
+    let text = confirm_text(&h).unwrap_or_default();
+    assert!(
+        text.contains("/worktrees/") && text.contains("nothing is stashed or reset"),
+        "{text}"
+    );
+    // Any other key closes it and commits nothing.
+    h.press("x");
+    assert_eq!(confirm(&h), None);
+    assert!(outside(&h).is_empty(), "{:?}", h.cmds);
+    h.feed(&menu_keys(",", "work on it here"));
+    h.press("Down Enter").press("Ctrl+Enter");
+    assert!(committed(&h, &Confirm::Teleport, &id), "{:?}", h.cmds);
 }
 
 // ---------------------------------------------------------------------------------------

@@ -557,6 +557,8 @@ struct BoardRead {
     tools: Vec<crate::ToolLine>,
     resumable: Vec<(SessionId, String)>,
     attach_unavailable: Vec<String>,
+    /// Enterprise C1: Neil's link rows, by session, both ways.
+    links: std::collections::BTreeMap<SessionId, Vec<crate::model::Link>>,
     workflows: Vec<String>,
     subs: Vec<crate::SubLine>,
     schedules: Vec<crate::ScheduleLine>,
@@ -901,6 +903,18 @@ fn read_board(
         resumable,
         tools: (h.tools)(),
         attach_unavailable: h.orch.attach_unavailable_profiles(),
+        links: (h.orch.links_all().into_iter())
+            .map(|(id, v)| {
+                let v = (v.into_iter())
+                    .map(|(other_id, kind, created_at)| crate::model::Link {
+                        other_id,
+                        kind,
+                        created_at,
+                    })
+                    .collect();
+                (id, v)
+            })
+            .collect(),
         workflows: (h.workflows)(),
         subs: (h.subs)(),
         schedules: (h.schedules)(),
@@ -1576,6 +1590,7 @@ fn Main() -> Element {
                         tools: tl,
                         resumable: rs,
                         attach_unavailable: au,
+                        links,
                         workflows: wf,
                         subs: sb,
                         schedules: sc,
@@ -1623,6 +1638,9 @@ fn Main() -> Element {
                     }
                     if ui.peek().attach_unavailable != au {
                         ui.write().attach_unavailable = au;
+                    }
+                    if ui.peek().links != links {
+                        ui.write().links = links;
                     }
                     if ui.peek().workflows != wf {
                         ui.write().workflows = wf;
