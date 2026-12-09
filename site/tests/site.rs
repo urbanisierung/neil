@@ -178,7 +178,11 @@ fn landing_keeps_anchors_install_commands_and_screenshots() {
         !html.contains("data:image/png"),
         "screenshots must be files, not data URIs"
     );
-    for shot in ["302-stage-triage-ask.png", "366-stage-triage-light.png", "307-stage-stray-key-lock.png"] {
+    for shot in [
+        "302-stage-triage-ask.png",
+        "366-stage-triage-light.png",
+        "307-stage-stray-key-lock.png",
+    ] {
         assert!(out().join("screenshots").join(shot).is_file(), "{shot}");
     }
     assert!(out().join("_headers").is_file() && out().join("404.html").is_file());
