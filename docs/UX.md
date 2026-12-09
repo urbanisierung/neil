@@ -261,7 +261,20 @@ diary, settings. Notices, artifacts and allow rules are lenses too; open them by
   is the first row of "Needs you". The PR lens lists "ready to approve" first.
 - The Sessions lens lists what needs you first, then the stale fold, your own groups, then
   one group per repository. Sessions with the same title are one row; `l` opens it. A group
-  folds with `c`. `Space` marks, `Shift+J` and `Shift+K` extend the marks.
+  folds with `c`. `Space` marks, `Shift+J` and `Shift+K` extend the marks. Sessions is one
+  list column beside its peek; a longer list pages.
+- Local sessions Neil did not start (`claude agents --json`) are the last group, "Local, not
+  started by Neil". One that waits for you is in "Needs you" and in its count.
+- `o` on a cloud row opens that session on claude.ai, whether the cloud list works or not.
+  When your organization refuses the cloud list, or claude is too old to list it, one strip
+  under the head says so once, with the time of the last good list ("Cloud rows as of
+  21:26"); those rows are greyed, ask nothing and go after a day. On a local row `o` opens
+  claude.ai.
+- The Workflows lens (`Alt+O`) groups "Scheduled" (scheduled workflows and cloud routines)
+  and "Manual". It opens on the first scheduled row. Schedules read as words ("daily 02:30
+  Berlin", "Mondays 09:00 Berlin"). The "Scheduled" head shows the runs this week, the
+  failures and each next run; for a cloud routine it says "schedule on claude.ai" (Neil
+  never asks claude.ai for it).
 - A lens keeps its selection and filter while Neil runs. A draft in Settings is kept when
   you leave; the Line shows `settings: unsaved`.
 
@@ -272,11 +285,17 @@ acts only on a row chosen with `Up` and `Down` or a click. A command with an out
 opens its dialog or confirm; `Enter` in the find field never runs it.
 
 Commands with no key are found by name: `resume session…`, `run workflow…`, `edit config with
-Claude…`, `profile…`, `notices`, `artifacts`, `allow rules`, `what can I do`, `only what I can
+Claude…`, `work on it here…` (a cloud session that ended with a checkout: claude continues
+it there; uncommitted changes get a worktree under Neil's data dir, nothing is stashed),
+`work on this PR here…`, `scheduled`, `send F1 to the terminal`, `profile…`, `notices`, `artifacts`, `allow rules`, `what can I do`, `only what I can
 answer here`, `setup`, `integrations`, `charts`, `try cloud discovery`, `open the config
 file`, `check the config`, `show Neil's paths`.
 
-**Help.** `?` or `F1` opens help. `.` lists the keys of the object in front of you, with
+**Help.** `F1` opens the quick sheet "How do I…" from anywhere, a terminal too. It lists
+tasks in your words with their key, made from the keymap (a key that does not exist is never
+shown). One row per key: `Alt+Enter` reads "type in it · claude.ai if cloud". A task with no
+key shows `, then`: open the menu and type the task. `Tab` goes to the Keys and What can I do
+tabs; `?` opens help. `.` lists the keys of the object in front of you, with
 words. It never holds an answer key. `Enter` in that list acts only on a row chosen with
 `Up`, `Down` or a click.
 
@@ -356,7 +375,7 @@ terminal only by `Alt+Enter`, by `Alt+T` (new shell tab), by a click in the term
 
 In terminal focus every key goes to the session as an xterm sends it (`crate::termkeys`):
 text in any script, `Enter`, `Shift+Enter` (a new line in Claude Code's prompt), `Backspace`,
-`Tab`, `Shift+Tab`, `Esc`, arrows, `Home` `End`, `PgUp` `PgDn`, `Insert`, `Delete`, `F1`–`F12`,
+`Tab`, `Shift+Tab`, `Esc`, arrows, `Home` `End`, `PgUp` `PgDn`, `Insert`, `Delete`, `F2`–`F12`,
 modifier combinations, `Ctrl+<key>` control codes, `Alt` as an `ESC` prefix (not on macOS,
 where Option types characters). Claude's own dialogs and menus are answered there directly.
 
@@ -370,6 +389,7 @@ Only these chords stay Neil's (stage-spec §12.2):
 | `Ctrl+Shift+N` | not now: put the strip's item off; it stays in the queue |
 | `Ctrl+Shift+C` `Ctrl+Shift+V` | copy, paste (macOS also `Cmd+C`, `Cmd+V`) |
 | `Ctrl+Enter` | held back: not sent to the terminal; the strip says why |
+| `F1` | the quick sheet; `send F1 to the terminal` (by name) sends it to the program |
 | `Ctrl+=` `Ctrl+-` `Ctrl+0` | zoom |
 
 Why `Ctrl+Shift`: a terminal sends the same byte for `Ctrl+Shift+<key>` as for `Ctrl+<key>`,

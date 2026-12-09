@@ -163,3 +163,51 @@ Owns: `ui/stage/wf_lens.rs`, `ui/views/workflows/mod.rs`, `ui/routines.rs`,
   chord before track C binds it.
 - F1 in `TERM`: the terminal scope now keeps eight chords (`stage_registry`, `termkeys` tests
   updated); `HELP_DO` opens the help layer until track A adds the Do tab.
+
+## Phase Z — done
+- Shipped (A–D merged on `stage/ent-plan`, then Z fixes):
+  - A: `F1` quick sheet "How do I…" from anywhere (a terminal too), generated from the keymap
+    (`stage/howto.rs`, golden `tests/golden/howto.txt`). Z: one row per key in a section (a
+    chord with two meanings by context says both: `Alt+Enter` "type in it · claude.ai if
+    cloud"); a by-name row says the task ("run a workflow", "resume a session", "edit my
+    config with Claude") behind the `, then` chip, never the command label.
+  - B: local sessions from `claude agents --json` ("Local, not started by Neil") and the
+    degraded cloud list (refused / old CLI). Z: an outside session that waits is in Needs
+    you and its count; the Sessions list is one column beside its peek (a longer list pages;
+    the third column of 388/389 came from the newspaper flow of §9.1 with the new group
+    making the list long); the refused / old-CLI sentence is a one-line strip under the head
+    with "Cloud rows as of 21:26" once, rows keep their end cell; `o` on any cloud row opens
+    it on claude.ai in every state (on another row, claude.ai).
+  - C: link rows, line 2 "linked to …", `work on it here…` (teleport into the checkout or a
+    worktree under Neil's data dir), `work on this PR here…`. Z: demo times agree (392).
+  - D: Workflows lens groups Scheduled (workflows + cloud routines) and Manual. Z: opens on
+    the first scheduled row; the Scheduled head shows runs this week, failures and each next
+    run ("schedule on claude.ai" for a routine, never fetched with a token); schedules in
+    words by a local formatter (`views/workflows/cron.rs`: "daily 02:30 Berlin", "Mondays
+    09:00 Berlin"; raw only for a shape it cannot read); no inspector column (≤ 2 columns).
+- Size (local rustc 1.97, Linux x86_64): **46,881,672 B** at the Z fixes; Phase 0 46,708,360 B;
+  feature delta **+173,312 B** (< 300 KB). CI measured 48,106,240 B at 227530b against local
+  46,708,360 B, so CI ≈ local + 1.40 MB: estimated CI **≈ 48,279,552 B** ≤ 48,758,784 B
+  (headroom ≈ 479 KB).
+- Bench: `ui/fleet_rows_for` (`--bench ui`, 3 runs each, same machine, `touch`ed so each tree
+  builds its own code): 6be8829 (Phase 0) 2.245 / 2.337 / 2.292 µs at n=20; HEAD + Z 2.255 /
+  2.293 / 2.324 µs (n=200: 19.0–19.2 vs 18.9–19.4 µs). Within ±2 %: the +12 % CI reading at
+  928fd81 (1.73 → 1.94 µs) is runner noise. `--bench budgets`: every budget ok (lens rows
+  @2000 340 µs of 1 ms; lens 1 column + peek 31 µs of 2 ms).
+  Note: worktrees on one `CARGO_TARGET_DIR` share artifact names; without a `touch` of the
+  crate sources cargo can reuse the other tree's rlibs.
+- Shots (demo data, 1440×900): 386 `ent-help-do`, 387 `ent-help-do-terminal`, 388
+  `ent-sessions-local`, 389 `ent-sessions-refused`, 390 `ent-sessions-old-cli`, 391
+  `ent-local-linked`, 392 `ent-teleport-confirm`, 393 `ent-scheduled`, 394
+  `ent-scheduled-failed` (light), 395 `ent-scheduled-summary` (the Scheduled head, new in Z).
+- Known limits:
+  - The refused-list path (`Unavailable::Policy`, "Remote Control disabled" by an org) is
+    built and tested against the shape we expect; it is not verified against a real org
+    that disables it. Same for the old-CLI detection (no answer before `initialize`).
+  - A cloud routine's schedule is not known to Neil: rows and the head say "schedule on
+    claude.ai"; Neil never asks claude.ai for it.
+  - The outside local sessions carry no time, so they are in Needs you's count but not in
+    its "oldest".
+  - `TELEPORT` and `FROM_PR` have no chord (by name only), see Phase 0 deviation.
+  - The cron formatter reads the 5-field shapes workflow files use (daily, weekdays, day
+    lists, hourly, every n min/h, monthly); names (`MON`) and month fields stay raw.

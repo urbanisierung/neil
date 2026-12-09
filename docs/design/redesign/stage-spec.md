@@ -76,7 +76,7 @@ Keyboard owner (the mode word in the Line follows it):
 | Mode word | Keys go to |
 |-----------|-----------|
 | `Triage` · `Focus` · a lens name | the object or list in focus (Normal) |
-| `Terminal` (2 px accent outline) | the PTY, except the seven reserved chords |
+| `Terminal` (2 px accent outline) | the PTY, except the eight reserved chords |
 | `Answer` | the visit |
 | `Input` | a text field |
 | `Find` | the menu's find field |
@@ -650,7 +650,7 @@ session, or one with failed checks, has `f` start a session on its PR…
 - The keyboard goes to a terminal only by `Alt+Enter`, by `Alt+T` (new
   shell tab), by a click in the terminal, or by `Esc` back to a snapshot
   that had it (T4, I11). The app never gives it by itself.
-- In terminal focus Neil keeps seven chords (§12.2). Every other key
+- In terminal focus Neil keeps eight chords (§12.2). Every other key
   goes to the PTY.
 - A terminal that ended: "This terminal ended. The shell exited with
   status 1. What you see is its last screen. It takes no keys." Mode
@@ -1218,7 +1218,7 @@ may be Super on Linux (§13).
 Not Stage keys: `g`, `x`, `z`, `p`, `m` (plain), `Ctrl+F`, `Ctrl+1`–`6`
 (hint only, §9.7).
 
-### 12.2 Terminal focus: seven reserved chords
+### 12.2 Terminal focus: eight reserved chords
 
 | Chord | Action |
 |-------|--------|
@@ -1228,6 +1228,7 @@ Not Stage keys: `g`, `x`, `z`, `p`, `m` (plain), `Ctrl+F`, `Ctrl+1`–`6`
 | `Ctrl+Shift+N` | not now: put the strip's item off. It stays in the queue at its rank and never returns by itself; the strip then names the next arrival |
 | `Ctrl+Shift+C`, `Ctrl+Shift+V` | copy, paste (macOS also `Cmd+C`, `Cmd+V`) |
 | `Ctrl+Enter` (macOS also `Cmd+Enter`) | held back; the strip says why |
+| `F1` | the quick sheet "How do I…" (enterprise track A); `send F1 to the terminal`, by name, sends it to the PTY |
 
 Zoom also stays Neil's. All else goes to the PTY, in every terminal, a
 shell tab included. `Ctrl+Shift+L` and `N` do nothing when the strip
@@ -1498,7 +1499,7 @@ In `tests/stage_registry.rs`. Numbers are stable names.
 5. `Enter` on the stage is bound only to `answer_enter` and `away_open`,
    never both in one object scope; both are gated by T3.
 6. No field scope whose action is `outside-effect` binds plain `Enter`.
-7. The terminal scope reserves exactly seven chords and zoom (macOS:
+7. The terminal scope reserves exactly eight chords (F1 added by the enterprise plan) and zoom (macOS:
    plus `Cmd+C`, `Cmd+V`, `Cmd+Enter`); `Ctrl+Enter` has no action.
 8. No action whose `needs` is `stream` or `send` is offered for an
    object with `stream: none`.
@@ -1678,7 +1679,7 @@ real reducer: fixture and key stream in, backend commands and mode out.
 | I21 | In terminal focus `Ctrl+Enter` never reaches the PTY, in any tab. | `ctrl_enter_in_terminal_focus_never_reaches_the_pty` |
 | I22 | An age text is at most 10 s behind under one minute, and no age is computed per frame. | `age_text_is_at_most_10s_behind_and_never_per_frame` |
 | I23 | The renderer shell handles no key by itself. | `renderer_shell_handles_no_key` (gui test) |
-| — | Registry tests 1–15 (§14.3) | `terminal_scope_reserves_exactly_seven_chords`, `no_chord_uses_ctrl_alt`, `alt_chords_use_stable_letters`, `digit_chords_match_the_physical_key`, `no_text_key_gives_terminal_focus`, `no_housekeeping_action_on_a_text_key`, `alt_chords_live_in_the_find_field_only`, `chips_resolve_to_enabled_commands`, `marks_turn_shift_arrows_into_extend`, `only_movement_editing_and_zoom_repeat` |
+| — | Registry tests 1–15 (§14.3) | `terminal_scope_reserves_exactly_eight_chords`, `no_chord_uses_ctrl_alt`, `alt_chords_use_stable_letters`, `digit_chords_match_the_physical_key`, `no_text_key_gives_terminal_focus`, `no_housekeeping_action_on_a_text_key`, `alt_chords_live_in_the_find_field_only`, `chips_resolve_to_enabled_commands`, `marks_turn_shift_arrows_into_extend`, `only_movement_editing_and_zoom_repeat` |
 
 Also fixed: key repeat (F5) is tested by registry test 15; a bulk act is
 one undo entry (`bulk_act_is_one_undo_entry`); the handled list holds no
