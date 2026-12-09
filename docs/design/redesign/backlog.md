@@ -89,6 +89,6 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B29. First-run card shows on the first start after any earlier start (a prefs file), not only after a classic one.
 
 ## improve r1b leftovers
-- B30 (done except the muted chip: no stage key reaches the mute toggle; shots 374, 376-378). Demo seeds + shots for the new surfaces: unknown-screen card, `notifications: muted` chip, Neil storage/untested-version items, Allow rules lens, "while you were away" digest.
+- B30 (done r2 · shots 374-378; the mute toggle got a Stage name, "mute notifications", for 375). Demo seeds + shots for the new surfaces: unknown-screen card, `notifications: muted` chip, Neil storage/untested-version items, Allow rules lens, "while you were away" digest.
 - B31. storage.degraded arrives only via the bus (a lag can miss it); no event-log read-back for untested_version; runtime per-repo mutes not shown.
 - B32. ui.reduce_motion defaults to true and the OS preference is not followed (Blitz has no @media for it).

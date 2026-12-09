@@ -1134,10 +1134,16 @@ stop
 # 374-378 (backlog B30): the surfaces of improve r1b. NEIL_DEMO_QUEUE=unknown: a session whose screen Neil cannot
 # read. NEIL_DEMO_TOLD=1: storage.degraded and detect.untested_version arrive on the bus 2 s apart after start.
 # NEIL_DEMO_ALLOW=1: yes answers behind a suggested allow rule. NEIL_DEMO_MISSED=3: three notifications shown
-# while the window was away. The `notifications: muted` chip (375) is not scripted: no stage key reaches the toggle.
+# while the window was away. 375: "mute notifications" by name in the menu; the Line has `notifications: muted`.
 NEIL_DEMO_QUEUE=unknown NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
 park
 shot 374-stage-unknown-screen     # an ask Neil could not read: its own words, no question text, no answer keys
+stop
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+park
+key ctrl+shift+space; sleep 1.0; typ "mute notif"; key Down; key Return; sleep 1.0
+park
+shot 375-stage-notifications-muted # the Line chip `notifications: muted` (until restart)
 stop
 NEIL_DEMO_TOLD=1 NEIL_DEMO_QUEUE=clear NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 8.0
 park

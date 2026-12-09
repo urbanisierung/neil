@@ -180,6 +180,7 @@ const ROUTES: &[Route] = &[
     S("InspScroll(3)", Hosted, "", K("]")),
     S("InspScroll(-3)", Hosted, "]", K("[")),
     S("notifications", Home, "", M("notices")),
+    S("notify_mute", Home, "", M("mute notifications")),
     S("updates", Home, "", K("alt+f")),                            // updates are in the feed
     S("artifacts", Home, "", M("artifacts")),
     W("copy_match", Hosted, &act::COPY),
@@ -452,10 +453,6 @@ const GAPS: &[(&str, &str)] = &[
     (
         "perf_overlay",
         "The performance overlay is drawn by the classic window only.",
-    ),
-    (
-        "notify_mute",
-        "Muting desktop notifications has no key or name in Stage; `Alt+M` style mutes are per session.",
     ),
     (
         "open_charts",
@@ -1016,7 +1013,7 @@ fn no_action_is_classic_only_without_a_listed_reason() {
 }
 
 /// The number of listed gaps at the end of PLAN task 16.1.
-const MAX_GAPS: usize = 67;
+const MAX_GAPS: usize = 66;
 
 /// Plumbing is no command: nothing binds it, it has no config name and the palette does not
 /// offer it.

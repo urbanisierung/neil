@@ -670,6 +670,9 @@ pub mod act {
     );
     /// The Allow rules lens (improve PLAN 12.4): by name only.
     pub const ALLOW_RULES: A = a("allow_rules", "allow rules", V::GoLens, Harmless);
+    /// Desktop notifications off until restart (the classic `notify_mute`): by name only;
+    /// the Line has `notifications: muted` while it is on (§5). Again: on.
+    pub const NOTIFY_MUTE: A = a("notify_mute", "mute notifications", V::FiltersOff, Harmless);
 
     // the Allow rules lens: the two keys that write the user config, each through a
     // confirm that names the rule (§9.5, §10)
@@ -680,7 +683,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 8] = [
+pub const BY_NAME: [&StageAction; 9] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -689,6 +692,7 @@ pub const BY_NAME: [&StageAction; 8] = [
     &act::WHAT_CAN_I_DO,
     &act::ANSWER_HERE_ONLY,
     &act::ALLOW_RULES,
+    &act::NOTIFY_MUTE,
 ];
 
 // --- The chord table ---

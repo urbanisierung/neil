@@ -233,6 +233,7 @@ fn typing_narrows_the_list() {
         "artifacts",
         "what can I do",
         "only what I can answer here",
+        "mute notifications",
     ] {
         assert!(all.iter().any(|r| r.label == name), "{name}");
     }
@@ -523,6 +524,26 @@ fn results_are_not_recomputed_on_tick() {
     assert_eq!(h.menu().searches, 5);
     assert_eq!(h.found(), "tas");
     assert!(h.cmds.is_empty());
+}
+
+/// "mute notifications" (the classic `notify_mute`): desktop notifications off until
+/// restart, the Line says so; again turns them on.
+#[test]
+fn mute_notifications_by_name_toggles_and_the_line_says_so() {
+    let mut h = H::on_ask();
+    assert!(!h.fx.state.notify_muted);
+    h.press(",").text("mute notif").press("down enter");
+    assert!(h.fx.state.notify_muted);
+    let line = neil_ui::stage::line::line_of(&h.fx.state);
+    assert!(
+        line.chips
+            .iter()
+            .any(|c| c.text == neil_ui::stage::line::NOTIFY_MUTED),
+        "{:?}",
+        line.chips
+    );
+    h.press(",").text("mute notif").press("down enter");
+    assert!(!h.fx.state.notify_muted);
 }
 
 /// "only what I can answer here" is the `here` filter of the queue; the app ranks again.

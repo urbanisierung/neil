@@ -579,6 +579,16 @@ fn run(
         open_profile(st);
     } else if is(&act::WHAT_CAN_I_DO) {
         st.stage_vm.layer = Some(Layer::Help);
+    } else if is(&act::NOTIFY_MUTE) {
+        // The classic `notify_mute`: until restart; the Line shows the chip while on.
+        let m = !st.notify_muted;
+        neil_core::notify_rt::set_muted(m);
+        st.notify_muted = m;
+        st.toast = Some(crate::Toast::ok(if m {
+            "Desktop notifications muted until restart ([notify] in the config sets it for good)"
+        } else {
+            "Desktop notifications on"
+        }));
     } else if is(&act::ANSWER_HERE_ONLY) {
         // The `here` filter of the queue (§3): the app reads the board and ranks again.
         st.stage.here_only = !st.stage.here_only;
