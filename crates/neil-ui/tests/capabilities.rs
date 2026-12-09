@@ -227,7 +227,7 @@ fn help_overlay_has_both_tabs_and_the_capabilities_tab_lists_every_row() {
     assert_eq!(
         three,
         [
-            ("How do I", true),
+            ("How do I…", true),
             ("Keys", false),
             ("What can I do", false)
         ]

@@ -58,7 +58,7 @@ pub fn stage_tabs(active: HelpTab) -> Vec<TabView> {
     v.insert(
         0,
         TabView {
-            label: "How do I",
+            label: "How do I…",
             active: active == HelpTab::Do,
             action: Action::OpenHelp,
         },

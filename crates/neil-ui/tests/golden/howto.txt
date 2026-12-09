@@ -17,7 +17,7 @@ Ctrl+T | switch the theme
 Ctrl+= | make the text bigger
 ## Sessions
 Ctrl+K | start a session
-, then resume session… | resume a session
+, then | resume session…
 Enter | open the chosen row
 Space | mark rows
 / | filter the rows
@@ -28,11 +28,11 @@ Shift+Down | snooze a row
 w | see why Neil shows it
 Ctrl+Z | take back my last act
 ## Work locally
-Alt+Enter | type in a session's terminal
+Alt+Enter | type in a listed session
 f | start a session on a pull request
 Alt+T | open a shell in the checkout
-Alt+Enter | open the session on claude.ai
-, then open claude.ai | open claude.ai
+Alt+Enter | open a watched session on claude.ai
+, then | open claude.ai
 ## Pull requests
 d | read the diff
 Shift+A | approve
@@ -42,17 +42,16 @@ Ctrl+Shift+A | approve all marked
 Shift+F | change which pull requests show
 / | search inside the diff
 ## Routines & workflows
-, then run workflow… | run a workflow
-, then allow rules | see allow rules
+, then | run workflow…
+, then | allow rules
 [ | look back a period
-, then edit config with Claude… | edit my config with Claude
+, then | edit config with Claude…
 ## Terminal
 Ctrl+Shift+T | leave the terminal
 F1 | open this sheet
-, then send F1 to the terminal | send F1 to the program
+, then | send F1 to the terminal
 Ctrl+Shift+C | copy
 Ctrl+Shift+V | paste
-Ctrl+= | zoom in
 ## Text fields
 Ctrl+Enter | send what I wrote
 Enter | start a new line

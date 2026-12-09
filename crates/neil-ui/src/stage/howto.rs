@@ -86,12 +86,7 @@ pub const HOWTO: &[HowTo] = &[
     r(SESS, "snooze a row", SESSIONS, &act::SNOOZE),
     r(SESS, "see why Neil shows it", HOSTED, &act::WHY),
     r(SESS, "take back my last act", NORMAL, &act::UNDO),
-    r(
-        LOCAL,
-        "type in a session's terminal",
-        SESSIONS,
-        &act::GO_TYPE,
-    ),
+    r(LOCAL, "type in a listed session", SESSIONS, &act::GO_TYPE),
     // Rows for TELEPORT, FROM_PR and SCHEDULED return when their tracks un-hide those commands.
     r(
         LOCAL,
@@ -107,7 +102,7 @@ pub const HOWTO: &[HowTo] = &[
     ),
     r(
         LOCAL,
-        "open the session on claude.ai",
+        "open a watched session on claude.ai",
         WATCHED,
         &act::OPEN_CLAUDE,
     ),
@@ -153,7 +148,6 @@ pub const HOWTO: &[HowTo] = &[
     ),
     r(TERM, "copy", Scope::Terminal, &act::COPY),
     r(TERM, "paste", Scope::Terminal, &act::PASTE),
-    r(TERM, "zoom in", Scope::Terminal, &act::ZOOM_IN),
     r(TEXT, "send what I wrote", FIELD, &act::FIELD_SEND),
     r(TEXT, "start a new line", FIELD, &act::FIELD_NEWLINE),
     r(TEXT, "undo in the field", FIELD, &act::FIELD_UNDO),
@@ -162,6 +156,22 @@ pub const HOWTO: &[HowTo] = &[
 ];
 
 impl HowTo {
+    /// The row as drawn: a chord row says the task; a by-name row is the chip ", then" and
+    /// the command's own label as plain text (a long label no longer sits in the chip).
+    pub fn hint(&self) -> Option<Hint> {
+        let keys = self.keys()?;
+        Some(match keys.strip_prefix(", then ") {
+            Some(label) => Hint {
+                keys: ", then".into(),
+                label: label.into(),
+            },
+            None => Hint {
+                keys,
+                label: self.task.into(),
+            },
+        })
+    }
+
     /// The key as the screen writes it: the scope's first chord for the action, else
     /// ", then <label>" for a command found by name, else `None` (the row is dropped).
     pub fn keys(&self) -> Option<String> {
@@ -180,11 +190,7 @@ impl HowTo {
 pub fn sections() -> Vec<HelpSection> {
     let mut out: Vec<HelpSection> = vec![];
     for h in HOWTO {
-        let Some(keys) = h.keys() else { continue };
-        let hint = Hint {
-            keys,
-            label: h.task.into(),
-        };
+        let Some(hint) = h.hint() else { continue };
         match out.last_mut() {
             Some(s) if s.title == h.group => s.hints.push(hint),
             _ => out.push(HelpSection {
