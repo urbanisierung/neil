@@ -9,6 +9,8 @@ mod cloud_host;
 mod direct_api;
 mod fake;
 mod fleet;
+#[cfg(unix)]
+pub mod holder;
 mod local_claude;
 mod local_opencode;
 mod pty;
@@ -17,6 +19,9 @@ mod shell_hooks;
 mod tree;
 
 pub use backend::*;
+
+/// Default time a kept session's holder lives with no Neil attached.
+pub const HOLDER_TTL: std::time::Duration = std::time::Duration::from_secs(12 * 3600);
 pub use claude_hooks::{
     HookLayer, hook_settings, layered_settings, prepare_hooks_dir, remove_hook_settings,
     settings_path,

@@ -136,6 +136,11 @@ cfg!(
         /// toggles it at any time.
         #[serde(default)]
         pub perf_overlay: bool,
+        /// Keep local sessions running when Neil closes, restarts or updates (unix): each
+        /// runs under a small holder process and Neil attaches again at the next start.
+        /// Off: a session's process ends with Neil and is resumed. User config only.
+        #[serde(default)]
+        pub keep_sessions: bool,
         /// Browser for the links Neil opens (argv list; `{url}` is replaced, else the URL
         /// is appended). Unset: the OS default. A profile's own `browser` wins. User
         /// config only.
@@ -154,6 +159,7 @@ impl Default for Global {
             default_environment: None,
             default_profile: String::new(),
             perf_overlay: false,
+            keep_sessions: false,
             browser: None,
         }
     }

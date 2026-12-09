@@ -169,8 +169,14 @@ pub(crate) fn spawn_local(
         cmd.env(k, v.as_str());
     }
     cmd.cwd(&cwd);
-    host.spawn_command_paste(&spec.session_id, cmd, spec.size, paste)
-        .map_err(unhook)
+    host.spawn_command_keep(
+        &spec.session_id,
+        cmd,
+        spec.size,
+        paste,
+        spec.extra.keep.as_ref(),
+    )
+    .map_err(unhook)
 }
 
 /// [`spawn_local`] off the async thread: it stats the working directory, walks `PATH` for
@@ -189,10 +195,38 @@ pub(crate) async fn spawn_local_blocking(
         .map_err(|e| BackendError::Spawn(format!("could not start the session: {e}")))?
 }
 
+/// [`PtyHost::attach`] off the async thread (it waits for the holder, bounded).
+pub(crate) async fn reattach_blocking(
+    host: &PtyHost,
+    id: &SessionId,
+    keep: &HolderLayer,
+) -> Result<SpawnedSession, BackendError> {
+    #[cfg(unix)]
+    {
+        let (host, id, dir) = (host.clone(), id.clone(), keep.dir.clone());
+        tokio::task::spawn_blocking(move || host.attach(&id, &dir))
+            .await
+            .map_err(|e| BackendError::Io(format!("could not attach: {e}")))?
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (host, id, keep);
+        Err(BackendError::NotSupported("kept sessions"))
+    }
+}
+
 #[async_trait]
 impl SessionBackend for LocalClaudeBackend {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
         spawn_local_blocking(&self.host, spec, PromptArg::First, Self::command_with_env).await
+    }
+    async fn reattach(
+        &self,
+        id: &SessionId,
+        _: neil_core::Agent,
+        keep: &HolderLayer,
+    ) -> Result<SpawnedSession, BackendError> {
+        reattach_blocking(&self.host, id, keep).await
     }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
         self.host.write(id, bytes)

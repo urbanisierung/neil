@@ -42,15 +42,74 @@ pub fn cloud_hook() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// `neil sessions holders [--stop]` (improve PLAN 10.4). The key of a holder is never shown.
+#[cfg(unix)]
+fn holders(dir: &std::path::Path, stop: bool, json: bool) -> Result<ExitCode> {
+    use neil_backend::holder;
+    if stop {
+        let (n, left) = holder::stop_all(dir, Duration::from_secs(10));
+        println!("stopped {n} kept session(s)");
+        for id in &left {
+            eprintln!("still running: {id}");
+        }
+        return Ok(if left.is_empty() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::from(1)
+        });
+    }
+    let hs = holder::status(dir);
+    let state = |h: &holder::HolderInfo| if h.attached { "attached" } else { "waiting" };
+    if json {
+        let v: Vec<_> = hs
+            .iter()
+            .map(|h| {
+                serde_json::json!({
+                    "id": h.id.as_str(), "pid": h.pid, "state": state(h),
+                    "same_version": h.version == holder::VERSION,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&v)?);
+    } else if hs.is_empty() {
+        println!("no kept sessions");
+    } else {
+        for h in &hs {
+            let skew = if h.version == holder::VERSION {
+                ""
+            } else {
+                "  (started by another Neil version: stop it, then resume the session)"
+            };
+            println!("{}  pid {}  {}{skew}", h.id, h.pid, state(h));
+        }
+        println!("stop them all with: neil sessions holders --stop");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(not(unix))]
+fn holders(_: &std::path::Path, _: bool, _: bool) -> Result<ExitCode> {
+    println!("no kept sessions (global.keep_sessions works on macOS and Linux)");
+    Ok(ExitCode::SUCCESS)
+}
+
 pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
     if let SessionsCmd::CloudHook { .. } = cmd {
         return Ok(cloud_hook()); // no data folder needed
+    }
+    if let SessionsCmd::Holders { stop, json } = cmd {
+        // Only the holders dir is read: no lock, no database change.
+        let dir = neil_backend::HolderLayer::dir_in(&wire::data_dir(&w.cfg));
+        return tokio::task::spawn_blocking(move || holders(&dir, stop, json)).await?;
     }
     // With no Neil running this process owns the data folder, so unfinished rows are stale:
     // classify them first. With Neil running, rows are read as stored (the app did it).
     let dir = wire::data_dir(&w.cfg);
     let mut lock = lock_data_dir(&dir).ok();
     let owner = lock.is_some();
+    // A kept session whose holder still runs is not "left behind": this command hosts
+    // nothing, so it is left for the next window (never marked lost here).
+    w.orchestrator.enable_keep(&dir, None);
     if owner {
         w.orchestrator.recover().await?;
     }
@@ -80,6 +139,7 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         SessionsCmd::CloudHook { .. } => Ok(cloud_hook()),
+        SessionsCmd::Holders { .. } => unreachable!("handled above"),
         SessionsCmd::Resume { id, all } => {
             if !owner {
                 return Err(anyhow!(

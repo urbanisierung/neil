@@ -150,6 +150,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 
 `global.browser` and `profiles.<p>.browser` choose the browser for links Neil opens: a command list (`{url}` placeholder, else the link is added last), no shell, user config only. Recipes: [PROFILES.md](PROFILES.md#browser-per-profile).
 
+`global.keep_sessions` (default `false`, user config only, macOS and Linux): each local session runs under a small holder process, so closing, restarting or updating Neil does not end it; the next start attaches again. `neil sessions holders` lists them, `--stop` ends them. Details and limits: [LOCAL.md](LOCAL.md#keep-sessions-across-a-restart).
+
 <!-- config-docs:begin -->
 | Key | Explanation | Default |
 |---|---|---|
@@ -160,6 +162,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `global.max_concurrent_sessions` | How many sessions run at once; more wait in line. | `4` |
 | `global.default_environment` | The environment a new session uses when you name none. | `default` |
 | `global.perf_overlay` | Start with the performance overlay on; the key ctrl+shift+d toggles it. | `false` |
+| `global.keep_sessions` | Keep local sessions running while Neil is closed or updated (macOS, Linux). | `false` |
 | `global.default_profile` | The Claude login used when you name none; needed with several profiles. | the only profile |
 | `global.browser` | Browser command for links Neil opens; `{url}` marks where the link goes. | the system default browser |
 | `profiles.<p>.label` | Name shown for this login in the window. | the profile name |

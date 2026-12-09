@@ -73,6 +73,14 @@ impl SessionBackend for LocalOpencodeBackend {
         )
         .await
     }
+    async fn reattach(
+        &self,
+        id: &SessionId,
+        _: neil_core::Agent,
+        keep: &HolderLayer,
+    ) -> Result<SpawnedSession, BackendError> {
+        crate::local_claude::reattach_blocking(&self.host, id, keep).await
+    }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
         self.host.write(id, bytes)
     }

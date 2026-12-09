@@ -46,6 +46,27 @@ pub struct LaunchExtras {
     pub env: Vec<(String, zeroize::Zeroizing<String>)>,
     /// Hook layer of a local `claude` (wake hints; see [`crate::HookLayer`]).
     pub hooks: Option<crate::HookLayer>,
+    /// Keep the session's process across a restart of Neil (`global.keep_sessions`; unix,
+    /// local sessions): it runs under a holder process (see `crate::holder`).
+    pub keep: Option<HolderLayer>,
+}
+
+/// Where a kept session's holder lives. Set by the orchestrator; `None` = no holder.
+#[derive(Clone, Debug)]
+pub struct HolderLayer {
+    /// The holders dir (`<data_dir>/holders`, made 0700): one socket and one key per session.
+    pub dir: PathBuf,
+    /// The program that becomes the holder (`<exe> pty-holder`).
+    pub exe: PathBuf,
+    /// A holder nobody is attached to for this long stops its session and exits.
+    pub ttl: std::time::Duration,
+}
+
+impl HolderLayer {
+    /// The holders dir of a data dir.
+    pub fn dir_in(data_dir: &std::path::Path) -> PathBuf {
+        data_dir.join("holders")
+    }
 }
 
 impl std::fmt::Debug for LaunchExtras {
@@ -57,6 +78,7 @@ impl std::fmt::Debug for LaunchExtras {
                 &self.env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
             )
             .field("hooks", &self.hooks.is_some())
+            .field("keep", &self.keep.is_some())
             .finish()
     }
 }
@@ -89,6 +111,16 @@ pub enum BackendError {
 #[async_trait]
 pub trait SessionBackend: Send + Sync {
     async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError>;
+    /// Attaches again to a local session an earlier Neil kept under a holder
+    /// ([`LaunchExtras::keep`]). Backends without holders refuse.
+    async fn reattach(
+        &self,
+        _id: &SessionId,
+        _agent: neil_core::Agent,
+        _keep: &HolderLayer,
+    ) -> Result<SpawnedSession, BackendError> {
+        Err(BackendError::NotSupported("kept sessions"))
+    }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError>;
     async fn resize(&self, id: &SessionId, rows: u16, cols: u16) -> Result<(), BackendError>;
     async fn terminate(&self, id: &SessionId) -> Result<(), BackendError>;

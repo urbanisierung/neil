@@ -139,7 +139,7 @@ pub fn prepare_hooks_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {

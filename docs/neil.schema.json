@@ -311,6 +311,13 @@
           "x-neil-default": "the only profile",
           "x-neil-tier": "later"
         },
+        "keep_sessions": {
+          "default": false,
+          "description": "Keep local sessions running while Neil is closed or updated (macOS, Linux).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
         "layout": {
           "$ref": "#/$defs/UiLayout",
           "default": "classic",
@@ -3136,6 +3143,7 @@
         "claude_bin": "claude",
         "data_dir": "~/.local/share/neil",
         "default_profile": "",
+        "keep_sessions": false,
         "layout": "classic",
         "max_concurrent_sessions": 4,
         "opencode_bin": "opencode",

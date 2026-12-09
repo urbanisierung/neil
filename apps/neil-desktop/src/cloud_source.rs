@@ -38,6 +38,8 @@ const IDLE_EVERY: u64 = 10;
 /// Back-off after a failed read: first wait, doubling up to the cap.
 const FIRST_WAIT: i64 = 60;
 const MAX_WAIT: i64 = 30 * 60;
+/// The longest wait a `Retry-After` / rate-limit reset can ask for.
+const RETRY_AFTER_MAX: i64 = 60 * 60;
 /// A repository that answered 404 is left alone this long.
 const MISSING_WAIT: i64 = 3600;
 const TITLE_MAX: usize = 160;
@@ -96,6 +98,11 @@ struct St {
     owners: HashMap<String, OwnerSt>,
     /// Last enumeration failure per owner (logged once per change).
     scope_errors: HashMap<String, String>,
+    /// Last read failure per repository skipped in a poll (logged once per change).
+    repo_errors: HashMap<String, String>,
+    /// Seconds GitHub asked to wait (`Retry-After`, or the rate limit's reset) on the last
+    /// 403/429; taken by the next [`CloudDiscoverySource::failed`].
+    retry_after: Option<i64>,
 }
 
 #[derive(Default)]
@@ -236,7 +243,21 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                     |h| format!("HTTP 403, x-github-sso: {h}"),
                 )))
             }
-            403 | 429 => Err(Fail::Backoff(format!("HTTP {} (rate limit?)", r.status))),
+            403 | 429 => {
+                // The wait GitHub asks for: `Retry-After` (secondary limit), else the reset
+                // time of an exhausted primary limit.
+                let num = |h: &str| cd::http_header(&o.stdout, h)?.parse::<i64>().ok();
+                let wait = num("retry-after").or_else(|| {
+                    (num("x-ratelimit-remaining") == Some(0))
+                        .then(|| num("x-ratelimit-reset"))
+                        .flatten()
+                        .map(|at| at - (self.now)())
+                });
+                if let Some(w) = wait {
+                    self.st().retry_after = Some(w.clamp(1, RETRY_AFTER_MAX));
+                }
+                Err(Fail::Backoff(format!("HTTP {} (rate limit?)", r.status)))
+            }
             401 => Err(Fail::Backoff(
                 "gh is not authenticated: run `gh auth login`".into(),
             )),
@@ -1198,12 +1219,38 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         }
     }
 
-    /// Back off after a failed read.
+    /// One read of one repository failed. `None`: skip it this poll and go on (its error is
+    /// kept and logged once per change). `Some`: stop and back off, because GitHub named a
+    /// wait (rate limit) or the read before it failed too (`gh` or the network is down).
+    fn skip_or_fail(
+        &self,
+        repo: &str,
+        why: String,
+        streak: &mut u32,
+        now: i64,
+    ) -> Option<SourceError> {
+        *streak += 1;
+        if *streak > 1 || self.st().retry_after.is_some() {
+            return Some(self.failed(why, now));
+        }
+        if self.st().repo_errors.get(repo) != Some(&why) {
+            tracing::warn!(
+                "cloud discovery: {repo}: {why}; skipped, the other repositories are read"
+            );
+            self.st().repo_errors.insert(repo.into(), why);
+        }
+        None
+    }
+
+    /// Back off after a failed read: as long as GitHub asked for, else doubling.
     fn failed(&self, why: String, now: i64) -> SourceError {
         let mut st = self.st();
-        let wait = st
-            .backoff
-            .map_or(FIRST_WAIT, |(_, w)| (w * 2).clamp(FIRST_WAIT, MAX_WAIT));
+        let wait = match st.retry_after.take() {
+            Some(w) => w,
+            None => st
+                .backoff
+                .map_or(FIRST_WAIT, |(_, w)| (w * 2).clamp(FIRST_WAIT, MAX_WAIT)),
+        };
         st.backoff = Some((now + wait, wait));
         SourceError::Failed(format!("cloud discovery: {why}; retry in {wait} s"))
     }
@@ -1259,17 +1306,27 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
             }
         }
         let mut gone_all: Vec<(String, Vec<SessionSummary>)> = vec![];
+        // One repository failing is skipped (improve 8.3); see `skip_or_fail`.
+        let mut streak = 0;
         for (lc, name) in watch {
             if let Some(l) = login.as_ref()
                 && let Err(Fail::Backoff(why)) = self.refresh_activity(&lc, &name, l, now).await
             {
-                return Err(self.failed(why, now));
+                match self.skip_or_fail(&lc, why, &mut streak, now) {
+                    Some(e) => return Err(e),
+                    None => continue,
+                }
             }
             match self.refresh_refs(&lc, &name, now).await {
                 Ok(gone) => gone_all.extend(gone),
                 Err(Fail::Missing | Fail::Denied(_)) => {}
-                Err(Fail::Backoff(why)) => return Err(self.failed(why, now)),
+                Err(Fail::Backoff(why)) => match self.skip_or_fail(&lc, why, &mut streak, now) {
+                    Some(e) => return Err(e),
+                    None => continue,
+                },
             }
+            streak = 0;
+            self.st().repo_errors.remove(&lc);
             let leftovers: Vec<String> = self
                 .st()
                 .repos
@@ -1287,9 +1344,15 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
             }
         }
         // Step 3: commits of the branches whose tip moved (capped per tick).
+        let mut streak = 0;
         for (lc, name, branch, sha) in self.pending_reads() {
-            if let Err(Fail::Backoff(why)) = self.read_commits(&lc, &name, &branch, &sha).await {
-                return Err(self.failed(why, now));
+            match self.read_commits(&lc, &name, &branch, &sha).await {
+                Err(Fail::Backoff(why)) => {
+                    if let Some(e) = self.skip_or_fail(&lc, why, &mut streak, now) {
+                        return Err(e);
+                    }
+                }
+                _ => streak = 0,
             }
         }
         if self.status_ref
@@ -2010,6 +2073,86 @@ mod tests {
         s.poll().await.unwrap();
         assert_eq!(rows(&db).len(), 1);
         assert!(f.keys().iter().all(|k| !k.starts_with("users/")));
+    }
+
+    const BAD_REFS: &str = "repos/acme/bad/git/matching-refs/heads/claude";
+    const E500: &str = "HTTP/2.0 500 Internal Server Error\r\n\r\n{}";
+
+    /// Improve 8.3: one repository that cannot be read is skipped, the others are read.
+    #[tokio::test]
+    async fn one_failing_repo_does_not_abort_the_poll() {
+        let (f, db, clock) = setup();
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(BAD_REFS, E500)
+            .on(BAD_REFS, &refs(&[]))
+            .on(ACT, &pushed_by("octo", "claude/x"))
+            .on(REFS, &refs(&[("claude/x", "s1")]))
+            .on(X, &commits(&[commit("a", Some(A), NOW - 60)]));
+        let mut s = src(&f, &db, &clock);
+        s.repos = vec!["acme/bad".into(), "acme/api".into()];
+        s.scan_account = false;
+        let evs = s.poll().await.expect("the poll goes on");
+        assert!(kinds(&evs).contains(&"session.discovered"));
+        assert_eq!(rows(&db).len(), 1);
+        assert!(s.st().backoff.is_none());
+        assert!(s.st().repo_errors["acme/bad"].contains("HTTP 500"));
+        // it is tried again on the next poll, and forgotten once it answers
+        s.poll().await.unwrap();
+        assert!(s.st().repo_errors.is_empty());
+    }
+
+    /// Two repositories in a row failing is not one bad repository: back off.
+    #[tokio::test]
+    async fn every_repo_failing_backs_off() {
+        let (f, db, clock) = setup();
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(BAD_REFS, E500)
+            .on(REFS, E500);
+        let mut s = src(&f, &db, &clock);
+        s.repos = vec!["acme/bad".into(), "acme/api".into()];
+        s.scan_account = false;
+        let e = s.poll().await.unwrap_err().to_string();
+        assert!(e.contains("HTTP 500") && e.contains("retry in 60 s"), "{e}");
+    }
+
+    /// Improve 8.3: the wait GitHub asks for is the wait.
+    #[tokio::test]
+    async fn retry_after_is_honoured() {
+        let (f, db, clock) = setup();
+        f.on(USER, &ok(r#"{"login":"octo"}"#))
+            .on(
+                BAD_REFS,
+                "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 900\r\n\r\n{}",
+            )
+            // the primary limit: remaining 0 and a reset time
+            .on(
+                BAD_REFS,
+                &format!(
+                    "HTTP/2.0 403 Forbidden\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: {}\r\n\r\n{{}}",
+                    NOW + 900 + 1200
+                ),
+            )
+            // an absurd value is capped
+            .on(
+                BAD_REFS,
+                "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 999999\r\n\r\n{}",
+            );
+        let mut s = src(&f, &db, &clock);
+        s.repos = vec!["acme/bad".into(), "acme/api".into()];
+        s.scan_account = false;
+        let e = s.poll().await.unwrap_err().to_string();
+        assert!(e.contains("retry in 900 s"), "{e}");
+        assert_eq!(f.count(REFS), 0, "a rate limit stops the poll at once");
+        let calls = f.keys().len();
+        clock.store(NOW + 899, Ordering::SeqCst);
+        assert!(s.poll().await.unwrap().is_empty());
+        assert_eq!(f.keys().len(), calls, "no call before the time is up");
+        clock.store(NOW + 900, Ordering::SeqCst);
+        let e = s.poll().await.unwrap_err().to_string();
+        assert!(e.contains("retry in 1200 s"), "{e}");
+        clock.store(NOW + 2100, Ordering::SeqCst);
+        let e = s.poll().await.unwrap_err().to_string();
+        assert!(e.contains("retry in 3600 s"), "{e}");
     }
 
     /// A push of `branch` by `login` in a `repos/<r>/activity` reply.

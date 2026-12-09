@@ -271,3 +271,78 @@ async fn a_hung_notifier_does_not_hold_back_the_next_ask() {
         let _ = o.terminate(&id).await;
     }
 }
+
+/// Improve PLAN 10.2/10.3: sockets of kept sessions whose holder is dead, or alive and
+/// silent, cost start-up recovery a bounded wait and the tick nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn dead_holder_sockets_never_stall_the_tick() {
+    use neil_backend::{HolderLayer, holder};
+    use neil_storage::{SessionRow, SessionStatus};
+    let d = tempfile::tempdir().unwrap();
+    let dir = HolderLayer::dir_in(d.path());
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = Db::open_in_memory().unwrap();
+    let o = orch_db(cfg_bin("claude"), vec![], db.clone());
+    let left = |silent: bool| {
+        let id = SessionId::new();
+        db.insert_session(&SessionRow {
+            id: id.clone(),
+            parent_id: None,
+            env_id: "default".into(),
+            repo: None,
+            title: "demo".into(),
+            status: SessionStatus::Running,
+            state: "unknown".into(),
+            light: neil_core::Light::Unknown,
+            pid: Some(1),
+            cloud_session_id: None,
+            prompt_sha: "x".into(),
+            created_at: 1,
+            updated_at: 1,
+            archived_at: None,
+            profile: "default".into(),
+            location: "local".into(),
+            work_dir: Some(d.path().to_string_lossy().into_owned()),
+            agent: "claude".into(),
+        })
+        .unwrap();
+        std::fs::write(
+            holder::key_path(&dir, &id),
+            "0123456789abcdef0123456789abcdef",
+        )
+        .unwrap();
+        let l = std::os::unix::net::UnixListener::bind(holder::sock_path(&dir, &id)).unwrap();
+        // Dead: the file stays, nobody listens. Silent: it listens and never answers.
+        (id, silent.then_some(l))
+    };
+    let dead: Vec<_> = (0..4).map(|_| left(false).0).collect();
+    let (silent, _listening) = left(true);
+    o.enable_keep(d.path(), Some("/opt/demo/neil".into()));
+
+    let t = Instant::now();
+    let rec = {
+        let o = o.clone();
+        tokio::spawn(async move { o.recover().await })
+    };
+    // While recovery waits for the silent holder, the tick is not held up.
+    let mut worst = Duration::ZERO;
+    while !rec.is_finished() {
+        let s = Instant::now();
+        o.tick().await;
+        worst = worst.max(s.elapsed());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    rec.await.unwrap().unwrap();
+    assert!(worst < Duration::from_millis(500), "a tick took {worst:?}");
+    assert!(
+        t.elapsed() < holder::IO_TIMEOUT * 2 + Duration::from_secs(2),
+        "recovery took {:?}",
+        t.elapsed()
+    );
+    for id in dead.iter().chain([&silent]) {
+        assert_eq!(db.get_session(id).unwrap().status, SessionStatus::Failed);
+    }
+    // Dead sockets are cleaned up; the silent holder's is left (it may only be busy).
+    assert!(dead.iter().all(|id| !holder::sock_path(&dir, id).exists()));
+    assert!(holder::sock_path(&dir, &silent).exists());
+}
