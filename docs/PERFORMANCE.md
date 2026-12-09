@@ -65,8 +65,13 @@ start in a fresh, isolated `HOME`/XDG tree, so it reads no real config, database
 
 With `NEIL_PERF=1` every start step also prints `neil-perf span <name> <ms> at <ms>`: the
 time the step took and the time since process start (`exec`, `login-path`, `runtime`,
-`config`, `preflight`, `wire`, `watchers`, `sources`, `plugins`, `workflows`, `hub`, then the
-window's `first-frame`; `recover`, `first-read` and `deferred` come from background tasks).
+`config`, `gpu-backend`, `preflight`, `wire`, `watchers`, `plugins`, `workflows`, `hub`, then
+the window's `first-frame`; `recover`, `first-read` and `deferred` come from background
+tasks). Measured 2026-12-09 (4 cores, Xvfb + llvmpipe): everything before `hub` takes
+55-80 ms on an empty home and 50-70 ms on a 2,000-session database; the window toolkit
+takes the rest of the 600-720 ms to the first frame. What the first frame does not need
+(update check, web surface, sources, subscriptions, workflow scheduler) starts 250 ms after
+the window's first board read (`first-read`), and start-up recovery runs beside the window.
 `neil demo` prints `demo-seed` and `demo-ready` instead: building its fleet is part of that
 run's number, not of a real start.
 

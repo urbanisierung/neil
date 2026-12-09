@@ -200,6 +200,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
     if cli.detached_child {
         detach::become_session_leader();
         prefer_gpu_backend();
+        startup::span("gpu-backend");
     } else if cli.cmd.is_none() {
         use std::io::IsTerminal;
         let detach = detach::should_detach(
@@ -211,6 +212,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
         );
         if !detach {
             prefer_gpu_backend();
+            startup::span("gpu-backend");
         }
         let dir = match wire::startup(&paths) {
             wire::Startup::Ready(cfg, _) => wire::data_dir(&cfg),
