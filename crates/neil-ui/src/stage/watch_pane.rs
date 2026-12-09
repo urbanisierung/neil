@@ -159,6 +159,7 @@ fn watched_rows(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> Wat
             boxed: Some("ask"),
             mark: Some(Mark::Blocked),
             title: title.to_string(),
+            name: title.to_string(),
             text: "answer on claude.ai".to_string(),
             chips: [
                 relabel(chips, act::AWAY_OPEN.name, "open"),
@@ -175,6 +176,7 @@ fn watched_rows(s: &Src, read: &WatchedRead, chips: &[Chip], title: &str) -> Wat
             boxed: Some("stuck"),
             mark: Some(Mark::Stuck),
             title: title.to_string(),
+            name: title.to_string(),
             text,
             chips: relabel(chips, act::OPEN_CLAUDE.name, OPEN_WORDS)
                 .into_iter()
@@ -909,6 +911,37 @@ mod tests {
         }
     }
 
+    /// §4.4, Watch pane, compact: state block · Activity (at least 4 rows) · Checks as one
+    /// summary row; at every height and every width under 900 (zoom 200 % of 1440 is 720 x
+    /// 450). The state block is the pane's own (52 px), never cut, and the rows are whole.
+    #[test]
+    fn the_watch_pane_compact_keeps_state_activity_and_one_checks_row_at_every_height() {
+        let mut w = World::ask();
+        focus(&mut w);
+        for h in [900.0, 700.0, 560.0, 450.0, 380.0, 300.0] {
+            for width in [380.0, 600.0, 720.0, 760.0, 899.0] {
+                let vm = w.vm_at(width, h);
+                assert!(vm.compact && vm.state.is_some(), "{width} x {h}");
+                assert_eq!(col(&vm, Col::Main), ["activity", "checks"], "{width} x {h}");
+                let rows = vm.blocks.iter().find_map(|b| match &b.block {
+                    Block::Activity(a) => Some(a.rows.len()),
+                    _ => None,
+                });
+                assert!(
+                    rows >= Some(ACTIVITY_ROWS_COMPACT),
+                    "{width} x {h}: {rows:?}"
+                );
+                let checks = vm.blocks.iter().find_map(|b| match &b.block {
+                    Block::Checks(c) => Some((c.rows.len(), c.summary.clone())),
+                    _ => None,
+                });
+                assert_eq!(checks, Some((0, "5 passed".to_string())), "{width} x {h}");
+                // Activity says what is below it, and `PgDn` pages it, when rows do not fit.
+                assert!(vm.behind.is_empty(), "{width} x {h}: {:?}", vm.behind);
+            }
+        }
+    }
+
     /// §7.3 wide: main What it did · Activity · Changed; side Checks · Facts · State today ·
     /// To type into it. Compact: Activity (at least 4 rows) and one Checks summary row.
     #[test]
@@ -1170,7 +1203,8 @@ mod tests {
             .map(|c| format!("{} {}", c.cap, c.label))
             .collect();
         assert_eq!(caps, ["Ctrl+Shift+L look", "Ctrl+Shift+N not now"]);
-        assert!(s.label().starts_with("status: ask · Pick the region"));
+        assert_eq!(s.label(), "New ask: Pick the region, acme/api");
+        assert_eq!(s.role(), "alert");
         // The pane's own state stays in the state block.
         assert_eq!(vm.state.as_ref().unwrap().word, "Working");
         // It never carries a question or an option (I10).

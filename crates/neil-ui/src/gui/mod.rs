@@ -21,6 +21,8 @@ mod memory;
 pub mod menu;
 mod organize;
 mod rail;
+#[cfg(test)]
+mod roles_tests;
 mod setup;
 mod slack_thread;
 mod stage;

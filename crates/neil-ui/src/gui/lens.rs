@@ -253,7 +253,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                     }
                 }
             } else if let Some(c) = vm.confirm.as_ref() {
-                div { class: "lens-confirm", role: "alertdialog",
+                div { class: "lens-confirm", role: "dialog", aria_label: "{c.text}",
                     span { class: "lens-ask", "{c.text}" }
                     for t in c.rows.iter() {
                         div { class: "lens-crow", "{t}" }
@@ -805,7 +805,7 @@ fn table_el(t: &PeekTable) -> Element {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::gui) mod tests {
     use super::*;
     use crate::stage::{
         ObjectRef,
@@ -819,7 +819,7 @@ mod tests {
     /// stale fold), the next columns are a group of title rows with three state counts, a
     /// line above, an unread dot, a marked row, an open title row with its members. 40
     /// lines a column; the peek has two inner columns, 32 terminal lines, every block.
-    fn page(cols: usize, lines: usize) -> LensVm {
+    pub(in crate::gui) fn page(cols: usize, lines: usize) -> LensVm {
         let id = || Some(RowId::Object(ObjectRef::Session(SessionId::new())));
         let needs = |n: usize| LensRowVm {
             kind: RowKind::Needs,

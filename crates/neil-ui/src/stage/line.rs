@@ -942,59 +942,196 @@ pub fn fit_for(mut vm: LineVm, width_px: f32, class: StageClass) -> LineVm {
     vm
 }
 
-/// What a screen reader hears for the Line: the mode and every count in words, zero counts
-/// included (`Triage: 75 waiting, oldest at least 2d; 40 asks, 10 here, 23 stuck, ...`).
-/// Never question text; it says what the marks say even when the words are dropped.
+/// `2d` as `2 days`, `5m` as `5 minutes`: one unit, in words (§16).
+fn age_words(age: &str) -> String {
+    let age = age.trim_start_matches('≥').trim();
+    let unit = |n: &str, one: &str| format!("{n} {one}{}", if n == "1" { "" } else { "s" });
+    let first = age.split_whitespace().next().unwrap_or("");
+    if !first.starts_with(|c: char| c.is_ascii_digit()) {
+        return String::new();
+    }
+    match first.char_indices().last() {
+        Some((i, 'd')) => unit(&first[..i], "day"),
+        Some((i, 'h')) => unit(&first[..i], "hour"),
+        Some((i, 'm')) => unit(&first[..i], "minute"),
+        _ => String::new(),
+    }
+}
+
+/// What a screen reader hears for the Line (§16): the mode, the waiting count with the
+/// oldest wait in days or hours, every kind in words, and, while a source is stale, how old
+/// its states are: `Triage. 75 waiting, oldest 2 days. 40 asks, 10 here, 23 stuck, 9 pull
+/// requests, 2 runs, 1 config change.` A minute or a second is no change to it: the oldest
+/// wait under an hour reads `under an hour`, so the text, and the attribute written from
+/// it, changes only when a count, the day or the hour does (PLAN.md rule 5). Never question
+/// text (I10). It reads the same at every width: dropped kinds are in `more_kinds`.
 pub fn aria_label(vm: &LineVm) -> String {
     let n = group_digits;
+    let plural =
+        |k: usize, one: &str, many: &str| format!("{} {}", n(k), if k == 1 { one } else { many });
     let mut total = format!("{} waiting", n(vm.total));
     if !vm.oldest.is_empty() {
-        let o = vm.oldest.replace('≥', "at least");
-        total.push_str(&format!(", oldest {o}"));
+        let at_least = if vm.oldest.starts_with('≥') {
+            "at least "
+        } else {
+            ""
+        };
+        let words = age_words(&vm.oldest);
+        let words = if words.ends_with("minutes") || words.ends_with("minute") || words.is_empty() {
+            "under an hour".to_string()
+        } else {
+            words
+        };
+        total.push_str(&format!(", oldest {at_least}{words}"));
     }
+    let find = |kind: ItemKind| vm.kinds.iter().find(|k| k.kind == kind);
+    let more = vm.more_kinds.as_ref();
     let mut kinds: Vec<String> = vec![];
-    for k in &vm.kinds {
-        match k.kind {
-            ItemKind::Neil => kinds.push(format!("{} Neil", k.number())),
-            ItemKind::Ask => {
-                kinds.push(format!("{} {}", k.number(), k.word()));
-                kinds.extend(k.here.map(|h| format!("{} here", n(h))));
-            }
-            ItemKind::Stuck => kinds.push(format!("{} stuck", k.number())),
-            ItemKind::Pr => kinds.push(format!("{} PR", k.number())),
-            ItemKind::Run => kinds.push(format!(
-                "{} {}",
-                k.number(),
-                if k.n == 1 { "run" } else { "runs" }
-            )),
-            ItemKind::Config => kinds.push(format!("{} config", k.number())),
-        }
+    if let Some(k) = find(ItemKind::Neil) {
+        kinds.push(plural(k.n, "Neil item", "Neil items"));
     }
-    if let Some(m) = &vm.more_kinds {
-        kinds.push(format!(
-            "{} more: {} PR, {} {}, {} config",
-            n(m.n),
-            n(m.prs),
-            n(m.runs),
-            if m.runs == 1 { "run" } else { "runs" },
-            n(m.config)
-        ));
+    if let Some(k) = find(ItemKind::Ask) {
+        kinds.push(plural(k.n, "ask", "asks"));
+        kinds.extend(k.here.map(|h| format!("{} here", n(h))));
     }
-    let mut parts = vec![format!("{}: {total}", vm.mode), kinds.join(", ")];
+    if let Some(k) = find(ItemKind::Stuck) {
+        kinds.push(format!("{} stuck", n(k.n)));
+    }
+    let boxed = |kind: ItemKind, from_more: Option<usize>| find(kind).map(|k| k.n).or(from_more);
+    if let Some(c) = boxed(ItemKind::Pr, more.map(|m| m.prs)) {
+        kinds.push(plural(c, "pull request", "pull requests"));
+    }
+    if let Some(c) = boxed(ItemKind::Run, more.map(|m| m.runs)) {
+        kinds.push(plural(c, "run", "runs"));
+    }
+    if let Some(c) = boxed(ItemKind::Config, more.map(|m| m.config)) {
+        kinds.push(plural(c, "config change", "config changes"));
+    }
+    let mut label = format!("{}. {total}.", vm.mode);
+    if !kinds.is_empty() {
+        label.push_str(&format!(" {}.", kinds.join(", ")));
+    }
     if vm.opened > 0 {
-        parts.push(format!("{} opened", n(vm.opened)));
+        label.push_str(&format!(" {} opened.", n(vm.opened)));
     }
     if !vm.fleet.is_empty() {
-        parts.push(
-            vm.fleet
-                .iter()
-                .map(|f| format!("{} {}", f.number(), f.kind.word()))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
+        let fleet: Vec<String> = (vm.fleet.iter())
+            .map(|f| format!("{} {}", f.number(), f.kind.word()))
+            .collect();
+        label.push_str(&format!(" {}.", fleet.join(", ")));
     }
-    parts.extend(vm.profiles.iter().map(ProfileSeg::text));
-    parts.extend(vm.source.clone());
-    parts.extend(vm.chips.iter().map(|c| c.text.clone()));
-    parts.join("; ")
+    // A stale source chip reads `stale: cloud 7m`; a failed one has no age.
+    for c in &vm.chips {
+        let Some((name, age)) = c
+            .text
+            .strip_prefix("stale: ")
+            .and_then(|t| t.split_once(' '))
+        else {
+            continue;
+        };
+        let words = age_words(age);
+        if !words.is_empty() {
+            label.push_str(&format!(" {name} states are {words} old."));
+        }
+    }
+    label
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+
+    fn seg(kind: ItemKind, n: usize, here: Option<usize>) -> KindSeg {
+        KindSeg {
+            kind,
+            n,
+            here,
+            dim: false,
+        }
+    }
+
+    fn vm() -> LineVm {
+        LineVm {
+            mode: "Triage".into(),
+            total: 75,
+            oldest: "≥ 2d".into(),
+            kinds: vec![
+                seg(ItemKind::Ask, 40, Some(10)),
+                seg(ItemKind::Stuck, 23, None),
+                seg(ItemKind::Pr, 9, None),
+                seg(ItemKind::Run, 2, None),
+                seg(ItemKind::Config, 1, None),
+            ],
+            more_kinds: None,
+            words: true,
+            opened: 0,
+            fleet: vec![],
+            profiles: vec![],
+            source: None,
+            chips: vec![],
+            next: vec![],
+            next_more: 0,
+            on_stage: 0,
+            usage: vec![],
+        }
+    }
+
+    /// §16: the Line says every count in words.
+    #[test]
+    fn the_line_label_says_the_counts_in_words() {
+        let mut v = vm();
+        v.oldest = "2d".into();
+        assert_eq!(
+            aria_label(&v),
+            "Triage. 75 waiting, oldest 2 days. 40 asks, 10 here, 23 stuck, 9 pull requests, \
+             2 runs, 1 config change."
+        );
+        v.oldest = "≥ 1d".into();
+        assert!(aria_label(&v).contains("oldest at least 1 day."));
+        // Dropped kinds read the same.
+        v.kinds.truncate(2);
+        v.more_kinds = Some(MoreKinds {
+            n: 12,
+            prs: 9,
+            runs: 2,
+            config: 1,
+            short: true,
+        });
+        assert!(aria_label(&v).ends_with("23 stuck, 9 pull requests, 2 runs, 1 config change."));
+    }
+
+    /// §16: written when a count changes, not when an age ticks.
+    #[test]
+    fn the_line_label_does_not_change_when_an_age_ticks() {
+        let mut v = vm();
+        let first = {
+            v.oldest = "5m".into();
+            aria_label(&v)
+        };
+        assert!(first.contains("oldest under an hour."));
+        for age in ["6m", "59m", "12s"] {
+            v.oldest = age.into();
+            assert_eq!(aria_label(&v), first, "{age}");
+        }
+        v.oldest = "2h 10m".into();
+        let hours = aria_label(&v);
+        v.oldest = "2h 40m".into();
+        assert_eq!(aria_label(&v), hours);
+        assert!(hours.contains("oldest 2 hours."));
+        v.total = 76;
+        assert_ne!(aria_label(&v), hours);
+    }
+
+    #[test]
+    fn a_stale_source_adds_how_old_its_states_are() {
+        let mut v = vm();
+        v.chips.push(Chip {
+            text: "stale: cloud 6m".into(),
+            tone: Tone::Warn,
+            target: None,
+        });
+        assert!(aria_label(&v).ends_with(" cloud states are 6 minutes old."));
+        v.chips[0].text = "stale: github failed".into();
+        assert!(aria_label(&v).ends_with("1 config change."));
+    }
 }

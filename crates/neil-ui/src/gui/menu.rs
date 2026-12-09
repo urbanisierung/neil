@@ -78,7 +78,7 @@ pub fn Menu(menu: MenuVm, band: Option<Band>) -> Element {
     let hidden = total.saturating_sub(window_start(menu.row.unwrap_or(0), total) + ROWS);
     rsx! {
         div { class: "overlay overlay-top",
-            div { class: "palette menu-panel", role: "dialog", aria_label: "Menu",
+            div { class: "palette menu-panel", role: "menu", aria_label: "Menu",
                 div { class: "palette-input",
                     TextField { edit: menu.find.clone(), placeholder: "find".to_string(), cols: 56 }
                 }
@@ -89,7 +89,7 @@ pub fn Menu(menu: MenuVm, band: Option<Band>) -> Element {
                             div { key: "{g.name}", class: "menu-col",
                                 div { class: "menu-head", "{g.name}" }
                                 for (chord, label) in g.rows.into_iter() {
-                                    div { key: "{chord}", class: "menu-map-row",
+                                    div { key: "{chord}", class: "menu-map-row", role: "menuitem",
                                         span { class: "kbd", "{chord}" }
                                         span { class: "menu-map-label", "{label}" }
                                     }
@@ -100,12 +100,12 @@ pub fn Menu(menu: MenuVm, band: Option<Band>) -> Element {
                 } else if rows.is_empty() {
                     div { class: "palette-empty", "{menu::NOTHING_FOUND}" }
                 } else {
-                    div { class: "palette-list", role: "listbox",
+                    div { class: "palette-list",
                         for (on , r) in rows.into_iter() {
                             div {
                                 key: "{r.label}{r.detail}",
                                 class: if on { "pal on" } else { "pal" },
-                                role: "option",
+                                role: "menuitem",
                                 aria_selected: on,
                                 span { class: "pal-label", "{r.label}" }
                                 span { class: "pal-detail", "{r.detail}" }

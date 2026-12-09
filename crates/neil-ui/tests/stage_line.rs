@@ -976,7 +976,7 @@ fn boxed_kinds_become_plus_12_and_under_700_px_plus_12_alone() {
     assert_eq!(m.text(), "+12");
     assert!(m.short);
     // Both read in words for a screen reader.
-    assert!(aria_label(&at700).contains("12 more: 9 PR, 2 runs, 1 config"));
+    assert!(aria_label(&at700).contains("9 pull requests, 2 runs, 1 config change"));
     // Wider than the collapse point nothing is collapsed.
     assert!(fit_line(full, 1800.0).more_kinds.is_none());
     // The sum is the three counts; zero kinds collapse into nothing.
@@ -1274,15 +1274,15 @@ fn aria_label_reads_counts_in_words_and_holds_no_question() {
     let vm = line_vm(&st, None, None);
     let label = aria_label(&vm);
     assert!(
-        label.starts_with("Triage: 75 waiting, oldest at least 2d"),
+        label.starts_with("Triage. 75 waiting, oldest at least 2 days."),
         "{label}"
     );
     for w in [
         "40 asks, 10 here",
         "23 stuck",
-        "9 PR",
+        "9 pull requests",
         "2 runs",
-        "1 config",
+        "1 config change",
         "2 opened",
         "208 moving",
         "300 review",
@@ -1309,7 +1309,7 @@ fn aria_label_reads_counts_in_words_and_holds_no_question() {
         None,
         None,
     );
-    assert!(aria_label(&one).contains("1 ask,") || aria_label(&one).contains("1 ask;"));
+    assert!(aria_label(&one).contains("1 ask,") || aria_label(&one).contains("1 ask."));
     assert!(!aria_label(&one).contains("1 asks"));
     assert!(!label.contains("Demo question"));
 }

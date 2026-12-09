@@ -358,6 +358,10 @@ pub struct StripVm {
     pub mark: Option<Mark>,
     /// The name of the item (an ask, a stuck session, a Neil item).
     pub title: String,
+    /// The item's whole title (`title` may be cut to the room) and its repository, for the
+    /// label (§16). Empty when the strip names no item.
+    pub name: String,
+    pub repo: String,
     /// The words: `cloud 12s ago · github 41s ago · checks every 60s`.
     pub text: String,
     /// The right end of the idle strip: `nothing new since 14:02`.
@@ -367,8 +371,33 @@ pub struct StripVm {
 }
 
 impl StripVm {
-    /// The `aria-label` of the strip: it changes with its state (§8.2).
+    /// The role of the strip (§16): `alert` for a new ask, `status` otherwise.
+    pub fn role(&self) -> &'static str {
+        if self.boxed == Some("ask") && !self.name.is_empty() {
+            "alert"
+        } else {
+            "status"
+        }
+    }
+
+    /// The `aria-label` of the strip: it changes with its state (§8.2, §16). An item it names
+    /// reads `New ask: Typed error codes, acme/api`: the kind, the title, the repository,
+    /// never the question (I10).
     pub fn label(&self) -> String {
+        if !self.name.is_empty() {
+            let lead = match self.boxed {
+                Some("ask") => "New ask",
+                Some("stuck") => "Stuck",
+                Some("Neil") => "Neil item",
+                _ => "Status",
+            };
+            let repo = if self.repo.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", self.repo)
+            };
+            return format!("{lead}: {}{repo}", self.name);
+        }
         let mut parts: Vec<&str> = Vec::new();
         parts.extend(self.boxed);
         for p in [&self.title, &self.text, &self.right] {
@@ -583,6 +612,8 @@ fn item_row(s: &Src, i: &QueueItem, more: usize, chips: Vec<Chip>) -> StripVm {
         boxed: Some(boxed),
         mark,
         title,
+        name: i.title.clone(),
+        repo: i.repo.clone(),
         text,
         chips,
         ..StripVm::default()
@@ -754,6 +785,8 @@ pub fn vm(s: &Src) -> StripVm {
                 row.text.push_str(" · chords are off for a moment");
             }
             row.tone = StripTone::Ask;
+            // Not a new ask: the label reads the words of the state (§16).
+            row.name.clear();
             return row;
         }
         // Still waits: an opened item that came back names itself with what happened.
@@ -766,6 +799,7 @@ pub fn vm(s: &Src) -> StripVm {
             } else {
                 format!("opened {ago} ago · still waits · back in the queue")
             };
+            row.name.clear();
             return row;
         }
         return item_row(s, i, more, two(s));
@@ -1026,7 +1060,8 @@ mod tests {
         assert_eq!(s.title, "Fix the flaky test");
         assert_eq!(s.text, "stalled · acme/api · Work · 10m · +2 more");
         assert_eq!(caps(&s), ["Ctrl+Shift+L look", "Ctrl+Shift+N not now"]);
-        assert!(s.label().starts_with("status: stuck · Fix the flaky test"));
+        assert_eq!(s.label(), "Stuck: Fix the flaky test, acme/api");
+        assert_eq!(s.role(), "status");
     }
 
     #[test]
@@ -1040,6 +1075,9 @@ mod tests {
         let s = draw(&st, Scope::Terminal, 1440.0);
         assert_eq!((s.tone, s.boxed), (StripTone::Ask, Some("ask")));
         assert_eq!(s.text, "acme/api · Work · 4m");
+        // §16: an ask is an alert, named by title and repository, never by its question.
+        assert_eq!(s.role(), "alert");
+        assert_eq!(s.label(), "New ask: Rotate the auth tokens, acme/api");
         // Not now: put off, nothing else waits. The strip says so and keeps both chips.
         assert!(key(&mut st, &act::NOT_NOW, 0));
         assert_eq!(st.stage.put_off, [a]);

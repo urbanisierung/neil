@@ -34,9 +34,9 @@ fn tone_class(t: StripTone) -> &'static str {
 /// mark, the item, the words and the keys that act. Its `aria-label` changes with its state.
 #[component]
 pub fn Strip(s: StripVm, onchip: EventHandler<KeyChord>) -> Element {
-    let label = s.label();
+    let (label, role) = (s.label(), s.role());
     rsx! {
-        div { class: tone_class(s.tone), role: "status", aria_label: "{label}",
+        div { class: tone_class(s.tone), role, aria_label: "{label}",
             if let Some(w) = s.boxed {
                 span { class: "stage-skind",
                     if let Some(m) = s.mark { span { class: mark_class(m) } }
