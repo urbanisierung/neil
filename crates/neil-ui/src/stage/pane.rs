@@ -95,6 +95,134 @@ pub const SHORT_PANE_CHIPS: usize = 5;
 /// Changed is beside the recap above this width of the main column (§6.1).
 pub const CHANGED_BESIDE_PX: f32 = 900.0;
 
+/// Height of a terminal line, and what the terminal block adds to its lines (the tab row,
+/// the border and the padding, a gap under it).
+const TERM_LINE_PX: f32 = 16.0;
+const TERM_CHROME_PX: f32 = 28.0 + 2.0 + 24.0 + 12.0;
+/// A block's head and padding, a row of a list block, the gap between blocks.
+const BLOCK_CHROME_PX: f32 = 38.0;
+const GAP_PX: f32 = 12.0;
+
+/// The room of the body of a one-column pane in a window `win_h` px high: what is left of
+/// the height under the Line, the head (44 in Triage; 28 and the 26 strip in Focus), the
+/// padding of the column and over the action row (§4.2).
+pub fn body_px(win_h: f32, focus: bool) -> f32 {
+    use super::fit::{ACTION_ROW, HEAD_FOCUS_PX, HEAD_TRIAGE_PX, LINE_H, STRIP_PX};
+    let head = if focus {
+        HEAD_FOCUS_PX + STRIP_PX
+    } else {
+        HEAD_TRIAGE_PX
+    };
+    (win_h - LINE_H as f32 - head - ACTION_ROW as f32 - 28.0).max(0.0)
+}
+
+/// The estimate of a block's height in px, with the gap under it. The one measure of the
+/// one-column fit (§4.4); the GUI's CSS is made to these.
+pub fn block_px(b: &Block) -> f32 {
+    use super::fit::{OPTION_H, OPTION_H_SMALL};
+    let rows = |n: usize, row: f32| BLOCK_CHROME_PX + n as f32 * row + GAP_PX;
+    match b {
+        Block::Decision(d) => {
+            let opt = if d.options.len() <= 5 {
+                OPTION_H
+            } else {
+                OPTION_H_SMALL
+            } as f32;
+            let notes = d.question_cut.is_some() as usize + d.more.is_some() as usize;
+            24.0 + 17.0
+                + 22.0 * d.question.len() as f32
+                + opt * d.options.len() as f32
+                + 18.0 * notes as f32
+                + 24.0
+                + GAP_PX
+        }
+        Block::Reason(r) => rows(r.evidence.len() + 1, 22.0) + 30.0,
+        Block::Handled(_) => rows(2, 22.0),
+        Block::Terminal(l) => TERM_CHROME_PX + TERM_LINE_PX * l.len() as f32,
+        Block::Live(_) | Block::Snapshot(_) => 0.0,
+        Block::Facts { rows: r, pages, .. } => {
+            rows(r.len(), 26.0) + if *pages > 1 { 22.0 } else { 0.0 }
+        }
+        Block::Recap(l) => rows(l.len(), 20.0),
+        Block::Changed { rows: r, .. } => rows(r.len(), 31.0),
+        Block::UpNext(r) => rows(r.len(), 42.0),
+        Block::Aside(l) => rows(l.len(), 40.0),
+        // The foot row and a gap, as the `per` of `cloud_pane` counts them.
+        Block::Activity(a) => BLOCK_CHROME_PX + 24.0 * a.rows.len() as f32 + 22.0 + 6.0 + GAP_PX,
+        Block::Said(v) => cloud_pane::said_height(&v.paras, 640.0) + GAP_PX,
+        Block::Away(_) | Block::NoLink(_) | Block::Stuck(_) => cloud_pane::card_height(Some(b)),
+        _ => 0.0,
+    }
+}
+
+/// The hint line for [`PaneVm::behind`] (§4.4: what yielded moves behind `]`): "facts, recap
+/// behind ]"; `None` when nothing yielded.
+pub fn behind_text(behind: &[&str]) -> Option<String> {
+    (!behind.is_empty()).then(|| format!("{} behind ]", behind.join(", ")))
+}
+
+#[test]
+fn behind_text_names_the_blocks_and_the_key() {
+    assert_eq!(behind_text(&[]), None);
+    assert_eq!(
+        behind_text(&["facts", "recap"]).as_deref(),
+        Some("facts, recap behind ]")
+    );
+}
+
+/// The name a block has in `PaneVm::behind`; `None`: a block that never yields (the card,
+/// the terminal, Activity).
+fn yield_name(b: &Block) -> Option<&'static str> {
+    Some(match b {
+        Block::Facts { .. } => "facts",
+        Block::Recap(_) | Block::Said(_) => "recap",
+        Block::Changed { .. } => "changed",
+        Block::UpNext(_) => "up next",
+        Block::Aside(_) => "set aside",
+        _ => return None,
+    })
+}
+
+/// §4.4: the blocks of a one-column pane keep their order and the first keeps its room. From
+/// the first block that does not fit, it and every later one yield (they are behind `]`).
+/// The card, the terminal and Activity never yield; `used` is what they already take.
+/// Returns what yielded, by name.
+fn yield_blocks(blocks: &mut Vec<Placed>, body: f32) -> Vec<&'static str> {
+    let mut used = 0.0;
+    let mut cut = None;
+    for (i, b) in blocks.iter().enumerate() {
+        used += block_px(&b.block);
+        if used > body && yield_name(&b.block).is_some() {
+            cut = Some(i);
+            break;
+        }
+    }
+    let Some(at) = cut else {
+        return Vec::new();
+    };
+    let mut behind = Vec::new();
+    let mut i = 0;
+    blocks.retain(|b| {
+        i += 1;
+        match (i > at, yield_name(&b.block)) {
+            (true, Some(n)) => {
+                behind.push(n);
+                false
+            }
+            _ => true,
+        }
+    });
+    behind.dedup();
+    behind
+}
+
+/// Terminal lines of a one-column hosted pane (§4.4: at least 5; the card is first and keeps
+/// its room): what `body` leaves under the card, 5 to 12.
+fn compact_lines(body: f32, card: Option<&Block>) -> usize {
+    let room = body - card.map_or(0.0, block_px) - TERM_CHROME_PX;
+    ((room / TERM_LINE_PX).floor().max(0.0) as usize).clamp(TERMINAL_LINES_MIN, TERMINAL_LINES)
+}
+
 /// Action row: side padding and the gap between chips (px at 100 % zoom).
 const ROW_PAD: f32 = 12.0 * 2.0;
 const CHIP_GAP: f32 = 12.0;
@@ -143,6 +271,16 @@ pub struct Chip {
 }
 
 impl Chip {
+    /// The label of the chip for a screen reader (§16): `key, action`. A chip with no cap
+    /// is its words. A dim chip says so through `aria-disabled`, not here.
+    pub fn aria(&self) -> String {
+        if self.cap.is_empty() {
+            self.label.clone()
+        } else {
+            format!("{}, {}", self.cap, self.label)
+        }
+    }
+
     /// Width of the chip (px at 100 % zoom), by the estimate of the footer hints.
     pub fn px(&self) -> f32 {
         hint_px(
@@ -822,6 +960,9 @@ pub struct PaneVm {
     /// The short pane (§4.4).
     pub short: bool,
     pub blocks: Vec<Placed>,
+    /// Blocks that did not fit the height of a one-column pane and moved behind `]`
+    /// (§4.4), by name, in order; empty when everything is drawn.
+    pub behind: Vec<&'static str>,
     /// The third column of the wide Triage (§6.4): up next and the fleet. When it is
     /// there the right column has no Up next block.
     pub wide: Option<super::wide::WideVm>,
@@ -1428,6 +1569,10 @@ fn pane_vm_of(
     let mut strip = None;
     let mut watched = None;
     let mut state = None;
+    let mut behind: Vec<&'static str> = Vec::new();
+    let mut facts_pager: Option<(usize, usize)> = None;
+    let win_h = if st.win_h > 0.0 { st.win_h } else { 900.0 };
+    let body = body_px(win_h, focus_stage);
     let mut blocks: Vec<Placed> = match view.as_ref().filter(|_| watched_layout) {
         Some(v) if watch => {
             let src = cloud_pane::Src {
@@ -1511,6 +1656,11 @@ fn pane_vm_of(
                 block: Block::Handled(handled_card(h, now)),
             });
         }
+        // §4.4, watched compact: the away card and Activity (3 rows) keep their room; the
+        // facts row, the last message and the recap yield from the end.
+        if small && !watch && !inset {
+            behind = yield_blocks(&mut blocks, body);
+        }
     } else if let ObjectRef::Session(id) = &p.object {
         let v = view.as_ref();
         let hosted = v.is_some_and(|v| reach::reach(v, false).hosted());
@@ -1542,6 +1692,9 @@ fn pane_vm_of(
             TERMINAL_LINES_SHORT
         } else if inset {
             super::visit::SHORT_LINES
+        } else if compact {
+            // §4.4 compact: the card keeps its room; the lines take 5 to 12 of the rest.
+            compact_lines(body, card.as_ref())
         } else {
             TERMINAL_LINES
         };
@@ -1550,7 +1703,6 @@ fn pane_vm_of(
         let lines = if small {
             lines
         } else {
-            let win_h = if st.win_h > 0.0 { st.win_h } else { 900.0 };
             let recap_n = recap_lines.len().min(RECAP_LINES);
             let main_px = width_px - right.unwrap_or(0) as f32 - wide_px;
             let beside = recap_n > 0 && main_px >= CHANGED_BESIDE_PX;
@@ -1585,7 +1737,7 @@ fn pane_vm_of(
             FACTS_ROWS
         };
         let fact_rows = v.map(|v| facts(v, src, hosted, ctx)).unwrap_or_default();
-        let facts = facts_block(fact_rows, !hosted, p.facts_page, per);
+        let facts = facts_block(fact_rows.clone(), !hosted, p.facts_page, per);
         let aside_rows = super::handoff::set_aside(st).len();
         let next =
             up_next(items, at, now, up_next_rows(aside_rows)).filter(|_| p.handled.is_none());
@@ -1602,22 +1754,57 @@ fn pane_vm_of(
             put(side, changed.filter(|_| !beside));
             put(side, next);
             put(side, aside);
-        } else if short {
-            // §4.4: three terminal lines, then the card at full width.
-            put(Col::Main, term);
-            put(Col::Main, card);
-            put(Col::Main, facts);
-            put(Col::Main, recap);
-            put(Col::Main, changed);
-            put(Col::Main, next);
-        } else if compact {
-            // §4.4: card · terminal lines · facts row · recap.
-            put(Col::Main, card);
-            put(Col::Main, term);
-            put(Col::Main, facts);
-            put(Col::Main, recap);
-            put(Col::Main, changed);
-            put(Col::Main, next);
+        } else if short || compact {
+            // §4.4: the short pane has three terminal lines, then the card at full width;
+            // compact: card, terminal lines, facts row, recap. What does not fit the height
+            // yields from the end and is behind `]`, never cut.
+            let first = if short {
+                [term, card.clone()]
+            } else {
+                [card.clone(), term]
+            };
+            let tail = [facts.clone(), recap.clone(), changed.clone(), next.clone()];
+            let mut fitted: Vec<Placed> = (first.into_iter().chain(tail).flatten())
+                .map(|block| Placed {
+                    col: Col::Main,
+                    block,
+                })
+                .collect();
+            if !inset {
+                behind = yield_blocks(&mut fitted, body);
+            }
+            if behind.contains(&"facts") && p.handled.is_none() {
+                // Facts moved behind `]`: page 0 has the card and the lines, page n the
+                // facts in the place of the lines, then what else fits.
+                let total = fact_rows.len().div_ceil(per).max(1) + 1;
+                let at = p.facts_page.min(total - 1);
+                facts_pager = Some((at, total));
+                if at > 0 {
+                    let mut f = facts_block(fact_rows.clone(), !hosted, at - 1, per);
+                    if let Some(Block::Facts { page, pages, .. }) = f.as_mut() {
+                        (*page, *pages) = (at, total);
+                    }
+                    let used: f32 = (card.iter().chain(&f)).map(block_px).sum();
+                    let mut keep: Vec<Placed> = (recap.clone().into_iter())
+                        .chain(changed.clone())
+                        .chain(next.clone())
+                        .map(|block| Placed {
+                            col: Col::Main,
+                            block,
+                        })
+                        .collect();
+                    behind = yield_blocks(&mut keep, (body - used).max(0.0));
+                    behind.insert(0, "terminal lines");
+                    fitted = (card.clone().into_iter().chain(f))
+                        .map(|block| Placed {
+                            col: Col::Main,
+                            block,
+                        })
+                        .chain(keep)
+                        .collect();
+                }
+            }
+            blocks.extend(fitted);
         } else {
             // §4.4, right column: decision card · Facts · Changed · Up next. The main
             // column (§6.1): the recap, Changed beside it, the terminal lines.
@@ -1679,9 +1866,11 @@ fn pane_vm_of(
             .collect(),
         note: dot::note(st, ctx),
     });
-    let facts_at = (blocks.iter()).find_map(|b| match &b.block {
-        Block::Facts { page, pages, .. } => Some((*page, *pages)),
-        _ => None,
+    let facts_at = facts_pager.or_else(|| {
+        (blocks.iter()).find_map(|b| match &b.block {
+            Block::Facts { page, pages, .. } => Some((*page, *pages)),
+            _ => None,
+        })
     });
     let mine = (st.stage_vm.pane()).is_some_and(|q| q.object == p.object);
     let mut pane_head = head(st, p, v, at, watched, compact, now);
@@ -1719,6 +1908,7 @@ fn pane_vm_of(
         right_px: if inset { 0 } else { right.unwrap_or(0) },
         short,
         blocks,
+        behind,
         wide,
         lock,
         field,
@@ -1903,7 +2093,7 @@ pub fn screen(st: &UiState, ctx: &ReduceCtx, width_px: f32, now: i64) -> Option<
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::stage::{
         Field, HandledAct, StageKind,
@@ -1915,7 +2105,7 @@ mod tests {
     use std::sync::OnceLock;
 
     const NOW: i64 = 2_000_000_000;
-    const YES_NO: &str = "Drop the legacy token table? (y/n)\n";
+    pub(crate) const YES_NO: &str = "Drop the legacy token table? (y/n)\n";
     const NUMBERED: &str = "Which palette?\n❯ 1. Reuse the theme colours\n  2. Dedicated chart palette, 8 hues\n  3. Greys only\n";
 
     fn cfg() -> &'static Config {
@@ -1957,15 +2147,15 @@ mod tests {
         }
     }
 
-    struct World {
-        st: UiState,
+    pub(crate) struct World {
+        pub(crate) st: UiState,
         views: Vec<SessionView>,
         screens: Vec<(SessionId, String)>,
     }
 
     impl World {
         /// Hosted sessions that ask, the oldest first; each with its screen.
-        fn asks(screens: &[&str]) -> World {
+        pub(crate) fn asks(screens: &[&str]) -> World {
             let ids = ["a", "b", "c", "d"];
             let views: Vec<SessionView> = (screens.iter().enumerate())
                 .map(|(i, _)| view(ids[i], Light::Red, "needs_me", 5000 - 1000 * i as i64))
@@ -2004,7 +2194,7 @@ mod tests {
             self.views[i].facts.id.clone()
         }
 
-        fn pane(&mut self) -> &mut Pane {
+        pub(crate) fn pane(&mut self) -> &mut Pane {
             &mut self.st.stage_vm.panes[0]
         }
 
@@ -2036,9 +2226,26 @@ mod tests {
             }
         }
 
-        fn vm(&self) -> PaneVm {
+        pub(crate) fn vm(&self) -> PaneVm {
             self.vm_at(10_000.0)
         }
+    }
+
+    /// §16: a chip reads `key, action`.
+    #[test]
+    fn a_chip_reads_key_then_action() {
+        let mut c = Chip {
+            chords: vec![],
+            cap: "Ctrl+Enter".into(),
+            label: "send".into(),
+            action: "send",
+            role: ChipRole::Act,
+            primary: true,
+            inert: false,
+        };
+        assert_eq!(c.aria(), "Ctrl+Enter, send");
+        c.cap.clear();
+        assert_eq!(c.aria(), "send");
     }
 
     fn names(r: &ActionRow) -> Vec<&'static str> {

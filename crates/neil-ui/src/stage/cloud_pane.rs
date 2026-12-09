@@ -1749,9 +1749,55 @@ mod tests {
         assert_eq!(col(&vm, Col::Right), ["facts", "away"]);
     }
 
+    /// §4.4, Triage watched compact: away card · Activity (at least 3 rows) · facts row · last
+    /// message · recap. As the height shrinks the card and Activity keep their room, the
+    /// rest yields from the end and is named in `behind`; the blocks shown are a prefix of
+    /// the table and everything shown fits the body unless card and Activity alone do not.
     #[test]
+    fn watched_compact_yields_from_the_end_at_every_height_and_zoom() {
+        use crate::stage::pane::{block_px, body_px};
+        let order = [
+            "away",
+            "activity",
+            "facts",
+            "Its last message",
+            "What it did",
+        ];
+        let mut prev = order.len();
+        for h in [1200.0, 900.0, 700.0, 600.0, 500.0, 450.0, 380.0, 300.0] {
+            for w in [720.0, 760.0, 899.0] {
+                let vm = World::ask().vm_at(w, h);
+                let n = col(&vm, Col::Main);
+                assert_eq!(n, order[..n.len()], "{w} x {h}: a prefix of the table");
+                assert!(n.len() >= 2, "{w} x {h}: the card and Activity stay: {n:?}");
+                let rows = vm.blocks.iter().find_map(|b| match &b.block {
+                    Block::Activity(a) => Some(a.rows.len()),
+                    _ => None,
+                });
+                assert!(rows >= Some(ACTIVITY_ROWS_MIN), "{w} x {h}: {rows:?}");
+                assert_eq!(vm.behind.is_empty(), n.len() == order.len(), "{w} x {h}");
+                let used: f32 = vm.blocks.iter().map(|b| block_px(&b.block)).sum();
+                let floor: f32 = (vm.blocks.iter().take(2)).map(|b| block_px(&b.block)).sum();
+                if floor <= body_px(h, false) {
+                    assert!(used <= body_px(h, false), "{w} x {h}: {used} px, {n:?}");
+                }
+                if w == 720.0 {
+                    assert!(n.len() <= prev, "{h}: a block came back");
+                    prev = n.len();
+                }
+            }
+        }
+        // At 1440 x 900 zoomed to 200 % (720 x 450) the away card and Activity are what is
+        // left; the facts row and the messages are behind `PgDn`.
+        let z = World::ask().vm_at(720.0, 450.0);
+        assert_eq!(col(&z, Col::Main), ["away", "activity"]);
+        assert_eq!(z.behind, ["facts", "recap"]);
+    }
+
+    #[test]
+    /// (At 1200 px high: at 800 the last message and the recap yield, §4.4 and the test below.)
     fn compact_stacks_the_card_activity_facts_message_recap() {
-        let vm = World::ask().vm_at(760.0, 800.0);
+        let vm = World::ask().vm_at(760.0, 1200.0);
         assert!(vm.compact);
         assert!(vm.blocks.iter().all(|b| b.col == Col::Main));
         assert_eq!(

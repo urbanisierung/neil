@@ -218,17 +218,14 @@ pub(super) fn chip_el(c: &Chip, onchip: EventHandler<KeyChord>) -> Element {
         (false, true) => "stage-key click primary",
         (false, false) => "stage-key click",
     };
-    let label = if inert {
-        format!("{} {}, not available now", c.cap, c.label)
-    } else {
-        format!("{} {}", c.cap, c.label)
-    };
+    let label = c.aria();
     rsx! {
         span {
             key: "{c.action}{c.cap}",
             class,
             role: "button",
             aria_label: "{label}",
+            aria_disabled: "{inert}",
             onclick: move |_| {
                 if let (false, Some(ch)) = (inert, chord.clone()) {
                     onchip.call(ch);
@@ -260,7 +257,7 @@ pub(super) fn notice_el(n: NoticeVm, onchip: EventHandler<KeyChord>) -> Element 
                 span {
                     class: "stage-key click",
                     role: "button",
-                    aria_label: "{cap} {words}",
+                    aria_label: "{cap}, {words}",
                     onclick: move |_| {
                         if let Some(ch) = chord.clone() {
                             onchip.call(ch);
@@ -415,7 +412,8 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
         .iter()
         .filter(|p| !vm.compact && p.col == Col::Right)
         .collect();
-    let label = format!("{} {}", h.position, h.title);
+    // §16: the region is labelled by its title.
+    let label = h.title.clone();
     // The watch pane (§7.3): the only pane with a state block.
     let watch = vm.state.is_some();
     rsx! {
@@ -502,12 +500,15 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                 }
             }
             if let Some(c) = vm.confirm.as_ref() {
-                div { class: "stage-over warn", role: "alertdialog", aria_label: "confirm",
+                div { class: "stage-over warn", role: "dialog", aria_label: "confirm",
                     "{c}"
                 }
             }
             if let Some(l) = vm.lock.as_ref().filter(|l| !l.in_card) {
                 div { class: "stage-lock", role: "status", "{l.text}" }
+            }
+            if let Some(b) = crate::stage::pane::behind_text(&vm.behind) {
+                div { class: "stage-behind", "{b}" }
             }
             if let Some(n) = notice { {notice_el(n, onchip)} }
             ActionRow { row: vm.actions.clone(), onchip }
