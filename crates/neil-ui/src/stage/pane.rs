@@ -1466,11 +1466,10 @@ fn pane_vm_of(
         }),
         None => Vec::new(),
     };
-    // §8.2: every session pane in Focus has the strip; a hosted one gets it here.
-    // A watch pane has its own rows in the same machine, and it has the strip also when it
-    // is not the pane in focus.
+    // §8.2: every session pane in Focus has the strip, in focus or not (it is always
+    // there, so the grid never changes); a hosted one gets it here. A watch pane has its
+    // own rows in the same machine.
     if strip.is_none()
-        && (watched.is_some() || !background)
         && st.stage_vm.kind == super::StageKind::Focus
         && matches!(p.object, ObjectRef::Session(_))
         && !p.visit
@@ -1485,6 +1484,14 @@ fn pane_vm_of(
             now,
             utc_offset: ctx.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60,
         }));
+        // A chip presses a key of the scope that has the keyboard: a hosted pane out of the
+        // focus draws its strip without them.
+        if background
+            && watched.is_none()
+            && let Some(sv) = strip.as_mut()
+        {
+            sv.chips.clear();
+        }
     }
     let mut put = |col: Col, b: Option<Block>| blocks.extend(b.map(|block| Placed { col, block }));
     let side = if compact { Col::Main } else { Col::Right };

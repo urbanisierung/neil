@@ -965,6 +965,7 @@ key Down; sleep 0.6
 key Return; sleep 1.5
 key alt+Return; sleep 1.2
 shot 321-stage-terminal-arrival
+key ctrl+shift+n; sleep 1.5      # not now: the stuck item is put off, the strip names the oldest ask
 key ctrl+shift+l; sleep 1.5
 shot 322-stage-short-pane
 key y; key Return; sleep 1.5
