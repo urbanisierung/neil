@@ -13461,3 +13461,49 @@ fn a_terminal_never_has_the_keyboard_under_the_short_pane() {
         }
     }
 }
+
+/// B18: the short pane stacked (under 560 px, 340 px high) is one column; blocks that do
+/// not fit yield whole, named in `behind`, and the card is never cut. Wide it is as before.
+#[test]
+fn the_stacked_short_pane_yields_whole_blocks() {
+    use neil_ui::stage::pane::{Block, block_px};
+    let h = short_visit(true);
+    let now = h.now_ms / 1000;
+    let inset_at = |w: f32| {
+        let Some(StageScreen::Pane(p)) =
+            h.read(|st, ctx| neil_ui::stage::pane::screen(st, ctx, w, now))
+        else {
+            panic!("no pane");
+        };
+        *p.inset.expect("the short pane")
+    };
+    let wide = inset_at(1440.0);
+    assert!(wide.behind.is_empty(), "wide: {:?}", wide.behind);
+    let stacked = inset_at(500.0);
+    let v = stacked.visit.as_ref().expect("a visit");
+    assert_eq!(v.height_px, 340);
+    let note = if v.note.is_some() {
+        visit::SHORT_NOTE_PX
+    } else {
+        0.0
+    };
+    let room = 340.0 - visit::SHORT_CHROME_PX - note;
+    let px: f32 = stacked.blocks.iter().map(|b| block_px(&b.block)).sum();
+    assert!(px <= room, "{px} px over {room}: {:?}", stacked.blocks);
+    assert!(
+        (stacked.blocks.iter()).any(|b| matches!(b.block, Block::Decision(_))),
+        "the card stays whole"
+    );
+    // What did not fit is named; a terminal block that is left has whole lines that fit.
+    let lines = stacked.blocks.iter().find_map(|b| match &b.block {
+        Block::Terminal(l) => Some(l.len()),
+        _ => None,
+    });
+    if lines.is_none() {
+        assert!(
+            stacked.behind.contains(&"terminal lines"),
+            "{:?}",
+            stacked.behind
+        );
+    }
+}

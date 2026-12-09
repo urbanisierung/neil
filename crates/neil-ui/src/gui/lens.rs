@@ -484,7 +484,7 @@ fn LensLine(row: LensRowVm, keep: [bool; 8], onevent: EventHandler<LensEvent>) -
                 div { class: "l1",
                     {check}
                     if let Some(m) = row.mark { span { class: mark_class(m) } }
-                    span { class: "ltitle b", "{row.title}" }
+                    span { class: "ltitle b", "{row.drawn_title()}" }
                     // Counts and marks are words (round 2): the dot says what it is.
                     if row.unread { span { class: "lud", title: "unread" } span { class: "ludw", "unread" } }
                     span { class: "lend", {row.end()} }

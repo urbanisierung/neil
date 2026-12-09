@@ -1097,7 +1097,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-strip .spacer { flex: 1; min-width: 0; }
 .stage-vnote { height: 22px; flex: none; box-sizing: border-box; display: flex; align-items: center; padding: 0 16px; font-size: 12px; color: var(--cv-yelfg); background: var(--cv-st-warnbg); border-bottom: 1px solid var(--cv-warnbd); white-space: nowrap; overflow: hidden; }
 .stage-short { position: absolute; left: 0; right: 0; top: 54px; display: flex; flex-direction: column; box-sizing: border-box; border-bottom: 2px solid var(--cv-ctl); background: var(--cv-bg); overflow: hidden; z-index: 4; }
-.stage-short > .stage-pane { flex: 1; min-height: 0; }
+.stage-short > .stage-pane { flex: 1; min-height: 0; overflow: hidden; }
 .stage-short .stage-dec { max-width: 330px; }
 .stage-short.stacked .stage-dec { max-width: none; }
 .stage-short .stage-main { padding: 8px 16px; gap: 8px; }

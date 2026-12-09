@@ -57,6 +57,12 @@ use neil_core::SessionId;
 pub const SHORT_PX: f32 = 320.0;
 /// Stacked, under [`super::pane::SHORT_PANE_PX`] of width: about 340.
 pub const SHORT_STACKED_PX: f32 = 340.0;
+/// What the short pane spends besides its blocks: the head (28), the action row (36) and
+/// the padding of the column and its gaps (16 and 8). The note of a renamed item (22) is
+/// one more line. A conservative reading of the CSS (B18): too much here yields a block
+/// early, too little would cut the card.
+pub const SHORT_CHROME_PX: f32 = 28.0 + 36.0 + 16.0 + 8.0;
+pub const SHORT_NOTE_PX: f32 = 22.0;
 /// The terminal lines of the short pane (§8.3); three when stacked (§4.4).
 pub const SHORT_LINES: usize = 6;
 /// The Activity rows of a watched ask in the short pane (§8.3).

@@ -6669,3 +6669,87 @@ fn a_folded_group_survives_a_refresh_a_filter_and_a_layout() {
     h.press("v");
     assert!(folded(&h, &name).is_some(), "by state kept its own fold");
 }
+
+/// B19: a wheel-scrolled page stays through a board read, with the selection off the page.
+/// A key that moves the selection shows it again.
+#[test]
+fn a_wheel_scrolled_offset_survives_a_refresh() {
+    let mut h = H::new(fixture_f2());
+    h.press("alt+s");
+    lens::set_page(&mut h.fx.state, S, 10 * LENS_LINE_PX, 1);
+    assert_eq!(lens_state(&mut h).offset, 0);
+    assert!(lens::scroll(&mut h.fx.state, S, 25));
+    let moved = lens_state(&mut h).offset;
+    assert_eq!(moved, 25);
+    for _ in 0..3 {
+        lens::refresh(&mut h.fx.state);
+        assert_eq!(lens_state(&mut h).offset, moved, "refresh keeps the wheel");
+    }
+    // A key moves the selection, and the page shows it.
+    h.press("j");
+    let shown = lens_state(&mut h).offset;
+    assert!(shown < moved, "j shows the selection ({shown})");
+    lens::refresh(&mut h.fx.state);
+    assert_eq!(lens_state(&mut h).offset, shown);
+}
+
+/// B15: a session row and a needs-you row end a title that is too long for their column
+/// with `…`, computed from the column width; the label keeps the whole title.
+#[test]
+fn session_rows_end_a_long_title_with_an_ellipsis() {
+    use neil_ui::rail::Mark;
+    let long = "Document the billing export for the finance team and the audit trail";
+    let row = |kind: RowKind| LensRowVm {
+        kind,
+        title: long.into(),
+        mark: Some(Mark::Flowing),
+        place: "cl",
+        age: "3m".into(),
+        lines: if kind == RowKind::Needs { 2 } else { 1 },
+        ..LensRowVm::default()
+    };
+    for kind in [RowKind::Session, RowKind::Member, RowKind::Needs] {
+        // Wide: whole, no cut.
+        let mut p = vec![vec![row(kind)]];
+        lens::title_cells(&mut p, 1400);
+        assert!(p[0][0].cut.is_empty(), "{kind:?} wide");
+        assert_eq!(p[0][0].drawn_title(), long);
+        // Narrow: a cut that ends with `…`, shorter as the column is.
+        let mut last = long.chars().count();
+        for col_w in [480, 360, 280] {
+            let mut p = vec![vec![row(kind)]];
+            lens::title_cells(&mut p, col_w);
+            let r = &p[0][0];
+            assert!(r.cut.ends_with('…'), "{kind:?} {col_w}: {}", r.cut);
+            assert_eq!(r.drawn_title(), r.cut);
+            assert_eq!(r.title, long, "the label keeps the whole title");
+            assert!(r.cut.chars().count() <= last, "{kind:?} {col_w}");
+            last = r.cut.chars().count();
+            // The cut itself fits its room.
+            let font = if kind == RowKind::Needs { 13.0 } else { 12.0 };
+            let again = neil_ui::view::ellipsize(&r.cut, col_w as f32, font, true);
+            assert_eq!(again, r.cut, "{kind:?} {col_w}: inside the column");
+        }
+    }
+    // A short title is never cut; a branch cell takes room from the title.
+    let mut short = row(RowKind::Session);
+    short.title = "Fix the CSV import".into();
+    let mut p = vec![vec![short.clone()]];
+    lens::title_cells(&mut p, 480);
+    assert!(p[0][0].cut.is_empty());
+    let mut with_branch = row(RowKind::Session);
+    let mut plain = vec![vec![row(RowKind::Session)]];
+    lens::title_cells(&mut plain, 700);
+    with_branch.branch = "feature/billing-export".into();
+    let mut p = vec![vec![with_branch]];
+    lens::title_cells(&mut p, 700);
+    assert!(p[0][0].cut.chars().count() < plain[0][0].drawn_title().chars().count());
+    // Rows that are no session row are left to their own cells.
+    let mut other = vec![vec![LensRowVm {
+        kind: RowKind::Queued,
+        title: long.into(),
+        ..LensRowVm::default()
+    }]];
+    lens::title_cells(&mut other, 280);
+    assert!(other[0][0].cut.is_empty());
+}

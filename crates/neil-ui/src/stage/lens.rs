@@ -439,6 +439,9 @@ pub struct LensState {
     pub opened: Option<ObjectRef>,
     /// The one paging offset (§9.1): the first row drawn (`view::lens_window`).
     pub offset: usize,
+    /// The wheel moved the offset (B19): a board read keeps it, even with the selection off
+    /// the page, until a key moves the selection into view ([`show`] clears it).
+    pub scrolled: bool,
     /// The room the offset pages by.
     pub page: Page,
     /// The filter field (`/`): its text narrows the rows while it is typed.
@@ -782,6 +785,14 @@ fn sync(st: &mut UiState, lens: LensId) -> Arc<Built> {
 /// its window shows the selection. Not for a frame.
 pub fn refresh(st: &mut UiState) {
     if let Some(lens) = lens_in_focus(st) {
+        if state(st, lens).is_some_and(|s| s.scrolled) {
+            // A wheel-scrolled page stays where it is; only a list that got shorter pulls
+            // it back (the last row is the furthest it can start).
+            let n = sync(st, lens).lines.len();
+            let s = state_mut(st, lens);
+            s.offset = s.offset.min(n.saturating_sub(1));
+            return;
+        }
         let was = state(st, lens).and_then(|s| {
             let old = s.cache.0.clone().filter(|b| b.lens == lens)?;
             Some((old, s.selected.clone()?, s.offset))
@@ -1973,7 +1984,9 @@ pub fn scroll(st: &mut UiState, lens: LensId, by: i32) -> bool {
     if to == offset {
         return false;
     }
-    state_mut(st, lens).offset = to;
+    let s = state_mut(st, lens);
+    s.offset = to;
+    s.scrolled = true;
     true
 }
 
@@ -2048,6 +2061,9 @@ pub fn fit_page(st: &mut UiState, win_w: f32, win_h: f32) {
 /// changed the rows, the offset is the one that shows the selected row. It stays while
 /// the row is on its page. Never run for a frame.
 fn show(st: &mut UiState, lens: LensId) {
+    if let Some(s) = used_mut(st, lens) {
+        s.scrolled = false;
+    }
     let b = sync(st, lens);
     let (offset, p) = paging(st, lens);
     let at = selected_at(st, lens, &b.rows).unwrap_or(0);
@@ -2754,8 +2770,8 @@ pub struct LensRowVm {
     /// A title row, in the short cells ([`TitleCells::short`]): `× 12`, `× 3/12` with a
     /// filter.
     pub x: String,
-    /// A title row: its title cut to its room, ending with `…`; empty when it fits
-    /// ([`title_cells`]). [`LensRowVm::title`] stays whole for the labels.
+    /// A title row, a session row, a needs-you row: its title cut to its room, ending
+    /// with `…`; empty when it fits ([`title_cells`]). [`LensRowVm::title`] stays whole for the labels.
     pub cut: String,
     /// A parent row: `+2`, its children (drawn `▸ +2`).
     pub children: String,
@@ -3016,6 +3032,59 @@ pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
         let cut = view::ellipsize(&r.title, room, TITLE_FONT, true);
         r.cut = if cut == r.title { String::new() } else { cut };
     }
+    // B15: a session row's title takes what the other cells leave and ends with `…`.
+    for r in columns.iter_mut().flatten() {
+        if let Some((room, font)) = session_room(r, col_w) {
+            let cut = view::ellipsize(&r.title, room, font, true);
+            r.cut = if cut == r.title { String::new() } else { cut };
+        }
+    }
+}
+
+/// The room (px) and font of the title of a session row in a column `col_w` px wide, from
+/// the cells `neil.css` draws beside it (`.lrow`, `.lnr`; each cell and its 8 px gap); the
+/// estimate is the bold face (the selected row is bold) and never larger than the drawing.
+/// `None` for the rows that are no session row.
+fn session_room(r: &LensRowVm, col_w: u32) -> Option<(f32, f32)> {
+    let cell = |w: u32| w + TROW_GAP;
+    let (pad, font, mut fixed) = match r.kind {
+        // padding 14 + 10, border 3, the column's own border 1
+        RowKind::Session | RowKind::Parent | RowKind::Member => (28, TITLE_FONT, 0),
+        // padding 7 + 10, border 3, the border 1
+        RowKind::Needs => (21, 13.0, 0),
+        _ => return None,
+    };
+    if r.indent > 0 {
+        fixed += cell(16);
+    }
+    if r.marked {
+        fixed += cell(12);
+    }
+    if r.mark.is_some() {
+        fixed += cell(10);
+    }
+    if r.unread {
+        // The dot; a needs-you row also writes `unread`.
+        fixed += cell(6);
+        if r.kind == RowKind::Needs {
+            fixed += cell(44);
+        }
+    }
+    if r.kind == RowKind::Parent {
+        fixed += cell(16 + 7 * r.children.chars().count() as u32);
+    }
+    if !r.branch.is_empty() {
+        fixed += cell(190);
+    }
+    if r.cells.is_some() {
+        fixed += cell(110) + cell(160) + cell(150) + cell(150);
+    }
+    if r.last_line.is_some() {
+        fixed += cell(120);
+    }
+    fixed += cell(TROW_END);
+    let room = col_w.saturating_sub(pad + fixed) as f32 - 4.0;
+    Some((room.max(40.0), font))
 }
 
 /// Font size of a row's title (`.lrow`, `--cv-fs-sm`).
