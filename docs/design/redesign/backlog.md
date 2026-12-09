@@ -90,7 +90,7 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 
 ## improve r1b leftovers
 - B30 (done r2 · shots 374-378; the mute toggle got a Stage name, "mute notifications", for 375). Demo seeds + shots for the new surfaces: unknown-screen card, `notifications: muted` chip, Neil storage/untested-version items, Allow rules lens, "while you were away" digest.
-- B31. storage.degraded arrives only via the bus (a lag can miss it); no event-log read-back for untested_version; runtime per-repo mutes not shown.
+- B31. (done r4: the bus keeps the newest `storage.degraded` and `detect.untested_version`; the window reads them back after it subscribes and after a lag · 376) storage.degraded arrives only via the bus (a lag can miss it); no event-log read-back for untested_version; runtime per-repo mutes not shown (open).
 - B32. ui.reduce_motion defaults to true and the OS preference is not followed (Blitz has no @media for it).
 
 ## After phase 17 — Allow rules lens (shot 377, parent review)
@@ -105,5 +105,13 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B39. (done r3 · 282; regression test reproduces the panic) CRITICAL: PR lens panic — Alt+R then j×4 → "keyed siblings must each have a unique key" (likely gui/views/mod.rs:112 keys Details rows by a repeating label). Blocks shot 282.
 - B40. (done r3: checklist on a first start; setup page over a lens) Setup never opens by itself (NEIL_DEMO_SETUP=plan/nogh shows no checklist); Settings "Get started" Enter does nothing.
 - B41. (done r3: `f` in the PR lens, §12.4 amended; PR pane outside the queue) In a PR pane `f` says "Keys are off".
-- B42. (part r3: setup, integrations, charts, cloud guide, config file, check config, paths by name; gaps 66 → 59) Unreachable in Stage: charts, slash commands, Slack, attachments, feedback, anu, diary prompts, settings edit, updates drawer (overlaps B24 parity).
-- B43. (part r3: profiles::chips, Pill, waiting_by_profile removed; views::badge is a decision) Dead code: views::badge, UiState::waiting_by_profile, profiles::chips. docs/UX.md pre-Stage chapters marked history, not rewritten; ATTACHMENTS/FEEDBACK lost images.
+- B42. (part r3: setup, integrations, charts, cloud guide, config file, check config, paths by name; gaps 66 → 59. r4: organize sessions, slack thread, send feedback, performance overlay, agent guide, open claude.ai, memory, attach files, attach the clipboard image by name; gaps 59 → 50. Left: slash picker, anu composer, settings value edit, diary text fields) Unreachable in Stage: charts, slash commands, Slack, attachments, feedback, anu, diary prompts, settings edit, updates drawer (overlaps B24 parity).
+- B43. (part r3: profiles::chips, Pill, waiting_by_profile removed. r4: views::badge is the Line chip in words (decision 1); docs/UX.md rewritten to the Stage, 1664 → ~640 lines; ATTACHMENTS/FEEDBACK images still lost) Dead code: views::badge, UiState::waiting_by_profile, profiles::chips. docs/UX.md pre-Stage chapters marked history, not rewritten; ATTACHMENTS/FEEDBACK lost images.
+
+## Round 4 (shots 304, 310, 313, 324, 352, 376, 379, 383, 385)
+- B44. (done r4) Clear, filtered, stale and setup states: a centred 760 px card, not a strip on the left (304, 310, 352).
+- B45. (done r4) Background panes: one quiet line "Tab or a click to focus" instead of an empty bar (324).
+- B46. (done r4) Folded group peek: "3 sessions · 2 in Needs you. Of the 1 below, …" counts as its head does (379).
+- B47. (done r4) Help and action caps: a plain letter is drawn lowercase (383); the new-session footer says `start` (385).
+- B48. (done r4) Activity reads the terminal events without their text (asked, answered from, context used, output stopped): a local peek is not one line (313).
+- B49. Group keys of the Sessions lens (`Shift+G`, `Ctrl+N`, `F2`, `Alt+J/K`) are bound in the Stage table but the reducer ignores them (parity gaps); docs/UX.md no longer lists them.
