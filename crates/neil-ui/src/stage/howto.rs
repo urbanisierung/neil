@@ -86,7 +86,7 @@ pub const HOWTO: &[HowTo] = &[
     r(SESS, "snooze a row", SESSIONS, &act::SNOOZE),
     r(SESS, "see why Neil shows it", HOSTED, &act::WHY),
     r(SESS, "take back my last act", NORMAL, &act::UNDO),
-    r(LOCAL, "type in a listed session", SESSIONS, &act::GO_TYPE),
+    r(LOCAL, "type in it", SESSIONS, &act::GO_TYPE),
     r(LOCAL, "work on it here", WATCHED, &act::TELEPORT),
     r(LOCAL, "work on this PR here", PR, &act::FROM_PR),
     r(
@@ -101,12 +101,7 @@ pub const HOWTO: &[HowTo] = &[
         HOSTED,
         &act::SHELL_NEW,
     ),
-    r(
-        LOCAL,
-        "open a watched session on claude.ai",
-        WATCHED,
-        &act::OPEN_CLAUDE,
-    ),
+    r(LOCAL, "claude.ai if cloud", WATCHED, &act::OPEN_CLAUDE),
     r(LOCAL, "open claude.ai", NORMAL, &act::CLAUDE_HOME),
     r(PULLS, "read the diff", PR, &act::DIFF),
     r(PULLS, "approve", PR, &act::APPROVE),
@@ -158,19 +153,17 @@ pub const HOWTO: &[HowTo] = &[
 ];
 
 impl HowTo {
-    /// The row as drawn: a chord row says the task; a by-name row is the chip ", then" and
-    /// the command's own label as plain text (a long label no longer sits in the chip).
+    /// The row as drawn: the task in the person's words, with its key; a by-name row has
+    /// the chip ", then" (the command is found by the task's words in the menu).
     pub fn hint(&self) -> Option<Hint> {
         let keys = self.keys()?;
-        Some(match keys.strip_prefix(", then ") {
-            Some(label) => Hint {
-                keys: ", then".into(),
-                label: label.into(),
-            },
-            None => Hint {
-                keys,
-                label: self.task.into(),
-            },
+        let keys = match keys.starts_with(", then ") {
+            true => ", then".into(),
+            false => keys,
+        };
+        Some(Hint {
+            keys,
+            label: self.task.into(),
         })
     }
 
@@ -188,13 +181,21 @@ impl HowTo {
     }
 }
 
-/// The sheet: one section per group, in order, rows that resolve only.
+/// The sheet: one section per group, in order, rows that resolve only. One row per key
+/// in a section: a chord that does two things by context is one row that says both
+/// (`type in it · claude.ai if cloud`: the sheet column has room for 35 letters).
 pub fn sections() -> Vec<HelpSection> {
     let mut out: Vec<HelpSection> = vec![];
     for h in HOWTO {
         let Some(hint) = h.hint() else { continue };
         match out.last_mut() {
-            Some(s) if s.title == h.group => s.hints.push(hint),
+            Some(s) if s.title == h.group => {
+                let same = (s.hints.iter_mut()).find(|x| x.keys == hint.keys && x.keys != ", then");
+                match same {
+                    Some(x) => x.label = format!("{} · {}", x.label, hint.label),
+                    None => s.hints.push(hint),
+                }
+            }
             _ => out.push(HelpSection {
                 title: h.group.into(),
                 hints: vec![hint],
@@ -256,6 +257,32 @@ mod tests {
         let code = src.split("#[cfg(test)]").next().unwrap_or(src);
         for pat in ["\"Alt+", "\"Ctrl+", "\"Shift+"] {
             assert!(!code.contains(pat), "howto.rs types a key: {pat}");
+        }
+    }
+
+    /// Z: one row per key in a section; a by-name row says the task, not the command label.
+    #[test]
+    fn one_row_per_key_and_task_words() {
+        for sec in sections() {
+            let mut seen = std::collections::BTreeSet::new();
+            for h in &sec.hints {
+                assert!(
+                    h.keys == ", then" || seen.insert(h.keys.clone()),
+                    "{}: {} twice",
+                    sec.title,
+                    h.keys
+                );
+                assert!(!h.label.ends_with('…'), "a command label: {}", h.label);
+            }
+        }
+        let all = snapshot();
+        assert!(all.contains("type in it · claude.ai if cloud"), "{all}");
+        for task in [
+            "run a workflow",
+            "resume a session",
+            "edit my config with Claude",
+        ] {
+            assert!(all.contains(&format!(", then | {task}\n")), "{task}: {all}");
         }
     }
 
