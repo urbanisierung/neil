@@ -3517,7 +3517,9 @@ fn Main() -> Element {
                 }
                 // A shell tab (or a cloud session's shell): keys go to the user's shell.
                 let agent = h.orch.is_live(&id);
-                if let Some(sh) = super::terminal::shown(&ui.peek(), &id, agent) {
+                // The read guard ends here: a key below dispatches, and its reducer writes.
+                let shown = super::terminal::shown(&ui.peek(), &id, agent);
+                if let Some(sh) = shown {
                     if c.key == "enter" && ctrl && !alt {
                         dispatch.call(Action::LocalResult);
                         return;
