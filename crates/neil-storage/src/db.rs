@@ -158,6 +158,45 @@ fn sidecar(p: &Path, sfx: &str) -> PathBuf {
     PathBuf::from(format!("{}{sfx}", p.display()))
 }
 
+/// Whether `path` can be a database: missing, empty, unreadable (the open then says why)
+/// or starting with SQLite's magic. A symlink is left to [`prepare_db_file`] to refuse.
+fn has_sqlite_header(path: &Path) -> bool {
+    use io::Read;
+    let Ok(m) = fs::symlink_metadata(path) else {
+        return true;
+    };
+    if !m.file_type().is_file() || m.len() == 0 {
+        return true;
+    }
+    let mut b = [0u8; 16];
+    match File::open(path).and_then(|mut f| f.read_exact(&mut b)) {
+        Ok(()) => &b == b"SQLite format 3\0",
+        Err(e) => e.kind() != io::ErrorKind::UnexpectedEof,
+    }
+}
+
+/// Rename a damaged database and its sidecars to a name nothing else uses.
+fn quarantine(path: &Path, now: i64) -> io::Result<PathBuf> {
+    let stamp = crate::backup::stamp(now);
+    let mut to = sidecar(path, &format!(".corrupt-{stamp}"));
+    let mut n = 1;
+    while ["", "-wal", "-shm", "-journal"]
+        .iter()
+        .any(|s| fs::symlink_metadata(sidecar(&to, s)).is_ok())
+    {
+        n += 1;
+        to = sidecar(path, &format!(".corrupt-{stamp}.{n}"));
+    }
+    fs::rename(path, &to)?;
+    for sfx in ["-wal", "-shm", "-journal"] {
+        let from = sidecar(path, sfx);
+        if fs::symlink_metadata(&from).is_ok() {
+            fs::rename(from, sidecar(&to, sfx))?;
+        }
+    }
+    Ok(to)
+}
+
 /// Before SQLite touches `path`: refuse symlinks (db and sidecars), pre-create the db
 /// 0600 so SQLite's `-wal`/`-shm` inherit that mode, and tighten an existing looser db
 /// and sidecars to 0600. Unix only; elsewhere a no-op.
@@ -228,6 +267,32 @@ impl Db {
         db.lock = Some(Arc::new(lock));
         db.path = Some(path.to_path_buf());
         Ok(db)
+    }
+    /// [`Db::open`] for the app's own start (it holds the data dir's lock): a file that is
+    /// damaged or not a database is renamed `<name>.corrupt-<UTC time>` (sidecars too),
+    /// never deleted, and a fresh database is opened. Returns where the old file went.
+    pub fn open_or_quarantine(path: &Path, now: i64) -> crate::Result<(Self, Option<PathBuf>)> {
+        let aside = |p: &Path| {
+            quarantine(p, now).map_err(|_| {
+                StorageError::Unsafe(p.into(), "it is damaged and cannot be moved aside")
+            })
+        };
+        // Not SQLite at all: move it before SQLite sees (and may drop) its sidecars.
+        if !has_sqlite_header(path) {
+            // Not while a restore is swapping the file in.
+            let lock = open_lock_file(path).map_err(|_| StorageError::Restoring)?;
+            lock.try_lock_shared()
+                .map_err(|_| StorageError::Restoring)?;
+            let to = aside(path)?;
+            return Ok((Self::open(path)?, Some(to)));
+        }
+        match Self::open(path) {
+            Err(e) if e.write_fault() == Some(WriteFault::Corrupt) => {
+                let to = aside(path)?;
+                Ok((Self::open(path)?, Some(to)))
+            }
+            r => Ok((r?, None)),
+        }
     }
     /// Open an existing database for reading only (diagnostics): never creates, migrates or
     /// writes anything, takes no lock. Queries fail when the schema is older than this build.

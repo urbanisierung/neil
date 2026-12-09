@@ -994,8 +994,9 @@ async fn run_safe(
     w.orchestrator.recover().await?;
     let stop = CancellationToken::new();
     let current = wire::Startup::Safe(problems.clone());
-    let (status_tx, status_rx) =
-        tokio::sync::watch::channel(wire::StartupStatus::safe(problems, dd.note));
+    let (status_tx, status_rx) = tokio::sync::watch::channel(
+        wire::StartupStatus::safe(problems, dd.note).with_db_note(w.db_note.clone()),
+    );
     let mut changes = spawn_config_watch(paths, current, status_tx, stop.clone());
     let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     #[cfg(feature = "gui")]
@@ -1209,7 +1210,7 @@ async fn start_ready(
 ) -> Result<Ready> {
     startup::span("config-load");
     let lock = lock_data_dir(&wire::data_dir(&cfg))?;
-    let w = Arc::new(wire::build_wire_cfg(cfg.clone(), profile)?);
+    let w = Arc::new(wire::build_app_wire(cfg.clone(), profile)?);
     startup::span("wire");
     // Detection layers: the claude version probe, and claude hooks as wake hints (only
     // here, in the process that holds the data dir's lock).
@@ -1219,7 +1220,8 @@ async fn start_ready(
     }
     let stop = CancellationToken::new();
     spawn_recover(&w, stop.clone());
-    let mut status = wire::StartupStatus::ready(source);
+    // A damaged database was moved aside: the window shows it as safe mode (improve 8.2).
+    let mut status = wire::StartupStatus::ready(source).with_db_note(w.db_note.clone());
     status.local_note = wire::local_note(paths);
     let (status_tx, status_rx) = tokio::sync::watch::channel(status);
     let changes = spawn_config_watch(

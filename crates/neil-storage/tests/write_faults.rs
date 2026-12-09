@@ -67,3 +67,49 @@ fn logic_errors_are_not_faults() {
     assert_eq!(db.write_errors(), 0);
     assert_eq!(db.take_new_fault(), None);
 }
+
+/// Improve 8.2: a damaged file is moved aside (never deleted) and a fresh one opened.
+#[test]
+fn corrupt_file_is_moved_aside_never_deleted() {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("n.db");
+    let junk = b"this is not a sqlite file, it is forty-odd bytes of junk".repeat(40);
+    std::fs::write(&p, &junk).unwrap();
+    let e = Db::open(&p).err().expect("a damaged file does not open");
+    assert_eq!(e.write_fault(), Some(WriteFault::Corrupt));
+    assert_eq!(
+        std::fs::read(&p).unwrap(),
+        junk,
+        "a plain open changes nothing"
+    );
+    std::fs::write(d.path().join("n.db-wal"), b"side").unwrap();
+
+    let (db, moved) = Db::open_or_quarantine(&p, 1_796_803_200).unwrap();
+    let moved = moved.expect("moved aside");
+    assert_eq!(
+        moved.file_name().unwrap().to_str().unwrap(),
+        "n.db.corrupt-20261209T080000Z"
+    );
+    assert_eq!(std::fs::read(&moved).unwrap(), junk);
+    assert_eq!(
+        std::fs::read(d.path().join("n.db.corrupt-20261209T080000Z-wal")).unwrap(),
+        b"side"
+    );
+    db.ui_kv_set("k", "v").unwrap();
+    drop(db);
+    // A healthy file is left alone; a second damaged one in the same second gets its own name.
+    let (_db, moved) = Db::open_or_quarantine(&p, 1_796_803_200).unwrap();
+    assert_eq!(moved, None);
+    drop(_db);
+    std::fs::write(&p, &junk).unwrap();
+    let _ = std::fs::remove_file(d.path().join("n.db-wal"));
+    let _ = std::fs::remove_file(d.path().join("n.db-shm"));
+    let (_db, again) = Db::open_or_quarantine(&p, 1_796_803_200).unwrap();
+    let again = again.unwrap();
+    assert_ne!(again, d.path().join("n.db.corrupt-20261209T080000Z"));
+    assert_eq!(std::fs::read(&again).unwrap(), junk);
+    assert_eq!(
+        std::fs::read(d.path().join("n.db.corrupt-20261209T080000Z")).unwrap(),
+        junk
+    );
+}

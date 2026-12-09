@@ -35,7 +35,7 @@ fn utc(ts: i64) -> time::OffsetDateTime {
     time::OffsetDateTime::from_unix_timestamp(ts).unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
 }
 
-fn stamp(ts: i64) -> String {
+pub(crate) fn stamp(ts: i64) -> String {
     let d = utc(ts);
     format!(
         "{:04}{:02}{:02}T{:02}{:02}{:02}Z",

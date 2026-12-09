@@ -58,6 +58,9 @@ pub struct Wire {
     pub gh: GhClient<ProcessExec>,
     /// Views of archived rows, kept while nothing they are built from changed (plan 5.3).
     archived_cache: std::sync::Mutex<ArchivedViews>,
+    /// The database was damaged at start and moved aside; this says where (improve 8.2).
+    /// New sessions are off until the next start.
+    pub db_note: Option<String>,
 }
 
 /// Archived rows change rarely and rank nowhere, so their view is rebuilt only when the
@@ -407,6 +410,8 @@ pub struct StartupStatus {
     pub data_dir_note: Option<String>,
     /// What `./neil.toml` set that was ignored (see [`local_note`]).
     pub local_note: Option<String>,
+    /// The database was moved aside at start ([`Wire::db_note`]); stays for the whole run.
+    pub storage: Option<Located>,
 }
 
 impl StartupStatus {
@@ -418,6 +423,7 @@ impl StartupStatus {
             restart_needed: false,
             data_dir_note: None,
             local_note: None,
+            storage: None,
         }
     }
 
@@ -429,7 +435,24 @@ impl StartupStatus {
             restart_needed: false,
             data_dir_note,
             local_note: None,
+            storage: None,
         }
+    }
+
+    /// A database moved aside at start shows as safe mode with one more problem row.
+    pub fn with_db_note(mut self, note: Option<String>) -> Self {
+        if let Some(n) = note {
+            let p = Located {
+                file: None,
+                line: None,
+                col: None,
+                err: neil_core::ConfigError::invalid("database", n),
+            };
+            self.safe = true;
+            self.problems.push(p.clone());
+            self.storage = Some(p);
+        }
+        self
     }
 
     /// Fold one watched change in. Leaving safe mode in a process that cannot re-wire
@@ -450,6 +473,9 @@ impl StartupStatus {
                 self.problems.clear();
                 self.restart_needed = false;
             }
+        }
+        if let Some(p) = self.storage.as_ref().filter(|p| !self.problems.contains(p)) {
+            self.problems.push(p.clone());
         }
     }
 }
@@ -618,6 +644,50 @@ pub fn build_wire_cfg(mut cfg: Config, profile: Option<&str>) -> Result<Wire> {
     Ok(w)
 }
 
+/// [`build_wire_cfg`] for the app itself (it holds the data dir's lock): a damaged
+/// database is moved aside and a fresh one opened, with new sessions off
+/// ([`Wire::db_note`]). CLI commands use [`build_wire_cfg`] and fail instead.
+pub fn build_app_wire(mut cfg: Config, profile: Option<&str>) -> Result<Wire> {
+    let dir = data_dir(&cfg);
+    crate::plugin::merge_rules(&mut cfg, &dir.join("plugins"));
+    let profile = resolve_profile(&cfg, profile)?;
+    let (db, note) = open_app_db(&dir)?;
+    let w = with_db_note(wire_with(cfg, db, fleet_backend(), profile, true)?, note);
+    install_narro(&w, &dir);
+    Ok(w)
+}
+
+/// Open the app's database; a damaged file is renamed `neil.db.corrupt-<UTC time>` (with
+/// its `-wal`/`-shm`), never deleted, and the returned note says so.
+fn open_app_db(dir: &Path) -> Result<(Db, Option<String>)> {
+    neil_storage::private_data_dir(dir).with_context(|| format!("create {}", dir.display()))?;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let (db, moved) = Db::open_or_quarantine(&dir.join("neil.db"), now)?;
+    let note = moved.map(|p| {
+        format!(
+            "the database was damaged and was moved to {}; Neil started with an empty one. Quit and run `neil restore <backup>` to get your sessions back, or restart Neil to go on with the empty one",
+            p.display()
+        )
+    });
+    if let Some(n) = &note {
+        eprintln!("neil: {n}");
+    }
+    Ok((db, note))
+}
+
+/// New sessions stay off for this run when the database was replaced.
+fn with_db_note(mut w: Wire, note: Option<String>) -> Wire {
+    if let Some(n) = &note {
+        let reason = match w.orchestrator.safe_mode() {
+            Some(cfg) => format!("{cfg}; {n}"),
+            None => n.clone(),
+        };
+        w.orchestrator.set_safe_mode(Some(reason));
+    }
+    w.db_note = note;
+    w
+}
+
 /// Safe mode (D3): [`safe_config`] over `dir`, no bridges, no browser checks, and an
 /// orchestrator that refuses every spawn with `reason`. Existing sessions stay visible
 /// and answerable.
@@ -625,9 +695,10 @@ pub fn build_safe_wire(dir: &Path, reason: String) -> Result<Wire> {
     let cfg = safe_config();
     let profile = neil_core::config::active_profile_name(&cfg, None, None)
         .unwrap_or_else(|_| neil_core::config::DEFAULT_PROFILE.into());
-    let w = wire_from(cfg, dir, fleet_backend(), profile, false)?;
+    let (db, note) = open_app_db(dir)?;
+    let w = wire_with(cfg, db, fleet_backend(), profile, false)?;
     w.orchestrator.set_safe_mode(Some(reason));
-    Ok(w)
+    Ok(with_db_note(w, note))
 }
 
 /// The real Narro adapter (local `narro` CLI), only when `integrations.narro.enabled`.
@@ -675,6 +746,16 @@ fn wire_from(
     // Owner-only (0700 on unix); an existing looser data dir is tightened.
     neil_storage::private_data_dir(dir).with_context(|| format!("create {}", dir.display()))?;
     let db = Db::open(&dir.join("neil.db"))?;
+    wire_with(cfg, db, backend, profile, with_bridges)
+}
+
+fn wire_with(
+    cfg: Config,
+    db: Db,
+    backend: Arc<dyn SessionBackend>,
+    profile: String,
+    with_bridges: bool,
+) -> Result<Wire> {
     let cfg = Arc::new(cfg);
     let rules = Arc::new(Rules::compile(&cfg)?);
     let gate = Gate::from_config(&cfg, &GUARD_CEILING)?;
@@ -730,6 +811,7 @@ fn wire_from(
         runner,
         notifier,
         archived_cache: Default::default(),
+        db_note: None,
     })
 }
 
@@ -1384,6 +1466,57 @@ mod tests {
         assert!(super::found_by_api(Some(&json!({"source": "cloud_api"}))));
         assert!(!super::found_by_api(Some(&json!({"branch": "claude/x"}))));
         assert!(!super::found_by_api(None));
+    }
+
+    /// Improve 8.2: a damaged database never stops the app and is never deleted.
+    #[test]
+    fn corrupt_db_starts_in_safe_mode() {
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let junk = b"not a database ".repeat(300);
+        std::fs::write(data.join("neil.db"), &junk).unwrap();
+        let cfg = neil_core::config::load_str(
+            &include_str!("../../../examples/neil.toml")
+                .replace("~/.local/share/neil", data.to_str().unwrap()),
+        )
+        .unwrap();
+        // A CLI command leaves the file alone and fails.
+        assert!(super::build_wire_cfg(cfg.clone(), None).is_err());
+        assert_eq!(std::fs::read(data.join("neil.db")).unwrap(), junk);
+
+        let w = super::build_app_wire(cfg, None).unwrap();
+        let note = w.db_note.clone().expect("the move is reported");
+        let moved: Vec<_> = std::fs::read_dir(&data)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains("neil.db.corrupt-"))
+            .collect();
+        assert_eq!(moved.len(), 1, "{moved:?}");
+        assert_eq!(std::fs::read(&moved[0]).unwrap(), junk, "kept as it was");
+        assert!(note.contains(moved[0].to_str().unwrap()), "{note}");
+        // fresh database, new sessions off, and the window is told
+        assert!(w.db.list_sessions(Default::default()).unwrap().is_empty());
+        assert_eq!(w.orchestrator.safe_mode().as_deref(), Some(note.as_str()));
+        let mut st =
+            super::StartupStatus::ready(super::Source::Files).with_db_note(w.db_note.clone());
+        assert!(st.safe);
+        assert_eq!(st.problems.len(), 1);
+        assert!(st.problems[0].to_string().contains("neil restore"));
+        // a hot config change does not hide it
+        st.apply(&super::Change::InEffect);
+        assert_eq!(st.problems.len(), 1);
+        // the next start is a normal one
+        drop(w);
+        let cfg = neil_core::config::load_str(
+            &include_str!("../../../examples/neil.toml")
+                .replace("~/.local/share/neil", data.to_str().unwrap()),
+        )
+        .unwrap();
+        let w = super::build_app_wire(cfg, None).unwrap();
+        assert_eq!(w.db_note, None);
+        assert_eq!(w.orchestrator.safe_mode(), None);
     }
 
     #[test]
