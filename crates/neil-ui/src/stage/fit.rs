@@ -74,6 +74,8 @@ pub const FOCUS_SIDE_MIN_PANE_PX: f32 = 560.0;
 /// The pane head: Triage 44, Focus 28 (§4.2).
 pub const HEAD_TRIAGE_PX: f32 = 44.0;
 pub const HEAD_FOCUS_PX: f32 = 28.0;
+/// The strip under the head of a session pane in Focus (§4.2, §8.2).
+pub const STRIP_PX: f32 = 26.0;
 
 /// The width of the facts column of a pane `w` px wide. Triage: the column of the width
 /// class. Focus: 280; one pane keeps the class rule (no column in compact), several panes

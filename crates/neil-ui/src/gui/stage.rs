@@ -204,7 +204,7 @@ use crate::{
         NoticeVm,
         pane::Block,
         pane::{ActionRow as RowVm, Chip, ChipRole, Col, HeadTone, PaneVm, Placed},
-        watch_pane::{StateBlockVm, StateTone, StripTone, StripVm},
+        watch_pane::{StateBlockVm, StateTone},
     },
 };
 
@@ -377,37 +377,6 @@ fn column(blocks: &[&Placed], onchip: EventHandler<KeyChord>) -> Element {
     rsx! { for e in out { {e} } }
 }
 
-/// The strip under the head of a session pane in Focus (§8.2): the boxed word with its mark,
-/// the item, the words and the keys that act. It never shows a question or a command (I10).
-fn strip_el(s: &StripVm, onchip: EventHandler<KeyChord>) -> Element {
-    let label = s.label();
-    let class = match s.tone {
-        StripTone::Plain => "stage-strip",
-        StripTone::Ask => "stage-strip ask",
-        StripTone::Stuck => "stage-strip stuck",
-        StripTone::Stale => "stage-strip stale",
-        StripTone::Neil => "stage-strip neil",
-        StripTone::Sent => "stage-strip sent",
-        StripTone::Warn => "stage-strip warn",
-        StripTone::Accent => "stage-strip accent",
-    };
-    rsx! {
-        div { class, role: "status", aria_label: "{label}",
-            if let Some(w) = s.boxed {
-                span { class: "stage-skind",
-                    if let Some(m) = s.mark { span { class: mark_class(m) } }
-                    "{w}"
-                }
-            }
-            if !s.title.is_empty() { span { class: "stage-stitle", "{s.title}" } }
-            span { class: "stage-stext", "{s.text}" }
-            span { class: "spacer" }
-            if !s.right.is_empty() { span { class: "stage-stext", "{s.right}" } }
-            for c in s.chips.iter() { {chip_el(c, onchip)} }
-        }
-    }
-}
-
 /// The state block of the watch pane (§7.3): mark, the state word in 20 px, its detail.
 pub(super) fn state_el(b: &StateBlockVm) -> Element {
     let class = match b.tone {
@@ -471,9 +440,12 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                     if !h.because.is_empty() { span { class: "stage-because", "{h.because}" } }
                 }
             }
-            // The strip of a hosted pane is the view-model's (`stage::strip`); its
-            // component, with the room of the grid, is task 13.3.
-            if let Some(sv) = vm.strip.as_ref().filter(|_| watch) { {strip_el(sv, onchip)} }
+            // The strip of a session pane in Focus (§8.2): the view-model's, one component.
+            if let Some(sv) = vm.strip.clone() { super::strip::Strip { s: sv, onchip } }
+            // A visit's note (§8.2 R6): drawn once, under the head of the pane it is on.
+            if let Some(n) = vm.visit.as_ref().and_then(|v| v.note) {
+                div { class: "stage-vnote", role: "status", "{n}" }
+            }
             if let Some(sb) = vm.state.as_ref() { {state_el(sb)} }
             if let Some(pr) = vm.pr.clone() {
                 super::stage_pr::PrBody { vm: pr, compact: vm.compact, right_px: vm.right_px }
@@ -539,6 +511,9 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
             }
             if let Some(n) = notice { {notice_el(n, onchip)} }
             ActionRow { row: vm.actions.clone(), onchip }
+            // The short pane of a visit (§8.3): the same component, over the top rows of
+            // this pane. It is absolute: nothing under it moves (I14).
+            if let Some(i) = vm.inset.clone() { super::strip::Short { vm: *i, notice: None, onchip } }
         }
     }
 }

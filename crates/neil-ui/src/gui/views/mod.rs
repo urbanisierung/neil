@@ -482,4 +482,143 @@ mod tests {
             assert_eq!(strip(&got), strip(&want), "after switching to order {o}");
         }
     }
+
+    /// Focus pane 0 of `world()` at `width` px, as `pane::screen` gives it; `visit`: a
+    /// short pane over it (the pane under keeps the session), `renamed`: its R6 note.
+    fn focus_vm(width: f32, visit: bool, renamed: bool) -> crate::stage::pane::PaneVm {
+        use crate::stage::{ObjectRef, Pane, StageKind, pane};
+        let (cfg, views, mut st) = world();
+        st.win_w = width;
+        st.stage_vm.kind = StageKind::Focus;
+        let obj = ObjectRef::Session(views[0].facts.id.clone());
+        st.stage_vm.panes = vec![Pane::new(obj.clone(), StageKind::Focus)];
+        st.stage_vm.focus = 0;
+        if visit {
+            let mut v = Pane::new(obj, StageKind::Focus);
+            v.visit = true;
+            v.term = false;
+            v.facts = false;
+            v.input.renamed = renamed;
+            st.stage_vm.inset = Some(v);
+        }
+        let screen = |id: &neil_core::SessionId| {
+            let i = views.iter().position(|v| &v.facts.id == id)?;
+            Some(ASKS[i].to_string())
+        };
+        let ctx = crate::ReduceCtx {
+            cfg: &cfg,
+            guard: &|_| None,
+            has_decision: &|_| true,
+            view: &|id| views.iter().find(|v| &v.facts.id == id).cloned(),
+            screen: &screen,
+            now: NOW,
+        };
+        match pane::screen(&st, &ctx, width, NOW) {
+            Some(pane::StageScreen::Pane(p)) => *p,
+            other => panic!("no pane: {other:?}"),
+        }
+    }
+
+    #[component]
+    fn FocusHost(args: (f32, bool, bool)) -> Element {
+        let vm = focus_vm(args.0, args.1, args.2);
+        rsx! {
+            div { id: "host",
+                crate::gui::stage::Pane { vm, notice: None, onchip: EventHandler::new(|_| {}) }
+            }
+        }
+    }
+
+    fn focus_html(args: (f32, bool, bool)) -> String {
+        use blitz_dom::Document as _;
+        let mut doc = DioxusDocument::new(
+            VirtualDom::new_with_props(FocusHost, FocusHostProps { args }),
+            DocumentConfig::default(),
+        );
+        doc.initial_build();
+        doc.poll(None);
+        html(&doc)
+    }
+
+    /// What is under the head of the pane: from the body to the end of the pane body.
+    fn body_of(h: &str) -> &str {
+        let a = h.find("stage-pbody").expect("a body");
+        let b = h[a..].find("stage-acts").map_or(h.len(), |i| a + i);
+        &h[a..b]
+    }
+
+    /// §8.2: a hosted pane in Focus draws the strip, `role=status`, labelled by its state.
+    #[test]
+    fn a_hosted_focus_pane_draws_the_strip_with_its_label() {
+        let got = focus_html((1600.0, false, false));
+        assert_eq!(got.matches("class=\"stage-strip").count(), 1, "{got}");
+        assert!(got.contains("role=\"status\""), "{got}");
+        let vm = focus_vm(1600.0, false, false);
+        let label = vm.strip.expect("a strip").label();
+        assert!(
+            got.contains(&format!("aria-label=\"{label}\"")),
+            "{label}: {got}"
+        );
+        // One strip, small: the three-pane tree stays under the budget (PLAN phase 13).
+        let nodes = got.matches("<div").count() + got.matches("<span").count();
+        assert!(nodes <= 1_000 / 3, "{nodes} nodes in a pane");
+    }
+
+    /// §8.3: the short pane is drawn over the pane under it, which keeps its terminal and
+    /// its layout (I14); the pane under says `open below` and has no short pane of its own.
+    #[test]
+    fn a_short_pane_draws_over_the_pane_under_it() {
+        let plain = focus_html((1600.0, false, false));
+        let got = focus_html((1600.0, true, false));
+        assert_eq!(got.matches("stage-short").count(), 1, "{got}");
+        assert!(!plain.contains("stage-short"));
+        let at = got.find("stage-short").unwrap();
+        let (under, over) = got.split_at(at);
+        // The pane under: same body, same terminal as without the visit.
+        assert_eq!(
+            body_of(under).matches("stage-term").count(),
+            body_of(&plain).matches("stage-term").count()
+        );
+        // (listener node ids differ between two builds)
+        let ids = |s: &str| {
+            let mut o = String::new();
+            let mut rest = s;
+            while let Some(i) = rest.find(" data-dioxus-id=\"") {
+                o.push_str(&rest[..i]);
+                let j = rest[i + 17..].find('"').unwrap();
+                rest = &rest[i + 17 + j + 1..];
+            }
+            o + rest
+        };
+        assert_eq!(
+            ids(body_of(under)),
+            ids(body_of(&plain)),
+            "the pane under moved"
+        );
+        assert!(over.contains("stage-term"), "the short pane has its lines");
+        assert!(over.contains("height: 320px"), "{over}");
+        assert!(!over.contains("stacked"), "{over}");
+        // One strip, the pane under's; the short pane has none.
+        assert_eq!(got.matches("class=\"stage-strip").count(), 1);
+        assert!(got.contains("aria-label=\"visit\""));
+        assert!(!plain.contains("aria-label=\"visit\""));
+    }
+
+    /// §4.4: under 560 px the short pane is stacked, about 340 high.
+    #[test]
+    fn a_short_pane_under_560_px_is_stacked() {
+        let got = focus_html((500.0, true, false));
+        assert!(got.contains("stage-short stacked"), "{got}");
+        assert!(got.contains("height: 340px"), "{got}");
+        let wide = focus_html((1600.0, true, false));
+        assert!(!wide.contains("stage-short stacked"));
+        // The note of a visit on a renamed item is drawn, once.
+        assert!(!got.contains(crate::stage::visit::RENAMED_NOTE));
+        let n = focus_html((1600.0, true, true));
+        assert_eq!(
+            n.matches(crate::stage::visit::RENAMED_NOTE).count(),
+            1,
+            "{n}"
+        );
+    }
 }

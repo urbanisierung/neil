@@ -1072,6 +1072,19 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-stitle { flex: 0 1 auto; min-width: 0; overflow: hidden; font-weight: 700; }
 .stage-stext { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .stage-strip .stage-key { flex: none; }
+.stage-strip.neil { background: var(--cv-st-panel); border-bottom: 1px solid var(--cv-ctl); color: var(--cv-fg); }
+.stage-strip.sent { background: var(--cv-st-okbg); border-bottom: 2px solid var(--cv-okbd); color: var(--cv-okfg); }
+.stage-strip.sent .stage-skind { border-color: var(--cv-okbd); color: var(--cv-okfg); }
+.stage-strip.warn { background: var(--cv-st-warnbg); border-bottom: 1px solid var(--cv-warnbd); color: var(--cv-yelfg); }
+.stage-strip.accent { border-bottom: 1px solid var(--cv-acc); color: var(--cv-fg); }
+.stage-strip.accent .stage-skind { border-color: var(--cv-acc); }
+.stage-strip .spacer { flex: 1; min-width: 0; }
+.stage-vnote { height: 22px; flex: none; box-sizing: border-box; display: flex; align-items: center; padding: 0 16px; font-size: 12px; color: var(--cv-yelfg); background: var(--cv-st-warnbg); border-bottom: 1px solid var(--cv-warnbd); white-space: nowrap; overflow: hidden; }
+.stage-short { position: absolute; left: 0; right: 0; top: 54px; display: flex; flex-direction: column; box-sizing: border-box; border-bottom: 2px solid var(--cv-ctl); background: var(--cv-bg); overflow: hidden; z-index: 4; }
+.stage-short > .stage-pane { flex: 1; min-height: 0; }
+.stage-short .stage-dec { max-width: 330px; }
+.stage-short.stacked .stage-dec { max-width: none; }
+.stage-short .stage-main { padding: 8px 16px; gap: 8px; }
 .stage-stblock { height: 52px; flex: none; box-sizing: border-box; display: flex; flex-direction: row; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--cv-bd); white-space: nowrap; overflow: hidden; }
 .stage-state { flex: none; font-size: 20px; font-weight: 600; color: var(--cv-dim); }
 .stage-state.moving { color: var(--cv-okfg); }

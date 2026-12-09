@@ -707,13 +707,15 @@ pub fn term_room_of(st: &UiState, win_w: f32, win_h: f32) -> (f32, f32) {
 }
 
 fn term_height(h: f32, focus: bool) -> f32 {
+    // A session pane in Focus has the strip (26, §8.2) under its 28 head: it is always
+    // there, so the grid never changes when something arrives.
     let head = if focus {
-        super::fit::HEAD_FOCUS_PX
+        super::fit::HEAD_FOCUS_PX + super::fit::STRIP_PX
     } else {
         super::fit::HEAD_TRIAGE_PX
     };
-    // The Line, the pane head, the main column's padding (2 × 14), the tab row (28),
-    // the block's border, the terminal's padding (2 × 12), the action row (36).
+    // The Line, the pane head (and strip), the main column's padding (2 × 14), the tab
+    // row (28), the block's border, the terminal's padding (2 × 12), the action row (36).
     h - super::fit::LINE_H as f32 - head - 28.0 - 28.0 - 2.0 - 24.0 - 36.0
 }
 

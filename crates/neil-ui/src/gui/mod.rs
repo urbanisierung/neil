@@ -30,6 +30,7 @@ mod stage_other;
 mod stage_pr;
 mod stage_watched;
 mod stage_wide;
+mod strip;
 mod table;
 mod terminal;
 mod triage;

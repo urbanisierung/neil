@@ -1884,7 +1884,7 @@ fn the_terminal_room_is_the_room_of_the_pane_in_focus() {
     let three = three_panes(1920.0);
     let (w3, h3) = stage::pane::term_room_of(three.st(), 1920.0, 1080.0);
     assert!(w3 < w1, "{w3} {w1}");
-    // The head is 28 in Focus, 44 in Triage.
+    // The head is 28 in Focus, 44 in Triage; a session pane in Focus has the strip (26).
     let (_, h1) = stage::pane::term_room(1920.0, 1080.0, false);
-    assert_eq!(h3 - h1, 16.0);
+    assert_eq!(h3 - h1, 16.0 - 26.0);
 }
