@@ -77,3 +77,5 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B19. Wheel-scrolled lens offset snaps back on refresh; wheel over a background snapshot or PR pane does nothing.
 - B20. Spec question: backquote acting as Esc in a terminal-focus visit (T4/I11 vs §9.7); its test is ignored.
 - B21. Re-take 352 (setup demo now seeds no PRs/runs); classic CHECK=1 shows Ledger demo-date drift.
+- B22. Out-of-focus stuck/hosted pane with no recent output: show its last N lines, not an empty body (a person judges "stuck" from them) — extends B17.
+- B23. Narrow strip cuts the title ("Paginate list e…") while there is free room; the title takes the slack before chips.
