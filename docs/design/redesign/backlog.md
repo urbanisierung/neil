@@ -87,3 +87,8 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B27. (part r1 · 360: Up next names `Alt+G`) §4.4 heights are view-model estimates (`block_px`); CSS is not tied to them. Recap/Changed/Up next that yield have no key ("no room for …").
 - B28. §17 row 16 GUI: `pr_write` returns a string, so a real GitHub refusal is a toast, not the head-moved card. Row 34 notice is never surfaced.
 - B29. First-run card shows on the first start after any earlier start (a prefs file), not only after a classic one.
+
+## improve r1b leftovers
+- B30. Demo seeds + shots for the new surfaces: unknown-screen card, `notifications: muted` chip, Neil storage/untested-version items, Allow rules lens, "while you were away" digest.
+- B31. storage.degraded arrives only via the bus (a lag can miss it); no event-log read-back for untested_version; runtime per-repo mutes not shown.
+- B32. ui.reduce_motion defaults to true and the OS preference is not followed (Blitz has no @media for it).
