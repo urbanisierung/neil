@@ -150,3 +150,13 @@ fn later_layer_cannot_enable_auto_merge_without_review() {
     let new = merge_narrowing(load_str("").unwrap(), load_str(on).unwrap());
     assert!(!nr(&new));
 }
+
+/// Improve PLAN 10.2: processes that outlive Neil are the user's choice alone.
+#[test]
+fn keep_sessions_is_set_by_the_first_layer_only() {
+    let on = load_str("[global]\nkeep_sessions = true\n").unwrap();
+    let off = load_str("").unwrap();
+    assert!(!off.global.keep_sessions, "default off");
+    assert!(merge_narrowing(on.clone(), off.clone()).global.keep_sessions);
+    assert!(!merge_narrowing(off, on).global.keep_sessions, "a later layer turned it on");
+}
