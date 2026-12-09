@@ -46,6 +46,20 @@ pub struct LaunchExtras {
     pub env: Vec<(String, zeroize::Zeroizing<String>)>,
     /// Hook layer of a local `claude` (wake hints; see [`crate::HookLayer`]).
     pub hooks: Option<crate::HookLayer>,
+    /// Keep the session's process across a restart of Neil (`global.keep_sessions`; unix,
+    /// local sessions): it runs under a holder process (see `crate::holder`).
+    pub keep: Option<HolderLayer>,
+}
+
+/// Where a kept session's holder lives. Set by the orchestrator; `None` = no holder.
+#[derive(Clone, Debug)]
+pub struct HolderLayer {
+    /// The holders dir (`<data_dir>/holders`, made 0700): one socket and one key per session.
+    pub dir: PathBuf,
+    /// The program that becomes the holder (`<exe> pty-holder`).
+    pub exe: PathBuf,
+    /// A holder nobody is attached to for this long stops its session and exits.
+    pub ttl: std::time::Duration,
 }
 
 impl std::fmt::Debug for LaunchExtras {
@@ -57,6 +71,7 @@ impl std::fmt::Debug for LaunchExtras {
                 &self.env.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
             )
             .field("hooks", &self.hooks.is_some())
+            .field("keep", &self.keep.is_some())
             .finish()
     }
 }

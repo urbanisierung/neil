@@ -20,13 +20,13 @@ const MAX_QUEUED: usize = 4 << 20;
 /// stops reading blocks only its own writes, never the caller or another session. One
 /// thread per session keeps the bytes in order.
 #[derive(Clone)]
-struct Input {
+pub(crate) struct Input {
     tx: std::sync::mpsc::Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
 }
 
 impl Input {
-    fn start(mut w: Box<dyn Write + Send>) -> Self {
+    pub(crate) fn start(mut w: Box<dyn Write + Send>) -> Self {
         let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
         let queued = Arc::new(AtomicUsize::new(0));
         let q = queued.clone();
@@ -46,7 +46,7 @@ impl Input {
 
     /// Queues `bytes`; never blocks. One write larger than the bound is taken while the
     /// queue is empty (a big paste), anything beyond it is refused.
-    fn send(&self, bytes: &[u8]) -> Result<(), BackendError> {
+    pub(crate) fn send(&self, bytes: &[u8]) -> Result<(), BackendError> {
         if bytes.is_empty() {
             return Ok(());
         }
@@ -72,7 +72,7 @@ const MAX_PENDING: usize = 16 << 20;
 /// Largest chunk handed to the consumer at once (pending output is coalesced up to this).
 const MAX_CHUNK: usize = 256 << 10;
 /// One `read` from the terminal.
-const READ_BUF: usize = 16 << 10;
+pub(crate) const READ_BUF: usize = 16 << 10;
 
 #[derive(Default)]
 struct PendingState {
@@ -88,7 +88,7 @@ struct PendingState {
 /// Between a session's reader thread (never blocks) and its forwarder thread (waits for the
 /// bounded output channel).
 #[derive(Default)]
-struct Pending {
+pub(crate) struct Pending {
     st: Mutex<PendingState>,
     ready: Condvar,
 }
@@ -100,7 +100,7 @@ impl Pending {
 
     /// Reader side: queue `b`; drop the oldest output beyond [`MAX_PENDING`]. Never waits
     /// for the consumer.
-    fn push(&self, b: &[u8]) {
+    pub(crate) fn push(&self, b: &[u8]) {
         let mut g = self.lock();
         if g.gone {
             return;
@@ -122,14 +122,14 @@ impl Pending {
         self.ready.notify_one();
     }
 
-    fn close(&self) {
+    pub(crate) fn close(&self) {
         self.lock().closed = true;
         self.ready.notify_one();
     }
 
     /// Forwarder side: the next coalesced chunk (at most [`MAX_CHUNK`] unless one read was
     /// larger); `None` once the output has ended and everything was taken.
-    fn take(&self) -> Option<Bytes> {
+    pub(crate) fn take(&self) -> Option<Bytes> {
         let mut g = self.lock();
         loop {
             if let Some(first) = g.chunks.pop_front() {
@@ -158,7 +158,7 @@ impl Pending {
         }
     }
 
-    fn consumer_gone(&self) {
+    pub(crate) fn consumer_gone(&self) {
         let mut g = self.lock();
         g.gone = true;
         g.chunks.clear();
@@ -181,10 +181,10 @@ pub struct PtyHost {
     map: Arc<Mutex<HashMap<SessionId, Entry>>>,
 }
 
-fn pack(rows: u16, cols: u16) -> u32 {
+pub(crate) fn pack(rows: u16, cols: u16) -> u32 {
     u32::from(rows) << 16 | u32::from(cols)
 }
-fn unpack(v: u32) -> (u16, u16) {
+pub(crate) fn unpack(v: u32) -> (u16, u16) {
     ((v >> 16) as u16, v as u16)
 }
 
@@ -195,7 +195,7 @@ fn io<E: std::fmt::Display>(e: E) -> BackendError {
 /// A UTF-8 `LANG` for the child when neither `LANG` nor `LC_ALL` is set (started from
 /// Finder or a desktop launcher). `TERM` / `COLORTERM` come from
 /// [`neil_core::config::process_env`] (`SESSION_TERM_ENV`), not from here.
-fn with_utf8_locale(mut cmd: CommandBuilder) -> CommandBuilder {
+pub(crate) fn with_utf8_locale(mut cmd: CommandBuilder) -> CommandBuilder {
     if cmd.get_env("LANG").is_none() && cmd.get_env("LC_ALL").is_none() {
         let lang = if cfg!(target_os = "macos") {
             "en_US.UTF-8"

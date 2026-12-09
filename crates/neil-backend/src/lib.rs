@@ -9,6 +9,8 @@ mod cloud_host;
 mod direct_api;
 mod fake;
 mod fleet;
+#[cfg(unix)]
+pub mod holder;
 mod local_claude;
 mod local_opencode;
 mod pty;
