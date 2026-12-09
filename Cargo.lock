@@ -4114,6 +4114,7 @@ dependencies = [
  "neil-vt",
  "neil-workflow",
  "notify",
+ "portable-pty",
  "rpassword",
  "rustix",
  "serde",
@@ -4402,6 +4403,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.1.1",
  "libc",
+ "memoffset",
 ]
 
 [[package]]

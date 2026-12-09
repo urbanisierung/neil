@@ -209,7 +209,7 @@ impl ToolingBackend {
         Ok(LaunchExtras {
             args: st.args,
             env,
-            hooks: None,
+            ..Default::default()
         })
     }
 }

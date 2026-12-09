@@ -150,25 +150,25 @@ Update the 2 stale snapshots and re-run? (y/n) ";
 /// claude.ai recap, so the pane's recap and Changed blocks draw (stage-spec §6.1). The
 /// branch has the lists of [`watched_lists`].
 const DARK_EXTRA: &[SeedEvent] = &[
-    (
-        70_000,
-        "session.discovered",
-        || json!({"repo": "acme/web", "branch": "claude/dark-mode", "url": "https://claude.ai/code/session_01DemoDarkMode9Pz"}),
-    ),
-    (
-        69_900,
-        "session.cloud_activity",
-        || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
-    ),
-    (
-        69_840,
-        "pr.pushed",
-        || json!({"number": 91, "head_sha": "3c1d8aa5e2f0941b7d66"}),
-    ),
+    (70_000, "session.discovered", || {
+        jv(
+            stringify!({"repo": "acme/web", "branch": "claude/dark-mode", "url": "https://claude.ai/code/session_01DemoDarkMode9Pz"}),
+        )
+    }),
+    (69_900, "session.cloud_activity", || {
+        jv(
+            stringify!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+        )
+    }),
+    (69_840, "pr.pushed", || {
+        jv(stringify!({"number": 91, "head_sha": "3c1d8aa5e2f0941b7d66"}))
+    }),
     (600, "session.cloud_status", || {
-        json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": false, "needs_action": true, "category": "waiting", "detail": "",
+        jv(
+            stringify!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": false, "needs_action": true, "category": "waiting", "detail": "",
             "recap": "Added a dark colour set and a theme switch that follows the system setting. The settings page and the charts use it now. Lint and types pass. Two snapshot tests are out of date because the colours changed.",
-            "pending_action": ""})
+            "pending_action": ""}),
+        )
     }),
 ];
 
@@ -206,8 +206,15 @@ const CONTEXT: &str = "\r\n> /context\r\n\
      Memory files · /memory\r\n\
      └ Project (CLAUDE.md): 3.6k tokens\r\n";
 
+/// A literal JSON value of the seed tables, parsed at use: smaller than the expansion of
+/// `json!` at each of the many call sites.
+#[inline(never)]
+fn jv(s: &str) -> Value {
+    serde_json::from_str(s).expect("demo seed json")
+}
+
 fn none() -> Value {
-    json!({})
+    jv(stringify!({}))
 }
 
 const SEEDS: &[Seed] = &[
@@ -219,12 +226,11 @@ const SEEDS: &[Seed] = &[
         repo: "acme/api",
         title: "Rotate auth tokens",
         unread: 2,
-        pr: Some(Pr(
-            482,
-            "review",
-            &[],
-            || json!({"review_requested": true, "approved": false, "checks": "success", "auto_merge": true, "mergeable": "MERGEABLE"}),
-        )),
+        pr: Some(Pr(482, "review", &[], || {
+            jv(
+                stringify!({"review_requested": true, "approved": false, "checks": "success", "auto_merge": true, "mergeable": "MERGEABLE"}),
+            )
+        })),
         kind: Kind::Live(PROMPT),
     },
     Seed {
@@ -247,11 +253,13 @@ const SEEDS: &[Seed] = &[
         title: "Paginate list endpoints",
         unread: 0,
         pr: Some(Pr(479, "open", &["checks_failed"], || {
-            json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "CONFLICTING",
+            jv(
+                stringify!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "CONFLICTING",
                 "title": "Paginate list endpoints with opaque cursors", "additions": 214, "deletions": 38,
                 "head_ref": "feat/list-pagination", "checks_failing": 7,
                 "check_runs": [{"name": "test (ubuntu)", "bucket": "fail"}, {"name": "test (macos)", "bucket": "pass"},
-                    {"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"}, {"name": "docs", "bucket": "pass"}]})
+                    {"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"}, {"name": "docs", "bucket": "pass"}]}),
+            )
         })),
         kind: Kind::Live(WORKING),
     },
@@ -272,21 +280,17 @@ const SEEDS: &[Seed] = &[
             events: &[
                 (7290, "session.spawned", none),
                 (7280, "vt.activity", none),
-                (
-                    5200,
-                    "vt.decision",
-                    || json!({"line": "Re-run the upload suite with --nocapture? (y/n)"}),
-                ),
-                (
-                    5100,
-                    "user.answered",
-                    || json!({"via": "Remote", "answer": "Yes"}),
-                ),
+                (5200, "vt.decision", || {
+                    jv(stringify!({"line": "Re-run the upload suite with --nocapture? (y/n)"}))
+                }),
+                (5100, "user.answered", || {
+                    jv(stringify!({"via": "Remote", "answer": "Yes"}))
+                }),
                 (5090, "vt.activity", none),
-                (2400, "vt.context_high", || json!({"pct": 84})),
+                (2400, "vt.context_high", || jv(stringify!({"pct": 84}))),
                 // The last output was an hour ago: "stalled · no output for 1h" (mockup 12).
                 // The reason counts from the stall fact (the event time less `secs`).
-                (3_640, "vt.stall", || json!({"secs": 60})),
+                (3_640, "vt.stall", || jv(stringify!({"secs": 60}))),
             ],
         },
     },
@@ -298,12 +302,11 @@ const SEEDS: &[Seed] = &[
         repo: "acme/web",
         title: "Dark mode for settings",
         unread: 0,
-        pr: Some(Pr(
-            91,
-            "draft",
-            &[],
-            || json!({"review_requested": false, "approved": false, "checks": "pending", "is_draft": true}),
-        )),
+        pr: Some(Pr(91, "draft", &[], || {
+            jv(
+                stringify!({"review_requested": false, "approved": false, "checks": "pending", "is_draft": true}),
+            )
+        })),
         kind: Kind::Live(PROMPT_YN),
     },
     Seed {
@@ -326,12 +329,9 @@ const SEEDS: &[Seed] = &[
         repo: "acme/web",
         title: "Document the release flow",
         unread: 0,
-        pr: Some(Pr(
-            88,
-            "merged",
-            &[],
-            || json!({"review_requested": true, "approved": true, "checks": "success"}),
-        )),
+        pr: Some(Pr(88, "merged", &[], || {
+            jv(stringify!({"review_requested": true, "approved": true, "checks": "success"}))
+        })),
         kind: Kind::Row {
             state: "done",
             light: Light::Grey,
@@ -340,8 +340,8 @@ const SEEDS: &[Seed] = &[
             events: &[
                 (89_990, "session.spawned", none),
                 (89_900, "vt.activity", none),
-                (88_000, "user.line", || json!({"len": 42})),
-                (86_500, "session.exited", || json!({"code": 0})),
+                (88_000, "user.line", || jv(stringify!({"len": 42}))),
+                (86_500, "session.exited", || jv(stringify!({"code": 0}))),
             ],
         },
     },
@@ -397,16 +397,16 @@ const SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 5400,
             events: &[
-                (
-                    300,
-                    "session.discovered",
-                    || json!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneRoot3Qn"}),
-                ),
-                (
-                    240,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 4, "state": "cloud_active"}),
-                ),
+                (300, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneRoot3Qn"}),
+                    )
+                }),
+                (240, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 4, "state": "cloud_active"}),
+                    )
+                }),
             ],
         },
     },
@@ -425,16 +425,16 @@ const SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 3600,
             events: &[
-                (
-                    300,
-                    "session.discovered",
-                    || json!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneNext5Rt"}),
-                ),
-                (
-                    240,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 2, "state": "cloud_quiet"}),
-                ),
+                (300, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneNext5Rt"}),
+                    )
+                }),
+                (240, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 2, "state": "cloud_quiet"}),
+                    )
+                }),
             ],
         },
     },
@@ -453,16 +453,16 @@ const SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 2 * 86_400,
             events: &[
-                (
-                    300,
-                    "session.discovered",
-                    || json!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneLast8Vz"}),
-                ),
-                (
-                    240,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 1, "state": "cloud_stale"}),
-                ),
+                (300, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/api", "branch": "claude/fix-retry-backoff", "url": "https://claude.ai/code/session_01DemoPhoneLast8Vz"}),
+                    )
+                }),
+                (240, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/fix-retry-backoff", "last_commit_at": 0, "commits": 1, "state": "cloud_stale"}),
+                    )
+                }),
             ],
         },
     },
@@ -484,16 +484,16 @@ const SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 1800,
             events: &[
-                (
-                    300,
-                    "session.discovered",
-                    || json!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusRoot4Ab"}),
-                ),
-                (
-                    60,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_busy", "hook_state": "busy", "children": ["session_01DemoStatusKid6Cd"], "subagents": [{"id": "a1", "type": "Explore", "state": "running"}, {"id": "a2", "type": "Plan", "state": "done"}], "ref": "claude/neil-status/session_01DemoStatusRoot4Ab"}),
-                ),
+                (300, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusRoot4Ab"}),
+                    )
+                }),
+                (60, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_busy", "hook_state": "busy", "children": ["session_01DemoStatusKid6Cd"], "subagents": [{"id": "a1", "type": "Explore", "state": "running"}, {"id": "a2", "type": "Plan", "state": "done"}], "ref": "claude/neil-status/session_01DemoStatusRoot4Ab"}),
+                    )
+                }),
             ],
         },
     },
@@ -512,16 +512,16 @@ const SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 1200,
             events: &[
-                (
-                    240,
-                    "session.discovered",
-                    || json!({"repo": "acme/api", "branch": "claude/split-router-tests", "url": "https://claude.ai/code/session_01DemoStatusKid6Cd"}),
-                ),
-                (
-                    50,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_idle", "hook_state": "idle", "children": [], "subagents": [], "ref": "claude/neil-status/session_01DemoStatusKid6Cd"}),
-                ),
+                (240, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/api", "branch": "claude/split-router-tests", "url": "https://claude.ai/code/session_01DemoStatusKid6Cd"}),
+                    )
+                }),
+                (50, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_idle", "hook_state": "idle", "children": [], "subagents": [], "ref": "claude/neil-status/session_01DemoStatusKid6Cd"}),
+                    )
+                }),
             ],
         },
     },
@@ -540,16 +540,16 @@ const SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 900,
             events: &[
-                (
-                    200,
-                    "session.discovered",
-                    || json!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusSame7Ef"}),
-                ),
-                (
-                    190,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/split-router", "last_commit_at": 0, "commits": 12, "state": "cloud_quiet"}),
-                ),
+                (200, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusSame7Ef"}),
+                    )
+                }),
+                (190, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/split-router", "last_commit_at": 0, "commits": 12, "state": "cloud_quiet"}),
+                    )
+                }),
             ],
         },
     },
@@ -645,21 +645,21 @@ const BRIEF_SAME: Kind = Kind::Row {
     status: SessionStatus::Exited,
     age: 900,
     events: &[
-        (
-            200,
-            "session.discovered",
-            || json!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusSame7Ef"}),
-        ),
-        (
-            190,
-            "session.cloud_activity",
-            || json!({"branch": "claude/split-router", "last_commit_at": 0, "commits": 12, "state": "cloud_quiet"}),
-        ),
-        (
-            180,
-            "session.cloud_status",
-            || json!({"state": "cloud_quiet", "source": "cloud_api", "recap": "Split the router into read and write modules. Fixed the import paths the split broke in 14 files. All router tests pass locally; no pull request yet."}),
-        ),
+        (200, "session.discovered", || {
+            jv(
+                stringify!({"repo": "acme/api", "branch": "claude/split-router", "url": "https://claude.ai/code/session_01DemoStatusSame7Ef"}),
+            )
+        }),
+        (190, "session.cloud_activity", || {
+            jv(
+                stringify!({"branch": "claude/split-router", "last_commit_at": 0, "commits": 12, "state": "cloud_quiet"}),
+            )
+        }),
+        (180, "session.cloud_status", || {
+            jv(
+                stringify!({"state": "cloud_quiet", "source": "cloud_api", "recap": "Split the router into read and write modules. Fixed the import paths the split broke in 14 files. All router tests pass locally; no pull request yet."}),
+            )
+        }),
     ],
 };
 
@@ -686,12 +686,14 @@ const WATCHED_SEEDS: &[Seed] = &[
         title: "Rotate auth tokens",
         unread: 0,
         pr: Some(Pr(482, "draft", &[], || {
-            json!({"review_requested": false, "approved": false, "checks": "success", "auto_merge": false, "mergeable": "MERGEABLE", "draft": true,
+            jv(
+                stringify!({"review_requested": false, "approved": false, "checks": "success", "auto_merge": false, "mergeable": "MERGEABLE", "draft": true,
                 "title": "Rotate auth tokens: tokens_v2 with a dual-read path", "additions": 612, "deletions": 238,
                 "head_ref": "claude/rotate-auth-tokens",
                 "check_runs": [{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"},
                     {"name": "unit tests", "bucket": "pass"}, {"name": "integration tests", "bucket": "pass"},
-                    {"name": "docs check", "bucket": "pass"}]})
+                    {"name": "docs check", "bucket": "pass"}]}),
+            )
         })),
         kind: Kind::Row {
             state: "cloud_waiting",
@@ -699,70 +701,80 @@ const WATCHED_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 186_000,
             events: &[
-                (
-                    185_940,
-                    "session.discovered",
-                    || json!({"repo": "acme/api", "branch": "claude/rotate-auth-tokens", "url": "https://claude.ai/code/session_01DemoAuthRotate7Kq", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
-                ),
-                (
-                    185_930,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
-                ),
-                (
-                    185_700,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 1, "state": "cloud_busy"}),
-                ),
-                (
-                    184_400,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
-                ),
-                (
-                    184_020,
-                    "pr.seen",
-                    || json!({"number": 482, "state": "draft"}),
-                ),
-                (
-                    182_880,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
-                ),
-                (
-                    182_300,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
-                ),
-                (
-                    181_800,
-                    "pr.pushed",
-                    || json!({"number": 482, "head_sha": "a3f91c2d07b84e615c9a"}),
-                ),
-                (
-                    181_790,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
-                ),
-                (181_740, "pr.checks_pending", || json!({"number": 482})),
-                (
-                    181_500,
-                    "pr.checks_failed",
-                    || json!({"number": 482, "check": "lint", "lines": []}),
-                ),
-                (181_300, "pr.checks_pending", || json!({"number": 482})),
-                (181_020, "pr.checks_passed", || json!({"number": 482})),
+                (185_940, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/api", "branch": "claude/rotate-auth-tokens", "url": "https://claude.ai/code/session_01DemoAuthRotate7Kq", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                    )
+                }),
+                (185_930, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                    )
+                }),
+                (185_700, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 1, "state": "cloud_busy"}),
+                    )
+                }),
+                (184_400, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
+                    )
+                }),
+                (184_020, "pr.seen", || {
+                    jv(stringify!({"number": 482, "state": "draft"}))
+                }),
+                (182_880, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
+                    )
+                }),
+                (182_300, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+                    )
+                }),
+                (181_800, "pr.pushed", || {
+                    jv(stringify!({"number": 482, "head_sha": "a3f91c2d07b84e615c9a"}))
+                }),
+                (181_790, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/rotate-auth-tokens", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
+                    )
+                }),
+                (181_740, "pr.checks_pending", || {
+                    jv(stringify!({"number": 482}))
+                }),
+                (181_500, "pr.checks_failed", || {
+                    jv(stringify!({"number": 482, "check": "lint", "lines": []}))
+                }),
+                (181_300, "pr.checks_pending", || {
+                    jv(stringify!({"number": 482}))
+                }),
+                (181_020, "pr.checks_passed", || {
+                    jv(stringify!({"number": 482}))
+                }),
                 (180_960, "session.cloud_status", || {
-                    json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": true, "needs_action": true, "category": "waiting",
+                    jv(
+                        stringify!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": true, "needs_action": true, "category": "waiting",
                         "detail": "Waits for a decision on the legacy token table",
                         "recap": "Moved token issuance to the new tokens_v2 table and added a dual-read path, so old tokens keep verifying while new ones are written in one place. It stopped before the cleanup step because dropping the old table cannot be undone from the branch.",
                         "pending_action": "",
-                        "last_message": "Every active token now reads from tokens_v2. The legacy table is only touched by the dual-read fallback and has had no writes for 14 minutes. Dropping it is the last step of the plan, and it cannot be undone from the branch. I can also keep it for one more release and add the drop to the follow-up migration. Drop the legacy token table? The options and the diff are on claude.ai."})
+                        "last_message": "Every active token now reads from tokens_v2. The legacy table is only touched by the dual-read fallback and has had no writes for 14 minutes. Dropping it is the last step of the plan, and it cannot be undone from the branch. I can also keep it for one more release and add the drop to the follow-up migration. Drop the legacy token table? The options and the diff are on claude.ai."}),
+                    )
                 }),
-                (150_000, "pr.commented", || json!({"number": 482, "new": 2})),
-                (108_240, "pr.review_requested", || json!({"number": 482})),
-                (96_000, "pr.commented", || json!({"number": 482, "new": 1})),
-                (85_140, "pr.commented", || json!({"number": 482, "new": 1})),
+                (150_000, "pr.commented", || {
+                    jv(stringify!({"number": 482, "new": 2}))
+                }),
+                (108_240, "pr.review_requested", || {
+                    jv(stringify!({"number": 482}))
+                }),
+                (96_000, "pr.commented", || {
+                    jv(stringify!({"number": 482, "new": 1}))
+                }),
+                (85_140, "pr.commented", || {
+                    jv(stringify!({"number": 482, "new": 1}))
+                }),
             ],
         },
     },
@@ -775,11 +787,13 @@ const WATCHED_SEEDS: &[Seed] = &[
         title: "Dark mode",
         unread: 0,
         pr: Some(Pr(91, "draft", &[], || {
-            json!({"review_requested": true, "approved": false, "checks": "pending", "auto_merge": false, "mergeable": "MERGEABLE", "draft": true,
+            jv(
+                stringify!({"review_requested": true, "approved": false, "checks": "pending", "auto_merge": false, "mergeable": "MERGEABLE", "draft": true,
                 "title": "Dark mode: token set and theme provider", "additions": 186, "deletions": 41,
                 "head_ref": "claude/dark-mode",
                 "check_runs": [{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"},
-                    {"name": "unit tests", "bucket": "pass"}, {"name": "visual diff", "bucket": "pending"}]})
+                    {"name": "unit tests", "bucket": "pass"}, {"name": "visual diff", "bucket": "pending"}]}),
+            )
         })),
         kind: Kind::Row {
             state: "cloud_waiting",
@@ -787,67 +801,73 @@ const WATCHED_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 77_000,
             events: &[
-                (
-                    76_920,
-                    "session.discovered",
-                    || json!({"repo": "acme/web", "branch": "claude/dark-mode", "url": "https://claude.ai/code/session_01DemoDarkMode5Xp", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
-                ),
-                (
-                    76_910,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
-                ),
-                (
-                    76_900,
-                    "session.cloud_attach_unavailable",
-                    || json!({"profile": "personal", "reason": "This login cannot attach to a cloud session."}),
-                ),
-                (
-                    75_500,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 1, "state": "cloud_busy"}),
-                ),
-                (
-                    74_000,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
-                ),
-                (
-                    73_860,
-                    "pr.seen",
-                    || json!({"number": 91, "state": "draft"}),
-                ),
-                (
-                    71_800,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
-                ),
-                (
-                    69_840,
-                    "pr.pushed",
-                    || json!({"number": 91, "head_sha": "3c1d8aa5e2f0941b7d66"}),
-                ),
-                (
-                    69_830,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
-                ),
+                (76_920, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/web", "branch": "claude/dark-mode", "url": "https://claude.ai/code/session_01DemoDarkMode5Xp", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                    )
+                }),
+                (76_910, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                    )
+                }),
+                (76_900, "session.cloud_attach_unavailable", || {
+                    jv(
+                        stringify!({"profile": "personal", "reason": "This login cannot attach to a cloud session."}),
+                    )
+                }),
+                (75_500, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 1, "state": "cloud_busy"}),
+                    )
+                }),
+                (74_000, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
+                    )
+                }),
+                (73_860, "pr.seen", || {
+                    jv(stringify!({"number": 91, "state": "draft"}))
+                }),
+                (71_800, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
+                    )
+                }),
+                (69_840, "pr.pushed", || {
+                    jv(stringify!({"number": 91, "head_sha": "3c1d8aa5e2f0941b7d66"}))
+                }),
+                (69_830, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/dark-mode", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+                    )
+                }),
                 (68_340, "session.cloud_status", || {
-                    json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": false, "needs_action": true, "category": "waiting",
+                    jv(
+                        stringify!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": false, "needs_action": true, "category": "waiting",
                         "detail": "",
                         "recap": "Added a dark token set and a theme provider that follows the system setting. Cards, tables and nav are done. Charts still use hard coded greys, which fail contrast on the dark background.",
-                        "pending_action": ""})
+                        "pending_action": ""}),
+                    )
                 }),
-                (45_000, "pr.commented", || json!({"number": 91, "new": 2})),
-                (
-                    29_520,
-                    "pr.pushed",
-                    || json!({"number": 91, "head_sha": "7e2b9c4a1d3f5086e2b7"}),
-                ),
-                (29_460, "pr.checks_pending", || json!({"number": 91})),
-                (27_900, "pr.commented", || json!({"number": 91, "new": 1})),
-                (27_000, "pr.review_requested", || json!({"number": 91})),
-                (21_600, "pr.commented", || json!({"number": 91, "new": 3})),
+                (45_000, "pr.commented", || {
+                    jv(stringify!({"number": 91, "new": 2}))
+                }),
+                (29_520, "pr.pushed", || {
+                    jv(stringify!({"number": 91, "head_sha": "7e2b9c4a1d3f5086e2b7"}))
+                }),
+                (29_460, "pr.checks_pending", || {
+                    jv(stringify!({"number": 91}))
+                }),
+                (27_900, "pr.commented", || {
+                    jv(stringify!({"number": 91, "new": 1}))
+                }),
+                (27_000, "pr.review_requested", || {
+                    jv(stringify!({"number": 91}))
+                }),
+                (21_600, "pr.commented", || {
+                    jv(stringify!({"number": 91, "new": 3}))
+                }),
             ],
         },
     },
@@ -860,12 +880,14 @@ const WATCHED_SEEDS: &[Seed] = &[
         title: "Port retry queue",
         unread: 0,
         pr: Some(Pr(93, "draft", &["checks_failed"], || {
-            json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "BEHIND", "draft": true,
+            jv(
+                stringify!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "BEHIND", "draft": true,
                 "title": "Port the retry queue to the shared backoff helper", "additions": 185, "deletions": 34,
                 "head_ref": "claude/port-retry-queue", "checks_failing": 3,
                 "check_runs": [{"name": "lint", "bucket": "fail"}, {"name": "build", "bucket": "pass"},
                     {"name": "unit tests (ubuntu)", "bucket": "fail"}, {"name": "integration tests", "bucket": "fail"},
-                    {"name": "docs check", "bucket": "pass"}]})
+                    {"name": "docs check", "bucket": "pass"}]}),
+            )
         })),
         kind: Kind::Row {
             state: "cloud_failed",
@@ -873,82 +895,80 @@ const WATCHED_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 79_200,
             events: &[
-                (
-                    79_140,
-                    "session.discovered",
-                    || json!({"repo": "acme/web", "branch": "claude/port-retry-queue", "url": "https://claude.ai/code/session_01DemoRetryQueue2Mf", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
-                ),
-                (
-                    79_130,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
-                ),
-                (
-                    79_020,
-                    "pr.pushed",
-                    || json!({"number": 93, "head_sha": "2b7f0a8d41c6e3957b20"}),
-                ),
-                (
-                    79_010,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
-                ),
-                (
-                    78_540,
-                    "pr.seen",
-                    || json!({"number": 93, "state": "draft"}),
-                ),
-                (78_500, "pr.checks_pending", || json!({"number": 93})),
-                (
-                    78_200,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
-                ),
-                (77_900, "pr.checks_passed", || json!({"number": 93})),
-                (
-                    77_700,
-                    "pr.pushed",
-                    || json!({"number": 93, "head_sha": "d91c5e2a60b8f3147c95"}),
-                ),
-                (
-                    77_690,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
-                ),
-                (77_600, "pr.checks_pending", || json!({"number": 93})),
-                (77_000, "pr.checks_passed", || json!({"number": 93})),
-                (
-                    76_860,
-                    "pr.pushed",
-                    || json!({"number": 93, "head_sha": "6a0e4b3c92d1f7a05e48"}),
-                ),
-                (
-                    76_850,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
-                ),
-                (76_800, "pr.checks_pending", || json!({"number": 93})),
+                (79_140, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/web", "branch": "claude/port-retry-queue", "url": "https://claude.ai/code/session_01DemoRetryQueue2Mf", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                    )
+                }),
+                (79_130, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                    )
+                }),
+                (79_020, "pr.pushed", || {
+                    jv(stringify!({"number": 93, "head_sha": "2b7f0a8d41c6e3957b20"}))
+                }),
+                (79_010, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
+                    )
+                }),
+                (78_540, "pr.seen", || {
+                    jv(stringify!({"number": 93, "state": "draft"}))
+                }),
+                (78_500, "pr.checks_pending", || {
+                    jv(stringify!({"number": 93}))
+                }),
+                (78_200, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 3, "state": "cloud_busy"}),
+                    )
+                }),
+                (77_900, "pr.checks_passed", || {
+                    jv(stringify!({"number": 93}))
+                }),
+                (77_700, "pr.pushed", || {
+                    jv(stringify!({"number": 93, "head_sha": "d91c5e2a60b8f3147c95"}))
+                }),
+                (77_690, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+                    )
+                }),
+                (77_600, "pr.checks_pending", || {
+                    jv(stringify!({"number": 93}))
+                }),
+                (77_000, "pr.checks_passed", || {
+                    jv(stringify!({"number": 93}))
+                }),
+                (76_860, "pr.pushed", || {
+                    jv(stringify!({"number": 93, "head_sha": "6a0e4b3c92d1f7a05e48"}))
+                }),
+                (76_850, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/port-retry-queue", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
+                    )
+                }),
+                (76_800, "pr.checks_pending", || {
+                    jv(stringify!({"number": 93}))
+                }),
                 (75_540, "session.cloud_status", || {
-                    json!({"state": "cloud_failed", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "failed",
+                    jv(
+                        stringify!({"state": "cloud_failed", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "failed",
                         "detail": "git push rejected: non-fast-forward on claude/port-retry-queue. Fetch first.",
                         "recap": "Moved the retry queue to a shared backoff helper. Two of five plan steps are done and the helper has its own tests. The last push was rejected. Three checks on the pull request fail: lint, unit tests and integration tests.",
-                        "pending_action": ""})
+                        "pending_action": ""}),
+                    )
                 }),
-                (
-                    75_480,
-                    "pr.checks_failed",
-                    || json!({"number": 93, "check": "lint"}),
-                ),
-                (
-                    75_420,
-                    "pr.checks_failed",
-                    || json!({"number": 93, "check": "unit tests (ubuntu)"}),
-                ),
-                (
-                    75_380,
-                    "pr.checks_failed",
-                    || json!({"number": 93, "check": "integration tests"}),
-                ),
+                (75_480, "pr.checks_failed", || {
+                    jv(stringify!({"number": 93, "check": "lint"}))
+                }),
+                (75_420, "pr.checks_failed", || {
+                    jv(stringify!({"number": 93, "check": "unit tests (ubuntu)"}))
+                }),
+                (75_380, "pr.checks_failed", || {
+                    jv(stringify!({"number": 93, "check": "integration tests"}))
+                }),
             ],
         },
     },
@@ -962,11 +982,13 @@ const WATCHED_SEEDS: &[Seed] = &[
         title: "Sync the changelog",
         unread: 0,
         pr: Some(Pr(96, "open", &["checks_failed"], || {
-            json!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "MERGEABLE",
+            jv(
+                stringify!({"review_requested": false, "approved": false, "checks": "failure", "auto_merge": false, "mergeable": "MERGEABLE",
                 "title": "Sync the changelog with the release notes", "additions": 90, "deletions": 16,
                 "head_ref": "claude/sync-changelog", "checks_failing": 1,
                 "check_runs": [{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"},
-                    {"name": "docs check", "bucket": "pass"}, {"name": "link check", "bucket": "fail"}]})
+                    {"name": "docs check", "bucket": "pass"}, {"name": "link check", "bucket": "fail"}]}),
+            )
         })),
         kind: Kind::Row {
             state: "cloud_quiet",
@@ -975,58 +997,66 @@ const WATCHED_SEEDS: &[Seed] = &[
             age: 32_500,
             // Found from its pushes: GitHub's events only, no cloud event (it has no claude.ai id).
             events: &[
-                (
-                    32_400,
-                    "session.discovered",
-                    || json!({"repo": "acme/web", "branch": "claude/sync-changelog"}),
-                ),
-                (31_850, "pr.seen", || json!({"number": 96, "state": "open"})),
-                (
-                    31_800,
-                    "pr.pushed",
-                    || json!({"number": 96, "head_sha": "9f6a3d1c8b02e47f5a19"}),
-                ),
-                (31_700, "pr.checks_pending", || json!({"number": 96})),
-                (31_100, "pr.checks_passed", || json!({"number": 96})),
-                (30_200, "pr.commented", || json!({"number": 96, "new": 2})),
-                (
-                    28_600,
-                    "pr.pushed",
-                    || json!({"number": 96, "head_sha": "7c2f9a3e51d0b684a2f7"}),
-                ),
-                (28_500, "pr.checks_pending", || json!({"number": 96})),
-                (27_900, "pr.checks_passed", || json!({"number": 96})),
-                (27_000, "pr.commented", || json!({"number": 96, "new": 1})),
-                (
-                    25_000,
-                    "pr.pushed",
-                    || json!({"number": 96, "head_sha": "b02c8f5a97e3d1640c28"}),
-                ),
-                (24_900, "pr.checks_pending", || json!({"number": 96})),
-                (
-                    24_000,
-                    "pr.checks_failed",
-                    || json!({"number": 96, "check": "link check"}),
-                ),
-                (
-                    22_400,
-                    "pr.pushed",
-                    || json!({"number": 96, "head_sha": "e5c1a07d3f9b2846c1a0"}),
-                ),
-                (22_300, "pr.checks_pending", || json!({"number": 96})),
-                (21_600, "pr.checks_passed", || json!({"number": 96})),
-                (20_400, "pr.commented", || json!({"number": 96, "new": 1})),
-                (
-                    19_800,
-                    "pr.pushed",
-                    || json!({"number": 96, "head_sha": "4d7e1b9f03a6c2580e17"}),
-                ),
-                (19_700, "pr.checks_pending", || json!({"number": 96})),
-                (
-                    18_000,
-                    "pr.checks_failed",
-                    || json!({"number": 96, "check": "link check"}),
-                ),
+                (32_400, "session.discovered", || {
+                    jv(stringify!({"repo": "acme/web", "branch": "claude/sync-changelog"}))
+                }),
+                (31_850, "pr.seen", || {
+                    jv(stringify!({"number": 96, "state": "open"}))
+                }),
+                (31_800, "pr.pushed", || {
+                    jv(stringify!({"number": 96, "head_sha": "9f6a3d1c8b02e47f5a19"}))
+                }),
+                (31_700, "pr.checks_pending", || {
+                    jv(stringify!({"number": 96}))
+                }),
+                (31_100, "pr.checks_passed", || {
+                    jv(stringify!({"number": 96}))
+                }),
+                (30_200, "pr.commented", || {
+                    jv(stringify!({"number": 96, "new": 2}))
+                }),
+                (28_600, "pr.pushed", || {
+                    jv(stringify!({"number": 96, "head_sha": "7c2f9a3e51d0b684a2f7"}))
+                }),
+                (28_500, "pr.checks_pending", || {
+                    jv(stringify!({"number": 96}))
+                }),
+                (27_900, "pr.checks_passed", || {
+                    jv(stringify!({"number": 96}))
+                }),
+                (27_000, "pr.commented", || {
+                    jv(stringify!({"number": 96, "new": 1}))
+                }),
+                (25_000, "pr.pushed", || {
+                    jv(stringify!({"number": 96, "head_sha": "b02c8f5a97e3d1640c28"}))
+                }),
+                (24_900, "pr.checks_pending", || {
+                    jv(stringify!({"number": 96}))
+                }),
+                (24_000, "pr.checks_failed", || {
+                    jv(stringify!({"number": 96, "check": "link check"}))
+                }),
+                (22_400, "pr.pushed", || {
+                    jv(stringify!({"number": 96, "head_sha": "e5c1a07d3f9b2846c1a0"}))
+                }),
+                (22_300, "pr.checks_pending", || {
+                    jv(stringify!({"number": 96}))
+                }),
+                (21_600, "pr.checks_passed", || {
+                    jv(stringify!({"number": 96}))
+                }),
+                (20_400, "pr.commented", || {
+                    jv(stringify!({"number": 96, "new": 1}))
+                }),
+                (19_800, "pr.pushed", || {
+                    jv(stringify!({"number": 96, "head_sha": "4d7e1b9f03a6c2580e17"}))
+                }),
+                (19_700, "pr.checks_pending", || {
+                    jv(stringify!({"number": 96}))
+                }),
+                (18_000, "pr.checks_failed", || {
+                    jv(stringify!({"number": 96, "check": "link check"}))
+                }),
             ],
         },
     },
@@ -1039,11 +1069,13 @@ const WATCHED_SEEDS: &[Seed] = &[
         title: "Add request tracing",
         unread: 0,
         pr: Some(Pr(471, "draft", &[], || {
-            json!({"review_requested": false, "approved": false, "checks": "pending", "auto_merge": false, "mergeable": "MERGEABLE", "draft": true,
+            jv(
+                stringify!({"review_requested": false, "approved": false, "checks": "pending", "auto_merge": false, "mergeable": "MERGEABLE", "draft": true,
                 "title": "Add request tracing with a span per handler", "additions": 233, "deletions": 19,
                 "head_ref": "claude/request-tracing",
                 "check_runs": [{"name": "lint", "bucket": "pass"}, {"name": "build", "bucket": "pass"},
-                    {"name": "unit tests", "bucket": "pending"}, {"name": "integration tests", "bucket": "pending"}]})
+                    {"name": "unit tests", "bucket": "pending"}, {"name": "integration tests", "bucket": "pending"}]}),
+            )
         })),
         kind: Kind::Row {
             state: "cloud_busy",
@@ -1051,48 +1083,46 @@ const WATCHED_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 2_520,
             events: &[
-                (
-                    2_460,
-                    "session.discovered",
-                    || json!({"repo": "acme/api", "branch": "claude/request-tracing", "url": "https://claude.ai/code/session_01DemoTracing9Hc", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
-                ),
-                (
-                    2_450,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
-                ),
-                (
-                    1_860,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/request-tracing", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
-                ),
-                (
-                    1_500,
-                    "pr.seen",
-                    || json!({"number": 471, "state": "draft"}),
-                ),
+                (2_460, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/api", "branch": "claude/request-tracing", "url": "https://claude.ai/code/session_01DemoTracing9Hc", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                    )
+                }),
+                (2_450, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                    )
+                }),
+                (1_860, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/request-tracing", "last_commit_at": 0, "commits": 2, "state": "cloud_busy"}),
+                    )
+                }),
+                (1_500, "pr.seen", || {
+                    jv(stringify!({"number": 471, "state": "draft"}))
+                }),
                 (620, "session.cloud_status", || {
-                    json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "",
+                    jv(
+                        stringify!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "",
                         "detail": "Adding spans to the list handlers",
                         "recap": "Added a tracing middleware that opens one span per request and passes the trace id to the handlers. The auth and billing handlers have spans. The list handlers are next.",
-                        "pending_action": ""})
+                        "pending_action": ""}),
+                    )
                 }),
-                (
-                    300,
-                    "pr.pushed",
-                    || json!({"number": 471, "head_sha": "e81f3a6b70c95d24a1f3"}),
-                ),
-                (
-                    290,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/request-tracing", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
-                ),
-                (240, "pr.checks_pending", || json!({"number": 471})),
-                (
-                    38,
-                    "session.cloud_activity",
-                    || json!({"branch": "claude/request-tracing", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
-                ),
+                (300, "pr.pushed", || {
+                    jv(stringify!({"number": 471, "head_sha": "e81f3a6b70c95d24a1f3"}))
+                }),
+                (290, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/request-tracing", "last_commit_at": 0, "commits": 4, "state": "cloud_busy"}),
+                    )
+                }),
+                (240, "pr.checks_pending", || jv(stringify!({"number": 471}))),
+                (38, "session.cloud_activity", || {
+                    jv(
+                        stringify!({"branch": "claude/request-tracing", "last_commit_at": 0, "commits": 5, "state": "cloud_busy"}),
+                    )
+                }),
             ],
         },
     },
@@ -1342,21 +1372,21 @@ const BRIEF_PAGE: Kind = Kind::Row {
     status: SessionStatus::Exited,
     age: 420,
     events: &[
-        (
-            7200,
-            "session.discovered",
-            || json!({"repo": "acme/api", "branch": "feat/list-pagination", "url": "https://claude.ai/code/session_01DemoPaginate4Wx"}),
-        ),
-        (
-            3600,
-            "session.cloud_activity",
-            || json!({"branch": "feat/list-pagination", "last_commit_at": 0, "commits": 5, "state": "cloud_quiet"}),
-        ),
-        (
-            420,
-            "pr.checks_failed",
-            || json!({"number": 479, "check": "test (ubuntu)", "lines": ["FAIL tests/list.spec.ts > cursor > returns next page", "expected 50 items, received 49 (off by one at page edge)"]}),
-        ),
+        (7200, "session.discovered", || {
+            jv(
+                stringify!({"repo": "acme/api", "branch": "feat/list-pagination", "url": "https://claude.ai/code/session_01DemoPaginate4Wx"}),
+            )
+        }),
+        (3600, "session.cloud_activity", || {
+            jv(
+                stringify!({"branch": "feat/list-pagination", "last_commit_at": 0, "commits": 5, "state": "cloud_quiet"}),
+            )
+        }),
+        (420, "pr.checks_failed", || {
+            jv(
+                stringify!({"number": 479, "check": "test (ubuntu)", "lines": ["FAIL tests/list.spec.ts > cursor > returns next page", "expected 50 items, received 49 (off by one at page edge)"]}),
+            )
+        }),
     ],
 };
 const BRIEF_FLAKY: Kind = Kind::Row {
@@ -1367,7 +1397,7 @@ const BRIEF_FLAKY: Kind = Kind::Row {
     events: &[
         (3060, "session.spawned", none),
         (3000, "vt.activity", none),
-        (600, "session.exited", || json!({"code": 0})),
+        (600, "session.exited", || jv(stringify!({"code": 0}))),
     ],
 };
 
@@ -1404,16 +1434,16 @@ const API_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 5400,
             events: &[
-                (
-                    5380,
-                    "session.discovered",
-                    || json!({"repo": "acme/billing", "branch": "claude/billing-webhooks", "url": "https://claude.ai/code/session_01DemoApiBilling2Hk", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
-                ),
-                (
-                    90,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": ""}),
-                ),
+                (5380, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/billing", "branch": "claude/billing-webhooks", "url": "https://claude.ai/code/session_01DemoApiBilling2Hk", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                    )
+                }),
+                (90, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": ""}),
+                    )
+                }),
             ],
         },
     },
@@ -1432,16 +1462,16 @@ const API_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 3600,
             events: &[
-                (
-                    3580,
-                    "session.discovered",
-                    || json!({"repo": "acme/billing", "branch": "claude/billing-webhooks-tests", "url": "https://claude.ai/code/session_01DemoApiReplay5Tn", "source": "cloud_api", "origin": "claude_code_mcp_seed", "parent": "session_01DemoApiBilling2Hk"}),
-                ),
-                (
-                    90,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_idle", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "review_ready"}),
-                ),
+                (3580, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/billing", "branch": "claude/billing-webhooks-tests", "url": "https://claude.ai/code/session_01DemoApiReplay5Tn", "source": "cloud_api", "origin": "claude_code_mcp_seed", "parent": "session_01DemoApiBilling2Hk"}),
+                    )
+                }),
+                (90, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_idle", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "review_ready"}),
+                    )
+                }),
             ],
         },
     },
@@ -1460,16 +1490,16 @@ const API_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 2700,
             events: &[
-                (
-                    2680,
-                    "session.discovered",
-                    || json!({"repo": "acme/billing", "branch": "claude/billing-webhooks-docs", "url": "https://claude.ai/code/session_01DemoApiDocs8Lw", "source": "cloud_api", "origin": "claude_code_mcp_seed", "parent": "session_01DemoApiBilling2Hk"}),
-                ),
-                (
-                    90,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": true, "needs_action": true, "category": "waiting"}),
-                ),
+                (2680, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/billing", "branch": "claude/billing-webhooks-docs", "url": "https://claude.ai/code/session_01DemoApiDocs8Lw", "source": "cloud_api", "origin": "claude_code_mcp_seed", "parent": "session_01DemoApiBilling2Hk"}),
+                    )
+                }),
+                (90, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action", "connected": true, "needs_action": true, "category": "waiting"}),
+                    )
+                }),
             ],
         },
     },
@@ -1488,16 +1518,16 @@ const API_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 1500,
             events: &[
-                (
-                    1480,
-                    "session.discovered",
-                    || json!({"repo": "acme/deploy", "branch": null, "url": "https://claude.ai/code/session_01DemoApiPhone3Rc", "source": "cloud_api", "origin": "ios", "parent": null}),
-                ),
-                (
-                    90,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": true, "category": "blocked"}),
-                ),
+                (1480, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/deploy", "branch": null, "url": "https://claude.ai/code/session_01DemoApiPhone3Rc", "source": "cloud_api", "origin": "ios", "parent": null}),
+                    )
+                }),
+                (90, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_waiting", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": true, "category": "blocked"}),
+                    )
+                }),
             ],
         },
     },
@@ -1516,16 +1546,16 @@ const API_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 7200,
             events: &[
-                (
-                    7180,
-                    "session.discovered",
-                    || json!({"repo": "acme/sdk", "branch": "claude/sdk-v5", "url": "https://claude.ai/code/session_01DemoApiSdk6Zm", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
-                ),
-                (
-                    90,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_failed", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "failed"}),
-                ),
+                (7180, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/sdk", "branch": "claude/sdk-v5", "url": "https://claude.ai/code/session_01DemoApiSdk6Zm", "source": "cloud_api", "origin": "web_claude_ai", "parent": null}),
+                    )
+                }),
+                (90, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_failed", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "failed"}),
+                    )
+                }),
             ],
         },
     },
@@ -1544,16 +1574,16 @@ const API_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 600,
             events: &[
-                (
-                    580,
-                    "session.discovered",
-                    || json!({"repo": "acme/api", "branch": null, "url": "https://claude.ai/code/session_01DemoApiCache9Qd", "source": "cloud_api", "origin": "desktop_app", "parent": null}),
-                ),
-                (
-                    90,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_unknown", "source": "cloud_api", "worker": "WORKER_STATUS_UNSPECIFIED", "connected": false, "needs_action": false, "category": ""}),
-                ),
+                (580, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "acme/api", "branch": null, "url": "https://claude.ai/code/session_01DemoApiCache9Qd", "source": "cloud_api", "origin": "desktop_app", "parent": null}),
+                    )
+                }),
+                (90, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_unknown", "source": "cloud_api", "worker": "WORKER_STATUS_UNSPECIFIED", "connected": false, "needs_action": false, "category": ""}),
+                    )
+                }),
             ],
         },
     },
@@ -1572,16 +1602,16 @@ const API_SEEDS: &[Seed] = &[
             status: SessionStatus::Exited,
             age: 9000,
             events: &[
-                (
-                    8980,
-                    "session.discovered",
-                    || json!({"repo": "me/tools", "branch": "claude/rename-config-keys", "url": "https://claude.ai/code/session_01DemoApiKeys4Bv", "source": "cloud_api", "origin": "claude_code_cli", "parent": null}),
-                ),
-                (
-                    90,
-                    "session.cloud_status",
-                    || json!({"state": "cloud_idle", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "completed"}),
-                ),
+                (8980, "session.discovered", || {
+                    jv(
+                        stringify!({"repo": "me/tools", "branch": "claude/rename-config-keys", "url": "https://claude.ai/code/session_01DemoApiKeys4Bv", "source": "cloud_api", "origin": "claude_code_cli", "parent": null}),
+                    )
+                }),
+                (90, "session.cloud_status", || {
+                    jv(
+                        stringify!({"state": "cloud_idle", "source": "cloud_api", "worker": "idle", "connected": false, "needs_action": false, "category": "completed"}),
+                    )
+                }),
             ],
         },
     },
@@ -2103,7 +2133,7 @@ pub async fn run() -> Result<ExitCode> {
             let mut repo = repo_of(i);
             let mut local = repo == "scratch";
             let mut title = title_of(i);
-            let mut data = json!({"line": "Which of the two options should I take?"});
+            let mut data = jv(stringify!({"line": "Which of the two options should I take?"}));
             // The newest event is this much newer than the wait (a stall is recorded
             // after its quiet time).
             let mut event_after = 0;
@@ -2121,14 +2151,16 @@ pub async fn run() -> Result<ExitCode> {
                 local = i % 5 == 3;
                 let permission = i % 2 == 1;
                 if local && permission {
-                    data = json!({"line": "Allow the edit of src/lib.rs? (y/n)"});
+                    data = jv(stringify!({"line": "Allow the edit of src/lib.rs? (y/n)"}));
                 } else if !local {
                     state = "cloud_waiting";
                     kind = "session.cloud_status";
-                    data = json!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action",
-                        "connected": true, "needs_action": true, "category": "waiting"});
+                    data = jv(
+                        stringify!({"state": "cloud_waiting", "source": "cloud_api", "worker": "requires_action",
+                        "connected": true, "needs_action": true, "category": "waiting"}),
+                    );
                     if permission {
-                        data["pending_action"] = json!("Bash");
+                        data["pending_action"] = jv(stringify!("Bash"));
                     }
                 }
             } else if mix && i < needs + stuck {
@@ -2139,19 +2171,19 @@ pub async fn run() -> Result<ExitCode> {
                     0 => {
                         (state, light, kind, local) =
                             ("cloud_quiet", Light::Grey, "session.cloud_status", false);
-                        data = json!({"state": "cloud_quiet", "source": "cloud_api"});
+                        data = jv(stringify!({"state": "cloud_quiet", "source": "cloud_api"}));
                         failed_pr = Some(479 + s as u64);
                     }
                     // Watched and silent for longer than the stuck limit.
                     1 => {
                         (state, light, kind, local) =
                             ("cloud_active", Light::Green, "session.cloud_status", false);
-                        data = json!({"state": "cloud_active", "source": "cloud_api"});
+                        data = jv(stringify!({"state": "cloud_active", "source": "cloud_api"}));
                     }
                     // A local terminal with no output: the stall was recorded 15 min in.
                     _ => {
                         local = true;
-                        data = json!({"secs": 900});
+                        data = jv(stringify!({"secs": 900}));
                         event_after = 900;
                     }
                 }
@@ -2211,7 +2243,7 @@ pub async fn run() -> Result<ExitCode> {
                 steps.push((
                     120,
                     "session.cloud_status",
-                    json!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""}),
+                    jv(stringify!({"state": "cloud_busy", "source": "cloud_api", "worker": "running", "connected": true, "needs_action": false, "category": "", "detail": "", "recap": "", "pending_action": ""})),
                 ));
                 for (before, k, d) in steps {
                     w.db.append_event(
@@ -2238,9 +2270,9 @@ pub async fn run() -> Result<ExitCode> {
                     repo: repo.into(),
                     number,
                     stage: "open".into(),
-                    problems: json!(["checks_failed"]),
-                    snapshot: json!({"review_requested": false, "approved": false, "checks": "failure",
-                        "auto_merge": false, "checks_failing": 1}),
+                    problems: jv(stringify!(["checks_failed"])),
+                    snapshot: jv(stringify!({"review_requested": false, "approved": false, "checks": "failure",
+                        "auto_merge": false, "checks_failing": 1})),
                     updated_at: now - ago,
                 })?;
             }
@@ -2323,7 +2355,7 @@ pub async fn run() -> Result<ExitCode> {
             &NewEvent {
                 session_id: id.clone(),
                 kind: "vt.decision".into(),
-                data: json!({"line": "Update the 2 stale snapshots and re-run? (y/n)"}),
+                data: jv(stringify!({"line": "Update the 2 stale snapshots and re-run? (y/n)"})),
             },
             now - 1500,
         );
@@ -2367,6 +2399,8 @@ pub async fn run() -> Result<ExitCode> {
             "{CONFIG}\n[profiles.work]\nlabel = \"Work\"\n\n[profiles.personal]\nlabel = \"Personal\"\nrepos = [\"acme/web\"]\n"
         ),
     )?;
+    // The probe's 2,000-session run goes through here: seeding is not app start-up.
+    crate::startup::span("demo-seed");
     neil_ui::gui::set_hub(
         crate::hub::start_demo(
             w.db.clone(),
@@ -2522,6 +2556,7 @@ pub async fn run() -> Result<ExitCode> {
     let (schedules, schedule) = demo_schedules();
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
+    crate::startup::span("demo-ready");
     neil_ui::gui::launch(neil_ui::gui::GuiHandle {
         cfg: w.cfg.clone(),
         orch: w.orchestrator.clone(),
@@ -2713,7 +2748,7 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
             7200,
             Some(7080),
             "ok",
-            json!({"pages": 12, "links_checked": 184, "broken": 0}),
+            jv(stringify!({"pages": 12, "links_checked": 184, "broken": 0})),
             None,
         ),
         (
@@ -2733,7 +2768,7 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
             900,
             Some(420),
             "failed",
-            json!({}),
+            jv(stringify!({})),
             Some("step publish: gh release edit exited 1 (permission denied)"),
         ),
         (
@@ -2743,7 +2778,7 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
             300,
             Some(240),
             "ok",
-            json!({"sessions": 41, "merged_prs": 17, "report": "metrics/week-49.md"}),
+            jv(stringify!({"sessions": 41, "merged_prs": 17, "report": "metrics/week-49.md"})),
             None,
         ),
         (
@@ -2753,7 +2788,7 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
             60,
             None,
             "running",
-            json!({}),
+            jv(stringify!({})),
             None,
         ),
     ];
@@ -2764,7 +2799,7 @@ fn seed_runs(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) ->
             sha256: "demo",
             trigger,
             dedupe: None,
-            inputs: &json!({}),
+            inputs: &jv(stringify!({})),
             dry_run: false,
             now: now - ago,
         })
@@ -3013,19 +3048,19 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
     // with older times; readers order by time.
     if let Some(id) = ids.get("page") {
         for (ago, kind, data) in [
-            (6600, "vt.working", json!({})),
+            (6600, "vt.working", jv(stringify!({}))),
             (
                 5400,
                 "vt.decision",
-                json!({"line": "Apply the cursor migration? (y/n)"}),
+                jv(stringify!({"line": "Apply the cursor migration? (y/n)"})),
             ),
             (
                 4300,
                 "user.answered",
-                json!({"via": "Local", "answer": "Yes"}),
+                jv(stringify!({"via": "Local", "answer": "Yes"})),
             ),
-            (3200, "vt.idle", json!({})),
-            (1500, "vt.working", json!({})),
+            (3200, "vt.idle", jv(stringify!({}))),
+            (1500, "vt.working", jv(stringify!({}))),
         ] {
             db.append_event(
                 &NewEvent {
@@ -3324,7 +3359,9 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
             ev(
                 h * 3600 + k * 120 + 60,
                 "gh.push",
-                json!({"sub": "acme-deploys", "repo": "acme/api", "actor": "jo-lin", "title": "push"}),
+                jv(
+                    stringify!({"sub": "acme-deploys", "repo": "acme/api", "actor": "jo-lin", "title": "push"}),
+                ),
             )?;
         }
     }
@@ -3341,34 +3378,48 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
     ev(
         240,
         "gh.review_requested",
-        json!({"sub": "acme-deploys", "repo": "acme/api", "number": 491, "actor": "jo-lin", "title": "Add idempotency keys to POST /payments"}),
+        jv(
+            stringify!({"sub": "acme-deploys", "repo": "acme/api", "number": 491, "actor": "jo-lin", "title": "Add idempotency keys to POST /payments"}),
+        ),
     )?;
     ev(
         1_300,
         "gh.ci_failed",
-        json!({"sub": "acme-deploys", "repo": "acme/api", "number": 479, "title": "Paginate list endpoints", "body": "7 checks failing: unit (ubuntu), clippy, e2e-auth"}),
+        jv(
+            stringify!({"sub": "acme-deploys", "repo": "acme/api", "number": 479, "title": "Paginate list endpoints", "body": "7 checks failing: unit (ubuntu), clippy, e2e-auth"}),
+        ),
     )?;
     ev(
         4_000,
         "gh.label_added",
-        json!({"sub": "acme-deploys", "repo": "acme/api", "number": 482, "label": "deploy", "actor": "sam"}),
+        jv(
+            stringify!({"sub": "acme-deploys", "repo": "acme/api", "number": 482, "label": "deploy", "actor": "sam"}),
+        ),
     )?;
     ev(
         9_000,
         "gh.pr_merged",
-        json!({"sub": "acme-deploys", "repo": "acme/web", "number": 88, "actor": "priya", "title": "Document the release flow"}),
+        jv(
+            stringify!({"sub": "acme-deploys", "repo": "acme/web", "number": 88, "actor": "priya", "title": "Document the release flow"}),
+        ),
     )?;
     ev(
         20_000,
         "claude.message",
-        json!({"sub": "deploys-channel", "author": "ops-bot", "target": "#deploys", "text": "Deploy of api v2.14 finished; error rate steady at 0.2%."}),
+        jv(
+            stringify!({"sub": "deploys-channel", "author": "ops-bot", "target": "#deploys", "text": "Deploy of api v2.14 finished; error rate steady at 0.2%."}),
+        ),
     )?;
     ev(
         50_000,
         "sub.failed",
-        json!({"sub": "deploys-channel", "error": "connector slack: not signed in"}),
+        jv(stringify!({"sub": "deploys-channel", "error": "connector slack: not signed in"})),
     )?;
-    ev(51_000, "sub.recovered", json!({"sub": "deploys-channel"}))?;
+    ev(
+        51_000,
+        "sub.recovered",
+        jv(stringify!({"sub": "deploys-channel"})),
+    )?;
     db.put_sub(&SubRow {
         id: "acme-deploys".into(),
         day: day(now, 0),
@@ -3750,6 +3801,36 @@ fn demo_findings() -> Vec<neil_narro::Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every seed's literal JSON (parsed at use by `jv`) is valid, and an object.
+    #[test]
+    fn seed_json_literals_parse() {
+        let mut n = 0;
+        let mut check = |events: &[SeedEvent], pr: &Option<Pr>| {
+            for (_, _, data) in events {
+                assert!(data().is_object());
+                n += 1;
+            }
+            if let Some(Pr(_, _, _, snap)) = pr {
+                assert!(snap().is_object());
+                n += 1;
+            }
+        };
+        for s in SEEDS.iter().chain(WATCHED_SEEDS).chain(API_SEEDS) {
+            let events = match &s.kind {
+                Kind::Row { events, .. } => *events,
+                Kind::Live(_) => &[],
+            };
+            check(events, &s.pr);
+        }
+        for k in [&BRIEF_SAME, &BRIEF_PAGE, &BRIEF_FLAKY] {
+            if let Kind::Row { events, .. } = k {
+                check(events, &None);
+            }
+        }
+        check(DARK_EXTRA, &None);
+        assert!(n > 100, "{n}");
+    }
 
     /// The stored events of a row seed, oldest first, as the demo appends them.
     fn seed_events(s: &Seed, now: i64) -> Vec<neil_core::Event> {

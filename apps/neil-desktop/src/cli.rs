@@ -263,6 +263,14 @@ pub enum SessionsCmd {
         #[arg(long, conflicts_with = "id")]
         all: bool,
     },
+    /// Sessions kept running while Neil is closed (`global.keep_sessions`): list them;
+    /// --stop ends every one of them (the agent process too) and leaves none
+    Holders {
+        #[arg(long)]
+        stop: bool,
+        #[arg(long, conflicts_with = "stop")]
+        json: bool,
+    },
     /// Cloud sessions' live status (optional `status_ref` layer): print the bash script for a
     /// claude.ai environment's setup script (user-level hook, nothing committed anywhere)
     CloudHook {
@@ -694,7 +702,17 @@ pub enum FeedbackCmd {
 /// Prints nothing and always exits 0 (a non-zero hook can block claude's turn).
 pub fn hook_event() -> Option<std::process::ExitCode> {
     let mut args = std::env::args_os().skip(1);
-    if args.next()? != "hook-event" {
+    let first = args.next()?;
+    // `neil pty-holder`: the process that keeps one session across a restart of Neil
+    // (improve PLAN 10.1, `global.keep_sessions`). Started by Neil only: the session comes
+    // on stdin, nothing on the command line. Same rule as the hook helper: nothing else of
+    // Neil runs in it.
+    #[cfg(unix)]
+    if first == neil_backend::holder::HOLDER_ARG {
+        let code = neil_backend::holder::run_holder();
+        return Some(std::process::ExitCode::from(code as u8));
+    }
+    if first != "hook-event" {
         return None;
     }
     #[cfg(unix)]

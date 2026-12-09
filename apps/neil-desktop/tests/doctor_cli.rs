@@ -310,7 +310,8 @@ fn gui_launch_imports_the_login_shell_path() {
     std::fs::write(
         &shell,
         format!(
-            "#!/bin/sh\n[ \"$1\" = -ilc ] || exit 9\necho 'rc noise'\nPATH={}:$PATH\neval \"$2\"\n",
+            "#!/bin/sh\n[ \"$1\" = -ilc ] || exit 9\necho 'rc noise'\necho x >> {}/shell-runs\nPATH={}:$PATH\neval \"$2\"\n",
+            e.home.path().display(),
             e.bin.display()
         ),
     )
@@ -331,6 +332,8 @@ fn gui_launch_imports_the_login_shell_path() {
             .env_remove("NEIL_CONFIG")
             .env_remove("NEIL_PROFILE")
             .env_remove("NEIL_LOGIN_PATH_IMPORTED")
+            .env_remove("NEIL_LOGIN_PATH_CACHED")
+            .env_remove("XDG_CACHE_HOME")
             .write_stdin("")
             .output()
             .unwrap()
@@ -349,6 +352,27 @@ fn gui_launch_imports_the_login_shell_path() {
     assert_eq!(c["status"], "ok", "{c}\n{}", err(&o));
     let want = e.bin.join("claude").display().to_string();
     assert!(c["detail"].as_str().unwrap().contains(&want), "{c}");
+    // PLAN 6.4: a warm start takes the PATH from the cache and runs no shell.
+    let c = claude(&run(&shell));
+    assert_eq!(c["status"], "ok", "{c}");
+    let runs = std::fs::read_to_string(e.home.path().join("shell-runs")).unwrap();
+    assert_eq!(runs.lines().count(), 1, "the second start ran the shell");
+    let cache: Vec<_> = std::fs::read_dir(e.home.path().join(".cache/neil"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .filter(|f| {
+            f.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("login-path-")
+        })
+        .collect();
+    assert_eq!(cache.len(), 1, "{cache:?}");
+    let text = std::fs::read_to_string(&cache[0]).unwrap();
+    assert!(
+        text.starts_with(&e.bin.display().to_string()) && !text.contains('\n'),
+        "{text}"
+    );
     // A shell that prints no PATH changes nothing.
     let broken = e.home.path().join("broken");
     fake(e.home.path(), "broken", "exit 1");
@@ -455,4 +479,43 @@ fn doctor_warns_about_ignored_repo_files() {
     assert!(t.contains("ignored attention, notify"), "{t}");
     assert!(t.contains("w.toml") && t.contains("copy to"), "{t}");
     assert!(t.contains("may not add subscriptions"), "{t}");
+}
+
+/// PLAN 6.1: with the probe's switch every start step reports its time; without it, nothing.
+#[test]
+fn perf_switch_prints_start_spans() {
+    let e = Env::new(true);
+    let run = |perf: bool| {
+        let mut c = Command::cargo_bin("neil").unwrap();
+        c.args(["config", "check"])
+            .current_dir(e.home.path())
+            .env("HOME", e.home.path())
+            .env("PATH", &e.bin)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("NEIL_CONFIG")
+            .env_remove("NEIL_PERF");
+        if perf {
+            c.env("NEIL_PERF", "1");
+        }
+        err(&c.write_stdin("").output().unwrap())
+    };
+    let t = run(true);
+    let spans: Vec<&str> = t
+        .lines()
+        .filter_map(|l| l.strip_prefix("neil-perf span "))
+        .map(|l| l.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(spans, ["exec", "login-path", "runtime", "config"], "{t}");
+    for l in t.lines().filter(|l| l.starts_with("neil-perf span ")) {
+        let f: Vec<&str> = l.split(' ').collect();
+        assert!(f.len() == 6 && f[4] == "at", "{l}");
+        assert!(
+            f[3].parse::<f64>().is_ok() && f[5].parse::<f64>().is_ok(),
+            "{l}"
+        );
+    }
+    assert!(
+        !run(false).contains("neil-perf"),
+        "silent without the switch"
+    );
 }

@@ -390,7 +390,7 @@ pub static ALL: &[Capability] = &[
         title: "Local sessions",
         summary: "Run Claude on this machine, in folders you allow, so it can use your local tools.",
         category: Category::Sessions,
-        sections: &[],
+        sections: &["allow_rules"],
         files: &[ConfigFile::NeilToml],
         commands: &[],
         docs: "docs/LOCAL.md",

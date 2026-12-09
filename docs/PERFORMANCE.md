@@ -22,6 +22,7 @@ Per-operation criterion benches and their budgets are in [BENCHMARKS.md](BENCHMA
 | Board read (`unread_count` x2000) | 150 ms | `neil-storage` budgets |
 | Watchdog tick, 50 live sessions | 100 ms | `neil-orchestrator` tick bench |
 | Last PTY byte → `notify.sent`, p95 (fake backend) | 500 ms | `neil-orchestrator` tick bench |
+| Heartbeat delay on the shared runtime while the write lock is held, p99 | 5 ms | `neil-orchestrator` heartbeat bench |
 
 The desktop probe takes ~15 min, so it runs on pushes to `main`, nightly, on demand and on
 PRs labelled `perf` (not on every PR). CI budgets sit 3-5x above the baseline so a shared
@@ -62,6 +63,18 @@ IDLE_SECS=30 RUNS=3 scripts/perf-probe.sh target/release/neil
 `NEIL_PERF=1` makes the app print `neil-perf first-frame <ms>` once, at the first committed
 render (from process start). `NEIL_PERF_EXIT=1` exits right after. The probe runs each
 start in a fresh, isolated `HOME`/XDG tree, so it reads no real config, database or token.
+
+With `NEIL_PERF=1` every start step also prints `neil-perf span <name> <ms> at <ms>`: the
+time the step took and the time since process start (`exec`, `login-path`, `runtime`,
+`config`, `gpu-backend`, `preflight`, `wire`, `watchers`, `plugins`, `workflows`, `hub`, then
+the window's `first-frame`; `recover`, `first-read` and `deferred` come from background
+tasks). Measured 2026-12-09 (4 cores, Xvfb + llvmpipe): everything before `hub` takes
+55-80 ms on an empty home and 50-70 ms on a 2,000-session database; the window toolkit
+takes the rest of the 600-720 ms to the first frame. What the first frame does not need
+(update check, web surface, sources, subscriptions, workflow scheduler) starts 250 ms after
+the window's first board read (`first-read`), and start-up recovery runs beside the window.
+`neil demo` prints `demo-seed` and `demo-ready` instead: building its fleet is part of that
+run's number, not of a real start.
 
 Per-thread idle cost (which thread wakes):
 
@@ -109,6 +122,20 @@ byte to the desktop bridge taking the notification (`notify.sent`).
 A session's screen is read 200 ms after its output stops (at most twice a second per
 session); the 5 s tick is the safety net. A finished turn is reported after the input box
 sat idle for 0.7 s (was two ticks, 5-10 s).
+
+### Runtime isolation (`cargo bench -p neil-orchestrator --bench heartbeat`)
+
+The orchestrator's loops run on their own thread (`neil-orch`) with a current-thread
+runtime, so a database write that waits for another process's lock never holds one of the
+shared runtime's two workers. The bench holds the write lock for 4 s from a second
+connection while every session asks and one write waits on a shared worker; a heartbeat
+task (1 ms sleep) on the shared runtime measures how late it wakes. 4 shared cores, release
+build, 2026-12-09.
+
+| Loops on | p50 | p99 | max |
+|---|---|---|---|
+| own thread (the app) | 1.1 ms | 1.3 ms | 4.6 ms |
+| shared runtime (before) | 1.1 ms | 2.8 ms | 6.0 s (both workers held; 237 beats instead of 1895) |
 
 ### Session shells (`crates/neil-backend/tests/idle_shells_probe.rs`)
 

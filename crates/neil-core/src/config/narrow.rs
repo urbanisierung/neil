@@ -243,6 +243,8 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     if base.global.browser.is_some() {
         c.global.browser = base.global.browser.clone();
     }
+    // Processes that outlive Neil: only the first (user) layer can ask for them.
+    c.global.keep_sessions = base.global.keep_sessions;
     // The database (and the default backup dir, app lock) location: fixed like claude_bin.
     if base.global.data_dir != Global::default().data_dir {
         c.global.data_dir = base.global.data_dir.clone();
@@ -274,6 +276,7 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.update.auto = base.update.auto && over.update.auto;
     c.integrations.narro = merge_narro(base.integrations.narro, over.integrations.narro);
     c.notify = merge_notify(base.notify, over.notify);
+    c.allow_rules = super::allow::merge(base.allow_rules, over.allow_rules);
     c.profiles = merge_profiles(base.profiles, over.profiles, &base.global);
     c.backup = merge_backup(base.backup, over.backup, &base.global.data_dir);
     let mut flow = base.flow;

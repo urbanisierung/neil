@@ -145,6 +145,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("global.max_concurrent_sessions", "How many sessions run at once; more wait in line.", "`4`", L, None, FieldKind::Int { min: 1, max: 1_000 }),
     f("global.default_environment", "The environment a new session uses when you name none.", "`default`", A, None, FieldKind::Ref(RefKind::Environment)),
     f("global.perf_overlay", "Start with the performance overlay on; the key ctrl+shift+d toggles it.", "`false`", A, None, FieldKind::Bool),
+    f("global.keep_sessions", "Keep local sessions running while Neil is closed or updated (macOS, Linux).", "`false`", A, None, FieldKind::Bool),
     f("global.default_profile", "The Claude login used when you name none; needed with several profiles.", "the only profile", L, Some(S::Profile), FieldKind::Ref(RefKind::Profile)),
     f("global.browser", "Browser command for links Neil opens; `{url}` marks where the link goes.", "the system default browser", L, None, FieldKind::List(&FieldKind::Text)),
     f("profiles.<p>.label", "Name shown for this login in the window.", "the profile name", L, Some(S::Profile), FieldKind::Text),
@@ -313,6 +314,8 @@ pub static FIELDS: &[FieldDoc] = &[
     f("rail.group_by", "Split collapsed groups by `repo` or `status`; the sidebar switch is remembered.", "`repo`", L, None, FieldKind::Enum(&super::schema::RAIL_GROUP_BY)),
     f("keys.go_modifier", "Linux: modifier of the go chords; `super` keeps `alt` where the desktop takes Super.", "`alt`", L, None, FieldKind::Enum(&["alt", "super", "super!"])),
     f("shell.history", "Record commands typed in session shells (bash, zsh, fish; redacted, local only).", "`true`", L, None, FieldKind::Bool),
+    f("allow_rules.suggest", "Suggest an exact read-only command after you answered yes to it in 3 sessions on 2 days.", "`true`", L, None, FieldKind::Bool),
+    f("allow_rules.rule", "Exact read-only commands new local sessions in that folder run without asking.", "none", L, None, FieldKind::Opaque),
     f("config_agent.model", "The Claude model for Configure with agent (`--model` overrides once).", "`haiku`", L, None, FieldKind::Text),
 ];
 
@@ -328,6 +331,10 @@ pub const OPAQUE: &[(&str, &str)] = &[
         "table of rule name to notification kind",
     ),
     ("light.rank", "ordered list of colour names"),
+    (
+        "allow_rules.rule",
+        "list of folder and exact command; accept or revoke a suggestion",
+    ),
     ("prompts.layers", "ordered list of layer names"),
     ("state.name", "part of a state rule table"),
     ("state.light", "part of a state rule table"),

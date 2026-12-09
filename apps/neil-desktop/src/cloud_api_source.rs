@@ -76,7 +76,7 @@ pub struct CloudApiSource {
     pub scopes: Vec<(String, Vec<String>)>,
     pub served: ApiServed,
     /// Implicit source: a login that cannot be followed (not signed in, policy, old `claude`)
-    /// is retried later without a word; discovery covers meanwhile.
+    /// is said once, then retried later without a word; discovery covers meanwhile.
     pub quiet: bool,
     state: Mutex<St>,
 }
@@ -87,6 +87,8 @@ struct St {
     backoff: Option<(i64, i64)>,
     /// The last failure reported, so the same one is logged once.
     reported: Option<String>,
+    /// The implicit source said once why this login is not followed.
+    quiet_said: bool,
     /// Last state emitted per row.
     memo: HashMap<SessionId, (&'static str, String)>,
 }
@@ -162,10 +164,13 @@ impl CloudApiSource {
                 .map_or(FIRST_WAIT, |(_, w)| (w * 2).clamp(FIRST_WAIT, MAX_WAIT))
         };
         st.backoff = Some((now + wait, wait));
+        // The implicit source says a login that cannot be followed once per run, whatever
+        // the reason turns into; a configured one says each new reason.
         if self.quiet && user {
-            return Ok(vec![]);
-        }
-        if st.reported.as_deref() == Some(why.as_str()) {
+            if std::mem::replace(&mut st.quiet_said, true) {
+                return Ok(vec![]);
+            }
+        } else if st.reported.as_deref() == Some(why.as_str()) {
             return Ok(vec![]);
         }
         st.reported = Some(why.clone());
@@ -1026,7 +1031,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn implicit_source_is_silent_when_not_signed_in_and_waits() {
+    async fn implicit_source_says_not_signed_in_once_and_waits() {
         let (db, clock) = setup();
         let (mut s, answers, served_set) = src(&db, &clock);
         s.quiet = true;
@@ -1034,9 +1039,17 @@ mod tests {
             .lock()
             .unwrap()
             .push(Err(CloudHostError::Unavailable(Unavailable::NotSignedIn)));
-        assert!(s.poll().await.unwrap().is_empty());
+        // said once (improve 8.3), so "no cloud sessions" has a visible reason
+        let e = s.poll().await.unwrap_err().to_string();
+        assert!(e.contains("Not signed in"), "{e}");
         assert!(!served(&served_set, "work"));
         // inside the wait no second check runs
+        assert!(s.poll().await.unwrap().is_empty());
+        // after the wait: checked again, not said again, whatever the reason is now
+        clock.fetch_add(USER_WAIT + 1, Ordering::SeqCst);
+        assert!(s.poll().await.unwrap().is_empty());
+        answers.lock().unwrap()[0] = Err(CloudHostError::Unavailable(Unavailable::Policy));
+        clock.fetch_add(USER_WAIT + 1, Ordering::SeqCst);
         assert!(s.poll().await.unwrap().is_empty());
     }
 

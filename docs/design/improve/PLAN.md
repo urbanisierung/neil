@@ -226,6 +226,19 @@ revoke.
 
 Gain: fewer repeated asks per session-hour (measure before/after from the phase 12.2 counter).
 
+12.1–12.3 done (backend). API for 12.4 (S14), no UI code exists yet:
+- Read: `Orchestrator::allow_suggestions().await -> Vec<neil_orchestrator::AllowSuggestion>`
+  (`rule: AllowRule {cwd, command}`, `claude_rule` e.g. `Bash(git status)`, `sessions`,
+  `days`, `asks`); blocking pool, empty when `allow_rules.suggest = false`. Call it off the
+  frame path (e.g. on spawn / on open of the surface), never per frame.
+- Accept / revoke (one key each): `Orchestrator::set_allow_rule(user_config_path, rule,
+  accept: bool).await -> Result<(), String>` edits only the user config (toml_edit, comments
+  kept, temp file + rename); refused for a rule the deny-list / read-only check refuses. The
+  config reload applies it to sessions started afterwards. Active rules: `cfg.allow_rules.rule`;
+  for the spawn notice use `neil_core::config::allow::rules_for(&cfg.allow_rules, cwd)`.
+- Evidence: `user.answered` events carry `allow_ask {cwd, command}` for a counted yes.
+- No migration was needed (the counter reads the event log; bounded by `[retention]`).
+
 ## 4. File ownership per phase (parallel safety)
 
 | File / area | Phases | Rule |

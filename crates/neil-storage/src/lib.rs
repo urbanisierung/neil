@@ -26,7 +26,7 @@ pub use artifacts::ArtifactRow;
 pub use backup::{
     AppLock, BackupError, Busy, backup_file, backup_name, restore, rotate, schema_version, verify,
 };
-pub use db::{Db, StorageError, private_data_dir, use_lock_path};
+pub use db::{Db, StorageError, WriteFault, private_data_dir, use_lock_path};
 pub use diary::{LearningRow, SessionSummaryRow, TopicRow};
 pub use groups::{GroupId, GroupRow, GroupSource};
 pub use hub::{ExtPrRow, WatchPrRow};

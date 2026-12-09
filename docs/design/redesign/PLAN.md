@@ -18,7 +18,7 @@ dedicated session. Daily use with one pane is reached after phase 11.
    - `cargo test --workspace`
    - release-ui test: `cargo test --profile ci-opt -p neil-ui --features gui --lib every_view_switch_redraws_the_body` (extended in phases 7, 10, 13, 14)
    - `cargo bench -p neil-ui --bench budgets` (2 ms frame assert at 2000 sessions)
-   - `cargo check -p neil-desktop --no-default-features --features gui,web,keychain,plugins,os-notify` and the size budget (`perf.yml` desktop probe, 46.5 MiB on rustc 1.100.1 while both layouts ship; lowered in phase 17; no new dependencies in any phase)
+   - `cargo check -p neil-desktop --no-default-features --features gui,web,keychain,plugins,os-notify` and the size budget (`perf.yml` desktop probe, 47 MiB on rustc 1.100.1 while both layouts ship; lowered to <=46.5 MiB in phase 17.5; no new dependencies in any phase)
    - `CHECK=1 scripts/ui-shots.sh` — classic shots must not change
 3. **Logic first.** Each phase lands its view-model and reducer changes in the
    feature-free part of `neil-ui` with tests, then the GUI mapping. No logic
@@ -430,6 +430,7 @@ Shots: `350-stage-*` to `379-stage-*` (sizes and light).
 | 17.2 | One release of soak with classic still selectable; feedback path `docs/FEEDBACK.md`. Watch: `Shift+Down` in a lens, the lock card, the focus hold. | — |
 | 17.3 | Remove the classic body, rail pane, inspector pane, footer, top-bar tabs; keep the models that lenses reuse; drop dead CSS; keep the key as a no-op with a notice | S |
 | 17.4 | Re-baseline shots and budgets | H |
+| 17.5 | Lower the `perf.yml` desktop binary size gate back to ≤ 93 × 512 KiB (it was raised while classic and Stage both ship); measure with CI's rustc first | H |
 
 ## Phase 18 — multi-window (optional, separate decision)
 

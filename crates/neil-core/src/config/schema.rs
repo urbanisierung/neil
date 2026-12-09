@@ -136,6 +136,11 @@ cfg!(
         /// toggles it at any time.
         #[serde(default)]
         pub perf_overlay: bool,
+        /// Keep local sessions running when Neil closes, restarts or updates (unix): each
+        /// runs under a small holder process and Neil attaches again at the next start.
+        /// Off: a session's process ends with Neil and is resumed. User config only.
+        #[serde(default)]
+        pub keep_sessions: bool,
         /// Browser for the links Neil opens (argv list; `{url}` is replaced, else the URL
         /// is appended). Unset: the OS default. A profile's own `browser` wins. User
         /// config only.
@@ -154,6 +159,7 @@ impl Default for Global {
             default_environment: None,
             default_profile: String::new(),
             perf_overlay: false,
+            keep_sessions: false,
             browser: None,
         }
     }
@@ -729,6 +735,36 @@ impl Default for ConfigAgentCfg {
     }
 }
 cfg!(
+    /// `[allow_rules]`: Neil suggests an exact command after you answered yes to it in at
+    /// least 3 sessions on at least 2 days; nothing is applied until it is listed here.
+    pub struct AllowRulesCfg {
+        /// Count answered asks and offer suggestions. Any layer can turn it off.
+        #[serde(default = "d_true")]
+        pub suggest: bool,
+        /// Rules you accepted: given to new local claude sessions in `cwd` only.
+        #[serde(default)]
+        pub rule: Vec<AllowRule>,
+    }
+);
+impl Default for AllowRulesCfg {
+    fn default() -> Self {
+        Self {
+            suggest: true,
+            rule: vec![],
+        }
+    }
+}
+cfg!(
+    /// One exact read-only command in one working directory (`[[allow_rules.rule]]`).
+    #[derive(Eq, Hash, PartialOrd, Ord)]
+    pub struct AllowRule {
+        /// The session's working directory (absolute), exactly as Neil starts it.
+        pub cwd: String,
+        /// The exact command (no wildcard, no shell syntax; read-only programs only).
+        pub command: String,
+    }
+);
+cfg!(
     pub struct WizardStep {
         pub ask: String,
         pub kind: String,
@@ -982,6 +1018,9 @@ pub struct Config {
     pub rail: RailCfg,
     pub shell: ShellCfg,
     pub config_agent: ConfigAgentCfg,
+    /// Exact read-only commands new local sessions may run without asking
+    /// (`[allow_rules]`, docs/CONFIG.md). Your own config only.
+    pub allow_rules: AllowRulesCfg,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).

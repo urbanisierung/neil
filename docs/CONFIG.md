@@ -150,6 +150,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 
 `global.browser` and `profiles.<p>.browser` choose the browser for links Neil opens: a command list (`{url}` placeholder, else the link is added last), no shell, user config only. Recipes: [PROFILES.md](PROFILES.md#browser-per-profile).
 
+`global.keep_sessions` (default `false`, user config only, macOS and Linux): each local session runs under a small holder process, so closing, restarting or updating Neil does not end it; the next start attaches again. `neil sessions holders` lists them, `--stop` ends them. Details and limits: [LOCAL.md](LOCAL.md#keep-sessions-across-a-restart).
+
 <!-- config-docs:begin -->
 | Key | Explanation | Default |
 |---|---|---|
@@ -160,6 +162,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `global.max_concurrent_sessions` | How many sessions run at once; more wait in line. | `4` |
 | `global.default_environment` | The environment a new session uses when you name none. | `default` |
 | `global.perf_overlay` | Start with the performance overlay on; the key ctrl+shift+d toggles it. | `false` |
+| `global.keep_sessions` | Keep local sessions running while Neil is closed or updated (macOS, Linux). | `false` |
 | `global.default_profile` | The Claude login used when you name none; needed with several profiles. | the only profile |
 | `global.browser` | Browser command for links Neil opens; `{url}` marks where the link goes. | the system default browser |
 | `profiles.<p>.label` | Name shown for this login in the window. | the profile name |
@@ -328,6 +331,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `rail.group_by` | Split collapsed groups by `repo` or `status`; the sidebar switch is remembered. | `repo` |
 | `keys.go_modifier` | Linux: modifier of the go chords; `super` keeps `alt` where the desktop takes Super. | `alt` |
 | `shell.history` | Record commands typed in session shells (bash, zsh, fish; redacted, local only). | `true` |
+| `allow_rules.suggest` | Suggest an exact read-only command after you answered yes to it in 3 sessions on 2 days. | `true` |
+| `allow_rules.rule` | Exact read-only commands new local sessions in that folder run without asking. | none |
 | `config_agent.model` | The Claude model for Configure with agent (`--model` overrides once). | `haiku` |
 <!-- config-docs:end -->
 

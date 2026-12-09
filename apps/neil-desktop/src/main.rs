@@ -39,6 +39,7 @@ mod sessions;
 #[cfg(feature = "gui")]
 mod slack_post;
 mod source;
+mod startup;
 mod subscribe;
 #[cfg(feature = "gui")]
 mod summarise;
@@ -58,7 +59,8 @@ use neil_storage::SessionStatus;
 use std::{process::ExitCode, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
-/// The one runtime (P3): 2 async workers and at most 8 blocking threads instead of one
+/// The shared runtime (P3; the orchestrator's loops have their own thread, see
+/// [`spawn_orchestrator`]): 2 async workers and at most 8 blocking threads instead of one
 /// worker per core and 512 blocking threads. Everything slow runs on the blocking pool or its
 /// own thread, so a small pool keeps RSS and thread count low. Several instances on one
 /// machine multiply this, which is why it is small.
@@ -71,13 +73,34 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
         .build()
 }
 
+/// The orchestrator's loops on their own thread and current-thread runtime (improve 8.4):
+/// their database writes are synchronous and may wait for another process's lock, which
+/// must not hold one of the two workers above. Falls back to this runtime when the thread
+/// cannot be started. The handle ends when the loops have ended.
+fn spawn_orchestrator(
+    o: &Arc<neil_orchestrator::Orchestrator>,
+    stop: &CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    match o.clone().run_isolated(stop.clone()) {
+        Ok(done) => tokio::spawn(async move {
+            let _ = done.await;
+        }),
+        Err(e) => {
+            tracing::warn!("orchestrator thread not started ({e}); using the shared runtime");
+            tokio::spawn(o.clone().run(stop.clone()))
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // A claude hook's helper: one datagram and out, before any other start-up step.
     if let Some(code) = cli::hook_event() {
         return code;
     }
+    startup::span("exec");
     // A Finder/Dock launch has a minimal PATH: re-exec with the login shell's (unix only).
     neil_core::local::import_login_shell_path();
+    startup::span("login-path");
     // SA-33: without an absolute HOME every `~/…` path would resolve against the cwd.
     if cfg!(unix) && !home_is_absolute(std::env::var_os("HOME")) {
         eprintln!("error: HOME is unset or not an absolute path; set it and start Neil again");
@@ -91,6 +114,7 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    startup::span("runtime");
     match rt.block_on(run(Cli::parse())) {
         Ok(code) => code,
         Err(e) => {
@@ -192,9 +216,11 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
     init_instance(instance.as_deref())?;
     let paths = wire::config_paths(cli.config.as_deref());
     cli.profile = instance_pin(&paths, cli.profile.as_deref()).or(cli.profile);
+    startup::span("config");
     if cli.detached_child {
         detach::become_session_leader();
         prefer_gpu_backend();
+        startup::span("gpu-backend");
     } else if cli.cmd.is_none() {
         use std::io::IsTerminal;
         let detach = detach::should_detach(
@@ -206,12 +232,14 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
         );
         if !detach {
             prefer_gpu_backend();
+            startup::span("gpu-backend");
         }
         let dir = match wire::startup(&paths) {
             wire::Startup::Ready(cfg, _) => wire::data_dir(&cfg),
             wire::Startup::Safe(_) => scope_dir(wire::safe_data_dir(&paths).dir),
         };
         probe_running(&dir)?;
+        startup::span("preflight");
         let log = if detach {
             detach::log_file(&dir).display().to_string()
         } else {
@@ -983,13 +1011,17 @@ async fn run_safe(
         &dd.dir,
         wire::safe_reason(&problems),
     )?);
+    // Safe mode starts nothing, but still attaches to sessions kept by an earlier run.
+    w.orchestrator
+        .enable_keep(&dd.dir, std::env::current_exe().ok());
     w.orchestrator.recover().await?;
     let stop = CancellationToken::new();
     let current = wire::Startup::Safe(problems.clone());
-    let (status_tx, status_rx) =
-        tokio::sync::watch::channel(wire::StartupStatus::safe(problems, dd.note));
+    let (status_tx, status_rx) = tokio::sync::watch::channel(
+        wire::StartupStatus::safe(problems, dd.note).with_db_note(w.db_note.clone()),
+    );
     let mut changes = spawn_config_watch(paths, current, status_tx, stop.clone());
-    let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    let orch = spawn_orchestrator(&w.orchestrator, &stop);
     #[cfg(feature = "gui")]
     let end = if !gui_available() {
         headless_safe(quit, &mut changes, status_rx).await
@@ -1199,21 +1231,24 @@ async fn start_ready(
     source: neil_core::config::Source,
     profile: Option<&str>,
 ) -> Result<Ready> {
+    startup::span("config-load");
     let lock = lock_data_dir(&wire::data_dir(&cfg))?;
-    let w = Arc::new(wire::build_wire_cfg(cfg.clone(), profile)?);
+    let w = Arc::new(wire::build_app_wire(cfg.clone(), profile)?);
+    startup::span("wire");
     // Detection layers: the claude version probe, and claude hooks as wake hints (only
     // here, in the process that holds the data dir's lock).
     w.orchestrator.enable_version_probe();
     if let Ok(exe) = std::env::current_exe() {
-        w.orchestrator.enable_hooks(&wire::data_dir(&w.cfg), exe);
+        w.orchestrator
+            .enable_hooks(&wire::data_dir(&w.cfg), exe.clone());
+        // Kept sessions (`global.keep_sessions`): recover attaches to their holders.
+        w.orchestrator
+            .enable_keep(&wire::data_dir(&w.cfg), Some(exe));
     }
-    if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
-        neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
-    }
-    w.orchestrator.recover().await?;
-    sessions::announce(&w);
     let stop = CancellationToken::new();
-    let mut status = wire::StartupStatus::ready(source);
+    spawn_recover(&w, stop.clone());
+    // A damaged database was moved aside: the window shows it as safe mode (improve 8.2).
+    let mut status = wire::StartupStatus::ready(source).with_db_note(w.db_note.clone());
     status.local_note = wire::local_note(paths);
     let (status_tx, status_rx) = tokio::sync::watch::channel(status);
     let changes = spawn_config_watch(
@@ -1226,21 +1261,12 @@ async fn start_ready(
     retention::spawn(&w, stop.clone());
     #[cfg(feature = "gui")]
     spawn_data_watch(&w, wire::data_dir(&w.cfg), stop.clone());
-    #[cfg(feature = "web")]
-    {
-        let (w, stop) = (w.clone(), stop.clone());
-        tokio::spawn(async move {
-            if let Err(e) = web::serve(w, stop).await {
-                eprintln!("neil: web surface stopped: {e:#}");
-            }
-        });
-    }
-    source::spawn_all(&w, stop.clone());
-    subscribe::spawn_all(&w, stop.clone());
-    let orch = tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    startup::span("watchers");
+    let orch = spawn_orchestrator(&w.orchestrator, &stop);
     // Plugins run on their own threads; the orchestrator only ever try_sends to them.
     #[cfg(feature = "plugins")]
     let plugins = plugin::start(&w, stop.clone());
+    startup::span("plugins");
     let profile_name = wire::resolve_profile(&w.cfg, profile)?;
     #[allow(unused_mut)]
     let mut wf_kinds = neil_workflow::Registry::builtin();
@@ -1249,7 +1275,8 @@ async fn start_ready(
         plugin::register_steps(h, &mut wf_kinds);
     }
     let wf = workflows::Live::new(&w, profile_name, wf_kinds)?;
-    wf.spawn_scheduler(stop.clone());
+    startup::span("workflows");
+    spawn_deferred(&w, &wf, stop.clone());
     let r = Ready {
         _lock: lock,
         w,
@@ -1304,6 +1331,61 @@ async fn start_ready(
     Ok(r)
 }
 
+/// What the first frame does not need (PLAN 6.2) starts after it: the update check, the
+/// web surface, sources, subscriptions, the workflow scheduler and the login
+/// `PATH` refresh. Without a window it starts at once.
+fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: CancellationToken) {
+    if !(cfg!(feature = "gui") && gui_available()) {
+        startup::first_read();
+    }
+    let (w, wf) = (w.clone(), wf.clone());
+    tokio::spawn(async move {
+        tokio::select! {
+            _ = stop.cancelled() => return,
+            _ = startup::after_first_frame() => {}
+        }
+        if neil_update::auto_check_allowed(w.cfg.update.auto, |k| std::env::var(k).ok()) {
+            neil_update::spawn_startup_check(env!("CARGO_PKG_VERSION"), wire::data_dir(&w.cfg));
+        }
+        #[cfg(feature = "web")]
+        {
+            let (w, stop) = (w.clone(), stop.clone());
+            tokio::spawn(async move {
+                if let Err(e) = web::serve(w, stop).await {
+                    eprintln!("neil: web surface stopped: {e:#}");
+                }
+            });
+        }
+        source::spawn_all(&w, stop.clone());
+        subscribe::spawn_all(&w, stop.clone());
+        wf.spawn_scheduler(stop);
+        // PATH from the cache this start (6.4): ask the login shell later, for the next one.
+        neil_core::local::spawn_login_path_refresh(Duration::from_secs(10));
+        startup::span("deferred");
+    });
+}
+
+/// Start-up recovery off the frame path (PLAN 6.3): spawns wait on the orchestrator's gate
+/// until it is done. A failed pass is retried (the gate stays shut meanwhile); then the
+/// resume line is printed.
+fn spawn_recover(w: &Arc<wire::Wire>, stop: CancellationToken) {
+    w.orchestrator.hold_spawns_until_recovered();
+    let w = w.clone();
+    tokio::spawn(async move {
+        let mut wait = Duration::from_secs(1);
+        while let Err(e) = w.orchestrator.recover().await {
+            eprintln!("neil: start-up check failed ({e}); new sessions wait, trying again");
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                _ = tokio::time::sleep(wait) => {}
+            }
+            wait = (wait * 2).min(Duration::from_secs(30));
+        }
+        startup::span("recover");
+        sessions::announce(&w);
+    });
+}
+
 async fn run_ready(
     paths: &[std::path::PathBuf],
     cfg: neil_core::config::Config,
@@ -1347,7 +1429,9 @@ fn launch_gui(
     paths: &[std::path::PathBuf],
 ) {
     neil_ui::gui::set_hub(wire::start_hub(w).hooks());
-    neil_ui::gui::launch(gui_handle(w, wf, profile, plugins, status, paths));
+    let h = gui_handle(w, wf, profile, plugins, status, paths);
+    startup::span("hub");
+    neil_ui::gui::launch(h);
 }
 
 /// Everything the window draws from, for one wiring (safe or full).
@@ -1373,7 +1457,13 @@ fn gui_handle(
         views: Arc::new(move || v.views()),
         build: Arc::new(move |s, f| b.board(s, f)),
         term: Arc::new(move |id, back| t.term(id, back)),
-        notices: Arc::new(move || n.notices()),
+        // The last thing the window reads for a frame: the first call opens the gate for
+        // the deferred start work (PLAN 6.2).
+        notices: Arc::new(move || {
+            let v = n.notices();
+            startup::first_read();
+            v
+        }),
         tools: Arc::new(tools::lines),
         workflows: {
             let wf = wf.clone();

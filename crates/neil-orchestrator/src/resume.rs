@@ -139,6 +139,7 @@ impl Orchestrator {
         if let Some(reason) = self.safe_mode() {
             return Err(OrchError::SafeMode(reason));
         }
+        self.wait_recovered().await?;
         let row = self.d.db.get_session(id)?;
         let info = self
             .d
@@ -216,6 +217,9 @@ impl Orchestrator {
                     hooks: (agent == neil_core::Agent::Claude)
                         .then(|| self.hook_layer())
                         .flatten(),
+                    // Allow rules go to new sessions only (improve PLAN 12.3).
+                    allow: vec![],
+                    keep: self.keep_layer(),
                     ..Default::default()
                 },
                 location: neil_core::Location::Local,

@@ -79,6 +79,20 @@ impl SessionBackend for FleetBackend {
             .insert(id, l);
         Ok(s)
     }
+    async fn reattach(
+        &self,
+        id: &SessionId,
+        agent: Agent,
+        keep: &HolderLayer,
+    ) -> Result<SpawnedSession, BackendError> {
+        let l = Self::pick(Location::Local, agent)?;
+        let s = self.by(l)?.reattach(id, agent, keep).await?;
+        self.routes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id.clone(), l);
+        Ok(s)
+    }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
         self.route(id)?.send_input(id, bytes).await
     }
