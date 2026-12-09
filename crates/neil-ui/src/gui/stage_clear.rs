@@ -3,7 +3,11 @@
 use super::stage::{chip_el, notice_el};
 use crate::{
     KeyChord,
-    stage::{NoticeVm, clear::ClearVm, line::FleetKind},
+    stage::{
+        NoticeVm,
+        clear::{ClearVm, IntroVm},
+        line::FleetKind,
+    },
 };
 use dioxus::prelude::*;
 
@@ -67,6 +71,46 @@ pub fn StageClear(
             if let Some(n) = notice { {notice_el(n, onchip)} }
             div { class: "stage-acts", role: "toolbar", aria_label: "actions",
                 for c in vm.start.iter() { {chip_el(c, onchip)} }
+            }
+        }
+    }
+}
+
+/// The first-run card (§9.7, `ui.stage_intro`): drawn over the stage while it is due. The
+/// words are [`IntroVm`]'s; `Esc` or the button closes it ([`crate::stage::clear::dismiss_intro`]).
+#[component]
+pub fn IntroCard(vm: IntroVm, onclose: EventHandler<()>) -> Element {
+    rsx! {
+        div { class: "stage-intro-scrim",
+            div { class: "stage-intro", role: "dialog", aria_label: "{vm.title}",
+                h2 { "{vm.title}" }
+                div { class: "stage-dim", "{vm.lead}" }
+                div { class: "stage-intro-rows", role: "table",
+                    div { class: "stage-intro-row head", role: "row",
+                        span { "Old key" }
+                        span { "It was" }
+                        span { "Now" }
+                    }
+                    for (i , r) in vm.rows.iter().enumerate() {
+                        div { key: "{i}", class: "stage-intro-row", role: "row",
+                            b { "{r[0]}" }
+                            span { "{r[1]}" }
+                            span { "{r[2]}" }
+                        }
+                    }
+                }
+                p { class: "stage-intro-typed", "{vm.typed}" }
+                div { class: "stage-intro-queue",
+                    for (k , w) in vm.queue.iter() {
+                        span { class: "stage-key", b { "{k}" } "{w}" }
+                    }
+                }
+                div { class: "stage-intro-foot",
+                    button { class: "stage-key click", onclick: move |_| onclose.call(()),
+                        b { "{vm.close}" }
+                        "close"
+                    }
+                }
             }
         }
     }

@@ -2391,6 +2391,9 @@ pub struct LensHead {
     pub states: Vec<(Mark, usize)>,
     /// `cloud 12s ago · age = last event` ([`HeadPart::Ages`]).
     pub right: String,
+    /// A source that is stale or failing (§17 row 30): `cloud: last ok 6m ago — {reason}`,
+    /// `github: last ok 4m ago — {error}`. Empty while both are fresh. Never dropped.
+    pub stale: Vec<String>,
     /// `by repository · name`: the layout and the sort ([`HeadPart::Order`]).
     pub order: String,
     /// `rows 1–58 of 388` ([`HeadPart::Rows`]): the rows of the page of the rows of the
@@ -4175,6 +4178,45 @@ fn queue_empty(st: &UiState, b: &Built, now: i64) -> String {
     )
 }
 
+/// The head notes of a source that is stale or failing (§17 row 30): `cloud: last ok 6m ago
+/// — {reason}`, `github: last ok 4m ago — {error}`; the reason is the one the source gave
+/// ([`super::clear::failed_reason`]), none when it only is old. A source never checked has
+/// no "last ok" and no note here (the Line's chip says so).
+fn source_notes(st: &UiState, now: i64) -> Vec<String> {
+    let a = &st.source_as_of;
+    [("cloud", a.cloud), ("github", a.github)]
+        .into_iter()
+        .filter_map(|(name, at)| {
+            let why = super::clear::failed_reason(st, name);
+            let old = at.is_some_and(|t| now - t > super::line::STALE_SECS);
+            if !old && why.is_none() {
+                return None;
+            }
+            let mut s = format!("{name}: last ok {} ago", age_text(at?, now));
+            if let Some(w) = why {
+                s.push_str(&format!(" — {w}"));
+            }
+            Some(s)
+        })
+        .collect()
+}
+
+/// What fills an empty lens (§17 row 28), after "{Lens} is empty.".
+fn fills(l: LensId) -> &'static str {
+    match l {
+        LensId::Queue => "What waits for you is listed here.",
+        LensId::Sessions => "A session you start or one Neil finds on claude.ai is listed here.",
+        LensId::PullRequests => "Pull requests you review, approve or have ready are listed here.",
+        LensId::Workflows => "Runs of your workflows are listed here.",
+        LensId::Feed => "What changed since you last looked is listed here.",
+        LensId::Ledger => "Usage and limits are listed here.",
+        LensId::Diary => "What Neil did and what you decided is listed here.",
+        LensId::Settings => "Settings are listed here.",
+        LensId::Artifacts => "Files that sessions made are listed here.",
+        LensId::Notices => "What Neil told you is listed here.",
+    }
+}
+
 /// The lens as drawn (module doc). `now` is the 10 s clock (`stage::age::AgeClock`);
 /// `compact` is the width class in which a hosted row gains its last output line. The
 /// cost is the rows of the page; the rows of the list are the kept ones ([`refresh`]).
@@ -4206,6 +4248,7 @@ pub fn lens_vm_with(
         })
         .collect();
     let mut head = head(st, lens, &b, now);
+    head.stale = source_notes(st, now);
     if !b.rows.is_empty() {
         // The page of the offset, of the pages counted from row 0.
         let page = b.pages.partition_point(|start| *start <= offset).max(1);
@@ -4270,7 +4313,7 @@ pub fn lens_vm_with(
             LensId::Sessions => "Sessions is empty. A session you start or one Neil finds \
                                  on claude.ai is listed here."
                 .into(),
-            l => format!("{} is empty.", title(l)),
+            l => format!("{} is empty. {}", title(l), fills(l)),
         },
     };
     // §17 row 29a: nothing asks and nothing is stuck. One dim line where Needs you is.

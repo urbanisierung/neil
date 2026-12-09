@@ -176,6 +176,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                 if let Some(n) = marked_note { span { class: "lens-marked", "{n}" } }
                 span { class: "spacer" }
                 if !right.is_empty() { span { class: "lens-note", "{right}" } }
+                for n in h.stale.iter() { span { key: "{n}", class: "lens-note stale", "{n}" } }
                 if !ages.is_empty() { span { class: "lens-note", "{ages}" } }
             }
             div { class: "lens-body",
@@ -938,6 +939,7 @@ mod tests {
                 summary: "2,015 · 1,614 cloud (cl)".into(),
                 states: vec![(Mark::Blocked, 3), (Mark::Flowing, 40)],
                 right: "cloud 12s ago · age = last event".into(),
+                stale: vec![],
                 order: "by repository · name".into(),
                 rows: "rows 1–61 of 388".into(),
                 page: "page 1 of 7".into(),

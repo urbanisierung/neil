@@ -366,6 +366,19 @@ Xvfb with Mesa's software Vulkan driver, 2026-12-07): `Alt+T`, `Alt+D`, `Alt+H`,
 `Ctrl+-` and `Ctrl+0` sent with `xdotool` left stdout empty and the app running. There was no
 screenshot check of the overlays and no run of the unpatched shell as a control.
 
+### Key probe (3.2): one row per environment
+
+Rows of the key probe in "Key delivery". A row is measured when its probe file is in the
+repository and its table is above.
+
+| Environment | Result |
+|-------------|--------|
+| Linux X11 (Xvfb), US, French AZERTY, German QWERTZ | measured: see "Linux X11 (Xvfb)" above |
+| Linux GNOME (Wayland) | not yet measured |
+| Linux sway with `Mod1` | not yet measured |
+| macOS, US, German, `--macos-option-as-alt` | macOS: not yet measured |
+| Windows, US, German with AltGr, AZERTY | Windows: not yet measured |
+
 ### To be run by the maintainer
 
 Not run yet; each needs that machine. Same steps everywhere:
@@ -402,6 +415,109 @@ Extra presses per environment. "Expected" is a guess to compare with, not a resu
 | Linux GNOME (Wayland) | the whole list, `Super+L`, `Alt+Tab`, `Alt+F1` | `backend=wayland`, `XDG_CURRENT_DESKTOP=GNOME`. `Super+L` locks the screen and is not expected to arrive; the `Alt` letters must. |
 | Linux sway with `Mod1` | the whole list, once with `Mod4` and once with `Mod1` as `$mod` | With `Mod1` sway takes most `Alt` chords: record which arrive. `keys.go_modifier = super` is for this case. |
 
+
+## Stage
+
+The Stage is the second window layout. It is off by default. The classic layout is the
+list of views with a rail. Both use the same sessions, the same data and the same keys
+for the things they share.
+
+Turn it on with `global.layout = "stage"` in `neil.toml`, or for one run with
+`NEIL_LAYOUT=stage`. The environment variable wins over the file. `classic` puts the old
+layout back.
+
+### The parts
+
+- **Line.** The one bar at the top, 32 px high. It counts what waits for you, the oldest
+  item, and the fleet: how many sessions are moving, in review or quiet. A notice sits at
+  its right end and names the last act.
+- **Stage.** Everything under the Line. It shows one thing at a time.
+- **Triage.** The default. The oldest item that waits for you is on the stage, in one
+  pane. Answer it there, or go to the next one with `Down`.
+- **Focus.** One to three panes, each for one object: a session, a pull request, a run, a
+  config change. Focus is what you see after you open something from a list.
+- **Lens.** A full list: queue, sessions, pull requests, workflows, feed, ledger, diary and
+  settings. Artifacts and notices are lenses too. `Enter` on a row opens it on the stage.
+  `Esc` goes back.
+- **Strip.** The status row under the head of each session pane in Focus. It names the
+  session's state and the keys that act on it right now.
+- **Menu.** `,` opens the menu. It has every action, grouped, with its key. A find field
+  at its top filters the list. `.` lists the keys of the object in front of you.
+
+### Words you will see
+
+- **Waits** means the item needs you: a question, a permission, a stuck session, a review.
+- **Handled** means you acted on it. Neil keeps the last 20 acts. The text of a question
+  or an answer is never kept there.
+- **Opened** means you opened a session on claude.ai. Neil does not know if you answered
+  there, so the item is set aside, not answered.
+- **Clear** means nothing waits and Neil could check every source. **Filtered** means a
+  filter hides what waits. **Stale** means the sources could not be checked, so what you
+  see may be old.
+
+### Keys that answer
+
+- A key that types text never answers by itself. An answer key (`y`, `n`, `1` to `9`)
+  works only as the first key after a key that types nothing.
+- A stray letter locks the pane: nothing is sent, and the card says "Keys are off". `Esc`
+  turns them on again.
+- `Enter` sends only what is drawn as selected.
+- Things that leave Neil or cannot be undone have a confirm. `Ctrl+Enter` accepts it.
+  Any other key closes the confirm and does nothing else.
+- `Ctrl+Z` takes back your last act where Neil can.
+
+### First run
+
+The first time you start the Stage, a card lists the keys that moved from the classic
+layout. `Esc` closes it. It does not come back.
+
+### Keys with no object in focus
+
+The table is generated from the key registry. Keys of an object (a session, a pull request)
+are shown by `.` on that object.
+
+<!-- stage-keymap:begin -->
+| Key | Action |
+|---|---|
+| `,` | the menu |
+| `Ctrl+P` | the menu |
+| `Ctrl+Shift+Space` | the menu |
+| `Alt+G` | queue |
+| `Alt+S` | sessions |
+| `Alt+R` | pull requests |
+| `Alt+O` | workflows |
+| `Alt+F` | feed |
+| `Alt+L` | ledger |
+| `Alt+D` | diary |
+| `Ctrl+,` | settings |
+| `Alt+V` | split right |
+| `Alt+C` | close pane |
+| `Alt+B` | facts column |
+| `Tab` | next pane |
+| `Shift+Tab` | previous pane |
+| `Down` | next |
+| `PgUp` | page up |
+| `PgDn` | page down |
+| `/` | find inside the pane |
+| `.` | all actions |
+| `?` | help |
+| `F1` | help |
+| `Esc` | back |
+| `Ctrl+Z` | take back my last act |
+| `Ctrl+K` | new session… |
+| `Shift+P` | profile… |
+| `Ctrl+Shift+P` | filters off |
+| `Ctrl+T` | theme |
+| `Ctrl+=` | zoom in |
+| `Ctrl+-` | zoom out |
+| `Ctrl+0` | zoom 100% |
+| `Ctrl+Shift+L` | look |
+| `Ctrl+Shift+N` | not now |
+| `Ctrl+Shift+C` | copy |
+| `Ctrl+Shift+V` | paste |
+<!-- stage-keymap:end -->
+
+Regenerate the table after a key changes: `UPDATE_DOCS=1 cargo test -p neil-ui --test docs_ux`.
 
 ## Keys per view
 

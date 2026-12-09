@@ -695,6 +695,9 @@ pub struct DotRow {
 /// `UiState::stage.put_off` ([`queue::StageData`]), not kept twice.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StageVm {
+    /// Watched asks that were seen asking on a pane (§17 row 12). Not a part of a pane: a
+    /// way back does not change what was seen.
+    pub away: BTreeMap<SessionId, handoff::Away>,
     pub kind: StageKind,
     /// None before the first item is on the stage, else one to three.
     pub panes: Vec<Pane>,
@@ -781,6 +784,9 @@ pub struct StageVm {
     pub pr: pr_pane::PrState,
     /// What `k` on a config change left for `Ctrl+Z` ([`other_pane`]).
     pub other: other_pane::OtherState,
+    /// `ui.stage_intro` (§9.7): the first-run card is on the stage. Set from the prefs
+    /// ([`crate::prefs::StagePrefs`]); `Esc` on the card clears it ([`clear::dismiss_intro`]).
+    pub intro: bool,
 }
 
 impl StageVm {
@@ -973,6 +979,7 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
     if handoff::settle(st, ctx.view, ctx.now) {
         out.push(Cmd::Refresh);
     }
+    handoff::track_away(st);
     commit::attach_settle(st);
     answer::forget_left(st, ctx);
     // §11: a cancel window whose item the app lost is over before the event is read.
@@ -1002,6 +1009,11 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
         end_notice(st);
     }
     out.extend(match ev {
+        // The first-run card (§9.7) takes `Esc` before anything else does.
+        Input::Key { chord, .. } if clear::intro_closes(st, chord) => {
+            clear::dismiss_intro(st);
+            vec![]
+        }
         Input::Key {
             chord,
             typed,
@@ -1664,6 +1676,14 @@ fn act_on(
         // §12.2: `Ctrl+Shift+N` puts the strip's item off; both chords drop in the hold.
     } else if panes::key(st, action, ctx) {
         // §8: split, close, the next pane, the related object beside.
+    } else if *action == act::REFRESH
+        && matches!(
+            lens::lens_in_focus(st),
+            Some(LensId::Sessions | LensId::Queue)
+        )
+    {
+        // §12.4, §17 row 30: `r` in a list lens checks the sources now (one limiter, I20).
+        return handoff::check(st, true, k.now_ms);
     } else if let Some(out) = lens::key(st, scope, action, ctx) {
         // §12.4: the rows, the marks and the acts of a lens.
         return out;

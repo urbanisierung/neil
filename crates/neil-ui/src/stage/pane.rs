@@ -1248,6 +1248,9 @@ fn head(
             (boxed, tone) = (Some("STUCK"), HeadTone::Warn);
         }
         notes.extend(handoff::head_note(st, id));
+        if st.stage_vm.away.get(id) == Some(&handoff::Away::Answered) {
+            notes.push(handoff::ANSWERED_AWAY.into());
+        }
         let cloud = st.source_as_of.cloud;
         if watched && let Some(t) = cloud.filter(|t| now - t > STALE_SECS) {
             notes.push(format!("cloud state {} old", age::age_text(t, now)));

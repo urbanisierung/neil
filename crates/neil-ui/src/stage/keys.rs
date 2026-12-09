@@ -1545,3 +1545,51 @@ pub const HELP_NOTES: [HelpNote; 6] = [
                the menu.",
     },
 ];
+
+/// The Stage keymap of the clear stage (`Scope::Normal`, §12.1) as a markdown table, one
+/// row per chord that does something: `| Key | Action |`. It is written between the
+/// `stage-keymap` markers of `docs/UX.md`, and `tests/docs_ux.rs` fails when they differ.
+/// A reserved chord (no action) has no row.
+pub fn keymap_markdown() -> String {
+    let mut out = String::from("| Key | Action |\n|---|---|\n");
+    for b in Scope::Normal.bindings() {
+        if let Some(a) = b.action {
+            out.push_str(&format!("| `{}` | {} |\n", key_words(&b.chord), a.label));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod keymap_doc_tests {
+    use super::*;
+
+    /// The table has a header and one row per bound chord, and each row names a chord
+    /// and an action (no empty cell, no pipe inside a cell).
+    #[test]
+    fn keymap_table_has_a_row_per_bound_chord() {
+        let md = keymap_markdown();
+        let mut lines = md.lines();
+        assert_eq!(lines.next(), Some("| Key | Action |"));
+        assert_eq!(lines.next(), Some("|---|---|"));
+        let rows: Vec<&str> = lines.collect();
+        let bound = Scope::Normal
+            .bindings()
+            .iter()
+            .filter(|b| b.action.is_some())
+            .count();
+        assert_eq!(rows.len(), bound);
+        assert!(bound > 0, "the clear stage has keys");
+        for r in rows {
+            let cells: Vec<&str> = r
+                .split('|')
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .collect();
+            assert_eq!(cells.len(), 2, "{r}");
+            assert!(cells[0].starts_with('`') && cells[0].ends_with('`'), "{r}");
+            assert!(cells[1].len() > 1 && !cells[1].contains('|'), "{r}");
+        }
+        assert_eq!(keymap_markdown(), md, "same input, same text");
+    }
+}

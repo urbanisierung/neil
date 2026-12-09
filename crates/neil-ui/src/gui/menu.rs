@@ -98,7 +98,7 @@ pub fn Menu(menu: MenuVm, band: Option<Band>) -> Element {
                         }
                     }
                 } else if rows.is_empty() {
-                    div { class: "palette-empty", "Nothing matches." }
+                    div { class: "palette-empty", "{menu::NOTHING_FOUND}" }
                 } else {
                     div { class: "palette-list", role: "listbox",
                         for (on , r) in rows.into_iter() {
@@ -203,7 +203,7 @@ mod tests {
         vm.find.text = "zz".into();
         vm.find.cursor = 2;
         let page = html(vm, Some(band));
-        assert!(page.contains("menu-band") && page.contains("Nothing matches."));
+        assert!(page.contains("menu-band") && page.contains("Nothing found."));
     }
 
     fn count(html: &str) -> usize {

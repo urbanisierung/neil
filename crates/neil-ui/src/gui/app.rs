@@ -963,7 +963,11 @@ fn Main() -> Element {
         };
         st.stage.set_limits(&h.cfg.ui);
         if let Some(dir) = h.prefs_dir.as_deref() {
+            // §2.3: the first-run card follows an earlier start (a prefs file exists); a
+            // first start ever (and every demo run, a fresh dir) has none.
+            let earlier = crate::prefs::path(dir).exists();
             crate::prefs::load(dir).apply(&mut st);
+            st.stage_vm.intro &= earlier;
             // `ui.handled` and `ui.last_stage`: the stage layout only.
             if st.layout == crate::model::LayoutKind::Stage {
                 crate::prefs::load_stage(dir).apply(&mut st);
@@ -4102,6 +4106,8 @@ fn Main() -> Element {
     let stage = st.layout == crate::model::LayoutKind::Stage;
     let line =
         stage.then(|| crate::stage::line::fit_line(crate::stage::line::line_of(&st), st.win_w));
+    // §9.7: the first-run card, over the stage, while `ui.stage_intro` is due.
+    let intro = stage.then(|| crate::stage::clear::intro_vm(&st)).flatten();
     // 14.3 (§6.3, §17 row 17): the detail of the pull request on the stage and of the next
     // item, read once off the UI thread when it is wanted ([`crate::stage::pr_pane::wants`]);
     // the answer is written back as one change of the stage state.
@@ -4251,6 +4257,16 @@ fn Main() -> Element {
             onmounted: move |e| root.set(e.data().downcast::<dioxus_native::NodeHandle>().cloned()),
             if let Some(vm) = line {
                 super::stage::Line { vm, onaction: move |a| dispatch.call(a) }
+            }
+            if let Some(vm) = intro {
+                super::stage_clear::IntroCard {
+                    vm,
+                    onclose: move |()| {
+                        if let Ok(chord) = "esc".parse::<KeyChord>() {
+                            stage_in.call(StageIn::Key { chord, typed: None, repeat: false });
+                        }
+                    },
+                }
             }
             if !stage {
             div { class: "topbar",

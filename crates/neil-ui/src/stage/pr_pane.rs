@@ -159,6 +159,8 @@ pub struct PrView {
     pub find: String,
     /// Why the last `Shift+A` or `Shift+M` was refused: words, from the gate.
     pub refused: Option<String>,
+    /// GitHub refused it after the confirm (§17 row 16): nothing changed there.
+    pub refused_by_github: bool,
 }
 
 /// The id of the pull request in the pane in focus.
@@ -348,6 +350,7 @@ pub(super) fn key(st: &mut UiState, action: &'static StageAction, k: &Press) -> 
                 Ok(c) => p.input.confirm = Some(c),
                 Err(why) => {
                     p.pr.refused = Some(why);
+                    p.pr.refused_by_github = false;
                     p.input.note = Some(if approve {
                         CardNote::ApproveRefused
                     } else {
@@ -408,6 +411,27 @@ fn page(st: &mut UiState, id: &str, down: bool) {
         } else {
             v.page.saturating_sub(1)
         };
+    }
+}
+
+/// The write of `Shift+A` came back refused because the head moved after the confirm (§17
+/// row 16): the refused card of the pane that shows `id`, with the head at the confirm and
+/// the head now (seven characters each). `Shift+A` again opens a confirm for the head now.
+/// Reading: the window calls this from the answer of the write (the writer's `head moved`
+/// refusal); nothing here reads GitHub.
+pub fn approve_refused_moved(st: &mut UiState, id: &str, confirmed: &str, now: &str) {
+    let short = |s: &str| s.chars().take(7).collect::<String>();
+    let why = format!(
+        "GitHub refused: the head moved. It was {} when you confirmed. It is {} now.",
+        short(confirmed),
+        short(now)
+    );
+    for p in &mut st.stage_vm.panes {
+        if matches!(&p.object, ObjectRef::Pr(s) if s == id) {
+            p.pr.refused = Some(why.clone());
+            p.pr.refused_by_github = true;
+            p.input.note = Some(CardNote::ApproveRefused);
+        }
     }
 }
 
@@ -1160,7 +1184,12 @@ pub fn vm(st: &UiState) -> Option<PrPaneVm> {
                 "Not approved".to_string()
             },
             reason: why.clone(),
-            note: "Nothing was sent.".to_string(),
+            note: if p.pr.refused_by_github {
+                "Nothing changed on GitHub."
+            } else {
+                "Nothing was sent."
+            }
+            .to_string(),
         });
     Some(PrPaneVm {
         id: id.clone(),

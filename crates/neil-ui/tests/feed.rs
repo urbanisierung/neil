@@ -292,10 +292,7 @@ fn empty_states_and_inspector() {
     };
     d.subs[0].last_run = Some(NOW - 30);
     let st = ui(d);
-    assert_eq!(
-        feed::empty(&st, &km).body,
-        "No events yet. Last check 22:12."
-    );
+    assert_eq!(feed::empty(&st, &km).body, "Nothing changed since 22:12.");
 
     let mut st = ui(data(0));
     select(&mut st, 5);

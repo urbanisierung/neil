@@ -12,6 +12,9 @@
 //! layout is byte for byte what it was, and a file without the key loads as before.
 //! Classic's `auto_advance` is another preference and is not touched by it.
 //!
+//! `stage_intro` (stage-spec §9.7 `ui.stage_intro`, the first-run card) is due by default and
+//! written as `false` once the card is dismissed.
+//!
 //! And `stage_send_delay_s` (stage-spec §11 `ui.send_delay_s`, the cancel window): whole
 //! seconds, `1` to [`MAX_DELAY_S`]. It is written only when it is on; a file without the
 //! key means off.
@@ -42,7 +45,7 @@ pub const MAX_BYTES: u64 = 1024;
 /// Most remembered open groups (past that, the highest hashes are not saved).
 pub const MAX_OPEN: usize = 32;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Prefs {
     pub light_theme: bool,
     /// Fleet order by name instead of by urgency.
@@ -58,6 +61,25 @@ pub struct Prefs {
     pub stage_advance: Advance,
     /// `ui.send_delay_s` of the stage layout (`UiState::stage_vm.send_delay_s`); 0 = off.
     pub stage_send_delay_s: u8,
+    /// `ui.stage_intro` (§9.7): the first-run card is due (`UiState::stage_vm.intro`). A
+    /// dismissed card is written as `stage_intro = "false"`.
+    pub stage_intro: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            light_theme: false,
+            stable: false,
+            advance: false,
+            open: [0; MAX_OPEN],
+            open_n: 0,
+            group_by: None,
+            stage_advance: Advance::default(),
+            stage_send_delay_s: 0,
+            stage_intro: true,
+        }
+    }
 }
 
 impl Prefs {
@@ -77,6 +99,7 @@ impl Prefs {
             group_by: st.group_by_chosen.then_some(st.group_by),
             stage_advance: st.stage_vm.advance,
             stage_send_delay_s: st.stage_vm.send_delay_s.min(MAX_DELAY_S),
+            stage_intro: st.stage_vm.intro,
         }
     }
 
@@ -90,6 +113,7 @@ impl Prefs {
         if st.stage_vm.send_delay_s != self.stage_send_delay_s {
             st.stage_vm.send_delay_s = self.stage_send_delay_s;
         }
+        st.stage_vm.intro = self.stage_intro;
         if let Some(g) = self.group_by {
             st.group_by = g;
             st.group_by_chosen = true;
@@ -117,6 +141,9 @@ impl Prefs {
             Advance::Key => s.push_str("stage_advance = \"key\"\n"),
             Advance::Off => s.push_str("stage_advance = \"off\"\n"),
         }
+        if !self.stage_intro {
+            s.push_str("stage_intro = \"false\"\n");
+        }
         if self.stage_send_delay_s > 0 {
             s.push_str(&format!(
                 "stage_send_delay_s = {}\n",
@@ -140,7 +167,7 @@ impl Prefs {
             return None;
         }
         let mut p = Self::default();
-        let mut seen = [false; 7];
+        let mut seen = [false; 8];
         for line in s.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -197,6 +224,10 @@ impl Prefs {
                 ("rail_group_by", "\"status\"") => {
                     p.group_by = Some(crate::rail::GroupBy::Status);
                     4
+                }
+                ("stage_intro", "\"false\"") => {
+                    p.stage_intro = false;
+                    7
                 }
                 ("stage_advance", "\"auto\"") => {
                     p.stage_advance = Advance::Auto;
@@ -846,6 +877,31 @@ mod tests {
         );
         assert_eq!(stage_changed(&mut last, &st), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// `ui.stage_intro` (§9.7): the first-run card is due on a fresh file; a dismissed card
+    /// is written as `stage_intro = "false"` and only then; the stage state carries it.
+    #[test]
+    fn stage_intro_is_a_key_of_its_own() {
+        assert!(Prefs::default().stage_intro, "due on a fresh install");
+        let old = Prefs::default().to_toml();
+        let p = Prefs::parse(&old).unwrap();
+        assert!(p.stage_intro);
+        assert_eq!(p.to_toml(), old, "the due card adds no line");
+        let dismissed = Prefs {
+            stage_intro: false,
+            ..p
+        };
+        let text = dismissed.to_toml();
+        assert_eq!(text, format!("{old}stage_intro = \"false\"\n"));
+        assert_eq!(Prefs::parse(&text), Some(dismissed));
+        let mut st = UiState::default();
+        dismissed.apply(&mut st);
+        assert!(!st.stage_vm.intro);
+        assert_eq!(Prefs::of(&st), dismissed);
+        for bad in ["stage_intro = \"seen\"\n", "stage_intro = false\n"] {
+            assert_eq!(Prefs::parse(bad), None, "{bad:?}");
+        }
     }
 
     /// `ui.advance`: a file without the key loads as before, the default writes no line,

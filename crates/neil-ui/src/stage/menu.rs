@@ -125,6 +125,12 @@ impl Menu {
         self.find.as_str().trim().is_empty()
     }
 
+    /// The words under the find field when the text matches nothing (§17 row 31); `None`
+    /// while the map shows or a row matches.
+    pub fn empty_text(&self) -> Option<&'static str> {
+        (!self.shows_map() && self.hits.is_empty()).then_some(NOTHING_FOUND)
+    }
+
     /// The rows that match, in the order drawn.
     pub fn rows(&self) -> impl Iterator<Item = &MenuRow> {
         self.hits.iter().filter_map(|i| self.entries.get(*i))
@@ -314,6 +320,9 @@ fn snapshot(st: &UiState, ctx: &ReduceCtx) -> Vec<MenuRow> {
     out.extend(sessions(st));
     out
 }
+
+/// §17 row 31: what the panel says when the text finds nothing.
+pub const NOTHING_FOUND: &str = "Nothing found.";
 
 /// The rows that match `query`, best first; a tie keeps the listing order. The label
 /// decides; the detail can only add a weaker match (as `palette::search`). A query with

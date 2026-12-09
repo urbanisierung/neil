@@ -705,6 +705,11 @@ pub enum Card {
 }
 
 impl Card {
+    /// The status line is drawn red (§17 row 13): nothing was delivered.
+    pub fn red(&self) -> bool {
+        matches!(self, Card::NotSent)
+    }
+
     /// The words of the status line. The key caps (`Enter` send, `Esc` clear) are chips.
     pub fn text(&self) -> String {
         match self {

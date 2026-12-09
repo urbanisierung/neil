@@ -139,6 +139,62 @@ pub fn set_aside(st: &UiState) -> Vec<AsideRow> {
     rows
 }
 
+/// What the pane of a watched ask knows of its ask (§17 row 12).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Away {
+    /// The pane has not seen the session ask (a lens row, a moving session).
+    #[default]
+    Unseen,
+    /// The session asks, and is an item of the queue.
+    Waits,
+    /// It asked while on the stage and moves again: someone answered on claude.ai.
+    Answered,
+}
+
+/// The words of the head note of [`Away::Answered`] (§17 row 12).
+pub const ANSWERED_AWAY: &str = "Answered on claude.ai · moving again";
+
+/// Follows the watched asks on the stage (§17 row 12): a pane whose session was an ask of the
+/// queue and is now neither an ask, nor stuck, nor set aside by Neil's own hand-off (that has
+/// its own words, §7.4) says it was answered on claude.ai. Reads the queue and the rail
+/// only; the pane stays where the person is reading.
+pub(super) fn track_away(st: &mut UiState) {
+    let mut now_state = Vec::new();
+    for p in &st.stage_vm.panes {
+        let super::ObjectRef::Session(id) = &p.object else {
+            continue;
+        };
+        let was = st.stage_vm.away.get(id).copied().unwrap_or_default();
+        let item = st
+            .stage
+            .queue
+            .items
+            .iter()
+            .find(|q| q.key.id == id.as_str());
+        let away = match (item, st.rail.get(id)) {
+            (Some(q), _) if q.kind == super::queue::ItemKind::Ask && q.watched => Away::Waits,
+            (Some(_), _) => Away::Unseen,
+            (None, Some(f))
+                if was != Away::Unseen
+                    && !f.archived
+                    && !st.stage.opened.contains_key(id)
+                    && !st.stage.returned.contains_key(id)
+                    && !matches!(f.bucket, Bucket::Needs | Bucket::Stuck) =>
+            {
+                Away::Answered
+            }
+            (None, _) if st.stage.opened.contains_key(id) => Away::Unseen,
+            (None, _) => was,
+        };
+        if away != was {
+            now_state.push((id.clone(), away));
+        }
+    }
+    for (id, away) in now_state {
+        st.stage_vm.away.insert(id, away);
+    }
+}
+
 /// The head note of an item that came back (§7.4, §17 row 19): `opened 10m ago · still
 /// waits`. `None`: the session did not come back from a hand-off.
 pub fn head_note(st: &UiState, id: &SessionId) -> Option<String> {

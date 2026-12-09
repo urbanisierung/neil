@@ -141,6 +141,20 @@ fn own_action(key: &str) -> Option<&'static StageAction> {
     }
 }
 
+/// The reason a source gave for its last failed check (`cloud: not signed in` is the text of
+/// `source_ages` with the tone `Failed`): "not signed in". `None`: it did not fail, or gave
+/// none.
+pub fn failed_reason(st: &UiState, source: &str) -> Option<String> {
+    st.source_ages
+        .iter()
+        .filter(|(_, tone)| *tone == SourceTone::Failed)
+        .find_map(|(text, _)| {
+            let (name, why) = text.split_once(':')?;
+            (name.trim() == source).then(|| why.trim().to_string())
+        })
+        .filter(|r| !r.is_empty())
+}
+
 /// A key or a click on a chip, on the stage with no item: `r` asks the cloud source for
 /// one check by the limiter of §11, and `o` opens the fix of the cloud list (the guide
 /// of "Try cloud discovery", with its checks). Only a key the state names acts (§2.1: a
@@ -189,16 +203,7 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
     let fresh = |t: Option<i64>| t.is_some_and(|t| now - t <= STALE_SECS);
     let (cloud_ok, github_ok) = (fresh(a.cloud), fresh(a.github));
     let ago = |t: i64| age_text(t, now);
-    let reason = |source: &str| {
-        st.source_ages
-            .iter()
-            .filter(|(_, tone)| *tone == SourceTone::Failed)
-            .find_map(|(text, _)| {
-                let (name, why) = text.split_once(':')?;
-                (name.trim() == source).then(|| why.trim().to_string())
-            })
-            .filter(|r| !r.is_empty())
-    };
+    let reason = |source: &str| failed_reason(st, source);
     let moving = q.all.moving;
     let mk = |state, why, text: String, card: Option<String>, keys: &[&'static str]| ClearVm {
         state,
@@ -323,4 +328,100 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
         None,
         &["Ctrl+K"],
     ))
+}
+
+/// The first-run card (§9.7, `ui.stage_intro`): what it shows. Words only; the GUI draws it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntroVm {
+    /// The head: "This is the Stage layout".
+    pub title: &'static str,
+    /// The line under the head: what the stage holds.
+    pub lead: &'static str,
+    /// The old keys: (old key, what it was, what it is now) (§9.7 table).
+    pub rows: Vec<[&'static str; 3]>,
+    /// "Typed text never answers: ..." (§9.7).
+    pub typed: &'static str,
+    /// The queue order keys: (key, word).
+    pub queue: Vec<(&'static str, &'static str)>,
+    /// The key that closes the card.
+    pub close: &'static str,
+}
+
+/// The card, when it is due: `None` once dismissed (the pref is false).
+pub fn intro_vm(st: &UiState) -> Option<IntroVm> {
+    st.stage_vm.intro.then(|| IntroVm {
+        title: "This is the Stage layout",
+        lead: "The oldest thing that waits for you is on the stage. The bar on top counts the rest.",
+        rows: vec![
+            ["Shift+I", "inbox", "the stage is the inbox; Alt+G is the list"],
+            ["Ctrl+1 … Ctrl+6", "views", "Alt+S Alt+R Alt+F Alt+L Alt+D Ctrl+,"],
+            ["Tab", "next view", "next pane"],
+            ["/", "filter the rail", "find inside the pane; , finds anything"],
+            ["Shift+U, Shift+N, Shift+W", "updates, notices, artifacts", ", and the name; updates are in the feed"],
+            ["Enter on a run or a PR", "rerun, open", "Shift+R rerun… · o open"],
+            ["y in a confirm", "confirm", "Ctrl+Enter"],
+            ["Shift+A on a session", "auto-advance", "preference ui.advance; Shift+A is approve… on a PR"],
+            ["Shift+O on a session", "open on claude.ai", "Alt+Enter; Shift+O is \"related beside\""],
+        ],
+        typed: "Typed text never answers: an answer key works only as the first key.",
+        queue: vec![
+            ("Down", "next"),
+            ("Shift+Down", "snooze"),
+            ("Shift+Up", "pin"),
+            ("Shift+Right", "mute"),
+        ],
+        close: "Esc",
+    })
+}
+
+/// Whether `c` closes the card: `Esc` alone, while the card is due.
+pub fn intro_closes(st: &UiState, c: &KeyChord) -> bool {
+    st.stage_vm.intro && c.key == "esc" && !(c.ctrl || c.shift || c.alt || c.meta)
+}
+
+/// `Esc` on the card: the card is not due again (`ui.stage_intro` false).
+pub fn dismiss_intro(st: &mut UiState) {
+    st.stage_vm.intro = false;
+}
+
+#[cfg(test)]
+mod intro_tests {
+    use super::*;
+
+    fn chord(s: &str) -> KeyChord {
+        s.parse().unwrap()
+    }
+
+    /// §9.7 "the first-run card": due until dismissed; `Esc` alone closes it; the card holds
+    /// the old keys, the new ones, the typed-text rule and the arrow family.
+    #[test]
+    fn first_run_card_is_due_until_esc_closes_it() {
+        let mut st = UiState::default();
+        assert!(intro_vm(&st).is_none(), "not due: nothing drawn");
+        st.stage_vm.intro = true;
+        let vm = intro_vm(&st).expect("due: drawn");
+        assert_eq!(vm.title, "This is the Stage layout");
+        assert_eq!(vm.rows.len(), 9, "the nine old keys of §9.7");
+        assert!(
+            vm.rows
+                .iter()
+                .any(|r| r[0] == "Shift+I" && r[2].contains("the stage is the inbox"))
+        );
+        assert!(vm.typed.starts_with("Typed text never answers"));
+        assert_eq!(vm.queue.len(), 4, "Down, Shift+Down, Shift+Up, Shift+Right");
+        assert_eq!(vm.close, "Esc");
+
+        assert!(intro_closes(&st, &chord("esc")));
+        assert!(!intro_closes(&st, &chord("ctrl+esc")), "a chord is not Esc");
+        assert!(!intro_closes(&st, &chord("enter")));
+        assert!(!intro_closes(&st, &chord("y")));
+
+        dismiss_intro(&mut st);
+        assert!(!st.stage_vm.intro, "dismissing sets the pref false");
+        assert!(intro_vm(&st).is_none());
+        assert!(
+            !intro_closes(&st, &chord("esc")),
+            "nothing to close once dismissed"
+        );
+    }
 }

@@ -628,7 +628,7 @@ pub fn empty(ui: &UiState, km: &Keymap) -> EmptyState {
         "Nothing unread. `v` changes the list.".to_string()
     } else {
         match d.subs.iter().filter_map(|s| s.last_run).max() {
-            Some(t) => format!("No events yet. Last check {}.", clock(d, t)),
+            Some(t) => format!("Nothing changed since {}.", clock(d, t)),
             None => "No events yet.".to_string(),
         }
     };
