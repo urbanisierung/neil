@@ -121,3 +121,4 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B51. PR detail (282): show checks, reviewers and files; watched PRs carry only reasons/head/author, so this needs a `gh` fetch in the watch source.
 - B52. storage append_event bench flip-flops (+24…+41% / −5% run to run); re-measure on a quiet machine.
 - B53. 50 parity gaps remain (slash picker, anu composer, settings value edit, diary/ledger text fields, terminal scrollback/search); C6 100%; user, screen-reader and 5-second tests; macOS/Windows keyprobe rows.
+- B54. Help (383): `,` is labelled both "the menu" and "find anything" — pick one label.
