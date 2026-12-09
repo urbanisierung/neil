@@ -776,8 +776,10 @@ mod tests {
     fn a_local_session_has_its_terminal_rows_and_no_cloud_look() {
         let mut v = view("stalled", Location::Local, false);
         v.cloud_session_id = None;
-        let mut st = UiState::default();
-        st.stage_clock = NOW;
+        let mut st = UiState {
+            stage_clock: NOW,
+            ..Default::default()
+        };
         st.source_as_of.cloud = Some(NOW - 5);
         let e = |kind: &str, at: i64, data: serde_json::Value| Event {
             data,
