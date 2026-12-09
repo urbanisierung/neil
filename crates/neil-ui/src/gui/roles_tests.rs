@@ -187,12 +187,13 @@ fn stage_roles_and_labels_follow_section_16() {
         chips.len() > 4 && chips.iter().all(|c| c.label.contains(", ")),
         "{chips:#?}"
     );
-    let enter = chips
-        .iter()
-        .find(|c| c.label.ends_with(", send"))
-        .expect("send");
-    assert!(enter.disabled, "nothing is chosen: `Enter send` is dim");
-    assert!(chips.iter().filter(|c| c.disabled).count() == 1);
+    // B26 (§18): a chip is drawn only when its key acts. Nothing is chosen, so no
+    // `Enter send` chip, and no chip is dim.
+    assert!(
+        !chips.iter().any(|c| c.label.ends_with(", send")),
+        "nothing is chosen: no `Enter send` chip"
+    );
+    assert!(chips.iter().all(|c| !c.disabled));
 
     // -- A confirm is a dialog.
     world(true, false);
