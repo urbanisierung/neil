@@ -1,6 +1,7 @@
 name: perf
 # The desktop probe takes ~15 min, so it does not run on every PR: it runs on pushes to
-# main, nightly, on demand, and on PRs labelled `perf` (adding the label starts it).
+# main, nightly, on demand, on PRs labelled `perf` (adding the label starts it) and on PRs
+# that change `apps/` or `crates/neil-ui/` (PLAN 11.2; the `changes` job decides).
 # It builds and runs PR code, so it holds a read-only token and no persisted credentials.
 on:
   pull_request:
@@ -15,20 +16,49 @@ permissions:
   contents: read
 
 concurrency:
-  group: perf-${{ github.ref }}
+  # Adding a label other than `perf` runs nothing: its own group, so it cancels no probe.
+  group: perf-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'perf' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    # Does this PR touch the app or the UI crate? The PR's file list from the API (no
+    # checkout, no third-party action). Outside PRs the probe runs anyway.
+    name: changed paths
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      ui: ${{ steps.files.outputs.ui }}
+    steps:
+      - id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' \
+              | grep -qE '^(apps/|crates/neil-ui/)'; then ui=true; else ui=false; fi
+          echo "ui=$ui" | tee -a "$GITHUB_OUTPUT"
+
   desktop-probe:
-    # The real window under Xvfb (software Vulkan): start to first frame, idle CPU, context
-    # switches, RSS and binary size. Budgets sit well above the measured baseline
-    # (docs/PERFORMANCE.md) so runner noise does not flake; an order-of-magnitude
-    # regression (a busy loop, a leak, a blocking start) fails the job.
+    # The real window under Xvfb (software Vulkan): start to first frame (with the first
+    # board read's data), idle CPU, context switches, RSS and binary size. Budgets are the
+    # measured baseline x 1.5 (PLAN 11.2, docs/BENCHMARKS.md "Desktop probe"), so a 1.5x
+    # regression fails; where 1.5x is under what runner noise alone reaches, a floor with
+    # its reason. First-frame budgets are the agreed 1000 ms (empty) and 2000 ms (2000).
     name: desktop probe
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'perf')
+    needs: changes
+    # On a PR: labelled `perf` or touching apps/ or crates/neil-ui/; adding another label
+    # does not re-run it. `changes` is skipped outside PRs, hence `!cancelled()`.
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request' || (
+        (github.event.action != 'labeled' || github.event.label.name == 'perf') &&
+        (contains(github.event.pull_request.labels.*.name, 'perf') || needs.changes.outputs.ui == 'true')))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -52,39 +82,47 @@ jobs:
         env:
           IDLE_SECS: "20"
           RUNS: "3"
-          BUDGET_START_MS: "3000"
-          # Measured (container, llvmpipe): 0.17 % CPU, ~2.5 switches/s, ~200 MB
-          # (perf-2026-12.md; the first-run screen re-checks for Claude every 5 s).
-          BUDGET_IDLE_CPU_PCT: "1"
-          BUDGET_RSS_MB: "400"
-          BUDGET_CTX_PER_S: "15"
+          # Measured 2026-12-09 (container, 4 cores, llvmpipe, medians of 2x3 runs): first
+          # frame 597-598 ms, 0.00 % CPU, 1.4 switches/s, 197 MB (the first-run screen
+          # re-checks for Claude every 5 s). x1.5: 900 ms (agreed budget 1000), 300 MB.
+          BUDGET_START_MS: "1000"
+          # Floor: x1.5 of 0.00 % is 0, while one CLK_TCK tick in 20 s is already 0.05 % and
+          # shared-runner noise reaches a few tenths. 0.5 % (the demo fleet's 1 Hz age repaint
+          # costs 0.25-0.3 %).
+          BUDGET_IDLE_CPU_PCT: "0.5"
+          BUDGET_RSS_MB: "300"
+          # Floor: x1.5 of 1.4/s is 2.1/s, under the runner's own scheduling noise; 5/s
+          # still fails a 10 Hz timer.
+          BUDGET_CTX_PER_S: "5"
         run: bash scripts/perf-probe.sh target/release/neil | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Demo fleet of 2000 sessions, idle
         # A big fleet with a live session shown: catches a board read or a repaint that runs
-        # every second for nothing (measured 3.9 % CPU, ~80-90 switches/s, 230-250 MB under
-        # llvmpipe, which paints in software; it was 16 % / 207 before perf-2026-12; the
-        # selected session is seconds old, so one repaint a second is its age counter).
+        # every second for nothing. Measured 2026-12-09 (container, llvmpipe, medians of 2x3
+        # runs): first frame 1156-1236 ms, 0.25-0.30 % CPU, 15 switches/s, 222-224 MB (it
+        # was 3.9 % / 80-90 earlier, 16 % / 207 before perf-2026-12). x1.5: 1850 ms (agreed
+        # budget 2000), 0.45 % (floor 0.5, as above), 23/s, 336 MB.
         env:
           IDLE_SECS: "20"
           RUNS: "3"
           NEIL_DEMO_FLEET: "2000"
-          BUDGET_START_MS: "4000"
-          BUDGET_IDLE_CPU_PCT: "12"
-          BUDGET_RSS_MB: "500"
-          BUDGET_CTX_PER_S: "250"
+          BUDGET_START_MS: "2000"
+          BUDGET_IDLE_CPU_PCT: "0.5"
+          BUDGET_RSS_MB: "340"
+          BUDGET_CTX_PER_S: "23"
         run: bash scripts/perf-probe.sh target/release/neil demo | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Demo fleet of 2000 sessions, stage layout (Triage), idle
-        # PLAN 7.6: the stage shell on the same fleet: first frame, idle CPU, RSS. The
-        # budgets match the rail run above; the CI numbers fill docs/BENCHMARKS.md.
+        # PLAN 7.6: the stage shell on the same fleet. Measured 2026-12-09 (as above):
+        # first frame 1160-1229 ms, 0.85-0.95 % CPU, 23 switches/s, 239-242 MB. x1.5:
+        # 1840 ms (agreed budget 2000), 1.4 % -> 1.5, 35/s, 360 MB.
         env:
           IDLE_SECS: "20"
           RUNS: "3"
           NEIL_DEMO_FLEET: "2000"
           NEIL_LAYOUT: stage
-          BUDGET_START_MS: "4000"
-          BUDGET_IDLE_CPU_PCT: "12"
-          BUDGET_RSS_MB: "500"
-          BUDGET_CTX_PER_S: "250"
+          BUDGET_START_MS: "2000"
+          BUDGET_IDLE_CPU_PCT: "1.5"
+          BUDGET_RSS_MB: "360"
+          BUDGET_CTX_PER_S: "35"
         run: bash scripts/perf-probe.sh target/release/neil demo | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Stage over a running terminal (PTY resizes, frame time with 1-3 panes)
         # PLAN 13.6: the demo's "Paginate list endpoints" prints a line every 100 ms. An ask

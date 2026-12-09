@@ -43,13 +43,21 @@ for i in $(seq "$RUNS"); do
 done
 M() { printf '%s\n' "$@" | median; }
 S=$(M "${start[@]}"); C=$(M "${cpu[@]}"); X=$(M "${ctx[@]}"); R=$(M "${rss[@]}"); T=$(M "${thr[@]}")
-echo "| metric | median of $RUNS |"; echo "|---|---|"
-echo "| start to first frame (ms) | $S |"; echo "| idle CPU % (${IDLE}s) | $C |"
-echo "| ctx switches/s | $X |"; echo "| RSS MB | $R |"; echo "| threads | $T |"
+# One row per metric: median, budget and median/budget; a median above its budget fails the
+# run. CI budgets are the measured baseline x 1.5, so a 1.5x regression fails (PLAN 11.2).
 rc=0
-over() { awk -v v="$1" -v b="${2:-}" 'BEGIN{exit !(b!="" && v+0>b+0)}'; }
-over "$S" "${BUDGET_START_MS:-}" && { echo "OVER BUDGET: start $S > $BUDGET_START_MS ms" >&2; rc=1; }
-over "$C" "${BUDGET_IDLE_CPU_PCT:-}" && { echo "OVER BUDGET: idle cpu $C > $BUDGET_IDLE_CPU_PCT %" >&2; rc=1; }
-over "$R" "${BUDGET_RSS_MB:-}" && { echo "OVER BUDGET: rss $R > $BUDGET_RSS_MB MB" >&2; rc=1; }
-over "$X" "${BUDGET_CTX_PER_S:-}" && { echo "OVER BUDGET: ctx/s $X > $BUDGET_CTX_PER_S" >&2; rc=1; }
+row() { # name value budget
+  awk -v n="$1" -v v="$2" -v b="${3:-}" 'BEGIN{
+    if (b == "") { printf "| %s | %s | - | - |\n", n, v; exit 0 }
+    r = (v == "nan" || v == "") ? "nan" : sprintf("%.2f", v / b)
+    over = (r == "nan" || v + 0 > b + 0)
+    printf "| %s | %s | %s | %s%s |\n", n, v, b, r, over ? " OVER" : ""
+    exit over }' || { echo "OVER BUDGET: $1 $2 > ${3:-}" >&2; rc=1; }
+}
+echo "| metric | median of $RUNS | budget | ratio |"; echo "|---|---|---|---|"
+row "start to first frame (ms)" "$S" "${BUDGET_START_MS:-}"
+row "idle CPU % (${IDLE}s)" "$C" "${BUDGET_IDLE_CPU_PCT:-}"
+row "ctx switches/s" "$X" "${BUDGET_CTX_PER_S:-}"
+row "RSS MB" "$R" "${BUDGET_RSS_MB:-}"
+row "threads" "$T" ""
 exit $rc
