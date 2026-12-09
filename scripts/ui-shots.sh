@@ -1145,6 +1145,10 @@ key ctrl+shift+space; sleep 1.0; typ "mute notif"; key Down; key Return; sleep 1
 park
 shot 375-stage-notifications-muted # the Line chip `notifications: muted` (until restart)
 stop
+NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.5
+key alt+s; sleep 1.2; key bracketright; key c; sleep 1.0; park
+shot 379-stage-lens-group-folded   # §12.4 `c`: the group head folded (▸, counts), selected; `c unfold` in the action row
+stop
 NEIL_DEMO_TOLD=1 NEIL_DEMO_QUEUE=clear NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 8.0
 park
 shot 376-stage-storage-untested   # two Neil items: data may not be saved (disk full) and an untested Claude version
