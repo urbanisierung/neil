@@ -1909,6 +1909,57 @@ fn a_pane_out_of_the_focus_reads_its_snapshot_and_never_the_terminal() {
     }
 }
 
+/// B17/B22: a pane out of the focus whose snapshot has no line draws no empty terminal
+/// box: it says the screen is empty and its Facts take the room. Before the first
+/// snapshot it keeps the snapshot box (it fills within a second).
+#[test]
+fn a_background_pane_with_an_empty_screen_says_so_and_shows_facts() {
+    use stage::pane::Block;
+    let mut r = three_panes(1920.0);
+    terminals_on(&mut r);
+    let st = r.st();
+    let background = stage::snapshots::background_sessions(st);
+    let mut snaps = stage::snapshots::Snaps::default();
+    for id in &background {
+        let term = neil_ui::TermSnap {
+            html: "<pre>\n\n</pre>".into(),
+            text: "\n   \n\n".into(),
+            back: 0,
+            max_back: 0,
+        };
+        assert!(snaps.put(id, Some(term), stage::snapshots::Gen::Known(1), 0));
+    }
+    let src = PaneSrc {
+        snaps: Some(&snaps),
+        ..Default::default()
+    };
+    let screen = |_: &SessionId| Some("the live screen\n".to_string());
+    let panes = with_ctx_on(&r, Some(&screen), |ctx| {
+        stage::pane::screens_with(st, ctx, &src, st.win_w, r.fx.now)
+    });
+    let focus = st.stage_vm.focus;
+    for (i, p) in panes.iter().enumerate().filter(|(i, _)| *i != focus) {
+        let StageScreen::Pane(vm) = &p.screen else {
+            panic!("pane {i} is a session pane")
+        };
+        let blocks: Vec<&Block> = vm.blocks.iter().map(|b| &b.block).collect();
+        assert!(
+            !blocks.iter().any(|b| matches!(b, Block::Snapshot(_))),
+            "pane {i}: no empty snapshot box"
+        );
+        assert!(
+            blocks
+                .iter()
+                .any(|b| matches!(b, Block::Terminal(l) if l == &[stage::pane::EMPTY_SCREEN])),
+            "pane {i}: says the screen is empty"
+        );
+        assert!(
+            blocks.iter().any(|b| matches!(b, Block::Facts { .. })),
+            "pane {i}: its facts fill the room"
+        );
+    }
+}
+
 /// A lens in a pane that has not the focus renders as well.
 #[test]
 fn a_lens_pane_without_the_focus_renders() {

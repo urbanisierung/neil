@@ -1214,6 +1214,9 @@ fn decision_card(
     })
 }
 
+/// The one line of a pane out of the focus whose screen has nothing on it (B17, B22).
+pub const EMPTY_SCREEN: &str = "The screen is empty: nothing to show from its terminal.";
+
 /// The last `n` lines of the session's screen that hold something to read, redacted.
 fn terminal_lines(id: &SessionId, n: usize, red: &Redactor, ctx: &ReduceCtx) -> Vec<String> {
     let Some(screen) = (ctx.screen)(id) else {
@@ -1756,7 +1759,15 @@ fn pane_vm_of(
         // `t`, and a terminal that has the keyboard: the terminal itself (§8.1).
         let focused = matches!(&st.mode, crate::Mode::Terminal { id: f } if f == id);
         let live = hosted && (p.term || (focused && !background));
-        let term = if live && background {
+        // B17/B22: a snapshot out of the focus with no line on it would be an empty box;
+        // it says so in one line and the Facts take the room. No snapshot yet keeps the
+        // box (it fills within a second).
+        let blank = background
+            && term_lines.is_empty()
+            && (ctx.screen)(id).is_some_and(|s| s.trim().is_empty());
+        let term = if blank {
+            Some(Block::Terminal(vec![EMPTY_SCREEN.to_string()]))
+        } else if live && background {
             // §8: only the terminal of the pane in focus is live; this is its snapshot.
             let mut t = live_term(st, id, v, term_lines);
             t.focused = false;
@@ -1790,6 +1801,9 @@ fn pane_vm_of(
             // The terminal has the room of the pane; the card stays over it.
             put(Col::Main, card);
             put(Col::Main, term);
+            if blank {
+                put(Col::Main, facts);
+            }
         } else if live {
             put(side, card);
             put(Col::Main, term);
