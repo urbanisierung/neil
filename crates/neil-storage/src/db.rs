@@ -3,7 +3,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU8, AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -25,6 +28,66 @@ pub enum StorageError {
     Unsafe(PathBuf, &'static str),
 }
 
+/// Why a write did not reach the disk (improve 8.1). Logic errors (not found, conflict,
+/// a failed constraint) are not faults.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteFault {
+    /// Another connection held the write lock longer than the busy timeout.
+    Locked,
+    /// The file or its directory cannot be written.
+    ReadOnly,
+    /// No space left (disk or quota).
+    Full,
+    /// The OS failed a read, write or open.
+    Io,
+    /// The file is damaged or not a database.
+    Corrupt,
+}
+
+impl WriteFault {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Locked => "locked",
+            Self::ReadOnly => "read_only",
+            Self::Full => "full",
+            Self::Io => "io",
+            Self::Corrupt => "corrupt",
+        }
+    }
+}
+
+impl StorageError {
+    /// The storage fault behind this error, if it is one.
+    pub fn write_fault(&self) -> Option<WriteFault> {
+        use rusqlite::ErrorCode as C;
+        match self {
+            Self::Sqlite(rusqlite::Error::SqliteFailure(f, _)) => match f.code {
+                C::DatabaseBusy | C::DatabaseLocked => Some(WriteFault::Locked),
+                C::ReadOnly | C::PermissionDenied => Some(WriteFault::ReadOnly),
+                C::DiskFull => Some(WriteFault::Full),
+                C::SystemIoFailure | C::CannotOpen => Some(WriteFault::Io),
+                C::DatabaseCorrupt | C::NotADatabase => Some(WriteFault::Corrupt),
+                _ => None,
+            },
+            Self::Migration { msg, .. } if is_corrupt_msg(msg) => Some(WriteFault::Corrupt),
+            _ => None,
+        }
+    }
+}
+
+fn is_corrupt_msg(m: &str) -> bool {
+    m.contains("malformed") || m.contains("not a database")
+}
+
+/// Write faults seen through [`Db::track`], shared by every clone.
+#[derive(Default)]
+struct Health {
+    errors: AtomicU64,
+    /// One bit per [`WriteFault`] already handed out by [`Db::take_new_fault`].
+    told: AtomicU8,
+    fresh: Mutex<Option<(WriteFault, String)>>,
+}
+
 #[derive(Clone)]
 pub struct Db {
     /// The only writer. Never held across IO other than the statement itself.
@@ -36,6 +99,7 @@ pub struct Db {
     pub(crate) path: Option<PathBuf>,
     #[allow(dead_code)]
     lock: Option<Arc<File>>,
+    health: Arc<Health>,
 }
 
 /// A writer waits this long for another process's write lock. Writes are short.
@@ -179,6 +243,7 @@ impl Db {
             r: None,
             path: None,
             lock: None,
+            health: Arc::default(),
         })
     }
     pub fn open_in_memory() -> crate::Result<Self> {
@@ -211,7 +276,35 @@ impl Db {
             r: None,
             path: None,
             lock: None,
+            health: Arc::default(),
         })
+    }
+    /// Pass a write's result through: a storage fault is counted and, the first time for
+    /// its kind, kept for [`Db::take_new_fault`]. Use instead of `let _ =` on a write.
+    pub fn track<T>(&self, r: crate::Result<T>) -> crate::Result<T> {
+        if let Err(e) = &r
+            && let Some(f) = e.write_fault()
+        {
+            self.health.errors.fetch_add(1, Ordering::Relaxed);
+            let bit = 1u8 << f as u8;
+            if self.health.told.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+                *self.health.fresh.lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some((f, e.to_string()));
+            }
+        }
+        r
+    }
+    /// Storage faults counted by [`Db::track`] since this database was opened.
+    pub fn write_errors(&self) -> u64 {
+        self.health.errors.load(Ordering::Relaxed)
+    }
+    /// A fault kind not reported before, with the error text. `Some` once per kind.
+    pub fn take_new_fault(&self) -> Option<(WriteFault, String)> {
+        self.health
+            .fresh
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take()
     }
     /// The writer connection (use for anything that writes).
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {

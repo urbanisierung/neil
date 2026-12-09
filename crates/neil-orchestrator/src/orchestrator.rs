@@ -10,7 +10,7 @@ use neil_backend::{BackendError, ExitStatus, PtySize, SessionBackend, SpawnSpec,
 use neil_board::{Gate, Surface, Verb};
 use neil_bridge::{CommBridge, Inbound, Outbound};
 use neil_core::{
-    ConfigError, EnvId, EventBus, NewEvent, RepoSlug, SessionId,
+    ConfigError, EnvId, Event, EventBus, NewEvent, RepoSlug, SessionId,
     config::{Config, GuardCeiling},
     prompt::{PromptInput, compile_prompt},
 };
@@ -1229,7 +1229,7 @@ impl Orchestrator {
                             .flatten()
                             .is_some_and(|v| !v.is_empty())
                         {
-                            let _ = self.d.db.ui_kv_set(&key, "");
+                            self.d.db.track(self.d.db.ui_kv_set(&key, "")).ok();
                         }
                         false
                     }
@@ -1239,7 +1239,7 @@ impl Orchestrator {
                         if let Some(u) = until {
                             let v = u.to_string();
                             if self.d.db.ui_kv_get(&key).ok().flatten().as_deref() != Some(&v) {
-                                let _ = self.d.db.ui_kv_set(&key, &v);
+                                self.d.db.track(self.d.db.ui_kv_set(&key, &v)).ok();
                             }
                         }
                         true
@@ -1272,7 +1272,10 @@ impl Orchestrator {
 
     async fn start_one(&self, id: SessionId, spec: SpawnSpec) {
         use SessionStatus::*;
-        if self.d.db.update_status(&id, Queued, Spawning).is_err() {
+        if self
+            .dbw(&id, self.d.db.update_status(&id, Queued, Spawning))
+            .is_none()
+        {
             return; // terminated/archived while queued
         }
         let size = spec.size;
@@ -1286,12 +1289,12 @@ impl Orchestrator {
         }
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
-                let _ = self.d.db.set_pid(&id, Some(sp.pid));
+                self.dbw(&id, self.d.db.set_pid(&id, Some(sp.pid)));
                 if local {
                     let start = (lock(&self.probe).clone())(sp.pid);
-                    let _ = self.d.db.set_resume_proc(&id, sp.pid, start);
+                    self.dbw(&id, self.d.db.set_resume_proc(&id, sp.pid, start));
                 }
-                let _ = self.d.db.update_status(&id, Spawning, Running);
+                self.dbw(&id, self.d.db.update_status(&id, Spawning, Running));
                 lock(&self.live).insert(
                     id.clone(),
                     Live {
@@ -1339,7 +1342,7 @@ impl Orchestrator {
             Err(e) => {
                 let why = error_chain(&e);
                 tracing::error!(%id, ?agent, "session could not start: {why}");
-                let _ = self.d.db.update_status(&id, Spawning, Failed);
+                self.dbw(&id, self.d.db.update_status(&id, Spawning, Failed));
                 {
                     let mut f = lock(&self.start_failures);
                     // Only the GUI reads these; keep the map small for callers that never do.
@@ -1376,13 +1379,16 @@ impl Orchestrator {
         self.d.redactor.redact_json(&mut data);
         // What the session was asking before this event: a new ask is judged against it.
         let asked_before = ask_field(kind).and_then(|_| self.asked(id));
-        let Ok(ev) = self.d.db.append_event(
-            &NewEvent {
-                session_id: id.clone(),
-                kind: kind.into(),
-                data,
-            },
-            self.d.clock.now(),
+        let Some(ev) = self.dbw(
+            id,
+            self.d.db.append_event(
+                &NewEvent {
+                    session_id: id.clone(),
+                    kind: kind.into(),
+                    data,
+                },
+                self.d.clock.now(),
+            ),
         ) else {
             return;
         };
@@ -1409,7 +1415,10 @@ impl Orchestrator {
         }
         if !second_ask {
             let light = rules.states.light_of(&t.to);
-            if self.d.db.set_rule_state(id, &t.to, light).is_err() {
+            if self
+                .dbw(id, self.d.db.set_rule_state(id, &t.to, light))
+                .is_none()
+            {
                 return;
             }
             row.state = t.to;
@@ -1477,13 +1486,14 @@ impl Orchestrator {
             };
             self.record(&row.id, kind, json!({"bridge": b.name(), "reason": what}));
             if let Ok(Some(ext)) = sent {
-                let _ = self.d.db.upsert_thread(&ThreadRow {
+                let t = self.d.db.upsert_thread(&ThreadRow {
                     session_id: row.id.clone(),
                     bridge: b.name().into(),
                     external_id: ext.clone(),
                     unread: 1,
                     updated_at: self.d.clock.now(),
                 });
+                self.dbw(&row.id, t);
                 lock(&self.threads).insert((b.name().into(), ext), (row.id.clone(), guard.clone()));
             }
         }
@@ -1509,17 +1519,49 @@ impl Orchestrator {
         Some(q.to_string())
     }
 
+    /// Storage faults (locked, read-only, full, io, corrupt) seen on this database's
+    /// tracked writes since start.
+    pub fn storage_errors(&self) -> u64 {
+        self.d.db.write_errors()
+    }
+
+    /// A write whose failure must not stop the caller: a storage fault is counted and, the
+    /// first time for its kind, raised as `storage.degraded` on the bus (it cannot be
+    /// stored: `id` is 0) and in the log. `None` when the write failed.
+    pub(crate) fn dbw<T>(&self, id: &SessionId, r: neil_storage::Result<T>) -> Option<T> {
+        let r = self.d.db.track(r);
+        if let Some((fault, msg)) = self.d.db.take_new_fault() {
+            tracing::error!(reason = fault.as_str(), "storage degraded: {msg}");
+            let mut data = json!({
+                "reason": fault.as_str(),
+                "error": msg,
+                "errors": self.storage_errors(),
+            });
+            self.d.redactor.redact_json(&mut data);
+            self.d.bus.publish(Event {
+                id: 0,
+                session_id: id.clone(),
+                ts: time::OffsetDateTime::from_unix_timestamp(self.d.clock.now())
+                    .unwrap_or(time::OffsetDateTime::UNIX_EPOCH),
+                kind: "storage.degraded".into(),
+                data,
+            });
+        }
+        r.ok()
+    }
+
     /// Log-only event (redacted, appended, published) that bypasses the state machine.
     fn record(&self, id: &SessionId, kind: &str, mut data: Value) {
         self.d.redactor.redact_json(&mut data);
-        if let Ok(ev) = self.d.db.append_event(
+        let ev = self.d.db.append_event(
             &NewEvent {
                 session_id: id.clone(),
                 kind: kind.into(),
                 data,
             },
             self.d.clock.now(),
-        ) {
+        );
+        if let Some(ev) = self.dbw(id, ev) {
             self.d.bus.publish(ev);
         }
     }
@@ -2089,7 +2131,7 @@ impl Orchestrator {
                 self.d
                     .db
                     .update_status(&r.id, r.status, SessionStatus::Failed)?;
-                let _ = self.d.db.set_pid(&r.id, None);
+                self.dbw(&r.id, self.d.db.set_pid(&r.id, None));
                 let (state, reason) = self.classify_lost(&r);
                 self.d.db.set_resume_state(&r.id, state, &reason)?;
                 self.emit(
@@ -2415,7 +2457,7 @@ impl Orchestrator {
         drop(pass);
         // claude.ai jump target: first id seen wins, never overwritten (storage enforces it).
         for (id, c) in csids {
-            let _ = self.d.db.set_cloud_session_id(&id, &c);
+            self.dbw(&id, self.d.db.set_cloud_session_id(&id, &c));
         }
         // Log-only: a link says nothing about the session's state.
         for (id, url) in pr_urls {
@@ -2454,8 +2496,8 @@ impl Orchestrator {
         };
         lock(&self.live).remove(id);
         self.drop_hook_settings(id);
-        let _ = self.d.db.update_status(id, Running, st);
-        let _ = self.d.db.set_pid(id, None);
+        self.dbw(id, self.d.db.update_status(id, Running, st));
+        self.dbw(id, self.d.db.set_pid(id, None));
         let mut data = json!({"code": code});
         if let Some(r) = reason {
             data["reason"] = json!(r);
@@ -2467,7 +2509,7 @@ impl Orchestrator {
             && st == Failed
         {
             // a refused attach: the session itself is fine, it runs on in the cloud
-            let _ = self.d.db.update_status(id, Failed, Exited);
+            self.dbw(id, self.d.db.update_status(id, Failed, Exited));
         }
     }
 
@@ -2653,6 +2695,34 @@ mod tests {
         .await;
         let ran_on = lock(&seen).expect("looked");
         assert_ne!(ran_on, std::thread::current().id(), "on the tick's thread");
+    }
+
+    /// Improve 8.1: a write the disk refuses is counted and said once, not dropped.
+    #[tokio::test]
+    async fn failed_write_raises_storage_degraded_once() {
+        let (o, _fake) = orch(vec![]);
+        let id = o.spawn(req("x")).await.unwrap();
+        let mut rx = o.d.bus.subscribe();
+        o.d.db
+            .with_conn(|c| c.pragma_update(None, "query_only", "ON").unwrap());
+        o.emit(&id, "note", json!({})).await;
+        o.emit(&id, "note", json!({})).await;
+        o.record(&id, "note", json!({}));
+        let mut got = vec![];
+        while let Ok(e) = rx.try_recv() {
+            got.push(e);
+        }
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].kind, "storage.degraded");
+        assert_eq!(got[0].session_id, id);
+        assert_eq!(got[0].data["reason"], "read_only");
+        assert_eq!(o.storage_errors(), 3);
+        // The disk works again: writes land, nothing more is said.
+        o.d.db
+            .with_conn(|c| c.pragma_update(None, "query_only", "OFF").unwrap());
+        o.emit(&id, "note", json!({})).await;
+        assert_eq!(rx.try_recv().unwrap().kind, "note");
+        assert_eq!(o.storage_errors(), 3);
     }
 
     #[tokio::test]
