@@ -234,7 +234,7 @@ pub(super) fn chip_el(c: &Chip, onchip: EventHandler<KeyChord>) -> Element {
                     onchip.call(ch);
                 }
             },
-            b { "{c.cap}" }
+            if !c.cap.is_empty() { b { "{c.cap}" } }
             span { "{c.label}" }
         }
     }

@@ -106,7 +106,7 @@ fn away(c: AwayCard, onchip: EventHandler<KeyChord>) -> Element {
                     role: "button",
                     aria_label: "{c.open.cap} {crate::stage::cloud_pane::OPEN_WORDS}",
                     onclick: press(&c.open),
-                    b { "{c.open.cap}" }
+                    if !c.open.cap.is_empty() { b { "{c.open.cap}" } }
                     span { "{crate::stage::cloud_pane::OPEN_WORDS}" }
                 }
                 if let Some(a) = c.attach.as_ref() {
@@ -115,7 +115,7 @@ fn away(c: AwayCard, onchip: EventHandler<KeyChord>) -> Element {
                         role: "button",
                         aria_label: "{a.cap} {crate::stage::cloud_pane::ATTACH_WORDS}",
                         onclick: press(a),
-                        b { "{a.cap}" }
+                        if !a.cap.is_empty() { b { "{a.cap}" } }
                         span { "{crate::stage::cloud_pane::ATTACH_WORDS}" }
                         if !c.one_row { span { class: "stage-cmd", "{crate::stage::cloud_pane::ATTACH_CMD}" } }
                     }
@@ -150,7 +150,7 @@ fn no_link(c: NoLinkCard, onchip: EventHandler<KeyChord>) -> Element {
                                 onchip.call(ch);
                             }
                         },
-                        b { "{p.cap}" }
+                        if !p.cap.is_empty() { b { "{p.cap}" } }
                         span { "{crate::stage::cloud_pane::NO_LINK_PR_WORDS}" }
                     }
                 }
@@ -190,7 +190,7 @@ fn stuck(c: StuckCard, onchip: EventHandler<KeyChord>) -> Element {
                                         onchip.call(ch);
                                     }
                                 },
-                                b { "{b.chip.cap}" }
+                                if !b.chip.cap.is_empty() { b { "{b.chip.cap}" } }
                                 span { "{b.words}" }
                             }
                         }
@@ -300,7 +300,7 @@ pub fn WatchedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
                                 onchip.call(ch);
                             }
                         },
-                        b { class: "stage-keycap", "{t.open.cap}" }
+                        if !t.open.cap.is_empty() { b { class: "stage-keycap", "{t.open.cap}" } }
                         span { "{t.open.label}" }
                     }
                     if let Some(a) = t.attach.as_ref() {
@@ -313,7 +313,7 @@ pub fn WatchedBlock(b: Block, onchip: EventHandler<KeyChord>) -> Element {
                                     onchip.call(ch);
                                 }
                             },
-                            b { class: "stage-keycap", "{a.cap}" }
+                            if !a.cap.is_empty() { b { class: "stage-keycap", "{a.cap}" } }
                             span { "{a.label}" }
                         }
                     }

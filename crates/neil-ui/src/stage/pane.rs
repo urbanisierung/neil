@@ -1656,6 +1656,9 @@ fn pane_vm_of(
             }
         }
     }
+    if lock.is_some() {
+        lock_caps_off(&mut blocks, &mut strip);
+    }
     let field = p.input.field.as_ref().map(|f| FieldVm {
         what: f.what,
         title: field_title(f.what),
@@ -1738,6 +1741,36 @@ fn pane_vm_of(
         pr: (super::pr_pane::vm(st)).filter(|_| mine),
         other: (super::other_pane::vm(st, ctx, now)).filter(|_| mine),
     })
+}
+
+/// §9.7: a locked pane draws exactly three caps, the ones of its action row. The options,
+/// cards and strip lose theirs; a click on a button still presses its chord (the pointer
+/// works in a locked pane, §12).
+fn lock_caps_off(blocks: &mut [Placed], strip: &mut Option<StripVm>) {
+    let off = |c: &mut Chip| c.cap.clear();
+    for b in blocks {
+        match &mut b.block {
+            Block::Decision(d) => {
+                d.options.iter_mut().for_each(|o| o.cap.clear());
+                d.status_keys.iter_mut().for_each(off);
+            }
+            Block::Reason(r) => r.keys.iter_mut().for_each(off),
+            Block::Away(a) => {
+                off(&mut a.open);
+                a.attach.iter_mut().for_each(off);
+            }
+            Block::NoLink(n) => n.pr.iter_mut().for_each(off),
+            Block::Stuck(c) => c.buttons.iter_mut().for_each(|b| off(&mut b.chip)),
+            Block::TypeInto(t) => {
+                off(&mut t.open);
+                t.attach.iter_mut().for_each(off);
+            }
+            _ => {}
+        }
+    }
+    strip
+        .iter_mut()
+        .for_each(|s| s.chips.iter_mut().for_each(off));
 }
 
 /// [`screen`] with what the window loaded for the session of the pane in focus (recap,
