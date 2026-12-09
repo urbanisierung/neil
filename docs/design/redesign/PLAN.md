@@ -11,15 +11,16 @@ dedicated session. Daily use with one pane is reached after phase 11.
 1. **Switch.** Config key `global.layout = "classic" | "stage"`, default
    `"classic"`. Environment override `NEIL_LAYOUT` for shots and tests. Read
    once at start and on config hot-reload. The classic layout stays complete
-   and default until phase 17.
+   and default until phase 17. **Phase 17 done:** Stage is the only layout;
+   the key is a no-op (`classic` opens Stage with one notice).
 2. **Every phase ships green** with the switch on either value:
    - `cargo fmt --all --check`
    - `cargo clippy --workspace --all-targets -- -D warnings`
    - `cargo test --workspace`
    - release-ui test: `cargo test --profile ci-opt -p neil-ui --features gui --lib every_view_switch_redraws_the_body` (extended in phases 7, 10, 13, 14)
    - `cargo bench -p neil-ui --bench budgets` (2 ms frame assert at 2000 sessions)
-   - `cargo check -p neil-desktop --no-default-features --features gui,web,keychain,plugins,os-notify` and the size budget (`perf.yml` desktop probe, 47 MiB on rustc 1.100.1 while both layouts ship; lowered to <=46.5 MiB in phase 17.5; no new dependencies in any phase)
-   - `CHECK=1 scripts/ui-shots.sh` — classic shots must not change
+   - `cargo check -p neil-desktop --no-default-features --features gui,web,keychain,plugins,os-notify` and the size budget (`perf.yml` desktop probe on rustc 1.100.1: 47 MiB while both layouts shipped; <=46.5 MiB = 48,758,784 B since phase 17.5, measured 47,922,568 B locally after the removal; no new dependencies in any phase)
+   - `CHECK=1 scripts/ui-shots.sh` — classic shots must not change (until phase 17; after it, the shots are re-baselined)
 3. **Logic first.** Each phase lands its view-model and reducer changes in the
    feature-free part of `neil-ui` with tests, then the GUI mapping. No logic
    in `gui/`.
@@ -428,9 +429,9 @@ Shots: `350-stage-*` to `379-stage-*` (sizes and light).
 |---|------|-------|
 | 17.1 | Default `global.layout = "stage"`; changelog; the first-run card is the notice | H |
 | 17.2 | One release of soak with classic still selectable; feedback path `docs/FEEDBACK.md`. Watch: `Shift+Down` in a lens, the lock card, the focus hold. **Skipped by the owner's go-ahead (December 2026): no release of soak; the feedback path and the watch list are in `docs/FEEDBACK.md` ("The Stage layout").** | — |
-| 17.3 | Remove the classic body, rail pane, inspector pane, footer, top-bar tabs; keep the models that lenses reuse; drop dead CSS; keep the key as a no-op with a notice | S |
+| 17.3 | Remove the classic body, rail pane, inspector pane, footer, top-bar tabs; keep the models that lenses reuse; drop dead CSS; keep the key as a no-op with a notice. **Done:** the GUI panes and their CSS (190 rules) are gone; the classic reducer stays (overlays and hub views use it), so the parity gaps did not change; `stage_safety.rs` keeps its classic harness as a model of that reducer | S |
 | 17.4 | Re-baseline shots and budgets | H |
-| 17.5 | Lower the `perf.yml` desktop binary size gate back to ≤ 93 × 512 KiB (it was raised while classic and Stage both ship); measure with CI's rustc first | H |
+| 17.5 | Lower the `perf.yml` desktop binary size gate back to ≤ 93 × 512 KiB (it was raised while classic and Stage both ship); measure with CI's rustc first. **Done:** 48,968,072 B -> 47,922,568 B (rustc 1.100.1, local; CI about +74 KB); gate 48,758,784 B | H |
 
 ## Phase 18 — multi-window (optional, separate decision)
 

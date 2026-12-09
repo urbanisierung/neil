@@ -1,5 +1,10 @@
 # Neil — UX design
 
+> **The Stage is the only layout** (PLAN phase 17). The chapter [Stage](#stage) is the
+> current window. The chapters before it describe the classic window (rail, inspector,
+> footer, top bar), which was removed; they stay as the record of the shared models,
+> keys and overlays that the Stage reuses.
+
 Companion to `SPEC.md` §9 and `PLAN.md`. Scope: the desktop GUI (`neil-ui`, feature `gui`).
 Safety invariants (`PLAN.md` §7) outrank everything here: answers only through a fresh
 guard, no write paths beyond compiled shapes, secrets never shown or logged.
@@ -87,9 +92,9 @@ Session → Pull requests → Timeline.
 
 ### Stage layout: the Sessions lens
 
-`global.layout = "stage"` replaces the Sessions screen above with a lens: one list of sessions,
-a peek of the selected one, and a filter field that is always in the head. `classic` stays the
-default. Reference shots: `313` (1440), `314` (2000 at 1920), `315` (760), `347` (1024), `348`
+The Stage (`global.layout = "stage"`, the only layout) replaces the Sessions screen above with a
+lens: one list of sessions, a peek of the selected one, and a filter field that is always in
+the head. Reference shots: `313` (1440), `314` (2000 at 1920), `315` (760), `347` (1024), `348`
 (filter), `349` (title row open), `316` (marks), `317` (archive confirm), `336` (mostly cloud).
 
 **Columns.** Never more than two. From 1320 px wide the list has two columns when it is longer
@@ -418,13 +423,12 @@ Extra presses per environment. "Expected" is a guess to compare with, not a resu
 
 ## Stage
 
-The Stage is the second window layout. It is off by default. The classic layout is the
-list of views with a rail. Both use the same sessions, the same data and the same keys
-for the things they share.
+The Stage is the window layout of Neil, and the only one. The classic layout (a list of
+views with a rail, an inspector and a footer) was removed in PLAN phase 17.
 
-Turn it on with `global.layout = "stage"` in `neil.toml`, or for one run with
-`NEIL_LAYOUT=stage`. The environment variable wins over the file. `classic` puts the old
-layout back.
+`global.layout = "stage"` is the default and needs no line in `neil.toml`. `NEIL_LAYOUT=stage`
+does the same for one run. `classic`, in the file or in the variable, opens the Stage and
+shows one notice that the classic layout is gone.
 
 ### The parts
 
@@ -469,7 +473,7 @@ layout back.
 ### First run
 
 The first time you start the Stage, a card lists the keys that moved from the classic
-layout. `Esc` closes it. It does not come back.
+layout. It is the notice of the switch. `Esc` closes it. It does not come back.
 
 ### Keys with no object in focus
 
