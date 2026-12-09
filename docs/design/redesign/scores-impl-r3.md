@@ -26,7 +26,7 @@ documented path): about 88 on that head. Round 3 brings it back and adds to C5, 
 | C8 | 5.25 | 5.25 | 75 % | Back to 75 %: help (`?`, `F1`) draws the Stage keymap (here, GO, PANES, NEIL, the §13.3 notes; 383); new session… and the profile list draw (384, 385); every hub lens has a key row at the bottom (122, 136, 282, 377); setup shows on a first start; setup, integrations, charts, cloud guide, config file, check config, paths are found by name. 100 % needs a new-user test. |
 | C9 | 7.0 | 7.0 | 100 % | The grey 26 px bars under every group head are gone (fold triangle fixed, 122, 282, 377). |
 | C10 | 5.25 | 5.25 | 75 % | New layers carry roles (`dialog`, `listbox`/`option` with `aria-selected`, `status`). No screen-reader run possible here. |
-| C11 | 7.0 | 7.0 | 100 % | Budgets bench: see "Gates". No new dependency; release size under the 46.5 MiB gate. |
+| C11 | 7.0 | 7.0 | 100 % | Budgets bench all ok @2000 (stage Triage 55 µs, three panes 78 µs, reduce 1.4 µs, lens rows 372 µs, age tick 63 µs, title_key 130 µs). No new dependency; release size: see Gates. |
 | C12 | 5.0 | 5.0 | 100 % | Plus: first start on defaults lists the setup checklist (`NEIL_DEMO_SETUP=plan`, `nogh`). |
 | | **91.6** | **91.7** | | +0.1 on r2; about +3.7 on the phase-17 head. Band: excellent. |
 
@@ -39,8 +39,17 @@ documented path): about 88 on that head. Round 3 brings it back and adds to C5, 
 | B41 | `f` in the PR lens = start a session on it… for the selected PR (registry row, §12.4 amended); a PR pane not in the queue finds its title in the hub data. | 97bb0e9 |
 | B40 | First start (plan not seen) lists the setup checklist; an open setup page takes the frame over a lens (Settings › Get started). | 7602cba |
 | B33–B37 | Hub lens key row from the registry; fold triangle fixed; ellipsis on list rows; no repeated Details; Allow rules rows lead with the folder name and the detail says command, folder, Claude rule, where it applies, where it is kept. | 9636462 |
-| B42, B24 | By name: setup, integrations, charts, try cloud discovery, open the config file, check the config, show Neil's paths (spec §9.6). Parity gaps 66 → 59 (`MAX_GAPS`). | see log |
-| B43 | Removed `profiles::chips`, `view::Pill`, `UiState::waiting_by_profile` and its loop write. | see log |
+| B42, B24 | By name: setup, integrations, charts, try cloud discovery, open the config file, check the config, show Neil's paths (spec §9.6). Parity gaps 66 → 59 (`MAX_GAPS`). | 7987557 |
+| B43 | Removed `profiles::chips`, `view::Pill`, `UiState::waiting_by_profile` and its loop write. | 7987557 |
+
+## Gates
+
+`cargo fmt --all --check` ok; `cargo clippy --workspace --all-targets -- -D warnings` ok;
+`cargo clippy -p neil-ui --features gui --all-targets -- -D warnings` ok; `cargo test -p
+neil-ui` and `--features gui` all suites green; budgets bench all ok; release `neil` 46,690,568 B (gate 48,758,784 B).
+Shot 376 (two Neil items) came out with one item on both re-takes: the demo publishes
+`storage.degraded` 2 s after start and the window had not subscribed yet (B31, the known bus
+race); the committed 376 is kept.
 
 ## Decisions needed
 
