@@ -3934,3 +3934,41 @@ pub fn lens_reveal(lines: &[u8], offset: usize, row: usize, height: u32, cols: u
     }
     lens_page_start(lines, row, height, cols)
 }
+
+/// The class list of the root element: width class, `compact`, `theme-light`, and
+/// `reduce-motion` when `ui.reduce_motion` is on (stage-spec §11; no look changes).
+pub fn root_class(fit: &str, compact: bool, light: bool, reduce_motion: bool) -> String {
+    let mut c = format!("app {fit}");
+    for (on, w) in [
+        (compact, "compact"),
+        (light, "theme-light"),
+        (reduce_motion, "reduce-motion"),
+    ] {
+        if on {
+            c.push(' ');
+            c.push_str(w);
+        }
+    }
+    c
+}
+
+#[cfg(test)]
+mod root_class_tests {
+    use super::root_class;
+
+    #[test]
+    fn reduce_motion_class_follows_the_flag() {
+        assert_eq!(
+            root_class("w-wide", false, false, true),
+            "app w-wide reduce-motion"
+        );
+        assert_eq!(
+            root_class("w-wide", true, true, false),
+            "app w-wide compact theme-light"
+        );
+        assert_eq!(
+            root_class("w-narrow", true, true, true),
+            "app w-narrow compact theme-light reduce-motion"
+        );
+    }
+}

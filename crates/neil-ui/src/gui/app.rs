@@ -3818,7 +3818,8 @@ fn Main() -> Element {
     let updates_view = super::updates::screen_view(&st);
     let artifacts_view = super::artifacts::screen_view(&st);
     let anu = view::anu_view(&st);
-    let theme = if st.light_theme { " theme-light" } else { "" };
+    let light = st.light_theme;
+    let reduce_motion = h.cfg.ui.reduce_motion;
     let palette = view::palette_view(&st, &keymap);
     let wf_log = st.wf_log_open.then(|| st.wf_log.clone());
     let confirm = view::confirm_view(&st);
@@ -4401,7 +4402,7 @@ fn Main() -> Element {
     rsx! {
         style { {CSS} }
         div {
-            class: format!("app {}{}{theme}", fit.class, if fit.compact { " compact" } else { "" }),
+            class: crate::view::root_class(fit.class, fit.compact, light, reduce_motion),
             onmounted: move |e| root.set(e.data().downcast::<dioxus_native::NodeHandle>().cloned()),
             if let Some(vm) = line {
                 super::stage::Line { vm, onaction: move |a| dispatch.call(a) }
