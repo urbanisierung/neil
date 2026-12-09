@@ -6,6 +6,7 @@
 //! - **`Alt+C`** ([`close`]): the pane in focus closes, not its process (§10). It is a
 //!   housekeeping act (§1): one entry on the `Ctrl+Z` stack, none in Handled.
 //! - **`Tab`, `Shift+Tab`** ([`step`]): the next and the previous pane, round.
+//! - **A click on a pane out of the focus** ([`click`]): the focus goes there, as by `Tab`; the click acts on nothing.
 //! - **`Shift+O`** ([`related`], [`open_beside`]): the related object in a pane beside; the
 //!   focus stays. At a one-pane width it replaces the pane and the stage before goes onto
 //!   `back`.
@@ -181,14 +182,79 @@ pub(super) fn step(st: &mut UiState, forward: bool, ctx: &ReduceCtx) -> bool {
     if n < 2 {
         return false;
     }
+    let at = st.stage_vm.focus.min(n - 1);
+    focus_pane(st, if forward { at + 1 } else { at + n - 1 } % n, ctx)
+}
+
+/// The focus goes to pane `to`, as `Tab` does it: terminal focus ends, and the hosted
+/// session of the new pane in focus is asked for its grid (I14). `false`: no such pane, or
+/// it has the focus.
+fn focus_pane(st: &mut UiState, to: usize, ctx: &ReduceCtx) -> bool {
+    let n = st.stage_vm.panes.len();
+    if to >= n || to == st.stage_vm.focus.min(n - 1) {
+        return false;
+    }
     super::leave_terminal(st);
-    let vm = &mut st.stage_vm;
-    let at = vm.focus.min(n - 1);
-    vm.focus = if forward { at + 1 } else { at + n - 1 } % n;
-    // The pane in focus is the one whose terminal is live: its grid fits it (I14).
-    let at = vm.focus;
-    grid(st, at, ctx);
+    st.stage_vm.focus = to;
+    grid(st, to, ctx);
     true
+}
+
+/// A click on pane `at` ([`super::Click::Pane`], §8): a pane out of the focus gets it, and
+/// that is all the click does. Reading: it never acts on what it hit (a chip, a row, the
+/// terminal snapshot), so a stray click cannot act on an object nobody was looking at
+/// (I7); the next click acts. It never gives a terminal the keyboard (I11: the terminal
+/// is live only after the pane has the focus, and `Click::Terminal` then asks for keys).
+pub(super) fn click(st: &mut UiState, at: usize, ctx: &ReduceCtx) -> bool {
+    focus_pane(st, at, ctx)
+}
+
+/// The pane under `x` px (window, unzoomed) of `n` panes in a stage `w` px wide.
+pub fn pane_at(w: f32, n: usize, x: f32) -> usize {
+    let mut end = 0.0;
+    for (i, pw) in widths(w, n).into_iter().enumerate() {
+        end += pw;
+        if x < end + DIVIDER_PX / 2.0 {
+            return i;
+        }
+        end += DIVIDER_PX;
+    }
+    n.saturating_sub(1)
+}
+
+/// Where a turn of the wheel goes ([`wheel_target`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wheel {
+    /// Over the pane in focus that shows a session: the window sends it to the live
+    /// terminal (terminal focus, the application asked for the mouse) or to the scrollback.
+    Terminal,
+    /// Over a lens pane: its list scrolls ([`wheel_lens`]).
+    Lens(super::LensId),
+    /// Nothing takes it: a snapshot is read-only, and the other panes are no scroll lists.
+    None,
+}
+
+/// The wheel at `x` px over the stage (§4.3: "the wheel goes to the pane or column under the
+/// pointer"). Reading: the pane under the pointer takes it, whatever pane has the focus,
+/// and it changes neither focus nor selection. A session pane gets [`Wheel::Terminal`] only
+/// when it is the pane in focus: a pane out of the focus shows a snapshot, and no PTY of it
+/// gets a wheel (I11). Read-only, so the window can ask without a write.
+pub fn wheel_target(st: &UiState, x: f32) -> Wheel {
+    let n = st.stage_vm.panes.len();
+    if n == 0 {
+        return Wheel::None;
+    }
+    let at = pane_at(st.win_w, n, x);
+    match st.stage_vm.panes.get(at).map(|p| &p.object) {
+        Some(ObjectRef::Lens(l)) => Wheel::Lens(*l),
+        Some(ObjectRef::Session(_)) if at == st.stage_vm.focus.min(n - 1) => Wheel::Terminal,
+        _ => Wheel::None,
+    }
+}
+
+/// The wheel over a lens pane: its page moves by `rows` (up: negative).
+pub fn wheel_lens(st: &mut UiState, lens: super::LensId, rows: i32) -> bool {
+    lens::scroll(st, lens, rows)
 }
 
 /// The related object of `o` (§12.3): session → its pull request; pull request → its
@@ -305,5 +371,51 @@ fn one_lens(vm: &mut super::StageVm) {
         && matches!(p.object, ObjectRef::Lens(_))
     {
         vm.kind = StageKind::Lens;
+    }
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::*;
+
+    #[test]
+    fn the_pane_under_the_pointer_is_found_by_x() {
+        // 3 panes of 100 px and two dividers: 0..100, 101..201, 202..302.
+        let w = 302.0;
+        let at = |x| pane_at(w, 3, x);
+        assert_eq!(
+            [at(0.0), at(99.0), at(101.0), at(200.0), at(250.0)],
+            [0, 0, 1, 1, 2]
+        );
+        assert_eq!([at(301.0), at(900.0), at(-5.0)], [2, 2, 0]);
+        assert_eq!(pane_at(500.0, 1, 499.0), 0);
+    }
+
+    #[test]
+    fn the_wheel_goes_to_the_pane_under_the_pointer() {
+        let mut st = UiState {
+            win_w: 302.0,
+            ..UiState::default()
+        };
+        let lens = super::super::LensId::Queue;
+        st.stage_vm.panes = vec![
+            Pane::new(
+                ObjectRef::Session(neil_core::SessionId::new()),
+                StageKind::Focus,
+            ),
+            Pane::new(ObjectRef::Lens(lens), StageKind::Focus),
+            Pane::new(ObjectRef::Pr("p".into()), StageKind::Focus),
+        ];
+        st.stage_vm.focus = 0;
+        assert_eq!(wheel_target(&st, 50.0), Wheel::Terminal);
+        // The lens pane scrolls though the focus is elsewhere.
+        assert_eq!(wheel_target(&st, 150.0), Wheel::Lens(lens));
+        assert_eq!(st.stage_vm.focus, 0);
+        // A pane out of the focus that shows a session gets no wheel, and so no PTY.
+        st.stage_vm.focus = 1;
+        assert_eq!(wheel_target(&st, 50.0), Wheel::None);
+        assert_eq!(wheel_target(&st, 280.0), Wheel::None);
+        st.stage_vm.panes.clear();
+        assert_eq!(wheel_target(&st, 50.0), Wheel::None);
     }
 }

@@ -848,6 +848,9 @@ pub enum Click {
     /// A state count of the head of the lens in focus (§9.3 "Head"): its word goes into
     /// the filter, a second click takes it out ([`lens::toggle_word`]).
     FilterWord(&'static str),
+    /// Anywhere in pane `i` (§8): the pane gets the focus when it has not ([`panes::click`]).
+    /// A click in a pane out of the focus is only this, whatever it hit.
+    Pane(usize),
 }
 
 /// One event for the stage reducer.
@@ -1029,6 +1032,11 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
             if let Some(l) = lens::lens_in_focus(st) {
                 lens::toggle_filter(st, l, w);
             }
+            note_event(st, PrevEvent::NonText);
+            vec![]
+        }
+        Input::Click(Click::Pane(i)) => {
+            panes::click(st, *i, ctx);
             note_event(st, PrevEvent::NonText);
             vec![]
         }

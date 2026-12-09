@@ -959,6 +959,62 @@ fn the_pane_count_is_at_most_that_of_the_width_class() {
     }
 }
 
+/// §8, §4.3: a click anywhere in a pane out of the focus focuses it, as `Tab` does, and acts
+/// on nothing: no command, no change of what the panes show, no hand on the keyboard.
+#[test]
+fn a_click_on_a_pane_out_of_focus_only_focuses_it() {
+    let mut r = panes_run(1920.0, false);
+    r.keys("alt+v");
+    let (shown, from) = (objects(&r), r.cmds.len());
+    assert_eq!(r.st().stage_vm.focus, 1);
+    r.event(Input::Click(&Click::Pane(0)));
+    assert_eq!(r.st().stage_vm.focus, 0);
+    // In focus already, out of range: nothing.
+    r.event(Input::Click(&Click::Pane(0)));
+    r.event(Input::Click(&Click::Pane(7)));
+    assert_eq!(r.st().stage_vm.focus, 0);
+    assert!(r.since(from).is_empty(), "{:?}", r.since(from));
+    assert_eq!(objects(&r), shown);
+    assert!(matches!(r.st().mode, Mode::Normal));
+    r.event(Input::Click(&Click::Pane(1)));
+    assert_eq!(r.st().stage_vm.focus, 1);
+}
+
+/// I11, I14: the click on a pane out of the focus ends terminal focus and never gives a
+/// terminal the keyboard; the hosted session of the pane that got the focus is asked for its
+/// grid once; a click in the terminal that is live now gives the keys (§8.1).
+#[test]
+fn a_click_on_a_pane_never_gives_keys_and_asks_the_grid_once() {
+    let moving = hosted_moving(false);
+    let host = pool(false).views[moving].facts.id.clone();
+    let fx = part(false, &[moving, ASK_YES_NO]);
+    let mut r = typing_in(fx, &host, false, false);
+    {
+        use neil_ui::stage::{Pane, StageKind};
+        let vm = &mut r.fx.state.stage_vm;
+        vm.panes.insert(0, Pane::new(QUEUE, StageKind::Focus));
+        vm.focus = 1;
+    }
+    let asks = |r: &Run| r.st().stage_vm.grid_ask.as_ref().map_or(0, |a| a.1);
+    let n = asks(&r);
+    r.event(Input::Click(&Click::Pane(0)));
+    assert_eq!(r.st().stage_vm.focus, 0);
+    assert!(matches!(r.st().mode, Mode::Normal), "{:?}", r.st().mode);
+    assert_eq!(asks(&r), n, "a lens has no grid");
+    r.event(Input::Click(&Click::Pane(1)));
+    assert_eq!(r.st().stage_vm.focus, 1);
+    assert!(
+        matches!(r.st().mode, Mode::Normal),
+        "the pane is focused, its terminal not yet typed into: {:?}",
+        r.st().mode
+    );
+    assert_eq!(asks(&r), n + 1);
+    r.event(Input::Click(&Click::Pane(1)));
+    assert_eq!(asks(&r), n + 1, "asked once");
+    r.event(Input::Click(&Click::Terminal));
+    assert!(matches!(&r.st().mode, Mode::Terminal { id } if *id == host));
+}
+
 /// §8: `Alt+V` splits right, the new pane shows the Queue lens and has the focus; `Tab`
 /// and `Shift+Tab` go round; `Alt+C` closes the pane in focus and `Ctrl+Z` brings it back.
 #[test]

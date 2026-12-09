@@ -166,6 +166,8 @@ pub enum Click {
     Terminal,
     /// A row of the open `.` list (stage only; classic has no such list).
     DotRow(usize),
+    /// Anywhere in pane `i` (stage only; classic has no panes).
+    Pane(usize),
 }
 
 /// One element of a key stream.
@@ -296,6 +298,7 @@ impl StageReducer for RealStage {
                     Click::Row(id) => C::Row(id.clone()),
                     Click::Terminal => C::Terminal,
                     Click::DotRow(i) => C::DotRow(*i),
+                    Click::Pane(i) => C::Pane(*i),
                 };
                 Input::Click(&click)
             }
@@ -556,7 +559,7 @@ impl Harness {
                                 actions.push(Action::TermFocus);
                             }
                         }
-                        Click::DotRow(_) => {}
+                        Click::DotRow(_) | Click::Pane(_) => {}
                     }
                     format!("{c:?}")
                 }
@@ -1613,7 +1616,8 @@ impl Stream {
                 (Stream::Chords, 10) => Key::FocusLoss,
                 (Stream::Chords, 11) => Key::FocusGain,
                 (Stream::Chords, 12) => Key::Delivered(fid(*rng.pick(MINI))),
-                (Stream::Chords, 13..55) => text(rng),
+                (Stream::Chords, 13..16) => Key::Click(Click::Pane(rng.below(3))),
+                (Stream::Chords, 16..55) => text(rng),
                 (Stream::Chords, _) => Key::Press(rng.pick(all_keys()).clone()),
             })
             .collect()

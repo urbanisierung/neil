@@ -3117,10 +3117,25 @@ fn Main() -> Element {
             let z = ui.peek().zoom;
             let (x, y) = *pointer.lock().unwrap_or_else(|e| e.into_inner());
             let (x, y) = (crate::zoom::unzoom(x, z), crate::zoom::unzoom(y, z));
-            let rail = fit.peek().left as f32;
             let sz = wheel_win.surface_size();
             let w = crate::zoom::unzoom(sz.width as f32 / wheel_win.scale_factor() as f32, z);
-            let inspector = fit.peek().inspector && x > w - fit.peek().right as f32;
+            // Stage (§4.3): the pane under the pointer takes the wheel, not the one in focus.
+            let stage = ui.peek().layout == crate::model::LayoutKind::Stage;
+            if stage {
+                use crate::stage::panes::{Wheel, wheel_lens, wheel_target};
+                let target = wheel_target(&ui.peek(), x);
+                match target {
+                    Wheel::Terminal => {}
+                    Wheel::Lens(l) => {
+                        let by = if up { -steps } else { steps };
+                        wheel_lens(&mut ui.write(), l, by);
+                        return;
+                    }
+                    Wheel::None => return,
+                }
+            }
+            let rail = if stage { 0.0 } else { fit.peek().left as f32 };
+            let inspector = !stage && fit.peek().inspector && x > w - fit.peek().right as f32;
             if x < rail {
                 let px = *fleet_px.peek();
                 view::scroll_fleet(&mut ui.write(), px, if up { -steps } else { steps });
@@ -4169,16 +4184,28 @@ fn Main() -> Element {
         .map(|m| (m.clone(), crate::stage::strip::band(&st, st.stage_clock)));
     // One pane of the stage body: the component of its object (PLAN rule 4). The pane in
     // focus of several panes and the only pane are drawn the same way.
+    // `bg`: the index of a pane that has not the focus. Whatever its chips, rows and heads
+    // report, it is one click on that pane (`Click::Pane`: the reducer focuses it and acts on
+    // nothing, §8).
     let stage_slot = |scr: crate::stage::pane::StageScreen,
-                      notice: Option<crate::stage::NoticeVm>|
+                      notice: Option<crate::stage::NoticeVm>,
+                      bg: Option<usize>|
      -> Element {
+        let chip_ev = move |c: crate::KeyChord| match bg {
+            Some(i) => stage_in.call(StageIn::Click(crate::stage::Click::Pane(i))),
+            None => stage_in.call(StageIn::Chip(c)),
+        };
+        let click_ev = move |c: crate::stage::Click| match bg {
+            Some(i) => stage_in.call(StageIn::Click(crate::stage::Click::Pane(i))),
+            None => stage_in.call(StageIn::Click(c)),
+        };
         rsx! {
                         match scr {
                             crate::stage::pane::StageScreen::Pane(vm) => rsx! {
                                 super::stage::Pane {
                                     vm: *vm,
                                     notice: notice.clone(),
-                                    onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                                    onchip: chip_ev,
                                 }
                             },
                             crate::stage::pane::StageScreen::Lens(vm) => rsx! {
@@ -4186,15 +4213,15 @@ fn Main() -> Element {
                                     vm: *vm,
                                     onevent: move |e: super::lens::LensEvent| match e {
                                         super::lens::LensEvent::Row(r, p) => {
-                                            stage_in.call(StageIn::Click(crate::stage::Click::Lens(r, p)))
+                                            click_ev(crate::stage::Click::Lens(r, p))
                                         }
                                         super::lens::LensEvent::Key(k) => {
                                             if let Ok(c) = k.parse::<KeyChord>() {
-                                                stage_in.call(StageIn::Chip(c));
+                                                chip_ev(c);
                                             }
                                         }
                                         super::lens::LensEvent::Word(w) => {
-                                            stage_in.call(StageIn::Click(crate::stage::Click::FilterWord(w)))
+                                            click_ev(crate::stage::Click::FilterWord(w))
                                         }
                                     },
                                 }
@@ -4203,7 +4230,7 @@ fn Main() -> Element {
                                 super::stage_clear::StageClear {
                                     vm,
                                     notice: notice.clone(),
-                                    onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                                    onchip: chip_ev,
                                     onpage: move |p| dispatch.call(Action::OpenSetupPage(p)),
                                 }
                             },
@@ -4326,7 +4353,7 @@ fn Main() -> Element {
                     }
                 } else if let [one] = stage_screen.as_slice() {
                     div { class: "center",
-                        {stage_slot(one.screen.clone(), stage_notice.clone())}
+                        {stage_slot(one.screen.clone(), stage_notice.clone(), None)}
                     }
                 } else if !stage_screen.is_empty() {
                     div { class: "center",
@@ -4335,9 +4362,14 @@ fn Main() -> Element {
                                 div {
                                     key: "{p.key}",
                                     class: if i > 0 { "stage-cell sep" } else { "stage-cell" },
+                                    // A click anywhere in a pane out of the focus focuses it.
+                                    onclick: {
+                                        let focused = p.focused;
+                                        move |_| if !focused { stage_in.call(StageIn::Click(crate::stage::Click::Pane(i))) }
+                                    },
                                     div {
                                         class: if p.focused { "stage-slot focus" } else { "stage-slot" },
-                                        {stage_slot(p.screen.clone(), stage_notice.clone().filter(|_| p.focused))}
+                                        {stage_slot(p.screen.clone(), stage_notice.clone().filter(|_| p.focused), (!p.focused).then_some(i))}
                                     }
                                 }
                             }

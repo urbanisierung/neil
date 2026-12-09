@@ -1898,6 +1898,20 @@ pub fn window(st: &UiState, lens: LensId) -> LensWindow {
     view::lens_window(&built(st, lens).lines, offset, p.height, p.cols)
 }
 
+/// The wheel over a lens pane (§4.3): the first row drawn moves by `by` rows (up: negative),
+/// kept in the list. The selection stays where it is; it is no key, so nothing is read or
+/// acted on. Returns whether the page moved.
+pub fn scroll(st: &mut UiState, lens: LensId, by: i32) -> bool {
+    let n = built(st, lens).lines.len();
+    let (offset, _) = paging(st, lens);
+    let to = (offset as i64 + i64::from(by)).clamp(0, n.saturating_sub(1) as i64) as usize;
+    if to == offset {
+        return false;
+    }
+    state_mut(st, lens).offset = to;
+    true
+}
+
 /// The window found room for `cols` columns of `height` px. The offset moves only when
 /// the selection is not on its page any more. The width and the peek stay as they were.
 pub fn set_page(st: &mut UiState, lens: LensId, height: u32, cols: usize) {
