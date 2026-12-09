@@ -448,6 +448,17 @@ fn plain_lines(v: Vec<String>) -> Vec<DetailLine> {
         .collect()
 }
 
+/// B37: list rows end with `…` where the list column (`left_px` wide) clips them; the
+/// renderer paints no ellipsis. Titles at 13 px (bold when selected), details at 11 px.
+pub fn fit_rows(s: &mut Screen, left_px: u32) {
+    // Padding, the selection border, the guide or the fold triangle, the gap.
+    let room = (left_px as f32 - 52.0).max(40.0);
+    for r in &mut s.rows {
+        r.row.text = crate::view::ellipsize(&r.row.text, room, 13.0, r.selected);
+        r.row.detail = crate::view::ellipsize(&r.row.detail, room, 11.0, false);
+    }
+}
+
 /// The screen of view `v`.
 pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
     let (rows, title, lines, inspector, empty, error, footer) = match v {
@@ -514,6 +525,14 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
         Some(empty)
     };
     let detail = lines.iter().map(DetailLine::plain).collect();
+    // B37: a fact the detail already has as a field is not said twice.
+    let inspector = (inspector.into_iter().skip(l.insp_top))
+        .filter(|(k, _)| {
+            !lines
+                .iter()
+                .any(|d| d.style == LineStyle::Field && d.label.eq_ignore_ascii_case(k))
+        })
+        .collect();
     Screen {
         view: Some(v),
         name: v.name(),
@@ -524,7 +543,7 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
         title,
         detail,
         lines,
-        inspector: inspector.into_iter().skip(l.insp_top).collect(),
+        inspector,
         empty,
         error,
         footer,

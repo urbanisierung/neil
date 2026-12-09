@@ -67,7 +67,11 @@ pub fn ViewScreen(
                                 key: "{r.row.key}",
                                 role: "listitem",
                                 if r.row.header {
-                                    span { class: if r.folded { "twist chev chev-right" } else { "twist chev chev-down" } }
+                                    // B34/B37: the box and the triangle are two elements; one element with
+                                    // both classes drew the triangle's border as a 26 px grey bar.
+                                    span { class: "twist",
+                                        span { class: if r.folded { "chev chev-right" } else { "chev chev-down" } }
+                                    }
                                 } else if r.row.group.is_some() {
                                     span { class: "guide" }
                                 }
@@ -105,7 +109,7 @@ pub fn ViewScreen(
                     PromptBar { p, onaction }
                 }
             }
-            if inspector {
+            if inspector && !screen.inspector.is_empty() {
                 div { class: "right",
                     div { class: "section-label", "Details" }
                     // Keyed by position: a label repeats (a watched PR has one `reason`

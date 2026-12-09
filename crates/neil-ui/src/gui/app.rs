@@ -3810,6 +3810,7 @@ fn Main() -> Element {
     let prompt = view::prompt_view(&st, &h.cfg);
     // A hub view draws the open prompt (topic, learning, note…) in its own center pane.
     let screen = screen.map(|mut s| {
+        crate::views::fit_rows(&mut s, fit.left);
         s.prompt = prompt.clone();
         s
     });
@@ -3941,7 +3942,7 @@ fn Main() -> Element {
     }
     // Stage layout (phase 7): the pane or the clear screen, computed once per render (a signal
     // change), never per frame. Only the pane's own session gets the loaded detail and lists.
-    let (stage_screen, stage_notice, stage_layer) = {
+    let (stage_screen, stage_notice, stage_layer, hub_row) = {
         let ctx = ReduceCtx {
             cfg: &h.cfg,
             guard: &|_| None,
@@ -3989,6 +3990,10 @@ fn Main() -> Element {
             notice,
             // B38: help, the profile list and the dialogs (the menu is drawn below).
             crate::stage::layers::view(&st, &ctx, win_h_px()),
+            // B33, B37: the key row of a hub lens (its body is the view's).
+            screen
+                .as_ref()
+                .map(|_| crate::stage::pane::hub_lens_row(&st, &ctx, st.win_w)),
         )
     };
     if let Some(crate::stage::layers::LayerVm::Help(v)) = stage_layer.as_ref()
@@ -4100,10 +4105,15 @@ fn Main() -> Element {
                 }
             }
             if let Some(scr) = screen {
-                {{
-                    let cw = (st.win_w - fit.left as f32 - if fit.inspector { fit.right as f32 + 24.0 } else { 0.0 } - 32.0).max(160.0);
-                    super::views::body(scr, fit.inspector, cw, super::chart::theme(&st), EventHandler::new(move |a| dispatch.call(a)))
-                }}
+                div { class: "view-col",
+                    {{
+                        let cw = (st.win_w - fit.left as f32 - if fit.inspector { fit.right as f32 + 24.0 } else { 0.0 } - 32.0).max(160.0);
+                        super::views::body(scr, fit.inspector, cw, super::chart::theme(&st), EventHandler::new(move |a| dispatch.call(a)))
+                    }}
+                    if let Some(row) = hub_row.clone().filter(|r| !r.chips.is_empty()) {
+                        super::stage::ActionRow { row, onchip: move |c| stage_in.call(StageIn::Chip(c)) }
+                    }
+                }
             } else {
             div { class: "body",
                 if let Some(vm) = stage_safe {

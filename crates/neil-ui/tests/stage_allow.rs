@@ -202,17 +202,28 @@ fn open_lists_suggestions_from_a_fed_result() {
     let r = rows(&h2);
     assert_eq!(r[0].0, "Suggested · 2");
     assert_eq!(r[1].0, "Bash(git status)");
-    assert_eq!(
-        r[1].1,
-        "asked 7 times in 4 sessions over 3 days · /home/demo/acme-api"
-    );
+    // B35: the folder's last segment first; the whole path is in the detail pane.
+    assert_eq!(r[1].1, "acme-api · asked 7 times in 4 sessions over 3 days");
     assert_eq!(r[2].0, "Bash(ls src)");
     assert_eq!(r[3].0, "Allowed without asking · 2");
-    assert_eq!(r[4], ("Bash(git log)".into(), HERE.into()));
-    assert_eq!(r[5], ("Bash(ls)".into(), THERE.into()));
+    assert_eq!(r[4], ("Bash(git log)".into(), "acme-api".into()));
+    assert_eq!(r[5], ("Bash(ls)".into(), "web".into()));
     let s = screen(h2.st());
     assert!(s.rows[1].selected, "the first suggestion");
     assert_eq!(s.title, "Bash(git status)");
+    // B36: the detail says what the rule is, where it applies and where it is kept.
+    let fields: Vec<(&str, &str)> = (s.lines.iter())
+        .filter(|l| !l.label.is_empty())
+        .map(|l| (l.label.as_str(), l.text.as_str()))
+        .collect();
+    for (k, v) in [
+        ("Command", "git status"),
+        ("Folder", HERE),
+        ("Claude rule", "Bash(git status)"),
+        ("Applies to", "new local sessions started in this folder"),
+    ] {
+        assert!(fields.contains(&(k, v)), "{k}: {fields:?}");
+    }
     // Before the answer the lens says it reads; a suggestion that is a rule already is
     // not offered again.
     h.press("ctrl+shift+space a l l o w space r u l e s down enter");
@@ -278,7 +289,10 @@ fn accept_needs_the_confirm_and_ctrl_enter() {
     assert!(n.contains("sessions started from now on"), "{n}");
     let r = rows(&h);
     assert_eq!(r[0].0, "Suggested · 1");
-    assert!(r.iter().any(|x| x.0 == "Bash(git status)" && x.1 == HERE));
+    assert!(
+        r.iter()
+            .any(|x| x.0 == "Bash(git status)" && x.1 == "acme-api")
+    );
     // `Shift+A` on a rule, or on a head, asks nothing.
     h.press("end shift+a");
     assert_eq!(h.confirm(), None);
@@ -417,4 +431,31 @@ fn no_fetch_per_frame_only_on_open() {
     assert_ne!(h.object(), Some(ObjectRef::Lens(LensId::AllowRules)));
     let out = h.press("ctrl+shift+space a l l o w space r u l e s down enter");
     assert_eq!(fetches(&out), 1);
+}
+
+/// B33: the lens has a key row: `Shift+A` allow…, `Shift+X` revoke…, `r`, `Esc`, `,`; no
+/// chip for a key it takes and does nothing with (`Enter`, `v`).
+#[test]
+fn the_lens_has_a_key_row_without_dead_keys() {
+    let h = H::opened(two());
+    let view = |_: &SessionId| None;
+    let ctx = ReduceCtx {
+        cfg: &h.cfg,
+        guard: &|_| None,
+        has_decision: &|_| false,
+        view: &view,
+        screen: &|_| None,
+        now: h.fx.now,
+    };
+    let row = stage::pane::hub_lens_row(h.st(), &ctx, 1440.0);
+    let caps: Vec<&str> = row.chips.iter().map(|c| c.cap.as_str()).collect();
+    for k in ["Shift+A", "Shift+X", "Esc", ","] {
+        assert!(caps.contains(&k), "{k} not in {caps:?}");
+    }
+    let names: Vec<&str> = row.chips.iter().map(|c| c.action).collect();
+    assert!(
+        !names.contains(&"row_open") && !names.contains(&"layout"),
+        "{names:?}"
+    );
+    assert_eq!(row.dropped, 0);
 }

@@ -152,7 +152,8 @@ fn rows_of(a: &AllowState) -> (Vec<list::Row>, Vec<(String, Pick)>) {
         let key = format!("s:{i}");
         let mut r = list::Row::new(&key, s.claude_rule.clone());
         r.group = Some(HEAD_SUGGESTED.into());
-        r.detail = format!("{} · {}", evidence(s), clip_left(&s.rule.cwd, 48));
+        // B35: the folder's last segment first, so the clip never eats it.
+        r.detail = format!("{} · {}", folder_name(&s.rule.cwd), evidence(s));
         rows.push(r);
         picks.push((key, Pick::Suggestion(s.clone())));
     }
@@ -165,11 +166,21 @@ fn rows_of(a: &AllowState) -> (Vec<list::Row>, Vec<(String, Pick)>) {
         let key = format!("a:{i}");
         let mut r = list::Row::new(&key, allow::claude_rule(rule));
         r.group = Some(HEAD_ACTIVE.into());
-        r.detail = clip_left(&rule.cwd, 60);
+        r.detail = folder_name(&rule.cwd);
         rows.push(r);
         picks.push((key, Pick::Rule(rule.clone())));
     }
     (rows, picks)
+}
+
+/// The last segment of a folder (`/home/me/acme-api` → `acme-api`); the whole path in the
+/// detail pane. `/` stays `/`.
+pub fn folder_name(cwd: &str) -> String {
+    let t = cwd.trim_end_matches(['/', '\\']);
+    match t.rsplit(['/', '\\']).next() {
+        Some(last) if !last.is_empty() => last.to_string(),
+        _ => cwd.to_string(),
+    }
 }
 
 /// "asked 5 times in 3 sessions over 2 days".
@@ -425,19 +436,32 @@ pub fn screen(st: &UiState) -> Screen {
     let (title, lines) = match selected(a) {
         Some(Pick::Suggestion(s)) => (
             s.claude_rule.clone(),
+            // B36: what the rule is, where it applies and where it is kept, so the pane
+            // answers "what does allow do" before the confirm.
             vec![
+                DetailLine::field("Command", s.rule.command.clone()),
                 DetailLine::field("Folder", s.rule.cwd.clone()),
                 DetailLine::field("Evidence", evidence(&s)),
+                DetailLine::field("Claude rule", s.claude_rule.clone()),
+                DetailLine::field("Applies to", "new local sessions started in this folder"),
+                DetailLine::field("Kept in", "your Neil user config (allow_rules.rule)"),
+                DetailLine::field(
+                    "Not changed",
+                    "running sessions, cloud sessions, other folders",
+                ),
                 DetailLine::new(
                     LineStyle::Note,
-                    "Shift+A allows it for sessions started from now on in this folder. Running sessions do not change.",
+                    "Shift+A allows it: a confirm names the rule; Ctrl+Enter writes it. Shift+X revokes it later.",
                 ),
             ],
         ),
         Some(Pick::Rule(r)) => (
             allow::claude_rule(&r),
             vec![
+                DetailLine::field("Command", r.command.clone()),
                 DetailLine::field("Folder", r.cwd.clone()),
+                DetailLine::field("Applies to", "new local sessions started in this folder"),
+                DetailLine::field("Kept in", "your Neil user config (allow_rules.rule)"),
                 DetailLine::new(
                     LineStyle::Note,
                     "Allowed without asking in new local sessions here. Shift+X revokes it.",
@@ -490,5 +514,16 @@ pub fn screen(st: &UiState) -> Screen {
         footer,
         prompt: None,
         charts: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn folder_name_is_the_last_segment() {
+        assert_eq!(super::folder_name("/home/demo/acme-api"), "acme-api");
+        assert_eq!(super::folder_name("/home/demo/acme-api/"), "acme-api");
+        assert_eq!(super::folder_name("C:\\src\\web"), "web");
+        assert_eq!(super::folder_name("/"), "/");
     }
 }

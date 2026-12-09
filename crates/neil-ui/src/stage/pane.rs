@@ -582,6 +582,63 @@ fn scope_chips(scope: Scope, actions: &[&StageAction]) -> Vec<Chip> {
         .collect()
 }
 
+/// The keys a hub lens (PRs, Feed, Ledger, Diary, Settings, Workflows, Artifacts, Notices,
+/// Allow rules) shows in its key row, in this order, when its scope binds them (B33, B37).
+const HUB_LENS_ACTS: [&StageAction; 12] = [
+    &act::ROW_OPEN,
+    &act::START_SESSION_ON,
+    &act::APPROVE,
+    &act::AUTO_MERGE,
+    &act::APPROVE_ALL,
+    &act::PR_SCOPE,
+    &act::ALLOW_ACCEPT,
+    &act::ALLOW_REVOKE,
+    &act::FILTER,
+    &act::LAYOUT,
+    &act::REFRESH,
+    &act::BACK,
+];
+
+/// The key row of the hub lens in focus (B33, B37): its keys from the registry, then `,`;
+/// over a confirm or a lock the row of the pane (`Ctrl+Enter` `Esc`, the three caps).
+/// Empty with no pane.
+pub fn hub_lens_row(st: &UiState, ctx: &ReduceCtx, width_px: f32) -> ActionRow {
+    let Some(p) = st.stage_vm.pane() else {
+        return ActionRow::default();
+    };
+    let scope = super::scope(st, ctx);
+    if !matches!(scope, Scope::Lens { .. }) {
+        return action_row(st, p, ctx, width_px, None, None);
+    }
+    let mut acts = scope_chips(scope, &HUB_LENS_ACTS);
+    // No dead key in the row (§18): what the lens takes and does nothing with is not shown.
+    if super::allow_lens::in_focus(st) {
+        acts.retain(|c| c.action != act::ROW_OPEN.name && c.action != act::LAYOUT.name);
+    }
+    // Movement first, as one chip: `j` `k`.
+    let moves: Vec<KeyChord> = (scope.bindings().iter())
+        .filter(|b| {
+            b.action
+                .is_some_and(|a| *a == act::ROW_DOWN || *a == act::ROW_UP)
+        })
+        .filter(|b| b.chord.key.len() == 1)
+        .map(|b| b.chord.clone())
+        .collect();
+    if !moves.is_empty() {
+        let mut c = chip(moves.clone(), &act::ROW_DOWN);
+        c.cap = cap_of(&moves);
+        c.label = "move".into();
+        acts.insert(0, c);
+    }
+    if let Some(first) = acts.first_mut() {
+        first.primary = false;
+    }
+    if let Some(open) = acts.iter_mut().find(|c| c.action == act::ROW_OPEN.name) {
+        open.primary = true;
+    }
+    fit_row(acts, None, chip_for(scope, &act::MENU), width_px)
+}
+
 /// The action row of the pane in focus for what has the keyboard now.
 /// `facts`: the page and the pages of the Facts block drawn (§2.1: `[` has a cap only with
 /// an earlier page, `]` only with a later one); `None`: no Facts block, so neither key.
