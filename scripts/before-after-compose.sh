@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Side-by-side BEFORE | AFTER images with label bars, plus an index README.
 #   BEFORE=<dir> AFTER=<dir> DEST=docs/design/ui-redesign/before-after scripts/before-after-compose.sh
+# LBEFORE / LAFTER: the label bars (default: the round-3 base and HEAD); INTRO: the README line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${BEFORE:?}"; : "${AFTER:?}"; DEST=${DEST:-docs/design/ui-redesign/before-after}
@@ -23,8 +24,8 @@ TMPD=$(mktemp -d); trap 'rm -rf "$TMPD"' EXIT
 label() { convert -size "${3}x34" xc:'#202428' -fill white -font DejaVu-Sans-Bold -pointsize 18 -gravity west -annotate +14+0 "$1" "$2"; }
 for b in "$BEFORE"/*.png; do
   n=$(basename "$b" .png); a="$AFTER/$n.png"; [[ -f "$a" ]] || continue
-  label "BEFORE · 0ffa8c6" "$TMPD/l1.png" "$(identify -format %w "$b")"
-  label "AFTER · HEAD" "$TMPD/l2.png" "$(identify -format %w "$a")"
+  label "${LBEFORE:-BEFORE · 0ffa8c6}" "$TMPD/l1.png" "$(identify -format %w "$b")"
+  label "${LAFTER:-AFTER · HEAD}" "$TMPD/l2.png" "$(identify -format %w "$a")"
   convert \( "$TMPD/l1.png" "$b" -append \) \( "$TMPD/l2.png" "$a" -append \) -background '#202428' -gravity north +append "$TMPD/c.png"
   pngquant --quality 60-85 --strip --force --output "$DEST/$n.png" "$TMPD/c.png" || cp "$TMPD/c.png" "$DEST/$n.png"
   if (( $(stat -c %s "$DEST/$n.png") > 400000 )); then
@@ -34,8 +35,8 @@ for b in "$BEFORE"/*.png; do
   echo "$n: $(stat -c %s "$DEST/$n.png") bytes"
 done
 {
-  echo "# UI redesign: before and after"; echo
-  echo "Left: base commit 0ffa8c6. Right: HEAD. Same demo data, from \`scripts/before-after.sh\` and \`scripts/before-after-compose.sh\`."; echo
+  echo "# ${TITLE:-UI redesign: before and after}"; echo
+  echo "${INTRO:-Left: base commit 0ffa8c6. Right: HEAD. Same demo data, from \`scripts/before-after.sh\` and \`scripts/before-after-compose.sh\`.}"; echo
   echo "| File | Scenario | Link |"; echo "|---|---|---|"
   for f in "$DEST"/*.png; do
     n=$(basename "$f" .png)

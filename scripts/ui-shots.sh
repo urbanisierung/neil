@@ -34,6 +34,7 @@
 #   ONLY=settings scripts/ui-shots.sh # the Settings view, a form edit, save and undo (136-140)
 #   ONLY=attach scripts/ui-shots.sh   # attachments: clipboard images as chips, the image strip, the large view (210-212; needs xclip)
 #   ONLY=stage-sizes scripts/ui-shots.sh # stage 360-370 (phase 16.8): 1024, 760, 1600, 760x600, zoom 200 %, light, 2,000 fleet, first-run card; ONLY=stage takes them too
+#   ONLY=stage-compare scripts/ui-shots.sh # classic | stage composites (16.8) in docs/design/redesign/before-after/
 #   ONLY=stage scripts/ui-shots.sh    # the stage layout: the skeleton (300); phase 7 hosted Triage: ask, selected, stray-key lock, handled, stuck (302, 303, 307, 308, 346; NEIL_LAYOUT=stage); phase 8 watched ask (330, 331; NEIL_DEMO_WATCHED=1), hand-off, cloud not checked, opened still waits, no link (332-335), a failed session (380), the watch pane (337); phase 10b Sessions lens: 313, 316, 317, 315, 348 (filter), 349 (title open), 314, 336, 347 (1024) (314 and 347 restart the display at 1920x1080 and 1024x768); phase 11 Queue lens: 318, 319 (Handled), 350 (filter here), 351 (PR lens); phase 12: 312 (the menu with its band); phase 13 panes: 320 (split), 324 (three panes at 1920x1080), visits 321-323, 325 (stacked at 1600); phase 14 other kinds: 326-329, 340-342 (PR, approve confirm, refused, run, config, two Neil items, run-locally confirm; ONLY=stage-other takes only these); phase 15.5 setup and safe mode on the stage: 352, 353; phase 15 lenses and triage: 343 (Workflows lens), 344 (cancel window; NEIL_DEMO_SEND_DELAY=30), 345 (Triage at 1920x1080). 304, 305, 306, 309, 310 are not scripted yet (see the block)
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -1125,6 +1126,35 @@ NEIL_DEMO_INTRO=1 NEIL_LAYOUT=stage launch demo; fit "$W" "$H"; sleep 2.0
 park
 shot 370-stage-first-run-card        # §9.7: old keys and new ones, once; Esc closes it
 stop
+fi
+# --- stage phase 16.8: classic | stage composites of the same demo state (ONLY=stage-compare) ---
+# Left: NEIL_LAYOUT=classic, right: NEIL_LAYOUT=stage, same binary and demo data, at 1024, 1440
+# (dark and light) and 1920 with 2,000 sessions. Written to docs/design/redesign/before-after/.
+if [[ "$ONLY" == stage-compare ]]; then
+mkdir -p "$TMP/before" "$TMP/after"
+pair() { # name width height light(0/1) [VAR=value...]
+  local name=$1 w=$2 h=$3 light=$4 lay kv; shift 4
+  for kv in "$@"; do export "${kv?}"; done
+  for lay in classic stage; do
+    start_x "$w" "$h"
+    WSIZE="${w}x${h}" NEIL_LAYOUT=$lay launch demo; fit "$w" "$h"; sleep 3.0
+    if [[ "$light" == 1 ]]; then key ctrl+t; sleep 1.0; fi
+    park
+    if [[ "$lay" == classic ]]; then DISPLAY=$DISP import -window root "$TMP/before/$name.png"
+    else DISPLAY=$DISP import -window root "$TMP/after/$name.png"; fi
+    stop
+  done
+  for kv in "$@"; do unset "${kv%%=*}"; done
+}
+pair 20-start-1440 1440 900 0
+pair 21-start-1024 1024 768 0
+pair 22-start-light 1440 900 1
+pair 23-fleet-2000-1920 1920 1080 0 NEIL_DEMO_FLEET=2000
+start_x "$W" "$H"
+BEFORE="$TMP/before" AFTER="$TMP/after" DEST=docs/design/redesign/before-after \
+  LBEFORE="CLASSIC" LAFTER="STAGE" TITLE="Stage layout: classic and stage, same demo state" \
+  INTRO="Left: \`NEIL_LAYOUT=classic\`. Right: \`NEIL_LAYOUT=stage\`. Same binary, demo data only. From \`ONLY=stage-compare scripts/ui-shots.sh\` (phase 16.8)." \
+  scripts/before-after-compose.sh
 fi
 if [[ -z "$ONLY" || "$ONLY" == rail ]]; then
 # --- rail: user groups with state bars and sparklines, search, Move to group, drag -----------
