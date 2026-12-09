@@ -7,11 +7,12 @@
 //! runs of a workflow, the steps of a run); `Esc` or `h` goes back one level; `[` `]` page
 //! the output of a step; `/` is the filter field of the lens (its text filters the
 //! workflows, [`filtered`]); `r` asks the app to read the workflows again. No key writes,
-//! runs or answers anything.
+//! runs or answers anything. D1: the Scheduled group (Neil workflows and cloud routines);
+//! `Alt+Enter` opens a routine on claude.ai, `Enter` its last run.
 use super::{LensId, StageAction, act};
 use crate::{
     Cmd, UiState,
-    views::workflows::{Act, Out, reduce},
+    views::workflows::{Act, Out, reduce_with},
 };
 
 /// Whether the lens in focus is the Workflows lens.
@@ -42,7 +43,8 @@ pub(super) fn peel(st: &mut UiState) -> bool {
     }
     let now = st.stage_clock;
     let d = st.hub.data.workflows.clone();
-    reduce(&d, &mut st.hub.workflows, Act::Back, now) != Out::Bottom
+    let sc = crate::routines::scheduled(&st.hub.data.feed.routines, now);
+    reduce_with(&d, &sc, &mut st.hub.workflows, Act::Back, now) != Out::Bottom
 }
 
 /// A key of the Workflows lens (§12.4). `None`: not a key of the lens (a key of §12.1).
@@ -70,6 +72,8 @@ pub(super) fn key(st: &mut UiState, action: &'static StageAction) -> Option<Vec<
         Act::OutDown
     } else if is(&act::REFRESH) {
         Act::Reload
+    } else if is(&act::GO_TYPE) {
+        Act::OpenWeb
     } else if super::hub_lens::idle(action) || is(&act::LAYOUT) || is(&act::DISCARD) {
         return Some(vec![]);
     } else {
@@ -77,8 +81,99 @@ pub(super) fn key(st: &mut UiState, action: &'static StageAction) -> Option<Vec<
     };
     let now = st.stage_clock;
     let d = st.hub.data.workflows.clone();
-    if reduce(&d, &mut st.hub.workflows, a, now) == Out::Reload {
-        st.hub.workflows.want_load = true;
+    let sc = crate::routines::scheduled(&st.hub.data.feed.routines, now);
+    let out = reduce_with(&d, &sc, &mut st.hub.workflows, a, now);
+    let link = |l: Option<crate::ClaudeLink>| {
+        l.map(|link| Cmd::OpenClaude {
+            link,
+            profile: crate::profiles::active_label(st),
+            by: st.profile.clone(),
+        })
+    };
+    let cmd = match out {
+        Out::Reload => {
+            st.hub.workflows.want_load = true;
+            None
+        }
+        // Links only: Neil never reads a routine's schedule (that needs a token).
+        Out::OpenRun(id) => link(crate::ClaudeLink::session(&id)),
+        Out::OpenRoutine(t) => link(crate::ClaudeLink::routine(&t)),
+        Out::OpenHome => link(Some(crate::ClaudeLink::home())),
+        _ => None,
+    };
+    Some(cmd.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::UiState;
+    use crate::routines::{Data, RoutineRun};
+    use crate::views::workflows::rows;
+    use neil_core::cloud_routines::Run;
+
+    const NOW: i64 = 2_000_000;
+
+    fn rr(n: u32, trigger: &str, title: &str, verdict: &str, ago: i64) -> RoutineRun {
+        RoutineRun {
+            run: Run {
+                profile: "default".into(),
+                session_id: format!("session_01RoutineRun{n:06}"),
+                trigger_id: trigger.into(),
+                title: title.into(),
+                verdict: verdict.into(),
+                started: NOW - ago - 60,
+                ended: Some(NOW - ago),
+            },
+            local: None,
+        }
     }
-    Some(vec![])
+
+    fn st(runs: Vec<RoutineRun>) -> UiState {
+        let mut st = UiState {
+            stage_clock: NOW,
+            ..UiState::default()
+        };
+        st.hub.data.feed.routines = Data {
+            runs,
+            fetched_at: Some(NOW),
+            status: "ok".into(),
+            read_upto: 0,
+        };
+        st
+    }
+
+    #[test]
+    fn routines_group_by_name_and_count_in_words() {
+        let st = st(vec![
+            rr(1, "trig_01AAAAAAAA", "Nightly triage", "failed", 7200),
+            rr(2, "trig_01AAAAAAAA", "Nightly triage", "ok", 90_000),
+            rr(3, "trig_01BBBBBBBB", "nightly triage", "ok", 100_000),
+            rr(4, "trig_01CCCCCCCC", "Weekly digest", "ok", 3 * 86_400),
+            rr(5, "trig_01DDDDDDDD", "Old one", "ok", 20 * 86_400),
+        ]);
+        let r = rows(&st);
+        let text: Vec<&str> = r.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(text[0], "Scheduled");
+        assert_eq!(
+            text[1],
+            "Nightly triage — 3 runs this week · last failed 2h 0m ago"
+        );
+        assert_eq!(
+            text[2],
+            "Weekly digest — one run this week · last ok 3d ago"
+        );
+        assert_eq!(text[3], "Old one — no runs this week · last ok 20d ago");
+        assert_eq!(text[4], "Other routines are on claude.ai");
+    }
+
+    #[test]
+    fn no_cron_says_schedule_on_claude_ai() {
+        let st = st(vec![rr(1, "trig_01AAAAAAAA", "Nightly", "ok", 60)]);
+        let r = rows(&st);
+        assert!(
+            r.iter()
+                .filter(|r| r.key.starts_with("rt:trig"))
+                .all(|r| r.detail == "schedule on claude.ai")
+        );
+    }
 }

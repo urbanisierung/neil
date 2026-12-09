@@ -24,6 +24,7 @@
 use crate::keymap::Keymap;
 use crate::lineedit::LineEdit;
 use crate::model::UiState;
+use crate::routines::Sched;
 use crate::stage::age::age_short;
 use crate::view::{EmptyState, Hint};
 use crate::views::{DetailLine, LineStyle, Screen, list};
@@ -129,6 +130,8 @@ pub enum Act {
     OutDown,
     /// `r`.
     Reload,
+    /// `Alt+Enter`: the routine on claude.ai.
+    OpenWeb,
 }
 
 /// What a key did.
@@ -140,6 +143,12 @@ pub enum Out {
     Reload,
     /// `Esc` at the top level: nothing to peel here.
     Bottom,
+    /// Open this cloud session (the last run of a routine) on claude.ai.
+    OpenRun(String),
+    /// Open this routine on claude.ai (its schedule is there).
+    OpenRoutine(String),
+    /// Open the claude.ai session list.
+    OpenHome,
 }
 
 /// The state of the lens: the level, the selection of each level, the output window.
@@ -259,8 +268,9 @@ fn schedule_of(w: &Workflow) -> String {
 }
 
 /// The rows of the top level, before the filter.
-fn workflow_rows(d: &Data, now: i64) -> Vec<list::Row> {
-    d.items
+fn workflow_rows(d: &Data, sched: &[Sched], now: i64) -> Vec<list::Row> {
+    let mut rows: Vec<list::Row> = d
+        .items
         .iter()
         .map(|w| {
             let mut r = list::Row::new(&w.name, &w.name);
@@ -271,7 +281,9 @@ fn workflow_rows(d: &Data, now: i64) -> Vec<list::Row> {
             };
             r
         })
-        .collect()
+        .collect();
+    group_rows(&mut rows, d, sched, now);
+    rows
 }
 
 fn run_rows(w: &Workflow, now: i64) -> Vec<list::Row> {
@@ -318,9 +330,109 @@ fn step_rows(r: &Run, now: i64) -> Vec<list::Row> {
 }
 
 /// The selected workflow of the top level (after the filter).
-fn selected_workflow<'a>(d: &'a Data, s: &State, now: i64) -> Option<&'a Workflow> {
-    let row = list::selected(&workflow_rows(d, now), &s.wf)?;
+fn selected_workflow<'a>(
+    d: &'a Data,
+    sched: &[Sched],
+    s: &State,
+    now: i64,
+) -> Option<&'a Workflow> {
+    let row = list::selected(&workflow_rows(d, sched, now), &s.wf)?;
     d.items.iter().find(|w| w.name == row.key)
+}
+
+const HOME_KEY: &str = "rt:home";
+
+fn selected_key(d: &Data, sched: &[Sched], s: &State, now: i64) -> String {
+    list::selected(&workflow_rows(d, sched, now), &s.wf).map_or_else(String::new, |r| r.key)
+}
+
+/// The selected routine row of the top level.
+fn selected_sched(d: &Data, sched: &[Sched], s: &State, now: i64) -> Option<Sched> {
+    let key = selected_key(d, sched, s, now);
+    let t = key.strip_prefix("rt:")?;
+    sched.iter().find(|x| x.trigger == t).cloned()
+}
+
+/// `no runs`, `one run`, `4 runs` with `this week`.
+fn runs_week(n: usize) -> String {
+    match n {
+        0 => "no runs this week".into(),
+        1 => "one run this week".into(),
+        n => format!("{n} runs this week"),
+    }
+}
+
+/// `nightly — 4 runs this week · last failed 2 hours ago`, the text of a routine row.
+fn sched_text(x: &Sched, now: i64) -> String {
+    let age = match crate::stage::age::age_text(x.last_at, now) {
+        a if a.is_empty() => String::new(),
+        a => format!(" {a} ago"),
+    };
+    format!(
+        "{} — {} · last {}{age}",
+        x.name,
+        runs_week(x.week),
+        word(&x.last_verdict)
+    )
+}
+
+fn sched_lines(x: &Sched, now: i64) -> Vec<DetailLine> {
+    vec![
+        field("This week", runs_week(x.week)),
+        field(
+            "Last run",
+            sched_text(x, now)
+                .split("last ")
+                .nth(1)
+                .unwrap_or("")
+                .to_string(),
+        ),
+        field("Schedule", "schedule on claude.ai"),
+        plain("Enter opens the last run. Alt+Enter opens the routine on claude.ai."),
+    ]
+}
+
+/// Group the rows (D1): scheduled workflows and cloud routines under "Scheduled", the rest
+/// under "Manual". With no cloud routine the list stays flat (each row says its schedule).
+fn group_rows(rows: &mut Vec<list::Row>, d: &Data, sched: &[Sched], now: i64) {
+    let is_sched = |w: &Workflow| !w.rule.is_empty();
+    if sched.is_empty() {
+        return;
+    }
+    let mut out = vec![];
+    let head = |key: &str, text: &str| {
+        let mut h = list::Row::new(key, text);
+        h.header = true;
+        h
+    };
+    out.push(head("hdr:scheduled", "Scheduled"));
+    for (w, r) in d.items.iter().zip(rows.iter()) {
+        if is_sched(w) {
+            let mut r = r.clone();
+            r.group = Some("hdr:scheduled".into());
+            out.push(r);
+        }
+    }
+    for x in sched {
+        let mut r = list::Row::new(format!("rt:{}", x.trigger), sched_text(x, now));
+        r.detail = "schedule on claude.ai".into();
+        r.group = Some("hdr:scheduled".into());
+        out.push(r);
+    }
+    let mut f = list::Row::new(HOME_KEY, "Other routines are on claude.ai");
+    f.group = Some("hdr:scheduled".into());
+    out.push(f);
+    if d.items.iter().any(|w| !is_sched(w)) {
+        out.push(head("hdr:manual", "Manual"));
+        for (w, r) in d.items.iter().zip(rows.iter()) {
+            if !is_sched(w) {
+                let mut r = r.clone();
+                r.group = Some("hdr:manual".into());
+                out.push(r);
+            }
+        }
+    }
+    *rows = out;
 }
 
 /// The selected run of the workflow in focus.
@@ -336,16 +448,22 @@ fn selected_step<'a>(r: &'a Run, s: &State, now: i64) -> Option<&'a Step> {
 
 /// The rows of the level in focus, before the filter of the top level.
 pub fn rows(ui: &UiState) -> Vec<list::Row> {
-    rows_in(&ui.hub.data.workflows, &ui.hub.workflows, ui.stage_clock)
+    let sched = crate::routines::scheduled(&ui.hub.data.feed.routines, ui.stage_clock);
+    rows_in(
+        &ui.hub.data.workflows,
+        &sched,
+        &ui.hub.workflows,
+        ui.stage_clock,
+    )
 }
 
-fn rows_in(d: &Data, s: &State, now: i64) -> Vec<list::Row> {
+fn rows_in(d: &Data, sched: &[Sched], s: &State, now: i64) -> Vec<list::Row> {
     match s.level {
-        Level::Workflows => workflow_rows(d, now),
-        Level::Runs => selected_workflow(d, s, now)
+        Level::Workflows => workflow_rows(d, sched, now),
+        Level::Runs => selected_workflow(d, sched, s, now)
             .map(|w| run_rows(w, now))
             .unwrap_or_default(),
-        Level::Steps => selected_workflow(d, s, now)
+        Level::Steps => selected_workflow(d, sched, s, now)
             .and_then(|w| selected_run(w, s, now))
             .map(|r| step_rows(r, now))
             .unwrap_or_default(),
@@ -355,7 +473,12 @@ fn rows_in(d: &Data, s: &State, now: i64) -> Vec<list::Row> {
 /// One key of the lens. The selection of a level is clamped to its rows; a level with no
 /// row to open is not entered.
 pub fn reduce(d: &Data, s: &mut State, a: Act, now: i64) -> Out {
-    let rows = rows_in(d, s, now);
+    reduce_with(d, &[], s, a, now)
+}
+
+/// [`reduce`] with the scheduled cloud routines of the lens (D1).
+pub fn reduce_with(d: &Data, sched: &[Sched], s: &mut State, a: Act, now: i64) -> Out {
+    let rows = rows_in(d, sched, s, now);
     let n = list::visible(&rows, s.list()).len();
     let last = n.saturating_sub(1) as i64;
     let at = s.list().sel.min(n.saturating_sub(1)) as i64;
@@ -375,15 +498,23 @@ pub fn reduce(d: &Data, s: &mut State, a: Act, now: i64) -> Out {
             if n == 0 {
                 return Out::Done;
             }
+            if s.level == Level::Workflows {
+                if let Some(x) = selected_sched(d, sched, s, now) {
+                    return Out::OpenRun(x.last_session);
+                }
+                if selected_key(d, sched, s, now) == HOME_KEY {
+                    return Out::OpenHome;
+                }
+            }
             match s.level {
                 Level::Workflows
-                    if selected_workflow(d, s, now).is_some_and(|w| !w.runs.is_empty()) =>
+                    if selected_workflow(d, sched, s, now).is_some_and(|w| !w.runs.is_empty()) =>
                 {
                     s.level = Level::Runs;
                     s.run.sel = 0;
                 }
                 Level::Runs => {
-                    let has = selected_workflow(d, s, now)
+                    let has = selected_workflow(d, sched, s, now)
                         .and_then(|w| selected_run(w, s, now))
                         .is_some_and(|r| r.steps.as_ref().is_some_and(|x| !x.is_empty()));
                     if has {
@@ -405,7 +536,7 @@ pub fn reduce(d: &Data, s: &mut State, a: Act, now: i64) -> Out {
         }
         Act::OutDown | Act::OutUp => {
             let total = match s.level {
-                Level::Steps => selected_workflow(d, s, now)
+                Level::Steps => selected_workflow(d, sched, s, now)
                     .and_then(|w| selected_run(w, s, now))
                     .and_then(|r| selected_step(r, s, now))
                     .map_or(0, |x| x.output.len()),
@@ -416,6 +547,15 @@ pub fn reduce(d: &Data, s: &mut State, a: Act, now: i64) -> Out {
             s.out_top = top.clamp(0, max) as usize;
         }
         Act::Reload => return Out::Reload,
+        Act::OpenWeb => {
+            return match (s.level, selected_sched(d, sched, s, now)) {
+                (Level::Workflows, Some(x)) => Out::OpenRoutine(x.trigger),
+                (Level::Workflows, None) if selected_key(d, sched, s, now) == HOME_KEY => {
+                    Out::OpenHome
+                }
+                _ => Out::Done,
+            };
+        }
     }
     Out::Done
 }
@@ -556,8 +696,11 @@ fn step_lines(x: &Step, top: usize, now: i64) -> Vec<DetailLine> {
     v
 }
 
-fn title_of(d: &Data, s: &State, now: i64) -> String {
-    let Some(w) = selected_workflow(d, s, now) else {
+fn title_of(d: &Data, sched: &[Sched], s: &State, now: i64) -> String {
+    if let Some(x) = selected_sched(d, sched, s, now) {
+        return x.name;
+    }
+    let Some(w) = selected_workflow(d, sched, s, now) else {
         return "Workflows".into();
     };
     match s.level {
@@ -567,7 +710,7 @@ fn title_of(d: &Data, s: &State, now: i64) -> String {
             |r| format!("{} · run {}", w.name, short(&r.id)),
         ),
         Level::Steps => {
-            let step = selected_workflow(d, s, now)
+            let step = selected_workflow(d, sched, s, now)
                 .and_then(|w| selected_run(w, s, now))
                 .and_then(|r| selected_step(r, s, now));
             match step {
@@ -588,8 +731,11 @@ fn short(id: &str) -> String {
     }
 }
 
-fn detail_lines(d: &Data, s: &State, now: i64) -> Vec<DetailLine> {
-    let Some(w) = selected_workflow(d, s, now) else {
+fn detail_lines(d: &Data, sched: &[Sched], s: &State, now: i64) -> Vec<DetailLine> {
+    if let Some(x) = selected_sched(d, sched, s, now) {
+        return sched_lines(&x, now);
+    }
+    let Some(w) = selected_workflow(d, sched, s, now) else {
         return vec![];
     };
     match s.level {
@@ -604,8 +750,15 @@ fn detail_lines(d: &Data, s: &State, now: i64) -> Vec<DetailLine> {
     }
 }
 
-fn inspector(d: &Data, s: &State, now: i64) -> Vec<(String, String)> {
-    let Some(w) = selected_workflow(d, s, now) else {
+fn inspector(d: &Data, sched: &[Sched], s: &State, now: i64) -> Vec<(String, String)> {
+    if let Some(x) = selected_sched(d, sched, s, now) {
+        return vec![
+            ("Routine".into(), x.name.clone()),
+            ("This week".into(), runs_week(x.week)),
+            ("Failed".into(), x.failed_week.to_string()),
+        ];
+    }
+    let Some(w) = selected_workflow(d, sched, s, now) else {
         return vec![];
     };
     let failed = w.runs.iter().filter(|r| r.status == "failed").count();
@@ -677,7 +830,9 @@ fn footer(s: &State, km: &Keymap) -> Vec<Hint> {
 /// Everything the lens draws: the one [`Screen`] of the shared `ViewScreen`.
 pub fn screen(ui: &UiState, km: &Keymap) -> Screen {
     let (d, s, now) = (&ui.hub.data.workflows, &ui.hub.workflows, ui.stage_clock);
-    let all = rows_in(d, s, now);
+    let sched = crate::routines::scheduled(&ui.hub.data.feed.routines, now);
+    let sched = sched.as_slice();
+    let all = rows_in(d, sched, s, now);
     let l = s.list();
     let shown = list::view(&all, l);
     let empty = if shown.is_empty() {
@@ -685,7 +840,7 @@ pub fn screen(ui: &UiState, km: &Keymap) -> Screen {
     } else {
         None
     };
-    let lines = detail_lines(d, s, now);
+    let lines = detail_lines(d, sched, s, now);
     Screen {
         view: None,
         name: "workflows",
@@ -693,14 +848,18 @@ pub fn screen(ui: &UiState, km: &Keymap) -> Screen {
         rows: shown,
         filter: (!s.wf.filter.text.is_empty()).then(|| s.wf.filter.clone()),
         editing: false,
-        title: title_of(d, s, now),
+        title: title_of(d, sched, s, now),
         detail: lines.iter().map(DetailLine::plain).collect(),
         lines,
-        inspector: inspector(d, s, now),
+        inspector: inspector(d, sched, s, now),
         empty,
-        error: d.error.as_ref().map(|e| {
-            format!("Could not read the workflows: {e}. Shown: last known. r reads again.")
-        }),
+        error: d
+            .error
+            .as_ref()
+            .map(|e| {
+                format!("Could not read the workflows: {e}. Shown: last known. r reads again.")
+            })
+            .or_else(|| crate::stage::sessions_head::line(ui)),
         footer: footer(s, km),
         prompt: None,
         charts: vec![],

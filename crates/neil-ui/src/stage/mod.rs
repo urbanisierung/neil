@@ -254,6 +254,7 @@ impl LensId {
             (&act::LENS_SESSIONS, LensId::Sessions),
             (&act::LENS_PRS, LensId::PullRequests),
             (&act::LENS_WORKFLOWS, LensId::Workflows),
+            (&act::SCHEDULED, LensId::Workflows),
             (&act::LENS_FEED, LensId::Feed),
             (&act::LENS_LEDGER, LensId::Ledger),
             (&act::LENS_DIARY, LensId::Diary),
@@ -1766,12 +1767,7 @@ fn old_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Option
 /// Phase 0 seams (docs/design/enterprise/PLAN.md): the enterprise actions whose owning
 /// track has not landed say so and do nothing. Each track removes its name here.
 pub(super) fn coming(st: &mut UiState, a: &StageAction) -> bool {
-    let pending = [
-        &act::TELEPORT,
-        &act::FROM_PR,
-        &act::SEND_F1,
-        &act::SCHEDULED,
-    ];
+    let pending = [&act::TELEPORT, &act::FROM_PR, &act::SEND_F1];
     if !pending.contains(&a) {
         return false;
     }

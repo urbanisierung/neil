@@ -153,6 +153,7 @@ fn free_old_chords_do_the_new_act() {
         ("ctrl+5", "alt+d", ""),
         ("ctrl+6", "ctrl+,", ""),
         ("shift+i", "alt+g", ""),
+        ("shift+u", "alt+o", ""),
         ("`", "esc", "alt+s"),
     ];
     for (old, new, setup) in pairs {
@@ -180,6 +181,7 @@ fn old_lens_chords_open_their_lens() {
         ("ctrl+5", LensId::Diary),
         ("ctrl+6", LensId::Settings),
         ("shift+i", LensId::Queue),
+        ("shift+u", LensId::Workflows),
     ];
     for (old, lens) in lenses {
         let mut h = H::new();
@@ -192,10 +194,11 @@ fn old_lens_chords_open_their_lens() {
     }
 }
 
-/// `Shift+U`, `Shift+N`, `Shift+W` open the menu panel (§9.6): the name is in the notice.
+/// `Shift+N`, `Shift+W` open the menu panel (§9.6): the name is in the notice. `Shift+U`
+/// opens the Scheduled group of the Workflows lens (D3).
 #[test]
 fn shift_letters_open_the_menu() {
-    for old in ["shift+u", "shift+n", "shift+w"] {
+    for old in ["shift+n", "shift+w"] {
         let mut h = H::on_ask();
         h.press(old);
         assert_eq!(h.vm().layer, Some(Layer::Menu), "{old}");
@@ -204,7 +207,7 @@ fn shift_letters_open_the_menu() {
     h.press("shift+u");
     assert_eq!(
         words(&h.vm().notice).as_deref(),
-        Some("`Shift+U` is now `,` then “updates” (updates are in the feed)."),
+        Some("`Shift+U` is now `Alt+O`, Scheduled (routine runs)."),
     );
 }
 
@@ -370,7 +373,7 @@ fn the_table_uses_the_new_acts() {
         act::LENS_DIARY.name,
         act::SETTINGS.name,
         act::LENS_QUEUE.name,
-        act::MENU.name,
+        act::LENS_WORKFLOWS.name,
         act::MENU.name,
         act::MENU.name,
         act::BACK.name,
