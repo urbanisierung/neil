@@ -60,6 +60,16 @@ pub struct SessionFilter {
     pub parent: Option<SessionId>,
 }
 
+/// One row of [`Db::archive_candidates`].
+#[derive(Clone, Debug)]
+pub struct ArchiveCandidate {
+    pub row: SessionRow,
+    /// Unix time of the last `session.exited` event.
+    pub exited_at: Option<i64>,
+    /// A person brought the session back from the archive at some point.
+    pub unarchived: bool,
+}
+
 fn sid(s: String) -> SessionId {
     s.parse().expect("non-empty id column")
 }
@@ -161,6 +171,36 @@ impl Db {
                 row,
             )
             .optional()?)
+    }
+    /// Children that ended (exited or terminated), are not archived and not red, whose parent
+    /// row exists, with what the auto-archive decision reads from their log: the time of the
+    /// last `session.exited` and whether a person ever un-archived them. One statement.
+    pub fn archive_candidates(&self) -> Result<Vec<ArchiveCandidate>> {
+        let c = self.rconn();
+        let cols = COLS
+            .split(',')
+            .map(|x| format!("c.{x}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut st = c.prepare_cached(&format!(
+            "SELECT {cols},
+               (SELECT ts FROM session_events WHERE session_id=c.id AND kind='session.exited' ORDER BY id DESC LIMIT 1),
+               EXISTS(SELECT 1 FROM session_events WHERE session_id=c.id AND kind='session.unarchived')
+             FROM sessions c JOIN sessions p ON p.id=c.parent_id
+             WHERE c.archived_at IS NULL AND c.status IN ('exited','terminated') AND c.light<>'red'
+               AND c.location <> '{}'",
+            crate::subs::SUB_HOST_LOCATION
+        ))?;
+        let v = st
+            .query_map([], |r| {
+                Ok(ArchiveCandidate {
+                    row: row(r)?,
+                    exited_at: r.get(18)?,
+                    unarchived: r.get(19)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(v)
     }
     /// Every listing (fleet, archive drawer, subtree, CLI) leaves out the hidden session
     /// that holds subscription events ([`crate::subs::SUB_HOST_LOCATION`]).

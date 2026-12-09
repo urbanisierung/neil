@@ -54,8 +54,14 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 | F4 | Marks peek table cuts titles; BRANCH / PR / WHY KEPT empty. | done · shot 349 (columns with no data are not drawn; the title takes the width) |
 | F5 | `≥ 2d` ages are noise. | done · shots 314, 313 (plain ages in rows, heads, Queue `why here`, peek) |
 | F6 | `repeat::runs` unused, activity folds `× n` itself. | done (activity uses `repeat::runs`) |
+| F7 | Sessions lens at 1920: the title ("Document the billing expor") is cut because the count words take its width. | done · shot 314 (title row cells short when the title would get under 230 px: `× 18` and a mark with its number, words in the heads and the hover text; `+n in Needs you` goes in a narrow column; a long title ends with `…`; spec §9.3 Rows, §21.1 item 6) |
 
 ## Phase 14 review (shots 327, 342)
 - B11. Confirm box (approve, run-locally) overlays the pane text at top-left; place it so it covers no evidence, or dim what it covers.
 - B12. Confirm footer shows only `Ctrl+Enter accept`; add `Esc cancel` so the way out is visible.
 - B13. Neil "resume" item opens the Sessions lens (no resume screen in stage); `.` list doesn't say muted/snoozed for non-session items.
+
+## Phase 15 review (shots 314, 344, 345, 352, 353)
+- B14. 352 setup list: no hint that `1`–`7` or a click opens a page; 352/353 use only the left 740 px.
+- B15. Plain session rows still hard-clip (only title rows ellipsize); I7 fuzz not run with the cancel window on; 343 workflow output short in demo.
+- B16. Lens title rows (314 @1920): moving/quiet cells dropped and total shown as "× 18" though the row has room; drop cells by the title's real width, not a fixed 230 px minimum. Re-check 315/348/349 title rows.

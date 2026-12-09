@@ -322,6 +322,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .modal.confirm { width: 440px; display: flex; flex-direction: column; gap: var(--cv-s3); padding: var(--cv-s5); }
 .confirm-body { color: var(--cv-fg-dim); white-space: pre-line; }
 /* command palette: anchored near the top like a launcher */
+.overlay.setup-inline { position: static; flex: 1; min-height: 0; overflow: hidden; background: var(--cv-bg); }
+.stage-setup { display: flex; flex-direction: column; gap: var(--cv-s2); margin-top: var(--cv-s3); }
 .overlay-top { align-items: flex-start; padding-top: 96px; }
 .palette { width: 620px; max-width: 92%; display: flex; flex-direction: column; background: var(--cv-bg-raised); border: 1px solid var(--cv-border-strong); border-radius: 10px; overflow: hidden; }
 .palette-input { display: flex; flex-direction: row; align-items: center; gap: var(--cv-s2); height: 44px; flex: none; padding: 0 var(--cv-s4); border-bottom: 1px solid var(--cv-border); font-size: 14px; }
@@ -957,7 +959,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-tabs { height: 28px; flex: none; display: flex; flex-direction: row; align-items: center; gap: 14px; padding: 0 14px; border-bottom: 1px solid var(--cv-bd); font-size: 12px; white-space: nowrap; overflow: hidden; }
 .stage-tab.on { font-weight: 600; border-bottom: 2px solid var(--cv-acc); }
 .stage-ended { flex: none; padding: 6px 14px; font-size: 12px; background: var(--cv-st-warnbg); border-bottom: 1px solid var(--cv-warnbd); }
-.stage-tl { font-size: 12px; color: var(--cv-term-fg); white-space: pre; overflow: hidden; }
+.stage-tl { font-size: 12px; line-height: 16px; color: var(--cv-term-fg); white-space: pre; overflow: hidden; }
 .stage-tr { display: flex; flex-direction: row; align-items: center; gap: 10px; height: 24px; border-top: 1px solid var(--cv-bd); font-size: 12px; flex: none; white-space: nowrap; overflow: hidden; }
 .stage-tr.aside { height: auto; min-height: 24px; flex-wrap: wrap; padding: 3px 0; column-gap: 10px; }
 .stage-aside-t { flex: none; font-weight: 600; }
@@ -991,6 +993,14 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-mcol.two { width: 400px; flex: none; }
 .stage-blk.w { gap: 2px; padding-bottom: 4px; }
 .stage-blk.w .stage-tr, .stage-blk.w .stage-kv { box-sizing: border-box; }
+.stage-main.tall > .stage-term { flex: 0 1 auto; }
+.stage-wide { width: 400px; flex: none; box-sizing: border-box; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; border-left: 1px solid var(--cv-bd); min-height: 0; overflow: hidden; }
+.stage-fr { display: flex; flex-direction: row; align-items: center; gap: 6px; height: 24px; flex: none; border-top: 1px solid var(--cv-bd); font-size: 12px; white-space: nowrap; overflow: hidden; }
+.stage-fr.head { border-top: none; height: 20px; }
+.stage-frn { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
+.stage-fc { width: 44px; flex: none; text-align: right; }
+.stage-fc.zero { color: var(--cv-faint); }
+.stage-fc.hot { font-weight: 600; }
 .stage-blk.fill { flex: 1; min-height: 0; overflow: hidden; }
 .stage-bh { display: flex; flex-direction: row; align-items: center; gap: 8px; height: 22px; flex: none; white-space: nowrap; overflow: hidden; }
 .stage-cap.red { color: var(--cv-redfg); }
@@ -1005,6 +1015,10 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-foot { display: flex; flex-direction: row; align-items: center; gap: 8px; height: 22px; flex: none; font-size: 11px; color: var(--cv-faint); white-space: nowrap; }
 .stage-foot .stage-key { font-size: 11px; color: var(--cv-faint); }
 .stage-tr.tall { height: 30px; }
+/* safe mode on the stage (stage-spec §17): every problem in full, rows as high as their text */
+.stage-safe { display: flex; flex-direction: column; gap: 10px; max-width: 760px; }
+.stage-safe .stage-tr { height: auto; align-items: flex-start; padding: 8px 0; white-space: normal; overflow: visible; }
+.stage-safe .stage-tr > div { min-width: 0; flex: 1; }
 .stage-tr.first, .stage-kv.first, .stage-un.first { border-top: none; }
 .stage-res { width: 50px; flex: none; font-size: 11px; color: var(--cv-dim); }
 .stage-res.ok { color: var(--cv-okfg); }
@@ -1119,8 +1133,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .lcb.on { background: var(--cv-acc); border-color: var(--cv-acc); }
 .lud { display: block; flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--cv-acc); }
 .lend { flex: none; width: 72px; white-space: pre; text-align: right; font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-dim); }
+.lx.s { width: 44px; }
 .lx { flex: none; width: 64px; text-align: right; white-space: nowrap; font-size: var(--cv-fs-xs); color: var(--cv-dim); }
-.lsl { display: flex; flex-direction: row; align-items: center; flex: none; width: 58px; gap: 3px; white-space: nowrap; font-size: var(--cv-fs-xs); color: var(--cv-dim); }
+.lsl { display: flex; flex-direction: row; align-items: center; flex: none; width: 70px; gap: 3px; white-space: nowrap; font-size: var(--cv-fs-xs); color: var(--cv-dim); }
 .labove { flex: none; width: 88px; white-space: nowrap; font-size: var(--cv-fs-xs); color: var(--cv-faint); }
 .lpar { display: flex; flex-direction: row; align-items: center; flex: none; gap: 3px; font-size: var(--cv-fs-xs); color: var(--cv-faint); }
 .lbr { flex: none; width: 190px; overflow: hidden; font-family: var(--cv-mono); font-size: var(--cv-fs-xs); color: var(--cv-faint); }

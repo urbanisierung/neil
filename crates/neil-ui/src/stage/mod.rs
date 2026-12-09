@@ -76,6 +76,7 @@ pub mod keys;
 pub mod lens;
 pub mod line;
 pub mod menu;
+pub mod named_lens;
 pub mod old_keys;
 /// Workflow runs, config changes by Claude and Neil items as queue items (PLAN 14.4).
 pub mod other_items;
@@ -95,6 +96,9 @@ pub mod queue;
 pub mod reach;
 pub mod recover;
 pub mod repeat;
+pub mod safe_pane;
+/// The cancel window `ui.send_delay_s` (PLAN task 15.3; §11).
+pub mod send_delay;
 /// The strip of a session pane in Focus (PLAN phase 12; §8.2): what it names, the hold on
 /// its chords after a rename.
 pub mod strip;
@@ -109,6 +113,8 @@ pub mod watch_pane;
 /// What a watched session said, from what Neil has stored (PLAN task 8.2; §7): last
 /// message, away-card question, recap with its time, failure reason. Stage only (I10).
 pub mod watched;
+pub mod wf_lens;
+pub mod wide;
 
 use crate::termkeys::{StageRoute, stage_route};
 use crate::{Cmd, KeyChord, Mode, ReduceCtx, UiState, lineedit::LineEdit, shells::TermTab};
@@ -158,6 +164,10 @@ pub enum LensId {
     Ledger,
     Diary,
     Settings,
+    /// By name only, no chord (§9.5, task 15.2).
+    Artifacts,
+    /// By name only, no chord (§9.5, task 15.2).
+    Notices,
 }
 
 /// What a pane shows (§2).
@@ -217,7 +227,11 @@ impl LensId {
             LensId::Ledger => Some(ViewId::Ledger),
             LensId::Diary => Some(ViewId::Diary),
             LensId::Settings => Some(ViewId::Settings),
-            LensId::Queue | LensId::Sessions | LensId::Workflows => None,
+            LensId::Queue
+            | LensId::Sessions
+            | LensId::Workflows
+            | LensId::Artifacts
+            | LensId::Notices => None,
         }
     }
 
@@ -232,6 +246,8 @@ impl LensId {
             (&act::LENS_LEDGER, LensId::Ledger),
             (&act::LENS_DIARY, LensId::Diary),
             (&act::SETTINGS, LensId::Settings),
+            (&act::ARTIFACTS, LensId::Artifacts),
+            (&act::NOTICES, LensId::Notices),
         ]
         .into_iter()
         .find_map(|(l, id)| (l == a).then_some(id))
@@ -516,6 +532,9 @@ pub enum Notice {
     /// An old chord that is free in Stage did its new act (§9.7, task 9.4): the old chord
     /// as written, and the new key in words.
     OldKey { old: String, new: &'static str },
+    /// The Settings lens was left with an unsaved draft (§9.5): `chord` is the registry's
+    /// key that goes back to it.
+    DraftKept { chord: String },
 }
 
 impl Notice {
@@ -570,6 +589,7 @@ impl Notice {
                 )
             }
             Notice::OldKey { old, new } => format!("`{old}` is now {new}."),
+            Notice::DraftKept { chord } => format!("Draft kept. `{chord}` goes back to it."),
         }
     }
 }
@@ -646,7 +666,9 @@ impl Notice {
                 cap: Some(("Ctrl+Z", "put back")),
                 ..part("opened", "on claude.ai · set aside 10 min".into())
             },
-            Notice::NotAttached { .. } | Notice::OldKey { .. } => part("", self.text(time)),
+            Notice::NotAttached { .. } | Notice::OldKey { .. } | Notice::DraftKept { .. } => {
+                part("", self.text(time))
+            }
         }
     }
 }
@@ -686,6 +708,12 @@ pub struct StageVm {
     pub sent: BTreeMap<ItemKey, Sent>,
     /// `ui.advance`, stored in the prefs ([`crate::prefs::Prefs::stage_advance`]).
     pub advance: Advance,
+    /// `ui.send_delay_s` (§11), stored in the prefs
+    /// ([`crate::prefs::Prefs::stage_send_delay_s`]): the cancel window in seconds, at
+    /// most [`send_delay::MAX_DELAY_S`]. `0`: off, `Enter` sends at once.
+    pub send_delay_s: u8,
+    /// The answer that waits in the cancel window ([`send_delay`]); one at most.
+    pub pending_send: Option<send_delay::Pending>,
     /// A layer that has the keyboard: while it is open nothing answers (I1).
     pub layer: Option<Layer>,
     /// Neil's own act opened a page (F2): the next focus gain counts as a non-text event.
@@ -885,7 +913,10 @@ impl HoldTimer {
 /// Nothing here blocks, sleeps or reads a wall clock. The queue is `UiState::stage.queue`
 /// as the board read wrote it ([`queue::refresh`]); the reducer never rebuilds it.
 pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<Cmd> {
+    let in_settings = hub_lens::in_settings(st);
     let mut out = event_inner(st, ev, ctx, now_ms);
+    // §9.5: the Settings lens was left with a draft: the notice names the way back.
+    hub_lens::note_draft_kept(st, in_settings);
     // The word `here` of the Queue lens filter set or cleared the stage filter (§3): the app
     // reads the board and ranks again, as for the menu path.
     if std::mem::take(&mut st.stage.here_dirty) && !out.iter().any(|c| matches!(c, Cmd::Refresh)) {
@@ -935,6 +966,8 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
     }
     commit::attach_settle(st);
     answer::forget_left(st, ctx);
+    // §11: a cancel window whose item the app lost is over before the event is read.
+    send_delay::settle(st, ctx);
     recover::still_handled(st, ctx);
     strip::sync(st, now_ms);
     // §12.3: `Enter` in the `.` list acts only directly after `Up`, `Down` or a click on a
@@ -1020,9 +1053,13 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
             vec![]
         }
         Input::Chip(chord) => click_chip(st, chord, ctx, now_ms),
-        // A focus loss changes nothing (F1). The clock ended a hold above.
-        Input::FocusLoss | Input::Tick => vec![],
+        // A focus loss changes nothing (F1).
+        Input::FocusLoss => vec![],
+        // The clock ended a hold above. §11: an answer whose cancel window is over leaves.
+        Input::Tick => send_delay::tick(st, ctx, now_ms),
     });
+    // §11: what the event opened or moved may have ended the cancel window.
+    send_delay::settle(st, ctx);
     // The `.` list opens with no row chosen: a list that closed keeps none.
     let vm = &mut st.stage_vm;
     if !matches!(vm.layer, Some(Layer::DotList | Layer::Profile))
@@ -1252,12 +1289,14 @@ pub(crate) fn ask_grid(st: &mut UiState, id: &SessionId) {
 }
 
 /// The next time of the reducer's clock (ms) at which the clock alone changes the stage:
-/// the end of a hold (§11, the strip's too) or an opened item that comes back (§7.4). The app sleeps once
+/// the end of a hold (§11, the strip's too), an opened item that comes back (§7.4) or the
+/// end of the cancel window (§11, [`send_delay`]). The app sleeps once
 /// until then and sends one [`Input::Tick`] ([`HoldTimer`]); nothing polls.
 pub fn next_clock(st: &UiState) -> Option<i64> {
     let back = handoff::next_return(st).map(|t| t.saturating_mul(1000));
     let strip = st.stage_vm.strip.held_until;
-    [st.stage_vm.hold_until, strip, back]
+    let send = st.stage_vm.pending_send.as_ref().map(|p| p.due_ms);
+    [st.stage_vm.hold_until, strip, back, send]
         .into_iter()
         .flatten()
         .min()
@@ -1320,6 +1359,12 @@ fn pane_scope(st: &UiState, p: &Pane, ctx: &ReduceCtx) -> Scope {
 /// cannot be read fails to the kind with fewer keys. An ask an answer was sent to, and an
 /// away card whose page was opened, is a session without answer keys until it leaves (T3).
 fn object_kind(st: &UiState, o: &ObjectRef, ctx: &ReduceCtx) -> ObjectKind {
+    // §11, T3: inside the cancel window the answer keys are off.
+    if let ObjectRef::Session(id) = o
+        && let Some(kind) = send_delay::kind_of(st, id, ctx)
+    {
+        return kind;
+    }
     let kind = live_kind(st, o, ctx);
     let sent = |id: &SessionId| st.stage_vm.sent.contains_key(&answer::ask_key(id));
     match (kind, o) {
@@ -1552,6 +1597,11 @@ fn act_on(
     k: &Press,
     ctx: &ReduceCtx,
 ) -> Vec<Cmd> {
+    // §11: inside the cancel window `Esc` cancels and `Enter` sends now.
+    let first_key = (st.stage_vm.pane()).is_some_and(|p| p.input.prev != PrevEvent::Text);
+    if let Some(out) = send_delay::key(st, action, first_key, ctx) {
+        return out;
+    }
     if *action == act::NEXT_ITEM {
         // §6.5 rule 3: `Down` on a handled item goes back to the queue; it skips nothing.
         if st.stage_vm.pane().is_none_or(|p| p.handled.is_none()) {
@@ -1617,7 +1667,7 @@ fn esc(st: &mut UiState, ctx: &ReduceCtx) {
         return;
     }
     // §9.5: a hub view in a lens peels its own layer (a picker, a prompt) first.
-    if hub_lens::peel(st, ctx) {
+    if hub_lens::peel(st, ctx) || wf_lens::peel(st) || named_lens::peel(st) {
         return;
     }
     // §9.4: `Esc` in a lens with marks clears the marks.
@@ -1863,6 +1913,9 @@ mod notice_tests {
             Notice::OldKey {
                 old: "Ctrl+K".into(),
                 new: "the menu",
+            },
+            Notice::DraftKept {
+                chord: "Ctrl+,".into(),
             },
         ];
         for n in all {

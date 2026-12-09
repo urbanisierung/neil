@@ -1437,6 +1437,47 @@
       "pattern": "^[A-Za-z0-9._][A-Za-z0-9._-]*/[A-Za-z0-9._][A-Za-z0-9._-]*$",
       "type": "string"
     },
+    "RetentionCfg": {
+      "additionalProperties": false,
+      "description": "How much history Neil keeps (`[retention]`). Live sessions and asks are never cut.",
+      "properties": {
+        "archived_events_keep": {
+          "default": 200,
+          "description": "Newest events kept per archived session; older terminal noise goes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`200`",
+          "x-neil-tier": "advanced"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Turn on the history cleanup below; off by default, nothing is deleted unless set.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "learnings_max": {
+          "default": 2000,
+          "description": "Decided learnings kept; the oldest go first (undecided stay).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`2000`",
+          "x-neil-tier": "advanced"
+        },
+        "summaries_max": {
+          "default": 5000,
+          "description": "Machine summaries of archived sessions kept; the oldest go first.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`5000`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
     "ReviewFlow": {
       "additionalProperties": false,
       "properties": {
@@ -3268,6 +3309,16 @@
         "$ref": "#/$defs/Repo"
       },
       "type": "array"
+    },
+    "retention": {
+      "$ref": "#/$defs/RetentionCfg",
+      "default": {
+        "archived_events_keep": 200,
+        "enabled": false,
+        "learnings_max": 2000,
+        "summaries_max": 5000
+      },
+      "description": "How much history is kept (`[retention]`)."
     },
     "shell": {
       "$ref": "#/$defs/ShellCfg",

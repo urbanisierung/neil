@@ -216,7 +216,7 @@ pub struct Row {
     pub quick: bool,
 }
 
-fn session_title(st: &UiState, red: &Redactor, id: Option<&str>) -> String {
+pub(crate) fn session_title(st: &UiState, red: &Redactor, id: Option<&str>) -> String {
     let Some(id) = id else {
         return String::new();
     };
@@ -229,7 +229,7 @@ fn session_title(st: &UiState, red: &Redactor, id: Option<&str>) -> String {
     }
 }
 
-fn row(st: &UiState, red: &Redactor, a: &Artifact, now: i64) -> Row {
+pub(crate) fn row(st: &UiState, red: &Redactor, a: &Artifact, now: i64) -> Row {
     let title = a
         .title
         .as_deref()

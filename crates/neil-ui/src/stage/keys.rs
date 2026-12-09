@@ -488,6 +488,13 @@ pub mod act {
         .needs(Needs::SEND)
         .first_key()
         .way(AnswerPath);
+    // §11 the cancel window (`ui.send_delay_s`): the keys of an ask whose answer waits
+    // for its time ([`super::send_delay`]).
+    pub const SEND_NOW: A = a("send_now", "send now", V::Send, OutsideEffect)
+        .needs(Needs::SEND)
+        .first_key()
+        .way(AnswerPath);
+    pub const CANCEL_SEND: A = a("cancel_send", "cancel", V::Back, Harmless);
     pub const REPLY: A = a("reply", "reply", V::WriteTo, OutsideEffect)
         .needs(Needs::SEND)
         .way(Field);
@@ -778,6 +785,10 @@ const HOSTED_NUMBERED: &[Row] = &[
     b("i", &REPLY),
 ];
 
+/// §11, T3: inside the cancel window the answer keys are off; `Esc` cancels the send and
+/// `Enter` sends it now. Every other key is a key of the hosted session.
+const HOSTED_SENDING: &[Row] = &[b("esc", &CANCEL_SEND), b("enter", &SEND_NOW)];
+
 const HOSTED_SESSION: &[Row] = &[
     b("t", &TERMINAL_VIEW),
     b("alt+enter", &TYPE_IN_IT),
@@ -969,6 +980,8 @@ pub const NOT_STAGE_KEYS: [&str; 12] = [
 pub enum ObjectKind {
     HostedAskYesNo,
     HostedAskNumbered,
+    /// A hosted ask inside the cancel window (§11): the answer waits for its time.
+    HostedSending,
     HostedSession,
     /// A watched ask: the away card.
     WatchedAsk,
@@ -988,9 +1001,10 @@ pub enum ObjectKind {
 }
 
 impl ObjectKind {
-    pub const ALL: [ObjectKind; 13] = [
+    pub const ALL: [ObjectKind; 14] = [
         ObjectKind::HostedAskYesNo,
         ObjectKind::HostedAskNumbered,
+        ObjectKind::HostedSending,
         ObjectKind::HostedSession,
         ObjectKind::WatchedAsk,
         ObjectKind::WatchedSession,
@@ -1008,6 +1022,7 @@ impl ObjectKind {
         match self {
             ObjectKind::HostedAskYesNo => "hosted_ask_yes_no",
             ObjectKind::HostedAskNumbered => "hosted_ask_numbered",
+            ObjectKind::HostedSending => "hosted_sending",
             ObjectKind::HostedSession => "hosted_session",
             ObjectKind::WatchedAsk => "watched_ask",
             ObjectKind::WatchedSession => "watched_session",
@@ -1041,6 +1056,7 @@ impl ObjectKind {
         match self {
             ObjectKind::HostedAskYesNo => &[HOSTED_YES_NO, HOSTED_SESSION],
             ObjectKind::HostedAskNumbered => &[HOSTED_NUMBERED, HOSTED_SESSION],
+            ObjectKind::HostedSending => &[HOSTED_SENDING, HOSTED_SESSION],
             ObjectKind::HostedSession => &[HOSTED_SESSION],
             ObjectKind::WatchedAsk => &[WATCHED_ASK, WATCHED_SESSION],
             ObjectKind::WatchedSession => &[WATCHED_SESSION],

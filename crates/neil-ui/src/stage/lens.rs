@@ -26,8 +26,9 @@
 //!   ([`LensState::room`]). No row says what a session asks: its `what it needs` is a
 //!   reason of the fixed list (I10).
 //! - Pull requests, Feed, Ledger, Diary, Settings: the body and the reducer of the hub view,
-//!   no rows here ([`super::hub_lens`], §9.5). Workflows, Artifacts, Notices: no rows yet
-//!   (phase 15).
+//!   no rows here ([`super::hub_lens`], §9.5). Workflows: the body and the reducer of `views::workflows`,
+//!   no rows here ([`super::wf_lens`], §9.5). Artifacts, Notices (by name): the body and the
+//!   reducer of `views::named` ([`super::named_lens`], §9.5).
 //!
 //! The rows are made once for a change of their inputs (the facts, the queue, the
 //! filter, the sort, a fold, the page) and kept in the state of the lens ([`RowCache`],
@@ -1569,6 +1570,8 @@ pub(super) fn opened(st: &mut UiState, lens: LensId) {
         s.budget_lifted = false;
     }
     super::hub_lens::opened(st, lens);
+    super::wf_lens::opened(st, lens);
+    super::named_lens::opened(st, lens);
 }
 
 /// `Esc` put a lens back on the stage; `from` is the object that was in focus. The
@@ -1628,6 +1631,8 @@ fn filtered(st: &mut UiState, lens: LensId) {
     s.selected = None;
     s.offset = 0;
     super::hub_lens::filtered(st, lens);
+    super::wf_lens::filtered(st, lens);
+    super::named_lens::filtered(st, lens);
     sync(st, lens);
 }
 
@@ -2114,6 +2119,14 @@ pub(super) fn key(
     if let Some(v) = lens.view() {
         return super::hub_lens::key(st, lens, v, action, ctx);
     }
+    // §9.5: the Workflows lens has the body and the reducer of `views::workflows`.
+    if lens == LensId::Workflows {
+        return super::wf_lens::key(st, action);
+    }
+    // §9.5: Artifacts and Notices, by name.
+    if let Some(w) = super::named_lens::which(lens) {
+        return super::named_lens::key(st, w, action);
+    }
     let is = |a: &StageAction| action == a;
     let b = sync(st, lens);
     let row = selected_at(st, lens, &b.rows).map(|i| b.rows[i].clone());
@@ -2387,6 +2400,15 @@ pub struct HeadField {
 /// The dim text of the empty filter field (§9.1).
 pub const FILTER_PLACEHOLDER: &str = "filter: title, repo, branch, state";
 
+/// The placeholder a head draws: the whole text when the field has its 280 px, the word
+/// before the colon (`filter`) in the compact head's field of 160, where it would be cut.
+pub fn placeholder_for(placeholder: &'static str, compact: bool) -> &'static str {
+    match compact {
+        true => placeholder.split(':').next().unwrap_or(placeholder),
+        false => placeholder,
+    }
+}
+
 /// A state count of the head as a button.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CountButton {
@@ -2553,8 +2575,14 @@ pub struct LensRowVm {
     /// title as given. A title row: the title of its newest session without the counter.
     pub title: String,
     /// A title row: `12 sessions`; with a filter `3 of 12 sessions` (words, not a glyph
-    /// and a number: no legend is needed).
+    /// and a number: no legend is needed; in a narrow column [`LensRowVm::x`] is drawn).
     pub times: String,
+    /// A title row, in the short cells ([`TitleCells::short`]): `× 12`, `× 3/12` with a
+    /// filter.
+    pub x: String,
+    /// A title row: its title cut to its room, ending with `…`; empty when it fits
+    /// ([`title_cells`]). [`LensRowVm::title`] stays whole for the labels.
+    pub cut: String,
     /// A parent row: `+2`, its children (drawn `▸ +2`).
     pub children: String,
     /// A title row: a count with its mark for each state present. A group head: the
@@ -2717,15 +2745,55 @@ pub struct TitleCells {
     pub moving: bool,
     pub quiet: bool,
     pub above: bool,
+    /// The total is short: `× 18` for `18 sessions`. The counts keep their words; a count
+    /// that does not fit is dropped (`review`, `moving`, `quiet` above) and stays in the
+    /// screen-reader label ([`row_aria`]).
+    pub short: bool,
 }
 
-/// Set [`LensRowVm::no_cells`] on the title rows of a page.
-pub fn title_cells(columns: &mut [Vec<LensRowVm>]) {
+/// The room a title row leaves its title, in px (§9.3 "Rows"): below it the total goes
+/// short and the counts quiet, moving, review go one by one.
+pub const TITLE_ROW_MIN: u32 = 230;
+/// A title row's fixed parts (px at 100 % zoom; `.lrow`, `.lx`, `.lsl`, `.labove`, `.lend`):
+/// padding, border and chevron; the gap between parts; the cell of `n sessions` and of
+/// `× 18`; a state cell with its word and with its number only; the `+n in Needs you` cell
+/// and the where-and-age cell.
+const TROW_BASE: u32 = 14 + 10 + 3 + 12;
+const TROW_GAP: u32 = 8;
+const TROW_X: [u32; 2] = [64, 44];
+const TROW_STATE: [u32; 2] = [70, 70];
+const TROW_ABOVE: u32 = 88;
+const TROW_END: u32 = 72;
+
+/// The room the title of a title row has in a column `col_w` px wide, with the cells
+/// that `no` leaves out and in the short form or not.
+pub fn title_room(col_w: u32, no: &TitleCells) -> u32 {
+    let k = usize::from(no.short);
+    let states = [!no.review, !no.moving, !no.quiet]
+        .into_iter()
+        .filter(|d| *d);
+    let cells = [TROW_X[k]]
+        .into_iter()
+        .chain(states.map(|_| TROW_STATE[k]))
+        .chain((!no.above).then_some(TROW_ABOVE))
+        .chain([TROW_END])
+        .collect::<Vec<_>>();
+    let fixed = TROW_BASE + cells.iter().sum::<u32>() + TROW_GAP * cells.len() as u32;
+    col_w.saturating_sub(fixed)
+}
+
+/// Set [`LensRowVm::no_cells`] on the title rows of a page of columns `col_w` px wide, and
+/// [`LensRowVm::cut`] on a title that is longer than its room. A column that leaves a
+/// title less than [`TITLE_ROW_MIN`] draws `× n` for the total, then drops the counts
+/// `quiet`, `moving`, `review` in that order until the title has its room. The counts that
+/// stay are words; `+n in Needs you` is never dropped.
+pub fn title_cells(columns: &mut [Vec<LensRowVm>], col_w: u32) {
     let mut no = TitleCells {
         review: true,
         moving: true,
         quiet: true,
         above: true,
+        short: false,
     };
     let titles = |r: &&mut LensRowVm| r.kind == RowKind::Title;
     for r in columns
@@ -2739,10 +2807,35 @@ pub fn title_cells(columns: &mut [Vec<LensRowVm>]) {
         no.quiet &= !has(Mark::Rest);
         no.above &= r.above.is_empty();
     }
+    // The words of the counts stay (`2 review · 3 moving · 13 quiet`); a narrow column
+    // drops cells, never the title: first `n sessions` goes to `× n`, then the lowest
+    // priority count (quiet, moving, review). `+n in Needs you` (asks and stuck) stays.
+    let fits = |no: &TitleCells| title_room(col_w, no) >= TITLE_ROW_MIN;
+    if !fits(&no) {
+        no.short = true;
+        for drop in [Mark::Rest, Mark::Flowing, Mark::Ready] {
+            if fits(&no) {
+                break;
+            }
+            match drop {
+                Mark::Rest => no.quiet = true,
+                Mark::Flowing => no.moving = true,
+                _ => no.review = true,
+            }
+        }
+    }
+    // A title that does not fit ends with `…` (the renderer paints none): the estimate
+    // of the bold face, which is the wider.
+    let room = title_room(col_w, &no) as f32 - 4.0;
     for r in columns.iter_mut().flatten().filter(titles) {
         r.no_cells = no;
+        let cut = view::ellipsize(&r.title, room, TITLE_FONT, true);
+        r.cut = if cut == r.title { String::new() } else { cut };
     }
 }
+
+/// Font size of a row's title (`.lrow`, `--cv-fs-sm`).
+const TITLE_FONT: f32 = 12.0;
 
 /// A chip of the action row: its keys as the registry writes them, and its words.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2904,6 +2997,8 @@ pub fn title(lens: LensId) -> &'static str {
         LensId::Ledger => "Ledger",
         LensId::Diary => "Diary",
         LensId::Settings => "Settings",
+        LensId::Artifacts => "Artifacts",
+        LensId::Notices => "Notices",
     }
 }
 
@@ -3149,11 +3244,17 @@ pub(super) fn above_lines(
         None => usize::MAX,
     };
     let mut lines: Vec<String> = (screen.lines().take(above).map(str::trim))
-        .filter(|l| !l.is_empty())
+        .filter(|l| !is_rule(l))
         .map(|l| l.chars().take(200).collect())
         .collect();
     lines.drain(..lines.len().saturating_sub(keep));
     Some(lines)
+}
+
+/// A line with no letter or digit in it: blank, or the border of a box (`╭───╮`). It is no
+/// "last line" for the foot of a peek, which would show as an empty box (§4.1).
+pub(super) fn is_rule(line: &str) -> bool {
+    !line.chars().any(char::is_alphanumeric)
 }
 
 /// The last terminal line above the open question of a hosted session (§9.1, I10).
@@ -3413,6 +3514,10 @@ impl<'a> RowCx<'a> {
                 true => format!("{} sessions", ids.len()),
                 false => format!("{} of {of} sessions", ids.len()),
             },
+            x: match ids.len() == *of {
+                true => format!("× {}", ids.len()),
+                false => format!("× {}/{of}", ids.len()),
+            },
             states: (STATES.iter().zip(counts))
                 .filter(|s| s.1 > 0)
                 .map(|(s, n)| (s.1, n))
@@ -3654,6 +3759,14 @@ impl LensRowVm {
             false => self.state_word,
         };
         format!("{place:<2} {:>4}", self.age)
+    }
+
+    /// The title as drawn: cut with `…` when it does not fit ([`LensRowVm::cut`]).
+    pub fn drawn_title(&self) -> &str {
+        match self.cut.is_empty() {
+            true => &self.title,
+            false => &self.cut,
+        }
     }
 
     /// The label of the row's check box: `marked` says it is ticked (§9.4).
@@ -3948,6 +4061,10 @@ const ACTS_INNER: f32 = 6.0;
 const ACTS_CAP_PAD: f32 = 6.0 * 2.0 + 2.0;
 const ACTS_CAP_CH: f32 = 11.0 * 0.602;
 const ACTS_FONT: f32 = 12.0;
+/// Measured against the drawn rows (shots 314 and 347: 1163 px drawn, 1165 estimated; 992,
+/// 994): the estimate is within 2 px of the drawing. This much more, once, keeps the
+/// estimate from ever being the smaller.
+const ACTS_SLACK: f32 = 4.0;
 
 /// Width of a chip of the action row: its caps, then its words, by the letter widths of
 /// the footer hints (`view::char_em`; `pane::Chip::px` is the same estimate for a pane).
@@ -3965,7 +4082,7 @@ fn action_px(a: &LensAction) -> f32 {
 /// Width of an action row.
 pub fn actions_px(acts: &[LensAction]) -> f32 {
     let gaps = ACTS_GAP * acts.len().saturating_sub(1) as f32;
-    ACTS_PAD + acts.iter().map(action_px).sum::<f32>() + gaps
+    ACTS_PAD + ACTS_SLACK + acts.iter().map(action_px).sum::<f32>() + gaps
 }
 
 /// Fit an action row into `width_px` (§4.3, §9.3; as `pane::fit_row`). `own`: the chips of
@@ -4077,7 +4194,7 @@ pub fn lens_vm_with(
             .collect()
         })
         .collect();
-    title_cells(&mut columns);
+    title_cells(&mut columns, p.col_w);
     let in_focus = lens_in_focus(st) == Some(lens);
     let selected_id = selected.and_then(|i| b.rows[i].id());
     // The side peek, or the foot of a list in one column with no room for it (§9.3

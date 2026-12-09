@@ -573,6 +573,10 @@ pub struct Queue {
     pub watched: usize,
     /// The only item was skipped: it is back at once ("skipped once · nothing else waits").
     pub only_skipped: bool,
+    /// The sessions the filters keep, counted by repository with the same count function
+    /// ([`Counts`], §3.1): the fleet table of the wide Triage (§6.4). Most asks and stuck
+    /// first, then by name; a session with no repository is under the empty name.
+    pub fleet: Vec<(String, Counts)>,
 }
 
 /// The queue part of `UiState`: Neil's own state of the queue, and the queue.
@@ -770,6 +774,7 @@ struct Tally {
     hidden_profile_since: Option<i64>,
     hidden_here: usize,
     by_profile: BTreeMap<String, usize>,
+    by_repo: BTreeMap<String, Counts>,
 }
 
 impl Tally {
@@ -777,6 +782,16 @@ impl Tally {
     fn hide_profile(&mut self, since: i64) {
         self.hidden_profile += 1;
         self.hidden_profile_since = Some(self.hidden_profile_since.map_or(since, |t| t.min(since)));
+    }
+
+    /// A shown session of `repo`: one allocation per repository, not per session.
+    fn repo(&mut self, repo: &str, class: Class, here: bool) {
+        if let Some(c) = self.by_repo.get_mut(repo) {
+            return c.session(class, here);
+        }
+        let mut c = Counts::default();
+        c.session(class, here);
+        self.by_repo.insert(repo.to_string(), c);
     }
 
     fn queued(&mut self, profile: &str) {
@@ -824,6 +839,7 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
             continue;
         }
         shown.session(class, here);
+        tally.repo(v.facts.repo.as_deref().unwrap_or_default(), class, here);
         let (kind, derived) = match class {
             Class::Ask => (ItemKind::Ask, false),
             Class::Stuck { derived } => (ItemKind::Stuck, derived),
@@ -904,6 +920,19 @@ fn order(items: &mut [QueueItem], now: i64) {
     });
 }
 
+/// Repositories with their counts: most that needs the person first (asks + stuck), then
+/// the larger fleet, then by name.
+fn fleet_of(by_repo: BTreeMap<String, Counts>) -> Vec<(String, Counts)> {
+    let mut v: Vec<(String, Counts)> = by_repo.into_iter().collect();
+    v.sort_by(|a, b| {
+        let need = |c: &Counts| c.asks + c.stuck;
+        (need(&b.1).cmp(&need(&a.1)))
+            .then(b.1.sessions.cmp(&a.1.sessions))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    v
+}
+
 /// The one count function (§3.1, I16): everything that prints a count reads this, over
 /// what the filters of `input` keep.
 pub fn counts(input: &QueueInput) -> Counts {
@@ -921,6 +950,7 @@ pub fn build(input: &QueueInput) -> Queue {
         hidden_profile_since: tally.hidden_profile_since,
         hidden_here: tally.hidden_here,
         by_profile: tally.by_profile.into_iter().collect(),
+        fleet: fleet_of(tally.by_repo),
         watched: tally.watched,
         items,
         counts,

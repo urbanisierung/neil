@@ -1331,14 +1331,19 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
                 .collect()
         };
         work.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
-        for (repo, branch, group, owned) in work {
-            self.process_branch(&repo, &branch, &group, owned, now, &mut out);
-        }
+        // Database work: off the async worker (plan 5.7).
+        crate::source::off_worker(|| {
+            for (repo, branch, group, owned) in work {
+                self.process_branch(&repo, &branch, &group, owned, now, &mut out);
+            }
+            if self.status_ref {
+                self.apply_statuses(now, &mut out);
+            }
+        });
         if self.status_ref {
-            self.apply_statuses(now, &mut out);
             self.sweep_statuses(now).await;
         }
-        self.cleanup(now);
+        crate::source::off_worker(|| self.cleanup(now));
         self.st().backoff = None;
         Ok(out)
     }

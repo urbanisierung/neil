@@ -475,7 +475,7 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                 super::stage_other::OtherBody { vm: o, compact: vm.compact, right_px: vm.right_px }
             } else {
             div { class: "stage-pbody",
-                div { class: "stage-main",
+                div { class: if vm.compact || vm.short { "stage-main" } else { "stage-main tall" },
                     if main2.is_empty() {
                         {column(&main, onchip)}
                     } else {
@@ -485,6 +485,7 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
                         }
                     }
                 }
+                if let Some(w) = vm.wide.as_ref() { super::stage_wide::WideColumn { w: w.clone() } }
                 if !right.is_empty() {
                     div {
                         class: if watch { "stage-side w watch" } else if h.cloud { "stage-side w" } else { "stage-side" },

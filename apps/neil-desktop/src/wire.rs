@@ -56,6 +56,17 @@ pub struct Wire {
     pub runner: Arc<Runner<ProcessExec>>,
     #[allow(dead_code)]
     pub gh: GhClient<ProcessExec>,
+    /// Views of archived rows, kept while nothing they are built from changed (plan 5.3).
+    archived_cache: std::sync::Mutex<ArchivedViews>,
+}
+
+/// Archived rows change rarely and rank nowhere, so their view is rebuilt only when the
+/// fingerprint of its inputs (row, overlay, name, prs, unread, change/seen times, rules)
+/// moves. Adopted (discovered) rows read the status layer and are never cached.
+#[derive(Default)]
+struct ArchivedViews {
+    map: std::collections::HashMap<neil_core::SessionId, (u64, SessionView)>,
+    hits: usize,
 }
 
 pub fn data_dir(cfg: &Config) -> PathBuf {
@@ -718,6 +729,7 @@ fn wire_from(
         gate,
         runner,
         notifier,
+        archived_cache: Default::default(),
     })
 }
 
@@ -800,76 +812,159 @@ impl Wire {
         // Round 3 rail: newest change and "seen" time per session (one read each).
         let changed = self.db.last_change_all().unwrap_or_default();
         let seen = self.db.last_seen_all().unwrap_or_default();
-        rows.iter()
+        let mut cache = self
+            .archived_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let rules_key = Arc::as_ptr(&rules) as usize;
+        let out: Vec<SessionView> = rows
+            .iter()
             .map(|r| {
-                let facts = self.facts_with(r, now, unread.get(&r.id).copied().unwrap_or(0));
-                let (branch, subagents, status_child, from_api) =
-                    self.status_bits(r, &csid_of, &status, &found);
-                let o = overlays
-                    .remove(&r.id)
-                    .unwrap_or_else(|| neil_storage::OverlayRow {
-                        session_id: r.id.clone(),
-                        pinned: false,
-                        muted: false,
-                        note: None,
-                        snooze_until: None,
-                    });
-                let prs = all_prs
-                    .remove(&r.id)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| PrView {
-                        light: rules
-                            .flows
-                            .evaluate("pr", &p.snapshot)
-                            .map(|f| f.light)
-                            .unwrap_or(Light::Unknown),
-                        repo: p.repo,
-                        number: p.number,
-                        stage: p.stage,
-                    })
-                    .collect();
-                SessionView {
-                    attention: rules.attention(&facts).unwrap_or_default(),
-                    facts,
-                    parent: r.parent_id.clone(),
-                    title: if let Some(n) = names.get(r.id.as_str()) {
-                        n.clone()
-                    } else if branch.is_some() || r.state.starts_with("cloud_") {
-                        r.title.replace("claude/", "")
-                    } else {
-                        r.title.clone()
-                    },
-                    overlay: Overlay {
-                        pinned: o.pinned,
-                        muted: o.muted,
-                        note: o.note,
-                        snooze_until: o.snooze_until,
-                    },
-                    prs,
-                    archived: r.archived_at.is_some(),
-                    profile: r.profile.clone(),
-                    // Only a well-formed id is passed on; links are built from it later.
-                    cloud_session_id: r
-                        .cloud_session_id
-                        .clone()
-                        .filter(|c| neil_core::claude_ai::valid_session_id(c)),
-                    // An unreadable column reads as the default (cloud), like a legacy row.
-                    location: r.location.parse().unwrap_or_default(),
-                    work_dir: r.work_dir.clone(),
-                    // Unreadable reads as claude (every row before the column existed).
-                    agent: r.agent.parse().unwrap_or_default(),
-                    // DISCOVERED means "guessed from GitHub"; a row the claude login listed is a
-                    // plain cloud row (CLOUD badge).
-                    discovered: neil_core::cloud_discovery::is_adopted(&r.prompt_sha) && !from_api,
-                    branch,
-                    subagents,
-                    status_child,
-                    last_change: changed.get(&r.id).copied().unwrap_or(r.updated_at),
-                    last_seen: seen.get(&r.id).copied(),
+                let fp = (r.archived_at.is_some()
+                    && !neil_core::cloud_discovery::is_adopted(&r.prompt_sha))
+                .then(|| {
+                    archived_fingerprint(
+                        r,
+                        rules_key,
+                        overlays.get(&r.id),
+                        names.get(r.id.as_str()),
+                        all_prs.get(&r.id),
+                        (
+                            unread.get(&r.id).copied(),
+                            changed.get(&r.id).copied(),
+                            seen.get(&r.id).copied(),
+                        ),
+                    )
+                });
+                if let Some(fp) = fp
+                    && let Some((f, v)) = cache.map.get(&r.id)
+                    && *f == fp
+                {
+                    let mut v = v.clone();
+                    v.facts.age_secs = now.saturating_sub(r.created_at).max(0) as u64;
+                    cache.hits += 1;
+                    return v;
                 }
+                let view = self.build_view(
+                    r,
+                    now,
+                    &rules,
+                    &csid_of,
+                    &status,
+                    &found,
+                    &unread,
+                    &names,
+                    &changed,
+                    &seen,
+                    &mut overlays,
+                    &mut all_prs,
+                );
+                if let Some(fp) = fp {
+                    cache.map.insert(r.id.clone(), (fp, view.clone()));
+                }
+                view
             })
-            .collect()
+            .collect();
+        let archived_now: std::collections::HashSet<&neil_core::SessionId> = rows
+            .iter()
+            .filter(|r| r.archived_at.is_some())
+            .map(|r| &r.id)
+            .collect();
+        cache.map.retain(|id, _| archived_now.contains(id));
+        out
+    }
+
+    /// Times the archived-view cache served a row (tests, bench).
+    #[cfg(test)]
+    pub fn archived_cache_hits(&self) -> usize {
+        self.archived_cache.lock().unwrap().hits
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_view(
+        &self,
+        r: &SessionRow,
+        now: i64,
+        rules: &Rules,
+        csid_of: &std::collections::HashMap<&neil_core::SessionId, Option<&str>>,
+        status: &std::collections::HashMap<neil_core::SessionId, serde_json::Value>,
+        found: &std::collections::HashMap<neil_core::SessionId, serde_json::Value>,
+        unread: &std::collections::HashMap<neil_core::SessionId, u32>,
+        names: &std::collections::HashMap<String, String>,
+        changed: &std::collections::HashMap<neil_core::SessionId, i64>,
+        seen: &std::collections::HashMap<neil_core::SessionId, i64>,
+        overlays: &mut std::collections::HashMap<neil_core::SessionId, neil_storage::OverlayRow>,
+        all_prs: &mut std::collections::HashMap<
+            neil_core::SessionId,
+            Vec<neil_storage::PrTrackerRow>,
+        >,
+    ) -> SessionView {
+        let facts = self.facts_with(r, now, unread.get(&r.id).copied().unwrap_or(0));
+        let (branch, subagents, status_child, from_api) =
+            self.status_bits(r, csid_of, status, found);
+        let o = overlays
+            .remove(&r.id)
+            .unwrap_or_else(|| neil_storage::OverlayRow {
+                session_id: r.id.clone(),
+                pinned: false,
+                muted: false,
+                note: None,
+                snooze_until: None,
+            });
+        let prs = all_prs
+            .remove(&r.id)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| PrView {
+                light: rules
+                    .flows
+                    .evaluate("pr", &p.snapshot)
+                    .map(|f| f.light)
+                    .unwrap_or(Light::Unknown),
+                repo: p.repo,
+                number: p.number,
+                stage: p.stage,
+            })
+            .collect();
+        SessionView {
+            attention: rules.attention(&facts).unwrap_or_default(),
+            facts,
+            parent: r.parent_id.clone(),
+            title: if let Some(n) = names.get(r.id.as_str()) {
+                n.clone()
+            } else if branch.is_some() || r.state.starts_with("cloud_") {
+                r.title.replace("claude/", "")
+            } else {
+                r.title.clone()
+            },
+            overlay: Overlay {
+                pinned: o.pinned,
+                muted: o.muted,
+                note: o.note,
+                snooze_until: o.snooze_until,
+            },
+            prs,
+            archived: r.archived_at.is_some(),
+            profile: r.profile.clone(),
+            // Only a well-formed id is passed on; links are built from it later.
+            cloud_session_id: r
+                .cloud_session_id
+                .clone()
+                .filter(|c| neil_core::claude_ai::valid_session_id(c)),
+            // An unreadable column reads as the default (cloud), like a legacy row.
+            location: r.location.parse().unwrap_or_default(),
+            work_dir: r.work_dir.clone(),
+            // Unreadable reads as claude (every row before the column existed).
+            agent: r.agent.parse().unwrap_or_default(),
+            // DISCOVERED means "guessed from GitHub"; a row the claude login listed is a
+            // plain cloud row (CLOUD badge).
+            discovered: neil_core::cloud_discovery::is_adopted(&r.prompt_sha) && !from_api,
+            branch,
+            subagents,
+            status_child,
+            last_change: changed.get(&r.id).copied().unwrap_or(r.updated_at),
+            last_seen: seen.get(&r.id).copied(),
+        }
     }
 
     /// Branch (discovery event), subagents (own newest status) and whether the parent's
@@ -1070,6 +1165,43 @@ impl Wire {
             user_groups: &groups,
         })
     }
+}
+
+/// Hash of everything an archived row's view is built from, except age (patched on a hit).
+fn archived_fingerprint(
+    r: &SessionRow,
+    rules_key: usize,
+    overlay: Option<&neil_storage::OverlayRow>,
+    name: Option<&String>,
+    prs: Option<&Vec<neil_storage::PrTrackerRow>>,
+    times: (Option<u32>, Option<i64>, Option<i64>),
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    rules_key.hash(&mut h);
+    (
+        (&r.id, &r.parent_id, &r.repo, &r.title, r.status.as_str()),
+        (&r.state, r.light.as_str(), &r.cloud_session_id),
+        (r.created_at, r.updated_at, r.archived_at, &r.profile),
+        (&r.location, &r.work_dir, &r.agent),
+    )
+        .hash(&mut h);
+    if let Some(o) = overlay {
+        (o.pinned, o.muted, &o.note, o.snooze_until).hash(&mut h);
+    }
+    name.hash(&mut h);
+    for p in prs.into_iter().flatten() {
+        (
+            &p.repo,
+            p.number,
+            &p.stage,
+            p.updated_at,
+            p.snapshot.to_string(),
+        )
+            .hash(&mut h);
+    }
+    times.hash(&mut h);
+    h.finish()
 }
 
 /// The stored user groups as the board's I/O-free mirror (one query per table).
@@ -1614,3 +1746,7 @@ pub fn subagents_of(d: &serde_json::Value) -> Vec<neil_board::SubagentView> {
         })
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+#[path = "board_read_bench.rs"]
+mod board_read_bench;

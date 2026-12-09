@@ -284,6 +284,8 @@ fn outcome(st: &UiState) -> Left {
     match p.input.note {
         Some(answer::CardNote::NotSent) => return not_sent(REASON_CHANGED),
         Some(answer::CardNote::AnsweredElsewhere) => return not_sent(REASON_ELSEWHERE),
+        // The person ended the cancel window (§11): nothing was sent, nothing to say.
+        Some(answer::CardNote::Cancelled) => return Left::Nothing,
         // A pull request's refusals are no answer to an ask.
         Some(answer::CardNote::ApproveRefused | answer::CardNote::AutoMergeRefused) | None => {}
     }

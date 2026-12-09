@@ -199,11 +199,20 @@ fn shown_session(st: &UiState) -> Option<SessionId> {
 enum Do {
     Act(Action),
     Stage(StageIn),
+    /// The stage clock's tick, at this time of the reducer's clock ([`arm_hold`]).
+    StageTick(i64),
 }
 
-/// The one hold timer of the stage layout: what is armed, and the task that sleeps.
-type HoldSlot =
-    std::rc::Rc<std::cell::RefCell<(crate::stage::HoldTimer, Option<dioxus::core::Task>)>>;
+/// The one timer of the stage layout: what is armed, the task that sleeps, and the
+/// command runner of `Main`, which carries out what a tick sends (the answer at the end
+/// of the cancel window, stage-spec §11).
+#[derive(Default)]
+struct HoldState {
+    timer: crate::stage::HoldTimer,
+    task: Option<dioxus::core::Task>,
+    run: Option<Callback<Do>>,
+}
+type HoldSlot = std::rc::Rc<std::cell::RefCell<HoldState>>;
 
 /// The stage reducer's clock: unix milliseconds.
 fn now_ms() -> i64 {
@@ -293,9 +302,12 @@ fn stage_feed(
 }
 
 /// The stage's clock (stage-spec §11, §7.4): the reducer has no timer, so one task sleeps
-/// until `stage::next_clock` (the end of a hold, or an opened item that comes back after
-/// its ten minutes) and sends one `Input::Tick`. It is replaced when the time changes and
-/// cancelled when there is none; nothing polls.
+/// until `stage::next_clock` (the end of a hold, an opened item that comes back after
+/// its ten minutes, or the end of the cancel window `ui.send_delay_s`) and sends one
+/// `Input::Tick`. It is replaced when the time changes and cancelled when there is none;
+/// nothing polls. The sleep is the runtime's timer, off the UI thread; the tick goes
+/// through `Main`'s command runner, so an answer whose cancel window is over is sent
+/// and reported like every other.
 fn arm_hold(
     ui: Signal<UiState>,
     views: Signal<Vec<SessionView>>,
@@ -304,11 +316,11 @@ fn arm_hold(
 ) {
     use crate::stage::Arm;
     let until = crate::stage::next_clock(&ui.peek());
-    let arm = hold.borrow_mut().0.set(until);
+    let arm = hold.borrow_mut().timer.set(until);
     if arm == Arm::Keep {
         return;
     }
-    if let Some(old) = hold.borrow_mut().1.take() {
+    if let Some(old) = hold.borrow_mut().task.take() {
         old.cancel();
     }
     if let Arm::Sleep(t) = arm {
@@ -317,12 +329,20 @@ fn arm_hold(
         let task = spawn(async move {
             tokio::time::sleep(wait).await;
             // The task is done with this: a new hold must not cancel it while it runs.
-            slot.borrow_mut().1 = None;
+            slot.borrow_mut().task = None;
             // The reducer's clock is the wall clock: never before the time slept for.
-            let cmds = stage_feed(ui, views, kick, &slot, StageIn::Tick, now_ms().max(t));
-            debug_assert!(cmds.is_empty(), "a tick has no command but a refresh");
+            let at = now_ms().max(t);
+            let run = slot.borrow().run;
+            match run {
+                Some(run) => run.call(Do::StageTick(at)),
+                // Before `Main` has its runner no key was read: a tick sends nothing.
+                None => {
+                    let cmds = stage_feed(ui, views, kick, &slot, StageIn::Tick, at);
+                    debug_assert!(cmds.is_empty(), "a tick before the first key");
+                }
+            }
         });
-        hold.borrow_mut().1 = Some(task);
+        hold.borrow_mut().task = Some(task);
     }
 }
 
@@ -561,7 +581,9 @@ fn detail_pass(
     let hook = hook?;
     let target_of = |id: &SessionId, d: &SessionDetail| {
         let v = views.iter().find(|v| &v.facts.id == id)?;
-        crate::brief::applies(v, d.live, false)
+        // The stage pane of a hosted cloud session shows Changed too (§6.1): the lists
+        // are read for it as for a brief; the classic layout reads them for a brief only.
+        (crate::brief::applies(v, d.live, false) || st.layout == crate::model::LayoutKind::Stage)
             .then(|| crate::brief::detail_target(v, d))
             .flatten()
             .map(|t| (v.last_change, t))
@@ -932,7 +954,8 @@ fn Main() -> Element {
         super::integrations::initial(&mut st);
         super::cloud_guide::initial(&mut st);
         // The view shown last; first run and safe mode open Settings.
-        st.view = crate::views::start_view(
+        st.view = crate::views::start_view_for(
+            st.layout,
             super::hub().and_then(|x| x.last_view.as_deref()),
             super::setup::status_now().defaults,
             st.safe_mode.is_some(),
@@ -1140,6 +1163,18 @@ fn Main() -> Element {
                     while let Ok(v) = rx.try_recv() {
                         load_view(v, ui);
                     }
+                }
+                // The Workflows lens asked for its data (opened, or `r`).
+                if ui.peek().hub.workflows.want_load {
+                    super::workflows::load(ui);
+                }
+                // The Artifacts lens asked to read again (`r`), or to read a quick look file.
+                if ui.peek().hub.named.want_load {
+                    ui.write().hub.named.want_load = false;
+                    super::artifacts::load(ui);
+                }
+                if ui.peek().hub.named.want_read.is_some() {
+                    super::artifacts::read_wanted(ui);
                 }
                 if ui.peek().profile != art_profile {
                     art_profile = ui.peek().profile.clone();
@@ -2283,6 +2318,7 @@ fn Main() -> Element {
         let cmds = match d {
             // Stage layout: the stage reducer; its commands run like every other.
             Do::Stage(ev) => stage_feed(ui, views, kick, &run_hold, ev, now_ms()),
+            Do::StageTick(at) => stage_feed(ui, views, kick, &run_hold, StageIn::Tick, at),
             Do::Act(a) => {
                 let mut st = ui.write();
                 let ctx = ReduceCtx {
@@ -2881,6 +2917,10 @@ fn Main() -> Element {
             });
         }
     });
+    // The stage clock's tick runs its commands through the same runner (`arm_hold`).
+    if hold.borrow().run.is_none() {
+        hold.borrow_mut().run = Some(run);
+    }
     let dispatch = use_callback(move |a: Action| run.call(Do::Act(a)));
     // Stage layout: keys, the window focus and the pointer go to the stage reducer.
     let stage_in = use_callback(move |e: StageIn| run.call(Do::Stage(e)));
@@ -3229,7 +3269,9 @@ fn Main() -> Element {
                     .map_or((false, false), |s| (s.pending.is_some(), s.has_backup));
                 match c.key.as_str() {
                     _ if ctrl || alt => {}
-                    "f" => dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
+                    "f" | "o" => {
+                        dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config))
+                    }
                     "e" => dispatch.call(Action::OpenConfigFile),
                     "r" => sh.check_config(),
                     "b" if backup => sh.restore_backup(),
@@ -3539,15 +3581,38 @@ fn Main() -> Element {
     let hub_lens = (st.layout == crate::model::LayoutKind::Stage)
         .then(|| crate::stage::hub_lens::view_in_focus(&st))
         .flatten();
-    let screen = hub_lens
-        .or((st.view != ViewId::Sessions).then_some(st.view))
-        .map(|v| {
-            let mut s = crate::views::screen(&st, v, &keymap);
-            if let Some(words) = hub_lens.and_then(|_| crate::stage::hub_lens::layer_words(&st)) {
-                s.error = Some(words);
-            }
-            s
-        });
+    // The Workflows lens has no classic view: its body is the same screen of the same
+    // component (`views::workflows`, stage-spec §9.5).
+    let wf_lens =
+        (st.layout == crate::model::LayoutKind::Stage) && crate::stage::wf_lens::in_focus(&st);
+    // Artifacts and Notices, by name: the same screen of the same component (§9.5).
+    let named_lens = (st.layout == crate::model::LayoutKind::Stage)
+        .then(|| crate::stage::named_lens::in_focus(&st))
+        .flatten();
+    let screen = if let Some(w) = named_lens {
+        let mut s = crate::views::named::screen(&st, w, &keymap);
+        if let Some(words) = crate::stage::hub_lens::layer_words(&st) {
+            s.error = Some(words);
+        }
+        Some(s)
+    } else if wf_lens {
+        let mut s = crate::views::workflows::screen(&st, &keymap);
+        if let Some(words) = crate::stage::hub_lens::layer_words(&st) {
+            s.error = Some(words);
+        }
+        Some(s)
+    } else {
+        hub_lens
+            .or((st.view != ViewId::Sessions).then_some(st.view))
+            .map(|v| {
+                let mut s = crate::views::screen(&st, v, &keymap);
+                if let Some(words) = hub_lens.and_then(|_| crate::stage::hub_lens::layer_words(&st))
+                {
+                    s.error = Some(words);
+                }
+                s
+            })
+    };
     // WP8: one age per source at the right; at most 6 hints in the room left.
     let ages = st.source_ages.clone();
     let ages_px: f32 = ages
@@ -3781,7 +3846,7 @@ fn Main() -> Element {
     // WP6: the loader's lists for this selection (a skeleton until they land: same height).
     let brief_lists = view
         .as_ref()
-        .filter(|_| briefed)
+        .filter(|_| briefed || st.layout == crate::model::LayoutKind::Stage)
         .map(|v| {
             use crate::brief::{Lists, Load};
             use neil_core::detail::Block;
@@ -3861,7 +3926,18 @@ fn Main() -> Element {
         .read()
         .as_ref()
         .and_then(super::setup::screen_view);
-    let safe_view = (safe_open() && setup_view.is_none())
+    let stage_hosted = st.layout == crate::model::LayoutKind::Stage;
+    // Stage layout: safe mode and the setup pages are drawn in the stage frame, not over it.
+    let stage_safe = (stage_hosted && setup_view.is_none())
+        .then(|| {
+            crate::stage::safe_pane::safe_pane(
+                &st,
+                safe_open(),
+                cfg_status.read().data_dir_note.clone(),
+            )
+        })
+        .flatten();
+    let safe_view = (safe_open() && setup_view.is_none() && !stage_hosted)
         .then(|| st.safe_mode.as_ref().map(view::safe_mode_view))
         .flatten();
     let banner = super::setup::banner(&cfg_status.read(), st.safe_mode.as_ref());
@@ -4077,7 +4153,25 @@ fn Main() -> Element {
                     }
                 }
                 }
-                if let Some(scr) = stage_screen {
+                if let Some(vm) = stage_safe {
+                    div { class: "center",
+                        super::setup::StageSafe {
+                            vm,
+                            onfix: move |_| dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config)),
+                        }
+                    }
+                } else if let (true, Some(v)) = (stage, setup_view.clone()) {
+                    div { class: "center",
+                        super::setup::SetupOverlay {
+                            v,
+                            inline: true,
+                            onevent: {
+                                let ev_shell = shell.clone();
+                                move |e| ev_shell.clone().feed(e)
+                            },
+                        }
+                    }
+                } else if let Some(scr) = stage_screen {
                     div { class: "center",
                         match scr {
                             crate::stage::pane::StageScreen::Pane(vm) => rsx! {
@@ -4110,6 +4204,7 @@ fn Main() -> Element {
                                     vm,
                                     notice: stage_notice.clone(),
                                     onchip: move |c: crate::KeyChord| stage_in.call(StageIn::Chip(c)),
+                                    onpage: move |p| dispatch.call(Action::OpenSetupPage(p)),
                                 }
                             },
                         }
@@ -4377,7 +4472,7 @@ fn Main() -> Element {
             if let Some(v) = cap_view {
                 super::capabilities::CapabilitiesOverlay { v, onaction: move |a| dispatch.call(a) }
             }
-            if let Some(v) = setup_view {
+            if let (Some(v), false) = (setup_view, stage) {
                 super::setup::SetupOverlay {
                     v,
                     onevent: {
