@@ -397,6 +397,7 @@ pub(super) fn confirm_text(c: &Confirm) -> Option<String> {
             "Discard the draft of the settings? The file is read again. Nothing is written."
                 .to_string()
         }
+        Confirm::AllowRule { .. } => return super::allow_lens::confirm_text(c),
         _ => return None,
     })
 }
@@ -406,7 +407,8 @@ pub(super) fn confirm_text(c: &Confirm) -> Option<String> {
 pub fn layer_words(st: &UiState) -> Option<String> {
     (view_in_focus(st).is_some()
         || super::wf_lens::in_focus(st)
-        || super::named_lens::in_focus(st).is_some())
+        || super::named_lens::in_focus(st).is_some()
+        || super::allow_lens::in_focus(st))
     .then_some(())?;
     let p = st.stage_vm.pane()?;
     if let Some(c) = &p.input.confirm {

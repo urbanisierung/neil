@@ -3172,7 +3172,8 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::HubKv(..)
         | Cmd::Record(_)
         | Cmd::ItemOverlay { .. }
-        | Cmd::Config(_) => {
+        | Cmd::Config(_)
+        | Cmd::Allow(_) => {
             return None;
         }
         Cmd::RunWorkflow(n) => format!("Workflow {n} started"),

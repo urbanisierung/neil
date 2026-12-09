@@ -112,6 +112,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::ItemOverlay { .. }
         // The decision on a change by Claude: the signals of the window do it (`run`).
         | Cmd::Config(_)
+        // Run by `gui::allow` on the runtime (see `run`).
+        | Cmd::Allow(_)
         // Handed to the cloud source's own task (see `dispatch`).
         | Cmd::CloudCheck
         | Cmd::ReloadView(_)
@@ -169,6 +171,8 @@ pub(super) enum StageIn {
     Tick,
     /// A deep link to this session (`neil open`, a click on an OS notification).
     Link(SessionId),
+    /// The answer to a `Cmd::Allow`, or a local session the stage started (improve 12.4).
+    Allow(crate::stage::allow_lens::AllowIn),
 }
 
 /// The pointer handlers of the stage layout, for its components (a context of `Main`):
@@ -290,6 +294,7 @@ fn stage_feed(
             StageIn::Delivered(id) => Input::Delivered(id),
             StageIn::Tick => Input::Tick,
             StageIn::Link(id) => Input::Link(id),
+            StageIn::Allow(a) => Input::Allow(a),
         };
         let out = crate::stage::event(&mut st, input, &ctx, at);
         // A change of pane: the lens in front gets the page of the window.
@@ -2599,6 +2604,17 @@ fn Main() -> Element {
                 kick += 1;
                 continue;
             }
+            // Stage layout, the Allow rules lens (improve 12.4): the read and the write run
+            // on the runtime; the answer comes back to the stage reducer as an input.
+            if let Cmd::Allow(a) = cmd {
+                super::allow::run(h, a, {
+                    let hold = run_hold.clone();
+                    move |i| {
+                        let _ = stage_feed(ui, views, kick, &hold, StageIn::Allow(i), now_ms());
+                    }
+                });
+                continue;
+            }
             // Stage layout (I20): the cloud source's own task checks; nothing is read here.
             if matches!(cmd, Cmd::CloudCheck) {
                 if let Some(check) = super::hub().and_then(|x| x.cloud_check.as_ref()) {
@@ -3117,6 +3133,21 @@ fn Main() -> Element {
                 Cmd::FollowCloud(_, neil_orchestrator::CloudFollow::Attach)
             ) && ui.peek().layout == crate::model::LayoutKind::Stage;
             let hold = run_hold.clone();
+            // Stage layout: a local session that starts gets the notice of the allow rules
+            // of its folder (improve 12.4).
+            if let (Cmd::Spawn(r), true) =
+                (&cmd, ui.peek().layout == crate::model::LayoutKind::Stage)
+            {
+                let r = r.clone();
+                let hold = hold.clone();
+                super::allow::start(h, r, label, types, ui, move |i| {
+                    if let Some(i) = i {
+                        let _ = stage_feed(ui, views, kick, &hold, StageIn::Allow(i), now_ms());
+                    }
+                    kick += 1;
+                });
+                continue;
+            }
             let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
             spawn(async move {
                 let res = match tokio::task::unconstrained(task).await {
@@ -3832,7 +3863,12 @@ fn Main() -> Element {
     let named_lens = (st.layout == crate::model::LayoutKind::Stage)
         .then(|| crate::stage::named_lens::in_focus(&st))
         .flatten();
-    let screen = if let Some(w) = named_lens {
+    // Allow rules, by name (improve 12.4): its screen carries the confirm and the result.
+    let allow_lens =
+        (st.layout == crate::model::LayoutKind::Stage) && crate::stage::allow_lens::in_focus(&st);
+    let screen = if allow_lens {
+        Some(crate::stage::allow_lens::screen(&st))
+    } else if let Some(w) = named_lens {
         let mut s = crate::views::named::screen(&st, w, &keymap);
         if let Some(words) = crate::stage::hub_lens::layer_words(&st) {
             s.error = Some(words);

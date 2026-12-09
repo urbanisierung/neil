@@ -63,6 +63,8 @@
 //! ([`menu`], module doc). The name list is matched with `palette::score`, unchanged.
 pub mod activity;
 pub mod age;
+/// The Allow rules lens and the spawn notice of the rules that apply (improve PLAN 12.4).
+pub mod allow_lens;
 pub mod answer;
 pub mod clear;
 pub mod cloud_pane;
@@ -170,6 +172,8 @@ pub enum LensId {
     Artifacts,
     /// By name only, no chord (§9.5, task 15.2).
     Notices,
+    /// By name only, no chord (§9.5; improve PLAN 12.4).
+    AllowRules,
 }
 
 /// What a pane shows (§2).
@@ -216,6 +220,7 @@ impl LensId {
             LensId::Queue => LensKind::Queue,
             LensId::Sessions => LensKind::Sessions,
             LensId::PullRequests => LensKind::PullRequests,
+            LensId::AllowRules => LensKind::AllowRules,
             _ => LensKind::Other,
         }
     }
@@ -233,7 +238,8 @@ impl LensId {
             | LensId::Sessions
             | LensId::Workflows
             | LensId::Artifacts
-            | LensId::Notices => None,
+            | LensId::Notices
+            | LensId::AllowRules => None,
         }
     }
 
@@ -250,6 +256,7 @@ impl LensId {
             (&act::SETTINGS, LensId::Settings),
             (&act::ARTIFACTS, LensId::Artifacts),
             (&act::NOTICES, LensId::Notices),
+            (&act::ALLOW_RULES, LensId::AllowRules),
         ]
         .into_iter()
         .find_map(|(l, id)| (l == a).then_some(id))
@@ -316,6 +323,12 @@ pub enum Confirm {
     /// `Shift+X` on a config change, discard…: the config file goes back to how it was
     /// before Claude's session (`Cmd::Config`, the discard classic's bar calls Undo).
     DiscardConfig,
+    /// `Shift+A` (`accept`) or `Shift+X` in the Allow rules lens: the rule goes into the
+    /// user config or out of it (`Cmd::Allow`; [`allow_lens`]). Leaves Neil.
+    AllowRule {
+        rule: neil_core::config::AllowRule,
+        accept: bool,
+    },
 }
 
 /// What an open field of a pane is for (§12.5). All but the note leave Neil, by
@@ -541,6 +554,17 @@ pub enum Notice {
     /// The Settings lens was left with an unsaved draft (§9.5): `chord` is the registry's
     /// key that goes back to it.
     DraftKept { chord: String },
+    /// A local session was started where allow rules apply (improve 12.4): the claude
+    /// rules, never a question.
+    AllowedHere { rules: Vec<String> },
+    /// An allow rule was written to the user config (`accept`) or taken out of it.
+    AllowSet { rule: String, accept: bool },
+    /// The write of an allow rule was refused (§17 row 35): nothing changed.
+    AllowRefused {
+        rule: String,
+        accept: bool,
+        reason: String,
+    },
 }
 
 impl Notice {
@@ -596,6 +620,23 @@ impl Notice {
             }
             Notice::OldKey { old, new } => format!("`{old}` is now {new}."),
             Notice::DraftKept { chord } => format!("Draft kept. `{chord}` goes back to it."),
+            Notice::AllowedHere { rules } => {
+                format!("Allowed without asking here: {}", allow_lens::list(rules))
+            }
+            Notice::AllowSet { rule, accept } => {
+                let (word, then) = allow_lens::set_words(*accept);
+                format!("{word}  {} · {then}", crate::view::clip(rule, 40))
+            }
+            Notice::AllowRefused {
+                rule,
+                accept,
+                reason,
+            } => format!(
+                "Not {} {} — {}. Nothing changed.",
+                if *accept { "allowed" } else { "revoked" },
+                crate::view::clip(rule, 30),
+                crate::view::clip(reason.trim_end_matches('.'), 45)
+            ),
         }
     }
 }
@@ -672,9 +713,18 @@ impl Notice {
                 cap: Some(("Ctrl+Z", "put back")),
                 ..part("opened", "on claude.ai · set aside 10 min".into())
             },
-            Notice::NotAttached { .. } | Notice::OldKey { .. } | Notice::DraftKept { .. } => {
-                part("", self.text(time))
+            Notice::AllowSet { rule, accept } => {
+                let (word, then) = allow_lens::set_words(*accept);
+                NoticeVm {
+                    subject: crate::view::clip(rule, 40),
+                    ..part(word, format!("· {then}"))
+                }
             }
+            Notice::NotAttached { .. }
+            | Notice::OldKey { .. }
+            | Notice::DraftKept { .. }
+            | Notice::AllowedHere { .. }
+            | Notice::AllowRefused { .. } => part("", self.text(time)),
         }
     }
 }
@@ -787,6 +837,8 @@ pub struct StageVm {
     /// `ui.stage_intro` (§9.7): the first-run card is on the stage. Set from the prefs
     /// ([`crate::prefs::StagePrefs`]); `Esc` on the card clears it ([`clear::dismiss_intro`]).
     pub intro: bool,
+    /// The Allow rules lens: suggestions, the rules, the write in flight ([`allow_lens`]).
+    pub allow: allow_lens::AllowState,
 }
 
 impl StageVm {
@@ -884,6 +936,9 @@ pub enum Input<'a> {
     /// A click on a chip of the action row, or on an option of the card (§4.3, §12.4):
     /// the action of that key in the scope that has the keyboard ([`chip`]).
     Chip(&'a KeyChord),
+    /// What the app answers to a `Cmd::Allow`, or a local session it started
+    /// ([`allow_lens::AllowIn`]).
+    Allow(&'a allow_lens::AllowIn),
 }
 
 /// A click on the chip of `chord` (task 7.8): it runs the action the key has right now,
@@ -941,6 +996,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     if std::mem::take(&mut st.stage.here_dirty) && !out.iter().any(|c| matches!(c, Cmd::Refresh)) {
         out.push(Cmd::Refresh);
     }
+    // The Allow rules lens was opened or `r` came: one read, never per frame.
+    out.extend(allow_lens::take_fetch(st, ctx));
     out
 }
 
@@ -1089,6 +1146,12 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
         }
         // A focus loss changes nothing (F1).
         Input::FocusLoss => vec![],
+        // The app's answer: no act of the person, so the notice of before stays unless
+        // the answer sets its own.
+        Input::Allow(a) => {
+            allow_lens::input(st, a, ctx);
+            vec![]
+        }
         // The clock ended a hold above. §11: an answer whose cancel window is over leaves.
         Input::Tick => send_delay::tick(st, ctx, now_ms),
     });
@@ -2006,6 +2069,22 @@ mod notice_tests {
             },
             Notice::DraftKept {
                 chord: "Ctrl+,".into(),
+            },
+            Notice::AllowedHere {
+                rules: vec!["Bash(git status)".into(), "Bash(ls)".into()],
+            },
+            Notice::AllowSet {
+                rule: "Bash(git status)".into(),
+                accept: true,
+            },
+            Notice::AllowSet {
+                rule: "Bash(git status)".into(),
+                accept: false,
+            },
+            Notice::AllowRefused {
+                rule: "Bash(git status)".into(),
+                accept: true,
+                reason: "program on the deny-list".into(),
             },
         ];
         for n in all {

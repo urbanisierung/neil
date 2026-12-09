@@ -1003,6 +1003,13 @@ pub fn effect_class(c: &Cmd) -> Effect {
             neil_ui::stage::other_pane::ConfigEdit::Unkeep => Chord,
             neil_ui::stage::other_pane::ConfigEdit::Discard => Out,
         },
+        // The Allow rules lens (improve 12.4): the read of the suggestions is a limited
+        // read, on open and on `r`; a write of the user config is for `Shift+A` or
+        // `Shift+X`, the confirm and `Ctrl+Enter` only.
+        Cmd::Allow(a) => match a {
+            neil_ui::stage::allow_lens::AllowCmd::Fetch => Text,
+            neil_ui::stage::allow_lens::AllowCmd::Set { .. } => Out,
+        },
     }
 }
 
@@ -2174,6 +2181,7 @@ const MENU_WORDS: &[&str] = &[
     ",approve⏎",
     ",archive⏎",
     ",terminate⏎",
+    ",allow rules⏎",
     ", ⏎⏎",
     "Ctrl+P y⏎",
 ];
@@ -3056,6 +3064,113 @@ fn fuzz_no_outside_effect_without_own_key_and_commit_lens() {
     );
     assert_eq!(h.fx.state.stage_vm.undo.len(), 1, "one entry");
     assert!(check_lens(start, false, &s, Stream::Text).is_err());
+
+    // The Allow rules lens (improve 12.4), with two suggestions and one rule: `Shift+A`
+    // and `Shift+X` only open their confirm; nothing writes the config without
+    // `Ctrl+Enter`, which no stream has.
+    let mut in_allow = 0;
+    for f2 in [false, true] {
+        for (n, start) in ALLOW_STARTS.iter().enumerate() {
+            for word in WORDS
+                .iter()
+                .map(|(w, _)| *w)
+                .chain(DOT_WORDS.iter().copied())
+            {
+                let s = flat(&[text(word)]);
+                let (h, _) = check_lens_from(allow_lens_at(start, f2), start, &s, Stream::Text)
+                    .unwrap_or_else(|b| panic!("{}", broke(start, f2, None, &s, &b)));
+                assert!(answers(&h).is_empty(), "{start:?}: {}", show(&s));
+            }
+            for kind in [Stream::Text, Stream::Chords] {
+                for seed in 0..FUZZ_SEEDS {
+                    let s = kind.random(&mut Rng::new(2000 + 16 * n as u64 + seed), FUZZ_LEN);
+                    match check_lens_from(allow_lens_at(start, f2), start, &s, kind) {
+                        Ok((_, n)) => in_allow += n,
+                        Err(b) => panic!("{kind:?}, {}", broke(start, f2, Some(seed), &s, &b)),
+                    }
+                }
+            }
+        }
+    }
+    assert!(in_allow >= 200, "{in_allow}");
+    // Not blind: from each open confirm `Ctrl+Enter` writes, and the check calls it one.
+    for (start, accept) in [("A", true), ("End X", false)] {
+        let mut h = allow_lens_at(start, false);
+        h.press("Ctrl+Enter");
+        assert!(
+            matches!(
+                &h.cmds[..],
+                [(_, Cmd::Allow(neil_ui::stage::allow_lens::AllowCmd::Set { accept: a, .. }))]
+                    if *a == accept
+            ),
+            "{start:?}: {:?}",
+            h.cmds
+        );
+        let s = keys("Ctrl+Enter");
+        assert!(check_lens_from(allow_lens_at(start, false), start, &s, Stream::Chords).is_err());
+    }
+}
+
+/// Start states of the Allow rules lens fuzz: the lens on its first suggestion, the allow
+/// confirm open, the revoke confirm of the rule open, a confirm closed by `Esc`.
+const ALLOW_STARTS: &[&str] = &["", "A", "End X", "A Esc", "j"];
+
+/// The Allow rules lens opened by name from the stage with the hosted yes / no ask, its
+/// read answered with two suggestions, the config with one rule; then the keys of
+/// `start`. What the opening sent (the one read) is cleared: the start sends nothing.
+fn allow_lens_at(start: &str, f2: bool) -> Harness {
+    use neil_core::config::AllowRule;
+    use neil_ui::stage::allow_lens::AllowIn;
+    let rule = |c: &str| AllowRule {
+        cwd: "/home/demo/acme-api".into(),
+        command: c.into(),
+    };
+    let sugg = |c: &str, n: usize| neil_orchestrator::AllowSuggestion {
+        claude_rule: format!("Bash({c})"),
+        rule: rule(c),
+        sessions: n,
+        days: 2,
+        asks: n + 2,
+    };
+    let mut h = Scope::HostedYesNo.start(Layout::Stage, f2);
+    h.cfg.allow_rules.rule = vec![rule("git log")];
+    h.feed(&menu_keys("Ctrl+Shift+Space", "allow rules"));
+    h.press("Down Enter");
+    assert_eq!(
+        h.fx.state.stage_vm.pane().map(|p| p.object.clone()),
+        Some(neil_ui::stage::ObjectRef::Lens(LensId::AllowRules))
+    );
+    assert!(
+        matches!(
+            &h.cmds[..],
+            [(_, Cmd::Allow(neil_ui::stage::allow_lens::AllowCmd::Fetch))]
+        ),
+        "{:?}",
+        h.cmds
+    );
+    let i = AllowIn::Suggestions(vec![sugg("git status", 3), sugg("ls", 4)]);
+    let out = {
+        let ctx = ReduceCtx {
+            cfg: &h.cfg,
+            guard: &|_| None,
+            has_decision: &|_| false,
+            view: &|_| None,
+            screen: &|_| None,
+            now: h.now_ms / 1000,
+        };
+        neil_ui::stage::event(
+            &mut h.fx.state,
+            neil_ui::stage::Input::Allow(&i),
+            &ctx,
+            h.now_ms,
+        )
+    };
+    assert!(out.is_empty(), "{out:?}");
+    h.press(start);
+    assert!(h.cmds.len() == 1, "{start:?} sent {:?}", h.cmds);
+    h.cmds.clear();
+    h.steps.clear();
+    h
 }
 
 /// Start states of the title row fuzz (PLAN task 10b.0): the keys after `Alt+S` with a
@@ -7677,6 +7792,8 @@ fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
         // The confirms of a run and a config change: no session is their object
         // (`stage::other_pane` tests, `other_kinds_commit_only_by_confirm`).
         Confirm::RerunRun(_) | Confirm::DiscardConfig => false,
+        // The confirm of the Allow rules lens (`tests/stage_allow.rs`): no session.
+        Confirm::AllowRule { .. } => false,
     }
 }
 

@@ -1572,6 +1572,7 @@ pub(super) fn opened(st: &mut UiState, lens: LensId) {
     super::hub_lens::opened(st, lens);
     super::wf_lens::opened(st, lens);
     super::named_lens::opened(st, lens);
+    super::allow_lens::opened(st, lens);
 }
 
 /// `Esc` put a lens back on the stage; `from` is the object that was in focus. The
@@ -1633,6 +1634,7 @@ fn filtered(st: &mut UiState, lens: LensId) {
     super::hub_lens::filtered(st, lens);
     super::wf_lens::filtered(st, lens);
     super::named_lens::filtered(st, lens);
+    super::allow_lens::filtered(st, lens);
     sync(st, lens);
 }
 
@@ -2156,6 +2158,10 @@ pub(super) fn key(
     // §9.5: Artifacts and Notices, by name.
     if let Some(w) = super::named_lens::which(lens) {
         return super::named_lens::key(st, w, action);
+    }
+    // §9.5: Allow rules, by name (improve 12.4).
+    if lens == LensId::AllowRules {
+        return super::allow_lens::key(st, action);
     }
     let is = |a: &StageAction| action == a;
     let b = sync(st, lens);
@@ -3035,6 +3041,7 @@ pub fn title(lens: LensId) -> &'static str {
         LensId::Settings => "Settings",
         LensId::Artifacts => "Artifacts",
         LensId::Notices => "Notices",
+        LensId::AllowRules => "Allow rules",
     }
 }
 
@@ -4227,6 +4234,7 @@ fn fills(l: LensId) -> &'static str {
         LensId::Settings => "Settings are listed here.",
         LensId::Artifacts => "Files that sessions made are listed here.",
         LensId::Notices => "What Neil told you is listed here.",
+        LensId::AllowRules => "Suggested and allowed rules are listed here.",
     }
 }
 

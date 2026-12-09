@@ -968,9 +968,42 @@ confirm, charts in the peek) · Workflows (workflows, schedules, runs,
 steps, output) · Feed (digest "while you were away", subscription events,
 runs, cloud routines) · Ledger (period keys `[` `]`) · Diary · Settings
 (a draft is kept on leaving; the Line shows `settings: unsaved`; discard
-is a key in the lens, with a confirm) · Artifacts and Notices (by name).
+is a key in the lens, with a confirm) · Artifacts and Notices (by name) ·
+Allow rules (by name, below).
 Each shows the existing view body inside the lens frame of §9.1 with the
 keys of §12.4.
+
+**Allow rules** (improve PLAN 12.4). A rule is one exact read-only command
+in one folder (`Bash(git status)` in `/home/me/acme-api`), kept in Neil's
+own user config (`[[allow_rules.rule]]`) and given to local sessions
+started afterwards. The lens is reached by name ("allow rules") and has no
+chord. Its body is one list in two groups: *Suggested* (each row: the
+rule; "asked 7 times in 4 sessions over 3 days · {folder}"), then
+*Allowed without asking* (each row: the rule; the folder). Neil suggests a
+command only after the person answered yes to it in 3 sessions on 2 days;
+the deny-list wins and only read-only programs count.
+
+- Opening the lens and `r` read the suggestions once, off the UI thread.
+  Nothing is read per frame or per key. Until the read is back, the line
+  over the list says "Reading the suggestions…".
+- `Shift+A` on a suggestion: allow…. `Shift+X` on an allowed rule:
+  revoke…. Each only opens a confirm (§9.7) that names the rule and its
+  folder and says that it applies to sessions started afterwards;
+  `Ctrl+Enter` writes the user config, every other key closes it (T2).
+  On any other row the key does nothing. One write at a time.
+- The result is a notice: `allowed  Bash(git status) · sessions started
+  from now on run it without asking`, `revoked  … · sessions started from
+  now on ask again`, or §17 row 35: "Not allowed Bash(…) — {reason}.
+  Nothing changed." Running sessions never change.
+- When a local session starts (`Ctrl+K`, start a session on it…) in a
+  folder that has rules, the notice lists them: "Allowed without asking
+  here: Bash(git log), Bash(git status)", at most 70 characters of rules
+  and "and n more". It never shows a question.
+- Reading of I10: a rule is no command text of a session. It is Neil's
+  own config entry, checked against the deny-list and a small character
+  set before it can exist, and it is what the person decides on, so the
+  rows, the confirm and the notices name it. The question it came from is
+  never shown.
 
 ### 9.6 The menu
 
@@ -992,7 +1025,8 @@ the field empty the panel shows a map.
   nothing (user decision, keeps test `a_layer_takes_the_keyboard_and_esc_closes_it`).
 - Commands without a chord are found by name: "resume session…", "run
   workflow…", "edit config with Claude…", "profile…", "notices",
-  "artifacts", "what can I do", "only what I can answer here". A result
+  "artifacts", "allow rules", "what can I do", "only what I can answer
+  here". A result
   row shows the command's own key when it has one.
 - By name, an act with an outside effect opens its dialog or its confirm.
   `Enter` in the find field never runs one.
@@ -1063,7 +1097,7 @@ three ways (I7):
 
 | Way | Acts | Final key |
 |-----|------|-----------|
-| A `Shift` key, then a confirm that names the object | approve, auto-merge, rerun, discard, terminate, skip, attach, shell with a pasted command, approve all | `Ctrl+Enter` |
+| A `Shift` key, then a confirm that names the object | approve, auto-merge, rerun, discard, terminate, skip, attach, shell with a pasted command, approve all, allow and revoke a rule (Allow rules lens) | `Ctrl+Enter` |
 | A field or dialog | reply, follow up…, start a session on it…, browser check…, result of a run-locally request, new session…, resume session…, run workflow…, edit config with Claude… | `Ctrl+Enter` |
 | The answer path | a drawn selection on a hosted ask on the stage | `Enter`, directly after one answer key (T3) |
 
@@ -1086,6 +1120,7 @@ Guards per act:
 | Send a reply, follow-up, result | `i`, `f` | `Ctrl+Enter` | T1 |
 | Approve, auto-merge | `Shift+A`, `Shift+M` | `Ctrl+Enter` | sha pin; never an own PR; never unattended |
 | Rerun · discard · terminate · skip | `Shift+R` · `Shift+X` | `Ctrl+Enter` | T2 |
+| Allow · revoke a rule (writes the user config) | `Shift+A` · `Shift+X` in the Allow rules lens | `Ctrl+Enter` | T2; the confirm names the rule and its folder; one write at a time; applies to sessions started afterwards |
 | Shell with the command pasted | `Shift+S` | `Ctrl+Enter` | pasted, never run (I15); T4 |
 | Attach a cloud session | `Shift+D` | `Ctrl+Enter` | offered only when `attach = offered`; names session and login |
 | Archive (Neil only) | `a` | `Ctrl+Enter` | `Ctrl+Z` |
@@ -1220,6 +1255,7 @@ marked rows (§9.4).
 | `t` (hosted row) · `a` · `u` · `c` · `r` | terminal view · archive… (a title row: all its sessions, the confirm lists them) · unread · collapse the group · refresh / check now |
 | `Shift+A` `Shift+M` `Ctrl+Shift+A` | PR lens: approve…, auto-merge…, approve all… |
 | `Shift+G` `Ctrl+N` `F2` `Alt+J` `Alt+K` · `Shift+F` | Sessions lens: groups, group order · PR lens: scope |
+| `Shift+A` `Shift+X` · `r` | Allow rules lens: allow… a suggestion, revoke… a rule (each a confirm) · read the suggestions again |
 | pointer | click selects · check box marks · `Shift`+click range · double click opens |
 
 ### 12.5 Text fields

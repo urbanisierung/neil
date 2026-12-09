@@ -189,6 +189,10 @@ pub enum Cmd {
     /// The decision on a change Claude made to the config (stage layout, `stage::other_pane`).
     /// The shell does what classic's bar does: keep, discard (its Undo) or ask again.
     Config(crate::stage::other_pane::ConfigEdit),
+    /// The Allow rules lens (improve 12.4): read the suggestions, or write a rule into the
+    /// user config / take it out. The shell runs it on its runtime and answers with
+    /// `stage::Input::Allow`. A write only comes from the confirm, by `Ctrl+Enter`.
+    Allow(crate::stage::allow_lens::AllowCmd),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
     ApplyQuickFix(crate::model::QuickFix),

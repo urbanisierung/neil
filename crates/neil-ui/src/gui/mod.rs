@@ -1,4 +1,5 @@
 //! dioxus-native shell (feature `gui`). All logic lives in the feature-free modules.
+mod allow;
 mod app;
 mod artifacts;
 mod attach;

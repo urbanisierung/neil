@@ -668,10 +668,19 @@ pub mod act {
         V::FiltersOff,
         Harmless,
     );
+    /// The Allow rules lens (improve PLAN 12.4): by name only.
+    pub const ALLOW_RULES: A = a("allow_rules", "allow rules", V::GoLens, Harmless);
+
+    // the Allow rules lens: the two keys that write the user config, each through a
+    // confirm that names the rule (§9.5, §10)
+    pub const ALLOW_ACCEPT: A =
+        a("allow_accept", "allow…", V::Approve, OutsideEffect).way(ShiftConfirm);
+    pub const ALLOW_REVOKE: A =
+        a("allow_revoke", "revoke…", V::Reject, OutsideEffect).way(ShiftConfirm);
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 7] = [
+pub const BY_NAME: [&StageAction; 8] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -679,6 +688,7 @@ pub const BY_NAME: [&StageAction; 7] = [
     &act::ARTIFACTS,
     &act::WHAT_CAN_I_DO,
     &act::ANSWER_HERE_ONLY,
+    &act::ALLOW_RULES,
 ];
 
 // --- The chord table ---
@@ -926,6 +936,10 @@ const LENS_PRS_ROWS: &[Row] = &[
     b("shift+f", &PR_SCOPE),
 ];
 
+/// The Allow rules lens (§9.5): `Shift+A` allow… a suggestion, `Shift+X` revoke… a rule.
+/// Each opens a confirm that names the rule; only `Ctrl+Enter` writes the user config.
+const LENS_ALLOW_ROWS: &[Row] = &[b("shift+a", &ALLOW_ACCEPT), b("shift+x", &ALLOW_REVOKE)];
+
 const LENS_SESSIONS_ROWS: &[Row] = &[
     b("shift+g", &GROUP_MOVE_TO),
     b("ctrl+n", &GROUP_NEW),
@@ -1080,14 +1094,17 @@ pub enum LensKind {
     PullRequests,
     /// Workflows, feed, ledger, diary, settings, artifacts, notices.
     Other,
+    /// Allow rules (by name; improve PLAN 12.4): no groups, its own two keys.
+    AllowRules,
 }
 
 impl LensKind {
-    pub const ALL: [LensKind; 4] = [
+    pub const ALL: [LensKind; 5] = [
         LensKind::Queue,
         LensKind::Sessions,
         LensKind::PullRequests,
         LensKind::Other,
+        LensKind::AllowRules,
     ];
 
     pub fn name(self) -> &'static str {
@@ -1096,6 +1113,7 @@ impl LensKind {
             LensKind::Sessions => "sessions",
             LensKind::PullRequests => "prs",
             LensKind::Other => "other",
+            LensKind::AllowRules => "allow_rules",
         }
     }
 }
@@ -1298,11 +1316,12 @@ impl Scope {
                     LensKind::PullRequests => LENS_PRS_ROWS,
                     LensKind::Sessions => LENS_SESSIONS_ROWS,
                     LensKind::Other => LENS_OTHER_ROWS,
+                    LensKind::AllowRules => LENS_ALLOW_ROWS,
                     LensKind::Queue => &[],
                 };
                 let order = if marks { LENS_MARKS } else { LENS_NO_MARKS };
                 let groups = match kind {
-                    LensKind::Other => &[],
+                    LensKind::Other | LensKind::AllowRules => &[],
                     _ => LENS_GROUPS,
                 };
                 vec![

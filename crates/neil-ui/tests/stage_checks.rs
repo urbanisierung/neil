@@ -767,6 +767,20 @@ fn notices_are_lines_within_110() {
         Notice::DraftKept {
             chord: "Ctrl+Shift+S".into(),
         },
+        Notice::AllowedHere {
+            rules: (0..9)
+                .map(|i| format!("Bash(git diff src/stage/file_{i}.rs)"))
+                .collect(),
+        },
+        Notice::AllowSet {
+            rule: "Bash(git log --stat --since=yesterday src/stage/allow_lens.rs)".into(),
+            accept: true,
+        },
+        Notice::AllowRefused {
+            rule: "Bash(git log --stat --since=yesterday src/stage/allow_lens.rs)".into(),
+            accept: false,
+            reason: "allow_rules.rule is not an array of tables in the user config file".into(),
+        },
     ];
     for n in &notices {
         let t = n.text(&time);

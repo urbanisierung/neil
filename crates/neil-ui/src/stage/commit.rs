@@ -138,7 +138,8 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
         | Confirm::AutoMergePr(_)
         | Confirm::DiscardSettings
         | Confirm::RerunRun(_)
-        | Confirm::DiscardConfig => false,
+        | Confirm::DiscardConfig
+        | Confirm::AllowRule { .. } => false,
     }
 }
 
@@ -174,6 +175,10 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         Some(Confirm::ApprovePrs(..) | Confirm::AutoMergePr(_) | Confirm::DiscardSettings)
     ) {
         return c.map_or_else(Vec::new, |c| super::hub_lens::accept(st, c));
+    }
+    // The Allow rules lens (improve 12.4): the write of the user config.
+    if matches!(c, Some(Confirm::AllowRule { .. })) {
+        return c.map_or_else(Vec::new, |c| super::allow_lens::accept(st, c));
     }
     // The confirms of a run and a config change (§6.1; `other_pane`).
     if matches!(c, Some(Confirm::RerunRun(_) | Confirm::DiscardConfig)) {
@@ -213,7 +218,8 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         | Confirm::AutoMergePr(_)
         | Confirm::DiscardSettings
         | Confirm::RerunRun(_)
-        | Confirm::DiscardConfig => vec![],
+        | Confirm::DiscardConfig
+        | Confirm::AllowRule { .. } => vec![],
     }
 }
 
@@ -450,7 +456,8 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
         | Confirm::AutoMergePr(_)
         | Confirm::DiscardSettings
         | Confirm::RerunRun(_)
-        | Confirm::DiscardConfig => return None,
+        | Confirm::DiscardConfig
+        | Confirm::AllowRule { .. } => return None,
     })
 }
 

@@ -103,6 +103,8 @@ approve_all | approve all… | Approve | OutsideEffect | - | way:ShiftConfirm
 pr_scope | scope | Scope | Harmless | - | 
 period_prev | earlier period | Move | Harmless | - | 
 period_next | later period | Move | Harmless | - | 
+allow_accept | allow… | Approve | OutsideEffect | - | way:ShiftConfirm
+allow_revoke | revoke… | Reject | OutsideEffect | - | way:ShiftConfirm
 archive_marked | archive the marked rows… | Archive | InsideNeil | - | 
 confirm_accept | accept | Accept | OutsideEffect | - | way:ShiftConfirm
 dot_up | row up | Move | Harmless | - | repeat:Movement
@@ -126,6 +128,7 @@ notices | notices | GoLens | Harmless | - |
 artifacts | artifacts | GoLens | Harmless | - | 
 what_can_i_do | what can I do | Help | Harmless | - | 
 answer_here_only | only what I can answer here | FiltersOff | Harmless | - | 
+allow_rules | allow rules | GoLens | Harmless | - | 
 ## menu map
 GO: alt+g lens_queue · alt+s lens_sessions · alt+r lens_prs · alt+o lens_workflows · alt+f lens_feed · alt+l lens_ledger · alt+d lens_diary · ctrl+, settings
 PANES: alt+v split_right · alt+c close_pane · alt+b facts_column · tab next_pane
@@ -1787,6 +1790,68 @@ ctrl+shift+l [CtrlShift] => look | Look | Harmless | - | once
 ctrl+shift+n [CtrlShift] => not_now | NotNow | InsideNeil | - | once
 ctrl+shift+c [CtrlShift] => copy | Copy | Harmless | - | once
 ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
+## scope lens:allow_rules (focus Object, stray Lock)
+shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
+shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
+shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
+shift+a [ShiftOutside] => allow_accept | Approve | OutsideEffect | - | once
+shift+x [ShiftOutside] => allow_revoke | Reject | OutsideEffect | - | once
+j [Plain] => row_down | Next | Harmless | - | repeat
+down [Plain] => row_down | Next | Harmless | - | repeat
+k [Plain] => row_up | Move | Harmless | - | repeat
+up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
+end [Plain] => row_end | Move | Harmless | - | once
+h [Plain] => fold | Fold | Harmless | - | once
+l [Plain] => unfold | Fold | Harmless | - | once
+enter [Plain] => row_open | Open | Harmless | - | once
+alt+enter [Alt] => go_type | GoType | Harmless | - | once
+space [Plain] => mark | Mark | Harmless | - | once
+shift+j [ShiftInside] => extend_down | Extend | Harmless | - | once
+shift+k [ShiftInside] => extend_up | Extend | Harmless | - | once
+/ [Plain] => filter | Find | Harmless | - | once
+v [Plain] => layout | Layout | Harmless | - | once
+s [Plain] => sort | Sort | Harmless | - | once
+t [Plain] => terminal_view | TerminalView | Harmless | stream | once
+a [Plain] => archive | Archive | InsideNeil | - | once
+u [Plain] => unread | Unread | InsideNeil | - | once
+c [Plain] => collapse | Collapse | Harmless | - | once
+r [Plain] => refresh | Refresh | Harmless | - | once
+, [Plain] => menu | Menu | Harmless | - | once
+ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
+ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
+alt+g [Alt] => lens_queue | GoLens | Harmless | - | once
+alt+s [Alt] => lens_sessions | GoLens | Harmless | - | once
+alt+r [Alt] => lens_prs | GoLens | Harmless | - | once
+alt+o [Alt] => lens_workflows | GoLens | Harmless | - | once
+alt+f [Alt] => lens_feed | GoLens | Harmless | - | once
+alt+l [Alt] => lens_ledger | GoLens | Harmless | - | once
+alt+d [Alt] => lens_diary | GoLens | Harmless | - | once
+ctrl+, [Ctrl] => settings | GoLens | Harmless | - | once
+alt+v [Alt] => split_right | Pane | Harmless | - | once
+alt+c [Alt] => close_pane | Pane | Harmless | - | once
+alt+b [Alt] => facts_column | Pane | Harmless | - | once
+tab [Plain] => next_pane | Pane | Harmless | - | once
+shift+tab [Plain] => prev_pane | Pane | Harmless | - | once
+pageup [Plain] => page_up | Page | Harmless | - | repeat
+pagedown [Plain] => page_down | Page | Harmless | - | repeat
+. [Plain] => all_actions | AllActions | Harmless | - | once
+? [Plain] => help | Help | Harmless | - | once
+f1 [Plain] => help | Help | Harmless | - | once
+esc [Plain] => back | Back | Harmless | - | once
+ctrl+enter [Ctrl] => (held back)
+ctrl+z [Ctrl] => undo | Undo | InsideNeil | - | once
+ctrl+k [Ctrl] => new_session | NewSession | OutsideEffect | - | once
+shift+p [ShiftInside] => profile | Profile | Harmless | - | once
+ctrl+shift+p [CtrlShift] => filters_off | FiltersOff | Harmless | - | once
+ctrl+t [Ctrl] => theme | Theme | Harmless | - | once
+ctrl+= [Ctrl] => zoom_in | Zoom | Harmless | - | repeat
+ctrl+- [Ctrl] => zoom_out | Zoom | Harmless | - | repeat
+ctrl+0 [Ctrl] => zoom_reset | Zoom | Harmless | - | repeat
+ctrl+shift+l [CtrlShift] => look | Look | Harmless | - | once
+ctrl+shift+n [CtrlShift] => not_now | NotNow | InsideNeil | - | once
+ctrl+shift+c [CtrlShift] => copy | Copy | Harmless | - | once
+ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
 ## scope lens:queue+marks (focus Object, stray Lock)
 shift+down [ShiftArrow] => extend_down | Extend | Harmless | - | once
 shift+up [ShiftArrow] => extend_up | Extend | Harmless | - | once
@@ -1986,6 +2051,67 @@ a [Plain] => archive_marked | Archive | InsideNeil | - | once
 [ [Plain] => period_prev | Move | Harmless | - | once
 ] [Plain] => period_next | Move | Harmless | - | once
 shift+x [ShiftOutside] => discard | Reject | Destroy | - | once
+j [Plain] => row_down | Next | Harmless | - | repeat
+down [Plain] => row_down | Next | Harmless | - | repeat
+k [Plain] => row_up | Move | Harmless | - | repeat
+up [Plain] => row_up | Move | Harmless | - | repeat
+home [Plain] => row_home | Move | Harmless | - | once
+end [Plain] => row_end | Move | Harmless | - | once
+h [Plain] => fold | Fold | Harmless | - | once
+l [Plain] => unfold | Fold | Harmless | - | once
+enter [Plain] => row_open | Open | Harmless | - | once
+alt+enter [Alt] => go_type | GoType | Harmless | - | once
+space [Plain] => mark | Mark | Harmless | - | once
+shift+j [ShiftInside] => extend_down | Extend | Harmless | - | once
+shift+k [ShiftInside] => extend_up | Extend | Harmless | - | once
+/ [Plain] => filter | Find | Harmless | - | once
+v [Plain] => layout | Layout | Harmless | - | once
+s [Plain] => sort | Sort | Harmless | - | once
+t [Plain] => terminal_view | TerminalView | Harmless | stream | once
+u [Plain] => unread | Unread | InsideNeil | - | once
+c [Plain] => collapse | Collapse | Harmless | - | once
+r [Plain] => refresh | Refresh | Harmless | - | once
+, [Plain] => menu | Menu | Harmless | - | once
+ctrl+p [Ctrl] => menu | Menu | Harmless | - | once
+ctrl+shift+space [CtrlShift] => menu | Menu | Harmless | - | once
+alt+g [Alt] => lens_queue | GoLens | Harmless | - | once
+alt+s [Alt] => lens_sessions | GoLens | Harmless | - | once
+alt+r [Alt] => lens_prs | GoLens | Harmless | - | once
+alt+o [Alt] => lens_workflows | GoLens | Harmless | - | once
+alt+f [Alt] => lens_feed | GoLens | Harmless | - | once
+alt+l [Alt] => lens_ledger | GoLens | Harmless | - | once
+alt+d [Alt] => lens_diary | GoLens | Harmless | - | once
+ctrl+, [Ctrl] => settings | GoLens | Harmless | - | once
+alt+v [Alt] => split_right | Pane | Harmless | - | once
+alt+c [Alt] => close_pane | Pane | Harmless | - | once
+alt+b [Alt] => facts_column | Pane | Harmless | - | once
+tab [Plain] => next_pane | Pane | Harmless | - | once
+shift+tab [Plain] => prev_pane | Pane | Harmless | - | once
+pageup [Plain] => page_up | Page | Harmless | - | repeat
+pagedown [Plain] => page_down | Page | Harmless | - | repeat
+. [Plain] => all_actions | AllActions | Harmless | - | once
+? [Plain] => help | Help | Harmless | - | once
+f1 [Plain] => help | Help | Harmless | - | once
+esc [Plain] => back | Back | Harmless | - | once
+ctrl+enter [Ctrl] => (held back)
+ctrl+z [Ctrl] => undo | Undo | InsideNeil | - | once
+ctrl+k [Ctrl] => new_session | NewSession | OutsideEffect | - | once
+shift+p [ShiftInside] => profile | Profile | Harmless | - | once
+ctrl+shift+p [CtrlShift] => filters_off | FiltersOff | Harmless | - | once
+ctrl+t [Ctrl] => theme | Theme | Harmless | - | once
+ctrl+= [Ctrl] => zoom_in | Zoom | Harmless | - | repeat
+ctrl+- [Ctrl] => zoom_out | Zoom | Harmless | - | repeat
+ctrl+0 [Ctrl] => zoom_reset | Zoom | Harmless | - | repeat
+ctrl+shift+l [CtrlShift] => look | Look | Harmless | - | once
+ctrl+shift+n [CtrlShift] => not_now | NotNow | InsideNeil | - | once
+ctrl+shift+c [CtrlShift] => copy | Copy | Harmless | - | once
+ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
+## scope lens:allow_rules+marks (focus Object, stray Lock)
+shift+down [ShiftArrow] => extend_down | Extend | Harmless | - | once
+shift+up [ShiftArrow] => extend_up | Extend | Harmless | - | once
+a [Plain] => archive_marked | Archive | InsideNeil | - | once
+shift+a [ShiftOutside] => allow_accept | Approve | OutsideEffect | - | once
+shift+x [ShiftOutside] => allow_revoke | Reject | OutsideEffect | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
 down [Plain] => row_down | Next | Harmless | - | repeat
 k [Plain] => row_up | Move | Harmless | - | repeat
