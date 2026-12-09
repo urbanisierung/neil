@@ -56,25 +56,9 @@ pub fn span(name: &str) {
     }
 }
 
-/// When the process started (Linux: from /proc, so the time before `main` and before a
-/// re-exec counts, like the window's first-frame number); elsewhere, now.
+/// When the process started, the clock of the window's first-frame number as well.
 fn process_start() -> Instant {
-    let up = std::fs::read_to_string("/proc/self/stat")
-        .ok()
-        .and_then(|t| {
-            let f: Vec<&str> = t.rsplit_once(')')?.1.split_whitespace().collect();
-            let ticks: f64 = f.get(19)?.parse().ok()?;
-            let boot: f64 = std::fs::read_to_string("/proc/uptime")
-                .ok()?
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()?;
-            Some((boot - ticks / 100.0).max(0.0))
-        });
-    let now = Instant::now();
-    now.checked_sub(Duration::from_secs_f64(up.unwrap_or(0.0)))
-        .unwrap_or(now)
+    neil_ui::perf::process_start()
 }
 
 /// After the window's first board read, the frame still has to be laid out and painted.

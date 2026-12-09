@@ -953,21 +953,17 @@ pub fn App() -> Element {
             }
         }
     });
-    // NEIL_PERF=1: report once when the first render has been committed (NEIL_PERF_EXIT=1: then exit).
+    // NEIL_PERF=1: the first committed render is `first-paint`; the first frame with the
+    // first board read's data reports `first-frame` (`Main`, `report_first_frame`).
+    use_hook(|| {
+        if std::env::var_os("NEIL_PERF").is_some() {
+            crate::perf::FIRST_FRAME.arm();
+        }
+    });
     use_effect(|| {
         static ONCE: std::sync::Once = std::sync::Once::new();
         if std::env::var_os("NEIL_PERF").is_some() {
-            ONCE.call_once(|| {
-                let ms = perf_start().elapsed().as_secs_f64() * 1000.0;
-                eprintln!("neil-perf first-frame {ms:.0}");
-                // NEIL_PERF=probe (scripts/stage-probe.sh): frame times and PTY resizes, once a second.
-                if std::env::var("NEIL_PERF").is_ok_and(|v| v == "probe") {
-                    crate::perf::start_probe();
-                }
-                if std::env::var_os("NEIL_PERF_EXIT").is_some() {
-                    std::process::exit(0);
-                }
-            });
+            ONCE.call_once(|| eprintln!("neil-perf first-paint {:.0}", since_start_ms()));
         }
     });
     let g = generation();
@@ -1060,6 +1056,14 @@ fn Main() -> Element {
     // Window height in logical px at 100 % zoom: pages the help overlay.
     let mut win_h_px = use_signal(|| crate::Layout::WINDOW.1 as f32);
     let mut views = use_signal(Vec::<SessionView>::new);
+    // NEIL_PERF: set once by the first applied board read; the effect after the render that
+    // follows reports the first frame with data (`perf::FirstFrame`). Unset without NEIL_PERF.
+    let mut first_data = use_signal(|| false);
+    use_effect(move || {
+        if first_data() && crate::perf::FIRST_FRAME.committed() {
+            report_first_frame();
+        }
+    });
     // The snapshot with the session it was taken for (`model::snap_for`).
     let mut term = use_signal(|| None::<(SessionId, TermSnap)>);
     // Stage layout, §8: the snapshots of the session panes that have not the focus.
@@ -1770,6 +1774,10 @@ fn Main() -> Element {
                     // The start flag is used up by the first board read, empty or not.
                     if super::take_start_inbox() {
                         boot_inbox.set(true);
+                    }
+                    // NEIL_PERF: this read (empty or not) is on screen after the next render.
+                    if crate::perf::FIRST_FRAME.read_applied() {
+                        first_data.set(true);
                     }
                 }
                 let (sz, sf) = (win.surface_size(), win.scale_factor() as f32);
@@ -4838,24 +4846,28 @@ fn Main() -> Element {
     }
 }
 
-/// Process start time for `NEIL_PERF` (Linux: from /proc, else first call).
-fn perf_start() -> std::time::Instant {
-    let up = std::fs::read_to_string("/proc/self/stat")
-        .ok()
-        .and_then(|t| {
-            let f: Vec<&str> = t.rsplit_once(')')?.1.split_whitespace().collect();
-            let ticks: f64 = f.get(19)?.parse().ok()?;
-            let boot: f64 = std::fs::read_to_string("/proc/uptime")
-                .ok()?
-                .split_whitespace()
-                .next()?
-                .parse()
-                .ok()?;
-            Some((boot - ticks / 100.0).max(0.0))
-        });
-    let now = std::time::Instant::now();
-    now.checked_sub(std::time::Duration::from_secs_f64(up.unwrap_or(0.0)))
-        .unwrap_or(now)
+/// Milliseconds since process start (`NEIL_PERF`).
+fn since_start_ms() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(crate::perf::process_start)
+        .elapsed()
+        .as_secs_f64()
+        * 1000.0
+}
+
+/// The first frame with the first board read's data was committed (`perf::FirstFrame`):
+/// print `neil-perf first-frame <ms>` (scripts parse it), then start the frame probe
+/// (`NEIL_PERF=probe`) or exit (`NEIL_PERF_EXIT=1`).
+fn report_first_frame() {
+    eprintln!("neil-perf first-frame {:.0}", since_start_ms());
+    // NEIL_PERF=probe (scripts/stage-probe.sh): frame times and PTY resizes, once a second.
+    if std::env::var("NEIL_PERF").is_ok_and(|v| v == "probe") {
+        crate::perf::start_probe();
+    }
+    if std::env::var_os("NEIL_PERF_EXIT").is_some() {
+        std::process::exit(0);
+    }
 }
 
 /// The renderer draws at the model's zoom level. The shell has no zoom keys of its own (K9).
