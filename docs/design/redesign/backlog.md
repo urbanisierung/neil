@@ -115,3 +115,9 @@ Design answer (stage-spec.md §4.1, §9.1, §9.3, §9.4, §12.4, §21; pictures 
 - B47. (done r4) Help and action caps: a plain letter is drawn lowercase (383); the new-session footer says `start` (385).
 - B48. (done r4) Activity reads the terminal events without their text (asked, answered from, context used, output stopped): a local peek is not one line (313).
 - B49. (r4: unbound; decision: build them) Group keys of the Sessions lens (`Shift+G`, `Ctrl+N`, `F2`, `Alt+J/K`) were bound in the Stage table but the reducer ignored them. r4 removed the bindings (key table, help, `.`, docs). Open: **build them** (a title field for new/rename, a group picker for move, the order keys), then bind them again (parity gaps `group_*`, `move_up`, `move_down`).
+
+## Deferred past the release (2026-12-09)
+- B50. Three-pane view (324): pane 1's left column is bare below the log; filling it needs scrollback in background snapshots (I/O off the UI thread).
+- B51. PR detail (282): show checks, reviewers and files; watched PRs carry only reasons/head/author, so this needs a `gh` fetch in the watch source.
+- B52. storage append_event bench flip-flops (+24…+41% / −5% run to run); re-measure on a quiet machine.
+- B53. 50 parity gaps remain (slash picker, anu composer, settings value edit, diary/ledger text fields, terminal scrollback/search); C6 100%; user, screen-reader and 5-second tests; macOS/Windows keyprobe rows.
