@@ -745,10 +745,8 @@ impl CommBridge for OsNotifyBridge {
         // The orchestrator words `text` as "<rule>: <state>".
         let rule = m.text.split(':').next().unwrap_or_default();
         let kind = Kind::for_rule(&self.notifier.cfg(), rule, m.light);
-        let body = match &m.detail {
-            Some(d) => format!("{}\n{d}", m.text),
-            None => m.text.clone(),
-        };
+        // Title and state word only: no question, option or command text (I10, §16).
+        let body = m.text.clone();
         let r = NotifyRequest {
             kind,
             title: m.title.clone(),

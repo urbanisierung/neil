@@ -599,7 +599,7 @@ async fn scrollback_is_read_only_and_back_zero_is_the_live_view() {
 }
 
 #[tokio::test]
-async fn os_notification_carries_the_redacted_question_and_every_send_is_traced() {
+async fn os_notification_never_carries_the_question_and_every_send_is_traced() {
     let secret = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij";
     let q = format!("Use token {secret} to push {}?", "y".repeat(300));
     let screen = format!("{q}\r\n\u{276f} 1. Yes\r\n  2. No\r\n");
@@ -612,15 +612,16 @@ async fn os_notification_carries_the_redacted_question_and_every_send_is_traced(
 
     let os = h.os.sent();
     assert_eq!(os.len(), 1);
-    let d = os[0].detail.clone().unwrap();
-    assert!(
-        d.starts_with("Use token [REDACTED] to push") && !d.contains("ghp_"),
-        "{d}"
-    );
-    assert!(d.chars().count() <= 141 && d.ends_with('…'), "{d}");
     let slack = h.bridge.sent();
     assert_eq!(slack.len(), 1);
-    assert_eq!(slack[0].detail, None, "the question stays on this machine");
+    // I10: no bridge, the desktop toast included, carries any part of the question.
+    for m in os.iter().chain(&slack) {
+        let all = format!("{} {} {:?}", m.title, m.text, m);
+        assert!(
+            !all.contains("Use token") && !all.contains("push") && !all.contains("yyyy"),
+            "{all}"
+        );
+    }
 
     let trace =
         h.db.recent_events(&["notify.sent", "notify.failed"], 10)
@@ -644,12 +645,13 @@ async fn os_notification_carries_the_redacted_question_and_every_send_is_traced(
 }
 
 #[tokio::test]
-async fn short_question_is_not_clipped_and_no_question_no_detail() {
+async fn short_question_is_not_in_the_toast_either() {
     let (h, _, _) = menu(MENU).await;
-    assert_eq!(h.os.sent()[0].detail.as_deref(), Some("Run `cargo test`?"));
-    let (h, _, _) = menu(YN).await;
-    let d = h.os.sent()[0].detail.clone();
-    assert!(d.as_deref().is_none_or(|d| !d.is_empty()), "{d:?}");
+    let m = &h.os.sent()[0];
+    assert!(
+        !format!("{} {}", m.title, m.text).contains("cargo test"),
+        "{m:?}"
+    );
 }
 
 // ---- safety review, iteration 5 ----

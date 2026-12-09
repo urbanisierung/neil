@@ -33,8 +33,6 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 const GUARD_MAX_AGE: Duration = Duration::from_secs(30);
-/// Length of the question in a desktop notification (cut after redaction).
-const NOTIFY_QUESTION_CHARS: usize = 140;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OrchError {
@@ -642,7 +640,7 @@ pub struct Orchestrator {
     start_failures: Mutex<HashMap<SessionId, String>>,
     /// Teleported sessions whose local claude id is not known yet (`crate::cloud_follow`).
     pub(crate) teleports: Mutex<HashMap<SessionId, crate::cloud_follow::Teleport>>,
-    /// What `auto_archive` and `pending_question` need from each session's event log,
+    /// What `auto_archive` and `asked` need from each session's event log,
     /// kept up to date by reading only the events added since (blocking audit B7).
     scans: Mutex<HashMap<SessionId, EventScan>>,
     /// When the auto-archive sweep runs (on a session ending, and every 60 s).
@@ -674,7 +672,7 @@ struct EventScan {
     /// Unix time of the last `session.exited`.
     exited_at: Option<i64>,
     /// The last event that decides whether a question is pending (see
-    /// [`Orchestrator::pending_question`]).
+    /// [`Orchestrator::asked`]).
     question: Option<neil_core::Event>,
 }
 
@@ -1470,13 +1468,14 @@ impl Orchestrator {
             {
                 continue;
             }
-            self.notify(&row, &h.name, &h.notify, !second_ask).await;
+            self.notify(&row, &h.name, &h.notify).await;
         }
     }
 
-    /// `question`: the local (desktop) notification also shows what the session asks. Off
-    /// for a second ask: its toast names the session only.
-    async fn notify(&self, row: &SessionRow, what: &str, targets: &[String], question: bool) {
+    /// Announce an arrival (a new ask or a stuck item). Every bridge, the desktop toast
+    /// included, gets the title and the state word only: never question, option, command
+    /// or last-message text (I10, stage-spec §16, §18).
+    async fn notify(&self, row: &SessionRow, what: &str, targets: &[String]) {
         // What the remote human sees is this moment's screen; replies are checked against it.
         let guard = self.issue_guard(&row.id);
         let m = Outbound {
@@ -1485,15 +1484,9 @@ impl Orchestrator {
             text: self.d.redactor.redact(&format!("{what}: {}", row.state)),
             light: row.light,
             thread: None,
-            detail: None,
             repo: row.repo.as_ref().map(ToString::to_string),
             // The person's stored mute mark: persistent, per session.
             muted: self.d.db.get_overlay(&row.id).is_ok_and(|o| o.muted),
-        };
-        // The question is shown on this machine only (desktop notification).
-        let local = Outbound {
-            detail: question.then(|| self.pending_question(&row.id)).flatten(),
-            ..m.clone()
         };
         let cfg = self.cfg();
         let profile = neil_core::config::profile(&cfg, &row.profile);
@@ -1507,12 +1500,9 @@ impl Orchestrator {
                 continue;
             }
             // Bounded: a bridge that does not answer must not hold up the tick.
-            let sent = tokio::time::timeout(
-                BRIDGE_TIMEOUT,
-                b.notify(if b.local() { &local } else { &m }),
-            )
-            .await
-            .unwrap_or_else(|_| Err(neil_bridge::BridgeError::Transport("timed out".into())));
+            let sent = tokio::time::timeout(BRIDGE_TIMEOUT, b.notify(&m))
+                .await
+                .unwrap_or_else(|_| Err(neil_bridge::BridgeError::Transport("timed out".into())));
             // trace: bridge + rule name only, never the text
             let kind = if sent.is_ok() {
                 "notify.sent"
@@ -1531,18 +1521,6 @@ impl Orchestrator {
                 self.dbw(&row.id, t);
                 lock(&self.threads).insert((b.name().into(), ext), (row.id.clone(), guard.clone()));
             }
-        }
-    }
-
-    /// Question of the decision the session is waiting on, as recorded by `vt.decision` (or
-    /// the summary of the blocking screen, `vt.blocked`): redacted again, then cut to `NOTIFY_QUESTION_CHARS` (140).
-    fn pending_question(&self, id: &SessionId) -> Option<String> {
-        let q = self.d.redactor.redact(&self.asked(id)?);
-        let max = NOTIFY_QUESTION_CHARS;
-        match q.chars().count() {
-            0 => None,
-            n if n > max => Some(q.chars().take(max).chain(['…']).collect()),
-            _ => Some(q),
         }
     }
 
@@ -2782,7 +2760,7 @@ mod tests {
             first.question.as_ref().map(|e| e.kind.as_str()),
             Some("vt.decision")
         );
-        assert_eq!(o.pending_question(&id).as_deref(), Some("Proceed?"));
+        assert_eq!(o.asked(&id).as_deref(), Some("Proceed?"));
         o.record(&id, "user.answered", json!({}));
         o.record(&id, "session.exited", json!({"code": 0}));
         o.record(&id, "session.unarchived", json!({}));
@@ -2797,7 +2775,7 @@ mod tests {
         assert_eq!(second.exited_at, full.exited_at);
         assert!(second.exited_at.is_some());
         assert_eq!(second.question.map(|e| e.id), full.question.map(|e| e.id));
-        assert_eq!(o.pending_question(&id), None);
+        assert_eq!(o.asked(&id), None);
     }
 
     /// Blocking audit (improve PLAN 2.6): the tick does not read directories itself.

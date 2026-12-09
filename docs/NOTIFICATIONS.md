@@ -10,8 +10,9 @@ Define any `[[attention]]` rule and the built-in ones no longer apply (see CONFI
 
 ## What a notification contains
 
-A short title (session title), the rule and state, and the pending question for
-`os` notifications. Text is redacted (same redactor as the trace), control characters are
+A short title (session title) and the rule and state word, nothing else. Never the
+question, an option, a command or the last message: the notification only announces that a
+session asks or is stuck, and the window shows what (I10). Text is redacted (same redactor as the trace), control characters are
 removed, title ≤ 80 and body ≤ 160 characters. Never terminal contents, never tokens.
 On Linux, `&`, `<` and `>` are escaped before the text goes to the notification server, so
 servers that support markup show session or PR text as text (no links, images or bold).
@@ -87,7 +88,7 @@ mute_sessions = ["<session id>"]
 - Mutes only silence the desktop notification. The session still shows as needing you in
   the window, and dedupe, rate limit and quiet hours apply as before to everything else.
 - A new, different question from a session that already waits for you notifies again
-  (subject to `dedupe_secs`). That notification names the session only, not the question.
+  (subject to `dedupe_secs`). Like every notification, it names the session only, not the question.
 
 ## Click → inbox
 

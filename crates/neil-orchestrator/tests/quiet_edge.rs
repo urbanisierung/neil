@@ -51,6 +51,10 @@ async fn second_ask_notifies_once() {
     h.o.tick().await;
     assert_eq!(h.db.get_session(&id).unwrap().state, "needs_me");
     assert_eq!((h.os.sent().len(), h.bridge.sent().len()), (1, 1));
+    // I10: the first ask's toast is title-only too.
+    for m in [&h.os.sent()[0], &h.bridge.sent()[0]] {
+        assert!(!format!("{m:?}").contains("proceed"), "{m:?}");
+    }
     // The same prompt redrawn: not a new ask.
     h.fake
         .push_output(&id, b"\r\x1b[2KDo you want to proceed? (y/n)")
@@ -73,7 +77,6 @@ async fn second_ask_notifies_once() {
     assert_eq!((h.os.sent().len(), h.bridge.sent().len()), (2, 2), "once");
     // The toast of a second ask names the session only, never the question.
     for m in [&h.os.sent()[1], &h.bridge.sent()[1]] {
-        assert_eq!(m.detail, None);
         assert!(!format!("{} {}", m.title, m.text).contains("s3cret-plan"));
     }
     let sent =
@@ -103,5 +106,31 @@ async fn muted_session_is_flagged_to_the_bridges() {
     for m in sent {
         assert_eq!(m.muted, m.session_id == quiet);
         assert_ne!(m.session_id == loud, m.muted);
+    }
+}
+
+/// I10, stage-spec §16: a stuck item is announced like an ask: the session title and the
+/// rule and state word, on every bridge, nothing the screen showed.
+#[tokio::test]
+async fn stuck_item_toast_is_title_only() {
+    let mut c = cfg();
+    c.attention.push(neil_core::config::Attention {
+        name: "stuck".into(),
+        when: r#"session.state == "stalled""#.into(),
+        priority: 10,
+        notify: vec!["slack".into(), "os".into()],
+    });
+    let h = harness(c, vec![b"deleting s3cret-plan".to_vec()]);
+    let id = h.o.spawn(req("demo")).await.unwrap();
+    h.o.tick().await;
+    h.clock.advance(900);
+    h.o.tick().await;
+    assert_eq!(h.db.get_session(&id).unwrap().state, "stalled");
+    for sent in [h.os.sent(), h.bridge.sent()] {
+        let m = sent
+            .iter()
+            .find(|m| m.text.starts_with("stuck"))
+            .expect("the stuck toast");
+        assert!(!format!("{m:?}").contains("s3cret-plan"), "{m:?}");
     }
 }

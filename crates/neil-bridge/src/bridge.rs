@@ -10,9 +10,6 @@ pub struct Outbound {
     pub text: String,
     pub light: Light,
     pub thread: Option<String>,
-    /// What the session asks (redacted, then clipped by the caller). Only filled for
-    /// [`CommBridge::local`] bridges; remote bridges never get it.
-    pub detail: Option<String>,
     /// The session's repository (`owner/name`), for per-repository mute.
     pub repo: Option<String>,
     /// The person muted this session (its stored overlay mark).
@@ -37,8 +34,7 @@ pub enum BridgeError {
 #[async_trait]
 pub trait CommBridge: Send + Sync {
     fn name(&self) -> &'static str;
-    /// Shows on this machine only (desktop notification). Only local bridges get
-    /// [`Outbound::detail`].
+    /// Shows on this machine only (desktop notification).
     fn local(&self) -> bool {
         false
     }

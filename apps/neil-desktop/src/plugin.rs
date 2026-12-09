@@ -608,7 +608,6 @@ mod runtime {
             text: redactor.redact(&text),
             light: Light::Blue,
             thread: None,
-            detail: None,
             repo: None,
             muted: false,
         };

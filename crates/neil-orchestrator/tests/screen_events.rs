@@ -120,9 +120,11 @@ async fn blocking_screen_needs_the_user_and_notifies() {
     assert_eq!((r.state.as_str(), r.light), ("needs_me", Light::Red));
     let sent = h.os.sent();
     assert_eq!(sent.len(), 1, "same attention path as a decision");
-    assert_eq!(
-        sent[0].detail.as_deref(),
-        Some("Trust this folder? /work/api")
+    // I10: the toast never carries the screen's question.
+    assert!(
+        !format!("{} {}", sent[0].title, sent[0].text).contains("/work/api"),
+        "{:?}",
+        sent[0]
     );
     // the screen stays: no repeat, no stall, not "working"
     h.clock.advance(5000);

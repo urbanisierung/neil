@@ -361,7 +361,6 @@ async fn bridge_carries_repo_and_mute_to_the_policy() {
         text: "needs_you: needs_me".into(),
         light: Light::Red,
         thread: None,
-        detail: None,
         repo: Some(repo.into()),
         muted,
     };
