@@ -2,6 +2,9 @@
 //! rows, key -> terminal bytes (ratatui diff + crossterm encoding), and one view build.
 //! Demo data only. Budgets: `.github/workflows/bench.yml` (`BUDGETS_MS`).
 
+#[path = "../tests/support/stage.rs"]
+mod stage;
+
 use criterion::{Criterion, criterion_group, criterion_main};
 use neil_tui::app::{App, Fleet};
 use neil_tui::rt::{Core, Input, Program};
@@ -75,6 +78,19 @@ fn bench(cr: &mut Criterion) {
     {
         let app = App::with_fleet(Fleet::demo(2_000));
         g.bench_function("view_build", |b| {
+            b.iter(|| std::hint::black_box(app.view()))
+        });
+    }
+    {
+        // Gate G1: the stage running on fixture F (2,000 sessions, 75 queue items), two
+        // panes: one view build. Budget p99 <= 200 us.
+        let (mut t, clock) = stage::tui(stage::fixture_f(), 200, 60);
+        t.msg(neil_tui::Msg::Stage(neil_tui::views::stage::Msg::Tick(
+            clock.get(),
+        )));
+        t.press("alt+v");
+        let app = &t.core.app;
+        g.bench_function("stage_view_2000", |b| {
             b.iter(|| std::hint::black_box(app.view()))
         });
     }
