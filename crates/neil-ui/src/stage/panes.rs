@@ -568,6 +568,7 @@ mod wheel_tests {
 
     fn snap(text: &str, back: usize, max_back: usize) -> crate::TermSnap {
         crate::TermSnap {
+            grid: None,
             html: format!("<pre>{text}</pre>"),
             text: text.into(),
             back,

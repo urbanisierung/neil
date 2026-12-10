@@ -441,6 +441,7 @@ fn main() {
                 .join("\n");
             for id in snapshots::background_sessions(st3) {
                 let term = neil_ui::TermSnap {
+                    grid: None,
                     html: "<pre>Apply the change? (y/n)</pre>".into(),
                     text: "Apply the change? (y/n)\n".into(),
                     back: 0,

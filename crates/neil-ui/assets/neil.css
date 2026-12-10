@@ -346,6 +346,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 /* neil-vt::html */
 .vt { margin: 0; font-family: var(--cv-mono); font-size: var(--cv-fs); line-height: 1.35; color: var(--cv-term-fg); }
 .vt-row { white-space: pre; min-height: 1.35em; }
+.vt-surface { display: block; width: 100%; pointer-events: none; }
 .vt-b { font-weight: bold; } .vt-i { font-style: italic; } .vt-u { text-decoration: underline; }
 .vt-inv { filter: none; background: var(--cv-fg); color: var(--cv-bg); } .vt-cursor { background: var(--cv-fg); color: var(--cv-bg); }
 /* ANSI 16-colour palette (tuned to the surface tokens) */

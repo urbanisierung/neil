@@ -36,16 +36,25 @@ wgpu = { version = "=30.0.2", default-features = false, optional = true }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
 # The renderer's DOM (already in the tree through dioxus-native, same version): headless view
 # tests drive a `DioxusDocument` through its `Document` trait.
+blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["custom-widget"], optional = true }
 # The renderer's shell (already in the tree through dioxus-native, same version, vendored):
-# its paint hook feeds the probe's paint and latency numbers (native P0.1, P0.2).
+# its hooks set the window's HTML parser (gui/term_html.rs) and time paints for the probe.
 blitz-shell = { version = "=0.3.0-beta.6", default-features = false, optional = true }
-blitz-dom = { version = "=0.3.0-beta.6", default-features = false, optional = true }
+# The renderer's scene API (already in the tree through dioxus-native, same version): the
+# terminal paints its cell grid into the scene as a custom widget (`gui/term_paint.rs`).
+anyrender = { version = "=0.15.1", default-features = false, optional = true }
+# Its geometry, paint and text types (all in the tree through the renderer, same versions):
+# glyph runs and cell rectangles, and the shaping of each distinct grapheme once.
+kurbo = { version = "=0.13.1", default-features = false, optional = true }
+peniko = { version = "=0.6.1", default-features = false, optional = true }
+parley = { version = "=0.13.0", default-features = false, features = ["std"], optional = true }
+smol_str = { workspace = true, optional = true }
 # The renderer's event types (already in the tree through dioxus-native, same version): the
 # key events of the headless shell-key test (I23).
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:blitz-shell"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:kurbo", "dep:peniko", "dep:parley", "dep:smol_str", "dep:blitz-shell"]
 
 [dev-dependencies]
 tempfile.workspace = true

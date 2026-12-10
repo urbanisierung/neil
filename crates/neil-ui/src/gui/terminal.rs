@@ -71,18 +71,168 @@ impl GridPace {
 /// `column-reverse` + a growing spacer: the snapshot sits at the top while it fits and is
 /// pinned to its last rows (where the prompt is) as soon as it is taller than the pane.
 /// `focused`: keys go straight to the session (terminal focus); a click asks for it.
+///
+/// A snapshot with cells (`TermSnap::grid`, every live read) is painted by the terminal
+/// surface ([`super::term_paint`]): one element sized to the rows, the cells drawn straight
+/// into the scene, so a new snapshot costs the renderer no DOM, style, layout or shaping
+/// per cell. Its plain text is the element's accessible label, at most once a second.
+/// A snapshot of HTML only (tests, older reads) is drawn as rows of the DOM ([`term_rows`]).
 #[component]
-pub fn Terminal(html: String, focused: bool, onfocus: EventHandler<()>) -> Element {
+pub fn Terminal(
+    snap: crate::TermSnap,
+    marks: Option<super::term_paint::RowMarks>,
+    focused: bool,
+    onfocus: EventHandler<()>,
+) -> Element {
+    use super::term_paint::Surface;
     crate::perf::term_render();
     let class = if focused { "term term-focused" } else { "term" };
-    // One inner HTML for the whole grid. Rows as keyed elements (each with inner HTML)
-    // crashed the renderer when the pane switched sessions (dioxus-vdom `mount`).
+    let probe = use_hook(|| {
+        crate::perf::probing()
+            .then(|| dioxus_native::CustomWidgetAttr::new(super::term_paint::PaintProbe))
+    });
+    // The surface and what it paints next; made once per mounted terminal.
+    let surface = use_hook(|| {
+        let feed: super::term_paint::FeedRef = Default::default();
+        let attr = dioxus_native::CustomWidgetAttr::new(Surface::new(feed.clone()));
+        (feed, attr)
+    });
+    // The accessible text, replaced at most once a second (screen readers get no flood).
+    let mut sel_gen = use_signal(|| 0u32);
+    let mut label = use_hook(|| {
+        std::rc::Rc::new(std::cell::RefCell::new((
+            None::<std::time::Instant>,
+            String::new(),
+        )))
+    });
+    let body = if let Some(grid) = snap.grid.clone() {
+        let n = grid.rows.len();
+        let generation = {
+            let mut f = surface.0.borrow_mut();
+            let same = f
+                .grid
+                .as_ref()
+                .is_some_and(|g| std::sync::Arc::ptr_eq(g, &grid));
+            if !same {
+                f.set_grid(grid);
+            }
+            if f.marks != marks {
+                f.marks = marks;
+                f.generation += 1;
+            }
+            f.generation
+        };
+        {
+            let mut l = label.borrow_mut();
+            if l.0
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1))
+                && l.1 != snap.text
+            {
+                *l = (Some(std::time::Instant::now()), snap.text.clone());
+            }
+        }
+        let text = label.borrow().1.clone();
+        let attr = surface.1.clone();
+        // Selection: a drag over the cells (the surface paints it; Ctrl+Shift+C copies it).
+        let (f1, f2, f3) = (surface.0.clone(), surface.0.clone(), surface.0.clone());
+        let g = generation + 1_000_000 * u64::from(*sel_gen.read());
+        rsx! {
+            div { class: "term-body",
+                // The surface takes no pointer events (see `term_paint::pointer_events`): its
+                // wrapper, the same box, listens.
+                onpointerdown: move |e| {
+                    let p = e.data().element_coordinates();
+                    if e.data().trigger_button() == Some(dioxus::html::input_data::MouseButton::Primary)
+                        && f1.borrow_mut().press(p.x, p.y)
+                    {
+                        sel_gen += 1;
+                    }
+                },
+                onpointermove: move |e| {
+                    let p = e.data().element_coordinates();
+                    if f2.borrow_mut().drag_to(p.x, p.y) {
+                        sel_gen += 1;
+                    }
+                },
+                onpointerup: move |_| {
+                    if f3.borrow_mut().release() {
+                        sel_gen += 1;
+                    }
+                },
+                object {
+                    class: "vt vt-surface",
+                    data: attr,
+                    "data-g": "{g}",
+                    role: "log",
+                    aria_label: "{text}",
+                    style: "height: calc({n} * 1.35em)",
+                }
+            }
+        }
+    } else {
+        let html = match &marks {
+            Some(m) => crate::search::mark_html(
+                &snap.html,
+                &m.query,
+                &crate::search::Marks {
+                    current: m.current,
+                    others: m.others.clone(),
+                },
+            ),
+            None => snap.html.clone(),
+        };
+        match term_rows(&html) {
+            Some(rows) => rsx! {
+                div { class: "term-body",
+                    pre { class: "vt",
+                        for (k , r) in rows {
+                            div { key: "{k}", class: "vt-row", dangerous_inner_html: "{r}" }
+                        }
+                    }
+                }
+            },
+            None => rsx! { div { class: "term-body", dangerous_inner_html: "{html}" } },
+        }
+    };
+    let _ = &mut label;
     rsx! {
         div { class: "{class}", onclick: move |_| onfocus.call(()),
+            if let Some(p) = probe {
+                object { data: p, style: "position:absolute;left:0;top:0;width:1px;height:1px" }
+            }
             div { class: "term-fill" }
-            div { class: "term-body", dangerous_inner_html: "{html}" }
+            {body}
         }
     }
+}
+
+/// The rows of a snapshot's HTML (`neil_vt::html`: `<pre class="vt">` of
+/// `<div class="vt-row">` rows) as `(key, inner HTML)`. The key is the row's content (a
+/// hash) and how many equal rows came before it, so a row keeps its key when the screen
+/// scrolls. `None` for any other shape: drawn whole. Row text is escaped by the renderer,
+/// so no row holds a `</div>` of its own.
+pub fn term_rows(html: &str) -> Option<Vec<(String, &str)>> {
+    use std::hash::{Hash, Hasher};
+    const ROW: &str = "<div class=\"vt-row\">";
+    const END: &str = "</div>";
+    let mut rest = html
+        .strip_prefix("<pre class=\"vt\">")?
+        .strip_suffix("</pre>")?;
+    let mut out = Vec::with_capacity(64);
+    let mut seen = std::collections::HashMap::<u64, u32>::new();
+    while !rest.is_empty() {
+        rest = rest.strip_prefix(ROW)?;
+        let end = rest.find(END)?;
+        let inner = &rest[..end];
+        rest = &rest[end + END.len()..];
+        let mut h = std::hash::DefaultHasher::new();
+        inner.hash(&mut h);
+        let h = h.finish();
+        let n = seen.entry(h).or_default();
+        out.push((format!("{h:x}.{n}"), inner));
+        *n += 1;
+    }
+    Some(out)
 }
 
 /// The exact text that would leave the machine; nothing goes until the user says so.
@@ -425,15 +575,15 @@ impl LocalShell {
     /// The pane's snapshot (`back` lines into history), like a session's.
     pub fn snap(&self, back: usize) -> TermSnap {
         let vt = self.vt();
-        let o = Default::default();
         let view = (back > 0).then(|| vt.scrollback_view(back)).flatten();
-        let html = match view {
-            Some((view, _)) => neil_vt::html::render_html_trimmed(&*view, &o),
-            None => neil_vt::html::render_html_trimmed(&**vt, &o),
+        let grid = match view {
+            Some((view, _)) => neil_vt::grid::grid_trimmed(&*view),
+            None => neil_vt::grid::grid_trimmed(&**vt),
         };
         let max_back = vt.scrollback_len();
         TermSnap {
-            html,
+            html: String::new(),
+            grid: Some(Arc::new(grid)),
             text: vt.screen_text(),
             back: back.min(max_back),
             max_back,
@@ -751,62 +901,44 @@ mod tests {
         assert_eq!(p.pass((1619, 900), Some(&ask), Some(&b), at(2500)), Some(b));
     }
 
-    static SNAP: GlobalSignal<String> = Signal::global(String::new);
-
-    #[component]
-    fn TermHost() -> Element {
-        rsx! { div { id: "host", Terminal { html: SNAP(), focused: false, onfocus: |_| {} } } }
-    }
-
-    /// The window crashed (`dioxus-vdom mount.rs: mount`) when the pane switched from one
-    /// session's terminal to another's while the rows were keyed elements with inner HTML
-    /// of their own. Whatever the snapshots, a switch must redraw without a panic.
+    /// The perf fix of the stage terminal: each row is its own keyed element, keyed by
+    /// its content, so a screen that scrolled by one line keeps every DOM row but one
+    /// (Blitz re-shapes only the rows that are new) instead of rebuilding the whole grid.
     #[test]
-    fn switching_terminals_redraws_without_a_panic() {
-        use blitz_dom::Document as _;
-        use dioxus_native::{DioxusDocument, DocumentConfig};
+    fn term_rows_key_by_content_so_a_scroll_keeps_rows() {
         let page = |rows: &[&str]| {
             let mut h = String::from("<pre class=\"vt\">");
             for r in rows {
-                h.push_str(&format!("<div class=\"vt-row\"><span>{r}</span></div>"));
+                h.push_str(&format!("<div class=\"vt-row\">{r}</div>"));
             }
             h + "</pre>"
         };
-        let snaps = [
-            page(&["one", "two", " ", " ", "$ "]),
-            page(&["$ ", " ", " ", "zzz", "one"]),
-            page(&[" ", " ", " ", " "]),
-            page(&[]),
-            page(&["one", "two", " ", " ", "$ "]),
-            page(&["two", " ", " ", "$ ", "three"]),
-            "plain".to_string(),
-            page(&["a", "a", "a", "b"]),
-            page(&["b", "a", "a", "a"]),
-        ];
-        // As the window: the app's parser of the terminal markup (no html5ever in the build).
-        let cfg = DocumentConfig {
-            html_parser_provider: Some(super::super::term_html::provider()),
-            ..Default::default()
-        };
-        let mut doc = DioxusDocument::new(VirtualDom::new(TermHost), cfg);
-        doc.initial_build();
-        for s in snaps.iter().chain(snaps.iter().rev()) {
-            doc.vdom.in_runtime(|| *SNAP.write() = s.clone());
-            doc.poll(None);
-            let d = doc.inner.borrow();
-            let host = d.query_selector("#host").unwrap().expect("the host");
-            // `TermHtml` reads the rows.
-            let text = d.get_node(host).unwrap().text_content();
-            let want: String = if s.starts_with('<') {
-                s.split("<span>")
-                    .skip(1)
-                    .map(|r| r.split('<').next().unwrap())
-                    .collect()
-            } else {
-                s.clone()
-            };
-            assert_eq!(text, want, "{s}");
-        }
+        let a = page(&[
+            "<span>one</span>",
+            "<span>two</span>",
+            "<span> </span>",
+            "<span> </span>",
+        ]);
+        let b = page(&[
+            "<span>two</span>",
+            "<span> </span>",
+            "<span> </span>",
+            "<span>three</span>",
+        ]);
+        let (ra, rb) = (term_rows(&a).unwrap(), term_rows(&b).unwrap());
+        assert_eq!(
+            ra.iter().map(|r| r.1).collect::<Vec<_>>()[1],
+            "<span>two</span>"
+        );
+        // The same row keeps its key where it moved; equal blank rows get distinct keys.
+        assert_eq!(ra[1].0, rb[0].0);
+        assert_eq!((&ra[2].0, &ra[3].0), (&rb[1].0, &rb[2].0));
+        assert_ne!(ra[2].0, ra[3].0);
+        assert_ne!(rb[3].0, ra[0].0);
+        // Anything else is drawn whole, as before.
+        assert!(term_rows("<pre class=\"vt\"><b>x</b></pre>").is_none());
+        assert!(term_rows("plain").is_none());
+        assert_eq!(term_rows(&page(&[])).unwrap().len(), 0);
     }
 
     #[test]

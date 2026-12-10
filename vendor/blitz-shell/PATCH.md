@@ -4,7 +4,7 @@ Upstream: https://github.com/dioxuslabs/blitz (`packages/blitz-shell`, MIT OR Ap
 Pulled in by `dioxus-native`: the window, the event loop and the way from winit events to the
 document. `Cargo.toml` is the published one, unchanged.
 
-Change 1: **the shell handles no key by itself** (stage-spec §13 K9, invariant I23).
+First change: **the shell handles no key by itself** (stage-spec §13 K9, invariant I23).
 Upstream's `WindowEvent::KeyboardInput` arm in `src/window.rs` has six handlers of its own,
 by physical key, which an app can neither turn off nor veto (a window hook only observes):
 
@@ -42,7 +42,19 @@ Test: `renderer_shell_handles_no_key` (`crates/neil-ui`, feature `gui`) reads th
 `Ctrl+C` through a headless document. Drop this copy and the `[patch.crates-io]` entry once
 upstream lets an app turn the shell's shortcuts off; on a renderer upgrade, re-apply.
 
-## Change 2: a paint hook for the probe
+Second change: **a poll that changed nothing draws nothing** (`View::poll` in `src/window.rs`).
+Upstream asks for a redraw whenever `Document::poll` reports work. Dioxus reports work for
+every woken task, so each pass of Neil's UI loop (an async task woken by terminal output,
+the bus, timers) repainted the whole window even when it wrote nothing visible: two full
+paints per output chunk of the stage terminal, measured with the stage probe
+(`NEIL_PERF=probe`: `paints=` against `c=` loop passes). Now the poll asks for a redraw only
+when the document has changes (`BaseDocument::has_changes`); a mutation asks for its own
+redraw anyway (`DocumentMutator`'s drop). A poll that did work without a change wakes the
+window for one more poll instead: upstream's redraw led to that poll (every window event
+ends in a `Poll`), and the vdom only registers its waker again in a poll that finds no
+work, so without it the UI stalls.
+
+Third change: **a paint hook for the probe**.
 
 `src/lib.rs` adds `pub static ON_PAINT: OnceLock<fn(Instant)>`. `View::redraw` in
 `src/window.rs` reads the clock at its start only when the hook is set, and calls the hook
@@ -51,7 +63,7 @@ run), a redraw costs one atomic load. Neil sets it from `perf::start_probe` (`NE
 for the paint time and the PTY read -> paint latency (docs/design/native/03-plan.md, P0.1,
 P0.2).
 
-## Change 3: the app's HTML parser
+Fourth change: **the app's HTML parser**.
 
 `src/lib.rs` adds `pub static HTML_PARSER: OnceLock<fn() -> Arc<dyn HtmlParserProvider>>`.
 `View::init` in `src/window.rs` puts it on the window's document, before dioxus-native's

@@ -357,15 +357,16 @@ impl Out {
 /// while the screen has not changed.
 #[derive(Default)]
 pub(crate) struct Shown {
-    html: Option<ShownHtml>,
+    html: Option<ShownView<String>>,
+    grid: Option<ShownView<Arc<neil_vt::grid::Grid>>>,
     modes: Option<InputModes>,
     place: Option<neil_vt::CursorPlace>,
 }
 
-struct ShownHtml {
+struct ShownView<T> {
     generation: u64,
     size: Size,
-    html: String,
+    view: T,
     scrollback: usize,
 }
 
@@ -478,40 +479,61 @@ impl Pump {
     /// generation. While output is being fed, the last HTML read (at most one
     /// [`FEED_SLICE`] behind).
     fn live_html(&self) -> (String, usize) {
-        // Never wait long for the screen: while output is being fed, the last HTML read; before
+        self.live_view(
+            |s| &mut s.html,
+            |vt| render_html_trimmed(vt, &Default::default()),
+        )
+    }
+
+    /// The live screen as cells ([`neil_vt::grid`]), like [`Self::live_html`].
+    fn live_grid(&self) -> (Arc<neil_vt::grid::Grid>, usize) {
+        self.live_view(
+            |s| &mut s.grid,
+            |vt| Arc::new(neil_vt::grid::grid_trimmed(vt)),
+        )
+    }
+
+    /// A view of the live screen and the scrollback length; built once per screen
+    /// generation. While output is being fed, the last view read (at most one
+    /// [`FEED_SLICE`] behind).
+    fn live_view<T: Clone + Default>(
+        &self,
+        slot: fn(&mut Shown) -> &mut Option<ShownView<T>>,
+        build: fn(&dyn VtEngine) -> T,
+    ) -> (T, usize) {
+        // Never wait long for the screen: while output is being fed, the last view read; before
         // the first read, a short bounded retry (a feeder that keeps re-taking the lock could
-        // starve a blocking wait), then nothing — the next read renders it.
+        // starve a blocking wait), then nothing — the next read builds it.
         let deadline = std::time::Instant::now() + std::time::Duration::from_millis(25);
         let vt = loop {
             if let Some(vt) = self.try_vt(true) {
                 break vt;
             }
-            if let Some(h) = &lock(&self.shown).html {
-                return (h.html.clone(), h.scrollback);
+            if let Some(h) = slot(&mut lock(&self.shown)).as_ref() {
+                return (h.view.clone(), h.scrollback);
             }
             if std::time::Instant::now() >= deadline {
-                return (String::new(), 0);
+                return (T::default(), 0);
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
         let (generation, size, scrollback) = (vt.generation(), vt.size(), vt.scrollback_len());
-        if let Some(h) = lock(&self.shown)
-            .html
+        if let Some(h) = slot(&mut lock(&self.shown))
             .as_mut()
             .filter(|h| h.generation == generation && h.size == size)
         {
             h.scrollback = scrollback;
-            return (h.html.clone(), scrollback);
+            return (h.view.clone(), scrollback);
         }
-        // Render without holding `shown`: other readers (input_modes) use its cached values.
-        let html = render_html_trimmed(&**vt, &Default::default());
-        lock(&self.shown).html = Some(ShownHtml {
+        // Build without holding `shown`: other readers (input_modes) use its cached values.
+        let view = build(&**vt);
+        *slot(&mut lock(&self.shown)) = Some(ShownView {
             generation,
             size,
-            html: html.clone(),
+            view: view.clone(),
             scrollback,
         });
-        (html, scrollback)
+        (view, scrollback)
     }
 
     /// The terminal's input modes; while output is being fed, the last modes read.
@@ -2133,6 +2155,25 @@ impl Orchestrator {
         }
         // The live view (every ordinary render) must not copy the screen and its history.
         Some(p.live_html())
+    }
+
+    /// Like [`Self::vt_html_at`], as cells for the GUI's terminal surface.
+    pub fn vt_grid_at(
+        &self,
+        id: &SessionId,
+        back: usize,
+    ) -> Option<(Arc<neil_vt::grid::Grid>, usize)> {
+        let p = self.live_pump(id)?;
+        if back > 0 {
+            let vt = lock(&p.vt);
+            if let Some((view, _)) = vt.scrollback_view(back) {
+                return Some((
+                    Arc::new(neil_vt::grid::grid_trimmed(&*view)),
+                    vt.scrollback_len(),
+                ));
+            }
+        }
+        Some(p.live_grid())
     }
 
     /// Lines of the session's terminal history (scrollback + live screen) that contain

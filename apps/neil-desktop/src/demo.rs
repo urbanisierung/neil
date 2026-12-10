@@ -2629,7 +2629,9 @@ pub async fn run() -> Result<ExitCode> {
         let fake = fake.clone();
         let color = std::env::var("NEIL_DEMO_TICKER").as_deref() == Ok("color");
         tokio::spawn(async move {
-            for n in 1u64.. {
+            let mut n = 0u64;
+            loop {
+                n += 1;
                 let ms = if color { 16 } else { 100 };
                 tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
                 let line = if color {

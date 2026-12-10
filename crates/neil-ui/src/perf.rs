@@ -22,7 +22,78 @@ static TERM_RENDERS: AtomicU64 = AtomicU64::new(0);
 pub fn term_render() {
     if PROBE.load(Relaxed) {
         TERM_RENDERS.fetch_add(1, Relaxed);
+        let f = SNAP_FEED.swap(0, Relaxed);
+        if f != 0 {
+            let _ = FRAME_FEED.compare_exchange(0, f, Relaxed, Relaxed);
+        }
     }
+}
+
+/// Latency probe: the oldest output stamp a terminal read took ([`term_snapped`]), then the
+/// render that drew it ([`term_render`]), then the paint ([`painted`]).
+static SNAP_FEED: AtomicU64 = AtomicU64::new(0);
+static FRAME_FEED: AtomicU64 = AtomicU64::new(0);
+static PAINTS: AtomicU64 = AtomicU64::new(0);
+static LAT_N: AtomicU64 = AtomicU64::new(0);
+static LAT_US: [AtomicU32; RING] = [const { AtomicU32::new(0) }; RING];
+
+/// A terminal read is about to start (probe only): it covers the output stamped so far.
+pub fn term_snapped() {
+    if PROBE.load(Relaxed) {
+        let f = neil_core::activity::take_feed();
+        if f != 0 {
+            let _ = SNAP_FEED.compare_exchange(0, f, Relaxed, Relaxed);
+        }
+    }
+}
+
+/// The renderer painted the window (probe only): output to paint latency of the terminal.
+pub fn painted() {
+    if PROBE.load(Relaxed) {
+        PAINTS.fetch_add(1, Relaxed);
+        let f = FRAME_FEED.swap(0, Relaxed);
+        if f != 0 {
+            let us = neil_core::activity::probe_ns().saturating_sub(f) / 1000;
+            let n = LAT_N.fetch_add(1, Relaxed);
+            LAT_US[n as usize % RING].store(us.min(u64::from(u32::MAX)) as u32, Relaxed);
+        }
+    }
+}
+
+/// Probe counters (probe only): 0 loop passes, 1 snapshots applied, 2 pane terminal
+/// renders, 3 output wakes, 4 terminal surface paints with a new scene, 5 with the kept
+/// one. Printed as `c=a/b/c/d/e/f` per second.
+static COUNTS: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
+/// Output to applied snapshot (probe only): sum and count of the second, in µs.
+static SET_US: AtomicU64 = AtomicU64::new(0);
+static SET_N: AtomicU64 = AtomicU64::new(0);
+
+/// Count event `i` (see [`COUNTS`]).
+pub fn count(i: usize) {
+    if PROBE.load(Relaxed)
+        && let Some(c) = COUNTS.get(i)
+    {
+        c.fetch_add(1, Relaxed);
+    }
+}
+
+/// A snapshot was applied to the window's state (probe only).
+pub fn term_applied() {
+    if PROBE.load(Relaxed) {
+        let f = SNAP_FEED.load(Relaxed);
+        if f != 0 {
+            SET_US.fetch_add(
+                neil_core::activity::probe_ns().saturating_sub(f) / 1000,
+                Relaxed,
+            );
+            SET_N.fetch_add(1, Relaxed);
+        }
+    }
+}
+
+/// Whether the probe runs (the window mounts its paint probe then).
+pub fn probing() -> bool {
+    PROBE.load(Relaxed)
 }
 static RING_US: [AtomicU32; RING] = [const { AtomicU32::new(0) }; RING];
 
@@ -76,23 +147,37 @@ pub fn start_probe() {
     if PROBE.swap(true, Relaxed) {
         return;
     }
+    neil_core::activity::probe_feeds();
     let _ = std::thread::Builder::new()
         .name("neil-probe".into())
         .spawn(|| {
             let mut last = FRAMES.load(Relaxed);
             let mut last_term = TERM_RENDERS.load(Relaxed);
+            let (mut last_paint, mut last_lat) = (0, 0);
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 let now = FRAMES.load(Relaxed);
                 let (n, p50, p95, max) = frame_summary(last, now);
                 last = now;
                 let t = TERM_RENDERS.load(Relaxed);
+                let (p, ln) = (PAINTS.load(Relaxed), LAT_N.load(Relaxed));
+                let mut lat: Vec<u32> = (last_lat.max(ln.saturating_sub(RING as u64))..ln)
+                    .map(|i| LAT_US[i as usize % RING].load(Relaxed))
+                    .collect();
+                lat.sort_unstable();
+                let c: Vec<String> = COUNTS.iter().map(|c| c.swap(0, Relaxed).to_string()).collect();
+                let (su, sn) = (SET_US.swap(0, Relaxed), SET_N.swap(0, Relaxed));
                 eprintln!(
-                    "neil-perf probe resizes={} frames={n} p50_us={p50} p95_us={p95} max_us={max} term={}",
+                    "neil-perf probe resizes={} frames={n} p50_us={p50} p95_us={p95} max_us={max} term={} paints={} lat_p50_us={} lat_p95_us={} c={} set_us={}",
                     neil_core::activity::pty_resizes(),
-                    t - last_term
+                    t - last_term,
+                    p - last_paint,
+                    pct(&lat, 50),
+                    pct(&lat, 95),
+                    c.join("/"),
+                    su / sn.max(1),
                 );
-                last_term = t;
+                (last_term, last_paint, last_lat) = (t, p, ln);
             }
         });
 }

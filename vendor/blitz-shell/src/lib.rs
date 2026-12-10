@@ -22,11 +22,11 @@ mod devtools;
 
 pub use crate::application::BlitzApplication;
 
-/// Neil patch (PATCH.md, change 2): called after each painted redraw with the instant the
+/// Neil patch (PATCH.md, third change): called after each painted redraw with the instant the
 /// redraw started (style, layout, paint, present). Unset, a redraw costs one atomic load.
 pub static ON_PAINT: std::sync::OnceLock<fn(std::time::Instant)> = std::sync::OnceLock::new();
 
-/// Neil patch (PATCH.md, change 3): the inner-HTML parser of every window's document, set
+/// Neil patch (PATCH.md, fourth change): the inner-HTML parser of every window's document, set
 /// in `View::init` before the document's first build. Unset: blitz-dom's default (the
 /// `html` feature's parser, or none).
 pub static HTML_PARSER: std::sync::OnceLock<fn() -> std::sync::Arc<dyn blitz_dom::HtmlParserProvider>> =

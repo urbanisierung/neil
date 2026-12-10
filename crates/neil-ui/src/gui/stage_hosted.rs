@@ -48,17 +48,27 @@ fn lines(v: &[String]) -> Element {
 /// here (I11). Only this component reads the snapshots.
 #[component]
 fn StageTerm(t: LiveTerm, live: bool, onchip: EventHandler<KeyChord>) -> Element {
+    crate::perf::count(2);
     let h = try_use_context::<super::app::StageHandlers>();
-    let html = h.and_then(|h| {
+    // (snapshot, search marks): the search marks its matches on it (B53), as classic
+    // marked the match row.
+    let view = h.and_then(|h| {
         if live {
             let snap = h.term.read();
-            // The search marks its matches on it (B53), as classic marked the match row.
-            crate::model::snap_for(snap.as_ref(), Some(&t.id)).map(|s| match &t.hits {
-                Some(hits) => hits.mark(&s.html, s.back, &s.text),
-                None => s.html.clone(),
+            crate::model::snap_for(snap.as_ref(), Some(&t.id)).map(|s| {
+                let marks = t.hits.as_ref().map(|hits| {
+                    let m =
+                        crate::search::marks(&hits.query, &hits.matches, hits.hit, s.back, &s.text);
+                    super::term_paint::RowMarks {
+                        current: m.current,
+                        others: m.others,
+                        query: hits.query.clone(),
+                    }
+                });
+                (s.clone(), marks)
             })
         } else {
-            h.snaps.read().html(&t.id).map(str::to_string)
+            h.snaps.read().term(&t.id).map(|s| (s.clone(), None))
         }
     });
     let click = move || {
@@ -94,8 +104,8 @@ fn StageTerm(t: LiveTerm, live: bool, onchip: EventHandler<KeyChord>) -> Element
                     if rows.is_empty() { div { class: "stage-dim", "No commands yet." } }
                     for (i , l) in rows.iter().enumerate() { div { key: "{i}", class: "stage-tl", "{l}" } }
                 }
-            } else if let Some(html) = html {
-                super::terminal::Terminal { html, focused: live && t.focused, onfocus: move |_| click() }
+            } else if let Some((snap, marks)) = view {
+                super::terminal::Terminal { snap, marks, focused: live && t.focused, onfocus: move |_| click() }
             } else {
                 div { class: "stage-term flat", role: "log", onclick: move |_| click(),
                     for (i , l) in t.lines.iter().enumerate() { div { key: "{i}", class: "stage-tl", "{l}" } }

@@ -862,12 +862,25 @@ impl Default for PrInfo {
 /// Terminal snapshot: styled HTML for the pane, plain text for prompt extraction.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TermSnap {
+    /// Styled HTML (`neil_vt::html`); empty when [`Self::grid`] is given.
     pub html: String,
+    /// The cells of the view, for the terminal surface (painted, no DOM per cell).
+    pub grid: Option<std::sync::Arc<neil_vt::grid::Grid>>,
     /// Always the live screen (bottom), also while `html` shows scrollback.
     pub text: String,
     /// Lines the view is scrolled back, and how far it can go.
     pub back: usize,
     pub max_back: usize,
+}
+
+impl TermSnap {
+    /// Rows the view draws (pinned to the pane's bottom).
+    pub fn rows(&self) -> usize {
+        match &self.grid {
+            Some(g) => g.rows.len(),
+            None => crate::search::rows_of(&self.html),
+        }
+    }
 }
 
 /// The snapshot to paint: only one taken for the session that is selected now. For a tick

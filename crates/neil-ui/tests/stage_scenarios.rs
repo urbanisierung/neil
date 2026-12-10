@@ -1692,6 +1692,7 @@ fn screens_snapped(r: &Run) -> Vec<PaneScreen> {
     let mut snaps = stage::snapshots::Snaps::default();
     for id in stage::snapshots::background_sessions(st) {
         let term = neil_ui::TermSnap {
+            grid: None,
             html: "<pre>a line</pre>".into(),
             text: "a line\n".into(),
             back: 0,
@@ -1880,6 +1881,7 @@ fn a_pane_out_of_the_focus_reads_its_snapshot_and_never_the_terminal() {
     let mut snaps = stage::snapshots::Snaps::default();
     for (i, id) in background.iter().enumerate() {
         let term = neil_ui::TermSnap {
+            grid: None,
             html: format!("<pre>snapshot {i}</pre>"),
             text: format!("from the snapshot {i}\n"),
             back: 0,
@@ -1945,6 +1947,7 @@ fn a_background_pane_with_an_empty_screen_says_so_and_shows_facts() {
     let mut snaps = stage::snapshots::Snaps::default();
     for id in &background {
         let term = neil_ui::TermSnap {
+            grid: None,
             html: "<pre>\n\n</pre>".into(),
             text: "\n   \n\n".into(),
             back: 0,
@@ -2005,6 +2008,7 @@ fn a_background_pane_fills_its_lines_from_the_tail_of_its_history() {
         .collect::<Vec<_>>()
         .join("\n");
     let term = || neil_ui::TermSnap {
+        grid: None,
         html: "<pre>screen</pre>".into(),
         text: screen_text.into(),
         back: 0,
@@ -2157,6 +2161,7 @@ fn snaps_back(r: &Run, max_back: usize) -> stage::snapshots::Snaps {
     let mut snaps = stage::snapshots::Snaps::default();
     for id in stage::snapshots::background_sessions(r.st()) {
         let term = neil_ui::TermSnap {
+            grid: None,
             html: "<pre>a line</pre>".into(),
             text: "a line\n".into(),
             back: 0,
@@ -2267,6 +2272,7 @@ fn the_wheel_over_a_snapshot_with_nothing_to_scroll_does_nothing() {
     let mut empty = stage::snapshots::Snaps::default();
     for id in stage::snapshots::background_sessions(r.st()) {
         let term = neil_ui::TermSnap {
+            grid: None,
             html: String::new(),
             text: "\n\n".into(),
             back: 0,

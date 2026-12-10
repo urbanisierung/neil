@@ -85,6 +85,16 @@ impl Marks {
     }
 }
 
+/// [`needle`] for a painter (the terminal surface marks the same cells as [`mark_html`]).
+pub fn needle_chars(query: &str) -> Vec<char> {
+    needle(query)
+}
+
+/// [`found`] for a painter: which chars of a row's text `q` (a [`needle_chars`]) covers.
+pub fn found_chars(t: &[char], q: &[char]) -> Vec<bool> {
+    found(t, q)
+}
+
 /// The query as `neil_vt::search` matches it: trimmed, case-insensitive (per char).
 fn needle(query: &str) -> Vec<char> {
     query.trim().chars().map(low).collect()
