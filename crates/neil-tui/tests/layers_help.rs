@@ -21,7 +21,7 @@ fn caps(cols: u16, rows: u16) -> TestLoop<App> {
 }
 
 fn layer(t: &TestLoop<App>) -> Option<L> {
-    t.core.app.ui.stage_vm.layer
+    t.core.app.host.st.stage_vm.layer
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn question_mark_opens_and_esc_closes() {
     assert!(t.core.app.layers.is_empty(), "the reducer owns it");
     let s = t.render();
     assert!(s.contains("Help") && s.contains("Esc close"), "{s}");
-    assert_eq!(t.core.app.ui.help_page, 0);
+    assert_eq!(t.core.app.host.st.help_page, 0);
     t.press("esc");
     assert_eq!(layer(&t), None);
     // `?` again closes
@@ -45,11 +45,11 @@ fn f1_opens_how_do_i_and_tab_cycles_to_capabilities() {
     let mut t = shell(120, 40);
     t.press("f1");
     assert_eq!(layer(&t), Some(L::Help));
-    assert_eq!(t.core.app.ui.help_page, DO_PAGE);
+    assert_eq!(t.core.app.host.st.help_page, DO_PAGE);
     assert!(t.render().contains("[How do I…]"));
     // How do I → Keys → What can I do (the shell's own layer) → How do I
     t.press("tab");
-    assert_eq!(t.core.app.ui.help_page, 0);
+    assert_eq!(t.core.app.host.st.help_page, 0);
     assert!(t.render().contains("[Keys]") || t.render().contains("Keys"));
     t.press("tab");
     assert_eq!(layer(&t), None);
@@ -57,7 +57,7 @@ fn f1_opens_how_do_i_and_tab_cycles_to_capabilities() {
     t.press("tab");
     assert!(t.core.app.layers.is_empty());
     assert_eq!(layer(&t), Some(L::Help));
-    assert_eq!(t.core.app.ui.help_page, DO_PAGE);
+    assert_eq!(t.core.app.host.st.help_page, DO_PAGE);
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn every_line_comes_from_the_registry() {
     t.press("?");
     let ctx_sections = neil_ui::stage::layers::help_sections;
     let sections = neil_tui::views::stage::drive::with_ctx(&t.core.app.src, 0, |ctx| {
-        ctx_sections(&t.core.app.ui, ctx)
+        ctx_sections(&t.core.app.host.st, ctx)
     });
     assert!(sections.iter().map(|s| s.hints.len()).sum::<usize>() > 10);
     let mut all = String::new();

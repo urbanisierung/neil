@@ -1,6 +1,6 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ r check now                                                        Ctrl+Q quit
   ╭Menu──────────────────────────────────────────────────────────────────────╮
   │ >                                                                        │
   │──────────────────────────────────────────────────────────────────────────│
@@ -25,7 +25,7 @@
 
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+.hffffffffff........................................................ggggggggggg.
 ..eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee..
 ..e.gg.......................................................................e..
 ..egggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggge..

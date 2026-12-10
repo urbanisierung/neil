@@ -23,11 +23,17 @@ struct Page {
 }
 
 fn page_of(app: &App, cols: u16) -> Option<Page> {
-    app.ui.stage_vm.pane()?;
+    app.host.st.stage_vm.pane()?;
     let (w, _) = drive::win_px(cols, app.rows);
     let now = app.now_ms();
-    let screen = drive::with_ctx(&app.src, now, |ctx| {
-        screen_with(&app.ui, ctx, &PaneSrc::default(), w, app.ui.stage_clock)
+    let screen = drive::with_ctx(&drive::src_of(app), now, |ctx| {
+        screen_with(
+            &app.host.st,
+            ctx,
+            &PaneSrc::default(),
+            w,
+            app.host.st.stage_clock,
+        )
     })?;
     let StageScreen::Pane(vm) = screen else {
         return None;
@@ -53,7 +59,7 @@ fn page_of(app: &App, cols: u16) -> Option<Page> {
 
 /// Whether the focused pane has its facts on; no pane counts as on (the phase-0 column).
 pub fn on(app: &App) -> bool {
-    app.ui.stage_vm.pane().is_none_or(|p| p.facts)
+    app.host.st.stage_vm.pane().is_none_or(|p| p.facts)
 }
 
 fn chip(app: &App, k: &str) -> Msg {

@@ -34,6 +34,9 @@ pub fn update(app: &mut App, msg: Msg, fx: &mut Fx) {
 pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
     let id = ev.target.as_ref()?.id.as_ref();
     let area = id.split('.').next().unwrap_or(id);
+    if matches!(ev.act, crate::rt::MouseAct::Right) {
+        return action_row::right_click(app, ev);
+    }
     match area {
         "line" => line::mouse(app, ev),
         "left" => left::mouse(app, ev),
@@ -87,6 +90,9 @@ pub fn view(app: &App) -> Node<Msg> {
     }
     if let Some(l) = app.layers.last() {
         root.push(layers::view(app, *l));
+    }
+    if let Some(d) = dialogs::view(app) {
+        root.push(d);
     }
     col("", root)
 }

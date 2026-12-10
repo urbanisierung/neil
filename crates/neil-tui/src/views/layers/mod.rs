@@ -120,7 +120,7 @@ fn feed_chord(app: &mut App, chord: neil_ui::keymap::KeyChord, typed: Option<Str
 pub fn takes_paste(app: &App) -> bool {
     use neil_ui::stage::answer::Layer as L;
     matches!(
-        app.ui.stage_vm.layer,
+        app.host.st.stage_vm.layer,
         Some(L::Menu | L::GroupName | L::Text | L::Find)
     )
 }
@@ -181,14 +181,18 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<RootMsg> {
     None
 }
 
-/// The layer the stage reducer has open (`app.ui.stage_vm.layer`), one arm per layer:
+/// The layer the stage reducer has open (`app.host.st.stage_vm.layer`), one arm per layer:
 /// `.` is the action row's list (1.6); help, menu, find, profile, dialogs and fields are
 /// lanes 4.x (each replaces its arm with its module's `view`).
 pub fn stage_layer(app: &App) -> Option<Node<RootMsg>> {
     use neil_ui::stage::answer::Layer as L;
-    let l = app.ui.stage_vm.layer?;
+    let l = app.host.st.stage_vm.layer?;
     let name = match l {
         L::DotList => return Some(crate::views::action_row::dot_list(app)),
+        // Drawn by their panes: the find field of a lens (3.1) and the message field of a
+        // watched session (3.3).
+        L::Find if app.host.lens().is_some() => return None,
+        L::Text if crate::views::stage::watched::shown(app).is_some() => return None,
         L::Help => "Help",
         L::Menu => "Menu",
         L::Find => "Find",

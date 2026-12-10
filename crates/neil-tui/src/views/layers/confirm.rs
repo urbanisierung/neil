@@ -29,13 +29,17 @@ pub const OTHER_KEYS: &str = "any other key closes";
 
 /// The words of the open confirm, `None` with no confirm open.
 pub fn text(app: &App) -> Option<String> {
-    drive::with_ctx(&app.src, app.now_ms(), |ctx| {
-        neil_ui::stage::confirm_text(&app.ui, ctx)
+    drive::with_ctx(&drive::src_of(app), app.now_ms(), |ctx| {
+        neil_ui::stage::confirm_text(&app.host.st, ctx)
     })
 }
 
 /// The confirm bar, when the stage holds a confirm.
 pub fn view(app: &App) -> Option<Node<RootMsg>> {
+    // A pull-request pane draws its own confirm (3.2).
+    if app.host.pr_id().is_some() {
+        return None;
+    }
     let words = text(app)?;
     let scope = drive::scope(app, app.now_ms());
     let accept = chip_of(scope, &"ctrl+enter".parse().expect("chord"));

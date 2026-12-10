@@ -6,7 +6,8 @@ mod check_cmd;
 mod cli;
 mod cloud_api_source;
 mod cloud_doctor;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod cloud_guide;
 mod cloud_source;
 mod config_cmd;
@@ -20,37 +21,42 @@ mod demo_links;
 #[cfg(feature = "app-handle")]
 mod demo_scheduled;
 mod detach;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod detail_hook;
 mod doctor;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod feedback_ai;
 mod feedback_cmd;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod hub;
 mod init;
 mod keyprobe;
 mod ledger_cmd;
 mod limits_cmd;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod naming;
 mod open_cmd;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod organize;
 mod plan;
 mod plugin;
 mod projects_cmd;
 mod retention;
 mod routines;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod search_corpus;
 mod sessions;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod slack_post;
 mod source;
 mod startup;
 mod subscribe;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
+#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod summarise;
 mod tools;
 mod tui_launch;
@@ -1491,10 +1497,9 @@ async fn run_ready(
     let r = start_ready(paths, cfg, source, profile).await?;
     #[cfg(feature = "tui")]
     if tui_launch::ui() == tui_launch::Ui::Tui {
-        let h = neil_ui::handle::AppHandle {
-            setup: Some(setup_hooks(&r.w, r.status_rx.clone(), paths)),
-            ..app_handle(&r.w, r.wf.clone(), r.plugin_hooks())
-        };
+        let mut h = app_handle(&r.w, r.wf.clone(), r.plugin_hooks());
+        h.hub = Some(Arc::new(wire::start_hub(&r.w).hooks()));
+        h.setup = Some(setup_hooks(&r.w, r.status_rx.clone(), paths));
         let log = detach::log_file(&wire::data_dir(&r.w.cfg));
         let end = tui_launch::run(h, &log, quit).await;
         r.shutdown().await;
@@ -1673,6 +1678,7 @@ fn app_handle(
         cloud_guide: None,
         organize: None,
         slack: None,
+        hub: None,
     }
 }
 

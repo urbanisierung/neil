@@ -24,13 +24,13 @@ fn staged(cols: u16, rows: u16) -> TestLoop<App> {
 }
 
 fn panes(t: &TestLoop<App>) -> Vec<ObjectRef> {
-    (t.core.app.ui.stage_vm.panes.iter())
+    (t.core.app.host.st.stage_vm.panes.iter())
         .map(|p| p.object.clone())
         .collect()
 }
 
 fn focus(t: &TestLoop<App>) -> usize {
-    t.core.app.ui.stage_vm.focus
+    t.core.app.host.st.stage_vm.focus
 }
 
 /// As many panes as the width has room for: `Alt+V` opens the Queue lens beside, `Down`
@@ -96,7 +96,11 @@ fn alt_c_closes_and_tab_moves_the_focus_round() {
     // the only pane stays
     t.press("alt+c");
     assert_eq!(panes(&t).len(), 1);
-    assert!(t.core.app.sent.is_empty(), "{:?}", t.core.app.sent);
+    assert!(
+        t.core.app.host.unrun.is_empty(),
+        "{:?}",
+        t.core.app.host.unrun
+    );
 }
 
 #[test]
@@ -116,8 +120,12 @@ fn a_click_in_a_pane_out_of_the_focus_only_focuses_it() {
     t.click(inside(&t, 1), 1);
     assert_eq!(focus(&t), 1);
     assert_eq!(panes(&t), before);
-    assert!(t.core.app.sent.is_empty(), "{:?}", t.core.app.sent);
-    assert_eq!(t.core.app.ui.stage_vm.layer, None);
+    assert!(
+        t.core.app.host.unrun.is_empty(),
+        "{:?}",
+        t.core.app.host.unrun
+    );
+    assert_eq!(t.core.app.host.st.stage_vm.layer, None);
 }
 
 #[test]
@@ -129,7 +137,7 @@ fn the_wheel_moves_no_focus_and_no_pane() {
     t.wheel(inside(&t, 2), 10, -2);
     assert_eq!(focus(&t), 2);
     assert_eq!(panes(&t), before);
-    assert!(t.core.app.sent.is_empty());
+    assert!(t.core.app.host.unrun.is_empty());
 }
 
 #[test]
@@ -153,7 +161,7 @@ fn border_drag_resizes_and_clamps() {
     assert_eq!(w.iter().sum::<u16>(), total);
     // the drag moved no focus and opened nothing
     assert_eq!(focus(&t), 2);
-    assert!(t.core.app.sent.is_empty());
+    assert!(t.core.app.host.unrun.is_empty());
     // a wider terminal keeps the proportions, a narrower one the minimum
     t.resize(240, 60);
     let w = widths(&t);
@@ -176,9 +184,15 @@ fn the_head_has_the_words_of_the_reducer() {
     let mut t = staged(200, 60);
     fill(&mut t);
     let app = &t.core.app;
-    let now = app.ui.stage_clock;
+    let now = app.host.st.stage_clock;
     let screens = sv::drive::with_ctx(&app.src, app.now_ms(), |ctx| {
-        neil_ui::stage::pane::screens_with(&app.ui, ctx, &Default::default(), app.ui.win_w, now)
+        neil_ui::stage::pane::screens_with(
+            &app.host.st,
+            ctx,
+            &Default::default(),
+            app.host.st.win_w,
+            now,
+        )
     });
     let mut seen = 0;
     for (i, s) in screens.iter().enumerate() {
@@ -221,7 +235,7 @@ fn no_item_is_the_clear_stage() {
     // one working session: nothing waits
     let t = on(part(&[100]), 120, 40);
     assert!(panes(&t).is_empty());
-    let ui = &t.core.app.ui;
+    let ui = &t.core.app.host.st;
     let vm = neil_ui::stage::clear::clear_vm(ui, ui.stage_clock).unwrap();
     let s = t.render();
     assert!(s.contains(vm.state.word()), "{s}");

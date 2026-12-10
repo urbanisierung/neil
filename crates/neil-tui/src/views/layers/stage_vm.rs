@@ -30,7 +30,7 @@ pub const LIST_ROW: &str = "layer.list.row";
 
 fn vm(app: &App, height: f32) -> Option<LayerVm> {
     with_ctx(&app.src, app.now_ms(), |ctx| {
-        layers::view(&app.ui, ctx, height)
+        layers::view(&app.host.st, ctx, height)
     })
 }
 
@@ -161,7 +161,7 @@ fn narrow(app: &App) -> u16 {
 // ---- menu ---------------------------------------------------------------------------
 
 pub fn menu(app: &App) -> Option<Node<RootMsg>> {
-    let m: Menu = menu::menu(&app.ui)?.clone();
+    let m: Menu = menu::menu(&app.host.st)?.clone();
     let h = app.rows.saturating_sub(4).clamp(6, 20);
     Some(popup(
         app,
@@ -347,8 +347,8 @@ pub fn mouse(app: &App, ev: &MouseIn) -> Option<RootMsg> {
         return None;
     };
     let cur = match t.id.as_ref() {
-        MENU_ROW => menu::menu(&app.ui)?.row,
-        LIST_ROW => app.ui.stage_vm.dot_row,
+        MENU_ROW => menu::menu(&app.host.st)?.row,
+        LIST_ROW => app.host.st.stage_vm.dot_row,
         _ => return None,
     };
     Some(RootMsg::Layer(LayerMsg::Chords(to_row(cur, i))))
