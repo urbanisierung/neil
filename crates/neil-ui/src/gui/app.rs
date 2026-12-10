@@ -939,10 +939,11 @@ fn read_board(
         links: (h.orch.links_all().into_iter())
             .map(|(id, v)| {
                 let v = (v.into_iter())
-                    .map(|(other_id, kind, created_at)| crate::model::Link {
+                    .map(|(other_id, kind, created_at, child)| crate::model::Link {
                         other_id,
                         kind,
                         created_at,
+                        child,
                     })
                     .collect();
                 (id, v)
