@@ -71,7 +71,12 @@ pub fn view(app: &App) -> Node<Msg> {
     if let Some(w) = app.fit.facts.filter(|_| facts::on(app)) {
         body.push(facts::view(app, w));
     }
-    let mut root = vec![line::view(app), row("grow", body), action_row::view(app)];
+    let mut root = vec![line::view(app)];
+    if let Some(b) = layers::setup::banner(app) {
+        root.push(b);
+    }
+    root.push(row("grow", body));
+    root.push(action_row::view(app));
     if app.fit.left.is_none() && app.left_open {
         root.push(left::overlay(app));
     }

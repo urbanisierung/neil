@@ -14,6 +14,7 @@ use neil_board::Board;
 use neil_core::Light;
 use neil_ui::UiState;
 use neil_ui::handle::AppHandle;
+use neil_ui::stage::LensId;
 use neil_ui::stage::fit::{Fit, fit_cols};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::rc::Rc;
@@ -172,6 +173,13 @@ impl Jobs {
         });
     }
 
+    /// Runs `f` on the app runtime's blocking pool (never on the loop thread) and sends the
+    /// message it returns to the loop.
+    pub fn spawn_blocking<F: FnOnce(&AppHandle) -> Msg + Send + 'static>(&self, f: F) {
+        let (h, w) = (self.h.clone(), self.wake.clone());
+        self.h.rt.spawn_blocking(move || w.send(f(&h)));
+    }
+
     /// Reads the board on a blocking thread and sends it to the loop.
     pub fn read_board(&self) {
         let (h, w) = (self.h.clone(), self.wake.clone());
@@ -263,12 +271,16 @@ pub struct App {
     pub groups: Rc<ListState>,
     /// Open layers, bottom first; `Esc` closes the last.
     pub layers: Vec<Layer>,
+    /// State of the layers (menu, help, wizard, setup).
+    pub lu: views::layers::LayerUi,
     /// Compact: the Left column as an overlay.
     pub left_open: bool,
     /// Compact and narrow: the Facts column as an overlay.
     pub facts_open: bool,
     /// The first board has arrived (or there is no handle).
     pub loaded: bool,
+    /// State of the hub lenses (phase 3b); each lens owns its part.
+    pub lenses: views::lens::Lenses,
     pub jobs: Option<Jobs>,
     /// The reducer behind the lenses (3.1) and the one stage state (`host.st`: queue,
     /// panes, layers, holds), shared with the stage driver (`views::stage::drive`).
@@ -350,9 +362,11 @@ impl App {
             group_sel: 0,
             groups: ListState::new(),
             layers: Vec::new(),
+            lu: Default::default(),
             left_open: false,
             facts_open: false,
             loaded: true,
+            lenses: Default::default(),
             jobs: None,
             row: Default::default(),
             src: Src::default(),
@@ -394,13 +408,17 @@ impl App {
             RtMsg::CloseLayer => {
                 if std::mem::take(&mut self.row.perf) {
                 } else if self.layers.pop().is_none() {
-                    self.left_open = false;
-                    self.facts_open = false;
+                    if self.left_open || self.facts_open {
+                        (self.left_open, self.facts_open) = (false, false);
+                    } else if views::lens::open_hub(self).is_some() {
+                        views::lens::close(self, fx);
+                    }
                 }
             }
             RtMsg::OpenLayer(l) => {
                 if self.layers.last() != Some(&l) {
                     self.layers.push(l);
+                    views::layers::opened(self, l, fx);
                 }
             }
             RtMsg::Resized(c, r) => {
@@ -451,6 +469,13 @@ impl Program for App {
     fn update(&mut self, msg: Msg, fx: &mut Fx) {
         views::toasts::count_msg();
         views::update(self, msg, fx);
+        views::lens::sync(self, fx);
+        // `Enter` on a notice asks for its session; the shell takes the request. The Stage
+        // focus (S1) will show that session; until then the lens closes.
+        // TODO(S1): `Msg::Stage(Select)` of the session (`FleetRow` has no id to match yet).
+        if self.lenses.notices.goto.take().is_some() && views::lens::open_hub(self).is_some() {
+            views::lens::close(self, fx);
+        }
     }
 
     fn view(&self) -> Node<Msg> {
@@ -539,8 +564,10 @@ impl Program for App {
         if self.dialogs.open.is_some() {
             return views::dialogs::key(self, k);
         }
-        if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
-            return Some(Msg::Rt(RtMsg::Quit));
+        if let Some(l) = self.layers.last()
+            && let Some(m) = views::layers::key(self, *l, k)
+        {
+            return Some(m);
         }
         if !self.layers.is_empty() || self.left_open || self.facts_open {
             return match k.code {
@@ -554,7 +581,36 @@ impl Program for App {
         if let Some(m) = views::lens::host::key(self, k) {
             return Some(Msg::Lens(m));
         }
+        if views::lens::open_hub(self).is_some() {
+            if self.host.lens() == Some(LensId::Workflows)
+                && let Some(m) = views::lens::workflows::key(k)
+            {
+                return Some(m);
+            }
+            // A hub lens has its own keys (its widgets); the reducer's stage keys are not
+            // for it. `Esc` leaves it.
+            return match k.code {
+                KeyCode::Esc if plain(k) => Some(Msg::Rt(RtMsg::CloseLayer)),
+                _ => None,
+            };
+        }
         views::stage::key_msg(self, k)
+    }
+
+    fn paste(&self, text: String) -> Option<Msg> {
+        if self.dialogs.open.is_some() {
+            return views::dialogs::paste(self, text);
+        }
+        match self.layers.last() {
+            Some(l) => views::layers::paste(self, *l, text),
+            None => match views::stage::watched::paste(self, text.clone()) {
+                Some(m) => Some(m),
+                None if views::layers::takes_paste(self) => {
+                    Some(Msg::Layer(views::layers::Msg::Paste(text)))
+                }
+                None => None,
+            },
+        }
     }
 
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
@@ -575,19 +631,15 @@ impl Program for App {
         if !self.layers.is_empty() && !t.id.starts_with("layer.") {
             return None;
         }
+        if let Some(m) = views::lens::open_hub(self).and_then(|w| views::lens::mouse(w, ev)) {
+            return Some(m);
+        }
         views::mouse(self, ev)
     }
 
     fn focus(&self, gained: bool) -> Option<Msg> {
         let ev = views::stage::drive::In::Focus(gained);
         Some(Msg::Stage(views::stage::Msg::In(ev, self.now_ms())))
-    }
-
-    fn paste(&self, text: String) -> Option<Msg> {
-        if self.dialogs.open.is_some() {
-            return views::dialogs::paste(self, text);
-        }
-        views::stage::watched::paste(self, text)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Option<Msg> {
@@ -615,7 +667,17 @@ pub fn launch(
         let _reader = wake::spawn_reader(waker.clone(), gate.clone())?;
         started(waker.clone());
         let theme = Theme::default().quantize(ColorDepth::from_env());
-        let mut core = loop_::Core::new(App::live(Jobs::new(h, waker.clone())), theme);
+        let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
+        views::layers::setup::attach(&mut app, &h, &waker);
+        app.lu.wizard.cfg = h.cfg.clone();
+        app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(
+            h.rt.clone(),
+            waker.clone(),
+        ));
+        if let (Some(f), Some(hk)) = (&h.find_repos, app.lu.wizard.hooks.as_mut()) {
+            hk.find = Some(f.clone());
+        }
+        let mut core = loop_::Core::new(app, theme);
         core.kitty = modes.kitty;
         let w = waker.clone();
         suspend::install(modes, gate.clone(), move || {

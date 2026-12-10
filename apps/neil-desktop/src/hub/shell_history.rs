@@ -127,9 +127,10 @@ mod tests {
         assert_eq!(
             db.shell_list("s1", None, 10).unwrap().len(),
             3,
-            "other session's id"
+            "other session's id deletes nothing"
         );
         apply(&db, &red, del("s1")).unwrap();
+        assert_eq!(db.shell_list("s1", None, 10).unwrap().len(), 2);
         apply(&db, &red, ShellDb::Clear("s1".into())).unwrap();
         assert!(db.shell_list("s1", None, 10).unwrap().is_empty());
     }
