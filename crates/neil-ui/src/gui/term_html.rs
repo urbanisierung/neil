@@ -234,6 +234,57 @@ mod tests {
         assert_eq!(parse("</div><pre>a"), "root(pre[](\"a\"))");
     }
 
+    /// In a document, as the window sets it up (`HTML_PARSER`): the terminal's inner HTML,
+    /// whole and as keyed rows (`Terminal`'s HTML-only path), becomes the DOM text.
+    #[test]
+    fn a_document_reads_the_terminal_markup() {
+        use blitz_dom::Document as _;
+        use dioxus::prelude::*;
+        use dioxus_native::{DioxusDocument, DocumentConfig};
+        static HTML: GlobalSignal<String> = Signal::global(String::new);
+        #[component]
+        fn Host() -> Element {
+            let h = HTML();
+            let rows = crate::gui::terminal::term_rows(&h).unwrap_or_default();
+            rsx! {
+                div { id: "whole", dangerous_inner_html: "{h}" }
+                div { id: "rows",
+                    for (k , r) in rows {
+                        div { key: "{k}", dangerous_inner_html: "{r}" }
+                    }
+                }
+            }
+        }
+        let cfg = DocumentConfig {
+            html_parser_provider: Some(provider()),
+            ..Default::default()
+        };
+        let mut doc = DioxusDocument::new(VirtualDom::new(Host), cfg);
+        doc.initial_build();
+        let page = |rows: &[&str]| {
+            let mut h = String::from("<pre class=\"vt\">");
+            for r in rows {
+                h.push_str(&format!(
+                    "<div class=\"vt-row\"><span class=\"vt-b\">{r}</span></div>"
+                ));
+            }
+            h + "</pre>"
+        };
+        for (rows, want) in [
+            (&["a &lt;b&gt;", "two"][..], "a <b>two"),
+            (&["two", "x &amp; y"][..], "twox & y"),
+            (&[][..], ""),
+        ] {
+            doc.vdom.in_runtime(|| *HTML.write() = page(rows));
+            doc.poll(None);
+            let d = doc.inner.borrow();
+            for id in ["#whole", "#rows"] {
+                let n = d.query_selector(id).unwrap().expect("the host");
+                assert_eq!(d.get_node(n).unwrap().text_content(), want, "{id}");
+            }
+        }
+    }
+
     #[test]
     fn the_vt_renderer_round_trips() {
         use neil_vt::Size;
