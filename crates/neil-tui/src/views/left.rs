@@ -1,55 +1,476 @@
-//! The Left column (plan E5). Phase 0: the board's groups with counts; folding, marks and
-//! the project tree arrive in phase 1 (1.3) and 6 (6.8).
+//! The Left column (plan 1.3): the board's groups (repos and the person's own groups) with
+//! their sessions under them, as a collapsible tree. Counts, a red needs-me mark, the light
+//! of each session and a star on pinned ones. Folding a group or a session with children,
+//! by key or click; a click on a session row puts it on the stage.
+//!
+//! What it reads: `app.ui.all` (the board the stage reducer holds) and the fold state of
+//! the reducer (`ui.collapsed`, `ui.folded`). The rows are flattened once per board read
+//! (when `app.fleet` is replaced), never per frame (H4); a frame only paints the window.
+//!
+//! Folding is the column's own state ([`Local`]): the stage reducer has no message that
+//! folds a group from a pointer or from this column's keys, and the root message is frozen,
+//! so a fold is kept here as a set of keys toggled against the reducer's own fold state.
+//! When the reducer gets a message for it, [`fold_msg`] is the one place that changes.
+//!
+//! Without a board (the demo fleet of the shell tests) the column lists `app.fleet.groups`
+//! as a flat list.
 
-use crate::ui::vlist::VList;
-use crate::ui::{Node, RenderCx, Role, col, heading, modal};
+use crate::app::Fleet;
+use crate::ui::tree::{Act, Fold, Row, Tree, TreeData};
+use crate::ui::vlist::ListState;
+use crate::ui::{Node, Role, col, heading, modal};
+use crate::views::stage::drive::{Clock, In};
 use crate::{App, Msg, rt::RtMsg, views::stage};
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use std::rc::Rc;
+use neil_core::{Light, SessionId};
+use neil_ui::stage::Click;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::{Rc, Weak};
+use std::sync::Weak as ArcWeak;
 
-/// The focus and hit id of the group list.
+/// The focus and hit id of the group tree.
 pub const ID: &str = "left";
 
+// ---------------------------------------------------------------------------- the model
+
+enum Kind {
+    Group {
+        key: String,
+        title: String,
+        own: bool,
+        sessions: usize,
+        needs: usize,
+    },
+    Session {
+        id: SessionId,
+        title: String,
+        light: Light,
+        pinned: bool,
+        silenced: bool,
+    },
+}
+
+struct Entry {
+    depth: u8,
+    kind: Kind,
+    /// Index after its last descendant.
+    end: u32,
+    has_kids: bool,
+}
+
+/// All rows of the board in tree order, folds not applied.
+struct Model {
+    entries: Vec<Entry>,
+    /// A flat list of groups from `Fleet` (no board yet): no fold column.
+    flat: bool,
+}
+
+fn light_mark(l: Light) -> (&'static str, Role) {
+    match l {
+        Light::Red => ("●", Role::Danger),
+        Light::Green => ("▶", Role::Success),
+        Light::Pending => ("◌", Role::Info),
+        _ => ("○", Role::Muted),
+    }
+}
+
+impl Model {
+    fn build(app: &App) -> Self {
+        let board = &app.ui.all;
+        if board.groups.is_empty() {
+            return Self::flat(&app.fleet);
+        }
+        fn node(n: &neil_board::TreeNode, depth: u8, out: &mut Vec<Entry>) {
+            let at = out.len();
+            out.push(Entry {
+                depth,
+                kind: Kind::Session {
+                    id: n.id.clone(),
+                    title: n.title.clone(),
+                    light: n.own_light,
+                    pinned: n.pinned,
+                    silenced: n.silenced,
+                },
+                end: 0,
+                has_kids: !n.children.is_empty(),
+            });
+            for c in &n.children {
+                node(c, depth.saturating_add(1), out);
+            }
+            out[at].end = out.len() as u32;
+        }
+        let mut entries =
+            Vec::with_capacity(board.groups.iter().map(|g| 1 + g.stats.sessions).sum());
+        for g in &board.groups {
+            let at = entries.len();
+            entries.push(Entry {
+                depth: 0,
+                kind: Kind::Group {
+                    key: g.key.clone(),
+                    title: g.title.clone(),
+                    own: g.user.is_some(),
+                    sessions: g.stats.sessions,
+                    needs: g.stats.needs,
+                },
+                end: 0,
+                has_kids: !g.roots.is_empty(),
+            });
+            for r in &g.roots {
+                node(r, 1, &mut entries);
+            }
+            entries[at].end = entries.len() as u32;
+        }
+        Self {
+            entries,
+            flat: false,
+        }
+    }
+
+    fn flat(f: &Fleet) -> Self {
+        let entries = (f.groups.iter())
+            .enumerate()
+            .map(|(i, g)| Entry {
+                depth: 0,
+                kind: Kind::Group {
+                    key: g.title.clone(),
+                    title: g.title.clone(),
+                    own: false,
+                    sessions: g.sessions,
+                    needs: g.needs,
+                },
+                end: i as u32 + 1,
+                has_kids: false,
+            })
+            .collect();
+        Self {
+            entries,
+            flat: true,
+        }
+    }
+}
+
+/// The key a fold is kept under: a group's key, `s:<id>` for a session.
+fn fold_key(e: &Entry) -> String {
+    match &e.kind {
+        Kind::Group { key, .. } => key.clone(),
+        Kind::Session { id, .. } => format!("s:{}", id.as_str()),
+    }
+}
+
+/// Which row the cursor is on: by identity, so it survives folds and board reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Cursor {
+    Group(String),
+    Session(SessionId),
+}
+
+fn ident(e: &Entry) -> Cursor {
+    match &e.kind {
+        Kind::Group { key, .. } => Cursor::Group(key.clone()),
+        Kind::Session { id, .. } => Cursor::Session(id.clone()),
+    }
+}
+
+/// One visible row: an index into the model and its fold state.
+#[derive(Clone, Copy)]
+struct Vis {
+    entry: u32,
+    fold: Fold,
+}
+
+/// The fold state the visible rows were made from.
+#[derive(PartialEq, Eq)]
+struct Sig {
+    collapsed: BTreeSet<String>,
+    folded: BTreeSet<SessionId>,
+    toggled: BTreeSet<String>,
+}
+
+struct Cache {
+    fleet: ArcWeak<Fleet>,
+    model: Rc<Model>,
+    /// What `vis` was made from; `None` until the first frame.
+    sig: Option<Sig>,
+    vis: Rc<Vec<Vis>>,
+}
+
+/// The column's state, kept next to the app's group scroll state.
+#[derive(Default)]
+struct Local {
+    cursor: RefCell<Option<Cursor>>,
+    /// Keys whose fold is the opposite of the reducer's.
+    toggled: RefCell<BTreeSet<String>>,
+    cache: RefCell<Option<Cache>>,
+}
+
+thread_local! {
+    /// Models built on this thread (a test reads it: one per board read, not per frame).
+    static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LOCALS: RefCell<Vec<(Weak<ListState>, Rc<Local>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The state of this app's column (one per `app.groups`; entries of dropped apps go).
+fn local(app: &App) -> Rc<Local> {
+    let me = Rc::downgrade(&app.groups);
+    LOCALS.with(|l| {
+        let mut l = l.borrow_mut();
+        l.retain(|(w, _)| w.strong_count() > 0);
+        if let Some((_, s)) = l.iter().find(|(w, _)| w.ptr_eq(&me)) {
+            return s.clone();
+        }
+        let s = Rc::new(Local::default());
+        l.push((me, s.clone()));
+        s
+    })
+}
+
+fn closed(e: &Entry, app: &App, toggled: &BTreeSet<String>) -> bool {
+    let (base, key) = match &e.kind {
+        Kind::Group { key, .. } => (app.ui.collapsed.contains(key), key.clone()),
+        Kind::Session { id, .. } => (app.ui.folded.contains(id), fold_key(e)),
+    };
+    base != toggled.contains(&key)
+}
+
+/// Everything the column needs for this frame, from the cache (rebuilt when the board read
+/// or a fold changed).
+struct Ctx {
+    local: Rc<Local>,
+    model: Rc<Model>,
+    vis: Rc<Vec<Vis>>,
+    scroll: Rc<ListState>,
+    clock: Clock,
+    /// The group selected in the stage, for the flat list.
+    group_sel: usize,
+    selected: Option<SessionId>,
+}
+
+fn ctx(app: &App) -> Ctx {
+    let local = local(app);
+    let now = std::sync::Arc::downgrade(&app.fleet);
+    let toggled = local.toggled.borrow().clone();
+    let mut cache = local.cache.borrow_mut();
+    let fresh = match cache.as_ref() {
+        Some(c) => c.fleet.ptr_eq(&now),
+        None => false,
+    };
+    if !fresh {
+        *cache = Some(Cache {
+            fleet: now,
+            model: {
+                BUILDS.with(|b| b.set(b.get() + 1));
+                Rc::new(Model::build(app))
+            },
+            sig: None,
+            vis: Rc::new(Vec::new()),
+        });
+    }
+    let c = cache.as_mut().expect("cache");
+    let same = c.sig.as_ref().is_some_and(|s| {
+        s.collapsed == app.ui.collapsed && s.folded == app.ui.folded && s.toggled == toggled
+    });
+    if !same {
+        c.vis = Rc::new(visible(&c.model, app, &toggled));
+        c.sig = Some(Sig {
+            collapsed: app.ui.collapsed.clone(),
+            folded: app.ui.folded.clone(),
+            toggled,
+        });
+    }
+    Ctx {
+        local: local.clone(),
+        model: c.model.clone(),
+        vis: c.vis.clone(),
+        scroll: app.groups.clone(),
+        clock: app.clock.clone(),
+        group_sel: app.group_sel,
+        selected: app.ui.selected.clone(),
+    }
+}
+
+fn visible(m: &Model, app: &App, toggled: &BTreeSet<String>) -> Vec<Vis> {
+    let mut out = Vec::with_capacity(m.entries.len());
+    let mut i = 0;
+    while i < m.entries.len() {
+        let e = &m.entries[i];
+        let fold = if m.flat || !e.has_kids {
+            if m.flat { Fold::None } else { Fold::Leaf }
+        } else if closed(e, app, toggled) {
+            Fold::Closed
+        } else {
+            Fold::Open
+        };
+        out.push(Vis {
+            entry: i as u32,
+            fold,
+        });
+        i = if fold == Fold::Closed {
+            e.end as usize
+        } else {
+            i + 1
+        };
+    }
+    out
+}
+
+impl Ctx {
+    fn entry(&self, i: usize) -> Option<&Entry> {
+        self.vis
+            .get(i)
+            .map(|v| &self.model.entries[v.entry as usize])
+    }
+
+    /// The highlighted row: the cursor, else the session on the stage, else the first.
+    fn selected(&self) -> usize {
+        if self.model.flat {
+            return self.group_sel;
+        }
+        let at = |c: &Cursor| {
+            self.vis
+                .iter()
+                .position(|v| ident(&self.model.entries[v.entry as usize]) == *c)
+        };
+        let cur = self.local.cursor.borrow().clone();
+        cur.as_ref()
+            .and_then(at)
+            .or_else(|| {
+                self.selected
+                    .clone()
+                    .and_then(|id| at(&Cursor::Session(id)))
+            })
+            .unwrap_or(0)
+    }
+}
+
+impl TreeData for Ctx {
+    fn len(&self) -> usize {
+        self.vis.len()
+    }
+    fn row(&self, i: usize) -> Row<'_> {
+        let v = self.vis[i];
+        let e = &self.model.entries[v.entry as usize];
+        let mut r = match &e.kind {
+            Kind::Group {
+                title,
+                own,
+                sessions,
+                needs,
+                ..
+            } => {
+                let mut r = Row::new(title);
+                r.head = true;
+                r.count = Some(*sessions);
+                r.alert = *needs;
+                if *own {
+                    r.lead = Some(("◆", Role::Accent));
+                }
+                r
+            }
+            Kind::Session {
+                title,
+                light,
+                pinned,
+                silenced,
+                ..
+            } => {
+                let mut r = Row::new(title);
+                r.lead = Some(light_mark(*light));
+                if *pinned {
+                    r.flag = Some(("★", Role::Warning));
+                }
+                if *silenced {
+                    r.tone = Some(Role::Muted);
+                }
+                r
+            }
+        };
+        r.depth = e.depth;
+        r.fold = v.fold;
+        r
+    }
+}
+
+/// How many times the rows were flattened on this thread (tests: once per board read).
+#[doc(hidden)]
+pub fn model_builds() -> usize {
+    BUILDS.with(std::cell::Cell::get)
+}
+
+/// The rows the column shows now (folds applied).
+#[doc(hidden)]
+pub fn visible_len(app: &App) -> usize {
+    ctx(app).vis.len()
+}
+
+// ---------------------------------------------------------------------------- acts
+
+/// The one message that asks the stage reducer for a repaint; the column's own state is
+/// already changed when it is sent.
+fn redraw() -> Msg {
+    Msg::Stage(stage::Msg::ScrollGroups(0))
+}
+
+/// What the reducer is asked when a group folds. Today the reducer has no such message
+/// (see the module doc), so only the column's state changes and the loop repaints.
+fn fold_msg() -> Msg {
+    redraw()
+}
+
+fn apply(c: &Ctx, a: Act) -> Option<Msg> {
+    match a {
+        Act::Move(i) => {
+            let e = c.entry(i)?;
+            *c.local.cursor.borrow_mut() = Some(ident(e));
+            c.scroll.follow();
+            Some(redraw())
+        }
+        Act::Fold(i, open) => {
+            let v = *c.vis.get(i)?;
+            if !v.fold.foldable() || (v.fold == Fold::Open) == open {
+                return None;
+            }
+            let e = &c.model.entries[v.entry as usize];
+            let key = fold_key(e);
+            let mut t = c.local.toggled.borrow_mut();
+            if !t.remove(&key) {
+                t.insert(key);
+            }
+            *c.local.cursor.borrow_mut() = Some(ident(e));
+            c.scroll.follow();
+            Some(fold_msg())
+        }
+        Act::Activate(i) => {
+            let v = *c.vis.get(i)?;
+            let e = &c.model.entries[v.entry as usize];
+            match &e.kind {
+                Kind::Session { id, .. } => {
+                    *c.local.cursor.borrow_mut() = Some(ident(e));
+                    let ev = In::Click(Click::Row(id.clone()));
+                    Some(Msg::Stage(stage::Msg::In(ev, (c.clock)())))
+                }
+                Kind::Group { .. } if v.fold.foldable() => {
+                    apply(c, Act::Fold(i, v.fold == Fold::Closed))
+                }
+                Kind::Group { .. } => Some(Msg::Stage(stage::Msg::Group(i))),
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- view
+
 fn list(app: &App) -> Node<Msg> {
-    let fleet = app.fleet.clone();
-    let row = Rc::new(
-        move |i: usize, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool| {
-            let g = &fleet.groups[i];
-            let st = cx.style();
-            let count = format!("{}", g.sessions);
-            let w = usize::from(a.width);
-            b.set_stringn(
-                a.x + 1,
-                a.y,
-                &g.title,
-                w.saturating_sub(count.len() + 3),
-                st,
-            );
-            let role = if g.needs > 0 {
-                Role::Danger
-            } else {
-                Role::Muted
-            };
-            let st = if sel { st } else { st.fg(cx.theme.color(role)) };
-            b.set_stringn(
-                a.x + a.width.saturating_sub(count.len() as u16 + 1),
-                a.y,
-                &count,
-                count.len(),
-                st,
-            );
-        },
-    );
+    let c = Rc::new(ctx(app));
+    let sel = c.selected();
+    let d = c.clone();
     Node::leaf(
         "grow",
-        VList::new(
+        Tree::new(
             ID,
-            app.fleet.groups.len(),
-            app.group_sel,
-            app.groups.clone(),
-            row,
-            Rc::new(|i| Msg::Stage(stage::Msg::Group(i))),
+            c.clone(),
+            sel,
+            c.scroll.clone(),
+            Rc::new(move |a| apply(&d, a)),
         ),
     )
     .id(ID)
@@ -71,12 +492,13 @@ pub fn overlay(app: &App) -> Node<Msg> {
     )
 }
 
-/// A pointer event on the Left column.
-pub fn mouse(_app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
+/// A pointer event on the Left column: a click on a group folds it, on a session puts it on
+/// the stage; the wheel scrolls.
+pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
     use crate::rt::MouseAct;
     let t = ev.target.as_ref()?;
     match (&ev.act, t.item) {
-        (MouseAct::Click { .. }, Some(i)) => Some(Msg::Stage(stage::Msg::Group(i))),
+        (MouseAct::Click { .. }, Some(i)) => apply(&ctx(app), Act::Activate(i)),
         (MouseAct::Wheel(n), _) => Some(Msg::Stage(stage::Msg::ScrollGroups(i32::from(*n) * 3))),
         _ => None,
     }
