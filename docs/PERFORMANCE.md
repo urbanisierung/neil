@@ -34,7 +34,7 @@ first-frame budgets are the agreed 1000 ms / 2000 ms. `perf-probe.sh` prints eac
 with its budget and ratio. The criterion diff on each PR (`critcmp`, >10 %) reports the
 small ones.
 
-## Terminal UI budgets (TUI plan 0.12 / 0.13)
+## Terminal UI budgets
 
 The TUI (`crates/neil-tui`, [plan](design/tui/03-plan.md), budgets from
 [E7](design/tui/02-evaluation.md#e7-budgets-and-gates)) is gated by `perf.yml` job
