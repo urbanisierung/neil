@@ -713,6 +713,8 @@ pub struct Link {
     /// teleport, from_pr or manual.
     pub kind: String,
     pub created_at: i64,
+    /// This session is the one the link made (it was started from `other_id`): its child.
+    pub child: bool,
 }
 
 /// A palette command a plugin contributed (from its manifest; listing it never calls

@@ -7316,6 +7316,15 @@ fn the_acts_of_a_cloud_session_confirm_and_commit_from_the_row_of_a_lens() {
                 "{at}"
             );
             h.by_name(label);
+            // The window sends the held `Ctrl` as a key-down of its own first: it is no
+            // key and leaves the confirm open (the bug: it closed it, and `Ctrl+Enter`
+            // then did nothing).
+            assert!(h.press("control").is_empty(), "{at}");
+            assert_eq!(
+                h.st().stage_vm.pane().unwrap().input.confirm.as_ref(),
+                Some(&confirm),
+                "{at}: a modifier alone keeps the confirm"
+            );
             assert_eq!(
                 format!("{:?}", h.press("ctrl+enter")),
                 format!("{:?}", vec![cmd]),
@@ -7421,5 +7430,45 @@ fn every_row_of_the_dot_list_of_marked_rows_does_something() {
                 "{lens:?}: row {i} of the `.` list did nothing"
             );
         }
+    }
+}
+
+/// C1: a session started from another is its child: a parent row says how many, the
+/// child is under it and repeats no title; with the parent out of the list it is a plain
+/// row that says where it came from.
+#[test]
+fn a_linked_session_is_a_child_of_the_one_it_was_started_from() {
+    let mut h = H::new(fixture_f());
+    let rows = h.rows(S);
+    let ids: Vec<SessionId> = (rows.iter())
+        .filter(|r| matches!(r, LensRow::Object(ObjectRef::Session(_))))
+        .filter_map(|r| r.session().cloned())
+        .take(2)
+        .collect();
+    let (p, c) = (ids[0].clone(), ids[1].clone());
+    let link = |o: &SessionId, child| neil_ui::model::Link {
+        other_id: o.to_string(),
+        kind: "alongside".into(),
+        created_at: 1,
+        child,
+    };
+    h.fx.state.links.insert(c.clone(), vec![link(&p, true)]);
+    h.fx.state.links.insert(p.clone(), vec![link(&c, false)]);
+    assert!(h.press("alt+s").is_empty());
+    let rows = h.rows(S);
+    let kids = rows.iter().find_map(|r| match r {
+        LensRow::Parent { id, children, .. } if *id == p => Some(children.clone()),
+        _ => None,
+    });
+    assert_eq!(kids, Some(vec![c.clone()]), "{rows:?}");
+    let page = h.page(S, false);
+    let sub = |id: &SessionId| {
+        page.iter()
+            .find(|r| r.id == Some(RowId::Object(ObjectRef::Session(id.clone()))))
+            .map(|r| r.sub.clone())
+    };
+    assert_eq!(sub(&p).as_deref(), Some("one local session"));
+    if let Some(s) = sub(&c) {
+        assert!(!s.contains("linked to"), "{s}");
     }
 }

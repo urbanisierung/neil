@@ -764,3 +764,35 @@ fn linux_x11_qwertz_rows() {
         chord("@")
     );
 }
+
+/// A modifier pressed alone (winit sends its own key-down before the chord) is no key, in
+/// every focus and on every platform, with or without the modifier flags already set.
+/// (The bug: the `Control` key-down closed an open confirm before `Ctrl+Enter` came.)
+#[test]
+fn a_modifier_alone_is_no_key() {
+    let names = [
+        ("Control", "ControlLeft"),
+        ("Shift", "ShiftLeft"),
+        ("Alt", "AltLeft"),
+        ("Super", "SuperLeft"),
+        ("Meta", "MetaLeft"),
+        ("AltGraph", "AltRight"),
+        ("CapsLock", "CapsLock"),
+    ];
+    for p in [Linux, MacOs, Windows] {
+        for f in [Object, TextField, FindField, Terminal] {
+            let s = scope(f, &["ctrl+enter"]);
+            for (n, code) in names {
+                for m in ["", "ctrl", "shift", "alt", "meta"] {
+                    assert_eq!(ev(Named(n), code, m, p, &s), Nothing, "{p:?} {f:?} {n} {m}");
+                }
+            }
+        }
+    }
+    // The chord itself still comes.
+    let s = scope(Object, &["ctrl+enter"]);
+    assert_eq!(
+        ev(Named("Enter"), "Enter", "ctrl", Linux, &s),
+        chord("ctrl+enter")
+    );
+}

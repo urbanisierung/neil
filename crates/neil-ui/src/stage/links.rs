@@ -5,26 +5,44 @@
 use crate::UiState;
 use neil_core::SessionId;
 
-/// Line 2 of a session row: its newest link, and its pull request when it has one
-/// ("linked to Fix login · PR 1234 · checks failed").
-pub fn line(st: &UiState, id: &SessionId) -> Option<String> {
-    // A cloud session with several local ones alongside says how many.
-    let n = alongside_locals(st, id).len();
-    if n > 1 {
-        return Some(format!("linked to {n} local sessions"));
-    }
-    let l = st.links.get(id)?.last()?;
-    let other = match l.other_id.strip_prefix("pr:") {
-        Some(n) => format!("PR {n}"),
-        None => match linked_session(st, id) {
-            Some(o) => st.rail.get(&o).map(|f| f.title.clone())?,
-            None => "its claude.ai session".into(),
-        },
+/// Line 2 of a session row. A parent says how many sessions came from it ("two local
+/// sessions"); a child listed under its parent (`nested`) has no link line, else it says
+/// where it came from ("from Cloud fix"); a manual link stays "linked to Fix login". Its
+/// pull request follows ("· PR 1234 · checks failed").
+pub fn line(st: &UiState, id: &SessionId, nested: bool) -> Option<String> {
+    let n = children(st, id).len();
+    let mut s = if n > 0 {
+        let w = [
+            "", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+        ];
+        let w = w.get(n).map_or(n.to_string(), |w| w.to_string());
+        format!("{w} local session{}", if n == 1 { "" } else { "s" })
+    } else if let Some(p) = parent(st, id) {
+        if nested {
+            return None;
+        }
+        format!("from {}", st.rail.get(&p).map(|f| f.title.as_str())?)
+    } else {
+        let l = st.links.get(id)?.last()?;
+        if l.child && l.kind != "manual" {
+            match l.other_id.strip_prefix("pr:") {
+                Some(n) => format!("from PR {n}"),
+                None => "from its claude.ai session".into(),
+            }
+        } else {
+            let other = match l.other_id.strip_prefix("pr:") {
+                Some(n) => format!("PR {n}"),
+                None => match linked_session(st, id) {
+                    Some(o) => st.rail.get(&o).map(|f| f.title.clone())?,
+                    None => "its claude.ai session".into(),
+                },
+            };
+            format!("linked to {other}")
+        }
     };
-    let mut s = format!("linked to {other}");
     if let Some(f) = st.rail.get(id)
         && let Some(n) = f.pr
-        && !l.other_id.starts_with("pr:")
+        && !s.ends_with(&format!("PR {n}"))
     {
         s.push_str(&format!(" · PR {n}"));
         match f.check {
@@ -37,15 +55,46 @@ pub fn line(st: &UiState, id: &SessionId) -> Option<String> {
     Some(s)
 }
 
-/// The local sessions started alongside cloud session `id`, oldest first, that Neil shows.
-pub fn alongside_locals(st: &UiState, id: &SessionId) -> Vec<SessionId> {
+/// The session `id` was started from, when Neil shows it: its parent in the Sessions lens.
+/// A manual link makes no parent.
+pub fn parent(st: &UiState, id: &SessionId) -> Option<SessionId> {
+    (st.links.get(id)?.iter().rev())
+        .filter(|l| l.child && l.kind != "manual")
+        .filter_map(|l| l.other_id.parse::<SessionId>().ok())
+        .find(|o| o != id && st.rail.contains_key(o))
+}
+
+/// The sessions started from `id`, oldest first, that Neil shows.
+pub fn children(st: &UiState, id: &SessionId) -> Vec<SessionId> {
     let Some(ls) = st.links.get(id) else {
         return vec![];
     };
     (ls.iter())
-        .filter(|l| l.kind == "alongside")
+        .filter(|l| !l.child && l.kind != "manual")
         .filter_map(|l| l.other_id.parse::<SessionId>().ok())
-        .filter(|o| o != id && st.rail.get(o).is_some_and(|f| f.local))
+        .filter(|o| o != id && st.rail.contains_key(o))
+        .collect()
+}
+
+/// The link families of the Sessions lens: each parent with its children. Two levels: a
+/// child that is a parent too, or whose parent is a child, stays a plain row.
+pub fn families(st: &UiState) -> Vec<(SessionId, Vec<SessionId>)> {
+    let mut out = vec![];
+    for id in st.links.keys().filter(|i| st.rail.contains_key(*i)) {
+        let kids: Vec<_> = (children(st, id).into_iter())
+            .filter(|c| parent(st, c).as_ref() == Some(id) && children(st, c).is_empty())
+            .collect();
+        if !kids.is_empty() && parent(st, id).is_none() {
+            out.push((id.clone(), kids));
+        }
+    }
+    out
+}
+
+/// The local sessions started alongside cloud session `id`, oldest first.
+pub fn alongside_locals(st: &UiState, id: &SessionId) -> Vec<SessionId> {
+    (children(st, id).into_iter())
+        .filter(|o| st.rail.get(o).is_some_and(|f| f.local))
         .collect()
 }
 
@@ -115,21 +164,22 @@ mod tests {
             other_id: o.to_string(),
             kind: "manual".into(),
             created_at: 1,
+            child: false,
         };
         st.links.insert(a.clone(), vec![link(&b)]);
         st.links.insert(b.clone(), vec![link(&a)]);
         assert_eq!(
-            line(&st, &a).as_deref(),
+            line(&st, &a, false).as_deref(),
             Some("linked to Cloud fix · PR 1234 · checks failing")
         );
-        assert_eq!(line(&st, &b).as_deref(), Some("linked to Local fix"));
+        assert_eq!(line(&st, &b, false).as_deref(), Some("linked to Local fix"));
         assert_eq!(linked_session(&st, &a), Some(b.clone()));
         assert_eq!(linked_session(&st, &b), Some(a));
-        assert_eq!(line(&st, &SessionId::new()), None);
+        assert_eq!(line(&st, &SessionId::new(), false), None);
     }
 
     #[test]
-    fn a_cloud_row_counts_its_local_sessions() {
+    fn a_cloud_row_counts_its_local_children() {
         let (c, a, b) = (SessionId::new(), SessionId::new(), SessionId::new());
         let mut st = UiState::default();
         let mut rail = crate::rail::Facts::new();
@@ -140,19 +190,26 @@ mod tests {
             rail.insert(i.clone(), f);
         }
         st.rail = std::sync::Arc::new(rail);
-        let link = |o: &SessionId| Link {
+        let link = |o: &SessionId, child| Link {
             other_id: o.to_string(),
             kind: "alongside".into(),
             created_at: 1,
+            child,
         };
-        st.links.insert(a.clone(), vec![link(&c)]);
-        st.links.insert(b.clone(), vec![link(&c)]);
-        st.links.insert(c.clone(), vec![link(&a)]);
-        assert_eq!(line(&st, &c).as_deref(), Some("linked to L1"));
-        st.links.insert(c.clone(), vec![link(&a), link(&b)]);
-        assert_eq!(line(&st, &c).as_deref(), Some("linked to 2 local sessions"));
-        assert_eq!(line(&st, &a).as_deref(), Some("linked to Cloud fix"));
-        assert_eq!(alongside_locals(&st, &c), vec![a, b]);
+        st.links.insert(a.clone(), vec![link(&c, true)]);
+        st.links.insert(b.clone(), vec![link(&c, true)]);
+        st.links.insert(c.clone(), vec![link(&a, false)]);
+        assert_eq!(line(&st, &c, false).as_deref(), Some("one local session"));
+        st.links
+            .insert(c.clone(), vec![link(&a, false), link(&b, false)]);
+        assert_eq!(line(&st, &c, false).as_deref(), Some("two local sessions"));
+        // The child under its parent says nothing; alone it says where it came from.
+        assert_eq!(line(&st, &a, true), None);
+        assert_eq!(line(&st, &a, false).as_deref(), Some("from Cloud fix"));
+        assert_eq!(parent(&st, &a), Some(c.clone()));
+        assert_eq!(parent(&st, &c), None);
+        assert_eq!(children(&st, &c), vec![a.clone(), b.clone()]);
+        assert_eq!(families(&st), vec![(c, vec![a, b])]);
     }
 
     #[test]

@@ -37,6 +37,9 @@ pub enum CloudFollow {
     FromPr(u32),
 }
 
+/// One end of a link: other id, kind, created at, and whether this end is the child.
+pub type LinkEnd = (String, String, i64, bool);
+
 impl CloudFollow {
     fn event(self) -> &'static str {
         match self {
@@ -307,19 +310,20 @@ impl Orchestrator {
     }
 
     /// Every link row by session, both ways: a link to another Neil session shows on it too.
-    pub fn links_all(&self) -> std::collections::BTreeMap<SessionId, Vec<(String, String, i64)>> {
-        let mut out: std::collections::BTreeMap<SessionId, Vec<(String, String, i64)>> =
-            Default::default();
+    /// The last flag is true on the side that was started from the other one (the child).
+    pub fn links_all(&self) -> std::collections::BTreeMap<SessionId, Vec<LinkEnd>> {
+        let mut out: std::collections::BTreeMap<SessionId, Vec<LinkEnd>> = Default::default();
         for l in self.d.db.links_all().unwrap_or_default() {
             if let Ok(a) = l.local_session_id.parse::<SessionId>() {
                 (out.entry(a).or_default()).push((
                     l.other_id.clone(),
                     l.kind.clone(),
                     l.created_at,
+                    true,
                 ));
             }
             if let Ok(b) = l.other_id.parse::<SessionId>() {
-                (out.entry(b).or_default()).push((l.local_session_id, l.kind, l.created_at));
+                (out.entry(b).or_default()).push((l.local_session_id, l.kind, l.created_at, false));
             }
         }
         out
