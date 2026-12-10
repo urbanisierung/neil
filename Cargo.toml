@@ -177,7 +177,7 @@ opt-level = 3
 [profile.release.package.cel-interpreter]
 opt-level = 3
 [profile.release.package.libsqlite3-sys]
-opt-level = 3
+opt-level = "s"
 [profile.release.package.vt100]
 opt-level = 3
 [profile.release.package.vte]
@@ -195,7 +195,7 @@ opt-level = 3
 [profile.release.package.aho-corasick]
 opt-level = 3
 [profile.release.package.neil-core]
-opt-level = 3
+opt-level = "z"
 # The TUI frame path (key -> view -> layout -> buffer diff -> bytes): plan E7 budgets.
 [profile.release.package.neil-tui]
 opt-level = 3
