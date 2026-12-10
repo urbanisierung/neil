@@ -14,5 +14,5 @@ fi
 mkdir -p src/s22
 git show "$ref:$f" > src/s22/term_paint.rs
 echo "copied $f from $(git rev-parse --short "$ref") ($(wc -c < src/s22/term_paint.rs) bytes)"
-echo "next: fill imp::make in src/s22.rs, then: cargo build --release --features s22"
+echo "next: cargo build --release (feature s22 is on by default)"
 echo "      SCREEN=2800x1100x24 RUNS=3 HYBRID=s22 NO_BUILD=1 ../run.sh hybrid-grid"

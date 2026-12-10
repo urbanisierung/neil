@@ -161,6 +161,9 @@ impl VtEngine for GhosttyEngine {
     fn alt_screen(&self) -> Option<bool> {
         Some(self.modes.alt_screen())
     }
+    fn synced_update(&self) -> Option<bool> {
+        Some(self.modes.synced_update())
+    }
 }
 
 #[cfg(test)]

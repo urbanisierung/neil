@@ -749,3 +749,65 @@ async fn an_answered_prompt_stays_answered_when_only_the_status_line_changes() {
     h.o.answer(g, Answer::No, Surface::Local).await.unwrap();
     assert_eq!(h.fake.inputs(&id).len(), n + 2);
 }
+
+/// DEC 2026: while the application draws a frame (`CSI ? 2026 h` .. `l`) the shown view
+/// keeps the last whole frame; the end shows the new one at once, and a frame never ended
+/// is shown after the bound. Probes read the live screen throughout.
+#[tokio::test]
+async fn a_synchronized_update_holds_the_view_until_it_ends() {
+    let text = |g: &neil_vt::grid::Grid| -> String {
+        g.rows
+            .iter()
+            .map(|r| {
+                r.text()
+                    .0
+                    .into_iter()
+                    .collect::<String>()
+                    .trim_end()
+                    .to_string()
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    let (h, id, _) = menu(b"old frame\r\n").await;
+    // The fake's output reaches the pump on a thread of its own: wait until it is on screen.
+    let fed = |needle: &str| {
+        let t0 = std::time::Instant::now();
+        while !h.o.screen_text(&id).unwrap().contains(needle) {
+            assert!(t0.elapsed().as_secs() < 5, "{needle} never arrived");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    let (before, _) = h.o.vt_grid_at(&id, 0).unwrap();
+    assert!(text(&before).starts_with("old frame"), "{}", text(&before));
+
+    h.fake
+        .push_output(&id, b"\x1b[?2026h\x1b[2J\x1b[Hhalf a fr")
+        .unwrap();
+    fed("half a fr");
+    let (mid, _) = h.o.vt_grid_at(&id, 0).unwrap();
+    assert_eq!(text(&mid), text(&before), "mid-frame: the last whole frame");
+    assert!(
+        h.o.screen_text(&id).unwrap().contains("half a fr"),
+        "probes see it all"
+    );
+    assert!(
+        neil_core::activity::take_hold().is_some(),
+        "the window is told when to read"
+    );
+
+    h.fake.push_output(&id, b"ame\x1b[?2026l").unwrap();
+    fed("half a frame");
+    let (end, _) = h.o.vt_grid_at(&id, 0).unwrap();
+    assert!(text(&end).starts_with("half a frame"), "{}", text(&end));
+
+    // A frame left open is drawn once the hold ran out.
+    h.fake
+        .push_output(&id, b"\x1b[?2026h\r\nnever ended")
+        .unwrap();
+    let (held, _) = h.o.vt_grid_at(&id, 0).unwrap();
+    assert_eq!(text(&held), text(&end));
+    std::thread::sleep(neil_orchestrator::SYNC_HOLD + std::time::Duration::from_millis(20));
+    let (late, _) = h.o.vt_grid_at(&id, 0).unwrap();
+    assert!(text(&late).contains("never ended"), "{}", text(&late));
+}

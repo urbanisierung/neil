@@ -241,6 +241,14 @@ impl WindowRenderer for VelloGpuWindowRenderer {
 
             let adapter = &device_handle.adapter;
             let caps = surface.get_capabilities(adapter);
+            // Local patch (PATCH.md): mailbox where the surface has it. A present never
+            // waits for the display (FIFO blocked the UI thread until the vblank whenever a
+            // frame was queued); the newest frame is shown at the vblank, without tearing.
+            let present_mode = if caps.present_modes.contains(&PresentMode::Mailbox) {
+                PresentMode::Mailbox
+            } else {
+                PresentMode::AutoVsync
+            };
             let mut alpha_modes = caps.alpha_modes;
 
             if !alpha_modes.contains(&composite_alpha_mode) {
@@ -299,7 +307,7 @@ impl WindowRenderer for VelloGpuWindowRenderer {
                     formats: vec![DEFAULT_TEXTURE_FORMAT],
                     width,
                     height,
-                    present_mode: PresentMode::AutoVsync,
+                    present_mode,
                     desired_maximum_frame_latency,
                     alpha_mode: composite_alpha_mode,
                     view_formats: vec![],

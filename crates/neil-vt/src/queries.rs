@@ -316,6 +316,9 @@ pub struct ReplyState {
     pub cursor_visible: bool,
     /// The alternate screen is shown; `None` when the engine cannot tell.
     pub alt_screen: Option<bool>,
+    /// A synchronized update (`DECSET 2026`) is open; `None` when the engine does not track
+    /// it.
+    pub synced: Option<bool>,
 }
 
 impl ReplyState {
@@ -327,6 +330,7 @@ impl ReplyState {
             modes: vt.input_modes(),
             cursor_visible: vt.cursor_visible(),
             alt_screen: None,
+            synced: vt.synced_update(),
         }
     }
 }
@@ -400,7 +404,8 @@ pub fn reply(q: Query, s: &ReplyState, palette: &Palette) -> Option<Vec<u8>> {
 }
 
 /// The state of a private mode neil-vt implements; `None` for one it does not (among
-/// them 2026 synchronized output, 1004 focus events, 1016 pixel mouse).
+/// them 1004 focus events, 1016 pixel mouse). 2026 (synchronized output) is implemented
+/// where the engine tracks it: the GUI holds the paint until the update ends.
 fn private_mode(s: &ReplyState, mode: u32) -> Option<bool> {
     let m = &s.modes;
     Some(match mode {
@@ -412,6 +417,7 @@ fn private_mode(s: &ReplyState, mode: u32) -> Option<bool> {
         1003 => m.mouse == MouseMode::AnyMotion,
         1006 => m.sgr_mouse,
         2004 => m.bracketed_paste,
+        2026 => s.synced?,
         47 | 1047 | 1049 => s.alt_screen?,
         _ => return None,
     })
@@ -423,6 +429,8 @@ fn private_mode(s: &ReplyState, mode: u32) -> Option<bool> {
 pub struct Responder {
     scan: QueryScanner,
     vt: vt100::Parser,
+    /// `DECSET 2026`, which vt100 does not parse.
+    modes: crate::modes::ModeTracker,
     palette: Palette,
 }
 
@@ -433,6 +441,7 @@ impl Responder {
             scan: QueryScanner::default(),
             // No history: only the live screen's cursor and modes are read.
             vt: vt100::Parser::new(n(size.rows), n(size.cols), 0),
+            modes: crate::modes::ModeTracker::default(),
             palette: Palette::default(),
         }
     }
@@ -452,6 +461,7 @@ impl Responder {
         let mut done = 0;
         for (end, q) in self.scan.feed(bytes) {
             self.vt.process(&bytes[done..end]);
+            self.modes.feed(&bytes[done..end]);
             done = end;
             let s = self.vt.screen();
             let (rows, cols) = s.size();
@@ -464,12 +474,14 @@ impl Responder {
                 modes: crate::vt100_engine::modes_of(s),
                 cursor_visible: !s.hide_cursor(),
                 alt_screen: Some(s.alternate_screen()),
+                synced: Some(self.modes.synced_update()),
             };
             if let Some(r) = reply(q, &st, &self.palette) {
                 out.extend_from_slice(&r);
             }
         }
         self.vt.process(&bytes[done..]);
+        self.modes.feed(&bytes[done..]);
         out
     }
 }
@@ -581,6 +593,7 @@ mod tests {
             },
             cursor_visible: false,
             alt_screen: None,
+            synced: Some(false),
         }
     }
 
@@ -613,7 +626,7 @@ mod tests {
         let m = |private, mode| r(Mode { private, mode }).unwrap();
         assert_eq!(m(true, 2004), "^[[?2004;1$y");
         assert_eq!(m(true, 25), "^[[?25;2$y");
-        assert_eq!(m(true, 2026), "^[[?2026;0$y");
+        assert_eq!(m(true, 2026), "^[[?2026;2$y");
         assert_eq!(m(true, 1049), "^[[?1049;0$y");
         assert_eq!(m(false, 2004), "^[[2004;0$y");
         assert_eq!(r(Window(18)).unwrap(), "^[[8;24;80t");
@@ -636,6 +649,9 @@ mod tests {
         });
         assert_eq!(rs.feed(b"\x1b[18t"), b"\x1b[8;30;100t");
         assert!(rs.feed(b"plain text").is_empty());
+        // synchronized output: set while a frame is open
+        assert_eq!(rs.feed(b"\x1b[?2026h\x1b[?2026$p"), b"\x1b[?2026;1$y");
+        assert_eq!(rs.feed(b"\x1b[?2026l\x1b[?2026$p"), b"\x1b[?2026;2$y");
     }
 
     #[test]
@@ -651,7 +667,7 @@ mod tests {
             out.replace('\x1b', "^["),
             format!(
                 "^[]11;rgb:1e1e/1e1e/1e1e\x07^[[?62;22c^[P>|neil({v})^[\\^[[?62;22c\
-                 ^[[?2026;0$y^[[?1016;0$y^[[?62;22c"
+                 ^[[?2026;2$y^[[?1016;0$y^[[?62;22c"
             )
         );
     }

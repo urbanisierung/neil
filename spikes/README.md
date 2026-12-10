@@ -112,18 +112,21 @@ Feature `s22` is on by default; without the copied file the build fails at `src/
 model instead (`s22=model` in the first-frame line). The plan's P0.3 threshold compares
 `HYBRID=s22` with `HYBRID=grid` (main-thread ms/frame, mean of 3 runs, flood and typing).
 
-Result (2026-12-10, S22 at `06b59ec`, llvmpipe, 2720x1000 chrome, 3 runs each; raw lines in
+Result (2026-12-10, llvmpipe, 2720x1000 chrome, 3 runs each; raw lines in
 `hybrid-grid/results-p03-s22-llvmpipe.txt`). Main-thread CPU ms/frame
-(`main_thread_cpu_exact`), mean of the 3 run means:
+(`main_thread_cpu_exact`), mean of the 3 run means (range):
 
-| | S22 real widget | grid widget | S22 / grid | S22 - grid |
-|---|---:|---:|---:|---:|
-| flood | 9.12 (8.80-9.35) | 3.26 (3.16-3.34) | 2.80x | 5.86 ms |
-| typing | 9.49 (8.98-10.21) | 2.81 (2.79-2.84) | 3.38x | 6.68 ms |
+| S22 at | workload | S22 real widget | grid widget | S22 / grid | S22 - grid |
+|---|---|---:|---:|---:|---:|
+| `06b59ec` (parley) | flood | 9.12 (8.80-9.35) | 3.26 (3.16-3.34) | 2.80x | 5.86 ms |
+| `06b59ec` (parley) | typing | 9.49 (8.98-10.21) | 2.81 (2.79-2.84) | 3.38x | 6.68 ms |
+| `c2097b9` (fontique+skrifa) | flood | 8.28 (7.78-8.56) | 2.69 (2.68-2.71) | 3.08x | 5.59 ms |
+| `c2097b9` (fontique+skrifa) | typing | 7.72 (7.57-7.90) | 2.56 (2.48-2.67) | 3.02x | 5.16 ms |
 
-S22 parts per frame: `s22_update` (grid copy) 0.70-0.82, `widget_paint` (scene build)
-1.67-1.91; the rest is the chrome's Blitz paint encode and vello. Process CPU (incl. software
-raster) is lower for S22 (97-119 vs 129-152 ms/frame): on llvmpipe the grid's texture path
-costs more raster, as round 2 found. **P0.3 verdict: go to P2** (both workloads >= 2.0x and
->= 3.0 ms). The harness hands S22's widget a new grid every frame, so its cached-scene path
-(unchanged generation) is not exercised; a real idle-cursor frame is cheaper.
+S22 parts per frame at `c2097b9`: `s22_update` (grid copy) 0.63-0.70, `widget_paint` (scene
+build) 1.40-1.63; the rest is the chrome's Blitz paint encode and vello. Process CPU (incl.
+software raster) is lower for S22 (83-96 vs 118-129 ms/frame): on llvmpipe the grid's texture
+path costs more raster, as round 2 found. **P0.3 verdict: go to P2** (both workloads >= 2.0x
+and >= 3.0 ms, at both S22 commits). The harness hands S22's widget a new grid every frame, so
+its cached-scene path (unchanged generation) is not exercised; a real idle-cursor frame is
+cheaper.

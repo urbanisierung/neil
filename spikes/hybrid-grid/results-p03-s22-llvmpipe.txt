@@ -1,3 +1,4 @@
+# S22 at 06b59ec
 ### s22 flood
 [hybrid-grid] mode=S22 s22=real chrome=true workload=flood gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
 [hybrid-grid] first_frame_ms=250
@@ -104,3 +105,75 @@
 [hybrid-grid]   blitz_paint_encode_ms mean=1.70 p50=1.57 p99=2.71
 [hybrid-grid]   main_thread_cpu_exact_ms mean=2.81 p50=2.70 p99=4.34
 [hybrid-grid] process_cpu_ms_per_frame=130.93 (all threads, incl. software raster)
+
+# S22 at c2097b9 (fontique + skrifa glyphs)
+### s22 flood
+[hybrid-grid] mode=S22 s22=real chrome=true workload=flood gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   s22_update_ms mean=0.70 p50=0.64 p99=1.24
+[hybrid-grid]   widget_paint_ms mean=1.63 p50=1.57 p99=3.02
+[hybrid-grid]   main_thread_cpu_exact_ms mean=8.50 p50=8.16 p99=12.67
+[hybrid-grid] process_cpu_ms_per_frame=95.02 (all threads, incl. software raster)
+[hybrid-grid] mode=S22 s22=real chrome=true workload=flood gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   s22_update_ms mean=0.63 p50=0.61 p99=0.97
+[hybrid-grid]   widget_paint_ms mean=1.46 p50=1.43 p99=2.40
+[hybrid-grid]   main_thread_cpu_exact_ms mean=7.78 p50=7.59 p99=10.89
+[hybrid-grid] process_cpu_ms_per_frame=88.28 (all threads, incl. software raster)
+[hybrid-grid] mode=S22 s22=real chrome=true workload=flood gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   s22_update_ms mean=0.67 p50=0.63 p99=1.06
+[hybrid-grid]   widget_paint_ms mean=1.62 p50=1.57 p99=2.86
+[hybrid-grid]   main_thread_cpu_exact_ms mean=8.56 p50=8.19 p99=13.92
+[hybrid-grid] process_cpu_ms_per_frame=96.48 (all threads, incl. software raster)
+### grid flood
+[hybrid-grid] mode=Grid s22=real chrome=true workload=flood gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   grid_build_ms mean=0.19 p50=0.18 p99=0.32
+[hybrid-grid]   grid_upload_draw_ms mean=0.10 p50=0.10 p99=0.20
+[hybrid-grid]   widget_paint_ms mean=0.00 p50=0.00 p99=0.01
+[hybrid-grid]   main_thread_cpu_exact_ms mean=2.71 p50=2.55 p99=4.41
+[hybrid-grid] process_cpu_ms_per_frame=128.53 (all threads, incl. software raster)
+[hybrid-grid] mode=Grid s22=real chrome=true workload=flood gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   grid_build_ms mean=0.19 p50=0.18 p99=0.31
+[hybrid-grid]   grid_upload_draw_ms mean=0.09 p50=0.09 p99=0.20
+[hybrid-grid]   widget_paint_ms mean=0.00 p50=0.00 p99=0.02
+[hybrid-grid]   main_thread_cpu_exact_ms mean=2.68 p50=2.59 p99=3.91
+[hybrid-grid] process_cpu_ms_per_frame=125.27 (all threads, incl. software raster)
+[hybrid-grid] mode=Grid s22=real chrome=true workload=flood gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   grid_build_ms mean=0.20 p50=0.18 p99=0.30
+[hybrid-grid]   grid_upload_draw_ms mean=0.10 p50=0.09 p99=0.18
+[hybrid-grid]   widget_paint_ms mean=0.00 p50=0.00 p99=0.02
+[hybrid-grid]   main_thread_cpu_exact_ms mean=2.68 p50=2.57 p99=3.74
+[hybrid-grid] process_cpu_ms_per_frame=121.73 (all threads, incl. software raster)
+### s22 typing
+[hybrid-grid] mode=S22 s22=real chrome=true workload=typing gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   s22_update_ms mean=0.68 p50=0.64 p99=1.27
+[hybrid-grid]   widget_paint_ms mean=1.45 p50=1.39 p99=2.16
+[hybrid-grid]   main_thread_cpu_exact_ms mean=7.90 p50=7.58 p99=11.06
+[hybrid-grid] process_cpu_ms_per_frame=90.58 (all threads, incl. software raster)
+[hybrid-grid] mode=S22 s22=real chrome=true workload=typing gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   s22_update_ms mean=0.65 p50=0.62 p99=0.99
+[hybrid-grid]   widget_paint_ms mean=1.40 p50=1.33 p99=2.27
+[hybrid-grid]   main_thread_cpu_exact_ms mean=7.57 p50=7.24 p99=10.96
+[hybrid-grid] process_cpu_ms_per_frame=82.90 (all threads, incl. software raster)
+[hybrid-grid] mode=S22 s22=real chrome=true workload=typing gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   s22_update_ms mean=0.65 p50=0.63 p99=0.97
+[hybrid-grid]   widget_paint_ms mean=1.42 p50=1.38 p99=2.10
+[hybrid-grid]   main_thread_cpu_exact_ms mean=7.70 p50=7.73 p99=10.21
+[hybrid-grid] process_cpu_ms_per_frame=89.05 (all threads, incl. software raster)
+### grid typing
+[hybrid-grid] mode=Grid s22=real chrome=true workload=typing gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   grid_build_ms mean=0.18 p50=0.17 p99=0.29
+[hybrid-grid]   grid_upload_draw_ms mean=0.11 p50=0.10 p99=0.22
+[hybrid-grid]   widget_paint_ms mean=0.00 p50=0.00 p99=0.01
+[hybrid-grid]   main_thread_cpu_exact_ms mean=2.48 p50=2.38 p99=3.63
+[hybrid-grid] process_cpu_ms_per_frame=117.75 (all threads, incl. software raster)
+[hybrid-grid] mode=Grid s22=real chrome=true workload=typing gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   grid_build_ms mean=0.20 p50=0.18 p99=0.31
+[hybrid-grid]   grid_upload_draw_ms mean=0.12 p50=0.10 p99=0.23
+[hybrid-grid]   widget_paint_ms mean=0.00 p50=0.00 p99=0.01
+[hybrid-grid]   main_thread_cpu_exact_ms mean=2.67 p50=2.51 p99=4.05
+[hybrid-grid] process_cpu_ms_per_frame=126.17 (all threads, incl. software raster)
+[hybrid-grid] mode=Grid s22=real chrome=true workload=typing gate=false cache=false damage=false dom_nodes=309 window=2720x1000 retained=false
+[hybrid-grid]   grid_build_ms mean=0.18 p50=0.17 p99=0.31
+[hybrid-grid]   grid_upload_draw_ms mean=0.11 p50=0.10 p99=0.25
+[hybrid-grid]   widget_paint_ms mean=0.00 p50=0.00 p99=0.01
+[hybrid-grid]   main_thread_cpu_exact_ms mean=2.52 p50=2.32 p99=4.02
+[hybrid-grid] process_cpu_ms_per_frame=118.67 (all threads, incl. software raster)

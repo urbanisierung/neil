@@ -361,7 +361,14 @@ pub(crate) struct Shown {
     grid: Option<ShownView<Arc<neil_vt::grid::Grid>>>,
     modes: Option<InputModes>,
     place: Option<neil_vt::CursorPlace>,
+    /// When a read first found a synchronized update (`DECSET 2026`) open: the views keep
+    /// the last whole frame until it ends, at most [`SYNC_HOLD`] from then.
+    sync_seen: Option<std::time::Instant>,
 }
+
+/// The longest a synchronized update holds the shown view (an application that never ends
+/// one still gets drawn). Ghostty and others use a similar bound.
+pub const SYNC_HOLD: std::time::Duration = std::time::Duration::from_millis(150);
 
 struct ShownView<T> {
     generation: u64,
@@ -518,12 +525,31 @@ impl Pump {
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
         let (generation, size, scrollback) = (vt.generation(), vt.size(), vt.scrollback_len());
-        if let Some(h) = slot(&mut lock(&self.shown))
-            .as_mut()
-            .filter(|h| h.generation == generation && h.size == size)
         {
-            h.scrollback = scrollback;
-            return (h.view.clone(), scrollback);
+            let mut sh = lock(&self.shown);
+            // DEC 2026: mid-frame, keep showing the last whole frame (bounded); the window
+            // is told when to read again, so a frame left open is drawn after the bound.
+            let now = std::time::Instant::now();
+            let open = if vt.synced_update() == Some(true) {
+                Some(*sh.sync_seen.get_or_insert(now))
+            } else {
+                sh.sync_seen = None;
+                None
+            };
+            let held = open.filter(|seen| now.saturating_duration_since(*seen) < SYNC_HOLD);
+            if let Some(seen) = held
+                && let Some(h) = slot(&mut sh).as_ref().filter(|h| h.size == size)
+            {
+                neil_core::activity::hold_until(seen + SYNC_HOLD);
+                return (h.view.clone(), h.scrollback);
+            }
+            if let Some(h) = slot(&mut sh)
+                .as_mut()
+                .filter(|h| h.generation == generation && h.size == size)
+            {
+                h.scrollback = scrollback;
+                return (h.view.clone(), scrollback);
+            }
         }
         // Build without holding `shown`: other readers (input_modes) use its cached values.
         let view = build(&**vt);

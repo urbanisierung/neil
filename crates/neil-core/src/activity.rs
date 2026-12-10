@@ -114,6 +114,28 @@ pub fn probe_ns() -> u64 {
     u64::try_from(T0.get_or_init(std::time::Instant::now).elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
+/// A terminal view was held for a synchronized update (DEC 2026) until `at`: the window
+/// reads the terminal again then, if no output wakes it first. Keeps the earliest.
+static HOLD_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// See [`HOLD_AT`].
+pub fn hold_until(at: std::time::Instant) {
+    let mut h = HOLD_AT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if h.is_none_or(|t| at < t) {
+        *h = Some(at);
+    }
+}
+
+/// The pending hold's end, taken (`None`: no view is held).
+pub fn take_hold() -> Option<std::time::Instant> {
+    HOLD_AT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+}
+
 /// Start stamping output for the latency probe.
 pub fn probe_feeds() {
     probe_ns();

@@ -169,6 +169,12 @@ pub trait VtEngine: Send {
     fn alt_screen(&self) -> Option<bool> {
         None
     }
+    /// Whether a synchronized update (`DECSET 2026`) is open: the screen is mid-frame and a
+    /// painter should keep showing the last whole one. `None` when the engine does not
+    /// track it (it then reports the mode unsupported).
+    fn synced_update(&self) -> Option<bool> {
+        None
+    }
     /// Incremented on any feed that changes the screen.
     fn generation(&self) -> u64;
     /// Lines of history kept above the live screen (bounded by the engine). 0 when the

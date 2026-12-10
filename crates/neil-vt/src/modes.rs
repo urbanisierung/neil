@@ -26,6 +26,8 @@ pub struct ModeTracker {
     modes: InputModes,
     /// The alternate screen is shown (`DECSET 47 / 1047 / 1049`).
     alt: bool,
+    /// A synchronized update is open (`DECSET 2026`): the screen is mid-frame.
+    sync: bool,
 }
 
 impl ModeTracker {
@@ -36,6 +38,12 @@ impl ModeTracker {
     /// Whether the application switched to the alternate screen.
     pub fn alt_screen(&self) -> bool {
         self.alt
+    }
+
+    /// Whether a synchronized update (`DECSET 2026`) is open: the application is drawing a
+    /// frame and has not ended it yet.
+    pub fn synced_update(&self) -> bool {
+        self.sync
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
@@ -58,6 +66,7 @@ impl ModeTracker {
                 b'c' => {
                     self.modes = InputModes::default();
                     self.alt = false;
+                    self.sync = false;
                     St::Ground
                 }
                 0x1b => St::Esc,
@@ -130,6 +139,10 @@ impl ModeTracker {
             self.alt = on;
             return;
         }
+        if mode == 2026 {
+            self.sync = on;
+            return;
+        }
         let m = &mut self.modes;
         let mouse = match mode {
             1 => {
@@ -161,6 +174,19 @@ impl ModeTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synchronized_update_opens_and_ends_across_feeds() {
+        let mut t = ModeTracker::default();
+        assert!(!t.synced_update());
+        t.feed(b"a\x1b[?20");
+        t.feed(b"26hframe");
+        assert!(t.synced_update());
+        t.feed(b"\x1b[?2026l");
+        assert!(!t.synced_update());
+        t.feed(b"\x1b[?2026h\x1bc");
+        assert!(!t.synced_update(), "a reset ends it");
+    }
 
     fn fed(chunks: &[&[u8]]) -> InputModes {
         let mut t = ModeTracker::default();
