@@ -67,6 +67,7 @@ pub struct Workload {
     pub vt: Vt100Engine,
     rng: Rng,
     buf: Vec<u8>,
+    typed: u32,
 }
 
 impl Default for Workload {
@@ -81,6 +82,7 @@ impl Workload {
             vt: Vt100Engine::new(Size { rows: ROWS, cols: COLS }),
             rng: Rng::new(0x5eed_1234_abcd),
             buf: Vec::new(),
+            typed: 0,
         };
         // Start with a full screen so frame 0 already has 49 rows.
         for _ in 0..ROWS {
@@ -101,6 +103,31 @@ impl Workload {
         let n = 1 + self.rng.below(3);
         self.step_lines(n);
     }
+    /// "Typing" frame (round 2, damage mode): one coloured character at the cursor on the
+    /// bottom row; every 120 characters the row is cleared (`\r\e[K`). No scroll, so one
+    /// cell (one row) changes per frame. `WORKLOAD=typing` in the spikes that support it.
+    pub fn step_typing(&mut self) {
+        self.buf.clear();
+        if self.typed % 120 == 0 {
+            self.buf.extend_from_slice(b"\r\x1b[K");
+        }
+        let c = b'a' + self.rng.below(26) as u8;
+        let sgr = format!("\x1b[38;5;{}m", self.rng.below(256));
+        self.buf.extend_from_slice(sgr.as_bytes());
+        self.buf.push(c);
+        self.buf.extend_from_slice(b"\x1b[0m");
+        self.typed += 1;
+        self.vt.feed(&self.buf);
+    }
+    /// `step` or `step_typing`, per `WORKLOAD` (unset/"flood" = `step`).
+    pub fn step_env(&mut self) {
+        if typing() { self.step_typing() } else { self.step() }
+    }
+}
+
+/// `WORKLOAD=typing` selected (round 2).
+pub fn typing() -> bool {
+    std::env::var("WORKLOAD").is_ok_and(|v| v == "typing")
 }
 
 /// Resolve a terminal colour to RGB (xterm palette); `None` = default.

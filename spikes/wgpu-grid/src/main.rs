@@ -253,10 +253,17 @@ fn init(window: Arc<dyn Window>, w: u32, h: u32) -> Gpu {
     Gpu { window, surface, device, queue, pipeline, bind, cells }
 }
 
+fn damage() -> bool {
+    std::env::var("DAMAGE").is_ok_and(|v| v == "1")
+}
+
 struct App {
     gpu: Option<Gpu>,
     wl: Workload,
     insts: Vec<Inst>,
+    /// DAMAGE=1 (round 2): last uploaded cells; only rows that differ are uploaded.
+    prev: Vec<Inst>,
+    dirty_rows: usize,
     stats: Stats,
     frame: usize,
     idle: Option<Idle>,
@@ -267,14 +274,35 @@ impl App {
         self.stats.begin();
         let g = self.gpu.as_ref().unwrap();
         let s = &mut self.stats;
-        timed(s, "vt_feed", || self.wl.step());
+        timed(s, "vt_feed", || self.wl.step_env());
         timed(s, "grid_to_instances", || build_instances(&self.wl.vt, &mut self.insts));
         let frame = timed(s, "acquire", || match g.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             other => panic!("surface: {other:?}"),
         });
         timed(s, "upload_encode_submit", || {
-            g.queue.write_buffer(&g.cells, 0, bytemuck::cast_slice(&self.insts));
+            if damage() && self.prev.len() == self.insts.len() {
+                // Upload only changed rows (merged into contiguous runs). The swapchain image is
+                // not preserved between frames, so the draw stays full-screen.
+                let row = COLS as usize;
+                let mut r = 0;
+                while r < ROWS as usize {
+                    let same = |r: usize| bytemuck::cast_slice::<Inst, u8>(&self.insts[r * row..(r + 1) * row])
+                        == bytemuck::cast_slice::<Inst, u8>(&self.prev[r * row..(r + 1) * row]);
+                    if same(r) { r += 1; continue; }
+                    let start = r;
+                    while r < ROWS as usize && !same(r) { r += 1; }
+                    self.dirty_rows += r - start;
+                    let off = (start * row * std::mem::size_of::<Inst>()) as u64;
+                    g.queue.write_buffer(&g.cells, off, bytemuck::cast_slice(&self.insts[start * row..r * row]));
+                }
+            } else {
+                self.dirty_rows += ROWS as usize;
+                g.queue.write_buffer(&g.cells, 0, bytemuck::cast_slice(&self.insts));
+            }
+            if damage() {
+                self.prev.clone_from(&self.insts);
+            }
             let view = frame.texture.create_view(&Default::default());
             let mut enc = g.device.create_command_encoder(&Default::default());
             {
@@ -305,6 +333,7 @@ impl App {
         self.frame += 1;
         if self.frame == FRAMES {
             self.stats.report(LABEL);
+            println!("[{LABEL}] damage={} workload={} dirty_rows_per_frame={:.2}", damage(), if termgrid::typing() { "typing" } else { "flood" }, self.dirty_rows as f64 / FRAMES as f64);
             self.idle = Some(Idle::start());
         } else {
             g.window.request_redraw();
@@ -346,6 +375,6 @@ impl ApplicationHandler for App {
 fn main() {
     let el = EventLoop::new().unwrap();
     el.set_control_flow(ControlFlow::Wait);
-    el.run_app(App { gpu: None, wl: Workload::new(), insts: Vec::new(), stats: Stats::default(), frame: 0, idle: None })
+    el.run_app(App { gpu: None, wl: Workload::new(), insts: Vec::new(), prev: Vec::new(), dirty_rows: 0, stats: Stats::default(), frame: 0, idle: None })
         .unwrap();
 }
