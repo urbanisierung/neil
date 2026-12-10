@@ -1,5 +1,5 @@
 # 80x24
-Neil  │ 60 sessions · 15 need you
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Sessions ────────────────────────────────────────────────────────────────────┐
 │ ▶ running   demo session 00000: refactor module 0    acme/demo-0             │
 │ ● waiting   demo session 00001: refactor module 1    acme/demo-1             │
@@ -24,7 +24,7 @@ Neil  │ 60 sessions · 15 need you
 └──────────────────────────────────────────────────────────────────────────────┘
  j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 dhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 d..............................................................................d
 d.l.lllllll............................................ggggggggggg.............d
