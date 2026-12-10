@@ -2,6 +2,7 @@
 
 pub mod allow;
 pub mod artifacts;
+pub mod cmds;
 pub mod diary;
 pub mod feed;
 pub mod host;
@@ -35,6 +36,12 @@ pub enum Msg {
     Prs(prs::Msg),
     /// 4b: the Settings lens.
     Settings(settings::Msg),
+    /// 3.x: the text of a `Cmd::PrTask` is read; the wizard opens with it.
+    PrTask { repo: String, text: String },
+    /// 3.x: a view loaded by `Cmd::ReloadView`.
+    View(Box<neil_ui::views::ViewData>),
+    /// 3.x: the answer of a `Cmd::Allow`, for the stage reducer.
+    Allow(neil_ui::stage::allow_lens::AllowIn),
 }
 
 pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
@@ -51,6 +58,16 @@ pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
         Msg::Open(l) => app.host.open(l),
         Msg::Prs(m) => prs::update(app, m),
         Msg::Settings(m) => settings::update(app, m, fx),
+        Msg::PrTask { repo, text } => {
+            let cfg = app.host.cfg.clone();
+            neil_ui::pr_task_ready(&mut app.host.st, &cfg, &repo, text);
+            app.host.remake();
+        }
+        Msg::View(d) => cmds::view_loaded(app, *d),
+        Msg::Allow(a) => {
+            let cmds = app.host.event(neil_ui::stage::Input::Allow(&a));
+            host::run(app, cmds);
+        }
     }
     prs::pump(app);
 }

@@ -24,6 +24,7 @@ use crate::ui::{Node, RenderCx, Role, Widget, col, text};
 use neil_board::{Board, BoardFilter, SessionView, Surface};
 use neil_core::{SessionId, config::Config};
 use neil_ui::keymap::{ChordOutcome, GoMod};
+use neil_ui::registry::ViewId;
 use neil_ui::stage::{
     self, Click, Input, Layer, LensId, ObjectRef, StageKind,
     lens::{self, LensRowVm, LensVm, Pointer, RowKind},
@@ -433,16 +434,16 @@ pub fn run(app: &mut App, cmds: Vec<Cmd>) {
 impl Jobs {
     /// Runs one Cmd of the reducer on the app's runtime and answers with a
     /// [`LensMsg::Done`] (a toast, and one board read). Returns the Cmd when it is not
-    /// wired yet (TODO in `p0-handoff.md`): archive, unarchive, overlay (pin, mute,
-    /// snooze), batches and the board refresh run; answers, spawns, panes and the rest
-    /// wait for the terminal and the dialogs (phase 2, 4).
+    /// wired yet (TODO in `p0-handoff.md`): archive, overlay, batches, refresh run here;
+    /// opens, PR tasks, cloud check, reloads, spawn/resume/follow/clone, groups, terminate and
+    /// Allow run in `cmds.rs`; answers/sends wait for the terminal guard (phase 2).
     pub fn run_cmd(&self, cmd: Cmd) -> Option<Cmd> {
         use neil_ui::bulk;
         let (h, w) = (self.h.clone(), self.wake.clone());
         let done = move |t: Option<Toast>| w.send(RootMsg::Lens(LensMsg::Done(t)));
         match cmd {
             Cmd::Refresh | Cmd::ItemOverlay { .. } => self.read_board(),
-            c @ (Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_) | Cmd::ReloadView(_)) => {
+            c @ (Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_) | Cmd::ReloadView(ViewId::Prs)) => {
                 return self.run_pr(c);
             }
             Cmd::Archive(id) => {
@@ -474,13 +475,13 @@ impl Jobs {
                     done(Some(bulk::toast(verb, archive, Some("Ctrl+Z"), &r)));
                 });
             }
-            other => return Some(other),
+            other => return self.run_more(other),
         }
         None
     }
 }
 
-fn one(verb: &str, r: Result<(), impl std::fmt::Display>) -> Toast {
+pub(super) fn one(verb: &str, r: Result<(), impl std::fmt::Display>) -> Toast {
     match r {
         Ok(()) => Toast::ok(verb.to_string()),
         Err(e) => Toast::error(format!("Not done: {e}")),

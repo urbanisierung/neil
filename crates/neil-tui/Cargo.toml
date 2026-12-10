@@ -22,6 +22,9 @@ neil-orchestrator.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "sync"] }
 
 [dev-dependencies]
+neil-backend.workspace = true
+neil-storage.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 neil-rules.workspace = true
 serde_json.workspace = true
 time.workspace = true
