@@ -84,6 +84,7 @@ impl Ring {
         }
     }
 
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     fn push(&self, us: u64) {
         let n = self.n.fetch_add(1, Relaxed);
         self.v[n as usize % RING].store(us.min(u64::from(u32::MAX)) as u32, Relaxed);
