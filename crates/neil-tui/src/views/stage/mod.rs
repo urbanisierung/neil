@@ -62,6 +62,16 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         }
         Msg::ScrollGroups(d) => app.groups.scroll(d),
         Msg::ToggleLeft => app.left_open = !app.left_open,
+        // Where a column fits `Alt+B` is the reducer's flag (`Pane::facts`); below that the
+        // facts are an overlay the shell holds.
+        Msg::ToggleFacts if app.fit.facts.is_some() => {
+            let ev = drive::In::Key {
+                chord: "alt+b".parse().expect("a chord"),
+                typed: None,
+                repeat: false,
+            };
+            drive::feed(app, ev, app.now_ms(), fx);
+        }
         Msg::ToggleFacts => app.facts_open = !app.facts_open,
     }
 }
