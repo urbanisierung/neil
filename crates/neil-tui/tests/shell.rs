@@ -1,6 +1,9 @@
 //! Plan 0.11: the shell frame at the four width classes, layers, keys and mouse, on demo
 //! data. Snapshots: `tests/snapshots/shell/`.
 
+#[path = "support/stage.rs"]
+mod stage;
+
 use neil_tui::app::{App, Fleet};
 use neil_tui::rt::test::TestLoop;
 
@@ -14,7 +17,10 @@ fn shell_at_four_width_classes() {
         let t = shell(c, r);
         let s = t.render();
         assert!(s.contains("Ctrl+Q quit"), "{c}x{r}:\n{s}");
-        assert!(s.contains("demo session 00000"), "{c}x{r}:\n{s}");
+        // no item on the stage: its clear state
+        let ui = &t.core.app.ui;
+        let clear = neil_ui::stage::clear::clear_vm(ui, ui.stage_clock).unwrap();
+        assert!(s.contains(&clear.text), "{c}x{r}:\n{s}");
         assert_eq!(s.contains("Groups"), c >= 100, "Left column at {c}");
         assert_eq!(s.contains("Facts"), c >= 140, "Facts column at {c}");
         t.snapshot("shell", &format!("shell_{c}x{r}"));
@@ -28,52 +34,51 @@ fn too_small_says_so() {
 }
 
 #[test]
-fn keys_move_and_layers_close_with_esc() {
+fn stage_keys_reach_the_reducer_and_esc_closes_its_layer() {
+    use neil_ui::stage::answer::Layer;
     let mut t = shell(120, 40);
-    t.press("j").press("j").press("k");
-    assert_eq!(t.core.app.selected, 1);
-    t.press("ctrl+k");
-    assert!(t.render().contains("Menu"));
     t.press("?");
-    // `?` on top of the menu: the modal traps keys, the app opens help through its own key
-    assert_eq!(t.core.app.layers.len(), 2);
+    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::Help));
     t.press("esc");
-    assert_eq!(t.core.app.layers.len(), 1);
+    assert_eq!(t.core.app.ui.stage_vm.layer, None);
+    t.press(",");
+    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::Menu));
     t.press("esc");
-    assert!(t.core.app.layers.is_empty());
     t.snapshot("shell", "after_layers_120x40");
-    // q quits only when no layer is open
-    t.press("ctrl+k").press("q");
     assert!(!t.core.quit);
-    t.press("esc").press("q");
-    assert!(t.core.quit);
 }
 
 #[test]
 fn ctrl_q_quits_from_a_layer() {
     let mut t = shell(80, 24);
-    t.press("ctrl+k").press("ctrl+q");
+    t.press(",").press("ctrl+q");
     assert!(t.core.quit);
 }
 
 #[test]
-fn click_selects_and_wheel_scrolls_without_moving_selection() {
-    let mut t = TestLoop::new(App::with_fleet(Fleet::demo(1000)), 200, 60);
-    // Stage list: Line row 0, border row 1, first row at y=2; Left column is 30 wide.
-    t.click(80, 7);
-    assert_eq!(t.core.app.selected, 5);
+fn click_focuses_a_pane_and_wheel_moves_no_focus() {
+    let (mut t, c) = stage::tui(stage::hosted_asks(), 200, 60);
+    let at = c.get();
+    t.msg(neil_tui::Msg::Stage(neil_tui::views::stage::Msg::Tick(at)));
+    t.press("alt+v");
+    let vm = |t: &TestLoop<App>| {
+        (
+            t.core.app.ui.stage_vm.panes.len(),
+            t.core.app.ui.stage_vm.focus,
+        )
+    };
+    assert_eq!(vm(&t), (2, 1));
+    // Stage: Line row 0, pane heads row 1; Left column is 30 wide, the first pane starts
+    // right of it.
+    t.click(40, 7);
+    assert_eq!(vm(&t), (2, 0));
     assert_eq!(t.core.focus.current(), Some("stage"));
-    t.wheel(80, 20, 4);
-    assert_eq!(t.core.app.selected, 5);
-    let s = t.render();
-    assert!(
-        s.lines().nth(2).unwrap().contains("demo session 00012"),
-        "{s}"
-    );
-    // a click on the Left column focuses it and picks the group
+    t.wheel(150, 20, 4);
+    assert_eq!(vm(&t), (2, 0));
+    assert!(t.core.app.sent.is_empty());
+    // a click on the Left column focuses it (its rows: tests/left.rs)
     t.click(5, 4);
     assert_eq!(t.core.focus.current(), Some("left"));
-    assert_eq!(t.core.app.group_sel, 1);
 }
 
 #[test]
@@ -89,12 +94,10 @@ fn compact_overlays_open_and_close() {
 }
 
 #[test]
-fn tab_moves_focus_between_columns() {
+fn tab_is_the_stage_s_next_pane_not_the_focus_ring() {
     let mut t = shell(200, 60);
     assert_eq!(t.core.focus.current(), Some("stage"));
-    t.press("tab");
-    assert_ne!(t.core.focus.current(), Some("stage"));
-    t.press("shift+tab");
+    t.press("tab").press("shift+tab");
     assert_eq!(t.core.focus.current(), Some("stage"));
 }
 
@@ -102,7 +105,8 @@ fn tab_moves_focus_between_columns() {
 fn legacy_terminal_keys_drive_the_shell() {
     let mut t = shell(120, 40);
     t.proto = neil_tui::rt::input::Proto::Legacy;
-    t.press("j").press("alt+b").press("ctrl+q");
-    assert_eq!(t.core.app.selected, 1);
+    t.press("?");
+    assert!(t.core.app.ui.stage_vm.layer.is_some());
+    t.press("esc").press("ctrl+q");
     assert!(t.core.quit);
 }

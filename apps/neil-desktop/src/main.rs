@@ -1432,6 +1432,7 @@ async fn run_ready(
     if tui_launch::ui() == tui_launch::Ui::Tui {
         let mut h = app_handle(&r.w, r.wf.clone(), r.plugin_hooks());
         h.hub = Some(Arc::new(wire::start_hub(&r.w).hooks()));
+        h.integrations = Some(integration_hooks(profile, paths, r.w.orchestrator.clone()));
         let log = detach::log_file(&wire::data_dir(&r.w.cfg));
         let end = tui_launch::run(h, &log, quit).await;
         r.shutdown().await;
@@ -1612,7 +1613,7 @@ fn app_handle(
 
 /// The integrations hub on the real machine (`connect::Hooks::live`): it writes the same file
 /// setup writes, through `onboard::write`; secrets go to the keychain only.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 fn integration_hooks(
     profile: Option<&str>,
     paths: &[std::path::PathBuf],
@@ -1630,14 +1631,24 @@ fn integration_hooks(
         connect::Hooks::live(ctx),
         Arc::new(move |id| connect::card(&c, id)),
         Arc::new(move |u: &str| connect::open_url_profile(&o, u)),
-        Arc::new(neil_ui::gui::open_file_os),
+        open_file_hook(),
         None,
     )
 }
 
+/// `e` in the hub: the GUI opens the OS editor; the TUI has no opener of its own (it suspends
+/// to `$EDITOR` where it edits), so the card says where to go.
+#[cfg(feature = "app-handle")]
+fn open_file_hook() -> Arc<neil_ui::handle::OpenFileFn> {
+    #[cfg(feature = "gui")]
+    return Arc::new(neil_ui::gui::open_file_os);
+    #[cfg(not(feature = "gui"))]
+    Arc::new(|_, _| Err("open it in your editor".into()))
+}
+
 /// The file setup writes and `e` opens: the highest-precedence config file in use (never
 /// the system file or `./neil.toml`), else where `neil init` would write.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 fn setup_target(paths: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
     use std::path::{Path, PathBuf};
     let env = |k: &str| std::env::var_os(k);

@@ -4546,10 +4546,13 @@ dependencies = [
  "criterion",
  "neil-board",
  "neil-core",
+ "neil-orchestrator",
+ "neil-rules",
  "neil-runner",
  "neil-ui",
  "ratatui",
  "tokio",
+ "toml",
 ]
 
 [[package]]

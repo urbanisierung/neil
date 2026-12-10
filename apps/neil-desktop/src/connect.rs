@@ -1630,7 +1630,6 @@ type Res = Result<String, String>;
 /// plain thread or `spawn_blocking`).
 // The hub uses it with the `gui` feature; without it only tests do.
 #[derive(Clone)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct Hooks {
     pub reports: Arc<ReportsFn>,
     pub test: Arc<TestFn>,
@@ -1663,7 +1662,6 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 impl Hooks {
     /// The real thing for `ctx`.
     pub fn live(ctx: Ctx) -> Self {
@@ -1710,7 +1708,6 @@ impl Hooks {
 
 // ---------- the hub's card data and GUI hooks ----------
 
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 fn slot(t: SecretTarget, keychain: bool) -> neil_ui::integrations::SecretSlot {
     neil_ui::integrations::SecretSlot {
         stored: t.present.as_ref().map(SecretSource::describe),
@@ -1728,7 +1725,6 @@ fn slot(t: SecretTarget, keychain: bool) -> neil_ui::integrations::SecretSlot {
 
 /// What a hub card shows beyond the report: current field values (by key) and the secrets
 /// with their presence. Never a secret value.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn card(ctx: &Ctx, id: Id) -> neil_ui::integrations::CardData {
     let cfg = ctx.config().unwrap_or_default();
     let values = if id == Id::Anu {
@@ -1760,7 +1756,6 @@ pub fn card(ctx: &Ctx, id: Id) -> neil_ui::integrations::CardData {
 }
 
 /// The demo's card data: the same facts as [`Facts::fixture_mixed`], nothing read.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn card_fixture(id: Id) -> neil_ui::integrations::CardData {
     let target = |name: &str, label: &str, present: Option<SecretSource>| {
         let mut t = target_from(
@@ -1822,7 +1817,7 @@ pub fn open_url_profile(o: &neil_orchestrator::Orchestrator, u: &str) -> Result<
 }
 
 /// The hub's hooks from [`Hooks`] plus the card data, the opener and the editor.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 pub fn gui_hooks(
     h: Hooks,
     card: Arc<neil_ui::handle::HubCardFn>,

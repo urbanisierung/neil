@@ -1,6 +1,6 @@
 # 120x40
-Neil  │ 60 sessions · 15 need you
-┌────────────────────────┐┌ Sessions ──────────────────────────────────────────────────────────────────────────────────┐
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
+┌────────────────────────┐┌ Stale ─────────────────────────────────────────────────────────────────────────────────────┐
 │Groups   ╭Organize sessions─────────────────────────────────────────────────────────────────────────────────╮         │
 │ acme/dem│ 3 suggestions                                                                                    │         │
 │ acme/dem│                                                                                                  │         │
@@ -38,12 +38,12 @@ Neil  │ 60 sessions · 15 need you
 │         │ ↑/↓ move  Enter accept  a accept all  d dismiss  r ask the model  Esc close                      │         │
 │         ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯         │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ Esc close · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..................................................................................................................
-dddddddddddddddddddddddddddhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
+dddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 dhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.........d
-d.........e.ggggggggggggg....................................................................................e.........d
+d.........e.ggggggggggggg....................................................................................egggggggg.d
 d.........e..................................................................................................e.........d
 d.........e.fffffffffffffffffffffffffffffffffffffffffffff....................................................e.........d
 d.........e.ggggggggggggggggggggggggggggggggggggg............................................................e.........d
@@ -79,11 +79,11 @@ d.........e.....................................................................
 d.........e.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................e.........d
 d.........eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.........d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................................
+gggggggggggggggggggggggg................................................................................................
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
-..........ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccooooooooo.
+..........cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc..........
 .ooooooooocccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc..........
 ..........cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc..........
 ..........cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc..........

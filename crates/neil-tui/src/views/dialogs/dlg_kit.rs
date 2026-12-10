@@ -200,7 +200,7 @@ pub fn run<T: Send + 'static>(
     done: impl FnOnce(T) -> RootMsg + Send + 'static,
 ) {
     match app.jobs.clone() {
-        Some(j) => j.blocking(move || done(work())),
+        Some(j) => j.blocking(move |_| Some(done(work()))),
         None => {
             let m = done(work());
             crate::views::update(app, m, fx);
@@ -211,7 +211,7 @@ pub fn run<T: Send + 'static>(
 /// Sends `m` after `secs` seconds (nothing without jobs).
 pub fn after(app: &App, secs: u64, m: RootMsg) {
     if let Some(j) = &app.jobs {
-        j.after(std::time::Duration::from_secs(secs), m);
+        j.after(std::time::Duration::from_secs(secs), move || m);
     }
 }
 

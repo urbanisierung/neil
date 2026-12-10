@@ -1,5 +1,5 @@
 # 80x24
-Neil  │ 60 sessions · 15 need you
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌╭Post to Slack thread────────────────────────────────────────────────────────╮┐
 ││ Slack via Claude                                                           ││
 ││                                                                            ││
@@ -22,32 +22,32 @@ Neil  │ 60 sessions · 15 need you
 ││                                                                            ││
 ││ Tab next field  Enter post  Alt+Enter new line  Esc cancel                 ││
 └╰────────────────────────────────────────────────────────────────────────────╯┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ Esc close · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................
-deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
-de.gggggggggggggggg...........................................................ed
-de............................................................................ed
-de.hhhhhhhhhhhhh..............................................................ed
-de.ff.........................................................................ed
-de............................................................................ed
-de.ggggggggggggggggggggggggggggggggggggg......................................ed
-de.fffffffffffffffffffffffffffffffffffffffffffffff............................ed
-de............................................................................ed
-de.ggggggggggggggggggggggggggggggg............................................ed
-de.ffffffffffffffffffffffffffffffffffffffffffffffff...........................ed
-de............................................................................ed
-de............................................................................ed
-de............................................................................ed
-de............................................................................ed
-de............................................................................ed
-de............................................................................ed
-de............................................................................ed
-de............................................................................ed
-de............................................................................ed
-de.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.................ed
-deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+ee.gggggggggggggggg...........................................................ee
+ee............................................................................ee
+ee.hhhhhhhhhhhhh..............................................................ee
+ee.ff.........................................................................ee
+ee............................................................................ee
+ee.ggggggggggggggggggggggggggggggggggggg......................................ee
+ee.fffffffffffffffffffffffffffffffffffffffffffffff............................ee
+ee............................................................................ee
+ee.ggggggggggggggggggggggggggggggg............................................ee
+ee.ffffffffffffffffffffffffffffffffffffffffffffffff...........................ee
+ee............................................................................ee
+ee............................................................................ee
+ee............................................................................ee
+ee............................................................................ee
+ee............................................................................ee
+ee............................................................................ee
+ee............................................................................ee
+ee............................................................................ee
+ee............................................................................ee
+ee.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.................ee
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+gggggggggggggggggggggggg........................................................
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.

@@ -1,5 +1,5 @@
 # 80x24
-Neil  │ 60 sessions · 15 need you
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌╭Organize sessions───────────────────────────────────────────────────────────╮┐
 ││ 3 suggestions                                                              ││
 ││                                                                            ││
@@ -22,9 +22,9 @@ Neil  │ 60 sessions · 15 need you
 ││                                                                            ││
 ││ ↑/↓ move  Enter accept  a accept all  d dismiss  Esc close                 ││
 └╰────────────────────────────────────────────────────────────────────────────╯┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ Esc close · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
 de.ggggggggggggg..............................................................ed
 de............................................................................ed
@@ -47,7 +47,7 @@ de............................................................................ed
 de............................................................................ed
 de.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.................ed
 deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+gggggggggggggggggggggggg........................................................
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
