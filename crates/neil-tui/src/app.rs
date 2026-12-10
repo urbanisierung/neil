@@ -180,6 +180,16 @@ impl Jobs {
         });
     }
 
+    /// Runs `f` with the handle on a blocking thread; its message (if any) goes to the loop.
+    pub fn blocking(&self, f: impl FnOnce(&AppHandle) -> Option<Msg> + Send + 'static) {
+        let (h, w) = (self.h.clone(), self.wake.clone());
+        self.h.rt.spawn_blocking(move || {
+            if let Some(m) = f(&h) {
+                w.send(m);
+            }
+        });
+    }
+
     /// Re-reads the board when the bus reports changes (debounced, so a burst is one read).
     pub fn watch(&self) {
         let j = self.clone();
@@ -322,7 +332,12 @@ impl Program for App {
     }
 
     fn view(&self) -> Node<Msg> {
-        views::action_row::timed_view(|| views::view(self))
+        views::action_row::timed_view(|| {
+            if self.settings.open {
+                return views::lens::settings::view(self);
+            }
+            views::view(self)
+        })
     }
 
     /// Shell keys of phase 0 (the registry wiring and E4 defaults land in 1.6/1.7).
@@ -330,6 +345,9 @@ impl Program for App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let rt = |m| Some(Msg::Rt(m));
+        if let Some(m) = views::lens::settings::key(self, k) {
+            return m;
+        }
         match k.code {
             KeyCode::Char('q') if ctrl => return rt(RtMsg::Quit),
             KeyCode::F(12) => return rt(RtMsg::Row(views::action_row::Msg::Perf)),
@@ -352,6 +370,9 @@ impl Program for App {
     }
 
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
+        if self.settings.open {
+            return views::lens::settings::mouse(self, ev);
+        }
         let t = ev.target.as_ref()?;
         if !self.layers.is_empty() && !t.id.starts_with("layer.") {
             return None;
