@@ -18,7 +18,7 @@ use neil_ui::keymap::{ChordFocus, ChordOutcome, ChordScope, KeyChord, Keymap};
 use neil_ui::model::UiState;
 use neil_ui::registry::ViewId;
 use neil_ui::views::{DetailLine, LineStyle, Screen, ViewData};
-use neil_ui::{Cmd, Mode, ReduceCtx};
+use neil_ui::{Action, Cmd, Mode, ReduceCtx};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Direction, Position, Rect};
@@ -51,7 +51,29 @@ pub struct State(pub Hub);
 
 impl Default for State {
     fn default() -> Self {
-        Self(Hub::new(ViewId::Feed))
+        Self(Hub::new(ViewId::Feed, ops()))
+    }
+}
+
+/// Feed's own functions only: the hub does not link the other views' reducers.
+fn ops() -> Ops {
+    use neil_ui::views::feed as v;
+    Ops {
+        screen: |ui, km| {
+            let p = (v::rows(ui), v::title(ui), v::lines(ui), v::inspector(ui));
+            let p = (
+                p.0,
+                p.1,
+                p.2,
+                p.3,
+                v::empty(ui, km),
+                v::error(ui),
+                v::footer(ui, km),
+            );
+            neil_ui::views::screen_from(ui, ViewId::Feed, p)
+        },
+        reduce: v::reduce,
+        edit: v::edit_key,
     }
 }
 
@@ -92,6 +114,20 @@ pub fn mouse_of<M>(
     }
 }
 
+/// One view's functions: what [`Hub`] calls instead of the `neil_ui` dispatch over all views.
+#[derive(Clone, Copy)]
+pub struct Ops {
+    pub screen: fn(&UiState, &Keymap) -> Screen,
+    pub reduce: fn(&mut UiState, &Action, &ReduceCtx) -> Option<Vec<Cmd>>,
+    pub edit: fn(&mut UiState, &KeyChord, Option<&str>) -> bool,
+}
+
+impl std::fmt::Debug for Ops {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ops")
+    }
+}
+
 /// One hub view's state and its terminal rendering.
 #[derive(Debug)]
 pub struct Hub {
@@ -99,6 +135,7 @@ pub struct Hub {
     km: Keymap,
     cfg: neil_core::config::Config,
     view: ViewId,
+    ops: Ops,
     scr: Rc<Screen>,
     sel: usize,
     pub list: Rc<ListState>,
@@ -125,12 +162,13 @@ impl ChordScope for Scope<'_> {
 }
 
 impl Hub {
-    pub fn new(view: ViewId) -> Self {
+    pub fn new(view: ViewId, ops: Ops) -> Self {
         let mut ui = Box::<UiState>::default();
         ui.view = view;
         let km = Keymap::defaults();
         Self {
-            scr: Rc::new(neil_ui::views::screen(&ui, view, &km)),
+            scr: Rc::new((ops.screen)(&ui, &km)),
+            ops,
             ui,
             km,
             cfg: Default::default(),
@@ -142,7 +180,7 @@ impl Hub {
     }
 
     fn refresh(&mut self) {
-        self.scr = Rc::new(neil_ui::views::screen(&self.ui, self.view, &self.km));
+        self.scr = Rc::new((self.ops.screen)(&self.ui, &self.km));
         self.sel = self.scr.rows.iter().position(|r| r.selected).unwrap_or(0);
         self.list.follow();
     }
@@ -164,6 +202,12 @@ impl Hub {
         &self.scr
     }
 
+    fn edit(&mut self, c: &KeyChord, typed: Option<&str>) {
+        if (self.ops.edit)(&mut self.ui, c, typed) {
+            self.ui.mode = Mode::Normal;
+        }
+    }
+
     /// A key: the filter field takes it while in edit, else the keymap's action of this view.
     pub fn key(&mut self, ev: &KeyEvent) {
         let editing = matches!(self.ui.mode, Mode::ViewEdit);
@@ -175,10 +219,10 @@ impl Hub {
         let out = crate::rt::input::chord_of(ev, &scope);
         match out {
             ChordOutcome::Chord(c) if editing => {
-                neil_ui::views::edit_key(&mut self.ui, &c, None);
+                self.edit(&c, None);
             }
             ChordOutcome::Text(t) if editing => {
-                neil_ui::views::edit_key(&mut self.ui, &KeyChord::plain(&t), Some(&t));
+                self.edit(&KeyChord::plain(&t), Some(&t));
             }
             ChordOutcome::Chord(c) => {
                 if let Some(a) = self.km.resolve_for(&c, &self.ui.mode, self.view) {
@@ -190,7 +234,7 @@ impl Hub {
                         screen: &|_| None,
                         now: 0,
                     };
-                    let cmds = neil_ui::views::reduce_in(self.view, &mut self.ui, &a, &ctx);
+                    let cmds = (self.ops.reduce)(&mut self.ui, &a, &ctx);
                     self.reload |= cmds
                         .into_iter()
                         .flatten()

@@ -1,12 +1,12 @@
 //! Ledger lens. Phase 3 (3.5). A thin shell over [`super::feed::Hub`] (the shared hub-view
 //! rendering); rows, detail, footer and keys come from `neil_ui::views::ledger`.
 
-use super::feed::{Hub, mouse_of};
+use super::feed::{Hub, Ops, mouse_of};
 use crate::rt::{Fx, MouseIn};
 use crate::ui::Node;
 use crate::{App, Msg as RootMsg};
 use neil_ui::registry::ViewId;
-use neil_ui::views::ViewData;
+use neil_ui::views::{DetailLine, LineStyle, ViewData};
 use ratatui::crossterm::event::KeyEvent;
 use std::sync::Arc;
 
@@ -33,7 +33,33 @@ pub struct State(pub Hub);
 
 impl Default for State {
     fn default() -> Self {
-        Self(Hub::new(ViewId::Ledger))
+        Self(Hub::new(ViewId::Ledger, ops()))
+    }
+}
+
+/// Ledger's own functions only (see [`super::feed::Ops`]).
+fn ops() -> Ops {
+    use neil_ui::views::ledger as v;
+    Ops {
+        screen: |ui, km| {
+            let lines = v::detail(ui)
+                .into_iter()
+                .map(|t| DetailLine::new(LineStyle::Plain, t))
+                .collect();
+            let p = (v::rows(ui), v::title(ui), lines, v::inspector(ui));
+            let p = (
+                p.0,
+                p.1,
+                p.2,
+                p.3,
+                v::empty(ui, km),
+                v::error(ui),
+                v::footer(ui, km),
+            );
+            neil_ui::views::screen_from(ui, ViewId::Ledger, p)
+        },
+        reduce: v::reduce,
+        edit: v::edit_key,
     }
 }
 

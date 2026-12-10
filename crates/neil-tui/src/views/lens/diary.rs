@@ -1,7 +1,7 @@
 //! Diary lens. Phase 3 (3.5). A thin shell over [`super::feed::Hub`] (the shared hub-view
 //! rendering); rows, detail, footer and keys come from `neil_ui::views::diary`.
 
-use super::feed::{Hub, mouse_of};
+use super::feed::{Hub, Ops, mouse_of};
 use crate::rt::{Fx, MouseIn};
 use crate::ui::Node;
 use crate::{App, Msg as RootMsg};
@@ -33,7 +33,30 @@ pub struct State(pub Hub);
 
 impl Default for State {
     fn default() -> Self {
-        Self(Hub::new(ViewId::Diary))
+        Self(Hub::new(ViewId::Diary, ops()))
+    }
+}
+
+/// Diary's own functions only (see [`super::feed::Ops`]).
+fn ops() -> Ops {
+    use neil_ui::views::diary as v;
+    Ops {
+        screen: |ui, km| {
+            let lines = v::lines(ui);
+            let p = (v::rows(ui), v::title(ui), lines, v::inspector(ui));
+            let p = (
+                p.0,
+                p.1,
+                p.2,
+                p.3,
+                v::empty(ui, km),
+                v::error(ui),
+                v::footer(ui, km),
+            );
+            neil_ui::views::screen_from(ui, ViewId::Diary, p)
+        },
+        reduce: v::reduce,
+        edit: v::edit_key,
     }
 }
 
