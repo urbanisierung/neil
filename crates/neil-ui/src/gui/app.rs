@@ -3988,6 +3988,40 @@ fn Main() -> Element {
                 asked.borrow_mut().remove(&id);
             });
         }
+        // B51: the watched pull request selected in the PR lens, once the selection has
+        // stayed on it for `LENS_SETTLE_MS` (moving through the rows reads nothing), at most
+        // one read a pull request; cached by its head in the same `stage_vm.pr`.
+        if let Some(id) = crate::stage::pr_pane::lens_wants(&st, &pr_asked.borrow()) {
+            pr_asked.borrow_mut().insert(id.clone());
+            let asked = pr_asked.clone();
+            let hook = super::hub().and_then(|x| x.pr_detail.clone());
+            let mut ui = ui;
+            spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(
+                    crate::stage::pr_pane::LENS_SETTLE_MS,
+                ))
+                .await;
+                let (go, poll) = {
+                    let w = ui.peek();
+                    let go = crate::stage::pr_pane::lens_still_wants(&w, &id);
+                    (go, w.hub.data.prs.now)
+                };
+                let target = crate::stage::pr_pane::split_id(&id).map(|(r, n)| (r.to_string(), n));
+                let Some((repo, n)) = target.filter(|_| go) else {
+                    asked.borrow_mut().remove(&id);
+                    return;
+                };
+                let read = match hook {
+                    Some(f) => match tokio::task::unconstrained(h.rt.spawn(f(repo, n))).await {
+                        Ok(r) => r,
+                        Err(_) => Err("the read did not finish".to_string()),
+                    },
+                    None => Err("GitHub is not read in this window".to_string()),
+                };
+                ui.write().stage_vm.pr.finish(&id, read, poll);
+                asked.borrow_mut().remove(&id);
+            });
+        }
     }
     // Stage layout (phase 7): the pane or the clear screen, computed once per render (a signal
     // change), never per frame. Only the pane's own session gets the loaded detail and lists.

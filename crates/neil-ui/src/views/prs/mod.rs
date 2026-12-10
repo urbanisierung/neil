@@ -739,7 +739,7 @@ fn pr_task(ui: &mut UiState, ctx: &ReduceCtx, kind: TaskKind) -> Vec<Cmd> {
 }
 
 /// The watched PR under the cursor (a Neil PR with the same number is a Neil row).
-fn selected_watched(ui: &UiState) -> Option<&Watched> {
+pub(crate) fn selected_watched(ui: &UiState) -> Option<&Watched> {
     let (repo, n) = selected_pr(ui)?;
     let d = &ui.hub.data.prs;
     if d.neil.iter().any(|p| p.repo == repo && p.number == n) {
@@ -1182,8 +1182,10 @@ pub fn lines(ui: &UiState) -> Vec<DetailLine> {
         } else {
             v.push(DetailLine::field("Policy", "approve off · auto-merge off"));
         }
-        // What "ready to approve" checks, each met or not (`neil_runner::ready`): the
-        // watch list reads these facts only, so this is all Neil knows of the PR.
+        // B51: its checks, reviewers and files, read off the UI thread when the row is
+        // selected in the PR lens (`stage::pr_pane::lens_wants`).
+        v.extend(read_lines(ui, &format!("{repo}#{n}")));
+        // What "ready to approve" checks, each met or not (`neil_runner::ready`).
         v.push(DetailLine::new(LineStyle::Meta, "Ready to approve when:"));
         for (cond, blocks) in READY_WHEN {
             let open = w
@@ -1205,6 +1207,123 @@ pub fn lines(ui: &UiState) -> Vec<DetailLine> {
         ],
         None => vec![],
     }
+}
+
+/// Checks drawn by name at most; the rest is a count.
+const CHECKS_SHOWN: usize = 8;
+/// Files drawn by name at most (the largest changes first); the rest is a count.
+const FILES_SHOWN: usize = 5;
+
+/// B51: the checks (failed first), the reviewers (changes requested first) and the largest
+/// files of a watched PR, from its detail at the head shown (`stage::pr_pane::lens_read`).
+/// Every text came from GitHub through the reader's clean and redact.
+fn read_lines(ui: &UiState, id: &str) -> Vec<DetailLine> {
+    use crate::stage::pr_pane::{LensRead, lens_read};
+    let d = match lens_read(ui, id) {
+        LensRead::Reading => return vec![DetailLine::new(LineStyle::Note, "reading checks…")],
+        LensRead::Failed(why) => {
+            return vec![DetailLine::new(
+                LineStyle::Note,
+                format!("Checks, reviewers and files not read: {why}"),
+            )];
+        }
+        LensRead::Known(d) => d,
+    };
+    let mut v = vec![];
+    // Checks: failing, cancelled, running, passing, skipped; by name within each.
+    const BUCKETS: [(&str, &str); 5] = [
+        ("fail", "failing"),
+        ("cancel", "cancelled"),
+        ("pending", "running"),
+        ("pass", "passing"),
+        ("skipping", "skipped"),
+    ];
+    let rank = |b: &str| {
+        BUCKETS
+            .iter()
+            .position(|(k, _)| *k == b)
+            .unwrap_or(BUCKETS.len())
+    };
+    fn word(b: &str) -> String {
+        BUCKETS
+            .iter()
+            .find(|(k, _)| *k == b)
+            .map_or_else(|| words(b), |(_, w)| (*w).to_string())
+    }
+    if d.checks.is_empty() {
+        v.push(DetailLine::field("Checks", "none reported"));
+    } else {
+        let mut checks: Vec<_> = d.checks.iter().collect();
+        checks.sort_by(|a, b| (rank(&a.bucket), &a.name).cmp(&(rank(&b.bucket), &b.name)));
+        let mut counts: Vec<String> = vec![];
+        for (k, w) in BUCKETS {
+            let n = checks.iter().filter(|c| c.bucket == k).count();
+            if n > 0 {
+                counts.push(format!("{n} {w}"));
+            }
+        }
+        let other = checks
+            .iter()
+            .filter(|c| rank(&c.bucket) == BUCKETS.len())
+            .count();
+        if other > 0 {
+            counts.push(format!("{other} other"));
+        }
+        v.push(DetailLine::new(
+            LineStyle::Meta,
+            format!("Checks · {}", counts.join(" · ")),
+        ));
+        v.extend(
+            (checks.iter().take(CHECKS_SHOWN))
+                .map(|c| DetailLine::field(&word(&c.bucket), c.name.clone())),
+        );
+        if checks.len() > CHECKS_SHOWN {
+            v.push(DetailLine::new(
+                LineStyle::Note,
+                format!("{} more checks", checks.len() - CHECKS_SHOWN),
+            ));
+        }
+    }
+    // Reviewers: changes requested first, then approved, then the rest as read.
+    if d.reviewers.is_empty() {
+        v.push(DetailLine::field("Reviewers", "none yet"));
+    } else {
+        v.push(DetailLine::new(LineStyle::Meta, "Reviewers"));
+        let first = |s: &str| match s {
+            "CHANGES_REQUESTED" => 0,
+            "APPROVED" => 1,
+            _ => 2,
+        };
+        let mut r: Vec<_> = d.reviewers.iter().collect();
+        r.sort_by_key(|x| first(&x.state));
+        v.extend(
+            r.iter()
+                .map(|x| DetailLine::field(&x.author, words(&x.state.to_lowercase()))),
+        );
+    }
+    // Files: the count and the total, then the largest changes.
+    let (add, del) = (d.files.iter()).fold((0u64, 0u64), |(a, r), f| {
+        (a.saturating_add(f.additions), r.saturating_add(f.deletions))
+    });
+    v.push(DetailLine::new(
+        LineStyle::Meta,
+        format!("Files · {} · +{add} −{del}", d.files.len()),
+    ));
+    let mut files: Vec<_> = d.files.iter().collect();
+    files.sort_by_key(|f| std::cmp::Reverse(f.additions.saturating_add(f.deletions)));
+    v.extend((files.iter().take(FILES_SHOWN)).map(|f| {
+        DetailLine::field(
+            &format!("+{} −{}", f.additions, f.deletions),
+            f.path.clone(),
+        )
+    }));
+    if files.len() > FILES_SHOWN {
+        v.push(DetailLine::new(
+            LineStyle::Note,
+            format!("{} more files", files.len() - FILES_SHOWN),
+        ));
+    }
+    v
 }
 
 pub fn inspector(ui: &UiState) -> Vec<(String, String)> {
