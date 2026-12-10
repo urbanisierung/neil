@@ -88,6 +88,22 @@ impl VelloGpuWindowRenderer {
         }
     }
 
+    /// SPIKE PATCH: redraw part of the retained frame (`SPIKE_RETAINED=1`) with `f` on the
+    /// renderer's device, then blit + present. No vello scene, no vello render.
+    pub fn render_retained(&mut self, f: impl FnOnce(&wgpu::Device, &wgpu::Queue, &TextureView)) {
+        let RenderState::Active(state) = &mut self.render_state else { return };
+        let rs = &mut state.render_surface;
+        crate::spike_mark_start();
+        let Ok(view) = rs.target_texture_view() else { return };
+        f(rs.device(), rs.queue(), &view);
+        crate::spike_mark(0);
+        crate::spike_mark(1);
+        let _ = rs.maybe_blit_and_present();
+        crate::spike_mark(2);
+        rs.device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        crate::spike_mark(3);
+    }
+
     pub fn current_device_handle(&self) -> Option<&DeviceHandle> {
         match &self.render_state {
             RenderState::Active(active) => Some(&active.render_surface.device_handle),
@@ -276,14 +292,17 @@ impl WindowRenderer for VelloGpuWindowRenderer {
             // through an intermediate texture (using the renderer's target
             // format) that is un-premultiplied while blitting to the surface.
             #[cfg(not(target_vendor = "apple"))]
-            let intermediate_texture = (composite_alpha_mode == CompositeAlphaMode::PostMultiplied)
+            // SPIKE PATCH: SPIKE_RETAINED=1 keeps the frame in a persistent intermediate texture
+            // (plain blit) so `render_retained` can redraw a part without vello.
+            let retained = std::env::var("SPIKE_RETAINED").is_ok_and(|v| v == "1");
+            let intermediate_texture = (composite_alpha_mode == CompositeAlphaMode::PostMultiplied || retained)
                 .then(|| {
                     use wgpu::TextureUsages;
                     use wgpu_context::{AlphaConversion, TextureConfiguration};
                     TextureConfiguration {
                         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
                         format: DEFAULT_TEXTURE_FORMAT,
-                        alpha_conversion: Some(AlphaConversion::Unpremultiply),
+                        alpha_conversion: (!retained).then_some(AlphaConversion::Unpremultiply),
                     }
                 });
 

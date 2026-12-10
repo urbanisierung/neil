@@ -6,7 +6,9 @@ publish = false
 description = "Spike round 2: Blitz UI chrome + terminal drawn by a Blitz custom widget (wgpu cell-grid texture, or cached parley glyph runs)"
 
 [features]
-default = ["grid", "parley-widget"]
+default = ["grid", "parley-widget", "html"]
+# HTML parser for inner-HTML (the app needs it only for the DOM terminal rows): size probe.
+html = ["dep:blitz-html"]
 # The wgpu cell grid (wgpu-grid's renderer) rendered into a texture registered with the vello renderer.
 grid = ["dep:fontdue", "dep:bytemuck"]
 # S22 model: the widget paints cached parley glyph runs (one run per colour per row) into the anyrender scene.
@@ -19,7 +21,7 @@ dioxus-native-dom = { version = "=0.8.0-alpha.4" }
 blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["system-fonts", "custom-widget"] }
 blitz-paint = { version = "=0.3.0-beta.6", default-features = false, features = ["custom-widget"] }
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false }
-blitz-html = { version = "=0.3.0-beta.6", default-features = false }
+blitz-html = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 anyrender = "0.15.1"
 anyrender_vello_gpu = "*"
 wgpu = { version = "=30.0.2", default-features = false }

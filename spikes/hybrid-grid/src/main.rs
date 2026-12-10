@@ -9,7 +9,9 @@
 //! Env: CHROME=0 (terminal element only, 2000x940), WORKLOAD=typing, DAMAGE=1 (grid: dirty
 //!   rows only), GATE=1 (skip vdom poll + style/layout on terminal-only frames), CACHE=1
 //!   (record the chrome scene once into an `anyrender::Scene` and replay it; the widget scene
-//!   is appended on top each frame), SHOT=path (frame to stop at for a screenshot: sleeps 3 s).
+//!   is appended on top each frame), SPIKE_RETAINED=1 (grid: after frame 0 skip vello entirely: draw
+//!   the grid into the renderer's retained frame and present; patched renderer copy),
+//!   SHOT=path (frame to stop at for a screenshot: sleeps 3 s).
 //! Own winit loop like blitz-term (no blitz-shell), so each stage is timed. Renderer: copy of
 //! vendor/anyrender_vello_gpu with main-thread CPU marks (`spike_marks`).
 use anyrender::{PaintScene, RenderContext, Scene, WindowRenderer};
@@ -182,7 +184,12 @@ impl ApplicationHandler for App {
         let attrs = WindowAttributes::default().with_title(LABEL).with_surface_size(winit::dpi::PhysicalSize::new(w, h));
         let window: Arc<dyn Window> = Arc::from(el.create_window(attrs).unwrap());
         let vp = Viewport::new(w, h, 1.0, ColorScheme::Dark);
-        let cfg = DocumentConfig { viewport: Some(vp), html_parser_provider: Some(Arc::new(blitz_html::HtmlProvider)), ..Default::default() };
+        #[allow(unused_mut)]
+        let mut cfg = DocumentConfig { viewport: Some(vp), ..Default::default() };
+        #[cfg(feature = "html")]
+        {
+            cfg.html_parser_provider = Some(Arc::new(blitz_html::HtmlProvider));
+        }
         let mut doc = DioxusDocument::new(VirtualDom::new(app), cfg);
         doc.initial_build();
         self.renderer.resume(Arc::new(window.clone()), w, h, || {});
@@ -223,6 +230,7 @@ impl App {
     fn frame(&mut self) {
         let (w, h) = self.size;
         let (gate, damage) = (env1("GATE"), env1("DAMAGE"));
+        let retained = env1("SPIKE_RETAINED") && self.frame > 0;
         self.stats.begin();
         let c0 = thread_cpu();
         let s = &mut self.stats;
@@ -237,7 +245,9 @@ impl App {
                 Mode::Grid => {
                     let g = sh.grid.as_mut().unwrap();
                     cpu(s, "grid_build", || g.build(&wl.vt));
-                    cpu(s, "grid_upload_draw", || g.upload_draw(damage));
+                    if !(retained && self.frame > 0) {
+                        cpu(s, "grid_upload_draw", || g.upload_draw(damage));
+                    }
                 }
                 #[cfg(feature = "parley-widget")]
                 Mode::Parley => cpu(s, "rows_spec_shape", || sh.rows.as_mut().unwrap().update(&wl.vt)),
@@ -252,6 +262,24 @@ impl App {
         }
         let mut inner = doc.inner.borrow_mut();
         let cached = &self.cached;
+        #[cfg(feature = "grid")]
+        if retained {
+            let origin = if chrome_on() { (chrome::TERM_X as f32, chrome::TERM_Y as f32) } else { (0.0, 0.0) };
+            let c = thread_cpu();
+            self.renderer.render_retained(|_, _, view| {
+                SH.with(|sh| sh.borrow_mut().grid.as_mut().unwrap().upload_draw_to(damage, Some((view, origin))))
+            });
+            let m = anyrender_vello_gpu::spike_marks();
+            let d = |a: u64, b: u64| Duration::from_nanos(b.saturating_sub(a));
+            s.add_part("grid_upload_draw", d(m[0], m[1]));
+            s.add_part("present", d(m[2], m[3]));
+            s.add_part("gpu_wait", d(m[3], m[4]));
+            s.add_part("retained_total", thread_cpu() - c);
+            s.add_part("main_thread_cpu_exact", thread_cpu() - c0);
+            s.end();
+            drop(inner);
+            return self.after_frame();
+        }
         self.renderer.render(|scene| match cached {
             Some(chrome) => {
                 chrome.replay(scene, Affine::IDENTITY);
@@ -273,8 +301,8 @@ impl App {
         s.add_part("main_thread_cpu_exact", thread_cpu() - c0);
         s.end();
         if self.frame == 0 {
-            println!("[{LABEL}] mode={:?} chrome={} workload={} gate={gate} cache={} damage={damage} dom_nodes={} window={w}x{h}",
-                mode(), chrome_on(), if termgrid::typing() { "typing" } else { "flood" }, env1("CACHE"), inner.tree().len());
+            println!("[{LABEL}] mode={:?} chrome={} workload={} gate={gate} cache={} damage={damage} dom_nodes={} window={w}x{h} retained={}",
+                mode(), chrome_on(), if termgrid::typing() { "typing" } else { "flood" }, env1("CACHE"), inner.tree().len(), env1("SPIKE_RETAINED"));
             if env1("CACHE") {
                 // Record the chrome once (widget blank); later frames replay it + the widget scene.
                 SH.with(|sh| sh.borrow_mut().blank = true);
@@ -285,6 +313,10 @@ impl App {
             }
         }
         drop(inner);
+        self.after_frame();
+    }
+
+    fn after_frame(&mut self) {
         termgrid::first_frame(LABEL);
         self.frame += 1;
         if let Ok(p) = std::env::var("SHOT") {

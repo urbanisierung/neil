@@ -127,6 +127,7 @@ pub struct Grid {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    pipeline_win: wgpu::RenderPipeline,
     bind: wgpu::BindGroup,
     cells: wgpu::Buffer,
     pub tex: wgpu::Texture,
@@ -187,7 +188,7 @@ impl Grid {
             mapped_at_creation: false,
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let mk = |format: wgpu::TextureFormat| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: None,
             vertex: wgpu::VertexState {
@@ -207,11 +208,14 @@ impl Grid {
                 module: &module,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
-                targets: &[Some(FORMAT.into())],
+                targets: &[Some(format.into())],
             }),
             multiview_mask: None,
             cache: None,
         });
+        let pipeline = mk(FORMAT);
+        // RETAINED path: draw straight into the window's retained frame (Bgra8Unorm).
+        let pipeline_win = mk(wgpu::TextureFormat::Bgra8Unorm);
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
@@ -225,6 +229,7 @@ impl Grid {
             device: device.clone(),
             queue: queue.clone(),
             pipeline,
+            pipeline_win,
             bind,
             cells,
             tex,
@@ -243,6 +248,12 @@ impl Grid {
     /// Upload + draw into the texture. `damage`: upload and redraw only rows that changed
     /// (the texture keeps its content between frames, unlike a swapchain image).
     pub fn upload_draw(&mut self, damage: bool) {
+        self.upload_draw_to(damage, None);
+    }
+
+    /// `target`: draw into that view (the window's retained frame) at `origin` instead of the
+    /// grid texture; always LoadOp::Load (the frame keeps the rest of the window).
+    pub fn upload_draw_to(&mut self, damage: bool, target: Option<(&wgpu::TextureView, (f32, f32))>) {
         let row = COLS as usize;
         let mut runs: Vec<(usize, usize)> = Vec::new();
         let full = !damage || self.prev.len() != self.insts.len();
@@ -279,17 +290,22 @@ impl Grid {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &self.view,
+                    view: target.map_or(&self.view, |t| t.0),
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: if full { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load },
+                        load: if full && target.is_none() { wgpu::LoadOp::Clear(wgpu::Color::BLACK) } else { wgpu::LoadOp::Load },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipeline);
+            if let Some((_, (x, y))) = target {
+                pass.set_pipeline(&self.pipeline_win);
+                pass.set_viewport(x, y, self.size.0 as f32, self.size.1 as f32, 0.0, 1.0);
+            } else {
+                pass.set_pipeline(&self.pipeline);
+            }
             pass.set_bind_group(0, &self.bind, &[]);
             pass.set_vertex_buffer(0, self.cells.slice(..));
             for &(s, e) in &runs {
