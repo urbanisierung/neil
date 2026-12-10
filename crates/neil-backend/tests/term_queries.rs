@@ -92,8 +92,8 @@ async fn answers_what_claude_asks_at_startup() {
         b"\x1b]11;rgb:1e1e/1e1e/1e1e\x07\x1b[?62;22c".to_vec(),
         // no kitty keyboard protocol: no reply to `CSI ? u`, DA1 tells the program so
         format!("\x1bP>|neil({v})\x1b\\\x1b[?62;22c").into_bytes(),
-        // synchronized output is not implemented: not recognised
-        b"\x1b[?2026;0$y\x1b[?62;22c".to_vec(),
+        // synchronized output is supported and off (DECRQM 2 = reset)
+        b"\x1b[?2026;2$y\x1b[?62;22c".to_vec(),
         // no cell size in pixels to give; SGR-pixel mouse not recognised
         b"\x1b[?1016;0$y\x1b[?62;22c".to_vec(),
     ];
