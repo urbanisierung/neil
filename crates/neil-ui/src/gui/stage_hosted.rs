@@ -52,7 +52,11 @@ fn StageTerm(t: LiveTerm, live: bool, onchip: EventHandler<KeyChord>) -> Element
     let html = h.and_then(|h| {
         if live {
             let snap = h.term.read();
-            crate::model::snap_for(snap.as_ref(), Some(&t.id)).map(|s| s.html.clone())
+            // The search marks its matches on it (B53), as classic marked the match row.
+            crate::model::snap_for(snap.as_ref(), Some(&t.id)).map(|s| match &t.hits {
+                Some(hits) => hits.mark(&s.html, s.back, &s.text),
+                None => s.html.clone(),
+            })
         } else {
             h.snaps.read().html(&t.id).map(str::to_string)
         }

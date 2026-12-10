@@ -1022,6 +1022,9 @@ pub struct LiveTerm {
     /// The search of the terminal's history (`/`, B53): `/ err · match 2/7 · Enter older
     /// · Shift+Enter newer` ([`super::term_find::words`]). Only the pane in focus.
     pub find: Option<String>,
+    /// The search's matches to mark on the grid the window draws
+    /// ([`super::term_find::hits`]). Only the pane in focus.
+    pub hits: Option<crate::search::Hits>,
 }
 
 /// The words over a snapshot scrolled `back` lines into its scrollback.
@@ -1160,6 +1163,7 @@ fn live_term(
         lines,
         scrolled: None,
         find: super::term_find::words(st),
+        hits: super::term_find::hits(st),
     }
 }
 

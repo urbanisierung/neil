@@ -132,9 +132,9 @@ are shown by `.` on that object.
 <!-- stage-keymap:begin -->
 | Key | Action |
 |---|---|
-| `,` | the menu |
-| `Ctrl+P` | the menu |
-| `Ctrl+Shift+Space` | the menu |
+| `,` | menu |
+| `Ctrl+P` | menu |
+| `Ctrl+Shift+Space` | menu |
 | `Alt+G` | queue |
 | `Alt+S` | sessions |
 | `Alt+R` | pull requests |

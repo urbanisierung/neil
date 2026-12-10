@@ -1877,7 +1877,7 @@ fn Main() -> Element {
                         let mut st = ui.write();
                         st.search_jump = false;
                         if jump && let Some(first) = m.first() {
-                            st.term_back = *first;
+                            st.term_back = crate::search::back_for(*first, st.term_rows);
                             st.search_hit = 0;
                         }
                         if st.search_hit >= m.len() {
@@ -2045,13 +2045,19 @@ fn Main() -> Element {
                             Some(s) => Some(s.snap(back)),
                             None => th(&id, back),
                         };
-                        (id, back, t)
+                        // The rows it draws, pinned to the pane's bottom: where a search
+                        // match is placed (`search::back_for`). Counted here, off the UI.
+                        let rows = t.as_ref().map_or(0, |t| crate::search::rows_of(&t.html));
+                        (id, back, t, rows)
                     }));
                 }
                 let mut fresh = false;
                 let t = match term_job.take().await {
-                    Some((id, b, t)) if sel.as_ref() == Some(&id) && b == back => {
+                    Some((id, b, t, rows)) if sel.as_ref() == Some(&id) && b == back => {
                         fresh = true;
+                        if ui.peek().term_rows != rows {
+                            ui.write().term_rows = rows;
+                        }
                         t.map(|t| (id, t))
                     }
                     Some(_) => {

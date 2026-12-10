@@ -2078,7 +2078,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 -1
             };
             st.search_hit = crate::search::step(st.search_hit, st.search_matches.len(), dir);
-            st.term_back = st.search_matches[st.search_hit];
+            st.term_back = crate::search::back_for(st.search_matches[st.search_hit], st.term_rows);
             vec![]
         }
         Action::AttachFiles | Action::AttachClipboard => match st.selected.clone() {

@@ -573,6 +573,9 @@ pub struct UiState {
     pub seen_flush: Vec<(SessionId, i64)>,
     /// Terminal scrolled back by this many lines (0 = live tail).
     pub term_back: usize,
+    /// Rows the last snapshot of the terminal in the pane in focus drew (0: none yet); set
+    /// by the window, read to place a search match in the view (`search::back_for`).
+    pub term_rows: usize,
     /// Light theme instead of dark.
     pub light_theme: bool,
     /// Feedback drafts agents left (`neil feedback draft`), oldest first; they wait in the

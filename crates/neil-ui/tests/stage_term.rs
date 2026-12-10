@@ -148,6 +148,46 @@ fn down_keeps_the_search_and_esc_clears_it() {
     assert!(!h.locked());
 }
 
+/// The current match is on screen and marked: when the last snapshot drew 30 rows,
+/// `Enter` scrolls so the match sits a third above its bottom row (the terminal is pinned
+/// to the pane's bottom; its top rows may be covered), and the terminal's view-model
+/// carries the search for the window to mark.
+#[test]
+fn the_current_match_is_placed_on_screen_and_marked() {
+    let mut h = H::on(STUCK);
+    h.fx.state.term_rows = 30;
+    h.press("/").text("err");
+    h.fx.state.search_matches = vec![0, 40, 90];
+    h.press("enter");
+    assert_eq!(h.fx.state.search_hit, 1);
+    assert_eq!(
+        h.fx.state.term_back,
+        40 + 19,
+        "match 40 back on row 19 of 30"
+    );
+    let hits = h.with(|st, _| term_find::hits(st)).expect("marked");
+    assert_eq!((hits.query.as_str(), hits.hit), ("err", 1));
+    // The window marks the snapshot it read at that offset: row 19 is the current match.
+    let row = |t: &str| format!("<div class=\"vt-row\"><span>{t}</span></div>");
+    let html: String = (0..30)
+        .map(|r| row(if r == 19 { "an err here" } else { "x" }))
+        .collect();
+    let marked = hits.mark(&html, 59, "");
+    assert!(
+        marked.contains(
+            "<div class=\"vt-row vt-match\"><span>an <span class=\"vt-q\">err</span> here</span>"
+        ),
+        "{marked}"
+    );
+    h.press("shift+enter");
+    assert_eq!(h.fx.state.term_back, 0, "a live-screen match is live");
+    h.press("esc");
+    assert!(
+        h.with(|st, _| term_find::hits(st)).is_none(),
+        "no search, no marks"
+    );
+}
+
 /// `Enter` with no match says so and moves nothing.
 #[test]
 fn enter_without_a_match_says_so() {

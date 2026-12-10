@@ -13,7 +13,10 @@
 //! The reducer reads no terminal. It only moves `UiState::term_back` (how far back the
 //! terminal of the pane in focus is drawn) and edits the query; the window's loop reads
 //! the snapshot at that offset and finds the matches off the UI thread, as it did for the
-//! classic layout, and writes them to `UiState::search_matches` (newest first).
+//! classic layout, and writes them to `UiState::search_matches` (newest first). The
+//! current match is placed a third above the bottom of the drawn rows
+//! ([`search::back_for`]), and the terminal marks the matches it shows ([`hits`]; the
+//! current one stronger), as classic marked the match row.
 //!
 //! Readings:
 //! - **The place stays** after `Esc` and `Down`: the person reads there; `End` is live.
@@ -125,7 +128,7 @@ fn step(st: &mut UiState, dir: i32) {
         return;
     }
     st.search_hit = search::step(st.search_hit, st.search_matches.len(), dir);
-    st.term_back = st.search_matches[st.search_hit];
+    st.term_back = search::back_for(st.search_matches[st.search_hit], st.term_rows);
 }
 
 fn clear(st: &mut UiState) {
@@ -156,6 +159,22 @@ pub(super) fn settle(st: &mut UiState) {
             st.stage_vm.layer = None;
         }
     }
+}
+
+/// The search to mark on the terminal of the pane in focus: its query has matches.
+/// `None` when the pane in focus is no session or nothing is found.
+pub fn hits(st: &UiState) -> Option<search::Hits> {
+    if !matches!(st.stage_vm.pane()?.object, ObjectRef::Session(_))
+        || st.search.is_empty()
+        || st.search_matches.is_empty()
+    {
+        return None;
+    }
+    Some(search::Hits {
+        query: st.search.as_str().to_string(),
+        matches: st.search_matches.clone(),
+        hit: st.search_hit,
+    })
 }
 
 /// The find line over the terminal: `/ err · match 2/7 · Enter older · Shift+Enter
