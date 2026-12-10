@@ -24,7 +24,12 @@ fn s1_answer_the_oldest_question_by_keys() {
             [(fid(ASK_YES_NO), neil_runner::Answer::Yes.bytes().to_vec())],
             "{proto:?}"
         );
-        assert_eq!(t.core.app.sent.len(), 1, "{:?}", t.core.app.sent);
+        assert_eq!(
+            t.core.app.host.unrun.len(),
+            1,
+            "{:?}",
+            t.core.app.host.unrun
+        );
     }
 }
 
@@ -71,10 +76,10 @@ fn s3_typed_reply_leaves_as_one_line() {
     t.press("i").type_text("use redis.").press("ctrl+enter");
     let id = fid(ASK_YES_NO);
     assert!(
-        matches!(&t.core.app.sent[..], [neil_ui::Cmd::SendLine { guard, line }]
+        matches!(&t.core.app.host.unrun[..], [neil_ui::Cmd::SendLine { guard, line }]
             if guard.session_id == id && line == "use redis."),
         "{:?}",
-        t.core.app.sent
+        t.core.app.host.unrun
     );
 }
 
@@ -82,7 +87,7 @@ fn s3_typed_reply_leaves_as_one_line() {
 fn a_stray_letter_locks_and_answers_nothing() {
     let (mut t, _) = tui(hosted_asks(), 120, 40);
     t.press("x").press("y").press("enter");
-    assert!(answers(&t).is_empty(), "{:?}", t.core.app.sent);
+    assert!(answers(&t).is_empty(), "{:?}", t.core.app.host.unrun);
 }
 
 #[test]
@@ -104,7 +109,7 @@ fn the_first_board_read_puts_the_oldest_item_on_stage() {
     };
     let app = neil_tui::App::with_stage(ui, src(&fx), clock);
     let mut t = TestLoop::new(app, 120, 40);
-    assert!(t.core.app.ui.stage_vm.panes.is_empty());
+    assert!(t.core.app.host.st.stage_vm.panes.is_empty());
     let r = Read {
         views: Arc::new(fx.views.clone()),
         board: fx.state.all.clone(),

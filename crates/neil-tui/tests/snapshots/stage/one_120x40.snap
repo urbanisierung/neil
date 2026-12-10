@@ -38,7 +38,7 @@
 │                        ││                                                      │                                     │
 │                        ││                                                      │                                     │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ y n select  i reply  Down next  Shift+Down snooze  Shift+Up pin    . all actions (+14)  , menu             Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..ffffff..fffffffffffffffffffff..kkffffff..llggggggg..gggg..ggggg..gggggggg..gggg..ggggffffffffffffff..gg........
 ddddddddddddddddddddddddddddggggggggldddddddggggggggggggggggggggggggggggggggggggggggdddddddddddddddddddddddddddddddddddd
@@ -79,7 +79,7 @@ d........................dd.....................................................
 d........................dd......................................................d.....................................d
 d........................dd......................................................d.....................................d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................................
+.hhhfffffff..hffffff..hhhhfffff..hhhhhhhhhhfffffff..hhhhhhhhffff....hffffffffffffffffff..hfffff.............ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................

@@ -22,7 +22,7 @@
 │                                                                              │
 │facts, up next behind ]                                                       │
 └──────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ y n select  i reply  Down next    . all actions (+16)  , menu      Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..ffffff..fffffffffffffffffffff..kkffffff..llggggggg.....................
 ddggggggggldddddddggggggggggggggggggggggggggggggggggggggggdddddddddddddddddddddd
@@ -47,7 +47,7 @@ d..............................................................................d
 d..............................................................................d
 dggggggggggggggggggggggg.......................................................d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+.hhhfffffff..hffffff..hhhhfffff....hffffffffffffffffff..hfffff......ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................

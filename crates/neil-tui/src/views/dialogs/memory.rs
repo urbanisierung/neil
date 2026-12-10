@@ -7,7 +7,7 @@ use super::{frame, line, room};
 use crate::app::App;
 use crate::rt::Fx;
 use crate::ui::{Kind, Node};
-use crate::views::action_row;
+use crate::views::toasts;
 use crate::{Msg as RootMsg, views::dialogs};
 use neil_ui::views::diary::memory::{self as mem, MemEvent, MemoryUi};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -127,12 +127,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         }
         Msg::Edit => {
             let Some(p) = s.ui.as_ref().and_then(|u| u.claude_md.clone()) else {
-                return action_row::toast(app, Kind::Warning, "No CLAUDE.md here");
+                return toasts::toast(app, Kind::Warning, "No CLAUDE.md here");
             };
             // The loop waits while the editor owns the terminal; nothing is drawn.
             match (s.editor.0)(&p) {
-                Ok(()) => action_row::toast(app, Kind::Success, "Back from the editor"),
-                Err(e) => action_row::toast(app, Kind::Warning, &format!("Not edited: {e}")),
+                Ok(()) => toasts::toast(app, Kind::Success, "Back from the editor"),
+                Err(e) => toasts::toast(app, Kind::Warning, &format!("Not edited: {e}")),
             }
             if app
                 .dialogs

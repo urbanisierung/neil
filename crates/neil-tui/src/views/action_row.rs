@@ -1,318 +1,415 @@
-//! The action row: the keys that work now (plan E5). Phase 0: fixed hints; phase 1 (1.6)
-//! reads them from the live registry. "Ctrl+Q quit" is always shown (the probe waits for
-//! it as the end of the first frame).
+//! The action row: the keys that work now (plan E5, 1.6; UX.md "Layout", "Learn the keys").
 //!
-//! Also here (4.8): the toast stack of the shell and the `F12` perf overlay. Notices come
-//! from `AppHandle::notices` (read by a job, never on the loop thread) and become toasts:
-//! the newest first, duplicates coalesced, at most [`MAX_PER_WINDOW`] new ones per
-//! [`WINDOW`] (the rest are counted, not shown), each gone after [`TTL`]. OS notifications
-//! are not touched.
+//! Mapping only. The chips are the stage reducer's (`neil_ui::stage::pane::ActionRow` of
+//! the pane in focus, or the key row of a lens in focus, or the start chips of the stage
+//! with no item: what `gui/stage.rs` `ActionRow` draws), so a chip shows only when its key
+//! acts now, `.` and `,` are never dropped, and no key is written here.
+//!
+//! In cells:
+//! - the acts are drawn left to right, then `.` and `,`, then `Ctrl+Q quit` (always: the
+//!   first-frame probe waits for it). Acts that do not fit are dropped whole from the end
+//!   and `.` says `all actions (+n)`.
+//! - a chip whose chord a legacy terminal cannot send is not drawn (the app does not know
+//!   the terminal's protocol in `view`, so it is never drawn, even under kitty); its act
+//!   stays in the `.` list, which is clickable.
+//! - a click presses the chip's chord (`drive::In::Chip`), only when the chord is
+//!   [`click_safe`] (H7: a click never answers or sends), and never on a dim chip.
+//! - right click on the stage presses `.`.
+//!
+//! The `.` list ([`dot_list`]) is `Layer::DotList`: its rows are `stage::dot_rows`, the
+//! chosen row is `stage_vm.dot_row`; `Up`, `Down`, `Enter`, `Esc` are the reducer's keys,
+//! a click on a row is `Click::DotRow`.
 
-use crate::rt::{Fx, RtMsg};
-use crate::ui::popup::Popup;
-use crate::ui::{Kind, Node, Placement, Text, row, text, toasts};
-use crate::{App, Msg as RootMsg};
-use ratatui::layout::Rect;
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-use std::time::{Duration, Instant};
+use crate::rt::MouseAct;
+use crate::rt::hits::{self, Target};
+use crate::rt::input::{Proto, deliver};
+use crate::ui::{Node, Placement, RenderCx, Role, Widget, row};
+use crate::views::stage::drive::{self, In};
+use crate::views::stage::triage::{click_safe, width, wrap};
+use crate::{App, Msg};
+use neil_ui::KeyChord;
+use neil_ui::stage::pane::{Chip, ChipRole, PaneSrc, StageScreen};
+use neil_ui::stage::{self, Click, Layer};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Direction, Rect};
+use ratatui::style::Modifier;
+use ratatui::widgets::{Block, Widget as _};
 
-/// How long a toast stays.
-pub const TTL: Duration = Duration::from_secs(6);
-/// The rate cap: at most this many new toasts ...
-pub const MAX_PER_WINDOW: usize = 4;
-/// ... per this much time.
-pub const WINDOW: Duration = Duration::from_secs(10);
+/// The hit id of a chip (item: its place in [`Shown::chips`]).
+pub const CHIP: &str = "actions.chip";
+/// The hit id of a row of the `.` list (item: the row).
+pub const DOT_ROW: &str = "layer.dot.row";
+/// The hit id of the body of the `.` list.
+pub const DOT: &str = "layer.dot";
+/// The hit layer of the `.` list (over the stage's layers).
+const LAYER: u8 = 5;
+/// The words at the right end, always drawn.
+const QUIT: &str = "Ctrl+Q quit";
+/// The hint while an app layer (menu, help) is open.
+const LAYER_HINT: &str = " Esc close";
 
-pub fn view(app: &App) -> Node<RootMsg> {
-    let hints = if !app.layers.is_empty() || app.dialogs.open.is_some() {
-        " Esc close · Ctrl+Q quit"
-    } else {
-        " j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit"
-    };
-    let t: Text = text(hints).class("truncate text-muted");
-    row("h-1", [Node::from(t)])
+/// The chips on the row now, in order, and what else the row says.
+#[derive(Debug, Default)]
+pub struct Shown {
+    /// Acts first (`n_acts` of them), then `.`, then `,`.
+    pub chips: Vec<Chip>,
+    pub n_acts: usize,
+    /// One quiet line in place of chips (a pane without the keys).
+    pub quiet: Option<&'static str>,
 }
 
-/// One toast on screen.
-#[derive(Clone, Debug)]
-pub struct Toast {
-    pub kind: Kind,
-    pub text: String,
-    pub at: Instant,
-    /// How many times the same text arrived while it was shown.
-    pub n: u32,
-}
-
-/// What the loop keeps of toasts and the overlay.
-#[derive(Default)]
-pub struct State {
-    pub toasts: Vec<Toast>,
-    /// When the toasts inside the current rate window were accepted.
-    stamps: VecDeque<Instant>,
-    /// New toasts the cap held back since the stack was last empty.
-    pub held: u32,
-    /// The `at` of the newest notice seen (`None`: not read yet; the first read only primes).
-    seen: Option<i64>,
-    pub perf: bool,
-    pub sample: Option<Sample>,
-    prev: Option<(Instant, u64, u64)>,
-}
-
-impl State {
-    /// Shows a toast; true when a new one appeared (the caller then arms the expiry).
-    /// The same text again only refreshes the shown one; past the cap it is only counted.
-    pub fn push(&mut self, kind: Kind, text: &str, now: Instant) -> bool {
-        if let Some(t) = self.toasts.iter_mut().find(|t| t.text == text) {
-            t.at = now;
-            t.n += 1;
-            return false;
-        }
-        while self
-            .stamps
-            .front()
-            .is_some_and(|s| now.duration_since(*s) >= WINDOW)
-        {
-            self.stamps.pop_front();
-        }
-        if self.stamps.len() >= MAX_PER_WINDOW {
-            self.held += 1;
-            return false;
-        }
-        self.stamps.push_back(now);
-        self.toasts.push(Toast {
-            kind,
-            text: text.into(),
-            at: now,
-            n: 1,
-        });
-        true
-    }
-
-    /// Drops what is older than [`TTL`]; the time to the next expiry, if any is left.
-    pub fn expire(&mut self, now: Instant) -> Option<Duration> {
-        self.toasts.retain(|t| now.duration_since(t.at) < TTL);
-        if self.toasts.is_empty() {
-            self.held = 0;
-        }
-        self.toasts
+/// Whether a legacy terminal can send every chord of the chip: no hint for a key that
+/// cannot be pressed.
+fn reachable(c: &Chip) -> bool {
+    !c.chords.is_empty()
+        && c.chords
             .iter()
-            .map(|t| TTL.saturating_sub(now.duration_since(t.at)))
-            .min()
-    }
-
-    /// The lines the stack shows: the newest toasts, then "+n more" when the cap held some.
-    pub fn lines(&self) -> Vec<(Kind, String)> {
-        let mut v: Vec<(Kind, String)> = self
-            .toasts
-            .iter()
-            .map(|t| match t.n {
-                1 => (t.kind, t.text.clone()),
-                n => (t.kind, format!("{} (x{n})", t.text)),
-            })
-            .collect();
-        if self.held > 0 {
-            v.push((
-                Kind::Info,
-                format!("+{} more in the notices lens", self.held),
-            ));
-        }
-        v
-    }
+            .all(|k| deliver(&k.clone().normalized(), Proto::Legacy).is_some())
 }
 
-#[derive(Clone, Debug)]
-pub enum Msg {
-    /// A fresh read of `AppHandle::notices` (a job sends it only when it changed).
-    Notices(Vec<neil_ui::Notice>),
-    /// A toast from anywhere (a dialog's result, a hook's answer).
-    Toast(Kind, String),
-    /// The expiry timer fired at this time.
-    Expire(Instant),
-    /// `F12`.
-    Perf,
-    /// The overlay's once-a-second tick with the process size (read off the loop).
-    PerfTick(Option<f32>),
+/// The cells of a chip: `cap label`.
+fn chip_w(c: &Chip) -> usize {
+    let cap = width(&c.cap);
+    cap + usize::from(cap > 0) + width(&c.label)
 }
 
-/// Shows a toast and arms its expiry (without a live handle, tests send `Msg::Expire`).
-pub fn toast(app: &mut App, kind: Kind, text: &str) {
-    if app.row.push(kind, text, Instant::now())
-        && let Some(j) = &app.jobs
-    {
-        j.after(TTL, || RootMsg::Rt(RtMsg::Row(Msg::Expire(Instant::now()))));
-    }
+/// The words of `.` without a count.
+fn base_label(l: &str) -> &str {
+    l.split(" (+").next().unwrap_or(l)
 }
 
-pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
-    match m {
-        Msg::Notices(v) => {
-            let newest = v.iter().map(|n| n.at).max();
-            if let (Some(seen), Some(_)) = (app.row.seen, newest) {
-                let mut fresh: Vec<_> = v.iter().filter(|n| n.at > seen).collect();
-                fresh.sort_by_key(|n| n.at);
-                for n in fresh {
-                    let id = n.session.to_string();
-                    let short: String = id.chars().take(8).collect();
-                    toast(app, Kind::Info, &format!("{} (session {short})", n.reason));
-                }
+/// The reducer's chips for what has the keyboard now (the row the GUI draws).
+fn chips_of(app: &App) -> (Vec<Chip>, usize, Option<&'static str>) {
+    drive::with_ctx(&drive::src_of(app), app.now_ms(), |ctx| {
+        let ui = &app.host.st;
+        match stage::pane::screen_with(ui, ctx, &PaneSrc::default(), ui.win_w, ui.stage_clock) {
+            Some(StageScreen::Pane(v)) => (v.actions.chips, v.actions.dropped, v.actions.quiet),
+            Some(StageScreen::Lens(_)) => {
+                let r = stage::pane::hub_lens_row(ui, ctx, ui.win_w);
+                (r.chips, r.dropped, r.quiet)
             }
-            app.row.seen = newest.or(app.row.seen).or(Some(0));
+            Some(StageScreen::Clear(c)) => (c.start, 0, None),
+            None => (vec![], 0, None),
         }
-        Msg::Toast(k, t) => toast(app, k, &t),
-        Msg::Expire(now) => {
-            if let (Some(d), Some(j)) = (app.row.expire(now), &app.jobs) {
-                j.after(d, || RootMsg::Rt(RtMsg::Row(Msg::Expire(Instant::now()))));
-            }
-        }
-        Msg::Perf => {
-            app.row.perf = !app.row.perf;
-            app.row.prev = None;
-            if app.row.perf {
-                arm_tick(app);
-            }
-        }
-        Msg::PerfTick(rss) => {
-            let now = Instant::now();
-            let (views, msgs) = (VIEWS.load(Relaxed), MSGS.load(Relaxed));
-            if let Some((t0, v0, m0)) = app.row.prev {
-                let dt = now.duration_since(t0).as_secs_f32().max(0.001);
-                app.row.sample = Some(Sample {
-                    views_s: (views - v0) as f32 / dt,
-                    msgs_s: (msgs - m0) as f32 / dt,
-                    rss_mb: rss,
-                });
-            }
-            app.row.prev = Some((now, views, msgs));
-            if app.row.perf {
-                arm_tick(app);
-            }
+    })
+}
+
+/// The row at `cols` cells: the reducer's chips, the unreachable ones out, then fitted.
+pub fn shown(app: &App, cols: u16) -> Shown {
+    let (all, dropped, quiet) = chips_of(app);
+    let total = all.len();
+    let mut acts: Vec<Chip> = Vec::new();
+    let mut tail: Vec<Chip> = Vec::new();
+    for c in all.into_iter().filter(reachable) {
+        if c.role == ChipRole::Act {
+            acts.push(c);
+        } else {
+            tail.push(c);
         }
     }
-}
-
-fn arm_tick(app: &App) {
-    if let Some(j) = &app.jobs {
-        j.after(Duration::from_secs(1), || {
-            RootMsg::Rt(RtMsg::Row(Msg::PerfTick(neil_ui::perf::rss_mb())))
-        });
-    }
-}
-
-/// The toast stack, last in the root (drawn over everything).
-pub fn toast_view(app: &App) -> Option<Node<RootMsg>> {
-    let lines = app.row.lines();
-    (!lines.is_empty()).then(|| toasts(&lines))
-}
-
-// --- perf overlay (F12) -----------------------------------------------------------------
-
-static VIEWS: AtomicU64 = AtomicU64::new(0);
-static MSGS: AtomicU64 = AtomicU64::new(0);
-static VIEW_LAST_US: AtomicU64 = AtomicU64::new(0);
-static VIEW_MAX_US: AtomicU64 = AtomicU64::new(0);
-
-/// One message reduced (called by the root `update`).
-pub fn count_msg() {
-    MSGS.fetch_add(1, Relaxed);
-}
-
-/// Runs a view build and records its time (called by the root `view`).
-pub fn timed_view<T>(f: impl FnOnce() -> T) -> T {
-    let t = Instant::now();
-    let r = f();
-    let us = t.elapsed().as_micros() as u64;
-    VIEWS.fetch_add(1, Relaxed);
-    VIEW_LAST_US.store(us, Relaxed);
-    VIEW_MAX_US.fetch_max(us, Relaxed);
-    r
-}
-
-/// Rates over the last second.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sample {
-    pub views_s: f32,
-    pub msgs_s: f32,
-    pub rss_mb: Option<f32>,
-}
-
-/// The overlay's lines (plain text, no secrets): view build time against its budget
-/// (docs/PERFORMANCE.md#terminal-ui-budgets), rates, size of the process and the screen.
-pub fn perf_lines(app: &App) -> Vec<String> {
-    let (last, max) = (VIEW_LAST_US.load(Relaxed), VIEW_MAX_US.load(Relaxed));
-    let mut v = vec![
-        format!("view build  {last} us (max {max} us, budget 200 us)"),
-        format!("views       {} total", VIEWS.load(Relaxed)),
-        format!("messages    {} total", MSGS.load(Relaxed)),
-        format!("screen      {}x{} cells", app.cols, app.rows),
-    ];
-    v.push(match app.row.sample {
-        Some(s) => format!(
-            "rates       {:.0} views/s · {:.0} msgs/s · RSS {}",
-            s.views_s,
-            s.msgs_s,
-            s.rss_mb
-                .map_or("n/a".into(), |m| format!("{m:.0} MB (budget 120)")),
-        ),
-        None => "rates       measuring ...".into(),
-    });
-    v.push("F12 or Esc closes".into());
-    v
-}
-
-/// The overlay: a framed box at the top right, over everything, not modal.
-pub fn perf_view(app: &App) -> Option<Node<RootMsg>> {
-    if !app.row.perf {
-        return None;
-    }
-    let lines = std::rc::Rc::new(perf_lines(app));
-    let w = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0) as u16 + 2;
-    let h = lines.len() as u16 + 2;
-    let at = Rect::new(app.cols, 1, 1, 1);
-    let body = {
-        let lines = lines.clone();
-        std::rc::Rc::new(
-            move |r: Rect, buf: &mut ratatui::buffer::Buffer, cx: &crate::ui::RenderCx<'_>| {
-                for (i, l) in lines.iter().enumerate().take(usize::from(r.height)) {
-                    buf.set_stringn(r.x, r.y + i as u16, l, usize::from(r.width), cx.style());
-                }
-            },
-        )
+    // Chips the reducer drew as acts but a legacy terminal cannot send are in the list.
+    let mut hidden = dropped + total - acts.len() - tail.len();
+    let room = usize::from(cols).saturating_sub(width(QUIT) + 3);
+    let used = |a: &[Chip], t: &[Chip]| -> usize {
+        let n = a.len() + t.len();
+        let set_off = if a.is_empty() || t.is_empty() { 0 } else { 2 };
+        a.iter().chain(t).map(chip_w).sum::<usize>() + 2 * n.saturating_sub(1) + set_off
     };
-    let p = Popup {
-        id: "perf".into(),
-        anchor: at,
-        size: (w, h),
-        title: " Perf ".into(),
-        layer: 1,
-        body,
-    };
-    Some(Node::leaf("w-full h-full", p).overlay(Placement::Center))
+    // Whole acts leave from the end until the row fits; `.` and `,` stay.
+    while !acts.is_empty() && used(&acts, &tail) > room {
+        acts.pop();
+        hidden += 1;
+    }
+    let dot_idx = tail.iter().position(|c| c.role == ChipRole::AllActions);
+    if let Some(d) = dot_idx.map(|i| &mut tail[i]) {
+        let words = base_label(&d.label).to_string();
+        d.label = if hidden > 0 {
+            format!("{words} (+{hidden})")
+        } else {
+            words
+        };
+    }
+    let n_acts = acts.len();
+    acts.extend(tail);
+    Shown {
+        chips: acts,
+        n_acts,
+        quiet,
+    }
 }
 
-/// A pointer event on the action row (1.6: a chip is the stage's `drive::In::Chip`).
-pub fn mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<RootMsg> {
-    None
+/// Whether a click may press chip `c` now.
+fn clickable(app: &App, c: &Chip) -> bool {
+    let scope = drive::scope(app, app.now_ms());
+    !c.inert && c.chords.first().is_some_and(|k| click_safe(scope, k))
 }
 
-/// The `.` list (`Layer::DotList`; 1.6 fills it from `neil_ui::stage::dot_rows`).
-pub fn dot_list(app: &App) -> Node<RootMsg> {
-    let t: Text = text("All actions (1.6). Esc closes.").class("wrap");
-    crate::ui::modal(
-        "Actions",
-        crate::ui::col("w-44 py-1", [Node::from(t)]),
-        RootMsg::Stage(crate::views::stage::Msg::In(
-            crate::views::stage::drive::In::Key {
-                chord: "esc".parse().expect("esc"),
-                typed: None,
-                repeat: false,
+pub fn view(app: &App) -> Node<Msg> {
+    if !app.layers.is_empty() {
+        return row("h-1", [Node::leaf("grow h-1", Bar::layer())]);
+    }
+    let s = shown(app, app.cols);
+    let chips = s
+        .chips
+        .iter()
+        .map(|c| (c.clone(), clickable(app, c)))
+        .collect();
+    row(
+        "h-1",
+        [Node::leaf(
+            "grow h-1",
+            Bar {
+                chips,
+                n_acts: s.n_acts,
+                quiet: s.quiet,
+                layer: false,
             },
-            app.now_ms(),
-        )),
+        )],
     )
 }
 
-/// A pointer event on the `.` list (`layer.dot*` ids; 1.6).
-pub fn dot_mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<RootMsg> {
-    None
+struct Bar {
+    chips: Vec<(Chip, bool)>,
+    n_acts: usize,
+    quiet: Option<&'static str>,
+    layer: bool,
+}
+
+impl Bar {
+    fn layer() -> Self {
+        Bar {
+            chips: vec![],
+            n_acts: 0,
+            quiet: None,
+            layer: true,
+        }
+    }
+}
+
+impl<M> Widget<M> for Bar {
+    fn render(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
+        if area.is_empty() {
+            return;
+        }
+        let base = cx.style();
+        let muted = base.fg(cx.theme.color(Role::Muted));
+        let accent = base
+            .fg(cx.theme.color(Role::Accent))
+            .add_modifier(Modifier::BOLD);
+        let fg = base.fg(cx.theme.color(Role::Fg));
+        let right = area.right();
+        // `Ctrl+Q quit`, right-aligned, always.
+        let qx = right.saturating_sub(width(QUIT) as u16 + 1).max(area.x);
+        buf.set_stringn(qx, area.y, QUIT, usize::from(right - qx), muted);
+        let stop = qx.saturating_sub(1);
+        let mut x = area.x + 1;
+        if self.layer {
+            buf.set_stringn(
+                area.x,
+                area.y,
+                LAYER_HINT,
+                usize::from(stop - area.x),
+                muted,
+            );
+            return;
+        }
+        if let Some(q) = self.quiet {
+            buf.set_stringn(x, area.y, q, usize::from(stop.saturating_sub(x)), muted);
+        }
+        for (i, (c, click)) in self.chips.iter().enumerate() {
+            if x >= stop {
+                break;
+            }
+            let start = x;
+            let (cs, ls) = if c.inert {
+                (muted, muted)
+            } else {
+                (accent, fg)
+            };
+            if !c.cap.is_empty() {
+                (x, _) = buf.set_stringn(x, area.y, &c.cap, usize::from(stop - x), cs);
+                (x, _) = buf.set_stringn(x, area.y, " ", usize::from(stop - x), ls);
+            }
+            (x, _) = buf.set_stringn(x, area.y, &c.label, usize::from(stop - x), ls);
+            if *click && x > start {
+                hits::push(
+                    Rect::new(start, area.y, x - start, 1),
+                    Target::new(CHIP).item(i),
+                );
+            }
+            // A gap, then the dim `.` and `,` after the acts.
+            x += 2 + 2 * u16::from(i + 1 == self.n_acts);
+        }
+    }
+    fn intrinsic(&self, _: Direction) -> u16 {
+        0
+    }
+}
+
+/// A pointer event on the action row (`actions*` ids): a click presses the chip's chord.
+pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
+    let t = ev.target.as_ref()?;
+    let MouseAct::Click { .. } = ev.act else {
+        return None;
+    };
+    if t.id.as_ref() != CHIP {
+        return None;
+    }
+    let s = shown(app, app.cols);
+    let c = s.chips.get(t.item?)?;
+    if !clickable(app, c) {
+        return None;
+    }
+    Some(press(app, c.chords.first()?.clone()))
+}
+
+fn press(app: &App, chord: KeyChord) -> Msg {
+    Msg::Stage(crate::views::stage::Msg::In(In::Chip(chord), app.now_ms()))
+}
+
+/// Right click on the stage: the `.` list, as the `.` key opens it. Nothing where `.` is
+/// no key (a field has it as text) and nothing while a layer is open.
+pub fn right_click(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
+    let t = ev.target.as_ref()?;
+    let area = t.id.split('.').next().unwrap_or(&t.id);
+    if !matches!(area, "stage" | "pane" | "actions") || app.host.st.stage_vm.layer.is_some() {
+        return None;
+    }
+    let dot: KeyChord = ".".parse().ok()?;
+    let scope = drive::scope(app, app.now_ms());
+    let a = scope.resolve(&dot)?;
+    (*a == stage::keys::act::ALL_ACTIONS).then(|| press(app, dot))
+}
+
+// ---------------------------------------------------------------------------------------
+// The `.` list
+// ---------------------------------------------------------------------------------------
+
+/// One row of the list as drawn.
+struct Line {
+    cap: String,
+    label: &'static str,
+}
+
+/// The rows (reducer order) and the dim last line.
+fn rows(app: &App) -> (Vec<Line>, Option<String>) {
+    drive::with_ctx(&drive::src_of(app), app.now_ms(), |ctx| {
+        let rows = stage::dot_rows(&app.host.st, ctx)
+            .into_iter()
+            .map(|r| Line {
+                // No hint for a key a legacy terminal cannot send; the row still clicks.
+                cap: if deliver(&r.chord.clone().normalized(), Proto::Legacy).is_some() {
+                    r.chord.label()
+                } else {
+                    String::new()
+                },
+                label: r.action.label,
+            })
+            .collect();
+        (rows, stage::dot::note(&app.host.st, ctx))
+    })
+}
+
+const LIST_W: u16 = 44;
+
+/// The `.` list (`Layer::DotList`). Not a cascivo modal: a modal takes the keys itself and
+/// the reducer's `Up`, `Down`, `Enter` and `Esc` must reach the stage (`App::intercept`).
+pub fn dot_list(app: &App) -> Node<Msg> {
+    let (rows, note) = rows(app);
+    let note_lines = note.map_or_else(Vec::new, |n| wrap(&n, usize::from(LIST_W) - 4));
+    let h = (rows.len() + note_lines.len() + usize::from(!note_lines.is_empty())).max(1) + 2;
+    let body = Body {
+        rows,
+        note: note_lines,
+        chosen: app.host.st.stage_vm.dot_row,
+    };
+    Node::leaf(&format!("w-{LIST_W} h-{h}"), body).overlay(Placement::Center)
+}
+
+struct Body {
+    rows: Vec<Line>,
+    note: Vec<String>,
+    chosen: Option<usize>,
+}
+
+impl<M> Widget<M> for Body {
+    fn render(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
+        if area.is_empty() {
+            return;
+        }
+        let old = hits::set_layer(LAYER);
+        hits::push(area, Target::block());
+        hits::push(area, Target::new(DOT));
+        let base = cx.style().bg(cx.theme.color(Role::Surface2));
+        buf.set_style(area, base);
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                buf[(x, y)].set_symbol(" ");
+            }
+        }
+        let frame = Block::bordered()
+            .title(" Actions ")
+            .border_style(base.fg(cx.theme.color(Role::Accent)));
+        let inner = frame.inner(area);
+        frame.render(area, buf);
+        let area = inner;
+        let sel = base
+            .bg(cx.theme.color(Role::Selection))
+            .add_modifier(Modifier::BOLD);
+        let accent = |s: ratatui::style::Style| {
+            s.fg(cx.theme.color(Role::Accent))
+                .add_modifier(Modifier::BOLD)
+        };
+        let cap_w = self.rows.iter().map(|r| width(&r.cap)).max().unwrap_or(0);
+        let w = usize::from(area.width);
+        for (i, r) in self.rows.iter().enumerate() {
+            let y = area.y + i as u16;
+            if y >= area.bottom() {
+                break;
+            }
+            let line = Rect::new(area.x, y, area.width, 1);
+            let st = if self.chosen == Some(i) { sel } else { base };
+            buf.set_style(line, st);
+            let pad = " ".repeat(cap_w - width(&r.cap));
+            let (x, _) = buf.set_stringn(area.x + 1, y, &r.cap, w - 1, accent(st));
+            let (x, _) = buf.set_stringn(x, y, &pad, w, st);
+            buf.set_stringn(
+                x + 2,
+                y,
+                r.label,
+                w.saturating_sub(usize::from(x - area.x) + 2),
+                st,
+            );
+            hits::push(line, Target::new(DOT_ROW).item(i));
+        }
+        let muted = base.fg(cx.theme.color(Role::Muted));
+        let top = area.y + self.rows.len() as u16 + u16::from(!self.rows.is_empty());
+        for (j, l) in self.note.iter().enumerate() {
+            let y = top + j as u16;
+            if y < area.bottom() {
+                buf.set_stringn(area.x + 1, y, l, w - 1, muted);
+            }
+        }
+        hits::set_layer(old);
+    }
+    fn intrinsic(&self, _: Direction) -> u16 {
+        0
+    }
+}
+
+/// A pointer event on the `.` list (`layer.dot*` ids): a click on a row chooses it (the
+/// reducer's `Click::DotRow`; `Enter` then acts). A click never runs a row (H7).
+pub fn dot_mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
+    let t = ev.target.as_ref()?;
+    let MouseAct::Click { .. } = ev.act else {
+        return None;
+    };
+    if t.id.as_ref() != DOT_ROW || app.host.st.stage_vm.layer != Some(Layer::DotList) {
+        return None;
+    }
+    let i = t.item?;
+    Some(Msg::Stage(crate::views::stage::Msg::In(
+        In::Click(Click::DotRow(i)),
+        app.now_ms(),
+    )))
 }

@@ -10,6 +10,7 @@ pub mod left;
 pub mod lens;
 pub mod line;
 pub mod stage;
+pub mod toasts;
 
 use crate::rt::Fx;
 use crate::ui::{Node, Text, col, row, text};
@@ -34,6 +35,9 @@ pub fn update(app: &mut App, msg: Msg, fx: &mut Fx) {
 pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
     let id = ev.target.as_ref()?.id.as_ref();
     let area = id.split('.').next().unwrap_or(id);
+    if matches!(ev.act, crate::rt::MouseAct::Right) {
+        return action_row::right_click(app, ev);
+    }
     match area {
         "line" => line::mouse(app, ev),
         "left" => left::mouse(app, ev),
@@ -86,7 +90,7 @@ pub fn view(app: &App) -> Node<Msg> {
     if let Some(d) = dialogs::view(app) {
         root.push(d);
     }
-    root.extend(action_row::perf_view(app));
-    root.extend(action_row::toast_view(app));
+    root.extend(toasts::perf_view(app));
+    root.extend(toasts::toast_view(app));
     col("", root)
 }

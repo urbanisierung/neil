@@ -9,7 +9,7 @@ use super::{frame, line, room};
 use crate::app::App;
 use crate::rt::Fx;
 use crate::ui::{Kind, Node};
-use crate::views::action_row;
+use crate::views::toasts;
 use crate::{Msg as RootMsg, views::dialogs};
 use neil_core::integrations::Report;
 use neil_ui::handle::{
@@ -97,7 +97,7 @@ pub fn opened(app: &mut App, k: dialogs::Kind) {
     }
     let Some(h) = hooks(app) else {
         app.dialogs.open = None;
-        action_row::toast(app, Kind::Warning, "Integrations are not available here");
+        toasts::toast(app, Kind::Warning, "Integrations are not available here");
         return;
     };
     let prev = app.dialogs.integrations.ui.take().map(|u| u.reports);
@@ -121,9 +121,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     match m {
         Msg::Reports(r) => feed(app, HubEvent::Reports(r), fx),
         Msg::Ev(e) => feed(app, e, fx),
-        Msg::Toast(ok, t) => {
-            action_row::toast(app, if ok { Kind::Success } else { Kind::Warning }, &t)
-        }
+        Msg::Toast(ok, t) => toasts::toast(app, if ok { Kind::Success } else { Kind::Warning }, &t),
         Msg::PasteClipboard => send(
             app,
             |out| {
@@ -272,7 +270,7 @@ fn exec(app: &mut App, h: &Hooks, c: HubCmd, fx: &mut Fx) {
             },
             fx,
         ),
-        HubCmd::Notice(t) => action_row::toast(app, Kind::Success, &t),
+        HubCmd::Notice(t) => toasts::toast(app, Kind::Success, &t),
     }
 }
 

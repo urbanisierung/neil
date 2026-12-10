@@ -7,7 +7,7 @@ use neil_tui::msg::Msg;
 use neil_tui::rt::RtMsg;
 use neil_tui::rt::test::TestLoop;
 use neil_tui::ui::Kind;
-use neil_tui::views::action_row::{self, MAX_PER_WINDOW, Msg as Row, State, TTL, WINDOW};
+use neil_tui::views::toasts::{self, MAX_PER_WINDOW, Msg as Row, State, TTL, WINDOW};
 use neil_ui::Notice;
 use std::time::{Duration, Instant};
 
@@ -145,6 +145,6 @@ fn perf_overlay_takes_samples_and_works_over_a_dialog() {
 fn the_row_helpers_are_reachable_for_other_lanes() {
     // a dialog's result arrives as a toast through one function
     let mut app = App::with_fleet(Fleet::demo(3));
-    action_row::toast(&mut app, Kind::Warning, "Not opened: demo");
+    toasts::toast(&mut app, Kind::Warning, "Not opened: demo");
     assert_eq!(app.row.toasts.len(), 1);
 }

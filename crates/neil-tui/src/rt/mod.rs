@@ -26,5 +26,5 @@ pub enum RtMsg {
     /// The frame size changed.
     Resized(u16, u16),
     /// Notices, toasts and the perf overlay (4.8).
-    Row(crate::views::action_row::Msg),
+    Row(crate::views::toasts::Msg),
 }

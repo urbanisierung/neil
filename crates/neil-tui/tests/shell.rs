@@ -18,7 +18,7 @@ fn shell_at_four_width_classes() {
         let s = t.render();
         assert!(s.contains("Ctrl+Q quit"), "{c}x{r}:\n{s}");
         // no item on the stage: its clear state
-        let ui = &t.core.app.ui;
+        let ui = &t.core.app.host.st;
         let clear = neil_ui::stage::clear::clear_vm(ui, ui.stage_clock).unwrap();
         assert!(s.contains(&clear.text), "{c}x{r}:\n{s}");
         assert_eq!(s.contains("Groups"), c >= 100, "Left column at {c}");
@@ -38,11 +38,11 @@ fn stage_keys_reach_the_reducer_and_esc_closes_its_layer() {
     use neil_ui::stage::answer::Layer;
     let mut t = shell(120, 40);
     t.press("?");
-    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::Help));
+    assert_eq!(t.core.app.host.st.stage_vm.layer, Some(Layer::Help));
     t.press("esc");
-    assert_eq!(t.core.app.ui.stage_vm.layer, None);
+    assert_eq!(t.core.app.host.st.stage_vm.layer, None);
     t.press(",");
-    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::Menu));
+    assert_eq!(t.core.app.host.st.stage_vm.layer, Some(Layer::Menu));
     t.press("esc");
     t.snapshot("shell", "after_layers_120x40");
     assert!(!t.core.quit);
@@ -63,8 +63,8 @@ fn click_focuses_a_pane_and_wheel_moves_no_focus() {
     t.press("alt+v");
     let vm = |t: &TestLoop<App>| {
         (
-            t.core.app.ui.stage_vm.panes.len(),
-            t.core.app.ui.stage_vm.focus,
+            t.core.app.host.st.stage_vm.panes.len(),
+            t.core.app.host.st.stage_vm.focus,
         )
     };
     assert_eq!(vm(&t), (2, 1));
@@ -75,7 +75,7 @@ fn click_focuses_a_pane_and_wheel_moves_no_focus() {
     assert_eq!(t.core.focus.current(), Some("stage"));
     t.wheel(150, 20, 4);
     assert_eq!(vm(&t), (2, 0));
-    assert!(t.core.app.sent.is_empty());
+    assert!(t.core.app.host.unrun.is_empty());
     // a click on the Left column focuses it (its rows: tests/left.rs)
     t.click(5, 4);
     assert_eq!(t.core.focus.current(), Some("left"));
@@ -106,7 +106,7 @@ fn legacy_terminal_keys_drive_the_shell() {
     let mut t = shell(120, 40);
     t.proto = neil_tui::rt::input::Proto::Legacy;
     t.press("?");
-    assert!(t.core.app.ui.stage_vm.layer.is_some());
+    assert!(t.core.app.host.st.stage_vm.layer.is_some());
     t.press("esc").press("ctrl+q");
     assert!(t.core.quit);
 }

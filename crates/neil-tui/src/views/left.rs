@@ -3,7 +3,7 @@
 //! of each session and a star on pinned ones. Folding a group or a session with children,
 //! by key or click; a click on a session row puts it on the stage.
 //!
-//! What it reads: `app.ui.all` (the board the stage reducer holds) and the fold state of
+//! What it reads: `app.host.st.all` (the board the stage reducer holds) and the fold state of
 //! the reducer (`ui.collapsed`, `ui.folded`). The rows are flattened once per board read
 //! (when `app.fleet` is replaced), never per frame (H4); a frame only paints the window.
 //!
@@ -76,7 +76,7 @@ fn light_mark(l: Light) -> (&'static str, Role) {
 
 impl Model {
     fn build(app: &App) -> Self {
-        let board = &app.ui.all;
+        let board = &app.host.st.all;
         if board.groups.is_empty() {
             return Self::flat(&app.fleet);
         }
@@ -215,8 +215,8 @@ fn local(app: &App) -> Rc<Local> {
 
 fn closed(e: &Entry, app: &App, toggled: &BTreeSet<String>) -> bool {
     let (base, key) = match &e.kind {
-        Kind::Group { key, .. } => (app.ui.collapsed.contains(key), key.clone()),
-        Kind::Session { id, .. } => (app.ui.folded.contains(id), fold_key(e)),
+        Kind::Group { key, .. } => (app.host.st.collapsed.contains(key), key.clone()),
+        Kind::Session { id, .. } => (app.host.st.folded.contains(id), fold_key(e)),
     };
     base != toggled.contains(&key)
 }
@@ -256,13 +256,15 @@ fn ctx(app: &App) -> Ctx {
     }
     let c = cache.as_mut().expect("cache");
     let same = c.sig.as_ref().is_some_and(|s| {
-        s.collapsed == app.ui.collapsed && s.folded == app.ui.folded && s.toggled == toggled
+        s.collapsed == app.host.st.collapsed
+            && s.folded == app.host.st.folded
+            && s.toggled == toggled
     });
     if !same {
         c.vis = Rc::new(visible(&c.model, app, &toggled));
         c.sig = Some(Sig {
-            collapsed: app.ui.collapsed.clone(),
-            folded: app.ui.folded.clone(),
+            collapsed: app.host.st.collapsed.clone(),
+            folded: app.host.st.folded.clone(),
             toggled,
         });
     }
@@ -273,7 +275,7 @@ fn ctx(app: &App) -> Ctx {
         scroll: app.groups.clone(),
         clock: app.clock.clone(),
         group_sel: app.group_sel,
-        selected: app.ui.selected.clone(),
+        selected: app.host.st.selected.clone(),
     }
 }
 

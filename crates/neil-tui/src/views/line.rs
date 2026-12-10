@@ -287,7 +287,7 @@ fn fit(mut vm: LineVm, cols: u16) -> LineVm {
 
 /// The layout of the Line for this state: one `line_of`, fitted.
 fn layout(app: &App) -> (Vec<Seg>, Option<Seg>) {
-    segs(&fit(line_of(&app.ui), app.cols))
+    segs(&fit(line_of(&app.host.st), app.cols))
 }
 
 /// The leaf that paints the segments and records their hit regions.

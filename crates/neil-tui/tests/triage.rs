@@ -61,7 +61,7 @@ fn app(t: &TestLoop<Pane>) -> &App {
 }
 
 fn sends(t: &TestLoop<Pane>) -> Vec<&neil_ui::Cmd> {
-    (app(t).sent.iter())
+    (app(t).host.unrun.iter())
         .filter(|c| {
             matches!(
                 c,
@@ -95,7 +95,7 @@ fn the_card_shows_question_options_and_head() {
 fn answer_key_right_after_typing_is_ignored_and_esc_turns_keys_on() {
     let mut t = pane(hosted_asks(), 120, 40);
     t.press("x").press("y").press("enter");
-    assert!(sends(&t).is_empty(), "{:?}", app(&t).sent);
+    assert!(sends(&t).is_empty(), "{:?}", app(&t).host.unrun);
     assert!(t.render().contains("Keys are off"), "{}", t.render());
     t.press("esc");
     assert!(!t.render().contains("Keys are off"), "{}", t.render());
@@ -114,7 +114,7 @@ fn t_app(t: &TestLoop<Pane>) -> AppView<'_> {
 struct AppView<'a>(&'a App);
 
 fn answers(v: &AppView<'_>) -> Vec<(neil_core::SessionId, Vec<u8>)> {
-    (v.0.sent.iter())
+    (v.0.host.unrun.iter())
         .filter_map(|c| match c {
             neil_ui::Cmd::Answer { guard, a } => {
                 Some((guard.session_id.clone(), a.bytes().to_vec()))
@@ -137,7 +137,7 @@ fn a_click_on_an_option_selects_and_never_sends() {
         t.click(x, y);
         t.click(x + 3, y);
     }
-    assert!(sends(&t).is_empty(), "{:?}", app(&t).sent);
+    assert!(sends(&t).is_empty(), "{:?}", app(&t).host.unrun);
 }
 
 #[test]
@@ -156,7 +156,7 @@ fn clicks_anywhere_on_the_card_never_answer() {
                 t.click(x, y);
             }
         }
-        assert!(sends(&t).is_empty(), "{:?}", app(&t).sent);
+        assert!(sends(&t).is_empty(), "{:?}", app(&t).host.unrun);
     }
 }
 
@@ -191,7 +191,7 @@ fn the_confirm_bar_shows_the_reducers_words_and_ctrl_enter_accepts() {
     for x in 0..120 {
         t.click(x, 39);
     }
-    assert!(app(&t).sent.is_empty(), "{:?}", app(&t).sent);
+    assert!(app(&t).host.unrun.is_empty(), "{:?}", app(&t).host.unrun);
     assert!(
         confirm::text(app(&t)).is_some(),
         "a click on the bar does nothing"
@@ -199,11 +199,12 @@ fn the_confirm_bar_shows_the_reducers_words_and_ctrl_enter_accepts() {
     t.press("ctrl+enter");
     assert!(
         app(&t)
-            .sent
+            .host
+            .unrun
             .iter()
             .any(|c| matches!(c, neil_ui::Cmd::Terminate(_))),
         "{:?}",
-        app(&t).sent
+        app(&t).host.unrun
     );
     assert!(confirm::text(app(&t)).is_none());
 }
@@ -213,7 +214,7 @@ fn any_other_key_closes_the_confirm() {
     let mut t = pane(hosted_asks(), 120, 40);
     t.press("shift+x").press("j");
     assert!(confirm::text(app(&t)).is_none());
-    assert!(app(&t).sent.is_empty(), "{:?}", app(&t).sent);
+    assert!(app(&t).host.unrun.is_empty(), "{:?}", app(&t).host.unrun);
 }
 
 #[test]
