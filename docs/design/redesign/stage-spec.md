@@ -1638,7 +1638,7 @@ one source checked (I17).
 | 26 | Strip | not sent from a visit | §8.2 | red | `Ctrl+Shift+L` |
 | 27 | Strip | `Ctrl+Enter` in a terminal | §8.2 | warn | `Ctrl+Shift+T` |
 | 28 | Lens | no rows | "{Lens} is empty." + what fills it | — | per lens |
-| 29 | Lens | filter matches nothing | "No match for “{text}” in 2,015 sessions." The field keeps the text. | — | `Esc` clear · `,` find anything |
+| 29 | Lens | filter matches nothing | "No match for “{text}” in 2,015 sessions." The field keeps the text. | — | `Esc` clear · `,` the menu |
 | 29a | Sessions lens | nothing needs the person | Needs you is one dim line: "Nothing needs you." The groups start under it. | — | — |
 | 30 | Lens | source stale or failing | head note `github: last ok 4m ago — {error}` / `cloud: last ok 6m ago — {reason}` | — | `r` |
 | 31 | Menu | no result | "Nothing found." | — | `Esc` |

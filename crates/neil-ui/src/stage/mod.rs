@@ -1964,7 +1964,7 @@ fn layer_key(
     if layer == Layer::Find && pr_pane::find_key(st, action, k) {
         return vec![];
     }
-    // `,` in the sheet is the menu, as its hint says (find anything by name).
+    // `,` in the sheet is the menu, as its hint says (find a name there).
     if layer == Layer::Help && k.chord.key == "," && !(k.chord.ctrl || k.chord.alt || k.chord.meta)
     {
         if !k.repeat {
