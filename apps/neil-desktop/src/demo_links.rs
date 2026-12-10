@@ -13,6 +13,10 @@ pub const TITLE: &str = "Billing export retries";
 
 /// Seeds the demo rows of the track.
 pub fn seed(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> Result<()> {
+    // The setup demo has no sessions at all (its Clear stage lists the checklist).
+    if ids.is_empty() {
+        return Ok(());
+    }
     let id = SessionId::new();
     db.insert_session(&SessionRow {
         id: id.clone(),

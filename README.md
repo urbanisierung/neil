@@ -79,7 +79,11 @@ place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INT
 - **Profiles** (several Claude logins): a top-bar chip names who new sessions run as
   (`Shift+P` picks another; running sessions keep theirs), `Ctrl+Shift+P` narrows the fleet
   to that profile, rows carry a quiet profile tag. `Shift+O` opens the selected session on
-  claude.ai once it printed its link; the palette also opens claude.ai itself.
+  claude.ai once it printed its link; the palette also opens claude.ai itself. Setup's
+  "Add a profile" also asks for the profile's own Claude login folder (default
+  `~/.claude-<name>`, saved as `claude_config_dir`; two profiles never share one) and shows the
+  line to sign in once: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude`, then `/login`. Neil never
+  runs the login or reads a token; it only notes that a login file is already there.
 - Light / dark theme, zoom, responsive layout; theme, order and auto-advance are remembered.
 
 | | |

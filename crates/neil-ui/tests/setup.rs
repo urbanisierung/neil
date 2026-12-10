@@ -384,18 +384,30 @@ fn profiles_add_default_and_opencode() {
     }
     reduce(&mut ui, key("Enter"));
     assert_eq!(ui.profiles.len(), 2);
+    // Then its own Claude login folder, `~/.claude-home` by default.
+    assert_eq!(ui.field.as_ref().unwrap().text, "~/.claude-home");
+    reduce(&mut ui, key("Enter"));
+    assert_eq!(ui.profiles[1].config_dir.as_deref(), Some("~/.claude-home"));
     assert_eq!(ui.default_profile.as_deref(), Some("work"));
     reduce(&mut ui, key("d")); // the new one, highlighted, becomes the default
     let e = ui.page_edits(Page::Profiles);
     let keys: Vec<&str> = e.sets.iter().map(|(k, _)| k.as_str()).collect();
     assert_eq!(
         keys,
-        ["profiles.home.default_location", "global.default_profile"]
+        [
+            "profiles.home.claude_config_dir",
+            "profiles.home.default_location",
+            "global.default_profile"
+        ]
     );
     let t = written(&reduce(&mut ui, key("Enter"))).unwrap();
     let c = load_str(&t).unwrap();
     assert_eq!(c.global.default_profile, "home");
     assert!(c.profiles.contains_key("home"));
+    assert_eq!(
+        c.profiles["home"].claude_config_dir.as_deref(),
+        Some("~/.claude-home")
+    );
     // With opencode found, choosing it forces local sessions.
     det.opencode = Some("/usr/bin/opencode".into());
     let mut ui = open(None, det, State::default());
@@ -591,4 +603,71 @@ fn config_warnings_toast_text() {
     );
     let t = setup::config_warnings_toast(&mk("a\nb")).unwrap();
     assert!(t.starts_with("2 config warnings, first: a"), "{t}");
+}
+
+/// A new profile gets its own Claude login folder; two profiles never share one, and
+/// claude's own `~/.claude` stays with the profile that has no folder set.
+#[test]
+fn a_new_profile_has_its_own_login_folder_and_a_sign_in_line() {
+    let mut ui = open(
+        Some(PARTIAL),
+        Detected::fixture_all_found(),
+        State::default(),
+    );
+    reduce(&mut ui, SetupEvent::GoTo(Page::Profiles));
+    reduce(&mut ui, key("a"));
+    reduce(&mut ui, SetupEvent::Input("home".into()));
+    reduce(&mut ui, key("Enter"));
+    // `~/.claude` belongs to `work` (no folder set): refused, and so is another's folder.
+    for t in ["~/.claude", "~/.claude/"] {
+        reduce(&mut ui, SetupEvent::Input(t.into()));
+        let f = ui.field.as_ref().unwrap();
+        assert!(
+            !f.is_ok() && f.problem.as_deref().unwrap().contains("work"),
+            "{t}"
+        );
+    }
+    reduce(&mut ui, SetupEvent::Input("relative".into()));
+    assert!(!ui.field.as_ref().unwrap().is_ok());
+    reduce(&mut ui, SetupEvent::Input("~/.claude-two".into()));
+    let cmds = reduce(&mut ui, key("Enter"));
+    assert!(matches!(&cmds[..], [SetupCmd::LoginCheck { dir }] if dir == "~/.claude-two"));
+    // The line to copy, and what the login check found (file presence only).
+    let v = page_view(&ui).unwrap();
+    assert!(
+        v.notes
+            .iter()
+            .any(|n| n.contains("CLAUDE_CONFIG_DIR=~/.claude-two claude") && n.contains("/login")),
+        "{:?}",
+        v.notes
+    );
+    assert!(
+        v.rows
+            .iter()
+            .any(|r| r.detail.contains("login ~/.claude-two"))
+    );
+    reduce(
+        &mut ui,
+        SetupEvent::LoginChecked {
+            dir: "~/.claude-two".into(),
+            present: true,
+        },
+    );
+    assert!(
+        page_view(&ui)
+            .unwrap()
+            .notes
+            .iter()
+            .any(|n| n == "Already signed in here.")
+    );
+    let cmds = reduce(&mut ui, key("y"));
+    assert!(
+        matches!(&cmds[..], [SetupCmd::Copy(t)] if t == "CLAUDE_CONFIG_DIR=~/.claude-two claude")
+    );
+    // Esc in the folder box takes the new profile back.
+    reduce(&mut ui, key("a"));
+    reduce(&mut ui, SetupEvent::Input("third".into()));
+    reduce(&mut ui, key("Enter"));
+    reduce(&mut ui, key("Esc"));
+    assert!(ui.profiles.iter().all(|p| p.name != "third"));
 }

@@ -354,6 +354,13 @@ key slash; typ "rotate"; key Down; sleep 1.0
 shot 396-ent-alongside           # Sessions lens: the cloud row says "linked to 2 local sessions" (demo data)
 key Escape; sleep 0.6
 stop
+# 397: setup, "Add a profile": the Claude login folder box (default ~/.claude-<name>)
+NEIL_DEMO_SETUP=partial launch demo; fit "$W" "$H"; sleep 1.5
+click 360 191; sleep 1.5; park   # step 1 of the checklist card (Profiles)
+key a; sleep 0.5; typ "home"; key Return; sleep 1.0   # the folder box opens with ~/.claude-home
+key Return; sleep 1.0
+shot 397-setup-profile-login     # the profile's folder, the line to sign in, and what Enter saves
+stop
 fi
 # ent-c end
 # ent-d begin (docs/design/enterprise/PLAN.md, track D; only that track edits here)

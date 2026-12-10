@@ -380,6 +380,12 @@ impl Shell {
                     Some(Msg::Ev(SetupEvent::Checked { field, text, check }))
                 });
             }
+            SetupCmd::LoginCheck { dir } => {
+                self.bg(move || {
+                    let present = login_present(&dir);
+                    Some(Msg::Ev(SetupEvent::LoginChecked { dir, present }))
+                });
+            }
             SetupCmd::Copy(text) => self.bg(move || {
                 Some(Msg::Toast(match crate::clip::copy(&text) {
                     Ok(()) => Toast::ok("Copied"),
@@ -1267,6 +1273,19 @@ pub fn open_file_os(path: &Path, line: Option<usize>) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// Whether a login folder holds a claude login: the presence of one of two files, never
+/// their content (Neil reads no token).
+fn login_present(dir: &str) -> bool {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let p = match (dir.strip_prefix("~/"), home) {
+        (Some(rest), Some(h)) => h.join(rest),
+        _ => std::path::PathBuf::from(dir),
+    };
+    [".credentials.json", ".claude.json"]
+        .iter()
+        .any(|f| p.join(f).is_file())
 }
 
 #[cfg(test)]

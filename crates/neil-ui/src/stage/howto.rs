@@ -77,6 +77,7 @@ pub const HOWTO: &[HowTo] = &[
     r(VIEWS, "make the text bigger", NORMAL, &act::ZOOM_IN),
     r(SESS, "start a session", NORMAL, &act::NEW_SESSION),
     r(SESS, "resume a session", NORMAL, &act::RESUME_SESSION),
+    r(SESS, "add a second Claude login", NORMAL, &act::SETUP),
     r(SESS, "open the chosen row", SESSIONS, &act::ROW_OPEN),
     r(SESS, "mark rows", SESSIONS, &act::MARK),
     r(SESS, "filter the rows", SESSIONS, &act::FILTER),

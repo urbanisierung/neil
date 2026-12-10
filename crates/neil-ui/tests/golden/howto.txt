@@ -18,6 +18,7 @@ Ctrl+= | make the text bigger
 ## Sessions
 Ctrl+K | start a session
 , then | resume a session
+, then | add a second Claude login
 Enter | open the chosen row
 Space | mark rows
 / | filter the rows

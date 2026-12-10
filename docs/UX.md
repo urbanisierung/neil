@@ -295,6 +295,13 @@ untouched, nothing is pushed, stashed or reset; several are allowed, the cloud r
 answer here`, `setup`, `integrations`, `charts`, `try cloud discovery`, `open the config
 file`, `check the config`, `show Neil's paths`.
 
+**Profiles in setup.** "Add a profile" asks for the name, then for the Claude login folder
+(`~/.claude-<name>` by default, written as `profiles.<name>.claude_config_dir`; `Esc` there
+cancels the add). A folder another profile uses is refused (a profile with none set uses
+`~/.claude`). The highlighted profile's row shows its folder; `y` copies the sign-in line
+`CLAUDE_CONFIG_DIR=<folder> claude` (then `/login`, typed by the person). "Already signed in
+here" shows when a login file is in the folder (presence only; no file is read).
+
 **Help.** `F1` opens the quick sheet "How do I…" from anywhere, a terminal too. It lists
 tasks in your words with their key, made from the keymap (a key that does not exist is never
 shown). One row per key: `Alt+Enter` reads "type in it · claude.ai if cloud". A task with no

@@ -350,6 +350,9 @@ pub enum BoxKind {
     ProfileName,
     /// The label of the highlighted profile.
     Label,
+    /// The Claude login folder of the profile just added (checked here: no two profiles
+    /// share one).
+    LoginFolder,
 }
 
 impl BoxKind {
@@ -407,6 +410,11 @@ pub enum SetupEvent {
     Key(KeyChord),
     /// The whole text of the focused box (or the repository filter).
     Input(String),
+    /// The result of a [`SetupCmd::LoginCheck`].
+    LoginChecked {
+        dir: String,
+        present: bool,
+    },
     /// The result of a [`SetupCmd::Check`].
     Checked {
         field: Field,
@@ -490,6 +498,9 @@ pub enum SetupCmd {
     OpenCapabilities,
     /// Close setup and open the "Try cloud discovery" guide.
     OpenCloudGuide,
+    /// Look whether this login folder holds a login (the presence of two files, never
+    /// their content), then send `LoginChecked`.
+    LoginCheck { dir: String },
     /// Show a short message.
     Notice(String),
 }
@@ -542,8 +553,36 @@ pub struct ProfileDraft {
     pub label: String,
     pub location: Location,
     pub agent: Agent,
+    /// `claude_config_dir`: this login's folder; `None` is claude's own `~/.claude`.
+    pub config_dir: Option<String>,
     /// Added on this page; not in the file yet.
     pub new: bool,
+}
+
+/// The folder a profile's claude login lives in, as the file says it.
+const DEFAULT_LOGIN_DIR: &str = "~/.claude";
+
+impl ProfileDraft {
+    /// The login folder in effect (the default one when none is set).
+    pub fn login_dir(&self) -> &str {
+        self.config_dir.as_deref().unwrap_or(DEFAULT_LOGIN_DIR)
+    }
+}
+
+/// `~/.claude-work/` and `~/.claude-work` are the same folder.
+fn norm_dir(t: &str) -> &str {
+    let t = t.trim();
+    if t.len() > 1 {
+        t.trim_end_matches('/')
+    } else {
+        t
+    }
+}
+
+/// The line to start claude with a profile's own login folder (typed by the person; Neil
+/// never runs a login).
+pub fn login_command(dir: &str) -> String {
+    format!("CLAUDE_CONFIG_DIR={dir} claude")
 }
 
 #[derive(Clone, Debug)]
@@ -565,6 +604,8 @@ pub struct SetupUi {
     /// Repository filter, typed on the Repositories page.
     pub filter: String,
     pub completions: Vec<String>,
+    /// Login folders found to hold a login (file presence only), by folder as written.
+    pub signed_in: BTreeMap<String, bool>,
     pub completion_cursor: usize,
     pub gh: GhList,
     /// A write is in flight.
@@ -613,6 +654,7 @@ impl SetupUi {
             toast: None,
             filter: String::new(),
             completions: vec![],
+            signed_in: BTreeMap::new(),
             completion_cursor: 0,
             gh: GhList::Idle,
             writing: false,
@@ -828,6 +870,7 @@ impl SetupUi {
                 .cfg_profiles()
                 .into_iter()
                 .map(|(name, p)| ProfileDraft {
+                    config_dir: p.claude_config_dir.clone(),
                     label: p.label.clone(),
                     location: p.default_location(),
                     agent: p.default_agent(),
@@ -948,6 +991,11 @@ impl SetupUi {
                         self.cfg_profile(&d.name)
                     };
                     let key = |k: &str| format!("profiles.{}.{k}", d.name);
+                    if d.new
+                        && let Some(dir) = &d.config_dir
+                    {
+                        e.sets.push((key("claude_config_dir"), s(dir)));
+                    }
                     let label = d.label.trim();
                     if old.as_ref().map_or(!label.is_empty(), |o| o.label != label) {
                         e.sets.push((key("label"), s(label)));
@@ -1448,6 +1496,10 @@ fn on_event(ui: &mut SetupUi, ev: SetupEvent) -> Vec<SetupCmd> {
             vec![]
         }
         SetupEvent::Input(text) => on_input(ui, text),
+        SetupEvent::LoginChecked { dir, present } => {
+            ui.signed_in.insert(dir, present);
+            vec![]
+        }
         SetupEvent::Checked { field, text, check } => {
             if let Some(f) = ui
                 .field
@@ -1568,6 +1620,22 @@ fn check_profile_name(ui: &SetupUi, t: &str) -> Option<String> {
     }
 }
 
+/// A login folder is not another profile's (a profile with none uses `~/.claude`).
+fn check_login_folder(ui: &SetupUi, text: &str) -> Option<String> {
+    let t = norm_dir(text);
+    if !(t.starts_with("~/") || t.starts_with('/')) || t == "~/" {
+        return Some("Use a folder that starts with ~/ or /.".into());
+    }
+    (ui.profiles.iter().enumerate())
+        .find(|(i, p)| *i != ui.cursor && norm_dir(p.login_dir()) == t)
+        .map(|(_, p)| {
+            format!(
+                "Profile {} uses this folder; a login folder is for one profile.",
+                p.name
+            )
+        })
+}
+
 fn on_input(ui: &mut SetupUi, text: String) -> Vec<SetupCmd> {
     if let Some(kind) = ui.field.as_ref().map(|f| f.kind) {
         if ui.field.as_ref().is_some_and(|f| f.text == text) {
@@ -1577,6 +1645,9 @@ fn on_input(ui: &mut SetupUi, text: String) -> Vec<SetupCmd> {
         f.text = text.clone();
         if kind == BoxKind::ProfileName && !text.is_empty() {
             f.problem = check_profile_name(ui, &text);
+        }
+        if kind == BoxKind::LoginFolder && !text.is_empty() {
+            f.problem = check_login_folder(ui, &text);
         }
         ui.field = Some(f);
         let Some(field) = kind.field() else {
@@ -1704,11 +1775,13 @@ fn on_field_key(ui: &mut SetupUi, p: Page, k: K) -> Option<Vec<SetupCmd>> {
                     }
                 }
                 BoxKind::ProfileName => {
+                    let dir = format!("~/.claude-{text}");
                     ui.profiles.push(ProfileDraft {
                         name: text.clone(),
                         label: String::new(),
                         location: Location::default(),
                         agent: Agent::default(),
+                        config_dir: None,
                         new: true,
                     });
                     ui.cursor = ui.profiles.len() - 1;
@@ -1716,12 +1789,33 @@ fn on_field_key(ui: &mut SetupUi, p: Page, k: K) -> Option<Vec<SetupCmd>> {
                     if ui.profiles.len() > 1 && ui.default_profile.is_none() {
                         ui.default_profile = Some(ui.profiles[0].name.clone());
                     }
+                    // Next: where this profile's Claude login lives.
+                    let mut f = FieldState::new(BoxKind::LoginFolder);
+                    f.problem = check_login_folder(ui, &dir);
+                    f.text = dir;
+                    ui.field = Some(f);
+                }
+                BoxKind::LoginFolder => {
+                    let dir = norm_dir(&text).to_string();
+                    if let Some(d) = ui.profiles.get_mut(ui.cursor) {
+                        d.config_dir = Some(dir.clone());
+                    }
+                    return Some(vec![SetupCmd::LoginCheck { dir }]);
                 }
                 BoxKind::Label => {
                     if let Some(d) = ui.profiles.get_mut(ui.cursor) {
                         d.label = text;
                     }
                 }
+            }
+            Some(vec![])
+        }
+        // Leaving the login folder box takes the new profile back with it.
+        K::Esc if kind == BoxKind::LoginFolder => {
+            ui.field = None;
+            if ui.profiles.get(ui.cursor).is_some_and(|d| d.new) {
+                ui.profiles.remove(ui.cursor);
+                ui.cursor = ui.profiles.len();
             }
             Some(vec![])
         }
@@ -2007,6 +2101,12 @@ fn profile_key(ui: &mut SetupUi, k: K) -> Vec<SetupCmd> {
             ui.touch();
             ui.default_profile = Some(d.name.clone());
         }
+        K::Char('y') => match &d.config_dir {
+            Some(dir) => cmds.push(SetupCmd::Copy(login_command(dir))),
+            None => cmds.push(SetupCmd::Notice(
+                "This profile uses claude's own login folder, ~/.claude".into(),
+            )),
+        },
         K::Char('l') => {
             let mut f = FieldState::new(BoxKind::Label);
             f.text = d.label.clone();
@@ -2486,6 +2586,9 @@ pub fn page_view(ui: &SetupUi) -> Option<PageView> {
                     if d.new {
                         detail.push("new".into());
                     }
+                    if n == ui.cursor {
+                        detail.push(format!("login {}", d.login_dir()));
+                    }
                     let mut r = Row::new(d.name.clone(), detail.join(" · "));
                     r.check = Some(n == ui.cursor);
                     r.cursor = n == ui.cursor;
@@ -2531,6 +2634,17 @@ pub fn page_view(ui: &SetupUi) -> Option<PageView> {
                 }
                 v.choices.push(("Agent".into(), agents));
             }
+            if let Some(d) = ui.profiles.get(ui.cursor)
+                && let Some(dir) = &d.config_dir
+            {
+                v.notes.push(format!(
+                    "Sign in once: {} then /login (y copies). Neil never runs it.",
+                    login_command(dir)
+                ));
+                if ui.signed_in.get(dir) == Some(&true) {
+                    v.notes.push("Already signed in here.".into());
+                }
+            }
             if ui.profiles.len() > 1 {
                 v.notes.push(format!(
                     "New sessions use {} unless you pick another (d makes the highlighted one the default).",
@@ -2545,6 +2659,7 @@ pub fn page_view(ui: &SetupUi) -> Option<PageView> {
             ]);
             v.input = ui.field.as_ref().map(|f| match f.kind {
                 BoxKind::Label => input_view(f, "Label", "Work", ""),
+                BoxKind::LoginFolder => input_view(f, "Claude login folder", "~/.claude-work", ""),
                 _ => input_view(f, "Name of the new profile", "work", ""),
             });
         }
@@ -2861,7 +2976,7 @@ pub fn hints(ui: &SetupUi) -> Vec<SetupHint> {
                 out.push(h(&["esc"], "cancel"));
                 return out;
             }
-            BoxKind::ProfileName | BoxKind::Label => {
+            BoxKind::ProfileName | BoxKind::Label | BoxKind::LoginFolder => {
                 if f.is_ok() {
                     out.push(h(&["enter"], "ok"));
                 }
@@ -2911,6 +3026,9 @@ pub fn hints(ui: &SetupUi) -> Vec<SetupHint> {
                     h(&["3"], "Claude")
                 });
                 out.push(h(&["l"], "label"));
+                if ui.profiles[ui.cursor].config_dir.is_some() {
+                    out.push(h(&["y"], "copy sign-in"));
+                }
                 if ui.profiles.len() > 1 {
                     out.push(h(&["d"], "make default"));
                 }
