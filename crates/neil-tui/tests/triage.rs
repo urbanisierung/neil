@@ -32,8 +32,8 @@ impl Program for Pane {
     fn key(&self, k: &KeyEvent, kitty: bool) -> Option<Msg> {
         self.0.key(k, kitty)
     }
-    fn intercept(&self, k: &KeyEvent, kitty: bool) -> Option<Msg> {
-        self.0.intercept(k, kitty)
+    fn intercept(&self, k: &KeyEvent, kitty: bool, focus: Option<&str>) -> Option<Msg> {
+        self.0.intercept(k, kitty, focus)
     }
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
         self.0.mouse(ev)

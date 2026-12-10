@@ -91,3 +91,26 @@ fn ctrl_q_quits_while_the_stage_has_the_keys() {
     t.press("ctrl+q");
     assert!(t.core.quit);
 }
+
+#[test]
+fn the_first_board_read_puts_the_oldest_item_on_stage() {
+    use neil_tui::views::stage::read::Read;
+    use std::sync::Arc;
+    let fx = hosted_asks();
+    let (clock, _) = neil_tui::views::stage::drive::fixed(fx.now * 1000);
+    let mut ui = neil_ui::UiState::default();
+    ui.stage = fx.state.stage.clone();
+    let app = neil_tui::App::with_stage(ui, src(&fx), clock);
+    let mut t = TestLoop::new(app, 120, 40);
+    assert!(t.core.app.ui.stage_vm.panes.is_empty());
+    let r = Read {
+        views: Arc::new(fx.views.clone()),
+        board: fx.state.all.clone(),
+        waits: fx.state.inbox_waits.clone(),
+        perms: Default::default(),
+        stalls: Default::default(),
+        now: fx.now,
+    };
+    t.msg(Msg::Stage(StageMsg::Read(Arc::new(r))));
+    assert_eq!(on_stage(&t), Some(fid(ASK_YES_NO)));
+}
