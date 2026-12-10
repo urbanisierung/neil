@@ -1,0 +1,30 @@
+[package]
+name = "blitz-term"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike baseline: the app's terminal path (neil-vt HTML -> dioxus rows -> Blitz -> vello GPU), headless, timed per stage"
+
+[dependencies]
+termgrid = { path = "../termgrid" }
+neil-vt = { path = "../../crates/neil-vt" }
+dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"] }
+dioxus-native-dom = { version = "=0.8.0-alpha.4" }
+blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["system-fonts"] }
+blitz-paint = { version = "=0.3.0-beta.6", default-features = false }
+blitz-traits = { version = "=0.3.0-beta.6", default-features = false }
+anyrender = "*"
+anyrender_vello_gpu = "*"
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = 0
+
+[patch.crates-io]
+vt100 = { path = "../../vendor/vt100" }
+anyrender_vello_gpu = { path = "../../vendor/anyrender_vello_gpu" }
