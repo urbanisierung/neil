@@ -43,6 +43,9 @@ pub fn view(app: &App) -> Node<Msg> {
         .class("wrap");
         return col("p-1", [Node::from(t)]);
     }
+    if let Some(n) = stage::session::full(app) {
+        return n;
+    }
     let mut body: Vec<Node<Msg>> = Vec::with_capacity(3);
     if let Some(w) = app.fit.left {
         body.push(left::view(app, w));

@@ -190,6 +190,30 @@ def run(args):
         res.update(idle_cpu_pct=(c1 - c0) / hz / wall * 100, idle_ctx_per_s=(x1 - x0) / wall,
                    idle_bytes=idle_bytes, rss_mb=read_rss_kb(pid) / 1024.0)
 
+        # terminal pane (plan 2.6): open the selected session's pane, a shell tab in it, then
+        # typing echo and an output flood. The binary records frame and output-to-frame times.
+        if args.flood_lines > 0:
+            p.send(b"\r"); p.drain(0.2, 3.0)                 # open the pane
+            p.send(b"\r"); p.drain(0.1, 2.0)                 # terminal focus
+            p.send(b"\x07s"); p.drain(0.8, 8.0)              # Ctrl+g s: a shell tab
+            echo = []
+            for i in range(args.echo_keys):
+                t0 = time.perf_counter()
+                p.send(b"a")
+                _, first = p.drain(0.03, 2.0)
+                if first is not None:
+                    echo.append((first - t0) * 1000)
+            p.send(b"\x15"); p.drain(0.1, 2.0)               # Ctrl+U: clear the line
+            if echo:
+                es = sorted(echo)
+                res.update(echo_p50_ms=pct(es, 50), echo_p99_ms=pct(es, 99))
+            else:
+                fails.append("echo: no output for keys typed into the shell tab")
+            p.send(f"seq 1 {args.flood_lines}\r".encode())
+            p.drain(1.0, 60.0)
+            p.send(b"\x07\x1b"); p.drain(0.1, 2.0)          # Ctrl+g Esc: leave the terminal
+            p.send(b"\x1b"); p.drain(0.1, 2.0)               # Esc: close the pane
+
         # quit
         mark = len(p.log)
         p.send(b"\x11")
@@ -218,6 +242,14 @@ def run(args):
             ks = sorted(us / 1000.0 for us in st["key_to_bytes_us"])
             res.update(key_p50_ms=pct(ks, 50), key_p99_ms=pct(ks, 99), frames=len(ks),
                        wakeups=st.get("wakeups"))
+            tf = sorted(us / 1000.0 for us in st.get("term_frame_us", []))
+            of = sorted(us / 1000.0 for us in st.get("out_to_frame_us", []))
+            if args.flood_lines > 0:
+                if tf:
+                    res.update(term_frames=len(tf), flood_frame_p99_ms=pct(tf, 99),
+                               out_to_frame_p50_ms=pct(of, 50), out_to_frame_p99_ms=pct(of, 99))
+                else:
+                    fails.append("flood: no terminal frames recorded")
         except (OSError, ValueError, KeyError, IndexError):
             fails.append("key-to-bytes: no stats from the binary (NEIL_TUI_STATS)")
             res.update(key_p50_ms=None, key_p99_ms=None)
@@ -234,6 +266,12 @@ def run(args):
         chk("ctx", res["idle_ctx_per_s"], args.budget_ctx, "/s")
         chk("rss", res["rss_mb"], args.budget_rss_mb, "MB")
         chk("bytes-per-frame", res["bytes_per_frame"], args.budget_bytes_per_frame, "B")
+        if res.get("flood_frame_p99_ms") is not None:
+            chk("flood-frame-p99", res["flood_frame_p99_ms"], args.budget_flood_frame_p99_ms, "ms")
+            chk("out-to-frame-p50", res["out_to_frame_p50_ms"], args.budget_out_to_frame_p50_ms, "ms")
+        if res.get("echo_p99_ms") is not None:
+            # G2: typing echo adds at most one frame (8 ms) over the PTY round trip.
+            chk("echo-p50", res["echo_p50_ms"], res["pty_p50_ms"] + 8.0, "ms")
         return res, fails, p
     finally:
         if p.proc.poll() is None:
@@ -264,6 +302,11 @@ def main():
     ap.add_argument("--budget-ctx", type=float, default=14)
     ap.add_argument("--budget-rss-mb", type=float, default=120)
     ap.add_argument("--budget-bytes-per-frame", type=float, default=8192)
+    ap.add_argument("--flood-lines", type=int, default=200000,
+                    help="lines a shell tab prints in the flood phase (0: skip the terminal phase)")
+    ap.add_argument("--echo-keys", type=int, default=100)
+    ap.add_argument("--budget-flood-frame-p99-ms", type=float, default=2.0)
+    ap.add_argument("--budget-out-to-frame-p50-ms", type=float, default=10.0)
     args = ap.parse_args()
     if not sys.platform.startswith("linux"):
         print("tui_probe: Linux only (/proc)", file=sys.stderr)

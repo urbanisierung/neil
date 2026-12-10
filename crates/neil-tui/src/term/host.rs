@@ -1,1 +1,244 @@
-//! Terminals behind one trait.
+//! One terminal behind a trait: a session's agent PTY (through the orchestrator), a local
+//! shell (a PTY of Neil's own), or an engine fed by a test. Only the feed thread calls a
+//! [`Host`] (it may lock a terminal for a moment); the loop thread never does (H3).
+
+use super::Frame;
+use neil_core::SessionId;
+use neil_vt::{Size, VtEngine};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+pub trait Host: Send + Sync {
+    /// The view `back` lines into history. `None`: nothing to show (not running here).
+    fn frame(&self, back: usize) -> Option<Frame>;
+    /// Moves when the screen changed. `None` while output is being fed (read again soon)
+    /// or when the terminal is gone.
+    fn generation(&self) -> Option<u64>;
+    /// The input modes the application set (they change without a screen change).
+    fn modes(&self) -> neil_vt::InputModes;
+    /// Keys, a paste or a mouse report the user made, in order.
+    fn write(&self, bytes: Vec<u8>);
+    fn resize(&self, rows: u16, cols: u16);
+    /// Lines of history matching `query`, as `back` offsets, newest first.
+    fn search(&self, query: &str) -> Vec<usize>;
+    /// The last `n` lines of history then the screen (copying a selection that left the
+    /// view).
+    fn tail(&self, n: usize) -> String;
+    /// Ends the terminal's program (a shell tab closed). Sessions are never ended here.
+    fn stop(&self) {}
+}
+
+fn lock<T: ?Sized>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// A frame read straight from an engine (shells, tests).
+fn frame_of(vt: &dyn VtEngine, back: usize, ended: bool) -> Frame {
+    let max_back = vt.scrollback_len();
+    let view = (back > 0).then(|| vt.scrollback_view(back)).flatten();
+    let grid = match &view {
+        Some((v, _)) => neil_vt::grid::grid_trimmed(&**v),
+        None => neil_vt::grid::grid_trimmed(vt),
+    };
+    Frame {
+        grid: Arc::new(grid),
+        back: back.min(max_back),
+        max_back,
+        modes: vt.input_modes(),
+        cursor_visible: back == 0 && vt.cursor_visible(),
+        ended,
+        fed_ns: 0,
+    }
+}
+
+/// A session's agent terminal, hosted by the orchestrator.
+pub struct Session {
+    orch: Arc<neil_orchestrator::Orchestrator>,
+    id: SessionId,
+    rt: tokio::runtime::Handle,
+    keys: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+}
+
+impl Session {
+    pub fn new(
+        orch: Arc<neil_orchestrator::Orchestrator>,
+        id: SessionId,
+        rt: tokio::runtime::Handle,
+    ) -> Arc<Self> {
+        // One writer per terminal: keys reach the PTY in the order they were typed.
+        let (keys, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let (o, i) = (orch.clone(), id.clone());
+        rt.spawn(async move {
+            while let Some(b) = rx.recv().await {
+                let _ = o.send_keys(&i, &b, neil_board::Surface::Local).await;
+            }
+        });
+        Arc::new(Self { orch, id, rt, keys })
+    }
+}
+
+impl Host for Session {
+    fn frame(&self, back: usize) -> Option<Frame> {
+        let (grid, max_back) = self.orch.vt_grid_at(&self.id, back)?;
+        Some(Frame {
+            grid,
+            back: back.min(max_back),
+            max_back,
+            modes: self.orch.input_modes(&self.id).unwrap_or_default(),
+            cursor_visible: back == 0,
+            ended: false,
+            fed_ns: 0,
+        })
+    }
+    fn generation(&self) -> Option<u64> {
+        self.orch.screen_generation(&self.id)
+    }
+    fn modes(&self) -> neil_vt::InputModes {
+        self.orch.input_modes(&self.id).unwrap_or_default()
+    }
+    fn write(&self, bytes: Vec<u8>) {
+        let _ = self.keys.send(bytes);
+    }
+    fn resize(&self, rows: u16, cols: u16) {
+        let (o, i) = (self.orch.clone(), self.id.clone());
+        self.rt.spawn(async move {
+            let _ = o.resize(&i, rows, cols).await;
+        });
+    }
+    fn search(&self, query: &str) -> Vec<usize> {
+        self.orch.vt_search(&self.id, query)
+    }
+    fn tail(&self, n: usize) -> String {
+        self.orch.vt_tail(&self.id, n).unwrap_or_default()
+    }
+}
+
+/// An engine of Neil's own: a local shell's, or a test's.
+pub struct Engine {
+    vt: Mutex<Box<dyn VtEngine>>,
+    ended: AtomicBool,
+    pty: Option<(neil_backend::PtyHost, SessionId)>,
+    /// Test engines: what was written and asked for.
+    pub written: Mutex<Vec<u8>>,
+    pub resizes: Mutex<Vec<(u16, u16)>>,
+}
+
+impl Engine {
+    /// An engine no program writes to: [`Self::feed`] gives it output (tests, benches).
+    pub fn test(rows: u16, cols: u16) -> Arc<Self> {
+        Arc::new(Self {
+            vt: Mutex::new(neil_vt::new_engine(Size { rows, cols })),
+            ended: AtomicBool::new(false),
+            pty: None,
+            written: Mutex::default(),
+            resizes: Mutex::default(),
+        })
+    }
+
+    /// Output for the terminal (wakes the feed thread like a PTY reader does).
+    pub fn feed(&self, bytes: &[u8]) {
+        lock(&self.vt).feed(bytes);
+        neil_core::activity::output();
+    }
+
+    /// Starts the user's `$SHELL` in `dir` on a PTY of `rows` x `cols`. Blocking (the
+    /// fork): call it off the loop. Output is read on a task of `rt`.
+    pub fn shell(
+        rt: &tokio::runtime::Handle,
+        for_id: &SessionId,
+        dir: &std::path::Path,
+        rows: u16,
+        cols: u16,
+    ) -> Result<Arc<Self>, String> {
+        let sh = std::env::var("SHELL").ok();
+        let ms = neil_backend::manual_shell(
+            sh.as_deref(),
+            std::env::vars(),
+            None,
+            &for_id.to_string(),
+            "",
+            false,
+        )
+        .map_err(|e| format!("the shell did not start: {e}"))?;
+        let host = neil_backend::PtyHost::new();
+        let pty = SessionId::new();
+        let spawned = host
+            .spawn_command_paste(
+                &pty,
+                neil_backend::shell_builder(&ms.line, dir),
+                neil_backend::PtySize { rows, cols },
+                None,
+            )
+            .map_err(|e| format!("the shell did not start: {e}"))?;
+        let me = Arc::new(Self {
+            vt: Mutex::new(neil_vt::new_engine(Size { rows, cols })),
+            ended: AtomicBool::new(false),
+            pty: Some((host, pty)),
+            written: Mutex::default(),
+            resizes: Mutex::default(),
+        });
+        let (w, mut out) = (Arc::downgrade(&me), spawned.output);
+        rt.spawn(async move {
+            while let Some(b) = out.recv().await {
+                let Some(me) = w.upgrade() else { return };
+                me.feed(&b);
+            }
+            if let Some(me) = w.upgrade() {
+                me.ended.store(true, Ordering::Release);
+                neil_core::activity::output();
+            }
+        });
+        Ok(me)
+    }
+}
+
+impl Host for Engine {
+    fn frame(&self, back: usize) -> Option<Frame> {
+        Some(frame_of(
+            &**lock(&self.vt),
+            back,
+            self.ended.load(Ordering::Acquire),
+        ))
+    }
+    fn generation(&self) -> Option<u64> {
+        // `ended` moves the generation too: the pane shows it.
+        let g = lock(&self.vt).generation();
+        Some(g * 2 + u64::from(self.ended.load(Ordering::Acquire)))
+    }
+    fn modes(&self) -> neil_vt::InputModes {
+        lock(&self.vt).input_modes()
+    }
+    fn write(&self, bytes: Vec<u8>) {
+        match &self.pty {
+            Some((h, id)) => {
+                let _ = h.write(id, &bytes);
+            }
+            None => lock(&self.written).extend_from_slice(&bytes),
+        }
+    }
+    fn resize(&self, rows: u16, cols: u16) {
+        neil_core::activity::pty_resized();
+        lock(&self.vt).resize(Size { rows, cols });
+        match &self.pty {
+            Some((h, id)) => {
+                let _ = h.resize(id, rows, cols);
+            }
+            None => lock(&self.resizes).push((rows, cols)),
+        }
+    }
+    fn search(&self, query: &str) -> Vec<usize> {
+        let (lines, rows) = {
+            let vt = lock(&self.vt);
+            (vt.history_lines(), usize::from(vt.size().rows))
+        };
+        neil_vt::search::search_lines(&lines, lines.len().saturating_sub(rows), query)
+    }
+    fn tail(&self, n: usize) -> String {
+        neil_vt::search::tail_text(&**lock(&self.vt), n)
+    }
+    fn stop(&self) {
+        if let Some((h, id)) = &self.pty {
+            let _ = h.terminate(id);
+        }
+    }
+}

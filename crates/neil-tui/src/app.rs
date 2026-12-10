@@ -20,6 +20,8 @@ use std::sync::Arc;
 /// One session row of the shell's list.
 #[derive(Clone, Debug)]
 pub struct FleetRow {
+    /// `None` for rows that are no session (none today; demo rows of benches).
+    pub id: Option<neil_core::SessionId>,
     pub title: String,
     pub repo: Option<String>,
     pub state: String,
@@ -59,6 +61,7 @@ impl Fleet {
             let mut stack: Vec<&neil_board::TreeNode> = g.roots.iter().rev().collect();
             while let Some(n) = stack.pop() {
                 f.rows.push(FleetRow {
+                    id: Some(n.id.clone()),
                     title: n.title.clone(),
                     repo: n.repo.clone(),
                     state: n.state.clone(),
@@ -88,6 +91,7 @@ impl Fleet {
             .collect();
         let rows: Vec<FleetRow> = (0..n)
             .map(|i| FleetRow {
+                id: None,
                 title: format!("demo session {i:05}: refactor module {}", i % 97),
                 repo: Some(format!("acme/demo-{}", i % 5)),
                 state: STATES[i % 4].0.into(),
@@ -114,6 +118,14 @@ pub struct Jobs {
 impl Jobs {
     pub fn new(h: Arc<AppHandle>, wake: Waker<Msg>) -> Self {
         Self { h, wake }
+    }
+
+    pub fn handle(&self) -> &Arc<AppHandle> {
+        &self.h
+    }
+
+    pub fn wake(&self) -> &Waker<Msg> {
+        &self.wake
     }
 
     /// Reads the board on a blocking thread and sends it to the loop.
@@ -164,6 +176,8 @@ pub struct App {
     /// The first board has arrived (or there is no handle).
     pub loaded: bool,
     pub jobs: Option<Jobs>,
+    /// The terminal panes (phase 2).
+    pub term: crate::term::Terms,
     sized: bool,
 }
 
@@ -173,6 +187,13 @@ impl App {
         jobs.read_board();
         jobs.watch();
         let mut a = Self::with_fleet(Fleet::default());
+        let w = jobs.wake().clone();
+        a.term.feed = Some(crate::term::feed::Feed::start(
+            &jobs.handle().rt,
+            move |o| {
+                w.send(Msg::Term(crate::term::Msg::Out(o)));
+            },
+        ));
         a.loaded = false;
         a.jobs = Some(jobs);
         a
@@ -194,6 +215,7 @@ impl App {
             facts_open: false,
             loaded: true,
             jobs: None,
+            term: Default::default(),
             sized: false,
         }
     }
@@ -250,8 +272,21 @@ impl Program for App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let rt = |m| Some(Msg::Rt(m));
+        let session = |m| Some(Msg::Term(crate::term::Msg::Session(m)));
+        use crate::views::stage::session::SMsg;
+        let pane_open = self.term.sessions.open.is_some() && self.layers.is_empty();
         match k.code {
             KeyCode::Char('q') if ctrl => rt(RtMsg::Quit),
+            KeyCode::Esc if plain(k) && self.term.full.is_some() => {
+                Some(Msg::Term(crate::term::Msg::Full(None)))
+            }
+            KeyCode::Esc if plain(k) && pane_open => session(SMsg::Close),
+            KeyCode::Enter if plain(k) && self.layers.is_empty() && !pane_open => self
+                .fleet
+                .rows
+                .get(self.selected)
+                .and_then(|r| r.id.clone())
+                .and_then(|id| session(SMsg::Open(id))),
             KeyCode::Esc if plain(k) => rt(RtMsg::CloseLayer),
             KeyCode::Char('q') if plain(k) && self.layers.is_empty() => rt(RtMsg::Quit),
             KeyCode::Char('k') if ctrl => rt(RtMsg::OpenLayer(Layer::Menu)),
@@ -263,7 +298,26 @@ impl Program for App {
         }
     }
 
+    fn raw_mouse(
+        &self,
+        ev: &ratatui::crossterm::event::MouseEvent,
+        under: Option<&crate::rt::Target>,
+        now: std::time::Instant,
+    ) -> Option<Msg> {
+        if !self.layers.is_empty() {
+            return None;
+        }
+        crate::term::raw_mouse(self, ev, under, now)
+    }
+
+    fn paste(&self, s: String) -> Option<Msg> {
+        crate::term::paste(self, s)
+    }
+
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
+        if let Some(m) = crate::views::stage::session::mouse(self, ev) {
+            return Some(m);
+        }
         let t = ev.target.as_ref()?;
         if !self.layers.is_empty() && !t.id.starts_with("layer.") {
             return None;
@@ -288,6 +342,12 @@ impl Program for App {
     fn resize(&self, cols: u16, rows: u16) -> Option<Msg> {
         Some(Msg::Rt(RtMsg::Resized(cols, rows)))
     }
+}
+
+fn join_us(it: impl Iterator<Item = std::time::Duration>) -> String {
+    it.map(|d| d.as_micros().to_string())
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Runs the TUI on this thread until the user quits: terminal modes on, panic hook, input
@@ -316,6 +376,7 @@ pub fn launch(
         let stats_file = std::env::var_os("NEIL_TUI_STATS");
         if stats_file.is_some() {
             core.latency = Some(Vec::with_capacity(1024));
+            neil_core::activity::probe_feeds();
         }
         let (cols, rows) = ratatui::crossterm::terminal::size()?;
         core.input(Input::Resize(cols, rows), std::time::Instant::now());
@@ -336,8 +397,10 @@ pub fn launch(
             let _ = std::fs::write(
                 f,
                 format!(
-                    "{{\"key_to_bytes_us\":[{}],\"views\":{},\"draws\":{},\"wakeups\":{}}}\n",
+                    "{{\"key_to_bytes_us\":[{}],\"term_frame_us\":[{}],\"out_to_frame_us\":[{}],\"views\":{},\"draws\":{},\"wakeups\":{}}}\n",
                     us.join(","),
+                    join_us(core.term_frames.iter().map(|f| f.0)),
+                    join_us(core.term_frames.iter().map(|f| f.1)),
                     stats.views,
                     stats.draws,
                     stats.wakeups

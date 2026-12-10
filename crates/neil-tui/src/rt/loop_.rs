@@ -28,6 +28,8 @@ pub struct Fx {
     pub focus: Option<String>,
     /// Ask for pointer motion (hover) reports, or stop.
     pub motion: Option<bool>,
+    /// Bytes for the host terminal itself (OSC 52 copy), written before the next frame.
+    pub emit: Vec<u8>,
 }
 
 /// A screen program driven by [`Core`]: Elm-style, but input routing is Neil's.
@@ -42,6 +44,16 @@ pub trait Program {
         None
     }
     fn mouse(&self, _ev: &MouseIn) -> Option<Self::Msg> {
+        None
+    }
+    /// A mouse event before Neil's click and drag resolution, with the target under the
+    /// pointer (terminal panes forward or select with full fidelity). `Some` takes it.
+    fn raw_mouse(
+        &self,
+        _ev: &ratatui::crossterm::event::MouseEvent,
+        _under: Option<&hits::Target>,
+        _now: Instant,
+    ) -> Option<Self::Msg> {
         None
     }
     fn paste(&self, _text: String) -> Option<Self::Msg> {
@@ -84,9 +96,14 @@ pub struct Core<P: Program> {
     inject: Option<Duration>,
     /// Key -> flushed frame times, recorded when asked for (`record_latency`).
     pub latency: Option<Vec<Duration>>,
+    /// With `latency`: frames that showed terminal output, as (frame time, output-to-frame
+    /// time) (plan 2.6: the flood probe).
+    pub term_frames: Vec<(Duration, Duration)>,
     key_at: Option<Instant>,
     /// A size the screen has not taken yet.
     resized: Option<(u16, u16)>,
+    /// Bytes for the host terminal ([`Fx::emit`]), written before the next frame.
+    pub emitted: Vec<u8>,
 }
 
 impl<P: Program> Core<P> {
@@ -112,8 +129,10 @@ impl<P: Program> Core<P> {
             dirty: true,
             inject,
             latency: None,
+            term_frames: Vec::new(),
             key_at: None,
             resized: None,
+            emitted: Vec::new(),
         }
     }
 
@@ -152,6 +171,10 @@ impl<P: Program> Core<P> {
         if let Some(m) = fx.motion {
             self.mouse.motion = m;
         }
+        if !fx.emit.is_empty() {
+            self.emitted.extend(fx.emit);
+            self.dirty = true;
+        }
     }
 
     fn view(&mut self) -> &Node<P::Msg> {
@@ -186,6 +209,13 @@ impl<P: Program> Core<P> {
         match input {
             Input::Key(k) => self.key(&k),
             Input::Mouse(m) => {
+                if !self.mouse.captured() {
+                    let under = self.hits.at(m.column, m.row).filter(|t| !t.is_block());
+                    if let Some(msg) = self.app.raw_mouse(&m, under, now) {
+                        self.msg(msg);
+                        return;
+                    }
+                }
                 let Some(ev) = self.mouse.feed(m, &self.hits, now) else {
                     return;
                 };
@@ -333,6 +363,9 @@ impl<W: std::io::Write> Screen for Synced<W> {
             queue,
             terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate},
         };
+        if !core.emitted.is_empty() {
+            std::io::Write::write_all(self.0.backend_mut(), &std::mem::take(&mut core.emitted))?;
+        }
         queue!(self.0.backend_mut(), BeginSynchronizedUpdate)?;
         self.0.frame(core)?;
         if let Some(c) = core.cursor() {
@@ -367,8 +400,16 @@ fn run_marked<P: Program, S: Screen>(
         if core.dirty() {
             let due = last_draw.map_or(Duration::ZERO, |t| FRAME_MIN.saturating_sub(t.elapsed()));
             if due.is_zero() {
+                let t0 = Instant::now();
                 screen.frame(core)?;
                 let now = Instant::now();
+                if core.latency.is_some() {
+                    let fed = crate::term::take_out_stamp();
+                    if fed > 0 {
+                        let age = neil_core::activity::probe_ns().saturating_sub(fed);
+                        core.term_frames.push((now - t0, Duration::from_nanos(age)));
+                    }
+                }
                 last_draw = Some(now);
                 if let (Some(t), Some(v)) = (core.key_at.take(), core.latency.as_mut()) {
                     v.push(now - t);

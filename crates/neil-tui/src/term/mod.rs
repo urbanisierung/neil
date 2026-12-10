@@ -14,10 +14,24 @@ pub mod input;
 pub mod pane;
 pub mod select;
 
+use crate::rt::Fx;
+use crate::rt::hits::Target;
+use crate::ui::Node;
+use crate::{App, Msg as RootMsg};
+use feed::{Cmd, Feed, Out};
 use neil_core::SessionId;
-use neil_vt::InputModes;
 use neil_vt::grid::Grid;
+use neil_vt::{InputModes, MouseMode};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::Rect;
+use std::cell::Cell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::{Duration, Instant};
 
 /// Which terminal of a session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -49,6 +63,8 @@ pub struct Frame {
     pub cursor_visible: bool,
     /// The program in the terminal ended (the last screen stays readable).
     pub ended: bool,
+    /// Probe clock (`activity::probe_ns`) of the oldest output in this frame; 0: unknown.
+    pub fed_ns: u64,
 }
 
 impl Frame {
@@ -58,10 +74,596 @@ impl Frame {
     }
 }
 
+/// The oldest output (probe clock) in a frame applied since the last draw; 0: none.
+static OUT_NS: AtomicU64 = AtomicU64::new(0);
+
+/// The probe's output-to-frame start: the stamp of the oldest output a frame applied since
+/// the last call carried (0: none), cleared.
+pub fn take_out_stamp() -> u64 {
+    OUT_NS.swap(0, Relaxed)
+}
+
+/// A [`host::Host`] in a message.
+#[derive(Clone)]
+pub struct HostRef(pub Arc<dyn host::Host>);
+
+impl std::fmt::Debug for HostRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HostRef")
+    }
+}
+
 /// Messages of the terminal area.
 #[derive(Clone, Debug)]
-pub enum Msg {}
+pub enum Msg {
+    /// From the feed thread.
+    Out(Out),
+    /// Show this terminal (start reading it).
+    Watch(TermKey, HostRef),
+    Unwatch(TermKey),
+    /// Terminal focus: keys go to the PTY.
+    Enter(TermKey),
+    Leave,
+    /// A key on a terminal pane (routed by [`input::route`] in terminal focus).
+    Key(TermKey, KeyEvent),
+    Paste(String),
+    Mouse(TermKey, MouseEvent, Instant),
+    /// Lines further into history (negative: towards the live end).
+    Scroll(TermKey, i32),
+    Live(TermKey),
+    Copy(TermKey),
+    Find(TermKey),
+    /// The terminal takes the whole screen (`Ctrl+g z`), or gives it back (`None`).
+    Full(Option<TermKey>),
+    /// The session pane (tabs, shells).
+    Session(crate::views::stage::session::SMsg),
+}
 
-pub fn update(_app: &mut crate::App, m: Msg, _fx: &mut crate::rt::Fx) {
-    match m {}
+/// What the model keeps per shown terminal.
+pub struct View {
+    pub frame: Frame,
+    pub pane: Rc<pane::PaneState>,
+    /// The scrollback asked for (the frame follows).
+    pub back: usize,
+    pub sel: Option<select::Selection>,
+    pub find: Option<find::Find>,
+    /// Hit id of the pane (`term.<n>`).
+    pub hit: Rc<str>,
+    /// The grid size last asked of the PTY.
+    sized: SizeCell,
+}
+
+/// A press in a terminal pane, for multi-clicks and drags.
+#[derive(Clone, Debug)]
+struct Press {
+    key: TermKey,
+    at: (u16, u16),
+    when: Instant,
+    count: u8,
+    /// The press went to the application (it asked for the mouse).
+    app: bool,
+}
+
+/// The terminal area's model.
+#[derive(Default)]
+pub struct Terms {
+    /// `None` without a live app (tests deliver frames as messages).
+    pub feed: Option<Feed>,
+    pub views: BTreeMap<TermKey, View>,
+    /// Terminal focus.
+    pub focus: Option<TermKey>,
+    pub prefix: input::Prefix,
+    pub full: Option<TermKey>,
+    /// The last Neil act asked for from terminal focus that the Stage acts on (look, not
+    /// now, tabs): it reads and clears it.
+    pub act: Option<(TermKey, input::Act)>,
+    /// A short line for the pane's strip ("copied 12 characters").
+    pub note: Option<String>,
+    pub sessions: crate::views::stage::session::Sessions,
+    press: Option<Press>,
+    next_hit: u32,
+}
+
+/// Lines a wheel notch scrolls.
+pub const WHEEL_LINES: i32 = 3;
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+
+impl Terms {
+    fn send(&self, c: Cmd) {
+        if let Some(f) = &self.feed {
+            f.send(c);
+        }
+    }
+
+    /// Whether `key` has terminal focus.
+    pub fn live(&self, key: &TermKey) -> bool {
+        self.focus.as_ref() == Some(key)
+    }
+
+    fn watch(&mut self, key: TermKey, host: Option<Arc<dyn host::Host>>) {
+        if !self.views.contains_key(&key) {
+            self.next_hit += 1;
+            self.views.insert(
+                key.clone(),
+                View {
+                    frame: Frame::default(),
+                    pane: Rc::default(),
+                    back: 0,
+                    sel: None,
+                    find: None,
+                    hit: format!("term.{}", self.next_hit).into(),
+                    sized: Rc::default(),
+                },
+            );
+        }
+        if let Some(h) = host {
+            self.send(Cmd::Watch(key, h));
+        }
+    }
+
+    fn set_back(&mut self, key: &TermKey, back: usize) {
+        let Some(v) = self.views.get_mut(key) else {
+            return;
+        };
+        let back = back.min(v.frame.max_back);
+        if v.back != back {
+            v.back = back;
+            if let Some(f) = &self.feed {
+                f.send(Cmd::Back(key.clone(), back));
+            }
+        }
+    }
+
+    fn write(&mut self, key: &TermKey, bytes: Vec<u8>) {
+        if bytes.is_empty() {
+            return;
+        }
+        // Typing goes back to the live end and drops a selection.
+        self.set_back(key, 0);
+        if let Some(v) = self.views.get_mut(key) {
+            v.sel = None;
+        }
+        self.send(Cmd::Write(key.clone(), bytes));
+    }
+
+    /// The key whose pane has hit id `id`.
+    fn by_hit(&self, id: &str) -> Option<&TermKey> {
+        self.views
+            .iter()
+            .find(|(_, v)| &*v.hit == id)
+            .map(|(k, _)| k)
+    }
+}
+
+/// The grid row painted at screen row `y` of `area` (rows sit at the top, or are pinned to
+/// the bottom when the grid is taller than the pane, as [`pane::paint`] draws them).
+pub fn row_at(grid: &Grid, area: Rect, y: u16) -> Option<usize> {
+    let skip = grid.rows.len().saturating_sub(usize::from(area.height));
+    let r = usize::from(y.checked_sub(area.y)?) + skip;
+    (y < area.bottom()).then_some(r)
+}
+
+pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
+    let t = &mut app.term;
+    match m {
+        Msg::Out(Out::Frame(k, f)) => {
+            if let Some(feed) = &t.feed {
+                feed.acked(&k);
+            }
+            if f.fed_ns > 0 {
+                let _ = OUT_NS.compare_exchange(0, f.fed_ns, Relaxed, Relaxed);
+            }
+            if let Some(v) = t.views.get_mut(&k) {
+                v.frame = f;
+            }
+        }
+        Msg::Out(Out::Hits(k, q, hits)) => {
+            let Some(v) = t.views.get_mut(&k) else { return };
+            let Some(f) = v.find.as_mut().filter(|f| f.query == q) else {
+                return;
+            };
+            f.set_hits(hits);
+            let b = f.current();
+            if let Some(b) = b {
+                t.set_back(&k, b);
+            }
+        }
+        Msg::Out(Out::Tail(_, text)) => copy(t, fx, &text),
+        Msg::Watch(k, h) => t.watch(k, Some(h.0)),
+        Msg::Unwatch(k) => {
+            t.views.remove(&k);
+            if t.focus.as_ref() == Some(&k) {
+                t.focus = None;
+            }
+            if t.full.as_ref() == Some(&k) {
+                t.full = None;
+            }
+            t.send(Cmd::Unwatch(k));
+        }
+        Msg::Enter(k) => {
+            if let Some(v) = t.views.get(&k) {
+                fx.focus = Some(v.hit.to_string());
+                t.focus = Some(k);
+                t.prefix = input::Prefix::default();
+            }
+        }
+        Msg::Leave => {
+            t.focus = None;
+            t.prefix = input::Prefix::default();
+        }
+        Msg::Key(k, ev) => key(app, k, &ev, fx),
+        Msg::Paste(s) => {
+            if let Some(k) = t.focus.clone() {
+                let modes = t.views.get(&k).map(|v| v.frame.modes).unwrap_or_default();
+                t.write(&k, input::paste(&s, modes));
+            }
+        }
+        Msg::Mouse(k, ev, now) => mouse(t, k, &ev, now, fx),
+        Msg::Scroll(k, d) => {
+            let b = t.views.get(&k).map_or(0, |v| v.back);
+            t.set_back(&k, b.saturating_add_signed(d as isize));
+        }
+        Msg::Live(k) => t.set_back(&k, 0),
+        Msg::Copy(k) => {
+            let Some(v) = t.views.get(&k) else { return };
+            let text = match &v.sel {
+                Some(s) => select::text(s, &v.frame.grid, v.frame.first_line()),
+                None => screen_text(&v.frame.grid),
+            };
+            copy(t, fx, &text);
+        }
+        Msg::Find(k) => {
+            if let Some(v) = t.views.get_mut(&k) {
+                let f = v.find.get_or_insert_with(find::Find::default);
+                f.editing = true;
+            }
+        }
+        Msg::Full(k) => t.full = k,
+        Msg::Session(m) => crate::views::stage::session::update(app, m, fx),
+    }
+}
+
+/// Shows `key` without a host (tests deliver its frames as messages).
+pub fn watch_only(app: &mut App, key: TermKey) {
+    app.term.watch(key, None);
+}
+
+/// Ends the program of `key` (a shell tab closed); off the loop.
+pub fn stop(app: &App, key: &TermKey) {
+    app.term.send(Cmd::Stop(key.clone()));
+}
+
+fn screen_text(g: &Grid) -> String {
+    let mut s = String::new();
+    for r in &g.rows {
+        s.extend(r.text().0);
+        let n = s.trim_end_matches(' ').len();
+        s.truncate(n);
+        s.push('\n');
+    }
+    s.truncate(s.trim_end().len());
+    s
+}
+
+fn copy(t: &mut Terms, fx: &mut Fx, text: &str) {
+    if text.is_empty() {
+        t.note = Some("Nothing to copy".into());
+        return;
+    }
+    fx.emit.extend(select::osc52(text));
+    t.note = Some(format!("Copied {} characters", text.chars().count()));
+}
+
+/// A key on a pane: in terminal focus it is routed to the PTY or to Neil, else it is a
+/// pane key (enter, scroll, find).
+fn key(app: &mut App, k: TermKey, ev: &KeyEvent, fx: &mut Fx) {
+    let t = &mut app.term;
+    let live = t.live(&k);
+    let Some(v) = t.views.get_mut(&k) else { return };
+    if let Some(f) = v.find.as_mut().filter(|f| f.editing) {
+        let r = find::key(f, ev);
+        let (q, cur) = (f.query.clone(), f.current());
+        match r {
+            find::FindKey::Edit | find::FindKey::Run => t.send(Cmd::Search(k, q)),
+            find::FindKey::Older | find::FindKey::Newer => {
+                if let Some(b) = cur {
+                    t.set_back(&k, b);
+                }
+            }
+            find::FindKey::Close => {
+                v.find = None;
+                t.set_back(&k, 0);
+            }
+            find::FindKey::Leave | find::FindKey::Ignore => {}
+        }
+        return;
+    }
+    let (modes, page) = (
+        v.frame.modes,
+        i32::from(v.pane.area.get().height.max(2) - 1),
+    );
+    if !live {
+        let shift = ev.modifiers.contains(KeyModifiers::SHIFT);
+        match ev.code {
+            KeyCode::Enter => update(app, Msg::Enter(k), fx),
+            KeyCode::PageUp if shift => update(app, Msg::Scroll(k, page), fx),
+            KeyCode::PageDown if shift => update(app, Msg::Scroll(k, -page), fx),
+            KeyCode::End => update(app, Msg::Live(k), fx),
+            KeyCode::Char('/') => update(app, Msg::Find(k), fx),
+            _ => {}
+        }
+        return;
+    }
+    match input::route(&mut t.prefix, ev, modes) {
+        input::Route::Bytes(b) => t.write(&k, b),
+        input::Route::Armed => t.note = Some(PREFIX_HINT.into()),
+        input::Route::Neil | input::Route::Drop => {}
+        input::Route::Act(a) => {
+            t.note = None;
+            match a {
+                input::Act::Leave => update(app, Msg::Leave, fx),
+                input::Act::Copy => update(app, Msg::Copy(k), fx),
+                input::Act::Find => update(app, Msg::Find(k), fx),
+                input::Act::PageUp => update(app, Msg::Scroll(k, page), fx),
+                input::Act::PageDown => update(app, Msg::Scroll(k, -page), fx),
+                input::Act::FullScreen => {
+                    let full = (t.full.as_ref() != Some(&k)).then_some(k);
+                    update(app, Msg::Full(full), fx);
+                }
+                input::Act::Paste => {
+                    t.note = Some("Paste with your terminal's paste key".into());
+                }
+                input::Act::Menu => app.rt(
+                    crate::rt::RtMsg::OpenLayer(crate::views::layers::Layer::Menu),
+                    fx,
+                ),
+                a => {
+                    if !crate::views::stage::session::act(app, k.clone(), a, fx) {
+                        app.term.act = Some((k, a));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What the strip shows while `Ctrl+g` waits for its key.
+pub const PREFIX_HINT: &str =
+    "Ctrl+g: Esc leave · g send Ctrl+g · c copy · / find · z full screen · [ ] tabs · s shell";
+
+/// The cell of `ev` in the pane: (column, grid row).
+fn cell(v: &View, ev: &MouseEvent) -> Option<(u16, usize)> {
+    let a = v.pane.area.get();
+    let x = ev.column.clamp(a.x, a.right().saturating_sub(1)) - a.x;
+    let y = ev.row.clamp(a.y, a.bottom().saturating_sub(1));
+    Some((x, row_at(&v.frame.grid, a, y)?))
+}
+
+fn mouse(t: &mut Terms, k: TermKey, ev: &MouseEvent, now: Instant, fx: &mut Fx) {
+    let Some(v) = t.views.get_mut(&k) else { return };
+    let Some((col, row)) = cell(v, ev) else {
+        return;
+    };
+    let shift = ev.modifiers.contains(KeyModifiers::SHIFT);
+    let app_mouse = v.frame.modes.mouse != MouseMode::Off && v.back == 0 && !shift;
+    let wheel = match ev.kind {
+        MouseEventKind::ScrollUp => Some(WHEEL_LINES),
+        MouseEventKind::ScrollDown => Some(-WHEEL_LINES),
+        _ => None,
+    };
+    if let Some(d) = wheel {
+        if app_mouse && t.focus.as_ref() == Some(&k) {
+            let r = u16::try_from(row).unwrap_or(u16::MAX);
+            if let Some(b) = input::mouse(ev, col, r, v.frame.modes) {
+                t.write(&k, b);
+            }
+            return;
+        }
+        let b = v.back.saturating_add_signed(d as isize);
+        t.set_back(&k, b);
+        return;
+    }
+    let line = v.frame.first_line() + row;
+    match ev.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            // A click gives the pane the keyboard (E4: click enters terminal focus).
+            fx.focus = Some(v.hit.to_string());
+            let count = match &t.press {
+                Some(p)
+                    if p.key == k
+                        && p.at == (col, u16::try_from(row).unwrap_or(0))
+                        && now.duration_since(p.when) <= MULTI_CLICK =>
+                {
+                    p.count % 3 + 1
+                }
+                _ => 1,
+            };
+            t.press = Some(Press {
+                key: k.clone(),
+                at: (col, u16::try_from(row).unwrap_or(0)),
+                when: now,
+                count,
+                app: app_mouse,
+            });
+            if app_mouse {
+                let r = u16::try_from(row).unwrap_or(u16::MAX);
+                if let Some(b) = input::mouse(ev, col, r, v.frame.modes) {
+                    t.focus = Some(k.clone());
+                    t.write(&k, b);
+                }
+                return;
+            }
+            let mode = match count {
+                2 => select::Mode::Word,
+                3 => select::Mode::Line,
+                _ => select::Mode::Char,
+            };
+            v.sel = Some(select::Selection::start(
+                (line, col),
+                mode,
+                &v.frame.grid,
+                v.frame.first_line(),
+            ));
+            t.focus = Some(k);
+        }
+        MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
+            let up = matches!(ev.kind, MouseEventKind::Up(_));
+            let Some(p) = t.press.as_ref().filter(|p| p.key == k) else {
+                return;
+            };
+            if p.app {
+                let r = u16::try_from(row).unwrap_or(u16::MAX);
+                if let Some(b) = input::mouse(ev, col, r, v.frame.modes) {
+                    t.write(&k, b);
+                }
+            } else if let Some(s) = v.sel.as_mut() {
+                s.extend((line, col), &v.frame.grid, v.frame.first_line());
+                if up && s.is_empty() && p.count == 1 {
+                    v.sel = None;
+                }
+            }
+            if up {
+                // Keep the press for a double click; only the drag ends.
+                if let Some(p) = t.press.as_mut() {
+                    p.app = false;
+                }
+            }
+        }
+        _ => {
+            if app_mouse && t.focus.as_ref() == Some(&k) {
+                let r = u16::try_from(row).unwrap_or(u16::MAX);
+                if let Some(b) = input::mouse(ev, col, r, v.frame.modes) {
+                    t.write(&k, b);
+                }
+            }
+        }
+    }
+}
+
+/// A raw mouse event for a terminal pane (before Neil's own click and drag handling): on
+/// a pane, or anywhere while a press in a pane is held.
+pub fn raw_mouse(
+    app: &App,
+    ev: &MouseEvent,
+    under: Option<&Target>,
+    now: Instant,
+) -> Option<RootMsg> {
+    let t = &app.term;
+    let held = matches!(
+        ev.kind,
+        MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+    );
+    let k = match (&t.press, held) {
+        (Some(p), true) => p.key.clone(),
+        _ => t.by_hit(&under?.id)?.clone(),
+    };
+    Some(RootMsg::Term(Msg::Mouse(k, *ev, now)))
+}
+
+/// A paste while a terminal has the keyboard.
+pub fn paste(app: &App, s: String) -> Option<RootMsg> {
+    app.term.focus.as_ref()?;
+    Some(RootMsg::Term(Msg::Paste(s)))
+}
+
+/// The cell highlights of a view: the selection and the find matches on its rows.
+fn marks(v: &View) -> Rc<[pane::Mark]> {
+    let g = &v.frame.grid;
+    let first = v.frame.first_line();
+    let mut out = Vec::new();
+    if let Some(s) = &v.sel {
+        for (i, _) in g.rows.iter().enumerate() {
+            if let Some((c0, c1)) = s.span(first + i, g.cols) {
+                out.push(pane::Mark {
+                    row: i as u16,
+                    c0,
+                    c1,
+                    kind: pane::MarkKind::Selection,
+                });
+            }
+        }
+    }
+    if let Some(f) = v.find.as_ref().filter(|f| !f.query.is_empty()) {
+        let cur = f.current() == Some(v.frame.back);
+        for (i, r) in g.rows.iter().enumerate() {
+            for (c0, c1) in find::matches_in_row(r, &f.query) {
+                let kind = if cur && i == 0 {
+                    pane::MarkKind::Current
+                } else {
+                    pane::MarkKind::Match
+                };
+                out.push(pane::Mark {
+                    row: i as u16,
+                    c0,
+                    c1,
+                    kind,
+                });
+            }
+        }
+    }
+    out.into()
+}
+
+/// The pane of terminal `k` (a leaf that grows), or `None` when it is not watched.
+pub fn view(app: &App, k: &TermKey) -> Option<Node<RootMsg>> {
+    let t = &app.term;
+    let v = t.views.get(k)?;
+    let live = t.live(k);
+    let modes = v.frame.modes;
+    let (key, prefix, editing) = (
+        k.clone(),
+        t.prefix,
+        v.find.as_ref().is_some_and(|f| f.editing),
+    );
+    let on_key = Rc::new(move |ev: &KeyEvent| {
+        if live && !editing {
+            // Chords Neil keeps fall through to the app's keys.
+            if input::route(&mut prefix.clone(), ev, modes) == input::Route::Neil {
+                return None;
+            }
+        }
+        Some(RootMsg::Term(Msg::Key(key.clone(), *ev)))
+    });
+    let leaf = pane::TermPane {
+        id: v.hit.to_string().into(),
+        frame: v.frame.clone(),
+        state: v.pane.clone(),
+        live_focus: live,
+        marks: marks(v),
+        on_key,
+    };
+    // The PTY follows the pane while it has the keyboard (an act of the person, I14).
+    let resize = (live || t.full.as_ref() == Some(k))
+        .then(|| t.feed.clone())
+        .flatten()
+        .map(|f| (f, k.clone(), v.sized.clone()));
+    Some(Node::leaf("grow", Sized { leaf, resize }).id(&v.hit))
+}
+
+/// The grid size last asked of a PTY.
+type SizeCell = Rc<Cell<Option<(u16, u16)>>>;
+
+/// The pane leaf, plus the PTY size request after it painted.
+struct Sized {
+    leaf: pane::TermPane<RootMsg>,
+    resize: Option<(Feed, TermKey, SizeCell)>,
+}
+
+impl crate::ui::Widget<RootMsg> for Sized {
+    fn render(&self, area: Rect, buf: &mut ratatui::buffer::Buffer, cx: &crate::ui::RenderCx<'_>) {
+        self.leaf.render(area, buf, cx);
+        if let Some((f, k, sized)) = &self.resize {
+            let s = (area.height, area.width);
+            if area.height > 0 && area.width > 0 && sized.get() != Some(s) {
+                sized.set(Some(s));
+                f.send(Cmd::Size(k.clone(), s.0, s.1));
+            }
+        }
+    }
+    fn focusable(&self) -> bool {
+        true
+    }
+    fn on_key(&self, key: &KeyEvent) -> Option<RootMsg> {
+        crate::ui::Widget::on_key(&self.leaf, key)
+    }
 }
