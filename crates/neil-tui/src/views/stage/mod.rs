@@ -30,9 +30,11 @@ pub enum Msg {
     ToggleFacts,
     /// Run / config change / Neil item panes (3.4).
     Other(other::Msg),
+    /// 3.3: the watch pane and its reply field.
+    Watched(watched::Msg),
 }
 
-pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
+pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     match m {
         Msg::Select(i) => {
             app.selected = i.min(app.fleet.rows.len().saturating_sub(1));
@@ -50,7 +52,8 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
         Msg::ScrollGroups(d) => app.groups.scroll(d),
         Msg::ToggleLeft => app.left_open = !app.left_open,
         Msg::ToggleFacts => app.facts_open = !app.facts_open,
-        Msg::Other(m) => other::update(app, m, _fx),
+        Msg::Other(m) => other::update(app, m, fx),
+        Msg::Watched(m) => watched::update(app, m, fx),
     }
 }
 
@@ -64,6 +67,15 @@ fn mark(l: Light) -> (&'static str, Role) {
 }
 
 pub fn view(app: &App) -> Node<RootMsg> {
+    if let Some(lens) = crate::views::lens::view(app) {
+        return lens;
+    }
+    if let Some(pane) = pr::view(app) {
+        return pane;
+    }
+    if let Some(w) = watched::view(app) {
+        return w;
+    }
     let fleet = app.fleet.clone();
     let row = Rc::new(
         move |i: usize, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool| {

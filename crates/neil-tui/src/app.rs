@@ -8,10 +8,11 @@ use crate::rt::wake::Waker;
 use crate::rt::{Fx, MouseAct, MouseIn, Program, RtMsg};
 use crate::ui::Node;
 use crate::ui::vlist::ListState;
-use crate::views::{self, layers::Layer, lens::Which};
+use crate::views::{self, layers::Layer};
 use neil_board::{Board, BoardFilter};
 use neil_core::Light;
 use neil_ui::handle::AppHandle;
+use neil_ui::stage::LensId;
 use neil_ui::stage::fit::{Fit, fit_cols};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::rc::Rc;
@@ -107,8 +108,8 @@ impl Fleet {
 /// Work off the loop thread: board reads and the bus watch, on the app's runtime.
 #[derive(Clone)]
 pub struct Jobs {
-    h: Arc<AppHandle>,
-    wake: Waker<Msg>,
+    pub(crate) h: Arc<AppHandle>,
+    pub(crate) wake: Waker<Msg>,
 }
 
 impl Jobs {
@@ -125,10 +126,12 @@ impl Jobs {
 
     /// Reads the board on a blocking thread and sends it to the loop.
     pub fn read_board(&self) {
-        self.spawn_blocking(|h| {
+        let (h, w) = (self.h.clone(), self.wake.clone());
+        self.h.rt.spawn_blocking(move || {
             let views = (h.views)();
             let b = (h.build)(&views, BoardFilter::default());
-            Msg::Rt(RtMsg::Board(Arc::new(b)))
+            w.send(Msg::Lens(views::lens::Msg::Views(Arc::new(views))));
+            w.send(Msg::Rt(RtMsg::Board(Arc::new(b))));
         });
     }
 
@@ -172,10 +175,14 @@ pub struct App {
     /// State of the hub lenses (phase 3b); each lens owns its part.
     pub lenses: views::lens::Lenses,
     pub jobs: Option<Jobs>,
+    /// The reducer behind the lenses (3.1).
+    pub host: views::lens::host::Host,
     /// The Settings lens (4.5).
     pub settings: views::lens::settings::State,
     /// The dialogs (4.6, 4.7).
     pub dialogs: views::dialogs::State,
+    /// The watch pane (3.3).
+    pub watched: views::stage::watched::State,
     sized: bool,
 }
 
@@ -186,6 +193,7 @@ impl App {
         jobs.watch();
         let mut a = Self::with_fleet(Fleet::default());
         a.loaded = false;
+        a.host = views::lens::host::Host::new(jobs.h.cfg.clone());
         a.jobs = Some(jobs);
         a
     }
@@ -207,8 +215,10 @@ impl App {
             loaded: true,
             lenses: Default::default(),
             jobs: None,
+            host: Default::default(),
             settings: Default::default(),
             dialogs: Default::default(),
+            watched: Default::default(),
             sized: false,
         }
     }
@@ -218,6 +228,7 @@ impl App {
             RtMsg::Quit => fx.quit = true,
             RtMsg::Board(b) => {
                 self.fleet = Arc::new(Fleet::from_board(&b));
+                self.host.feed_now(&b);
                 self.loaded = true;
                 self.selected = self.selected.min(self.fleet.rows.len().saturating_sub(1));
             }
@@ -225,7 +236,7 @@ impl App {
                 if self.layers.pop().is_none() {
                     if self.left_open || self.facts_open {
                         (self.left_open, self.facts_open) = (false, false);
-                    } else if self.lenses.open.is_some() {
+                    } else if views::lens::open_hub(self).is_some() {
                         views::lens::close(self, fx);
                     }
                 }
@@ -238,6 +249,7 @@ impl App {
             RtMsg::Resized(c, r) => {
                 (self.cols, self.rows) = (c, r);
                 self.fit = fit_cols(c);
+                self.host.resize(c, r);
                 if !self.sized {
                     self.sized = true;
                     fx.focus = Some(views::stage::ID.into());
@@ -257,10 +269,11 @@ impl Program for App {
 
     fn update(&mut self, msg: Msg, fx: &mut Fx) {
         views::update(self, msg, fx);
+        views::lens::sync(self, fx);
         // `Enter` on a notice asks for its session; the shell takes the request. The Stage
         // focus (S1) will show that session; until then the lens closes.
         // TODO(S1): `Msg::Stage(Select)` of the session (`FleetRow` has no id to match yet).
-        if self.lenses.notices.goto.take().is_some() {
+        if self.lenses.notices.goto.take().is_some() && views::lens::open_hub(self).is_some() {
             views::lens::close(self, fx);
         }
     }
@@ -274,11 +287,22 @@ impl Program for App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let rt = |m| Some(Msg::Rt(m));
-        if let (Some(Which::Workflows), true) = (self.lenses.open, self.layers.is_empty())
+        if self.layers.is_empty()
+            && let Some(m) = views::stage::watched::key(self, k)
+        {
+            return Some(m);
+        }
+        if self.layers.is_empty()
+            && let Some(m) = views::lens::host::key(self, k)
+        {
+            return Some(Msg::Lens(m));
+        }
+        if let (Some(LensId::Workflows), true) = (self.host.lens(), self.layers.is_empty())
             && let Some(m) = views::lens::workflows::key(k)
         {
             return Some(m);
         }
+        let lens = |l| Some(Msg::Lens(views::lens::Msg::Open(l)));
         match k.code {
             KeyCode::Char('q') if ctrl => rt(RtMsg::Quit),
             KeyCode::Esc if plain(k) => rt(RtMsg::CloseLayer),
@@ -287,17 +311,30 @@ impl Program for App {
             KeyCode::Char(',') if plain(k) => rt(RtMsg::OpenLayer(Layer::Menu)),
             KeyCode::Char('?') if !ctrl && !alt => rt(RtMsg::OpenLayer(Layer::Help)),
             KeyCode::Char('b') if alt => Some(Msg::Stage(views::stage::Msg::ToggleFacts)),
+            KeyCode::Char('s') if alt && self.layers.is_empty() => lens(LensId::Sessions),
+            KeyCode::Char('g') if alt && self.layers.is_empty() => lens(LensId::Queue),
+            KeyCode::Char('r') if alt && self.layers.is_empty() => lens(LensId::PullRequests),
             KeyCode::Char('0') if plain(k) => Some(Msg::Stage(views::stage::Msg::ToggleLeft)),
             _ => None,
         }
     }
 
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
+        if self.layers.is_empty()
+            && let Some(m) = views::stage::watched::mouse(self, ev)
+        {
+            return Some(m);
+        }
+        if self.layers.is_empty()
+            && let Some(m) = views::lens::host::mouse(self, ev)
+        {
+            return Some(Msg::Lens(m));
+        }
         let t = ev.target.as_ref()?;
         if !self.layers.is_empty() && !t.id.starts_with("layer.") {
             return None;
         }
-        if let Some(m) = self.lenses.open.and_then(|w| views::lens::mouse(w, ev)) {
+        if let Some(m) = views::lens::open_hub(self).and_then(|w| views::lens::mouse(w, ev)) {
             return Some(m);
         }
         match (t.id.as_ref(), &ev.act, t.item) {
@@ -315,6 +352,10 @@ impl Program for App {
             )),
             _ => None,
         }
+    }
+
+    fn paste(&self, s: String) -> Option<Msg> {
+        views::stage::watched::paste(self, s)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Option<Msg> {

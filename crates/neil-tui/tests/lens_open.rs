@@ -5,9 +5,10 @@ use neil_tui::Msg;
 use neil_tui::app::{App, Fleet};
 use neil_tui::rt::test::TestLoop;
 use neil_tui::views::lens::artifacts::{self, Io, Job};
-use neil_tui::views::lens::{self, Which, feed, workflows};
+use neil_tui::views::lens::{self, feed, workflows};
 use neil_ui::artifacts::{Artifact, Loaded};
 use neil_ui::registry::ViewId;
+use neil_ui::stage::LensId;
 use neil_ui::views::feed::Event;
 use neil_ui::views::workflows::{Data, Workflow};
 use std::sync::{Arc, Mutex};
@@ -24,7 +25,7 @@ fn app() -> (App, Jobs) {
     (a, jobs)
 }
 
-fn open(t: &mut TestLoop<App>, w: Which) {
+fn open(t: &mut TestLoop<App>, w: LensId) {
     t.msg(Msg::Lens(lens::Msg::Open(w)));
 }
 
@@ -32,7 +33,7 @@ fn open(t: &mut TestLoop<App>, w: Which) {
 fn without_a_spawner_the_lens_says_unavailable() {
     let mut t = TestLoop::new(App::with_fleet(Fleet::demo(3)), 100, 30);
     assert!(t.render().contains("demo session 00000"));
-    open(&mut t, Which::Artifacts);
+    open(&mut t, LensId::Artifacts);
     let s = t.render();
     assert!(s.contains("Unavailable"), "{s}");
     assert!(
@@ -41,14 +42,14 @@ fn without_a_spawner_the_lens_says_unavailable() {
     );
     t.press("esc");
     assert!(t.render().contains("demo session 00000"));
-    assert_eq!(t.core.app.lenses.open, None);
+    assert_eq!(t.core.app.host.lens(), None);
 }
 
 #[test]
 fn artifacts_open_load_and_esc_closes() {
     let (a, jobs) = app();
     let mut t = TestLoop::new(a, 100, 30);
-    open(&mut t, Which::Artifacts);
+    open(&mut t, LensId::Artifacts);
     assert!(matches!(jobs.lock().unwrap()[..], [Job::Artifacts]));
     assert!(t.render().contains("Reading"));
     let art = |i: usize| Artifact {
@@ -97,7 +98,7 @@ fn feed_data() -> feed::Data {
 fn feed_loads_reloads_and_writes_through_jobs() {
     let (a, jobs) = app();
     let mut t = TestLoop::new(a, 120, 30);
-    open(&mut t, Which::Feed);
+    open(&mut t, LensId::Feed);
     assert!(matches!(jobs.lock().unwrap()[..], [Job::Hub(ViewId::Feed)]));
     t.msg(Msg::Lens(lens::Msg::Feed(feed::Msg::Loaded(Arc::new(
         feed_data(),
@@ -114,14 +115,14 @@ fn feed_loads_reloads_and_writes_through_jobs() {
     drop(j);
     assert!(!t.core.app.lenses.feed.0.reload);
     t.press("esc");
-    assert_eq!(t.core.app.lenses.open, None);
+    assert_eq!(t.core.app.host.lens(), None);
 }
 
 #[test]
 fn workflows_open_load_and_leave() {
     let (a, jobs) = app();
     let mut t = TestLoop::new(a, 120, 30);
-    open(&mut t, Which::Workflows);
+    open(&mut t, LensId::Workflows);
     assert!(matches!(jobs.lock().unwrap()[..], [Job::Workflows]));
     assert!(t.render().contains("Reading the workflows"));
     let d = Data {
@@ -139,5 +140,5 @@ fn workflows_open_load_and_leave() {
     t.press("r");
     assert!(matches!(jobs.lock().unwrap()[1], Job::Workflows));
     t.press("esc");
-    assert_eq!(t.core.app.lenses.open, None);
+    assert_eq!(t.core.app.host.lens(), None);
 }

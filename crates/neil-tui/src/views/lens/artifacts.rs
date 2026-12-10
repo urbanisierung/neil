@@ -151,7 +151,7 @@ pub fn run(h: &AppHandle, art: Option<&ArtifactsFn>, job: Job) -> Root {
                     days: s.days,
                 })
                 .collect();
-            l(LensMsg::Allow(allow::Msg::Loaded {
+            l(LensMsg::AllowRules(allow::Msg::Loaded {
                 suggestions: sug,
                 active: h.cfg.allow_rules.rule.clone(),
             }))
@@ -162,7 +162,7 @@ pub fn run(h: &AppHandle, art: Option<&ArtifactsFn>, job: Job) -> Root {
                 Some(p) => neil_core::config::allow::edit_file(&p, &rule, accept),
                 None => Err("Neil has no user config file to write".into()),
             };
-            l(LensMsg::Allow(allow::Msg::Done {
+            l(LensMsg::AllowRules(allow::Msg::Done {
                 rule,
                 accept,
                 result,

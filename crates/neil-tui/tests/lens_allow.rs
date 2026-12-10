@@ -45,7 +45,7 @@ fn rule(cmd: &str, dir: &str) -> AllowRule {
 }
 
 fn load() -> Msg {
-    Msg::Lens(L::Allow(lens::Msg::Loaded {
+    Msg::Lens(L::AllowRules(lens::Msg::Loaded {
         suggestions: vec![
             Suggestion {
                 rule: rule("git status", "acme-api"),
@@ -70,7 +70,7 @@ fn tl(c: u16, r: u16) -> (TestLoop<P>, Arc<Mutex<Vec<Job>>>) {
     let j = jobs.clone();
     a.lenses.allow.io = Io(Some(Arc::new(move |x| j.lock().unwrap().push(x))));
     let mut t = TestLoop::new(P(a), c, r);
-    t.msg(Msg::Lens(L::Allow(lens::Msg::Opened)));
+    t.msg(Msg::Lens(L::AllowRules(lens::Msg::Opened)));
     t.msg(load());
     (t, jobs)
 }
@@ -115,7 +115,7 @@ fn accept_goes_through_a_confirm_and_a_job() {
     assert!(t.core.app.0.lenses.allow.writing);
     t.press("shift+a"); // one write at a time
     assert!(t.core.app.0.lenses.allow.confirm.is_none());
-    t.msg(Msg::Lens(L::Allow(lens::Msg::Done {
+    t.msg(Msg::Lens(L::AllowRules(lens::Msg::Done {
         rule: rule("git status", "acme-api"),
         accept: true,
         result: Ok(()),
@@ -132,7 +132,7 @@ fn revoke_and_errors() {
     assert!(
         matches!(jobs.lock().unwrap().last(), Some(Job::AllowSet { accept: false, rule }) if rule.command == "ls")
     );
-    t.msg(Msg::Lens(L::Allow(lens::Msg::Done {
+    t.msg(Msg::Lens(L::AllowRules(lens::Msg::Done {
         rule: rule("ls", "acme-web"),
         accept: false,
         result: Err("no config file".into()),
@@ -144,7 +144,7 @@ fn revoke_and_errors() {
 #[test]
 fn unavailable_without_a_spawner_and_click() {
     let mut u = TestLoop::new(P(App::with_fleet(Fleet::demo(1))), 80, 24);
-    u.msg(Msg::Lens(L::Allow(lens::Msg::Opened)));
+    u.msg(Msg::Lens(L::AllowRules(lens::Msg::Opened)));
     u.msg(load());
     u.press("shift+a").press("y");
     assert!(u.render().contains("Unavailable"));

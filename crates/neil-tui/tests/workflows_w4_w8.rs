@@ -7,8 +7,9 @@ use neil_tui::Msg;
 use neil_tui::app::{App, Fleet};
 use neil_tui::rt::test::TestLoop;
 use neil_tui::views::lens::artifacts::{self, Io, Job};
-use neil_tui::views::lens::{self, Which, feed, notices};
+use neil_tui::views::lens::{self, feed, notices};
 use neil_ui::artifacts::{Artifact, Loaded};
+use neil_ui::stage::LensId;
 use neil_ui::views::feed::Event;
 use std::sync::{Arc, Mutex};
 
@@ -21,7 +22,7 @@ fn start() -> (TestLoop<App>, Arc<Mutex<Vec<Job>>>) {
     (TestLoop::new(a, 120, 30), jobs)
 }
 
-fn open(t: &mut TestLoop<App>, w: Which) {
+fn open(t: &mut TestLoop<App>, w: LensId) {
     t.msg(Msg::Lens(lens::Msg::Open(w)));
 }
 
@@ -49,7 +50,7 @@ fn events() -> feed::Data {
 #[test]
 fn w7_open_the_pull_request_of_a_feed_event() {
     let (mut t, jobs) = start();
-    open(&mut t, Which::Feed);
+    open(&mut t, LensId::Feed);
     t.msg(Msg::Lens(lens::Msg::Feed(feed::Msg::Loaded(Arc::new(
         events(),
     )))));
@@ -65,7 +66,7 @@ fn w7_open_the_pull_request_of_a_feed_event() {
 #[test]
 fn w8_find_in_the_feed_by_typing_after_slash() {
     let (mut t, _) = start();
-    open(&mut t, Which::Feed);
+    open(&mut t, LensId::Feed);
     t.msg(Msg::Lens(lens::Msg::Feed(feed::Msg::Loaded(Arc::new(
         events(),
     )))));
@@ -86,7 +87,7 @@ fn w8_find_in_the_feed_by_typing_after_slash() {
 #[test]
 fn w8_find_in_artifacts_and_notices() {
     let (mut t, _) = start();
-    open(&mut t, Which::Artifacts);
+    open(&mut t, LensId::Artifacts);
     let art = |i: usize| Artifact {
         id: format!("demo{i}"),
         url: format!("https://claude.ai/public/artifacts/demo{i}"),
@@ -107,7 +108,7 @@ fn w8_find_in_artifacts_and_notices() {
     assert!(s.contains("1 of 5") && s.contains("Demo artifact 3"), "{s}");
     t.press("esc").press("esc");
     // the Stage is back; the notices lens finds by reason
-    open(&mut t, Which::Notices);
+    open(&mut t, LensId::Notices);
     let items = (0..6)
         .map(|i| notices::Item {
             session: format!("sess{i:04}-demo"),
@@ -124,5 +125,5 @@ fn w8_find_in_artifacts_and_notices() {
     t.press("esc").press("j");
     t.press("enter");
     // Enter asked for the session: the lens is left
-    assert_eq!(t.core.app.lenses.open, None);
+    assert_eq!(t.core.app.host.lens(), None);
 }

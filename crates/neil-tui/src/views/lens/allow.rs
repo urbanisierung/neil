@@ -231,7 +231,7 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
 }
 
 fn w(m: Msg) -> Root {
-    Root::Lens(super::Msg::Allow(m))
+    Root::Lens(super::Msg::AllowRules(m))
 }
 
 pub fn mouse(ev: &MouseIn) -> Option<Root> {
