@@ -36,7 +36,7 @@ Hooks whose code is still GUI-only (`setup`, `integrations`, `feedback`, `cloud_
 
 `perf.yml` job `tui-probe` (`scripts/tui-probe.sh`, PTY), `bench.yml` (`neil-tui` bench
 `frame`), the 20 MiB size gate (`scripts/size-gate.sh`). Numbers and budgets:
-[`docs/PERFORMANCE.md`](../../PERFORMANCE.md#terminal-ui-budgets-tui-plan-012--013). Key latency is
+[`docs/PERFORMANCE.md`](../../PERFORMANCE.md#terminal-ui-budgets). Key latency is
 gated inside the binary (`NEIL_TUI_STATS`): the PTY path alone has a 1.8 ms p99 floor.
 
 ## Shared files touched outside the TUI

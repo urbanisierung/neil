@@ -243,4 +243,4 @@ opt-level 3 (hot path, as `neil-vt`); binary cost of that: +52 KB.
 | `tui/key_to_bytes_10k` (ratatui diff + crossterm encoding) | 436 us | 1.5 ms |
 | `tui/view_build` (2000 sessions) | 0.76 us | 0.2 ms |
 
-The PTY numbers (`scripts/tui-probe.sh`) are in [PERFORMANCE.md](PERFORMANCE.md#terminal-ui-budgets-tui-plan-012--013).
+The PTY numbers (`scripts/tui-probe.sh`) are in [PERFORMANCE.md](PERFORMANCE.md#terminal-ui-budgets).
