@@ -56,7 +56,63 @@ pub fn painted() {
             let us = neil_core::activity::probe_ns().saturating_sub(f) / 1000;
             let n = LAT_N.fetch_add(1, Relaxed);
             LAT_US[n as usize % RING].store(us.min(u64::from(u32::MAX)) as u32, Relaxed);
+            // The same output, on to the present (`presented`); an older one stays.
+            if PRESENT_FEED
+                .compare_exchange(0, f, Relaxed, Relaxed)
+                .is_err()
+            {
+                PRESENT_FEED.fetch_min(f, Relaxed);
+            }
         }
+    }
+}
+
+/// The latency stamp `painted` closed at the scene encode, kept until the present returned.
+static PRESENT_FEED: AtomicU64 = AtomicU64::new(0);
+
+/// A ring of samples (µs) with a running count, read by the probe thread only.
+struct Ring {
+    n: AtomicU64,
+    v: [AtomicU32; RING],
+}
+
+impl Ring {
+    const fn new() -> Self {
+        Self {
+            n: AtomicU64::new(0),
+            v: [const { AtomicU32::new(0) }; RING],
+        }
+    }
+
+    fn push(&self, us: u64) {
+        let n = self.n.fetch_add(1, Relaxed);
+        self.v[n as usize % RING].store(us.min(u64::from(u32::MAX)) as u32, Relaxed);
+    }
+
+    /// Samples from count `since` to `now` (the last [`RING`] at most): count, p50, p95.
+    fn summary(&self, since: u64, now: u64) -> (u64, u32, u32) {
+        let mut v: Vec<u32> = (since.max(now.saturating_sub(RING as u64))..now)
+            .map(|i| self.v[i as usize % RING].load(Relaxed))
+            .collect();
+        v.sort_unstable();
+        (now - since, pct(&v, 50), pct(&v, 95))
+    }
+}
+
+/// Window paints, shell redraw start -> present returned (style, layout, paint, GPU
+/// submit, present), and terminal output -> present returned; in µs (native plan P0.1,
+/// P0.2). The stage probe's `p50_us` times the `App` body only.
+static PAINT: Ring = Ring::new();
+static LAT_PRESENT: Ring = Ring::new();
+
+/// The shell presented a frame whose redraw started at `start` (vendor/blitz-shell
+/// `ON_PAINT`, set by [`start_probe`] only). On the UI thread: a clock read, two ring stores.
+#[cfg(feature = "gui")]
+fn presented(start: Instant) {
+    PAINT.push(start.elapsed().as_micros() as u64);
+    let f = PRESENT_FEED.swap(0, Relaxed);
+    if f != 0 {
+        LAT_PRESENT.push(neil_core::activity::probe_ns().saturating_sub(f) / 1000);
     }
 }
 
@@ -141,19 +197,25 @@ fn frame_summary(since: u64, now: u64) -> (u64, u32, u32, u32) {
 }
 
 /// Starts the probe: from now frames are timed, and a thread prints once a second
-/// `neil-perf probe resizes=<total PTY resizes> frames=<n> p50_us=<> p95_us=<> max_us=<> term=<n>`
-/// for the frames of that second. Nothing runs on the UI thread besides the ring store.
+/// `neil-perf probe resizes=<total PTY resizes> frames=<n> p50_us=<> p95_us=<> max_us=<> term=<n>
+/// paints=<n> lat_p50_us=<> lat_p95_us=<> c=<a/b/c/d/e/f> set_us=<> win_paints=<n>
+/// paint_p50_us=<> paint_p95_us=<> lat_present_p50_us=<> lat_present_p95_us=<>`
+/// for that second: `lat_*` is output -> the terminal's scene encode, `lat_present_*` output
+/// -> present returned, `paint_*` a whole window redraw (shell start -> present returned). Nothing runs on the UI thread besides the ring store.
 pub fn start_probe() {
     if PROBE.swap(true, Relaxed) {
         return;
     }
     neil_core::activity::probe_feeds();
+    #[cfg(feature = "gui")]
+    let _ = blitz_shell::ON_PAINT.set(presented);
     let _ = std::thread::Builder::new()
         .name("neil-probe".into())
         .spawn(|| {
             let mut last = FRAMES.load(Relaxed);
             let mut last_term = TERM_RENDERS.load(Relaxed);
             let (mut last_paint, mut last_lat) = (0, 0);
+            let (mut last_win, mut last_pres) = (0, 0);
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 let now = FRAMES.load(Relaxed);
@@ -167,8 +229,14 @@ pub fn start_probe() {
                 lat.sort_unstable();
                 let c: Vec<String> = COUNTS.iter().map(|c| c.swap(0, Relaxed).to_string()).collect();
                 let (su, sn) = (SET_US.swap(0, Relaxed), SET_N.swap(0, Relaxed));
+                let (w, pr) = (PAINT.n.load(Relaxed), LAT_PRESENT.n.load(Relaxed));
+                let (wn, w50, w95) = PAINT.summary(last_win, w);
+                let (_, l50, l95) = LAT_PRESENT.summary(last_pres, pr);
+                (last_win, last_pres) = (w, pr);
+                // Appended key=value pairs (scripts/stage-probe.sh reads fields by name).
                 eprintln!(
-                    "neil-perf probe resizes={} frames={n} p50_us={p50} p95_us={p95} max_us={max} term={} paints={} lat_p50_us={} lat_p95_us={} c={} set_us={}",
+                    "neil-perf probe resizes={} frames={n} p50_us={p50} p95_us={p95} max_us={max} term={} paints={} lat_p50_us={} lat_p95_us={} c={} set_us={} \
+                     win_paints={wn} paint_p50_us={w50} paint_p95_us={w95} lat_present_p50_us={l50} lat_present_p95_us={l95}",
                     neil_core::activity::pty_resizes(),
                     t - last_term,
                     p - last_paint,
@@ -430,6 +498,24 @@ mod tests {
         }
         assert_eq!(frame_summary(0, 100), (100, 50, 95, 100));
         assert_eq!(frame_summary(0, 0), (0, 0, 0, 0));
+    }
+
+    #[test]
+    fn ring_ranks_and_wraps() {
+        let r = Ring::new();
+        for i in 1..=100 {
+            r.push(i);
+        }
+        assert_eq!(r.summary(0, 100), (100, 50, 95));
+        assert_eq!(r.summary(100, 100), (0, 0, 0));
+        // Past the ring: the last RING samples are ranked, the count is whole.
+        for _ in 0..RING {
+            r.push(7);
+        }
+        let n = r.n.load(Relaxed);
+        assert_eq!(r.summary(0, n), (n, 7, 7));
+        r.push(u64::MAX);
+        assert_eq!(r.summary(n, n + 1), (1, u32::MAX, u32::MAX));
     }
 
     #[test]
