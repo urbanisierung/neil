@@ -418,6 +418,9 @@ pub struct PaneInput {
     /// The pane is locked (T5): the keys typed since the stray key, that key first.
     pub locked: Option<Vec<KeyChord>>,
     pub confirm: Option<Confirm>,
+    /// The session a session confirm was opened for. In a lens the selected row can change
+    /// or vanish before `Ctrl+Enter`; the confirm acts on this one.
+    pub confirm_for: Option<SessionId>,
     /// What the card says in the place of its status line after an `Enter` that sent
     /// nothing (§17 rows 11 and 13).
     pub note: Option<CardNote>,

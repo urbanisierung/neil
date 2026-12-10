@@ -9,7 +9,7 @@
 //! `ViewId::Diary` on `HubCtx::changed`. The view already shows them marked `?` and `y` / `n`
 //! decide them ([`apply`]); nothing else needs to change.
 use super::HubCtx;
-use crate::ledger_cmd::{collect, local_offset, now_unix};
+use crate::ledger_cmd::{collect_scoped, local_offset, now_unix};
 use neil_core::diary::{self, Data, Entry, Learning, Topic};
 use neil_core::ledger::parse::day_string;
 use neil_runner::Redactor;
@@ -114,7 +114,7 @@ pub(crate) fn build(
         .into_iter()
         .map(|s| (s.session_id.clone(), s))
         .collect();
-    let led = collect(db, cfg, offset, now);
+    let led = collect_scoped(db, cfg, offset, now, Some(&*scope));
     let rep = report(
         &led,
         &("0000-00-00".into(), "9999-99-99".into()),

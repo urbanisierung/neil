@@ -1,7 +1,9 @@
 //! Ledger view: data and background task. The ingestion itself lives in `ledger_cmd.rs`
 //! (it also serves `neil ledger`, which must work without the GUI).
 use super::HubCtx;
-use crate::ledger_cmd::{Scope, budget_check, collect, home, ingest_pass, local_offset, now_unix};
+use crate::ledger_cmd::{
+    Scope, budget_check, collect_scoped, home, ingest_pass, local_offset, now_unix,
+};
 use crate::limits_cmd;
 use neil_ui::chart::ChartSource;
 use neil_ui::registry::ViewId;
@@ -131,7 +133,8 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
 /// The view's data now. Called on a blocking thread.
 pub fn load(ctx: &HubCtx) -> Data {
     let (offset, now) = (local_offset(), now_unix());
-    let mut d = collect(&ctx.db, &ctx.cfg, offset, now);
+    let scope = (ctx.scope)();
+    let mut d = collect_scoped(&ctx.db, &ctx.cfg, offset, now, Some(&*scope));
     d.limits = limits_cmd::view(&ctx.db, &ctx.cfg, now, offset);
     d.charts = super::charts::Budget {
         ctx,

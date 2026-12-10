@@ -981,9 +981,11 @@ impl Wire {
         // Cloud sessions found on claude.ai have no working directory: read their
         // repository's checkout from the resolver's cache (never scanning here: the scan
         // runs on its own thread, once per config load). One read per repository.
+        type Found = (Option<String>, Option<neil_core::checkout::ClonePlan>);
+        let reader = self.orchestrator.checkout_reader();
         let mut by_repo: std::collections::HashMap<
-            (String, String),
-            (Option<String>, Option<neil_core::checkout::ClonePlan>),
+            String,
+            std::collections::HashMap<String, Found>,
         > = Default::default();
         for v in out.iter_mut() {
             v.facts.blocked_children = blocked.get(&v.facts.id).copied().unwrap_or(0);
@@ -993,19 +995,20 @@ impl Wire {
             if v.location != neil_core::Location::Cloud || v.work_dir.is_some() || v.archived {
                 continue;
             }
-            let (checkout, plan) = by_repo
-                .entry((v.profile.clone(), repo.to_string()))
-                .or_insert_with(|| {
-                    let c = self.orchestrator.session_checkout(&v.profile, repo);
-                    let plan = match c {
-                        Some(_) => None,
-                        None => self.orchestrator.clone_plan(&v.profile, repo),
-                    };
-                    (c.map(|p| p.to_string_lossy().into_owned()), plan)
-                })
-                .clone();
-            v.checkout = checkout;
-            v.clone_plan = plan;
+            // Keys are cloned only when a repository is first seen.
+            if !by_repo
+                .get(&v.profile)
+                .is_some_and(|m| m.contains_key(repo))
+            {
+                let (c, plan) = reader.view(&v.profile, repo);
+                by_repo.entry(v.profile.clone()).or_default().insert(
+                    repo.to_string(),
+                    (c.map(|p| p.to_string_lossy().into_owned()), plan),
+                );
+            }
+            let (checkout, plan) = &by_repo[&v.profile][repo];
+            v.checkout = checkout.clone();
+            v.clone_plan = plan.clone();
         }
         out
     }

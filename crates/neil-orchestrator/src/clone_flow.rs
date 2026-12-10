@@ -53,20 +53,59 @@ impl CheckoutCtx {
     /// The checkout of a session row: its stored working directory when it is a checkout,
     /// else the resolved one. Blocks (the first scan): never on an async thread.
     pub(crate) fn row(&self, row: &neil_storage::SessionRow) -> Option<PathBuf> {
-        let stored = row
-            .work_dir
-            .as_deref()
-            .map(std::path::Path::new)
-            .filter(|p| crate::checkouts::is_checkout(p));
-        if let Some(p) = stored {
-            return Some(p.to_path_buf());
+        // The stored folder only counts when it is still inside the profile's work folders
+        // (what `resolve_local_dir` checks for every other use of it).
+        let h = home();
+        let roots = crate::checkouts::roots_of(&self.cfg, &row.profile, h.as_deref());
+        let stored = row.work_dir.as_deref().and_then(|d| {
+            neil_core::local::resolve_local_dir(std::path::Path::new(d), &roots, h.as_deref()).ok()
+        });
+        if let Some(p) = stored.filter(|p| crate::checkouts::is_checkout(p)) {
+            return Some(p);
         }
         let repo = row.repo.as_deref().filter(|r| !r.is_empty())?;
         self.lookup(&row.profile, repo, true)
     }
 }
 
+/// Checkout and clone-plan reads for a whole list of views: the config, the scope filter
+/// and `HOME` are read once, not per repository.
+pub struct CheckoutReader {
+    ctx: CheckoutCtx,
+    home: Option<PathBuf>,
+}
+
+impl CheckoutReader {
+    /// `(checkout, clone plan)` of `repo` for `profile`, as [`Orchestrator::session_checkout`]
+    /// and [`Orchestrator::clone_plan`] answer (never blocks; a plan only without a checkout).
+    pub fn view(&self, profile: &str, repo: &str) -> (Option<PathBuf>, Option<ClonePlan>) {
+        let c = &self.ctx;
+        if !c.in_scope(profile, repo) {
+            return (None, None);
+        }
+        match c
+            .resolver
+            .lookup(&c.cfg, profile, repo, self.home.as_deref(), false)
+        {
+            Lookup::Found(p) => (Some(p), None),
+            _ => (
+                None,
+                c.resolver
+                    .clone_plan(&c.cfg, profile, repo, self.home.as_deref(), false),
+            ),
+        }
+    }
+}
+
 impl Orchestrator {
+    /// One [`CheckoutReader`] for a pass over many sessions.
+    pub fn checkout_reader(&self) -> CheckoutReader {
+        CheckoutReader {
+            ctx: self.checkout_ctx(),
+            home: home(),
+        }
+    }
+
     pub(crate) fn checkout_ctx(&self) -> CheckoutCtx {
         CheckoutCtx {
             cfg: self.cfg(),
@@ -177,7 +216,7 @@ impl Orchestrator {
                 &progress,
             )
             .map_err(|e| CloneFail::Git(e, plan.clone()))?;
-            resolver.remember(&r2, PathBuf::from(&plan.target));
+            resolver.remember(&profile, &r2, PathBuf::from(&plan.target));
             Ok((PathBuf::from(&plan.target), Some(plan)))
         })
         .await;

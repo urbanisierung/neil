@@ -708,7 +708,13 @@ fn session_cmd(st: &mut UiState, a: &StageAction, ctx: &ReduceCtx) -> Option<Vec
     ) {
         return None;
     }
-    let id = focused_session(st);
+    // The clone keys act on the session of the object (a lens row too); the others on the
+    // session in focus.
+    let id = if matches!(name, "add_checkout" | "cancel_clone") {
+        super::commit::object_session(st)
+    } else {
+        focused_session(st)
+    };
     Some(match (name, id) {
         // A Slack thread can start from nothing: the form is empty then.
         ("slack_thread", id) => {

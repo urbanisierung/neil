@@ -87,8 +87,11 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
             }
         }
         Cmd::CancelClone(id) => {
-            o.cancel_clone(&id);
-            return Ok(());
+            return if o.cancel_clone(&id) {
+                Ok(())
+            } else {
+                Err("No clone is running".into())
+            };
         }
         Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
         Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
@@ -897,7 +900,7 @@ fn read_board(
     // Sessions a restart left behind: offered in the palette, and announced once.
     let resumable = h
         .orch
-        .resume_entries()
+        .resume_entries_visible()
         .unwrap_or_default()
         .into_iter()
         .filter(|e| e.resumable)

@@ -50,8 +50,8 @@ enum ScanState {
 struct State {
     cfg: Option<Arc<Config>>,
     scans: HashMap<String, ScanState>,
-    /// Clones made by Neil: `owner/name` (lowercase) → folder. Not config.
-    cloned: HashMap<String, PathBuf>,
+    /// Clones made by Neil: (profile, `owner/name` lowercase) → folder. Not config.
+    cloned: HashMap<(String, String), PathBuf>,
     plans: HashMap<(String, String), Option<ClonePlan>>,
 }
 
@@ -98,6 +98,7 @@ impl CheckoutResolver {
         block: bool,
     ) -> Lookup {
         let key = slug_key(repo);
+        let ckey = (profile.to_string(), key.clone());
         if let Some(p) = cfg
             .repos
             .iter()
@@ -111,7 +112,7 @@ impl CheckoutResolver {
         match self.scan_of(cfg, profile, home, block) {
             Some(scan) => {
                 let st = locked(&self.st);
-                if let Some(p) = st.cloned.get(&key).filter(|p| is_checkout(p)) {
+                if let Some(p) = st.cloned.get(&ckey).filter(|p| is_checkout(p)) {
                     return Lookup::Found(p.clone());
                 }
                 drop(st);
@@ -122,7 +123,7 @@ impl CheckoutResolver {
             }
             None => {
                 let st = locked(&self.st);
-                match st.cloned.get(&key).filter(|p| is_checkout(p)) {
+                match st.cloned.get(&ckey).filter(|p| is_checkout(p)) {
                     Some(p) => Lookup::Found(p.clone()),
                     None => Lookup::Pending,
                 }
@@ -220,14 +221,15 @@ impl CheckoutResolver {
     }
 
     /// Remember a clone Neil made (in memory: not config, not the database).
-    pub fn remember(&self, repo: &str, path: PathBuf) {
+    pub fn remember(&self, profile: &str, repo: &str, path: PathBuf) {
         let mut st = locked(&self.st);
-        st.cloned.insert(slug_key(repo), path);
+        st.cloned
+            .insert((profile.to_string(), slug_key(repo)), path);
         st.plans.clear();
     }
 }
 
-fn roots_of(cfg: &Config, profile: &str, home: Option<&Path>) -> Vec<PathBuf> {
+pub(crate) fn roots_of(cfg: &Config, profile: &str, home: Option<&Path>) -> Vec<PathBuf> {
     match neil_core::config::profile(cfg, profile) {
         Some(p) => neil_core::local::local_roots(&p.work_dirs, home),
         None => neil_core::local::local_roots(&[], home),
@@ -372,13 +374,13 @@ pub fn run_clone(
     timeout: Duration,
     progress: &(dyn Fn(String) + Sync),
 ) -> Result<(), CloneError> {
-    let existed = target.exists();
-    if existed && target_state(target, "", "") == TargetState::Taken {
+    // One clone per target at a time (two sessions of one repository plan the same folder).
+    let Some(_inflight) = InFlight::claim(target) else {
         return Err(CloneError::Failed(format!(
-            "{} exists and is not empty: nothing was cloned",
+            "{} is already being cloned into",
             target.display()
         )));
-    }
+    };
     if let Some(parent) = target.parent()
         && !parent.exists()
     {
@@ -387,6 +389,30 @@ pub fn run_clone(
             parent.display()
         )));
     }
+    // Claim the folder atomically: `create_dir` fails when it exists, so what the cleanup
+    // removes is only ever a folder this call made. An existing EMPTY folder is used as is
+    // (and only emptied again on failure).
+    let existed = match std::fs::create_dir(target) {
+        Ok(()) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            let empty = target.is_dir()
+                && !crate::checkouts::is_checkout(target)
+                && std::fs::read_dir(target).is_ok_and(|mut d| d.next().is_none());
+            if !empty {
+                return Err(CloneError::Failed(format!(
+                    "{} exists and is not empty: nothing was cloned",
+                    target.display()
+                )));
+            }
+            true
+        }
+        Err(e) => {
+            return Err(CloneError::Failed(format!(
+                "{} could not be created: {e}: nothing was cloned",
+                target.display()
+            )));
+        }
+    };
     let mut cmd = std::process::Command::new(git);
     cmd.args(["clone", "--progress", "--", url])
         .arg(target)
@@ -394,6 +420,9 @@ pub fn run_clone(
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
+    // Its own process group: a cancel kills git and its helpers (which hold the pipe).
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     for k in [
         "GH_TOKEN",
         "GITHUB_TOKEN",
@@ -402,17 +431,39 @@ pub fn run_clone(
     ] {
         cmd.env_remove(k);
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| CloneError::Failed(format!("git could not start: {e}")))?;
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            cleanup(target, existed);
+            return Err(CloneError::Failed(format!("git could not start: {e}")));
+        }
+    };
     let stderr = child.stderr.take();
+    let stop = AtomicBool::new(false);
+    let stop = &stop;
     let res = std::thread::scope(|s| {
         let reader = s.spawn(move || {
             use std::io::Read;
             let mut tail = String::new();
             let Some(mut e) = stderr else { return tail };
             let (mut buf, mut line) = ([0u8; 4096], Vec::<u8>::new());
-            while let Ok(n) = e.read(&mut buf) {
+            let mut stopped_at: Option<Instant> = None;
+            loop {
+                // Never block on a pipe a helper may still hold: wait for data in short
+                // slices, and once the clone is over give up on a quiet pipe.
+                if !readable(&e, Duration::from_millis(100)) {
+                    if stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    continue;
+                }
+                if stop.load(Ordering::Relaxed)
+                    && stopped_at.get_or_insert_with(Instant::now).elapsed()
+                        > Duration::from_secs(2)
+                {
+                    break;
+                }
+                let Ok(n) = e.read(&mut buf) else { break };
                 if n == 0 {
                     break;
                 }
@@ -449,17 +500,16 @@ pub fn run_clone(
                 Err(e) => break Err(CloneError::Failed(e.to_string())),
             }
             if cancel.load(Ordering::Relaxed) {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_group(&mut child);
                 break Err(CloneError::Cancelled);
             }
             if t.elapsed() > timeout {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_group(&mut child);
                 break Err(CloneError::TimedOut);
             }
             std::thread::sleep(Duration::from_millis(50));
         };
+        stop.store(true, Ordering::Relaxed);
         let tail = reader.join().unwrap_or_default();
         match outcome {
             Ok(true) => Ok(()),
@@ -471,6 +521,60 @@ pub fn run_clone(
         cleanup(target, existed);
     }
     res
+}
+
+/// Kill git and everything it started (its own process group), and reap it.
+fn kill_group(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = i32::try_from(child.id())
+        && pid > 1
+    {
+        let _ =
+            nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), nix::sys::signal::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Whether `e` has data (or hung up) within `wait`. Non-unix: always (reads then block).
+fn readable(e: &std::process::ChildStderr, wait: Duration) -> bool {
+    #[cfg(unix)]
+    {
+        use nix::poll::{PollFd, PollFlags, PollTimeout};
+        use std::os::fd::AsFd;
+        let mut fds = [PollFd::new(e.as_fd(), PollFlags::POLLIN)];
+        let ms = u16::try_from(wait.as_millis()).unwrap_or(u16::MAX);
+        // A poll error counts as ready: the read then reports it.
+        nix::poll::poll(&mut fds, PollTimeout::from(ms)) != Ok(0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (e, wait);
+        true
+    }
+}
+
+/// A target folder being cloned into, process-wide; released on drop.
+struct InFlight(PathBuf);
+
+static BUSY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+impl InFlight {
+    fn claim(target: &Path) -> Option<Self> {
+        let mut g = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        if g.iter().any(|p| p == target) {
+            return None;
+        }
+        g.push(target.to_path_buf());
+        Some(Self(target.to_path_buf()))
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut g = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|p| p != &self.0);
+    }
 }
 
 /// What git said, the last few lines, with secrets redacted.
@@ -751,11 +855,68 @@ mod tests {
         assert!(is_checkout(&target));
         let cfg = cfg_with(&d.path().join("work"), "");
         let r = CheckoutResolver::new();
-        r.remember("acme/copy", target.clone());
+        r.remember("default", "acme/copy", target.clone());
         // Remembered clones are found without any scan hit (no origin to read here).
         assert_eq!(
             r.lookup(&cfg, "default", "ACME/copy", None, true),
             Lookup::Found(target)
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_kills_helpers_and_never_hangs() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        // A "git" whose helper keeps the stderr pipe open after the top process dies.
+        let fake = d.path().join("fakegit");
+        std::fs::write(&fake, "#!/bin/sh\nsleep 30 &\nsleep 30\n").unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cancel = AtomicBool::new(true);
+        let t = Instant::now();
+        let e = run_clone(
+            fake.to_str().unwrap(),
+            "x",
+            &d.path().join("t"),
+            &cancel,
+            Duration::from_secs(60),
+            &|_| {},
+        );
+        assert_eq!(e, Err(CloneError::Cancelled));
+        assert!(t.elapsed() < Duration::from_secs(10));
+        assert!(!d.path().join("t").exists());
+    }
+
+    #[test]
+    fn same_target_is_claimed_once_and_taken_folders_untouched() {
+        let d = tempfile::tempdir().unwrap();
+        let target = d.path().join("app");
+        let g = InFlight::claim(&target).unwrap();
+        assert!(InFlight::claim(&target).is_none());
+        let e = run_clone(
+            "git",
+            "/nonexistent/x.git",
+            &target,
+            &AtomicBool::new(false),
+            Duration::from_secs(60),
+            &|_| {},
+        );
+        assert!(matches!(e, Err(CloneError::Failed(ref m)) if m.contains("already")));
+        drop(g);
+        assert!(InFlight::claim(&target).is_some());
+    }
+
+    #[test]
+    fn remembered_clones_are_per_profile() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = cfg_with(d.path(), "");
+        let r = CheckoutResolver::new();
+        let co = repo_with_origin(d.path(), "elsewhere", "https://github.com/x/y.git");
+        r.remember("a", "acme/app", co.clone());
+        assert_eq!(
+            r.lookup(&cfg, "a", "acme/app", None, true),
+            Lookup::Found(co)
+        );
+        assert_eq!(r.lookup(&cfg, "b", "acme/app", None, true), Lookup::Missing);
     }
 }

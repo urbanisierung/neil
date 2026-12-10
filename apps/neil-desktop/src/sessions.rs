@@ -27,7 +27,7 @@ fn line(e: &ResumeEntry) -> String {
 pub fn announce(w: &wire::Wire) {
     let n = w
         .orchestrator
-        .resume_entries()
+        .resume_entries_visible()
         .map_or(0, |v| v.iter().filter(|e| e.resumable).count());
     if n > 0 {
         eprintln!(

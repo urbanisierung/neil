@@ -162,6 +162,7 @@ pub(super) fn ask(st: &mut UiState, action: &StageAction, id: &SessionId, ctx: &
         && let Some(p) = st.stage_vm.pane_mut()
     {
         p.input.confirm = Some(c);
+        p.input.confirm_for = Some(id.clone());
     } else if let Some(v) = (ctx.view)(id)
         && blocker(&c, &v) == Some(Blocker::NoCheckout)
     {
@@ -176,6 +177,7 @@ pub(super) fn ask(st: &mut UiState, action: &StageAction, id: &SessionId, ctx: &
         match (flow, st.stage_vm.pane_mut()) {
             (Some(flow), Some(p)) if v.clone_plan.is_some() => {
                 p.input.confirm = Some(Confirm::CloneFirst(flow));
+                p.input.confirm_for = Some(id.clone());
             }
             _ => st.toast = Some(crate::Toast::warn(no_checkout_text(&v))),
         }
@@ -188,6 +190,17 @@ pub(super) fn ask(st: &mut UiState, action: &StageAction, id: &SessionId, ctx: &
 
 /// What a by-name key of a session says when no one session is selected.
 pub(super) const NO_SESSION: &str = "Select one session first: this acts on one session";
+
+/// The session an open session confirm is about: the pane's session, or, in a lens, the
+/// session the confirm was opened for (never the row selected now).
+fn confirm_session(st: &UiState) -> Option<SessionId> {
+    let p = st.stage_vm.pane()?;
+    match &p.object {
+        ObjectRef::Session(id) => Some(id.clone()),
+        ObjectRef::Lens(_) => p.input.confirm_for.clone(),
+        _ => None,
+    }
+}
 
 /// The session a key of an object acts on: the session of the pane, or, in the Sessions
 /// and Queue lenses, the session of the selected row (the object `Enter` would open). `None`
@@ -295,6 +308,7 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         return vec![];
     };
     let (c, object) = (p.input.confirm.take(), p.object.clone());
+    let opened_for = p.input.confirm_for.take();
     // The confirm of a lens is about its rows (§9.3, §9.4).
     if let Some(Confirm::ArchiveRows(ids)) = &c {
         return lens::archive(st, ids, ctx);
@@ -317,7 +331,7 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     // The confirm of a session key in a lens is about the selected row ([`object_session`]).
     let id = match object {
         ObjectRef::Session(id) => Some(id),
-        ObjectRef::Lens(l) => lens::selected_session(st, l),
+        ObjectRef::Lens(_) => opened_for,
         _ => None,
     };
     let (Some(c), Some(id)) = (c, id) else {
@@ -588,7 +602,7 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
     if let Some(text) = super::other_pane::confirm_text(st, c) {
         return Some(text);
     }
-    let id = &object_session(st)?;
+    let id = &confirm_session(st)?;
     let v = (ctx.view)(id);
     let title = (v.as_ref()).map_or_else(String::new, |v| crate::rail::clean_title(&v.title));
     let watched = (v.as_ref()).is_some_and(|v| reach::reach(v, false).watched());

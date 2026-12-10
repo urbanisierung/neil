@@ -1185,8 +1185,8 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         }
     }
 
-    /// Adopted rows (never Neil-started ones): out of every scope -> archived, in another
-    /// profile's scope -> moved, finished and older than the adopt age -> archived. DB only.
+    /// Adopted rows (never Neil-started ones): out of every scope -> left (the view filter hides it),
+    /// in another profile's scope -> moved, finished and older than the adopt age -> archived. DB only.
     fn cleanup(&self, now: i64) {
         let Ok(rows) = self.db.list_sessions(SessionFilter::default()) else {
             return;
@@ -1201,15 +1201,10 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                 continue;
             }
             if let Some(repo) = r.repo.as_deref().filter(|_| !self.scopes.is_empty()) {
-                match self.route_of(repo) {
-                    None => {
-                        let _ = self.db.archive(&r.id, now);
-                        continue;
-                    }
-                    Some(p) if p != r.profile => {
-                        let _ = self.db.set_profile(&r.id, &p);
-                    }
-                    Some(_) => {}
+                // Out of every scope: left as it is (hiding is the view filter's job, never
+                // an archive); in another profile's scope: moved.
+                if let Some(p) = self.route_of(repo).filter(|p| *p != r.profile) {
+                    let _ = self.db.set_profile(&r.id, &p);
                 }
             }
             // `updated_at` moves with every state change; the last commit is the better age
@@ -2832,6 +2827,7 @@ mod tests {
         s.serves = vec!["personal".into()];
         s.poll().await.unwrap();
         assert_eq!(db.get_session(&r.id).unwrap().profile, "work");
-        assert!(db.get_session(&b.id).unwrap().archived_at.is_some());
+        // Out of every scope: kept (hidden by the view filter, never archived).
+        assert!(db.get_session(&b.id).unwrap().archived_at.is_none());
     }
 }
