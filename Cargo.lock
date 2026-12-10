@@ -4548,11 +4548,14 @@ dependencies = [
  "neil-board",
  "neil-core",
  "neil-orchestrator",
+ "neil-rules",
  "neil-runner",
  "neil-ui",
  "neil-vt",
  "proptest",
  "ratatui",
+ "serde_json",
+ "time",
  "tokio",
 ]
 

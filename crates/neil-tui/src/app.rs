@@ -111,8 +111,8 @@ impl Fleet {
 /// Work off the loop thread: board reads and the bus watch, on the app's runtime.
 #[derive(Clone)]
 pub struct Jobs {
-    h: Arc<AppHandle>,
-    wake: Waker<Msg>,
+    pub(crate) h: Arc<AppHandle>,
+    pub(crate) wake: Waker<Msg>,
 }
 
 impl Jobs {
@@ -134,6 +134,7 @@ impl Jobs {
         self.h.rt.spawn_blocking(move || {
             let views = (h.views)();
             let b = (h.build)(&views, BoardFilter::default());
+            w.send(Msg::Lens(views::lens::Msg::Views(Arc::new(views))));
             w.send(Msg::Rt(RtMsg::Board(Arc::new(b))));
         });
     }
@@ -178,6 +179,14 @@ pub struct App {
     pub jobs: Option<Jobs>,
     /// The terminal panes (phase 2).
     pub term: crate::term::Terms,
+    /// The reducer behind the lenses (3.1).
+    pub host: views::lens::host::Host,
+    /// The Settings lens (4.5).
+    pub settings: views::lens::settings::State,
+    /// The dialogs (4.6, 4.7).
+    pub dialogs: views::dialogs::State,
+    /// The watch pane (3.3).
+    pub watched: views::stage::watched::State,
     sized: bool,
 }
 
@@ -195,6 +204,7 @@ impl App {
             },
         ));
         a.loaded = false;
+        a.host = views::lens::host::Host::new(jobs.h.cfg.clone());
         a.jobs = Some(jobs);
         a
     }
@@ -216,6 +226,10 @@ impl App {
             loaded: true,
             jobs: None,
             term: Default::default(),
+            host: Default::default(),
+            settings: Default::default(),
+            dialogs: Default::default(),
+            watched: Default::default(),
             sized: false,
         }
     }
@@ -225,6 +239,7 @@ impl App {
             RtMsg::Quit => fx.quit = true,
             RtMsg::Board(b) => {
                 self.fleet = Arc::new(Fleet::from_board(&b));
+                self.host.feed_now(&b);
                 self.loaded = true;
                 self.selected = self.selected.min(self.fleet.rows.len().saturating_sub(1));
             }
@@ -242,6 +257,7 @@ impl App {
             RtMsg::Resized(c, r) => {
                 (self.cols, self.rows) = (c, r);
                 self.fit = fit_cols(c);
+                self.host.resize(c, r);
                 if !self.sized {
                     self.sized = true;
                     fx.focus = Some(views::stage::ID.into());
@@ -272,6 +288,17 @@ impl Program for App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let rt = |m| Some(Msg::Rt(m));
+        if self.layers.is_empty()
+            && let Some(m) = views::stage::watched::key(self, k)
+        {
+            return Some(m);
+        }
+        if self.layers.is_empty()
+            && let Some(m) = views::lens::host::key(self, k)
+        {
+            return Some(Msg::Lens(m));
+        }
+        let lens = |l| Some(Msg::Lens(views::lens::Msg::Open(l)));
         let session = |m| Some(Msg::Term(crate::term::Msg::Session(m)));
         use crate::views::stage::session::SMsg;
         let pane_open = self.term.sessions.open.is_some() && self.layers.is_empty();
@@ -293,6 +320,15 @@ impl Program for App {
             KeyCode::Char(',') if plain(k) => rt(RtMsg::OpenLayer(Layer::Menu)),
             KeyCode::Char('?') if !ctrl && !alt => rt(RtMsg::OpenLayer(Layer::Help)),
             KeyCode::Char('b') if alt => Some(Msg::Stage(views::stage::Msg::ToggleFacts)),
+            KeyCode::Char('s') if alt && self.layers.is_empty() => {
+                lens(neil_ui::stage::LensId::Sessions)
+            }
+            KeyCode::Char('g') if alt && self.layers.is_empty() => {
+                lens(neil_ui::stage::LensId::Queue)
+            }
+            KeyCode::Char('r') if alt && self.layers.is_empty() => {
+                lens(neil_ui::stage::LensId::PullRequests)
+            }
             KeyCode::Char('0') if plain(k) => Some(Msg::Stage(views::stage::Msg::ToggleLeft)),
             _ => None,
         }
@@ -314,11 +350,17 @@ impl Program for App {
         self.term.focus.is_none()
     }
 
-    fn paste(&self, s: String) -> Option<Msg> {
-        crate::term::paste(self, s)
-    }
-
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
+        if self.layers.is_empty()
+            && let Some(m) = views::stage::watched::mouse(self, ev)
+        {
+            return Some(m);
+        }
+        if self.layers.is_empty()
+            && let Some(m) = views::lens::host::mouse(self, ev)
+        {
+            return Some(Msg::Lens(m));
+        }
         if let Some(m) = crate::views::stage::session::mouse(self, ev) {
             return Some(m);
         }
@@ -341,6 +383,13 @@ impl Program for App {
             )),
             _ => None,
         }
+    }
+
+    fn paste(&self, s: String) -> Option<Msg> {
+        if self.term.focus.is_some() {
+            return crate::term::paste(self, s);
+        }
+        views::stage::watched::paste(self, s)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Option<Msg> {
