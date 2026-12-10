@@ -1,8 +1,10 @@
 //! The Stage (plan E5). Phase 0: the session list of the fleet as a frame for the lanes;
 //! triage (1.2), focus panes (1.4) and the pane kinds replace it.
 
+pub mod drive;
 pub mod other;
 pub mod pr;
+pub mod read;
 pub mod session;
 pub mod triage;
 pub mod watched;
@@ -13,6 +15,7 @@ use crate::ui::{Node, RenderCx, Role, col};
 use crate::{App, Msg as RootMsg};
 use neil_core::Light;
 use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::Rect;
 use std::rc::Rc;
 
@@ -21,6 +24,14 @@ pub const ID: &str = "stage";
 
 #[derive(Clone, Debug)]
 pub enum Msg {
+    /// One event for the stage reducer, at this time of its clock (unix ms).
+    In(drive::In, i64),
+    /// The clock's tick (`stage::next_clock`).
+    Tick(i64),
+    /// A board read, made off the loop.
+    Read(std::sync::Arc<read::Read>),
+    /// The report of a command, at this time.
+    Done(drive::Done, i64),
     Select(usize),
     /// Wheel: rows, positive down. The selection stays.
     Scroll(i32),
@@ -30,8 +41,12 @@ pub enum Msg {
     ToggleFacts,
 }
 
-pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
+pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
+    if drive::update(app, &m, fx) {
+        return;
+    }
     match m {
+        Msg::In(..) | Msg::Tick(_) | Msg::Read(_) | Msg::Done(..) => {}
         Msg::Select(i) => {
             app.selected = i.min(app.fleet.rows.len().saturating_sub(1));
             app.list.follow();
@@ -49,6 +64,48 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
         Msg::ToggleLeft => app.left_open = !app.left_open,
         Msg::ToggleFacts => app.facts_open = !app.facts_open,
     }
+}
+
+/// Every chord counts as bound: the reducer decides what a key does, the chord builder
+/// only names it (as the GUI hands every key-down to `stage::event`).
+struct AllKeys(neil_ui::keymap::ChordFocus);
+
+impl neil_ui::keymap::ChordScope for AllKeys {
+    fn is_bound(&self, _: &neil_ui::KeyChord) -> bool {
+        true
+    }
+    fn focus(&self) -> neil_ui::keymap::ChordFocus {
+        self.0
+    }
+}
+
+/// A key-down as the reducer's event: its chord, the text it types and whether it repeats.
+pub fn key_msg(app: &App, k: &KeyEvent) -> Option<RootMsg> {
+    use neil_ui::keymap::ChordOutcome;
+    use ratatui::crossterm::event::{KeyCode, KeyEventKind, KeyModifiers};
+    let at = app.now_ms();
+    let focus = drive::scope(app, at).focus();
+    let chord = match crate::rt::input::chord_of(k, &AllKeys(focus)) {
+        ChordOutcome::Chord(c) => c,
+        ChordOutcome::Text(t) => t.parse().ok()?,
+        ChordOutcome::Nothing => return None,
+    };
+    let typed = match k.code {
+        KeyCode::Char(c)
+            if !k
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) =>
+        {
+            Some(c.to_string())
+        }
+        _ => None,
+    };
+    let ev = drive::In::Key {
+        chord,
+        typed,
+        repeat: k.kind == KeyEventKind::Repeat,
+    };
+    Some(RootMsg::Stage(Msg::In(ev, at)))
 }
 
 fn mark(l: Light) -> (&'static str, Role) {
@@ -101,4 +158,15 @@ pub fn view(app: &App) -> Node<RootMsg> {
     } else {
         "Sessions (reading…)"
     })
+}
+
+/// A pointer event on the stage (`stage`, `pane.<i>...` ids; 1.2, 1.4).
+pub fn mouse(_app: &App, ev: &crate::rt::MouseIn) -> Option<RootMsg> {
+    use crate::rt::MouseAct;
+    let t = ev.target.as_ref()?;
+    match (t.id.as_ref(), &ev.act, t.item) {
+        (ID, MouseAct::Click { .. }, Some(i)) => Some(RootMsg::Stage(Msg::Select(i))),
+        (ID, MouseAct::Wheel(n), _) => Some(RootMsg::Stage(Msg::Scroll(i32::from(*n) * 3))),
+        _ => None,
+    }
 }

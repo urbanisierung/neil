@@ -5,12 +5,14 @@
 
 use crate::msg::Msg;
 use crate::rt::wake::Waker;
-use crate::rt::{Fx, MouseAct, MouseIn, Program, RtMsg};
+use crate::rt::{Fx, MouseIn, Program, RtMsg};
 use crate::ui::Node;
 use crate::ui::vlist::ListState;
+use crate::views::stage::drive::{Clock, Src};
 use crate::views::{self, layers::Layer};
-use neil_board::{Board, BoardFilter};
+use neil_board::Board;
 use neil_core::Light;
+use neil_ui::UiState;
 use neil_ui::handle::AppHandle;
 use neil_ui::stage::fit::{Fit, fit_cols};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -120,10 +122,54 @@ impl Jobs {
     pub fn read_board(&self) {
         let (h, w) = (self.h.clone(), self.wake.clone());
         self.h.rt.spawn_blocking(move || {
-            let views = (h.views)();
-            let b = (h.build)(&views, BoardFilter::default());
-            w.send(Msg::Rt(RtMsg::Board(Arc::new(b))));
+            let r = views::stage::read::read(&h);
+            w.send(Msg::Stage(views::stage::Msg::Read(Arc::new(r))));
         });
+    }
+
+    /// Runs one stage command on the orchestrator; the report comes back as a message.
+    pub fn exec(&self, c: neil_ui::Cmd, label: Option<String>) {
+        use views::stage::drive::{Done, exec};
+        let (h, w) = (self.h.clone(), self.wake.clone());
+        let types = neil_ui::view::cmd_types(&c);
+        let answered = match &c {
+            neil_ui::Cmd::Answer { guard, .. } => Some(guard.session_id.clone()),
+            _ => None,
+        };
+        let attached = matches!(
+            &c,
+            neil_ui::Cmd::FollowCloud(_, neil_orchestrator::CloudFollow::Attach)
+        );
+        self.h.rt.spawn(async move {
+            let res = exec(h, c).await;
+            let at = (views::stage::drive::wall())();
+            let d = Done {
+                label,
+                types,
+                answered,
+                attached,
+                res,
+            };
+            w.send(Msg::Stage(views::stage::Msg::Done(d, at)));
+        });
+    }
+
+    /// Sends one stage tick at `at_ms` (unix ms). A later tick replaces nothing: the loop
+    /// drops a tick that is no longer armed.
+    pub fn tick_at(&self, at_ms: i64) {
+        let w = self.wake.clone();
+        self.h.rt.spawn(async move {
+            let now = (views::stage::drive::wall())();
+            let wait = u64::try_from(at_ms - now).unwrap_or(0);
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            let at = (views::stage::drive::wall())().max(at_ms);
+            w.send(Msg::Stage(views::stage::Msg::Tick(at)));
+        });
+    }
+
+    /// The live handle.
+    pub fn handle(&self) -> &Arc<AppHandle> {
+        &self.h
     }
 
     /// Re-reads the board when the bus reports changes (debounced, so a burst is one read).
@@ -164,6 +210,18 @@ pub struct App {
     /// The first board has arrived (or there is no handle).
     pub loaded: bool,
     pub jobs: Option<Jobs>,
+    /// The stage's state (`neil_ui::stage`): queue, panes, layers, holds.
+    pub ui: UiState,
+    /// What the stage reducer reads besides its state.
+    pub src: Src,
+    /// The reducer's clock (unix ms).
+    pub clock: Clock,
+    /// The tick asked for last (`stage::next_clock`).
+    pub armed: Option<i64>,
+    /// Commands the stage sent while there is no live handle (tests).
+    pub sent: Vec<neil_ui::Cmd>,
+    /// The demo's first stage state, applied with the first board read.
+    pub seed: Option<Arc<neil_ui::handle::StageSeedFn>>,
     sized: bool,
 }
 
@@ -172,10 +230,36 @@ impl App {
     pub fn live(jobs: Jobs) -> Self {
         jobs.read_board();
         jobs.watch();
+        let h = jobs.handle().clone();
         let mut a = Self::with_fleet(Fleet::default());
+        a.ui = initial_ui(&h);
+        let (o, t) = (h.orch.clone(), h.term.clone());
+        a.src = Src {
+            cfg: h.cfg.clone(),
+            views: Arc::new(Vec::new()),
+            guard: Arc::new(move |id| o.issue_guard(id)),
+            screen: Arc::new(move |id| t(id, 0).map(|s| s.text)),
+        };
+        a.clock = views::stage::drive::wall();
+        a.seed = h.stage_seed.clone();
         a.loaded = false;
         a.jobs = Some(jobs);
         a
+    }
+
+    /// An app over a fixed stage state (tests, benches): `ui` as a fixture built it,
+    /// `src` with its views, and a clock.
+    pub fn with_stage(ui: UiState, src: Src, clock: Clock) -> Self {
+        let mut a = Self::with_fleet(Fleet::from_board(&ui.all));
+        a.ui = ui;
+        a.src = src;
+        a.clock = clock;
+        a
+    }
+
+    /// The reducer's clock now.
+    pub fn now_ms(&self) -> i64 {
+        (self.clock)()
     }
 
     /// An app over fixed data (tests, benches).
@@ -194,6 +278,12 @@ impl App {
             facts_open: false,
             loaded: true,
             jobs: None,
+            ui: UiState::default(),
+            src: Src::default(),
+            clock: views::stage::drive::wall(),
+            armed: None,
+            sent: Vec::new(),
+            seed: None,
             sized: false,
         }
     }
@@ -220,6 +310,7 @@ impl App {
             RtMsg::Resized(c, r) => {
                 (self.cols, self.rows) = (c, r);
                 self.fit = fit_cols(c);
+                views::stage::drive::set_size(&mut self.ui, c, r);
                 if !self.sized {
                     self.sized = true;
                     fx.focus = Some(views::stage::ID.into());
@@ -227,6 +318,29 @@ impl App {
             }
         }
     }
+}
+
+/// The stage state at start, as the GUI's window makes it: profiles, limits, the saved
+/// preferences and stage state (`prefs.rs`; small files, read once before the first frame).
+fn initial_ui(h: &AppHandle) -> UiState {
+    let mut st = UiState {
+        profiles: neil_ui::profiles::tags(&h.cfg),
+        profile: h.orch.active_profile(),
+        profile_pinned: neil_core::config::instance().is_some(),
+        plugin_commands: h.plugins.commands.clone(),
+        relevance: neil_ui::rail::Relevance::of(&h.cfg.rail),
+        group_by: neil_ui::rail::GroupBy::of(&h.cfg.rail.group_by),
+        ..UiState::default()
+    };
+    st.stage.set_limits(&h.cfg.ui);
+    if let Some(dir) = h.prefs_dir.as_deref() {
+        let earlier = neil_ui::prefs::path(dir).exists();
+        neil_ui::prefs::load(dir).apply(&mut st);
+        st.stage_vm.intro &= earlier;
+        neil_ui::prefs::load_stage(dir).apply(&mut st);
+        st.recent_repos = neil_ui::recents::load(dir);
+    }
+    st
 }
 
 fn plain(k: &KeyEvent) -> bool {
@@ -243,6 +357,26 @@ impl Program for App {
 
     fn view(&self) -> Node<Msg> {
         views::view(self)
+    }
+
+    /// Every key goes to the stage reducer while the stage has the keyboard: no layer of the
+    /// shell and no overlay column is open (those are modal and take keys themselves).
+    /// `Ctrl+Q` always quits.
+    fn intercept(&self, k: &KeyEvent, _kitty: bool) -> Option<Msg> {
+        if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
+            return Some(Msg::Rt(RtMsg::Quit));
+        }
+        if !self.layers.is_empty() || self.left_open || self.facts_open {
+            return None;
+        }
+        // Shell toggles the registry does not have yet (1.7 moves them there).
+        if k.code == KeyCode::Char('0') && plain(k) {
+            return Some(Msg::Stage(views::stage::Msg::ToggleLeft));
+        }
+        if k.code == KeyCode::Char('b') && k.modifiers == KeyModifiers::ALT {
+            return Some(Msg::Stage(views::stage::Msg::ToggleFacts));
+        }
+        views::stage::key_msg(self, k)
     }
 
     /// Shell keys of phase 0 (the registry wiring and E4 defaults land in 1.6/1.7).
@@ -268,21 +402,12 @@ impl Program for App {
         if !self.layers.is_empty() && !t.id.starts_with("layer.") {
             return None;
         }
-        match (t.id.as_ref(), &ev.act, t.item) {
-            (views::stage::ID, MouseAct::Click { .. }, Some(i)) => {
-                Some(Msg::Stage(views::stage::Msg::Select(i)))
-            }
-            (views::stage::ID, MouseAct::Wheel(n), _) => {
-                Some(Msg::Stage(views::stage::Msg::Scroll(i32::from(*n) * 3)))
-            }
-            (views::left::ID, MouseAct::Click { .. }, Some(i)) => {
-                Some(Msg::Stage(views::stage::Msg::Group(i)))
-            }
-            (views::left::ID, MouseAct::Wheel(n), _) => Some(Msg::Stage(
-                views::stage::Msg::ScrollGroups(i32::from(*n) * 3),
-            )),
-            _ => None,
-        }
+        views::mouse(self, ev)
+    }
+
+    fn focus(&self, gained: bool) -> Option<Msg> {
+        let ev = views::stage::drive::In::Focus(gained);
+        Some(Msg::Stage(views::stage::Msg::In(ev, self.now_ms())))
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Option<Msg> {

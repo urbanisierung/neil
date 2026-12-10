@@ -14,3 +14,8 @@ pub fn view(app: &App) -> Node<Msg> {
     let t: Text = text(hints).class("truncate text-muted");
     row("h-1", [Node::from(t)])
 }
+
+/// A pointer event on the action row (1.6: a chip is the stage's `drive::In::Chip`).
+pub fn mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<Msg> {
+    None
+}

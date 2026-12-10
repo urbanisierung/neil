@@ -29,6 +29,22 @@ pub fn update(app: &mut App, msg: Msg, fx: &mut Fx) {
     }
 }
 
+/// Routes a pointer event to the area whose hit id it carries (`<area>` or `<area>.<part>`).
+/// Each area maps its own targets; a click on the stage is a stage event (`drive::In`).
+pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
+    let id = ev.target.as_ref()?.id.as_ref();
+    let area = id.split('.').next().unwrap_or(id);
+    match area {
+        "line" => line::mouse(app, ev),
+        "left" => left::mouse(app, ev),
+        "stage" | "pane" => stage::mouse(app, ev),
+        "facts" => facts::mouse(app, ev),
+        "actions" => action_row::mouse(app, ev),
+        "layer" => layers::mouse(app, ev),
+        _ => None,
+    }
+}
+
 /// The shell: Line, then Left · Stage · Facts by width class, then the action row; layers
 /// on top.
 pub fn view(app: &App) -> Node<Msg> {

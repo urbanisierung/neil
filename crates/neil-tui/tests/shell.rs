@@ -28,31 +28,24 @@ fn too_small_says_so() {
 }
 
 #[test]
-fn keys_move_and_layers_close_with_esc() {
+fn stage_keys_reach_the_reducer_and_esc_closes_its_layer() {
+    use neil_ui::stage::answer::Layer;
     let mut t = shell(120, 40);
-    t.press("j").press("j").press("k");
-    assert_eq!(t.core.app.selected, 1);
-    t.press("ctrl+k");
-    assert!(t.render().contains("Menu"));
     t.press("?");
-    // `?` on top of the menu: the modal traps keys, the app opens help through its own key
-    assert_eq!(t.core.app.layers.len(), 2);
+    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::Help));
     t.press("esc");
-    assert_eq!(t.core.app.layers.len(), 1);
+    assert_eq!(t.core.app.ui.stage_vm.layer, None);
+    t.press(",");
+    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::Menu));
     t.press("esc");
-    assert!(t.core.app.layers.is_empty());
     t.snapshot("shell", "after_layers_120x40");
-    // q quits only when no layer is open
-    t.press("ctrl+k").press("q");
     assert!(!t.core.quit);
-    t.press("esc").press("q");
-    assert!(t.core.quit);
 }
 
 #[test]
 fn ctrl_q_quits_from_a_layer() {
     let mut t = shell(80, 24);
-    t.press("ctrl+k").press("ctrl+q");
+    t.press(",").press("ctrl+q");
     assert!(t.core.quit);
 }
 
@@ -89,12 +82,10 @@ fn compact_overlays_open_and_close() {
 }
 
 #[test]
-fn tab_moves_focus_between_columns() {
+fn tab_is_the_stage_s_next_pane_not_the_focus_ring() {
     let mut t = shell(200, 60);
     assert_eq!(t.core.focus.current(), Some("stage"));
-    t.press("tab");
-    assert_ne!(t.core.focus.current(), Some("stage"));
-    t.press("shift+tab");
+    t.press("tab").press("shift+tab");
     assert_eq!(t.core.focus.current(), Some("stage"));
 }
 
@@ -102,7 +93,8 @@ fn tab_moves_focus_between_columns() {
 fn legacy_terminal_keys_drive_the_shell() {
     let mut t = shell(120, 40);
     t.proto = neil_tui::rt::input::Proto::Legacy;
-    t.press("j").press("alt+b").press("ctrl+q");
-    assert_eq!(t.core.app.selected, 1);
+    t.press("?");
+    assert!(t.core.app.ui.stage_vm.layer.is_some());
+    t.press("esc").press("ctrl+q");
     assert!(t.core.quit);
 }

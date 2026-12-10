@@ -24,3 +24,8 @@ pub fn view(app: &App, width: u16) -> Node<Msg> {
 pub fn overlay(app: &App) -> Node<Msg> {
     modal("Facts", col("w-40", body(app)), Msg::Rt(RtMsg::CloseLayer))
 }
+
+/// A pointer event on the Facts column (1.5).
+pub fn mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<Msg> {
+    None
+}

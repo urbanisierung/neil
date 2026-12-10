@@ -70,3 +70,14 @@ pub fn overlay(app: &App) -> Node<Msg> {
         Msg::Rt(RtMsg::CloseLayer),
     )
 }
+
+/// A pointer event on the Left column.
+pub fn mouse(_app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
+    use crate::rt::MouseAct;
+    let t = ev.target.as_ref()?;
+    match (&ev.act, t.item) {
+        (MouseAct::Click { .. }, Some(i)) => Some(Msg::Stage(stage::Msg::Group(i))),
+        (MouseAct::Wheel(n), _) => Some(Msg::Stage(stage::Msg::ScrollGroups(i32::from(*n) * 3))),
+        _ => None,
+    }
+}

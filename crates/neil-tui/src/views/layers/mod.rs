@@ -38,3 +38,8 @@ pub fn view(_app: &App, l: Layer) -> Node<RootMsg> {
         RootMsg::Rt(RtMsg::CloseLayer),
     )
 }
+
+/// A pointer event on a layer (`layer.*` ids; lanes 1.2 confirm, 4.x).
+pub fn mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<RootMsg> {
+    None
+}

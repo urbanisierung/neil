@@ -23,3 +23,8 @@ pub fn view(app: &App) -> Node<RootMsg> {
     let rest: Text = text(format!("│ {counts}")).class("grow truncate");
     row("h-1 bg-surface", [Node::from(name), Node::from(rest)])
 }
+
+/// A pointer event on the Line (1.1 maps its segments).
+pub fn mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<RootMsg> {
+    None
+}
