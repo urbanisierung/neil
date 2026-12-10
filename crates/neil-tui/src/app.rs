@@ -14,6 +14,7 @@ use neil_board::Board;
 use neil_core::Light;
 use neil_ui::UiState;
 use neil_ui::handle::AppHandle;
+use neil_ui::stage::LensId;
 use neil_ui::stage::fit::{Fit, fit_cols};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::rc::Rc;
@@ -118,6 +119,13 @@ impl Jobs {
         Self { h, wake }
     }
 
+    /// Runs `f` on the app runtime's blocking pool (never on the loop thread) and sends the
+    /// message it returns to the loop.
+    pub fn spawn_blocking<F: FnOnce(&AppHandle) -> Msg + Send + 'static>(&self, f: F) {
+        let (h, w) = (self.h.clone(), self.wake.clone());
+        self.h.rt.spawn_blocking(move || w.send(f(&h)));
+    }
+
     /// Reads the board on a blocking thread and sends it to the loop.
     pub fn read_board(&self) {
         let (h, w) = (self.h.clone(), self.wake.clone());
@@ -211,6 +219,8 @@ pub struct App {
     pub facts_open: bool,
     /// The first board has arrived (or there is no handle).
     pub loaded: bool,
+    /// State of the hub lenses (phase 3b); each lens owns its part.
+    pub lenses: views::lens::Lenses,
     pub jobs: Option<Jobs>,
     /// The reducer behind the lenses (3.1) and the one stage state (`host.st`: queue,
     /// panes, layers, holds), shared with the stage driver (`views::stage::drive`).
@@ -293,6 +303,7 @@ impl App {
             left_open: false,
             facts_open: false,
             loaded: true,
+            lenses: Default::default(),
             jobs: None,
             src: Src::default(),
             clock: views::stage::drive::wall(),
@@ -319,8 +330,11 @@ impl App {
             }
             RtMsg::CloseLayer => {
                 if self.layers.pop().is_none() {
-                    self.left_open = false;
-                    self.facts_open = false;
+                    if self.left_open || self.facts_open {
+                        (self.left_open, self.facts_open) = (false, false);
+                    } else if views::lens::open_hub(self).is_some() {
+                        views::lens::close(self, fx);
+                    }
                 }
             }
             RtMsg::OpenLayer(l) => {
@@ -376,6 +390,13 @@ impl Program for App {
 
     fn update(&mut self, msg: Msg, fx: &mut Fx) {
         views::update(self, msg, fx);
+        views::lens::sync(self, fx);
+        // `Enter` on a notice asks for its session; the shell takes the request. The Stage
+        // focus (S1) will show that session; until then the lens closes.
+        // TODO(S1): `Msg::Stage(Select)` of the session (`FleetRow` has no id to match yet).
+        if self.lenses.notices.goto.take().is_some() && views::lens::open_hub(self).is_some() {
+            views::lens::close(self, fx);
+        }
     }
 
     fn view(&self) -> Node<Msg> {
@@ -444,6 +465,19 @@ impl Program for App {
         if let Some(m) = views::lens::host::key(self, k) {
             return Some(Msg::Lens(m));
         }
+        if views::lens::open_hub(self).is_some() {
+            if self.host.lens() == Some(LensId::Workflows)
+                && let Some(m) = views::lens::workflows::key(k)
+            {
+                return Some(m);
+            }
+            // A hub lens has its own keys (its widgets); the reducer's stage keys are not
+            // for it. `Esc` leaves it.
+            return match k.code {
+                KeyCode::Esc if plain(k) => Some(Msg::Rt(RtMsg::CloseLayer)),
+                _ => None,
+            };
+        }
         views::stage::key_msg(self, k)
     }
 
@@ -474,6 +508,9 @@ impl Program for App {
         let t = ev.target.as_ref()?;
         if !self.layers.is_empty() && !t.id.starts_with("layer.") {
             return None;
+        }
+        if let Some(m) = views::lens::open_hub(self).and_then(|w| views::lens::mouse(w, ev)) {
+            return Some(m);
         }
         views::mouse(self, ev)
     }

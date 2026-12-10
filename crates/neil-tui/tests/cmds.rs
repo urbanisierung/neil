@@ -375,8 +375,8 @@ fn live_path_feeds_the_lenses_and_alt_keys_open_them() {
     let r = rig(true);
     let rig_rx = &r.rx;
     let mut t = TestLoop::new(App::live(r.j.clone()), 120, 40);
-    // The first board read: Views, then Board.
-    for _ in 0..2 {
+    // The first board read: one stage Read (the views and the board).
+    for _ in 0..1 {
         loop {
             if let Wake::Msg(m) = rig_rx.recv_timeout(Duration::from_secs(10)).expect("read") {
                 t.msg(m);
