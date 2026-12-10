@@ -1501,9 +1501,12 @@ mod tests {
 
     /// Profile scope is applied at view time, from the config in effect: hidden rows stay in
     /// the database and come back when the config does (hot reload, no restart).
+    #[cfg(feature = "gui")]
     #[test]
     fn scope_filters_every_view_live_and_hides_never_deletes() {
-        use neil_core::{Light, scope_filter::ScopeFilter};
+        use neil_core::Light;
+        use neil_runner::Redactor;
+        use std::sync::Arc;
         use neil_storage::{PrTrackerRow, SessionRow, SessionStatus};
         let t = tempfile::tempdir().unwrap();
         let data = t.path().join("data");
@@ -1605,7 +1608,6 @@ mod tests {
             .unwrap();
         assert_eq!(shown(&w).0, ["acme/api"]);
         assert_eq!(w.scope_hidden(), 2);
-        let _ = ScopeFilter::default();
     }
 
     #[test]
