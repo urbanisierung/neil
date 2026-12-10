@@ -1797,6 +1797,7 @@ fn labels_say_marked_and_a_lens_has_a_lock_bar_and_an_archive_confirm() {
     let c = vm.confirm.expect("archive asks first");
     assert!(c.text.starts_with("Archive "), "{}", c.text);
     assert_eq!(c.caps.len(), 2);
+    assert!(!c.offer, "archive stays red");
     assert!(vm.lock.is_none());
     h.press("esc");
     h.press("x");

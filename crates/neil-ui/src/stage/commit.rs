@@ -151,6 +151,25 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
     }
 }
 
+/// `r` in the clone confirm: closes it and opens Settings → Repositories on the slug, as the
+/// by-name `add its checkout in Settings…` does. `None`: the key is no such act here.
+pub(super) fn clone_set_path(st: &mut UiState, ctx: &ReduceCtx) -> Option<Vec<Cmd>> {
+    let p = st.stage_vm.pane()?;
+    if !matches!(p.input.confirm, Some(Confirm::CloneFirst(_))) {
+        return None;
+    }
+    let id = confirm_session(st)?;
+    let v = (ctx.view)(&id)?;
+    let slug = v
+        .facts
+        .repo
+        .clone()
+        .filter(|r| !r.is_empty())
+        .or_else(|| v.clone_plan.as_ref().map(|c| c.repo.clone()))?;
+    st.stage_vm.pane_mut()?.input.confirm = None;
+    Some(vec![Cmd::OpenSetupRepo(slug)])
+}
+
 /// A key of the object that opens a confirm: the confirm opens when its act is
 /// [`offered`], and nothing else happens. Returns whether `action` is such a key (it is
 /// used up either way).
@@ -655,18 +674,15 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
         Confirm::CloneFirst(flow) => {
             let v = v.as_ref()?;
             let plan = v.clone_plan.as_ref()?;
-            let then = match flow {
-                super::CloneFlow::Teleport => "work on the session here",
-                super::CloneFlow::FromPr => "work on its pull request here",
-                super::CloneFlow::Alongside => "start the local session alongside",
+            let tail = match flow {
+                super::CloneFlow::Teleport => "to work on the session here",
+                super::CloneFlow::FromPr => "to work on its pull request here",
+                super::CloneFlow::Alongside => "for a local session alongside",
             };
             format!(
-                "No checkout of {} known: add it under Settings → Repositories (slug + path), or \
-                 clone it for {title}: Neil runs `{}` with your own git credentials (it reads no \
-                 token), then goes on to {then}. Esc cancels; a failed or cancelled clone leaves \
-                 no folder.",
-                plan.repo,
-                plan.command()
+                "Clone {} to {} {tail}?\nUses your git credentials \u{b7} cancel leaves no folder \u{b7} \
+                 or set a path in Settings \u{2192} Repositories (r)",
+                plan.repo, plan.target
             )
         }
         Confirm::EndShell(n) => format!("End shell {n} and its running job?"),

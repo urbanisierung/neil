@@ -267,7 +267,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                     }
                 }
             } else if let Some(c) = vm.confirm.as_ref() {
-                div { class: "lens-confirm", role: "dialog", aria_label: "{c.text}",
+                div { class: if c.offer { "lens-confirm offer" } else { "lens-confirm" }, role: "dialog", aria_label: "{c.text}",
                     span { class: "lens-ask", "{c.text}" }
                     for t in c.rows.iter() {
                         div { class: "lens-crow", "{t}" }

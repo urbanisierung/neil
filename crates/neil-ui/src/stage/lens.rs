@@ -3407,6 +3407,9 @@ pub struct LensConfirm {
     pub rows: Vec<String>,
     pub more: usize,
     pub caps: Vec<LensAction>,
+    /// An offer (clone, work here, alongside), not a destructive act: drawn as a pane
+    /// confirm, not red.
+    pub offer: bool,
 }
 
 /// §17 row 29a.
@@ -4469,20 +4472,25 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                     LensAction::of("", &[&c], label.into())
                 })
                 .to_vec(),
+            offer: false,
         }),
         // A key of the selected session (work on it here…, alongside…): its words, as on
         // a pane; the keys are those of the archive confirm.
         Some(Confirm::Teleport | Confirm::FromPr | Confirm::Alongside | Confirm::CloneFirst(_)) => {
+            let clone = matches!(p.input.confirm, Some(Confirm::CloneFirst(_)));
             super::commit::confirm_text(st, ctx).map(|text| LensConfirm {
                 text,
                 rows: vec![],
                 more: 0,
                 caps: [("ctrl+enter", "confirm"), ("esc", "cancel")]
+                    .into_iter()
+                    .chain(clone.then_some(("r", "set a path")))
                     .map(|(k, label)| {
                         let c: KeyChord = k.parse().expect("a fixed chord");
                         LensAction::of("", &[&c], label.into())
                     })
-                    .to_vec(),
+                    .collect(),
+                offer: true,
             })
         }
         _ => None,

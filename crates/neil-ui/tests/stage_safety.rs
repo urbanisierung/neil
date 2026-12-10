@@ -8062,10 +8062,29 @@ fn alongside_without_work_dir_uses_the_resolved_checkout_or_offers_a_clone() {
     );
     assert!(outside(&h).is_empty(), "{:?}", h.cmds);
     let text = confirm_text(&h).unwrap_or_default();
-    assert!(
-        text.contains("git clone https://github.com/acme/api.git /home/demo/src/api"),
-        "{text}"
+    // Two lines: the offer with the target folder, then the fixed line.
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert_eq!(
+        lines[0],
+        "Clone acme/api to /home/demo/src/api for a local session alongside?"
     );
+    assert_eq!(
+        lines[1],
+        "Uses your git credentials \u{b7} cancel leaves no folder \u{b7} or set a path in Settings \u{2192} Repositories (r)"
+    );
+    // `r` closes the confirm and opens Settings → Repositories on the slug.
+    h.press("r");
+    assert_eq!(confirm(&h), None);
+    assert!(
+        matches!(&h.cmds[..], [(_, Cmd::OpenSetupRepo(r))] if r == "acme/api"),
+        "{:?}",
+        h.cmds
+    );
+    h.cmds.clear();
+    h.feed(&menu_keys(",", "new local session alongside"));
+    h.press("Down Enter");
+    assert!(confirm(&h).is_some());
     h.press("x");
     assert_eq!(confirm(&h), None);
     assert!(outside(&h).is_empty(), "{:?}", h.cmds);

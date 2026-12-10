@@ -1759,6 +1759,13 @@ fn run_key(st: &mut UiState, scope: Scope, k: &Press, ctx: &ReduceCtx) -> Vec<Cm
         return out;
     }
     let Some(action) = action else {
+        if scope == Scope::Confirm
+            && !k.repeat
+            && k.chord == &KeyChord::plain("r")
+            && let Some(out) = commit::clone_set_path(st, ctx)
+        {
+            return out;
+        }
         if let Some(out) = clear::press(st, k.chord, ctx, k.now_ms) {
             return out;
         }
