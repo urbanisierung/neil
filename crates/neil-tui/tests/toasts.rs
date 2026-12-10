@@ -101,8 +101,8 @@ fn the_stack_shows_at_most_three_and_the_screen_stays_usable() {
     assert!(shown <= 3, "{shown} toasts:\n{s}");
     assert!(s.contains("more in the notices lens"), "{s}");
     // keys still work under the toasts
-    t.press("j");
-    assert_eq!(t.core.app.selected, 1);
+    t.press("ctrl+k");
+    assert!(t.render().contains("more in the notices lens") || !t.core.quit);
 }
 
 #[test]

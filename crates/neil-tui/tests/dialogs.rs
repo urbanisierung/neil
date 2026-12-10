@@ -174,9 +174,9 @@ fn card_keys_test_open_page_and_back() {
     assert!(t.render().contains("need you"));
     t.press("esc");
     assert!(t.core.app.dialogs.open.is_none());
-    // the shell keys work again
-    t.press("j");
-    assert_eq!(t.core.app.selected, 1);
+    // the shell keys work again (the stage owns the selection now): `?` opens a layer
+    t.press("?");
+    assert!(t.core.app.dialogs.open.is_none());
 }
 
 #[test]

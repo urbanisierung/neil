@@ -1,15 +1,15 @@
 # 120x40
-Neil  │ 30 sessions · 8 need you
-┌────────────────────────┐┌ Sessions ──────────────────────────────────────────────────────────────────────────────────┐
-│Groups                  ││ ▶ running   demo session 00000: refactor module 0                  acme/demo-0             │
-│ acme/demo-0          6 ││ ● waiting   demo session 00001: refactor module 1                  acme/demo-1             │
-│ acme/demo-1          6 ││ ○ done      demo session 00002: refactor module 2                  acme/demo-2             │
-│ acme/demo-2          6 ││ ◌ starting  demo session 00003: refactor module 3                  acme/demo-3             │
-│ acme/demo-3          6 ││ ▶ running   demo session 00004: refactor module 4                  acme/demo-4             │
-│ acme/demo-4          6 ││ ● waiting   demo session 00005: refactor module 5                  acme/demo-0             │
-│                        ││ ○ done      demo session 00006: refactor module 6                  acme/demo-1             │
-│                        ││ ◌ starting  demo session 00007: refactor module 7                  acme/demo-2             │
-│                        ││ ▶ running   demo session 00008: refactor module 8                  acme/demo-3             │
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
+┌────────────────────────┐┌ Stale ─────────────────────────────────────────────────────────────────────────────────────┐
+│Groups                  ││ Cannot check anything. Nothing was checked yet.                                            │
+│ acme/demo-0          6 ││ r                                                                                          │
+│ acme/demo-1          6 ││                                                                                            │
+│ acme/demo-2          6 ││                                                                                            │
+│ acme/demo-3          6 ││                                                                                            │
+│ acme/demo-4          6 ││                                                                                            │
+│                        ││                                                                                            │
+│                        ││                                                                                            │
+│                        ││                                                                                            │
 │          ╭ Integrations: what Neil is connected to ───────────────────────────────────────────────────────╮          │
 │          │ 3 need you · 7 connected · 2 off                                                               │          │
 │          │ > Browser checks (Narro)   error       narro not found                                         │          │
@@ -27,10 +27,10 @@ Neil  │ 30 sessions · 8 need you
 │          │   Web page                 unavailable this build has no web page (bu…                         │          │
 │          │ j k move · Enter open · t test · T test all connected · r re-check · …                         │          │
 │          ╰────────────────────────────────────────────────────────────────────────────────────────────────╯          │
-│                        ││ ○ done      demo session 00026: refactor module 26                 acme/demo-1             │
-│                        ││ ◌ starting  demo session 00027: refactor module 27                 acme/demo-2             │
-│                        ││ ▶ running   demo session 00028: refactor module 28                 acme/demo-3             │
-│                        ││ ● waiting   demo session 00029: refactor module 29                 acme/demo-4             │
+│                        ││                                                                                            │
+│                        ││                                                                                            │
+│                        ││                                                                                            │
+│                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
@@ -40,50 +40,50 @@ Neil  │ 30 sessions · 8 need you
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
  Esc close · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..................................................................................................................
-dddddddddddddddddddddddddddhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-dhhhhhhhhhhhhhhhhhhhhhhhhdd............................................................................................d
-d........................dd.l.lllllll..........................................................ggggggggggg.............d
-d......................g.dd.g.gggg.............................................................ggggggggggg.............d
-d......................g.dd.m.mmmmmmmm.........................................................ggggggggggg.............d
-d......................g.dd.j.jjjjjjj..........................................................ggggggggggg.............d
-d......................g.dd.l.lllllll..........................................................ggggggggggg.............d
-d........................dd.g.gggg.............................................................ggggggggggg.............d
-d........................dd.m.mmmmmmmm.........................................................ggggggggggg.............d
-d........................dd.j.jjjjjjj..........................................................ggggggggggg.............d
-d..........dhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddd..........d
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........d
-d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........d
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........d
-d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........d
-d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........d
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........d
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........d
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........d
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........d
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........d
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........d
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........d
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........d
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........d
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........d
-d..........dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..........d
-d........................dd.g.gggg.............................................................ggggggggggg.............d
-d........................dd.m.mmmmmmmm.........................................................ggggggggggg.............d
-d........................dd.j.jjjjjjj..........................................................ggggggggggg.............d
-d........................dd.l.lllllll..........................................................ggggggggggg.............d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
+ddddddddddddddddddddddddddehhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+dhhhhhhhhhhhhhhhhhhhhhhhhde............................................................................................e
+d........................de.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.e
+d......................g.de............................................................................................e
+d......................g.de............................................................................................e
+d......................g.de............................................................................................e
+d......................g.de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d..........dhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddd..........e
+d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
+d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........e
+d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
+d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........e
+d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........e
+d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
+d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
+d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
+d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
+d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
+d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
+d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
+d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
+d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
+d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
+d..........dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..........e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+ddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 gggggggggggggggggggggggg................................................................................................
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
-...........................oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo.
+........................................................................................................................
 .oooooooooooooooooooooooo...............................................................................................
 ........................................................................................................................
 ........................................................................................................................

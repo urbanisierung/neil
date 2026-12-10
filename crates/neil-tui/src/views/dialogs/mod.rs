@@ -135,6 +135,20 @@ pub fn open_key(app: &App, k: &KeyEvent) -> Option<RootMsg> {
     Some(RootMsg::Dialog(Msg::Open(kind)))
 }
 
+/// The reducer's commands that open a dialog of this area. True when `c` was taken (the
+/// opening goes through the same `Open` message as the keys, so state is read the same way).
+pub fn open_cmd(app: &mut App, c: &neil_ui::Cmd) -> bool {
+    use neil_ui::Cmd;
+    let kind = match c {
+        Cmd::OpenMemory(_) => Kind::Memory,
+        Cmd::OpenIntegrations(_) => Kind::Integrations,
+        _ => return false,
+    };
+    let mut fx = Fx::default();
+    update(app, Msg::Open(kind), &mut fx);
+    true
+}
+
 /// One dialog row: a class and a text, cut at the frame's edge.
 pub fn line(class: &str, s: impl Into<String>) -> Node<RootMsg> {
     Node::from(text(s).class(&format!("truncate {class}")))

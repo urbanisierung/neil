@@ -289,3 +289,30 @@ pub fn perf_view(app: &App) -> Option<Node<RootMsg>> {
     };
     Some(Node::leaf("w-full h-full", p).overlay(Placement::Center))
 }
+
+/// A pointer event on the action row (1.6: a chip is the stage's `drive::In::Chip`).
+pub fn mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<RootMsg> {
+    None
+}
+
+/// The `.` list (`Layer::DotList`; 1.6 fills it from `neil_ui::stage::dot_rows`).
+pub fn dot_list(app: &App) -> Node<RootMsg> {
+    let t: Text = text("All actions (1.6). Esc closes.").class("wrap");
+    crate::ui::modal(
+        "Actions",
+        crate::ui::col("w-44 py-1", [Node::from(t)]),
+        RootMsg::Stage(crate::views::stage::Msg::In(
+            crate::views::stage::drive::In::Key {
+                chord: "esc".parse().expect("esc"),
+                typed: None,
+                repeat: false,
+            },
+            app.now_ms(),
+        )),
+    )
+}
+
+/// A pointer event on the `.` list (`layer.dot*` ids; 1.6).
+pub fn dot_mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<RootMsg> {
+    None
+}
