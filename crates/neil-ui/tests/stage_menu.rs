@@ -679,7 +679,7 @@ fn help_pages_with_page_keys() {
     assert_eq!(h.layer(), Some(Layer::Help));
 }
 
-/// B54: `,` has one label everywhere: "the menu" (the key table's name and help's footer).
+/// B54: `,` has one label everywhere: "menu" (the key table's name and help's footer).
 #[test]
 fn comma_is_the_menu_in_help() {
     use neil_ui::stage::layers::LayerVm;
@@ -689,7 +689,7 @@ fn comma_is_the_menu_in_help() {
         Some(LayerVm::Help(v)) => {
             let comma: Vec<_> = v.hints.iter().filter(|x| x.keys == ",").collect();
             assert_eq!(comma.len(), 1, "{:?}", v.hints);
-            assert_eq!(comma[0].label, "the menu");
+            assert_eq!(comma[0].label, "menu");
             let all = format!("{:?}", v.cols);
             assert!(!all.contains("find anything"), "{all}");
         }

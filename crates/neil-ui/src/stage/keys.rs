@@ -431,7 +431,7 @@ pub mod act {
     use super::{Needs, StageAction as A, Verb as V, a};
 
     // §12.1 global
-    pub const MENU: A = a("menu", "the menu", V::Menu, Harmless);
+    pub const MENU: A = a("menu", "menu", V::Menu, Harmless);
     pub const LENS_QUEUE: A = a("lens_queue", "queue", V::GoLens, Harmless);
     pub const LENS_SESSIONS: A = a("lens_sessions", "sessions", V::GoLens, Harmless);
     pub const LENS_PRS: A = a("lens_prs", "pull requests", V::GoLens, Harmless);

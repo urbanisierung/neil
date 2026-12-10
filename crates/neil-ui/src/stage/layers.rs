@@ -210,7 +210,7 @@ pub fn help(st: &UiState, ctx: &ReduceCtx, height: f32) -> HelpView {
         hints.push(hint("PgDn PgUp", "next / previous page"));
     }
     hints.push(hint("Tab", "next tab"));
-    hints.push(hint(",", "the menu"));
+    hints.push(hint(",", "menu"));
     hints.push(hint("Esc", "close"));
     v.hints = hints;
     // The notes of §13.3 are on the "What can I do" tab (383: the key page was too dense).

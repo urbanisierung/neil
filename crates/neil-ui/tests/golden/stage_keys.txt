@@ -1,5 +1,5 @@
 ## actions (name | label | verb | risk | needs | tags)
-menu | the menu | Menu | Harmless | - | 
+menu | menu | Menu | Harmless | - | 
 lens_queue | queue | GoLens | Harmless | - | 
 lens_sessions | sessions | GoLens | Harmless | - | 
 lens_prs | pull requests | GoLens | Harmless | - | 

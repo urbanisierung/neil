@@ -2264,7 +2264,7 @@ mod notice_tests {
             },
             Notice::OldKey {
                 old: "Ctrl+K".into(),
-                new: "the menu",
+                new: "menu",
             },
             Notice::DraftKept {
                 chord: "Ctrl+,".into(),
