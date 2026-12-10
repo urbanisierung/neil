@@ -283,6 +283,9 @@ impl Program for App {
             KeyCode::Char('g') if alt && self.layers.is_empty() => {
                 lens(neil_ui::stage::LensId::Queue)
             }
+            KeyCode::Char('r') if alt && self.layers.is_empty() => {
+                lens(neil_ui::stage::LensId::PullRequests)
+            }
             KeyCode::Char('0') if plain(k) => Some(Msg::Stage(views::stage::Msg::ToggleLeft)),
             _ => None,
         }

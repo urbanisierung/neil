@@ -76,6 +76,8 @@ pub struct Host {
     /// Lines of the list the page is made for.
     pub lines: u16,
     pub compact: bool,
+    /// The PRs lens and the pull-request pane (3.2).
+    pub prs: super::prs::Cache,
     index: HashMap<SessionId, usize>,
 }
 
@@ -118,6 +120,7 @@ impl Host {
             list_x: Rc::default(),
             lines: 10,
             compact: true,
+            prs: Default::default(),
             index: HashMap::new(),
         }
     }
@@ -231,12 +234,18 @@ impl Host {
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.lines = rows.saturating_sub(8).max(3);
         self.compact = cols < 100;
+        self.prs.cols = cols;
         self.remake();
     }
 
     /// Makes the page and the view-model again (after an event or a read).
     pub fn remake(&mut self) {
+        super::prs::remake(self);
         let Some(id) = self.lens() else { return };
+        // The PRs lens is a hub lens: its page is the view's own (`lens/prs.rs`).
+        if id == LensId::PullRequests {
+            return;
+        }
         lens::set_page(
             &mut self.st,
             id,
@@ -262,7 +271,7 @@ impl Host {
             self.st.toast = Some(Toast::warn("Not in the terminal UI yet"));
         }
         self.remake();
-        cmds
+        super::prs::guard(self, cmds)
     }
 
     /// One stage event (`neil_ui::stage::event`); the Cmds it gave.
@@ -318,6 +327,9 @@ impl Host {
 
     /// A terminal key as a stage key; the Cmds it gave.
     pub fn key(&mut self, ev: &KeyEvent) -> Vec<Cmd> {
+        if let Some(cmds) = super::prs::key(self, ev) {
+            return cmds;
+        }
         let Some((chord, text, _)) = self.chord(ev) else {
             return vec![];
         };
@@ -332,6 +344,9 @@ impl Host {
 
     /// A click on item `item` of the page.
     pub fn click(&mut self, item: usize, count: u8, shift: bool, x: u16) -> Vec<Cmd> {
+        if self.lens() == Some(LensId::PullRequests) {
+            return super::prs::click(self, item, count);
+        }
         let Some(row) = self.rows.get(item) else {
             return vec![];
         };
@@ -350,6 +365,10 @@ impl Host {
 
     /// The wheel: the page moves, the selection stays.
     pub fn wheel(&mut self, by: i32) {
+        if self.lens() == Some(LensId::PullRequests) {
+            self.list.scroll(by);
+            return;
+        }
         if let Some(id) = self.lens() {
             lens::scroll(&mut self.st, id, by);
             self.remake();
@@ -407,6 +426,9 @@ impl Jobs {
         let done = move |t: Option<Toast>| w.send(RootMsg::Lens(LensMsg::Done(t)));
         match cmd {
             Cmd::Refresh | Cmd::ItemOverlay { .. } => self.read_board(),
+            c @ (Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_) | Cmd::ReloadView(_)) => {
+                return self.run_pr(c);
+            }
             Cmd::Archive(id) => {
                 let rt = h.rt.clone();
                 rt.spawn(async move {
@@ -769,13 +791,17 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<LensMsg> {
 
 /// The key of the app for an open lens: the keys the lens's scope has go to it.
 pub fn key(app: &App, k: &KeyEvent) -> Option<LensMsg> {
-    let lens = app.host.lens()?;
-    if !app.host.takes(k) {
+    let lens = app.host.lens();
+    if lens.is_none() && app.host.pr_id().is_none() {
         return None;
     }
-    let i = In::Key(*k);
+    let k = super::prs::legacy_accept(&app.host, k);
+    if !app.host.takes(&k) && !super::prs::own_key(&app.host, &k) {
+        return None;
+    }
+    let i = In::Key(k);
     Some(match lens {
-        LensId::Queue => LensMsg::Queue(i),
+        Some(LensId::Queue) => LensMsg::Queue(i),
         _ => LensMsg::Sessions(i),
     })
 }

@@ -31,6 +31,8 @@ pub enum Msg {
     Done(Option<Toast>),
     /// 3.1: open this lens on the Stage.
     Open(LensId),
+    /// 3.2: the PRs lens and the pull-request pane (loads, details, writes).
+    Prs(prs::Msg),
     /// 4b: the Settings lens.
     Settings(settings::Msg),
 }
@@ -44,8 +46,10 @@ pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
             app.host.remake();
         }
         Msg::Open(l) => app.host.open(l),
+        Msg::Prs(m) => prs::update(app, m),
         Msg::Settings(m) => settings::update(app, m, fx),
     }
+    prs::pump(app);
 }
 
 /// The lens on the Stage, drawn; `None` while no lens is open.
@@ -53,6 +57,7 @@ pub fn view(app: &crate::App) -> Option<Node<crate::Msg>> {
     match app.host.lens()? {
         LensId::Queue => Some(queue::view(app)),
         LensId::Sessions => Some(sessions::view(app)),
+        LensId::PullRequests => Some(prs::view(app)),
         _ => None,
     }
 }

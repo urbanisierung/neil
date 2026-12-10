@@ -72,3 +72,22 @@ Group edits, OpenPr/OpenClaude, ApprovePrs, Narro, Config, Allow, CloudCheck, Re
 `ReduceCtx` has `guard`/`screen` = none; the peek/foot of the lens vm is not drawn; the head's state counts
 are text, not click targets (`Click::FilterWord`); needs rows are one line; mouse `Shift` range needs a
 terminal that reports it.
+
+## 3.2 PRs lens and pull-request pane (`views/lens/prs.rs`, `views/stage/pr.rs`)
+
+- Lens: `Alt+R` / `Host::open(LensId::PullRequests)`. Rows, groups, marks, filter and gates are the PRs view's
+  (`views::screen(Prs)`, `stage::hub_lens`); `Host::remake` skips `lens_vm` for it. `Enter` opens the pane
+  (`Host::open_pr`), `Space` marks, `Alt+A` approves the marked (the view's own confirm moved onto the stage pane).
+- Pane: `Host::prs.pane` is the `PaneVm` of `stage::pane::screen`, drawn by `stage::pr::view`. Diff/pages/find/`Shift+A`/
+  `Shift+M` are the reducer's (`stage::pr_pane`).
+- Data: `Jobs::load_prs` (`hub.load(Prs)`), `read_pr` (`hub.pr_detail`), `run_pr` (`hub.pr_write`, then reload) run off the
+  loop; answers are `lens::Msg::Prs`. `prs::pump` asks for reads after each lens message (`pr_pane::wants`/`lens_wants`).
+  Tests feed `Host::set_prs` / `set_pr_detail`.
+- Head pin: `prs::guard` (in `Host::settle`) drops a `Cmd::ApprovePrs`/`AutoMergePr` whose target head differs from the
+  head the data shows now; `approve_refused_moved` draws the refused card; nothing is sent.
+- Confirm: local bar in `stage/pr.rs` (the S1 `layers/confirm.rs` is still a stub); text/gate are the reducer's. Without
+  kitty `Ctrl+Enter` arrives as `Enter` (which only closes): while a confirm is open `Ctrl+J` is `Ctrl+Enter`
+  (`prs::legacy_accept`, named on the bar). A click only moves the cursor; it never approves.
+- TODO: `Cmd::OpenPr`, `PrTask`, `Spawn` (f) stay in `Host::unrun`; the lens `.` list and menu by-name acts (4.1);
+  mouse in the pane (paging by wheel); the 250 ms settle of `lens_wants` is not applied (the read starts at once);
+  `Shift+A` on a pane when the pr_write is refused by GitHub shows a toast only (not the moved-head card).

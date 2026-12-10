@@ -64,6 +64,9 @@ pub fn view(app: &App) -> Node<RootMsg> {
     if let Some(lens) = crate::views::lens::view(app) {
         return lens;
     }
+    if let Some(pane) = pr::view(app) {
+        return pane;
+    }
     let fleet = app.fleet.clone();
     let row = Rc::new(
         move |i: usize, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool| {
