@@ -585,6 +585,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .fb-text { height: 150px; align-items: flex-start; padding: var(--cv-s2); overflow: hidden; }
 .fb-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .fb-check { display: flex; flex-direction: row; gap: var(--cv-s2); padding: 4px; border: 1px solid transparent; border-radius: var(--cv-r-sm); font-size: var(--cv-fs-sm); }
+.fb-check, .fb-send, .fb-kinds { flex: none; }
+.fb-check { align-self: stretch; box-sizing: border-box; }
+.fb-check-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
 .fb-box { font-family: var(--cv-mono); color: var(--cv-accent); }
 .fb-send { align-self: flex-start; padding: 4px 12px; }
 .fb-pre { border: 1px solid var(--cv-border); border-radius: var(--cv-r-sm); background: var(--cv-bg); padding: var(--cv-s2); font-family: var(--cv-mono); font-size: var(--cv-fs-xs); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 330px; overflow: hidden; }
@@ -822,9 +825,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-pbody.clear { flex-direction: column; align-items: stretch; overflow: hidden; padding: 0 20px; }
 .stage-pbody.clear .stage-main { flex: 0 1 auto; min-height: 0; box-sizing: border-box; width: 100%; max-width: 760px; margin: 40px auto 0; padding: 20px 24px; border: 1px solid var(--cv-bd); border-radius: 8px; background: var(--cv-bg-panel); overflow: hidden; }
 /* C6 (r5): the frame under the card holds what the model knows: moving now, handled, next (304, 309, 310, 352). */
-.stage-clear-more { flex: 1 1 auto; min-height: 0; box-sizing: border-box; width: 100%; max-width: 1160px; margin: 16px auto 0; padding: 0 0 20px; display: flex; flex-direction: row; align-items: stretch; gap: 16px; overflow: hidden; }
+.stage-clear-more { flex: 0 1 auto; min-height: 0; box-sizing: border-box; width: 100%; max-width: 1160px; margin: 16px auto 0; padding: 0 0 20px; display: flex; flex-direction: row; align-items: flex-start; gap: 16px; overflow: hidden; }
 .stage-blk.clear-blk { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
-.clear-rows { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.clear-rows { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; overflow: hidden; }
 .clear-lead { flex: none; font-weight: 600; max-width: 45%; overflow: hidden; white-space: nowrap; }
 .clear-keys { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 14px; flex: none; padding-top: 8px; border-top: 1px solid var(--cv-bd); }
 /* watched pane (stage-spec §7.1, §7.2; mockups round8 40, 41, 52, 53): two main columns, block heads with the age of their sources, Activity rows of 24 px, the away card */

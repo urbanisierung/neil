@@ -202,7 +202,7 @@ pub(crate) fn FeedbackOverlay(v: FeedbackView) -> Element {
                         }
                         div { class: if v.focus == Field::Env { "fb-check fb-on" } else { "fb-check" },
                             span { class: "fb-box", if v.include_env { "[x]" } else { "[ ]" } }
-                            span { "Include environment (version, OS, claude version; nothing else)" }
+                            span { class: "fb-check-label", "Include environment (version, OS, claude version; nothing else)" }
                         }
                         div { class: if v.focus == Field::Send { "chip on fb-send" } else { "chip fb-send" },
                             if v.can_send { "Open on GitHub  (Ctrl+Enter)" } else { "Open on GitHub  (add a title and details first)" }
