@@ -13,6 +13,7 @@ mod links;
 mod migrate;
 mod names;
 mod overlay;
+mod projects;
 mod prs;
 mod resume;
 mod retention;
@@ -37,6 +38,10 @@ pub use links::{LINK_KINDS, LinkRow};
 pub use migrate::migrate;
 pub use names::SessionNameRow;
 pub use overlay::OverlayRow;
+pub use projects::{
+    ActivityEventRow, ActivityRow, ActivityScope, MAX_EVENTS as ACTIVITY_MAX_EVENTS, ProjectRow,
+    SyncStats,
+};
 pub use prs::PrTrackerRow;
 pub use resume::{ResumeRow, ResumeState};
 pub use retention::{RetentionLimits, RetentionStats};

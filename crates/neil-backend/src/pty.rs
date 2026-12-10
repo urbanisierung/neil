@@ -183,6 +183,9 @@ struct Entry {
 #[derive(Clone, Default)]
 pub struct PtyHost {
     map: Arc<Mutex<HashMap<SessionId, Entry>>>,
+    /// Data folder whose `term-history/` keeps each terminal's raw output
+    /// ([`crate::term_history`]); `None`: nothing is written.
+    history: Option<Arc<std::path::PathBuf>>,
 }
 
 pub(crate) fn pack(rows: u16, cols: u16) -> u32 {
@@ -214,6 +217,13 @@ pub(crate) fn with_utf8_locale(mut cmd: CommandBuilder) -> CommandBuilder {
 impl PtyHost {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Keep each terminal's output on disk under `data_dir/term-history/` (0600, capped per
+    /// terminal), so its tail can be shown again when it is reopened. Raw bytes stay local.
+    pub fn with_history(mut self, data_dir: std::path::PathBuf) -> Self {
+        self.history = Some(Arc::new(data_dir));
+        self
     }
 
     pub fn spawn_command(
@@ -306,6 +316,7 @@ impl PtyHost {
             }
         });
         let (pmap, psid) = (self.map.clone(), id.clone());
+        let history = self.history.clone();
         std::thread::spawn(move || {
             let input = || {
                 pmap.lock()
@@ -322,6 +333,12 @@ impl PtyHost {
             let mut paste = paste;
             let mut seen = Vec::<u8>::new();
             let mut buf = vec![0u8; READ_BUF];
+            let mut history = history.and_then(|d| {
+                let key = crate::term_history::key(psid.as_str(), 0)?;
+                crate::term_history::TermHistory::open(&d, &key, crate::term_history::DEFAULT_CAP)
+                    .map_err(|e| tracing::warn!(id = %psid, "terminal history off: {}", e.kind()))
+                    .ok()
+            });
             // Never waits for anything but the program: replies and pasted input are queued
             // (see [`Input`]), output goes to `pending` (see [`Pending::push`]).
             while let Ok(n) = reader.read(&mut buf) {
@@ -351,6 +368,11 @@ impl PtyHost {
                     && let Some(input) = input()
                 {
                     let _ = input.send(&replies);
+                }
+                if let Some(h) = &mut history
+                    && h.append(&buf[..n]).is_err()
+                {
+                    history = None;
                 }
                 pending.push(&buf[..n]);
             }

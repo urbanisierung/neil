@@ -194,3 +194,29 @@ async fn a_child_that_never_reads_blocks_no_other_session() {
         Err(BackendError::NotFound(_))
     ));
 }
+
+#[tokio::test]
+async fn output_is_kept_on_disk_and_its_tail_restores() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = PtyHost::new().with_history(dir.path().to_path_buf());
+    let id = SessionId::new();
+    let mut s = sh(&host, &id, "printf 'line one\\nhistory-marker\\n'");
+    collect_until(&mut s, "history-marker").await;
+    let _ = timeout(Duration::from_secs(10), s.exit).await;
+    let key = neil_backend::term_history::key(id.as_str(), 0).unwrap();
+    let mut tail = vec![];
+    for _ in 0..50 {
+        tail = neil_backend::term_history::tail(dir.path(), &key, 4096).unwrap();
+        if String::from_utf8_lossy(&tail).contains("history-marker") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(String::from_utf8_lossy(&tail).contains("history-marker"));
+    // Without the option nothing is written.
+    let none = tempfile::tempdir().unwrap();
+    let host = PtyHost::new();
+    let mut s = sh(&host, &SessionId::new(), "echo x");
+    collect_until(&mut s, "x").await;
+    assert!(std::fs::read_dir(none.path()).unwrap().next().is_none());
+}

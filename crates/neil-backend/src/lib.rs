@@ -17,6 +17,7 @@ mod local_opencode;
 mod pty;
 mod shell;
 mod shell_hooks;
+pub mod term_history;
 mod tree;
 
 pub use backend::*;

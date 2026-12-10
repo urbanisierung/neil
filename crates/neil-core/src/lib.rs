@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod accounts;
 pub mod activity;
 pub mod artifacts;
 pub mod browser;
@@ -24,9 +25,12 @@ pub mod limits;
 pub mod local;
 pub mod notify_rt;
 pub mod onboard;
+pub mod plan;
 pub mod pr_detail;
+pub mod project;
 pub mod prompt;
 pub mod scope_filter;
+pub mod snippets;
 pub mod sync_status;
 pub mod text;
 

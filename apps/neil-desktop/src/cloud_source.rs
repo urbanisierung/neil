@@ -309,8 +309,12 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         Ok(())
     }
 
-    /// Profile of a discovered session of `repo` (`None`: out of every scope, not adopted).
+    /// Profile of a discovered session of `repo` (`None`: out of every scope, or not a
+    /// repository `neil.toml` lists: not adopted).
     fn route_of(&self, repo: &str) -> Option<String> {
+        if !(self.scope)().configured_allows(repo) {
+            return None;
+        }
         let p: Vec<_> = self
             .scopes
             .iter()
@@ -2829,5 +2833,29 @@ mod tests {
         assert_eq!(db.get_session(&r.id).unwrap().profile, "work");
         // Out of every scope: kept (hidden by the view filter, never archived).
         assert!(db.get_session(&b.id).unwrap().archived_at.is_none());
+    }
+
+    fn configured_scope(slug: &str) -> neil_core::scope_filter::ScopeFn {
+        let cfg: neil_core::config::Config =
+            toml::from_str(&format!("[[repos]]\nslug = \"{slug}\"\n")).unwrap();
+        let f = Arc::new(neil_core::scope_filter::ScopeFilter::new(&cfg));
+        Arc::new(move || f.clone())
+    }
+
+    #[tokio::test]
+    async fn nothing_outside_the_configured_repos_is_adopted() {
+        let (f, db, clock) = setup();
+        phone(&f, &[commit("a", Some(A), NOW - 60)]);
+        let mut s = src(&f, &db, &clock);
+        s.scope = configured_scope("other/x");
+        s.poll().await.unwrap();
+        assert!(rows(&db).is_empty(), "acme/api is not in neil.toml");
+        // The same feed with the repository listed: adopted.
+        let (f, db, clock) = setup();
+        phone(&f, &[commit("a", Some(A), NOW - 60)]);
+        let mut s = src(&f, &db, &clock);
+        s.scope = configured_scope("acme/api");
+        s.poll().await.unwrap();
+        assert_eq!(rows(&db).len(), 1);
     }
 }

@@ -143,6 +143,12 @@ impl ScopeFilter {
         }
     }
 
+    /// Whether `repo` is one of the repositories `neil.toml` lists (always, when none is
+    /// listed). Discovery adopts nothing outside them (docs/design/tui/03-plan.md, 6.2).
+    pub fn configured_allows(&self, repo: &str) -> bool {
+        (self.configured.as_ref()).is_none_or(|c| c.allows(&repo.trim().to_ascii_lowercase()))
+    }
+
     /// A row with no profile (a PR found outside Neil's sessions): shown when some profile's
     /// scope lets the repository in, as a cloud row of that profile would be.
     pub fn repo_visible(&self, repo: &str) -> bool {
