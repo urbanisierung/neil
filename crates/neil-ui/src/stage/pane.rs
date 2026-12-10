@@ -1410,6 +1410,20 @@ fn decision_card(
 /// The one line of a pane out of the focus whose screen has nothing on it (B17, B22).
 pub const EMPTY_SCREEN: &str = "No lines on its screen to show here.";
 
+/// A session in Neil's queue (status `queued`): no process yet, so no terminal.
+pub fn queued(v: Option<&SessionView>) -> bool {
+    v.is_some_and(|v| v.facts.status == "queued")
+}
+
+/// The line of a session that waits in Neil's queue, in the place of its terminal.
+pub fn queued_words(cfg: &neil_core::config::Config) -> String {
+    format!(
+        "Waits to start: Neil runs at most {} sessions at once (Settings, \
+         max_concurrent_sessions). It starts when one of them ends.",
+        cfg.global.max_concurrent_sessions
+    )
+}
+
 /// The last `n` lines of the session's screen that hold something to read, redacted.
 fn terminal_lines(id: &SessionId, n: usize, red: &Redactor, ctx: &ReduceCtx) -> Vec<String> {
     let Some(screen) = (ctx.screen)(id) else {
@@ -1922,6 +1936,7 @@ fn pane_vm_of(
             width_px,
             now,
             utc_offset: ctx.cfg.notify.quiet.utc_offset_minutes.unwrap_or(0) * 60,
+            queued: queued(view.as_ref()),
         };
         // A hosted pane out of the focus has its idle line, no chip: arrivals and visits
         // are named where the keys are.
@@ -2022,7 +2037,9 @@ fn pane_vm_of(
         // terminal this process cannot read, so no snapshot ever comes) would be an empty
         // box: it says so in one line and the Facts take the room.
         let blank = background && live && term_lines.is_empty();
-        let term = if blank {
+        let term = if hosted && queued(v) {
+            Some(Block::Terminal(vec![queued_words(ctx.cfg)]))
+        } else if blank {
             Some(Block::Terminal(vec![EMPTY_SCREEN.to_string()]))
         } else if live && background {
             // §8: only the terminal of the pane in focus is live; this is its snapshot.
@@ -3480,6 +3497,44 @@ pub(crate) mod tests {
         assert!(live_of(&w.vm()).is_some_and(|t| t.focused));
         // Focus panes show the terminal from the start (§8).
         assert!(Pane::new(ObjectRef::Session(id), StageKind::Focus).term);
+    }
+
+    /// A session that waits in Neil's queue (more sessions run than
+    /// `global.max_concurrent_sessions`, e.g. a new local session alongside a cloud one)
+    /// has no process yet: its pane says it waits, draws no terminal and offers no key
+    /// that types into one. Before, it drew an empty "live" terminal, offered `Alt+Enter
+    /// type in it`, and every typed key was refused ("Keys are off").
+    #[test]
+    fn a_queued_session_says_it_waits_and_offers_no_terminal() {
+        let mut v = view("q", Light::Green, "pending", 10);
+        v.facts.status = "queued".into();
+        let mut w = World::of(vec![v], vec![]);
+        let id = w.id(0);
+        w.show(&id);
+        w.pane().term = true;
+        let vm = w.vm();
+        assert!(
+            live_of(&vm).is_none(),
+            "no terminal before the process starts"
+        );
+        let lines = (vm.blocks.iter())
+            .find_map(|b| match &b.block {
+                Block::Terminal(l) => Some(l.clone()),
+                _ => None,
+            })
+            .expect("the waiting line");
+        assert_eq!(lines, [queued_words(cfg())]);
+        assert!(lines[0].contains("at most 4 sessions"), "{lines:?}");
+        let n = names(&vm.actions);
+        assert!(!n.contains(&act::TYPE_IN_IT.name), "{n:?}");
+        assert!(!n.contains(&act::TERMINAL_VIEW.name), "{n:?}");
+        w.st.stage_vm.kind = StageKind::Focus;
+        let strip = w.vm().strip.expect("the strip of a Focus pane");
+        assert!(strip.text.ends_with("waits to start"), "{}", strip.text);
+        assert!(!strip.text.contains("live"), "{}", strip.text);
+        // Started: the terminal is back.
+        w.views[0].facts.status = "running".into();
+        assert!(live_of(&w.vm()).is_some());
     }
 
     /// §17 row 24: a shell that ended says so over its last screen; the tabs press the

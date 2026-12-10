@@ -308,8 +308,6 @@ dependencies = [
 [[package]]
 name = "anyrender_vello_gpu"
 version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f7023e8d45673c4cef4971b0d6b9c53aefb88015c878d723207215169404f51"
 dependencies = [
  "anyrender",
  "debug_timer",

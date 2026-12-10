@@ -269,6 +269,8 @@ vt100 = { path = "vendor/vt100" }
 blitz-net = { path = "vendor/blitz-net" }
 # The renderer shell handles no key by itself (no built-in zoom or debug keys); see vendor/blitz-shell/PATCH.md
 blitz-shell = { path = "vendor/blitz-shell" }
+# Glyphs from vello's atlas instead of a path fill per glyph per frame; see vendor/anyrender_vello_gpu/PATCH.md
+anyrender_vello_gpu = { path = "vendor/anyrender_vello_gpu" }
 
 # CI only: optimized like release (so identical functions are merged, as in the shipped
 # binary) but without LTO, to catch release-only UI bugs at a fraction of the build time.

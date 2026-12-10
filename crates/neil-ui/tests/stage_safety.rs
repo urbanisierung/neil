@@ -4973,6 +4973,7 @@ fn strip_vm(of: &ShownFor) -> StripVm {
         now: fx.state.rail_now,
         utc_offset: 0,
         watched: None,
+        queued: false,
     })
 }
 /// The notice after an answer to the session was sent.

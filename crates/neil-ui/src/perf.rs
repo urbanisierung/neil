@@ -14,6 +14,16 @@ static FRAME_MAX_US: AtomicU64 = AtomicU64::new(0);
 /// second goes to stderr from a thread of its own (see [`start_probe`]).
 static PROBE: AtomicBool = AtomicBool::new(false);
 const RING: usize = 1024;
+/// Renders of a terminal grid (probe only): with output flowing, its rate per second is the
+/// rate the person sees the terminal move.
+static TERM_RENDERS: AtomicU64 = AtomicU64::new(0);
+
+/// A terminal grid was rendered (counted while the probe runs).
+pub fn term_render() {
+    if PROBE.load(Relaxed) {
+        TERM_RENDERS.fetch_add(1, Relaxed);
+    }
+}
 static RING_US: [AtomicU32; RING] = [const { AtomicU32::new(0) }; RING];
 
 pub fn enabled() -> bool {
@@ -60,7 +70,7 @@ fn frame_summary(since: u64, now: u64) -> (u64, u32, u32, u32) {
 }
 
 /// Starts the probe: from now frames are timed, and a thread prints once a second
-/// `neil-perf probe resizes=<total PTY resizes> frames=<n> p50_us=<> p95_us=<> max_us=<>`
+/// `neil-perf probe resizes=<total PTY resizes> frames=<n> p50_us=<> p95_us=<> max_us=<> term=<n>`
 /// for the frames of that second. Nothing runs on the UI thread besides the ring store.
 pub fn start_probe() {
     if PROBE.swap(true, Relaxed) {
@@ -70,15 +80,19 @@ pub fn start_probe() {
         .name("neil-probe".into())
         .spawn(|| {
             let mut last = FRAMES.load(Relaxed);
+            let mut last_term = TERM_RENDERS.load(Relaxed);
             loop {
                 std::thread::sleep(Duration::from_secs(1));
                 let now = FRAMES.load(Relaxed);
                 let (n, p50, p95, max) = frame_summary(last, now);
                 last = now;
+                let t = TERM_RENDERS.load(Relaxed);
                 eprintln!(
-                    "neil-perf probe resizes={} frames={n} p50_us={p50} p95_us={p95} max_us={max}",
-                    neil_core::activity::pty_resizes()
+                    "neil-perf probe resizes={} frames={n} p50_us={p50} p95_us={p95} max_us={max} term={}",
+                    neil_core::activity::pty_resizes(),
+                    t - last_term
                 );
+                last_term = t;
             }
         });
 }

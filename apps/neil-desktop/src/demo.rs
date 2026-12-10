@@ -2594,15 +2594,26 @@ pub async fn run() -> Result<ExitCode> {
 
     // Probe switches (scripts/stage-probe.sh, PLAN 13.6), demo data only. `NEIL_DEMO_TICKER=1`:
     // "Paginate list endpoints" prints a line every 100 ms, so its terminal keeps changing.
+    // `NEIL_DEMO_TICKER=color`: a full-width line of colored runs every 16 ms (a busy agent).
     // `NEIL_DEMO_ARRIVAL=<s>`: after that many seconds "Add token expiry tests" raises an ask.
     if std::env::var_os("NEIL_DEMO_TICKER").is_some()
         && let Some(id) = ids.get("page").cloned()
     {
         let fake = fake.clone();
+        let color = std::env::var("NEIL_DEMO_TICKER").as_deref() == Ok("color");
         tokio::spawn(async move {
             for n in 1u64.. {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                let _ = fake.push_output(&id, format!("tick {n:06} streaming\r\n").as_bytes());
+                let ms = if color { 16 } else { 100 };
+                tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                let line = if color {
+                    (0..12).fold(String::new(), |l, i| {
+                        let c = 31 + (n + i) % 6;
+                        l + &format!("\x1b[{c}m{n:06} run {i:02} streaming \x1b[0m")
+                    })
+                } else {
+                    format!("tick {n:06} streaming")
+                };
+                let _ = fake.push_output(&id, format!("{line}\r\n").as_bytes());
             }
         });
     }

@@ -456,6 +456,8 @@ pub struct Src<'a> {
     pub utc_offset: i32,
     /// `Some`: the pane is a watch pane; its own rows take the place of the hosted ones.
     pub watched: Option<&'a Watched>,
+    /// The pane's session waits in Neil's queue: no terminal yet, nothing is live.
+    pub queued: bool,
 }
 
 const BLOCKED: Option<Mark> = Some(Mark::Blocked);
@@ -660,7 +662,9 @@ fn idle(s: &Src) -> StripVm {
         let d = d.trim_end_matches(['/', '\\']);
         parts.push(d.rsplit(['/', '\\']).next().unwrap_or(d).to_string());
     }
-    if s.pane.term {
+    if s.queued {
+        parts.push("waits to start".into());
+    } else if s.pane.term {
         if st.win_w > 0.0 && st.win_h > 0.0 {
             let (w, h) = super::pane::term_room_of(st, st.win_w, st.win_h);
             let (rows, cols) = crate::view::grid_of(w, h);
@@ -950,6 +954,7 @@ pub fn band(st: &UiState, now: i64) -> Option<Band> {
             now,
             utc_offset: 0,
             watched: None,
+            queued: false,
         },
         i,
         more,
@@ -1032,6 +1037,7 @@ mod tests {
             now: NOW,
             utc_offset: 0,
             watched: None,
+            queued: false,
         })
     }
 

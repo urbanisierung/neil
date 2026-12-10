@@ -95,6 +95,9 @@ pub(super) fn can_act(st: &UiState, a: &StageAction, o: &ObjectRef, ctx: &Reduce
         v.as_ref().is_some_and(|v| v.cloud_session_id.is_some())
     } else if is(&act::OPEN_ELSEWHERE) {
         pr()
+    } else if is(&act::TYPE_IN_IT) || is(&act::TERMINAL_VIEW) {
+        // A session that waits in Neil's queue has no terminal yet.
+        !super::pane::queued(v.as_ref())
     } else if is(&act::SHELL_CLOSE) {
         let tab = st.stage_vm.pane().map(|p| p.tab);
         matches!(tab, Some(TermTab::Shell(n)) if commit::offered(st, &Confirm::EndShell(n), id, ctx))

@@ -456,8 +456,8 @@ impl Pump {
             // The quiet-edge prober reads this screen once the output stops.
             self.quiet.output(now_ms());
             self.wake.notify_one();
-        }
-        if fed >= budget {
+            // The window reads the shown terminal on this (wakes coalesce). Every feed:
+            // gated on a full budget, an echo waited for the window's 1 s fallback read.
             neil_core::activity::output();
         }
         !out.is_empty()
@@ -2776,6 +2776,29 @@ mod tests {
             task: task.into(),
             ..Default::default()
         }
+    }
+
+    /// The window re-reads the shown terminal when `activity::output_ready` fires. Every
+    /// feed must fire it, not only a feed that filled the whole pump budget (1 MiB):
+    /// before, a typed key's echo or a busy agent's redraw reached the stage terminal only
+    /// with the window's 1 s fallback read (the terminal looked frozen and laggy).
+    #[tokio::test]
+    async fn every_feed_wakes_the_window() {
+        use std::time::Duration;
+        let (o, fake) = orch(vec![]);
+        let id = o.spawn(req("echo")).await.unwrap();
+        o.pump_all();
+        // Use up a wake another test or the spawn may have left.
+        let _ = tokio::time::timeout(
+            Duration::from_millis(1),
+            neil_core::activity::output_ready(),
+        )
+        .await;
+        fake.push_output(&id, b"a").unwrap();
+        o.pump_all();
+        let woke =
+            tokio::time::timeout(Duration::from_secs(1), neil_core::activity::output_ready()).await;
+        assert!(woke.is_ok(), "a one-byte echo did not wake the window");
     }
 
     #[tokio::test]
