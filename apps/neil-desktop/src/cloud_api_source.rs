@@ -606,7 +606,7 @@ impl LocalRequests {
 /// The window's `local_request` hook: one [`LocalRequests`] per claude login of `cfg`, each
 /// reading with that login's own CLI (Neil reads no token). A profile with no login of its
 /// own uses none: no request is shown.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 pub fn local_request_hook(cfg: &neil_core::config::Config) -> Arc<neil_ui::handle::LocalRequestFn> {
     let readers: Vec<(Vec<String>, LocalRequests)> = crate::source::cloud_api_logins(cfg)
         .into_iter()
@@ -628,7 +628,7 @@ pub fn local_request_hook(cfg: &neil_core::config::Config) -> Arc<neil_ui::handl
 }
 
 /// Entries read per transcript page (the last answer is near the end).
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 const TRANSCRIPT_PAGE: u32 = 50;
 
 /// `usage_hour.model` of the per-hour spend of an enterprise login (`input` = minor units spent

@@ -31,6 +31,8 @@ pub enum Msg {
     Done(Option<Toast>),
     /// 3.1: open this lens on the Stage.
     Open(LensId),
+    /// 4b: the Settings lens.
+    Settings(settings::Msg),
 }
 
 pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
@@ -42,6 +44,7 @@ pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
             app.host.remake();
         }
         Msg::Open(l) => app.host.open(l),
+        Msg::Settings(m) => settings::update(app, m, fx),
     }
 }
 

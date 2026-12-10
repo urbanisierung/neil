@@ -344,6 +344,9 @@ pub struct AppHandle {
     pub organize: Option<OrganizeHooks>,
     /// "Post to Slack thread" (`None`: the entry says it is not available).
     pub slack: Option<SlackHooks>,
+    /// The hub views' loaders (Settings, Ledger, Diary, Feed, PRs…). The window keeps its own
+    /// copy in `gui::set_hub`; the terminal UI reads it here (`None`: the views are empty).
+    pub hub: Option<Arc<HubHooks>>,
 }
 
 /// Loads one view's data (`hub::<view>::load` in the app). Called on a blocking thread.

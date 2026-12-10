@@ -167,6 +167,10 @@ pub struct App {
     pub jobs: Option<Jobs>,
     /// The reducer behind the lenses (3.1).
     pub host: views::lens::host::Host,
+    /// The Settings lens (4.5).
+    pub settings: views::lens::settings::State,
+    /// The dialogs (4.6, 4.7).
+    pub dialogs: views::dialogs::State,
     sized: bool,
 }
 
@@ -199,6 +203,8 @@ impl App {
             loaded: true,
             jobs: None,
             host: Default::default(),
+            settings: Default::default(),
+            dialogs: Default::default(),
             sized: false,
         }
     }
