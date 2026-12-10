@@ -352,7 +352,7 @@ shot 392-ent-teleport-confirm    # the confirm names the worktree path; nothing 
 key Escape; sleep 0.6
 key alt+s; sleep 0.8
 key slash; typ "rotate"; key Down; sleep 1.0
-shot 396-ent-alongside           # Sessions lens: the cloud row says "three local sessions", the locals nested under it (demo data)
+shot 396-ent-alongside           # Sessions lens: the cloud row says "two local sessions", the locals nested under it (demo data)
 key Escape; sleep 0.6
 stop
 # 398: a cloud session found on claude.ai whose repository has no checkout here (NEIL_DEMO_CLONE=1):
