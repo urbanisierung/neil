@@ -198,8 +198,9 @@ opt-level = 3
 [profile.release.package.neil-core]
 opt-level = 3
 # The TUI frame path (key -> view -> layout -> buffer diff -> bytes): plan E7 budgets.
+# neil-tui at "s" (S4a: the layers are cold code; the size gate); cascivo/ratatui stay at 3.
 [profile.release.package.neil-tui]
-opt-level = 3
+opt-level = "s"
 [profile.release.package.cascivo-tui]
 opt-level = 3
 [profile.release.package.ratatui-core]
