@@ -15,6 +15,7 @@ blitz-paint = { version = "=0.3.0-beta.6", default-features = false }
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false }
 anyrender = "*"
 anyrender_vello_gpu = "*"
+winit = "=0.31.0-beta.4"
 
 [workspace]
 
