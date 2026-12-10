@@ -291,3 +291,92 @@ fn snapshots_at_three_sizes() {
     tl.press("alt+p");
     tl.snapshot("layers", "wizard_profiles_80x24");
 }
+
+// ---------------------------------------------------------------- mouse (H7)
+
+/// The cell of the first `needle` on screen.
+fn at(tl: &TestLoop<App>, needle: &str) -> (u16, u16) {
+    for (y, l) in tl.render().lines().enumerate() {
+        if let Some(b) = l.find(needle) {
+            return (l[..b].chars().count() as u16, y as u16);
+        }
+    }
+    panic!("{needle:?} not on screen:\n{}", tl.render());
+}
+
+#[test]
+fn clicking_a_row_is_highlight_and_enter() {
+    let mut tl = open(120, 40);
+    let (x, y) = at(&tl, "acme/web");
+    tl.click(x + 2, y);
+    assert_eq!(step(&tl), Some(1));
+    let run = tl.core.app.lu.wizard.run().unwrap();
+    assert_eq!(run.answers["repo"], "acme/web");
+    // the same as keys
+    let mut k = open(120, 40);
+    k.press("down").press("enter");
+    assert_eq!(
+        k.core.app.lu.wizard.run().unwrap().answers,
+        tl.core.app.lu.wizard.run().unwrap().answers
+    );
+}
+
+#[test]
+fn the_wheel_moves_the_highlight_like_up_and_down() {
+    let mut tl = open(120, 40);
+    let (x, y) = at(&tl, "acme/web");
+    tl.wheel(x, y, 2);
+    assert_eq!(tl.core.app.lu.wizard.highlight(), 2);
+    tl.wheel(x, y, -1);
+    assert_eq!(tl.core.app.lu.wizard.highlight(), 1);
+    assert_eq!(step(&tl), Some(0));
+}
+
+#[test]
+fn footer_chips_press_their_keys_and_start_stays_on_the_key() {
+    let mut tl = open(120, 40);
+    let (x, y) = at(&tl, "Enter next");
+    tl.click(x + 1, y);
+    assert_eq!(step(&tl), Some(1));
+    let (x, y) = at(&tl, "Esc back");
+    tl.click(x + 1, y);
+    assert_eq!(step(&tl), Some(0));
+    let (x, y) = at(&tl, "Esc cancel");
+    tl.click(x + 1, y);
+    assert!(tl.core.app.layers.is_empty(), "Esc cancel closes");
+    // the last step: its chip is plain text, nothing starts
+    let mut tl = open(120, 40);
+    while tl.core.app.lu.wizard.run().is_some_and(|r| r.step < 4) {
+        tl.press("enter");
+    }
+    tl.type_text("task");
+    let (x, y) = at(&tl, "Enter start");
+    tl.click(x + 1, y);
+    assert!(tl.core.app.lu.wizard.started.is_empty());
+    assert_eq!(step(&tl), Some(4));
+}
+
+#[test]
+fn clicks_and_wheel_outside_the_box_do_nothing() {
+    let mut tl = open(120, 40);
+    tl.click(1, 1).click(118, 38).wheel(1, 1, 3);
+    assert_eq!(step(&tl), Some(0));
+    assert_eq!(tl.core.app.lu.wizard.highlight(), 0);
+    assert_eq!(tl.core.app.layers, vec![Layer::Wizard]);
+}
+
+#[test]
+fn clicking_a_picker_row_chooses_it() {
+    let mut tl = open(120, 40);
+    tl.press("alt+p");
+    assert!(tl.render().contains("Run new sessions as"));
+    let (x, y) = at(&tl, "Personal");
+    tl.click(x + 1, y);
+    assert!(!tl.render().contains("Run new sessions as"));
+    let run = tl.core.app.lu.wizard.run().unwrap();
+    assert_eq!(run.profile.as_deref(), Some("personal"));
+    // a chip opens it too
+    let (x, y) = at(&tl, "Alt+P profile");
+    tl.click(x + 1, y);
+    assert!(tl.render().contains("Run new sessions as"));
+}

@@ -359,3 +359,90 @@ fn snapshots_at_three_sizes() {
         b.t.snapshot("layers", &format!("setup_safe_{c}x{rows}"));
     }
 }
+
+// ---------------------------------------------------------------- mouse (H7)
+
+fn cell(r: &Rig, needle: &str, only_row: Option<usize>) -> (u16, u16) {
+    for (y, l) in r.t.render().lines().enumerate() {
+        if only_row.is_some_and(|o| o != y) {
+            continue;
+        }
+        if let Some(b) = l.find(needle) {
+            return (l[..b].chars().count() as u16, y as u16);
+        }
+    }
+    panic!("{needle:?} not on screen:\n{}", r.t.render());
+}
+
+fn click(r: &mut Rig, needle: &str, only_row: Option<usize>) {
+    let (x, y) = cell(r, needle, only_row);
+    r.t.click(x + 1, y);
+    r.pump();
+}
+
+#[test]
+fn a_hint_click_is_its_key() {
+    let mut a = Rig::new("hint-click", 120, 40, None, false);
+    assert_eq!(a.ui().screen, Screen::Plan);
+    click(&mut a, "Enter start setup", None);
+    let mut b = Rig::new("hint-key", 120, 40, None, false);
+    b.press("enter");
+    assert!(matches!(a.ui().screen, Screen::Page(_)));
+    assert_eq!(a.ui().screen, b.ui().screen);
+}
+
+#[test]
+fn a_rail_click_opens_the_page() {
+    let mut r = Rig::new("rail", 200, 40, None, false);
+    r.press("enter");
+    let rail = neil_ui::setup::rail(r.ui());
+    let target = rail.iter().find(|i| !i.current).expect("another page");
+    click(&mut r, &target.title, Some(2));
+    assert_eq!(r.ui().screen, Screen::Page(target.page));
+}
+
+#[test]
+fn a_row_click_is_space_and_writes_nothing() {
+    let mut a = Rig::new("row-click", 120, 60, None, false);
+    a.press("enter");
+    a.t.msg(setup::wrap(setup::Msg::Ev(
+        neil_ui::setup::SetupEvent::GoTo(Page::WorkDirs),
+    )));
+    a.pump();
+    let mut b = Rig::new("row-key", 120, 60, None, false);
+    b.press("enter");
+    b.t.msg(setup::wrap(setup::Msg::Ev(
+        neil_ui::setup::SetupEvent::GoTo(Page::WorkDirs),
+    )));
+    b.pump();
+    click(&mut a, "[ ] ", None);
+    b.press(" ");
+    assert!(!a.ui().preview(Page::WorkDirs).is_empty());
+    assert_eq!(
+        a.ui().preview(Page::WorkDirs),
+        b.ui().preview(Page::WorkDirs)
+    );
+    assert!(a.writes.lock().unwrap().is_empty());
+    // the write button is a click on its key, as Enter is
+    let btn = neil_ui::setup::page_view(a.ui()).unwrap().buttons;
+    let primary = btn.iter().find(|b| b.primary).expect("primary button");
+    click(&mut a, &primary.hint().label, None);
+    assert_eq!(a.writes.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn the_wheel_scrolls_and_the_border_is_inert() {
+    let mut r = Rig::new("wheel", 80, 24, Some(BROKEN), true);
+    r.open();
+    let before = r.t.render();
+    r.t.wheel(10, 8, 2);
+    let after = r.t.render();
+    assert_ne!(before, after, "the page scrolled");
+    r.t.wheel(10, 8, -2);
+    assert_eq!(r.t.render(), before);
+    // the frame belongs to the layer and does nothing
+    let screen = r.ui().screen;
+    r.t.click(0, 0).click(79, 23);
+    assert_eq!(r.ui().screen, screen);
+    assert_eq!(r.t.core.app.layers, vec![Layer::Setup]);
+}

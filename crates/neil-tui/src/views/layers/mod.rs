@@ -169,6 +169,12 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<RootMsg> {
     if id.starts_with("layer.menu") || id.starts_with("layer.list") {
         return stage_vm::mouse(app, ev);
     }
+    if id.starts_with("layer.wizard") {
+        return wizard::mouse(app, ev);
+    }
+    if id.starts_with("layer.setup") {
+        return setup::mouse(app, ev);
+    }
     if id.starts_with("layer.dot") {
         return crate::views::action_row::dot_mouse(app, ev);
     }

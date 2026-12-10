@@ -8,10 +8,12 @@
 //! The parent attaches the hooks once at start with [`attach`] (it also asks for [`boot`]).
 
 use super::Layer;
+use crate::rt::hits::{self, Target};
 use crate::rt::input::chord_of;
 use crate::rt::wake::Waker;
 use crate::rt::{Fx, RtMsg};
-use crate::ui::{Node, Placement, Text, col, row, text};
+use crate::rt::{MouseAct, MouseIn};
+use crate::ui::{Node, Placement, RenderCx, Role, Widget, col, row, text};
 use crate::{App, Msg as RootMsg};
 use neil_core::onboard::{
     Detected, State as Saved,
@@ -24,7 +26,10 @@ use neil_ui::setup::{
     self, BoxKind, PageView, Screen, SetupCmd, SetupEvent, SetupUi, Snapshot, reduce,
 };
 use neil_ui::view::Tone;
+use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::layout::{Direction, Rect};
+use ratatui::style::{Modifier, Style};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -200,6 +205,8 @@ pub enum Msg {
     Esc,
     /// PageUp (-1) and PageDown (1).
     Scroll(i32),
+    /// Wheel notches over the page (positive down): three lines each.
+    Wheel(i32),
 }
 
 /// A layer message as the app routes it.
@@ -329,6 +336,17 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 top.saturating_sub(step)
             } else {
                 top + step
+            });
+            st.follow = false;
+        }
+        Msg::Wheel(n) => {
+            let st = &mut app.lu.setup;
+            let top = st.top.get();
+            let d = usize::try_from(n.unsigned_abs()).unwrap_or(1) * WHEEL_LINES;
+            st.manual = Some(if n < 0 {
+                top.saturating_sub(d)
+            } else {
+                top + d
             });
             st.follow = false;
         }
@@ -687,6 +705,55 @@ pub fn paste(app: &App, s: String) -> Option<RootMsg> {
 }
 
 // ---------------------------------------------------------------------------------------
+// Mouse
+
+/// A pointer event on setup (`layer.setup.*` ids). A click is the event its key is: a row is
+/// `Space`, a button or hint is its first key, a choice is its letter; the rail opens its
+/// page (`Tab` / `Shift+Tab` walk the same pages) and a row's `->` line is the row's own
+/// action. The wheel scrolls the page three lines a notch.
+pub fn mouse(app: &App, m: &MouseIn) -> Option<RootMsg> {
+    let t = m.target.as_ref()?;
+    let ui = app.lu.setup.ui.as_ref()?;
+    if ui.screen == Screen::Closed {
+        return None;
+    }
+    if let MouseAct::Wheel(n) = m.act {
+        return Some(wrap(Msg::Wheel(i32::from(n))));
+    }
+    let MouseAct::Click { .. } = m.act else {
+        return None;
+    };
+    let i = t.item?;
+    let chord = |hs: &[setup::SetupHint]| {
+        let c = hs.get(i)?.keys.first()?.clone();
+        forwardable(&c).then(|| wrap(Msg::Ev(SetupEvent::Key(c))))
+    };
+    match t.id.as_ref() {
+        "layer.setup.rail" => {
+            let p = setup::rail(ui).get(i)?.page;
+            ev(SetupEvent::GoTo(p))
+        }
+        "layer.setup.row" => ev(SetupEvent::Click(i)),
+        "layer.setup.action" => ev(SetupEvent::RowAction(i)),
+        "layer.setup.button" => chord(&setup::page_view(ui)?.buttons),
+        "layer.setup.hint" => match ui.screen {
+            Screen::Plan => chord(&setup::plan_view(ui).hints),
+            _ => chord(&setup::page_view(ui)?.hints),
+        },
+        "layer.setup.choice" => {
+            let pv = setup::page_view(ui)?;
+            let c = pv.choices.iter().flat_map(|(_, cs)| cs).nth(i)?;
+            c.enabled.then(|| {
+                wrap(Msg::Ev(SetupEvent::Key(
+                    KeyChord::plain(&c.key).normalized(),
+                )))
+            })
+        }
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // View
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -710,28 +777,33 @@ impl Cls {
             Tone::You => Cls::Accent,
         }
     }
-    fn class(self) -> &'static str {
+    fn style(self, base: Style, cx: &RenderCx<'_>) -> Style {
+        let fg = |r| base.fg(cx.theme.color(r));
         match self {
-            Cls::Plain => "truncate",
-            Cls::Dim => "truncate text-muted",
-            Cls::Head => "truncate bold",
-            Cls::Good => "truncate text-success",
-            Cls::Warn => "truncate text-warning",
-            Cls::Bad => "truncate text-danger",
-            Cls::Accent => "truncate bold text-accent",
+            Cls::Plain => base,
+            Cls::Dim => fg(Role::Muted),
+            Cls::Head => base.add_modifier(Modifier::BOLD),
+            Cls::Good => fg(Role::Success),
+            Cls::Warn => fg(Role::Warning),
+            Cls::Bad => fg(Role::Danger),
+            Cls::Accent => fg(Role::Accent).add_modifier(Modifier::BOLD),
         }
     }
 }
 
+type Seg = (String, Cls, Option<Target>);
+
 struct Body {
-    lines: Vec<(String, Cls)>,
+    lines: Vec<Seg>,
     cursor: Option<usize>,
     w: usize,
+    /// The target the lines pushed now carry (a row and its detail lines).
+    hit: Option<Target>,
 }
 
 impl Body {
     fn push(&mut self, t: impl Into<String>, c: Cls) {
-        self.lines.push((t.into(), c));
+        self.lines.push((t.into(), c, self.hit.clone()));
     }
     fn blank(&mut self) {
         if self.lines.last().is_some_and(|l| !l.0.is_empty()) {
@@ -895,13 +967,19 @@ fn page_lines(app: &App, ui: &SetupUi, pv: &PageView, b: &mut Body) {
         Some(setup::ClaudeView::Checking) => b.push("Checking for Claude...", Cls::Dim),
         None => {}
     }
+    let mut flat = 0;
     for (head, choices) in &pv.choices {
         b.blank();
         b.push(head.clone(), Cls::Head);
         for c in choices {
             let dot = if c.on { "(*)" } else { "( )" };
             let cls = if c.enabled { Cls::Plain } else { Cls::Dim };
+            b.hit = c
+                .enabled
+                .then(|| Target::new("layer.setup.choice").item(flat));
+            flat += 1;
             b.push(format!("  [{}] {dot} {}", c.key, c.label), cls);
+            b.hit = None;
         }
     }
     if !pv.rows.is_empty() || pv.empty.is_some() {
@@ -914,7 +992,7 @@ fn page_lines(app: &App, ui: &SetupUi, pv: &PageView, b: &mut Body) {
         b.push(format!("Filter: {f}_"), Cls::Plain);
     }
     let mut group = String::new();
-    for r in &pv.rows {
+    for (n, r) in pv.rows.iter().enumerate() {
         if r.group != group && !r.group.is_empty() {
             b.push(r.group.clone(), Cls::Dim);
         }
@@ -938,6 +1016,7 @@ fn page_lines(app: &App, ui: &SetupUi, pv: &PageView, b: &mut Body) {
         if r.cursor {
             b.cursor = Some(b.lines.len());
         }
+        b.hit = Some(Target::new("layer.setup.row").item(n));
         b.push(format!("{cur} {check}{}{tag}", r.label), cls);
         if !r.detail.is_empty() {
             b.para("      ", &r.detail, Cls::Dim);
@@ -946,8 +1025,10 @@ fn page_lines(app: &App, ui: &SetupUi, pv: &PageView, b: &mut Body) {
             b.push(format!("      $ {c}"), Cls::Plain);
         }
         if let Some(a) = &r.action {
+            b.hit = Some(Target::new("layer.setup.action").item(n));
             b.push(format!("      -> {a}"), Cls::Accent);
         }
+        b.hit = None;
     }
     if pv.rows.is_empty()
         && let Some(e) = &pv.empty
@@ -1044,34 +1125,146 @@ fn plan_lines(app: &App, ui: &SetupUi, b: &mut Body) -> (String, Vec<setup::Setu
     (pv.title, pv.hints)
 }
 
-fn hint_line(hs: &[setup::SetupHint]) -> String {
+/// Footer hints and buttons as chips: the text of each and, when a click on it is the key
+/// it names, its target (`id`, item = its place in the list).
+type Chip = (String, Option<Target>);
+
+fn chips(hs: &[setup::SetupHint], id: &'static str) -> Vec<Chip> {
     hs.iter()
-        .map(|h| {
+        .enumerate()
+        .map(|(i, h)| {
             let h = h.hint();
-            format!("{} {}", h.keys, h.label)
+            (
+                format!("{} {}", h.keys, h.label),
+                Some(Target::new(id).item(i)),
+            )
         })
-        .collect::<Vec<_>>()
-        .join("  ")
+        .collect()
 }
 
-/// The hint line as at most two lines, broken between hints.
-fn wrap_hints(t: &str, w: usize) -> Vec<String> {
-    let mut out = vec![String::new()];
-    for h in t.split("  ").filter(|h| !h.is_empty()) {
-        let last = out.last_mut().expect("one line");
-        if !last.is_empty() && last.chars().count() + 2 + h.chars().count() > w {
-            if out.len() == 2 {
+/// The chips as at most `max` lines, broken between chips.
+fn wrap_chips(items: &[Chip], w: usize, max: usize) -> Vec<Vec<Chip>> {
+    let mut out: Vec<Vec<Chip>> = vec![vec![]];
+    let mut used = 0;
+    for it in items.iter().filter(|c| !c.0.is_empty()) {
+        let n = it.0.chars().count();
+        if used > 0 && used + 2 + n > w {
+            if out.len() == max {
                 break;
             }
-            out.push(h.to_string());
-        } else {
-            if !last.is_empty() {
-                last.push_str("  ");
-            }
-            last.push_str(h);
+            out.push(vec![]);
+            used = 0;
         }
+        if used > 0 {
+            used += 2;
+        }
+        used += n;
+        out.last_mut().expect("one line").push(it.clone());
     }
     out
+}
+
+/// A line of chips as segments, two spaces between them.
+fn chip_segs(line: &[Chip], cls: Cls) -> Vec<Seg> {
+    let mut v: Vec<Seg> = Vec::new();
+    for (i, (t, hit)) in line.iter().enumerate() {
+        if i > 0 {
+            v.push(("  ".into(), cls, None));
+        }
+        v.push((t.clone(), cls, hit.clone()));
+    }
+    v
+}
+
+/// The rail as segments: one per page when they all fit (a click opens the page), else the
+/// short "n/m  title" text.
+fn rail_segs(ui: &SetupUi, w: usize) -> Vec<Seg> {
+    let items = setup::rail(ui);
+    let text = rail_line(ui, w);
+    let full: Vec<String> = items
+        .iter()
+        .map(|r| {
+            if r.current {
+                format!("[{}]", r.title)
+            } else {
+                format!("{}{}", mark(&r.status), r.title)
+            }
+        })
+        .collect();
+    if text != full.join(" ") {
+        return vec![(text, Cls::Dim, None)];
+    }
+    let mut v: Vec<Seg> = Vec::new();
+    for (i, t) in full.into_iter().enumerate() {
+        if i > 0 {
+            v.push((" ".into(), Cls::Dim, None));
+        }
+        v.push((t, Cls::Dim, Some(Target::new("layer.setup.rail").item(i))));
+    }
+    v
+}
+
+/// The hit layer of setup (over the stage and its layers).
+const LAYER: u8 = 7;
+/// Lines the wheel moves per notch.
+const WHEEL_LINES: usize = 3;
+const BODY: &str = "layer.setup.body";
+
+/// One line of the box: segments side by side, each with its own target. The whole line
+/// also answers the wheel.
+struct Strip(Vec<Seg>, Cls);
+
+impl<M> Widget<M> for Strip {
+    fn render(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
+        if area.is_empty() {
+            return;
+        }
+        let old = hits::set_layer(LAYER);
+        hits::push(area, Target::new(BODY));
+        let base = cx.style().bg(cx.theme.color(Role::Surface2));
+        buf.set_style(area, self.1.style(base, cx));
+        let mut x = area.x;
+        for (t, cls, hit) in &self.0 {
+            if x >= area.right() {
+                break;
+            }
+            let room = usize::from(area.right() - x);
+            let shown = ellipsis(t, room);
+            let (nx, _) = buf.set_stringn(x, area.y, &shown, room, cls.style(base, cx));
+            if let Some(h) = hit {
+                hits::push(Rect::new(x, area.y, nx - x, 1), h.clone());
+            }
+            x = nx;
+        }
+        hits::set_layer(old);
+    }
+    fn intrinsic(&self, _: Direction) -> u16 {
+        0
+    }
+}
+
+/// A line of segments; the rest of the line takes the style `fill`.
+/// `t` cut to `room` columns, ending in `…` when it did not fit.
+fn ellipsis(t: &str, room: usize) -> String {
+    let w = |c: char| ratatui::text::Span::raw(c.to_string()).width();
+    if t.chars().map(w).sum::<usize>() <= room {
+        return t.to_string();
+    }
+    let mut out = String::new();
+    let mut used = 0;
+    for c in t.chars() {
+        if used + w(c) + 1 > room {
+            break;
+        }
+        used += w(c);
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
+fn strip(class: &str, segs: Vec<Seg>, fill: Cls) -> Node<RootMsg> {
+    Node::leaf(class, Strip(segs, fill))
 }
 
 pub fn view(app: &App) -> Node<RootMsg> {
@@ -1082,8 +1275,9 @@ pub fn view(app: &App) -> Node<RootMsg> {
         lines: vec![],
         cursor: None,
         w: inner,
+        hit: None,
     };
-    let (head, rail, buttons, hints) = match &st.ui {
+    let (head, rail, buttons, hints): (String, Vec<Seg>, Vec<Chip>, Vec<Chip>) = match &st.ui {
         None => {
             let t = if st.env.is_some() {
                 "Reading the config..."
@@ -1093,15 +1287,15 @@ pub fn view(app: &App) -> Node<RootMsg> {
             b.push(t, Cls::Dim);
             (
                 "Setup".to_string(),
-                String::new(),
-                String::new(),
-                "Esc close".to_string(),
+                vec![],
+                vec![],
+                vec![("Esc close".into(), None)],
             )
         }
         Some(ui) => match ui.screen {
             Screen::Plan => {
                 let (title, hs) = plan_lines(app, ui, &mut b);
-                (title, String::new(), String::new(), hint_line(&hs))
+                (title, vec![], vec![], chips(&hs, "layer.setup.hint"))
             }
             Screen::Page(_) => match setup::page_view(ui) {
                 Some(pv) => {
@@ -1109,18 +1303,18 @@ pub fn view(app: &App) -> Node<RootMsg> {
                     let tag = format!("[{}]", pv.tag.text);
                     (
                         format!("{}  {tag}", pv.kicker),
-                        rail_line(ui, inner),
-                        hint_line(&pv.buttons),
-                        hint_line(&pv.hints),
+                        rail_segs(ui, inner),
+                        chips(&pv.buttons, "layer.setup.button"),
+                        chips(&pv.hints, "layer.setup.hint"),
                     )
                 }
-                None => (String::new(), String::new(), String::new(), String::new()),
+                None => (String::new(), vec![], vec![], vec![]),
             },
-            Screen::Closed => (String::new(), String::new(), String::new(), String::new()),
+            Screen::Closed => (String::new(), vec![], vec![], vec![]),
         },
     };
     // Hints on at most two lines.
-    let hint_lines = wrap_hints(&hints, inner);
+    let hint_lines = wrap_chips(&hints, inner, 2);
     // Header 2 lines, footer: message, buttons, hints; the border 2.
     let n = h.saturating_sub(6 + hint_lines.len()).max(3);
     let total = b.lines.len();
@@ -1132,8 +1326,8 @@ pub fn view(app: &App) -> Node<RootMsg> {
     .min(total.saturating_sub(n));
     st.top.set(start);
     let mut body: Vec<Node<RootMsg>> = Vec::with_capacity(n);
-    for (t, c) in b.lines.iter().skip(start).take(n) {
-        body.push(Text::class(text(t.clone()), c.class()).into());
+    for l in b.lines.iter().skip(start).take(n) {
+        body.push(strip("w-full h-1", vec![l.clone()], l.1));
     }
     let msg = match (&st.notice, st.ui.as_ref().and_then(|u| u.toast.as_ref())) {
         (Some(n), _) => n.clone(),
@@ -1154,19 +1348,19 @@ pub fn view(app: &App) -> Node<RootMsg> {
     };
     let mut children: Vec<Node<RootMsg>> = vec![
         text(head).class("truncate bold text-accent").into(),
-        text(rail).class("truncate text-muted").into(),
+        strip("w-full h-1", rail, Cls::Dim),
         col("grow", body),
         text(msg).class("truncate text-success").into(),
         row(
             "",
             [
-                Node::from(text(buttons).class("truncate bold grow")),
+                strip("grow", chip_segs(&buttons, Cls::Head), Cls::Head),
                 Node::from(text(scroll).class("nowrap text-muted shrink-0")),
             ],
         ),
     ];
     for l in hint_lines {
-        children.push(text(l).class("truncate text-muted").into());
+        children.push(strip("w-full h-1", chip_segs(&l, Cls::Dim), Cls::Dim));
     }
     col("border rounded bg-surface2 px-1 w-full h-full", children)
         .title("Setup")

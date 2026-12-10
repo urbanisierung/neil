@@ -18,6 +18,7 @@ use crate::rt::cursor::{self, Shape};
 use crate::rt::hits::{self, Target};
 use crate::rt::wake::Waker;
 use crate::rt::{Fx, RtMsg};
+use crate::rt::{MouseAct, MouseIn};
 use crate::ui::select::{Item, Pick, Select};
 use crate::ui::vlist::{ListState, RowFn, VList};
 use crate::ui::{Node, RenderCx, Role, Widget};
@@ -137,6 +138,12 @@ pub enum Msg {
     Debounced(u64),
     /// Search results for a query.
     Found(String, Vec<Found>),
+    /// A click on row `i` of the list under the field.
+    Row(usize),
+    /// A click on row `i` of the open picker.
+    PickRow(usize),
+    /// Wheel notches (positive down): `Down` / `Up` keys.
+    Wheel(i32),
     /// Folder rows and check for the text of `seq` (made off the loop).
     Rows {
         seq: u64,
@@ -308,6 +315,19 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             st.seq = seq;
             st.choice = choice.min(st.rows.len().saturating_sub(1));
         }
+        Msg::Row(i) => click_row(app, i, fx),
+        Msg::PickRow(i) => {
+            if let Some(Picker::Profile(s, _) | Picker::Group(s)) = app.lu.wizard.picker.as_mut() {
+                s.highlight_row(i);
+                picker_key(app, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+            }
+        }
+        Msg::Wheel(n) => {
+            let code = if n < 0 { KeyCode::Up } else { KeyCode::Down };
+            for _ in 0..n.unsigned_abs() {
+                on_key(app, &KeyEvent::new(code, KeyModifiers::NONE), fx);
+            }
+        }
         Msg::Rows { seq, rows, check } => {
             let st = &mut app.lu.wizard;
             if seq == st.seq {
@@ -316,6 +336,29 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 st.choice = st.choice.min(st.rows.len().saturating_sub(1));
             }
         }
+    }
+}
+
+/// A click on a row: the highlight moves there, then what `Enter` does (`Right` on the
+/// folder step, whose Enter takes the typed path). The last step only highlights: starting
+/// the session stays on `Enter`.
+fn click_row(app: &mut App, i: usize, fx: &mut Fx) {
+    let st = &mut app.lu.wizard;
+    if st.picker.is_some() || i >= st.rows.len() {
+        return;
+    }
+    st.choice = i;
+    st.list.follow();
+    let cfg = st.cfg.clone();
+    let Some(run) = st.run.as_ref() else { return };
+    let Some(w) = wiz(&cfg, run) else { return };
+    if run.step + 1 >= w.steps.len() {
+        return;
+    }
+    if is_dir_step(w, run.step) {
+        complete(app, true);
+    } else {
+        submit(app, fx);
     }
 }
 
@@ -592,6 +635,65 @@ pub fn paste(app: &App, s: String) -> Option<RootMsg> {
     Some(wrap(Msg::Paste(s.replace(['\r', '\n'], " "))))
 }
 
+/// What a hint chip of the footer presses, by its item (`HINT_KEYS`).
+const HINT_KEYS: [(&str, KeyCode, KeyModifiers); 5] = [
+    ("Enter ", KeyCode::Enter, KeyModifiers::NONE),
+    ("Esc ", KeyCode::Esc, KeyModifiers::NONE),
+    ("Tab ", KeyCode::Tab, KeyModifiers::NONE),
+    ("→ ", KeyCode::Right, KeyModifiers::NONE),
+    ("Alt+P ", KeyCode::Char('p'), KeyModifiers::ALT),
+];
+
+/// A pointer event on the wizard (`layer.wizard*` ids). A click is the key it stands for:
+/// a row is the highlight and `Enter` (see [`click_row`]), a footer chip is its own key;
+/// the wheel is `Up` / `Down`.
+pub fn mouse(app: &App, ev: &MouseIn) -> Option<RootMsg> {
+    let t = ev.target.as_ref()?;
+    app.lu.wizard.run.as_ref()?;
+    if let MouseAct::Wheel(n) = ev.act {
+        return Some(wrap(Msg::Wheel(i32::from(n))));
+    }
+    let MouseAct::Click { .. } = ev.act else {
+        return None;
+    };
+    let i = t.item?;
+    match t.id.as_ref() {
+        LIST => Some(wrap(Msg::Row(i))),
+        PICK => Some(wrap(Msg::PickRow(i))),
+        HINT => {
+            let (_, code, mods) = HINT_KEYS.get(i)?;
+            Some(wrap(Msg::Key(KeyEvent::new(*code, *mods))))
+        }
+        _ => None,
+    }
+}
+
+const LIST: &str = "layer.wizard";
+const PICK: &str = "layer.wizard.pick";
+const HINT: &str = "layer.wizard.hint";
+/// The hit layer of the wizard (over the stage and its layers).
+const LAYER: u8 = 7;
+
+/// The footer: chips split at ` · `, each a click for its key. "Enter start" is not one:
+/// starting the session stays on the key.
+fn hint_row(buf: &mut Buffer, area: Rect, y: u16, text: &str, st: ratatui::style::Style) {
+    let mut x = area.x;
+    for (n, piece) in text.split(" · ").enumerate() {
+        if n > 0 {
+            x = put(buf, x, y, " · ", area.right().saturating_sub(x), st);
+        }
+        let nx = put(buf, x, y, piece, area.right().saturating_sub(x), st);
+        let key = HINT_KEYS
+            .iter()
+            .position(|(p, ..)| piece.starts_with(p))
+            .filter(|_| piece != "Enter start");
+        if let Some(k) = key {
+            hits::push(Rect::new(x, y, nx - x, 1), Target::new(HINT).item(k));
+        }
+        x = nx;
+    }
+}
+
 // ---------------------------------------------------------------- view
 
 enum Mark {
@@ -629,12 +731,23 @@ fn put(buf: &mut Buffer, x: u16, y: u16, s: &str, w: u16, st: ratatui::style::St
 
 impl<M> Widget<M> for Body {
     fn render(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
+        let old = hits::set_layer(LAYER);
+        hits::push(area, Target::new("layer.wizard.body"));
+        self.paint(area, buf, cx);
+        hits::set_layer(old);
+    }
+    fn intrinsic(&self, _: Direction) -> u16 {
+        0
+    }
+}
+
+impl Body {
+    fn paint(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
+        let hint_y = area.bottom().saturating_sub(1);
         let base = cx.style();
         let fg = |r| base.fg(cx.theme.color(r));
         let (muted, accent, warn) = (fg(Role::Muted), fg(Role::Accent), fg(Role::Warning));
         let mut y = area.y;
-        let end = area.bottom();
-        let hint_y = end.saturating_sub(1);
         let w = area.width;
         if let Some((title, sel)) = &self.picker {
             put(
@@ -653,14 +766,9 @@ impl<M> Widget<M> for Body {
             if sel.is_empty() {
                 put(buf, area.x, y, "  nothing matches", w, muted);
             } else if hint_y > y {
-                sel.paint(
-                    "layer.wizard.pick",
-                    Rect::new(area.x, y, w, hint_y - y),
-                    buf,
-                    cx,
-                );
+                sel.paint(PICK, Rect::new(area.x, y, w, hint_y - y), buf, cx);
             }
-            put(buf, area.x, hint_y, &self.hints, w, muted);
+            hint_row(buf, area, hint_y, &self.hints, muted);
             return;
         }
         if let Some(p) = &self.profile {
@@ -742,7 +850,7 @@ impl<M> Widget<M> for Body {
                     }
                 });
             let list: VList<usize> = VList::new(
-                "layer.wizard",
+                LIST,
                 self.rows.len(),
                 self.choice,
                 self.list.clone(),
@@ -751,11 +859,7 @@ impl<M> Widget<M> for Body {
             );
             Widget::<usize>::render(&list, Rect::new(area.x, y, w, h), buf, cx);
         }
-        put(buf, area.x, hint_y, &self.hints, w, muted);
-        hits::push(area, Target::new("layer.wizard.body"));
-    }
-    fn intrinsic(&self, _: Direction) -> u16 {
-        0
+        hint_row(buf, area, hint_y, &self.hints, muted);
     }
 }
 
