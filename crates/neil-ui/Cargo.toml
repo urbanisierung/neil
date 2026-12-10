@@ -40,17 +40,18 @@ blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["
 # terminal paints its cell grid into the scene as a custom widget (`gui/term_paint.rs`).
 anyrender = { version = "=0.15.1", default-features = false, optional = true }
 # Its geometry, paint and text types (all in the tree through the renderer, same versions):
-# glyph runs and cell rectangles, and the shaping of each distinct grapheme once.
+# glyph runs and cell rectangles; each char matched to a font and its glyph once.
 kurbo = { version = "=0.13.1", default-features = false, optional = true }
 peniko = { version = "=0.6.1", default-features = false, optional = true }
-parley = { version = "=0.13.0", default-features = false, features = ["std"], optional = true }
+fontique = { version = "=0.13.0", default-features = false, features = ["std"], optional = true }
+skrifa = { version = "=0.49.0", default-features = false, features = ["std"], optional = true }
 smol_str = { workspace = true, optional = true }
 # The renderer's event types (already in the tree through dioxus-native, same version): the
 # key events of the headless shell-key test (I23).
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:kurbo", "dep:peniko", "dep:parley", "dep:smol_str"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:kurbo", "dep:peniko", "dep:fontique", "dep:skrifa", "dep:smol_str"]
 
 [dev-dependencies]
 tempfile.workspace = true

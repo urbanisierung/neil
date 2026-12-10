@@ -498,18 +498,28 @@ pub fn build_scene(
     scene
 }
 
-/// The system fonts, shaped through parley; built once off the UI thread.
+/// The system fonts: each char is matched to a font of the family list (then generic
+/// fallbacks) that has it, through fontique and the font's own tables (skrifa). No text
+/// layout: a terminal places every glyph on its cell.
 pub struct SysGlyphs {
-    fcx: parley::FontContext,
-    lcx: parley::LayoutContext<()>,
+    fonts: Fonts,
+    /// The CSS `font-family` list, and its families.
     family: String,
+    stack: Vec<Fam>,
     size: f32,
     metrics: Option<Metrics>,
     faces: Vec<Face>,
     cache: HashMap<(smol_str::SmolStr, u8), Vec<PGlyph>>,
 }
 
-static FONTS: OnceLock<Mutex<Option<parley::FontContext>>> = OnceLock::new();
+enum Fam {
+    Named(String),
+    Generic(fontique::GenericFamily),
+}
+
+type Fonts = (fontique::Collection, fontique::SourceCache);
+
+static FONTS: OnceLock<Mutex<Option<Fonts>>> = OnceLock::new();
 
 /// Start loading the system fonts on a thread of their own (once).
 pub fn warm() {
@@ -517,33 +527,65 @@ pub fn warm() {
         let _ = std::thread::Builder::new()
             .name("neil-term-fonts".into())
             .spawn(|| {
-                use parley::fontique::{Collection, CollectionOptions, SourceCache};
-                let fcx = parley::FontContext {
-                    collection: Collection::new(CollectionOptions {
-                        shared: false,
-                        system_fonts: true,
-                    }),
-                    source_cache: SourceCache::new_shared(),
-                };
+                let c = fontique::Collection::new(fontique::CollectionOptions {
+                    shared: false,
+                    system_fonts: true,
+                });
                 if let Some(m) = FONTS.get() {
-                    *m.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(fcx);
+                    *m.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                        Some((c, fontique::SourceCache::new_shared()));
                 }
             });
         Mutex::new(None)
     });
 }
 
-/// The loaded fonts, taken once (the surface keeps them).
-fn take_fonts() -> Option<parley::FontContext> {
+/// The loaded fonts, taken once from the loading thread.
+fn take_fonts() -> Option<Fonts> {
     FONTS.get()?.try_lock().ok()?.take()
 }
 
+thread_local! {
+    /// The glyph source of every surface (UI thread): taken from the loading thread by the
+    /// first paint that finds the fonts in, then shared (a terminal mounted later, after a
+    /// session or pane switch, draws with the same one).
+    static GLYPHS: RefCell<Option<SysGlyphs>> = const { RefCell::new(None) };
+}
+
+/// Run `f` with the shared glyph source; `None` while the fonts are still loading.
+fn with_glyphs<R>(f: impl FnOnce(&mut SysGlyphs) -> R) -> Option<R> {
+    GLYPHS.with(|g| {
+        let mut g = g.borrow_mut();
+        if g.is_none() {
+            *g = take_fonts().map(SysGlyphs::new);
+        }
+        g.as_mut().map(f)
+    })
+}
+
+/// A CSS `font-family` list as families (quotes dropped, the common generic names known).
+fn families(css: &str) -> Vec<Fam> {
+    use fontique::GenericFamily as G;
+    css.split(',')
+        .map(|f| f.trim())
+        .filter(|f| !f.is_empty())
+        .map(|f| match f {
+            "monospace" | "ui-monospace" => Fam::Generic(G::Monospace),
+            "sans-serif" => Fam::Generic(G::SansSerif),
+            "serif" => Fam::Generic(G::Serif),
+            "system-ui" => Fam::Generic(G::SystemUi),
+            "emoji" => Fam::Generic(G::Emoji),
+            f => Fam::Named(f.trim_matches(|c| c == '"' || c == '\'').to_string()),
+        })
+        .collect()
+}
+
 impl SysGlyphs {
-    fn new(fcx: parley::FontContext) -> Self {
+    fn new(fonts: Fonts) -> Self {
         Self {
-            fcx,
-            lcx: parley::LayoutContext::new(),
+            fonts,
             family: String::new(),
+            stack: vec![],
             size: 0.0,
             metrics: None,
             faces: vec![],
@@ -555,6 +597,7 @@ impl SysGlyphs {
     fn set(&mut self, family: &str, size: f32) {
         if self.family != family || self.size != size {
             self.family = family.to_string();
+            self.stack = families(family);
             self.size = size;
             self.metrics = None;
             self.cache.clear();
@@ -562,90 +605,119 @@ impl SysGlyphs {
         }
     }
 
-    fn shape(&mut self, text: &str, style: u8) -> (Vec<PGlyph>, f32, f32, f32) {
-        use parley::{FontFamily, FontStyle, FontWeight, PositionedLayoutItem, StyleProperty};
-        use std::borrow::Cow;
-        let mut b = self.lcx.ranged_builder(&mut self.fcx, text, 1.0, false);
-        b.push_default(StyleProperty::FontFamily(FontFamily::Source(
-            Cow::Borrowed(&self.family),
-        )));
-        b.push_default(StyleProperty::FontSize(self.size));
-        if style & BOLD != 0 {
-            b.push_default(StyleProperty::FontWeight(FontWeight::BOLD));
-        }
-        if style & ITALIC != 0 {
-            b.push_default(StyleProperty::FontStyle(FontStyle::Italic));
-        }
-        let mut layout: parley::Layout<()> = b.build(text);
-        layout.break_all_lines(None);
-        let (mut out, mut adv, mut asc, mut desc) = (vec![], 0.0, 0.0, 0.0);
-        for line in layout.lines() {
-            for item in line.items() {
-                let PositionedLayoutItem::GlyphRun(gr) = item else {
-                    continue;
-                };
-                let run = gr.run();
-                let font = run.font();
-                let coords: Vec<i16> = run
-                    .normalized_coords()
-                    .iter()
-                    .map(|c| c.to_bits())
-                    .collect();
-                let skew = run.synthesis().skew();
-                let face = match self.faces.iter().position(|f| {
-                    f.font.data.id() == font.data.id()
-                        && f.font.index == font.index
-                        && f.coords == coords
-                        && f.skew == skew
-                }) {
-                    Some(i) => i,
-                    None => {
-                        self.faces.push(Face {
-                            font: font.clone(),
-                            coords: coords.to_vec(),
-                            skew,
-                        });
-                        self.faces.len() - 1
-                    }
-                };
-                let sm = gr.span_metrics();
-                (asc, desc) = (sm.ascent, sm.descent);
-                let base = gr.baseline();
-                for g in gr.positioned_glyphs() {
-                    out.push(PGlyph {
-                        face: u16::try_from(face).unwrap_or(u16::MAX),
-                        id: g.id,
-                        x: g.x,
-                        y: g.y - base,
+    /// The face and glyph for `c` in `style`, and the glyph's advance.
+    fn find(&mut self, c: char, style: u8) -> Option<(u16, u32, f32)> {
+        use fontique::{Attributes, FontStyle, FontWeight, FontWidth, QueryFamily, QueryStatus};
+        use skrifa::MetadataProvider as _;
+        let attrs = Attributes::new(
+            FontWidth::NORMAL,
+            if style & ITALIC != 0 {
+                FontStyle::Italic
+            } else {
+                FontStyle::Normal
+            },
+            if style & BOLD != 0 {
+                FontWeight::BOLD
+            } else {
+                FontWeight::NORMAL
+            },
+        );
+        let fallbacks = [
+            fontique::GenericFamily::Monospace,
+            fontique::GenericFamily::SansSerif,
+            fontique::GenericFamily::Emoji,
+            fontique::GenericFamily::SystemUi,
+        ];
+        let (coll, cache) = &mut self.fonts;
+        let mut q = coll.query(cache);
+        q.set_families(
+            self.stack
+                .iter()
+                .map(|f| match f {
+                    Fam::Named(n) => QueryFamily::Named(n),
+                    Fam::Generic(g) => QueryFamily::Generic(*g),
+                })
+                .chain(fallbacks.map(QueryFamily::Generic)),
+        );
+        q.set_attributes(attrs);
+        let mut hit = None;
+        q.matches_with(|f| match f.charmap().and_then(|m| m.map(c)) {
+            Some(g) if g != 0 => {
+                hit = Some((f.blob.clone(), f.index, f.synthesis, g));
+                QueryStatus::Stop
+            }
+            _ => QueryStatus::Continue,
+        });
+        drop(q);
+        let (blob, index, syn, gid) = hit?;
+        let font = skrifa::FontRef::from_index(blob.as_ref(), index).ok()?;
+        let loc = font
+            .axes()
+            .location(syn.variation_settings().iter().copied());
+        let coords: Vec<i16> = loc.coords().iter().map(|c| c.to_bits()).collect();
+        let size = skrifa::instance::Size::new(self.size);
+        let adv = font
+            .glyph_metrics(size, &loc)
+            .advance_width(skrifa::GlyphId::new(gid))
+            .unwrap_or(0.0);
+        let skew = syn.skew();
+        let face = match self.faces.iter().position(|f| {
+            f.font.data.id() == blob.id()
+                && f.font.index == index
+                && f.coords == coords
+                && f.skew == skew
+        }) {
+            Some(i) => i,
+            None => {
+                if self.metrics.is_none() {
+                    // The first face found (the family's own, for '0') sets the line.
+                    let m = font.metrics(size, &loc);
+                    self.metrics = Some(Metrics {
+                        size: self.size,
+                        cell_w: adv,
+                        ascent: m.ascent,
+                        descent: -m.descent,
                     });
                 }
-                adv += gr.advance();
+                self.faces.push(Face {
+                    font: FontData::new(blob, index),
+                    coords,
+                    skew,
+                });
+                self.faces.len() - 1
             }
-        }
-        (out, adv, asc, desc)
+        };
+        Some((u16::try_from(face).unwrap_or(u16::MAX), gid, adv))
     }
 }
 
 impl Glyphs for SysGlyphs {
     fn metrics(&mut self) -> Metrics {
-        if let Some(m) = self.metrics {
-            return m;
+        if self.metrics.is_none() && self.faces.is_empty() {
+            let _ = self.find('0', 0);
         }
-        let (_, adv, ascent, descent) = self.shape("0", 0);
-        let m = Metrics {
+        self.metrics.unwrap_or(Metrics {
             size: self.size,
-            cell_w: if adv > 0.0 { adv } else { self.size * 0.6 },
-            ascent,
-            descent,
-        };
-        self.metrics = Some(m);
-        m
+            cell_w: self.size * 0.6,
+            ascent: self.size * 0.8,
+            descent: self.size * 0.2,
+        })
     }
 
     fn glyphs(&mut self, text: &str, style: u8) -> &[PGlyph] {
         let key = (smol_str::SmolStr::new(text), style);
         if !self.cache.contains_key(&key) {
-            let g = self.shape(text, style).0;
+            // A cell's chars (a base and its combining marks) on one origin.
+            let g = text
+                .chars()
+                .filter_map(|c| self.find(c, style))
+                .map(|(face, id, _)| PGlyph {
+                    face,
+                    id,
+                    x: 0.0,
+                    y: 0.0,
+                })
+                .collect();
             self.cache.insert(key.clone(), g);
         }
         self.cache.get(&key).map_or(&[], Vec::as_slice)
@@ -660,7 +732,6 @@ impl Glyphs for SysGlyphs {
 /// it changed.
 pub struct Surface {
     feed: FeedRef,
-    glyphs: Option<SysGlyphs>,
     last: Option<(u64, u32, u32, u64, Palette, Option<Sel>)>,
     scene: Scene,
 }
@@ -670,7 +741,6 @@ impl Surface {
         warm();
         Self {
             feed,
-            glyphs: None,
             last: None,
             scene: Scene::new(),
         }
@@ -709,7 +779,7 @@ fn palette(styles: &blitz_dom::node::ComputedStyles) -> Palette {
 impl dioxus_native::Widget for Surface {
     fn requires_redraw(&self) -> bool {
         // Until the fonts are in.
-        self.glyphs.is_none() && self.feed.borrow().grid.is_some()
+        self.feed.borrow().grid.is_some() && GLYPHS.with(|g| g.borrow().is_none())
     }
 
     fn paint(
@@ -720,13 +790,8 @@ impl dioxus_native::Widget for Surface {
         height: u32,
         scale: f64,
     ) -> Scene {
-        if self.glyphs.is_none() {
-            self.glyphs = take_fonts().map(SysGlyphs::new);
-        }
-        let Some(glyphs) = self.glyphs.as_mut() else {
-            return Scene::new();
-        };
-        let mut f = self.feed.borrow_mut();
+        let feed = self.feed.clone();
+        let mut f = feed.borrow_mut();
         let Some(grid) = f.grid.clone() else {
             return Scene::new();
         };
@@ -743,24 +808,31 @@ impl dioxus_native::Widget for Surface {
             crate::perf::count(5);
             return self.scene.clone();
         }
-        crate::perf::count(4);
         let rows = grid.rows.len().max(1) as f32;
         let line_h = height as f32 / rows;
         let size = styles.get_font().font_size.used_size.0.px() * scale as f32;
         let family =
             var(styles, "cv-mono").unwrap_or_else(|| "\"DejaVu Sans Mono\", monospace".into());
-        glyphs.set(&family, size);
-        let cw = glyphs.metrics().cell_w;
-        f.cell_css = (cw / scale as f32, line_h / scale as f32);
-        self.scene = build_scene(
-            &grid,
-            f.marks.as_ref(),
-            f.sel.as_ref(),
-            &pal,
-            line_h,
-            scale as f32,
-            glyphs,
-        );
+        let built = with_glyphs(|glyphs| {
+            glyphs.set(&family, size);
+            let cw = glyphs.metrics().cell_w;
+            f.cell_css = (cw / scale as f32, line_h / scale as f32);
+            build_scene(
+                &grid,
+                f.marks.as_ref(),
+                f.sel.as_ref(),
+                &pal,
+                line_h,
+                scale as f32,
+                glyphs,
+            )
+        });
+        let Some(scene) = built else {
+            // The fonts are still loading (`requires_redraw` asks again).
+            return Scene::new();
+        };
+        crate::perf::count(4);
+        self.scene = scene;
         self.last = Some(key);
         self.scene.clone()
     }
@@ -925,6 +997,25 @@ mod tests {
         assert_eq!((f.sel, selected_text()), (None, None));
         // a move without a press selects nothing
         assert!(!f.drag_to(35.0, 25.0));
+    }
+
+    /// Every surface draws with the fonts once they are in, also one mounted after the first
+    /// took them (a session or pane switch mounts a new terminal).
+    #[test]
+    fn surfaces_share_the_fonts() {
+        warm();
+        let t0 = std::time::Instant::now();
+        while with_glyphs(|_| ()).is_none() {
+            assert!(t0.elapsed().as_secs() < 30, "the fonts load");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let a = Surface::new(Rc::default());
+        let b = Surface::new(Rc::default());
+        for s in [&a, &b] {
+            s.feed.borrow_mut().set_grid(Arc::new(grid(b"x")));
+            assert!(!dioxus_native::Widget::requires_redraw(s));
+        }
+        assert!(with_glyphs(|g| g.metrics().cell_w > 0.0).is_some());
     }
 
     #[test]
