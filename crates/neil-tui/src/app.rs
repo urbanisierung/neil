@@ -163,6 +163,8 @@ pub struct App {
     pub facts_open: bool,
     /// The first board has arrived (or there is no handle).
     pub loaded: bool,
+    /// State of the hub lenses (phase 3b); each lens owns its part.
+    pub lenses: views::lens::Lenses,
     pub jobs: Option<Jobs>,
     sized: bool,
 }
@@ -193,6 +195,7 @@ impl App {
             left_open: false,
             facts_open: false,
             loaded: true,
+            lenses: Default::default(),
             jobs: None,
             sized: false,
         }

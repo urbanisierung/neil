@@ -28,6 +28,8 @@ pub enum Msg {
     ScrollGroups(i32),
     ToggleLeft,
     ToggleFacts,
+    /// Run / config change / Neil item panes (3.4).
+    Other(other::Msg),
 }
 
 pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
@@ -48,6 +50,7 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
         Msg::ScrollGroups(d) => app.groups.scroll(d),
         Msg::ToggleLeft => app.left_open = !app.left_open,
         Msg::ToggleFacts => app.facts_open = !app.facts_open,
+        Msg::Other(m) => other::update(app, m, _fx),
     }
 }
 
