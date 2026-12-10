@@ -58,7 +58,7 @@
 │                            ││                                                       │                                                       │                                                        │
 │                            ││                                                       │                                                       │                                                        │
 └────────────────────────────┘└───────────────────────────────────────────────────────┴───────────────────────────────────────────────────────┴────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ j k move  Enter open  / filter  r refresh / check now  Esc back    , menu                                                                                                                  Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffffffffffffffff..kkffffff..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg..gggg..ggggfffffffffffffffffff..ggggffffffffffffffffffffff..gg.....................
 ddddddddddddddddddddddddddddddddggggggggldddddddggggggggggggggggggggggggggggggggggggggddggggggggldddddddgggggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
@@ -119,7 +119,7 @@ d............................dd.................................................
 d............................dd.......................................................d.......................................................h........................................................h
 d............................dd.......................................................d.......................................................h........................................................h
 ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................................................................................................................
+.hhhfffff..hhhhhfffff..hfffffff..hffffffffffffffffffff..hhhfffff....hfffff..................................................................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................
