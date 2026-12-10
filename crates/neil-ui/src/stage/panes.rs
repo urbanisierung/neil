@@ -85,7 +85,25 @@ pub(super) fn key(st: &mut UiState, action: &StageAction, ctx: &ReduceCtx) -> bo
         step(st, false, ctx);
     } else if *action == act::RELATED {
         let o = st.stage_vm.pane().map(|p| p.object.clone());
-        if let Some(rel) = o.and_then(|o| related(st, &o, ctx)) {
+        // Several local sessions alongside a cloud one: each press opens the next one
+        // that is not in a pane yet (then the first again).
+        let several = match &o {
+            Some(ObjectRef::Session(id)) => {
+                let v = super::links::alongside_locals(st, id);
+                let open = |s: &neil_core::SessionId| {
+                    st.stage_vm
+                        .panes
+                        .iter()
+                        .any(|p| p.object == ObjectRef::Session(s.clone()))
+                };
+                (v.len() > 1)
+                    .then(|| v.iter().find(|s| !open(s)).or(v.first()).cloned())
+                    .flatten()
+                    .map(ObjectRef::Session)
+            }
+            _ => None,
+        };
+        if let Some(rel) = several.or_else(|| o.and_then(|o| related(st, &o, ctx))) {
             open_beside(st, rel, ctx);
         }
     } else {

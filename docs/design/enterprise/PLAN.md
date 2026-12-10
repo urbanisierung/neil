@@ -113,6 +113,14 @@ Owns: `crates/neil-storage/src/links.rs`, `crates/neil-storage/migrations/0024_l
   `git worktree add <neil data dir>/worktrees/<repo>/<csid>`; never stash/reset. Failure → Copy +
   open claude.ai (`ui/view.rs:2314-2327`, redacted `:2303`). `FROM_PR`: new `CloudFollow::FromPr(n)`
   = `claude --from-pr <n>` on a PR row.
+- C4 `ALONGSIDE` (`new local session alongside…`, by name, Shift-confirm): any cloud session with a
+  known branch and checkout, also while it runs. `Orchestrator::alongside` (`cloud_follow.rs`) runs
+  off-thread with timeouts: `git fetch origin <branch>`, then `git worktree add --no-track -b
+  neil/<short csid>-<n> <data>/worktrees/<repo>/<short csid>-<n> origin/<branch>` (first free `n`,
+  so many local sessions per cloud session), then a fresh `claude` through the normal local spawn.
+  Link kind `alongside` (new local → cloud session id, shown both ways; the cloud row says "linked
+  to N local sessions"; `Shift+O` opens the next not yet open). A failed start removes worktree and
+  branch; failure → toast. Never push, stash, reset or touch the checkout. Shot 396 `ent-alongside`.
 - C3 PR by branch: branch from the `session.discovered` event data
   (`cloud_api_source.rs:290-300`, no B edit) → `gh pr list --head` first, then `--search <id>`
   (`source.rs:183,194`; shapes `shape.rs:610,628`); 20 s timeout; same back-off. Row line 2:

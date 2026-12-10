@@ -199,6 +199,94 @@ impl Orchestrator {
         Ok(())
     }
 
+    /// A fresh local `claude` next to cloud session `id`, in a new worktree on a new local
+    /// branch `neil/<short id>-<n>` cut from `origin/<branch>` of the session's checkout.
+    /// Never touches the cloud session or the checkout's files; nothing is pushed. A failed
+    /// start leaves nothing behind (worktree and branch removed). Returns the new session.
+    pub async fn alongside(&self, id: &SessionId, branch: &str) -> Result<SessionId, OrchError> {
+        if let Some(reason) = self.safe_mode() {
+            return Err(OrchError::SafeMode(reason));
+        }
+        self.wait_recovered().await?;
+        let row = self.d.db.get_session(id)?;
+        let csid = followable_id(&row).map_err(OrchError::NotResumable)?;
+        if !branch_ok(branch) {
+            return Err(OrchError::NotResumable(
+                "the session's branch name is not safe to use".into(),
+            ));
+        }
+        let cfg_arc = self.cfg();
+        let cfg = &*cfg_arc;
+        let profile = neil_core::config::profile(cfg, &row.profile)
+            .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {:?}", row.profile)))?;
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+        let checkout = row
+            .work_dir
+            .as_deref()
+            .and_then(|d| {
+                neil_core::local::resolve_local_dir(
+                    std::path::Path::new(d),
+                    &roots,
+                    home.as_deref(),
+                )
+                .ok()
+            })
+            .ok_or_else(|| {
+                OrchError::NotResumable("Neil knows no checkout of this session".into())
+            })?;
+        let data = neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref());
+        let (repo, short) = (row.repo.clone(), short_id(&csid));
+        let br = branch.to_string();
+        let co = checkout.clone();
+        let (wt, local_branch) = tokio::task::spawn_blocking(move || {
+            make_alongside(&co, &data, repo.as_deref(), &short, &br)
+        })
+        .await
+        .map_err(|e| OrchError::NotResumable(e.to_string()))?
+        .map_err(OrchError::NotResumable)?;
+        let undo = |why: String| {
+            let (co, wt, b) = (checkout.clone(), wt.clone(), local_branch.clone());
+            async move {
+                let _ = tokio::task::spawn_blocking(move || remove_alongside(&co, &wt, &b)).await;
+                OrchError::NotResumable(why)
+            }
+        };
+        let req = crate::SpawnRequest {
+            repo: row.repo.as_deref().and_then(|r| r.parse().ok()),
+            env: row.env_id.parse().ok(),
+            task: String::new(),
+            title: Some(format!("{} (local)", row.title)),
+            profile: Some(row.profile.clone()),
+            location: Some(Location::Local),
+            dir: Some(wt.clone()),
+            agent: Some(neil_core::Agent::Claude),
+            extra_root: Some(wt.clone()),
+            ..Default::default()
+        };
+        let new = match self.spawn(req).await {
+            Ok(n) => n,
+            Err(e) => return Err(undo(e.to_string()).await),
+        };
+        if let Some(why) = self.take_start_failure(&new) {
+            return Err(undo(format!("claude could not start: {why}")).await);
+        }
+        let now = self.d.clock.now();
+        self.dbw(
+            &new,
+            self.d
+                .db
+                .add_link(new.as_str(), id.as_str(), "alongside", now),
+        );
+        self.emit(
+            &new,
+            "session.alongside",
+            json!({"branch": local_branch, "from": csid}),
+        )
+        .await;
+        Ok(new)
+    }
+
     /// Every link row by session, both ways: a link to another Neil session shows on it too.
     pub fn links_all(&self) -> std::collections::BTreeMap<SessionId, Vec<(String, String, i64)>> {
         let mut out: std::collections::BTreeMap<SessionId, Vec<(String, String, i64)>> =
@@ -383,6 +471,141 @@ fn git(
             None => std::thread::sleep(std::time::Duration::from_millis(25)),
         }
     }
+}
+
+/// The last 8 characters of the claude.ai id (the front of an id is its time, shared).
+pub fn short_id(csid: &str) -> String {
+    let t = csid.strip_prefix("session_").unwrap_or(csid);
+    let n = t.chars().count();
+    t.chars().skip(n.saturating_sub(8)).collect()
+}
+
+/// A branch name safe to hand to git as a ref and to build a path from.
+fn branch_ok(b: &str) -> bool {
+    !b.is_empty()
+        && b.len() <= 200
+        && !b.starts_with(['-', '/', '.'])
+        && !b.ends_with(['/', '.'])
+        && !b.contains("..")
+        && !b.contains("//")
+        && !b.ends_with(".lock")
+        && b.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._/-".contains(c))
+}
+
+/// The local branch and worktree of the `n`th local session next to a cloud session.
+pub fn alongside_names(
+    data: &std::path::Path,
+    repo: Option<&str>,
+    short: &str,
+    n: u32,
+) -> (String, std::path::PathBuf) {
+    (
+        format!("neil/{short}-{n}"),
+        worktree_path(data, repo, &format!("{short}-{n}")),
+    )
+}
+
+const GIT_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// `git -C <dir> <args>` with a deadline; stdout on success, the first line of stderr on
+/// failure. Never prompts.
+fn git_run(
+    dir: &std::path::Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Result<String, String> {
+    let mut child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("git: {e}"))?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) => {
+                let read = |o: Option<&mut dyn std::io::Read>| {
+                    let mut s = String::new();
+                    if let Some(o) = o {
+                        let _ = o.read_to_string(&mut s);
+                    }
+                    s
+                };
+                let out = read(child.stdout.as_mut().map(|o| o as &mut dyn std::io::Read));
+                if st.success() {
+                    return Ok(out);
+                }
+                let err = read(child.stderr.as_mut().map(|o| o as &mut dyn std::io::Read));
+                let why = err.lines().next().unwrap_or("").trim();
+                return Err(format!("git {} failed: {why}", args[0]));
+            }
+            None if start.elapsed() > timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("git {} took too long", args[0]));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(25)),
+        }
+    }
+}
+
+/// Fetch `branch`, then add a worktree on a new branch `neil/<short>-<n>` (the first free
+/// `n`) cut from `origin/<branch>`. Only `fetch`, `show-ref` and `worktree add -b`: no push,
+/// stash, reset or checkout, and the checkout's own files are not touched.
+fn make_alongside(
+    checkout: &std::path::Path,
+    data: &std::path::Path,
+    repo: Option<&str>,
+    short: &str,
+    branch: &str,
+) -> Result<(std::path::PathBuf, String), String> {
+    git_run(checkout, &["fetch", "origin", branch], GIT_FETCH_TIMEOUT)?;
+    let start = format!("origin/{branch}");
+    for n in 1..=999u32 {
+        let (name, wt) = alongside_names(data, repo, short, n);
+        let taken = wt.exists()
+            || git_run(
+                checkout,
+                &[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    &format!("refs/heads/{name}"),
+                ],
+                GIT_TIMEOUT,
+            )
+            .is_ok();
+        if taken {
+            continue;
+        }
+        if let Some(p) = wt.parent() {
+            neil_storage::private_data_dir(p).map_err(|e| e.to_string())?;
+        }
+        let w = wt.to_string_lossy().into_owned();
+        git_run(
+            checkout,
+            &["worktree", "add", "--no-track", "-b", &name, &w, &start],
+            GIT_FETCH_TIMEOUT,
+        )?;
+        return Ok((wt, name));
+    }
+    Err("too many local sessions next to this one".into())
+}
+
+/// Takes back [`make_alongside`] (only the worktree and branch it made).
+fn remove_alongside(checkout: &std::path::Path, wt: &std::path::Path, branch: &str) {
+    let w = wt.to_string_lossy().into_owned();
+    let _ = git_run(
+        checkout,
+        &["worktree", "remove", "--force", &w],
+        GIT_TIMEOUT,
+    );
+    let _ = git_run(checkout, &["branch", "-D", branch], GIT_TIMEOUT);
 }
 
 fn attach_unavailable_msg() -> String {
@@ -578,6 +801,99 @@ mod tests {
         );
         // reused, not made again
         assert_eq!(work_here(repo.clone(), wt.clone()).await.unwrap(), wt);
+    }
+
+    #[test]
+    fn alongside_names_number_up_and_stay_in_the_data_dir() {
+        let d = std::path::Path::new("/d");
+        assert_eq!(short_id("session_01AbCdEfGhJkMnPq"), "GhJkMnPq");
+        let (b1, p1) = alongside_names(d, Some("acme/api"), "GhJkMnPq", 1);
+        let (b2, p2) = alongside_names(d, Some("acme/api"), "GhJkMnPq", 2);
+        assert_eq!(b1, "neil/GhJkMnPq-1");
+        assert_eq!(b2, "neil/GhJkMnPq-2");
+        assert_eq!(p1, std::path::Path::new("/d/worktrees/api/GhJkMnPq-1"));
+        assert_eq!(p2, std::path::Path::new("/d/worktrees/api/GhJkMnPq-2"));
+        for bad in ["", "-x", "a..b", "a b", "/x", "x.lock", "a;b", "x/"] {
+            assert!(!branch_ok(bad), "{bad:?}");
+        }
+        assert!(branch_ok("claude/fix-login_2"));
+    }
+
+    #[test]
+    fn two_local_sessions_get_two_worktrees_and_nothing_else_moves() {
+        let t = tempfile::tempdir().unwrap();
+        let (origin, repo, data) = (
+            t.path().join("origin"),
+            t.path().join("repo"),
+            t.path().join("data"),
+        );
+        let g = |d: &std::path::Path, a: &[&str]| {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(d)
+                .args(["-c", "user.name=n", "-c", "user.email=e@x"])
+                .args(a)
+                .output()
+                .unwrap()
+        };
+        std::fs::create_dir(&origin).unwrap();
+        if !g(&origin, &["init", "-q", "-b", "main"]).status.success() {
+            return; // no git here
+        }
+        std::fs::write(origin.join("f"), "1").unwrap();
+        g(&origin, &["add", "f"]);
+        g(&origin, &["commit", "-qm", "m"]);
+        g(&origin, &["branch", "claude/x"]);
+        assert!(
+            std::process::Command::new("git")
+                .arg("clone")
+                .arg("-q")
+                .arg(&origin)
+                .arg(&repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::write(repo.join("f"), "dirty").unwrap();
+        let (w1, b1) = make_alongside(&repo, &data, Some("a/api"), "ab12", "claude/x").unwrap();
+        let (w2, b2) = make_alongside(&repo, &data, Some("a/api"), "ab12", "claude/x").unwrap();
+        assert_eq!((b1.as_str(), b2.as_str()), ("neil/ab12-1", "neil/ab12-2"));
+        assert!(w1.join("f").is_file() && w2.join("f").is_file());
+        assert_ne!(w1, w2);
+        assert_eq!(std::fs::read_to_string(repo.join("f")).unwrap(), "dirty");
+        // the cloud branch is untouched, nothing was pushed
+        assert!(
+            g(&origin, &["branch", "--list", "neil/*"])
+                .stdout
+                .is_empty()
+        );
+        remove_alongside(&repo, &w2, &b2);
+        assert!(!w2.exists());
+        assert!(
+            g(&repo, &["branch", "--list", "neil/ab12-2"])
+                .stdout
+                .is_empty()
+        );
+        // a branch that is not there: the reason, nothing made
+        let e = make_alongside(&repo, &data, Some("a/api"), "ab12", "nope").unwrap_err();
+        assert!(e.contains("fetch"), "{e}");
+    }
+
+    /// The git calls of an alongside session: never a stash, reset, checkout, clean or push.
+    #[test]
+    fn alongside_git_calls_never_stash_reset_or_push() {
+        let src = include_str!("cloud_follow.rs");
+        let body = src.split("fn make_alongside").nth(1).unwrap();
+        let body = body.split("#[cfg(test)]").next().unwrap();
+        for bad in [
+            "\"stash\"",
+            "\"reset\"",
+            "\"checkout\"",
+            "\"clean\"",
+            "\"push\"",
+        ] {
+            assert!(!body.contains(bad), "{bad}");
+        }
     }
 
     #[test]

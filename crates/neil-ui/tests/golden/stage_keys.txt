@@ -146,6 +146,7 @@ send_f1 | send F1 to the terminal | Paste | Harmless | - |
 scheduled | scheduled | GoLens | Harmless | - | 
 teleport | work on it here… | PastedShell | OutsideEffect | - | way:ShiftConfirm
 from_pr | work on this PR here… | PastedShell | OutsideEffect | - | way:ShiftConfirm
+alongside | new local session alongside… | PastedShell | OutsideEffect | - | way:ShiftConfirm
 ## menu map
 GO: alt+g lens_queue · alt+s lens_sessions · alt+r lens_prs · alt+o lens_workflows · alt+f lens_feed · alt+l lens_ledger · alt+d lens_diary · ctrl+, settings
 PANES: alt+v split_right · alt+c close_pane · alt+b facts_column · tab next_pane

@@ -8,6 +8,11 @@ use neil_core::SessionId;
 /// Line 2 of a session row: its newest link, and its pull request when it has one
 /// ("linked to Fix login · PR 1234 · checks failed").
 pub fn line(st: &UiState, id: &SessionId) -> Option<String> {
+    // A cloud session with several local ones alongside says how many.
+    let n = alongside_locals(st, id).len();
+    if n > 1 {
+        return Some(format!("linked to {n} local sessions"));
+    }
     let l = st.links.get(id)?.last()?;
     let other = match l.other_id.strip_prefix("pr:") {
         Some(n) => format!("PR {n}"),
@@ -32,11 +37,39 @@ pub fn line(st: &UiState, id: &SessionId) -> Option<String> {
     Some(s)
 }
 
+/// The local sessions started alongside cloud session `id`, oldest first, that Neil shows.
+pub fn alongside_locals(st: &UiState, id: &SessionId) -> Vec<SessionId> {
+    let Some(ls) = st.links.get(id) else {
+        return vec![];
+    };
+    (ls.iter())
+        .filter(|l| l.kind == "alongside")
+        .filter_map(|l| l.other_id.parse::<SessionId>().ok())
+        .filter(|o| o != id && st.rail.get(o).is_some_and(|f| f.local))
+        .collect()
+}
+
 /// The Neil session `id` is linked to, either way, when Neil shows it (`Shift+O`).
 pub fn linked_session(st: &UiState, id: &SessionId) -> Option<SessionId> {
     (st.links.get(id)?.iter().rev())
         .filter_map(|l| l.other_id.parse::<SessionId>().ok())
         .find(|o| o != id && st.rail.contains_key(o))
+}
+
+/// The words of the alongside confirm: the branch and the worktree it makes.
+pub fn alongside_words(title: &str, repo: &str, csid: &str, branch: &str) -> String {
+    let name = repo
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or("repo");
+    let short = csid.strip_prefix("session_").unwrap_or(csid);
+    let short = &short[short.len().saturating_sub(8)..];
+    format!(
+        "Start a local session alongside {title}? Neil fetches {branch}, makes a worktree at \
+         <data dir>/worktrees/{name}/{short}-<n> on a new branch neil/{short}-<n>, and starts \
+         claude there. The cloud session is not touched; nothing is pushed, stashed or reset."
+    )
 }
 
 /// The words of the teleport confirm: where the work lands (the worktree path is named).
@@ -93,6 +126,49 @@ mod tests {
         assert_eq!(linked_session(&st, &a), Some(b.clone()));
         assert_eq!(linked_session(&st, &b), Some(a));
         assert_eq!(line(&st, &SessionId::new()), None);
+    }
+
+    #[test]
+    fn a_cloud_row_counts_its_local_sessions() {
+        let (c, a, b) = (SessionId::new(), SessionId::new(), SessionId::new());
+        let mut st = UiState::default();
+        let mut rail = crate::rail::Facts::new();
+        rail.insert(c.clone(), fact("Cloud fix", None));
+        for (i, n) in [(&a, "L1"), (&b, "L2")] {
+            let mut f = fact(n, None);
+            f.local = true;
+            rail.insert(i.clone(), f);
+        }
+        st.rail = std::sync::Arc::new(rail);
+        let link = |o: &SessionId| Link {
+            other_id: o.to_string(),
+            kind: "alongside".into(),
+            created_at: 1,
+        };
+        st.links.insert(a.clone(), vec![link(&c)]);
+        st.links.insert(b.clone(), vec![link(&c)]);
+        st.links.insert(c.clone(), vec![link(&a)]);
+        assert_eq!(line(&st, &c).as_deref(), Some("linked to L1"));
+        st.links.insert(c.clone(), vec![link(&a), link(&b)]);
+        assert_eq!(line(&st, &c).as_deref(), Some("linked to 2 local sessions"));
+        assert_eq!(line(&st, &a).as_deref(), Some("linked to Cloud fix"));
+        assert_eq!(alongside_locals(&st, &c), vec![a, b]);
+    }
+
+    #[test]
+    fn the_alongside_confirm_names_branch_and_worktree() {
+        let w = alongside_words(
+            "Fix",
+            "acme/api",
+            "session_01AbCdEfGhJkMnPqRsTuVw",
+            "claude/x",
+        );
+        assert!(
+            w.contains("claude/x")
+                && w.contains("worktrees/api/PqRsTuVw-<n>")
+                && w.contains("not touched"),
+            "{w}"
+        );
     }
 
     #[test]

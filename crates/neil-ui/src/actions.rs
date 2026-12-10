@@ -20,6 +20,9 @@ pub enum Cmd {
     Resume(SessionId),
     /// Follow an ended cloud session again: attach live or teleport it here.
     FollowCloud(SessionId, neil_orchestrator::CloudFollow),
+    /// A new local claude next to a cloud session, in its own worktree on a new local branch
+    /// cut from the given cloud branch (nothing pushed, the cloud session untouched).
+    Alongside(SessionId, String),
     /// The local terminal of the cloud hand-off (the GUI hosts it).
     Local(crate::view::LocalCmd),
     Answer {

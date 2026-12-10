@@ -91,6 +91,12 @@ pub const HOWTO: &[HowTo] = &[
     r(LOCAL, "work on this PR here", PR, &act::FROM_PR),
     r(
         LOCAL,
+        "work locally next to a cloud session",
+        WATCHED,
+        &act::ALONGSIDE,
+    ),
+    r(
+        LOCAL,
         "start a session on a pull request",
         PRS,
         &act::START_SESSION_ON,

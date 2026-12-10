@@ -349,6 +349,10 @@ key comma; sleep 0.6; typ "Billing export"; key Down Return; sleep 1.0
 key comma; sleep 0.6; typ "work on it here"; key Down Return; sleep 1.0
 shot 392-ent-teleport-confirm    # the confirm names the worktree path; nothing is stashed or reset
 key Escape; sleep 0.6
+key comma; sleep 0.6; typ "Rotate session"; key Down Return; sleep 1.0
+key comma; sleep 0.6; typ "alongside"; key Down Return; sleep 1.0
+shot 396-ent-alongside           # the confirm names branch and worktree; the cloud row says "linked to 2 local sessions"
+key Escape; sleep 0.6
 stop
 fi
 # ent-c end

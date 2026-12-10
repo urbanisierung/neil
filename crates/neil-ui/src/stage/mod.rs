@@ -312,6 +312,9 @@ pub enum Confirm {
     /// `work on it here…` (by name) on a cloud session that has ended here and has a checkout:
     /// `Cmd::FollowCloud(_, Teleport)` (enterprise PLAN C2).
     Teleport,
+    /// `new local session alongside…` (by name) on a cloud session with a known branch and
+    /// checkout, running or not: `Cmd::Alongside`. The cloud session is never touched.
+    Alongside,
     /// `work on this PR here…` (by name), as `Teleport` with its first PR:
     /// `Cmd::FollowCloud(_, FromPr(n))`.
     FromPr,

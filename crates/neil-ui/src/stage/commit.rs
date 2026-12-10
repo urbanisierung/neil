@@ -105,6 +105,7 @@ pub(super) fn confirm_of(a: &StageAction) -> Option<Confirm> {
         (&act::ATTACH, Confirm::Attach),
         (&act::TELEPORT, Confirm::Teleport),
         (&act::FROM_PR, Confirm::FromPr),
+        (&act::ALONGSIDE, Confirm::Alongside),
     ]
     .into_iter()
     .find_map(|(l, c)| (l == a).then_some(c))
@@ -135,6 +136,7 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
         }
         Confirm::Teleport => teleport_why(&v, false).is_none(),
         Confirm::FromPr => teleport_why(&v, true).is_none(),
+        Confirm::Alongside => alongside_why(&v).is_none(),
         Confirm::EndShell(n) => st.shells.get(id, *n).is_some(),
         // Of a lens, not of a session ([`accept`]).
         Confirm::ArchiveRows(_)
@@ -162,6 +164,10 @@ pub(super) fn ask(st: &mut UiState, action: &StageAction, id: &SessionId, ctx: &
         && let Some(why) = (ctx.view)(id).and_then(|v| teleport_why(&v, c == Confirm::FromPr))
     {
         st.toast = Some(crate::Toast::warn(why));
+    } else if c == Confirm::Alongside
+        && let Some(why) = (ctx.view)(id).and_then(|v| alongside_why(&v))
+    {
+        st.toast = Some(crate::Toast::warn(why));
     }
     true
 }
@@ -180,6 +186,28 @@ fn teleport_why(v: &neil_board::SessionView, pr: bool) -> Option<&'static str> {
         Some("Neil knows no checkout of this session: open it on claude.ai")
     } else if pr && v.prs.is_empty() {
         Some("Neil has found no pull request of this session yet")
+    } else {
+        None
+    }
+}
+
+/// Why a local session alongside `v` cannot start now; `None` when it can. Unlike a
+/// teleport it is offered while the cloud session runs (it never touches it); it needs the
+/// session's branch and a checkout.
+pub(super) fn alongside_why(v: &neil_board::SessionView) -> Option<&'static str> {
+    if v.location != neil_core::Location::Cloud
+        || !v
+            .cloud_session_id
+            .as_deref()
+            .is_some_and(neil_core::claude_ai::valid_session_id)
+    {
+        Some("Only a cloud session with a known claude.ai id can have a local one alongside")
+    } else if v.archived {
+        Some("The session is archived")
+    } else if v.branch.as_deref().is_none_or(str::is_empty) {
+        Some("Neil knows no branch of this session yet")
+    } else if v.work_dir.is_none() {
+        Some("Neil knows no checkout of this session: open it on claude.ai")
     } else {
         None
     }
@@ -248,6 +276,10 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
                 id,
                 neil_orchestrator::CloudFollow::FromPr(n as u32),
             )],
+            None => vec![],
+        },
+        Confirm::Alongside => match (ctx.view)(&id).and_then(|v| v.branch) {
+            Some(b) => vec![Cmd::Alongside(id, b)],
             None => vec![],
         },
         Confirm::EndShell(n) => end_shell(st, &id, n),
@@ -499,6 +531,16 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
                 repo,
                 v.cloud_session_id.as_deref().unwrap_or(""),
                 pr,
+            )
+        }
+        Confirm::Alongside => {
+            let v = v.as_ref()?;
+            let repo = st.rail.get(id).map_or("", |f| f.repo_full.as_str());
+            super::links::alongside_words(
+                &title,
+                repo,
+                v.cloud_session_id.as_deref().unwrap_or(""),
+                v.branch.as_deref().unwrap_or(""),
             )
         }
         Confirm::EndShell(n) => format!("End shell {n} and its running job?"),

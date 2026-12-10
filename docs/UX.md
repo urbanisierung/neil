@@ -287,7 +287,11 @@ opens its dialog or confirm; `Enter` in the find field never runs it.
 Commands with no key are found by name: `resume session…`, `run workflow…`, `edit config with
 Claude…`, `work on it here…` (a cloud session that ended with a checkout: claude continues
 it there; uncommitted changes get a worktree under Neil's data dir, nothing is stashed),
-`work on this PR here…`, `scheduled`, `send F1 to the terminal`, `profile…`, `notices`, `artifacts`, `allow rules`, `what can I do`, `only what I can
+`work on this PR here…`, `new local session alongside…` (any cloud session with a known
+branch and checkout, also while it runs: fetches the branch, makes a worktree under Neil's data
+dir on a new local branch `neil/<id>-<n>` and starts a fresh claude there; the cloud session is
+untouched, nothing is pushed, stashed or reset; several are allowed, the cloud row then says
+"linked to N local sessions" and `Shift+O` opens the next), `scheduled`, `send F1 to the terminal`, `profile…`, `notices`, `artifacts`, `allow rules`, `what can I do`, `only what I can
 answer here`, `setup`, `integrations`, `charts`, `try cloud discovery`, `open the config
 file`, `check the config`, `show Neil's paths`.
 

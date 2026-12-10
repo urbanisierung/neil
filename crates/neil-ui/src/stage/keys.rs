@@ -734,6 +734,16 @@ pub mod act {
         OutsideEffect,
     )
     .way(ShiftConfirm);
+    /// A new local claude next to a cloud session, in its own worktree on a new local
+    /// branch cut from the session's branch, through a confirm. Never touches the cloud
+    /// session, and works while it runs.
+    pub const ALONGSIDE: A = a(
+        "alongside",
+        "new local session alongside…",
+        V::PastedShell,
+        OutsideEffect,
+    )
+    .way(ShiftConfirm);
     /// A2: the F1 key for the program in the terminal (A).
     pub const SEND_F1: A = a("send_f1", "send F1 to the terminal", V::Paste, Harmless);
     /// A1: the quick sheet (F1), its Do tab (A).
@@ -743,7 +753,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 29] = [
+pub const BY_NAME: [&StageAction; 30] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -773,6 +783,7 @@ pub const BY_NAME: [&StageAction; 29] = [
     &act::SCHEDULED,
     &act::TELEPORT,
     &act::FROM_PR,
+    &act::ALONGSIDE,
 ];
 
 // --- The chord table ---

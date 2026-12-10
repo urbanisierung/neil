@@ -885,7 +885,7 @@ pub fn effect_class(c: &Cmd) -> Effect {
         // `send F1 to the terminal` (track A): the bytes of one key, by a menu row the person
         // chose and `Enter` on it; never from a typed word.
         Cmd::SendKeys { .. } => Chord,
-        Cmd::Spawn(_) | Cmd::Resume(_) | Cmd::FollowCloud(..) => Out,
+        Cmd::Spawn(_) | Cmd::Resume(_) | Cmd::FollowCloud(..) | Cmd::Alongside(..) => Out,
         Cmd::Terminate(_) => Out,
         Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_) => Out,
         Cmd::Narro { .. } | Cmd::Plugin { .. } => Out,
@@ -5559,6 +5559,7 @@ fn runs_or_speaks(c: &Cmd) -> bool {
             | Cmd::Spawn(_)
             | Cmd::Resume(_)
             | Cmd::FollowCloud(..)
+            | Cmd::Alongside(..)
             | Cmd::RunWorkflow(_)
             | Cmd::Plugin { .. }
             | Cmd::Local(LocalCmd::Paste { .. })
@@ -7788,6 +7789,7 @@ fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
             out[..],
             [Cmd::FollowCloud(i, neil_orchestrator::CloudFollow::FromPr(_))] if i == id
         ),
+        Confirm::Alongside => matches!(out[..], [Cmd::Alongside(i, _)] if i == id),
         // The confirm of a lens (`tests/stage_lens.rs`); here for one row.
         Confirm::ArchiveRows(ids) => {
             matches!(out[..], [Cmd::Archive(i)] if ids[..] == [i.clone()])
@@ -7953,6 +7955,55 @@ fn teleport_runs_only_after_shift_confirm_and_never_stashes() {
     h.feed(&menu_keys(",", "work on it here"));
     h.press("Down Enter").press("Ctrl+Enter");
     assert!(committed(&h, &Confirm::Teleport, &id), "{:?}", h.cmds);
+}
+
+/// `new local session alongside…` has no chord; by name it only opens its confirm, which
+/// names the branch and the worktree and says nothing is pushed, stashed or reset. It is
+/// offered while the cloud session runs (it never touches it), but not without a branch.
+#[test]
+fn alongside_runs_only_after_shift_confirm_and_is_offered_while_running() {
+    let ready = |h: &mut Harness, status: &str, branch: Option<&str>| {
+        let i = h.at(ASK_AWAY);
+        let v = &mut h.fx.views[i];
+        v.facts.status = status.into();
+        v.work_dir = Some("/home/demo/acme-api".into());
+        v.cloud_session_id = Some("session_01AbCdEfGhJkMnPqRsTuVw".into());
+        v.branch = branch.map(Into::into);
+    };
+    let id = fid(ASK_AWAY);
+    // No branch: no confirm, nothing leaves.
+    let mut h = stage(Scope::AwayAsk);
+    ready(&mut h, "exited", None);
+    h.feed(&menu_keys(",", "new local session alongside"));
+    h.press("Down Enter");
+    assert_eq!(confirm(&h), None);
+    h.press("Ctrl+Enter");
+    assert!(outside(&h).is_empty(), "{:?}", h.cmds);
+    // Running is fine.
+    let mut h = stage(Scope::AwayAsk);
+    ready(&mut h, "running", Some("claude/fix-login"));
+    h.feed(&menu_keys(",", "new local session alongside"));
+    h.press("Down Enter");
+    assert_eq!(confirm(&h), Some(Confirm::Alongside));
+    assert!(outside(&h).is_empty(), "the name only asks: {:?}", h.cmds);
+    let text = confirm_text(&h).unwrap_or_default();
+    assert!(
+        text.contains("claude/fix-login")
+            && text.contains("/worktrees/")
+            && text.contains("nothing is pushed, stashed or reset"),
+        "{text}"
+    );
+    h.press("x");
+    assert_eq!(confirm(&h), None);
+    assert!(outside(&h).is_empty(), "{:?}", h.cmds);
+    h.feed(&menu_keys(",", "new local session alongside"));
+    h.press("Down Enter").press("Ctrl+Enter");
+    assert!(committed(&h, &Confirm::Alongside, &id), "{:?}", h.cmds);
+    assert!(
+        matches!(&h.cmds[..], [(_, Cmd::Alongside(_, b))] if b == "claude/fix-login"),
+        "{:?}",
+        h.cmds
+    );
 }
 
 // ---------------------------------------------------------------------------------------

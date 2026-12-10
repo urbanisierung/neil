@@ -65,6 +65,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
             }
             Err(e) => Err(e),
         },
+        // The new session's start failure is read inside (`alongside` undoes its worktree).
+        Cmd::Alongside(id, branch) => o.alongside(&id, &branch).await.map(|_| ()),
         Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
         Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
         Cmd::Terminate(id) => o.terminate(&id).await,

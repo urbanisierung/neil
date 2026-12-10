@@ -1968,6 +1968,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::FromPr(n)) => {
             format!("Working on PR {n} here{}", name(id))
         }
+        Cmd::Alongside(id, _) => format!("Starting a local session alongside{}", name(id)),
         Cmd::Local(_) => return None,
         Cmd::Group(e) => match e {
             neil_orchestrator::GroupEdit::Create { title, .. } => {

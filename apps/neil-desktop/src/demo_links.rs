@@ -48,5 +48,78 @@ pub fn seed(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
     if let Some(local) = ids.get("deps") {
         db.add_link(local.as_str(), id.as_str(), "manual", now - 300)?;
     }
+    seed_alongside(db, now)
+}
+
+/// The title of the demo's cloud session that has two local sessions alongside.
+pub const ALONGSIDE_TITLE: &str = "Rotate session tokens";
+
+/// A cloud session that keeps running, with its branch known and two local sessions next
+/// to it, each in its own worktree on its own `neil/…` branch (alongside links).
+fn seed_alongside(db: &neil_storage::Db, now: i64) -> Result<()> {
+    let row =
+        |title: &str, cloud: Option<&str>, loc: &str, st, state: &str, dir: Option<&str>, age| {
+            SessionRow {
+                id: SessionId::new(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: Some("acme/api".into()),
+                title: title.into(),
+                status: st,
+                state: state.into(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: cloud.map(str::to_string),
+                prompt_sha: String::new(),
+                created_at: now - age,
+                updated_at: now - age,
+                archived_at: None,
+                profile: "work".into(),
+                location: loc.into(),
+                work_dir: dir.map(str::to_string),
+                agent: "claude".into(),
+            }
+        };
+    let cloud = row(
+        ALONGSIDE_TITLE,
+        Some("session_01DemoRotateTokensK3"),
+        "cloud",
+        SessionStatus::Exited,
+        "cloud_active",
+        Some("/home/demo/code/acme-api"),
+        900,
+    );
+    db.insert_session(&cloud)?;
+    db.append_event(
+        &neil_core::NewEvent {
+            session_id: cloud.id.clone(),
+            kind: "session.discovered".into(),
+            data: json!({"repo": "acme/api", "branch": "claude/rotate-session-tokens",
+                "url": "https://claude.ai/code/session_01DemoRotateTokensK3"}),
+        },
+        now - 890,
+    )?;
+    for (n, title) in [
+        (1, "Rotate tokens: review pass"),
+        (2, "Rotate tokens: try a smaller diff"),
+    ] {
+        let dir = format!("/home/demo/.local/share/neil/worktrees/api/RotateK3-{n}");
+        let local = row(
+            title,
+            None,
+            "local",
+            SessionStatus::Exited,
+            "exited",
+            Some(&dir),
+            600 - n * 60,
+        );
+        db.insert_session(&local)?;
+        db.add_link(
+            local.id.as_str(),
+            cloud.id.as_str(),
+            "alongside",
+            now - 600 + n * 10,
+        )?;
+    }
     Ok(())
 }

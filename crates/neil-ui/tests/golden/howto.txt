@@ -31,6 +31,7 @@ Ctrl+Z | take back my last act
 Alt+Enter | type in it · claude.ai if cloud
 , then | work on it here
 , then | work on this PR here
+, then | work locally next to a cloud session
 f | start a session on a pull request
 Alt+T | open a shell in the checkout
 , then | open claude.ai
