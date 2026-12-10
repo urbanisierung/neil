@@ -247,8 +247,13 @@ fn the_question_is_drawn_once() {
 #[test]
 fn view_build_is_cheap_on_fixture_f() {
     let f = fixture_f();
-    let (t, _) = tui(f, 200, 60);
+    let (mut t, clock) = tui(f, 200, 60);
+    t.msg(Msg::Stage(neil_tui::views::stage::Msg::Tick(clock.get())));
     let a = &t.core.app;
+    assert!(
+        triage::pane_vm(a, 0).is_some(),
+        "the head of F is on the stage"
+    );
     let _ = a.view();
     let _ = triage::view(a, 0);
     let n = 50;
