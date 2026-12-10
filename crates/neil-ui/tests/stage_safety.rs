@@ -886,6 +886,8 @@ pub fn effect_class(c: &Cmd) -> Effect {
         // chose and `Enter` on it; never from a typed word.
         Cmd::SendKeys { .. } => Chord,
         Cmd::Spawn(_) | Cmd::Resume(_) | Cmd::FollowCloud(..) | Cmd::Alongside(..) => Out,
+        // A message typed into the prompt reaches the cloud agent.
+        Cmd::SendCloud { .. } => Out,
         Cmd::CloneCheckout { .. } => Out,
         Cmd::Terminate(_) => Out,
         Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_) => Out,
@@ -5563,6 +5565,7 @@ fn runs_or_speaks(c: &Cmd) -> bool {
             | Cmd::Spawn(_)
             | Cmd::Resume(_)
             | Cmd::FollowCloud(..)
+            | Cmd::SendCloud { .. }
             | Cmd::Alongside(..)
             | Cmd::CloneCheckout { .. }
             | Cmd::RunWorkflow(_)
@@ -7778,10 +7781,11 @@ fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
             [Cmd::Local(LocalCmd::Open { for_id, command, .. })]
                 if for_id == id && command == RUN_LOCALLY
         ),
-        Confirm::Attach => matches!(
-            out[..],
-            [Cmd::FollowCloud(i, neil_orchestrator::CloudFollow::Attach)] if i == id
-        ),
+        // claude refuses `--cloud <id>` without `-p`: the message prompt opens, nothing runs.
+        Confirm::Attach => {
+            out.is_empty()
+                && matches!(&h.fx.state.stage_vm.text, Some(t) if t.what == neil_ui::stage::text_field::TextUse::CloudSend(id.clone()))
+        }
         Confirm::EndShell(n) => matches!(
             out[..],
             [Cmd::Local(LocalCmd::Close { for_id, n: m })] if for_id == id && m == n
@@ -10916,12 +10920,11 @@ fn row_22_a_refused_attach_says_so_and_the_key_is_gone_for_that_login() {
             .collect::<Vec<_>>()
     );
     h.press("Shift+D").press("Ctrl+Enter");
+    // claude refuses `--cloud <id>` without `-p`: the message prompt opens for that session.
     assert!(
-        h.cmds
-            .iter()
-            .any(|(_, c)| matches!(c, Cmd::FollowCloud(id, _) if *id == away)),
+        matches!(&h.fx.state.stage_vm.text, Some(t) if t.what == neil_ui::stage::text_field::TextUse::CloudSend(away.clone())),
         "{:?}",
-        h.cmds
+        h.fx.state.stage_vm.text
     );
     assert_eq!(notice(&h), None, "nothing is said before claude refuses");
     // The orchestrator marked the login; the next board read says so, and the clock ticks.

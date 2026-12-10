@@ -249,6 +249,15 @@ impl WindowRenderer for VelloGpuWindowRenderer {
             } else {
                 PresentMode::AutoVsync
             };
+            // Local patch (PATCH.md): mailbox needs a third image. With a frame latency of 1
+            // (two images) the acquire of the next image can time out while the display
+            // holds one and the queue the other, and that frame was dropped (flicker, hover
+            // styles shown late or not at all during fast pointer moves).
+            let desired_maximum_frame_latency = if present_mode == PresentMode::Mailbox {
+                desired_maximum_frame_latency.max(2)
+            } else {
+                desired_maximum_frame_latency
+            };
             let mut alpha_modes = caps.alpha_modes;
 
             if !alpha_modes.contains(&composite_alpha_mode) {
@@ -445,6 +454,7 @@ impl WindowRenderer for VelloGpuWindowRenderer {
         let Ok(texture_view) = render_surface.target_texture_view() else {
             // Skip frame in case of error getting surface texture
             render_surface.clear_surface_texture();
+            note_dropped_frame();
             self.scene.reset();
             ImageManager::new(
                 &mut state.resources,
@@ -486,9 +496,11 @@ impl WindowRenderer for VelloGpuWindowRenderer {
         drop(texture_view);
 
         if render_surface.maybe_blit_and_present().is_err() {
+            note_dropped_frame();
             self.scene.reset();
             return;
         }
+        DROPPED_FRAMES.store(0, std::sync::atomic::Ordering::Relaxed);
         timer.record_time("present");
 
         render_surface
@@ -502,4 +514,25 @@ impl WindowRenderer for VelloGpuWindowRenderer {
         // Empty the Vello scene (memory optimisation)
         self.scene.reset();
     }
+}
+
+// Local patch (PATCH.md): a frame the surface would not take (acquire timeout, occluded) was
+// dropped silently, and nothing drew it again until some other event: the window showed a
+// stale frame. The shell asks [`take_dropped_frame`] after each render and redraws.
+static DROPPED_FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static DROPPED_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Consecutive dropped frames retried at most this often (an occluded window drops every
+/// frame: it must not spin).
+const MAX_RETRIES: u32 = 8;
+
+fn note_dropped_frame() {
+    let n = DROPPED_FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if n < MAX_RETRIES {
+        DROPPED_PENDING.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// True once after a frame was dropped (and fewer than a few in a row were): draw again.
+pub fn take_dropped_frame() -> bool {
+    DROPPED_PENDING.swap(false, std::sync::atomic::Ordering::Relaxed)
 }

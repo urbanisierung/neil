@@ -31,8 +31,7 @@ fn ended_cloud_session_offers_attach_and_teleport() {
     };
     let l = labels(&st, &v);
     assert!(
-        l.iter()
-            .any(|x| x == "Attach to cloud session (follow live)"),
+        l.iter().any(|x| x == "Send message to cloud session…"),
         "{l:?}"
     );
     assert!(
@@ -49,9 +48,17 @@ fn ended_cloud_session_offers_attach_and_teleport() {
         screen: &|_| None,
         now: 0,
     };
+    // claude refuses `--cloud <id>` without `-p`: a prompt asks for the message, and Enter
+    // sends it (`claude -p "<message>" --cloud <id>`).
     let cmds = reduce(&mut st, Action::CloudAttach, &ctx);
+    assert!(cmds.is_empty(), "{cmds:?}");
+    match &mut st.mode {
+        neil_ui::model::Mode::CloudSend { buf, id: i } if *i == sid(id) => buf.set_text("hi"),
+        m => panic!("{m:?}"),
+    }
+    let cmds = reduce(&mut st, Action::Submit, &ctx);
     assert!(
-        matches!(&cmds[..], [Cmd::FollowCloud(i, CloudFollow::Attach)] if *i == sid(id)),
+        matches!(&cmds[..], [Cmd::SendCloud { id: i, message }] if *i == sid(id) && message == "hi"),
         "{cmds:?}"
     );
     let cmds = reduce(&mut st, Action::CloudTeleport, &ctx);
@@ -71,7 +78,7 @@ fn ended_cloud_session_offers_attach_and_teleport() {
         assert!(
             !labels(&st, &w)
                 .iter()
-                .any(|x| x.starts_with("Attach to cloud"))
+                .any(|x| x.starts_with("Send message to cloud"))
         );
     }
 }
@@ -90,7 +97,10 @@ fn attach_is_hidden_when_the_account_cannot_attach() {
         ..Default::default()
     };
     let l = labels(&st, &v);
-    assert!(!l.iter().any(|x| x.starts_with("Attach to cloud")), "{l:?}");
+    assert!(
+        !l.iter().any(|x| x.starts_with("Send message to cloud")),
+        "{l:?}"
+    );
     assert!(
         l.iter()
             .any(|x| x == "Teleport cloud session to this machine")

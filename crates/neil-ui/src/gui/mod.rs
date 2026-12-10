@@ -637,6 +637,8 @@ pub fn launch(h: GuiHandle) {
     // blocking is not allowed"), so leave the async context first.
     // No HTML parser in the build: the terminal's markup is read by `term_html` (P0.5).
     let _ = blitz_shell::HTML_PARSER.set(term_html::provider);
+    // A frame the surface did not take (acquire timeout) is drawn again, not left stale.
+    let _ = blitz_shell::REDRAW_AGAIN.set(anyrender_vello_gpu::take_dropped_frame);
     outside_async(|| dioxus_native::launch_cfg(app::App, vec![], vec![Box::new(attrs)]));
 }
 

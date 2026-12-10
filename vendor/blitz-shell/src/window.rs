@@ -485,7 +485,8 @@ impl<Rend: WindowRenderer> View<Rend> {
 
         drop(inner);
 
-        if !is_blocked && is_visible && is_animating {
+        let dropped = crate::REDRAW_AGAIN.get().is_some_and(|f| f());
+        if !is_blocked && is_visible && (is_animating || dropped) {
             self.request_redraw();
         }
     }

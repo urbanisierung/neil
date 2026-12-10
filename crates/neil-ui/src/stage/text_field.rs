@@ -44,6 +44,8 @@ pub enum TextUse {
     },
     /// The personal note of a session.
     Note(SessionId),
+    /// A message to a cloud session (`claude -p "<message>" --cloud <id>`): `Cmd::SendCloud`.
+    CloudSend(SessionId),
 }
 
 /// The open field (`StageVm::text`).
@@ -87,7 +89,7 @@ pub(super) fn step(edit: &mut LineEdit, action: Option<&'static StageAction>, k:
 
 /// Opens the field over the stage. A multi-line text keeps its lines; `Shift+Enter` adds
 /// one (`Enter` saves).
-pub(super) fn open(st: &mut UiState, what: TextUse, text: &str, multiline: bool) {
+pub(crate) fn open(st: &mut UiState, what: TextUse, text: &str, multiline: bool) {
     let edit = LineEdit::with_text(text, multiline);
     st.stage_vm.text = Some(TextDraft {
         what,
@@ -125,6 +127,7 @@ pub(super) fn from_mode(st: &mut UiState, after: &Mode) -> bool {
             false,
         ),
         Mode::Note { buf, id } => (TextUse::Note(id.clone()), buf.text.clone(), false),
+        Mode::CloudSend { buf, id } => (TextUse::CloudSend(id.clone()), buf.text.clone(), false),
         _ => return false,
     };
     open(st, what, &text, multi);
@@ -143,18 +146,7 @@ pub(super) fn session_act(st: &mut UiState, a: &StageAction, _ctx: &crate::Reduc
     } else {
         return false;
     };
-    let id = match st.stage_vm.pane().map(|p| &p.object) {
-        Some(super::ObjectRef::Session(id)) => Some(id.clone()),
-        _ => match super::lens::selected(st, super::LensId::Sessions) {
-            Some(super::lens::RowId::Object(super::ObjectRef::Session(id)))
-                if super::lens::lens_in_focus(st) == Some(super::LensId::Sessions) =>
-            {
-                Some(id)
-            }
-            _ => None,
-        },
-    };
-    let Some(id) = id else {
+    let Some(id) = super::session_in_focus(st) else {
         st.toast = Some(Toast::warn("No session selected"));
         return true;
     };
@@ -229,6 +221,14 @@ fn save(st: &mut UiState) -> Vec<Cmd> {
             close(st);
             out
         }
+        TextUse::CloudSend(id) => {
+            let message = text.trim().to_string();
+            if message.is_empty() {
+                return refused(st, "Type the message for the cloud session".into());
+            }
+            close(st);
+            vec![Cmd::SendCloud { id, message }]
+        }
         TextUse::Note(id) => {
             close(st);
             let note = (!text.trim().is_empty()).then_some(text);
@@ -260,6 +260,7 @@ pub fn title(st: &UiState, t: &TextDraft) -> String {
             DiaryInput::EditLearning(_) => "Edit the learning".into(),
         },
         TextUse::Note(_) => "Note".into(),
+        TextUse::CloudSend(_) => "Message to the cloud session · the reply shows here".into(),
     }
 }
 
@@ -272,5 +273,6 @@ pub fn placeholder(t: &TextDraft) -> &'static str {
             _ => "one line · rule: … for a rule, todo: … for a to-do",
         },
         TextUse::Note(_) => "a note for yourself",
+        TextUse::CloudSend(_) => "sent with claude -p … --cloud <id>",
     }
 }

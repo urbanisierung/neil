@@ -70,3 +70,10 @@ Fourth change: **the app's HTML parser**.
 first build. Neil builds dioxus-native without its `html` feature (no html5ever) and sets
 this to `gui/term_html.rs`, a reader of the terminal's own markup: the only inner HTML in
 the app (docs/design/native/03-plan.md, P0.5). No other file differs from upstream.
+
+Fifth change, `src/lib.rs` + `src/window.rs`: **a dropped frame is drawn again**
+(`REDRAW_AGAIN`). The renderer skips a frame when the surface gives no image (acquire
+timeout, occluded); upstream nothing asked for another redraw, so the window kept a stale
+frame (hover styles shown late or not at all while only the mouse moved) until some other
+event. Neil sets the hook to `anyrender_vello_gpu::take_dropped_frame` (vendored, bounded to a
+few retries in a row so an occluded window does not spin).

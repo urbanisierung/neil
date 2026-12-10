@@ -2,8 +2,10 @@
 //!
 //! `profiles.<p>.cloud_scope` (cloud rows) and `profiles.<p>.repos` (all rows) are applied
 //! to everything read from the database, not only to discovery routing. Rows are hidden,
-//! never deleted: when the config changes back, they show again. A row with no repository,
-//! or of a profile that is not configured, is always shown. Built once per config load;
+//! never deleted: when the config changes back, they show again. When `neil.toml` lists
+//! repositories (`[[repos]]`, and the `repos` of `[[source]]` entries), a row on any other
+//! repository is hidden too, whatever its profile. A row with no repository, or of a profile
+//! that is not configured, is otherwise always shown. Built once per config load;
 //! [`ScopeFilter::visible`] is a few hash lookups per row.
 use crate::config::Config;
 use std::collections::{HashMap, HashSet};
@@ -72,6 +74,9 @@ pub struct ScopeFilter {
     profiles: HashMap<String, ProfileScope>,
     /// Some configured profile narrows nothing (or none is configured).
     any_open: bool,
+    /// The repositories configured in `neil.toml` (`[[repos]]` slugs and `[[source]].repos`);
+    /// `None` when none is listed (then only the profiles narrow).
+    configured: Option<Compiled>,
 }
 
 impl ScopeFilter {
@@ -87,7 +92,16 @@ impl ScopeFilter {
             })
             .collect::<HashMap<_, _>>();
         let any_open = cfg.profiles.is_empty() || cfg.profiles.len() > profiles.len();
-        ScopeFilter { profiles, any_open }
+        let slugs: Vec<String> = (cfg.repos.iter().map(|r| r.slug.to_string()))
+            .chain(cfg.source.iter().flat_map(|s| s.repos.iter().cloned()))
+            .filter(|s| !s.trim().is_empty())
+            .collect();
+        let configured = (!slugs.is_empty()).then(|| Compiled::new(&slugs));
+        ScopeFilter {
+            profiles,
+            any_open,
+            configured,
+        }
     }
 
     /// A provider of the filter that narrows nothing (tests, one-shot tools).
@@ -98,23 +112,26 @@ impl ScopeFilter {
 
     /// No profile narrows anything: every row is visible.
     pub fn is_noop(&self) -> bool {
-        self.profiles.is_empty()
+        self.profiles.is_empty() && self.configured.is_none()
     }
 
     /// Does the config let a row of `profile` (in the cloud when `cloud`) on `repo` show?
     pub fn visible(&self, profile: &str, cloud: bool, repo: Option<&str>) -> bool {
-        let (Some(s), Some(repo)) = (self.profiles.get(profile), repo) else {
+        let Some(repo) = repo.map(str::trim).filter(|r| !r.is_empty()) else {
             return true;
         };
-        if repo.is_empty() {
-            return true;
-        }
         let lower;
         let repo = if repo.bytes().any(|b| b.is_ascii_uppercase()) {
             lower = repo.to_ascii_lowercase();
             lower.as_str()
         } else {
             repo
+        };
+        if self.configured.as_ref().is_some_and(|c| !c.allows(repo)) {
+            return false;
+        }
+        let Some(s) = self.profiles.get(profile) else {
+            return true;
         };
         if cloud && s.cloud.as_ref().is_some_and(|c| !c.allows(repo)) {
             return false;
@@ -129,6 +146,10 @@ impl ScopeFilter {
     /// A row with no profile (a PR found outside Neil's sessions): shown when some profile's
     /// scope lets the repository in, as a cloud row of that profile would be.
     pub fn repo_visible(&self, repo: &str) -> bool {
+        if (self.configured.as_ref()).is_some_and(|c| !c.allows(&repo.trim().to_ascii_lowercase()))
+        {
+            return false;
+        }
         self.any_open
             || self
                 .profiles
@@ -180,6 +201,25 @@ mod tests {
                 assert_eq!(c.allows(r), crate::cloud_discovery::scope_allows(&pats, r));
             }
         }
+    }
+
+    #[test]
+    fn only_repos_configured_in_neil_toml_show() {
+        let f = ScopeFilter::new(&cfg(
+            "[[repos]]\nslug = \"acme/api\"\n[[source]]\nid = \"d\"\nkind = \"cloud_discovery\"\nrepos = [\"me/dots\"]\n",
+        ));
+        assert!(!f.is_noop());
+        assert!(f.visible("default", true, Some("acme/api")));
+        assert!(f.visible("default", false, Some("ACME/Api")));
+        assert!(f.visible("default", true, Some("me/dots")));
+        assert!(!f.visible("default", true, Some("other/x")));
+        assert!(!f.visible("default", false, Some("acme/web")));
+        // No repository known: shown.
+        assert!(f.visible("default", true, None));
+        assert!(f.repo_visible("acme/api"));
+        assert!(!f.repo_visible("other/x"));
+        // Nothing listed: nothing narrowed.
+        assert!(ScopeFilter::new(&cfg("")).is_noop());
     }
 
     #[test]

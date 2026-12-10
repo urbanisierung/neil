@@ -58,6 +58,9 @@ impl CloudFollow {
 /// What claude prints when attaching is not enabled for the account (real capture).
 pub const ATTACH_UNAVAILABLE: &str = "not enabled for your account";
 
+/// Longest wait for the reply of one message to a cloud session (a whole turn runs).
+pub const CLOUD_SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// Why a session has no checkout to work in, in words for a toast.
 pub(crate) fn no_checkout_why(row: &SessionRow) -> String {
     match row.repo.as_deref().filter(|r| !r.is_empty()) {
@@ -158,7 +161,13 @@ impl Orchestrator {
                     let data =
                         neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref());
                     let wt = worktree_path(&data, row.repo.as_deref(), &csid);
-                    Some(work_here(c, wt).await.map_err(OrchError::NotResumable)?)
+                    // The session's branch known: the folder is put on it (a worktree when
+                    // the checkout has work of its own). Else as before.
+                    let dir = match self.session_branch(id) {
+                        Some(b) => self.on_branch(c, wt, b).await,
+                        None => work_here(c, wt).await,
+                    };
+                    Some(dir.map_err(OrchError::NotResumable)?)
                 }
                 None => None,
             },
@@ -222,6 +231,88 @@ impl Orchestrator {
         self.emit(id, how.event(), json!({})).await;
         self.start_ready_now().await;
         Ok(())
+    }
+
+    /// The branch of session `id` as Neil last saw it: what a local session's folder was on
+    /// when it started (`session.branch`), or what discovery found the cloud session on.
+    pub(crate) fn session_branch(&self, id: &SessionId) -> Option<String> {
+        let evs = self.d.db.events_since(id, 0).ok()?;
+        evs.iter()
+            .rev()
+            .filter(|e| e.kind == "session.branch" || e.kind == "session.discovered")
+            .find_map(|e| e.data.get("branch")?.as_str().map(str::to_string))
+            .filter(|b| branch_ok(b))
+    }
+
+    /// [`crate::branch_here::on_branch`] off the async threads.
+    pub(crate) async fn on_branch(
+        &self,
+        dir: std::path::PathBuf,
+        wt: std::path::PathBuf,
+        branch: String,
+    ) -> Result<std::path::PathBuf, String> {
+        tokio::task::spawn_blocking(move || crate::branch_here::on_branch(&dir, &wt, &branch))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    /// Send one message to cloud session `id` and return claude's reply:
+    /// `claude -p "<message>" --cloud <claude.ai id>` with the profile's login, off the
+    /// caller's thread. claude refuses `--cloud <id>` without `-p`, so this is how Neil
+    /// "attaches". Allowed whatever the session's local state: the cloud copy runs on.
+    pub async fn send_cloud(&self, id: &SessionId, message: &str) -> Result<String, OrchError> {
+        let row = self.d.db.get_session(id)?;
+        let csid = followable_id(&row).map_err(OrchError::NotResumable)?;
+        if self.attach_unavailable(&row.profile) {
+            return Err(OrchError::NotResumable(attach_unavailable_msg()));
+        }
+        let cfg_arc = self.cfg();
+        let cfg = &*cfg_arc;
+        let profile = neil_core::config::profile(cfg, &row.profile)
+            .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {:?}", row.profile)))?;
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+        let cwd = row
+            .work_dir
+            .as_deref()
+            .and_then(|d| {
+                neil_core::local::resolve_local_dir(
+                    std::path::Path::new(d),
+                    &roots,
+                    home.as_deref(),
+                )
+                .ok()
+            })
+            .or_else(|| profile.work_dir(home.as_deref()));
+        let spec = neil_backend::CloudSendSpec {
+            program: profile.agent_bin(cfg, neil_core::Agent::Claude).to_string(),
+            profile_env: profile.launch_env(home.as_deref()),
+            cwd,
+            timeout: CLOUD_SEND_TIMEOUT,
+        };
+        let msg = message.to_string();
+        let res = tokio::task::spawn_blocking(move || neil_backend::cloud_send(&spec, &csid, &msg))
+            .await
+            .map_err(|e| OrchError::NotResumable(e.to_string()))?;
+        match res {
+            Ok(reply) => {
+                self.emit(id, "session.cloud_sent", json!({"reply_len": reply.len()}))
+                    .await;
+                Ok(reply)
+            }
+            Err(e) => {
+                let why = e.to_string();
+                if why.contains(ATTACH_UNAVAILABLE) {
+                    self.emit(
+                        id,
+                        "session.cloud_attach_unavailable",
+                        json!({"profile": row.profile, "reason": attach_unavailable_msg()}),
+                    )
+                    .await;
+                }
+                Err(OrchError::NotResumable(why))
+            }
+        }
     }
 
     /// A fresh local `claude` next to cloud session `id`, in a new worktree on a new local
@@ -508,7 +599,7 @@ pub fn short_id(csid: &str) -> String {
 }
 
 /// A branch name safe to hand to git as a ref and to build a path from.
-fn branch_ok(b: &str) -> bool {
+pub(crate) fn branch_ok(b: &str) -> bool {
     !b.is_empty()
         && b.len() <= 200
         && !b.starts_with(['-', '/', '.'])
@@ -533,11 +624,11 @@ pub fn alongside_names(
     )
 }
 
-const GIT_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+pub(crate) const GIT_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// `git -C <dir> <args>` with a deadline; stdout on success, the first line of stderr on
 /// failure. Never prompts.
-fn git_run(
+pub(crate) fn git_run(
     dir: &std::path::Path,
     args: &[&str],
     timeout: std::time::Duration,

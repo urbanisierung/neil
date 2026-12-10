@@ -126,7 +126,14 @@ async fn out_of_scope_repository_is_never_resolved_or_cloned() {
 #[tokio::test]
 async fn clone_of_an_unreachable_repository_leaves_nothing_and_says_why() {
     let root = tempfile::tempdir().unwrap();
-    let h = harness(cfg_with(root.path(), ""), vec![]);
+    // Listed in neil.toml: a repository that is not is out of scope (never shown or cloned).
+    let h = harness(
+        cfg_with(
+            root.path(),
+            "[[repos]]\nslug = \"neil-test-nonexistent-owner/no-such-repo-xyz\"\n",
+        ),
+        vec![],
+    );
     // A repository that cannot be reached (no network in tests: git fails fast either way).
     let id = found_session(
         &h,

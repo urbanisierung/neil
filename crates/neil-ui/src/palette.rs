@@ -189,7 +189,7 @@ fn commands(
             // Account-gated in claude; hidden once claude refused it for this profile.
             if !st.attach_unavailable.contains(&s.profile) {
                 add(
-                    "Attach to cloud session (follow live)",
+                    "Send message to cloud session…",
                     "session",
                     Action::CloudAttach,
                 );

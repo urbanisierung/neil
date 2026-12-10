@@ -67,6 +67,8 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         },
         // The new session's start failure is read inside (`alongside` undoes its worktree).
         Cmd::Alongside(id, branch) => o.alongside(&id, &branch).await.map(|_| ()),
+        // The runner sends these itself to show the reply (`send_cloud_reply`).
+        Cmd::SendCloud { id, message } => o.send_cloud(&id, &message).await.map(|_| ()),
         // The clone runs off the async threads inside `clone_checkout`; then the act goes on
         // with the checkout it remembered.
         Cmd::CloneCheckout { id, then } => {
@@ -3260,6 +3262,32 @@ fn Main() -> Element {
                         }
                     }
                     ui.write().toast = Some(t);
+                });
+                kick += 1;
+                continue;
+            }
+            // A message to a cloud session: the reply is the result, shown when it comes.
+            if let Cmd::SendCloud { id, message } = &cmd {
+                let (o, id, message) = (h.orch.clone(), id.clone(), message.clone());
+                let task = h.rt.spawn(async move {
+                    let r = o.send_cloud(&id, &message).await;
+                    (id, r.map_err(|e| neil_orchestrator::error_chain(&e)))
+                });
+                ui.write().toast = Some(crate::model::Toast::ok(
+                    "Sent to the cloud session; waiting for its reply…",
+                ));
+                spawn(async move {
+                    if let Ok((id, res)) = tokio::task::unconstrained(task).await {
+                        let mut st = ui.write();
+                        if let Err(why) = &res {
+                            crate::stage::commit::attach_failed(&mut st, why);
+                        }
+                        st.toast = Some(view::cloud_reply_toast(&res));
+                        if let Ok(reply) = res {
+                            st.cloud_reply = Some((id, reply));
+                        }
+                    }
+                    kick += 1;
                 });
                 kick += 1;
                 continue;

@@ -196,6 +196,19 @@ impl Orchestrator {
         let dir =
             neil_core::local::resolve_local_dir(std::path::Path::new(dir), &roots, home.as_deref())
                 .map_err(|m| ConfigError::invalid("dir", m))?;
+        // Back on the branch the session worked on: switched when the folder is clean, else a
+        // worktree on it (another session or person may have moved the folder meanwhile).
+        let dir = match self.session_branch(id) {
+            Some(b) => {
+                let data = neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref());
+                let wt =
+                    crate::cloud_follow::worktree_path(&data, row.repo.as_deref(), id.as_str());
+                self.on_branch(dir, wt, b)
+                    .await
+                    .map_err(OrchError::NotResumable)?
+            }
+            None => dir,
+        };
         let env: EnvId = row.env_id.parse()?;
         let cloud_env_id = neil_core::config::environment(cfg, env.as_str())
             .map(|e| e.cloud_env_id.clone())
