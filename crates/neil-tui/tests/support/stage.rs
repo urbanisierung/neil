@@ -173,7 +173,7 @@ pub fn tui(fx: Fixture, cols: u16, rows: u16) -> (TestLoop<App>, Rc<Cell<i64>>) 
 
 /// The session in the pane that has the keys.
 pub fn on_stage(t: &TestLoop<App>) -> Option<SessionId> {
-    match t.core.app.ui.stage_vm.pane().map(|p| &p.object) {
+    match t.core.app.host.st.stage_vm.pane().map(|p| &p.object) {
         Some(neil_ui::stage::ObjectRef::Session(id)) => Some(id.clone()),
         _ => None,
     }
@@ -181,7 +181,7 @@ pub fn on_stage(t: &TestLoop<App>) -> Option<SessionId> {
 
 /// The answers the stage sent, in order.
 pub fn answers(t: &TestLoop<App>) -> Vec<(SessionId, Vec<u8>)> {
-    (t.core.app.sent.iter())
+    (t.core.app.host.unrun.iter())
         .filter_map(|c| match c {
             neil_ui::Cmd::Answer { guard, a } => {
                 Some((guard.session_id.clone(), a.bytes().to_vec()))

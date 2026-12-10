@@ -96,9 +96,20 @@ pub fn with_ctx<R>(src: &Src, now_ms: i64, f: impl FnOnce(&ReduceCtx) -> R) -> R
     f(&ctx)
 }
 
+/// What the reducer reads: the config and views of `app.host` (one source with the
+/// lenses), the guard and screen of `app.src`.
+pub fn src_of(app: &App) -> Src {
+    Src {
+        cfg: app.host.cfg.clone(),
+        views: app.host.views.clone(),
+        guard: app.src.guard.clone(),
+        screen: app.src.screen.clone(),
+    }
+}
+
 /// The scope that has the keyboard now (`stage::scope`), for the chord builder and hints.
 pub fn scope(app: &App, now_ms: i64) -> stage::keys::Scope {
-    with_ctx(&app.src, now_ms, |ctx| stage::scope(&app.ui, ctx))
+    with_ctx(&src_of(app), now_ms, |ctx| stage::scope(&app.host.st, ctx))
 }
 
 /// One stage event, owned (`stage::Input` borrows).
@@ -133,8 +144,8 @@ pub fn win_px(cols: u16, rows: u16) -> (f32, f32) {
 /// Feeds one event to the reducer at `at` (unix ms) and runs what it sends.
 pub fn feed(app: &mut App, ev: In, at: i64, fx: &mut Fx) {
     use stage::Input;
-    let src = app.src.clone();
-    let had_layer = app.ui.stage_vm.layer.is_some();
+    let src = src_of(app);
+    let had_layer = app.host.st.stage_vm.layer.is_some();
     let out = with_ctx(&src, at, |ctx| {
         let input = match &ev {
             In::Key {
@@ -154,21 +165,25 @@ pub fn feed(app: &mut App, ev: In, at: i64, fx: &mut Fx) {
             In::Link(id) => Input::Link(id),
             In::Tick => Input::Tick,
         };
-        stage::event(&mut app.ui, input, ctx, at)
+        stage::event(&mut app.host.st, input, ctx, at)
     });
-    let (w, h) = (app.ui.win_w, app.ui.win_h);
-    stage::lens::fit_page(&mut app.ui, w, h);
+    let (w, h) = (app.host.st.win_w, app.host.st.win_h);
+    stage::lens::fit_page(&mut app.host.st, w, h);
     // A closed layer gives the keys back to the stage, not to the first column.
-    if had_layer && app.ui.stage_vm.layer.is_none() {
+    if had_layer && app.host.st.stage_vm.layer.is_none() {
         fx.focus = Some(super::ID.into());
     }
+    // The lens and pane caches of `host` follow the state (3.1-3.3).
+    app.host.remake();
+    crate::views::stage::watched::after(app);
+    crate::views::lens::prs::pump(app);
     arm(app);
     run(app, out, fx);
 }
 
 /// Asks for one tick at the reducer's next clock time, when it changed.
 pub fn arm(app: &mut App) {
-    let at = stage::next_clock(&app.ui);
+    let at = stage::next_clock(&app.host.st);
     if at == app.armed {
         return;
     }
@@ -178,8 +193,10 @@ pub fn arm(app: &mut App) {
     }
 }
 
-/// Runs the reducer's commands: a board read for `Refresh` and item overlays, the rest on
-/// the orchestrator (live) or into [`App::sent`] (no handle).
+/// Runs the reducer's commands: a board read for `Refresh` and item overlays; the stage's
+/// own (answers, sends, starts, archive, overlays, links) on the orchestrator ([`exec`]);
+/// the rest on the lens host's runner (3.1, `Jobs::run_cmd`). Without a live handle (tests)
+/// or a runner for it, a command is kept in `host.unrun`.
 pub fn run(app: &mut App, out: Vec<Cmd>, _fx: &mut Fx) {
     for c in out {
         if matches!(c, Cmd::Refresh | Cmd::ItemOverlay { .. }) {
@@ -188,28 +205,56 @@ pub fn run(app: &mut App, out: Vec<Cmd>, _fx: &mut Fx) {
             }
             continue;
         }
-        match app.jobs.as_ref() {
-            Some(j) => {
-                let label = neil_ui::view::cmd_label(&c, &app.ui.all);
+        let kept = match app.jobs.as_ref() {
+            Some(j) if is_stage_cmd(&c) => {
+                let label = neil_ui::view::cmd_label(&c, &app.host.st.all);
                 j.exec(c, label);
+                None
             }
-            None => app.sent.push(c),
+            Some(j) => j.run_cmd(c),
+            None => Some(c),
+        };
+        if let Some(c) = kept {
+            app.host.keep(c);
         }
     }
+}
+
+/// The commands [`exec`] runs.
+fn is_stage_cmd(c: &Cmd) -> bool {
+    matches!(
+        c,
+        Cmd::Answer { .. }
+            | Cmd::SendLine { .. }
+            | Cmd::Compact { .. }
+            | Cmd::SendKeys { .. }
+            | Cmd::Spawn(_)
+            | Cmd::Resume(_)
+            | Cmd::FollowCloud(..)
+            | Cmd::Alongside(..)
+            | Cmd::SendCloud { .. }
+            | Cmd::CancelClone(_)
+            | Cmd::Terminate(_)
+            | Cmd::Group(_)
+            | Cmd::OpenPr(_)
+            | Cmd::OpenCompare(_)
+            | Cmd::OpenArtifact { .. }
+            | Cmd::OpenClaude { .. }
+    )
 }
 
 /// What came back from a command.
 pub fn done(app: &mut App, d: &Done, at: i64, fx: &mut Fx) {
     match (&d.answered, &d.res) {
         (Some(id), Ok(())) => feed(app, In::Delivered(id.clone()), at, fx),
-        (Some(id), Err(_)) => stage::answer::not_delivered(&mut app.ui, id),
+        (Some(id), Err(_)) => stage::answer::not_delivered(&mut app.host.st, id),
         _ => {}
     }
     if let (true, Err(why)) = (d.attached, &d.res) {
-        stage::commit::attach_failed(&mut app.ui, why);
+        stage::commit::attach_failed(&mut app.host.st, why);
     }
     if let Some(l) = &d.label {
-        app.ui.toast = Some(neil_ui::view::cmd_feedback_for(l, d.types, d.res.clone()));
+        app.host.st.toast = Some(neil_ui::view::cmd_feedback_for(l, d.types, d.res.clone()));
     }
 }
 
@@ -297,7 +342,7 @@ pub fn update(app: &mut App, m: &Msg, fx: &mut Fx) -> bool {
             super::read::apply(app, r);
             // The stage starts (puts its first item on stage) on its first event: a read
             // that finds it empty gives it one, so the first frame with data has a pane.
-            if app.ui.stage_vm.panes.is_empty() {
+            if app.host.st.stage_vm.panes.is_empty() {
                 let at = app.now_ms();
                 feed(app, In::Tick, at, fx);
             } else {
@@ -308,4 +353,9 @@ pub fn update(app: &mut App, m: &Msg, fx: &mut Fx) -> bool {
         _ => return false,
     }
     true
+}
+
+/// The view of session `id` in the last read.
+pub fn view_of<'a>(app: &'a App, id: &SessionId) -> Option<&'a SessionView> {
+    app.host.views.iter().find(|v| &v.facts.id == id)
 }

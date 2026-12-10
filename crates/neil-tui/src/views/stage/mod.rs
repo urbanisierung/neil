@@ -64,6 +64,8 @@ pub enum Msg {
     ScrollGroups(i32),
     ToggleLeft,
     ToggleFacts,
+    /// 3.3: the watch pane and its reply field.
+    Watched(watched::Msg),
 }
 
 pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
@@ -96,6 +98,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             drive::feed(app, ev, app.now_ms(), fx);
         }
         Msg::ToggleFacts => app.facts_open = !app.facts_open,
+        Msg::Watched(m) => watched::update(app, m, fx),
     }
 }
 
@@ -112,6 +115,25 @@ impl neil_ui::keymap::ChordScope for AllKeys {
     }
 }
 
+/// The lens a registry action opens (`LensId::of_action` in neil-ui, by name).
+fn lens_of(action: &str) -> Option<neil_ui::stage::LensId> {
+    use neil_ui::stage::LensId as L;
+    Some(match action {
+        "lens_queue" => L::Queue,
+        "lens_sessions" => L::Sessions,
+        "lens_prs" => L::PullRequests,
+        "lens_workflows" | "scheduled" => L::Workflows,
+        "lens_feed" => L::Feed,
+        "lens_ledger" => L::Ledger,
+        "lens_diary" => L::Diary,
+        "settings" => L::Settings,
+        "artifacts" => L::Artifacts,
+        "notices" => L::Notices,
+        "allow_rules" => L::AllowRules,
+        _ => return None,
+    })
+}
+
 /// A key-down as the reducer's event: its chord, the text it types and whether it repeats.
 pub fn key_msg(app: &App, k: &KeyEvent) -> Option<RootMsg> {
     use neil_ui::keymap::ChordOutcome;
@@ -123,6 +145,14 @@ pub fn key_msg(app: &App, k: &KeyEvent) -> Option<RootMsg> {
         ChordOutcome::Text(t) => t.parse().ok()?,
         ChordOutcome::Nothing => return None,
     };
+    // A chord that opens a lens opens it as the lens host does (`host.open`, 3.1): the
+    // lenses keep their page, selection and loads there.
+    if let Some(id) = drive::scope(app, at)
+        .resolve(&chord)
+        .and_then(|a| lens_of(a.name))
+    {
+        return Some(RootMsg::Lens(crate::views::lens::Msg::Open(id)));
+    }
     let typed = match k.code {
         KeyCode::Char(c)
             if !k
@@ -178,7 +208,7 @@ impl Local {
 /// Another pane count than the drag was made for: equal widths again.
 fn forget_widths(app: &mut App) {
     let l = &mut app.stage_local;
-    if !l.widths.is_empty() && l.widths.len() != app.ui.stage_vm.panes.len() {
+    if !l.widths.is_empty() && l.widths.len() != app.host.st.stage_vm.panes.len() {
         l.widths.clear();
         l.drag = None;
     }
@@ -205,7 +235,7 @@ fn border(l: &mut Local, at: usize, dx: i32, end: bool) {
 /// (`panes::wheel_target` at the middle of that pane); focus and selection stay.
 fn wheel(app: &mut App, at: usize, notches: i32) {
     use panes::Wheel;
-    let st = &mut app.ui;
+    let st = &mut app.host.st;
     let n = st.stage_vm.panes.len();
     if at >= n {
         return;
@@ -247,7 +277,7 @@ pub struct Head {
 /// The head of pane `i`, read from the reducer's state (no copy of a list). Same words as
 /// the GUI's `PaneHead` (`neil_ui::stage::pane`; a test compares them).
 pub fn head(app: &App, i: usize) -> Option<Head> {
-    let st = &app.ui;
+    let st = &app.host.st;
     let p = st.stage_vm.panes.get(i)?;
     let now = st.stage_clock;
     let items = &st.stage.queue.items;
@@ -258,7 +288,7 @@ pub fn head(app: &App, i: usize) -> Option<Head> {
     let title: String;
     match &p.object {
         ObjectRef::Session(id) => {
-            let v = app.src.view(id);
+            let v = drive::view_of(app, id);
             cloud = v.is_some_and(|v| neil_ui::stage::reach::reach(v, false).watched());
             mark = (st.rail.get(id).map(|f| f.mark))
                 .or(item.map(|i| match i.kind {
@@ -364,7 +394,7 @@ fn mark_glyph(m: Mark) -> (&'static str, Role) {
 
 /// The body of pane `i` by its kind. Each lane switches its own arm to its view.
 fn body(app: &App, i: usize) -> Node<RootMsg> {
-    let vm = &app.ui.stage_vm;
+    let vm = &app.host.st.stage_vm;
     let Some(p) = vm.panes.get(i) else {
         return col("grow", []);
     };
@@ -374,7 +404,7 @@ fn body(app: &App, i: usize) -> Node<RootMsg> {
     let what = match &p.object {
         // 2.5: `session::view(app, i)`; the watch pane: `watched::view(app, i)`.
         ObjectRef::Session(id) => {
-            let watched = (app.src.view(id))
+            let watched = (drive::view_of(app, id))
                 .is_some_and(|v| neil_ui::stage::reach::reach(v, false).watched());
             if watched {
                 "watched session"
@@ -395,7 +425,7 @@ fn body(app: &App, i: usize) -> Node<RootMsg> {
 
 /// The stage without an item (§17 rows 1 to 7): its word, its line, the warn card, the keys.
 fn clear_view(app: &App) -> Node<RootMsg> {
-    let Some(vm) = clear::clear_vm(&app.ui, app.ui.stage_clock) else {
+    let Some(vm) = clear::clear_vm(&app.host.st, app.host.st.stage_clock) else {
         let t: Text = text(if app.loaded { "" } else { "reading…" }).class("text-muted");
         return col("grow border px-1", [Node::from(t)]).id(ID);
     };
@@ -596,8 +626,23 @@ impl Widget<RootMsg> for Frame {
     }
 }
 
+fn focusable(n: Node<RootMsg>) -> Node<RootMsg> {
+    if n.find(ID).is_some() { n } else { n.id(ID) }
+}
+
 pub fn view(app: &App) -> Node<RootMsg> {
-    let vm = &app.ui.stage_vm;
+    if let Some(lens) = crate::views::lens::view(app) {
+        return lens;
+    }
+    // The stage keeps the focus id `stage` whatever it shows, so the focus does not drift
+    // to the Left column (which takes keys of its own).
+    if let Some(pane) = pr::view(app) {
+        return focusable(pane);
+    }
+    if let Some(w) = watched::view(app) {
+        return focusable(w);
+    }
+    let vm = &app.host.st.stage_vm;
     if vm.panes.is_empty() {
         return clear_view(app);
     }
@@ -633,7 +678,7 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<RootMsg> {
             _ => None,
         });
     }
-    let focus = app.ui.stage_vm.focus;
+    let focus = app.host.st.stage_vm.focus;
     let b = |at, from: (u16, u16), end| {
         let dx = i32::from(ev.x) - i32::from(from.0);
         Some(RootMsg::Stage(Msg::Border { at, dx, end }))

@@ -66,7 +66,7 @@ pub fn start(
 
 /// The hub of `neil demo`: the seeded data only. No background task runs (no `gh`, no
 /// transcript scan of the real home) and Settings uses `config_home` instead of the real one.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 pub fn start_demo(
     db: Db,
     bus: EventBus,

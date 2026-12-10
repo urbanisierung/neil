@@ -1243,18 +1243,18 @@ fn with_watched(seeds: &'static [Seed], watched: bool) -> Vec<&'static Seed> {
         .collect()
 }
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// A commit of a watched demo branch: (short sha, subject, seconds ago).
 type DemoCommit = (&'static str, &'static str, i64);
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// A changed file: (path, status, additions, deletions).
 type DemoFile = (&'static str, char, u32, u32);
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// The commits (newest first), the files (largest change first) and the totals (files,
 /// additions, deletions) of a branch.
 type DemoLists = (&'static [DemoCommit], &'static [DemoFile], (u64, u64, u64));
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// What GitHub would give for a branch of [`WATCHED_SEEDS`]. The newest sha is the head of
 /// the branch's last `pr.pushed` event.
 fn watched_lists(branch: &str) -> Option<DemoLists> {
@@ -1366,7 +1366,7 @@ fn watched_lists(branch: &str) -> Option<DemoLists> {
     })
 }
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// The demo's detail reader (WP6): made-up commits and files, no GitHub, no git. The branch
 /// `claude/split-router-tests` answers like a rate-limited GitHub (403) for the failed block.
 fn demo_detail(
@@ -1511,7 +1511,7 @@ const BRIEF_FLAKY: Kind = Kind::Row {
     ],
 };
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// The demo's transcript reader: the waiting docs session asks to run a command locally.
 /// Never starts claude.
 fn demo_local_request(
@@ -2544,21 +2544,27 @@ pub async fn run() -> Result<ExitCode> {
     )?;
     // The probe's 2,000-session run goes through here: seeding is not app start-up.
     crate::startup::span("demo-seed");
-    #[cfg(feature = "gui")]
-    neil_ui::gui::set_hub(
-        crate::hub::start_demo(
-            w.db.clone(),
-            w.bus.clone(),
-            w.orchestrator.cfg(),
-            Arc::new(neil_runner::Redactor::default()),
-            w.runner.clone(),
-            config_home,
-        )
-        .hooks_with(
-            Some(Arc::new(demo_local_request)),
-            Some(Arc::new(demo_detail)),
-        ),
+    let hub_hooks = crate::hub::start_demo(
+        w.db.clone(),
+        w.bus.clone(),
+        w.orchestrator.cfg(),
+        Arc::new(neil_runner::Redactor::default()),
+        w.runner.clone(),
+        config_home,
+    )
+    .hooks_with(
+        Some(Arc::new(demo_local_request)),
+        Some(Arc::new(demo_detail)),
     );
+    // The TUI reads it from the handle; the window from its global slot.
+    #[cfg_attr(not(feature = "gui"), allow(unused_mut))]
+    let mut hub_slot = Some(hub_hooks);
+    #[cfg(feature = "gui")]
+    if crate::tui_launch::ui() == crate::tui_launch::Ui::Gui
+        && let Some(h) = hub_slot.take()
+    {
+        neil_ui::gui::set_hub(h);
+    }
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
@@ -2944,6 +2950,7 @@ pub async fn run() -> Result<ExitCode> {
             ),
             retry: Arc::new(|_, _, _| neil_ui::slack_thread::SlackOutcome::ThreadRetried),
         }),
+        hub: None,
     };
     #[cfg(feature = "gui")]
     {
@@ -2956,6 +2963,7 @@ pub async fn run() -> Result<ExitCode> {
             crate::cloud_guide::demo_start().flatten(),
         ));
     }
+    h.hub = hub_slot.map(Arc::new);
     match crate::tui_launch::ui() {
         #[cfg(feature = "tui")]
         crate::tui_launch::Ui::Tui => {
@@ -3328,7 +3336,7 @@ fn seed_artifacts(
         .collect();
     db.upsert_artifacts(&out)?;
     // The GUI hub's artifact scan mark (the TUI reads artifacts in phase 3.6).
-    #[cfg(feature = "gui")]
+    #[cfg(feature = "app-handle")]
     db.set_scan_mark(crate::hub::artifacts::PASS_KEY, &(now - 60).to_string())?;
     Ok(())
 }

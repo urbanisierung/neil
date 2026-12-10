@@ -99,18 +99,18 @@ fn click_menu_opens_the_menu() {
     let mut t = full(120);
     let x = x_of(&t, "Neil ▾");
     t.click(x + 1, 0);
-    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::Menu));
+    assert_eq!(t.core.app.host.st.stage_vm.layer, Some(Layer::Menu));
 }
 
 #[test]
 fn click_asks_opens_the_queue_lens() {
     for word in ["asks", "waiting"] {
         let mut t = full(120);
-        assert!(neil_ui::stage::lens::lens_in_focus(&t.core.app.ui).is_none());
+        assert!(neil_ui::stage::lens::lens_in_focus(&t.core.app.host.st).is_none());
         let x = x_of(&t, word);
         t.click(x, 0);
         assert_eq!(
-            neil_ui::stage::lens::lens_in_focus(&t.core.app.ui),
+            neil_ui::stage::lens::lens_in_focus(&t.core.app.host.st),
             Some(neil_ui::stage::LensId::Queue),
             "{word}"
         );
@@ -124,7 +124,7 @@ fn click_fleet_opens_the_sessions_lens() {
     let x = x_of(&t, "moving");
     t.click(x, 0);
     assert_eq!(
-        neil_ui::stage::lens::lens_in_focus(&t.core.app.ui),
+        neil_ui::stage::lens::lens_in_focus(&t.core.app.host.st),
         Some(neil_ui::stage::LensId::Sessions)
     );
 }
@@ -136,7 +136,7 @@ fn click_opened_and_usage_and_next() {
     let x = x_of(&t, "opened");
     t.click(x, 0);
     assert_eq!(
-        neil_ui::stage::lens::lens_in_focus(&t.core.app.ui),
+        neil_ui::stage::lens::lens_in_focus(&t.core.app.host.st),
         Some(neil_ui::stage::LensId::Queue)
     );
     // an ask in `next` goes on the stage
@@ -153,11 +153,11 @@ fn click_opened_and_usage_and_next() {
 #[test]
 fn an_empty_space_and_a_dead_chip_do_nothing() {
     let mut t = full(120);
-    let layer = t.core.app.ui.stage_vm.layer;
+    let layer = t.core.app.host.st.stage_vm.layer;
     // the mode word is not a target
     let m = x_of(&t, "Triage");
     t.click(m, 0);
-    assert_eq!(t.core.app.ui.stage_vm.layer, layer);
+    assert_eq!(t.core.app.host.st.stage_vm.layer, layer);
 }
 
 #[test]

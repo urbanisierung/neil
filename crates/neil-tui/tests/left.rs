@@ -155,7 +155,7 @@ fn enter_on_a_session_in_the_overlay_puts_it_on_the_stage() {
 #[test]
 fn rows_follow_the_gui_rules_and_are_flattened_once_per_read() {
     let mut t = at(120, 40);
-    let st = &t.core.app.ui;
+    let st = &t.core.app.host.st;
     let want = neil_ui::view::fleet_rows_with(&st.all, None, &st.collapsed, &st.folded).len();
     let b0 = left::model_builds();
     assert_eq!(left::visible_len(&t.core.app), want);

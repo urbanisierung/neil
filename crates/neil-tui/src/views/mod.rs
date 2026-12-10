@@ -83,5 +83,8 @@ pub fn view(app: &App) -> Node<Msg> {
     if let Some(l) = app.layers.last() {
         root.push(layers::view(app, *l));
     }
+    if let Some(d) = dialogs::view(app) {
+        root.push(d);
+    }
     col("", root)
 }

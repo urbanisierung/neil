@@ -93,7 +93,7 @@ pub fn read(h: &AppHandle) -> Read {
 
 /// Applies a read to the stage state (on the loop; no I/O).
 pub fn apply(app: &mut App, r: &Read) {
-    let st = &mut app.ui;
+    let st = &mut app.host.st;
     let changed = neil_ui::view::fleet_rows(&r.board, None)
         != neil_ui::view::fleet_rows(&st.all, None)
         || r.board.needs_me != st.all.needs_me;
@@ -127,6 +127,9 @@ pub fn apply(app: &mut App, r: &Read) {
         stage::lens::refresh(st);
     }
     app.src.views = r.views.clone();
+    app.host.set_views(r.views.clone());
+    app.host.now = r.now;
+    app.host.remake();
     app.fleet = Arc::new(Fleet::from_board(&r.board));
     app.loaded = true;
 }

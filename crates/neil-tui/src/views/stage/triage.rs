@@ -7,7 +7,7 @@
 //! the reducer's chips (`drive::In::Chip`).
 //!
 //! Contract with the pane frame (1.4, `views/stage/mod.rs`):
-//! - [`view`] draws the BODY of pane `pane` of `app.ui.stage_vm.panes` (blocks, the field,
+//! - [`view`] draws the BODY of pane `pane` of `app.host.st.stage_vm.panes` (blocks, the field,
 //!   the why view, the lock bar). The frame draws the border and the head line.
 //! - The head line is [`head`] (or [`head_line`] on a view-model the frame already has):
 //!   `3 of 12 · ● Task 4 · acme/api · here because: oldest ask (2d)`. A frame that builds
@@ -53,11 +53,16 @@ pub const KEY: &str = "pane.triage.key:";
 /// and age clock). `None`: no such pane, or it shows no pane body (a lens). Pure: the
 /// reducer's reads are in-memory (`drive::Src`), no I/O (H3).
 pub fn pane_vm(app: &App, pane: usize) -> Option<PaneVm> {
-    let p = app.ui.stage_vm.panes.get(pane)?;
-    drive::with_ctx(&app.src, app.now_ms(), |ctx| {
+    let p = app.host.st.stage_vm.panes.get(pane)?;
+    drive::with_ctx(&drive::src_of(app), app.now_ms(), |ctx| {
         let src = PaneSrc::default();
-        let screens =
-            stage::pane::screens_with(&app.ui, ctx, &src, app.ui.win_w, app.ui.stage_clock);
+        let screens = stage::pane::screens_with(
+            &app.host.st,
+            ctx,
+            &src,
+            app.host.st.win_w,
+            app.host.st.stage_clock,
+        );
         screens.into_iter().find_map(|s| match s.screen {
             StageScreen::Pane(v) if v.object == p.object => Some(*v),
             _ => None,
@@ -152,8 +157,8 @@ pub fn view(app: &App, pane: usize) -> Node<RootMsg> {
 
 /// The body of pane `pane` drawn from its view-model (shared, never copied: H4).
 pub fn body(app: &App, pane: usize, vm: Rc<PaneVm>) -> Node<RootMsg> {
-    let n = app.ui.stage_vm.panes.len();
-    let focused = n < 2 || pane == app.ui.stage_vm.focus;
+    let n = app.host.st.stage_vm.panes.len();
+    let focused = n < 2 || pane == app.host.st.stage_vm.focus;
     Node::leaf(
         "grow",
         Body {
@@ -211,7 +216,7 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<RootMsg> {
         return None;
     };
     let at = app.now_ms();
-    let vm = &app.ui.stage_vm;
+    let vm = &app.host.st.stage_vm;
     let pane = t.item.unwrap_or(vm.focus);
     let stage_in = |e: In| Some(RootMsg::Stage(super::Msg::In(e, at)));
     if vm.panes.len() > 1 && pane != vm.focus {
