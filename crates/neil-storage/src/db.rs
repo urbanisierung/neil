@@ -26,6 +26,9 @@ pub enum StorageError {
     Restoring,
     #[error("refusing to open {0}: {1}")]
     Unsafe(PathBuf, &'static str),
+    /// A value the caller passed is not acceptable (the text says which and why).
+    #[error("{0}")]
+    Invalid(String),
 }
 
 /// Why a write did not reach the disk (improve 8.1). Logic errors (not found, conflict,

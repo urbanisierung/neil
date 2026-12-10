@@ -698,11 +698,3 @@ trigger global shortcuts.
 `Ctrl+K` is "new session…" in every field. It does not delete to the end of the line. On
 macOS `Cmd` works as `Ctrl` for A/C/X/V/Z. Text soft-wraps at the field width.
 
-## Screenshots
-
-`scripts/ui-shots.sh` builds the GUI, runs it under Xvfb, drives it with xdotool and writes
-`docs/screenshots/*.png`. Fleet shots use `neil demo`: a throwaway DB and in-memory sessions
-on a fake backend, hosted by the real orchestrator. No process is spawned and nothing leaves
-the temp dir. `CHECK=1 scripts/ui-shots.sh` is the visual regression gate (not in CI). The
-header of the script lists the targets (`ONLY=stage`, `ONLY=setup`, …). The shots are in
-`docs/screenshots/`.

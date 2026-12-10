@@ -45,6 +45,9 @@ blitz-shell = { version = "=0.3.0-beta.6", default-features = false, optional = 
 # The renderer's scene API (already in the tree through dioxus-native, same version): the
 # terminal paints its cell grid into the scene as a custom widget (`gui/term_paint.rs`).
 anyrender = { version = "=0.15.1", default-features = false, optional = true }
+# The window renderer (already in the tree through dioxus-native, same version, vendored): it
+# reports a frame the surface dropped, and the shell draws it again (gui/mod.rs `launch`).
+anyrender_vello_gpu = { version = "=0.12.1", default-features = false, optional = true }
 # Its paint types (in the tree through the renderer, same version), and the grid painter.
 peniko = { version = "=0.6.1", default-features = false, optional = true }
 neil-termgrid = { workspace = true, optional = true }
@@ -53,7 +56,7 @@ neil-termgrid = { workspace = true, optional = true }
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:peniko", "dep:neil-termgrid", "dep:blitz-shell"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:peniko", "dep:anyrender_vello_gpu", "dep:neil-termgrid", "dep:blitz-shell"]
 
 [dev-dependencies]
 tempfile.workspace = true

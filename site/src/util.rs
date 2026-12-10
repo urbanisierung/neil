@@ -98,7 +98,7 @@ fn normalize(path: &str) -> Option<String> {
 
 /// Rewrites a link or image target found in a Markdown file. `from` is the repo-relative path
 /// of that file; `docs_by_path` maps repo-relative Markdown paths to slugs. Docs become site
-/// URLs, screenshots become `/screenshots/*`, any other repo file points at GitHub.
+/// URLs, any other repo file points at GitHub.
 pub fn rewrite_url(
     href: &str,
     from: &str,
@@ -133,9 +133,6 @@ pub fn rewrite_url(
     };
     if !image && let Some(slug) = docs_by_path.get(&target) {
         return format!("/docs/{slug}/{frag}");
-    }
-    if let Some(name) = target.strip_prefix("docs/screenshots/") {
-        return format!("/screenshots/{}", name.rsplit('/').next().unwrap_or(name));
     }
     format!("{}{target}{frag}", if image { RAW } else { BLOB })
 }
@@ -190,16 +187,6 @@ pub fn order_nav(nav: &Nav, slugs: &[String]) -> Vec<NavGroup> {
     groups
 }
 
-/// Width and height of a PNG from its IHDR chunk.
-pub fn png_size(buf: &[u8]) -> Option<(u32, u32)> {
-    if buf.len() < 24 || &buf[1..4] != b"PNG" {
-        return None;
-    }
-    let w = u32::from_be_bytes(buf[16..20].try_into().ok()?);
-    let h = u32::from_be_bytes(buf[20..24].try_into().ok()?);
-    Some((w, h))
-}
-
 /// FNV-1a 64, the hash cascivo-web uses for asset names; first 8 hex digits.
 pub fn short_hash(bytes: &[u8]) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -231,7 +218,7 @@ mod tests {
     }
 
     #[test]
-    fn rewrite_url_maps_docs_screenshots_and_repo_files() {
+    fn rewrite_url_maps_docs_and_repo_files() {
         let docs = BTreeMap::from([
             ("docs/CONFIG.md".to_string(), "config".to_string()),
             ("site/docs/install.md".to_string(), "install".to_string()),
@@ -245,10 +232,6 @@ mod tests {
         assert_eq!(
             r("../../docs/CONFIG.md", "site/docs/faq.md", false),
             "/docs/config/"
-        );
-        assert_eq!(
-            r("screenshots/302-stage-triage-ask.png", "docs/UX.md", true),
-            "/screenshots/302-stage-triage-ask.png"
         );
         assert_eq!(
             r("../examples/neil.toml", "docs/CONFIG.md", false),
@@ -298,16 +281,6 @@ mod tests {
                 },
             ]
         );
-    }
-
-    #[test]
-    fn png_size_reads_ihdr() {
-        let mut b = vec![0u8; 24];
-        b[..4].copy_from_slice(b"\x89PNG");
-        b[16..20].copy_from_slice(&1440u32.to_be_bytes());
-        b[20..24].copy_from_slice(&900u32.to_be_bytes());
-        assert_eq!(png_size(&b), Some((1440, 900)));
-        assert_eq!(png_size(b"nope"), None);
     }
 
     #[test]

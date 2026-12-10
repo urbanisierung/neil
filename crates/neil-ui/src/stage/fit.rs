@@ -143,6 +143,11 @@ mod fit_cols_tests {
 pub const FOCUS_SIDE_PX: u32 = 280;
 /// A pane of a stage with several panes has room for the facts column from this width.
 pub const FOCUS_SIDE_MIN_PANE_PX: f32 = 560.0;
+/// What the facts column of a hosted session adds to its width: `.stage-side` in
+/// `neil.css` is content-box, so its padding (16 left, 20 right) and its 1 px left border
+/// come on top of the column width. A terminal sized without them is wider than the room
+/// it is drawn in, and its last columns are cut off.
+pub const SIDE_CHROME_PX: f32 = 16.0 + 20.0 + 1.0;
 /// The pane head: Triage 44, Focus 28 (§4.2).
 pub const HEAD_TRIAGE_PX: f32 = 44.0;
 pub const HEAD_FOCUS_PX: f32 = 28.0;

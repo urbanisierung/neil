@@ -37,7 +37,9 @@ mod naming;
 mod open_cmd;
 #[cfg(feature = "gui")]
 mod organize;
+mod plan;
 mod plugin;
+mod projects_cmd;
 mod retention;
 mod routines;
 #[cfg(feature = "gui")]
@@ -557,6 +559,24 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             naming::cmd_rename(&w, &parse(&session)?, &title)?;
             Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Project(c)) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            projects_cmd::run_project(&w, c)
+        }
+        Some(Cmd::Accounts(a)) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            projects_cmd::run_accounts(&w, a)
+        }
+        Some(Cmd::Prompts(c)) => projects_cmd::run_prompts(c),
+        Some(Cmd::Plan {
+            prompt,
+            json,
+            yes,
+            budget,
+        }) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            projects_cmd::run_plan(&w, &prompt.join(" "), json, yes, budget).await
         }
         Some(Cmd::Usage { json }) => {
             let w = Arc::new(wire::build_wire_cfg(

@@ -46,6 +46,7 @@ pub fn is_active(st: &UiState) -> bool {
             | Mode::Diary { .. }
             | Mode::Narro { .. }
             | Mode::Snooze { .. }
+            | Mode::CloudSend { .. }
             | Mode::AnuCompose { .. }
             | Mode::Filter
             | Mode::Search
@@ -65,6 +66,7 @@ pub fn focused(st: &mut UiState) -> Option<&mut LineEdit> {
         | Mode::Diary { buf, .. }
         | Mode::Narro { buf, .. }
         | Mode::Snooze { buf, .. }
+        | Mode::CloudSend { buf, .. }
         | Mode::AnuCompose { buf } => Some(buf),
         Mode::Filter => Some(&mut st.query),
         Mode::Search => Some(&mut st.search),
@@ -130,6 +132,7 @@ pub fn sync(st: &mut UiState, cfg: &Config) {
         Mode::Palette => st.input.multiline = false,
         Mode::Narro { buf, .. } => buf.max_chars = Some(neil_narro::target::MAX_URL),
         Mode::Snooze { buf, .. } => buf.max_chars = Some(12),
+        Mode::CloudSend { buf, .. } => buf.max_chars = Some(16 * 1024),
         Mode::AnuCompose { buf } => {
             buf.multiline = true;
             buf.max_chars = Some(ANU_MAX_TEXT);

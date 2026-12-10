@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/neil-desktop"]
-exclude = ["site", "tools/blitz-shot"]
+exclude = ["site"]
 
 [workspace.package]
 version = "0.2.0"

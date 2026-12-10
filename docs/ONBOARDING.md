@@ -120,26 +120,3 @@ start Neil again). The test prompt makes the cloud session start two child sessi
 subagents; without the hook rows show cloud_active / quiet / stale and children as "same branch
 (inferred)", with the hook busy / idle / done, true children and subagents.
 
-| | |
-|---|---|
-| Top | ![guide](screenshots/144-cloud-guide.png) |
-| A failing step | ![failing](screenshots/145-cloud-guide-failing.png) |
-| The hook step | ![hook](screenshots/146-cloud-guide-hook.png) |
-
-## Screenshots
-
-| | |
-|---|---|
-| Profiles | ![profiles](screenshots/82-setup-profiles.png) |
-| Agents (saved, undo) | ![agents](screenshots/86-setup-agents.png) |
-| Agents, Claude missing | ![claude missing](screenshots/81-setup-claude-missing.png) |
-| Work folders | ![work folders](screenshots/110-setup-workdirs.png) |
-| Repositories | ![repos](screenshots/83-setup-repos.png) |
-| Integrations | ![integrations](screenshots/111-setup-integrations.png) |
-| Notifications | ![notify](screenshots/84-setup-notify.png) |
-| Keys | ![keys](screenshots/112-setup-keys.png) |
-| Summary | ![summary](screenshots/85-setup-summary.png) |
-| Partial config: the setup checklist on the Clear stage (a click on a step opens its page) | ![partial](screenshots/98-setup-partial.png) |
-| Invalid config: repair | ![repair](screenshots/99-setup-repair.png) |
-| After the first fix | ![repair next](screenshots/79-setup-repair-next.png) |
-| Safe mode | ![safe mode](screenshots/88-safe-mode.png) |

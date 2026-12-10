@@ -1,0 +1,131 @@
+# Projects, accounts, plans and prompts
+
+Phase 6 core lane of the TUI plan (`docs/design/tui/03-plan.md`). The commands work today;
+the TUI home views come later.
+
+All of this is **local metadata** in Neil's database. Nothing here is synced or sent
+anywhere, and Neil never reads a token.
+
+## Projects and activities
+
+A *project* has a name, the repositories it covers (`owner/name` or `owner/*`) and a default
+account. An *activity* is one thing that runs inside a project. It is one of seven kinds:
+
+- a local session
+- a cloud session
+- a terminal
+- a pull request
+- a Slack thread
+- a watched PR
+- a command watcher
+
+Activities come from what Neil already stores. A new activity lands in **Unsorted**. If exactly
+one project covers its repository, Neil suggests that project. An exact `owner/name` match wins
+over `owner/*`. A PR, terminal or thread of a session is filed wherever its session is.
+
+```
+neil project new "Billing" --repo acme/api --repo acme/web --account work
+neil project unsorted            # refreshes, lists Unsorted with suggestions
+neil project file local:<session id> Billing
+neil project file 42             # back to Unsorted
+neil project show Billing
+neil project list | rename | repos | account | archive | rm | refresh | set-account
+```
+
+**Discovery.** When `neil.toml` lists repositories (in `[[repos]]` or in the `repos` of a
+`[[source]]`), cloud discovery adopts no session outside them.
+
+## Accounts
+
+An account is a profile (`[profiles.<name>]`, see `PROFILES.md`). It has a name, the Claude
+config folder (`claude_config_dir`) and, optionally, a `gh` folder (`gh_config_dir`). Spawned
+commands get only those paths.
+
+```
+neil accounts                    # list
+neil accounts --status           # asks each account's `claude auth status --json`
+neil accounts --repo acme/api    # the default account for that repository
+neil accounts --repo acme/api --set work   # `-` clears it
+```
+
+Neil picks the default account for a repository in this order:
+
+1. the local choice set with `--set`
+2. the one profile whose `repos` names the repository exactly
+3. the one profile whose `repos` names its owner as `owner/*`
+4. the active profile
+
+A test gate (`crates/neil-core/tests/no_credential_reads.rs`) fails the build if any source
+file reads a credential file.
+
+## `neil plan`
+
+```
+neil plan "add invoices to acme/api and watch the CI" [--json] [--yes] [--budget 0.5]
+```
+
+1. Claude runs once with no tools, no MCP servers, one turn and a cost cap. The prompt goes
+   on stdin.
+2. Claude answers with a typed plan from a closed set of steps:
+   - `create_project`
+   - `add_repo`
+   - `start_session`
+   - `open_terminal`
+   - `watch_pr`
+   - `watch_command`
+   - `attach_prompt`
+   - `note`
+3. Neil refuses the plan if it has an unknown step or a step that fails validation.
+4. Neil prints the plan as a checklist and asks you to confirm.
+
+**Nothing runs before you confirm.** With `--json`, Neil prints the plan and runs nothing.
+
+After you confirm, Neil creates the project and its activities. Then it starts the planned
+sessions and hosts them until they end, as `neil spawn` does.
+
+## Saved prompts
+
+Each saved prompt is one `*.md` file in `<config folder>/prompts/`. For example, on Linux:
+`~/.config/neil/prompts/`. A file can start with optional TOML front matter:
+
+```
++++
+title = "Small commits"
+attach = "auto"          # or "manual" (default)
+repos = ["acme/*"]       # scope for auto-attach; empty = all
++++
+Keep each commit small. Ticket: {{ticket}}
+```
+
+You can use `{{name}}` variables in a prompt. Write `\{{` for a literal `{{`. To use prompts:
+
+```
+neil prompts list | path
+neil prompts show style --var ticket=ABC-1   # printed without a final newline
+```
+
+A paste never ends with a newline, so it never submits. Inside a terminal with bracketed
+paste on, the paste is wrapped in paste brackets.
+
+## Terminal history
+
+A terminal host made with `PtyHost::with_history(data_dir)` keeps each terminal's raw output
+in `<data dir>/term-history/`:
+
+- Files are mode 0600, in a folder with mode 0700.
+- Each terminal keeps at most 2 MiB, in two files that rotate.
+- The raw bytes stay on your computer. Neil never logs them.
+
+When you reopen a terminal, Neil shows its tail (`term_history::tail`).
+
+## Command watchers
+
+A command watcher (`neil_subscribe::watch_cmd`) has these rules:
+
+- It runs a command as an argv list, never through a shell.
+- Its environment is scrubbed.
+- It runs at most every 15 s.
+- It keeps at most 64 KiB of output.
+- It fires only on a rising edge. The first run only sets the baseline.
+
+`neil plan` can add watchers. Nothing runs them on a schedule yet.

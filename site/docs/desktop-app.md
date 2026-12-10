@@ -8,7 +8,6 @@ Start it with `neil` (a build with the `gui` feature), or try it with `neil demo
 
 The Line at the top counts what waits for you and names what is next. Under it, Triage shows the oldest item that waits: the question with its answer keys, what the session did, the files it changed, its facts and what is up next.
 
-![Triage: the oldest ask on the stage](../../docs/screenshots/302-stage-triage-ask.png)
 
 Red is the only loud colour. A session is always selected, so `y`, `n` and `i` work without a first keystroke.
 
@@ -25,7 +24,6 @@ The window has six views, shown as tabs at the top. Switch with `Ctrl+1` to `Ctr
 | Diary | Sessions by week or topic, with summaries and learnings |
 | Settings | The config file, edited in place |
 
-![The Ledger lens (Alt+L)](../../docs/screenshots/126-ledger-days.png)
 
 Each view uses the same three panes. Try them with `neil demo`: it fills every view with invented data.
 
@@ -51,7 +49,6 @@ Press `Shift+I`. The inbox lists everything that needs you, longest waiting firs
 
 The Queue lens (`Alt+G`) lists everything that waits, in rank order, with why each item is here.
 
-![Queue lens](../../docs/screenshots/318-stage-lens-queue.png)
 
 ## Decision card
 
@@ -72,7 +69,6 @@ When a session ends, its pane shows the PR state and the next steps: `o` open th
 
 In the Sessions lens (`Alt+S`) an ended session says how it ended and lists the next steps.
 
-![Sessions lens: an ended session with its next steps](../../docs/screenshots/373-stage-terminal-ended.png)
 
 ## Inspector and PR flow
 
@@ -84,7 +80,6 @@ Press `w`. You see the timeline and the rule trace: which rule put the session i
 
 On the stage, `w` shows why the item is here: its place in the queue and the rule that put it there.
 
-![Why it is here](../../docs/screenshots/20-why.png)
 
 ## Housekeeping
 
@@ -96,13 +91,11 @@ Pin, mute, snooze and note a session with `p`, `m`, `z` and `e`. Mark several wi
 
 `,` (or `Ctrl+P`) opens the menu: a find field, the item that waits, and every action with its key.
 
-![The menu](../../docs/screenshots/312-stage-menu-band.png)
 
 ## Themes, zoom and small windows
 
 `Ctrl+T` switches between light and dark.
 
-![Light theme](../../docs/screenshots/366-stage-triage-light.png)
 
 `Ctrl+=`, `Ctrl+-` and `Ctrl+0` zoom. The layout adapts to the window: below 1100 px the inspector is hidden, and below 760 px the fleet narrows and hints shrink. The minimum window is 480 by 320.
 

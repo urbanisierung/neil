@@ -385,7 +385,9 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         Confirm::Attach => {
             // Claude answers later: the login is marked unavailable (`attach_settle`).
             st.stage_vm.attach_tried = (ctx.view)(&id).map(|v| v.profile);
-            vec![Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach)]
+            // claude refuses `--cloud <id>` without `-p`: ask for a message to send.
+            super::text_field::open(st, super::text_field::TextUse::CloudSend(id), "", false);
+            vec![]
         }
         Confirm::Teleport => vec![Cmd::FollowCloud(
             id,
@@ -653,7 +655,9 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
         Confirm::Attach => {
             let login = (v.as_ref())
                 .map_or_else(String::new, |v| crate::profiles::label_of(st, &v.profile));
-            format!("Attach {title} here as {login}? Neil starts a process for it on this machine.")
+            format!(
+                "Send a message to {title} as {login}? You type it next; Neil runs claude -p … --cloud on this machine and shows the reply."
+            )
         }
         Confirm::Teleport | Confirm::FromPr => {
             let v = v.as_ref()?;

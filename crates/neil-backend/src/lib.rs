@@ -6,6 +6,7 @@ mod backend;
 mod claude_hooks;
 mod cloud_cli;
 mod cloud_host;
+mod cloud_send;
 mod direct_api;
 mod fake;
 mod fleet;
@@ -16,6 +17,7 @@ mod local_opencode;
 mod pty;
 mod shell;
 mod shell_hooks;
+pub mod term_history;
 mod tree;
 
 pub use backend::*;
@@ -34,6 +36,9 @@ pub use cloud_host::{
     CLOUD_HOST_ARGS, CloudHostError, CloudHostSpec, CloudList, USAGE_TIMEOUT,
     command_for as cloud_host_command, list_sessions as list_cloud_sessions,
     transcript as cloud_transcript,
+};
+pub use cloud_send::{
+    CloudSendError, CloudSendSpec, MAX_SEND as MAX_CLOUD_SEND, send as cloud_send,
 };
 pub use direct_api::DirectApiBackend;
 pub use fake::FakeBackend;

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use cascivo_web::content::{Collection, Entry};
 use pulldown_cmark::{Event, HeadingLevel, Parser, Tag, TagEnd};
 
-use crate::util::{BLOB, Nav, order_nav, png_size, short_hash, slug_of};
+use crate::util::{BLOB, Nav, order_nav, short_hash, slug_of};
 
 /// What a build produced.
 #[derive(Debug, Default)]
@@ -27,10 +27,6 @@ pub struct Report {
     pub pages: Vec<String>,
     /// Doc slugs in sidebar order.
     pub docs: Vec<String>,
-    /// Screenshot file names copied to `screenshots/`.
-    pub screenshots: Vec<String>,
-    /// Screenshot names that pages reference but `docs/screenshots/` does not have.
-    pub missing: Vec<String>,
 }
 
 /// One Markdown file that becomes `/docs/<slug>/`.
@@ -225,25 +221,11 @@ struct Landing {
 }
 
 /// Renders `landing.cv` in cascivo-html's CSP-safe mode: no `style=""` attributes and no inline
-/// scripts. Screenshots are given to cascivo as bytes (so the `.cv` also renders standalone with
-/// `cascivo-html render landing.cv --assets ../docs`); the embedded copies are then swapped for
-/// links to `/screenshots/<name>`.
-fn landing(site: &Path, shots: &Path, js_url: &str) -> Result<Landing, String> {
+/// scripts.
+fn landing(site: &Path, js_url: &str) -> Result<Landing, String> {
     let path = site.join("landing.cv");
     let src = fs::read_to_string(&path).map_err(|e| io(&path, e))?;
-    let mut assets = Vec::new();
-    for word in src.split(['"', ' ', '\n']) {
-        if let Some(name) = word.strip_prefix("screenshots/")
-            && !assets.iter().any(|(k, _): &(String, Vec<u8>)| k == word)
-        {
-            let file = shots.join(name);
-            let bytes = fs::read(&file).map_err(|e| io(&file, e))?;
-            assets.push((word.to_string(), bytes));
-        }
-    }
     let opts = cascivo_html::Options {
-        assets: assets.clone(),
-        max_asset_bytes: Some(8 << 20),
         inline_styles: false,
         script_src: Some(js_url.to_string()),
         ..cascivo_html::Options::default()
@@ -254,15 +236,9 @@ fn landing(site: &Path, shots: &Path, js_url: &str) -> Result<Landing, String> {
             .collect::<Vec<_>>()
             .join("\n")
     })?;
-    let mut html = frag.html;
-    for (key, bytes) in &assets {
-        let mime = cascivo_html::asset::sniff_mime(bytes, key).unwrap_or("image/png");
-        let uri = cascivo_html::asset::data_uri(mime, bytes);
-        html = html.replace(&uri, &format!("/{key}"));
-    }
-    html = format!(
+    let html = format!(
         "<main id=\"main\" class=\"landing\">{}</main>",
-        post::section_ids(&html)
+        post::section_ids(&frag.html)
     );
     // Only what the landing page adds on top of the base and theme in cascivo.css.
     let base = cascivo_html::stylesheet("light", &BTreeSet::new());
@@ -293,7 +269,6 @@ pub fn build(site: &Path, out: &Path) -> Result<Report, String> {
         .parent()
         .ok_or("site folder has no parent")?
         .to_path_buf();
-    let shots = repo.join("docs").join("screenshots");
     let nav_path = site.join("nav.json");
     let nav: Nav =
         serde_json::from_str(&fs::read_to_string(&nav_path).map_err(|e| io(&nav_path, e))?)
@@ -316,9 +291,9 @@ pub fn build(site: &Path, out: &Path) -> Result<Report, String> {
 
     // Landing assets, content-hashed like cascivo-web's asset().
     let mut extra: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let js_probe = landing(site, &shots, "/_cw/landing.js")?;
+    let js_probe = landing(site, "/_cw/landing.js")?;
     let js_url = format!("/_cw/landing.{}.js", short_hash(js_probe.js.as_bytes()));
-    let page = landing(site, &shots, &js_url)?;
+    let page = landing(site, &js_url)?;
     let css_url = format!("/_cw/landing.{}.css", short_hash(page.css.as_bytes()));
     let mut head = format!("<link rel=\"stylesheet\" href=\"{css_url}\">");
     extra.insert(
@@ -341,17 +316,6 @@ pub fn build(site: &Path, out: &Path) -> Result<Report, String> {
     let mut report = Report {
         docs: groups.iter().flat_map(|g| g.items.clone()).collect(),
         ..Report::default()
-    };
-    let mut used = BTreeSet::new();
-    let mut missing = BTreeSet::new();
-    let size = |name: &str| -> Option<(u32, u32)> {
-        if name.contains("..") || name.contains('/') {
-            return None;
-        }
-        let mut f = fs::File::open(shots.join(name)).ok()?;
-        let mut head = [0u8; 24];
-        std::io::Read::read_exact(&mut f, &mut head).ok()?;
-        png_size(&head)
     };
     let mut files = output.files;
     // cascivo-web 0.2 skips `_`-prefixed files in public/; Cloudflare Pages needs `_headers`.
@@ -378,12 +342,6 @@ pub fn build(site: &Path, out: &Path) -> Result<Report, String> {
             {
                 html = post::doc_page(&html, &d.rel, &docs_by_path);
             }
-            let eager = if rel == "index.html" {
-                html.find("</section>").unwrap_or(0)
-            } else {
-                0
-            };
-            html = post::screenshots(&html, size, eager, &mut used, &mut missing);
             report.pages.push(rel.clone());
             html.into_bytes()
         } else {
@@ -391,14 +349,5 @@ pub fn build(site: &Path, out: &Path) -> Result<Report, String> {
         };
         fs::write(&target, bytes).map_err(|e| io(&target, e))?;
     }
-    if !used.is_empty() {
-        let dir = out.join("screenshots");
-        fs::create_dir_all(&dir).map_err(|e| io(&dir, e))?;
-        for name in &used {
-            fs::copy(shots.join(name), dir.join(name)).map_err(|e| io(&shots.join(name), e))?;
-        }
-    }
-    report.screenshots = used.into_iter().collect();
-    report.missing = missing.into_iter().collect();
     Ok(report)
 }

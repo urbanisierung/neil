@@ -134,6 +134,29 @@ pub enum Cmd {
     /// Subscriptions: GitHub repositories and Claude connectors Neil watches (docs/SUBSCRIPTIONS.md)
     #[command(subcommand)]
     Sub(SubCmd),
+    /// Projects and their activities (sessions, terminals, PRs, threads, watchers); local only
+    #[command(subcommand)]
+    Project(ProjectCmd),
+    /// Claude accounts (profiles): list, sign-in status (`claude auth status`), repository default
+    Accounts(AccountsArgs),
+    /// Saved prompts (`<config folder>/prompts/*.md`): list, print for pasting (never sent)
+    #[command(subcommand)]
+    Prompts(PromptsCmd),
+    /// Plan work from a prompt: claude proposes a checklist (no tools, cost cap), you confirm,
+    /// then Neil creates the project, activities and sessions. Nothing runs before you confirm
+    Plan {
+        /// What you want done
+        prompt: Vec<String>,
+        /// Print the plan as JSON and run nothing
+        #[arg(long)]
+        json: bool,
+        /// Run the plan without asking
+        #[arg(long, short = 'y', conflicts_with = "json")]
+        yes: bool,
+        /// Most USD the planning call may cost
+        #[arg(long, default_value_t = neil_core::plan::DEFAULT_BUDGET_USD)]
+        budget: f64,
+    },
     /// Token usage and a labelled USD estimate per day, session, model, repo or profile (docs/LEDGER.md)
     Ledger(LedgerArgs),
     /// Plan limits: 5-hour, 7-day or spend, with the reset time; forecasts are estimates (docs/LEDGER.md)
@@ -253,6 +276,100 @@ pub struct ConnectArgs {
     /// Reports (or the test result) as JSON
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Subcommand)]
+pub enum ProjectCmd {
+    /// Every project
+    List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// A new project; prints its id
+    New {
+        name: String,
+        /// Repository it covers (`owner/name` or `owner/*`); repeatable
+        #[arg(long)]
+        repo: Vec<String>,
+        /// Default account (profile) of its activities
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// A project's activities (by name or id)
+    Show {
+        project: String,
+        #[arg(long)]
+        json: bool,
+    },
+    Rename {
+        project: String,
+        name: String,
+    },
+    /// Replace the repositories a project covers
+    Repos {
+        project: String,
+        repo: Vec<String>,
+    },
+    /// Default account of a project (none: clear)
+    Account {
+        project: String,
+        account: Option<String>,
+    },
+    /// Archive a project (--undo restores it)
+    Archive {
+        project: String,
+        #[arg(long)]
+        undo: bool,
+    },
+    /// Delete a project; its activities go back to Unsorted
+    Rm {
+        project: String,
+    },
+    /// Activities in no project yet, each with a suggested project
+    Unsorted {
+        #[arg(long)]
+        json: bool,
+    },
+    /// File an activity (id or kind:key) into a project; no project = Unsorted
+    File {
+        activity: String,
+        project: Option<String>,
+    },
+    /// Derive activities from stored sessions, terminals, PRs, threads and watched PRs
+    Refresh,
+    /// The account an activity runs under (none: its default)
+    SetAccount {
+        activity: String,
+        account: Option<String>,
+    },
+}
+
+#[derive(Args)]
+pub struct AccountsArgs {
+    /// Ask each account's claude whether it is signed in (`claude auth status`)
+    #[arg(long)]
+    pub status: bool,
+    /// Print (or with --set, set) the default account of this repository (`owner/name`)
+    #[arg(long)]
+    pub repo: Option<String>,
+    /// With --repo: the account new activities on it use (`-` clears)
+    #[arg(long, requires = "repo")]
+    pub set: Option<String>,
+}
+
+#[derive(Subcommand)]
+pub enum PromptsCmd {
+    List,
+    /// Print a prompt with its variables filled (`--var name=value`), without a final newline
+    Show {
+        name: String,
+        #[arg(long)]
+        var: Vec<String>,
+    },
+    /// The folder prompts are read from
+    Path,
 }
 
 #[derive(Subcommand)]

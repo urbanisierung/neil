@@ -18,7 +18,6 @@ There are three ways to attach a file:
 
 After you attach a file, Neil confirms it with a message at the bottom of the window:
 
-![Neil confirms the attached clipboard image](screenshots/210-attach-toast.png)
 
 Each file gets a chip above the terminal, with a small preview for images. Click `×` on a chip
 to remove the file before you send it.
@@ -50,7 +49,7 @@ When the session's screen shows the path of an image file, Neil shows a preview 
 below the terminal. This includes:
 
 - A plain path, for example `Saved out/chart.png`.
-- A markdown image, for example `![plot](docs/plot.svg)`.
+- A markdown image, for example ``.
 
 Neil reads a relative path from the session's folder. The strip keeps the 12 newest images of
 each session. Click a preview to open a larger view. Press `Esc` or click again to close it.

@@ -32,6 +32,12 @@ pub enum Mode {
     },
     /// A yes / no question before something that cannot be undone from here.
     Confirm(Confirm),
+    /// Typing a message for cloud session `id` (`claude -p "<message>" --cloud <id>`).
+    /// Nothing is sent until Enter.
+    CloudSend {
+        buf: LineEdit,
+        id: SessionId,
+    },
     /// Typing a snooze duration (`90m`, `2h`, `3d`) for a session.
     Snooze {
         buf: LineEdit,
@@ -496,6 +502,8 @@ pub struct UiState {
     /// Text buffer while `Mode::Wizard`.
     pub input: LineEdit,
     pub toast: Option<Toast>,
+    /// The last reply of a cloud session to a message sent from here (`Cmd::SendCloud`).
+    pub cloud_reply: Option<(SessionId, String)>,
     /// Keyboard help overlay.
     pub help: bool,
     /// Search text typed into the help overlay, and the page shown (`help.rs`).

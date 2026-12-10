@@ -1080,7 +1080,7 @@ pub fn term_room_of(st: &UiState, win_w: f32, win_h: f32) -> (f32, f32) {
     } else {
         // Several panes: the pane has no third column and the facts rule of a pane.
         let right = super::fit::facts_col(pane_w, true, true).filter(|_| facts);
-        let pw = pane_w - right.unwrap_or(0) as f32 - 40.0 - 2.0 - 32.0;
+        let pw = pane_w - side_px(right) - 40.0 - 2.0 - 32.0;
         (pw, term_height(win_h, true))
     }
 }
@@ -1108,8 +1108,14 @@ fn term_room_in(win_w: f32, pane_w: f32, h: f32, facts: bool, focus: bool) -> (f
     } else {
         0.0
     };
-    let pw = pane_w - right.unwrap_or(0) as f32 - third - 40.0 - 2.0 - 32.0;
+    let pw = pane_w - side_px(right) - third - 40.0 - 2.0 - 32.0;
     (pw, term_height(h, focus))
+}
+
+/// The width the facts column of a hosted session takes, its padding and border included
+/// ([`super::fit::SIDE_CHROME_PX`]); none without the column.
+fn side_px(right: Option<u32>) -> f32 {
+    right.map_or(0.0, |r| r as f32 + super::fit::SIDE_CHROME_PX)
 }
 
 /// The terminal block of a hosted session whose pane shows its terminal.
@@ -3624,5 +3630,27 @@ pub(crate) mod tests {
         let (rows, cols) = crate::view::grid_of(w, h);
         assert!(rows >= 30 && cols >= 150, "{rows}x{cols}");
         assert_eq!(crate::view::grid_of(10.0, 10.0), (8, 20), "clamped");
+    }
+
+    /// Regression: the grid counted the facts column as 400 px, but `.stage-side` is
+    /// content-box (padding 16 + 20, border 1): a shell or local claude in a 1400 px
+    /// window got 118 columns where 113 fit, and its last columns were cut off.
+    #[test]
+    fn the_terminal_room_leaves_the_facts_columns_padding_and_border() {
+        let (w, _) = term_room(1400.0, 900.0, true);
+        // main column 1400 - 437 = 963; its padding 40, the block border 2, the
+        // terminal padding 32.
+        assert_eq!(w, 889.0);
+        assert_eq!(crate::view::grid_of(w, 700.0).1, 113);
+        let css = include_str!("../../assets/neil.css");
+        let rule = (css.lines())
+            .find(|l| l.starts_with(".stage-side {"))
+            .expect(".stage-side rule");
+        assert!(
+            rule.contains("padding: 14px 20px 14px 16px")
+                && rule.contains("border-left: 1px")
+                && !rule.contains("box-sizing"),
+            "SIDE_CHROME_PX no longer matches .stage-side: {rule}"
+        );
     }
 }
