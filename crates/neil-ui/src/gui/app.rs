@@ -396,12 +396,14 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
 /// One background read at a time (B4): asks made while it runs fold into one more read
 /// after it, so a burst of bus events never queues a pile of blocking jobs.
 /// One snapshot read for a pane out of the focus: the session, the generation asked
-/// before the read, the time of the pace's clock (ms) and the screen (`None`: no frame).
+/// before the read, the time of the pace's clock (ms), the screen (`None`: no frame) and,
+/// at the bottom, the tail of its history (B50).
 type SnapRead = (
     SessionId,
     crate::stage::snapshots::Gen,
     u64,
     Option<TermSnap>,
+    Option<String>,
 );
 
 struct Bg<T> {
@@ -2165,9 +2167,11 @@ fn Main() -> Element {
                     if snaps.peek().has_other(&want) {
                         snaps.write().keep(&want);
                     }
-                    for (id, g, at, t) in snap_job.take().await.unwrap_or_default() {
-                        if want.contains(&id) && snaps.peek().differs(&id, t.as_ref()) {
-                            snaps.write().put(&id, t, g, at);
+                    for (id, g, at, t, tail) in snap_job.take().await.unwrap_or_default() {
+                        if want.contains(&id)
+                            && snaps.peek().differs_with(&id, t.as_ref(), tail.as_deref())
+                        {
+                            snaps.write().put_with(&id, t, tail, g, at);
                         }
                     }
                     if snap_job.idle() {
@@ -2199,15 +2203,24 @@ fn Main() -> Element {
                         snap_due = pass.due_ms.map(|ms| snap_t0 + Duration::from_millis(ms));
                         srcs.retain(|s| pass.read.contains(&s.0));
                         if !srcs.is_empty() {
-                            let th = h.term.clone();
+                            let (th, orch) = (h.term.clone(), h.orch.clone());
                             snap_job.run(h.rt.spawn_blocking(move || {
+                                use crate::stage::snapshots::TAIL_LINES;
                                 (srcs.into_iter())
                                     .map(|(id, shell, g, back)| {
                                         let t = match &shell {
                                             Some(s) => Some(s.snap(back)),
                                             None => th(&id, back),
                                         };
-                                        (id, g, now_ms, t)
+                                        // B50: at the bottom, the tail of the history in the
+                                        // same read, so a pane of lines fills its height.
+                                        let tail = (back == 0 && t.is_some())
+                                            .then(|| match &shell {
+                                                Some(s) => Some(s.tail(TAIL_LINES)),
+                                                None => orch.vt_tail(&id, TAIL_LINES),
+                                            })
+                                            .flatten();
+                                        (id, g, now_ms, t, tail)
                                     })
                                     .collect()
                             }));
@@ -4139,7 +4152,7 @@ fn Main() -> Element {
                             },
                             crate::stage::pane::StageScreen::Clear(vm) => rsx! {
                                 super::stage_clear::StageClear {
-                                    vm,
+                                    vm: *vm,
                                     notice: notice.clone(),
                                     onchip: chip_ev,
                                     onpage: move |p| dispatch.call(Action::OpenSetupPage(p)),

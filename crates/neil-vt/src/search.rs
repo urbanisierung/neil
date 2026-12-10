@@ -49,3 +49,35 @@ pub fn text_at(vt: &dyn VtEngine, back: usize) -> String {
         None => vt.screen_text(),
     }
 }
+
+/// The last `n` lines of the history then the live screen, oldest first, rows joined by
+/// `\n` as [`VtEngine::screen_text`] (blank rows below the screen's content are not
+/// lines): what a terminal of `n` rows would show at its bottom. Reads only the pages of
+/// history it needs (at most `n / rows + 1` views, never the whole history). Read-only:
+/// the live screen is never scrolled. An engine without history gives its screen.
+pub fn tail_text(vt: &dyn VtEngine, n: usize) -> String {
+    let screen = vt.screen_text();
+    let mut lines: Vec<&str> = screen.lines().collect();
+    if lines.len() >= n {
+        return lines[lines.len() - n..].join("\n");
+    }
+    let rows = usize::from(vt.size().rows).max(1);
+    let want = (n - lines.len()).min(vt.scrollback_len());
+    // The view `b` back has history line `b` above the screen's top on its top row.
+    let mut older: Vec<String> = Vec::with_capacity(want);
+    let mut b = want;
+    while b > 0 {
+        let Some((view, got)) = vt.scrollback_view(b) else {
+            break;
+        };
+        if got != b {
+            break;
+        }
+        let take = b.min(rows);
+        older.extend((0..take).map(|r| view.row_text(r as u16)));
+        b -= take;
+    }
+    let mut out: Vec<&str> = older.iter().map(String::as_str).collect();
+    out.append(&mut lines);
+    out.join("\n")
+}

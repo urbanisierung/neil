@@ -269,6 +269,11 @@ async fn search_and_text_of_history_are_read_only() {
     assert_eq!(h.o.vt_search(&id, "Run it?"), vec![0]);
     assert!(h.o.vt_search(&id, "").is_empty());
     assert_eq!(h.o.vt_text_at(&id, 0).unwrap(), live);
+    // B50: the tail of history and screen, oldest first, ends with the live screen.
+    let tail = h.o.vt_tail(&id, 60).unwrap();
+    assert_eq!(tail.lines().count(), 60, "{tail}");
+    assert!(tail.ends_with(&live), "{tail}");
+    assert!(tail.contains("log 096\nlog 097"), "{tail}");
 
     // nothing moved: the same guard still answers the live prompt
     assert_eq!(h.o.screen_text(&id).unwrap(), live);
@@ -284,6 +289,7 @@ async fn search_and_text_of_history_are_read_only() {
     let ghost = "nope".parse().unwrap();
     assert!(h.o.vt_search(&ghost, "log").is_empty());
     assert!(h.o.vt_text_at(&ghost, 0).is_none());
+    assert!(h.o.vt_tail(&ghost, 10).is_none());
 }
 
 #[test]

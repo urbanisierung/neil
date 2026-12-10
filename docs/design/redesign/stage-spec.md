@@ -634,7 +634,10 @@ session, or one with failed checks, has `f` start a session on its PR…
 - `Down` pulls the next queue item into the pane in focus.
 - Only the terminal of the focused pane is live. Other panes show a
   snapshot, refreshed at most once a second and only when its generation
-  changed.
+  changed. A snapshot at the bottom also brings the tail of the history
+  (scrollback, then the screen) in the same read, so a pane that shows the
+  screen as lines fills its height with as many lines as fit, the newest
+  at the bottom like a terminal (B50).
 - The wheel over a snapshot scrolls it into its scrollback (head
   `scrolled · 9 lines up`); while it is scrolled back, output does not
   refresh it. The focus brings it back to the bottom. The wheel over a pull
@@ -1684,7 +1687,7 @@ one source checked (I17).
 
 | # | Where | State | Text | Mode / style | Key |
 |---|-------|-------|------|--------------|-----|
-| 1 | Stage | queue empty | "Nothing needs you." + the digest + what is moving now + start chips | `Clear` | `Ctrl+K` |
+| 1 | Stage | queue empty | "Nothing needs you." + the digest + what is moving now + start chips; the frame under the card (below) | `Clear` | `Ctrl+K` |
 | 2 | Stage | a filter hides the whole queue | "Nothing in Work needs you." + warn card "14 items wait in Personal. The profile filter hides them. Oldest 1d." | `Filtered` | `Shift+P`, `Ctrl+Shift+P` |
 | 3 | Stage | `here` filter, only away items wait | "Nothing here needs you. 48 wait on claude.ai." | `Filtered` | `Ctrl+Shift+P` |
 | 4 | Stage | all sources down | "Cannot check anything — {reason}. Shown: the last known state, 6 minutes old." Answer keys off. | `Stale` | `r` check now |
@@ -1720,6 +1723,21 @@ one source checked (I17).
 | 33 | Workflows | none defined | "No workflows. They live in {dir}." | — | by name: edit config with Claude… |
 | 34 | Settings | `super` not used | §13.4 | notice | — |
 | 35 | Any | refused act | notice with the reason | — | — |
+
+**The frame under the card** (rows 1 to 5 and 7; C6). The card stays a
+centred card of at most 760 px. Under it the stage shows what the model
+already holds, in blocks of the stage's panel style that take the rest of
+the frame's height: **Moving now** (the sessions that move or wait for a
+review, the newest change first, each with its repo and the age of that
+change; the head counts the fleet by state, `+n more`; `Alt+S`),
+**Handled** (the last acts of `ui.handled`, newest first: act, item, kind,
+age; `Alt+G`) and **Next** (the enabled schedules with their next run, the
+sources Neil watches with the age of their last check or their failure;
+the go-to keys `Alt+R` `Alt+O`). Three blocks from 1300 px, two from
+900 px, one below (in that order); each lists 3 to 12 rows by the window's
+height. A block with no row says so in one dim line. Row 7 has no Moving
+now (the checklist is the content) and Next gives `Alt+S`. Nothing in the
+frame reads a source or a terminal: it is the model as it is.
 
 ## 18. Safety invariants
 

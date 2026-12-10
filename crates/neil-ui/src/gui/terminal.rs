@@ -437,6 +437,12 @@ impl LocalShell {
         }
     }
 
+    /// The last `n` lines of the shell's history then its screen, like a session's
+    /// (`Orchestrator::vt_tail`, B50).
+    pub fn tail(&self, n: usize) -> String {
+        neil_vt::search::tail_text(&**self.vt(), n)
+    }
+
     /// Step 5: the output since the command started (all of it before the first Enter),
     /// plain, redacted, cut. Echo-off input never reached the screen, so it is not here.
     pub fn capture(&self) -> Capture {

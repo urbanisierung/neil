@@ -1226,7 +1226,7 @@ pub struct PaneVm {
 pub enum StageScreen {
     Pane(Box<PaneVm>),
     /// No item (§17 rows 1 to 7): `Clear`, `Filtered` or `Stale`.
-    Clear(ClearVm),
+    Clear(Box<ClearVm>),
     /// A lens in the pane (phase 10): the page the lens model made.
     Lens(Box<super::lens::LensVm>),
 }
@@ -1404,8 +1404,13 @@ fn terminal_lines(id: &SessionId, n: usize, red: &Redactor, ctx: &ReduceCtx) -> 
     let Some(screen) = (ctx.screen)(id) else {
         return vec![];
     };
+    lines_of(&screen, n, red)
+}
+
+/// The last `n` lines of `screen` that are not blank, redacted and cut, oldest first.
+fn lines_of(screen: &str, n: usize, red: &Redactor) -> Vec<String> {
     // Redacted as one text: a secret that spans lines is only recognised whole.
-    let text = red.redact(&screen);
+    let text = red.redact(screen);
     let mut v: Vec<String> = text
         .lines()
         .rev()
@@ -2003,7 +2008,13 @@ fn pane_vm_of(
             let changed_n = src.lists.map_or(0, |l| l.files.len().min(CHANGED_ROWS));
             super::wide::term_lines_in(win_h, recap_n, changed_n, beside)
         };
-        let term_lines = terminal_lines(id, lines, &red, ctx);
+        // B50: a pane out of the focus fills its lines from the tail of the history the
+        // snapshot brought (scrollback then the screen), not the screen alone.
+        let tail = src.snaps.filter(|_| background).and_then(|s| s.tail(id));
+        let term_lines = match tail {
+            Some(t) => lines_of(t, lines, &red),
+            None => terminal_lines(id, lines, &red, ctx),
+        };
         // `t`, and a terminal that has the keyboard: the terminal itself (§8.1).
         let focused = matches!(&st.mode, crate::Mode::Terminal { id: f } if f == id);
         let live = hosted && (p.term || (focused && !background));
@@ -2342,7 +2353,7 @@ pub fn screen_with(
     if st.stage_vm.pane().is_some() {
         return pane_vm(st, ctx, src, width_px, now).map(|vm| StageScreen::Pane(Box::new(vm)));
     }
-    clear::clear_screen(st, now).map(StageScreen::Clear)
+    clear::clear_screen_at(st, now, width_px).map(|c| StageScreen::Clear(Box::new(c)))
 }
 
 /// One pane of the stage body: what it shows, whether it has the focus, and its width.
@@ -2422,8 +2433,12 @@ pub fn screens_with(
                 screen: &snap,
                 now: ctx.now,
             };
-            pane_vm_of(st, p, false, &bg, &PaneSrc::default(), w, now)
-                .map(|v| StageScreen::Pane(Box::new(v)))
+            // B50: only the snapshots, for the tail of a pane that draws lines.
+            let bg_src = PaneSrc {
+                snaps: src.snaps,
+                ..PaneSrc::default()
+            };
+            pane_vm_of(st, p, false, &bg, &bg_src, w, now).map(|v| StageScreen::Pane(Box::new(v)))
         };
         out.extend(screen.map(|screen| PaneScreen {
             key: key_of(&p.object),

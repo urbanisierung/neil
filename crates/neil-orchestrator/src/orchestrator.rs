@@ -2118,6 +2118,14 @@ impl Orchestrator {
         Some(neil_vt::search::text_at(&**lock(&vt), back))
     }
 
+    /// The last `n` lines of the session's history then its screen, oldest first
+    /// (`neil_vt::search::tail_text`): the snapshot of a pane out of the focus fills its
+    /// height with them (stage-spec §8, B50). Read-only, like [`Self::vt_text_at`].
+    pub fn vt_tail(&self, id: &SessionId, n: usize) -> Option<String> {
+        let vt = self.live_vt(id)?;
+        Some(neil_vt::search::tail_text(&**lock(&vt), n))
+    }
+
     /// What the repo's policy (keelstack / bosun / none) says about each GitHub action for
     /// `pr`, for display only: allowed / blocked plus a short fixed reason. Writes are still
     /// decided by the review flow and the runner when they happen.

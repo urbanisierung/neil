@@ -143,3 +143,26 @@ fn search_over_a_full_history_is_fast_and_matches_page_views() {
     let (v, _) = e.scrollback_view(*hits.last().unwrap()).unwrap();
     assert_eq!(v.row_text(0), "line 150");
 }
+
+/// B50: the tail of the history, as many lines as asked, oldest first, over several pages
+/// of history; the live screen is not moved; no history: the screen.
+#[test]
+fn tail_text_reads_the_last_lines_across_history_pages() {
+    let mut e = engine();
+    e.feed(&lines(10));
+    let before = (e.screen_text(), e.cursor(), e.generation());
+    use neil_vt::search::tail_text;
+    assert_eq!(tail_text(&e, 2), "line 8\nline 9");
+    assert_eq!(tail_text(&e, 3), before.0, "the screen's content");
+    assert_eq!(tail_text(&e, 4), "line 6\nline 7\nline 8\nline 9");
+    // Two pages of a 4-row history.
+    let want: Vec<String> = (1..10).map(|i| format!("line {i}")).collect();
+    assert_eq!(tail_text(&e, 9), want.join("\n"));
+    // More than there is: all of it.
+    let all: Vec<String> = (0..10).map(|i| format!("line {i}")).collect();
+    assert_eq!(tail_text(&e, 500), all.join("\n"));
+    assert_eq!((e.screen_text(), e.cursor(), e.generation()), before);
+    let mut short = engine();
+    short.feed(b"one\r\ntwo");
+    assert_eq!(tail_text(&short, 40), "one\ntwo");
+}

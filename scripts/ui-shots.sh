@@ -137,8 +137,8 @@ shot() {
 }
 fit() { DISPLAY=$DISP xdotool windowsize "$WIN" "$1" "$2"; sleep 1; }
 park() { DISPLAY=$DISP xdotool mousemove 700 640; sleep 0.4; }   # move the pointer off hover targets
-# A step of the setup checklist on the Clear stage (1440x900: 33 px apart, step 1 at y 127): opens its page.
-setup_step() { click 60 $((94 + 33 * $1)); sleep 1.5; park; }
+# A step of the setup checklist on the Clear card (1440x900: 33 px apart, step 1 at x 400, y 175): opens its page.
+setup_step() { click 400 $((142 + 33 * $1)); sleep 1.5; park; }
 
 ONLY=${ONLY:-}
 start_x "$W" "$H"

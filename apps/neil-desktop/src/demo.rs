@@ -146,6 +146,26 @@ const PROMPT_YN: &str = "\x1b[1m● Read\x1b[0m web/src/settings/theme.css \x1b[
   The change in both is expected, so they can be rewritten.\r\n\r\n\
 Update the 2 stale snapshots and re-run? (y/n) ";
 
+/// What "Dark mode for settings" did before [`PROMPT_YN`] (B50): its scrollback, so a pane
+/// out of the focus that shows it fills its height (shot 324).
+const DARK_HISTORY: &str = "\x1b[90m> Add a dark mode to the settings page. Follow the system setting.\x1b[0m\r\n\r\n\
+\x1b[1m● Bash\x1b[0m git log --oneline -5 web/src/settings\r\n\
+  9c1e4aa Settings: group the appearance options\r\n\
+  77b0d13 Settings: move the theme file next to the page\r\n\
+  41f2c08 Charts: one palette module\r\n\
+\x1b[1m● Bash\x1b[0m rg -l \"color:\" web/src | wc -l\r\n\
+  37\r\n\
+\x1b[1m● Read\x1b[0m web/src/settings/Settings.tsx \x1b[90m(204 lines)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/theme/tokens.ts \x1b[90m(88 lines)\x1b[0m\r\n\
+\x1b[1m●\x1b[0m Most colours already come from the tokens. 37 files still set a colour;\r\n\
+  only the charts and the table hard code greys. I will start with the tokens.\r\n\
+\x1b[1m● Bash\x1b[0m pnpm test theme\r\n\
+  \x1b[32m✓ tokens.test.ts (8 tests)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/charts/legend.tsx \x1b[90m(71 lines)\x1b[0m\r\n\
+\x1b[1m● Read\x1b[0m web/src/components/Table.tsx \x1b[90m(133 lines)\x1b[0m\r\n\
+\x1b[1m● Bash\x1b[0m pnpm dev web --port 5174\r\n\
+  \x1b[90mready in 640 ms · http://localhost:5174/settings\x1b[0m\r\n\r\n";
+
 /// Cloud facts of "Dark mode for settings" (demo data only): its branch, the PR and the
 /// claude.ai recap, so the pane's recap and Changed blocks draw (stage-spec §6.1). The
 /// branch has the lists of [`watched_lists`].
@@ -1996,6 +2016,9 @@ pub async fn run() -> Result<ExitCode> {
                 if *screen == WORKING {
                     let _ = fake.push_output(&id, history().as_bytes());
                 }
+                if s.key == "dark" && *screen == PROMPT_YN {
+                    let _ = fake.push_output(&id, DARK_HISTORY.as_bytes());
+                }
                 // `NEIL_DEMO_INFO=1` (info panel screenshot): the session printed `/context`.
                 if s.key == "page" && std::env::var_os("NEIL_DEMO_INFO").is_some() {
                     let _ = fake.push_output(&id, CONTEXT.as_bytes());
@@ -2497,7 +2520,11 @@ pub async fn run() -> Result<ExitCode> {
     seed_artifacts(&w.db, &ids, now, &dir)?;
     // Enterprise tracks B, C, D (docs/design/enterprise/PLAN.md): their demo rows.
     crate::demo_agents::seed(&w.db, &ids, now)?;
-    crate::demo_links::seed(&w.db, &ids, now)?;
+    // Not in the edge-state and setup fleets: its stuck cloud session would be on the stage
+    // and hide the clear, filtered, stale and setup states (shots 304, 309, 310, 352).
+    if setup_kind.is_none() && queue_kind.is_none() {
+        crate::demo_links::seed(&w.db, &ids, now)?;
+    }
     crate::demo_scheduled::seed(&w.db, &ids, now)?;
     // The hub views read the seeded rows only: no background task, and Settings uses a config
     // under the demo dir (written below), never the real one.

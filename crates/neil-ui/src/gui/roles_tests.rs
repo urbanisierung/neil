@@ -336,3 +336,68 @@ fn stage_roles_and_labels_follow_section_16() {
         "Dialog"
     );
 }
+
+#[component]
+fn ClearFrame() -> Element {
+    use crate::stage::clear::{
+        ClearBlock, ClearBlockKind, ClearRow, ClearState, ClearVm, ClearWhy,
+    };
+    let row = |title: &str| ClearRow {
+        mark: Some(crate::stage::line::FleetKind::Moving),
+        lead: String::new(),
+        title: title.into(),
+        note: "api".into(),
+        age: "2m".into(),
+    };
+    let block = |kind, rows| ClearBlock {
+        kind,
+        head: String::new(),
+        rows,
+        empty: "Nothing handled since Neil started.",
+        chips: vec![],
+    };
+    let vm = ClearVm {
+        state: ClearState::Clear,
+        why: ClearWhy::Empty,
+        text: "Nothing needs you.".into(),
+        card: None,
+        keys: vec!["Ctrl+K"],
+        answer_keys_off: false,
+        moving: 2,
+        digest: vec![],
+        moving_rows: vec![(crate::stage::line::FleetKind::Moving, 2)],
+        start: vec![],
+        setup: Box::default(),
+        blocks: vec![
+            block(
+                ClearBlockKind::Moving,
+                vec![
+                    row("Paginate list endpoints"),
+                    row("Add token expiry tests"),
+                ],
+            ),
+            block(ClearBlockKind::Handled, vec![]),
+        ],
+    };
+    rsx! {
+        div { id: "host",
+            super::stage_clear::StageClear { vm, notice: None, onchip: noop(), onpage: |_| {} }
+        }
+    }
+}
+
+/// C6: the frame under the clear card is a group per block, named by its cap, its rows a
+/// list; a block with no row has its one line and no list item.
+#[test]
+fn the_clear_frame_blocks_are_named_groups_of_list_items() {
+    let t = tree(ClearFrame);
+    let moving = at(&t, "Group", "Moving now");
+    let handled = at(&t, "Group", "Handled");
+    assert!(moving < handled, "reading order: Moving now, then Handled");
+    let items: Vec<usize> = (t.iter().enumerate())
+        .filter(|(_, a)| a.role == "ListItem")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(items.len(), 2, "two session rows: {t:#?}");
+    assert!(items.iter().all(|i| (moving..handled).contains(i)));
+}
