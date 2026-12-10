@@ -52,7 +52,6 @@ If more sessions run than `max_concurrent_sessions` allows, the rest wait in a F
 
 Neil opens on Triage: the oldest item that waits for you is on the stage, with its question and the keys that answer it.
 
-![Triage: the oldest ask on the stage](../../docs/screenshots/302-stage-triage-ask.png)
 
 1. Red means a session needs you. Nothing else is loud.
 2. Press `g` to jump to the next session that needs you.

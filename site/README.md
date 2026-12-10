@@ -34,8 +34,7 @@ cargo run  --manifest-path site/Cargo.toml -- serve # builds, then http://127.0.
   Files that are not listed appear under "More". A new `docs/*.md` needs no other change.
 - Relative links between Markdown files become site links. Links to other repo files point
   at GitHub. Headings get ids and anchors; `##` headings make the "On this page" list.
-- Screenshots come from `docs/screenshots/`. The build copies only the files that pages
-  reference and adds their sizes. Do not add copies under `site/`.
+- The site has no screenshots.
 - The output is safe for the strict CSP in `web/public/_headers`: no inline scripts, no
   inline styles. The landing page CSS and scripts go to content-hashed files under `/_cw/`.
 

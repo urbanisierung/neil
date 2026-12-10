@@ -14,12 +14,7 @@ fn out() -> &'static Path {
     static OUT: OnceLock<PathBuf> = OnceLock::new();
     OUT.get_or_init(|| {
         let dir = std::env::temp_dir().join(format!("neil-site-test-{}", std::process::id()));
-        let report = neil_site::build(&site(), &dir).expect("site builds");
-        assert!(
-            report.missing.is_empty(),
-            "missing screenshots: {:?}",
-            report.missing
-        );
+        neil_site::build(&site(), &dir).expect("site builds");
         dir
     })
 }
@@ -167,23 +162,12 @@ fn every_page_has_title_and_description() {
 }
 
 #[test]
-fn landing_keeps_anchors_install_commands_and_screenshots() {
+fn landing_keeps_anchors_and_install_commands() {
     let html = fs::read_to_string(out().join("index.html")).unwrap();
     for id in ["main", "features", "safety", "keyboard", "install"] {
         assert!(html.contains(&format!("id=\"{id}\"")), "no #{id}");
     }
     assert!(html.contains("github.com/urbanisierung/neil/releases/latest/download/install.sh"));
     assert!(html.contains("github.com/urbanisierung/neil/releases/latest/download/install.ps1"));
-    assert!(
-        !html.contains("data:image/png"),
-        "screenshots must be files, not data URIs"
-    );
-    for shot in [
-        "302-stage-triage-ask.png",
-        "366-stage-triage-light.png",
-        "307-stage-stray-key-lock.png",
-    ] {
-        assert!(out().join("screenshots").join(shot).is_file(), "{shot}");
-    }
     assert!(out().join("_headers").is_file() && out().join("404.html").is_file());
 }

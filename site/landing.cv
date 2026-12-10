@@ -1,6 +1,6 @@
 # Neil landing page. Rendered by cascivo-html (site/src/lib.rs) into site/web/pages/index.html.
 # Standalone preview: cascivo-html render site/landing.cv --assets docs -o /tmp/landing.html
-# A `section "Name"` gets the anchor id `#name`. Screenshot paths are relative to docs/.
+# A `section "Name"` gets the anchor id `#name`.
 @title "Neil: one fleet for your Claude Code sessions"
 section "Overview" gap=6
   row gap=2 wrap
@@ -19,8 +19,6 @@ section "Overview" gap=6
     button "Get started" href=/docs/getting-started/
     button "Source on GitHub" variant=secondary href=https://github.com/urbanisierung/neil
     text as=span size=sm muted "then try neil demo: scripted sessions, no account needed"
-  image "screenshots/302-stage-triage-ask.png" "Neil in the dark theme: the Line on top counts what waits; Triage shows the oldest ask with its answer keys, what the session did, the files it changed, its facts and what is up next." removeWrapper
-  image "screenshots/366-stage-triage-light.png" "Neil in the light theme: the same Triage stage with the ask, the session's work and what is up next." removeWrapper
 
 section "Lights" gap=4
   h2 "Seven lights, one meaning each"
@@ -70,9 +68,7 @@ section "Features" gap=10
         text as=span size=sm muted "queue"
         kbd "Shift+Down"
         text as=span size=sm muted "snooze"
-    image "screenshots/318-stage-lens-queue.png" "The Queue lens: everything that waits for you in rank order, each row with its kind, title and why it is here." removeWrapper
   columns 2 gap=8
-    image "screenshots/313-stage-lens-sessions.png" "The Sessions lens: cloud and local sessions in one list, grouped, with a peek at the selected one." removeWrapper
     col gap=3
       h3 "Cloud or local, one fleet"
       p "Start a session with Ctrl+K, the menu or the CLI, and pick where it runs. A cloud session works in a claude.ai environment. A local session runs claude in a folder you allow and can use the CLIs on this machine. Both share one watchdog, one guard and one queue. Past max_concurrent_sessions, new sessions wait in line."
@@ -88,9 +84,7 @@ section "Features" gap=10
       row gap=2 wrap align=center
         kbd "w"
         text as=span size=sm muted "why this state"
-    image "screenshots/20-why.png" "The why card over a Triage pane: the item's place in the queue and the rule that put it there." removeWrapper
   columns 2 gap=8
-    image "screenshots/326-stage-triage-pr.png" "A pull request on the stage: the ready card, its description, the first files and the checks." removeWrapper
     col gap=3
       h3 "Pull requests in view"
       p "Neil follows each session's PR through the review flow you configured: draft, open, review, approved, merged. Failed checks turn the light, not just a badge."
@@ -103,21 +97,16 @@ section "Features" gap=10
       p "A workflow is a TOML file with inputs, triggers and ordered steps. A step can start a session, cloud or local, wait on a PR, answer a prompt or run a program. Schedules take cron or an interval in a time zone you name. The scheduler is built in, and runs survive a restart."
       row gap=2 wrap align=center
         text as=span size=sm muted "neil wf run · neil wf schedule ls · Alt+O: Workflows"
-    image "screenshots/343-stage-lens-workflows.png" "The Workflows lens: a workflow's runs, the steps of a run and the output of the first step." removeWrapper
   columns 2 gap=8
-    image "screenshots/102-integration-token.png" "The anu.network card of the integrations hub: the identity, its API key typed masked, and the test result." removeWrapper
     col gap=3
       h3 "Post to anu.network"
       p "Publish signed signals, such as a release or an incident, and intents to anu.network. Each profile has its own identities. Keys stay in the OS keychain. A post shows a preview and goes out only after you confirm it. Sessions can get the anu MCP server, read-only by default."
   columns 3 gap=6
     col gap=3
-      image "screenshots/312-stage-menu-band.png" "The menu: a find field, the item that waits, and every action with its key." removeWrapper
       p size=sm muted "The menu. Every action, session and pull request by name. , or Ctrl+P"
     col gap=3
-      image "screenshots/316-stage-lens-marks.png" "Three sessions marked in the Sessions lens for one action." removeWrapper
       p size=sm muted "Housekeeping. Pin, mute, snooze, note, bulk marks, archive with undo."
     col gap=3
-      image "screenshots/321-stage-terminal-arrival.png" "A session on the stage whose terminal has the keyboard." removeWrapper
       p size=sm muted "Type in the terminal. Alt+Enter gives it the keys, Ctrl+Shift+T takes them back."
   data-list orientation=vertical Profiles.,Several Claude logins in one window. Each has its own environments\, repos and folders. | CLI tools.,Register gh\, kubectl or your scripts once. Sessions call them through MCP\, only with the arguments you allow. | Slack threads.,Follow threads where Claude is mentioned\, see new replies as unread\, post a follow-up. | Narro checks.,Take a screenshot or run a smoke UI test against the app a session builds. Off by default. | Plugins.,Sandboxed WebAssembly components add palette commands\, rules and notices. They never write to a session. | Notifications and web view.,OS notifications when something needs you. An optional web view on 127.0.0.1 with named queues.
 
@@ -137,9 +126,7 @@ section "Hub" gap=10
         text as=span size=sm muted "Feed"
         kbd "s"
         text as=span size=sm muted "start a session"
-    image "screenshots/123-prs-detail.png" "The PRs view: pull requests grouped as needs me, waiting, mine not from Neil and review requested, with the failing PR's stage, checks and branch in the detail." removeWrapper
   columns 2 gap=8
-    image "screenshots/126-ledger-days.png" "The Ledger view by day: each session with input, output and cache tokens and an estimated cost; the inspector shows the model split, cost per merged PR and the no-PR share." removeWrapper
     col gap=3
       h3 "A ledger of tokens and cost"
       p "Tokens, cache and an API-equivalent cost estimate per session, sub-agents included, by day, session or model. Read from local session transcripts: nothing is sent anywhere. See cost per merged PR and how much work ended without one."
@@ -160,9 +147,7 @@ section "Hub" gap=10
         text as=span size=sm muted "learning"
         kbd "Shift+M"
         text as=span size=sm muted "memory"
-    image "screenshots/130-diary.png" "The Diary view: a timeline by week and day; each session shows its topic, repo, age, PR state and a one-line summary." removeWrapper
   columns 2 gap=8
-    image "screenshots/137-settings-entries.png" "The Settings lens: the sections of the config and the entries of one, with validation in the details." removeWrapper
     col gap=3
       h3 "Every setting in the app"
       p "Profiles, environments, repositories, subscriptions, notifications, keys and integrations are in one Settings lens. Each entry says whether it is valid and whether a change applies now or after a restart. The menu's edit config with Claude changes the file for you; you keep or discard the change."
@@ -178,7 +163,6 @@ section "Safety" gap=6
   columns 2 gap=8
     data-list orientation=vertical Fresh guard on every answer.,A key is sent only to a prompt that is pending on the live screen\, checked against session\, process\, state and screen generation no older than 30 seconds. Otherwise nothing is sent\, and a toast says why. | Writes only through compiled shapes.,GitHub writes are a closed set of gh commands\, verified after the fact. No string is ever executed. | Never force.,No --force\, no branch deletion\, no direct merge\, no tags\, no releases. There is no shape for them. | Fail closed.,A guard\, gate or verification error denies the action. Uncertain writes are never retried automatically. | Secrets stay out.,Read from stdin or the OS keychain only; rejected in config files; redacted from events\, logs and bridge text. | Workflows need trust.,A repository workflow runs only after neil wf trust pins its sha256. Any edit revokes the trust. A schedule never widens what a workflow may do. | Local sessions stay inside their folders.,The directory must be inside the profile's work_dirs. Neil never skips Claude's permission prompts. | Loopback only.,The optional web surface binds 127.0.0.1. There is no bind-address setting.
     col gap=3
-      image "screenshots/307-stage-stray-key-lock.png" "A locked Triage pane: a stray key was typed, nothing was sent, and the card says so." removeWrapper
       p size=sm muted "A refusal is stated in words. Nothing fails silently."
   link "/docs/security/" "Read the security model"
 
