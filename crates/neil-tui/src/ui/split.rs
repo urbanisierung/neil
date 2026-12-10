@@ -49,6 +49,15 @@ pub fn resize(a: u16, b: u16, d: i32, min: u16) -> (u16, u16) {
     (na as u16, (total - na) as u16)
 }
 
+/// Which of the spans that start at `starts` (ascending; the last one ends before `end`)
+/// holds `x`.
+pub fn index_at(starts: &[u16], end: u16, x: u16) -> Option<usize> {
+    if x >= end || starts.first().is_none_or(|s| x < *s) {
+        return None;
+    }
+    Some(starts.iter().rposition(|s| *s <= x).unwrap_or(0))
+}
+
 /// The divider leaf: a one-cell line that can be dragged (hit target `id`, draggable).
 pub struct Divider {
     pub id: Cow<'static, str>,
@@ -93,5 +102,16 @@ mod tests {
         assert_eq!(resize(40, 40, 10, 10), (50, 30));
         assert_eq!(resize(40, 40, 100, 10), (70, 10));
         assert_eq!(resize(40, 40, -100, 10), (10, 70));
+    }
+
+    #[test]
+    fn index_at_finds_the_span() {
+        let starts = [0, 10, 25];
+        assert_eq!(index_at(&starts, 40, 0), Some(0));
+        assert_eq!(index_at(&starts, 40, 9), Some(0));
+        assert_eq!(index_at(&starts, 40, 10), Some(1));
+        assert_eq!(index_at(&starts, 40, 39), Some(2));
+        assert_eq!(index_at(&starts, 40, 40), None);
+        assert_eq!(index_at(&[5], 9, 2), None);
     }
 }

@@ -172,9 +172,11 @@ opt-level = 3
 # neil-storage at "s": SQLite itself (libsqlite3-sys) stays at 3; the wrapper is not the hot part. -128 KB, budgets hold.
 [profile.release.package.neil-storage]
 opt-level = "s"
-# neil-ui at "s": the setup/menu/help/wizard layers (S4a) needed the bytes; frame budgets hold.
+# neil-ui at "z": the stage reducer and its view-models run once per event or board read,
+# microseconds; the TUI links all of them (plan 1.x), and "3" or "s" put the binary over the
+# 20 MiB gate. The frame budget (bench `frame`, tui-probe) holds.
 [profile.release.package.neil-ui]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.cel-interpreter]
 opt-level = 3
 [profile.release.package.libsqlite3-sys]
