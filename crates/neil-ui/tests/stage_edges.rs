@@ -1354,9 +1354,12 @@ fn edge_22_attach_refused() {
     assert!(offered(&mut h), "offered at first");
     h.press("shift+d");
     let out = h.press("ctrl+enter");
+    // claude refuses `--cloud <id>` without `-p`: the message field opens, nothing runs yet.
+    assert!(out.is_empty(), "{out:?}");
     assert!(
-        out.iter().any(|c| matches!(c, Cmd::FollowCloud(..))),
-        "{out:?}"
+        matches!(&h.fx.state.stage_vm.text, Some(t) if matches!(t.what, neil_ui::stage::text_field::TextUse::CloudSend(_))),
+        "{:?}",
+        h.fx.state.stage_vm.text
     );
     assert!(
         h.fx.state.stage_vm.notice.is_none(),
