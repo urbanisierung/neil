@@ -12,14 +12,10 @@ fn site_dir() -> PathBuf {
 
 fn build(out: &Path) -> Result<(), String> {
     let r = neil_site::build(&site_dir(), out)?;
-    for m in &r.missing {
-        eprintln!("warn: screenshot not found, left as is: {m}");
-    }
     println!(
-        "built {} pages ({} docs), {} screenshots -> {}",
+        "built {} pages ({} docs) -> {}",
         r.pages.len(),
         r.docs.len(),
-        r.screenshots.len(),
         out.display()
     );
     Ok(())
@@ -31,7 +27,6 @@ fn content_type(path: &Path) -> &'static str {
         "css" => "text/css; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
         "svg" => "image/svg+xml",
-        "png" => "image/png",
         "xml" => "application/xml",
         _ => "text/plain; charset=utf-8",
     }

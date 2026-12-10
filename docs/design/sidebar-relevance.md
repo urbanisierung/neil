@@ -70,9 +70,9 @@ frame: @2000 1.02 ms (round-3 rail 1.17 ms), @200 0.08 ms, budget 2 ms.
 
 | | Before | After |
 |---|---|---|
-| 63 sessions, 1280x800 | ![](../screenshots/sidebar-relevance/sidebar-before-63.png) | ![](../screenshots/sidebar-relevance/sidebar-after-63.png) |
-| 150 sessions, 1280x900 | ![](../screenshots/sidebar-relevance/sidebar-before-150.png) | ![](../screenshots/sidebar-relevance/sidebar-after-150.png) |
-| 150 sessions, rail scrolled to the end | ![](../screenshots/sidebar-relevance/sidebar-before-150-end.png) | ![](../screenshots/sidebar-relevance/sidebar-after-150-end.png) |
+| 63 sessions, 1280x800 |  |  |
+| 150 sessions, 1280x900 |  |  |
+| 150 sessions, rail scrolled to the end |  |  |
 
 ## Group by status (`rail.group_by`)
 
@@ -106,7 +106,6 @@ Status mode, 63 and 150 sessions (demo data, `NAME=status scripts/sidebar-shots.
 
 | 63 sessions | 150 sessions, rail scrolled to the end |
 |---|---|
-| ![](../screenshots/sidebar-relevance/sidebar-status-63.png) | ![](../screenshots/sidebar-relevance/sidebar-status-150-end.png) |
 
 ## Open points
 

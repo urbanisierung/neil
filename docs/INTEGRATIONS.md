@@ -46,9 +46,7 @@ under "More".
 While a field is empty, the card letters above act; once you type, they type. `x` always
 types.
 
-Screenshots (`ONLY=integrations scripts/ui-shots.sh`): `docs/screenshots/100-integrations-hub.png`,
-`101-integration-connected.png`, `102-integration-token.png`, `103-integration-error.png`,
-`104-integrations-light.png` (the hub from Settings → Integrations). The demo uses fixed reports:
+The demo uses fixed reports:
 `NEIL_DEMO_INTEGRATIONS=mixed neil demo` (or `=<id>` to open on that card); it stores,
 writes, opens and sends nothing.
 

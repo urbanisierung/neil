@@ -65,7 +65,6 @@ Feedback (a bug, a feature, an idea): palette **Send feedback to Neil…** or `n
 Integrations (GitHub, Slack through Claude's connector, Narro, tools, workflows, …) are set up and tested in one
 place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
-![The Stage on Triage: the oldest ask with its question, what the session did and changed, and what is up next](docs/screenshots/302-stage-triage-ask.png)
 
 - **Triage**: red means "needs you" and nothing else is loud. `g` jumps to the next one;
   the inbox (`Shift+I`) lists them longest waiting first with the question, its terminal
@@ -96,8 +95,6 @@ place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INT
 
 | | |
 |---|---|
-| ![Queue lens: everything that waits, in rank order](docs/screenshots/318-stage-lens-queue.png) | ![The menu: find field, the item the strip names, every action with its key](docs/screenshots/312-stage-menu-band.png) |
-| ![Sessions lens: an ended session with its next steps](docs/screenshots/373-stage-terminal-ended.png) | ![Light theme](docs/screenshots/366-stage-triage-light.png) |
 
 | Key | Action | Key | Action |
 |---|---|---|---|
@@ -118,9 +115,7 @@ place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INT
 
 Try it without any setup: `neil demo` (feature `gui`) runs scripted in-memory sessions
 through the real orchestrator in a fresh, randomly named, owner-only temp directory; `neil demo --inbox` starts in the
-inbox. `scripts/ui-shots.sh` (`INSTALL_DEPS=1` the first time) drives that demo under Xvfb
-and writes `docs/screenshots/`; `CHECK=1` compares against the committed shots.
-
+inbox. 
 ### Six views
 
 One window, six views: Sessions, PRs, Feed, Ledger, Diary and Settings (`Ctrl+1` … `Ctrl+6`, or `Tab` /
@@ -129,7 +124,6 @@ saw; Ledger what the sessions cost; Diary what they did, by week or by topic, wi
 the config file in place (`Ctrl+S` saves, `Ctrl+Z` undoes). Keys per view: [docs/UX.md](docs/UX.md#keys-per-view).
 `neil demo` shows every view with invented data.
 
-![Ledger](docs/screenshots/126-ledger-days.png)
 
 ## CLI
 

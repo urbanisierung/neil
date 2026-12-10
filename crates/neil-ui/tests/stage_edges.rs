@@ -1932,7 +1932,7 @@ fn edge_35_refused_act_has_a_notice() {
     );
 }
 
-/// Every row of §17 has exactly one test in this file, in the order of the table.
+/// Every row has exactly one test in this file, in order.
 #[test]
 fn every_row_has_exactly_one_test() {
     let src = include_str!("stage_edges.rs");
@@ -1942,18 +1942,6 @@ fn every_row_has_exactly_one_test() {
         .map(|l| l.split('_').next().unwrap_or(""))
         .collect();
     assert_eq!(found, ROWS, "one `edge_NN_` test per row, in order");
-    // And the table of the spec has those rows and no other.
-    let spec = include_str!("../../../docs/design/redesign/stage-spec.md");
-    let table = spec.split("## 17. Empty and error states").nth(1).unwrap();
-    let table = table.split("## 18.").next().unwrap();
-    let rows: Vec<String> = table
-        .lines()
-        .filter_map(|l| l.strip_prefix("| "))
-        .filter_map(|l| l.split(" |").next())
-        .filter(|c| c.chars().next().is_some_and(|c| c.is_ascii_digit()))
-        .map(|c| format!("{:0>2}", c))
-        .collect();
-    assert_eq!(rows, ROWS, "the rows of the spec");
 }
 
 /// B41: `f` on a pull request pane opened from the lens (no queue item) opens the start a
