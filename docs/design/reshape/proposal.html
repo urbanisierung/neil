@@ -1,0 +1,623 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Neil Reshape Proposal</title>
+<meta name="claude:search" content="UI and UX proposal for reshaping Neil into an AI-first organizer of work streams. Clickable mockups of the home list of projects, activity details, starting a project from a prompt, watchers, the command palette and fully editable settings. Shows the terminal decision (tmux holds sessions, your own terminal renders them), the short shortcut list and the decisions that need sign-off. All content is demo data.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+/* Layout: one reading column; the mock app window is the only raised object and sits directly under the title. */
+/* Tokens mirror crates/neil-ui/assets/neil.css: low-chroma surfaces, colour reserved for meaning. Dark first. */
+:root {
+  color-scheme: dark;
+  --red: #f2555a; --blue: #5b8cff; --yellow: #f2c037; --green: #3fb97f; --grey: #676a75; --pending: #8e8fc2;
+  --bg: #0c0d10; --bg-panel: #121318; --bg-raised: #191b22; --bg-hover: #1e2029; --sel: #1c2333;
+  --border: #23252e; --border-strong: #343744;
+  --fg: #e7e8ec; --fg-dim: #a3a6b3; --fg-faint: #828590;
+  --accent: #7c9cff; --accent-hover: #a9bdff; --on-accent: #0b1020;
+  --warn-bg: #2e2710; --red-bg: #3a1a1e; --green-bg: #12291f; --blue-bg: #16203a;
+  --shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.7);
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", "DejaVu Sans", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Code", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  --r: 6px; --r-sm: 4px;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --red: #d1343a; --blue: #2f62e0; --yellow: #946000; --green: #187a4d; --grey: #828590; --pending: #6e6fa8;
+    --bg: #f7f5f0; --bg-panel: #efede6; --bg-raised: #fcfbf8; --bg-hover: #e6e3da; --sel: #dfe5f7;
+    --border: #dcd9cf; --border-strong: #bdb9ad;
+    --fg: #1c1d22; --fg-dim: #4b4e5a; --fg-faint: #5f6270;
+    --accent: #3355cc; --accent-hover: #1f3aa8; --on-accent: #ffffff;
+    --warn-bg: #f6ecc9; --red-bg: #fbe3e3; --green-bg: #dcefe4; --blue-bg: #dfe7fb;
+    --shadow: 0 24px 60px -28px rgba(28, 29, 34, 0.35);
+  }
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --red: #d1343a; --blue: #2f62e0; --yellow: #946000; --green: #187a4d; --grey: #828590; --pending: #6e6fa8;
+  --bg: #f7f5f0; --bg-panel: #efede6; --bg-raised: #fcfbf8; --bg-hover: #e6e3da; --sel: #dfe5f7;
+  --border: #dcd9cf; --border-strong: #bdb9ad;
+  --fg: #1c1d22; --fg-dim: #4b4e5a; --fg-faint: #5f6270;
+  --accent: #3355cc; --accent-hover: #1f3aa8; --on-accent: #ffffff;
+  --warn-bg: #f6ecc9; --red-bg: #fbe3e3; --green-bg: #dcefe4; --blue-bg: #dfe7fb;
+  --shadow: 0 24px 60px -28px rgba(28, 29, 34, 0.35);
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+.page { max-width: 1080px; margin: 0 auto; padding-block: 40px 72px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 56px; }
+h1, h2, h3 { text-wrap: balance; margin: 0; line-height: 1.2; }
+h1 { font-size: clamp(28px, 5vw, 40px); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
+h3 { font-size: 15px; font-weight: 600; }
+p { margin: 0; }
+.prose { max-width: 66ch; color: var(--fg-dim); }
+.eyebrow { font: 600 11px/1.4 var(--font); letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-faint); }
+code, kbd, .mono { font-family: var(--mono); font-size: 0.86em; }
+kbd { border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: var(--r-sm); padding: 0 5px; background: var(--bg-raised); color: var(--fg); white-space: nowrap; }
+section { display: flex; flex-direction: column; gap: 16px; }
+.hd { display: flex; flex-direction: column; gap: 12px; }
+.demo-note { display: inline-flex; align-self: flex-start; gap: 8px; align-items: center; border: 1px dashed var(--border-strong); border-radius: 99px; padding: 2px 12px; font-size: 12px; color: var(--fg-dim); }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* flow bar */
+.flows { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.chip { border: 1px solid var(--border-strong); background: transparent; border-radius: 99px; padding: 4px 12px; font-size: 13px; color: var(--fg-dim); }
+.chip:hover { background: var(--bg-hover); color: var(--fg); }
+.chip[aria-pressed="true"] { background: var(--sel); color: var(--fg); border-color: var(--accent); }
+.flow-hint { font-size: 13px; color: var(--fg-dim); min-height: 1.6em; }
+
+/* mock app window */
+.win { border: 1px solid var(--border-strong); border-radius: 10px; background: var(--bg-panel); box-shadow: var(--shadow); overflow: hidden; position: relative; display: flex; flex-direction: column; height: 640px; }
+.bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--border); background: var(--bg-raised); min-width: 0; }
+.brand { font-weight: 700; letter-spacing: 0.02em; background: none; border: 0; padding: 2px 4px; }
+.bar .grow { flex: 1; min-width: 0; }
+.ghost { background: none; border: 1px solid transparent; border-radius: var(--r); padding: 3px 8px; color: var(--fg-dim); font-size: 13px; white-space: nowrap; }
+.ghost:hover { background: var(--bg-hover); color: var(--fg); }
+.btn { background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: var(--r); padding: 4px 12px; font-size: 13px; white-space: nowrap; }
+.btn:hover { background: var(--bg-hover); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.acct { display: inline-flex; align-items: center; gap: 6px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--grey); flex: none; }
+.dot.work { background: var(--blue); } .dot.personal { background: var(--pending); }
+.body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; position: relative; }
+.body.split { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); }
+.col { overflow-y: auto; min-width: 0; min-height: 0; }
+.home { padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+.ask { display: flex; gap: 8px; align-items: center; border: 1px solid var(--border-strong); border-radius: var(--r); background: var(--bg); padding: 8px 10px; color: var(--fg-faint); width: 100%; text-align: left; }
+.ask:hover { border-color: var(--accent); color: var(--fg-dim); }
+.ask .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj { display: flex; flex-direction: column; }
+.proj-h { display: flex; align-items: baseline; gap: 8px; padding: 4px 6px; min-width: 0; }
+.proj-h h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.proj-h .when { margin-left: auto; font-size: 12px; color: var(--fg-faint); white-space: nowrap; }
+.need { font-size: 11px; font-weight: 600; color: var(--yellow); background: var(--warn-bg); border-radius: 99px; padding: 0 8px; white-space: nowrap; }
+.act { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 5px 6px; border: 0; border-radius: var(--r); background: none; width: 100%; text-align: left; }
+.act:hover { background: var(--bg-hover); }
+.act.on { background: var(--sel); }
+.kind { font: 600 10px/18px var(--mono); text-align: center; border: 1px solid var(--border-strong); border-radius: var(--r-sm); color: var(--fg-dim); letter-spacing: 0.03em; }
+.act .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.act .s { font-size: 12px; color: var(--fg-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill { font-size: 11px; font-weight: 600; border-radius: 99px; padding: 1px 8px; white-space: nowrap; }
+.pill.need { color: var(--yellow); background: var(--warn-bg); }
+.pill.run { color: var(--blue); background: var(--blue-bg); }
+.pill.ok { color: var(--green); background: var(--green-bg); }
+.pill.bad { color: var(--red); background: var(--red-bg); }
+.pill.idle { color: var(--fg-faint); background: var(--bg-hover); }
+.addrow { color: var(--fg-faint); font-size: 12.5px; padding: 3px 6px 3px 48px; background: none; border: 0; text-align: left; border-radius: var(--r); }
+.addrow:hover { color: var(--fg); background: var(--bg-hover); }
+.sec-label { display: flex; align-items: center; gap: 8px; padding: 0 6px; }
+.unsorted { border: 1px dashed var(--border-strong); border-radius: var(--r); padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.unsorted .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 2px 0; font-size: 13px; }
+.unsorted .row .grow { flex: 1 1 110px; min-width: 0; }
+
+/* detail */
+.detail { border-left: 1px solid var(--border); background: var(--bg); display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.d-h { padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+.d-h .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.d-h h3 { font-size: 16px; }
+.meta { font-size: 12px; color: var(--fg-faint); display: flex; gap: 6px 12px; flex-wrap: wrap; }
+.meta a, .lnk { color: var(--accent); text-decoration: none; background: none; border: 0; padding: 0; font-size: inherit; }
+.d-b { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.msg { font-size: 13.5px; border-left: 2px solid var(--border-strong); padding-left: 10px; color: var(--fg-dim); }
+.msg b { color: var(--fg); font-weight: 600; font-size: 12px; display: block; }
+.msg.you { border-color: var(--accent); }
+.peek { font: 12px/1.5 var(--mono); background: var(--bg-panel); border: 1px solid var(--border); border-radius: var(--r); padding: 10px; white-space: pre; overflow-x: auto; color: var(--fg-dim); margin: 0; }
+.d-f { border-top: 1px solid var(--border); padding: 10px 14px; display: flex; flex-direction: column; gap: 8px; }
+.send { display: flex; gap: 8px; }
+.send input { flex: 1; min-width: 0; }
+input[type="text"], input[type="number"], select, textarea { background: var(--bg-panel); border: 1px solid var(--border-strong); border-radius: var(--r); padding: 5px 8px; font-size: 13.5px; max-width: 100%; }
+textarea { width: 100%; resize: vertical; line-height: 1.5; }
+.fine { font-size: 12px; color: var(--fg-faint); }
+.snips { display: flex; gap: 6px; flex-wrap: wrap; }
+.kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: 13px; }
+.kv dt { color: var(--fg-faint); } .kv dd { margin: 0; overflow-wrap: anywhere; }
+.checks { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.checks div { display: flex; gap: 8px; align-items: center; }
+
+/* full-screen screens in the window */
+.screen { padding: 18px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; min-height: 0; }
+.narrow { max-width: 620px; width: 100%; margin: 0 auto; }
+.plan { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); }
+.plan label { display: grid; grid-template-columns: auto 34px minmax(0, 1fr); gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--border); font-size: 13.5px; }
+.plan label:last-child { border-bottom: 0; }
+.plan small { display: block; color: var(--fg-faint); font-size: 12px; }
+.rowbtns { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.kinds button { display: flex; gap: 8px; align-items: center; padding: 8px; border: 1px solid var(--border); border-radius: var(--r); background: var(--bg); text-align: left; font-size: 13px; }
+.kinds button:hover { border-color: var(--accent); }
+.kinds .kind { width: 34px; flex: none; }
+.form { display: grid; grid-template-columns: minmax(110px, auto) minmax(0, 1fr); gap: 10px 14px; align-items: center; font-size: 13.5px; }
+.form > span { color: var(--fg-dim); }
+.inline { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--r); overflow: hidden; }
+.seg button { border: 0; background: none; padding: 4px 10px; font-size: 13px; color: var(--fg-dim); }
+.seg button[aria-pressed="true"] { background: var(--sel); color: var(--fg); font-weight: 600; }
+
+/* settings */
+.set { display: grid; grid-template-columns: 180px minmax(0, 1fr); flex: 1; min-height: 0; }
+.set nav { border-right: 1px solid var(--border); padding: 10px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
+.set nav button { text-align: left; border: 0; background: none; border-radius: var(--r); padding: 5px 8px; font-size: 13.5px; color: var(--fg-dim); white-space: nowrap; }
+.set nav button:hover { background: var(--bg-hover); }
+.set nav button[aria-current="true"] { background: var(--sel); color: var(--fg); font-weight: 600; }
+.set .pane { overflow-y: auto; padding: 14px 18px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.opt { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 9px 0; border-bottom: 1px solid var(--border); }
+.opt .l { font-size: 13.5px; font-weight: 500; }
+.opt .h { font-size: 12px; color: var(--fg-faint); }
+.opt .c { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.opt .changed { color: var(--accent); font-size: 11px; }
+.switch { width: 34px; height: 20px; border-radius: 99px; border: 1px solid var(--border-strong); background: var(--bg-hover); position: relative; padding: 0; flex: none; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--fg-faint); transition: transform 0.12s; }
+.switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--on-accent); }
+@media (prefers-reduced-motion: reduce) { .switch::after { transition: none; } }
+
+/* palette + toast */
+.scrim { position: absolute; inset: 0; background: color-mix(in srgb, var(--bg) 70%, transparent); display: flex; justify-content: center; align-items: flex-start; padding: 60px 12px 12px; z-index: 5; }
+.pal { width: min(520px, 100%); background: var(--bg-raised); border: 1px solid var(--border-strong); border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; display: flex; flex-direction: column; max-height: 100%; }
+.pal input { border: 0; border-bottom: 1px solid var(--border); border-radius: 0; padding: 10px 12px; background: none; width: 100%; }
+.pal .list { overflow-y: auto; padding: 4px; }
+.pal .list button { display: flex; gap: 8px; width: 100%; border: 0; background: none; padding: 6px 8px; border-radius: var(--r); text-align: left; font-size: 13.5px; align-items: center; }
+.pal .list button:hover { background: var(--bg-hover); }
+.pal .list .kind { width: 34px; flex: none; }
+.toast { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: var(--fg); color: var(--bg); border-radius: var(--r); padding: 6px 12px; font-size: 12.5px; z-index: 6; max-width: calc(100% - 24px); }
+
+/* doc parts */
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; }
+.decisions { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.dec { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 4px 12px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.dec .n { font: 600 13px var(--mono); color: var(--accent); padding-top: 2px; }
+.dec p { color: var(--fg-dim); font-size: 14px; max-width: 70ch; }
+.tw { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { text-align: left; padding: 7px 12px 7px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+th { font: 600 11px var(--font); letter-spacing: 0.06em; text-transform: uppercase; color: var(--fg-faint); }
+td:first-child { white-space: nowrap; }
+.pipe { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+.pipe .box { flex: 1 1 150px; border: 1px solid var(--border-strong); border-radius: var(--r); padding: 10px 12px; background: var(--bg-panel); min-width: 0; }
+.pipe .box b { display: block; font-size: 13.5px; }
+.pipe .box span { font-size: 12.5px; color: var(--fg-dim); }
+.pipe .box.you { border-color: var(--accent); }
+.pipe .arr { align-self: center; color: var(--fg-faint); font-family: var(--mono); }
+ul.plain { margin: 0; padding-left: 18px; color: var(--fg-dim); font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+.keys { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; font-size: 14px; align-items: baseline; }
+.keys span { color: var(--fg-dim); }
+
+@media (max-width: 720px) {
+  .win { height: 680px; }
+  .body.split { grid-template-columns: minmax(0, 1fr); }
+  .body.split > .col.home { display: none; }
+  .detail { border-left: 0; }
+  .set { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .set nav { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+  .opt { grid-template-columns: minmax(0, 1fr); }
+  .opt .c { justify-content: flex-start; }
+  .bar .hide-s { display: none; }
+  .form { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .form > span { margin-top: 6px; }
+}
+</style>
+
+<div class="page">
+  <header class="hd">
+    <span class="eyebrow">Proposal for sign-off</span>
+    <h1>Neil, reshaped around projects</h1>
+    <p class="prose">One home screen: your projects, newest activity first. Each project holds its sessions, terminals, pull requests, Slack threads and watchers. You start a project by saying what you are working on. Terminals run in tmux and open in your own terminal, so Neil stops drawing them.</p>
+    <span class="demo-note">Demo data only. Every name, repository and message on this page is invented.</span>
+  </header>
+
+  <section aria-labelledby="mock-h">
+    <h2 id="mock-h">Try the app</h2>
+    <p class="prose">The window below is a working mockup. Click anything, or start one of the flows.</p>
+    <div class="flows" id="flows"></div>
+    <p class="flow-hint" id="hint" aria-live="polite"></p>
+    <div class="win" id="win"></div>
+  </section>
+
+  <section aria-labelledby="dec-h">
+    <h2 id="dec-h">Decisions to sign off</h2>
+    <div class="decisions">
+      <div class="dec"><span class="n">D1</span><div><h3>Neil stops rendering terminals</h3><p>tmux holds every local session and terminal. Your terminal app (Ghostty by default) shows them. Neil shows a text preview and a send box. This removes the slow, flickering terminal widget and gives history that survives a restart. tmux becomes a required dependency on Linux and macOS.</p></div></div>
+      <div class="dec"><span class="n">D2</span><div><h3>Keep Blitz for a much smaller UI, with a measured exit</h3><p>With terminals gone, Neil draws lists and forms only. Blitz stays for now, because the theme, tests and accessibility work carry over. Phase 2 ends with a hover and scroll measurement on your machine. If it fails the budget, the fallback is a system-webview shell with the same HTML and CSS.</p></div></div>
+      <div class="dec"><span class="n">D3</span><div><h3>Projects are the only top-level object</h3><p>Home replaces the rail, board, feed, ledger, diary, lenses and the stage. Discovered cloud sessions from configured repositories land in Unsorted until you file them. Their branches and pull requests follow them into the project.</p></div></div>
+      <div class="dec"><span class="n">D4</span><div><h3>Claude proposes, you confirm</h3><p>A prompt produces a plan of concrete steps. Nothing is created, started or posted until you press Create. Each step shows which account and repository it uses.</p></div></div>
+      <div class="dec"><span class="n">D5</span><div><h3>Nine shortcuts, all rebindable</h3><p>The current keymap is retired. Everything else is reachable from the palette.</p></div></div>
+      <div class="dec"><span class="n">D6</span><div><h3>Features removed from the default build</h3><p>Plugins (wasmtime), workflows, board, ledger, diary, charts, feed and the in-app terminal leave the app. The code stays in history. The binary gets smaller; the size gate is never raised.</p></div></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="term-h">
+    <h2 id="term-h">Who draws the terminal</h2>
+    <div class="pipe" role="img" aria-label="Neil starts and tracks a tmux session; your terminal app attaches to it and draws it.">
+      <div class="box"><b>Neil</b><span>Creates the session, stores its metadata, pastes prompts, reads the last lines for the preview.</span></div>
+      <span class="arr">→</span>
+      <div class="box"><b>tmux</b><span>Keeps the process and its scrollback alive after Neil or the terminal closes. A log file keeps history across reboots.</span></div>
+      <span class="arr">→</span>
+      <div class="box you"><b>Your terminal</b><span>Ghostty, WezTerm, kitty or any command you set. It attaches and draws at native speed.</span></div>
+    </div>
+    <div class="tw"><table>
+      <thead><tr><th>Option</th><th>Speed and flicker</th><th>History after restart</th><th>Work for Neil</th><th>Verdict</th></tr></thead>
+      <tbody>
+        <tr><td>Keep own widget</td><td>Whole window repaints on hover and on output</td><td>No</td><td>Ongoing: input methods, selection, ligatures</td><td>Drop</td></tr>
+        <tr><td>Embed a terminal core</td><td>Core is proven, painting is still Neil's</td><td>No</td><td>High, unstable bindings</td><td>Not now</td></tr>
+        <tr><td>Own terminal, no tmux</td><td>Native</td><td>No, and no way to read or paste</td><td>Low</td><td>Too weak</td></tr>
+        <tr><td><b>tmux + own terminal</b></td><td>Native</td><td>Yes</td><td>Low: a few tmux commands</td><td><b>Recommended</b></td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section class="grid2">
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <h2>The whole shortcut list</h2>
+      <div class="keys">
+        <kbd>Ctrl K</kbd><span>Go to anything, run any action</span>
+        <kbd>Ctrl N</kbd><span>New project from a prompt</span>
+        <kbd>Ctrl T</kbd><span>New terminal in this project</span>
+        <kbd>Ctrl L</kbd><span>New local Claude session in this project</span>
+        <kbd>Enter</kbd><span>Open the selected activity</span>
+        <kbd>Ctrl Enter</kbd><span>Send the message</span>
+        <kbd>Ctrl P</kbd><span>Paste a saved prompt</span>
+        <kbd>Ctrl ,</kbd><span>Settings</span>
+        <kbd>Esc</kbd><span>Back</span>
+      </div>
+      <p class="fine">Arrow keys move the selection. On macOS, Ctrl reads as Cmd.</p>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <h2>Today's problems, and where they go</h2>
+      <ul class="plain">
+        <li>Sessions from every repository: discovery reads only repositories listed in Settings.</li>
+        <li>Settings can't be edited: every option has a control, plus search and reset.</li>
+        <li>No checkout on open: opening a local session checks out its branch first, in a worktree if the tree is dirty.</li>
+        <li>Cloud attach fails: replaced by Send, which queues a message with the Claude CLI.</li>
+        <li>GitHub 404 in changes: the changes view is removed. Pull requests link to GitHub with a verified repository and branch.</li>
+        <li>"Cloud only" menu, no plain terminal, local sessions failing: one Add menu offers every kind, all started through the same tmux path.</li>
+        <li>Hover-only controls: every action is a visible button or a palette entry.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section aria-labelledby="ph-h">
+    <h2 id="ph-h">Delivery in five phases</h2>
+    <div class="tw"><table>
+      <thead><tr><th>Phase</th><th>What you get</th><th>Gate before the next phase</th></tr></thead>
+      <tbody>
+        <tr><td>0 Spikes</td><td>tmux driver and Ghostty launch proven; hover measured on your machine</td><td>Preview updates within 1 s; open-to-focus under 300 ms</td></tr>
+        <tr><td>1 Core</td><td>Projects, activities, accounts and repositories stored locally; <code>neil</code> CLI for all of it</td><td>Old data untouched; tests green</td></tr>
+        <tr><td>2 New UI</td><td>Home, detail, palette, settings. Old views removed.</td><td>Hover and scroll budget met; binary smaller than today</td></tr>
+        <tr><td>3 Integrations</td><td>Discovery to Unsorted, send to cloud sessions, pull requests, Slack threads, watchers</td><td>No token read by Neil; nothing blocks the UI thread</td></tr>
+        <tr><td>4 AI first</td><td>Prompt to plan to project; saved prompts attach automatically</td><td>No step runs before you confirm</td></tr>
+      </tbody>
+    </table></div>
+    <p class="fine">Details: <code>docs/design/reshape/01-study.md</code>, <code>02-evaluation.md</code>, <code>03-plan.md</code>.</p>
+  </section>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var KIND = { cloud: "CLD", local: "LOC", term: "TRM", oc: "OC", pr: "PR", slack: "SLK", watch: "WCH" };
+  var KNAME = { cloud: "Claude cloud session", local: "Local Claude session", term: "Terminal", oc: "opencode session", pr: "Pull request", slack: "Slack thread", watch: "Watcher" };
+  var PILL = { need: "Needs you", run: "Running", ok: "OK", bad: "Failing", idle: "Idle" };
+  var SNIPS = ["Project brief", "Summarise what changed", "Write the PR description", "Run tests, fix failures"];
+  var S = {
+    screen: "home", sel: null, overlay: null, toast: "", acct: "all", setSec: "Accounts", setQ: "", planned: false, addTo: null, addKind: null, flow: null,
+    projects: [
+      { id: "p1", name: "Checkout latency", when: "2 min ago", acts: [
+        { id: "a1", k: "cloud", t: "Profile p95 regression in /checkout", s: "acme/shop-api · claude/checkout-p95", st: "need", acct: "work",
+          log: [["Claude", "Tax lookup runs once per line item. I added a per-cart cache and opened PR #482."], ["Claude", "One check fails: the contract test expects a lookup per item. Should I update the test or keep the old behaviour behind a flag?"]] },
+        { id: "a2", k: "pr", t: "#482 Cache tax lookup per cart", s: "acme/shop-api · found from the cloud session", st: "bad", acct: "work" },
+        { id: "a3", k: "slack", t: "#incidents: p95 alert since deploy 214", s: "3 new replies", st: "need" },
+        { id: "a4", k: "watch", t: "Log query: checkout timeouts", s: "every 60 s · last run 40 s ago · 0 matches", st: "ok" },
+        { id: "a5", k: "term", t: "Load test", s: "~/src/shop-api · 1,204 lines of history", st: "idle" }
+      ] },
+      { id: "p2", name: "Billing export rewrite", when: "1 h ago", acts: [
+        { id: "b1", k: "local", t: "Port CSV writer to streaming", s: "acme/billing · export-streaming", st: "run", acct: "work" },
+        { id: "b2", k: "oc", t: "Review exporter tests", s: "acme/billing · export-streaming", st: "idle" },
+        { id: "b3", k: "pr", t: "#77 Streaming CSV export", s: "acme/billing · approved", st: "ok", acct: "work" }
+      ] },
+      { id: "p3", name: "Onboarding docs refresh", when: "Yesterday", acts: [
+        { id: "c1", k: "cloud", t: "Rewrite the quick start", s: "sample-org/handbook · claude/quickstart", st: "idle", acct: "personal",
+          log: [["Claude", "Quick start rewritten and merged in PR #12."]] },
+        { id: "c2", k: "pr", t: "#12 New quick start", s: "sample-org/handbook · merged", st: "ok", acct: "personal" }
+      ] }
+    ],
+    unsorted: [
+      { id: "u1", k: "cloud", t: "Fix flaky cart test", s: "acme/shop-api", acct: "work", to: "p1", st: "run", log: [["Claude", "Reproducing the failure with 200 runs."]] },
+      { id: "u2", k: "cloud", t: "Bump tokio to 1.48", s: "acme/billing", acct: "work", to: "p2", st: "idle", log: [["Claude", "Done. PR #81 is open."]] }
+    ]
+  };
+  var SETTINGS = {
+    "Accounts": [
+      { l: "Work", h: "Config folder ~/.claude-work · signed in with the Claude CLI. Neil never sees the token.", t: "acct", v: "Signed in" },
+      { l: "Personal", h: "Config folder ~/.claude · signed in with the Claude CLI.", t: "acct", v: "Signed in" },
+      { l: "Default account for new sessions", h: "A repository can override this.", t: "select", o: ["Work", "Personal", "Ask every time"], v: "Work" },
+      { l: "Add account", h: "Name it, pick a config folder, then sign in. Sign-in runs the Claude CLI in your terminal.", t: "action", v: "Add account" }
+    ],
+    "Repositories": [
+      { l: "acme/shop-api", h: "~/src/shop-api · account Work", t: "repo", v: true },
+      { l: "acme/billing", h: "~/src/billing · account Work", t: "repo", v: true },
+      { l: "sample-org/handbook", h: "~/src/handbook · account Personal", t: "repo", v: true },
+      { l: "Only show sessions from these repositories", h: "Sessions from other repositories stay hidden.", t: "toggle", v: true },
+      { l: "Check out the branch when opening a local session", h: "Uses a worktree when the working tree has changes.", t: "toggle", v: true },
+      { l: "Add repository", h: "Pick a local folder. Neil reads the GitHub remote from it.", t: "action", v: "Add repository" }
+    ],
+    "Integrations": [
+      { l: "Claude", h: "Uses the claude command on your PATH (found).", t: "status", v: "Connected" },
+      { l: "GitHub", h: "Uses the gh command. Neil asks gh for data and never reads its token.", t: "status", v: "Connected" },
+      { l: "Slack", h: "Reads and posts through Claude's Slack connector. Neil holds no Slack token. A Slack CLI of your own allows faster checks.", t: "status", v: "Connected" },
+      { l: "Check followed Slack threads every", h: "Seconds. Each check through the connector is one small Claude run. Minimum 300; 60 with your own CLI.", t: "number", v: 300 },
+      { l: "opencode", h: "Uses the opencode command on your PATH (found).", t: "status", v: "Connected" },
+      { l: "Look for new cloud sessions every", h: "Seconds between checks, per account.", t: "number", v: 60 },
+      { l: "Add branches and pull requests of a session to its project", h: "", t: "toggle", v: true }
+    ],
+    "Terminal": [
+      { l: "Open terminals in", h: "Neil starts this app attached to the session.", t: "select", o: ["Ghostty", "WezTerm", "kitty", "Custom command"], v: "Ghostty" },
+      { l: "Custom command", h: "{attach} is replaced by the tmux attach command.", t: "text", v: "ghostty -e {attach}" },
+      { l: "tmux", h: "Found: tmux 3.5a. Neil uses its own tmux server and does not touch yours.", t: "status", v: "Ready" },
+      { l: "Lines of history kept per terminal", h: "", t: "number", v: 50000 },
+      { l: "Keep history across reboots", h: "Writes terminal output to a log file in Neil's data folder.", t: "toggle", v: true },
+      { l: "Shell", h: "", t: "select", o: ["Login shell", "zsh", "bash", "fish"], v: "Login shell" },
+      { l: "Preview lines", h: "Lines shown in the activity preview.", t: "number", v: 30 }
+    ],
+    "Prompts": [
+      { l: "Project brief", h: "Sent first. Describes the project and links its activities.", t: "prompt", v: "New Claude sessions" },
+      { l: "Summarise what changed", h: "", t: "prompt", v: "Never" },
+      { l: "Write the PR description", h: "", t: "prompt", v: "Never" },
+      { l: "Run tests, fix failures", h: "", t: "prompt", v: "Never" },
+      { l: "New prompt", h: "Saved prompts are plain text files in Neil's config folder.", t: "action", v: "New prompt" }
+    ],
+    "Watchers": [
+      { l: "Default interval", h: "Seconds between runs for a new watcher. Minimum 15.", t: "number", v: 60 },
+      { l: "Desktop notifications", h: "", t: "toggle", v: true },
+      { l: "Notify when a session needs you", h: "", t: "toggle", v: true },
+      { l: "Notify when a pull request check fails", h: "", t: "toggle", v: true },
+      { l: "Quiet hours", h: "Notifications wait until quiet hours end.", t: "text", v: "22:00 to 07:00" },
+      { l: "Stop a command after", h: "Seconds. A watcher command that runs longer is stopped.", t: "number", v: 20 }
+    ],
+    "Appearance": [
+      { l: "Theme", h: "Changes this page too.", t: "seg", o: ["System", "Light", "Dark"], v: "System" },
+      { l: "Text size", h: "", t: "select", o: ["Small", "Medium", "Large"], v: "Medium" },
+      { l: "Activities shown per project on Home", h: "The rest fold behind a link.", t: "number", v: 6 },
+      { l: "Hide projects with no activity for", h: "Days. Hidden projects stay reachable from the palette.", t: "number", v: 30 }
+    ],
+    "Shortcuts": [
+      { l: "Go to anything", h: "", t: "key", v: "Ctrl K" }, { l: "New project", h: "", t: "key", v: "Ctrl N" },
+      { l: "New terminal", h: "", t: "key", v: "Ctrl T" }, { l: "New local Claude session", h: "", t: "key", v: "Ctrl L" },
+      { l: "Open", h: "", t: "key", v: "Enter" }, { l: "Send", h: "", t: "key", v: "Ctrl Enter" },
+      { l: "Paste a saved prompt", h: "", t: "key", v: "Ctrl P" }, { l: "Settings", h: "", t: "key", v: "Ctrl ," }, { l: "Back", h: "", t: "key", v: "Esc" }
+    ],
+    "Advanced": [
+      { l: "Config file", h: "~/.config/neil/neil.toml. Every option on these pages maps to one key in it.", t: "action", v: "Open file" },
+      { l: "Data folder", h: "Projects, activity metadata and terminal logs.", t: "text", v: "~/.local/share/neil" },
+      { l: "Send anonymous crash reports", h: "", t: "toggle", v: false },
+      { l: "Check for updates", h: "", t: "select", o: ["Daily", "Weekly", "Never"], v: "Weekly" },
+      { l: "Reset all settings", h: "Projects and activities are kept.", t: "action", v: "Reset" }
+    ]
+  };
+  var FLOWS = [
+    { n: "Answer a cloud session", h: "A session is waiting. Open it, type a reply and press Send. The message is queued with the Claude CLI.", f: function () { S.screen = "home"; S.sel = "a1"; } },
+    { n: "Start a project from a prompt", h: "Describe the work. Press Plan it, review the steps, then Create.", f: function () { S.screen = "new"; S.planned = false; S.sel = null; } },
+    { n: "Reopen a terminal with history", h: "The preview shows the last lines. Open in Ghostty attaches to the same session. Paste a saved prompt with one click.", f: function () { S.screen = "home"; S.sel = "a5"; } },
+    { n: "Add a watcher", h: "Pick what to check, how often and when to notify. Test it before saving.", f: function () { S.screen = "add"; S.addTo = "p1"; S.addKind = "watch"; S.sel = null; } },
+    { n: "File a discovered session", h: "New cloud sessions from your repositories appear under Unsorted with a suggested project.", f: function () { S.screen = "home"; S.sel = null; } },
+    { n: "Edit settings", h: "Every option has a control. Search filters across all sections.", f: function () { S.screen = "settings"; S.sel = null; } }
+  ];
+  var win = document.getElementById("win"), hint = document.getElementById("hint"), flowsEl = document.getElementById("flows");
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+  function find(id) {
+    for (var i = 0; i < S.projects.length; i++) for (var j = 0; j < S.projects[i].acts.length; j++) if (S.projects[i].acts[j].id === id) return { a: S.projects[i].acts[j], p: S.projects[i] };
+    for (var k = 0; k < S.unsorted.length; k++) if (S.unsorted[k].id === id) return { a: S.unsorted[k], p: null };
+    return null;
+  }
+  function pill(st) { return '<span class="pill ' + st + '">' + PILL[st] + "</span>"; }
+  function actRow(a) {
+    return '<button class="act' + (S.sel === a.id ? " on" : "") + '" data-do="sel" data-id="' + a.id + '"><span class="kind" title="' + KNAME[a.k] + '">' + KIND[a.k] + '</span><span style="min-width:0"><span class="t" style="display:block">' + esc(a.t) + '</span><span class="s" style="display:block">' + esc(a.s) + (a.acct ? " · " + a.acct : "") + "</span></span>" + pill(a.st) + "</button>";
+  }
+  function bar() {
+    return '<div class="bar"><button class="brand" data-do="home">Neil</button><span class="grow"></span>' +
+      '<button class="ghost hide-s" data-do="pal">Go to… <kbd>Ctrl K</kbd></button>' +
+      '<button class="ghost acct" data-do="acct" title="Show activities for one account or all"><span class="dot ' + (S.acct === "all" ? "" : S.acct) + '"></span>' + (S.acct === "all" ? "All accounts" : S.acct === "work" ? "Work" : "Personal") + "</button>" +
+      '<button class="ghost" data-do="settings">Settings</button></div>';
+  }
+  function home() {
+    var h = '<div class="col home"><button class="ask" data-do="new"><span class="grow">What are you working on? Describe it and Claude sets the project up.</span><kbd>Ctrl N</kbd></button>';
+    if (S.unsorted.length) {
+      h += '<div class="unsorted"><div class="sec-label"><span class="eyebrow">Unsorted · found in your repositories</span></div>';
+      S.unsorted.forEach(function (u) {
+        var p = S.projects.filter(function (x) { return x.id === u.to; })[0];
+        h += '<div class="row"><span class="kind" style="width:34px">' + KIND[u.k] + '</span><button class="lnk grow" style="text-align:left;color:var(--fg)" data-do="sel" data-id="' + u.id + '">' + esc(u.t) + ' <span class="fine">' + esc(u.s) + " · " + u.acct + '</span></button><button class="btn" data-do="file" data-id="' + u.id + '">Add to ' + esc(p.name) + '</button><button class="ghost" data-do="dismiss" data-id="' + u.id + '">Ignore</button></div>';
+      });
+      h += "</div>";
+    }
+    S.projects.forEach(function (p) {
+      var acts = p.acts.filter(function (a) { return S.acct === "all" || !a.acct || a.acct === S.acct; });
+      var need = acts.filter(function (a) { return a.st === "need" || a.st === "bad"; }).length;
+      h += '<div class="proj"><div class="proj-h"><h3>' + esc(p.name) + "</h3>" + (need ? '<span class="need">' + need + " need you</span>" : "") + '<span class="when">' + p.when + "</span></div>";
+      acts.forEach(function (a) { h += actRow(a); });
+      h += '<button class="addrow" data-do="add" data-id="' + p.id + '">+ Add activity</button></div>';
+    });
+    return h + "</div>";
+  }
+  function sendBox(ph, label) {
+    return '<div class="d-f"><div class="snips"><span class="fine">Paste a prompt:</span>' + SNIPS.map(function (s) { return '<button class="chip" data-do="snip" data-v="' + esc(s) + '">' + esc(s) + "</button>"; }).join("") + '</div><div class="send"><input type="text" id="send-in" placeholder="' + ph + '" aria-label="Message"><button class="btn primary" data-do="send">' + label + "</button></div></div>";
+  }
+  function detail() {
+    var f = find(S.sel); if (!f) return "";
+    var a = f.a, b = "", foot = "", btns = "";
+    if (a.k === "cloud") {
+      b = (a.log || []).map(function (m) { return '<div class="msg' + (m[0] === "You" ? " you" : "") + '"><b>' + m[0] + "</b>" + esc(m[1]) + "</div>"; }).join("");
+      btns = '<button class="btn" data-do="toast" data-v="Opened the session on claude.ai in your browser">Open in browser</button><button class="btn" data-do="toast" data-v="Checked out the branch and started a local session in tmux">Continue locally</button>';
+      foot = sendBox("Reply to the session…", "Send") + '<p class="fine" style="padding:0 14px 10px">Send queues your message with <code>claude -p … --cloud</code> on the ' + a.acct + " account. Replies show up here on the next check.</p>";
+    } else if (a.k === "term" || a.k === "local" || a.k === "oc") {
+      var txt = a.k === "term" ? "$ k6 run load/checkout.js --vus 50 --duration 2m\n  http_req_duration  p(95)=412ms  p(99)=980ms\n  checks             98.1%\n$ git log --oneline -3\n  9f2c1ab Cache tax lookup per cart\n  41d07e3 Add checkout span attributes\n$ " :
+        a.k === "local" ? "● Reading src/export/csv.rs\n● Replacing Vec<Row> buffer with a streaming writer\n● Running cargo test -p export  (14 passed, 1 running)" : "opencode · build agent\n> 3 exporter tests cover the happy path only.\n> Suggest adding a test for rows larger than the buffer.";
+      b = '<span class="eyebrow">Last lines · read only</span><pre class="peek">' + esc(txt) + "</pre>" + (a.k === "local" ? '<p class="fine">Branch <code>export-streaming</code> was checked out when this session opened.</p>' : "");
+      btns = '<button class="btn primary" data-do="toast" data-v="Ghostty is attached to this session, history included">Open in Ghostty</button>';
+      foot = sendBox(a.k === "term" ? "Type a command to paste…" : "Message to paste into the session…", "Paste");
+    } else if (a.k === "pr") {
+      b = '<div class="checks"><div>' + pill(a.st === "bad" ? "bad" : "ok") + (a.st === "bad" ? "13 of 14 checks pass. Failing: contract-tests" : "All checks pass") + '</div><div><span class="pill idle">Review</span>' + (a.st === "bad" ? "Waiting for 1 reviewer" : "Approved") + '</div><div><span class="pill idle">Changes</span>6 files, +148 −37</div></div>';
+      btns = '<button class="btn primary" data-do="toast" data-v="Opened the pull request on GitHub">Open on GitHub</button>' + (a.st === "bad" ? '<button class="btn" data-do="toast" data-v="Asked the cloud session to look at the failing check">Ask Claude to fix the check</button>' : "");
+    } else if (a.k === "slack") {
+      b = '<div class="msg"><b>Mira</b>p95 on /checkout is at 410 ms since deploy 214.</div><div class="msg"><b>Jonas</b>Tax service looks fine from our side.</div><div class="msg"><b>Mira</b>Any update on the per-item lookups?</div>';
+      btns = '<button class="btn primary" data-do="toast" data-v="Opened the thread in Slack">Open in Slack</button><button class="btn" data-do="toast" data-v="Watcher added: notify on new replies, every 5 min">Watch for replies</button>';
+    } else {
+      b = '<dl class="kv"><dt>Runs</dt><dd><code>logq --since 60s \'route="/checkout" AND status=504\'</code></dd><dt>Every</dt><dd>60 seconds</dd><dt>Notify when</dt><dd>output has at least 1 line</dd><dt>Last runs</dt><dd>0 matches, 0 matches, 2 matches (11:42, notified), 0 matches</dd></dl>';
+      btns = '<button class="btn" data-do="toast" data-v="Ran once: 0 matches, exit 0, 212 ms">Run now</button><button class="btn" data-do="toast" data-v="Watcher paused">Pause</button>';
+    }
+    return '<div class="detail"><div class="d-h"><div class="row"><button class="ghost" data-do="desel">← Back</button><span class="kind" style="width:34px">' + KIND[a.k] + "</span>" + pill(a.st) + '</div><h3>' + esc(a.t) + '</h3><div class="meta"><span>' + KNAME[a.k] + "</span><span>" + esc(a.s) + "</span>" + (a.acct ? "<span>Account: " + a.acct + "</span>" : "") + "<span>" + (f.p ? "Project: " + esc(f.p.name) : "Unsorted") + '</span></div><div class="rowbtns">' + btns + '</div></div><div class="d-b">' + b + "</div>" + foot + "</div>";
+  }
+  function newProject() {
+    var h = '<div class="screen"><div class="narrow" style="display:flex;flex-direction:column;gap:14px"><div class="rowbtns"><button class="ghost" data-do="home">← Back</button><h3>New project</h3></div>' +
+      '<textarea id="np" rows="3" aria-label="What are you working on?">Search results got slow after last week\'s index change. Investigate in acme/shop-api, follow the thread in #search-quality, and give me a terminal in the repo.</textarea>';
+    if (!S.planned) return h + '<div class="rowbtns"><button class="btn primary" data-do="plan">Plan it</button><button class="btn" data-do="empty">Create empty project</button><span class="fine">Nothing is started until you confirm the plan.</span></div></div></div>';
+    var steps = [["", "Create project", "Search slowdown", ""], ["cloud", "Start a cloud session", "acme/shop-api · account Work · prompt: investigate search latency since the index change", ""], ["slack", "Follow a Slack thread", "#search-quality: “results feel slower this week”", ""], ["watch", "Watch the thread", "Notify on new replies, every 5 min", ""], ["term", "Open a terminal", "~/src/shop-api · kept in tmux", ""]];
+    h += '<span class="eyebrow">Claude\'s plan · untick anything you don\'t want</span><div class="plan">' + steps.map(function (s, i) {
+      return '<label><input type="checkbox" checked id="st' + i + '"' + (i === 0 ? " disabled" : "") + '><span class="kind">' + (s[0] ? KIND[s[0]] : "NEW") + "</span><span>" + s[1] + "<small>" + esc(s[2]) + "</small></span></label>";
+    }).join("") + '</div><div class="rowbtns"><button class="btn primary" data-do="create">Create project</button><button class="btn" data-do="replan">Change the prompt</button></div></div></div>';
+    return h;
+  }
+  function addScreen() {
+    var p = S.projects.filter(function (x) { return x.id === S.addTo; })[0] || S.projects[0];
+    var h = '<div class="screen"><div class="narrow" style="display:flex;flex-direction:column;gap:14px"><div class="rowbtns"><button class="ghost" data-do="home">← Back</button><h3>Add to ' + esc(p.name) + "</h3></div>";
+    if (S.addKind !== "watch") {
+      h += '<input type="text" id="paste" placeholder="Paste a pull request, Slack thread or claude.ai session link" aria-label="Paste a link"><p class="fine">Neil recognises the link and adds the right kind of activity.</p><div class="kinds">' +
+        ["cloud", "local", "term", "oc", "pr", "slack", "watch"].map(function (k) { return '<button data-do="addkind" data-v="' + k + '"><span class="kind">' + KIND[k] + "</span>" + KNAME[k] + "</button>"; }).join("") + "</div>";
+    } else {
+      h += '<span class="eyebrow">New watcher</span><div class="form"><span>Check</span><div class="seg" id="wk"><button aria-pressed="true" data-do="seg">A command</button><button aria-pressed="false" data-do="seg">A Slack thread</button><button aria-pressed="false" data-do="seg">A pull request</button></div>' +
+        '<span>Command</span><input type="text" id="wcmd" value="logq --since 60s \'route=&quot;/checkout&quot; AND status=504\'">' +
+        '<span>Every</span><div class="inline"><input type="number" id="wint" value="60" min="15" style="width:80px"> seconds</div>' +
+        '<span>Notify when</span><div class="inline"><select id="wcond"><option>output has at least 1 line</option><option>output contains…</option><option>output changed since last run</option><option>exit code is not 0</option></select></div>' +
+        '<span>Runs as</span><span class="fine">Your user, in the project folder, without a shell. Stopped after 20 seconds.</span></div>' +
+        '<div class="rowbtns"><button class="btn" data-do="toast" data-v="Test run: 0 matches, exit 0, 212 ms. No notification would be sent.">Test run</button><button class="btn primary" data-do="savewatch">Save watcher</button><button class="ghost" data-do="addback">Other kinds</button></div>';
+    }
+    return h + "</div></div>";
+  }
+  function ctl(o, sec, i) {
+    var id = "o-" + sec + "-" + i, d = ' data-sec="' + sec + '" data-i="' + i + '"';
+    if (o.t === "toggle" || o.t === "repo") return (o.t === "repo" ? '<span class="fine">Discover sessions</span>' : "") + '<button class="switch" role="switch" id="' + id + '" aria-checked="' + o.v + '" aria-label="' + esc(o.l) + '" data-do="tog"' + d + "></button>";
+    if (o.t === "select") return '<select id="' + id + '" aria-label="' + esc(o.l) + '" data-ch="opt"' + d + ">" + o.o.map(function (x) { return "<option" + (x === o.v ? " selected" : "") + ">" + x + "</option>"; }).join("") + "</select>";
+    if (o.t === "seg") return '<div class="seg">' + o.o.map(function (x) { return '<button aria-pressed="' + (x === o.v) + '" data-do="theme" data-v="' + x + '">' + x + "</button>"; }).join("") + "</div>";
+    if (o.t === "number") return '<input type="number" id="' + id + '" value="' + o.v + '" style="width:96px" aria-label="' + esc(o.l) + '">';
+    if (o.t === "text") return '<input type="text" id="' + id + '" value="' + esc(o.v) + '" style="width:220px" aria-label="' + esc(o.l) + '">';
+    if (o.t === "key") return "<kbd>" + o.v + '</kbd><button class="ghost" data-do="toast" data-v="Press the new keys for “' + esc(o.l) + '”">Change</button>';
+    if (o.t === "status") return '<span class="pill ok">' + o.v + '</span><button class="ghost" data-do="toast" data-v="Checked ' + esc(o.l) + ': working">Check</button>';
+    if (o.t === "acct") return '<span class="pill ok">' + o.v + '</span><button class="ghost" data-do="toast" data-v="Sign-in opens the Claude CLI in your terminal">Sign in again</button><button class="ghost" data-do="toast" data-v="Edit name and config folder">Edit</button>';
+    if (o.t === "prompt") return '<span class="fine">Attach to</span><select id="' + id + '" aria-label="Attach ' + esc(o.l) + '">' + ["Never", "New Claude sessions", "New terminals", "Everything new"].map(function (x) { return "<option" + (x === o.v ? " selected" : "") + ">" + x + "</option>"; }).join("") + '</select><button class="ghost" data-do="toast" data-v="Edit the prompt text">Edit</button>';
+    return '<button class="btn" data-do="toast" data-v="' + esc(o.v) + '">' + esc(o.v) + "</button>";
+  }
+  function settings() {
+    var q = S.setQ.toLowerCase(), secs = Object.keys(SETTINGS), rows = "";
+    (q ? secs : [S.setSec]).forEach(function (sec) {
+      var r = SETTINGS[sec].map(function (o, i) { return (!q || (o.l + " " + o.h).toLowerCase().indexOf(q) >= 0) ? '<div class="opt"><div><div class="l">' + esc(o.l) + '</div><div class="h">' + esc(o.h) + '</div></div><div class="c">' + ctl(o, sec, i) + "</div></div>" : ""; }).join("");
+      if (r) rows += '<span class="eyebrow" style="margin-top:8px">' + sec + "</span>" + r;
+    });
+    return '<div class="set"><nav aria-label="Settings sections">' + secs.map(function (s) { return '<button data-do="setsec" data-v="' + s + '" aria-current="' + (!q && s === S.setSec) + '">' + s + "</button>"; }).join("") + '</nav><div class="pane"><div class="rowbtns"><button class="ghost" data-do="home">← Back</button><input type="text" id="setq" placeholder="Search all settings" value="' + esc(S.setQ) + '" aria-label="Search settings" style="flex:1;min-width:120px"></div>' + (rows || '<p class="fine">No setting matches.</p>') + '<p class="fine" style="padding-top:10px">Changes save as you make them.</p></div></div>';
+  }
+  function palette() {
+    var items = [["NEW", "New project from a prompt", "new"], ["TRM", "New terminal in Checkout latency", "t:Terminal added to Checkout latency and opened in Ghostty"], ["LOC", "New local Claude session in Checkout latency", "t:Local session started in tmux with the project brief attached"], ["SET", "Settings", "settings"]];
+    S.projects.forEach(function (p) { p.acts.forEach(function (a) { items.push([KIND[a.k], a.t + " · " + p.name, "s:" + a.id]); }); });
+    return '<div class="scrim" data-do="closeov"><div class="pal" role="dialog" aria-label="Go to anything"><input type="text" id="palq" placeholder="Go to a project or activity, or run an action" aria-label="Search"><div class="list" id="pall">' + items.map(function (it) { return '<button data-do="palgo" data-v="' + it[2] + '"><span class="kind">' + it[0] + "</span>" + esc(it[1]) + "</button>"; }).join("") + "</div></div></div>";
+  }
+  function render() {
+    var body;
+    if (S.screen === "settings") body = settings();
+    else if (S.screen === "new") body = newProject();
+    else if (S.screen === "add") body = addScreen();
+    else body = '<div class="body' + (S.sel ? " split" : "") + '">' + home() + (S.sel ? detail() : "") + "</div>";
+    if (S.screen !== "home") body = '<div class="body">' + body + "</div>";
+    win.innerHTML = bar() + body + (S.overlay === "pal" ? palette() : "") + (S.toast ? '<div class="toast" role="status">' + esc(S.toast) + "</div>" : "");
+    flowsEl.innerHTML = '<span class="eyebrow">Flows</span>' + FLOWS.map(function (f, i) { return '<button class="chip" data-flow="' + i + '" aria-pressed="' + (S.flow === i) + '">' + f.n + "</button>"; }).join("");
+    hint.textContent = S.flow === null ? "" : FLOWS[S.flow].h;
+  }
+  var tt;
+  function toast(m) { S.toast = m; clearTimeout(tt); tt = setTimeout(function () { S.toast = ""; var t = win.querySelector(".toast"); if (t) t.remove(); }, 3200); }
+  function setTheme(v) {
+    var r = document.documentElement;
+    if (v === "System") r.removeAttribute("data-theme"); else r.setAttribute("data-theme", v.toLowerCase());
+    SETTINGS.Appearance[0].v = v;
+  }
+  flowsEl.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-flow]"); if (!b) return;
+    S.flow = +b.dataset.flow; S.overlay = null; S.setQ = ""; FLOWS[S.flow].f(); render();
+  });
+  win.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-do]"); if (!b) return;
+    var d = b.dataset.do, v = b.dataset.v, id = b.dataset.id, f;
+    if (d === "closeov") { if (e.target !== b) return; S.overlay = null; }
+    else if (d === "home") { S.screen = "home"; S.setQ = ""; }
+    else if (d === "sel") { S.sel = id; S.screen = "home"; }
+    else if (d === "desel") S.sel = null;
+    else if (d === "pal") S.overlay = "pal";
+    else if (d === "settings") { S.screen = "settings"; S.sel = null; }
+    else if (d === "acct") { S.acct = S.acct === "all" ? "work" : S.acct === "work" ? "personal" : "all"; }
+    else if (d === "new") { S.screen = "new"; S.planned = false; S.sel = null; }
+    else if (d === "plan") { S.planned = true; }
+    else if (d === "replan") { S.planned = false; }
+    else if (d === "empty" || d === "create") {
+      var acts = [];
+      if (d === "create") {
+        var defs = [null, { k: "cloud", t: "Investigate search latency", s: "acme/shop-api · starting…", st: "run", acct: "work", log: [["Claude", "Starting. I will compare query plans before and after the index change."]] }, { k: "slack", t: "#search-quality: results feel slower", s: "followed", st: "idle" }, { k: "watch", t: "New replies in #search-quality", s: "every 5 min", st: "ok" }, { k: "term", t: "Terminal", s: "~/src/shop-api · new", st: "idle" }];
+        defs.forEach(function (x, i) { var c = document.getElementById("st" + i); if (x && c && c.checked) { x.id = "n" + i + Date.now(); acts.push(x); } });
+      }
+      S.projects.unshift({ id: "p" + Date.now(), name: d === "create" ? "Search slowdown" : "Untitled project", when: "Just now", acts: acts });
+      S.screen = "home"; toast(d === "create" ? "Project created. " + acts.length + " activities started." : "Empty project created");
+    }
+    else if (d === "add") { S.screen = "add"; S.addTo = id; S.addKind = null; S.sel = null; }
+    else if (d === "addback") S.addKind = null;
+    else if (d === "addkind") {
+      if (v === "watch") S.addKind = "watch";
+      else { f = S.projects.filter(function (x) { return x.id === S.addTo; })[0]; f.acts.unshift({ id: "x" + Date.now(), k: v, t: "New " + KNAME[v].toLowerCase(), s: "just added", st: v === "pr" || v === "slack" ? "idle" : "run", acct: v === "cloud" || v === "local" ? "work" : undefined, log: [] }); f.when = "Just now"; S.screen = "home"; toast(KNAME[v] + " added" + (v === "term" || v === "local" || v === "oc" ? " and opened in Ghostty" : "")); }
+    }
+    else if (d === "savewatch") { f = S.projects.filter(function (x) { return x.id === S.addTo; })[0]; f.acts.unshift({ id: "w" + Date.now(), k: "watch", t: "Command watcher", s: "every " + (document.getElementById("wint").value || 60) + " s · not run yet", st: "ok" }); S.screen = "home"; toast("Watcher saved. First run in a moment."); }
+    else if (d === "seg") { b.parentNode.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b); }); return; }
+    else if (d === "file") { var u = S.unsorted.filter(function (x) { return x.id === id; })[0]; f = S.projects.filter(function (x) { return x.id === u.to; })[0]; S.unsorted = S.unsorted.filter(function (x) { return x !== u; }); f.acts.unshift(u); f.when = "Just now"; toast("Added to " + f.name + ". Its branch and pull request will follow."); }
+    else if (d === "dismiss") { S.unsorted = S.unsorted.filter(function (x) { return x.id !== id; }); if (S.sel === id) S.sel = null; toast("Ignored. Find it again from the palette."); }
+    else if (d === "snip") { var inp = document.getElementById("send-in"); if (inp) { inp.value = v; inp.focus(); } return; }
+    else if (d === "send") {
+      var si = document.getElementById("send-in"), txt = si && si.value.trim(); if (!txt) { toast("Type a message first"); render(); return; }
+      f = find(S.sel); if (f.a.k === "cloud") { f.a.log.push(["You", txt + " (queued)"]); f.a.st = "run"; toast("Queued to the cloud session"); } else toast("Pasted into the session");
+    }
+    else if (d === "toast") toast(v);
+    else if (d === "tog") { var o = SETTINGS[b.dataset.sec][+b.dataset.i]; o.v = !o.v; }
+    else if (d === "theme") setTheme(v);
+    else if (d === "setsec") { S.setSec = v; S.setQ = ""; }
+    else if (d === "palgo") { S.overlay = null; if (v === "new") { S.screen = "new"; S.planned = false; } else if (v === "settings") S.screen = "settings"; else if (v.indexOf("s:") === 0) { S.sel = v.slice(2); S.screen = "home"; } else toast(v.slice(2)); }
+    render();
+    if (d === "pal") { var pq = document.getElementById("palq"); if (pq) pq.focus(); }
+  });
+  win.addEventListener("input", function (e) {
+    if (e.target.id === "setq") { S.setQ = e.target.value; render(); var q = document.getElementById("setq"); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+    else if (e.target.id === "palq") { var s = e.target.value.toLowerCase(); document.querySelectorAll("#pall button").forEach(function (b) { b.hidden = b.textContent.toLowerCase().indexOf(s) < 0; }); }
+    else if (e.target.id === "paste" && /https?:\/\//.test(e.target.value)) { var v = e.target.value, k = /slack/.test(v) ? "slack" : /claude/.test(v) ? "cloud" : "pr"; toast("Recognised a " + KNAME[k].toLowerCase() + ". Press its button to add it."); render(); }
+  });
+  win.addEventListener("change", function (e) { var t = e.target; if (t.dataset.ch === "opt") SETTINGS[t.dataset.sec][+t.dataset.i].v = t.value; });
+  win.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { if (S.overlay) S.overlay = null; else if (S.sel) S.sel = null; else S.screen = "home"; render(); }
+    else if (e.key === "Enter" && e.target.id === "send-in") { var b = win.querySelector('[data-do="send"]'); if (b) b.click(); }
+  });
+  S.flow = 0; FLOWS[0].f(); render();
+})();
+</script>
