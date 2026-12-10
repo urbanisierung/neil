@@ -172,8 +172,9 @@ opt-level = 3
 # neil-storage at "s": SQLite itself (libsqlite3-sys) stays at 3; the wrapper is not the hot part. -128 KB, budgets hold.
 [profile.release.package.neil-storage]
 opt-level = "s"
+# View-models behind the lenses; the TUI frame path is neil-tui (size gate, S3b).
 [profile.release.package.neil-ui]
-opt-level = 3
+opt-level = "s"
 [profile.release.package.cel-interpreter]
 opt-level = 3
 [profile.release.package.libsqlite3-sys]
