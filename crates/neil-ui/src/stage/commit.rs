@@ -134,9 +134,7 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
             let r = reach::reach(&v, st.attach_unavailable.contains(&v.profile));
             r.attach == reach::Attach::Offered
         }
-        Confirm::Teleport => teleport_why(&v, false).is_none(),
-        Confirm::FromPr => teleport_why(&v, true).is_none(),
-        Confirm::Alongside => alongside_why(&v).is_none(),
+        Confirm::Teleport | Confirm::FromPr | Confirm::Alongside => refusal(c, &v).is_none(),
         Confirm::EndShell(n) => st.shells.get(id, *n).is_some(),
         // Of a lens, not of a session ([`accept`]).
         Confirm::ArchiveRows(_)
@@ -160,16 +158,37 @@ pub(super) fn ask(st: &mut UiState, action: &StageAction, id: &SessionId, ctx: &
         && let Some(p) = st.stage_vm.pane_mut()
     {
         p.input.confirm = Some(c);
-    } else if matches!(c, Confirm::Teleport | Confirm::FromPr)
-        && let Some(why) = (ctx.view)(id).and_then(|v| teleport_why(&v, c == Confirm::FromPr))
-    {
-        st.toast = Some(crate::Toast::warn(why));
-    } else if c == Confirm::Alongside
-        && let Some(why) = (ctx.view)(id).and_then(|v| alongside_why(&v))
-    {
+    } else if let Some(why) = (ctx.view)(id).and_then(|v| refusal(&c, &v)) {
+        // A refusal says why; a key never ends in nothing.
         st.toast = Some(crate::Toast::warn(why));
     }
     true
+}
+
+/// What a by-name key of a session says when no one session is selected.
+pub(super) const NO_SESSION: &str = "Select one session first: this acts on one session";
+
+/// The session a key of an object acts on: the session of the pane, or, in the Sessions
+/// and Queue lenses, the session of the selected row (the object `Enter` would open). `None`
+/// where the pane shows another object, or the selected row is not one session.
+pub(super) fn object_session(st: &UiState) -> Option<SessionId> {
+    match &st.stage_vm.pane()?.object {
+        ObjectRef::Session(id) => Some(id.clone()),
+        ObjectRef::Lens(l) => lens::selected_session(st, *l),
+        _ => None,
+    }
+}
+
+/// The one place where the guards of the confirms that follow a cloud session are read:
+/// why `c` cannot be done on `v` now, in words for a toast; `None` when it can (or `c`
+/// has no such guard). [`offered`] and [`ask`] both read it.
+pub(super) fn refusal(c: &Confirm, v: &neil_board::SessionView) -> Option<&'static str> {
+    match c {
+        Confirm::Teleport => teleport_why(v, false),
+        Confirm::FromPr => teleport_why(v, true),
+        Confirm::Alongside => alongside_why(v),
+        _ => None,
+    }
 }
 
 /// Why a teleport (or a from-PR) of `v` cannot start now; `None` when it can. The same
@@ -194,7 +213,7 @@ fn teleport_why(v: &neil_board::SessionView, pr: bool) -> Option<&'static str> {
 /// Why a local session alongside `v` cannot start now; `None` when it can. Unlike a
 /// teleport it is offered while the cloud session runs (it never touches it); it needs the
 /// session's branch and a checkout.
-pub(super) fn alongside_why(v: &neil_board::SessionView) -> Option<&'static str> {
+fn alongside_why(v: &neil_board::SessionView) -> Option<&'static str> {
     if v.location != neil_core::Location::Cloud
         || !v
             .cloud_session_id
@@ -239,7 +258,13 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     if matches!(c, Some(Confirm::RerunRun(_) | Confirm::DiscardConfig)) {
         return c.map_or_else(Vec::new, |c| super::other_pane::accept(st, c, ctx));
     }
-    let (Some(c), ObjectRef::Session(id)) = (c, object) else {
+    // The confirm of a session key in a lens is about the selected row ([`object_session`]).
+    let id = match object {
+        ObjectRef::Session(id) => Some(id),
+        ObjectRef::Lens(l) => lens::selected_session(st, l),
+        _ => None,
+    };
+    let (Some(c), Some(id)) = (c, id) else {
         return vec![];
     };
     if !offered(st, &c, &id, ctx) {
@@ -491,9 +516,7 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
     if let Some(text) = super::other_pane::confirm_text(st, c) {
         return Some(text);
     }
-    let ObjectRef::Session(id) = &p.object else {
-        return None;
-    };
+    let id = &object_session(st)?;
     let v = (ctx.view)(id);
     let title = (v.as_ref()).map_or_else(String::new, |v| crate::rail::clean_title(&v.title));
     let watched = (v.as_ref()).is_some_and(|v| reach::reach(v, false).watched());

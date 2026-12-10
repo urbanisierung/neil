@@ -985,6 +985,7 @@ impl Wire {
     }
 
     /// Unarchived sessions the last [`Self::views`] hid by profile scope.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub fn scope_hidden(&self) -> usize {
         self.scope_hidden.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -1506,8 +1507,8 @@ mod tests {
     fn scope_filters_every_view_live_and_hides_never_deletes() {
         use neil_core::Light;
         use neil_runner::Redactor;
-        use std::sync::Arc;
         use neil_storage::{PrTrackerRow, SessionRow, SessionStatus};
+        use std::sync::Arc;
         let t = tempfile::tempdir().unwrap();
         let data = t.path().join("data");
         std::fs::create_dir(&data).unwrap();
@@ -1569,8 +1570,8 @@ mod tests {
                 Arc::new(move || o.scope())
             },
         };
-        let shown = |w: &Wire| {
-            let mut v: Vec<_> = w.views().into_iter().filter_map(|v| v.repo).collect();
+        let shown = |w: &super::Wire| {
+            let mut v: Vec<_> = w.views().into_iter().filter_map(|v| v.facts.repo).collect();
             v.sort();
             let mut prs: Vec<_> = crate::hub::prs::load(&ctx)
                 .neil

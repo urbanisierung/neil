@@ -11,7 +11,7 @@ mod diary;
 pub(crate) use diary::ensure_topic;
 pub(crate) mod feed;
 mod ledger;
-mod prs;
+pub(crate) mod prs;
 mod settings;
 pub(crate) mod shell_history;
 pub(crate) mod workflows;

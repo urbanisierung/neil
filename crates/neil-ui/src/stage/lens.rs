@@ -1771,6 +1771,17 @@ fn selected_at(st: &UiState, lens: LensId, rows: &[LensRow]) -> Option<usize> {
         .or_else(|| first(rows).as_ref().and_then(at))
 }
 
+/// The session of the selected row of the Sessions or Queue lens, when the row is one
+/// session: the object a key of a session acts on in a lens ([`super::commit::object_session`]).
+pub(super) fn selected_session(st: &UiState, lens: LensId) -> Option<SessionId> {
+    if !matches!(lens, LensId::Sessions | LensId::Queue) {
+        return None;
+    }
+    let b = built(st, lens);
+    let at = selected_at(st, lens, &b.rows)?;
+    b.rows[at].session().cloned()
+}
+
 /// The selected row of `lens`.
 pub fn selected(st: &UiState, lens: LensId) -> Option<RowId> {
     let b = built(st, lens);
@@ -2532,6 +2543,15 @@ pub(super) fn key(
             && let Some(p) = st.stage_vm.pane_mut()
         {
             p.input.confirm = Some(Confirm::ArchiveRows(ids));
+        }
+    } else if super::commit::confirm_of(action).is_some() {
+        // A key of a session (a confirm of it) acts on the selected row, with its guards;
+        // with no one session selected it says so.
+        match session {
+            Some(id) => {
+                super::commit::ask(st, action, &id, ctx);
+            }
+            None => st.toast = Some(crate::Toast::warn(super::commit::NO_SESSION)),
         }
     } else {
         let done = BULK.iter().find(|b| b.0 == action).map(|b| b.1)?;
@@ -4450,6 +4470,21 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                 })
                 .to_vec(),
         }),
+        // A key of the selected session (work on it here…, alongside…): its words, as on
+        // a pane; the keys are those of the archive confirm.
+        Some(Confirm::Teleport | Confirm::FromPr | Confirm::Alongside) => {
+            super::commit::confirm_text(st, ctx).map(|text| LensConfirm {
+                text,
+                rows: vec![],
+                more: 0,
+                caps: [("ctrl+enter", "confirm"), ("esc", "cancel")]
+                    .map(|(k, label)| {
+                        let c: KeyChord = k.parse().expect("a fixed chord");
+                        LensAction::of("", &[&c], label.into())
+                    })
+                    .to_vec(),
+            })
+        }
         _ => None,
     };
     (lock, confirm)

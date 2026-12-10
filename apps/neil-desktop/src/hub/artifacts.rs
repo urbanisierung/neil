@@ -159,8 +159,8 @@ fn pass(ctx: &HubCtx, scope: Scope<'_>) -> bool {
     }) else {
         return false;
     };
-    let scope = (ctx.scope)();
-    sessions.retain(|s| scope.visible_at(&s.profile, &s.location, s.repo.as_deref()));
+    let vis = (ctx.scope)();
+    sessions.retain(|s| vis.visible_at(&s.profile, &s.location, s.repo.as_deref()));
     sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
     let home = home();
     let mut changed = 0;
