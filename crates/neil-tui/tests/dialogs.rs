@@ -390,3 +390,40 @@ fn the_editor_command_prefers_visual_then_editor() {
     let c = memory::editor_command();
     assert!(!c.trim().is_empty());
 }
+
+/// Gate G4 for this lane: every registry action that opens one of its screens reaches it
+/// through the dispatcher seam (`layers::run_action`), with no `gui` feature involved.
+#[test]
+fn registry_actions_of_this_lane_open_their_screens() {
+    use neil_tui::views::layers::run_action;
+    use neil_ui::keymap::Action as A;
+    let cases: Vec<(A, Option<Kind>)> = vec![
+        (A::OpenMemory, Some(Kind::Memory)),
+        (A::ToggleUpdates, Some(Kind::Updates)),
+        (A::OpenIntegrations(None), None), // no hooks: a toast
+        (A::AddTool, None),
+        (A::OpenOrganize, Some(Kind::Organize)),
+        (A::OpenSlackThread, Some(Kind::Slack)),
+        (A::SendFeedback, Some(Kind::Feedback)),
+        (A::OpenFeedbackDraft("x".into()), Some(Kind::Feedback)),
+        (A::OpenCloudGuide, Some(Kind::CloudGuide)),
+        (A::AttachFiles, Some(Kind::Attach)),
+        (A::AttachClipboard, Some(Kind::Attach)),
+    ];
+    for (a, want) in cases {
+        let mut t = shell(120, 40);
+        let mut fx = neil_tui::rt::Fx::default();
+        run_action(&mut t.core.app, a.clone(), &mut fx);
+        assert_eq!(t.core.app.dialogs.open, want, "{a:?}");
+    }
+    let mut t = shell(120, 40);
+    let mut fx = neil_tui::rt::Fx::default();
+    run_action(&mut t.core.app, A::TogglePerf, &mut fx);
+    assert!(t.core.app.row.perf);
+    run_action(
+        &mut t.core.app,
+        A::Settings(neil_ui::views::settings::Act::Save),
+        &mut fx,
+    );
+    assert!(t.core.app.settings.open);
+}

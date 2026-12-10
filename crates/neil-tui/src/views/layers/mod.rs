@@ -54,6 +54,10 @@ pub enum Msg {
 /// The seam to the action dispatcher (S1, 1.6 replaces the body): run `a` as if its key was
 /// pressed. Never called from a view, only from `update`.
 pub fn run_action(app: &mut App, a: Action, fx: &mut Fx) {
+    // 4.5-4.8: dialogs, the Settings lens and the perf overlay.
+    if crate::views::dialogs::open_action(app, &a, fx) {
+        return;
+    }
     // Actions that only open one of this lane's layers are handled here; the rest wait for
     // the dispatcher.
     let open = match &a {

@@ -178,6 +178,38 @@ pub fn open_cmd(app: &mut App, c: &neil_ui::Cmd) -> bool {
     true
 }
 
+/// The registry actions that open one of this lane's screens (dialogs, the Settings lens,
+/// the perf overlay): the action dispatcher (`layers::run_action`) asks here first. True when
+/// `a` was taken.
+pub fn open_action(app: &mut App, a: &neil_ui::keymap::Action, fx: &mut Fx) -> bool {
+    use neil_ui::keymap::Action as A;
+    let kind = match a {
+        A::OpenMemory => Kind::Memory,
+        A::ToggleUpdates => Kind::Updates,
+        A::OpenIntegrations(_) | A::AddTool => Kind::Integrations,
+        A::OpenOrganize => Kind::Organize,
+        A::OpenSlackThread => Kind::Slack,
+        A::SendFeedback | A::OpenFeedbackDraft(_) => Kind::Feedback,
+        A::OpenCloudGuide => Kind::CloudGuide,
+        A::AttachFiles | A::AttachClipboard => Kind::Attach,
+        A::TogglePerf => {
+            update_row(app, fx);
+            return true;
+        }
+        A::Settings(_) => {
+            crate::views::lens::settings::update(app, crate::views::lens::settings::Msg::Open, fx);
+            return true;
+        }
+        _ => return false,
+    };
+    update(app, Msg::Open(kind), fx);
+    true
+}
+
+fn update_row(app: &mut App, fx: &mut Fx) {
+    super::toasts::update(app, super::toasts::Msg::Perf, fx);
+}
+
 /// One dialog row: a class and a text, cut at the frame's edge.
 pub fn line(class: &str, s: impl Into<String>) -> Node<RootMsg> {
     Node::from(text(s).class(&format!("truncate {class}")))
