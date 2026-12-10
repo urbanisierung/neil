@@ -17,7 +17,7 @@ printf '#!/bin/sh\necho fake-neil\n' > "$w/pkg/$name/neil"
 tar -czf "$w/rel/v$ver/$name.tar.gz" -C "$w/pkg" "$name"
 (cd "$w/rel/v$ver" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
 minisign -G -W -p "$w/test.pub" -s "$w/test.key" >/dev/null
-minisign -S -s "$w/test.key" -m "$w/rel/v$ver/$name.tar.gz" >/dev/null
+minisign -S -s "$w/test.key" -m "$w/rel/v$ver/$name.tar.gz" -x "$w/rel/v$ver/$name.tar.gz.minisig" >/dev/null
 sh "$here/stamp-installers.sh" "$w/stamped" "$w/test.pub"
 inst="$w/stamped/install.sh"
 printf '{\n  "url": "x",\n  "tag_name": "v%s",\n  "name": "neil"\n}\n' "$ver" > "$w/latest.json"
