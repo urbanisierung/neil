@@ -361,6 +361,29 @@ fn chord_key(logical: LogicalKey<'_>, physical: &str, modifier: bool) -> Option<
     }
 }
 
+/// A modifier pressed on its own (`Control`, `Shift`, …; any case). It is never a key: a
+/// held `Ctrl` before `Enter` must not count as a key of its own (it closed the open
+/// confirm before `Ctrl+Enter` came).
+pub fn is_modifier_key(name: &str) -> bool {
+    const MODS: [&str; 14] = [
+        "control",
+        "shift",
+        "alt",
+        "altgraph",
+        "meta",
+        "super",
+        "hyper",
+        "fn",
+        "fnlock",
+        "capslock",
+        "numlock",
+        "scrolllock",
+        "symbol",
+        "symbollock",
+    ];
+    MODS.iter().any(|m| m.eq_ignore_ascii_case(name))
+}
+
 fn typed(logical: LogicalKey<'_>) -> ChordOutcome {
     match logical {
         LogicalKey::Character(s) => ChordOutcome::Text(s.into()),
@@ -405,6 +428,12 @@ pub fn chord_from_event(
     scope: &dyn ChordScope,
 ) -> ChordOutcome {
     use ChordOutcome::{Chord, Nothing, Text};
+    // A modifier alone makes no chord and types nothing.
+    if let LogicalKey::Named(n) = logical
+        && is_modifier_key(n)
+    {
+        return Nothing;
+    }
     let focus = scope.focus();
     let logical = match logical {
         LogicalKey::Named("Space") => LogicalKey::Character(" "),

@@ -144,3 +144,107 @@ async fn clone_of_an_unreachable_repository_leaves_nothing_and_says_why() {
     }
     assert!(!root.path().join("no-such-repo-xyz").exists());
 }
+
+fn git(dir: &Path, args: &[&str]) {
+    let ok = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "git {args:?}");
+}
+
+/// The whole "alongside" path with real git and no `[[repos]]`: the checkout is found by
+/// its `origin` remote in a work folder, the cloud branch is fetched, a worktree on a new
+/// local branch is cut from it, a local session starts there and is linked to the cloud
+/// one. The checkout's own branch and files are untouched; nothing is pushed.
+#[tokio::test]
+async fn alongside_starts_a_linked_local_session_in_a_worktree_of_the_cloud_branch() {
+    let root = tempfile::tempdir().unwrap();
+    let remote = tempfile::tempdir().unwrap();
+    // The "GitHub" side: a bare repository with the cloud session's branch on it.
+    let bare = remote.path().join("api.git");
+    let seed = remote.path().join("seed");
+    std::fs::create_dir_all(&seed).unwrap();
+    git(&seed, &["init", "-q", "-b", "main"]);
+    std::fs::write(seed.join("a.txt"), "main\n").unwrap();
+    git(&seed, &["add", "."]);
+    git(&seed, &["commit", "-qm", "main"]);
+    git(&seed, &["checkout", "-qb", "claude/fix"]);
+    std::fs::write(seed.join("a.txt"), "cloud\n").unwrap();
+    git(&seed, &["commit", "-qam", "cloud work"]);
+    git(
+        remote.path(),
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            seed.to_str().unwrap(),
+            bare.to_str().unwrap(),
+        ],
+    );
+    // The user's checkout: on main, origin is the GitHub URL, rewritten to the bare repo.
+    let api = repo_with_origin(root.path(), "api", "https://github.com/acme/api.git");
+    let url = format!("file://{}", bare.display());
+    git(
+        &api,
+        &[
+            "config",
+            &format!("url.{url}.insteadOf"),
+            "https://github.com/acme/api.git",
+        ],
+    );
+    git(&api, &["fetch", "-q", "origin", "main"]);
+    git(&api, &["checkout", "-q", "-b", "main", "origin/main"]);
+
+    let h = harness(cfg_with(root.path(), ""), vec![]);
+    let id = found_session(&h, root.path(), "acme/api").await;
+    let new = h.o.alongside(&id, "claude/fix").await.unwrap();
+
+    // The new session is local, in a worktree holding the cloud branch's work.
+    let row = h.db.get_session(&new).unwrap();
+    assert_eq!(row.location, Location::Local.to_string());
+    let wt = std::path::PathBuf::from(row.work_dir.clone().expect("work dir"));
+    assert_eq!(
+        std::fs::read_to_string(wt.join("a.txt")).unwrap(),
+        "cloud\n"
+    );
+    assert!(
+        !wt.starts_with(&api),
+        "the worktree is not inside the checkout"
+    );
+    // Linked to the cloud session.
+    let links = h.o.links_all();
+    assert!(
+        links.get(&new).is_some_and(|l| l
+            .iter()
+            .any(|(o, k, _)| o == id.as_str() && k == "alongside")),
+        "{links:?}"
+    );
+    // The checkout is as it was: still on main, its file unchanged.
+    let head = Command::new("git")
+        .arg("-C")
+        .arg(&api)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&head.stdout).trim(), "main");
+    assert_eq!(
+        std::fs::read_to_string(api.join("a.txt")).unwrap(),
+        "main\n"
+    );
+    // A second one is allowed and gets its own worktree.
+    let second = h.o.alongside(&id, "claude/fix").await.unwrap();
+    let wt2 = h.db.get_session(&second).unwrap().work_dir.unwrap();
+    assert_ne!(std::path::PathBuf::from(wt2), wt);
+}

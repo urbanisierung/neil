@@ -7316,6 +7316,15 @@ fn the_acts_of_a_cloud_session_confirm_and_commit_from_the_row_of_a_lens() {
                 "{at}"
             );
             h.by_name(label);
+            // The window sends the held `Ctrl` as a key-down of its own first: it is no
+            // key and leaves the confirm open (the bug: it closed it, and `Ctrl+Enter`
+            // then did nothing).
+            assert!(h.press("control").is_empty(), "{at}");
+            assert_eq!(
+                h.st().stage_vm.pane().unwrap().input.confirm.as_ref(),
+                Some(&confirm),
+                "{at}: a modifier alone keeps the confirm"
+            );
             assert_eq!(
                 format!("{:?}", h.press("ctrl+enter")),
                 format!("{:?}", vec![cmd]),

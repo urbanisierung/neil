@@ -1053,6 +1053,13 @@ impl HoldTimer {
 /// Nothing here blocks, sleeps or reads a wall clock. The queue is `UiState::stage.queue`
 /// as the board read wrote it ([`queue::refresh`]); the reducer never rebuilds it.
 pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<Cmd> {
+    // A modifier alone is no key (`keymap::is_modifier_key`): it never closes a confirm
+    // or counts as the key before the next one.
+    if let Input::Key { chord, .. } = &ev
+        && crate::keymap::is_modifier_key(&chord.key)
+    {
+        return vec![];
+    }
     let in_settings = hub_lens::in_settings(st);
     let mut out = event_inner(st, ev, ctx, now_ms);
     // §8: the pane in focus shows the live terminal; a snapshot scrolled back is over.
