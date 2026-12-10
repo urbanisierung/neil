@@ -96,6 +96,11 @@ unread | unread | Unread | InsideNeil | - |
 collapse | collapse | Collapse | Harmless | - | 
 refresh | refresh / check now | Refresh | Harmless | - | 
 claude_home | open claude.ai | Open | Harmless | - | 
+group_move_to | move to group… | Group | InsideNeil | - | 
+group_new | new group | Group | InsideNeil | - | 
+group_rename | rename group | Group | InsideNeil | - | 
+group_down | move down one place | Group | Harmless | - | 
+group_up | move up one place | Group | Harmless | - | 
 approve_all | approve all… | Approve | OutsideEffect | - | way:ShiftConfirm
 pr_scope | scope | Scope | Harmless | - | 
 period_prev | earlier period | Move | Harmless | - | 
@@ -1617,6 +1622,11 @@ ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
+shift+g [ShiftInside] => group_move_to | Group | InsideNeil | - | once
+ctrl+n [Ctrl] => group_new | Group | InsideNeil | - | once
+f2 [Plain] => group_rename | Group | InsideNeil | - | once
+alt+j [Alt] => group_down | Group | Harmless | - | once
+alt+k [Alt] => group_up | Group | Harmless | - | once
 [ [Plain] => group_prev | Move | Harmless | - | once
 ] [Plain] => group_next | Move | Harmless | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat
@@ -1937,6 +1947,11 @@ ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
 shift+down [ShiftArrow] => extend_down | Extend | Harmless | - | once
 shift+up [ShiftArrow] => extend_up | Extend | Harmless | - | once
 a [Plain] => archive_marked | Archive | InsideNeil | - | once
+shift+g [ShiftInside] => group_move_to | Group | InsideNeil | - | once
+ctrl+n [Ctrl] => group_new | Group | InsideNeil | - | once
+f2 [Plain] => group_rename | Group | InsideNeil | - | once
+alt+j [Alt] => group_down | Group | Harmless | - | once
+alt+k [Alt] => group_up | Group | Harmless | - | once
 [ [Plain] => group_prev | Move | Harmless | - | once
 ] [Plain] => group_next | Move | Harmless | - | once
 j [Plain] => row_down | Next | Harmless | - | repeat

@@ -87,6 +87,9 @@ pub mod old_keys;
 pub mod other_items;
 /// The panes of a workflow run, a config change and a Neil item (PLAN 14.8; §6.1).
 pub mod other_pane;
+/// The own groups of the Sessions lens (B49; §9.3, §12.4): the group picker, the title
+/// field and the order keys.
+pub mod own_groups;
 /// The pane view-model (PLAN phase 7; §4.3, §4.4, §6): head, blocks, cards, the action
 /// row and what the stage body shows ([`pane::screen`]).
 pub mod pane;
@@ -878,6 +881,9 @@ pub struct StageVm {
     pub intro: bool,
     /// The Allow rules lens: suggestions, the rules, the write in flight ([`allow_lens`]).
     pub allow: allow_lens::AllowState,
+    /// The open group picker or title field of an own group ([`own_groups`]). `Some`
+    /// exactly while `layer` is [`Layer::GroupPick`] or [`Layer::GroupName`].
+    pub group: Option<own_groups::Draft>,
 }
 
 impl StageVm {
@@ -1200,11 +1206,17 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
     send_delay::settle(st, ctx);
     // The `.` list opens with no row chosen: a list that closed keeps none.
     let vm = &mut st.stage_vm;
-    if !matches!(vm.layer, Some(Layer::DotList | Layer::Profile))
-        && (vm.dot_row.is_some() || vm.dot_armed)
+    if !matches!(
+        vm.layer,
+        Some(Layer::DotList | Layer::Profile | Layer::GroupPick)
+    ) && (vm.dot_row.is_some() || vm.dot_armed)
     {
         vm.dot_row = None;
         vm.dot_armed = false;
+    }
+    // The draft of an own group is there exactly while its picker or field is open.
+    if !matches!(vm.layer, Some(Layer::GroupPick | Layer::GroupName)) && vm.group.is_some() {
+        vm.group = None;
     }
     // The menu's state is there exactly while its panel is open.
     menu::sync(st, ctx);
@@ -1955,6 +1967,10 @@ fn layer_key(
     // The menu has a field, a list and its own closers (§9.6).
     if layer == Layer::Menu {
         return menu::key(st, action, k, ctx);
+    }
+    // The group picker and the title field of an own group are modal (B49).
+    if matches!(layer, Layer::GroupPick | Layer::GroupName) {
+        return own_groups::layer_key(st, layer, action, k);
     }
     // `/` in a lens: the filter field of the lens reads its keys.
     if layer == Layer::Find && lens::filter_key(st, action, k, ctx) {

@@ -2473,6 +2473,11 @@ pub(super) fn key(
             Some(LensRow::Folded { name, .. }) => fold_group(st, lens, name, false),
             _ => {}
         }
+    } else if lens == LensId::Sessions && super::own_groups::is_key(action) {
+        // §9.3 "Own groups" (B49): the picker, the title field, the order keys.
+        let ids = row.as_ref().map(row_sessions).unwrap_or_default();
+        let marks = marked(st, lens);
+        return Some(super::own_groups::key(st, action, marks, ids));
     } else if lens == LensId::Queue && is(&act::SORT) {
         // `s` (§9.2): rank, age, kind. The selected row stays selected; the window follows it.
         let s = state_mut(st, lens);

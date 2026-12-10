@@ -1,12 +1,13 @@
 //! The Stage layers that have no panel of their own component (B38): help, the profile
-//! list and the dialogs. Mapping only: [`crate::stage::layers::LayerVm`] is made by the
-//! stage module and the keys go through the stage reducer; nothing here handles a key.
+//! list, the dialogs, and the group picker and title field of the Sessions lens (B49).
+//! Mapping only: [`crate::stage::layers::LayerVm`] is made by the stage module and the
+//! keys go through the stage reducer; nothing here handles a key.
 //!
 //! Help reuses the classic overlay ([`super::widgets::HelpOverlay`]); the profile list and
 //! the dialogs reuse the palette frame (`.palette`, as the menu does) and the one text
 //! field component.
 use super::widgets::{HelpOverlay, TextField};
-use crate::stage::layers::{DialogVm, LayerVm, ProfileVm};
+use crate::stage::layers::{DialogVm, GroupNameVm, GroupPickVm, LayerVm, ProfileVm};
 use crate::view::Hint;
 use dioxus::prelude::*;
 
@@ -17,6 +18,8 @@ pub fn StageLayer(vm: LayerVm, onaction: EventHandler<crate::Action>) -> Element
         LayerVm::Help(v) => rsx! { HelpOverlay { v, onaction } },
         LayerVm::Profile(p) => rsx! { ProfileList { p } },
         LayerVm::Dialog(d) => rsx! { StageDialog { d } },
+        LayerVm::GroupPick(g) => rsx! { GroupPick { g } },
+        LayerVm::GroupName(g) => rsx! { GroupName { g } },
     }
 }
 
@@ -54,6 +57,49 @@ fn ProfileList(p: ProfileVm) -> Element {
                     }
                 }
                 {foot(&p.hints)}
+            }
+        }
+    }
+}
+
+/// The group picker of the Sessions lens (B49): the own groups, then "new group…".
+#[component]
+fn GroupPick(g: GroupPickVm) -> Element {
+    let title = g.title.clone();
+    rsx! {
+        div { class: "overlay overlay-top",
+            div { class: "palette layer-panel", role: "dialog", aria_label: "{title}",
+                div { class: "modal-title layer-title", "{title}" }
+                div { class: "palette-list", role: "listbox",
+                    for (i, r) in g.rows.iter().enumerate() {
+                        div {
+                            key: "{i}",
+                            class: if r.chosen { "pal on" } else { "pal" },
+                            role: "option",
+                            aria_selected: r.chosen,
+                            span { class: "pal-label", "{r.label}" }
+                            if r.current { span { class: "tag", "now" } }
+                        }
+                    }
+                }
+                {foot(&g.hints)}
+            }
+        }
+    }
+}
+
+/// The title field of an own group (B49): a new group or a rename.
+#[component]
+fn GroupName(g: GroupNameVm) -> Element {
+    let title = g.title.clone();
+    rsx! {
+        div { class: "overlay overlay-top",
+            div { class: "palette layer-panel", role: "dialog", aria_label: "{title}",
+                div { class: "modal-title layer-title", "{title}" }
+                div { class: "palette-input",
+                    TextField { edit: g.edit.clone(), placeholder: g.placeholder.to_string(), cols: 56 }
+                }
+                {foot(&g.hints)}
             }
         }
     }
@@ -161,6 +207,42 @@ mod tests {
             "filter the queue",
         ] {
             assert!(page.contains(w), "{w:?} not in the list");
+        }
+    }
+
+    /// B49: the group picker draws its rows, the chosen one and the current group; the
+    /// title field its title, the draft and its keys.
+    #[test]
+    fn group_layers_are_drawn() {
+        use crate::stage::layers::GroupRowVm;
+        let row = |label: &str, current, chosen| GroupRowVm {
+            label: label.into(),
+            current,
+            chosen,
+        };
+        let page = html(LayerVm::GroupPick(GroupPickVm {
+            title: "Move 2 sessions to".into(),
+            rows: vec![row("Epic", true, false), row("new group…", false, true)],
+            hints: vec![hint("Enter", "move")],
+        }));
+        for w in [
+            "Move 2 sessions to",
+            "Epic",
+            "new group…",
+            "now",
+            "pal on",
+            "move",
+        ] {
+            assert!(page.contains(w), "{w:?} not in the picker");
+        }
+        let page = html(LayerVm::GroupName(GroupNameVm {
+            title: "Rename group".into(),
+            edit: crate::lineedit::LineEdit::from("Epic"),
+            placeholder: "group name",
+            hints: vec![hint("Enter", "save"), hint("Esc", "cancel")],
+        }));
+        for w in ["Rename group", "Epic", "save", "cancel"] {
+            assert!(page.contains(w), "{w:?} not in the field");
         }
     }
 

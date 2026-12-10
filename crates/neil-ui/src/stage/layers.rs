@@ -1,5 +1,6 @@
 //! What the stage draws for the layers that are no panel of their own module (B38): help
-//! (`?`, `F1`), the profile list (`Shift+P`) and the dialogs (`Ctrl+K` new session…,
+//! (`?`, `F1`), the profile list (`Shift+P`), the group picker and title field of the
+//! Sessions lens (`Shift+G`, `Ctrl+N`, `F2`; B49) and the dialogs (`Ctrl+K` new session…,
 //! resume session…, run workflow…, edit config with Claude…; stage-spec §9.7).
 //!
 //! The reducer already owns their state ([`super::Layer`], the drafts of
@@ -29,6 +30,38 @@ pub enum LayerVm {
     Help(HelpView),
     Profile(ProfileVm),
     Dialog(DialogVm),
+    /// `Shift+G` in the Sessions lens: the group picker (B49).
+    GroupPick(GroupPickVm),
+    /// `Ctrl+N`, `F2`, "new group…": the title field of an own group (B49).
+    GroupName(GroupNameVm),
+}
+
+/// The group picker (§9.3 "Own groups"): the own groups, then "new group…".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupPickVm {
+    /// `move 3 sessions to`.
+    pub title: String,
+    pub rows: Vec<GroupRowVm>,
+    pub hints: Vec<Hint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupRowVm {
+    pub label: String,
+    /// Every session that moves is in this group already.
+    pub current: bool,
+    /// Chosen with `Up` / `Down`: `Enter` acts on it.
+    pub chosen: bool,
+}
+
+/// The title field of an own group: a new group, or a rename.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupNameVm {
+    /// `New group · 3 sessions`, `Rename group`.
+    pub title: String,
+    pub edit: LineEdit,
+    pub placeholder: &'static str,
+    pub hints: Vec<Hint>,
 }
 
 /// The profile list (§9.7): rows, the chosen one, the keys.
@@ -103,6 +136,8 @@ pub fn view(st: &UiState, ctx: &ReduceCtx, height: f32) -> Option<LayerVm> {
         Layer::Help => Some(LayerVm::Help(help(st, ctx, height))),
         Layer::Profile => Some(LayerVm::Profile(profile(st))),
         Layer::Dialog(d) => Some(LayerVm::Dialog(dialog(st, d, ctx))),
+        Layer::GroupPick => Some(LayerVm::GroupPick(group_pick(st))),
+        Layer::GroupName => group_name(st).map(LayerVm::GroupName),
         Layer::Menu | Layer::Find | Layer::DotList => None,
     }
 }
@@ -193,6 +228,56 @@ pub fn profile(st: &UiState) -> ProfileVm {
             hint("Esc", "close"),
         ],
     }
+}
+
+fn sessions_words(n: usize) -> String {
+    match n {
+        1 => "1 session".into(),
+        n => format!("{n} sessions"),
+    }
+}
+
+/// The group picker (`Shift+G`, B49).
+pub fn group_pick(st: &UiState) -> GroupPickVm {
+    use super::own_groups::{self, Draft};
+    let n = match &st.stage_vm.group {
+        Some(Draft::Pick(ids)) => ids.len(),
+        _ => 0,
+    };
+    let rows = (own_groups::rows(st).into_iter().enumerate())
+        .map(|(i, r)| GroupRowVm {
+            label: r.label,
+            current: r.current,
+            chosen: st.stage_vm.dot_row == Some(i),
+        })
+        .collect();
+    GroupPickVm {
+        title: format!("Move {} to", sessions_words(n)),
+        rows,
+        hints: vec![
+            hint("Up Down", "choose"),
+            hint("Enter", "move"),
+            hint("Esc", "close"),
+        ],
+    }
+}
+
+/// The title field of an own group (`Ctrl+N`, `F2`, "new group…"; B49).
+pub fn group_name(st: &UiState) -> Option<GroupNameVm> {
+    use super::own_groups::Draft;
+    let Some(Draft::Name { target, edit }) = &st.stage_vm.group else {
+        return None;
+    };
+    let title = match target {
+        crate::model::GroupTarget::New(ids) => format!("New group · {}", sessions_words(ids.len())),
+        crate::model::GroupTarget::Rename(_) => "Rename group".into(),
+    };
+    Some(GroupNameVm {
+        title,
+        edit: edit.clone(),
+        placeholder: "group name",
+        hints: vec![hint("Enter", "save"), hint("Esc", "cancel")],
+    })
 }
 
 /// The repositories new session… can start in: the choices of the spawn wizard's repo

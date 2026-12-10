@@ -350,6 +350,7 @@ In a lens:
 | `/` · `v` · `s` | filter · layout · sort |
 | `t` · `a` · `u` · `c` · `r` | terminal view · archive… · unread · collapse the group · refresh |
 | `Shift+A` `Shift+M` `Ctrl+Shift+A` · `f` | PR lens: approve…, auto-merge…, approve all… · start a session on it… |
+| `Shift+G` · `Ctrl+N` · `F2` · `Alt+J` `Alt+K` | Sessions lens: move to an own group (or a new one) · new group from the marks · rename the own group · move that group down, up |
 | `Shift+F` | PR lens: scope (mine or all) |
 | `Shift+A` `Shift+X` · `r` | Allow rules lens: allow…, revoke… · read the suggestions again |
 | pointer | click selects · check box marks · `Shift`+click range · double click opens |

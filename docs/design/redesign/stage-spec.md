@@ -905,11 +905,14 @@ selection keeps its screen line when rows above it change.
 | by state | Needs you, then `Review`, `Moving`, `Quiet` | title rows inside each; the seen fold is in Quiet |
 | table | as by repository | one list column over the room of both; a head line with column names: mark · title `× n` · repository · branch · PR and checks in words (`#479 · 1 of 5 failed`) · reason · where · age |
 
-**Own groups.** (Not built; r4, B49: the keys are not bound until they are.)
-`Shift+G` new group or move to group · `F2` rename ·
-`Alt+J` `Alt+K` move the group · `Ctrl+N` new group from the marks · drag
-a group head. A session in an own group is not listed under its
-repository.
+**Own groups.** (Built r5, B49.) `Shift+G` new group or move to group (a
+picker: the own groups in order, then "new group…"; `Up` `Down`, `Enter`,
+`Esc`) · `F2` rename the own group under the selection (a title field:
+`Enter` save, `Esc` cancel; an empty title is refused) · `Alt+J` `Alt+K`
+move that group down / up one place (not past the ends) · `Ctrl+N` new
+group from the marks (with none, from the selected row) · drag a group
+head. What moves is the marked rows, else the selected row; the marks are
+used up. A session in an own group is not listed under its repository.
 
 **Peek.** Blocks top down; the first keeps its room, the terminal lines
 or Activity take what is left. A peek of 880 or wider (a list in one
@@ -1281,7 +1284,7 @@ marked rows (§9.4).
 | `/` · `v` · `s` | filter (the field in the lens head) · layout · sort |
 | `t` (hosted row) · `a` · `u` · `c` · `r` | terminal view · archive… (a title row: all its sessions, the confirm lists them) · unread · collapse the group · refresh / check now |
 | `Shift+A` `Shift+M` `Ctrl+Shift+A` · `f` | PR lens: approve…, auto-merge…, approve all… · start a session on it… (the selected PR opens on the stage with the field, as `f` on its pane; B41) |
-| `Shift+F` | PR lens: scope (r4, B49: the Sessions-lens group keys `Shift+G` `Ctrl+N` `F2` `Alt+J` `Alt+K` are not bound until built) |
+| `Shift+G` `Ctrl+N` `F2` `Alt+J` `Alt+K` · `Shift+F` | Sessions lens: groups, group order (B49) · PR lens: scope |
 | `Shift+A` `Shift+X` · `r` | Allow rules lens: allow… a suggestion, revoke… a rule (each a confirm) · read the suggestions again |
 | pointer | click selects · check box marks · `Shift`+click range · double click opens |
 

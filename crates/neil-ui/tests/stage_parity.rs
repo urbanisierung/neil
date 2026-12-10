@@ -30,8 +30,9 @@ use neil_ui::{
     Cmd, KeyChord, ReduceCtx, UiState,
     registry::{self, SPECS},
     stage::{
-        Click, Input, Layer, ObjectRef, event,
+        Click, Input, Layer, LensId, ObjectRef, event,
         keys::{Scope, StageAction, act},
+        lens::RowId,
         queue::ItemKind,
     },
 };
@@ -93,6 +94,8 @@ enum At {
     Pr,
     /// A lens, opened by its chord.
     Lens(&'static str),
+    /// The Sessions lens, its selected session in the second of three own groups.
+    Grouped,
 }
 
 /// How the route is reached after `At` and the keys before it.
@@ -174,6 +177,12 @@ const ROUTES: &[Route] = &[
     S("toggle_stable_order", Lens("alt+s"), "", K("s")),
     S("toggle_unread", Lens("alt+s"), "/ u n r e a d", K("enter")),
     S("cycle_group_by", Lens("alt+s"), "", K("v")),
+    // B49: the own groups of the Sessions lens (§9.3).
+    S("group_move_to", Lens("alt+s"), "", K("shift+g")),         // the group picker
+    S("group_new", Lens("alt+s"), "space", K("ctrl+n")),         // the title field, the marks
+    S("group_rename", Grouped, "", K("f2")),
+    S("move_up", Grouped, "", K("alt+k")),                         // the group one place up
+    S("move_down", Grouped, "", K("alt+j")),
     S("palette", Home, "", K("ctrl+p")),
     S("explain", Hosted, "", K("w")),
     S("session_info", Hosted, "", K("alt+b")),
@@ -336,26 +345,6 @@ const GAPS: &[(&str, &str)] = &[
     (
         "SearchPrev",
         "A session's terminal history has no search in Stage: `/` finds in a pull request pane and filters a lens only.",
-    ),
-    (
-        "group_new",
-        "The key is in the §12.4 table of the Sessions lens, but the lens reducer reads none of the group keys: the title field and the group picker are not built.",
-    ),
-    (
-        "group_move_to",
-        "The key is in the §12.4 table of the Sessions lens, but the lens reducer reads none of the group keys: the title field and the group picker are not built.",
-    ),
-    (
-        "group_rename",
-        "The key is in the §12.4 table of the Sessions lens, but the lens reducer reads none of the group keys: the title field and the group picker are not built.",
-    ),
-    (
-        "move_up",
-        "The key is in the §12.4 table of the Sessions lens, but the lens reducer reads none of the group keys: the title field and the group picker are not built.",
-    ),
-    (
-        "move_down",
-        "The key is in the §12.4 table of the Sessions lens, but the lens reducer reads none of the group keys: the title field and the group picker are not built.",
     ),
     (
         "assign_topic",
@@ -662,6 +651,22 @@ impl H {
             At::Lens(c) => {
                 h.press(c);
             }
+            At::Grouped => {
+                h.press("alt+s");
+                let sel = match neil_ui::stage::lens::selected(&h.fx.state, LensId::Sessions) {
+                    Some(RowId::Object(ObjectRef::Session(id))) => id,
+                    other => panic!("no session selected: {other:?}"),
+                };
+                let (a, b) = (row(&h, 1500), row(&h, 1600));
+                with_own_groups(
+                    &mut h.fx,
+                    &[
+                        (1, "One", vec![a]),
+                        (2, "Two", vec![sel]),
+                        (3, "Three", vec![b]),
+                    ],
+                );
+            }
         }
         h.cmds.clear();
         h
@@ -964,8 +969,9 @@ fn no_action_is_classic_only_without_a_listed_reason() {
 }
 
 /// The number of listed gaps: 66 at the end of PLAN task 16.1, 59 after improve r3 (B42:
-/// setup, integrations, charts, cloud guide, config file, check config, paths by name).
-const MAX_GAPS: usize = 50;
+/// setup, integrations, charts, cloud guide, config file, check config, paths by name),
+/// 45 after B49 (the own-group keys of the Sessions lens).
+const MAX_GAPS: usize = 45;
 
 /// Plumbing is no command: nothing binds it, it has no config name and the palette does not
 /// offer it.

@@ -635,3 +635,27 @@ pub fn fixture_f() -> Fixture {
 pub fn fixture_f2() -> Fixture {
     build_fixture(F2_HOSTED_OTHERS)
 }
+
+/// The board of `fx` again with these own groups (the person's, by hand), in this order:
+/// (id, title, members in their order). The rail and the queue are unchanged.
+pub fn with_own_groups(fx: &mut Fixture, groups: &[(i64, &str, Vec<neil_core::SessionId>)]) {
+    let user_groups: Vec<neil_board::UserGroup> = (groups.iter())
+        .map(|(id, title, members)| neil_board::UserGroup {
+            id: *id,
+            title: (*title).into(),
+            collapsed: false,
+            auto: false,
+            members: members.clone(),
+        })
+        .collect();
+    let rank = LightRank::default_rank();
+    let board = build(&neil_board::BoardInput {
+        cfg: &cfg(),
+        user_groups: &user_groups,
+        rank: &rank,
+        sessions: &fx.views,
+        now: NOW,
+        filter: BoardFilter::default(),
+    });
+    set_board(&mut fx.state, board);
+}
