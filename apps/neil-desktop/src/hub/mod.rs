@@ -179,7 +179,7 @@ impl Hub {
         kind: neil_ui::views::prs::TaskKind,
         repo: String,
         number: u64,
-    ) -> neil_ui::gui::ActFuture {
+    ) -> neil_ui::handle::ActFuture {
         let ctx = self.ctx.clone();
         // The demo has no `gh`: a fixed sample, so the screenshots show the real flow.
         if ctx.config_home.is_some() {
@@ -213,7 +213,7 @@ impl Hub {
     /// by read-only `gh` shapes (`neil_github::pr_detail`; gh holds the login, Neil reads no
     /// token), cleaned and redacted. Runs on the runtime, never on the UI thread. The demo
     /// has no `gh`: made-up detail, the same on every start.
-    pub fn pr_detail(&self, repo: String, number: u64) -> neil_ui::gui::PrDetailFuture {
+    pub fn pr_detail(&self, repo: String, number: u64) -> neil_ui::handle::PrDetailFuture {
         let ctx = self.ctx.clone();
         if ctx.config_home.is_some() {
             return Box::pin(
@@ -232,7 +232,7 @@ impl Hub {
     /// from the confirm dialog, never from a schedule. Each PR is pinned to the head the
     /// user saw; the runner's compare-and-set writer reads it again and verifies after.
     /// The answer is one toast line per pull request.
-    pub fn pr_write(&self, w: neil_ui::views::prs::PrWrite) -> neil_ui::gui::ActFuture {
+    pub fn pr_write(&self, w: neil_ui::views::prs::PrWrite) -> neil_ui::handle::ActFuture {
         use neil_github::pr_watch::{self, ApproveResult, ApproveTarget};
         use neil_ui::views::prs::PrWrite;
         let ctx = self.ctx.clone();
@@ -313,7 +313,7 @@ impl Hub {
     }
 
     /// The window's hooks onto this hub. Cloud transcripts are read with each login's CLI.
-    pub fn hooks(self) -> neil_ui::gui::HubHooks {
+    pub fn hooks(self) -> neil_ui::handle::HubHooks {
         let lr = crate::cloud_api_source::local_request_hook(&self.ctx.cfg);
         let detail = crate::detail_hook::hook(&self.ctx.cfg);
         self.hooks_with(Some(lr), Some(detail))
@@ -323,9 +323,9 @@ impl Hub {
     /// claude and call no GitHub).
     pub fn hooks_with(
         self,
-        local_request: Option<Arc<neil_ui::gui::LocalRequestFn>>,
-        detail: Option<Arc<neil_ui::gui::ListsFn>>,
-    ) -> neil_ui::gui::HubHooks {
+        local_request: Option<Arc<neil_ui::handle::LocalRequestFn>>,
+        detail: Option<Arc<neil_ui::handle::ListsFn>>,
+    ) -> neil_ui::handle::HubHooks {
         let hub = Arc::new(self);
         let (l, s, k, d, p, rec, art, pw, pd, wf) = (
             hub.clone(),
@@ -339,7 +339,7 @@ impl Hub {
             hub.clone(),
             hub.clone(),
         );
-        neil_ui::gui::HubHooks {
+        neil_ui::handle::HubHooks {
             load: Arc::new(move |v| l.load(v)),
             changed: hub.ctx.changed.clone(),
             last_view: hub.last_view(),

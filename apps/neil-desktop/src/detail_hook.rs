@@ -27,7 +27,7 @@ fn runner_for(cfg: &neil_core::config::Config, profile: &str) -> Arc<Runner<Proc
 }
 
 /// The hook for `cfg`. Runners are made once per profile.
-pub fn hook(cfg: &neil_core::config::Config) -> Arc<neil_ui::gui::ListsFn> {
+pub fn hook(cfg: &neil_core::config::Config) -> Arc<neil_ui::handle::ListsFn> {
     let cfg = cfg.clone();
     let runners: Mutex<HashMap<String, Arc<Runner<ProcessExec>>>> = Mutex::default();
     let bases: Arc<Bases> = Arc::default();

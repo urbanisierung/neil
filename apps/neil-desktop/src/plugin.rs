@@ -347,15 +347,15 @@ pub fn merge_rules(cfg: &mut neil_core::config::Config, root: &std::path::Path) 
 }
 
 /// Palette commands of the loaded plugins and a non-blocking way to run them.
-#[cfg(all(feature = "plugins", feature = "gui"))]
+#[cfg(all(feature = "plugins", feature = "app-handle"))]
 pub fn gui_hooks(
     host: Option<&std::sync::Arc<neil_plugin::host::PluginHost>>,
-) -> neil_ui::gui::PluginHooks {
+) -> neil_ui::handle::PluginHooks {
     let Some(host) = host else {
         return Default::default();
     };
     let h = host.clone();
-    neil_ui::gui::PluginHooks {
+    neil_ui::handle::PluginHooks {
         commands: host
             .commands()
             .into_iter()

@@ -66,6 +66,78 @@ impl StageClass {
     }
 }
 
+/// The stage in a terminal (TUI plan 0.9, E3/E5): the width class and the column measures
+/// in cells, next to the px entry above. Classes: compact under 100 columns, narrow 100 to
+/// 139, mid 140 to 199, wide from 200. Neil needs at least [`MIN_COLS`] x [`MIN_ROWS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fit {
+    pub class: StageClass,
+    /// The Left column in cells; `None`: an overlay (compact).
+    pub left: Option<u16>,
+    /// The Facts column in cells; `None`: an overlay (compact, narrow).
+    pub facts: Option<u16>,
+    /// Most focus panes side by side.
+    pub panes_max: u8,
+    /// Narrower than [`MIN_COLS`]: the frame says so instead of squeezing.
+    pub too_small: bool,
+}
+
+pub const MIN_COLS: u16 = 80;
+pub const MIN_ROWS: u16 = 24;
+pub const NARROW_FROM_COLS: u16 = 100;
+pub const MID_FROM_COLS: u16 = 140;
+pub const WIDE_FROM_COLS: u16 = 200;
+
+/// [`Fit`] for a terminal `cols` wide.
+pub fn fit_cols(cols: u16) -> Fit {
+    let class = match cols {
+        c if c < NARROW_FROM_COLS => StageClass::Compact,
+        c if c < MID_FROM_COLS => StageClass::Narrow,
+        c if c < WIDE_FROM_COLS => StageClass::Mid,
+        _ => StageClass::Wide,
+    };
+    let (left, facts, panes_max) = match class {
+        StageClass::Compact => (None, None, 1),
+        StageClass::Narrow => (Some(26), None, 2),
+        StageClass::Mid => (Some(30), Some(36), 2),
+        StageClass::Wide => (Some(30), Some(44), 3),
+    };
+    Fit {
+        class,
+        left,
+        facts,
+        panes_max,
+        too_small: cols < MIN_COLS,
+    }
+}
+
+#[cfg(test)]
+mod fit_cols_tests {
+    use super::*;
+
+    #[test]
+    fn class_table() {
+        use StageClass::*;
+        for (cols, class, small) in [
+            (79, Compact, true),
+            (80, Compact, false),
+            (99, Compact, false),
+            (100, Narrow, false),
+            (139, Narrow, false),
+            (140, Mid, false),
+            (199, Mid, false),
+            (200, Wide, false),
+        ] {
+            let f = fit_cols(cols);
+            assert_eq!((f.class, f.too_small), (class, small), "{cols} cols");
+        }
+        assert_eq!(fit_cols(80).left, None);
+        assert_eq!(fit_cols(120).facts, None);
+        assert_eq!(fit_cols(160).facts, Some(36));
+        assert_eq!(fit_cols(200).panes_max, 3);
+    }
+}
+
 // Measures in logical px (stage-spec.md §4.2).
 /// The facts column of a pane in Focus (§4.2; the watch pane's side is 270).
 pub const FOCUS_SIDE_PX: u32 = 280;

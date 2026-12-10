@@ -196,6 +196,15 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.neil-core]
 opt-level = 3
+# The TUI frame path (key -> view -> layout -> buffer diff -> bytes): plan E7 budgets.
+[profile.release.package.neil-tui]
+opt-level = 3
+[profile.release.package.cascivo-tui]
+opt-level = 3
+[profile.release.package.ratatui-core]
+opt-level = 3
+[profile.release.package.ratatui-crossterm]
+opt-level = 3
 
 # Dev/test: the rule engine (CEL + regex) is 5-10x slower unoptimised; the prefilter proptest
 # alone went 206 s -> 42 s. Only these hot crates; everything else stays at opt-level 0.
@@ -259,6 +268,7 @@ neil-workflow = { path = "crates/neil-workflow" }
 neil-tools = { path = "crates/neil-tools" }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
 neil-anu = { path = "crates/neil-anu" }
+neil-tui = { path = "crates/neil-tui" }
 neil-tls = { path = "crates/neil-tls" }
 # HTTPS: reqwest takes neil-tls's rustls config (ring, webpki roots); no aws-lc-rs.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider"] }

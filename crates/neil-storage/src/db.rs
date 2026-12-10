@@ -373,10 +373,12 @@ impl Db {
     }
     /// The writer connection (use for anything that writes).
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
+        neil_core::ui_thread::assert_off("storage");
         self.w.lock().unwrap_or_else(|p| p.into_inner())
     }
     /// The read connection; the writer when there is none. Use for pure reads only.
     pub(crate) fn rconn(&self) -> MutexGuard<'_, Connection> {
+        neil_core::ui_thread::assert_off("storage");
         self.r
             .as_ref()
             .unwrap_or(&self.w)

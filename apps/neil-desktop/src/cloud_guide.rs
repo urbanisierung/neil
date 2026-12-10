@@ -10,7 +10,7 @@ use neil_core::config::{Config, ValidateCtx, user_config_path, validate};
 use neil_core::onboard::{cloud_source as cs, write};
 use neil_runner::{ApiPath, Exec, Login, Runner, Shape};
 use neil_ui::cloud_guide::{ConfigFacts, DemoKind, DoctorLine, Sev};
-use neil_ui::gui::CloudGuideHooks;
+use neil_ui::handle::CloudGuideHooks;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

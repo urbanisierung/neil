@@ -1,0 +1,541 @@
+//! Neil's loop (plan 0.3, E1 option C).
+//!
+//! [`Core`] is the pure part: it routes one input or message, keeps one cached view per
+//! state change and renders it into a buffer. The test driver uses it directly.
+//! [`run`] is the real loop around it: it blocks on the wake channel (zero wake-ups while
+//! idle), drains bursts, and draws at most once per [`FRAME_MIN`] inside a synchronized
+//! update. The loop thread is marked: storage asserts it is never called from it (H3).
+
+use crate::rt::hits::{self, HitMap, Mouse, MouseIn};
+use crate::rt::input::Input;
+use crate::rt::wake::Wake;
+use crate::rt::{cursor, suspend};
+use crate::ui::{Dispatch, Focus, Keymap, Node, Theme, dispatch, render};
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::KeyEvent;
+use ratatui::layout::{Position, Rect};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+/// The shortest time between two frames (draw coalescing; ~120 frames/s at most).
+pub const FRAME_MIN: Duration = Duration::from_millis(8);
+
+/// What the app tells the loop after an update.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Fx {
+    pub quit: bool,
+    /// Move keyboard focus to this node id.
+    pub focus: Option<String>,
+    /// Ask for pointer motion (hover) reports, or stop.
+    pub motion: Option<bool>,
+}
+
+/// A screen program driven by [`Core`]: Elm-style, but input routing is Neil's.
+pub trait Program {
+    type Msg: Clone + 'static;
+    fn update(&mut self, msg: Self::Msg, fx: &mut Fx);
+    /// The view of the current state. Built once per state change (cached by the loop);
+    /// must not copy collections (H4) and must not do I/O (H3).
+    fn view(&self) -> Node<Self::Msg>;
+    /// A key that no focused widget took (after the focus ring's Tab handling).
+    fn key(&self, _key: &KeyEvent, _kitty: bool) -> Option<Self::Msg> {
+        None
+    }
+    fn mouse(&self, _ev: &MouseIn) -> Option<Self::Msg> {
+        None
+    }
+    fn paste(&self, _text: String) -> Option<Self::Msg> {
+        None
+    }
+    fn focus(&self, _gained: bool) -> Option<Self::Msg> {
+        None
+    }
+    fn resize(&self, _cols: u16, _rows: u16) -> Option<Self::Msg> {
+        None
+    }
+}
+
+/// Counters for tests, the probe and the perf overlay.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stats {
+    pub views: u64,
+    pub draws: u64,
+    pub msgs: u64,
+    /// Returns from a blocking wait on the wake channel.
+    pub wakeups: u64,
+}
+
+/// The loop's state around a [`Program`].
+pub struct Core<P: Program> {
+    pub app: P,
+    pub theme: Theme,
+    pub focus: Focus,
+    pub kitty: bool,
+    pub quit: bool,
+    pub stats: Stats,
+    ring: Vec<(String, Rect)>,
+    view: Option<Node<P::Msg>>,
+    keymap: Keymap<P::Msg>,
+    hits: HitMap,
+    mouse: Mouse,
+    cursor: Option<cursor::Cursor>,
+    dirty: bool,
+    /// Probe self-test only: sleep this long in every view build.
+    inject: Option<Duration>,
+    /// Key -> flushed frame times, recorded when asked for (`record_latency`).
+    pub latency: Option<Vec<Duration>>,
+    key_at: Option<Instant>,
+    /// A size the screen has not taken yet.
+    resized: Option<(u16, u16)>,
+}
+
+impl<P: Program> Core<P> {
+    pub fn new(app: P, theme: Theme) -> Self {
+        let inject = std::env::var("NEIL_TUI_INJECT_VIEW_SLEEP_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&ms| ms > 0)
+            .map(Duration::from_millis);
+        Self {
+            app,
+            theme,
+            focus: Focus::default(),
+            kitty: false,
+            quit: false,
+            stats: Stats::default(),
+            ring: Vec::new(),
+            view: None,
+            keymap: Keymap::new(),
+            hits: HitMap::default(),
+            mouse: Mouse::default(),
+            cursor: None,
+            dirty: true,
+            inject,
+            latency: None,
+            key_at: None,
+            resized: None,
+        }
+    }
+
+    /// Whether the screen changed since the last draw.
+    pub fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// The hit map of the last frame.
+    pub fn hits(&self) -> &HitMap {
+        &self.hits
+    }
+
+    /// The cursor the last frame asked for.
+    pub fn cursor(&self) -> Option<cursor::Cursor> {
+        self.cursor
+    }
+
+    /// Applies one message; the cached view is dropped (the state changed).
+    pub fn msg(&mut self, m: P::Msg) {
+        let mut fx = Fx::default();
+        self.app.update(m, &mut fx);
+        self.stats.msgs += 1;
+        self.apply(fx);
+        self.view = None;
+        self.dirty = true;
+    }
+
+    fn apply(&mut self, fx: Fx) {
+        if fx.quit {
+            self.quit = true;
+        }
+        if let Some(id) = fx.focus {
+            self.focus.set(&id);
+        }
+        if let Some(m) = fx.motion {
+            self.mouse.motion = m;
+        }
+    }
+
+    fn view(&mut self) -> &Node<P::Msg> {
+        if self.view.is_none() {
+            self.stats.views += 1;
+            if let Some(d) = self.inject {
+                std::thread::sleep(d);
+            }
+            self.view = Some(self.app.view());
+        }
+        self.view.as_ref().expect("just built")
+    }
+
+    /// The focus ring: every id of the last frame, or only the modal's while one is open.
+    fn ring_ids(&mut self) -> Vec<String> {
+        let ring = std::mem::take(&mut self.ring);
+        let view = self.view();
+        let ids = match view.active_modal() {
+            Some(m) => ring
+                .iter()
+                .filter(|(id, _)| m.find(id).is_some())
+                .map(|(id, _)| id.clone())
+                .collect(),
+            None => ring.iter().map(|(id, _)| id.clone()).collect(),
+        };
+        self.ring = ring;
+        ids
+    }
+
+    /// Routes one input.
+    pub fn input(&mut self, input: Input, now: Instant) {
+        match input {
+            Input::Key(k) => self.key(&k),
+            Input::Mouse(m) => {
+                let Some(ev) = self.mouse.feed(m, &self.hits, now) else {
+                    return;
+                };
+                if matches!(ev.act, hits::MouseAct::Click { .. } | hits::MouseAct::Right) {
+                    self.click_focus(ev.x, ev.y);
+                }
+                if let Some(m) = self.app.mouse(&ev) {
+                    self.msg(m);
+                }
+            }
+            Input::Paste(s) => {
+                if let Some(m) = self.app.paste(s) {
+                    self.msg(m);
+                }
+            }
+            Input::Focus(g) => {
+                if let Some(m) = self.app.focus(g) {
+                    self.msg(m);
+                }
+            }
+            Input::Resize(w, h) => {
+                self.dirty = true;
+                self.resized = Some((w, h));
+                if let Some(m) = self.app.resize(w, h) {
+                    self.msg(m);
+                }
+            }
+        }
+    }
+
+    fn key(&mut self, k: &KeyEvent) {
+        let focused = self.focus.current().map(str::to_owned);
+        self.view();
+        let view = self.view.as_ref().expect("built above");
+        let node = focused.as_deref().and_then(|id| view.find(id));
+        let d = dispatch(k, view.active_modal(), node, &self.keymap);
+        match d {
+            Dispatch::Msg(m) => self.msg(m),
+            Dispatch::FocusNext => {
+                let ids = self.ring_ids();
+                self.focus.next(&ids);
+                self.dirty = true;
+            }
+            Dispatch::FocusPrev => {
+                let ids = self.ring_ids();
+                self.focus.prev(&ids);
+                self.dirty = true;
+            }
+            Dispatch::Unhandled => {
+                if let Some(m) = self.app.key(k, self.kitty) {
+                    self.msg(m);
+                }
+            }
+        }
+    }
+
+    /// Click-to-focus: the innermost node with an id under the pointer, unless a higher
+    /// layer covers the point and the node is not inside the open modal.
+    fn click_focus(&mut self, x: u16, y: u16) {
+        let p = Position::new(x, y);
+        let Some(id) = self
+            .ring
+            .iter()
+            .filter(|(_, r)| r.contains(p))
+            .min_by_key(|(_, r)| r.area())
+            .map(|(id, _)| id.clone())
+        else {
+            return;
+        };
+        let covered = self.hits.layer_at(x, y) > 0;
+        let view = self.view();
+        let in_modal = view.active_modal().is_some_and(|m| m.find(&id).is_some());
+        if (!covered && view.active_modal().is_none()) || in_modal {
+            if self.focus.current() != Some(id.as_str()) {
+                self.dirty = true;
+            }
+            self.focus.set(&id);
+        }
+    }
+
+    /// Renders the cached view into `buf` (which covers the whole frame).
+    pub fn draw(&mut self, buf: &mut Buffer) {
+        let area = buf.area;
+        hits::begin_frame();
+        cursor::begin_frame();
+        let theme = self.theme.clone();
+        let focused = self.focus.current().map(str::to_owned);
+        let view = self.view();
+        let out = match render(view, area, buf, &theme, focused.as_deref()) {
+            Ok(out) => out,
+            Err(e) => {
+                // A bad class is a bug in a view; show it rather than die.
+                buf.set_string(
+                    area.x,
+                    area.y,
+                    format!("view error: {e}"),
+                    ratatui::style::Style::new(),
+                );
+                Default::default()
+            }
+        };
+        self.ring = out.focus;
+        let ids = self.ring_ids();
+        self.focus.sync(&ids);
+        self.hits = hits::end_frame();
+        self.cursor = cursor::take();
+        self.stats.draws += 1;
+        self.dirty = false;
+    }
+}
+
+/// The output side of [`run`]: a ratatui terminal plus what the loop needs around a frame.
+pub trait Screen {
+    /// Draws one frame from `core`.
+    fn frame<P: Program>(&mut self, core: &mut Core<P>) -> std::io::Result<()>;
+}
+
+impl<B: ratatui::backend::Backend> Screen for ratatui::Terminal<B> {
+    fn frame<P: Program>(&mut self, core: &mut Core<P>) -> std::io::Result<()> {
+        // The size comes from resize events: a fixed viewport never asks the terminal
+        // (crossterm opens /dev/tty for every size query).
+        if let Some((w, h)) = core.resized.take() {
+            self.resize(Rect::new(0, 0, w, h))
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+        }
+        let mut want = None;
+        self.draw(|f| {
+            core.draw(f.buffer_mut());
+            want = core.cursor();
+            if let Some(c) = want {
+                f.set_cursor_position(c.at);
+            }
+        })
+        .map_err(|e| std::io::Error::other(e.to_string()))?;
+        Ok(())
+    }
+}
+
+/// Synchronized output (DEC 2026) around each frame on a real terminal: no tearing.
+pub struct Synced<W: std::io::Write>(pub ratatui::Terminal<ratatui::backend::CrosstermBackend<W>>);
+
+impl<W: std::io::Write> Screen for Synced<W> {
+    fn frame<P: Program>(&mut self, core: &mut Core<P>) -> std::io::Result<()> {
+        use ratatui::crossterm::{
+            queue,
+            terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate},
+        };
+        queue!(self.0.backend_mut(), BeginSynchronizedUpdate)?;
+        self.0.frame(core)?;
+        if let Some(c) = core.cursor() {
+            queue!(self.0.backend_mut(), cursor::style(c.shape))?;
+        }
+        queue!(self.0.backend_mut(), EndSynchronizedUpdate)?;
+        std::io::Write::flush(self.0.backend_mut())
+    }
+}
+
+/// Runs the loop until the app quits or a [`Wake::Quit`] arrives. Blocks on `rx` while
+/// nothing is dirty; drains whatever arrived in one go; draws at most once per
+/// [`FRAME_MIN`]. Returns the final stats.
+pub fn run<P: Program, S: Screen>(
+    core: &mut Core<P>,
+    screen: &mut S,
+    rx: &Receiver<Wake<P::Msg>>,
+) -> std::io::Result<Stats> {
+    neil_core::ui_thread::mark(true);
+    let r = run_marked(core, screen, rx);
+    neil_core::ui_thread::mark(false);
+    r
+}
+
+fn run_marked<P: Program, S: Screen>(
+    core: &mut Core<P>,
+    screen: &mut S,
+    rx: &Receiver<Wake<P::Msg>>,
+) -> std::io::Result<Stats> {
+    let mut last_draw: Option<Instant> = None;
+    loop {
+        if core.dirty() {
+            let due = last_draw.map_or(Duration::ZERO, |t| FRAME_MIN.saturating_sub(t.elapsed()));
+            if due.is_zero() {
+                screen.frame(core)?;
+                let now = Instant::now();
+                last_draw = Some(now);
+                if let (Some(t), Some(v)) = (core.key_at.take(), core.latency.as_mut()) {
+                    v.push(now - t);
+                }
+                continue;
+            }
+            match rx.recv_timeout(due) {
+                Ok(w) => {
+                    core.stats.wakeups += 1;
+                    if handle(core, w) {
+                        break;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match rx.recv() {
+                Ok(w) => {
+                    core.stats.wakeups += 1;
+                    if handle(core, w) {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        // A burst: everything already queued is applied before the next frame.
+        while let Ok(w) = rx.try_recv() {
+            if handle(core, w) {
+                return Ok(core.stats);
+            }
+        }
+        if core.quit {
+            break;
+        }
+    }
+    Ok(core.stats)
+}
+
+/// Applies one wake; true to stop.
+fn handle<P: Program>(core: &mut Core<P>, w: Wake<P::Msg>) -> bool {
+    match w {
+        Wake::Quit => return true,
+        Wake::Msg(m) => core.msg(m),
+        Wake::Input(i) => {
+            let now = Instant::now();
+            if core.latency.is_some() && core.key_at.is_none() && matches!(i, Input::Key(_)) {
+                core.key_at = Some(now);
+            }
+            core.input(i, now)
+        }
+    }
+    core.quit
+}
+
+/// Panic text as it may be shown: secrets masked by the shared redactor.
+pub fn panic_text(info: &str) -> String {
+    neil_runner::Redactor::default().redact(info)
+}
+
+/// Installs a panic hook that restores the terminal first, then prints the panic through
+/// the redactor (never raw to a terminal that is still in raw mode or the alt screen).
+pub fn install_panic_hook(modes: suspend::Modes) {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        suspend::leave(&mut std::io::stdout(), modes);
+        eprintln!("{}", panic_text(&info.to_string()));
+        let _ = &prev;
+    }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rt::wake;
+    use crate::ui::{Text, col, text};
+    use ratatui::backend::TestBackend;
+
+    #[derive(Default)]
+    struct Count {
+        n: u32,
+    }
+    impl Program for Count {
+        type Msg = u32;
+        fn update(&mut self, m: u32, fx: &mut Fx) {
+            if m == 0 {
+                fx.quit = true;
+            }
+            self.n += m;
+        }
+        fn view(&self) -> Node<u32> {
+            col("", [Node::from(text(format!("n={}", self.n)) as Text)])
+        }
+    }
+
+    #[test]
+    fn one_view_per_message() {
+        let mut c = Core::new(Count::default(), Theme::default());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 3));
+        c.draw(&mut buf);
+        c.draw(&mut buf);
+        assert_eq!(c.stats.views, 1);
+        for _ in 0..5 {
+            c.msg(1);
+            c.draw(&mut buf);
+        }
+        assert_eq!(c.stats.views, 6);
+    }
+
+    #[test]
+    fn a_burst_is_one_draw_and_idle_never_wakes() {
+        let (w, rx) = wake::channel::<u32>();
+        for _ in 0..100 {
+            w.send(1);
+        }
+        let t = std::thread::spawn(move || {
+            let mut c = Core::new(Count::default(), Theme::default());
+            let mut term = ratatui::Terminal::new(TestBackend::new(20, 3)).unwrap();
+            let s = run(&mut c, &mut term, &rx).unwrap();
+            (s, c.app.n)
+        });
+        // Let the loop take the burst, draw, then sit idle for 2 s.
+        std::thread::sleep(Duration::from_millis(2_100));
+        w.quit();
+        let (s, n) = t.join().unwrap();
+        assert_eq!(n, 100);
+        // first frame + one frame for the whole burst (it may land before the first frame)
+        assert!(s.draws <= 2, "{s:?}");
+        // the burst: one wake (the rest drained); then the quit. Nothing while idle.
+        assert!(s.wakeups <= 2, "{s:?}");
+    }
+
+    #[test]
+    fn the_loop_thread_refuses_storage() {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let (w, rx) = wake::channel::<u32>();
+        struct Io;
+        impl Program for Io {
+            type Msg = u32;
+            fn update(&mut self, _: u32, _: &mut Fx) {
+                neil_core::ui_thread::assert_off("storage");
+            }
+            fn view(&self) -> Node<u32> {
+                col("", [])
+            }
+        }
+        w.send(1);
+        let r = std::thread::spawn(move || {
+            let mut c = Core::new(Io, Theme::default());
+            let mut term = ratatui::Terminal::new(TestBackend::new(4, 1)).unwrap();
+            run(&mut c, &mut term, &rx)
+        })
+        .join();
+        assert!(
+            r.is_err(),
+            "storage on the loop thread must panic in debug builds"
+        );
+    }
+
+    #[test]
+    fn panic_text_is_redacted() {
+        let tok = format!("ghp_{}", "a1B2".repeat(9));
+        let t = panic_text(&format!("panicked at src/x.rs:1: bad header {tok}"));
+        assert!(!t.contains(&tok), "{t}");
+        assert!(t.contains("panicked at"));
+    }
+}

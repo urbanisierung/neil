@@ -28,6 +28,12 @@ pub struct Cli {
     /// Same as NEIL_FOREGROUND=1. Without it, `neil` starts the GUI in the background.
     #[arg(long, short = 'f')]
     pub foreground: bool,
+    /// Open the desktop window instead of the terminal UI (builds with the `gui` feature).
+    #[arg(long, conflicts_with = "headless")]
+    pub gui: bool,
+    /// Run every service without a UI, also in a terminal (Ctrl-C stops).
+    #[arg(long)]
+    pub headless: bool,
     /// Set on the background copy started by `neil` (internal).
     #[arg(long = "detached-child", hide = true)]
     pub detached_child: bool,
@@ -75,8 +81,8 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Open the GUI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
-    #[cfg(feature = "gui")]
+    /// Open the UI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
+    #[cfg(feature = "app-handle")]
     Demo,
     /// Print one line per key press and release from a bare window, to see what this keyboard,
     /// layout and window system deliver (no UI; Esc twice or close the window to quit)

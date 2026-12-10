@@ -34,6 +34,40 @@ first-frame budgets are the agreed 1000 ms / 2000 ms. `perf-probe.sh` prints eac
 with its budget and ratio. The criterion diff on each PR (`critcmp`, >10 %) reports the
 small ones.
 
+## Terminal UI budgets (TUI plan 0.12 / 0.13)
+
+The TUI (`crates/neil-tui`, [plan](design/tui/03-plan.md), budgets from
+[E7](design/tui/02-evaluation.md#e7-budgets-and-gates)) is gated by `perf.yml` job
+`tui-probe` (`scripts/tui_probe.py`: `neil demo` in a PTY) and the criterion bench
+`crates/neil-tui/benches/frame.rs` (`bench.yml`, `BUDGETS_MS`).
+
+| What | Budget | Measured (4-core container, release) | Gate |
+|---|---|---|---|
+| Key -> flushed frame bytes inside neil, 200x60, p99 | 1.5 ms | 0.9-1.5 ms (p50 0.51-0.58) | probe (`NEIL_TUI_STATS`) |
+| Same, 80x24, p99 | 1.5 ms | 0.78 ms (p50 0.24) | probe |
+| Key -> first byte through the PTY, p99 | 4 ms | 1.6-2.2 ms; the probe alone (trivial echo program) 1.8 ms | probe |
+| First frame, `neil demo` | 150 ms | 52-60 ms | probe |
+| First frame, `neil demo` with 2000 sessions (seeding included) | 1100 ms | 520-750 ms | probe |
+| Idle CPU / context switches per s | 0.75 % / 14 | 0.00 % / 2.0-2.3 (the input reader's 500 ms poll; the loop thread: 0) | probe |
+| RSS | 120 MB | 23 MB; 31 MB with 2000 sessions | probe |
+| Bytes per frame, one-row move | 8 KiB | 460 B at 200x60, 302 B at 80x24 | probe |
+| Release binary, `tui,web,keychain,plugins,os-notify` | 20,971,520 B | 20,402,312 B | `size-gate.sh` |
+| `tui/key_to_buffer_10k` / `_100k` (criterion median) | 1.0 / 1.5 ms | 0.28 / 0.28 ms | bench |
+| `tui/key_to_bytes_10k` | 1.5 ms | 0.44 ms | bench |
+| `tui/view_build` (2000 sessions) | 0.2 ms | 0.8 us | bench |
+
+Notes:
+
+- Key latency is measured inside the binary (from the key's arrival on the loop thread to
+  the flushed frame) because the PTY path cannot resolve 1.5 ms: the probe with a program
+  that echoes at once already shows 1.8 ms p99. The PTY round trip keeps its own budget.
+- 100k rows cost what 10k rows cost (O(viewport)); a unit test holds that within 1.5x.
+- The probe's self-tests: a 5 ms sleep in every view build fails it
+  (`NEIL_TUI_INJECT_VIEW_SLEEP_MS`), and the size gate fails on a padded binary.
+- These budgets are the E7 values. Task 0.13 re-bases each to the CI runner's measurement
+  x 1.5 where that is lower, once, and they are never raised. The GUI's desktop probe and
+  its 48,758,784 B gate stay until the cutover (phase 5).
+
 ## Rules
 
 - **Zero work when idle.** No fixed-period timers. Wait on an event (bus, PTY output,

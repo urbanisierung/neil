@@ -42,6 +42,35 @@ jobs:
             cargo bench -p "$p" --bench budgets | tee -a "$GITHUB_STEP_SUMMARY"
           done
 
+      # neil-tui: criterion bench `frame` (crates/neil-tui/benches/frame.rs, harness = false).
+      # Criterion does not fail on its own, so the budgets are checked here against the
+      # median of each bench's estimates.json. Placeholders (E7 starting values); task 0.13
+      # replaces them with the CI runner's measurement x 1.5, never raised.
+      - name: neil-tui frame budgets
+        env:
+          BUDGETS_MS: "tui/key_to_buffer_10k=1.0 tui/key_to_buffer_100k=1.5 tui/key_to_bytes_10k=1.5 tui/view_build=0.2"
+        run: |
+          cargo bench -p neil-tui --bench frame | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import json, os, sys
+          bad = 0
+          for item in os.environ["BUDGETS_MS"].split():
+              bid, budget = item.split("=")
+              # Criterion writes target/criterion/<group>/<function>/new/estimates.json.
+              path = os.path.join("target", "criterion", *bid.split("/"), "new", "estimates.json")
+              try:
+                  with open(path) as f:
+                      ms = json.load(f)["median"]["point_estimate"] / 1e6
+              except OSError:
+                  print(f"FAIL {bid}: no result at {path} (bench missing or renamed)")
+                  bad += 1
+                  continue
+              ok = ms <= float(budget)
+              print(f"{'ok  ' if ok else 'FAIL'} {bid}: median {ms:.4f} ms (budget {budget} ms)")
+              bad += not ok
+          sys.exit(1 if bad else 0)
+          PY
+
   # Binary size: headless release build of base and head on the same runner. Fails when the
   # head binary is more than SIZE_MAX_PCT bigger than the base. Size is deterministic for a
   # given toolchain, so a small limit does not flake; a new dependency that costs more has to

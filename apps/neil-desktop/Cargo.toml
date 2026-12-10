@@ -31,6 +31,8 @@ neil-workflow.workspace = true
 toml.workspace = true
 neil-tools.workspace = true
 neil-anu.workspace = true
+# The terminal UI (feature `tui`).
+neil-tui = { workspace = true, optional = true }
 zeroize.workspace = true
 # No-echo prompt for `neil connect` tokens on a terminal.
 rpassword = "7"
@@ -55,13 +57,17 @@ keyring = { workspace = true, optional = true }
 winit = { version = "=0.31.0-beta.4", optional = true }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["process", "stdio"] }
 
 [features]
-default = ["web", "os-notify", "plugins"]
+default = ["tui", "web", "os-notify", "plugins"]
 os-notify = ["neil-bridge/os-notify"]
 web = ["dep:axum"]
-gui = ["neil-ui/gui", "dep:winit"]
+gui = ["neil-ui/gui", "dep:winit", "app-handle"]
+## The terminal UI: `neil` in a terminal runs it in the foreground (docs/design/tui/03-plan.md).
+tui = ["dep:neil-tui", "app-handle"]
+## Internal: the code that builds `neil_ui::handle::AppHandle` (any front end).
+app-handle = []
 ghostty = ["neil-vt/ghostty"]
 keychain = ["neil-runner/keychain", "dep:keyring"]
 ## WebAssembly plugins (wasmtime). Off: `neil plugin` still manages the registry, nothing runs.
@@ -69,7 +75,7 @@ plugins = ["neil-plugin/runtime"]
 ## Also compile `.wasm` at run time (cranelift, several MB). Off by default (decision D4):
 ## `neil plugin install` then needs a precompiled component from `neil-plugin-compile`.
 plugin-compile = ["plugins", "neil-plugin/compile"]
-full = ["web", "os-notify", "gui", "ghostty", "keychain", "plugins"]
+full = ["web", "os-notify", "gui", "tui", "ghostty", "keychain", "plugins"]
 
 [dev-dependencies]
 neil-anu.workspace = true

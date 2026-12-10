@@ -607,7 +607,7 @@ impl LocalRequests {
 /// reading with that login's own CLI (Neil reads no token). A profile with no login of its
 /// own uses none: no request is shown.
 #[cfg(feature = "gui")]
-pub fn local_request_hook(cfg: &neil_core::config::Config) -> Arc<neil_ui::gui::LocalRequestFn> {
+pub fn local_request_hook(cfg: &neil_core::config::Config) -> Arc<neil_ui::handle::LocalRequestFn> {
     let readers: Vec<(Vec<String>, LocalRequests)> = crate::source::cloud_api_logins(cfg)
         .into_iter()
         .map(|l| {

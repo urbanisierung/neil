@@ -136,11 +136,11 @@ pub async fn draft(
 
 /// The window's side of the feedback dialog. Every hook blocks; the window calls them on a
 /// blocking thread.
-pub fn gui_hooks(w: &std::sync::Arc<crate::wire::Wire>) -> neil_ui::gui::FeedbackHooks {
+pub fn gui_hooks(w: &std::sync::Arc<crate::wire::Wire>) -> neil_ui::handle::FeedbackHooks {
     let rt = tokio::runtime::Handle::current();
     let (a, b, c) = (w.clone(), w.clone(), w.clone());
     let bin = w.orchestrator.cfg().global.claude_bin.clone();
-    neil_ui::gui::FeedbackHooks {
+    neil_ui::handle::FeedbackHooks {
         env: std::sync::Arc::new(move || crate::feedback_cmd::env_facts(&bin, true)),
         open: {
             let o = w.orchestrator.clone();
@@ -170,7 +170,7 @@ pub fn gui_hooks(w: &std::sync::Arc<crate::wire::Wire>) -> neil_ui::gui::Feedbac
                 home.as_deref(),
             ));
             let left = naming::remaining(&cfg, &a.db, now, offset);
-            neil_ui::gui::FeedbackDrafted {
+            neil_ui::handle::FeedbackDrafted {
                 title: s.title,
                 body: s.body,
                 note: match s.source {

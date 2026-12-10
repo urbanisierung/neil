@@ -229,3 +229,18 @@ about 550-960 ms in the same runs (demo: 900-960 ms; the read follows 40-200 ms 
 Release binary: 47,758,600 B then; 47,922,568 B after the classic removal (rustc 1.100.1; 48,968,072 B before it on the same toolchain). GitHub runners have not been measured with these budgets yet:
 if the first CI runs sit near a budget, re-measure there and set x 1.5 of the runner.
 
+
+## Terminal UI frame (`cargo bench -p neil-tui --bench frame`)
+
+TUI plan 0.12 / 0.13. Shell at 200x60 on demo data; one key (`j`/`k`) per iteration.
+Release profile; `neil-tui`, `cascivo-tui`, `ratatui-core` and `ratatui-crossterm` at
+opt-level 3 (hot path, as `neil-vt`); binary cost of that: +52 KB.
+
+| Bench | Median | Budget (`bench.yml`) |
+|---|---|---|
+| `tui/key_to_buffer_10k` | 278 us | 1.0 ms |
+| `tui/key_to_buffer_100k` | 278 us | 1.5 ms |
+| `tui/key_to_bytes_10k` (ratatui diff + crossterm encoding) | 436 us | 1.5 ms |
+| `tui/view_build` (2000 sessions) | 0.76 us | 0.2 ms |
+
+The PTY numbers (`scripts/tui-probe.sh`) are in [PERFORMANCE.md](PERFORMANCE.md#terminal-ui-budgets-tui-plan-012--013).

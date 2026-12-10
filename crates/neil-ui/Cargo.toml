@@ -18,7 +18,8 @@ neil-runner.workspace = true
 neil-narro.workspace = true
 # The secret typed into the integrations hub is wiped from memory when it is dropped.
 zeroize.workspace = true
-tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"], optional = true }
+# `AppHandle` (handle.rs) carries a runtime handle and a broadcast sender; the GUI also spawns.
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
 # Default features off: devtools/hot-reload, logger, asset, document and the file-input dialog
 # are unused in neil (size: docs/design/size-2026-12.md). dioxus-native without "html": no
 # HTML parser (html5ever). The terminal is painted from cells (gui/term_paint.rs); Neil's own
@@ -52,7 +53,7 @@ neil-termgrid = { workspace = true, optional = true }
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:peniko", "dep:neil-termgrid", "dep:blitz-shell"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:peniko", "dep:neil-termgrid", "dep:blitz-shell"]
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -50,6 +50,7 @@ pub struct Wire {
     pub bus: EventBus,
     pub orchestrator: Arc<Orchestrator>,
     pub rules: Arc<Rules>,
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub gate: Gate,
     /// The desktop notifier (`None` in safe mode), swapped on [`Wire::apply`].
     pub notifier: Option<Arc<neil_bridge::Notifier>>,
@@ -577,7 +578,7 @@ pub fn config_paths(explicit: Option<&Path>) -> Vec<PathBuf> {
     default_paths(explicit)
 }
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 fn join_errors(es: Vec<ConfigError>) -> anyhow::Error {
     anyhow!(
         es.iter()
@@ -587,7 +588,7 @@ fn join_errors(es: Vec<ConfigError>) -> anyhow::Error {
     )
 }
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// Where UI preferences live: the profile's `data_dir` if set, else `global.data_dir`.
 pub fn prefs_dir(cfg: &Config, profile: &str) -> PathBuf {
     let home = std::env::var_os("HOME").map(PathBuf::from);
@@ -735,7 +736,7 @@ pub fn start_hub(w: &Wire) -> crate::hub::Hub {
 }
 
 /// Validate + wire an already-loaded config against an explicit data dir.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 pub fn build_wire_in(cfg: Config, dir: &Path, backend: Arc<dyn SessionBackend>) -> Result<Wire> {
     validate(&cfg, &validate_ctx()).map_err(join_errors)?;
     let profile = resolve_profile(&cfg, None)?;
@@ -1160,7 +1161,7 @@ impl Wire {
     /// Read-only detail for the GUI's center pane and inspector (and the web info route).
     /// The events part of [`Self::detail`] alone (newest [`DETAIL_EVENTS`], oldest first),
     /// for many sessions in one read.
-    #[cfg(feature = "gui")]
+    #[cfg(feature = "app-handle")]
     pub fn events(
         &self,
         ids: &[neil_core::SessionId],
@@ -1251,7 +1252,7 @@ impl Wire {
     }
 
     /// The rule engine's explanation of a session (what `neil explain` prints), as data.
-    #[cfg(feature = "gui")]
+    #[cfg(feature = "app-handle")]
     pub fn why(&self, id: &neil_core::SessionId) -> neil_ui::Why {
         let Ok(row) = self.db.get_session(id) else {
             return Default::default();
@@ -1277,7 +1278,7 @@ impl Wire {
     /// Terminal snapshot (styled HTML + plain text) of a live session.
     /// `back` lines above the live tail (clamped to what the terminal keeps). The text
     /// is always the live screen: prompts are read from there, never from history.
-    #[cfg(feature = "gui")]
+    #[cfg(feature = "app-handle")]
     pub fn term(&self, id: &neil_core::SessionId, back: usize) -> Option<neil_ui::TermSnap> {
         let (grid, max_back) = self.orchestrator.vt_grid_at(id, back)?;
         Some(neil_ui::TermSnap {
@@ -1290,7 +1291,7 @@ impl Wire {
     }
 
     /// Notifications Neil sent, newest first (bridge + rule name only; read-only).
-    #[cfg(feature = "gui")]
+    #[cfg(feature = "app-handle")]
     pub fn notices(&self) -> Vec<neil_ui::Notice> {
         self.db
             .recent_events(&["notify.sent"], 50)
@@ -1382,8 +1383,8 @@ fn snap_bool(v: &serde_json::Value, k: &str) -> Option<bool> {
 }
 
 /// The GUI's profile switch: the orchestrator's in-memory setting (validated there).
-#[cfg(feature = "gui")]
-pub fn profile_switcher(o: Arc<Orchestrator>) -> Arc<neil_ui::gui::SwitchProfileFn> {
+#[cfg(feature = "app-handle")]
+pub fn profile_switcher(o: Arc<Orchestrator>) -> Arc<neil_ui::handle::SwitchProfileFn> {
     Arc::new(move |name: &str| o.set_active_profile(name).map_err(|e| e.to_string()))
 }
 
@@ -1391,7 +1392,7 @@ pub fn profile_switcher(o: Arc<Orchestrator>) -> Arc<neil_ui::gui::SwitchProfile
 /// `profiles.<p>.browser`, else `global.browser`, else the OS default. The argument is a
 /// `BrowserLink`: a `PrLink` or a `ClaudeLink`, checked once more here (fail closed); then
 /// `neil_core::browser::open` validates http(s) and starts the argv directly (no shell).
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 pub fn open_in_browser(
     o: &Orchestrator,
     l: &neil_ui::BrowserLink,

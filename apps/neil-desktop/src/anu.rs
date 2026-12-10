@@ -678,14 +678,16 @@ pub async fn compose_post(
 
 /// The window's anu handle. The profile is read from the orchestrator at every call: a
 /// profile switch in the window applies to the next list / preview / post.
-#[cfg(feature = "gui")]
-pub fn gui_handle(o: std::sync::Arc<neil_orchestrator::Orchestrator>) -> neil_ui::gui::AnuHandle {
+#[cfg(feature = "app-handle")]
+pub fn gui_handle(
+    o: std::sync::Arc<neil_orchestrator::Orchestrator>,
+) -> neil_ui::handle::AnuHandle {
     use std::sync::Arc;
     let file = AnuFile::default_path();
     let (f1, o1) = (file.clone(), o.clone());
     let (f2, o2) = (file.clone(), o.clone());
     let (f3, o3) = (file.clone(), o.clone());
-    neil_ui::gui::AnuHandle {
+    neil_ui::handle::AnuHandle {
         list: Arc::new(move || {
             identity_lines(&f1, &o1.active_profile())
                 .into_iter()
@@ -699,7 +701,7 @@ pub fn gui_handle(o: std::sync::Arc<neil_orchestrator::Orchestrator>) -> neil_ui
         use_identity: Arc::new(move |name: &str| use_identity(&f2, &o2.active_profile(), name)),
         preview: Arc::new(move |text: &str| compose_preview(&f3, &o3.active_profile(), text)),
         post: Arc::new(
-            move |text: String, code: String| -> neil_ui::gui::ActFuture {
+            move |text: String, code: String| -> neil_ui::handle::ActFuture {
                 let (file, profile) = (file.clone(), o.active_profile());
                 Box::pin(async move { compose_post(&file, &profile, &text, &code).await })
             },
@@ -710,11 +712,11 @@ pub fn gui_handle(o: std::sync::Arc<neil_orchestrator::Orchestrator>) -> neil_ui
 /// `neil demo`'s anu handle: the real registry file (a throwaway one in the demo dir), list,
 /// switch and preview as in the app, but no key is read (no keychain, no env) and the post
 /// sends nothing: it only answers with the toast a post would show.
-#[cfg(feature = "gui")]
-pub fn demo_handle(file: PathBuf, profile: &'static str) -> neil_ui::gui::AnuHandle {
+#[cfg(feature = "app-handle")]
+pub fn demo_handle(file: PathBuf, profile: &'static str) -> neil_ui::handle::AnuHandle {
     use std::sync::Arc;
     let (f1, f2, f3) = (file.clone(), file.clone(), file);
-    neil_ui::gui::AnuHandle {
+    neil_ui::handle::AnuHandle {
         list: Arc::new(move || {
             identity_lines(&f1, profile)
                 .into_iter()
@@ -732,8 +734,10 @@ pub fn demo_handle(file: PathBuf, profile: &'static str) -> neil_ui::gui::AnuHan
             let p = prepare(&d, None).map_err(|e| e.to_string())?;
             Ok((p.render(), p.code))
         }),
-        post: Arc::new(|_text: String, _code: String| -> neil_ui::gui::ActFuture {
-            Box::pin(async { Ok("Demo: nothing was posted (no network in the demo)".into()) })
-        }),
+        post: Arc::new(
+            |_text: String, _code: String| -> neil_ui::handle::ActFuture {
+                Box::pin(async { Ok("Demo: nothing was posted (no network in the demo)".into()) })
+            },
+        ),
     }
 }

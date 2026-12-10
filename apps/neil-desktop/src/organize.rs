@@ -1020,11 +1020,11 @@ pub async fn cmd_organize(
 
 /// The window's side of "Organize sessions". Every hook blocks; the window calls them on a
 /// blocking thread.
-pub fn gui_hooks(w: &std::sync::Arc<crate::wire::Wire>) -> neil_ui::gui::OrganizeHooks {
+pub fn gui_hooks(w: &std::sync::Arc<crate::wire::Wire>) -> neil_ui::handle::OrganizeHooks {
     use neil_ui::organize::OrgItem;
     let rt = tokio::runtime::Handle::current();
     let (a, b, c) = (w.clone(), w.clone(), w.clone());
-    neil_ui::gui::OrganizeHooks {
+    neil_ui::handle::OrganizeHooks {
         list: std::sync::Arc::new(move |refresh| {
             let cfg = a.orchestrator.cfg();
             let mut snap = gather(&a.db);

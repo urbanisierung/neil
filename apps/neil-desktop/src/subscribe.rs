@@ -371,7 +371,7 @@ fn watch(s: &Subscription) -> String {
     }
 }
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// Palette lines: enabled subscriptions with their state.
 pub fn lines(db: &Db, subs: &[Subscription]) -> Vec<neil_ui::SubLine> {
     subs.iter()
@@ -391,7 +391,7 @@ pub fn lines(db: &Db, subs: &[Subscription]) -> Vec<neil_ui::SubLine> {
         .collect()
 }
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// Pause / resume from the window; the running loop sees it at its next tick.
 pub fn set_paused(
     db: &Db,

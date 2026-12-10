@@ -29,6 +29,7 @@ pub mod prompt;
 pub mod scope_filter;
 pub mod sync_status;
 pub mod text;
+pub mod ui_thread;
 
 pub use bus::EventBus;
 pub use error::{ConfigError, Located};

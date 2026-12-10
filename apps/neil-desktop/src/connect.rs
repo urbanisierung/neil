@@ -1825,12 +1825,12 @@ pub fn open_url_profile(o: &neil_orchestrator::Orchestrator, u: &str) -> Result<
 #[cfg(feature = "gui")]
 pub fn gui_hooks(
     h: Hooks,
-    card: Arc<neil_ui::gui::HubCardFn>,
-    open_url: Arc<neil_ui::gui::OpenUrlFn>,
-    open_file: Arc<neil_ui::gui::OpenFileFn>,
+    card: Arc<neil_ui::handle::HubCardFn>,
+    open_url: Arc<neil_ui::handle::OpenUrlFn>,
+    open_file: Arc<neil_ui::handle::OpenFileFn>,
     start: Option<Option<Id>>,
-) -> neil_ui::gui::IntegrationsHooks {
-    neil_ui::gui::IntegrationsHooks {
+) -> neil_ui::handle::IntegrationsHooks {
+    neil_ui::handle::IntegrationsHooks {
         reports: h.reports,
         card,
         test: h.test,

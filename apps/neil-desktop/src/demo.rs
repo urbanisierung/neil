@@ -1243,14 +1243,18 @@ fn with_watched(seeds: &'static [Seed], watched: bool) -> Vec<&'static Seed> {
         .collect()
 }
 
+#[cfg(feature = "gui")]
 /// A commit of a watched demo branch: (short sha, subject, seconds ago).
 type DemoCommit = (&'static str, &'static str, i64);
+#[cfg(feature = "gui")]
 /// A changed file: (path, status, additions, deletions).
 type DemoFile = (&'static str, char, u32, u32);
+#[cfg(feature = "gui")]
 /// The commits (newest first), the files (largest change first) and the totals (files,
 /// additions, deletions) of a branch.
 type DemoLists = (&'static [DemoCommit], &'static [DemoFile], (u64, u64, u64));
 
+#[cfg(feature = "gui")]
 /// What GitHub would give for a branch of [`WATCHED_SEEDS`]. The newest sha is the head of
 /// the branch's last `pr.pushed` event.
 fn watched_lists(branch: &str) -> Option<DemoLists> {
@@ -1362,6 +1366,7 @@ fn watched_lists(branch: &str) -> Option<DemoLists> {
     })
 }
 
+#[cfg(feature = "gui")]
 /// The demo's detail reader (WP6): made-up commits and files, no GitHub, no git. The branch
 /// `claude/split-router-tests` answers like a rate-limited GitHub (403) for the failed block.
 fn demo_detail(
@@ -1506,6 +1511,7 @@ const BRIEF_FLAKY: Kind = Kind::Row {
     ],
 };
 
+#[cfg(feature = "gui")]
 /// The demo's transcript reader: the waiting docs session asks to run a command locally.
 /// Never starts claude.
 fn demo_local_request(
@@ -1746,8 +1752,8 @@ default_topics = ["rust", "agents"]
 /// Scheduled workflows the palette lists (the demo runs nothing: "run now" and the
 /// toggle only answer with the toast and flip the flag in memory).
 fn demo_schedules() -> (
-    Arc<neil_ui::gui::SchedulesFn>,
-    Arc<neil_ui::gui::ScheduleFn>,
+    Arc<neil_ui::handle::SchedulesFn>,
+    Arc<neil_ui::handle::ScheduleFn>,
 ) {
     use neil_ui::{ScheduleLine, ScheduleOp};
     let lines = Arc::new(std::sync::Mutex::new(vec![
@@ -2538,6 +2544,7 @@ pub async fn run() -> Result<ExitCode> {
     )?;
     // The probe's 2,000-session run goes through here: seeding is not app start-up.
     crate::startup::span("demo-seed");
+    #[cfg(feature = "gui")]
     neil_ui::gui::set_hub(
         crate::hub::start_demo(
             w.db.clone(),
@@ -2556,6 +2563,7 @@ pub async fn run() -> Result<ExitCode> {
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
     // Like a real start: the window re-reads its board when the demo's database changes.
+    #[cfg(feature = "gui")]
     crate::spawn_data_watch(&w, dir.clone(), stop.clone());
     // The footer's source ages (WP8): the demo's cloud source reads fine every 20 s.
     // `NEIL_DEMO_CLOUD_DOWN=1` (stage shots of §17 rows 5 and 6): its last good read was 6
@@ -2744,7 +2752,7 @@ pub async fn run() -> Result<ExitCode> {
     // knows nothing of the demo.
     let stage_seed = std::env::var_os("NEIL_DEMO_HANDOFFS")
         .and_then(|_| Some((ids.get("auth")?.clone(), ids.get("dark-cloud")?.clone())))
-        .map(|(back, aside)| -> Arc<neil_ui::gui::StageSeedFn> {
+        .map(|(back, aside)| -> Arc<neil_ui::handle::StageSeedFn> {
             Arc::new(move |s, now| {
                 s.returned.insert(back.clone(), now - 610);
                 s.opened.insert(aside.clone(), now - 100);
@@ -2790,7 +2798,7 @@ pub async fn run() -> Result<ExitCode> {
                     error: None,
                 });
             },
-        ) as Arc<neil_ui::gui::StageSeedFn>),
+        ) as Arc<neil_ui::handle::StageSeedFn>),
     };
     // `NEIL_DEMO_QUEUE=filtered`: the window's first state has the Work profile filter on (the
     // stage's own state, seeded like the app's prefs), so the Personal ask is hidden by it.
@@ -2801,7 +2809,7 @@ pub async fn run() -> Result<ExitCode> {
                     f(s, now);
                 }
                 s.profile = Some("work".into());
-            }) as Arc<neil_ui::gui::StageSeedFn>,
+            }) as Arc<neil_ui::handle::StageSeedFn>,
         )
     } else {
         stage_seed
@@ -2812,7 +2820,8 @@ pub async fn run() -> Result<ExitCode> {
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
     crate::startup::span("demo-ready");
-    neil_ui::gui::launch(neil_ui::gui::GuiHandle {
+    #[allow(unused_mut)]
+    let mut h = neil_ui::handle::AppHandle {
         cfg: w.cfg.clone(),
         orch: w.orchestrator.clone(),
         bus: w.bus.clone(),
@@ -2874,13 +2883,10 @@ pub async fn run() -> Result<ExitCode> {
                 .collect()
         })),
         plugins: Default::default(),
-        setup: setup_kind
-            .as_deref()
-            .map(|k| demo_setup(k, &dir))
-            .transpose()?,
-        integrations: demo_integrations(),
+        setup: None,
+        integrations: None,
         // Fixed facts and no browser: the demo's shots are the same everywhere.
-        feedback: Some(neil_ui::gui::FeedbackHooks {
+        feedback: Some(neil_ui::handle::FeedbackHooks {
             env: Arc::new(|| {
                 neil_runner::feedback::EnvFacts::new(
                     &["web", "os-notify", "gui"],
@@ -2898,7 +2904,7 @@ pub async fn run() -> Result<ExitCode> {
             // No model in the demo: a fixed draft, so the shots are the same everywhere.
             draft: Arc::new(|kind, note, _env| {
                 let t = neil_runner::feedback::template(kind, &note, None);
-                neil_ui::gui::FeedbackDrafted {
+                neil_ui::handle::FeedbackDrafted {
                     title: if note.trim().is_empty() {
                         "Palette loses focus after Esc".into()
                     } else {
@@ -2924,13 +2930,11 @@ pub async fn run() -> Result<ExitCode> {
             },
             remove: Arc::new(|_| {}),
         }),
-        cloud_guide: Some(crate::cloud_guide::demo_hooks(
-            crate::cloud_guide::demo_start().flatten(),
-        )),
+        cloud_guide: None,
         organize: None,
         // Nothing leaves the machine in the demo: a post "reaches" the root and then its
         // thread reply fails once, so the retry path can be shown.
-        slack: Some(neil_ui::gui::SlackHooks {
+        slack: Some(neil_ui::handle::SlackHooks {
             post: Arc::new(
                 |channel, _, _| neil_ui::slack_thread::SlackOutcome::Partial {
                     channel,
@@ -2940,7 +2944,38 @@ pub async fn run() -> Result<ExitCode> {
             ),
             retry: Arc::new(|_, _, _| neil_ui::slack_thread::SlackOutcome::ThreadRetried),
         }),
-    });
+    };
+    #[cfg(feature = "gui")]
+    {
+        h.setup = setup_kind
+            .as_deref()
+            .map(|k| demo_setup(k, &dir))
+            .transpose()?;
+        h.integrations = demo_integrations();
+        h.cloud_guide = Some(crate::cloud_guide::demo_hooks(
+            crate::cloud_guide::demo_start().flatten(),
+        ));
+    }
+    match crate::tui_launch::ui() {
+        #[cfg(feature = "tui")]
+        crate::tui_launch::Ui::Tui => {
+            let quit = CancellationToken::new();
+            let q = quit.clone();
+            tokio::spawn(async move {
+                let _ = tokio::signal::ctrl_c().await;
+                q.cancel();
+            });
+            if let Err(e) = crate::tui_launch::run(h, &dir.join("neil.log"), quit).await {
+                eprintln!("neil demo: {e:#}");
+            }
+        }
+        #[cfg(feature = "gui")]
+        crate::tui_launch::Ui::Gui => neil_ui::gui::launch(h),
+        _ => {
+            drop(h);
+            eprintln!("neil demo: needs a terminal (or --gui with a display)");
+        }
+    }
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);
     Ok(ExitCode::SUCCESS)
@@ -3292,6 +3327,8 @@ fn seed_artifacts(
         )
         .collect();
     db.upsert_artifacts(&out)?;
+    // The GUI hub's artifact scan mark (the TUI reads artifacts in phase 3.6).
+    #[cfg(feature = "gui")]
     db.set_scan_mark(crate::hub::artifacts::PASS_KEY, &(now - 60).to_string())?;
     Ok(())
 }
@@ -3794,7 +3831,7 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
 /// reports covering every status, a fake test (one fails), fake writes. Nothing is stored,
 /// written, opened or sent; no keychain, no network.
 #[cfg(feature = "gui")]
-fn demo_integrations() -> Option<neil_ui::gui::IntegrationsHooks> {
+fn demo_integrations() -> Option<neil_ui::handle::IntegrationsHooks> {
     // `NEIL_DEMO_NEIL` turns the fixture on as well: its reports give the stage a Neil item.
     let v = std::env::var("NEIL_DEMO_INTEGRATIONS")
         .ok()
@@ -3814,7 +3851,7 @@ fn demo_integrations() -> Option<neil_ui::gui::IntegrationsHooks> {
 }
 
 /// The diff of the config change by Claude the demo's stage shows (`NEIL_DEMO_NEIL`).
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 const DEMO_CONFIG_DIFF: &str = "--- ~/.config/neil/neil.toml\n+++ ~/.config/neil/neil.toml\n@@ -12,9 +12,14 @@\n [ui]\n layout = \"stage\"\n-advance = \"auto\"\n+advance = \"manual\"\n stuck_after_h = 2\n \n [overlay]\n-allow = [\"pin\", \"mute\"]\n+allow = [\"pin\", \"mute\", \"snooze\", \"note\"]\n \n+[sessions.local]\n+default_model = \"sonnet\"\n+max_parallel = 4\n+\n [notify]\n channel = \"desktop\"\n";
 
 /// Setup hooks on fixtures for `NEIL_DEMO_SETUP` (screenshots): detection is a fixture,
@@ -3824,9 +3861,9 @@ const DEMO_CONFIG_DIFF: &str = "--- ~/.config/neil/neil.toml\n+++ ~/.config/neil
 /// and a repository whose clone is found; `broken` on a file with an unknown key and a
 /// removed notification bridge (safe mode until setup repairs it).
 #[cfg(feature = "gui")]
-fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHooks> {
+fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::handle::SetupHooks> {
     use neil_core::onboard::{Answers, Detected, State, SystemProbe, write};
-    use neil_ui::gui::ConfigStatus;
+    use neil_ui::handle::ConfigStatus;
     use std::path::{Path, PathBuf};
     const SHOWN: &str = "~/.config/neil/neil.toml";
     let det = match kind {
@@ -3928,7 +3965,7 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::gui::SetupHo
     };
     let check_status = status.clone();
     let read_from = written.clone();
-    Ok(neil_ui::gui::SetupHooks {
+    Ok(neil_ui::handle::SetupHooks {
         status: Arc::new(status),
         detect: Arc::new(move || det.clone()),
         check: Arc::new(|f, t| Answers::default().check(f, t, &SystemProbe)),
@@ -4137,6 +4174,7 @@ mod tests {
 
     /// Every watched seed is a cloud row found by a cloud source, with its events oldest
     /// first, and the head of its last push is the newest commit of its branch.
+    #[cfg(feature = "gui")]
     #[test]
     fn watched_seeds_are_whole() {
         let now = 1_800_000_000;
@@ -4228,6 +4266,7 @@ mod tests {
     }
 
     /// Every hub view has something to show on the seeded demo database.
+    #[cfg(feature = "gui")]
     #[test]
     fn seeded_demo_fills_every_hub_view() {
         let db = neil_storage::Db::open_in_memory().unwrap();

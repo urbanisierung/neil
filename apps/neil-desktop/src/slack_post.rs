@@ -57,11 +57,11 @@ fn outcome(r: Result<Posted, SlackPostError>) -> SlackOutcome {
     }
 }
 
-pub fn gui_hooks(w: &Arc<crate::wire::Wire>) -> neil_ui::gui::SlackHooks {
+pub fn gui_hooks(w: &Arc<crate::wire::Wire>) -> neil_ui::handle::SlackHooks {
     let rt = tokio::runtime::Handle::current();
     let (a, b) = (w.clone(), w.clone());
     let (rt_a, rt_b) = (rt.clone(), rt);
-    neil_ui::gui::SlackHooks {
+    neil_ui::handle::SlackHooks {
         post: Arc::new(move |channel, root, thread| {
             let p = match poster(&a) {
                 Ok(p) => p,

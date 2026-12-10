@@ -18,6 +18,7 @@ pub mod feedback;
 pub mod groups;
 #[cfg(feature = "gui")]
 pub mod gui;
+pub mod handle;
 pub mod help;
 pub mod hints;
 pub mod inbox;

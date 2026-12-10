@@ -52,6 +52,8 @@ jobs:
       - run: cargo check -p neil-desktop --features full
       # The shipped release set (release-build.yml matrix).
       - run: cargo check -p neil-desktop --no-default-features --features gui,web,keychain,plugins,os-notify
+      # The terminal UI release set (perf.yml `tui-probe` builds and gates it).
+      - run: cargo check -p neil-desktop --no-default-features --features tui,web,keychain,plugins,os-notify
       # The lean build (no plugins, web, notifications): what the allocator study builds.
       - run: cargo check -p neil-desktop --no-default-features
   plugins:

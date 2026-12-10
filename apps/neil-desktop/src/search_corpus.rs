@@ -150,7 +150,7 @@ fn feed_ctx_decls(cfg: &Config) -> Vec<neil_plugin::manifest::EmitDecl> {
 }
 
 /// The palette's search hook: blocking, cached corpus, stops early when told it is stale.
-pub fn hook(db: Db, cfg: Arc<Config>, scope: ScopeFn) -> Arc<neil_ui::gui::SearchFn> {
+pub fn hook(db: Db, cfg: Arc<Config>, scope: ScopeFn) -> Arc<neil_ui::handle::SearchFn> {
     let cache: Mutex<Option<(Instant, Arc<Vec<Doc>>)>> = Mutex::new(None);
     Arc::new(move |q, cancelled| {
         let docs = {

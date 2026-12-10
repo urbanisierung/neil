@@ -11,13 +11,13 @@ mod cloud_guide;
 mod cloud_source;
 mod config_cmd;
 mod connect;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod demo;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod demo_agents;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod demo_links;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod demo_scheduled;
 mod detach;
 #[cfg(feature = "gui")]
@@ -51,6 +51,7 @@ mod subscribe;
 #[cfg(feature = "gui")]
 mod summarise;
 mod tools;
+mod tui_launch;
 mod watch_gap;
 #[cfg(feature = "web")]
 mod web;
@@ -224,6 +225,12 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
     let paths = wire::config_paths(cli.config.as_deref());
     cli.profile = instance_pin(&paths, cli.profile.as_deref()).or(cli.profile);
     startup::span("config");
+    let ui = tui_launch::decide(
+        cli.gui || cli.detached_child,
+        cli.headless,
+        tui_launch::tty(),
+        gui_available(),
+    );
     if cli.detached_child {
         detach::become_session_leader();
         prefer_gpu_backend();
@@ -231,13 +238,13 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
     } else if cli.cmd.is_none() {
         use std::io::IsTerminal;
         let detach = detach::should_detach(
-            cfg!(feature = "gui"),
+            ui == tui_launch::Ui::Gui,
             gui_available(),
             false,
             cli.foreground,
             std::env::var("NEIL_FOREGROUND").ok().as_deref(),
         );
-        if !detach {
+        if !detach && ui == tui_launch::Ui::Gui {
             prefer_gpu_backend();
             startup::span("gpu-backend");
         }
@@ -566,7 +573,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             sessions::run(w, c).await
         }
         Some(Cmd::Init(a)) => init::run(a, cli.config.as_deref()),
-        #[cfg(feature = "gui")]
+        #[cfg(feature = "app-handle")]
         Some(Cmd::Demo) => demo::run().await,
         Some(Cmd::Update { check }) => self_update(check).await,
         Some(Cmd::Plugin(c)) => {
@@ -1030,7 +1037,7 @@ async fn run_safe(
     let mut changes = spawn_config_watch(paths, current, status_tx, stop.clone());
     let orch = spawn_orchestrator(&w.orchestrator, &stop);
     #[cfg(feature = "gui")]
-    let end = if !gui_available() {
+    let end = if tui_launch::ui() != tui_launch::Ui::Gui {
         headless_safe(quit, &mut changes, status_rx).await
     } else {
         // On a fix the safe wiring stops and the full app starts; the open window swaps to
@@ -1210,8 +1217,8 @@ struct Ready {
 
 impl Ready {
     /// Palette commands of the loaded plugins.
-    #[cfg(feature = "gui")]
-    fn plugin_hooks(&self) -> neil_ui::gui::PluginHooks {
+    #[cfg(feature = "app-handle")]
+    fn plugin_hooks(&self) -> neil_ui::handle::PluginHooks {
         #[cfg(feature = "plugins")]
         return plugin::gui_hooks(self.plugins.as_ref());
         #[cfg(not(feature = "plugins"))]
@@ -1297,7 +1304,7 @@ async fn start_ready(
     // Hot changes apply in place; the open window (if any) gets a handle on the new config
     // and keeps its state.
     #[cfg(feature = "gui")]
-    let window = gui_available().then(|| {
+    let window = (tui_launch::ui() == tui_launch::Ui::Gui).then(|| {
         let (w, wf, hooks, st) = (
             r.w.clone(),
             r.wf.clone(),
@@ -1314,7 +1321,7 @@ async fn start_ready(
                 st.clone(),
                 &paths,
             )
-        }) as Box<dyn Fn() -> neil_ui::gui::GuiHandle + Send>
+        }) as Box<dyn Fn() -> neil_ui::handle::AppHandle + Send>
     });
     let w = r.w.clone();
     tokio::spawn(async move {
@@ -1342,7 +1349,7 @@ async fn start_ready(
 /// web surface, sources, subscriptions, the workflow scheduler and the login
 /// `PATH` refresh. Without a window it starts at once.
 fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: CancellationToken) {
-    if !(cfg!(feature = "gui") && gui_available()) {
+    if tui_launch::ui() != tui_launch::Ui::Gui {
         startup::first_read();
     }
     let (w, wf) = (w.clone(), wf.clone());
@@ -1401,8 +1408,16 @@ async fn run_ready(
     #[allow(unused_variables)] quit: CancellationToken,
 ) -> Result<ExitCode> {
     let r = start_ready(paths, cfg, source, profile).await?;
+    #[cfg(feature = "tui")]
+    if tui_launch::ui() == tui_launch::Ui::Tui {
+        let h = app_handle(&r.w, r.wf.clone(), r.plugin_hooks());
+        let log = detach::log_file(&wire::data_dir(&r.w.cfg));
+        let end = tui_launch::run(h, &log, quit).await;
+        r.shutdown().await;
+        return end.map(|()| ExitCode::SUCCESS);
+    }
     #[cfg(feature = "gui")]
-    if !gui_available() {
+    if tui_launch::ui() != tui_launch::Ui::Gui {
         eprintln!("neil: no display found; running headless (Ctrl-C to stop)");
         quit.cancelled().await;
     } else {
@@ -1431,7 +1446,7 @@ fn launch_gui(
     w: &Arc<wire::Wire>,
     wf: Arc<workflows::Live>,
     profile: Option<&str>,
-    plugins: neil_ui::gui::PluginHooks,
+    plugins: neil_ui::handle::PluginHooks,
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
     paths: &[std::path::PathBuf],
 ) {
@@ -1447,22 +1462,47 @@ fn launch_gui(
     neil_ui::gui::launch(h);
 }
 
-/// Everything the window draws from, for one wiring (safe or full).
+/// Everything the window draws from, for one wiring (safe or full): the shared handle plus
+/// the hooks whose code is still GUI-only (ungated in TUI phase 4.7).
 #[cfg(feature = "gui")]
 fn gui_handle(
     w: &Arc<wire::Wire>,
     wf: Arc<workflows::Live>,
     profile: Option<&str>,
-    plugins: neil_ui::gui::PluginHooks,
+    plugins: neil_ui::handle::PluginHooks,
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
     paths: &[std::path::PathBuf],
-) -> neil_ui::gui::GuiHandle {
+) -> neil_ui::handle::AppHandle {
+    let cfg = w.orchestrator.cfg();
+    neil_ui::handle::AppHandle {
+        setup: Some(setup_hooks(w, status, paths)),
+        integrations: Some(integration_hooks(profile, paths, w.orchestrator.clone())),
+        feedback: Some(feedback_ai::gui_hooks(w)),
+        cloud_guide: Some(cloud_guide::live_hooks(
+            w.runner.clone(),
+            cfg.clone(),
+            tokio::runtime::Handle::current(),
+        )),
+        organize: Some(organize::gui_hooks(w)),
+        slack: Some(slack_post::gui_hooks(w)),
+        ..app_handle(w, wf, plugins)
+    }
+}
+
+/// The handle every front end draws from, for one wiring (safe or full). Hooks that are
+/// still GUI-only are `None` here.
+#[cfg(feature = "app-handle")]
+fn app_handle(
+    w: &Arc<wire::Wire>,
+    wf: Arc<workflows::Live>,
+    plugins: neil_ui::handle::PluginHooks,
+) -> neil_ui::handle::AppHandle {
     let (v, b, t, d, y) = (w.clone(), w.clone(), w.clone(), w.clone(), w.clone());
     let n = w.clone();
     let subs = Arc::new(w.cfg.subscription.clone());
     // The config in effect: hot sections may have changed since wiring (`Wire::apply`).
     let cfg = w.orchestrator.cfg();
-    neil_ui::gui::GuiHandle {
+    neil_ui::handle::AppHandle {
         cfg: cfg.clone(),
         orch: w.orchestrator.clone(),
         bus: w.bus.clone(),
@@ -1543,16 +1583,12 @@ fn gui_handle(
         stage_seed: None,
         find_repos: Some(repo_finder(&cfg, &w.orchestrator.active_profile())),
         plugins,
-        setup: Some(setup_hooks(w, status, paths)),
-        integrations: Some(integration_hooks(profile, paths, w.orchestrator.clone())),
-        feedback: Some(feedback_ai::gui_hooks(w)),
-        cloud_guide: Some(cloud_guide::live_hooks(
-            w.runner.clone(),
-            cfg.clone(),
-            tokio::runtime::Handle::current(),
-        )),
-        organize: Some(organize::gui_hooks(w)),
-        slack: Some(slack_post::gui_hooks(w)),
+        setup: None,
+        integrations: None,
+        feedback: None,
+        cloud_guide: None,
+        organize: None,
+        slack: None,
     }
 }
 
@@ -1563,7 +1599,7 @@ fn integration_hooks(
     profile: Option<&str>,
     paths: &[std::path::PathBuf],
     o: Arc<neil_orchestrator::Orchestrator>,
-) -> neil_ui::gui::IntegrationsHooks {
+) -> neil_ui::handle::IntegrationsHooks {
     let ctx = connect::Ctx {
         paths: paths.to_vec(),
         explicit: setup_target(paths),
@@ -1603,8 +1639,11 @@ fn setup_target(paths: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
 
 /// Repository search for the new-session picker: the profile's work folders (else the
 /// common checkout folders) scanned once, plus `gh search repos`.
-#[cfg(feature = "gui")]
-fn repo_finder(cfg: &neil_core::config::Config, profile: &str) -> Arc<neil_ui::gui::FindReposFn> {
+#[cfg(feature = "app-handle")]
+fn repo_finder(
+    cfg: &neil_core::config::Config,
+    profile: &str,
+) -> Arc<neil_ui::handle::FindReposFn> {
     use neil_core::onboard::{Probe, SystemProbe, pick};
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -1633,7 +1672,7 @@ fn setup_hooks(
     w: &Arc<wire::Wire>,
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
     paths: &[std::path::PathBuf],
-) -> neil_ui::gui::SetupHooks {
+) -> neil_ui::handle::SetupHooks {
     use neil_core::onboard::{Answers, SystemProbe, write};
     use std::path::PathBuf;
     let target = setup_target(paths);
@@ -1657,11 +1696,11 @@ fn setup_hooks(
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))
     .collect();
-    neil_ui::gui::SetupHooks {
+    neil_ui::handle::SetupHooks {
         paths: path_rows,
         status: Arc::new(move || {
             let s = status.borrow();
-            neil_ui::gui::ConfigStatus {
+            neil_ui::handle::ConfigStatus {
                 safe: s.safe,
                 defaults: s.defaults,
                 problems: s.problems.clone(),

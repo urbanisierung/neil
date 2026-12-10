@@ -7,7 +7,7 @@ use neil_ui::shells::{HISTORY_LIMIT, HistoryRow, ShellDb};
 use std::sync::Arc;
 
 /// The window's history hook. Blocking: the GUI calls it off the UI thread.
-pub fn hook(db: Db, red: Arc<Redactor>) -> Arc<neil_ui::gui::ShellHistoryFn> {
+pub fn hook(db: Db, red: Arc<Redactor>) -> Arc<neil_ui::handle::ShellHistoryFn> {
     Arc::new(move |op| apply(&db, &red, op))
 }
 
