@@ -52,4 +52,21 @@ when the document has changes (`BaseDocument::has_changes`); a mutation asks for
 redraw anyway (`DocumentMutator`'s drop). A poll that did work without a change wakes the
 window for one more poll instead: upstream's redraw led to that poll (every window event
 ends in a `Poll`), and the vdom only registers its waker again in a poll that finds no
-work, so without it the UI stalls. No other file differs from upstream.
+work, so without it the UI stalls.
+
+Third change: **a paint hook for the probe**.
+
+`src/lib.rs` adds `pub static ON_PAINT: OnceLock<fn(Instant)>`. `View::redraw` in
+`src/window.rs` reads the clock at its start only when the hook is set, and calls the hook
+with that instant after `renderer.render` (paint and present) returned. Unset (every normal
+run), a redraw costs one atomic load. Neil sets it from `perf::start_probe` (`NEIL_PERF=1`)
+for the paint time and the PTY read -> paint latency (docs/design/native/03-plan.md, P0.1,
+P0.2).
+
+Fourth change: **the app's HTML parser**.
+
+`src/lib.rs` adds `pub static HTML_PARSER: OnceLock<fn() -> Arc<dyn HtmlParserProvider>>`.
+`View::init` in `src/window.rs` puts it on the window's document, before dioxus-native's
+first build. Neil builds dioxus-native without its `html` feature (no html5ever) and sets
+this to `gui/term_html.rs`, a reader of the terminal's own markup: the only inner HTML in
+the app (docs/design/native/03-plan.md, P0.5). No other file differs from upstream.

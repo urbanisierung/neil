@@ -205,6 +205,10 @@ impl<Rend: WindowRenderer> View<Rend> {
         let mut inner = doc.inner_mut();
         inner.set_viewport(viewport);
         inner.set_shell_provider(Arc::new(shell_provider));
+        // Neil patch (PATCH.md, fourth change): the app's HTML parser, before the first build.
+        if let Some(parser) = crate::HTML_PARSER.get() {
+            inner.set_html_parser_provider(parser());
+        }
 
         // If the document title is set prior to the window being created then it will
         // have been sent to a dummy ShellProvider and won't get picked up.
@@ -433,6 +437,7 @@ impl<Rend: WindowRenderer> View<Rend> {
         #[cfg(any(target_os = "android", target_os = "ios"))]
         self.refresh_safe_area();
 
+        let paint_start = crate::ON_PAINT.get().map(|_| std::time::Instant::now());
         let animation_time = self.current_animation_time();
         let is_visible = self.is_visible;
 
@@ -473,6 +478,9 @@ impl<Rend: WindowRenderer> View<Rend> {
                     insets.top,
                 )
             });
+            if let (Some(f), Some(t)) = (crate::ON_PAINT.get(), paint_start) {
+                f(t);
+            }
         }
 
         drop(inner);

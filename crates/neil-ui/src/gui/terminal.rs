@@ -906,7 +906,12 @@ mod tests {
                 all.push(grid(b""));
             }
         }
-        let mut doc = DioxusDocument::new(VirtualDom::new(TermHost), DocumentConfig::default());
+        // As the window: the app's reader of the terminal markup (no html5ever in the build).
+        let cfg = DocumentConfig {
+            html_parser_provider: Some(super::super::term_html::provider()),
+            ..Default::default()
+        };
+        let mut doc = DioxusDocument::new(VirtualDom::new(TermHost), cfg);
         doc.initial_build();
         for s in all.iter().chain(all.iter().rev()) {
             doc.vdom.in_runtime(|| *SNAP.write() = s.clone());

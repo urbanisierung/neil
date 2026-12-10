@@ -1587,10 +1587,15 @@ dependencies = [
  "dioxus",
  "dioxus-native-dom",
  "fontdue",
+ "fontique",
  "kurbo",
  "libc",
+ "neil-vt",
  "parley",
  "peniko",
+ "s22-shim",
+ "skrifa",
+ "smol_str",
  "termgrid",
  "wgpu",
  "wgpu_context",
@@ -3143,6 +3148,14 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "s22-shim"
+version = "0.0.0"
+dependencies = [
+ "blitz-dom",
+ "dioxus-native-dom",
+]
 
 [[package]]
 name = "same-file"

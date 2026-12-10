@@ -35,6 +35,18 @@ mod chrome;
 mod grid;
 #[cfg(feature = "parley-widget")]
 mod rows;
+mod s22;
+// S22's file and the two neil-ui modules it reaches (`crate::perf`, `crate::search`).
+#[cfg(feature = "s22")]
+#[path = "s22/term_paint.rs"]
+#[allow(dead_code)] // selection, search marks, the app's probe: not driven here
+mod term_paint;
+#[cfg(feature = "s22")]
+#[path = "s22stub/perf.rs"]
+mod perf;
+#[cfg(feature = "s22")]
+#[path = "s22stub/search.rs"]
+mod search;
 
 const LABEL: &str = "hybrid-grid";
 
@@ -42,6 +54,8 @@ const LABEL: &str = "hybrid-grid";
 enum Mode {
     Grid,
     Parley,
+    /// S22's real widget (`HYBRID=s22`, src/s22.rs).
+    S22,
     /// Widget paints nothing (size baseline).
     None,
 }
@@ -55,6 +69,7 @@ fn chrome_on() -> bool {
 fn mode() -> Mode {
     match std::env::var("HYBRID").as_deref() {
         Ok("parley") => Mode::Parley,
+        Ok("s22") => Mode::S22,
         Ok("none") => Mode::None,
         _ => Mode::Grid,
     }
@@ -69,6 +84,7 @@ struct Shared {
     res: Option<anyrender::ResourceId>,
     #[cfg(feature = "parley-widget")]
     rows: Option<rows::Rows>,
+    s22: Option<s22::Term>,
     /// While recording the cached chrome scene the widget paints nothing.
     blank: bool,
     paint_cpu: Duration,
@@ -82,6 +98,7 @@ thread_local! {
         res: None,
         #[cfg(feature = "parley-widget")]
         rows: None,
+        s22: None,
         blank: false,
         paint_cpu: Duration::ZERO,
     });
@@ -130,10 +147,34 @@ impl Shared {
 struct TermWidget;
 impl Widget for TermWidget {
     fn can_create_surfaces(&mut self, ctx: &mut dyn RenderContext) {
-        SH.with(|s| s.borrow_mut().create(ctx));
+        SH.with(|s| {
+            let mut s = s.borrow_mut();
+            match s.s22.as_mut() {
+                Some(t) => t.widget.can_create_surfaces(ctx),
+                None => s.create(ctx),
+            }
+        });
     }
-    fn paint(&mut self, _: &mut dyn RenderContext, _: &blitz_dom::node::ComputedStyles, w: u32, h: u32, _: f64) -> Scene {
-        SH.with(|s| s.borrow_mut().paint(w, h))
+    fn requires_redraw(&self) -> bool {
+        SH.with(|s| s.borrow().s22.as_ref().is_some_and(|t| t.widget.requires_redraw()))
+    }
+    fn paint(&mut self, ctx: &mut dyn RenderContext, st: &blitz_dom::node::ComputedStyles, w: u32, h: u32, sc: f64) -> Scene {
+        SH.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.blank {
+                return Scene::new();
+            }
+            match s.s22.as_mut() {
+                // S22's widget, called exactly as Blitz calls it; timed like the others.
+                Some(t) => {
+                    let c = thread_cpu();
+                    let out = t.widget.paint(ctx, st, w, h, sc);
+                    s.paint_cpu += thread_cpu() - c;
+                    out
+                }
+                None => s.paint(w, h),
+            }
+        })
     }
 }
 
@@ -195,6 +236,9 @@ impl ApplicationHandler for App {
         self.renderer.resume(Arc::new(window.clone()), w, h, || {});
         assert!(self.renderer.complete_resume(), "renderer did not become active");
         self.renderer.set_size(w, h);
+        if mode() == Mode::S22 {
+            SH.with(|s| s.borrow_mut().s22 = Some(s22::Term::new()));
+        }
         // As blitz-shell's `complete_resume`: give custom widgets the renderer context.
         doc.inner.borrow_mut().can_create_surfaces(&mut self.renderer as _);
         #[cfg(feature = "parley-widget")]
@@ -251,6 +295,7 @@ impl App {
                 }
                 #[cfg(feature = "parley-widget")]
                 Mode::Parley => cpu(s, "rows_spec_shape", || sh.rows.as_mut().unwrap().update(&wl.vt)),
+                Mode::S22 => cpu(s, "s22_update", || sh.s22.as_mut().unwrap().update(&wl.vt)),
                 _ => {}
             }
             sh.paint_cpu = Duration::ZERO;
@@ -301,8 +346,8 @@ impl App {
         s.add_part("main_thread_cpu_exact", thread_cpu() - c0);
         s.end();
         if self.frame == 0 {
-            println!("[{LABEL}] mode={:?} chrome={} workload={} gate={gate} cache={} damage={damage} dom_nodes={} window={w}x{h} retained={}",
-                mode(), chrome_on(), if termgrid::typing() { "typing" } else { "flood" }, env1("CACHE"), inner.tree().len(), env1("SPIKE_RETAINED"));
+            println!("[{LABEL}] mode={:?} s22={} chrome={} workload={} gate={gate} cache={} damage={damage} dom_nodes={} window={w}x{h} retained={}",
+                mode(), s22::LABEL, chrome_on(), if termgrid::typing() { "typing" } else { "flood" }, env1("CACHE"), inner.tree().len(), env1("SPIKE_RETAINED"));
             if env1("CACHE") {
                 // Record the chrome once (widget blank); later frames replay it + the widget scene.
                 SH.with(|sh| sh.borrow_mut().blank = true);

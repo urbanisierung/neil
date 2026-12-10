@@ -20,8 +20,9 @@ neil-narro.workspace = true
 zeroize.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"], optional = true }
 # Default features off: devtools/hot-reload, logger, asset, document and the file-input dialog
-# are unused in neil (size: docs/design/size-2026-12.md). No "html": nothing sets inner HTML
-# (the terminal is painted from cells, gui/term_paint.rs), so no HTML parser (html5ever).
+# are unused in neil (size: docs/design/size-2026-12.md). dioxus-native without "html": no
+# HTML parser (html5ever). The terminal is painted from cells (gui/term_paint.rs); Neil's own
+# terminal markup, where a document still gets it, is read by gui/term_html.rs (native P0.5).
 dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"], optional = true }
 dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features = ["accessibility", "net", "svg", "system-fonts", "vello-gpu", "apple-font-embolden"], optional = true }
 # The local terminal of the cloud hand-off (a PTY for the user's shell).
@@ -37,6 +38,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # The renderer's DOM (already in the tree through dioxus-native, same version): headless view
 # tests drive a `DioxusDocument` through its `Document` trait.
 blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["custom-widget"], optional = true }
+# The renderer's shell (already in the tree through dioxus-native, same version, vendored):
+# its hooks set the window's HTML parser (gui/term_html.rs) and time paints for the probe.
+blitz-shell = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 # The renderer's scene API (already in the tree through dioxus-native, same version): the
 # terminal paints its cell grid into the scene as a custom widget (`gui/term_paint.rs`).
 anyrender = { version = "=0.15.1", default-features = false, optional = true }
@@ -48,7 +52,7 @@ neil-termgrid = { workspace = true, optional = true }
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:peniko", "dep:neil-termgrid"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:peniko", "dep:neil-termgrid", "dep:blitz-shell"]
 
 [dev-dependencies]
 tempfile.workspace = true

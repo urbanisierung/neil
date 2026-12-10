@@ -4294,6 +4294,7 @@ version = "0.2.0"
 dependencies = [
  "anyrender",
  "blitz-dom",
+ "blitz-shell",
  "blitz-traits",
  "criterion",
  "dioxus",

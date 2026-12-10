@@ -5,7 +5,9 @@
 #     (y, Enter), Esc. Each must add exactly 0 (stage-spec §8, I14). A person's own act (opening
 #     the session, Alt+Enter, Alt+V) may resize; those steps are printed, not gated.
 #   * Frame time (the render of the window, `perf::frame_end`) while "Paginate list endpoints"
-#     prints a line every 100 ms: one, two and three panes at 1920x1080.
+#     prints a line every 100 ms: one, two and three panes at 1920x1080. Also printed, not
+#     gated: the window paint (shell redraw start -> present returned) and terminal output ->
+#     present returned (native plan P0.1, P0.2; -1 = none in that window).
 # Needs Xvfb, xdotool, a GUI binary (`neil demo`). Own display (DISP=:97).
 # Env: DISP=:97 RUNS=1 FRAME_SECS=10 ARRIVAL=40  Budgets (non-zero exit if exceeded):
 #      BUDGET_FRAME_P95_US_1 / _2 / _3 (one, two, three panes), BUDGET_FRAME_P50_US
@@ -67,9 +69,14 @@ frames() { # name: median of per-second p50, worst per-second p95, frames/s, ove
   local n0 n1; sleep 2.5; n0=$(grep -c 'probe' "$LOG"); sleep "$FRAME_SECS"; n1=$(grep -c 'probe' "$LOG")
   local rows; rows=$(grep probe "$LOG" | sed -n "$((n0+1)),${n1}p" | awk '
     { for (i=1;i<=NF;i++) { split($i,k,"="); v[k[1]]=k[2] }
-      if (v["frames"]>0) print v["p50_us"], v["p95_us"], v["max_us"], v["frames"] }')
+      if (v["frames"]>0) print v["p50_us"], v["p95_us"], v["max_us"], v["frames"],
+        v["paint_p50_us"]+0, v["paint_p95_us"]+0, v["lat_present_p50_us"]+0, v["lat_present_p95_us"]+0 }')
   local med; med=$(echo "$rows" | awk 'NF{print $1}' | median)
-  echo "$1 $med $(echo "$rows" | awk 'NF{if($2>w)w=$2; if($3>m)m=$3; f+=$4; c++} END{printf "%d %.1f %d", w, (c?f/c:0), m}')"; }
+  # Window paint (shell redraw start -> present) and output -> present: printed, not gated.
+  local pmed lmed; pmed=$(echo "$rows" | awk 'NF&&$5>0{print $5}' | median)
+  lmed=$(echo "$rows" | awk 'NF&&$7>0{print $7}' | median)
+  echo "$1 $med $(echo "$rows" | awk 'NF{if($2>w)w=$2; if($3>m)m=$3; f+=$4; c++} END{printf "%d %.1f %d", w, (c?f/c:0), m}') \
+$pmed $(echo "$rows" | awk 'NF{if($6>w)w=$6} END{print w+0}') $lmed $(echo "$rows" | awk 'NF{if($8>w)w=$8} END{print w+0}')"; }
 FR=""
 add() { FR+="$1"$'\n'; }
 add "$(frames 1)"
@@ -80,10 +87,11 @@ add "$(frames 3)"
 stop
 
 echo "| step | PTY resizes added |"; echo "|---|---|"; printf '%s' "$ROWS"
-echo; echo "| panes | frame p50 (us) | worst per-second p95 (us) | frames/s | max (us) |"; echo "|---|---|---|---|---|"
-while read -r n p50 p95 fps mx; do
+echo; echo "| panes | frame p50 (us) | worst per-second p95 (us) | frames/s | max (us) | paint p50 (us) | paint worst p95 (us) | output->present p50 (us) | worst p95 (us) |"
+echo "|---|---|---|---|---|---|---|---|---|"
+while read -r n p50 p95 fps mx pp50 pp95 lp50 lp95; do
   [ -n "$n" ] || continue
-  echo "| $n | $p50 | $p95 | $fps | $mx |"
+  echo "| $n | $p50 | $p95 | $fps | $mx | $pp50 | $pp95 | $lp50 | $lp95 |"
   b=BUDGET_FRAME_P95_US_$n
   awk -v v="$p95" -v b="${!b:-}" 'BEGIN{exit !(b!="" && v+0>b+0)}' && { echo "OVER BUDGET: $n panes p95 $p95 us > ${!b} us" >&2; rc=1; }
   awk -v v="$p50" -v b="${BUDGET_FRAME_P50_US:-}" 'BEGIN{exit !(b!="" && v+0>b+0)}' && { echo "OVER BUDGET: $n panes p50 $p50 us > $BUDGET_FRAME_P50_US us" >&2; rc=1; }
