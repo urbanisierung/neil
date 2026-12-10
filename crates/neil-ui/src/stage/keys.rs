@@ -766,6 +766,17 @@ pub mod act {
     /// B53: the anu composer, a dialog (§9.7). Posting leaves Neil: the first `Ctrl+Enter`
     /// shows the preview, a second one on the same text posts it.
     pub const ANU_POST: A = a("anu_post", "post to anu…", V::WriteTo, OutsideEffect).way(Field);
+    /// By name, on a cloud session whose repository has no checkout here: Settings →
+    /// Repositories opens with its slug in the filter (slug + path).
+    pub const ADD_CHECKOUT: A = a(
+        "add_checkout",
+        "add its checkout in Settings…",
+        V::Open,
+        Harmless,
+    );
+    /// By name, while Neil clones a repository for a cloud session: stops git and removes
+    /// the folder it made.
+    pub const CANCEL_CLONE: A = a("cancel_clone", "cancel the clone", V::Reject, Harmless);
     /// A2: the F1 key for the program in the terminal (A).
     pub const SEND_F1: A = a("send_f1", "send F1 to the terminal", V::Paste, Harmless);
     /// A1: the quick sheet (F1), its Do tab (A).
@@ -775,7 +786,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 33] = [
+pub const BY_NAME: [&StageAction; 35] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -809,6 +820,8 @@ pub const BY_NAME: [&StageAction; 33] = [
     &act::TELEPORT,
     &act::FROM_PR,
     &act::ALONGSIDE,
+    &act::ADD_CHECKOUT,
+    &act::CANCEL_CLONE,
 ];
 
 // --- The chord table ---

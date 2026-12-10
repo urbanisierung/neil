@@ -442,6 +442,9 @@ pub enum SetupEvent {
     },
     /// The answer to [`SetupCmd::LoadGhRepos`]; `None` when `gh` failed.
     GhRepos(Option<Vec<String>>),
+    /// A cloud session's repository has no checkout known: the Repositories page lists the
+    /// slug (filter set, row added, checkout looked for) so a path can be given.
+    PrefillRepo(String),
     /// The answer to [`SetupCmd::FindCheckout`].
     Checkout {
         slug: String,
@@ -1482,6 +1485,19 @@ fn on_event(ui: &mut SetupUi, ev: SetupEvent) -> Vec<SetupCmd> {
                 ui.gh = list.map_or(GhList::Failed, GhList::Loaded);
             }
             vec![]
+        }
+        SetupEvent::PrefillRepo(slug) => {
+            ui.filter = slug.clone();
+            ui.cursor = 0;
+            if !ui.repos.contains(&slug) {
+                ui.touch();
+                ui.repos.push(slug.clone());
+            }
+            if ui.repo_paths.contains_key(&slug) {
+                vec![]
+            } else {
+                vec![SetupCmd::FindCheckout { slug }]
+            }
         }
         SetupEvent::Checkout { slug, path } => {
             match path {

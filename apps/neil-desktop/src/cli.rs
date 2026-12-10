@@ -255,6 +255,9 @@ pub enum SessionsCmd {
     List {
         #[arg(long)]
         json: bool,
+        /// Also the sessions the config hides (profile `cloud_scope` / `repos`)
+        #[arg(long)]
+        all: bool,
     },
     /// Resume one (or --all, or pick interactively) with `claude --resume`; hosts it until it
     /// ends. A leftover claude process is never stopped by Neil.

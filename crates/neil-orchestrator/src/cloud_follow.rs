@@ -55,6 +55,16 @@ impl CloudFollow {
 /// What claude prints when attaching is not enabled for the account (real capture).
 pub const ATTACH_UNAVAILABLE: &str = "not enabled for your account";
 
+/// Why a session has no checkout to work in, in words for a toast.
+pub(crate) fn no_checkout_why(row: &SessionRow) -> String {
+    match row.repo.as_deref().filter(|r| !r.is_empty()) {
+        Some(r) => {
+            format!("No checkout of {r} known: add it under Settings → Repositories (slug + path)")
+        }
+        None => "Neil knows no repository of this session, so no checkout".into(),
+    }
+}
+
 /// The session's claude.ai id when it can be followed: a cloud session with a valid id.
 pub(crate) fn followable_id(r: &SessionRow) -> Result<String, String> {
     if r.location != "cloud" {
@@ -68,6 +78,15 @@ pub(crate) fn followable_id(r: &SessionRow) -> Result<String, String> {
 }
 
 impl Orchestrator {
+    /// The checkout of a session found on claude.ai, resolved on a blocking thread.
+    async fn checkout_of_row(&self, row: &SessionRow) -> Option<std::path::PathBuf> {
+        let (ctx, row) = (self.checkout_ctx(), row.clone());
+        tokio::task::spawn_blocking(move || ctx.row(&row))
+            .await
+            .ok()
+            .flatten()
+    }
+
     /// Start a local claude that follows cloud session `id` (see [`CloudFollow`]) in the same
     /// session view. Refused while the session is queued or running, for local sessions, and
     /// when no valid claude.ai id was seen.
@@ -96,11 +115,16 @@ impl Orchestrator {
             .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {:?}", row.profile)))?;
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         // The checkout the session started in, re-validated against the profile's roots.
-        let checkout = row.work_dir.as_deref().and_then(|d| {
+        let mut checkout = row.work_dir.as_deref().and_then(|d| {
             let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
             neil_core::local::resolve_local_dir(std::path::Path::new(d), &roots, home.as_deref())
                 .ok()
         });
+        // A session found on claude.ai has no working directory: its repository's checkout
+        // (`[[repos]]`, a clone under the work folders, one Neil cloned), off this thread.
+        if checkout.is_none() && how != CloudFollow::Attach {
+            checkout = self.checkout_of_row(&row).await;
+        }
         let env: EnvId = row.env_id.parse()?;
         let cloud_env_id = neil_core::config::environment(cfg, env.as_str())
             .map(|e| e.cloud_env_id.clone())
@@ -110,9 +134,7 @@ impl Orchestrator {
             CloudFollow::Attach => (Location::Cloud, csid.clone(), vec![]),
             CloudFollow::Teleport | CloudFollow::FromPr(_) => {
                 if checkout.is_none() {
-                    return Err(OrchError::NotResumable(
-                        "teleport needs the session's checkout, and it is gone".into(),
-                    ));
+                    return Err(OrchError::NotResumable(no_checkout_why(&row)));
                 }
                 // Plain `--teleport <id>` (verified on a real account); the local copy's own
                 // id is read from its transcript afterwards (`find_teleported`).
@@ -221,20 +243,17 @@ impl Orchestrator {
             .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {:?}", row.profile)))?;
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
-        let checkout = row
-            .work_dir
-            .as_deref()
-            .and_then(|d| {
-                neil_core::local::resolve_local_dir(
-                    std::path::Path::new(d),
-                    &roots,
-                    home.as_deref(),
-                )
+        let stored = row.work_dir.as_deref().and_then(|d| {
+            neil_core::local::resolve_local_dir(std::path::Path::new(d), &roots, home.as_deref())
                 .ok()
-            })
-            .ok_or_else(|| {
-                OrchError::NotResumable("Neil knows no checkout of this session".into())
-            })?;
+        });
+        let checkout = match stored {
+            Some(c) => c,
+            None => self
+                .checkout_of_row(&row)
+                .await
+                .ok_or_else(|| OrchError::NotResumable(no_checkout_why(&row)))?,
+        };
         let data = neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref());
         let (repo, short) = (row.repo.clone(), short_id(&csid));
         let br = branch.to_string();

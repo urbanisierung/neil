@@ -67,6 +67,32 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         },
         // The new session's start failure is read inside (`alongside` undoes its worktree).
         Cmd::Alongside(id, branch) => o.alongside(&id, &branch).await.map(|_| ()),
+        // The clone runs off the async threads inside `clone_checkout`; then the act goes on
+        // with the checkout it remembered.
+        Cmd::CloneCheckout { id, then } => {
+            if let Err(e) = o.clone_checkout(&id).await {
+                return Err(neil_orchestrator::error_chain(&e));
+            }
+            match then {
+                crate::CloneThen::Follow(how) => match o.follow_cloud(&id, how).await {
+                    Ok(()) => {
+                        return match o.take_start_failure(&id) {
+                            Some(why) => Err(format!("session could not start: {why}")),
+                            None => Ok(()),
+                        };
+                    }
+                    Err(e) => Err(e),
+                },
+                crate::CloneThen::Alongside(branch) => o.alongside(&id, &branch).await.map(|_| ()),
+            }
+        }
+        Cmd::CancelClone(id) => {
+            return if o.cancel_clone(&id) {
+                Ok(())
+            } else {
+                Err("No clone is running".into())
+            };
+        }
         Cmd::Archive(id) => o.archive_by(&id, Surface::Local).await,
         Cmd::Unarchive(id) => o.unarchive_by(&id, Surface::Local).await,
         Cmd::Terminate(id) => o.terminate(&id).await,
@@ -124,6 +150,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::Attach(..)
         | Cmd::OpenSetup(_)
         | Cmd::OpenSetupPage(_)
+        | Cmd::OpenSetupRepo(_)
         | Cmd::OpenConfigFile(_)
         | Cmd::ExplainSetting
         | Cmd::CheckConfig
@@ -557,6 +584,8 @@ fn forward<M: 'static>(
 /// Everything the board refresh reads (DB, registries), gathered on a blocking thread.
 struct BoardRead {
     views: Vec<SessionView>,
+    /// Unarchived sessions the profile scope hides (already left out of `views`).
+    scope_hidden: usize,
     board: neil_board::Board,
     archived: std::collections::BTreeSet<SessionId>,
     tools: Vec<crate::ToolLine>,
@@ -835,6 +864,7 @@ fn read_board(
         h.orch.set_last_seen(&narrow.seen_flush);
     }
     let v = (h.views)();
+    let scope_hidden = (h.scope_hidden)();
     let archived: std::collections::BTreeSet<SessionId> = v
         .iter()
         .filter(|s| s.archived)
@@ -872,7 +902,7 @@ fn read_board(
     // Sessions a restart left behind: offered in the palette, and announced once.
     let resumable = h
         .orch
-        .resume_entries()
+        .resume_entries_visible()
         .unwrap_or_default()
         .into_iter()
         .filter(|e| e.resumable)
@@ -932,6 +962,7 @@ fn read_board(
             .map(|f| (f.drafts)())
             .unwrap_or_default(),
         views: v,
+        scope_hidden,
     }
 }
 
@@ -1601,6 +1632,7 @@ fn Main() -> Element {
                 if let Some(r) = board_job.take().await {
                     let BoardRead {
                         views: v,
+                        scope_hidden,
                         board: b,
                         archived,
                         tools: tl,
@@ -1621,6 +1653,9 @@ fn Main() -> Element {
                         now: rail_now,
                     } = r;
                     views_at = rail_now;
+                    if ui.peek().scope_hidden != scope_hidden {
+                        ui.write().scope_hidden = scope_hidden;
+                    }
                     // The rail changes with its facts, and its ages once a minute (§5.1).
                     if *ui.peek().rail != rail || ui.peek().rail_now / 60 != rail_now / 60 {
                         let mut w = ui.write();
@@ -2653,6 +2688,10 @@ fn Main() -> Element {
                     sh.open(Some(p));
                     continue;
                 }
+                Cmd::OpenSetupRepo(slug) => {
+                    sh.open_repo(&slug);
+                    continue;
+                }
                 Cmd::OpenIntegrations(id) => {
                     hsh.open(id);
                     continue;
@@ -3134,6 +3173,56 @@ fn Main() -> Element {
                     Ok(m) => crate::Toast::ok(m),
                     Err(e) => crate::Toast::error(format!("Schedule {n}: {e}")),
                 });
+                continue;
+            }
+            // A clone shows git's progress in the toast while it runs; on failure git's
+            // words (redacted) and the command are shown, and the command is copied.
+            if let Cmd::CloneCheckout { id: cid, .. } = &cmd {
+                let (cid, o) = (cid.clone(), h.orch.clone());
+                let label = view::cmd_label(&cmd, &ui.peek().all).unwrap_or_default();
+                ui.write().toast = Some(crate::Toast::ok(
+                    "Cloning… (cancel with the command `cancel the clone`)",
+                ));
+                let task = h.rt.spawn(exec(h.orch.clone(), h.open.clone(), cmd));
+                spawn(async move {
+                    let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let (d2, o2, c2) = (done.clone(), o.clone(), cid.clone());
+                    spawn(async move {
+                        while !d2.load(std::sync::atomic::Ordering::Relaxed) {
+                            if let Some(p) = o2.clone_progress(&c2).filter(|p| !p.is_empty()) {
+                                let mut t = crate::Toast::ok(format!(
+                                    "Cloning… {} (cancel: `cancel the clone`)",
+                                    crate::view::clip(&p, 80)
+                                ));
+                                t.ttl_ms = 5000;
+                                ui.write().toast = Some(t);
+                            }
+                            tokio::time::sleep(Duration::from_millis(400)).await;
+                        }
+                    });
+                    let res = match tokio::task::unconstrained(task).await {
+                        Ok(r) => r,
+                        Err(e) => Err(e.to_string()),
+                    };
+                    done.store(true, std::sync::atomic::Ordering::Relaxed);
+                    let cmd_text = res
+                        .as_ref()
+                        .err()
+                        .and_then(|e| e.split("To do it yourself: ").nth(1))
+                        .map(str::to_string);
+                    let mut t = view::cmd_feedback_for(&label, false, res);
+                    if let Some(c) = cmd_text {
+                        let copied =
+                            tokio::task::spawn_blocking(move || crate::clip::copy_wait(&c))
+                                .await
+                                .is_ok_and(|r| r.is_ok());
+                        if copied {
+                            t.text.push_str(" (the command is copied)");
+                        }
+                    }
+                    ui.write().toast = Some(t);
+                });
+                kick += 1;
                 continue;
             }
             let label = view::cmd_label(&cmd, &ui.peek().all);
@@ -4154,6 +4243,9 @@ fn Main() -> Element {
                                         }
                                         super::lens::LensEvent::Word(w) => {
                                             click_ev(crate::stage::Click::FilterWord(w))
+                                        }
+                                        super::lens::LensEvent::Scope => {
+                                            dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config))
                                         }
                                     },
                                 }

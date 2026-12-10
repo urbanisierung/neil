@@ -223,6 +223,7 @@ fn stage_roles_and_labels_follow_section_16() {
         rows: vec!["Add the CSV import 9".into()],
         more: 0,
         caps: vec![],
+        offer: false,
     });
     LENS.set(vm);
     let t = tree(Lens);

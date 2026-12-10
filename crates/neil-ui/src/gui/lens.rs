@@ -41,6 +41,8 @@ pub enum LensEvent {
     /// A click on a state count of the head: its word goes into the filter or out of it
     /// ([`crate::stage::Click::FilterWord`]).
     Word(&'static str),
+    /// A click on the "N hidden by profile scope" note of the head.
+    Scope,
 }
 
 /// The class of a mark: one node, a different shape for each state (§15).
@@ -173,6 +175,15 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                         span { class: "lens-places", "{h.places}" }
                     }
                 }
+                if !h.scope.is_empty() {
+                    span {
+                        class: "lens-note scope click",
+                        role: "button",
+                        title: "Show profile scope setting",
+                        onclick: move |_| onevent.call(LensEvent::Scope),
+                        "{h.scope}"
+                    }
+                }
                 if let Some(n) = marked_note { span { class: "lens-marked", "{n}" } }
                 span { class: "spacer" }
                 if !right.is_empty() { span { class: "lens-note", "{right}" } }
@@ -256,7 +267,7 @@ pub fn LensPane(vm: LensVm, onevent: EventHandler<LensEvent>) -> Element {
                     }
                 }
             } else if let Some(c) = vm.confirm.as_ref() {
-                div { class: "lens-confirm", role: "dialog", aria_label: "{c.text}",
+                div { class: if c.offer { "lens-confirm offer" } else { "lens-confirm" }, role: "dialog", aria_label: "{c.text}",
                     span { class: "lens-ask", "{c.text}" }
                     for t in c.rows.iter() {
                         div { class: "lens-crow", "{t}" }
@@ -969,6 +980,7 @@ pub(in crate::gui) mod tests {
                 right: "cloud 12s ago · age = last event".into(),
                 stale: vec![],
                 strip: String::new(),
+                scope: String::new(),
                 order: "by repository · name".into(),
                 rows: "rows 1–61 of 388".into(),
                 page: "page 1 of 7".into(),
@@ -1263,6 +1275,8 @@ pub(in crate::gui) mod tests {
                 last_change: 0,
                 last_seen: None,
                 work_dir: None,
+                checkout: None,
+                clone_plan: None,
                 attention: vec![],
             })
             .collect()

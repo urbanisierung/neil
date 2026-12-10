@@ -352,6 +352,8 @@ mod tests {
                 last_change: NOW - 5000,
                 last_seen: None,
                 work_dir: None,
+                checkout: None,
+                clone_plan: None,
             })
             .collect();
         let mut st = UiState {

@@ -33,6 +33,7 @@ Alt+Enter | type in it · claude.ai if cloud
 , then | work on it here
 , then | work on this PR here
 , then | work locally next to a cloud session
+, then | add a cloud session's checkout, or clone it
 f | start a session on a pull request
 Alt+T | open a shell in the checkout
 , then | open claude.ai

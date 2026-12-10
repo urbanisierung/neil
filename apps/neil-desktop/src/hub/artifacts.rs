@@ -46,8 +46,24 @@ pub struct ArtifactsLoad {
 /// Rows of `profile`, newest first (at most 1000), and the last pass time. Blocking: call off
 /// the UI thread.
 pub fn load(ctx: &HubCtx, profile: &str) -> ArtifactsLoad {
+    let scope = (ctx.scope)();
+    let hidden: std::collections::HashSet<String> = if scope.is_noop() {
+        Default::default()
+    } else {
+        (ctx.db.list_sessions(SessionFilter {
+            include_archived: true,
+            parent: None,
+        }))
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| !scope.visible_at(&s.profile, &s.location, s.repo.as_deref()))
+        .map(|s| s.id.as_str().to_string())
+        .collect()
+    };
+    let mut rows = ctx.db.artifacts(profile, 1000).unwrap_or_default();
+    rows.retain(|r| r.session_id.as_ref().is_none_or(|s| !hidden.contains(s)));
     ArtifactsLoad {
-        rows: ctx.db.artifacts(profile, 1000).unwrap_or_default(),
+        rows,
         scanned_at: ctx
             .db
             .scan_mark(PASS_KEY)
@@ -143,6 +159,8 @@ fn pass(ctx: &HubCtx, scope: Scope<'_>) -> bool {
     }) else {
         return false;
     };
+    let vis = (ctx.scope)();
+    sessions.retain(|s| vis.visible_at(&s.profile, &s.location, s.repo.as_deref()));
     sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
     let home = home();
     let mut changed = 0;

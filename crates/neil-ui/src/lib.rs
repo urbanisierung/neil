@@ -59,7 +59,8 @@ pub mod wizard;
 pub mod zoom;
 
 pub use actions::{
-    Cmd, ReduceCtx, anu_previewed, backspace, pr_task_ready, reduce, set_board, type_text,
+    CloneThen, Cmd, ReduceCtx, anu_previewed, backspace, pr_task_ready, reduce, set_board,
+    type_text,
 };
 pub use keymap::{
     ALT_LETTERS, Action, CAPABILITIES_KEY, ChordFocus, ChordOutcome, ChordScope, GoMod,

@@ -134,9 +134,11 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
             let r = reach::reach(&v, st.attach_unavailable.contains(&v.profile));
             r.attach == reach::Attach::Offered
         }
-        Confirm::Teleport => teleport_why(&v, false).is_none(),
-        Confirm::FromPr => teleport_why(&v, true).is_none(),
-        Confirm::Alongside => alongside_why(&v).is_none(),
+        Confirm::Teleport | Confirm::FromPr | Confirm::Alongside => blocker(c, &v).is_none(),
+        // Only while the checkout is the one thing missing, and a clone can be planned.
+        Confirm::CloneFirst(flow) => {
+            v.clone_plan.is_some() && blocker(&flow.confirm(), &v) == Some(Blocker::NoCheckout)
+        }
         Confirm::EndShell(n) => st.shells.get(id, *n).is_some(),
         // Of a lens, not of a session ([`accept`]).
         Confirm::ArchiveRows(_)
@@ -150,6 +152,25 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
     }
 }
 
+/// `r` in the clone confirm: closes it and opens Settings → Repositories on the slug, as the
+/// by-name `add its checkout in Settings…` does. `None`: the key is no such act here.
+pub(super) fn clone_set_path(st: &mut UiState, ctx: &ReduceCtx) -> Option<Vec<Cmd>> {
+    let p = st.stage_vm.pane()?;
+    if !matches!(p.input.confirm, Some(Confirm::CloneFirst(_))) {
+        return None;
+    }
+    let id = confirm_session(st)?;
+    let v = (ctx.view)(&id)?;
+    let slug = v
+        .facts
+        .repo
+        .clone()
+        .filter(|r| !r.is_empty())
+        .or_else(|| v.clone_plan.as_ref().map(|c| c.repo.clone()))?;
+    st.stage_vm.pane_mut()?.input.confirm = None;
+    Some(vec![Cmd::OpenSetupRepo(slug)])
+}
+
 /// A key of the object that opens a confirm: the confirm opens when its act is
 /// [`offered`], and nothing else happens. Returns whether `action` is such a key (it is
 /// used up either way).
@@ -161,32 +182,116 @@ pub(super) fn ask(st: &mut UiState, action: &StageAction, id: &SessionId, ctx: &
         && let Some(p) = st.stage_vm.pane_mut()
     {
         p.input.confirm = Some(c);
-    } else if matches!(c, Confirm::Teleport | Confirm::FromPr)
-        && let Some(why) = (ctx.view)(id).and_then(|v| teleport_why(&v, c == Confirm::FromPr))
+        p.input.confirm_for = Some(id.clone());
+    } else if let Some(v) = (ctx.view)(id)
+        && blocker(&c, &v) == Some(Blocker::NoCheckout)
     {
-        st.toast = Some(crate::Toast::warn(why));
-    } else if c == Confirm::Alongside
-        && let Some(why) = (ctx.view)(id).and_then(|v| alongside_why(&v))
-    {
+        // The repository is on claude.ai but not here. With a clone possible the confirm
+        // names the clone and the Settings way; else the toast says where to add it.
+        let flow = match c {
+            Confirm::Teleport => Some(super::CloneFlow::Teleport),
+            Confirm::FromPr => Some(super::CloneFlow::FromPr),
+            Confirm::Alongside => Some(super::CloneFlow::Alongside),
+            _ => None,
+        };
+        match (flow, st.stage_vm.pane_mut()) {
+            (Some(flow), Some(p)) if v.clone_plan.is_some() => {
+                p.input.confirm = Some(Confirm::CloneFirst(flow));
+                p.input.confirm_for = Some(id.clone());
+            }
+            _ => st.toast = Some(crate::Toast::warn(no_checkout_text(&v))),
+        }
+    } else if let Some(why) = (ctx.view)(id).and_then(|v| refusal(&c, &v)) {
+        // A refusal says why; a key never ends in nothing.
         st.toast = Some(crate::Toast::warn(why));
     }
     true
 }
 
+/// What a by-name key of a session says when no one session is selected.
+pub(super) const NO_SESSION: &str = "Select one session first: this acts on one session";
+
+/// The session an open session confirm is about: the pane's session, or, in a lens, the
+/// session the confirm was opened for (never the row selected now).
+fn confirm_session(st: &UiState) -> Option<SessionId> {
+    let p = st.stage_vm.pane()?;
+    match &p.object {
+        ObjectRef::Session(id) => Some(id.clone()),
+        ObjectRef::Lens(_) => p.input.confirm_for.clone(),
+        _ => None,
+    }
+}
+
+/// The session a key of an object acts on: the session of the pane, or, in the Sessions
+/// and Queue lenses, the session of the selected row (the object `Enter` would open). `None`
+/// where the pane shows another object, or the selected row is not one session.
+pub(super) fn object_session(st: &UiState) -> Option<SessionId> {
+    match &st.stage_vm.pane()?.object {
+        ObjectRef::Session(id) => Some(id.clone()),
+        ObjectRef::Lens(l) => lens::selected_session(st, *l),
+        _ => None,
+    }
+}
+
+/// Why a confirm that follows a cloud session cannot be done now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Blocker {
+    Text(&'static str),
+    /// The session's repository has no checkout on this machine (see
+    /// `neil_board::SessionView::checkout`).
+    NoCheckout,
+}
+
+/// The words of [`Blocker::NoCheckout`]: where the checkout is added.
+pub(super) fn no_checkout_text(v: &neil_board::SessionView) -> String {
+    match v.facts.repo.as_deref().filter(|r| !r.is_empty()) {
+        Some(r) => {
+            format!("No checkout of {r} known: add it under Settings → Repositories (slug + path)")
+        }
+        None => "Neil knows no repository of this session, so no checkout".into(),
+    }
+}
+
+/// The one place where the guards of the confirms that follow a cloud session are read:
+/// what stops `c` on `v` now; `None` when nothing does (or `c` has no such guard).
+/// [`offered`] and [`ask`] both read it.
+pub(super) fn blocker(c: &Confirm, v: &neil_board::SessionView) -> Option<Blocker> {
+    match c {
+        Confirm::Teleport => teleport_why(v, false),
+        Confirm::FromPr => teleport_why(v, true),
+        Confirm::Alongside => alongside_why(v),
+        _ => None,
+    }
+}
+
+/// [`blocker`] in words for a toast.
+pub(super) fn refusal(c: &Confirm, v: &neil_board::SessionView) -> Option<String> {
+    Some(match blocker(c, v)? {
+        Blocker::Text(t) => t.to_string(),
+        Blocker::NoCheckout => no_checkout_text(v),
+    })
+}
+
 /// Why a teleport (or a from-PR) of `v` cannot start now; `None` when it can. The same
 /// rules as classic's `CloudTeleport`, plus a checkout (claude works in it).
-fn teleport_why(v: &neil_board::SessionView, pr: bool) -> Option<&'static str> {
+fn teleport_why(v: &neil_board::SessionView, pr: bool) -> Option<Blocker> {
     let csid = v.cloud_session_id.as_deref();
     if v.location != neil_core::Location::Cloud
         || !csid.is_some_and(neil_core::claude_ai::valid_session_id)
     {
-        Some("Only a cloud session with a known claude.ai id can be worked on here")
+        Some(Blocker::Text(
+            "Only a cloud session with a known claude.ai id can be worked on here",
+        ))
     } else if v.archived || matches!(v.facts.status.as_str(), "queued" | "spawning" | "running") {
-        Some("The session is still running here (or archived)")
-    } else if v.work_dir.is_none() {
-        Some("Neil knows no checkout of this session: open it on claude.ai")
+        Some(Blocker::Text(
+            "The session is still running here (or archived)",
+        ))
+    } else if v.checkout_dir().is_none() {
+        Some(Blocker::NoCheckout)
     } else if pr && v.prs.is_empty() {
-        Some("Neil has found no pull request of this session yet")
+        Some(Blocker::Text(
+            "Neil has found no pull request of this session yet",
+        ))
     } else {
         None
     }
@@ -195,20 +300,22 @@ fn teleport_why(v: &neil_board::SessionView, pr: bool) -> Option<&'static str> {
 /// Why a local session alongside `v` cannot start now; `None` when it can. Unlike a
 /// teleport it is offered while the cloud session runs (it never touches it); it needs the
 /// session's branch and a checkout.
-pub(super) fn alongside_why(v: &neil_board::SessionView) -> Option<&'static str> {
+fn alongside_why(v: &neil_board::SessionView) -> Option<Blocker> {
     if v.location != neil_core::Location::Cloud
         || !v
             .cloud_session_id
             .as_deref()
             .is_some_and(neil_core::claude_ai::valid_session_id)
     {
-        Some("Only a cloud session with a known claude.ai id can have a local one alongside")
+        Some(Blocker::Text(
+            "Only a cloud session with a known claude.ai id can have a local one alongside",
+        ))
     } else if v.archived {
-        Some("The session is archived")
+        Some(Blocker::Text("The session is archived"))
     } else if v.branch.as_deref().is_none_or(str::is_empty) {
-        Some("Neil knows no branch of this session yet")
-    } else if v.work_dir.is_none() {
-        Some("Neil knows no checkout of this session: open it on claude.ai")
+        Some(Blocker::Text("Neil knows no branch of this session yet"))
+    } else if v.checkout_dir().is_none() {
+        Some(Blocker::NoCheckout)
     } else {
         None
     }
@@ -221,6 +328,7 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         return vec![];
     };
     let (c, object) = (p.input.confirm.take(), p.object.clone());
+    let opened_for = p.input.confirm_for.take();
     // The confirm of a lens is about its rows (§9.3, §9.4).
     if let Some(Confirm::ArchiveRows(ids)) = &c {
         return lens::archive(st, ids, ctx);
@@ -245,7 +353,13 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     if matches!(c, Some(Confirm::RerunRun(_) | Confirm::DiscardConfig)) {
         return c.map_or_else(Vec::new, |c| super::other_pane::accept(st, c, ctx));
     }
-    let (Some(c), ObjectRef::Session(id)) = (c, object) else {
+    // The confirm of a session key in a lens is about the selected row ([`object_session`]).
+    let id = match object {
+        ObjectRef::Session(id) => Some(id),
+        ObjectRef::Lens(_) => opened_for,
+        _ => None,
+    };
+    let (Some(c), Some(id)) = (c, id) else {
         return vec![];
     };
     if !offered(st, &c, &id, ctx) {
@@ -288,6 +402,22 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
             Some(b) => vec![Cmd::Alongside(id, b)],
             None => vec![],
         },
+        Confirm::CloneFirst(flow) => {
+            let v = (ctx.view)(&id);
+            let then = match (flow, v) {
+                (super::CloneFlow::Teleport, _) => Some(crate::CloneThen::Follow(
+                    neil_orchestrator::CloudFollow::Teleport,
+                )),
+                (super::CloneFlow::FromPr, Some(v)) => v.prs.first().map(|p| {
+                    crate::CloneThen::Follow(neil_orchestrator::CloudFollow::FromPr(
+                        p.number as u32,
+                    ))
+                }),
+                (super::CloneFlow::Alongside, Some(v)) => v.branch.map(crate::CloneThen::Alongside),
+                _ => None,
+            };
+            then.map_or_else(Vec::new, |then| vec![Cmd::CloneCheckout { id, then }])
+        }
         Confirm::EndShell(n) => end_shell(st, &id, n),
         Confirm::ArchiveRows(_)
         | Confirm::ApprovePrs(..)
@@ -498,9 +628,7 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
     if let Some(text) = super::other_pane::confirm_text(st, c) {
         return Some(text);
     }
-    let ObjectRef::Session(id) = &p.object else {
-        return None;
-    };
+    let id = &confirm_session(st)?;
     let v = (ctx.view)(id);
     let title = (v.as_ref()).map_or_else(String::new, |v| crate::rail::clean_title(&v.title));
     let watched = (v.as_ref()).is_some_and(|v| reach::reach(v, false).watched());
@@ -548,6 +676,20 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
                 repo,
                 v.cloud_session_id.as_deref().unwrap_or(""),
                 v.branch.as_deref().unwrap_or(""),
+            )
+        }
+        Confirm::CloneFirst(flow) => {
+            let v = v.as_ref()?;
+            let plan = v.clone_plan.as_ref()?;
+            let tail = match flow {
+                super::CloneFlow::Teleport => "to work on the session here",
+                super::CloneFlow::FromPr => "to work on its pull request here",
+                super::CloneFlow::Alongside => "for a local session alongside",
+            };
+            format!(
+                "Clone {} to {} {tail}?\nUses your git credentials \u{b7} cancel leaves no folder \u{b7} \
+                 or set a path in Settings \u{2192} Repositories (r)",
+                plan.repo, plan.target
             )
         }
         Confirm::EndShell(n) => format!("End shell {n} and its running job?"),

@@ -11,7 +11,7 @@ mod diary;
 pub(crate) use diary::ensure_topic;
 pub(crate) mod feed;
 mod ledger;
-mod prs;
+pub(crate) mod prs;
 mod settings;
 pub(crate) mod shell_history;
 pub(crate) mod workflows;
@@ -40,6 +40,9 @@ pub struct HubCtx {
     pub prs_poke: tokio::sync::Notify,
     /// Demo only: the `XDG_CONFIG_HOME` the Settings view reads and writes (never the real one).
     pub config_home: Option<std::path::PathBuf>,
+    /// The view filter of the config in effect (profile `cloud_scope` / `repos`): every
+    /// session and PR read from the database toward a view goes through it.
+    pub scope: neil_core::scope_filter::ScopeFn,
 }
 
 /// The started hub of one wiring.
@@ -56,8 +59,9 @@ pub fn start(
     cfg: Arc<Config>,
     redactor: Arc<Redactor>,
     runner: Arc<Runner<ProcessExec>>,
+    scope: neil_core::scope_filter::ScopeFn,
 ) -> Hub {
-    start_with(db, bus, cfg, redactor, runner, None)
+    start_with(db, bus, cfg, redactor, runner, None, scope)
 }
 
 /// The hub of `neil demo`: the seeded data only. No background task runs (no `gh`, no
@@ -71,7 +75,15 @@ pub fn start_demo(
     runner: Arc<Runner<ProcessExec>>,
     config_home: std::path::PathBuf,
 ) -> Hub {
-    start_with(db, bus, cfg, redactor, runner, Some(config_home))
+    start_with(
+        db,
+        bus,
+        cfg,
+        redactor,
+        runner,
+        Some(config_home),
+        neil_core::scope_filter::ScopeFilter::noop_fn(),
+    )
 }
 
 fn start_with(
@@ -81,6 +93,7 @@ fn start_with(
     redactor: Arc<Redactor>,
     runner: Arc<Runner<ProcessExec>>,
     config_home: Option<std::path::PathBuf>,
+    scope: neil_core::scope_filter::ScopeFn,
 ) -> Hub {
     let ctx = Arc::new(HubCtx {
         db,
@@ -91,6 +104,7 @@ fn start_with(
         changed: tokio::sync::broadcast::channel(64).0,
         prs_poke: tokio::sync::Notify::new(),
         config_home,
+        scope,
     });
     // The demo starts no task: no `gh`, no transcript scan, no `claude -p` summariser.
     let summarise = if ctx.config_home.is_none() {
@@ -339,6 +353,7 @@ impl Hub {
             search: Some(crate::search_corpus::hook(
                 hub.ctx.db.clone(),
                 hub.ctx.cfg.clone(),
+                hub.ctx.scope.clone(),
             )),
             record: Some(Arc::new(move |e| {
                 let _ = rec.ctx.db.append_event(&e, crate::ledger_cmd::now_unix());

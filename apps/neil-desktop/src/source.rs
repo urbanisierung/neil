@@ -97,6 +97,8 @@ pub struct GithubPrSource<E: Exec> {
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// Bound for one PR snapshot.
     pub call_timeout: Duration,
+    /// Sessions the config hides are not looked up and their PRs not polled.
+    pub scope: neil_core::scope_filter::ScopeFn,
     pub state: Mutex<PollState>,
 }
 
@@ -115,6 +117,7 @@ impl<E: Exec> GithubPrSource<E> {
             rules,
             now,
             call_timeout: PR_POLL_TIMEOUT,
+            scope: neil_core::scope_filter::ScopeFilter::noop_fn(),
             state: Mutex::default(),
         }
     }
@@ -285,10 +288,12 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
     async fn poll(&self) -> Result<Vec<NewEvent>, SourceError> {
         let fail = |e: &dyn std::fmt::Display| SourceError::Failed(e.to_string());
         let mut out = vec![];
-        let sessions = self
+        let scope = (self.scope)();
+        let mut sessions = self
             .db
             .list_sessions(SessionFilter::default())
             .map_err(|e| fail(&e))?;
+        sessions.retain(|s| scope.visible_at(&s.profile, &s.location, s.repo.as_deref()));
         let mut tracked: Vec<PrTrackerRow> = vec![];
         for s in &sessions {
             tracked.extend(self.db.prs_for(&s.id).map_err(|e| fail(&e))?);
@@ -533,7 +538,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
             continue;
         }
         let src: Box<dyn Source> = if s.kind == "github_pr" {
-            Box::new(GithubPrSource::new(
+            let mut src = GithubPrSource::new(
                 s.id.clone(),
                 GhClient::new(w.runner.clone()),
                 w.db.clone(),
@@ -542,7 +547,10 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                     Arc::new(move || o.rules())
                 },
                 Arc::new(|| time::OffsetDateTime::now_utc().unix_timestamp()),
-            ))
+            );
+            let o = w.orchestrator.clone();
+            src.scope = Arc::new(move || o.scope());
+            Box::new(src)
         } else if s.kind == "cloud_discovery" {
             let mut repos = s.repos.clone();
             repos.extend(w.cfg.repos.iter().map(|r| r.slug.to_string()));
@@ -835,6 +843,8 @@ fn cloud_source<E: neil_runner::Exec + 'static>(
     src.profile = sc.profile;
     src.scopes = sc.scopes;
     src.serves = sc.serves;
+    let o = w.orchestrator.clone();
+    src.scope = Arc::new(move || o.scope());
     src
 }
 

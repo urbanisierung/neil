@@ -1270,7 +1270,7 @@
         },
         "repos": {
           "default": null,
-          "description": "Repos this login may use: `owner/name`, `owner/*`; `!` excludes, and wins (empty: all).",
+          "description": "Repos it may use: `owner/name`, `owner/*`; `!` excludes and wins (unset: all; `[]`: none).",
           "items": {
             "type": "string"
           },
@@ -1433,7 +1433,7 @@
         },
         "path": {
           "default": null,
-          "description": "Where this repository is checked out here; its sessions start there.",
+          "description": "Checkout of this repository; optional: found under work_dirs by its origin, else cloned.",
           "type": [
             "string",
             "null"

@@ -1467,7 +1467,14 @@ fn gui_handle(
         orch: w.orchestrator.clone(),
         bus: w.bus.clone(),
         rt: tokio::runtime::Handle::current(),
-        views: Arc::new(move || v.views()),
+        views: Arc::new({
+            let v = v.clone();
+            move || v.views()
+        }),
+        scope_hidden: Arc::new({
+            let s = w.clone();
+            move || s.scope_hidden()
+        }),
         build: Arc::new(move |s, f| b.board(s, f)),
         term: Arc::new(move |id, back| t.term(id, back)),
         // The last thing the window reads for a frame: the first call opens the gate for
@@ -1737,13 +1744,25 @@ fn setup_hooks(
         }),
         probe: Arc::new(SystemProbe),
         home: std::env::var_os("HOME").map(PathBuf::from),
-        find_checkout: Arc::new(move |slug: &str| {
-            use neil_core::onboard::pick;
-            let slug: neil_core::RepoSlug = slug.parse().ok()?;
-            let home = std::env::var_os("HOME").map(PathBuf::from)?;
-            let dirs = pick::checkout_search_dirs(&SystemProbe, &ccfg_dirs, &home);
-            pick::find_checkout(&SystemProbe, &slug, &dirs, Some(&home))
-        }),
+        find_checkout: {
+            let orch = w.orchestrator.clone();
+            Arc::new(move |slug: &str| {
+                use neil_core::onboard::pick;
+                let profile = orch.active_profile();
+                // A repository the config hides is not looked for (nor suggested).
+                if !orch.scope().visible_at(&profile, "cloud", Some(slug)) {
+                    return None;
+                }
+                // `[[repos]]`, Neil's own clones, then the `origin` scan of the work folders.
+                if let Some(p) = orch.session_checkout_blocking(&profile, slug) {
+                    return Some(p);
+                }
+                let slug: neil_core::RepoSlug = slug.parse().ok()?;
+                let home = std::env::var_os("HOME").map(PathBuf::from)?;
+                let dirs = pick::checkout_search_dirs(&SystemProbe, &ccfg_dirs, &home);
+                pick::find_checkout(&SystemProbe, &slug, &dirs, Some(&home))
+            })
+        },
     }
 }
 

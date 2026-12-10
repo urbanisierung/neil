@@ -706,6 +706,21 @@ fn action_row(
         Scope::Confirm => {
             let mut v = scope_chips(scope, &[&act::CONFIRM_ACCEPT]);
             v.push(cancel_chip());
+            if matches!(
+                st.stage_vm.pane().and_then(|p| p.input.confirm.as_ref()),
+                Some(super::Confirm::CloneFirst(_))
+            ) {
+                let r = KeyChord::plain("r");
+                v.push(Chip {
+                    cap: cap_of(std::slice::from_ref(&r)),
+                    chords: vec![r],
+                    label: "set a path".into(),
+                    action: "confirm_set_path",
+                    role: ChipRole::Act,
+                    primary: false,
+                    inert: false,
+                });
+            }
             v
         }
         // §9.7: exactly three caps.
@@ -2516,6 +2531,8 @@ pub(crate) mod tests {
             last_change: NOW - age,
             last_seen: None,
             work_dir: None,
+            checkout: None,
+            clone_plan: None,
         }
     }
 

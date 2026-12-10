@@ -427,6 +427,8 @@ pub fn base(
         last_change: NOW - wait,
         last_seen: None,
         work_dir: None,
+        checkout: None,
+        clone_plan: None,
     }
 }
 

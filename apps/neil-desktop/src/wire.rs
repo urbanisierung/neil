@@ -58,6 +58,8 @@ pub struct Wire {
     pub gh: GhClient<ProcessExec>,
     /// Views of archived rows, kept while nothing they are built from changed (plan 5.3).
     archived_cache: std::sync::Mutex<ArchivedViews>,
+    /// Unarchived rows the last [`Self::views`] hid by profile scope.
+    scope_hidden: std::sync::atomic::AtomicUsize,
     /// The database was damaged at start and moved aside; this says where (improve 8.2).
     /// New sessions are off until the next start.
     pub db_note: Option<String>,
@@ -725,6 +727,10 @@ pub fn start_hub(w: &Wire) -> crate::hub::Hub {
         w.orchestrator.cfg(),
         Arc::new(Redactor::default()),
         w.runner.clone(),
+        {
+            let o = w.orchestrator.clone();
+            Arc::new(move || o.scope())
+        },
     )
 }
 
@@ -811,6 +817,7 @@ fn wire_with(
         runner,
         notifier,
         archived_cache: Default::default(),
+        scope_hidden: Default::default(),
         db_note: None,
     })
 }
@@ -849,15 +856,28 @@ impl Wire {
         }
     }
 
+    /// Every stored session the current config lets show (profile `cloud_scope` / `repos`,
+    /// see [`neil_core::scope_filter`]): hidden rows stay in the database.
     pub fn views(&self) -> Vec<SessionView> {
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let rows = self
+        let mut rows = self
             .db
             .list_sessions(SessionFilter {
                 include_archived: true,
                 parent: None,
             })
             .unwrap_or_default();
+        let scope = self.orchestrator.scope();
+        let mut hidden = 0;
+        if !scope.is_noop() {
+            rows.retain(|r| {
+                let keep = scope.visible_at(&r.profile, &r.location, r.repo.as_deref());
+                hidden += usize::from(!keep && r.archived_at.is_none());
+                keep
+            });
+        }
+        self.scope_hidden
+            .store(hidden, std::sync::atomic::Ordering::Relaxed);
         let rules = self.orchestrator.rules();
         // Status layer (opt-in): newest `session.cloud_status` of each adopted session.
         // One read per kind for all sessions, not one per adopted session (that was
@@ -958,10 +978,45 @@ impl Wire {
         cache.map.retain(|id, _| archived_now.contains(id));
         drop(cache);
         // After the archived cache, which does not key on it.
+        // Cloud sessions found on claude.ai have no working directory: read their
+        // repository's checkout from the resolver's cache (never scanning here: the scan
+        // runs on its own thread, once per config load). One read per repository.
+        type Found = (Option<String>, Option<neil_core::checkout::ClonePlan>);
+        let reader = self.orchestrator.checkout_reader();
+        let mut by_repo: std::collections::HashMap<
+            String,
+            std::collections::HashMap<String, Found>,
+        > = Default::default();
         for v in out.iter_mut() {
             v.facts.blocked_children = blocked.get(&v.facts.id).copied().unwrap_or(0);
+            let Some(repo) = v.facts.repo.as_deref().filter(|r| !r.is_empty()) else {
+                continue;
+            };
+            if v.location != neil_core::Location::Cloud || v.work_dir.is_some() || v.archived {
+                continue;
+            }
+            // Keys are cloned only when a repository is first seen.
+            if !by_repo
+                .get(&v.profile)
+                .is_some_and(|m| m.contains_key(repo))
+            {
+                let (c, plan) = reader.view(&v.profile, repo);
+                by_repo.entry(v.profile.clone()).or_default().insert(
+                    repo.to_string(),
+                    (c.map(|p| p.to_string_lossy().into_owned()), plan),
+                );
+            }
+            let (checkout, plan) = &by_repo[&v.profile][repo];
+            v.checkout = checkout.clone();
+            v.clone_plan = plan.clone();
         }
         out
+    }
+
+    /// Unarchived sessions the last [`Self::views`] hid by profile scope.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub fn scope_hidden(&self) -> usize {
+        self.scope_hidden.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Times the archived-view cache served a row (tests, bench).
@@ -1044,6 +1099,8 @@ impl Wire {
             // An unreadable column reads as the default (cloud), like a legacy row.
             location: r.location.parse().unwrap_or_default(),
             work_dir: r.work_dir.clone(),
+            checkout: None,
+            clone_plan: None,
             // Unreadable reads as claude (every row before the column existed).
             agent: r.agent.parse().unwrap_or_default(),
             // DISCOVERED means "guessed from GitHub"; a row the claude login listed is a
@@ -1472,6 +1529,117 @@ mod tests {
 
     fn mode(p: &std::path::Path) -> u32 {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    /// Profile scope is applied at view time, from the config in effect: hidden rows stay in
+    /// the database and come back when the config does (hot reload, no restart).
+    #[cfg(feature = "gui")]
+    #[test]
+    fn scope_filters_every_view_live_and_hides_never_deletes() {
+        use neil_core::Light;
+        use neil_runner::Redactor;
+        use neil_storage::{PrTrackerRow, SessionRow, SessionStatus};
+        use std::sync::Arc;
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let toml = include_str!("../../../examples/neil.toml")
+            .replace("~/.local/share/neil", data.to_str().unwrap());
+        let scoped =
+            format!("{toml}\n[profiles.work]\ncloud_scope = [\"acme/*\", \"!acme/secret\"]\n");
+        let w = super::build_wire_cfg(neil_core::config::load_str(&scoped).unwrap(), None).unwrap();
+        for (id, repo, n) in [
+            ("a1", "acme/api", 1),
+            ("s1", "acme/secret", 2),
+            ("x1", "other/x", 3),
+        ] {
+            let row = SessionRow {
+                id: id.parse().unwrap(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: Some(repo.into()),
+                title: format!("title {id}"),
+                status: SessionStatus::Failed,
+                state: String::new(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: Some(format!("session_{id}")),
+                prompt_sha: String::new(),
+                created_at: 1_796_256_000,
+                updated_at: 1_796_259_600,
+                archived_at: None,
+                profile: "work".into(),
+                location: "cloud".into(),
+                work_dir: None,
+                agent: "claude".into(),
+            };
+            w.db.insert_session(&row).unwrap();
+            w.db.set_resume_state(&row.id, neil_storage::ResumeState::NotResumable, "cloud")
+                .unwrap();
+            w.db.upsert_pr(&PrTrackerRow {
+                session_id: row.id.clone(),
+                repo: repo.into(),
+                number: n,
+                stage: "open".into(),
+                problems: serde_json::json!([]),
+                snapshot: serde_json::json!({}),
+                updated_at: 1_796_259_600,
+            })
+            .unwrap();
+        }
+        let ctx = crate::hub::HubCtx {
+            db: w.db.clone(),
+            bus: w.bus.clone(),
+            cfg: w.orchestrator.cfg(),
+            redactor: Arc::new(Redactor::default()),
+            runner: w.runner.clone(),
+            changed: tokio::sync::broadcast::channel(1).0,
+            prs_poke: tokio::sync::Notify::new(),
+            config_home: Some(t.path().join("cfg")),
+            scope: {
+                let o = w.orchestrator.clone();
+                Arc::new(move || o.scope())
+            },
+        };
+        let shown = |w: &super::Wire| {
+            let mut v: Vec<_> = w.views().into_iter().filter_map(|v| v.facts.repo).collect();
+            v.sort();
+            let mut prs: Vec<_> = crate::hub::prs::load(&ctx)
+                .neil
+                .into_iter()
+                .map(|p| p.repo)
+                .collect();
+            prs.sort();
+            let mut cli: Vec<_> = crate::sessions::entries(w, false)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.title)
+                .collect();
+            cli.sort();
+            (v, prs, cli)
+        };
+        let (v, prs, cli) = shown(&w);
+        assert_eq!(v, ["acme/api"]);
+        assert_eq!(prs, ["acme/api"]);
+        assert_eq!(cli, ["title a1"]);
+        assert_eq!(w.scope_hidden(), 2);
+        assert_eq!(
+            crate::sessions::entries(&w, true).unwrap().len(),
+            3,
+            "--all"
+        );
+        // The scope leaves the config: everything shows at once, nothing was deleted.
+        w.apply(neil_core::config::load_str(&toml).unwrap())
+            .unwrap();
+        assert!(w.orchestrator.scope().is_noop());
+        let (v, prs, cli) = shown(&w);
+        assert_eq!((v.len(), prs.len(), cli.len()), (3, 3, 3));
+        assert_eq!(w.scope_hidden(), 0);
+        // And it comes back.
+        w.apply(neil_core::config::load_str(&scoped).unwrap())
+            .unwrap();
+        assert_eq!(shown(&w).0, ["acme/api"]);
+        assert_eq!(w.scope_hidden(), 2);
     }
 
     #[test]

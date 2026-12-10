@@ -72,6 +72,8 @@ pub struct CloudDiscoverySource<E: Exec> {
     /// and no clean-up for them here, and their busy / idle state is not replaced.
     pub api_served: crate::cloud_api_source::ApiServed,
     pub call_timeout: Duration,
+    /// Rows the config hides are not followed (their repositories are not read).
+    pub scope: neil_core::scope_filter::ScopeFn,
     state: Mutex<St>,
 }
 
@@ -199,6 +201,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             serves: vec![],
             api_served: Arc::default(),
             call_timeout: Duration::from_secs(20),
+            scope: neil_core::scope_filter::ScopeFilter::noop_fn(),
             state: Mutex::default(),
         }
     }
@@ -323,6 +326,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
     /// Repositories of the cloud rows this source follows (Neil-started and adopted).
     fn row_repos(&self, now: i64) -> Vec<String> {
         let rows = self.db.list_sessions(SessionFilter::default());
+        let scope = (self.scope)();
         let mut rows: Vec<_> = rows
             .into_iter()
             .flatten()
@@ -330,6 +334,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                 r.location == "cloud"
                     && r.cloud_session_id.is_some()
                     && self.serves_profile(&r.profile)
+                    && scope.visible_at(&r.profile, &r.location, r.repo.as_deref())
                     && now - r.updated_at < ACCOUNT_REPO_TTL
             })
             .collect();
@@ -1180,8 +1185,8 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         }
     }
 
-    /// Adopted rows (never Neil-started ones): out of every scope -> archived, in another
-    /// profile's scope -> moved, finished and older than the adopt age -> archived. DB only.
+    /// Adopted rows (never Neil-started ones): out of every scope -> left (the view filter hides it),
+    /// in another profile's scope -> moved, finished and older than the adopt age -> archived. DB only.
     fn cleanup(&self, now: i64) {
         let Ok(rows) = self.db.list_sessions(SessionFilter::default()) else {
             return;
@@ -1196,15 +1201,10 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                 continue;
             }
             if let Some(repo) = r.repo.as_deref().filter(|_| !self.scopes.is_empty()) {
-                match self.route_of(repo) {
-                    None => {
-                        let _ = self.db.archive(&r.id, now);
-                        continue;
-                    }
-                    Some(p) if p != r.profile => {
-                        let _ = self.db.set_profile(&r.id, &p);
-                    }
-                    Some(_) => {}
+                // Out of every scope: left as it is (hiding is the view filter's job, never
+                // an archive); in another profile's scope: moved.
+                if let Some(p) = self.route_of(repo).filter(|p| *p != r.profile) {
+                    let _ = self.db.set_profile(&r.id, &p);
                 }
             }
             // `updated_at` moves with every state change; the last commit is the better age
@@ -2827,6 +2827,7 @@ mod tests {
         s.serves = vec!["personal".into()];
         s.poll().await.unwrap();
         assert_eq!(db.get_session(&r.id).unwrap().profile, "work");
-        assert!(db.get_session(&b.id).unwrap().archived_at.is_some());
+        // Out of every scope: kept (hidden by the view filter, never archived).
+        assert!(db.get_session(&b.id).unwrap().archived_at.is_none());
     }
 }

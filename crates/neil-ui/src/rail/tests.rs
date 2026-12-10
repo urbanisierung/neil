@@ -28,6 +28,8 @@ fn sv(id: &str, light: Light, state: &str) -> SessionView {
         cloud_session_id: None,
         location: Location::Cloud,
         work_dir: None,
+        checkout: None,
+        clone_plan: None,
         agent: Default::default(),
         discovered: false,
         branch: None,

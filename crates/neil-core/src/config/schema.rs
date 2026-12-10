@@ -368,7 +368,9 @@ cfg!(
         #[serde(default)]
         pub review_flow: Option<ReviewFlow>,
         /// Local checkout of this repository on this machine (absolute or `~/…`). Sessions
-        /// on it, cloud and local, start there.
+        /// on it, cloud and local, start there. Optional: without it Neil finds a checkout
+        /// one level under the profile's `work_dirs` by its `origin` remote, and offers to
+        /// clone one for a cloud session that has none.
         #[serde(default)]
         pub path: Option<String>,
     }
@@ -898,7 +900,7 @@ cfg!(
         pub environments: Option<Vec<String>>,
         /// Repos this profile may spawn on (and the wizard offers): `owner/name` or
         /// `owner/*`, each with `!` in front to exclude (an exclude wins; only excludes ⇒ all
-        /// the others). Absent ⇒ all.
+        /// the others). Absent ⇒ all; empty ⇒ none.
         #[serde(default)]
         pub repos: Option<Vec<String>>,
         /// Working directories for spawned processes; the first is used.

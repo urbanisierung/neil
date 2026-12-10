@@ -2,6 +2,8 @@
 //! Session lifecycle, FIFO spawn queue, zero-token watchdog, auto-archive.
 pub mod allow;
 pub mod archive;
+pub mod checkouts;
+mod clone_flow;
 mod cloud_follow;
 mod csid;
 pub mod handoff;
@@ -16,6 +18,7 @@ pub mod tree;
 pub mod watchdog;
 
 pub use allow::AllowSuggestion;
+pub use clone_flow::{CheckoutReader, CloneJob};
 pub use cloud_follow::{ATTACH_UNAVAILABLE, CloudFollow};
 pub use orchestrator::{
     AskedPrompt, Clock, Deps, GroupEdit, OrchError, Orchestrator, OverlayEdit, ProcProbe,

@@ -1415,6 +1415,8 @@ pub(crate) mod fixture {
             last_change: NOW - 180_960,
             last_seen: None,
             work_dir: None,
+            checkout: None,
+            clone_plan: None,
         }
     }
 

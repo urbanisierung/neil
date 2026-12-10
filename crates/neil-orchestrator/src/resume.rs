@@ -121,11 +121,25 @@ impl Orchestrator {
     /// Sessions left by an earlier run that were marked on startup, resumable first. Ended
     /// ones (resumed, archived) are not listed.
     pub fn resume_entries(&self) -> Result<Vec<ResumeEntry>, OrchError> {
+        self.resume_entries_where(|_| true)
+    }
+
+    /// [`Self::resume_entries`] without the sessions the config's scope hides (the palette
+    /// and the start-up line never offer a hidden session).
+    pub fn resume_entries_visible(&self) -> Result<Vec<ResumeEntry>, OrchError> {
+        let scope = self.scope();
+        self.resume_entries_where(|r| scope.visible_at(&r.profile, &r.location, r.repo.as_deref()))
+    }
+
+    fn resume_entries_where(
+        &self,
+        keep: impl Fn(&SessionRow) -> bool,
+    ) -> Result<Vec<ResumeEntry>, OrchError> {
         let mut v = vec![];
         for st in [ResumeState::Resumable, ResumeState::NotResumable] {
             for i in self.d.db.list_resume(st)? {
                 let row = self.d.db.get_session(&i.session_id)?;
-                if row.status == SessionStatus::Failed && row.archived_at.is_none() {
+                if row.status == SessionStatus::Failed && row.archived_at.is_none() && keep(&row) {
                     v.push(self.entry(&row, &i));
                 }
             }

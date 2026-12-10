@@ -1771,6 +1771,17 @@ fn selected_at(st: &UiState, lens: LensId, rows: &[LensRow]) -> Option<usize> {
         .or_else(|| first(rows).as_ref().and_then(at))
 }
 
+/// The session of the selected row of the Sessions or Queue lens, when the row is one
+/// session: the object a key of a session acts on in a lens ([`super::commit::object_session`]).
+pub(super) fn selected_session(st: &UiState, lens: LensId) -> Option<SessionId> {
+    if !matches!(lens, LensId::Sessions | LensId::Queue) {
+        return None;
+    }
+    let b = built(st, lens);
+    let at = selected_at(st, lens, &b.rows)?;
+    b.rows[at].session().cloned()
+}
+
 /// The selected row of `lens`.
 pub fn selected(st: &UiState, lens: LensId) -> Option<RowId> {
     let b = built(st, lens);
@@ -2538,6 +2549,15 @@ pub(super) fn key(
         {
             p.input.confirm = Some(Confirm::ArchiveRows(ids));
         }
+    } else if super::commit::confirm_of(action).is_some() {
+        // A key of a session (a confirm of it) acts on the selected row, with its guards;
+        // with no one session selected it says so.
+        match session {
+            Some(id) => {
+                super::commit::ask(st, action, &id, ctx);
+            }
+            None => st.toast = Some(crate::Toast::warn(super::commit::NO_SESSION)),
+        }
     } else {
         let done = BULK.iter().find(|b| b.0 == action).map(|b| b.1)?;
         // No marks (§12.4): snooze, pin, mute the row. The row stays until the next
@@ -2754,6 +2774,8 @@ pub struct LensHead {
     /// the head (its own strip, not beside the page count), with the time of the last good
     /// poll once: `… still work. Cloud rows as of 21:26.` Empty while the list works.
     pub strip: String,
+    /// "N hidden by profile scope" on the Sessions lens; empty when nothing is hidden.
+    pub scope: String,
 }
 
 /// The filter field of the head (§9.1 "Filter field").
@@ -3390,6 +3412,9 @@ pub struct LensConfirm {
     pub rows: Vec<String>,
     pub more: usize,
     pub caps: Vec<LensAction>,
+    /// An offer (clone, work here, alongside), not a destructive act: drawn as a pane
+    /// confirm, not red.
+    pub offer: bool,
 }
 
 /// §17 row 29a.
@@ -4452,7 +4477,27 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                     LensAction::of("", &[&c], label.into())
                 })
                 .to_vec(),
+            offer: false,
         }),
+        // A key of the selected session (work on it here…, alongside…): its words, as on
+        // a pane; the keys are those of the archive confirm.
+        Some(Confirm::Teleport | Confirm::FromPr | Confirm::Alongside | Confirm::CloneFirst(_)) => {
+            let clone = matches!(p.input.confirm, Some(Confirm::CloneFirst(_)));
+            super::commit::confirm_text(st, ctx).map(|text| LensConfirm {
+                text,
+                rows: vec![],
+                more: 0,
+                caps: [("ctrl+enter", "confirm"), ("esc", "cancel")]
+                    .into_iter()
+                    .chain(clone.then_some(("r", "set a path")))
+                    .map(|(k, label)| {
+                        let c: KeyChord = k.parse().expect("a fixed chord");
+                        LensAction::of("", &[&c], label.into())
+                    })
+                    .collect(),
+                offer: true,
+            })
+        }
         _ => None,
     };
     (lock, confirm)
@@ -4783,6 +4828,9 @@ pub fn lens_vm_with(
     let mut head = head(st, lens, &b, now);
     head.stale.splice(0..0, source_notes(st, now));
     head.strip = strip_of(st, lens, super::cloud_pane::offset(ctx));
+    if lens == LensId::Sessions {
+        head.scope = crate::profiles::scope_hidden_line(st.scope_hidden).unwrap_or_default();
+    }
     if !b.rows.is_empty() {
         // The page of the offset, of the pages counted from row 0.
         let page = b.pages.partition_point(|start| *start <= offset).max(1);

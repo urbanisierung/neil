@@ -610,6 +610,8 @@ struct Settings {
     cfg: Arc<Config>,
     rules: Arc<Rules>,
     gate: Gate,
+    /// View filter compiled from `cfg` (profile `cloud_scope` / `repos`).
+    scope: Arc<neil_core::scope_filter::ScopeFilter>,
 }
 
 pub struct Orchestrator {
@@ -636,6 +638,10 @@ pub struct Orchestrator {
     safe_mode: Mutex<Option<String>>,
     /// Finds a repository's checkout on this machine (see [`Orchestrator::repo_checkout`]).
     checkouts: Mutex<CheckoutFinder>,
+    /// Checkouts of cloud sessions' repositories, scanned once per config load, and the
+    /// clones in flight (`crate::checkouts`, `crate::clone_flow`).
+    pub(crate) resolver: crate::checkouts::CheckoutResolver,
+    pub(crate) clones: Mutex<HashMap<SessionId, crate::clone_flow::CloneJob>>,
     /// Why a session could not be started, until [`Orchestrator::take_start_failure`] reads it.
     start_failures: Mutex<HashMap<SessionId, String>>,
     /// Teleported sessions whose local claude id is not known yet (`crate::cloud_follow`).
@@ -841,6 +847,8 @@ impl Orchestrator {
             active_profile: Mutex::new(deps.profile.clone()),
             safe_mode: Mutex::default(),
             checkouts: Mutex::new(Arc::new(system_checkout)),
+            resolver: Default::default(),
+            clones: Mutex::new(HashMap::new()),
             start_failures: Mutex::new(HashMap::new()),
             teleports: Mutex::new(HashMap::new()),
             scans: Mutex::default(),
@@ -856,6 +864,7 @@ impl Orchestrator {
                 cfg: deps.cfg.clone(),
                 rules: deps.rules.clone(),
                 gate: deps.gate.clone(),
+                scope: Arc::new(neil_core::scope_filter::ScopeFilter::new(&deps.cfg)),
             })),
             d: deps,
         })
@@ -871,6 +880,12 @@ impl Orchestrator {
     /// The config in effect (the one at start, or the last [`Self::reload_config`]).
     pub fn cfg(&self) -> Arc<Config> {
         self.settings().cfg.clone()
+    }
+
+    /// The view filter compiled from [`Self::cfg`]: which stored rows the config lets show
+    /// (and be polled). Swapped with the config on reload.
+    pub fn scope(&self) -> Arc<neil_core::scope_filter::ScopeFilter> {
+        self.settings().scope.clone()
     }
 
     /// The rules compiled from [`Self::cfg`].
@@ -897,9 +912,14 @@ impl Orchestrator {
                 )
             }
         };
+        let scope = Arc::new(neil_core::scope_filter::ScopeFilter::new(&cfg));
         let cfg = Arc::new(cfg);
-        *self.settings.write().unwrap_or_else(|e| e.into_inner()) =
-            Arc::new(Settings { cfg, rules, gate });
+        *self.settings.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(Settings {
+            cfg,
+            rules,
+            gate,
+            scope,
+        });
         if let Some(p) = fallback {
             tracing::info!(from = %active, to = %p, "active profile gone after a config change");
             *active = p;
@@ -1477,6 +1497,13 @@ impl Orchestrator {
     /// included, gets the title and the state word only: never question, option, command
     /// or last-message text (I10, stage-spec §16, §18).
     async fn notify(&self, row: &SessionRow, what: &str, targets: &[String]) {
+        // A session the current config hides (profile scope) does not notify.
+        if !self
+            .scope()
+            .visible_at(&row.profile, &row.location, row.repo.as_deref())
+        {
+            return;
+        }
         // What the remote human sees is this moment's screen; replies are checked against it.
         let guard = self.issue_guard(&row.id);
         let m = Outbound {

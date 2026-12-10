@@ -177,7 +177,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.data_dir` | Separate Neil data folder for this login. | `global.data_dir` |
 | `profiles.<p>.default_environment` | Environment new sessions of this login use. | `global.default_environment` |
 | `profiles.<p>.environments` | Environments this login may use. | all |
-| `profiles.<p>.repos` | Repos this login may use: `owner/name`, `owner/*`; `!` excludes, and wins (empty: all). | all |
+| `profiles.<p>.repos` | Repos it may use: `owner/name`, `owner/*`; `!` excludes and wins (unset: all; `[]`: none). | all |
 | `profiles.<p>.default_location` | Where a new session runs when you do not say: `cloud` or `local`. | `cloud` |
 | `profiles.<p>.work_dirs` | Folders local sessions may work in; the first is the default. | your home |
 | `profiles.<p>.permission_mode` | How much a local session may do without asking you. | `default` (ask) |
@@ -186,7 +186,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.summarise` | Write a short diary summary of this login's finished sessions (costs money). | `false` |
 | `profiles.<p>.narro_hosts` | Sites this login's browser checks may open. | integration list |
 | `repos.slug` | A repository offered in the new-session picker (`owner/name`). | none |
-| `repos.path` | Where this repository is checked out here; its sessions start there. | none |
+| `repos.path` | Checkout of this repository; optional: found under work_dirs by its origin, else cloned. | none |
 | `repos.environment` | Environment sessions for this repository use. | `default` |
 | `repos.match` | Folder patterns that count as this repository. | none |
 | `repos.prompt` | Extra instructions added for sessions in this repository. | empty |
@@ -337,6 +337,13 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `config_agent.model` | The Claude model for Configure with agent (`--model` overrides once). | `haiku` |
 <!-- config-docs:end -->
 
+**Scope always holds.** `cloud_scope` (cloud sessions) and `repos` (all sessions) of a profile
+apply to everything Neil shows, also to sessions stored before the change: every lens, count,
+search, notification, the web view and `neil sessions list` (`--all` lists them anyway). Rows
+outside the scope are hidden, never deleted, and are not polled; they show again when the scope
+changes back, with no restart. Sessions with no known repository always show. The Sessions lens
+says "N hidden by profile scope"; click it to open the setting.
+
 ### Cloud discovery source
 
 `[[source]] kind = "cloud_api"` (`id`, `every_secs`, `adopt_max_age_days`) reads the session list of your claude.ai login from the local `claude` CLI, once per login (profiles with their own `claude_config_dir` are asked separately). Neil reads no token and sends nothing to a session. It runs by default (every 60 s) when none is configured and `claude` is signed in; `enabled = false` on a `cloud_api` source turns it off. It finds sessions with no commit and on any repository, with the states `cloud_busy`, `cloud_idle`, `cloud_waiting` (the session waits for you), `cloud_failed`, `cloud_unknown`, `cloud_done`, and the real parent of a session another session started. A session archived at claude.ai is archived in Neil. While it works for a profile, `cloud_discovery` adds no rows for that profile. When it does not work (not signed in, organization policy, old `claude`), Neil says so once in the log and `cloud_discovery` works as before. Details: [design/cloud-api.md](design/cloud-api.md).
@@ -353,6 +360,7 @@ every_secs = 120
 
 [[repos]]
 slug = "acme/api"
+# path = "~/src/api"   # optional: found under work_dirs by its origin remote when unset
 policy = "keelstack"
 [repos.review_flow]
 approve = true

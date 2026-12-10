@@ -48,6 +48,8 @@ pub fn view(id: &str, light: Light, state: &str, parent: Option<&str>) -> Sessio
         last_change: 0,
         last_seen: None,
         work_dir: None,
+        checkout: None,
+        clone_plan: None,
     }
 }
 

@@ -4176,6 +4176,7 @@ dependencies = [
  "neil-runner",
  "neil-storage",
  "neil-vt",
+ "nix 0.28.0",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",

@@ -26,6 +26,11 @@ pub fn tags(cfg: &Config) -> Vec<ProfileTag> {
         .collect()
 }
 
+/// The quiet Sessions-lens note for sessions the profile scope hides; `None` when none are.
+pub fn scope_hidden_line(n: usize) -> Option<String> {
+    (n > 0).then(|| format!("{n} hidden by profile scope"))
+}
+
 /// Label of a profile by name; an unknown name (removed from config) shows as itself.
 pub fn label_of(st: &UiState, name: &str) -> String {
     st.profiles
@@ -105,5 +110,23 @@ pub fn opened(link: &ClaudeLink, profile_label: &str, res: Result<(), String>) -
             "Not opened — {}",
             crate::view::clip(&neil_runner::Redactor::default().redact(&e), 120)
         )),
+    }
+}
+
+#[cfg(test)]
+mod scope_line_tests {
+    use super::scope_hidden_line;
+
+    #[test]
+    fn scope_line_wording() {
+        assert_eq!(scope_hidden_line(0), None);
+        assert_eq!(
+            scope_hidden_line(1).as_deref(),
+            Some("1 hidden by profile scope")
+        );
+        assert_eq!(
+            scope_hidden_line(12).as_deref(),
+            Some("12 hidden by profile scope")
+        );
     }
 }

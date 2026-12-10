@@ -587,18 +587,26 @@ fn run(
     if is(&act::SEND_F1) {
         return super::send_f1(st);
     }
+    if let Some(why) = cannot_why(st, a) {
+        // Offered by name whatever the pane shows: when it cannot act, it says why.
+        st.toast = Some(crate::Toast::warn(why));
+        return vec![];
+    }
     if super::coming(st, a) {
         // Phase 0 seam: the notice only.
     } else if is(&act::ANU_POST) && st.anu.is_empty() {
         st.toast = Some(crate::Toast::warn(super::anu::OFF));
     } else if let Some(d) = dialog_of(a) {
         open_dialog(st, d);
-    } else if a.is_outside()
-        && super::commit::confirm_of(a).is_some()
-        && let Some(ObjectRef::Session(id)) = st.stage_vm.pane().map(|p| p.object.clone())
-    {
-        // An outside act by name with no chord (`work on it here…`): its confirm only.
-        super::commit::ask(st, a, &id, ctx);
+    } else if a.is_outside() && super::commit::confirm_of(a).is_some() {
+        // An outside act by name with no chord (`work on it here…`): its confirm only, on
+        // the session in the pane or the selected row of the lens; its guards say why not.
+        match super::commit::object_session(st) {
+            Some(id) => {
+                super::commit::ask(st, a, &id, ctx);
+            }
+            None => st.toast = Some(crate::Toast::warn(super::commit::NO_SESSION)),
+        }
     } else if a.is_outside() {
         // Never by `Enter` in the find field.
     } else if is(&act::PROFILE) {
@@ -634,6 +642,16 @@ fn run(
     } else if let Some(cmd) = screen_cmd(st, a) {
         // B42: a screen of the app (setup, integrations, charts…): the app opens it.
         return vec![cmd];
+    } else if let Some(z) = [
+        (&act::ZOOM_IN, Action::ZoomIn),
+        (&act::ZOOM_OUT, Action::ZoomOut),
+        (&act::ZOOM_RESET, Action::ZoomReset),
+    ]
+    .into_iter()
+    .find_map(|(l, z)| (l == a).then_some(z))
+    {
+        // The window turns the chord into the zoom; by name the same step is done here.
+        return crate::reduce(st, z, ctx);
     } else if is(&act::ANSWER_HERE_ONLY) {
         // The `here` filter of the queue (§3): the app reads the board and ranks again.
         st.stage.here_only = !st.stage.here_only;
@@ -654,6 +672,37 @@ fn run(
     vec![]
 }
 
+/// Why a command that is listed by name cannot act on the stage as it is now; `None` when
+/// it can (or when its own path says why). Pane, facts column, filters and the lens in
+/// focus: each does nothing in these states, and a row must not end in nothing.
+fn cannot_why(st: &UiState, a: &StageAction) -> Option<&'static str> {
+    let vm = &st.stage_vm;
+    let p = vm.pane()?;
+    let is = |x: &StageAction| a == x;
+    if (is(&act::CLOSE_PANE) || is(&act::NEXT_PANE) || is(&act::PREV_PANE)) && vm.panes.len() < 2 {
+        Some("There is only one pane")
+    } else if is(&act::SPLIT_RIGHT) {
+        let queue = ObjectRef::Lens(super::LensId::Queue);
+        let full = match vm.panes.iter().position(|p| p.object == queue) {
+            Some(i) => i == vm.focus,
+            None => vm.panes.len() >= super::panes::max(st),
+        };
+        full.then_some("No room for another pane here")
+    } else if is(&act::FACTS_COLUMN) && matches!(p.object, ObjectRef::Lens(_)) {
+        Some("The facts column is of a session: open one first")
+    } else if is(&act::FILTERS_OFF) {
+        let on = st.stage.profile.is_some()
+            || st.stage.here_only
+            || vm.lenses.iter().any(|(_, s)| !s.filter.is_empty());
+        (!on).then_some("No filter is on")
+    } else if super::LensId::of_action(a).is_some_and(|l| super::lens::lens_in_focus(st) == Some(l))
+    {
+        Some("You are already here")
+    } else {
+        None
+    }
+}
+
 /// The session of the pane in focus, if it is one.
 fn focused_session(st: &UiState) -> Option<neil_core::SessionId> {
     match &st.stage_vm.pane()?.object {
@@ -667,11 +716,22 @@ fn session_cmd(st: &mut UiState, a: &StageAction, ctx: &ReduceCtx) -> Option<Vec
     let name = a.name;
     if !matches!(
         name,
-        "memory" | "slack_thread" | "attach_files" | "attach_clipboard"
+        "memory"
+            | "slack_thread"
+            | "attach_files"
+            | "attach_clipboard"
+            | "add_checkout"
+            | "cancel_clone"
     ) {
         return None;
     }
-    let id = focused_session(st);
+    // The clone keys act on the session of the object (a lens row too); the others on the
+    // session in focus.
+    let id = if matches!(name, "add_checkout" | "cancel_clone") {
+        super::commit::object_session(st)
+    } else {
+        focused_session(st)
+    };
     Some(match (name, id) {
         // A Slack thread can start from nothing: the form is empty then.
         ("slack_thread", id) => {
@@ -683,6 +743,18 @@ fn session_cmd(st: &mut UiState, a: &StageAction, ctx: &ReduceCtx) -> Option<Vec
         ("memory", Some(id)) => vec![Cmd::OpenMemory(id)],
         ("attach_files", Some(id)) => vec![Cmd::Attach(id, false)],
         ("attach_clipboard", Some(id)) => vec![Cmd::Attach(id, true)],
+        ("add_checkout", Some(id)) => {
+            match (ctx.view)(&id).and_then(|v| v.facts.repo.filter(|r| !r.is_empty())) {
+                Some(repo) => vec![Cmd::OpenSetupRepo(repo)],
+                None => {
+                    st.toast = Some(crate::Toast::warn(
+                        "Neil knows no repository of this session",
+                    ));
+                    vec![]
+                }
+            }
+        }
+        ("cancel_clone", Some(id)) => vec![Cmd::CancelClone(id)],
         _ => {
             st.toast = Some(crate::Toast::warn(
                 "Open a session first: this acts on the session in focus",

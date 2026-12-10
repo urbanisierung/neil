@@ -253,6 +253,13 @@ impl Shell {
         self.refresh();
     }
 
+    /// Open the Repositories page with `slug` in its filter and its checkout looked for
+    /// (the add-checkout command of a cloud session with no checkout here).
+    pub fn open_repo(&mut self, slug: &str) {
+        self.open(Some(Page::Repos));
+        self.feed(SetupEvent::PrefillRepo(slug.to_string()));
+    }
+
     /// The first status after start: the config warnings, as a toast.
     fn on_boot_status(&mut self, snap: &Snapshot) {
         if !self.boot.swap(false, Ordering::Relaxed) || self.setup.peek().is_some() {

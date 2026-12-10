@@ -814,7 +814,7 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .stage-over { position: absolute; left: 20px; top: 56px; width: 520px; max-width: calc(100% - 40px); display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; background: var(--cv-st-raised); border: 2px solid var(--cv-ctl); border-radius: 8px; font-size: 13px; }
 .stage-over.warn { background: var(--cv-st-warnbg); border-color: var(--cv-warnbd); color: var(--cv-yelfg); }
 /* B11: the confirm is a bar over the bottom of the pane, above the action row (36 px), like .lens-confirm: it covers no head, card or top evidence. */
-.stage-confirm { position: absolute; left: 0; right: 0; bottom: 36px; padding: 12px 20px; background: var(--cv-st-warnbg); border-top: 2px solid var(--cv-warnbd); color: var(--cv-yelfg); font-size: 13px; line-height: 1.45; }
+.stage-confirm { position: absolute; left: 0; right: 0; bottom: 36px; padding: 12px 20px; background: var(--cv-st-warnbg); border-top: 2px solid var(--cv-warnbd); color: var(--cv-yelfg); font-size: 13px; line-height: 1.45; white-space: pre-line; }
 .stage-fld { padding: 6px 10px; border: 2px solid var(--cv-acc); border-radius: 5px; background: var(--cv-bg); font-size: 13px; white-space: pre-wrap; }
 .stage-dotrow.on { background: var(--cv-st-sel); }
 .stage-hints { display: flex; flex-direction: row; gap: 12px; flex-wrap: wrap; }
@@ -972,6 +972,8 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .lens-places { flex: none; color: var(--cv-dim); }
 .lens-marked { flex: none; color: var(--cv-acc); }
 .lens-note { flex: none; color: var(--cv-faint); font-size: var(--cv-fs-xs); }
+.lens-note.scope.click { cursor: pointer; }
+.lens-note.scope.click:hover { color: var(--cv-fg); }
 .lens-note.stale { color: var(--cv-yelfg); flex: 0 1 auto; min-width: 0; max-width: 420px; white-space: normal; line-height: 1.25; }
 .lens-strip { height: 24px; line-height: 24px; flex: none; padding: 0 10px; border-bottom: 1px solid var(--cv-bd); background: var(--cv-st-warnbg); color: var(--cv-yelfg); font-size: var(--cv-fs-sm); white-space: nowrap; overflow: hidden; box-sizing: border-box; }
 .lens-body { display: flex; flex-direction: row; flex: 1; min-height: 0; overflow: hidden; }
@@ -1103,7 +1105,9 @@ html, body { margin: 0; height: 100%; background: var(--cv-bg); color: var(--cv-
 .lact.click:hover { color: var(--cv-fg); }
 .lens-lock { display: flex; flex-direction: row; align-items: center; gap: 8px; height: 36px; flex: none; padding: 0 12px; background: var(--cv-st-warnbg); border-top: 1px solid var(--cv-warnbd); color: var(--cv-yelfg); font-size: var(--cv-fs-sm); white-space: nowrap; overflow: hidden; }
 .lens-confirm { display: flex; flex-direction: column; gap: 4px; flex: none; padding: 8px 12px; background: var(--cv-st-redbg); border-top: 1px solid var(--cv-redbd); color: var(--cv-redfg); font-size: var(--cv-fs-sm); }
-.lens-ask { color: var(--cv-fg); }
+.lens-confirm.offer { background: var(--cv-st-warnbg); border-top: 2px solid var(--cv-warnbd); color: var(--cv-yelfg); }
+.lens-confirm.offer .lens-ask { color: var(--cv-yelfg); }
+.lens-ask { color: var(--cv-fg); white-space: pre-line; }
 .lens-crow { font-size: var(--cv-fs-xs); color: var(--cv-dim); white-space: nowrap; overflow: hidden; }
 .lens-crow.dim { color: var(--cv-faint); }
 .lens-confirm .lens-acts { height: 24px; padding: 0; border: none; background: none; }

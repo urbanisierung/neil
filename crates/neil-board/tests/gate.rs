@@ -53,6 +53,8 @@ fn board() -> Board {
         last_change: 0,
         last_seen: None,
         work_dir: None,
+        checkout: None,
+        clone_plan: None,
     };
     build(&BoardInput {
         cfg: &load_str(include_str!("../../../examples/neil.toml")).unwrap(),

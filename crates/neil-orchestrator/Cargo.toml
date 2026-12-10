@@ -30,6 +30,9 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros", "net"] }
 tokio-util.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.28", default-features = false, features = ["signal", "process", "poll"] }
+
 [dev-dependencies]
 async-trait.workspace = true
 tempfile.workspace = true

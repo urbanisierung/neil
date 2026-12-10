@@ -209,6 +209,17 @@ pub fn budget_check(
 
 /// Stored usage, session facts and prices, as the view and the CLI read them.
 pub fn collect(db: &Db, cfg: &Config, offset: i32, now: i64) -> Data {
+    collect_scoped(db, cfg, offset, now, None)
+}
+
+/// [`collect`] without the sessions `scope` hides (their metas and their usage rows).
+pub fn collect_scoped(
+    db: &Db,
+    cfg: &Config,
+    offset: i32,
+    now: i64,
+    scope: Option<&neil_core::scope_filter::ScopeFilter>,
+) -> Data {
     let rows = db
         .usage_rows("0000-00-00", "9999-99-99")
         .unwrap_or_default()
@@ -236,12 +247,22 @@ pub fn collect(db: &Db, cfg: &Config, offset: i32, now: i64) -> Data {
         .filter(|f| f.coverage == "partial")
         .map(|f| f.session_id.as_str())
         .collect();
-    let sessions = db
+    let mut sessions = db
         .list_sessions(SessionFilter {
             include_archived: true,
             parent: None,
         })
         .unwrap_or_default();
+    let mut rows: Vec<UsageRow> = rows;
+    if let Some(scope) = scope.filter(|s| !s.is_noop()) {
+        let hidden: std::collections::HashSet<String> = sessions
+            .iter()
+            .filter(|s| !scope.visible_at(&s.profile, &s.location, s.repo.as_deref()))
+            .map(|s| s.id.as_str().to_string())
+            .collect();
+        sessions.retain(|s| !hidden.contains(s.id.as_str()));
+        rows.retain(|r| !(r.owner_kind == "session" && hidden.contains(&r.owner_id)));
+    }
     let metas = sessions
         .iter()
         .map(|s| SessionMeta {
