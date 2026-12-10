@@ -214,6 +214,17 @@ impl ToolingBackend {
     }
 }
 
+/// Adds the tools' launch extras to the orchestrator's own: its args (`--session-id` /
+/// `--resume`) stay first, the tools' variables come after its own, and everything else
+/// it set (the hook layer, the accepted allow rules, the holder of a kept session) stays.
+/// Replacing the whole struct dropped those: a local claude then ran with no hooks, no
+/// allow rules, and died with Neil although `keep_sessions` was on.
+fn add_tooling(own: &mut LaunchExtras, tools: LaunchExtras) {
+    let LaunchExtras { args, env, .. } = tools;
+    own.args.extend(args);
+    own.env.extend(env);
+}
+
 #[async_trait]
 impl SessionBackend for ToolingBackend {
     async fn spawn(&self, mut spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
@@ -221,12 +232,21 @@ impl SessionBackend for ToolingBackend {
         if spec.agent == neil_core::Agent::Claude {
             // The orchestrator's own args (`--session-id` / `--resume`) stay first: a tool's
             // argv may take several values and would swallow what follows.
-            let own = std::mem::take(&mut spec.extra.args);
-            let mut x = self.extras(&spec.profile).map_err(BackendError::Spawn)?;
-            x.args.splice(0..0, own);
-            spec.extra = x;
+            let x = self.extras(&spec.profile).map_err(BackendError::Spawn)?;
+            add_tooling(&mut spec.extra, x);
         }
         self.inner.spawn(spec).await
+    }
+    /// A kept session is attached to by the backend that holds it. Without this the
+    /// trait's default refused, and every session a holder kept across a restart was
+    /// reported as running "under another Neil version" and left behind.
+    async fn reattach(
+        &self,
+        id: &SessionId,
+        agent: neil_core::Agent,
+        keep: &neil_backend::HolderLayer,
+    ) -> Result<SpawnedSession, BackendError> {
+        self.inner.reattach(id, agent, keep).await
     }
     async fn send_input(&self, id: &SessionId, bytes: &[u8]) -> Result<(), BackendError> {
         self.inner.send_input(id, bytes).await
@@ -527,5 +547,147 @@ mod home_tests {
         assert_eq!(passwd_home(t, 7), None, "relative home refused");
         assert_eq!(passwd_home(t, 42), None);
         assert_eq!(passwd_home("junk\n::\n", 0), None);
+    }
+}
+
+#[cfg(test)]
+mod tooling_tests {
+    use super::*;
+    use neil_backend::{HolderLayer, HookLayer, PtySize};
+    use std::sync::Mutex;
+
+    /// Records the spec it is handed, then refuses (nothing is started).
+    #[derive(Default)]
+    struct Seen(Mutex<Option<SpawnSpec>>);
+
+    #[async_trait]
+    impl SessionBackend for Seen {
+        async fn spawn(&self, spec: SpawnSpec) -> Result<SpawnedSession, BackendError> {
+            *self.0.lock().unwrap() = Some(spec);
+            Err(BackendError::Spawn("test: not started".into()))
+        }
+        async fn reattach(
+            &self,
+            _: &SessionId,
+            _: neil_core::Agent,
+            _: &HolderLayer,
+        ) -> Result<SpawnedSession, BackendError> {
+            Err(BackendError::Io(
+                "test: reattach reached the inner backend".into(),
+            ))
+        }
+        async fn send_input(&self, _: &SessionId, _: &[u8]) -> Result<(), BackendError> {
+            Ok(())
+        }
+        async fn resize(&self, _: &SessionId, _: u16, _: u16) -> Result<(), BackendError> {
+            Ok(())
+        }
+        async fn terminate(&self, _: &SessionId) -> Result<(), BackendError> {
+            Ok(())
+        }
+        fn pid(&self, _: &SessionId) -> Option<u32> {
+            None
+        }
+    }
+
+    fn spec(extra: LaunchExtras) -> SpawnSpec {
+        SpawnSpec {
+            session_id: SessionId::new(),
+            env: "default".parse().unwrap(),
+            cloud_env_id: String::new(),
+            prompt: String::new(),
+            cwd: None,
+            size: PtySize { rows: 24, cols: 80 },
+            agent_bin: "claude".into(),
+            agent: neil_core::Agent::Claude,
+            profile: "default".into(),
+            profile_env: vec![],
+            extra,
+            location: neil_core::Location::Local,
+            permission_mode: neil_core::PermissionMode::Default,
+            granted_env: vec![],
+        }
+    }
+
+    /// Regression: the tools' extras replaced the orchestrator's, so every local claude
+    /// started with no hook layer (no `--settings`, no `NEIL_HOOK_*`), without the allow
+    /// rules the person accepted, and without its holder (`keep_sessions`).
+    #[tokio::test]
+    async fn tools_keep_the_orchestrators_hooks_allow_rules_and_holder() {
+        let d = tempfile::tempdir().unwrap();
+        let inner = Arc::new(Seen::default());
+        let b = ToolingBackend {
+            inner: inner.clone(),
+            file: d.path().join("tools.toml"),
+            anu_file: d.path().join("anu.toml"),
+        };
+        let own = LaunchExtras {
+            args: vec!["--session-id".into(), "abc".into()],
+            env: vec![("OWN".into(), Zeroizing::new("1".into()))],
+            hooks: Some(HookLayer {
+                dir: d.path().join("hooks"),
+                exe: "/opt/neil".into(),
+                sock: d.path().join("hooks/sock"),
+                nonce: Zeroizing::new("n0nce".into()),
+            }),
+            allow: vec!["Bash(make test)".into()],
+            keep: Some(HolderLayer {
+                dir: d.path().join("holders"),
+                exe: "/opt/neil".into(),
+                ttl: std::time::Duration::from_secs(60),
+            }),
+        };
+        assert!(b.spawn(spec(own)).await.is_err());
+        let got = inner.0.lock().unwrap().take().unwrap().extra;
+        assert_eq!(got.args[..2], ["--session-id", "abc"]);
+        assert!(got.hooks.is_some(), "hook layer dropped");
+        assert_eq!(got.allow, ["Bash(make test)"]);
+        assert!(got.keep.is_some(), "holder dropped");
+        assert!(got.env.iter().any(|(k, v)| k == "OWN" && v.as_str() == "1"));
+    }
+
+    /// Regression: `reattach` was not forwarded, so the trait default answered
+    /// `NotSupported` and a kept session was refused as "another Neil version".
+    #[tokio::test]
+    async fn reattach_reaches_the_inner_backend() {
+        let d = tempfile::tempdir().unwrap();
+        let b = ToolingBackend {
+            inner: Arc::new(Seen::default()),
+            file: d.path().join("tools.toml"),
+            anu_file: d.path().join("anu.toml"),
+        };
+        let keep = HolderLayer {
+            dir: d.path().into(),
+            exe: "/opt/neil".into(),
+            ttl: std::time::Duration::from_secs(60),
+        };
+        let r = b
+            .reattach(&SessionId::new(), neil_core::Agent::Claude, &keep)
+            .await;
+        assert!(
+            matches!(r, Err(BackendError::Io(ref m)) if m.contains("inner backend")),
+            "{:?}",
+            r.err()
+        );
+    }
+
+    #[test]
+    fn tooling_args_and_env_come_after_the_own_ones() {
+        let mut own = LaunchExtras {
+            args: vec!["--resume".into(), "x".into()],
+            allow: vec!["Bash(ls)".into()],
+            ..Default::default()
+        };
+        add_tooling(
+            &mut own,
+            LaunchExtras {
+                args: vec!["--mcp-config".into(), "{}".into()],
+                env: vec![("TOOL_TOKEN".into(), Zeroizing::new("t".into()))],
+                ..Default::default()
+            },
+        );
+        assert_eq!(own.args, ["--resume", "x", "--mcp-config", "{}"]);
+        assert_eq!(own.env.len(), 1);
+        assert_eq!(own.allow, ["Bash(ls)"]);
     }
 }
