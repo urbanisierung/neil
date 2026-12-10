@@ -901,6 +901,22 @@ fn edit_field(ui: &mut UiState, sec: Sec) {
     }
 }
 
+/// The Stage layout's field (B53): `text` is the editor's text, committed as `enter` in
+/// the editor commits it. `Err`: refused, with the reason; the editor stays open. No
+/// editor open: nothing to do.
+pub fn commit_text(ui: &mut UiState, text: &str) -> Result<(), String> {
+    let Some(e) = ui.hub.settings.editor.as_mut() else {
+        return Ok(());
+    };
+    let multi = e.line.multiline;
+    e.line = LineEdit::with_text(text, multi);
+    if commit_editor(ui) {
+        return Ok(());
+    }
+    let why = (ui.hub.settings.editor.as_ref()).and_then(|e| e.error.clone());
+    Err(why.unwrap_or_else(|| "This value is not taken".into()))
+}
+
 /// Commit the editor's text. `false`: refused, the editor stays open with the reason.
 fn commit_editor(ui: &mut UiState) -> bool {
     let Some(ed) = ui.hub.settings.editor.clone() else {
@@ -1125,6 +1141,12 @@ fn save(ui: &mut UiState) -> Vec<Cmd> {
     s.prompt = None;
     s.msg = Some("Saving…".into());
     vec![Cmd::ReloadView(VIEW)]
+}
+
+/// The Stage layout's save (`undo: false`) and undo of the last save, after its confirm
+/// (B53): the same checks and the same writer as `ctrl+s` and `ctrl+z` here.
+pub fn write(ui: &mut UiState, undo: bool) -> Vec<Cmd> {
+    act(ui, if undo { Act::Undo } else { Act::Save })
 }
 
 fn go(ui: &mut UiState, sec: Sec) {

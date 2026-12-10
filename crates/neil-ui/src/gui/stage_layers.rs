@@ -19,7 +19,7 @@ pub fn StageLayer(vm: LayerVm, onaction: EventHandler<crate::Action>) -> Element
         LayerVm::Profile(p) => rsx! { ProfileList { p } },
         LayerVm::Dialog(d) => rsx! { StageDialog { d } },
         LayerVm::GroupPick(g) => rsx! { GroupPick { g } },
-        LayerVm::GroupName(g) => rsx! { GroupName { g } },
+        LayerVm::GroupName(g) | LayerVm::Text(g) => rsx! { TextLayer { g } },
     }
 }
 
@@ -88,9 +88,10 @@ fn GroupPick(g: GroupPickVm) -> Element {
     }
 }
 
-/// The title field of an own group (B49): a new group or a rename.
+/// A field of Neil's own text (B49, B53): the title of an own group, a Settings value, a
+/// diary prompt, a note.
 #[component]
-fn GroupName(g: GroupNameVm) -> Element {
+fn TextLayer(g: GroupNameVm) -> Element {
     let title = g.title.clone();
     rsx! {
         div { class: "overlay overlay-top",
@@ -98,6 +99,9 @@ fn GroupName(g: GroupNameVm) -> Element {
                 div { class: "modal-title layer-title", "{title}" }
                 div { class: "palette-input",
                     TextField { edit: g.edit.clone(), placeholder: g.placeholder.to_string(), cols: 56 }
+                }
+                if let Some(e) = g.error.as_ref() {
+                    div { class: "layer-missing", role: "alert", "{e}" }
                 }
                 {foot(&g.hints)}
             }
@@ -119,6 +123,9 @@ fn StageDialog(d: DialogVm) -> Element {
                 }
                 div { class: "palette-input",
                     TextField { edit: d.edit.clone(), placeholder: d.placeholder.to_string(), cols: 56 }
+                }
+                if let Some(p) = d.preview.as_ref() {
+                    pre { class: "layer-guide", role: "region", aria_label: "preview", "{p}" }
                 }
                 if let Some(r) = d.ready.as_ref() {
                     div { class: "layer-ready", role: "status", "Ctrl+Enter {r}" }
@@ -239,9 +246,21 @@ mod tests {
             title: "Rename group".into(),
             edit: crate::lineedit::LineEdit::from("Epic"),
             placeholder: "group name",
+            error: None,
             hints: vec![hint("Enter", "save"), hint("Esc", "cancel")],
         }));
         for w in ["Rename group", "Epic", "save", "cancel"] {
+            assert!(page.contains(w), "{w:?} not in the field");
+        }
+        // B53: the same field for a value of Settings, with the refusal under it.
+        let page = html(LayerVm::Text(GroupNameVm {
+            title: "Settings · ui · send_delay_s".into(),
+            edit: crate::lineedit::LineEdit::from("x"),
+            placeholder: "the value",
+            error: Some("not a number".into()),
+            hints: vec![hint("Enter", "save")],
+        }));
+        for w in ["Settings · ui · send_delay_s", "not a number", "alert"] {
             assert!(page.contains(w), "{w:?} not in the field");
         }
     }
@@ -259,6 +278,7 @@ mod tests {
             choices: vec!["acme/api".into(), "acme/web".into()],
             ready: None,
             missing: Some("Press Enter, then type the task.".into()),
+            preview: None,
             hints: vec![hint("Ctrl+Enter", "start")],
         };
         let page = html(LayerVm::Dialog(d.clone()));
@@ -274,8 +294,18 @@ mod tests {
         let page = html(LayerVm::Dialog(DialogVm {
             ready: Some("starts a session in acme/api".into()),
             missing: None,
-            ..d
+            ..d.clone()
         }));
         assert!(page.contains("Ctrl+Enter starts a session in acme/api"));
+        // B53: the anu composer draws the preview it will post.
+        let page = html(LayerVm::Dialog(DialogVm {
+            dialog: Dialog::AnuPost,
+            title: "Post to anu",
+            ready: Some("posts it as me".into()),
+            missing: None,
+            preview: Some("│ Hiring · code K7Q2".into()),
+            ..d
+        }));
+        assert!(page.contains("code K7Q2") && page.contains("Ctrl+Enter posts it as me"));
     }
 }

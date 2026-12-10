@@ -51,6 +51,9 @@ shell_new | new shell | Shell | InsideNeil | - | terminal-focus way:ShellChord
 shell_close | close shell | Shell | Destroy | - | way:ShellChord
 shell_history | history tab | Shell | Harmless | - | 
 shell_tab | shell tab | Shell | Harmless | - | 
+term_back | scroll the terminal back | Page | Harmless | stream | repeat:Movement
+term_forward | scroll the terminal forward | Page | Harmless | stream | repeat:Movement
+term_live | to the end | Move | Harmless | stream | 
 snooze | snooze | Snooze | InsideNeil | - | housekeeping
 pin | pin | Pin | InsideNeil | - | housekeeping
 mute | mute | Mute | InsideNeil | - | housekeeping
@@ -121,6 +124,7 @@ field_newline | new line | Edit | Harmless | - | repeat:Editing
 field_send | send | Send | OutsideEffect | - | way:Field
 note_save | save | Accept | InsideNeil | - | 
 filter_accept | open the first match / next match | Accept | Harmless | - | 
+find_prev | newer match | Move | Harmless | - | repeat:Movement
 filter_to_list | to the list | Next | Harmless | - | 
 leave_terminal | leave the terminal | LeaveTerminal | Harmless | - | 
 resume_session | resume session… | Resume | OutsideEffect | - | way:Field
@@ -147,6 +151,9 @@ agent_guide | copy the agent config guide | Copy | Harmless | - |
 memory | memory of this session | Open | Harmless | - | 
 attach_files | attach files | Attach | Harmless | - | 
 attach_clipboard | attach the clipboard image | Attach | Harmless | - | 
+assign_topic | assign a topic… | Note | InsideNeil | - | 
+add_learning | add a learning… | Note | InsideNeil | - | 
+anu_post | post to anu… | WriteTo | OutsideEffect | - | way:Field
 send_f1 | send F1 to the terminal | Paste | Harmless | - | 
 scheduled | scheduled | GoLens | Harmless | - | 
 teleport | work on it here… | PastedShell | OutsideEffect | - | way:ShiftConfirm
@@ -225,6 +232,9 @@ alt+2 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+3 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+4 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+5 [Alt] => shell_tab | Shell | Harmless | - | once
+shift+pageup [Plain] => term_back | Page | Harmless | stream | repeat
+shift+pagedown [Plain] => term_forward | Page | Harmless | stream | repeat
+end [Plain] => term_live | Move | Harmless | stream | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
@@ -297,6 +307,9 @@ alt+2 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+3 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+4 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+5 [Alt] => shell_tab | Shell | Harmless | - | once
+shift+pageup [Plain] => term_back | Page | Harmless | stream | repeat
+shift+pagedown [Plain] => term_forward | Page | Harmless | stream | repeat
+end [Plain] => term_live | Move | Harmless | stream | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
@@ -360,6 +373,9 @@ alt+2 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+3 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+4 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+5 [Alt] => shell_tab | Shell | Harmless | - | once
+shift+pageup [Plain] => term_back | Page | Harmless | stream | repeat
+shift+pagedown [Plain] => term_forward | Page | Harmless | stream | repeat
+end [Plain] => term_live | Move | Harmless | stream | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
@@ -420,6 +436,9 @@ alt+2 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+3 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+4 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+5 [Alt] => shell_tab | Shell | Harmless | - | once
+shift+pageup [Plain] => term_back | Page | Harmless | stream | repeat
+shift+pagedown [Plain] => term_forward | Page | Harmless | stream | repeat
+end [Plain] => term_live | Move | Harmless | stream | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
@@ -943,6 +962,9 @@ alt+2 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+3 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+4 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+5 [Alt] => shell_tab | Shell | Harmless | - | once
+shift+pageup [Plain] => term_back | Page | Harmless | stream | repeat
+shift+pagedown [Plain] => term_forward | Page | Harmless | stream | repeat
+end [Plain] => term_live | Move | Harmless | stream | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
@@ -1015,6 +1037,9 @@ alt+2 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+3 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+4 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+5 [Alt] => shell_tab | Shell | Harmless | - | once
+shift+pageup [Plain] => term_back | Page | Harmless | stream | repeat
+shift+pagedown [Plain] => term_forward | Page | Harmless | stream | repeat
+end [Plain] => term_live | Move | Harmless | stream | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
@@ -1077,6 +1102,9 @@ alt+2 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+3 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+4 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+5 [Alt] => shell_tab | Shell | Harmless | - | once
+shift+pageup [Plain] => term_back | Page | Harmless | stream | repeat
+shift+pagedown [Plain] => term_forward | Page | Harmless | stream | repeat
+end [Plain] => term_live | Move | Harmless | stream | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
@@ -1138,6 +1166,9 @@ alt+2 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+3 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+4 [Alt] => shell_tab | Shell | Harmless | - | once
 alt+5 [Alt] => shell_tab | Shell | Harmless | - | once
+shift+pageup [Plain] => term_back | Page | Harmless | stream | repeat
+shift+pagedown [Plain] => term_forward | Page | Harmless | stream | repeat
+end [Plain] => term_live | Move | Harmless | stream | once
 shift+down [ShiftArrow] => snooze | Snooze | InsideNeil | - | once
 shift+up [ShiftArrow] => pin | Pin | InsideNeil | - | once
 shift+right [ShiftArrow] => mute | Mute | InsideNeil | - | once
@@ -2351,6 +2382,7 @@ ctrl+- [Ctrl] => zoom_out | Zoom | Harmless | - | repeat
 ctrl+0 [Ctrl] => zoom_reset | Zoom | Harmless | - | repeat
 ## scope field:filter (focus TextField, stray Text)
 enter [Plain] => filter_accept | Accept | Harmless | - | once
+shift+enter [Plain] => find_prev | Move | Harmless | - | repeat
 down [Plain] => filter_to_list | Next | Harmless | - | once
 ctrl+z [Ctrl] => field_undo | Edit | Harmless | - | repeat
 ctrl+p [Ctrl] => menu | Menu | Harmless | - | once

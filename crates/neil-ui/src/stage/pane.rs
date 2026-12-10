@@ -1019,6 +1019,9 @@ pub struct LiveTerm {
     pub lines: Vec<String>,
     /// A snapshot the wheel scrolled back (§4.3, §8): `scrolled · 12 lines up`.
     pub scrolled: Option<String>,
+    /// The search of the terminal's history (`/`, B53): `/ err · match 2/7 · Enter older
+    /// · Shift+Enter newer` ([`super::term_find::words`]). Only the pane in focus.
+    pub find: Option<String>,
 }
 
 /// The words over a snapshot scrolled `back` lines into its scrollback.
@@ -1156,6 +1159,7 @@ fn live_term(
         history,
         lines,
         scrolled: None,
+        find: super::term_find::words(st),
     }
 }
 
@@ -2015,6 +2019,7 @@ fn pane_vm_of(
             t.focused = false;
             t.tabs.iter_mut().for_each(|tab| tab.chord = None);
             t.scrolled = scrolled_words(p.snap_back());
+            t.find = None;
             Some(Block::Snapshot(t))
         } else if live {
             Some(Block::Live(live_term(st, id, v, term_lines)))

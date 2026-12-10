@@ -188,6 +188,15 @@ const ROUTES: &[Route] = &[
     S("session_info", Hosted, "", K("alt+b")),
     S("InspScroll(3)", Hosted, "", K("]")),
     S("InspScroll(-3)", Hosted, "]", K("[")),
+    // B53: the scrollback and the history search of the session's terminal (§8, §12.5).
+    S("term_page_up", Hosted, "", K("shift+pageup")),
+    S("term_page_down", Hosted, "shift+pageup", K("shift+pagedown")),
+    S("term_live", Hosted, "shift+pageup", K("end")),
+    S("SearchOpen", Hosted, "", K("/")),                         // find in its history
+    S("SearchNext", Hosted, "/ e", K("enter")),                  // an older match
+    S("SearchPrev", Hosted, "/ e", K("shift+enter")),            // a newer match
+    // B53: Claude's slash commands are rows of the menu; one goes into the reply field.
+    S("slash_picker", Ask, "", M("/context")),
     S("notifications", Home, "", M("notices")),
     S("notify_mute", Home, "", M("mute notifications")),
     // B42: the app's screens by name.
@@ -278,6 +287,27 @@ const ROUTES: &[Route] = &[
     S("prs_approve_selected", Lens("alt+r"), "", M("approve the marked watched prs")),
     S("diary.accept", Lens("alt+d"), "", M("diary: accept a proposed topic or summary")),
     S("diary.reject", Lens("alt+d"), "", M("diary: reject a proposed topic or summary")),
+    // B53: the Settings form by name; a value, an id, a name in the text field over the
+    // stage; save and undo the last save through a confirm.
+    S("settings.save", Lens("ctrl+,"), "j j j j j j enter enter space", M("settings: save the draft")),
+    S("settings.undo", Lens("ctrl+,"), "", M("settings: undo the last save")),
+    S("settings.reset", Lens("ctrl+,"), "j j j enter enter j j", M("settings: reset the value")),
+    S("settings.diff", Lens("ctrl+,"), "", M("settings: show the draft as a diff")),
+    S("settings.add", Lens("ctrl+,"), "j j enter", M("settings: add an entry")),
+    S("settings.rename", Lens("ctrl+,"), "j j enter", M("settings: rename the entry")),
+    S("settings.make_default", Lens("ctrl+,"), "j j enter j", M("settings: make the entry the default")),
+    // B53: the diary prompts in the text field over the stage, by name.
+    S("diary.topic", Lens("alt+d"), "v j l", M("diary: assign a topic")),
+    S("diary.learning", Lens("alt+d"), "v j l", M("diary: add a learning")),
+    S("diary.note", Lens("alt+d"), "v j l", M("diary: edit the note")),
+    S("diary.memory", Lens("alt+d"), "v j l", M("diary: memory files")),
+    S("ledger.learning_edit", Lens("alt+l"), "v v v v v home", M("ledger: edit the learning")),
+    S("ledger.learning_add", Lens("alt+l"), "v v v v v", M("ledger: add a learning")),
+    S("assign_topic", Hosted, "", M("assign a topic…")),       // of the session in focus
+    S("add_learning", Hosted, "", M("add a learning…")),
+    // B53: the anu composer, a dialog by name (preview, then post: each `Ctrl+Enter`).
+    S("AnuComposeOpen", Home, "", M("post to anu")),
+    S("AnuUse(\"\")", Home, "", M("anu: use identity work")),
     // --- Plumbing: no chord, no config name, not in the palette
     P("ShellHistoryAct(Clear)"),
     P("SpawnWithPrompt(\"\")"),
@@ -323,62 +353,6 @@ const ROUTES: &[Route] = &[
 /// is a route, and the report of the audit lists them.
 const GAPS: &[(&str, &str)] = &[
     (
-        "term_page_up",
-        "Terminal scrollback is the wheel in Stage (the strip says \"scrolled back n lines\"); no key scrolls it, `PgUp` pages the evidence.",
-    ),
-    (
-        "term_page_down",
-        "Terminal scrollback is the wheel in Stage; no key scrolls it, `PgDn` pages the evidence.",
-    ),
-    (
-        "term_live",
-        "Terminal scrollback is the wheel in Stage; no key goes back to live.",
-    ),
-    (
-        "SearchOpen",
-        "A session's terminal history has no search in Stage: `/` finds in a pull request pane and filters a lens only.",
-    ),
-    (
-        "SearchNext",
-        "A session's terminal history has no search in Stage: `/` finds in a pull request pane and filters a lens only.",
-    ),
-    (
-        "SearchPrev",
-        "A session's terminal history has no search in Stage: `/` finds in a pull request pane and filters a lens only.",
-    ),
-    (
-        "assign_topic",
-        "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
-    ),
-    (
-        "add_learning",
-        "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
-    ),
-    (
-        "diary.topic",
-        "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
-    ),
-    (
-        "diary.learning",
-        "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
-    ),
-    (
-        "diary.memory",
-        "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
-    ),
-    (
-        "diary.note",
-        "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
-    ),
-    (
-        "ledger.learning_edit",
-        "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
-    ),
-    (
-        "ledger.learning_add",
-        "A text field or overlay of its own (a topic, a learning, a note, a memory file) that no lens or pane of Stage holds yet: the lens never holds a field it cannot type in (`hub_lens` readings).",
-    ),
-    (
         "ledger.learning_apply",
         "Applying a learning picks a profile prompt in a dialog that Stage does not have.",
     ),
@@ -415,18 +389,6 @@ const GAPS: &[(&str, &str)] = &[
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
     (
-        "slash_picker",
-        "The picker of Claude's slash commands is a classic overlay; Stage sends a typed line in the reply field.",
-    ),
-    (
-        "AnuComposeOpen",
-        "The anu composer is a screen of the classic layout.",
-    ),
-    (
-        "AnuUse(\"\")",
-        "The anu identity picker is a screen of the classic layout.",
-    ),
-    (
         "RunPlugin { plugin: \"\", command: \"\" }",
         "Plugin commands are listed by the classic palette only.",
     ),
@@ -447,35 +409,7 @@ const GAPS: &[(&str, &str)] = &[
         "Adding a subscription is a form of the Settings screen.",
     ),
     (
-        "settings.add",
-        "The Settings form's own keys: Stage's Settings lens has the toggle and the discard only; editing, saving and the entry keys need a field in the lens (`hub_lens`, §9.5 reading of task 11.2).",
-    ),
-    (
         "settings.delete",
-        "The Settings form's own keys: Stage's Settings lens has the toggle and the discard only; editing, saving and the entry keys need a field in the lens (`hub_lens`, §9.5 reading of task 11.2).",
-    ),
-    (
-        "settings.rename",
-        "The Settings form's own keys: Stage's Settings lens has the toggle and the discard only; editing, saving and the entry keys need a field in the lens (`hub_lens`, §9.5 reading of task 11.2).",
-    ),
-    (
-        "settings.make_default",
-        "The Settings form's own keys: Stage's Settings lens has the toggle and the discard only; editing, saving and the entry keys need a field in the lens (`hub_lens`, §9.5 reading of task 11.2).",
-    ),
-    (
-        "settings.reset",
-        "The Settings form's own keys: Stage's Settings lens has the toggle and the discard only; editing, saving and the entry keys need a field in the lens (`hub_lens`, §9.5 reading of task 11.2).",
-    ),
-    (
-        "settings.diff",
-        "The Settings form's own keys: Stage's Settings lens has the toggle and the discard only; editing, saving and the entry keys need a field in the lens (`hub_lens`, §9.5 reading of task 11.2).",
-    ),
-    (
-        "settings.save",
-        "The Settings form's own keys: Stage's Settings lens has the toggle and the discard only; editing, saving and the entry keys need a field in the lens (`hub_lens`, §9.5 reading of task 11.2).",
-    ),
-    (
-        "settings.undo",
         "The Settings form's own keys: Stage's Settings lens has the toggle and the discard only; editing, saving and the entry keys need a field in the lens (`hub_lens`, §9.5 reading of task 11.2).",
     ),
     (
@@ -575,6 +509,55 @@ impl H {
             ..Default::default()
         };
         fx.state.hub.data.ledger.today = "2026-12-08".into();
+        // Two anu identities, one in use (B53).
+        fx.state.anu = vec![
+            neil_ui::AnuLine {
+                name: "me".into(),
+                handle: None,
+                active: true,
+            },
+            neil_ui::AnuLine {
+                name: "work".into(),
+                handle: None,
+                active: false,
+            },
+        ];
+        // A diary entry of a session of F, its topic and a learning (B53).
+        fx.state.hub.data.diary = neil_core::diary::Data {
+            entries: vec![neil_core::diary::Entry {
+                id: fx.views[STUCK].facts.id.to_string(),
+                title: "Retry webhooks".into(),
+                created_at: fx.now - 7200,
+                updated_at: fx.now - 600,
+                topic: Some(2),
+                note: Some("follow up".into()),
+                ..Default::default()
+            }],
+            topics: vec![
+                neil_core::diary::Topic {
+                    id: 1,
+                    parent: None,
+                    title: "payments".into(),
+                    archived: false,
+                },
+                neil_core::diary::Topic {
+                    id: 2,
+                    parent: Some(1),
+                    title: "retries".into(),
+                    archived: false,
+                },
+            ],
+            learnings: vec![neil_core::diary::Learning {
+                id: 9,
+                kind: "rule".into(),
+                text: "integration tests need REDIS_URL".into(),
+                status: "proposed".into(),
+                origin: "user".into(),
+                ..Default::default()
+            }],
+            offset: 0,
+            today: "2026-12-08".into(),
+        };
         // A wide window: two panes have room (§4.1).
         fx.state.win_w = 1920.0;
         fx.state.hub.data.feed = neil_ui::views::feed::Data {
@@ -970,8 +953,12 @@ fn no_action_is_classic_only_without_a_listed_reason() {
 
 /// The number of listed gaps: 66 at the end of PLAN task 16.1, 59 after improve r3 (B42:
 /// setup, integrations, charts, cloud guide, config file, check config, paths by name),
-/// 45 after B49 (the own-group keys of the Sessions lens).
-const MAX_GAPS: usize = 45;
+/// 45 after B49 (the own-group keys of the Sessions lens), 39 after B53 part 1 (the
+/// scrollback and the history search of a session's terminal), 38 after part 2 (the
+/// slash commands in the menu), 31 after part 3 (the Settings form by name and its
+/// text field), 23 after part 4 (the diary and ledger prompts and the session's topic and
+/// learning in that field), 21 after part 5 (the anu composer and its identities).
+const MAX_GAPS: usize = 21;
 
 /// Plumbing is no command: nothing binds it, it has no config name and the palette does not
 /// offer it.
@@ -1069,8 +1056,8 @@ fn lens_acts(h: &H) -> Vec<Action> {
 }
 
 /// §9.6: the menu lists the acts of the lens in focus that have no key, and only those: no
-/// other lens' acts, none on the home stage, none that needs a field of its own or that
-/// has an outside effect.
+/// other lens' acts, none on the home stage, none that starts a run or approves by `Enter`.
+/// An act that needs a field of its own opens the text field over the stage (B53).
 #[test]
 fn the_menu_lists_the_acts_of_the_lens_in_focus() {
     let mut h = H::at(At::Home);
@@ -1087,8 +1074,15 @@ fn the_menu_lists_the_acts_of_the_lens_in_focus() {
         "another view's act"
     );
     assert!(
-        !acts.contains(&Action::Ledger(ledger::Act::LearnAdd)),
-        "an act that needs a field of its own"
+        acts.contains(&Action::Ledger(ledger::Act::LearnAdd)),
+        "an act that needs a field of its own opens the text field (B53)"
+    );
+
+    let mut h = H::at(At::Lens("alt+d"));
+    h.press("ctrl+shift+space");
+    assert!(
+        !lens_acts(&h).contains(&Action::Diary(neil_ui::views::diary::Act::Summarise)),
+        "a paid run has no row"
     );
 
     let mut h = H::at(At::Lens("alt+f"));

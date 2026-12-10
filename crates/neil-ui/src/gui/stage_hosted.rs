@@ -84,6 +84,7 @@ fn StageTerm(t: LiveTerm, live: bool, onchip: EventHandler<KeyChord>) -> Element
             }
             if let Some(e) = t.ended.as_ref() { div { class: "stage-ended", role: "status", "{e}" } }
             if let Some(w) = t.scrolled.as_ref() { div { class: "stage-dim", role: "status", "{w}" } }
+            if let Some(f) = t.find.as_ref() { div { class: "stage-fld", role: "search", aria_label: "find in the terminal history", "{f}" } }
             if let Some(rows) = t.history.as_ref() {
                 div { class: "stage-term flat", role: "log", aria_label: "history",
                     if rows.is_empty() { div { class: "stage-dim", "No commands yet." } }

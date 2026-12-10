@@ -208,15 +208,12 @@ pub(super) fn layer_key(
                 close(st);
                 return vec![];
             };
-            match action {
-                None => super::commit::edit(edit, k),
-                Some(a) if *a == act::FIELD_UNDO => {
-                    edit.handle(k.chord);
-                }
-                Some(a) if *a == act::NOTE_SAVE => return save(st),
-                Some(_) => {}
+            // The keys of every field of Neil's own text (B53, [`super::text_field`]);
+            // `Esc` was taken above.
+            match super::text_field::step(edit, action, k) {
+                super::text_field::Step::Save => save(st),
+                _ => vec![],
             }
-            vec![]
         }
         _ => vec![],
     }

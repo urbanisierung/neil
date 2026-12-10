@@ -34,6 +34,8 @@ pub enum LayerVm {
     GroupPick(GroupPickVm),
     /// `Ctrl+N`, `F2`, "new group…": the title field of an own group (B49).
     GroupName(GroupNameVm),
+    /// A field of Neil's own text: a Settings value, a diary prompt, a note (B53).
+    Text(TextFieldVm),
 }
 
 /// The group picker (§9.3 "Own groups"): the own groups, then "new group…".
@@ -54,15 +56,21 @@ pub struct GroupRowVm {
     pub chosen: bool,
 }
 
-/// The title field of an own group: a new group, or a rename.
+/// A modal field of Neil's own text (B49, B53): the title of an own group, a value of the
+/// Settings form, a diary prompt, a note.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GroupNameVm {
-    /// `New group · 3 sessions`, `Rename group`.
+pub struct TextFieldVm {
+    /// `New group · 3 sessions`, `Rename group`, `Topic · area / topic`.
     pub title: String,
     pub edit: LineEdit,
     pub placeholder: &'static str,
+    /// Why the last `Enter` was refused.
+    pub error: Option<String>,
     pub hints: Vec<Hint>,
 }
+
+/// The title field of an own group: a new group, or a rename.
+pub type GroupNameVm = TextFieldVm;
 
 /// The profile list (§9.7): rows, the chosen one, the keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +105,8 @@ pub struct DialogVm {
     pub ready: Option<String>,
     /// What is missing when `ready` is `None`.
     pub missing: Option<String>,
+    /// The anu composer: the preview of the draft as it is now (B53).
+    pub preview: Option<String>,
     pub hints: Vec<Hint>,
 }
 
@@ -138,6 +148,7 @@ pub fn view(st: &UiState, ctx: &ReduceCtx, height: f32) -> Option<LayerVm> {
         Layer::Dialog(d) => Some(LayerVm::Dialog(dialog(st, d, ctx))),
         Layer::GroupPick => Some(LayerVm::GroupPick(group_pick(st))),
         Layer::GroupName => group_name(st).map(LayerVm::GroupName),
+        Layer::Text => text(st).map(LayerVm::Text),
         Layer::Menu | Layer::Find | Layer::DotList => None,
     }
 }
@@ -276,7 +287,25 @@ pub fn group_name(st: &UiState) -> Option<GroupNameVm> {
         title,
         edit: edit.clone(),
         placeholder: "group name",
+        error: None,
         hints: vec![hint("Enter", "save"), hint("Esc", "cancel")],
+    })
+}
+
+/// The text field over the stage ([`super::text_field`], B53).
+pub fn text(st: &UiState) -> Option<TextFieldVm> {
+    let t = st.stage_vm.text.as_ref()?;
+    let mut hints = vec![hint("Enter", "save")];
+    if t.edit.multiline {
+        hints.push(hint("Shift+Enter", "new line"));
+    }
+    hints.push(hint("Esc", "cancel"));
+    Some(TextFieldVm {
+        title: super::text_field::title(st, t),
+        edit: t.edit.clone(),
+        placeholder: super::text_field::placeholder(t),
+        error: t.error.clone(),
+        hints,
     })
 }
 
@@ -315,6 +344,7 @@ pub fn verb_of(d: Dialog) -> &'static str {
         Dialog::ResumeSession => "resume",
         Dialog::RunWorkflow => "run",
         Dialog::EditConfig => "send",
+        Dialog::AnuPost => "preview, then post",
     }
 }
 
@@ -411,6 +441,31 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
             None,
             verb_of(d),
         ),
+
+        Dialog::AnuPost => {
+            let shown = super::anu::preview(st).is_some();
+            let who = super::anu::active(st).unwrap_or("the active identity");
+            let ready = if shown {
+                Some(format!("posts it as {who}"))
+            } else if t.is_empty() {
+                None
+            } else {
+                Some("shows the preview; nothing is posted yet".to_string())
+            };
+            (
+                "Post to anu",
+                vec![
+                    format!("Posts as {who}."),
+                    "Ctrl+Enter shows the preview. Ctrl+Enter again posts exactly that."
+                        .to_string(),
+                ],
+                "what to post",
+                vec![],
+                ready,
+                t.is_empty().then(|| "Write the post.".to_string()),
+                if shown { "post" } else { "preview" },
+            )
+        }
     };
     DialogVm {
         dialog: d,
@@ -421,6 +476,9 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
         choices,
         ready,
         missing,
+        preview: (d == Dialog::AnuPost)
+            .then(|| super::anu::preview(st).map(|p| p.render.clone()))
+            .flatten(),
         hints: vec![
             hint("Ctrl+Enter", verb),
             hint("Enter", "new line"),

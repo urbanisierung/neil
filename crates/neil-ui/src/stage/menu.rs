@@ -86,6 +86,11 @@ pub enum Target {
     Key(&'static StageAction),
     /// An act of the view of the hub lens in focus that has no key (§9.6, [`hub_lens`]).
     LensAct(Action),
+    /// A Claude slash command (B53, [`super::slash_pick`]): this text goes into the reply
+    /// or follow up… field of the session in focus. Nothing is sent.
+    Slash(String),
+    /// An anu identity (B53, [`super::anu`]): posts go out as it (a local switch).
+    AnuUse(String),
 }
 
 /// One row of the name list.
@@ -188,6 +193,7 @@ fn dialog_of(a: &StageAction) -> Option<Dialog> {
         (&act::RESUME_SESSION, Dialog::ResumeSession),
         (&act::RUN_WORKFLOW, Dialog::RunWorkflow),
         (&act::EDIT_CONFIG, Dialog::EditConfig),
+        (&act::ANU_POST, Dialog::AnuPost),
     ]
     .into_iter()
     .find_map(|(l, d)| (l == a).then_some(d))
@@ -305,6 +311,8 @@ fn snapshot(st: &UiState, ctx: &ReduceCtx) -> Vec<MenuRow> {
                 target: Target::LensAct(a),
             }),
     );
+    out.extend(super::slash_pick::rows(st, ctx));
+    out.extend(super::anu::rows(st));
     let prs = st
         .stage
         .queue
@@ -528,6 +536,11 @@ fn enter(st: &mut UiState, how: Enter, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
         }
         Target::Command(a) => run(st, a, row.chord.as_ref(), k, ctx),
         Target::LensAct(a) => super::hub_lens::run_by_name(st, &a, ctx),
+        Target::Slash(text) => {
+            super::slash_pick::insert(st, &text, ctx);
+            vec![]
+        }
+        Target::AnuUse(name) => vec![Cmd::Anu(crate::AnuAct::Use(name))],
         Target::Key(a) => match &row.chord {
             Some(c) => press(st, a, c, k, ctx),
             None => vec![],
@@ -576,6 +589,8 @@ fn run(
     }
     if super::coming(st, a) {
         // Phase 0 seam: the notice only.
+    } else if is(&act::ANU_POST) && st.anu.is_empty() {
+        st.toast = Some(crate::Toast::warn(super::anu::OFF));
     } else if let Some(d) = dialog_of(a) {
         open_dialog(st, d);
     } else if a.is_outside()
@@ -602,6 +617,8 @@ fn run(
         } else {
             "Desktop notifications on"
         }));
+    } else if super::text_field::session_act(st, a, ctx) {
+        // B53: assign a topic…, add a learning… of the session in focus: the text field.
     } else if let Some(out) = session_cmd(st, a, ctx) {
         // B42 (r4): a screen or act of the session in focus (memory, Slack thread, files).
         return out;

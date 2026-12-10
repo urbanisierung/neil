@@ -896,7 +896,10 @@ pub fn vm(s: &Src) -> StripVm {
     }
     if st.term_back > 0 && s.pane.term {
         let n = st.term_back;
-        return plain(format!("scrolled back {n} lines · answers are off"), vec![]);
+        // `End to the end` while the keys are with Neil (B53); in terminal focus `End` is
+        // the PTY's, so the chip resolves to nothing there.
+        let end = one(chip(s, &act::TERM_LIVE, "to the end"));
+        return plain(format!("scrolled back {n} lines · answers are off"), end);
     }
     if let Some(w) = s.watched {
         let right = if w.linked {
@@ -1321,5 +1324,23 @@ mod tests {
         st.stage_vm.kind = StageKind::Triage;
         sync(&mut st, 1);
         assert_eq!(st.stage_vm.strip, StripState::default());
+    }
+
+    /// §8.2, B53: scrolled back, the strip offers `End` while the keys are with Neil; in
+    /// terminal focus `End` is the PTY's and no chip is drawn.
+    #[test]
+    fn scrolled_back_offers_end_with_the_keys_at_neil() {
+        let mut st = world(vec![]);
+        st.term_back = 20;
+        let s = draw(
+            &st,
+            Scope::Object(super::super::ObjectKind::HostedSession),
+            900.0,
+        );
+        assert_eq!(s.text, "scrolled back 20 lines · answers are off");
+        assert_eq!(caps(&s), vec!["End to the end".to_string()]);
+        let t = draw(&st, Scope::Terminal, 900.0);
+        assert_eq!(t.text, s.text);
+        assert!(t.chips.is_empty());
     }
 }

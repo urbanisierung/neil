@@ -532,6 +532,20 @@ pub mod act {
     pub const SHELL_CLOSE: A = a("shell_close", "close shell", V::Shell, Destroy).way(ShellChord);
     pub const SHELL_HISTORY: A = a("shell_history", "history tab", V::Shell, Harmless);
     pub const SHELL_TAB: A = a("shell_tab", "shell tab", V::Shell, Harmless);
+    // B53: the scrollback of the session's terminal, with the keys at Neil (§8). In
+    // terminal focus these chords are the PTY's (§12.2).
+    pub const TERM_BACK: A = a("term_back", "scroll the terminal back", V::Page, Harmless)
+        .needs(Needs::STREAM)
+        .repeat(Movement);
+    pub const TERM_FORWARD: A = a(
+        "term_forward",
+        "scroll the terminal forward",
+        V::Page,
+        Harmless,
+    )
+    .needs(Needs::STREAM)
+    .repeat(Movement);
+    pub const TERM_LIVE: A = a("term_live", "to the end", V::Move, Harmless).needs(Needs::STREAM);
 
     // watched
     pub const AWAY_OPEN: A = a("away_open", "open on claude.ai", V::Open, InsideNeil).first_key();
@@ -634,6 +648,8 @@ pub mod act {
         Harmless,
     );
     pub const FILTER_TO_LIST: A = a("filter_to_list", "to the list", V::Next, Harmless);
+    /// B53: the newer match of the search of a terminal's history (`Enter` the older).
+    pub const FIND_PREV: A = a("find_prev", "newer match", V::Move, Harmless).repeat(Movement);
     pub const RESULT_UP: A = a("result_up", "result up", V::Move, Harmless).repeat(Movement);
     pub const RESULT_DOWN: A = a("result_down", "next result", V::Next, Harmless).repeat(Movement);
     /// Opens the match; for a command with an outside effect, its dialog or confirm.
@@ -743,6 +759,13 @@ pub mod act {
         OutsideEffect,
     )
     .way(ShiftConfirm);
+    /// B53: the diary prompts of the session in focus (classic `Shift+T`, `Shift+L` on a
+    /// session), in the text field over the stage. Into Neil's own diary.
+    pub const ASSIGN_TOPIC: A = a("assign_topic", "assign a topic…", V::Note, InsideNeil);
+    pub const ADD_LEARNING: A = a("add_learning", "add a learning…", V::Note, InsideNeil);
+    /// B53: the anu composer, a dialog (§9.7). Posting leaves Neil: the first `Ctrl+Enter`
+    /// shows the preview, a second one on the same text posts it.
+    pub const ANU_POST: A = a("anu_post", "post to anu…", V::WriteTo, OutsideEffect).way(Field);
     /// A2: the F1 key for the program in the terminal (A).
     pub const SEND_F1: A = a("send_f1", "send F1 to the terminal", V::Paste, Harmless);
     /// A1: the quick sheet (F1), its Do tab (A).
@@ -752,7 +775,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 30] = [
+pub const BY_NAME: [&StageAction; 33] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -778,6 +801,9 @@ pub const BY_NAME: [&StageAction; 30] = [
     &act::MEMORY,
     &act::ATTACH_FILES,
     &act::ATTACH_CLIPBOARD,
+    &act::ASSIGN_TOPIC,
+    &act::ADD_LEARNING,
+    &act::ANU_POST,
     &act::SEND_F1,
     &act::SCHEDULED,
     &act::TELEPORT,
@@ -913,6 +939,14 @@ const HOSTED_SESSION: &[Row] = &[
     b("alt+3", &SHELL_TAB),
     b("alt+4", &SHELL_TAB),
     b("alt+5", &SHELL_TAB),
+];
+
+/// B53: the scrollback of a hosted session's terminal (§8), with the keys at Neil. A table
+/// of its own, last of the kind's tables, so it ranks last in the action row.
+const HOSTED_TERM: &[Row] = &[
+    b("shift+pageup", &TERM_BACK),
+    b("shift+pagedown", &TERM_FORWARD),
+    b("end", &TERM_LIVE),
 ];
 
 const WATCHED_ASK: &[Row] = &[b("enter", &AWAY_OPEN)];
@@ -1055,7 +1089,11 @@ const FIELD_REPLY: &[Row] = &[b("enter", &FIELD_NEWLINE), b("ctrl+enter", &FIELD
 
 const FIELD_NOTE: &[Row] = &[b("enter", &NOTE_SAVE)];
 
-const FIELD_FILTER: &[Row] = &[b("enter", &FILTER_ACCEPT), b("down", &FILTER_TO_LIST)];
+const FIELD_FILTER: &[Row] = &[
+    b("enter", &FILTER_ACCEPT),
+    b("shift+enter", &FIND_PREV),
+    b("down", &FILTER_TO_LIST),
+];
 
 const FIND_FIELD: &[Row] = &[
     b("up", &RESULT_UP),
@@ -1168,10 +1206,10 @@ impl ObjectKind {
     /// The tables of the kind, the most specific first.
     fn tables(self) -> &'static [&'static [Row]] {
         match self {
-            ObjectKind::HostedAskYesNo => &[HOSTED_YES_NO, HOSTED_SESSION],
-            ObjectKind::HostedAskNumbered => &[HOSTED_NUMBERED, HOSTED_SESSION],
-            ObjectKind::HostedSending => &[HOSTED_SENDING, HOSTED_SESSION],
-            ObjectKind::HostedSession => &[HOSTED_SESSION],
+            ObjectKind::HostedAskYesNo => &[HOSTED_YES_NO, HOSTED_SESSION, HOSTED_TERM],
+            ObjectKind::HostedAskNumbered => &[HOSTED_NUMBERED, HOSTED_SESSION, HOSTED_TERM],
+            ObjectKind::HostedSending => &[HOSTED_SENDING, HOSTED_SESSION, HOSTED_TERM],
+            ObjectKind::HostedSession => &[HOSTED_SESSION, HOSTED_TERM],
             ObjectKind::WatchedAsk => &[WATCHED_ASK, WATCHED_SESSION],
             ObjectKind::WatchedSession => &[WATCHED_SESSION],
             ObjectKind::WatchedFailed => &[WATCHED_FAILED, WATCHED_SESSION],

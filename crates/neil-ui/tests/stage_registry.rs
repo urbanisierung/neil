@@ -178,7 +178,7 @@ const SHIFT_CONFIRM: [&str; 14] = [
 /// The acts of the second way: a field or a dialog. `start_session_on` is "start a
 /// session on it…"; `new_session`, `resume_session`, `run_workflow` and `edit_config` are
 /// the dialogs.
-const FIELD_OR_DIALOG: [&str; 9] = [
+const FIELD_OR_DIALOG: [&str; 10] = [
     "reply",
     "follow_up",
     "start_session_on",
@@ -188,6 +188,8 @@ const FIELD_OR_DIALOG: [&str; 9] = [
     "resume_session",
     "run_workflow",
     "edit_config",
+    // B53: post to anu… (a dialog; the preview, then the post).
+    "anu_post",
 ];
 
 /// The final key of the first two ways: `Ctrl+Enter`, as the action of a confirm scope and
@@ -355,7 +357,9 @@ fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
             "edit_config",
             "teleport",
             "from_pr",
-            "alongside"
+            "alongside",
+            // B53: the anu composer is a dialog found by name.
+            "anu_post"
         ])
     );
     for a in keys::actions().into_iter().filter(|a| a.way.is_some()) {

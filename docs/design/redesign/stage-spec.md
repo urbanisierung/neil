@@ -640,6 +640,19 @@ session, or one with failed checks, has `f` start a session on its PR…
   refresh it. The focus brings it back to the bottom. The wheel over a pull
   request, or the whole log or diff of a run or config change, pages it as
   `PgUp` `PgDn`. The wheel moves no focus and no selection.
+- With the keys at Neil, `Shift+PgUp` `Shift+PgDn` page the terminal of
+  the hosted session in focus into its scrollback (20 lines a page; they
+  show the terminal, as `t` does) and `End` goes back to the live tail.
+  `PgUp` `PgDn` keep paging the evidence. In terminal focus all three are
+  the PTY's (§12.2). Another session in the pane in focus starts live
+  (B53).
+- `/` on a hosted session finds in its terminal history: the find field
+  over the terminal (`/ err · match 2/7 · Enter older · Shift+Enter
+  newer`). Typing jumps to the newest match; `Enter` an older match,
+  `Shift+Enter` a newer one, the field stays open; `Down` leaves the
+  field and keeps the search (`/` opens it again with it); `Esc` clears
+  the search, the place stays. The window finds the matches off the UI
+  thread; the reducer reads no terminal (B53).
 - A session has one grid. It is resized only by an act of the person
   (terminal focus, a split, a facts toggle, a window resize), debounced
   150 ms. No app event resizes a PTY. The GUI holds no PTY handle (I14).
@@ -991,6 +1004,36 @@ Allow rules (by name, below).
 Each shows the existing view body inside the lens frame of §9.1 with the
 keys of §12.4.
 
+**Text fields of a lens** (B53). An act of a lens that needs a field of
+its own opens the *text field*: one modal field over the stage, the title
+field of an own group (§9.3) made general. It has the keys of the note
+field (§12.5): type, `Enter` save, `Shift+Enter` a new line in a
+multi-line value, `Ctrl+Z` undo, `Esc` cancel. Every other key is used up.
+A refusal (an empty text, a topic of three levels, a value the form does
+not take) keeps the field open with the text and says why under it.
+Everything it saves stays inside Neil until a separate act writes it.
+
+- Settings: `Enter` or `Space` on a text or number field opens it with
+  the value; `Enter` takes it into the draft. By name (§9.6) while the
+  lens is in focus: "settings: add an entry…" (its id), "settings: rename
+  the entry…", "settings: make the entry the default", "settings: reset
+  the value (removes the key)", "settings: show the draft as a diff",
+  "settings: save the draft…" and "settings: undo the last save…". Save
+  and undo each open a confirm that says what is written; `Ctrl+Enter`
+  writes the user config file by the Settings view's writer, off the UI
+  thread. With nothing to save or no save to undo the name says so.
+- Diary, on a session picked in a day or topic (`l`): "diary: assign a
+  topic… (area / topic)" (it starts with the session's topic), "diary:
+  add a learning…", "diary: edit the note…", "diary: memory files of the
+  repo" (the memory overlay, a read).
+- Ledger, in the Learnings list mode: "ledger: edit the learning…",
+  "ledger: add a learning…".
+- On the session in focus (a pane, or the selected row of the Sessions
+  lens): "assign a topic…", "add a learning…".
+
+The topic, the learnings and the note go to Neil's own database through
+the commands the classic views give (`Cmd::Diary`, the note overlay).
+
 **Allow rules** (improve PLAN 12.4). A rule is one exact read-only command
 in one folder (`Bash(git status)` in `/home/me/acme-api`), kept in Neil's
 own user config (`[[allow_rules.rule]]`) and given to local sessions
@@ -1052,8 +1095,20 @@ the field empty the panel shows a map.
   claude.ai", and on the session in focus "memory of this session", "attach
   files", "attach the clipboard image" (staged for the next message typed
   in its terminal) (each a modal overlay with its own keys, a copy, or a
-  read; `Esc` closes it). A result
+  read; `Esc` closes it), "assign a topic…" and "add a learning…" (the
+  text field, §9.5), "post to anu…" (a dialog, §9.7) and "anu: use
+  identity {name}" for each identity not in use (a local switch). A result
   row shows the command's own key when it has one.
+- Claude's slash commands (B53): while the pane in focus shows a live
+  Claude session that Neil hosts, the list has its slash commands, `/name`
+  with the source and the words (the session's own commands found on disk
+  off the UI thread, else the built-ins). `slash` lists them all; `/` or a
+  name narrows them. `Enter` on one only writes `/name` (and a blank after
+  one that takes arguments) into the reply field (an ask) or the follow
+  up… field (any other hosted session), at the cursor, with the kept draft.
+  From inside the field `Ctrl+P` opens the menu over it. Nothing leaves
+  before `Ctrl+Enter` (T1); one that cannot be undone (`/clear`) says so
+  when it goes in.
 - By name, an act with an outside effect opens its dialog or its confirm.
   `Enter` in the find field never runs one.
 - When the strip names an item the panel shows it in a band with the
@@ -1076,6 +1131,15 @@ edit config with Claude…: `Tab` `Shift+Tab` field · `Enter` next field (a
 new line in a multi-line field) · `Ctrl+Enter` start, resume, run, send ·
 `Esc` close, the draft is kept. Profile… (`Shift+P`): a list; `Up` `Down`
 · `Enter` choose · `Esc`.
+
+**Post to anu…** (by name, B53; only with an anu identity for the
+profile, else the name says so). The dialog names the identity it posts
+as. `Enter` is a new line. The first `Ctrl+Enter` asks for the preview (a
+local render; nothing is posted) and the dialog shows it with its code;
+`Ctrl+Enter` again, on exactly the text the preview showed, posts it with
+that code and closes the dialog. An edit drops the preview: the next
+`Ctrl+Enter` asks for a new one. A held `Ctrl+Enter` does nothing (F5).
+`Esc` closes, the draft is kept, the preview is not.
 
 **Lock card** (T5). In the place of the card's status line: "Keys are
 off. You typed `r`. Nothing was sent." `Esc` turn keys on. Where the pane has no card (a lens, a PR pane, a watch pane) the lock card is one 36 px bar over the action row. The pane then
@@ -1193,7 +1257,12 @@ A key's modifier says what kind of act it is.
 | `Ctrl` + key | app commands | `K P Z T N` `,` `=` `-` `0` `Enter` |
 | `Ctrl+Shift` + key | Neil's keys while a terminal has the keyboard; they work elsewhere too | `T Space L N C V` · `P` · `A` (PR lens) |
 
-No chord is in two classes. No chord uses `Ctrl+Alt`. Marks below: †
+No chord is in two classes. No chord uses `Ctrl+Alt`. `Shift` on a key
+that is neither an arrow nor a letter is a plain key: `Shift+Tab`,
+`Shift+Enter` (a newer match in a terminal's find field, §12.5), and
+`Shift+PgUp` `Shift+PgDn`, the scrollback of a hosted session's terminal
+with the keys at Neil (§8; in terminal focus they are the PTY's, as every
+key outside §12.2) (B53). Marks below: †
 also in the find field; ‡ also in terminal focus; § also in every text
 field. `Ctrl` reads `Cmd` as well on macOS. `Alt` is Option on macOS and
 may be Super on Linux (§13).
@@ -1251,7 +1320,7 @@ same byte as `Enter` there, so no program can depend on it.
 | Any object with a related object | `Shift+O` the related object in a pane beside: session → its PR; PR → its session; run → the session it started |
 | Hosted ask, yes/no | `y` `n` select · `Enter` send · `i` reply (`Ctrl+Enter` sends) |
 | Hosted ask, numbered | `1`–`9` select · `Enter` send · `i` reply |
-| Hosted session (any) | `t` terminal view · `Alt+Enter` type in it · `f` follow up… · `a` archive… · `Shift+X` terminate… · `e` note · `w` why · `b` browser check… · `o` open elsewhere · `[` `]` facts page · shells `Alt+T` new (an empty shell, no command), `Alt+X` close (a confirm when a job runs, §10), `Alt+H`, `Alt+1`–`5` |
+| Hosted session (any) | `t` terminal view · `Alt+Enter` type in it · `f` follow up… · `a` archive… · `Shift+X` terminate… · `e` note · `w` why · `b` browser check… · `o` open elsewhere · `[` `]` facts page · shells `Alt+T` new (an empty shell, no command), `Alt+X` close (a confirm when a job runs, §10), `Alt+H`, `Alt+1`–`5` · `Shift+PgUp` `Shift+PgDn` scroll the terminal back, forward · `End` back to live · `/` find in its history (§8) |
 | Watched ask (away card) | `Enter` open on claude.ai · `Alt+Enter` the same · `Shift+D` attach here… (when offered) · `a` archive… · `e` note · `w` why · `r` check now · `[` `]` |
 | Watched session (any) | `Alt+Enter` open on claude.ai · `r` check now · `Shift+D` (when offered) · `a` · `e` · `w` · `[` `]` |
 | Run-locally request | `Shift+S` open a shell with it… · `Shift+X` skip… · `i` result field (`Ctrl+Enter`) |
@@ -1294,8 +1363,10 @@ marked rows (§9.4).
 |-------|------|
 | Reply, follow up…, start a session…, browser check…, result | type · `Enter` new line · `Ctrl+Enter` send · `Esc` close (the draft is kept until the item leaves) |
 | Note | type · `Enter` save · `Esc` |
+| Text field over the stage (title of an own group, a Settings value, a diary prompt; §9.5) | type · `Enter` save · `Shift+Enter` new line (a multi-line value) · `Ctrl+Z` undo · `Esc` cancel |
 | Find field (menu) | type · `Up` `Down` · `Enter` open · `Alt+Enter` go type in it · `Shift+Enter` open beside · `Esc` · the `Alt` chords marked † |
 | Filter (lens), find in pane | type · `Enter` open the first match (a title row: unfold it) / next match · `Down` to the list, the filter stays · `Esc` clear |
+| Find in a terminal's history | type · `Enter` older match · `Shift+Enter` newer match · `Down` leave the field, the search stays · `Esc` clear (§8) |
 
 On a stuck item whose reason is a failed check, `f` opens its field with a
 draft that names the failed check and its first two error lines. The

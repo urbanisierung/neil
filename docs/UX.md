@@ -225,6 +225,11 @@ Focus shows one to three panes side by side. `Alt+V` splits. `Alt+C` closes. `Ta
 pull request's session) in a pane beside. `Alt+B` turns the facts column on or off; `[` `]`
 page it. Only the terminal of the focused pane is live. The other panes show a snapshot.
 
+`Shift+PgUp` and `Shift+PgDn` scroll the terminal of a session back and forward; `End` goes
+back to the live end. `/` finds text in the terminal's history: type, then `Enter` for an
+older match and `Shift+Enter` for a newer one. `Down` leaves the field and keeps the search;
+`Esc` clears it. In a terminal that has the keyboard these keys go to the program.
+
 ### The strip
 
 Every session pane in Focus has the strip under its head. It shows one state at a time: idle,
@@ -277,6 +282,17 @@ diary, settings. Notices, artifacts and allow rules are lenses too; open them by
   never asks claude.ai for it).
 - A lens keeps its selection and filter while Neil runs. A draft in Settings is kept when
   you leave; the Line shows `settings: unsaved`.
+- Settings: `Enter` on a text or number value opens a field with the value; `Enter` takes
+  it into the draft, `Esc` cancels. Save and the rest are found by name while Settings is
+  open: `settings: save the draft…`, `settings: undo the last save…` (each asks first;
+  `Ctrl+Enter` writes the config file), `settings: reset the value`, `settings: show the
+  draft as a diff`, `settings: add an entry…`, `settings: rename the entry…`, `settings:
+  make the entry the default`.
+- Diary and Ledger: pick a session with `l`, then by name `diary: assign a topic…`,
+  `diary: add a learning…`, `diary: edit the note…`, `diary: memory files of the repo`. In
+  the Ledger's learnings list (`v`): `ledger: edit the learning…`, `ledger: add a
+  learning…`. On any session: `assign a topic…`, `add a learning…`. Each opens one field:
+  `Enter` saves, `Esc` cancels.
 
 **The menu.** `,`, `Ctrl+P` or `Ctrl+Shift+Space` opens one panel with a find field. With the
 field empty it shows the map of the global keys (go, panes, Neil). A plain character is text
@@ -287,13 +303,25 @@ opens its dialog or confirm; `Enter` in the find field never runs it.
 Commands with no key are found by name: `resume session…`, `run workflow…`, `edit config with
 Claude…`, `work on it here…` (a cloud session that ended with a checkout: claude continues
 it there; uncommitted changes get a worktree under Neil's data dir, nothing is stashed),
-`work on this PR here…`, `new local session alongside…` (any cloud session with a known
+`work on this PR here…`, `assign a topic…`, `add a learning…`, `post to anu…`, `anu: use
+identity …`, `new local session alongside…` (any cloud session with a known
 branch and checkout, also while it runs: fetches the branch, makes a worktree under Neil's data
 dir on a new local branch `neil/<id>-<n>` and starts a fresh claude there; the cloud session is
 untouched, nothing is pushed, stashed or reset; several are allowed, the cloud row then says
 "linked to N local sessions" and `Shift+O` opens the next), `scheduled`, `send F1 to the terminal`, `profile…`, `notices`, `artifacts`, `allow rules`, `what can I do`, `only what I can
 answer here`, `setup`, `integrations`, `charts`, `try cloud discovery`, `open the config
 file`, `check the config`, `show Neil's paths`.
+
+**Post to anu.** `post to anu…` opens a dialog that says which identity it posts as. Write
+the post (`Enter` is a new line). `Ctrl+Enter` shows the preview; nothing is posted yet.
+`Ctrl+Enter` again posts exactly what the preview shows. Change the text and the preview
+is gone: `Ctrl+Enter` shows a new one. `anu: use identity …` switches the identity.
+
+**Claude slash commands.** With a Claude session of yours in focus, the menu also lists its
+slash commands (`/compact`, `/context`, and the commands and skills of the repository). Type
+`slash` to see them all, or `/` and a name. `Enter` puts the command into the reply field
+(on an ask) or the follow up field, where the cursor is. Nothing is sent until `Ctrl+Enter`.
+In the field, `Ctrl+P` opens the menu over it.
 
 **Profiles in setup.** "Add a profile" asks for the name, then for the Claude login folder
 (`~/.claude-<name>` by default, written as `profiles.<name>.claude_config_dir`; `Esc` there
@@ -328,7 +356,7 @@ front of you. Rebind with `[[bind]]`.
 | Any object with a related one | `Shift+O` the related object beside |
 | Hosted ask, yes/no | `y` `n` select · `Enter` send · `i` reply (`Ctrl+Enter` sends) |
 | Hosted ask, numbered | `1`–`9` select · `Enter` send · `i` reply |
-| Hosted session | `t` terminal view · `Alt+Enter` type in it · `f` follow up… · `a` archive… · `Shift+X` terminate… · `e` note · `w` why · `b` browser check… · `o` open elsewhere · `[` `]` facts page · `Alt+T` new shell · `Alt+X` close shell · `Alt+H` history · `Alt+1`–`5` shell tab |
+| Hosted session | `t` terminal view · `Alt+Enter` type in it · `f` follow up… · `a` archive… · `Shift+X` terminate… · `e` note · `w` why · `b` browser check… · `o` open elsewhere · `[` `]` facts page · `Alt+T` new shell · `Alt+X` close shell · `Alt+H` history · `Alt+1`–`5` shell tab · `Shift+PgUp` `Shift+PgDn` scroll the terminal · `End` back to live · `/` find in its history |
 | Watched ask or session | `Enter` or `Alt+Enter` open on claude.ai · `r` check now · `Shift+D` attach here… (when offered) · `a` · `e` · `w` · `[` `]` |
 | Run-locally request | `Shift+S` open a shell with it… · `Shift+X` skip… · `i` result field |
 | Pull request | `Shift+A` approve… · `Shift+M` auto-merge… · `f` start a session on it… · `d` diff · `o` open |

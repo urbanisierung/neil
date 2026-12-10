@@ -143,6 +143,7 @@ pub(super) fn offered(st: &UiState, c: &Confirm, id: &SessionId, ctx: &ReduceCtx
         | Confirm::ApprovePrs(..)
         | Confirm::AutoMergePr(_)
         | Confirm::DiscardSettings
+        | Confirm::WriteSettings(_)
         | Confirm::RerunRun(_)
         | Confirm::DiscardConfig
         | Confirm::AllowRule { .. } => false,
@@ -227,7 +228,12 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     // The confirms of a hub view in a lens (§9.5).
     if matches!(
         c,
-        Some(Confirm::ApprovePrs(..) | Confirm::AutoMergePr(_) | Confirm::DiscardSettings)
+        Some(
+            Confirm::ApprovePrs(..)
+                | Confirm::AutoMergePr(_)
+                | Confirm::DiscardSettings
+                | Confirm::WriteSettings(_)
+        )
     ) {
         return c.map_or_else(Vec::new, |c| super::hub_lens::accept(st, c));
     }
@@ -287,6 +293,7 @@ pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
         | Confirm::ApprovePrs(..)
         | Confirm::AutoMergePr(_)
         | Confirm::DiscardSettings
+        | Confirm::WriteSettings(_)
         | Confirm::RerunRun(_)
         | Confirm::DiscardConfig
         | Confirm::AllowRule { .. } => vec![],
@@ -548,6 +555,7 @@ pub fn confirm_text(st: &UiState, ctx: &ReduceCtx) -> Option<String> {
         | Confirm::ApprovePrs(..)
         | Confirm::AutoMergePr(_)
         | Confirm::DiscardSettings
+        | Confirm::WriteSettings(_)
         | Confirm::RerunRun(_)
         | Confirm::DiscardConfig
         | Confirm::AllowRule { .. } => return None,
@@ -1000,6 +1008,10 @@ pub(super) fn dialog_key(
         return None;
     }
     let text = buf.text.clone();
+    // The anu composer has two steps: the preview, then the post (B53).
+    if d == Dialog::AnuPost {
+        return Some(super::anu::commit(st, text));
+    }
     let out = start(st, d, text.trim(), ctx);
     if !out.is_empty() {
         // Done: the dialog closes and its draft is used up.
@@ -1031,5 +1043,7 @@ fn start(st: &mut UiState, d: Dialog, text: &str, ctx: &ReduceCtx) -> Vec<Cmd> {
             None => vec![],
         },
         Dialog::EditConfig => vec![Cmd::ConfigureWithClaude(None)],
+        // [`dialog_key`] commits it ([`super::anu::commit`]).
+        Dialog::AnuPost => vec![],
     }
 }

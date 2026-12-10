@@ -24,9 +24,13 @@
 //!   is left, and the Line shows `settings: unsaved` (`line.rs`). `Shift+X` asks to
 //!   discard it ([`Confirm::DiscardSettings`]); `Ctrl+Enter` does. Saving is not a key
 //!   of the lens (it is `Ctrl+S` in the Settings view of the classic layout).
-//! - **Readings.** A key of the view that needs a text field of its own (a value of the
-//!   Settings form, a diary note) leaves nothing open here: the mode it would set is
-//!   closed again and the toast says so. The lens never holds a field it cannot type in.
+//! - **Text fields (B53).** An act of the view that opens a field of its own text (a value,
+//!   an id or a name of the Settings form; a topic, a learning or a note of the Diary; a
+//!   learning of the Ledger) opens the text field over the stage ([`super::text_field`]),
+//!   which the view's own commit ends. Save and undo the last save of Settings are by
+//!   name and through a confirm ([`Confirm::WriteSettings`]). Any other mode the view
+//!   would set is closed again and the toast says so: the lens never holds a field it
+//!   cannot type in.
 use super::{Confirm, LensId, ObjectRef, StageAction, act};
 use crate::{
     Action, Cmd, ReduceCtx, UiState,
@@ -227,27 +231,50 @@ fn start_on_selected(st: &mut UiState, ctx: &ReduceCtx) {
     }
 }
 
-/// §9.6: the acts of a hub view that §12.4 gives no key and that have no outside effect, by
-/// their registry names. A lens in focus offers them by name in the menu ([`by_name`]); the
-/// menu runs the view's own act ([`run_by_name`]), with the view's own gate. Not here, on
-/// purpose: what needs a field or a dialog of its own (a topic, a learning, a form
-/// value), what starts a run (`diary.summarise`) and what writes the config
-/// (`settings.save`). The act that approves goes through the stage confirm ([`settle`]).
-const BY_NAME: &[&str] = &[
-    "ledger.larger",
-    "ledger.smaller",
-    "ledger.usd",
-    "ledger.learning_accept",
-    "ledger.learning_reject",
-    "ledger.learning_copy",
-    "feed.mark_read",
-    "feed.mark_all_read",
-    "feed.toggle_pause",
-    "prs_toggle_watch_filter",
-    "prs_toggle_mark",
-    "prs_approve_selected",
-    "diary.accept",
-    "diary.reject",
+/// §9.6: the acts of a hub view that §12.4 gives no key, by their registry names. A lens
+/// in focus offers them by name in the menu ([`by_name`]); the menu runs the view's own act
+/// ([`run_by_name`]), with the view's own gate. An act that needs a field of its own (a
+/// topic, a learning, a note, a value or an id of the Settings form) opens the text field
+/// over the stage (B53, [`super::text_field`]). An act that writes the config file (save,
+/// undo the last save) only opens its confirm ([`Confirm::WriteSettings`]); `Ctrl+Enter`
+/// writes. Not here, on purpose: what starts a run (`diary.summarise`) and what needs a
+/// dialog Stage does not have. The act that approves goes through the stage confirm
+/// ([`settle`]). The second word is the label in the menu when the registry's does not name
+/// the view.
+const BY_NAME: &[(&str, Option<&str>)] = &[
+    ("ledger.larger", None),
+    ("ledger.smaller", None),
+    ("ledger.usd", None),
+    ("ledger.learning_accept", None),
+    ("ledger.learning_reject", None),
+    ("ledger.learning_copy", None),
+    ("ledger.learning_edit", Some("ledger: edit the learning…")),
+    ("ledger.learning_add", Some("ledger: add a learning…")),
+    ("feed.mark_read", None),
+    ("feed.mark_all_read", None),
+    ("feed.toggle_pause", None),
+    ("prs_toggle_watch_filter", None),
+    ("prs_toggle_mark", None),
+    ("prs_approve_selected", None),
+    ("diary.accept", None),
+    ("diary.reject", None),
+    ("diary.topic", Some("diary: assign a topic… (area / topic)")),
+    ("diary.learning", Some("diary: add a learning…")),
+    ("diary.note", Some("diary: edit the note…")),
+    ("diary.memory", Some("diary: memory files of the repo")),
+    ("settings.save", Some("settings: save the draft…")),
+    ("settings.undo", Some("settings: undo the last save…")),
+    (
+        "settings.reset",
+        Some("settings: reset the value (removes the key)"),
+    ),
+    ("settings.diff", Some("settings: show the draft as a diff")),
+    ("settings.add", Some("settings: add an entry…")),
+    ("settings.rename", Some("settings: rename the entry…")),
+    (
+        "settings.make_default",
+        Some("settings: make the entry the default"),
+    ),
 ];
 
 /// The rows the menu offers by name while a hub lens is in focus: the label of the
@@ -257,14 +284,41 @@ pub(super) fn by_name(st: &UiState) -> Vec<(&'static str, Action)> {
         return vec![];
     };
     (BY_NAME.iter())
-        .filter_map(|n| crate::registry::SPECS.iter().find(|s| s.name == *n))
-        .filter(|s| s.scope == crate::registry::Scope::View(v))
-        .map(|s| (s.label, (s.action)()))
+        .filter_map(|(n, label)| {
+            let s = crate::registry::SPECS.iter().find(|s| s.name == *n)?;
+            Some((s, label.unwrap_or(s.label)))
+        })
+        .filter(|(s, _)| s.scope == crate::registry::Scope::View(v))
+        .map(|(s, label)| (label, (s.action)()))
         .collect()
 }
 
-/// A row of [`by_name`], chosen in the menu: the view's act on the lens in focus.
+/// A row of [`by_name`], chosen in the menu: the view's act on the lens in focus. Save and
+/// undo the last save only open their confirm (§10).
 pub(super) fn run_by_name(st: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let write = match a {
+        Action::Settings(settings::Act::Save) => Some(super::SettingsWrite::Save),
+        Action::Settings(settings::Act::Undo) => Some(super::SettingsWrite::Undo),
+        _ => None,
+    };
+    if let Some(w) = write {
+        let why = match w {
+            super::SettingsWrite::Save if settings::changes(st) == 0 => {
+                Some("Nothing to save: the draft is empty")
+            }
+            super::SettingsWrite::Undo if !st.hub.data.settings.can_undo => Some("No save to undo"),
+            _ if st.hub.data.settings.read_only.is_some() => {
+                Some("The config file cannot be written here")
+            }
+            _ => None,
+        };
+        match (why, st.stage_vm.pane_mut()) {
+            (Some(m), _) => st.toast = Some(Toast::warn(m)),
+            (None, Some(p)) => p.input.confirm = Some(Confirm::WriteSettings(w)),
+            (None, None) => {}
+        }
+        return vec![];
+    }
     match view_in_focus(st) {
         Some(v) => run(st, v, a, ctx),
         None => vec![],
@@ -334,6 +388,11 @@ fn settle(st: &mut UiState, v: ViewId, before: &Mode) {
     let after = std::mem::replace(&mut st.mode, before.clone());
     let l = views::list_mut(st, v);
     l.editing = false;
+    // B53: a field of the view's own text (a Settings value, a diary prompt, a note) opens
+    // as the text field over the stage ([`super::text_field`]).
+    if super::text_field::from_mode(st, &after) {
+        return;
+    }
     if v == ViewId::Settings {
         st.hub.settings.editor = None;
     }
@@ -384,6 +443,9 @@ pub(super) fn accept(st: &mut UiState, c: Confirm) -> Vec<Cmd> {
             }
         }
         Confirm::DiscardSettings => settings::discard(st),
+        // The Settings view's own save and undo: their checks again, then the writer
+        // (`views::settings::io`), off the UI thread.
+        Confirm::WriteSettings(w) => settings::write(st, w == super::SettingsWrite::Undo),
         _ => vec![],
     }
 }
@@ -412,6 +474,14 @@ pub(super) fn confirm_text(c: &Confirm) -> Option<String> {
         Confirm::AutoMergePr(t) => prs::auto_merge_confirm(t).title,
         Confirm::DiscardSettings => {
             "Discard the draft of the settings? The file is read again. Nothing is written."
+                .to_string()
+        }
+        Confirm::WriteSettings(super::SettingsWrite::Save) => {
+            "Save the draft of the settings into your config file? \"settings: undo the last save…\" puts it back."
+                .to_string()
+        }
+        Confirm::WriteSettings(super::SettingsWrite::Undo) => {
+            "Put the config file back as it was before the last save? Your draft stays."
                 .to_string()
         }
         Confirm::AllowRule { .. } => return super::allow_lens::confirm_text(c),
