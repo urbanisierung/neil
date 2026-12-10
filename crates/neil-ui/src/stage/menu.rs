@@ -578,12 +578,15 @@ fn run(
         // Phase 0 seam: the notice only.
     } else if let Some(d) = dialog_of(a) {
         open_dialog(st, d);
-    } else if a.is_outside()
-        && super::commit::confirm_of(a).is_some()
-        && let Some(ObjectRef::Session(id)) = st.stage_vm.pane().map(|p| p.object.clone())
-    {
-        // An outside act by name with no chord (`work on it here…`): its confirm only.
-        super::commit::ask(st, a, &id, ctx);
+    } else if a.is_outside() && super::commit::confirm_of(a).is_some() {
+        // An outside act by name with no chord (`work on it here…`): its confirm only, on
+        // the session in the pane or the selected row of the lens; its guards say why not.
+        match st.stage_vm.pane().and_then(|p| match &p.object { ObjectRef::Session(i) => Some(i.clone()), _ => None }) {
+            Some(id) => {
+                super::commit::ask(st, a, &id, ctx);
+            }
+            None => {}
+        }
     } else if a.is_outside() {
         // Never by `Enter` in the find field.
     } else if is(&act::PROFILE) {
