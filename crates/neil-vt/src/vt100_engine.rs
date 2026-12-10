@@ -23,6 +23,8 @@ pub struct Vt100Engine {
     // A feed happened since the digest was taken. The digest (a hash of the whole formatted
     // screen) is computed when the generation is read, once per frame, not once per chunk.
     dirty: Cell<bool>,
+    /// `DECSET 2026` (vt100 does not parse it): read off the output stream.
+    modes: crate::modes::ModeTracker,
 }
 
 fn nz(v: u16) -> NonZeroU16 {
@@ -51,6 +53,7 @@ impl Vt100Engine {
             gen_: Cell::new(0),
             last: Cell::new(0),
             dirty: Cell::new(false),
+            modes: crate::modes::ModeTracker::default(),
         }
     }
     fn screen(&self) -> Ref<'_, vt100::Screen> {
@@ -195,6 +198,7 @@ impl VtEngine for Vt100Engine {
             return;
         }
         self.p.get_mut().process(bytes);
+        self.modes.feed(bytes);
         self.dirty.set(true);
     }
     fn resize(&mut self, size: Size) {
@@ -233,6 +237,9 @@ impl VtEngine for Vt100Engine {
     }
     fn alt_screen(&self) -> Option<bool> {
         Some(self.screen().alternate_screen())
+    }
+    fn synced_update(&self) -> Option<bool> {
+        Some(self.modes.synced_update())
     }
     fn generation(&self) -> u64 {
         self.settle();

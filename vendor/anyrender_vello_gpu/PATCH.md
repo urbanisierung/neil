@@ -4,7 +4,7 @@ Upstream: https://github.com/dioxuslabs/anyrender (`crates/anyrender_vello_gpu`,
 Pulled in by `dioxus-native` (feature `vello-gpu`): the window renderer that paints the
 document with vello. `Cargo.toml` is the published one, unchanged.
 
-Single change, `src/common/options.rs`: **glyph caching is on by default**
+First change, `src/common/options.rs`: **glyph caching is on by default**
 (`VelloGpuRendererOptions::default().glyph_caching = true`; upstream `false`).
 
 Why: `dioxus-native` builds the renderer from `RendererConfig` (base colour, alpha mode)
@@ -20,3 +20,10 @@ is filled as before.
 
 To update: copy the new published crate over `src/` and `Cargo.toml`, and set the default
 again.
+
+Second change, `src/wgpu/window_renderer.rs`: **mailbox present mode where the surface has
+it** (upstream: always `PresentMode::AutoVsync`, i.e. FIFO). With FIFO and a frame latency
+of 1, acquiring the next surface texture blocks the UI thread until the display's vblank
+whenever a frame is already queued: output and keys wait behind it (the stage terminal's
+feed-to-screen latency, stage-spec perf round). Mailbox never blocks a present and shows
+the newest frame at the vblank (no tearing). Surfaces without it keep FIFO.

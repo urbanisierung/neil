@@ -1267,6 +1267,9 @@ fn Main() -> Element {
             let (mut views_at, mut hour_seen) = (now(), now() / 3600);
             // Terminal reads (see below): due on output; last asked for this session/scroll.
             let (mut term_due, mut term_for, mut term_back_for) = (true, None::<SessionId>, 0usize);
+            // DEC 2026: the shown view was held for an open synchronized update until then;
+            // the terminal is read again at that time unless output comes first.
+            let mut hold_at = None::<std::time::Instant>;
             // The last image references looked up (an unchanged screen costs nothing).
             let mut img_seen: Option<(SessionId, Vec<String>)> = None;
             // The age clock (stage-spec §7.1, I22): the one timer of the app. `clock_at` is when
@@ -2082,6 +2085,10 @@ fn Main() -> Element {
                 // starts, so output is read in the pass it woke): output arrived, another
                 // session or scroll position, or the 1 Hz fallback (the read is cached by the
                 // engine's generation, so a needless one is cheap but still a wakeup).
+                if hold_at.is_some_and(|t| t <= std::time::Instant::now()) {
+                    hold_at = None;
+                    term_due = true;
+                }
                 if sel.is_some()
                     && (term_due || sel != term_for || back != term_back_for || slow_due)
                 {
@@ -2112,6 +2119,9 @@ fn Main() -> Element {
                     let _ = tokio::task::unconstrained(tokio::time::timeout(TERM_WAIT, done)).await;
                 }
                 let mut fresh = false;
+                if let Some(t) = neil_core::activity::take_hold() {
+                    hold_at = Some(hold_at.map_or(t, |h| h.min(t)));
+                }
                 let t = match term_job.take().await {
                     Some((id, b, t, rows)) if sel.as_ref() == Some(&id) && b == back => {
                         fresh = true;
@@ -2513,6 +2523,7 @@ fn Main() -> Element {
                             .flatten(),
                         grid_pace.due(),
                         snap_due,
+                        hold_at,
                         out_pending.then_some(board_at + OUT_HOLD),
                     ],
                 );
