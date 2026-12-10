@@ -70,7 +70,12 @@ fn seed_alongside(db: &neil_storage::Db, now: i64) -> Result<()> {
                 light: Light::Green,
                 pid: None,
                 cloud_session_id: cloud.map(str::to_string),
-                prompt_sha: String::new(),
+                // A cloud row found by discovery: its branch (the event below) reaches the board.
+                prompt_sha: if cloud.is_some() {
+                    neil_core::cloud_discovery::ADOPTED_MARK.into()
+                } else {
+                    String::new()
+                },
                 created_at: now - age,
                 updated_at: now - age,
                 archived_at: None,
