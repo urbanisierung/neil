@@ -171,6 +171,8 @@ pub struct App {
     pub settings: views::lens::settings::State,
     /// The dialogs (4.6, 4.7).
     pub dialogs: views::dialogs::State,
+    /// The watch pane (3.3).
+    pub watched: views::stage::watched::State,
     sized: bool,
 }
 
@@ -205,6 +207,7 @@ impl App {
             host: Default::default(),
             settings: Default::default(),
             dialogs: Default::default(),
+            watched: Default::default(),
             sized: false,
         }
     }
@@ -264,6 +267,11 @@ impl Program for App {
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let rt = |m| Some(Msg::Rt(m));
         if self.layers.is_empty()
+            && let Some(m) = views::stage::watched::key(self, k)
+        {
+            return Some(m);
+        }
+        if self.layers.is_empty()
             && let Some(m) = views::lens::host::key(self, k)
         {
             return Some(Msg::Lens(m));
@@ -293,6 +301,11 @@ impl Program for App {
 
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
         if self.layers.is_empty()
+            && let Some(m) = views::stage::watched::mouse(self, ev)
+        {
+            return Some(m);
+        }
+        if self.layers.is_empty()
             && let Some(m) = views::lens::host::mouse(self, ev)
         {
             return Some(Msg::Lens(m));
@@ -316,6 +329,10 @@ impl Program for App {
             )),
             _ => None,
         }
+    }
+
+    fn paste(&self, s: String) -> Option<Msg> {
+        views::stage::watched::paste(self, s)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Option<Msg> {

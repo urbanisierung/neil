@@ -40,7 +40,10 @@ pub enum Msg {
 pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
     match m {
         Msg::Queue(m) | Msg::Sessions(m) => host::update(app, m, fx),
-        Msg::Views(v) => app.host.set_views(v),
+        Msg::Views(v) => {
+            app.host.set_views(v);
+            crate::views::stage::watched::reread(app);
+        }
         Msg::Done(t) => {
             app.host.st.toast = t;
             app.host.remake();
