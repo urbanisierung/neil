@@ -239,11 +239,9 @@ impl<M> Widget<M> for Lines {
                 let (nx, _) = buf.set_stringn(area.x + x as u16, y, s, room, st);
                 x = usize::from(nx - area.x);
             }
-            if let Some((role, s)) = &l.right {
-                if right_w < w {
-                    let at = area.x + (w - right_w) as u16;
-                    buf.set_stringn(at, y, s, right_w, base.fg(cx.theme.color(*role)));
-                }
+            if let Some((role, s)) = l.right.as_ref().filter(|_| right_w < w) {
+                let at = area.x + (w - right_w) as u16;
+                buf.set_stringn(at, y, s, right_w, base.fg(cx.theme.color(*role)));
             }
         }
     }

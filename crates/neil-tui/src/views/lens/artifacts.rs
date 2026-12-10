@@ -69,7 +69,9 @@ pub fn run(h: &AppHandle, art: Option<&ArtifactsFn>, job: Job) -> Root {
                 f(&h.orch.active_profile()),
                 now(),
             ))),
-            None => l(LensMsg::Artifacts(Msg::Status("Artifacts are not available".into()))),
+            None => l(LensMsg::Artifacts(Msg::Status(
+                "Artifacts are not available".into(),
+            ))),
         },
         Job::Quick(a) => {
             let r = neil_ui::artifacts::read_quick_look(&a);
@@ -179,12 +181,15 @@ pub fn matches(filter: &str, hay: &str) -> bool {
     filter.is_empty() || hay.to_lowercase().contains(&filter.to_lowercase())
 }
 
+/// A key handler of a lens list.
+pub type KeyFn = Rc<dyn Fn(&KeyEvent) -> Option<Root>>;
+
 /// A [`VList`] that offers a key to `keys` first (all of them while a filter is typed).
 pub struct Keyed {
     pub list: VList<Root>,
     /// Title and body shown while the list is empty.
     pub note: (String, String),
-    pub keys: Rc<dyn Fn(&KeyEvent) -> Option<Root>>,
+    pub keys: KeyFn,
 }
 
 impl Widget<Root> for Keyed {
@@ -192,8 +197,20 @@ impl Widget<Root> for Keyed {
         if self.list.len == 0 {
             hits::push(a, hits::Target::new(self.list.id.clone()));
             let st = cx.style();
-            b.set_stringn(a.x + 1, a.y, &self.note.0, usize::from(a.width), st.add_modifier(ratatui::style::Modifier::BOLD));
-            b.set_stringn(a.x + 1, a.y + 1, &self.note.1, usize::from(a.width), st.fg(cx.theme.color(Role::Muted)));
+            b.set_stringn(
+                a.x + 1,
+                a.y,
+                &self.note.0,
+                usize::from(a.width),
+                st.add_modifier(ratatui::style::Modifier::BOLD),
+            );
+            b.set_stringn(
+                a.x + 1,
+                a.y + 1,
+                &self.note.1,
+                usize::from(a.width),
+                st.fg(cx.theme.color(Role::Muted)),
+            );
         } else {
             self.list.render(a, b, cx)
         }
@@ -225,7 +242,11 @@ pub fn paint(
     } else {
         st.fg(cx.theme.color(Role::Muted))
     };
-    let mst = if sel { st } else { st.fg(cx.theme.color(mark.1)) };
+    let mst = if sel {
+        st
+    } else {
+        st.fg(cx.theme.color(mark.1))
+    };
     let w = usize::from(a.width);
     b.set_stringn(a.x, a.y, mark.0, 1, mst);
     let dw = detail.chars().count().min(w / 2);
@@ -256,7 +277,7 @@ pub fn frame(app: &App, f: Frame) -> Node<Root> {
             "shrink-0 px-1"
         },
         std::iter::once(t(f.detail_title, "bold truncate"))
-            .chain(f.detail.into_iter().map(|l| t(l, "truncate")))
+            .chain(f.detail.into_iter().map(|l| t(l, "")))
             .collect::<Vec<_>>(),
     );
     let main = if app.cols >= 140 {
@@ -266,7 +287,11 @@ pub fn frame(app: &App, f: Frame) -> Node<Root> {
     };
     col(
         "grow border",
-        [t(f.sub, "text-muted truncate shrink-0"), main, t(f.hints, "text-muted truncate shrink-0")],
+        [
+            t(f.sub, "text-muted truncate shrink-0"),
+            main,
+            t(f.hints, "text-muted truncate shrink-0"),
+        ],
     )
     .title(&f.title)
 }
@@ -286,6 +311,7 @@ pub fn pointer(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 /// A keyed list leaf node over `len` rows.
 pub fn list(
     id: &'static str,
@@ -294,7 +320,7 @@ pub fn list(
     state: Rc<ListState>,
     rowfn: Rc<crate::ui::vlist::RowFn>,
     select: fn(usize) -> Root,
-    keys: Rc<dyn Fn(&KeyEvent) -> Option<Root>>,
+    keys: KeyFn,
     note: (&str, &str),
 ) -> Node<Root> {
     Node::leaf(
@@ -412,7 +438,12 @@ fn item(a: Artifact, now: i64) -> Item {
     let sess = a
         .session_id
         .as_deref()
-        .map(|s| format!("session {} · ", neil_ui::artifacts::one_line(&red, &s.chars().take(8).collect::<String>(), 8)))
+        .map(|s| {
+            format!(
+                "session {} · ",
+                neil_ui::artifacts::one_line(&red, &s.chars().take(8).collect::<String>(), 8)
+            )
+        })
         .unwrap_or_default();
     Item {
         detail: format!("{sess}{rel} · {}", ago(a.updated_at, now)),
@@ -495,12 +526,7 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
 }
 
 pub fn mouse(ev: &MouseIn) -> Option<Root> {
-    pointer(
-        ev,
-        ID,
-        |i| w(Msg::Select(i)),
-        |d| w(Msg::Scroll(d)),
-    )
+    pointer(ev, ID, |i| w(Msg::Select(i)), |d| w(Msg::Scroll(d)))
 }
 
 fn w(m: Msg) -> Root {
@@ -556,7 +582,11 @@ pub fn view(app: &App) -> Node<Root> {
         if s.filter.is_empty() && !s.editing {
             String::new()
         } else {
-            format!(" · filter: {}{}", s.filter, if s.editing { "▏" } else { "" })
+            format!(
+                " · filter: {}{}",
+                s.filter,
+                if s.editing { "▏" } else { "" }
+            )
         },
         if s.status.is_empty() {
             String::new()
@@ -568,7 +598,13 @@ pub fn view(app: &App) -> Node<Root> {
     let mut f = Frame {
         title: "Artifacts".into(),
         sub,
-        body: Node::leaf("grow", Pager { text: "".into(), top: 0 }),
+        body: Node::leaf(
+            "grow",
+            Pager {
+                text: "".into(),
+                top: 0,
+            },
+        ),
         detail_title: cur.map_or("Artifacts".into(), |c| c.title.clone()),
         detail: vec![],
         hints: "j/k move · Enter quick look · v kind · r reload · / filter · Esc back".into(),
@@ -590,7 +626,14 @@ pub fn view(app: &App) -> Node<Root> {
             QuickText::Error(e) => e.clone(),
             QuickText::Text(t) => t.clone(),
         };
-        f.body = Node::leaf("grow", Pager { text: body.into(), top: q.top }).id(ID);
+        f.body = Node::leaf(
+            "grow",
+            Pager {
+                text: body.into(),
+                top: q.top,
+            },
+        )
+        .id(ID);
         f.detail.clear();
         return frame(app, f);
     }
@@ -602,7 +645,10 @@ pub fn view(app: &App) -> Node<Root> {
             "The claude.ai pages your sessions publish or link are listed here, newest first.",
         )
     } else {
-        ("No match", "Nothing matches; v cycles the kind, Esc clears the filter.")
+        (
+            "No match",
+            "Nothing matches; v cycles the kind, Esc clears the filter.",
+        )
     };
     let (it, sh) = (items, shown.clone());
     let editing = s.editing;

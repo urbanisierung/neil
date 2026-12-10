@@ -25,6 +25,9 @@ impl Program for Host {
     fn key(&self, k: &KeyEvent, _: bool) -> Option<Self::Msg> {
         other::key(k)
     }
+    fn resize(&self, c: u16, r: u16) -> Option<Self::Msg> {
+        Some(neil_tui::Msg::Rt(neil_tui::rt::RtMsg::Resized(c, r)))
+    }
     fn mouse(&self, ev: &MouseIn) -> Option<Self::Msg> {
         other::mouse(ev)
     }
@@ -62,7 +65,11 @@ fn run_vm() -> OtherPaneVm {
             list(
                 "Steps",
                 "3 of 3",
-                vec![step("fetch", "ok"), step("build", "failed"), step("publish", "skipped")],
+                vec![
+                    step("fetch", "ok"),
+                    step("build", "failed"),
+                    step("publish", "skipped"),
+                ],
             ),
             list(
                 "Output",
@@ -83,7 +90,11 @@ fn run_vm() -> OtherPaneVm {
                     OtherRow::Fact(s("Took"), s("1m 40s")),
                 ],
             ),
-            card(CardTone::Warn, "Failed", &["Shift+R reruns it.", "l shows the log."]),
+            card(
+                CardTone::Warn,
+                "Failed",
+                &["Shift+R reruns it.", "l shows the log."],
+            ),
         ],
     }
 }
@@ -128,7 +139,11 @@ fn item_vm() -> OtherPaneVm {
     OtherPaneVm {
         id: s("neil:1"),
         main: vec![
-            list("What is wrong", "", vec![OtherRow::Warn(s("GitHub is not connected."))]),
+            list(
+                "What is wrong",
+                "",
+                vec![OtherRow::Warn(s("GitHub is not connected."))],
+            ),
             list(
                 "5 others wait",
                 "after the Neil items",
@@ -141,21 +156,38 @@ fn item_vm() -> OtherPaneVm {
                 "Fleet",
                 "as of 12s ago",
                 vec![
-                    OtherRow::Fleet { class: "moving", word: "moving", n: s("4") },
-                    OtherRow::Fleet { class: "review", word: "to review", n: s("2") },
-                    OtherRow::Fleet { class: "quiet", word: "quiet", n: s("9") },
+                    OtherRow::Fleet {
+                        class: "moving",
+                        word: "moving",
+                        n: s("4"),
+                    },
+                    OtherRow::Fleet {
+                        class: "review",
+                        word: "to review",
+                        n: s("2"),
+                    },
+                    OtherRow::Fleet {
+                        class: "quiet",
+                        word: "quiet",
+                        n: s("9"),
+                    },
                 ],
             ),
         ],
-        side: vec![card(CardTone::Warn, "Connect GitHub", &["o opens the setup page."])],
+        side: vec![card(
+            CardTone::Warn,
+            "Connect GitHub",
+            &["o opens the setup page."],
+        )],
     }
 }
 
 fn pane(vm: OtherPaneVm, cols: u16, rows: u16) -> TestLoop<Host> {
     let mut t = TestLoop::new(Host(App::with_fleet(Fleet::demo(1))), cols, rows);
-    let mut fx = Fx::default();
-    let m = neil_tui::Msg::Stage(stage::Msg::Other(other::Msg::Loaded(Arc::new(vm))));
-    t.core.app.update(m, &mut fx);
+    t.core
+        .msg(neil_tui::Msg::Stage(stage::Msg::Other(other::Msg::Loaded(
+            Arc::new(vm),
+        ))));
     t.press("ctrl+l");
     t
 }
@@ -180,7 +212,10 @@ fn snapshots_at_three_sizes() {
 fn side_card_sits_beside_when_wide_and_below_when_compact() {
     let wide = pane(run_vm(), 120, 40).render();
     let line = wide.lines().find(|l| l.contains("Failed")).unwrap();
-    assert!(line.contains("nightly") || line.contains("Steps") || line.contains("since"), "{wide}");
+    assert!(
+        line.contains("nightly") || line.contains("Steps") || line.contains("since"),
+        "{wide}"
+    );
     let compact = pane(run_vm(), 80, 24).render();
     assert!(compact.contains("Shift+R reruns it."), "{compact}");
 }

@@ -1,17 +1,60 @@
-//! Diary lens. Phase 3 (3.5).
-//!
-//! Slot created in phase 0 (plan sec. 3); the owning lane fills it.
+//! Diary lens. Phase 3 (3.5). A thin shell over [`super::feed::Hub`] (the shared hub-view
+//! rendering); rows, detail, footer and keys come from `neil_ui::views::diary`.
 
-use crate::rt::Fx;
+use super::feed::{Hub, mouse_of};
+use crate::rt::{Fx, MouseIn};
+use crate::ui::Node;
+use crate::{App, Msg as RootMsg};
+use neil_ui::registry::ViewId;
+use neil_ui::views::ViewData;
+use ratatui::crossterm::event::KeyEvent;
+use std::sync::Arc;
+
+pub use neil_ui::views::diary::Data;
+
+/// The focus and hit id of the Diary list.
+pub const ID: &str = "lens.diary";
 
 /// Messages of this lens.
 #[derive(Clone, Debug)]
-pub enum Msg {}
+pub enum Msg {
+    /// Fresh data from a job.
+    Loaded(Arc<Data>),
+    Key(KeyEvent),
+    /// A click on visible row `i`.
+    Click(usize),
+    /// Wheel: rows, positive down; the selection stays.
+    Scroll(i32),
+}
 
 /// The lens's state, kept in the app (`App::lenses`).
-#[derive(Debug, Default)]
-pub struct State {}
+#[derive(Debug)]
+pub struct State(pub Hub);
 
-pub fn update(_app: &mut crate::App, m: Msg, _fx: &mut Fx) {
-    match m {}
+impl Default for State {
+    fn default() -> Self {
+        Self(Hub::new(ViewId::Diary))
+    }
+}
+
+pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
+    let h = &mut app.lenses.diary.0;
+    match m {
+        Msg::Loaded(d) => h.load(ViewData::Diary((*d).clone())),
+        Msg::Key(k) => h.key(&k),
+        Msg::Click(i) => h.click(i),
+        Msg::Scroll(d) => h.list.scroll(d),
+    }
+}
+
+pub fn view(app: &App) -> Node<RootMsg> {
+    app.lenses
+        .diary
+        .0
+        .view(ID, |k| RootMsg::Lens(super::Msg::Diary(Msg::Key(k))))
+}
+
+/// Maps a mouse event on the Diary list to a message (the app's `mouse` calls it).
+pub fn mouse(ev: &MouseIn) -> Option<Msg> {
+    mouse_of(ID, ev, Msg::Click, Msg::Scroll)
 }

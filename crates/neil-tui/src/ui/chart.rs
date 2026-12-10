@@ -197,7 +197,12 @@ impl<M> Widget<M> for CellChart {
             }
             return;
         }
-        let mut plot = Rect::new(area.x, area.y + 1, area.width, area.height.saturating_sub(1));
+        let mut plot = Rect::new(
+            area.x,
+            area.y + 1,
+            area.width,
+            area.height.saturating_sub(1),
+        );
         let x_row = c.kind != Kind::Spark && plot.height >= 4;
         if x_row {
             plot.height -= 1;
@@ -206,7 +211,11 @@ impl<M> Widget<M> for CellChart {
         let gutter = if c.kind == Kind::Spark || area.width < 24 {
             0
         } else {
-            let lo = if matches!(c.kind, Kind::Bar | Kind::Area) { ya.min(0.0) } else { ya };
+            let lo = if matches!(c.kind, Kind::Bar | Kind::Area) {
+                ya.min(0.0)
+            } else {
+                ya
+            };
             let (t, b) = (fmt_value(yb, &c.unit), fmt_value(lo, &c.unit));
             let w = t.chars().count().max(b.chars().count()) as u16;
             buf.set_stringn(plot.x, plot.y, &t, usize::from(w), muted);
@@ -233,8 +242,12 @@ impl<M> Widget<M> for CellChart {
             for x in 0..g.w {
                 let cell = g.at(x, y);
                 if cell.ch != ' ' {
-                    let st = cx.style().fg(cx.theme.color(ROLES[usize::from(cell.series) % 4]));
-                    buf[(plot.x + x, plot.y + y)].set_char(cell.ch).set_style(st);
+                    let st = cx
+                        .style()
+                        .fg(cx.theme.color(ROLES[usize::from(cell.series) % 4]));
+                    buf[(plot.x + x, plot.y + y)]
+                        .set_char(cell.ch)
+                        .set_style(st);
                 }
             }
         }
@@ -264,7 +277,11 @@ mod tests {
 
     #[test]
     fn bars_are_eighth_blocks() {
-        let g = cells(&chart(Kind::Bar, &[(0.0, 0.0), (1.0, 4.0), (2.0, 8.0)]), 3, 1);
+        let g = cells(
+            &chart(Kind::Bar, &[(0.0, 0.0), (1.0, 4.0), (2.0, 8.0)]),
+            3,
+            1,
+        );
         assert_eq!(rows(&g), [" ▄█"]);
         let g = cells(&chart(Kind::Bar, &[(0.0, 4.0), (1.0, 16.0)]), 2, 2);
         assert_eq!(rows(&g), [" █", "▄█"]);

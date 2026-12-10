@@ -24,6 +24,9 @@ impl Program for Host {
     fn key(&self, k: &KeyEvent, _: bool) -> Option<Self::Msg> {
         workflows::key(k)
     }
+    fn resize(&self, c: u16, r: u16) -> Option<Self::Msg> {
+        Some(neil_tui::Msg::Rt(neil_tui::rt::RtMsg::Resized(c, r)))
+    }
     fn mouse(&self, ev: &MouseIn) -> Option<Self::Msg> {
         workflows::mouse(ev)
     }
@@ -71,9 +74,16 @@ fn data() -> Data {
             wf(
                 "nightly-build",
                 "cron 30 2 * * * UTC",
-                vec![run("run-0001-aaaa", "failed", true), run("run-0000-bbbb", "ok", false)],
+                vec![
+                    run("run-0001-aaaa", "failed", true),
+                    run("run-0000-bbbb", "ok", false),
+                ],
             ),
-            wf("triage-inbox", "every 6h", vec![run("run-0002-cccc", "ok", true)]),
+            wf(
+                "triage-inbox",
+                "every 6h",
+                vec![run("run-0002-cccc", "ok", true)],
+            ),
             wf("release-notes", "", vec![]),
         ],
         dir: "~/.neil/workflows".into(),
@@ -85,10 +95,9 @@ fn data() -> Data {
 fn lens_at(cols: u16, rows: u16) -> TestLoop<Host> {
     let mut t = TestLoop::new(Host(App::with_fleet(Fleet::demo(1))), cols, rows);
     let m = |m| neil_tui::Msg::Lens(lens::Msg::Workflows(m));
-    let mut fx = Fx::default();
-    t.core.app.update(m(workflows::Msg::Now(NOW)), &mut fx);
-    t.core.app.update(m(workflows::Msg::Loaded(Arc::new(data()))), &mut fx);
-    t.press("ctrl+l").press("esc"); // force a redraw (both keys ignored)
+    t.core.msg(m(workflows::Msg::Now(NOW)));
+    t.core.msg(m(workflows::Msg::Loaded(Arc::new(data()))));
+    t.press("ctrl+l"); // an ignored key: draws
     t
 }
 
@@ -148,12 +157,11 @@ fn click_selects_and_double_click_opens() {
 fn empty_and_loading_say_so() {
     let mut t = TestLoop::new(Host(App::with_fleet(Fleet::demo(1))), 80, 24);
     assert!(t.render().contains("Reading the workflows"));
-    let mut fx = Fx::default();
     let m = workflows::Msg::Loaded(Arc::new(Data {
         loaded: true,
         ..Data::default()
     }));
-    t.core.app.update(neil_tui::Msg::Lens(lens::Msg::Workflows(m)), &mut fx);
+    t.core.msg(neil_tui::Msg::Lens(lens::Msg::Workflows(m)));
     t.press("ctrl+l");
     assert!(t.render().contains("No workflows"), "{}", t.render());
 }
