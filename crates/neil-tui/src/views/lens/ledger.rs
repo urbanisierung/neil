@@ -67,7 +67,10 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
     let h = &mut app.lenses.ledger.0;
     match m {
         Msg::Loaded(d) => h.load(ViewData::Ledger((*d).clone())),
-        Msg::Key(k) => h.key(&k),
+        Msg::Key(k) => {
+            h.key(&k);
+            super::feed::dispatch(app, |l| &mut l.ledger.0);
+        }
         Msg::Click(i) => h.click(i),
         Msg::Scroll(d) => h.list.scroll(d),
     }

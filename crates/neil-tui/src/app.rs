@@ -8,7 +8,7 @@ use crate::rt::wake::Waker;
 use crate::rt::{Fx, MouseAct, MouseIn, Program, RtMsg};
 use crate::ui::Node;
 use crate::ui::vlist::ListState;
-use crate::views::{self, layers::Layer};
+use crate::views::{self, layers::Layer, lens::Which};
 use neil_board::{Board, BoardFilter};
 use neil_core::Light;
 use neil_ui::handle::AppHandle;
@@ -116,13 +116,19 @@ impl Jobs {
         Self { h, wake }
     }
 
+    /// Runs `f` on the app runtime's blocking pool (never on the loop thread) and sends the
+    /// message it returns to the loop.
+    pub fn spawn_blocking<F: FnOnce(&AppHandle) -> Msg + Send + 'static>(&self, f: F) {
+        let (h, w) = (self.h.clone(), self.wake.clone());
+        self.h.rt.spawn_blocking(move || w.send(f(&h)));
+    }
+
     /// Reads the board on a blocking thread and sends it to the loop.
     pub fn read_board(&self) {
-        let (h, w) = (self.h.clone(), self.wake.clone());
-        self.h.rt.spawn_blocking(move || {
+        self.spawn_blocking(|h| {
             let views = (h.views)();
             let b = (h.build)(&views, BoardFilter::default());
-            w.send(Msg::Rt(RtMsg::Board(Arc::new(b))));
+            Msg::Rt(RtMsg::Board(Arc::new(b)))
         });
     }
 
@@ -217,8 +223,11 @@ impl App {
             }
             RtMsg::CloseLayer => {
                 if self.layers.pop().is_none() {
-                    self.left_open = false;
-                    self.facts_open = false;
+                    if self.left_open || self.facts_open {
+                        (self.left_open, self.facts_open) = (false, false);
+                    } else if self.lenses.open.is_some() {
+                        views::lens::close(self, fx);
+                    }
                 }
             }
             RtMsg::OpenLayer(l) => {
@@ -248,6 +257,12 @@ impl Program for App {
 
     fn update(&mut self, msg: Msg, fx: &mut Fx) {
         views::update(self, msg, fx);
+        // `Enter` on a notice asks for its session; the shell takes the request. The Stage
+        // focus (S1) will show that session; until then the lens closes.
+        // TODO(S1): `Msg::Stage(Select)` of the session (`FleetRow` has no id to match yet).
+        if self.lenses.notices.goto.take().is_some() {
+            views::lens::close(self, fx);
+        }
     }
 
     fn view(&self) -> Node<Msg> {
@@ -259,6 +274,11 @@ impl Program for App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let rt = |m| Some(Msg::Rt(m));
+        if let (Some(Which::Workflows), true) = (self.lenses.open, self.layers.is_empty())
+            && let Some(m) = views::lens::workflows::key(k)
+        {
+            return Some(m);
+        }
         match k.code {
             KeyCode::Char('q') if ctrl => rt(RtMsg::Quit),
             KeyCode::Esc if plain(k) => rt(RtMsg::CloseLayer),
@@ -276,6 +296,9 @@ impl Program for App {
         let t = ev.target.as_ref()?;
         if !self.layers.is_empty() && !t.id.starts_with("layer.") {
             return None;
+        }
+        if let Some(m) = self.lenses.open.and_then(|w| views::lens::mouse(w, ev)) {
+            return Some(m);
         }
         match (t.id.as_ref(), &ev.act, t.item) {
             (views::stage::ID, MouseAct::Click { .. }, Some(i)) => {

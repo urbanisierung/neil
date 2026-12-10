@@ -47,7 +47,11 @@ pub fn view(app: &App) -> Node<Msg> {
     if let Some(w) = app.fit.left {
         body.push(left::view(app, w));
     }
-    body.push(stage::view(app));
+    body.push(
+        app.lenses
+            .open
+            .map_or_else(|| stage::view(app), |w| lens::view(app, w)),
+    );
     if let Some(w) = app.fit.facts {
         body.push(facts::view(app, w));
     }

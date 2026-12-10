@@ -14,6 +14,8 @@ use crate::ui::{Node, RenderCx, Role, Widget, col, row, text};
 use crate::{App, Msg as Root};
 use neil_ui::artifacts::{Artifact, Loaded, Quick, QuickText};
 use neil_ui::handle::{AppHandle, ArtifactsFn};
+use neil_ui::registry::ViewId;
+use neil_ui::views::{ViewData, diary::DiaryCmd};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Direction, Rect};
@@ -34,6 +36,15 @@ pub enum Job {
         rule: neil_core::config::AllowRule,
         accept: bool,
     },
+    /// Load a hub view (Feed, Ledger, Diary) through `HubHooks::load`.
+    Hub(ViewId),
+    Workflows,
+    /// Hub writes; the view named is loaded again after (the writes' toasts are not shown).
+    Kv(String, String),
+    SubPause(String, bool),
+    Diary(DiaryCmd, ViewId),
+    OpenPr(neil_ui::PrLink),
+    Copy(String),
 }
 
 /// Sends a [`Job`] to the app runtime (the wiring owns it).
@@ -53,7 +64,7 @@ impl Io {
     }
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -61,7 +72,7 @@ fn now() -> i64 {
 
 /// Runs a job; BLOCKING, call it on the app runtime only. `art` is the artifacts hook.
 pub fn run(h: &AppHandle, art: Option<&ArtifactsFn>, job: Job) -> Root {
-    use super::{allow, notices};
+    use super::{allow, notices, workflows};
     let l = |m| Root::Lens(m);
     match job {
         Job::Artifacts => match art {
@@ -85,6 +96,38 @@ pub fn run(h: &AppHandle, art: Option<&ArtifactsFn>, job: Job) -> Root {
                 Ok(()) => "Opened in the browser".into(),
                 Err(e) => e,
             })))
+        }
+        Job::Hub(v) => hub(h, v),
+        Job::Workflows => l(LensMsg::Workflows(workflows::Msg::Loaded(Arc::new(
+            h.hub
+                .as_ref()
+                .and_then(|x| x.workflows.clone())
+                .map(|f| f())
+                .unwrap_or_default(),
+        )))),
+        Job::Kv(k, v) => {
+            if let Some(x) = &h.hub {
+                (x.set_kv)(&k, &v);
+            }
+            l(LensMsg::Noop)
+        }
+        Job::SubPause(id, p) => {
+            let _ = (h.sub_pause)(&id, p);
+            hub(h, ViewId::Feed)
+        }
+        Job::Diary(c, v) => {
+            if let Some(x) = &h.hub {
+                let _ = (x.diary)(c);
+            }
+            hub(h, v)
+        }
+        Job::OpenPr(p) => {
+            let _ = (h.open)(&neil_ui::BrowserLink::Pr(p), None);
+            l(LensMsg::Noop)
+        }
+        Job::Copy(t) => {
+            let _ = neil_ui::clip::copy_wait(&t);
+            l(LensMsg::Noop)
         }
         Job::Notices => l(LensMsg::Notices(notices::Msg::Loaded(
             (h.notices)()
@@ -126,6 +169,18 @@ pub fn run(h: &AppHandle, art: Option<&ArtifactsFn>, job: Job) -> Root {
             }))
         }
     }
+}
+
+/// Loads one hub view; no hook, no data: nothing changes.
+fn hub(h: &AppHandle, v: ViewId) -> Root {
+    use super::{diary, feed, ledger};
+    let d = h.hub.as_ref().and_then(|x| (x.load)(v));
+    Root::Lens(match d {
+        Some(ViewData::Feed(d)) => LensMsg::Feed(feed::Msg::Loaded(Arc::new(d))),
+        Some(ViewData::Ledger(d)) => LensMsg::Ledger(ledger::Msg::Loaded(Arc::new(d))),
+        Some(ViewData::Diary(d)) => LensMsg::Diary(diary::Msg::Loaded(Arc::new(d))),
+        _ => LensMsg::Noop,
+    })
 }
 
 fn futures_block<T>(f: impl std::future::Future<Output = T>) -> T {

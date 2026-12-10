@@ -8,6 +8,7 @@
 //! Loading is the app's job (a job off the loop thread sends [`Msg::Loaded`]). Commands the
 //! shared reducers ask for are not run here; only the reload request is kept ([`Hub::reload`]).
 
+use super::artifacts::Job;
 use crate::rt::cursor::{self, Shape};
 use crate::rt::{Fx, MouseAct, MouseIn};
 use crate::ui::chart::CellChart;
@@ -81,7 +82,10 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
     let h = &mut app.lenses.feed.0;
     match m {
         Msg::Loaded(d) => h.load(ViewData::Feed((*d).clone())),
-        Msg::Key(k) => h.key(&k),
+        Msg::Key(k) => {
+            h.key(&k);
+            dispatch(app, |l| &mut l.feed.0);
+        }
         Msg::Click(i) => h.click(i),
         Msg::Scroll(d) => h.list.scroll(d),
     }
@@ -141,6 +145,30 @@ pub struct Hub {
     pub list: Rc<ListState>,
     /// A reducer asked for a reload (`r`): the app's loader runs it, then clears this.
     pub reload: bool,
+    /// The other commands the last key asked for ([`dispatch`] runs them).
+    cmds: Vec<Cmd>,
+}
+
+/// Runs what the last key of a hub lens asked for through the app's jobs: the reload, and
+/// the writes the hooks have (read mark, subscription pause, diary writes, open a PR, copy).
+/// Commands without a hook here (`OpenMemory`, ...) are dropped. With no spawner nothing is
+/// sent and the reload request stays.
+pub fn dispatch(app: &mut App, hub: fn(&mut super::Lenses) -> &mut Hub) {
+    let io = app.lenses.io.clone();
+    let h = hub(&mut app.lenses);
+    if h.reload && io.send(Job::Hub(h.view)) {
+        h.reload = false;
+    }
+    for c in std::mem::take(&mut h.cmds) {
+        io.send(match c {
+            Cmd::HubKv(k, v) => Job::Kv(k, v),
+            Cmd::SubPause(id, p) => Job::SubPause(id, p),
+            Cmd::Diary(d) => Job::Diary(d, h.view),
+            Cmd::OpenPr(l) => Job::OpenPr(l),
+            Cmd::CopyText(t) => Job::Copy(t),
+            _ => continue,
+        });
+    }
 }
 
 struct Scope<'a> {
@@ -176,6 +204,7 @@ impl Hub {
             sel: 0,
             list: ListState::new(),
             reload: false,
+            cmds: Vec::new(),
         }
     }
 
@@ -235,10 +264,12 @@ impl Hub {
                         now: 0,
                     };
                     let cmds = (self.ops.reduce)(&mut self.ui, &a, &ctx);
-                    self.reload |= cmds
-                        .into_iter()
-                        .flatten()
-                        .any(|c| matches!(c, Cmd::ReloadView(_)));
+                    for c in cmds.into_iter().flatten() {
+                        match c {
+                            Cmd::ReloadView(_) => self.reload = true,
+                            c => self.cmds.push(c),
+                        }
+                    }
                 }
             }
             _ => return,
@@ -351,7 +382,12 @@ impl<M> Widget<M> for Pane<M> {
             .intersects(KeyModifiers::ALT | KeyModifiers::SUPER)
             || matches!(k.code, KeyCode::Tab | KeyCode::BackTab)
             || (k.modifiers.contains(KeyModifiers::CONTROL) && !self.scr.editing);
-        (!shell && !owned).then(|| (self.key)(*k))
+        // `Esc` with nothing to peel is the shell's (it leaves the lens).
+        let idle = k.code == KeyCode::Esc
+            && !self.scr.editing
+            && self.scr.filter.is_none()
+            && self.scr.prompt.is_none();
+        (!shell && !owned && !idle).then(|| (self.key)(*k))
     }
 }
 

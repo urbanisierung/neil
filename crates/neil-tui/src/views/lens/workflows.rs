@@ -2,6 +2,7 @@
 //! (workflows, runs, steps) with the detail of the selected row beside it. Navigation is the
 //! GUI's own reducer (`reduce`); only the rows and detail lines are laid out here.
 
+use super::artifacts::Job;
 use crate::rt::hits::MouseAct;
 use crate::rt::{Fx, MouseIn};
 use crate::ui::vlist::{ListState, VList};
@@ -10,7 +11,7 @@ use crate::views::stage::other::{Lines, Ln};
 use crate::{App, Msg as RootMsg};
 use neil_ui::stage::age::age_short;
 use neil_ui::views::workflows::{
-    Act, Data, Level, Run, State as Nav, Step, Workflow, cron, empty, reduce,
+    Act, Data, Level, Out, Run, State as Nav, Step, Workflow, cron, empty, reduce,
 };
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -64,16 +65,23 @@ fn sel_mut(n: &mut Nav) -> &mut usize {
     }
 }
 
-pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
+pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     let s = &mut app.lenses.workflows;
     match m {
         Msg::Loaded(d) => s.data = Some(d),
         Msg::Now(t) => s.now = t,
         Msg::Key(a) => {
-            if let Some(d) = &s.data {
-                // Reload and Bottom belong to the shell (loader, leaving the lens).
-                reduce(d, &mut s.nav, a, s.now);
-                s.list.follow();
+            let out = match &s.data {
+                Some(d) => reduce(d, &mut s.nav, a, s.now),
+                None if a == Act::Reload => Out::Reload,
+                None => Out::Done,
+            };
+            s.list.follow();
+            match out {
+                Out::Reload => drop(app.lenses.io.send(Job::Workflows)),
+                Out::Bottom => super::close(app, fx),
+                // TODO: `OpenRun` / `OpenWeb` (claude.ai in the browser) have no job yet.
+                _ => {}
             }
         }
         Msg::Select(i) => {
