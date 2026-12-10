@@ -641,6 +641,7 @@ pub fn check(cfg: &Config, db: &Db, now: i64, offset: i32, need_on: bool) -> Res
     Ok(())
 }
 
+#[cfg(any(feature = "gui", test))]
 /// What `neil organize --dry-run` shows for the model layer: the gate answer and the exact
 /// prompt. Nothing is spawned.
 pub fn model_dry_run(
@@ -941,6 +942,7 @@ fn describe(snap: &Snap, s: &Suggestion) -> String {
         .join(", ")
 }
 
+#[cfg(feature = "gui")]
 fn print_list(snap: &Snap, list: &[Suggestion]) {
     if list.is_empty() {
         println!("No suggestions.");
@@ -952,6 +954,7 @@ fn print_list(snap: &Snap, list: &[Suggestion]) {
     }
 }
 
+#[cfg(feature = "gui")]
 /// `neil organize [--dry-run] [--json] [--apply]`.
 ///
 /// `--dry-run`: print the free suggestions and what the model layer would send; nothing is

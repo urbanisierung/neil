@@ -63,6 +63,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     match m {
         Msg::Open(k) => {
             app.dialogs.open = Some(k);
+            on_open(app, k, fx);
             integrations::opened(app, k);
             memory::opened(app, k);
             updates::opened(app, k);
@@ -81,6 +82,18 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Organize(m) => organize::update(app, m, fx),
         Msg::Slack(m) => slack::update(app, m, fx),
         Msg::Updates(m) => updates::update(app, m, fx),
+    }
+}
+
+/// What a dialog does when it opens (loads, hooks): one arm per dialog that needs it.
+fn on_open(app: &mut App, k: Kind, fx: &mut Fx) {
+    match k {
+        Kind::Attach => attach::open(app, fx),
+        Kind::CloudGuide => cloud_guide::open(app, fx),
+        Kind::Feedback => feedback::open(app, fx),
+        Kind::Organize => organize::open(app, fx),
+        Kind::Slack => slack::open(app, fx),
+        _ => {}
     }
 }
 
@@ -112,6 +125,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<RootMsg> {
 pub fn paste(app: &App, s: String) -> Option<RootMsg> {
     match app.dialogs.open? {
         Kind::Integrations => integrations::paste(app, s),
+        Kind::Attach => Some(RootMsg::Dialog(Msg::Attach(attach::Msg::Paste(s)))),
+        Kind::Feedback => Some(RootMsg::Dialog(Msg::Feedback(feedback::Msg::Paste(s)))),
+        Kind::Slack => Some(RootMsg::Dialog(Msg::Slack(slack::Msg::Paste(s)))),
         _ => None,
     }
 }
@@ -139,12 +155,25 @@ pub fn open_key(app: &App, k: &KeyEvent) -> Option<RootMsg> {
 /// opening goes through the same `Open` message as the keys, so state is read the same way).
 pub fn open_cmd(app: &mut App, c: &neil_ui::Cmd) -> bool {
     use neil_ui::Cmd;
+    let mut fx = Fx::default();
     let kind = match c {
+        Cmd::OpenFeedback => Kind::Feedback,
+        Cmd::OpenFeedbackDraft(id) => {
+            feedback::update(app, feedback::Msg::OpenDraft(id.clone()), &mut fx);
+            return true;
+        }
+        Cmd::OpenOrganize => Kind::Organize,
+        Cmd::OpenSlackThread(_) => Kind::Slack,
+        Cmd::OpenCloudGuide => Kind::CloudGuide,
+        Cmd::Attach(id, _) => {
+            let label = String::new();
+            attach::update(app, attach::Msg::Target(id.clone(), label), &mut fx);
+            Kind::Attach
+        }
         Cmd::OpenMemory(_) => Kind::Memory,
         Cmd::OpenIntegrations(_) => Kind::Integrations,
         _ => return false,
     };
-    let mut fx = Fx::default();
     update(app, Msg::Open(kind), &mut fx);
     true
 }

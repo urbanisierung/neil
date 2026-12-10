@@ -7,7 +7,6 @@ mod cli;
 mod cloud_api_source;
 mod cloud_doctor;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod cloud_guide;
 mod cloud_source;
 mod config_cmd;
@@ -25,7 +24,6 @@ mod detach;
 mod detail_hook;
 mod doctor;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod feedback_ai;
 mod feedback_cmd;
 #[cfg(feature = "app-handle")]
@@ -35,11 +33,9 @@ mod keyprobe;
 mod ledger_cmd;
 mod limits_cmd;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod naming;
 mod open_cmd;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod organize;
 mod plan;
 mod plugin;
@@ -50,13 +46,11 @@ mod routines;
 mod search_corpus;
 mod sessions;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod slack_post;
 mod source;
 mod startup;
 mod subscribe;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod summarise;
 mod tools;
 mod tui_launch;
@@ -1491,7 +1485,7 @@ fn launch_gui(
 }
 
 /// Everything the window draws from, for one wiring (safe or full): the shared handle plus
-/// the hooks whose code is still GUI-only (ungated in TUI phase 4.7).
+/// the hooks whose code is still GUI-only (setup, integrations).
 #[cfg(feature = "gui")]
 fn gui_handle(
     w: &Arc<wire::Wire>,
@@ -1501,24 +1495,15 @@ fn gui_handle(
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
     paths: &[std::path::PathBuf],
 ) -> neil_ui::handle::AppHandle {
-    let cfg = w.orchestrator.cfg();
     neil_ui::handle::AppHandle {
         setup: Some(setup_hooks(w, status, paths)),
         integrations: Some(integration_hooks(profile, paths, w.orchestrator.clone())),
-        feedback: Some(feedback_ai::gui_hooks(w)),
-        cloud_guide: Some(cloud_guide::live_hooks(
-            w.runner.clone(),
-            cfg.clone(),
-            tokio::runtime::Handle::current(),
-        )),
-        organize: Some(organize::gui_hooks(w)),
-        slack: Some(slack_post::gui_hooks(w)),
         ..app_handle(w, wf, plugins)
     }
 }
 
-/// The handle every front end draws from, for one wiring (safe or full). Hooks that are
-/// still GUI-only are `None` here.
+/// The handle every front end draws from, for one wiring (safe or full). `setup` and
+/// `integrations` are still GUI-only and `None` here.
 #[cfg(feature = "app-handle")]
 fn app_handle(
     w: &Arc<wire::Wire>,
@@ -1611,12 +1596,17 @@ fn app_handle(
         stage_seed: None,
         find_repos: Some(repo_finder(&cfg, &w.orchestrator.active_profile())),
         plugins,
+        // Still GUI-only (other TUI lanes ungate them): `gui_handle` sets them.
         setup: None,
         integrations: None,
-        feedback: None,
-        cloud_guide: None,
-        organize: None,
-        slack: None,
+        feedback: Some(feedback_ai::gui_hooks(w)),
+        cloud_guide: Some(cloud_guide::live_hooks(
+            w.runner.clone(),
+            cfg.clone(),
+            tokio::runtime::Handle::current(),
+        )),
+        organize: Some(organize::gui_hooks(w)),
+        slack: Some(slack_post::gui_hooks(w)),
         hub: None,
     }
 }
