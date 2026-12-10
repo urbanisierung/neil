@@ -30,7 +30,7 @@ env:
 jobs:
   budgets:
     name: budgets
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
@@ -48,7 +48,7 @@ jobs:
   # say so in the PR (and the limit applies again to the next PR).
   size:
     name: binary size
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
       SIZE_MAX_PCT: "3"
     steps:
@@ -83,7 +83,7 @@ jobs:
 
   compare:
     name: criterion
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { fetch-depth: 0, persist-credentials: false }
@@ -192,7 +192,7 @@ jobs:
     needs: compare
     # Same-repository PRs only: a fork PR's token is read-only anyway.
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pull-requests: write
     steps:

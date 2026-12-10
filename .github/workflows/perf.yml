@@ -29,7 +29,7 @@ jobs:
     # checkout, no third-party action). Outside PRs the probe runs anyway.
     name: changed paths
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: read
@@ -59,7 +59,7 @@ jobs:
       !cancelled() && (github.event_name != 'pull_request' || (
         (github.event.action != 'labeled' || github.event.label.name == 'perf') &&
         (contains(github.event.pull_request.labels.*.name, 'perf') || needs.changes.outputs.ui == 'true')))
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
