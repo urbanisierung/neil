@@ -1180,6 +1180,22 @@ pub fn prompt_view(st: &UiState, _cfg: &Config) -> Option<PromptView> {
                 ..Default::default()
             })
         }
+        Mode::CloudSend { buf, id } => Some(PromptView {
+            label: format!(
+                "message to cloud session “{}” ›",
+                st.all
+                    .find(id)
+                    .map(|n| clip(&n.title, 32))
+                    .unwrap_or_default()
+            ),
+            step: None,
+            buf: buf.clone(),
+            choices: vec![],
+            picked: None,
+            done: vec![],
+            placeholder: Some("sent with claude -p … --cloud; the reply shows here".into()),
+            ..Default::default()
+        }),
         Mode::GroupName { buf, target } => Some(PromptView {
             label: match target {
                 crate::model::GroupTarget::New(ids) if ids.len() > 1 => {
@@ -1962,6 +1978,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Attach) => {
             format!("Attaching to the cloud session{}", name(id))
         }
+        Cmd::SendCloud { id, .. } => format!("Sent to the cloud session{}", name(id)),
         Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::Teleport) => {
             format!("Teleporting here{}", name(id))
         }
@@ -2091,6 +2108,28 @@ pub fn cmd_types(c: &Cmd) -> bool {
         c,
         Cmd::Answer { .. } | Cmd::SendLine { .. } | Cmd::Compact { .. } | Cmd::SendKeys { .. }
     )
+}
+
+/// Toast for the reply of a cloud session to a message sent from here (`Cmd::SendCloud`).
+pub fn cloud_reply_toast(res: &Result<String, String>) -> Toast {
+    match res {
+        Ok(r) if r.trim().is_empty() => {
+            Toast::ok("The cloud session took the message (no reply text)")
+        }
+        Ok(r) => {
+            let mut t = Toast::ok(format!("Cloud session: {}", clip(r, 1200)));
+            t.ttl_ms = 60_000;
+            t
+        }
+        Err(e) => {
+            let mut t = Toast::error(format!(
+                "Not sent — {}",
+                clip(&Redactor::default().redact(e), 400)
+            ));
+            t.ttl_ms = 20_000;
+            t
+        }
+    }
 }
 
 /// Toast for a finished command. Errors are redacted and say plainly that nothing was sent.

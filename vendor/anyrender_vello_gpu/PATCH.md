@@ -27,3 +27,10 @@ of 1, acquiring the next surface texture blocks the UI thread until the display'
 whenever a frame is already queued: output and keys wait behind it (the stage terminal's
 feed-to-screen latency, stage-spec perf round). Mailbox never blocks a present and shows
 the newest frame at the vblank (no tearing). Surfaces without it keep FIFO.
+
+Third change, `src/wgpu/window_renderer.rs`: **mailbox gets three images, and a dropped frame
+is reported**. With mailbox and a frame latency of 1 (two swapchain images) the acquire of the
+next image could time out during fast redraw bursts (pointer moves), and that frame was
+dropped silently: flicker and missing hover styles. Mailbox now uses a latency of at least 2.
+A frame that is still dropped sets a flag read by `take_dropped_frame()` (at most 8 retries in
+a row); blitz-shell's `REDRAW_AGAIN` hook (set by Neil) redraws on it.

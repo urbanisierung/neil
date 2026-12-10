@@ -1238,6 +1238,16 @@ impl Orchestrator {
             work_dir: work_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
             agent: agent.as_str().into(),
         })?;
+        // The branch a local session starts on: a resume puts its folder back on it
+        // (`branch_here`). Read off the async threads.
+        if location == neil_core::Location::Local
+            && let Some(d) = work_dir.clone()
+            && let Ok(Some(b)) =
+                tokio::task::spawn_blocking(move || crate::branch_here::current_branch(&d)).await
+        {
+            self.emit(&id, "session.branch", json!({ "branch": b }))
+                .await;
+        }
         // A local claude gets this session's id (a UUID) so `claude --resume` can find it after
         // a restart of Neil.
         let mut extra = neil_backend::LaunchExtras::default();

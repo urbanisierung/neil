@@ -43,6 +43,9 @@ blitz-shell = { version = "=0.3.0-beta.6", default-features = false, optional = 
 # The renderer's scene API (already in the tree through dioxus-native, same version): the
 # terminal paints its cell grid into the scene as a custom widget (`gui/term_paint.rs`).
 anyrender = { version = "=0.15.1", default-features = false, optional = true }
+# The window renderer (already in the tree through dioxus-native, same version, vendored): it
+# reports a frame the surface dropped, and the shell draws it again (gui/mod.rs `launch`).
+anyrender_vello_gpu = { version = "=0.12.1", default-features = false, optional = true }
 # Its geometry, paint and text types (all in the tree through the renderer, same versions):
 # glyph runs and cell rectangles; each char matched to a font and its glyph once.
 kurbo = { version = "=0.13.1", default-features = false, optional = true }
@@ -55,7 +58,7 @@ smol_str = { workspace = true, optional = true }
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:kurbo", "dep:peniko", "dep:fontique", "dep:skrifa", "dep:smol_str", "dep:blitz-shell"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:anyrender_vello_gpu", "dep:kurbo", "dep:peniko", "dep:fontique", "dep:skrifa", "dep:smol_str", "dep:blitz-shell"]
 
 [dev-dependencies]
 tempfile.workspace = true

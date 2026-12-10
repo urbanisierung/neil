@@ -2,6 +2,7 @@
 //! Session lifecycle, FIFO spawn queue, zero-token watchdog, auto-archive.
 pub mod allow;
 pub mod archive;
+mod branch_here;
 pub mod checkouts;
 mod clone_flow;
 mod cloud_follow;

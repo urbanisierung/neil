@@ -5,7 +5,6 @@
 //! `LineVm`, which is `PartialEq`, so dioxus skips the row while the value is unchanged.
 use crate::{
     Action,
-    registry::ViewId,
     stage::{
         line::{FleetKind, LineTarget, LineVm, Tone, aria_label, kind_tag},
         queue::ItemKind,
@@ -22,25 +21,33 @@ fn tone_class(t: Tone) -> &'static str {
     }
 }
 
-/// The nearest existing action of a click target. The Queue lens, the Handled list and the
-/// filter field do not exist as actions yet: the Queue lens and Handled go to the Sessions
-/// view, the filter opens the fleet filter. Items other than sessions have no screen yet
-/// (pull requests go to the PRs view).
-fn action_of(t: &LineTarget) -> Option<Action> {
+/// What a click on a Line target does. The stage has its own reducer: a target that is a
+/// stage act presses that act's chord (as a chip does), so the menu, the lenses and the
+/// filter open on the stage itself. The classic `Action`s (`SlashPicker`, `GoView`, `Select`)
+/// changed only the classic state the stage does not draw: the menu said "needs a live Claude
+/// session" for every session, and the counts did nothing.
+#[derive(Clone, Debug, PartialEq)]
+enum Go {
+    Chord(&'static str),
+    Row(neil_core::SessionId),
+    Act(Action),
+}
+
+fn go_of(t: &LineTarget) -> Option<Go> {
     Some(match t {
-        LineTarget::Menu => Action::SlashPicker,
-        LineTarget::Queue | LineTarget::Handled | LineTarget::Sessions => {
-            Action::GoView(ViewId::Sessions)
-        }
-        LineTarget::Profiles => Action::ProfilePicker,
-        LineTarget::Filter => Action::Filter,
-        LineTarget::Ledger => Action::GoView(ViewId::Ledger),
-        LineTarget::Setup => Action::OpenSetup(None),
-        LineTarget::Integrations => Action::OpenIntegrations(None),
-        LineTarget::Settings => Action::GoView(ViewId::Settings),
+        LineTarget::Menu => Go::Chord("ctrl+p"),
+        LineTarget::Queue | LineTarget::Handled => Go::Chord("alt+g"),
+        LineTarget::Sessions => Go::Chord("alt+s"),
+        LineTarget::Profiles => Go::Chord("shift+p"),
+        LineTarget::Filter => Go::Chord("/"),
+        LineTarget::Ledger => Go::Chord("alt+l"),
+        LineTarget::Settings => Go::Chord("ctrl+,"),
+        LineTarget::Setup => Go::Act(Action::OpenSetup(None)),
+        LineTarget::Integrations => Go::Act(Action::OpenIntegrations(None)),
         LineTarget::Item(k) => match k.kind {
-            ItemKind::Ask | ItemKind::Stuck => Action::Select(k.id.parse().ok()?),
-            ItemKind::Pr => Action::GoView(ViewId::Prs),
+            ItemKind::Ask | ItemKind::Stuck => Go::Row(k.id.parse().ok()?),
+            ItemKind::Pr => Go::Chord("alt+r"),
+            // No screen for these yet: not clickable (no pointer cursor either).
             ItemKind::Neil | ItemKind::Run | ItemKind::Config => return None,
         },
     })
@@ -66,10 +73,20 @@ fn fleet_mark(k: FleetKind) -> &'static str {
 #[component]
 pub fn Line(vm: LineVm, onaction: EventHandler<Action>) -> Element {
     let label = aria_label(&vm);
-    let go = move |t: LineTarget| {
-        if let Some(a) = action_of(&t) {
-            onaction.call(a);
+    let stage = try_consume_context::<super::app::StageHandlers>();
+    let go = move |t: LineTarget| match go_of(&t) {
+        Some(Go::Act(a)) => onaction.call(a),
+        Some(Go::Chord(c)) => {
+            if let (Some(h), Ok(chord)) = (stage.as_ref(), c.parse::<KeyChord>()) {
+                h.chip.call(chord);
+            }
         }
+        Some(Go::Row(id)) => {
+            if let Some(h) = stage.as_ref() {
+                h.click.call(crate::stage::Click::Row(id));
+            }
+        }
+        None => {}
     };
     let total = vm.total_text();
     let (menu, total_t, opened_t, profiles_t, usage_t) = (
@@ -168,7 +185,7 @@ pub fn Line(vm: LineVm, onaction: EventHandler<Action>) -> Element {
                     for n in vm.next.iter() {
                         span {
                             key: "{n.key.id}",
-                            class: "stage-next-item click",
+                            class: if go_of(&n.target()).is_some() { "stage-next-item click" } else { "stage-next-item" },
                             onclick: {
                                 let t = n.target();
                                 move |_| go(t.clone())
@@ -522,5 +539,37 @@ pub fn Pane(vm: PaneVm, notice: Option<NoticeVm>, onchip: EventHandler<KeyChord>
             // this pane. It is absolute: nothing under it moves (I14).
             if let Some(i) = vm.inset.clone() { super::strip::Short { vm: *i, notice: None, onchip } }
         }
+    }
+}
+
+#[cfg(test)]
+mod go_tests {
+    use super::*;
+    use crate::stage::keys::{Scope, act};
+
+    /// Every chord a Line target presses is bound to the act it means on the stage's
+    /// Normal scope, so a click never silently resolves to nothing.
+    #[test]
+    fn line_chords_are_the_stage_acts() {
+        for (t, want) in [
+            (LineTarget::Menu, &act::MENU),
+            (LineTarget::Queue, &act::LENS_QUEUE),
+            (LineTarget::Handled, &act::LENS_QUEUE),
+            (LineTarget::Sessions, &act::LENS_SESSIONS),
+            (LineTarget::Profiles, &act::PROFILE),
+            (LineTarget::Ledger, &act::LENS_LEDGER),
+            (LineTarget::Settings, &act::SETTINGS),
+        ] {
+            let Some(Go::Chord(c)) = go_of(&t) else {
+                panic!("{t:?}")
+            };
+            let chord: KeyChord = c.parse().unwrap();
+            assert_eq!(
+                Scope::Normal.resolve(&chord).map(|a| a.name),
+                Some(want.name),
+                "{t:?} presses {c}"
+            );
+        }
+        assert!(matches!(go_of(&LineTarget::Setup), Some(Go::Act(_))));
     }
 }

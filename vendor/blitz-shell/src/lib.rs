@@ -26,6 +26,11 @@ pub use crate::application::BlitzApplication;
 /// redraw started (style, layout, paint, present). Unset, a redraw costs one atomic load.
 pub static ON_PAINT: std::sync::OnceLock<fn(std::time::Instant)> = std::sync::OnceLock::new();
 
+/// Neil patch (PATCH.md, fifth change): asked after each render; `true` = the renderer dropped
+/// that frame (the surface gave no image), so the window redraws instead of showing a stale
+/// frame until some other event.
+pub static REDRAW_AGAIN: std::sync::OnceLock<fn() -> bool> = std::sync::OnceLock::new();
+
 /// Neil patch (PATCH.md, fourth change): the inner-HTML parser of every window's document, set
 /// in `View::init` before the document's first build. Unset: blitz-dom's default (the
 /// `html` feature's parser, or none).

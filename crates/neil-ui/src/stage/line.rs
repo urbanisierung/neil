@@ -451,6 +451,7 @@ fn mode_word(st: &UiState, stage: &StageKind, now: i64) -> String {
         | Mode::Note { .. }
         | Mode::Snooze { .. }
         | Mode::Narro { .. }
+        | Mode::CloudSend { .. }
         | Mode::AnuCompose { .. }
         | Mode::ViewEdit
         | Mode::Diary { .. }

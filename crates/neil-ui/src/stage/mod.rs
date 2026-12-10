@@ -1008,6 +1008,22 @@ pub enum Click {
     Pane(usize),
 }
 
+/// The session the stage has in focus: the session of the pane in focus, else the selected
+/// row of the Sessions lens while that lens has the focus.
+pub fn session_in_focus(st: &UiState) -> Option<SessionId> {
+    match st.stage_vm.pane().map(|p| &p.object) {
+        Some(ObjectRef::Session(id)) => Some(id.clone()),
+        _ => match lens::selected(st, LensId::Sessions) {
+            Some(lens::RowId::Object(ObjectRef::Session(id)))
+                if lens::lens_in_focus(st) == Some(LensId::Sessions) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        },
+    }
+}
+
 /// One event for the stage reducer.
 #[derive(Clone, Copy, Debug)]
 pub enum Input<'a> {

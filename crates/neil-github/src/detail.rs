@@ -56,6 +56,10 @@ pub async fn fetch_cloud<E: Exec>(
     match status_of(&o.stdout) {
         Some(304) => return Outcome::NotModified,
         Some(200..=299) => {}
+        // GitHub answers 404 to a compare whose head it cannot place against the base (no
+        // common history, a branch only in another repository, one not pushed yet). The
+        // repository was already read (`default_branch`), so read the branch itself.
+        Some(404 | 422) => return branch_only(runner, repo, branch).await,
         Some(c) => return fail(cause_of(c)),
         None => return fail(format!("no HTTP reply: {}", o.stderr.trim())),
     }
@@ -80,6 +84,44 @@ pub async fn fetch_cloud<E: Exec>(
     }
 }
 
+/// The commits of `branch` alone (newest 50), when the compare with the base is refused.
+async fn branch_only<E: Exec>(
+    runner: &Runner<E>,
+    repo: &RepoSlug,
+    branch: &ClaudeBranch,
+) -> Outcome {
+    let fail = |cause: String| Outcome::Failed { cause };
+    let o = match runner
+        .run(Shape::GhApiGet {
+            path: ApiPath::BranchCommits(repo.clone(), branch.clone()),
+            etag: None,
+        })
+        .await
+    {
+        Ok(o) => o,
+        Err(e) => return fail(e.to_string()),
+    };
+    match status_of(&o.stdout) {
+        Some(200..=299) => {}
+        Some(404 | 409 | 422) => {
+            return fail(format!(
+                "branch {branch} is not on GitHub in {repo} (not pushed yet, or deleted)"
+            ));
+        }
+        Some(c) => return fail(cause_of(c)),
+        None => return fail(format!("no HTTP reply: {}", o.stderr.trim())),
+    }
+    let Ok(serde_json::Value::Array(mut rows)) = serde_json::from_str(body_of(&o.stdout)) else {
+        return fail("GitHub reply was not valid JSON".into());
+    };
+    rows.reverse(); // newest first here; the compare shape is oldest first
+    let page = serde_json::json!({ "commits": rows, "files": [] }).to_string();
+    match parse_compare_detail(&page, None) {
+        Some(lists) => Outcome::Fresh { lists, etag: None },
+        None => fail("GitHub reply was not valid JSON".into()),
+    }
+}
+
 /// The default branch of `repo` (one read-only `gh api` GET), the base of [`fetch_cloud`].
 pub async fn default_branch<E: Exec>(
     runner: &Runner<E>,
@@ -96,6 +138,11 @@ pub async fn default_branch<E: Exec>(
         Some(200..=299) => neil_core::cloud_discovery::parse_default_branch(body_of(&o.stdout))
             .and_then(|b| BranchName::new(&b).ok())
             .ok_or_else(|| "GitHub reply has no default branch".into()),
+        // GitHub hides a private repository it does not let this login see behind a 404.
+        Some(404) => Err(format!(
+            "GitHub answered 404 for {repo}: the repository does not exist, or the gh login of \
+             this profile cannot see it (check `gh auth status`, or the profile's gh_config_dir)"
+        )),
         Some(c) => Err(cause_of(c)),
         None => Err(format!("no HTTP reply: {}", o.stderr.trim())),
     }
@@ -165,5 +212,51 @@ mod tests {
             panic!()
         };
         assert!(cause.contains("403") && cause.contains("rate limit"));
+    }
+
+    #[tokio::test]
+    async fn compare_404_falls_back_to_the_branch_commits() {
+        let r = runner();
+        let (s, b, c) = args();
+        r.exec()
+            .ok("gh_api_get", "HTTP/2.0 404 Not Found\r\n\r\n{}");
+        r.exec().ok(
+            "gh_api_get",
+            "HTTP/2.0 200 OK\r\n\r\n[{\"sha\":\"bbbbbbbbbb\",\"commit\":{\"message\":\"new\",\"committer\":{\"date\":\"2026-01-02T00:00:00Z\"}}},{\"sha\":\"aaaaaaaaaa\",\"commit\":{\"message\":\"old\",\"committer\":{\"date\":\"2026-01-01T00:00:00Z\"}}}]",
+        );
+        match fetch_cloud(&r, &s, &b, &c, None).await {
+            Outcome::Fresh { lists, .. } => {
+                assert_eq!(lists.commits.len(), 2);
+                assert_eq!(lists.commits[0].subject, "new");
+            }
+            o => panic!("{o:?}"),
+        }
+        // Both missing: the branch is named, not "branch or repository".
+        let r = runner();
+        r.exec()
+            .ok("gh_api_get", "HTTP/2.0 404 Not Found\r\n\r\n{}");
+        r.exec()
+            .ok("gh_api_get", "HTTP/2.0 404 Not Found\r\n\r\n{}");
+        let o = fetch_cloud(&r, &s, &b, &c, None).await;
+        let Outcome::Failed { cause } = o else {
+            panic!("{o:?}")
+        };
+        assert!(
+            cause.contains("claude/x") && cause.contains("not on GitHub"),
+            "{cause}"
+        );
+    }
+
+    #[tokio::test]
+    async fn default_branch_404_names_the_login() {
+        let r = runner();
+        let (s, ..) = args();
+        r.exec()
+            .ok("gh_api_get", "HTTP/2.0 404 Not Found\r\n\r\n{}");
+        let e = default_branch(&r, &s).await.unwrap_err();
+        assert!(
+            e.contains("acme/api") && e.contains("gh auth status"),
+            "{e}"
+        );
     }
 }

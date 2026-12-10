@@ -4280,6 +4280,7 @@ name = "neil-ui"
 version = "0.2.0"
 dependencies = [
  "anyrender",
+ "anyrender_vello_gpu",
  "blitz-dom",
  "blitz-shell",
  "blitz-traits",

@@ -29,6 +29,12 @@ pub enum Cmd {
     Resume(SessionId),
     /// Follow an ended cloud session again: attach live or teleport it here.
     FollowCloud(SessionId, neil_orchestrator::CloudFollow),
+    /// One message to a cloud session (`claude -p "<message>" --cloud <id>`); the reply is
+    /// shown when it comes (`UiState::cloud_reply`).
+    SendCloud {
+        id: SessionId,
+        message: String,
+    },
     /// A new local claude next to a cloud session, in its own worktree on a new local branch
     /// cut from the given cloud branch (nothing pushed, the cloud session untouched).
     Alongside(SessionId, String),
@@ -411,6 +417,14 @@ pub fn reduce(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
 /// [`reduce`]; `palette`: the action was picked in the palette (a session command picked
 /// there runs from any view).
 fn reduce_from(st: &mut UiState, a: Action, ctx: &ReduceCtx, palette: bool) -> Vec<Cmd> {
+    // Stage is the only layout and keeps its focus in `stage_vm`: a classic action (the
+    // palette, the menu's session commands) acts on the session the stage has in focus.
+    // Without this every such action saw no selection ("No session selected", "Only a cloud
+    // session … can be followed", "Claude commands need a live Claude session") even with a
+    // session on screen.
+    if let Some(id) = crate::stage::session_in_focus(st) {
+        st.selected = Some(id);
+    }
     let was = st.selected.clone();
     let cmds = match crate::views::reduce(st, &a, ctx, palette) {
         Some(cmds) => cmds,
@@ -1511,12 +1525,18 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                     "Attaching to a cloud session is not enabled for this account: open it on claude.ai or teleport it",
                 );
             }
-            let how = if matches!(a, Action::CloudAttach) {
-                neil_orchestrator::CloudFollow::Attach
-            } else {
-                neil_orchestrator::CloudFollow::Teleport
-            };
-            vec![Cmd::FollowCloud(v.facts.id, how)]
+            if matches!(a, Action::CloudAttach) {
+                // claude refuses `--cloud <id>` without `-p`: ask for a message to send.
+                st.mode = Mode::CloudSend {
+                    buf: LineEdit::default(),
+                    id: v.facts.id,
+                };
+                return vec![];
+            }
+            vec![Cmd::FollowCloud(
+                v.facts.id,
+                neil_orchestrator::CloudFollow::Teleport,
+            )]
         }
         Action::RunWorkflow(name) => {
             st.wf_log_open = true;
@@ -2247,6 +2267,14 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }
             Mode::Diary { kind, buf, id } => crate::views::diary::submit(st, kind, buf.text, id),
             Mode::GroupName { buf, target } => crate::groups::submit_name(st, buf, target),
+            Mode::CloudSend { buf, id } => {
+                let message = buf.text.trim().to_string();
+                if message.is_empty() {
+                    st.mode = Mode::CloudSend { buf, id };
+                    return toast(st, "Type the message for the cloud session");
+                }
+                vec![Cmd::SendCloud { id, message }]
+            }
             Mode::MoveTo { ids } => crate::groups::submit_move_to(st, ids),
             Mode::Note { buf, id } => vec![Cmd::Overlay {
                 id,
