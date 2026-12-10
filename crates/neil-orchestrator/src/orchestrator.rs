@@ -1240,6 +1240,11 @@ impl Orchestrator {
 
     /// Install the check that runs before queued work starts. A `Wait` leaves the session
     /// queued; it is looked at again on every start pass and `tick`. Never sleeps.
+    /// Session `id` waits in Neil's queue for a free slot.
+    pub fn is_queued(&self, id: &SessionId) -> bool {
+        lock(&self.queue).contains(id)
+    }
+
     pub fn set_queue_gate(&self, g: Arc<QueueGateFn>) {
         *lock(&self.queue_gate) = Some(g);
     }
@@ -1305,6 +1310,16 @@ impl Orchestrator {
 
     pub(crate) async fn start_ready_now(&self) {
         self.start_ready().await;
+    }
+
+    /// Starts queued session `id` now, past `max_concurrent_sessions`: only for a start the
+    /// person asked for by name (a local session alongside a cloud one). Every other
+    /// queued session keeps its place and the limit.
+    pub(crate) async fn start_now(&self, id: &SessionId) {
+        let spec = lock(&self.queue).take(id);
+        if let Some(spec) = spec {
+            self.start_one(id.clone(), spec).await;
+        }
     }
 
     async fn start_one(&self, id: SessionId, spec: SpawnSpec) {

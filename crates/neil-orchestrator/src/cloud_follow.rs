@@ -290,6 +290,8 @@ impl Orchestrator {
             Ok(n) => n,
             Err(e) => return Err(undo(e.to_string()).await),
         };
+        // The person asked for this session now: it does not wait for a free slot.
+        self.start_now(&new).await;
         if let Some(why) = self.take_start_failure(&new) {
             return Err(undo(format!("claude could not start: {why}")).await);
         }
