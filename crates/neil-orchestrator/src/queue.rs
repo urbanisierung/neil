@@ -42,6 +42,11 @@ impl SpawnQueue {
             .position(|(_, s)| !blocked.contains(&s.profile))?;
         self.0.remove(i)
     }
+    /// Takes session `id` out of the queue, wherever it waits.
+    pub fn take(&mut self, id: &SessionId) -> Option<SpawnSpec> {
+        let i = self.0.iter().position(|(i, _)| i == id)?;
+        self.0.remove(i).map(|(_, s)| s)
+    }
     pub fn contains(&self, id: &SessionId) -> bool {
         self.0.iter().any(|(i, _)| i == id)
     }

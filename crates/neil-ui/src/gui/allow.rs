@@ -61,6 +61,7 @@ pub(crate) fn start(
         if let Some(why) = o.take_start_failure(&id) {
             return Err(format!("session could not start: {why}"));
         }
+        let waits = o.is_queued(&id);
         let cwd = tokio::task::spawn_blocking(move || {
             views()
                 .into_iter()
@@ -75,15 +76,20 @@ pub(crate) fn start(
         .await
         .ok()
         .flatten();
-        Ok(cwd)
+        Ok((cwd, waits))
     });
     spawn(async move {
         let res = match tokio::task::unconstrained(task).await {
             Ok(r) => r,
             Err(e) => Err(e.to_string()),
         };
-        let cwd = res.as_ref().ok().cloned().flatten();
+        let (cwd, waits) = res.as_ref().ok().cloned().unwrap_or_default();
         if let Some(l) = label {
+            let l = if waits {
+                crate::view::queued_label(&l)
+            } else {
+                l
+            };
             ui.write().toast = Some(crate::view::cmd_feedback_for(&l, types, res.map(|_| ())));
         }
         back(cwd.map(|cwd| AllowIn::Spawned { cwd }));

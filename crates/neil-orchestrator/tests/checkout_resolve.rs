@@ -207,9 +207,25 @@ async fn alongside_starts_a_linked_local_session_in_a_worktree_of_the_cloud_bran
     git(&api, &["fetch", "-q", "origin", "main"]);
     git(&api, &["checkout", "-q", "-b", "main", "origin/main"]);
 
-    let h = harness(cfg_with(root.path(), ""), vec![]);
+    // One slot only: a person's explicit "alongside" starts now all the same (it does not
+    // wait in the queue behind max_concurrent_sessions).
+    let mut cfg = cfg_with(root.path(), "");
+    cfg.global.max_concurrent_sessions = 1;
+    let h = harness(cfg, vec![]);
     let id = found_session(&h, root.path(), "acme/api").await;
+    // A cloud row's environment is no local Neil environment: the local session takes the
+    // repository's or the profile's own ("invalid environment: unknown default" before).
+    let mut row = h.db.get_session(&id).unwrap();
+    row.id = "66666666-6666-7666-8666-666666666666".parse().unwrap();
+    row.env_id = "env_01CloudOnlyXyz".into();
+    h.db.insert_session(&row).unwrap();
+    let id = row.id;
     let new = h.o.alongside(&id, "claude/fix").await.unwrap();
+    assert_eq!(h.db.get_session(&new).unwrap().env_id, "default");
+    assert_eq!(
+        h.db.get_session(&new).unwrap().status,
+        SessionStatus::Running
+    );
 
     // The new session is local, in a worktree holding the cloud branch's work.
     let row = h.db.get_session(&new).unwrap();
@@ -245,6 +261,8 @@ async fn alongside_starts_a_linked_local_session_in_a_worktree_of_the_cloud_bran
     );
     // A second one is allowed and gets its own worktree.
     let second = h.o.alongside(&id, "claude/fix").await.unwrap();
-    let wt2 = h.db.get_session(&second).unwrap().work_dir.unwrap();
+    let row2 = h.db.get_session(&second).unwrap();
+    assert_eq!(row2.status, SessionStatus::Running, "two run with one slot");
+    let wt2 = row2.work_dir.unwrap();
     assert_ne!(std::path::PathBuf::from(wt2), wt);
 }

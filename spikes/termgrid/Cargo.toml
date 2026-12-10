@@ -1,0 +1,14 @@
+[package]
+name = "termgrid"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike workload: deterministic colored terminal output fed through neil-vt (vt100)"
+
+[dependencies]
+neil-vt = { path = "../../crates/neil-vt" }
+
+[workspace]
+
+[patch.crates-io]
+vt100 = { path = "../../vendor/vt100" }

@@ -8041,14 +8041,12 @@ fn alongside_without_work_dir_uses_the_resolved_checkout_or_offers_a_clone() {
     // A resolved checkout is as good as a working directory.
     let mut h = stage(Scope::AwayAsk);
     prep(&mut h, Some("/home/demo/code/api"), false);
-    h.feed(&menu_keys(",", "new local session alongside"));
-    h.press("Down Enter");
+    h.press("Shift+L");
     assert_eq!(confirm(&h), Some(Confirm::Alongside));
     // None known, no clone possible: the toast says where to add it; no confirm.
     let mut h = stage(Scope::AwayAsk);
     prep(&mut h, None, false);
-    h.feed(&menu_keys(",", "new local session alongside"));
-    h.press("Down Enter");
+    h.press("Shift+L");
     assert_eq!(confirm(&h), None);
     assert_eq!(
         h.fx.state.toast.as_ref().map(|t| t.text.as_str()),
@@ -8057,8 +8055,7 @@ fn alongside_without_work_dir_uses_the_resolved_checkout_or_offers_a_clone() {
     // None known, clone possible: the confirm names the command; nothing runs until Ctrl+Enter.
     let mut h = stage(Scope::AwayAsk);
     prep(&mut h, None, true);
-    h.feed(&menu_keys(",", "new local session alongside"));
-    h.press("Down Enter");
+    h.press("Shift+L");
     assert_eq!(
         confirm(&h),
         Some(Confirm::CloneFirst(neil_ui::stage::CloneFlow::Alongside))
@@ -8085,14 +8082,12 @@ fn alongside_without_work_dir_uses_the_resolved_checkout_or_offers_a_clone() {
         h.cmds
     );
     h.cmds.clear();
-    h.feed(&menu_keys(",", "new local session alongside"));
-    h.press("Down Enter");
+    h.press("Shift+L");
     assert!(confirm(&h).is_some());
     h.press("x");
     assert_eq!(confirm(&h), None);
     assert!(outside(&h).is_empty(), "{:?}", h.cmds);
-    h.feed(&menu_keys(",", "new local session alongside"));
-    h.press("Down Enter").press("Ctrl+Enter");
+    h.press("Shift+L").press("Ctrl+Enter");
     assert!(
         matches!(&h.cmds[..], [(_, Cmd::CloneCheckout { id: i, then: neil_ui::CloneThen::Alongside(b) })]
             if *i == id && b == "claude/fix-login"),

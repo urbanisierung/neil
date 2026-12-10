@@ -276,7 +276,9 @@ impl Orchestrator {
         };
         let req = crate::SpawnRequest {
             repo: row.repo.as_deref().and_then(|r| r.parse().ok()),
-            env: row.env_id.parse().ok(),
+            // The cloud row's environment is not a local one: the repository's or the
+            // profile's default local environment (`spawn` picks it).
+            env: None,
             task: String::new(),
             title: Some(format!("{} (local)", row.title)),
             profile: Some(row.profile.clone()),
@@ -290,6 +292,8 @@ impl Orchestrator {
             Ok(n) => n,
             Err(e) => return Err(undo(e.to_string()).await),
         };
+        // The person asked for this session now: it does not wait for a free slot.
+        self.start_now(&new).await;
         if let Some(why) = self.take_start_failure(&new) {
             return Err(undo(format!("claude could not start: {why}")).await);
         }

@@ -7135,6 +7135,16 @@ impl H {
         out
     }
 
+    /// An act of the selected cloud row: `new local session alongside…` by its key
+    /// (`Shift+L`), the others by name.
+    fn cloud_act(&mut self, label: &str) -> Vec<Cmd> {
+        if label == "new local session alongside…" {
+            self.press("shift+l")
+        } else {
+            self.by_name(label)
+        }
+    }
+
     /// Runs the by-name row `label`: `,`, the words, `Down`, `Enter`.
     fn by_name(&mut self, label: &str) -> Vec<Cmd> {
         self.press(",");
@@ -7294,7 +7304,7 @@ fn the_acts_of_a_cloud_session_confirm_and_commit_from_the_row_of_a_lens() {
         ];
         for (label, confirm, cmd) in cases {
             let at = format!("{lens:?}: {label}");
-            let out = h.by_name(label);
+            let out = h.cloud_act(label);
             assert!(out.is_empty(), "{at}: the name only asks: {out:?}");
             assert_eq!(
                 h.object(),
@@ -7315,7 +7325,7 @@ fn the_acts_of_a_cloud_session_confirm_and_commit_from_the_row_of_a_lens() {
                 h.st().stage_vm.pane().unwrap().input.confirm.is_none(),
                 "{at}"
             );
-            h.by_name(label);
+            h.cloud_act(label);
             // The window sends the held `Ctrl` as a key-down of its own first: it is no
             // key and leaves the confirm open (the bug: it closed it, and `Ctrl+Enter`
             // then did nothing).
@@ -7369,7 +7379,7 @@ fn a_refused_act_of_a_cloud_session_says_why_in_a_lens() {
             set_view(&mut h, &id, spoil);
             let at = format!("{lens:?}: {label}, {why}");
             h.fx.state.toast = None;
-            let out = h.by_name(label);
+            let out = h.cloud_act(label);
             assert!(out.is_empty(), "{at}: {out:?}");
             assert!(
                 h.st().stage_vm.pane().unwrap().input.confirm.is_none(),
@@ -7387,11 +7397,9 @@ fn an_act_of_a_session_with_no_session_selected_says_so() {
         let mut h = H::new(fixture_f());
         cloud_ready(&mut h);
         h.open_lens(lens);
-        for label in [
-            "new local session alongside…",
-            "work on it here…",
-            "work on this PR here…",
-        ] {
+        // (`new local session alongside…` has a key of the cloud row, `Shift+L`, and is
+        // no name of the menu.)
+        for label in ["work on it here…", "work on this PR here…"] {
             h.fx.state.toast = None;
             let out = h.by_name(label);
             assert!(out.is_empty(), "{lens:?}: {label}: {out:?}");

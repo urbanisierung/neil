@@ -2020,7 +2020,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::Compact { guard } => format!("Sent /compact{}", title(&guard.session_id)),
         Cmd::SendKeys { id, .. } => format!("F1 sent{}", title(id)),
         Cmd::Spawn(r) => format!(
-            "Session queued{}",
+            "Session started{}",
             r.repo
                 .as_ref()
                 .map(|r| format!(" for {r}"))
@@ -2099,6 +2099,15 @@ pub fn cmd_feedback(label: &str, res: Result<(), String>) -> Toast {
 }
 
 /// As [`cmd_feedback`]; commands that type nothing fail with "Not done".
+/// The label of a [`Cmd::Spawn`] whose session waits in Neil's queue (more sessions run
+/// than `global.max_concurrent_sessions`) instead of starting.
+pub fn queued_label(started: &str) -> String {
+    format!(
+        "{}: it starts when a running session ends",
+        started.replacen("Session started", "Session queued", 1)
+    )
+}
+
 pub fn cmd_feedback_for(label: &str, types: bool, res: Result<(), String>) -> Toast {
     match res {
         Ok(()) => Toast::ok(format!("{label} ✓")),

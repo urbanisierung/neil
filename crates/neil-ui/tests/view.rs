@@ -308,6 +308,22 @@ fn command_feedback_confirms_or_explains() {
 
 // GUI → new session → cloud refused: the toast carries the whole reason and fix (the
 // repository, what is missing, where to set it), not a clipped "failed".
+/// A new session says whether it started or waits for a free slot (it said "queued" for
+/// every start).
+#[test]
+fn spawn_toast_says_started_or_queued() {
+    let l = "Session started for acme/api";
+    assert_eq!(
+        cmd_feedback_for(l, false, Ok(())).text,
+        "Session started for acme/api ✓"
+    );
+    let q = neil_ui::view::queued_label(l);
+    assert_eq!(
+        q,
+        "Session queued for acme/api: it starts when a running session ends"
+    );
+}
+
 #[test]
 fn spawn_refusal_toast_shows_the_whole_reason() {
     let slug: neil_core::RepoSlug = "acme/api".parse().unwrap();
@@ -320,7 +336,7 @@ fn spawn_refusal_toast_shows_the_whole_reason() {
         ],
     );
     let t = cmd_feedback_for(
-        "Session queued for acme/api",
+        "Session started for acme/api",
         false,
         Err(format!("invalid repo: {why}")),
     );
