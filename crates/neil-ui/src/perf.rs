@@ -84,7 +84,6 @@ impl Ring {
         }
     }
 
-    // Only the window's paint hook (`gui`) records samples.
     #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     fn push(&self, us: u64) {
         let n = self.n.fetch_add(1, Relaxed);

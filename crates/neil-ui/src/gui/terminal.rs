@@ -76,9 +76,8 @@ impl GridPace {
 /// surface ([`super::term_paint`]): one element sized to the rows, the cells drawn straight
 /// into the scene, so a new snapshot costs the renderer no DOM, style, layout or shaping
 /// per cell. Its plain text is the element's accessible label, at most once a second.
-/// A snapshot of HTML only (tests, older reads) is one inner HTML: rows as keyed elements
-/// (each with inner HTML) crashed the renderer when the pane switched sessions
-/// (dioxus-vdom `mount`).
+/// A snapshot without cells (tests) shows its plain text. (Rows as keyed elements with
+/// inner HTML crashed the renderer when the pane switched sessions: dioxus-vdom `mount`.)
 #[component]
 pub fn Terminal(
     snap: crate::TermSnap,
@@ -172,18 +171,9 @@ pub fn Terminal(
             }
         }
     } else {
-        let html = match &marks {
-            Some(m) => crate::search::mark_html(
-                &snap.html,
-                &m.query,
-                &crate::search::Marks {
-                    current: m.current,
-                    others: m.others.clone(),
-                },
-            ),
-            None => snap.html.clone(),
-        };
-        rsx! { div { class: "term-body", dangerous_inner_html: "{html}" } }
+        // No cells (an older snapshot kind, tests): its plain text, no markup to parse.
+        let _ = marks;
+        rsx! { div { class: "term-body", pre { class: "vt", "{snap.text}" } } }
     };
     let _ = &mut label;
     rsx! {

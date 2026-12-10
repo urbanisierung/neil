@@ -4255,6 +4255,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "neil-termgrid"
+version = "0.2.0"
+dependencies = [
+ "anyrender",
+ "fontique",
+ "kurbo",
+ "neil-vt",
+ "peniko",
+ "skrifa",
+ "smol_str",
+]
+
+[[package]]
 name = "neil-tls"
 version = "0.2.0"
 dependencies = [
@@ -4287,9 +4300,7 @@ dependencies = [
  "criterion",
  "dioxus",
  "dioxus-native",
- "fontique",
  "image",
- "kurbo",
  "neil-backend",
  "neil-board",
  "neil-core",
@@ -4297,12 +4308,11 @@ dependencies = [
  "neil-orchestrator",
  "neil-rules",
  "neil-runner",
+ "neil-termgrid",
  "neil-vt",
  "peniko",
  "rfd",
  "serde_json",
- "skrifa",
- "smol_str",
  "tempfile",
  "time",
  "tokio",
