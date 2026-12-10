@@ -1270,7 +1270,7 @@
         },
         "repos": {
           "default": null,
-          "description": "Repos this login may use: `owner/name`, `owner/*`; `!` excludes, and wins (empty: all).",
+          "description": "Repos it may use: `owner/name`, `owner/*`; `!` excludes and wins (unset: all; `[]`: none).",
           "items": {
             "type": "string"
           },

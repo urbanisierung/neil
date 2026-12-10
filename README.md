@@ -86,7 +86,8 @@ place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INT
   runs the login or reads a token; it only notes that a login file is already there.
   A profile's `cloud_scope` and `repos` take `owner/*` and `owner/name`; put `!` before either to
   exclude it (`["acme/*", "!acme/secret"]`). An exclude always wins, a list of only excludes
-  means everything else, an empty list means everything. The scope always holds: sessions and
+  means everything else. An unset `repos` means every repository and `repos = []` means none;
+  an empty `cloud_scope` means every repository. The scope always holds: sessions and
   PRs already stored for a repository outside it are hidden in every lens, count, search, the
   web view and `neil sessions list` (never deleted, and no longer polled), and show again when
   the scope changes back — no restart. Sessions whose repository is unknown always show. The

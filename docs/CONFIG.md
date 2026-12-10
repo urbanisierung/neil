@@ -177,7 +177,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.data_dir` | Separate Neil data folder for this login. | `global.data_dir` |
 | `profiles.<p>.default_environment` | Environment new sessions of this login use. | `global.default_environment` |
 | `profiles.<p>.environments` | Environments this login may use. | all |
-| `profiles.<p>.repos` | Repos this login may use: `owner/name`, `owner/*`; `!` excludes, and wins (empty: all). | all |
+| `profiles.<p>.repos` | Repos it may use: `owner/name`, `owner/*`; `!` excludes and wins (unset: all; `[]`: none). | all |
 | `profiles.<p>.default_location` | Where a new session runs when you do not say: `cloud` or `local`. | `cloud` |
 | `profiles.<p>.work_dirs` | Folders local sessions may work in; the first is the default. | your home |
 | `profiles.<p>.permission_mode` | How much a local session may do without asking you. | `default` (ask) |

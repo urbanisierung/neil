@@ -70,6 +70,8 @@ struct ProfileScope {
 #[derive(Clone, Debug, Default)]
 pub struct ScopeFilter {
     profiles: HashMap<String, ProfileScope>,
+    /// Some configured profile narrows nothing (or none is configured).
+    any_open: bool,
 }
 
 impl ScopeFilter {
@@ -83,8 +85,9 @@ impl ScopeFilter {
                 (cloud.is_some() || repos.is_some())
                     .then(|| (name.clone(), ProfileScope { cloud, repos }))
             })
-            .collect();
-        ScopeFilter { profiles }
+            .collect::<HashMap<_, _>>();
+        let any_open = cfg.profiles.is_empty() || cfg.profiles.len() > profiles.len();
+        ScopeFilter { profiles, any_open }
     }
 
     /// A provider of the filter that narrows nothing (tests, one-shot tools).
@@ -121,6 +124,16 @@ impl ScopeFilter {
             Some(None) => false,
             Some(Some(c)) => c.allows(repo),
         }
+    }
+
+    /// A row with no profile (a PR found outside Neil's sessions): shown when some profile's
+    /// scope lets the repository in, as a cloud row of that profile would be.
+    pub fn repo_visible(&self, repo: &str) -> bool {
+        self.any_open
+            || self
+                .profiles
+                .keys()
+                .any(|p| self.visible(p, true, Some(repo)))
     }
 
     /// [`Self::visible`] for a stored location string (`"cloud"` / `"local"`).
@@ -167,6 +180,23 @@ mod tests {
                 assert_eq!(c.allows(r), crate::cloud_discovery::scope_allows(&pats, r));
             }
         }
+    }
+
+    #[test]
+    fn profileless_repo_needs_some_profile_to_allow_it() {
+        let f = ScopeFilter::new(&cfg(
+            "[profiles.work]\ncloud_scope = [\"acme/*\", \"!acme/secret\"]\n\
+             [profiles.home]\nrepos = [\"me/*\"]\n",
+        ));
+        assert!(f.repo_visible("acme/api"));
+        assert!(f.repo_visible("me/dots"));
+        assert!(!f.repo_visible("acme/secret"));
+        assert!(!f.repo_visible("other/x"));
+        let open = ScopeFilter::new(&cfg(
+            "[profiles.work]\ncloud_scope = [\"acme/*\"]\n[profiles.free]\n",
+        ));
+        assert!(open.repo_visible("other/x"));
+        assert!(ScopeFilter::new(&cfg("")).repo_visible("other/x"));
     }
 
     #[test]

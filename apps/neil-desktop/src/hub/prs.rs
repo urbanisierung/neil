@@ -167,6 +167,7 @@ pub fn load(ctx: &HubCtx) -> Data {
         .list_ext_prs(None)
         .unwrap_or_default()
         .into_iter()
+        .filter(|r| scope.repo_visible(&r.repo))
         .map(|r| ExtPr {
             role: if r.role == "review" {
                 Role::Review

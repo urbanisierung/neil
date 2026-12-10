@@ -160,7 +160,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("profiles.<p>.data_dir", "Separate Neil data folder for this login.", "`global.data_dir`", A, None, FieldKind::Path),
     f("profiles.<p>.default_environment", "Environment new sessions of this login use.", "`global.default_environment`", A, None, FieldKind::Ref(RefKind::Environment)),
     f("profiles.<p>.environments", "Environments this login may use.", "all", A, None, FieldKind::List(&FieldKind::Ref(RefKind::Environment))),
-    f("profiles.<p>.repos", "Repos this login may use: `owner/name`, `owner/*`; `!` excludes, and wins (empty: all).", "all", A, None, FieldKind::List(&FieldKind::Text)),
+    f("profiles.<p>.repos", "Repos it may use: `owner/name`, `owner/*`; `!` excludes and wins (unset: all; `[]`: none).", "all", A, None, FieldKind::List(&FieldKind::Text)),
     f("profiles.<p>.default_location", "Where a new session runs when you do not say: `cloud` or `local`.", "`cloud`", W, Some(S::Location), FieldKind::Text),
     f("profiles.<p>.work_dirs", "Folders local sessions may work in; the first is the default.", "your home", W, Some(S::Location), FieldKind::List(&FieldKind::Path)),
     f("profiles.<p>.permission_mode", "How much a local session may do without asking you.", "`default` (ask)", L, None, FieldKind::Text),

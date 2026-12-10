@@ -53,6 +53,7 @@ pub fn load(db: &Db, cfg: &Config, scope: &ScopeFilter) -> Vec<Doc> {
         .list_ext_prs(None)
         .unwrap_or_default()
         .into_iter()
+        .filter(|p| scope.repo_visible(&p.repo))
         .take(MAX_DOCS)
     {
         v.push(Doc::new(
@@ -165,4 +166,47 @@ pub fn hook(db: Db, cfg: Arc<Config>, scope: ScopeFn) -> Arc<neil_ui::gui::Searc
         };
         search(&docs, q, cancelled)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ext(repo: &str) -> neil_storage::ExtPrRow {
+        neil_storage::ExtPrRow {
+            repo: repo.into(),
+            number: 7,
+            role: "review".into(),
+            title: format!("pr of {repo}"),
+            url: format!("https://github.com/{repo}/pull/7"),
+            author: "a".into(),
+            state: "open".into(),
+            draft: false,
+            updated_at: 1,
+            fetched_at: 1,
+        }
+    }
+
+    #[test]
+    fn external_prs_follow_the_scope_live() {
+        let db = Db::open_in_memory().unwrap();
+        for r in ["acme/api", "acme/secret", "other/x"] {
+            db.upsert_ext_pr(&ext(r)).unwrap();
+        }
+        let cfg = |s: &str| -> Config { toml::from_str(s).unwrap() };
+        let prs = |c: &Config| -> Vec<String> {
+            let mut v: Vec<String> = load(&db, c, &ScopeFilter::new(c))
+                .into_iter()
+                .filter(|d| d.kind == Kind::Pr)
+                .map(|d| d.title)
+                .collect();
+            v.sort();
+            v
+        };
+        let scoped = cfg("[profiles.work]\ncloud_scope = [\"acme/*\", \"!acme/secret\"]\n");
+        assert_eq!(prs(&scoped), ["pr of acme/api"]);
+        // Scope removed: all show again (nothing was deleted).
+        assert_eq!(prs(&cfg("[profiles.work]\n")).len(), 3);
+        assert_eq!(prs(&scoped), ["pr of acme/api"]);
+    }
 }

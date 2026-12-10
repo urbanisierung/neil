@@ -900,7 +900,7 @@ cfg!(
         pub environments: Option<Vec<String>>,
         /// Repos this profile may spawn on (and the wizard offers): `owner/name` or
         /// `owner/*`, each with `!` in front to exclude (an exclude wins; only excludes ⇒ all
-        /// the others). Absent ⇒ all.
+        /// the others). Absent ⇒ all; empty ⇒ none.
         #[serde(default)]
         pub repos: Option<Vec<String>>,
         /// Working directories for spawned processes; the first is used.
