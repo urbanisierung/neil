@@ -41,10 +41,10 @@ fn art(i: usize) -> Artifact {
         id: format!("demo{i:02}"),
         url: format!("https://claude.ai/public/artifacts/demo{i:02}"),
         title: Some(format!("Demo artifact {i}")),
-        published: i % 2 == 0,
+        published: i.is_multiple_of(2),
         session_id: Some(format!("demo-session-{i:04}")),
         cloud: i % 3 == 1,
-        local_file: (i % 2 == 0 && i % 3 != 1).then(|| format!("/demo/notes{i}.md")),
+        local_file: (i.is_multiple_of(2) && i % 3 != 1).then(|| format!("/demo/notes{i}.md")),
         updated_at: 1_000_000 - (i as i64) * 4000,
     }
 }
