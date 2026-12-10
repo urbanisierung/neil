@@ -4544,10 +4544,14 @@ version = "0.2.0"
 dependencies = [
  "cascivo-tui",
  "criterion",
+ "neil-backend",
  "neil-board",
  "neil-core",
+ "neil-orchestrator",
  "neil-runner",
  "neil-ui",
+ "neil-vt",
+ "proptest",
  "ratatui",
  "tokio",
 ]
