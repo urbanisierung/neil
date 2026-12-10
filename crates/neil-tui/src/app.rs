@@ -157,6 +157,8 @@ pub struct App {
     pub groups: Rc<ListState>,
     /// Open layers, bottom first; `Esc` closes the last.
     pub layers: Vec<Layer>,
+    /// State of the layers (menu, help, wizard, setup).
+    pub lu: views::layers::LayerUi,
     /// Compact: the Left column as an overlay.
     pub left_open: bool,
     /// Compact and narrow: the Facts column as an overlay.
@@ -190,6 +192,7 @@ impl App {
             group_sel: 0,
             groups: ListState::new(),
             layers: Vec::new(),
+            lu: Default::default(),
             left_open: false,
             facts_open: false,
             loaded: true,
@@ -215,6 +218,7 @@ impl App {
             RtMsg::OpenLayer(l) => {
                 if self.layers.last() != Some(&l) {
                     self.layers.push(l);
+                    views::layers::opened(self, l, fx);
                 }
             }
             RtMsg::Resized(c, r) => {
@@ -247,6 +251,11 @@ impl Program for App {
 
     /// Shell keys of phase 0 (the registry wiring and E4 defaults land in 1.6/1.7).
     fn key(&self, k: &KeyEvent, _kitty: bool) -> Option<Msg> {
+        if let Some(l) = self.layers.last()
+            && let Some(m) = views::layers::key(self, *l, k)
+        {
+            return Some(m);
+        }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let rt = |m| Some(Msg::Rt(m));
@@ -261,6 +270,10 @@ impl Program for App {
             KeyCode::Char('0') if plain(k) => Some(Msg::Stage(views::stage::Msg::ToggleLeft)),
             _ => None,
         }
+    }
+
+    fn paste(&self, text: String) -> Option<Msg> {
+        views::layers::paste(self, *self.layers.last()?, text)
     }
 
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {

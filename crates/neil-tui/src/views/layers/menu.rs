@@ -1,3 +1,29 @@
-//! Menu / palette / find across objects. Phase 4 (4.1).
-//!
-//! Slot created in phase 0 (plan sec. 3); the owning lane fills it.
+//! Menu. Phase 4 (4.1); lane S4a. Stub: the owner fills it.
+use crate::rt::Fx;
+use crate::ui::{Node, col, modal};
+use crate::{App, Msg as RootMsg};
+use ratatui::crossterm::event::KeyEvent;
+
+#[derive(Default)]
+pub struct State {}
+
+#[derive(Clone, Debug)]
+pub enum Msg {}
+
+pub fn opened(_app: &mut App, _fx: &mut Fx) {}
+pub fn update(_app: &mut App, m: Msg, _fx: &mut Fx) {
+    match m {}
+}
+pub fn key(_app: &App, _k: &KeyEvent) -> Option<RootMsg> {
+    None
+}
+pub fn paste(_app: &App, _s: String) -> Option<RootMsg> {
+    None
+}
+pub fn view(_app: &App) -> Node<RootMsg> {
+    modal(
+        "Menu",
+        col("w-44 py-1", []),
+        RootMsg::Rt(crate::rt::RtMsg::CloseLayer),
+    )
+}
