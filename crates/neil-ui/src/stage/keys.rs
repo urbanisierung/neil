@@ -43,7 +43,7 @@ pub enum KeyClass {
     CtrlShift,
 }
 
-const SHIFT_OUTSIDE: &str = "amrxds";
+const SHIFT_OUTSIDE: &str = "amrxdsl";
 const SHIFT_INSIDE: &str = "opjkgf";
 
 impl KeyClass {
@@ -87,7 +87,7 @@ impl KeyClass {
         Some(match self {
             KeyClass::Plain => return None,
             KeyClass::ShiftArrow => list("shift+", "down up right"),
-            KeyClass::ShiftOutside => list("shift+", "a m r x d s"),
+            KeyClass::ShiftOutside => list("shift+", "a m r x d s l"),
             KeyClass::ShiftInside => list("shift+", "o p j k g f"),
             KeyClass::Alt => list("alt+", "g s r o f l d v c b t x h 1 2 3 4 5 j k enter"),
             KeyClass::Ctrl => list("ctrl+", "k p z t n , = - 0 enter"),
