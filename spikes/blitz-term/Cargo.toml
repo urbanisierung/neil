@@ -13,6 +13,7 @@ dioxus-native-dom = { version = "=0.8.0-alpha.4" }
 blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["system-fonts"] }
 blitz-paint = { version = "=0.3.0-beta.6", default-features = false }
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false }
+blitz-html = { version = "=0.3.0-beta.6", default-features = false }
 anyrender = "*"
 anyrender_vello_gpu = "*"
 winit = "=0.31.0-beta.4"

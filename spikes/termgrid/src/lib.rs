@@ -170,17 +170,47 @@ pub fn peak_rss_kb() -> u64 {
         .unwrap_or(0)
 }
 
-/// Milliseconds since process start (for cold-start measurement), via /proc/self/stat.
-pub fn ms_since_process_start() -> f64 {
-    // starttime is field 22 in clock ticks since boot; compare with /proc/uptime.
+/// Milliseconds since `SPIKE_T0_NS` (wall clock ns set by the launcher right before exec;
+/// see ../run.sh). `None` when unset.
+pub fn ms_since_launch() -> Option<f64> {
+    let t0: u128 = std::env::var("SPIKE_T0_NS").ok()?.parse().ok()?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+    Some((now.saturating_sub(t0)) as f64 / 1e6)
+}
+
+/// Print `first_frame_ms` once (call after the first frame was presented).
+pub fn first_frame(label: &str) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| match ms_since_launch() {
+        Some(ms) => println!("[{label}] first_frame_ms={ms:.0}"),
+        None => println!("[{label}] first_frame_ms=? (SPIKE_T0_NS unset)"),
+    });
+}
+
+/// User+system CPU seconds of this process so far (/proc/self/stat, 100 Hz ticks).
+pub fn cpu_time_s() -> f64 {
     let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    let after = stat.rsplit(')').next().unwrap_or("");
-    let start_ticks: f64 = after.split_whitespace().nth(19).and_then(|s| s.parse().ok()).unwrap_or(0.0);
-    let up: f64 = std::fs::read_to_string("/proc/uptime")
-        .ok()
-        .and_then(|s| s.split_whitespace().next()?.parse().ok())
-        .unwrap_or(0.0);
-    (up - start_ticks / 100.0) * 1e3
+    let f: Vec<f64> = stat.rsplit(')').next().unwrap_or("").split_whitespace()
+        .filter_map(|s| s.parse().ok()).collect();
+    // after ")": state(0, not numeric -> filtered) ... utime is field 14 overall = index 11 here
+    (f.get(10).unwrap_or(&0.0) + f.get(11).unwrap_or(&0.0)) / 100.0
+}
+
+/// Idle probe: call `start` when output stops, `finish` IDLE_SECS later.
+pub struct Idle(pub Instant, pub f64);
+pub const IDLE_SECS: u64 = 10;
+impl Idle {
+    pub fn start() -> Self {
+        Idle(Instant::now(), cpu_time_s())
+    }
+    pub fn due(&self) -> Instant {
+        self.0 + Duration::from_secs(IDLE_SECS)
+    }
+    pub fn finish(&self, label: &str) {
+        let wall = self.0.elapsed().as_secs_f64();
+        let pct = (cpu_time_s() - self.1) / wall * 100.0;
+        println!("[{label}] idle_cpu_pct={pct:.2} over {wall:.1}s");
+    }
 }
 
 /// A stopwatch helper: time `f`, record it under `name`.

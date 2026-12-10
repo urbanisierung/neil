@@ -1,0 +1,22 @@
+[package]
+name = "egui-grid"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: the terminal grid in egui (eframe + glow), one LayoutJob per row"
+
+[dependencies]
+termgrid = { path = "../termgrid" }
+eframe = { version = "0.38", default-features = false, features = ["glow", "x11", "default_fonts"] }
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+debug = 0
+
+[patch.crates-io]
+vt100 = { path = "../../vendor/vt100" }
