@@ -4,7 +4,7 @@ Upstream: https://github.com/dioxuslabs/blitz (`packages/blitz-shell`, MIT OR Ap
 Pulled in by `dioxus-native`: the window, the event loop and the way from winit events to the
 document. `Cargo.toml` is the published one, unchanged.
 
-Single change: **the shell handles no key by itself** (stage-spec §13 K9, invariant I23).
+Change 1: **the shell handles no key by itself** (stage-spec §13 K9, invariant I23).
 Upstream's `WindowEvent::KeyboardInput` arm in `src/window.rs` has six handlers of its own,
 by physical key, which an app can neither turn off nor veto (a window hook only observes):
 
@@ -19,7 +19,7 @@ by physical key, which an app can neither turn off nor veto (a window hook only 
 
 All six are removed. The arm now only forwards the key to the document
 (`UiEvent::KeyDown` / `UiEvent::KeyUp`), as before. The `KeyCode` and `PhysicalKey` imports
-of `src/window.rs`, used by nothing else, go with them. No other file differs from upstream.
+of `src/window.rs`, used by nothing else, go with them.
 
 Zoom is Neil's: `crates/neil-ui/src/gui/app.rs` reads the same physical keys in its window
 hook, steps the model (`zoom.rs`) and sets the document viewport to that level
@@ -41,3 +41,20 @@ Test: `renderer_shell_handles_no_key` (`crates/neil-ui`, feature `gui`) reads th
 `src/window.rs` and fails if a handler is back, and drives the six chords, `Tab` and
 `Ctrl+C` through a headless document. Drop this copy and the `[patch.crates-io]` entry once
 upstream lets an app turn the shell's shortcuts off; on a renderer upgrade, re-apply.
+
+## Change 2: a paint hook for the probe
+
+`src/lib.rs` adds `pub static ON_PAINT: OnceLock<fn(Instant)>`. `View::redraw` in
+`src/window.rs` reads the clock at its start only when the hook is set, and calls the hook
+with that instant after `renderer.render` (paint and present) returned. Unset (every normal
+run), a redraw costs one atomic load. Neil sets it from `perf::start_probe` (`NEIL_PERF=1`)
+for the paint time and the PTY read -> paint latency (docs/design/native/03-plan.md, P0.1,
+P0.2).
+
+## Change 3: the app's HTML parser
+
+`src/lib.rs` adds `pub static HTML_PARSER: OnceLock<fn() -> Arc<dyn HtmlParserProvider>>`.
+`View::init` in `src/window.rs` puts it on the window's document, before dioxus-native's
+first build. Neil builds dioxus-native without its `html` feature (no html5ever) and sets
+this to `gui/term_html.rs`, a reader of the terminal's own markup: the only inner HTML in
+the app (docs/design/native/03-plan.md, P0.5). No other file differs from upstream.

@@ -783,13 +783,29 @@ mod tests {
             page(&["a", "a", "a", "b"]),
             page(&["b", "a", "a", "a"]),
         ];
-        let mut doc = DioxusDocument::new(VirtualDom::new(TermHost), DocumentConfig::default());
+        // As the window: the app's parser of the terminal markup (no html5ever in the build).
+        let cfg = DocumentConfig {
+            html_parser_provider: Some(super::super::term_html::provider()),
+            ..Default::default()
+        };
+        let mut doc = DioxusDocument::new(VirtualDom::new(TermHost), cfg);
         doc.initial_build();
         for s in snaps.iter().chain(snaps.iter().rev()) {
             doc.vdom.in_runtime(|| *SNAP.write() = s.clone());
             doc.poll(None);
             let d = doc.inner.borrow();
-            assert!(d.query_selector("#host").unwrap().is_some(), "the host");
+            let host = d.query_selector("#host").unwrap().expect("the host");
+            // `TermHtml` reads the rows.
+            let text = d.get_node(host).unwrap().text_content();
+            let want: String = if s.starts_with('<') {
+                s.split("<span>")
+                    .skip(1)
+                    .map(|r| r.split('<').next().unwrap())
+                    .collect()
+            } else {
+                s.clone()
+            };
+            assert_eq!(text, want, "{s}");
         }
     }
 

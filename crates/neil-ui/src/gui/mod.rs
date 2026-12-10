@@ -31,6 +31,7 @@ mod stage_pr;
 mod stage_watched;
 mod stage_wide;
 mod strip;
+mod term_html;
 mod terminal;
 mod triage;
 mod updates;
@@ -633,6 +634,8 @@ pub fn launch(h: GuiHandle) {
     // `launch_cfg` builds its own tokio runtime and drops it when the window closes. Called
     // from the app's async `main`, that drop panics ("Cannot drop a runtime in a context where
     // blocking is not allowed"), so leave the async context first.
+    // No HTML parser in the build: the terminal's markup is read by `term_html` (P0.5).
+    let _ = blitz_shell::HTML_PARSER.set(term_html::provider);
     outside_async(|| dioxus_native::launch_cfg(app::App, vec![], vec![Box::new(attrs)]));
 }
 
