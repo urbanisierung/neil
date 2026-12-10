@@ -72,3 +72,28 @@ Group edits, OpenPr/OpenClaude, ApprovePrs, Narro, Config, Allow, CloudCheck, Re
 `ReduceCtx` has `guard`/`screen` = none; the peek/foot of the lens vm is not drawn; the head's state counts
 are text, not click targets (`Click::FilterWord`); needs rows are one line; mouse `Shift` range needs a
 terminal that reports it.
+
+## 3.3 Watched cloud pane and reply field (`views/stage/watched.rs`, `ui/textarea.rs`)
+
+The watch pane is `neil_ui::stage::pane::screen_with` for a watched session on a Focus stage
+(`watched::shown`); the TUI paints its `PaneVm` (head, strip, state block, away / no-link /
+stuck cards, What it did, last message, Activity, Checks, Commits, Facts, State today, To type
+into it, Set aside). Keys go to `Host::key`; a click only places the caret in the reply field.
+
+- Open: `Enter` on a lens row (the reducer), or `stage::Msg::Watched(watched::Msg::Open(id))`.
+- Detail: `Jobs::read_detail` on open and on every board read (`lens::Msg::Views` calls
+  `watched::reread`); `watched::after` runs after every lens/pane update.
+- Reply: the reducer's `TextUse::CloudSend` field (`Shift+D`, confirm) is drawn as a multi-line
+  `TextArea`. `Enter` adds a line, `Alt+Enter` (and kitty `Ctrl+Enter`) puts the text into the
+  reducer's draft and presses its save (`Cmd::SendCloud`). Paste inserts only. `Host::settle`
+  keeps `Layer::Text` open for that field only.
+- Run here (`watched::run`): `SendCloud` (`Jobs::send_cloud`, reply as `watched::Msg::Sent`),
+  `OpenClaude` (`Jobs::open_claude`, `AppHandle::open` on a blocking thread). The rest goes to
+  `host::run`.
+- `Host::resize` sets `UiState::win_h` (rows x 18 px); the pane width is `cols x 9` px.
+
+TODO (not done): `Cmd::CloudCheck` (`r`) stays in `Host::unrun` (the GUI's hub check is not on
+`AppHandle`); Changed and Commits need `brief::Lists` (no loader yet, so those blocks are
+absent); the confirm of attach is `Ctrl+Enter` only (legacy-unreachable until 1.7 maps it);
+`send_delay` has no window for cloud messages in the model (answers only); chips and card
+buttons are not click targets (their keys work); Triage panes of watched items stay with 1.2.

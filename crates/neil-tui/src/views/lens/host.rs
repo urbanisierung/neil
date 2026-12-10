@@ -231,6 +231,8 @@ impl Host {
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.lines = rows.saturating_sub(8).max(3);
         self.compact = cols < 100;
+        // The height the pane model fits its blocks to (3.3), in its logical px.
+        self.st.win_h = f32::from(rows) * 18.0;
         self.remake();
     }
 
@@ -256,7 +258,13 @@ impl Host {
     fn settle(&mut self, cmds: Vec<Cmd>) -> Vec<Cmd> {
         // Layers the TUI has no view for yet (menu, help, profile, dialogs, group picker):
         // closed again, with a word, until their lanes (4.x) draw them.
-        let drawn = |l: &Layer| matches!(l, Layer::DotList | Layer::Find);
+        // 3.3: the field of a message to a cloud session is drawn by the watch pane.
+        let cloud = matches!(
+            (self.st.stage_vm.text.as_ref()).map(|t| &t.what),
+            Some(stage::text_field::TextUse::CloudSend(_))
+        );
+        let drawn =
+            |l: &Layer| matches!(l, Layer::DotList | Layer::Find) || (*l == Layer::Text && cloud);
         if self.st.stage_vm.layer.as_ref().is_some_and(|l| !drawn(l)) {
             self.st.stage_vm.layer = None;
             self.st.toast = Some(Toast::warn("Not in the terminal UI yet"));
@@ -378,6 +386,7 @@ pub fn update(app: &mut App, m: In, _fx: &mut Fx) {
         }
     };
     run(app, cmds);
+    crate::views::stage::watched::after(app);
 }
 
 /// Runs Cmds off the loop thread; those that cannot run yet are kept in [`Host::unrun`].

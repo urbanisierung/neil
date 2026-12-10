@@ -4550,6 +4550,8 @@ dependencies = [
  "neil-runner",
  "neil-ui",
  "ratatui",
+ "serde_json",
+ "time",
  "tokio",
 ]
 
