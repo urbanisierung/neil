@@ -1,75 +1,75 @@
 # 80x24
-Neil  │ 20 sessions · 5 need you
-┌ Sessions ────────────────────────────────────────────────────────────────────┐
-│ ▶ running   demo session 00000: refactor module 0    acme/demo-0             │
-│ ● wa╭ Help ────────────────────────────────────────────────────────────╮     │
-│ ○ do│  How do I…  [Keys]  What can I do                                │     │
-│ ◌ st│ Search: type to search                                           │     │
-│ ▶ ru│ ──────────────────────────────────────────────────────────────── │     │
-│ ● wa│ Triage                                                           │     │
-│ ○ do│   g                 next session that needs you                  │     │
-│ ◌ st│   Shift+I           inbox: all that needs you                    │     │
-│ ▶ ru│   Shift+A           after an answer, go to the next              │     │
-│ ● wa│   y                 answer yes (guarded)                         │     │
-│ ○ do│   n                 answer no                                    │     │
-│ ◌ st│   Enter             primary action; on a question: select, the…  │     │
-│ ▶ ru│   1–9               pick option of a numbered prompt             │     │
-│ ● wa│   i                 type a line to send                          │     │
-│ ○ do│   t                 type straight into the terminal              │     │
-│ ◌ st│   Ctrl+Shift+T      leave the terminal (typing in it)            │     │
-│ ▶ ru│   Ctrl+Shift+M      send /compact                                │     │
-│ ● wa│ page 1/15  PgUp PgDn page · Tab next tab · Esc close             │     │
-│ ○ do╰──────────────────────────────────────────────────────────────────╯     │
-│ ◌ starting  demo session 00019: refactor module 19   acme/demo-4             │
-└──────────────────────────────────────────────────────────────────────────────┘
- Esc close · Ctrl+Q quit
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
+ j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ ╭Help────────────────────────────────────────────────────────────────────────╮
+ │ How do I…  [Keys]  What can I do                                           │
+ │──────────────────────────────────────────────────────────────────────────  │
+ │HERE                                 HERE (continued)                       │
+ │  ,               menu                 Ctrl+Shift+N    not now              │
+ │  Shift+Tab       previous pane        Ctrl+Shift+C    copy                 │
+ │  Down            next                 Ctrl+Shift+V    paste                │
+ │  PgUp            page up            GO                                     │
+ │  PgDn            page down            Alt+G           queue                │
+ │  /               find inside the pa…  Alt+S           sessions             │
+ │  .               all actions          Alt+R           pull requests        │
+ │  ?               help                 Alt+O           workflows            │
+ │  Esc             back                 Alt+F           feed                 │
+ │  Ctrl+Z          take back my last …  Alt+L           ledger               │
+ │  Shift+P         profile…             Alt+D           diary                │
+ │  Ctrl+-          zoom out             Ctrl+,          settings             │
+ │  Ctrl+0          zoom 100%          PANES                                  │
+ │  Ctrl+Shift+L    look                 Alt+V           split right          │
+ │page 1/2  PgDn PgUp next / previous page · Tab next tab · , menu · Esc cl…  │
+ ╰────────────────────────────────────────────────────────────────────────────╯
+
+
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................
-dhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-d..............................................................................d
-d.l.lldhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.....d
-d.g.ggd.gggggggggggfhhhhhhfgggggggggggggggf..............................d.....d
-d.m.mmd.gggggggggggggggggggggg...........................................d.....d
-d.j.jjd.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.d.....d
-d.l.lld.hhhhhh...........................................................d.....d
-d.g.ggd.mmmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffff..................d.....d
-d.m.mmd.mmmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffff....................d.....d
-d.j.jjd.mmmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff..............d.....d
-d.l.lld.mmmmmmmmmmmmmmmmmmmmffffffffffffffffffff.........................d.....d
-d.g.ggd.mmmmmmmmmmmmmmmmmmmmfffffffff....................................d.....d
-d.m.mmd.mmmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffffffffffffffff..d.....d
-d.j.jjd.mmmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffff.............d.....d
-d.l.lld.mmmmmmmmmmmmmmmmmmmmfffffffffffffffffff..........................d.....d
-d.g.ggd.mmmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff..............d.....d
-d.m.mmd.mmmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffffff............d.....d
-d.j.jjd.mmmmmmmmmmmmmmmmmmmmfffffffffffff................................d.....d
-d.l.lld.gggggggggggggggggggggggggggggggggggggggggggggggggggg.............d.....d
-d.g.ggdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.....d
-d.m.mmmmmmmm...........................................ggggggggggg.............d
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggg........................................................
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
+gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.
+.egggggggggggfhhhhhhfgggggggggggggggf.........................................e.
+.edddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..e.
+.ehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.egggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..e.
+.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.
+................................................................................
+................................................................................
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................
-.oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo.
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-......cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc......
-................................................................................
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
 ................................................................................
 ................................................................................

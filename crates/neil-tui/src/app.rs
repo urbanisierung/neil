@@ -413,10 +413,6 @@ impl Program for App {
             KeyCode::Char('q') if ctrl => rt(RtMsg::Quit),
             KeyCode::Esc if plain(k) => rt(RtMsg::CloseLayer),
             KeyCode::Char('q') if plain(k) && self.layers.is_empty() => rt(RtMsg::Quit),
-            KeyCode::Char('k') if ctrl => rt(RtMsg::OpenLayer(Layer::Menu)),
-            KeyCode::Char(',') if plain(k) => rt(RtMsg::OpenLayer(Layer::Menu)),
-            KeyCode::F(1) if plain(k) => rt(RtMsg::OpenLayer(Layer::Help)),
-            KeyCode::Char('?') if !ctrl && !alt => rt(RtMsg::OpenLayer(Layer::Help)),
             KeyCode::Char('b') if alt => Some(Msg::Stage(views::stage::Msg::ToggleFacts)),
             KeyCode::Char('0') if plain(k) => Some(Msg::Stage(views::stage::Msg::ToggleLeft)),
             _ => None,
@@ -424,7 +420,13 @@ impl Program for App {
     }
 
     fn paste(&self, text: String) -> Option<Msg> {
-        views::layers::paste(self, *self.layers.last()?, text)
+        match self.layers.last() {
+            Some(l) => views::layers::paste(self, *l, text),
+            None if views::layers::takes_paste(self) => {
+                Some(Msg::Layer(views::layers::Msg::Paste(text)))
+            }
+            None => None,
+        }
     }
 
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {

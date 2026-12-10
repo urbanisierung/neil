@@ -1,26 +1,26 @@
 # 120x40
-Neil  │ 20 sessions · 5 need you
-┌────────────────────────┐┌ Sessions ──────────────────────────────────────────────────────────────────────────────────┐
-│Groups                  ││ ▶ running   demo session 00000: refactor module 0                  acme/demo-0             │
-│ acme/demo-0          4 ││ ● waiting   demo session 00001: refactor module 1                  acme/demo-1             │
-│ acme/demo-1          4 ││ ○ done      demo session 00002: refactor module 2                  acme/demo-2             │
-│ acme/demo-2          4 │╭ Capabilities ────────────────────────────────────────────────────╮ acme/demo-3             │
-│ acme/demo-3          4 ││  How do I…   Keys  [What can I do]                               │ acme/demo-4             │
-│ acme/demo-4          4 ││ Filter: / to filter   52 things                                  │ acme/demo-0             │
-│                        ││ Sessions                                                         │ acme/demo-1             │
-│                        ││ > ○ Cloud sessions            built-in                           │ acme/demo-2             │
-│                        ││   ○ Cloud discovery           built-in · not enabled             │ acme/demo-3             │
-│                        ││   ○ Local sessions            built-in                           │ acme/demo-4             │
-│                        ││   ○ opencode sessions         built-in                           │ acme/demo-0             │
-│                        ││   ● Resume after a restart    ready                              │ acme/demo-1             │
-│                        ││   ● Attachments and images    ready                              │ acme/demo-2             │
-│                        ││   ○ Session rail relevance    built-in                           │ acme/demo-3             │
-│                        ││   ○ New-session wizard        built-in                           │ acme/demo-4             │
-│                        ││                                                                  │ acme/demo-0             │
-│                        ││                                                                  │ acme/demo-1             │
-│                        ││                                                                  │ acme/demo-2             │
-│                        ││                                                                  │ acme/demo-3             │
-│                        ││                                                                  │ acme/demo-4             │
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
+┌────────────────────────┐┌ Stale ─────────────────────────────────────────────────────────────────────────────────────┐
+│Groups                  ││ Cannot check anything. Nothing was checked yet.                                            │
+│ acme/demo-0          4 ││ r                                                                                          │
+│ acme/demo-1          4 ││                                                                                            │
+│ acme/demo-2          4 │╭ Capabilities ────────────────────────────────────────────────────╮                         │
+│ acme/demo-3          4 ││  How do I…   Keys  [What can I do]                               │                         │
+│ acme/demo-4          4 ││ Filter: / to filter   52 things                                  │                         │
+│                        ││ Sessions                                                         │                         │
+│                        ││ > ○ Cloud sessions            built-in                           │                         │
+│                        ││   ○ Cloud discovery           built-in · not enabled             │                         │
+│                        ││   ○ Local sessions            built-in                           │                         │
+│                        ││   ○ opencode sessions         built-in                           │                         │
+│                        ││   ● Resume after a restart    ready                              │                         │
+│                        ││   ● Attachments and images    ready                              │                         │
+│                        ││   ○ Session rail relevance    built-in                           │                         │
+│                        ││   ○ New-session wizard        built-in                           │                         │
+│                        ││                                                                  │                         │
+│                        ││                                                                  │                         │
+│                        ││                                                                  │                         │
+│                        ││                                                                  │                         │
+│                        ││                                                                  │                         │
 │                        ││                                                                  │                         │
 │                        ││                                                                  │                         │
 │                        ││                                                                  │                         │
@@ -40,50 +40,50 @@ Neil  │ 20 sessions · 5 need you
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
  Esc close · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..................................................................................................................
-dddddddddddddddddddddddddddhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-dhhhhhhhhhhhhhhhhhhhhhhhhdd............................................................................................d
-d........................dd.l.lllllll..........................................................ggggggggggg.............d
-d......................g.dd.g.gggg.............................................................ggggggggggg.............d
-d......................g.ddhhhhhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddd.ggggggggggg.............d
-d......................g.dd.gggggggggggfggggggfhhhhhhhhhhhhhhhf..............................d.ggggggggggg.............d
-d......................g.dd.ggggggggggggggggggggggggggggggg..................................d.ggggggggggg.............d
-d........................dd.hhhhhhhh.........................................................d.ggggggggggg.............d
-d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.ggggggggggg.............d
-d........................dd.ffggffffffffffffffffffffffffffgggggggggggggggggggggg.............d.ggggggggggg.............d
-d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.ggggggggggg.............d
-d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.ggggggggggg.............d
-d........................dd.ffjjffffffffffffffffffffffffffggggg..............................d.ggggggggggg.............d
-d........................dd.ffjjffffffffffffffffffffffffffggggg..............................d.ggggggggggg.............d
-d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.ggggggggggg.............d
-d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.ggggggggggg.............d
-d........................dd..................................................................d.ggggggggggg.............d
-d........................dd..................................................................d.ggggggggggg.............d
-d........................dd..................................................................d.ggggggggggg.............d
-d........................dd..................................................................d.ggggggggggg.............d
-d........................dd..................................................................d.ggggggggggg.............d
-d........................dd..................................................................d.........................d
-d........................dd..................................................................d.........................d
-d........................dd..................................................................d.........................d
-d........................dd..................................................................d.........................d
-d........................dd..................................................................d.........................d
-d........................dd..................................................................d.........................d
-d........................dd..................................................................d.........................d
-d........................dd..................................................................d.........................d
-d........................dd..................................................................d.........................d
-d........................dd..................................................................d.........................d
-d........................dd.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d.........................d
-d........................dd.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d.........................d
-d........................ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.........................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
+ddddddddddddddddddddddddddehhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+dhhhhhhhhhhhhhhhhhhhhhhhhde............................................................................................e
+d........................de.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.e
+d......................g.de............................................................................................e
+d......................g.ddhhhhhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddd.........................e
+d......................g.dd.gggggggggggfggggggfhhhhhhhhhhhhhhhf..............................d.........................e
+d......................g.dd.ggggggggggggggggggggggggggggggg..................................d.........................e
+d........................dd.hhhhhhhh.........................................................d.........................e
+d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.........................e
+d........................dd.ffggffffffffffffffffffffffffffgggggggggggggggggggggg.............d.........................e
+d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.........................e
+d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.........................e
+d........................dd.ffjjffffffffffffffffffffffffffggggg..............................d.........................e
+d........................dd.ffjjffffffffffffffffffffffffffggggg..............................d.........................e
+d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.........................e
+d........................dd.ffggffffffffffffffffffffffffffgggggggg...........................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd..................................................................d.........................e
+d........................dd.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d.........................e
+d........................dd.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d.........................e
+d........................ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.........................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+d........................de............................................................................................e
+ddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 gggggggggggggggggggggggg................................................................................................
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
-...........................oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo.
+........................................................................................................................
 .oooooooooooooooooooooooo...............................................................................................
 ........................................................................................................................
 ..........................cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc..........................

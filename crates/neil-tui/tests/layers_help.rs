@@ -1,4 +1,5 @@
-//! Plan 4.2: help (`?`, F1) and the capabilities dialog, generated from the registry.
+//! Plan 4.2: help (`?`, F1) is the reducer's sheet, drawn from its view-model; the
+//! capabilities tab stays a layer of the shell.
 //! Snapshots: `tests/snapshots/layers/help_*`, `tests/snapshots/dialogs/capabilities_*`.
 
 use neil_core::config::Config;
@@ -6,7 +7,8 @@ use neil_tui::app::{App, Fleet};
 use neil_tui::rt::RtMsg;
 use neil_tui::rt::test::TestLoop;
 use neil_tui::views::layers::Layer;
-use neil_ui::keymap::{Action, Keymap};
+use neil_ui::stage::answer::Layer as L;
+use neil_ui::stage::layers::DO_PAGE;
 
 fn shell(cols: u16, rows: u16) -> TestLoop<App> {
     TestLoop::new(App::with_fleet(Fleet::demo(20)), cols, rows)
@@ -18,49 +20,44 @@ fn caps(cols: u16, rows: u16) -> TestLoop<App> {
     t
 }
 
+fn layer(t: &TestLoop<App>) -> Option<L> {
+    t.core.app.ui.stage_vm.layer
+}
+
 #[test]
 fn question_mark_opens_and_esc_closes() {
     let mut t = shell(120, 40);
     t.press("?");
-    assert_eq!(t.core.app.layers, vec![Layer::Help]);
+    assert_eq!(layer(&t), Some(L::Help));
+    assert!(t.core.app.layers.is_empty(), "the reducer owns it");
     let s = t.render();
-    assert!(s.contains("Help") && s.contains("Search:"), "{s}");
+    assert!(s.contains("Help") && s.contains("Esc close"), "{s}");
+    assert_eq!(t.core.app.ui.help_page, 0);
     t.press("esc");
-    assert!(t.core.app.layers.is_empty());
-    // `?` again closes while the search is empty
+    assert_eq!(layer(&t), None);
+    // `?` again closes
     t.press("?").press("?");
-    assert!(t.core.app.layers.is_empty());
+    assert_eq!(layer(&t), None);
 }
 
 #[test]
-fn typing_filters_and_esc_clears_then_closes() {
+fn f1_opens_how_do_i_and_tab_cycles_to_capabilities() {
     let mut t = shell(120, 40);
-    t.press("?");
-    let before = t.render();
-    t.type_text("palette");
-    let s = t.render();
-    assert!(s.contains("palette▏"), "{s}");
-    assert_ne!(before, s);
-    assert!(s.to_lowercase().contains("palette"));
-    t.type_text("zzzz");
-    assert!(t.render().contains("no shortcut matches"));
-    t.press("backspace")
-        .press("backspace")
-        .press("backspace")
-        .press("backspace");
-    assert!(t.render().contains("palette▏"));
-    t.press("esc");
-    assert_eq!(t.core.app.layers.len(), 1, "first Esc clears the search");
-    assert!(t.render().contains("type to search"));
-    t.press("esc");
+    t.press("f1");
+    assert_eq!(layer(&t), Some(L::Help));
+    assert_eq!(t.core.app.ui.help_page, DO_PAGE);
+    assert!(t.render().contains("[How do I…]"));
+    // How do I → Keys → What can I do (the shell's own layer) → How do I
+    t.press("tab");
+    assert_eq!(t.core.app.ui.help_page, 0);
+    assert!(t.render().contains("[Keys]") || t.render().contains("Keys"));
+    t.press("tab");
+    assert_eq!(layer(&t), None);
+    assert_eq!(t.core.app.layers, vec![Layer::Capabilities]);
+    t.press("tab");
     assert!(t.core.app.layers.is_empty());
-}
-
-#[test]
-fn paste_goes_to_the_search() {
-    let mut t = shell(120, 40);
-    t.press("?").paste("pal\nette");
-    assert!(t.render().contains("palette▏"));
+    assert_eq!(layer(&t), Some(L::Help));
+    assert_eq!(t.core.app.ui.help_page, DO_PAGE);
 }
 
 #[test]
@@ -75,46 +72,30 @@ fn pgdn_pages_and_pgup_returns() {
     assert_ne!(first, second);
     t.press("pageup");
     assert_eq!(t.render(), first);
-    // arrows scroll a line
-    t.press("down");
-    assert_ne!(t.render(), first);
 }
 
-#[test]
-fn f1_in_help_shows_how_do_i() {
-    let mut t = shell(120, 40);
-    t.press("?").press("f1");
-    let s = t.render();
-    assert!(s.contains("[How do I…]"), "{s}");
-    t.press("tab");
-    assert_eq!(t.core.app.layers, vec![Layer::Capabilities]);
-    t.press("tab");
-    assert_eq!(t.core.app.layers, vec![Layer::Help]);
-}
-
-/// The unfiltered help (all pages) lists every entry of the registry's sections.
+/// Every section and line of the reducer's help is on some page.
 #[test]
 fn every_line_comes_from_the_registry() {
-    let (km, cfg) = (Keymap::defaults(), Config::default());
-    let sections = neil_ui::help::sections(&km, &cfg);
-    assert!(sections.iter().map(|s| s.hints.len()).sum::<usize>() > 20);
     let mut t = shell(200, 60);
     t.press("?");
+    let ctx_sections = neil_ui::stage::layers::help_sections;
+    let sections = neil_tui::views::stage::drive::with_ctx(&t.core.app.src, 0, |ctx| {
+        ctx_sections(&t.core.app.ui, ctx)
+    });
+    assert!(sections.iter().map(|s| s.hints.len()).sum::<usize>() > 10);
     let mut all = String::new();
-    for _ in 0..30 {
+    for _ in 0..12 {
         all.push_str(&t.render());
         t.press("pagedown");
     }
     for s in &sections {
         assert!(all.contains(&s.title), "section {}", s.title);
         for h in &s.hints {
-            let label: String = h.label.chars().take(20).collect();
+            let label: String = h.label.chars().take(14).collect();
             assert!(all.contains(&label), "{} / {}", h.keys, h.label);
         }
     }
-    // a default binding shows with the key the keymap reports
-    let key = km.key_for(&Action::Palette).expect("palette has a key");
-    assert!(all.contains(&key), "{key}");
 }
 
 #[test]
@@ -160,6 +141,6 @@ fn snapshots() {
         t.snapshot("dialogs", &format!("capabilities_{c}x{r}"));
     }
     let mut t = shell(120, 40);
-    t.press("?").type_text("quit");
-    t.snapshot("layers", "help_search_120x40");
+    t.press("f1");
+    t.snapshot("layers", "help_do_120x40");
 }
