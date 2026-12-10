@@ -128,6 +128,7 @@ pub struct Grid {
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
     pipeline_win: wgpu::RenderPipeline,
+    bind_win: wgpu::BindGroup,
     bind: wgpu::BindGroup,
     cells: wgpu::Buffer,
     pub tex: wgpu::Texture,
@@ -216,20 +217,22 @@ impl Grid {
         let pipeline = mk(FORMAT);
         // RETAINED path: draw straight into the window's retained frame (Bgra8Unorm).
         let pipeline_win = mk(wgpu::TextureFormat::Bgra8Unorm);
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        let mkb = |p: &wgpu::RenderPipeline| device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &pipeline.get_bind_group_layout(0),
+            layout: &p.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: ubuf.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&atex.create_view(&Default::default())) },
             ],
         });
+        let (bind, bind_win) = (mkb(&pipeline), mkb(&pipeline_win));
         let view = tex.create_view(&Default::default());
         Grid {
             device: device.clone(),
             queue: queue.clone(),
             pipeline,
             pipeline_win,
+            bind_win,
             bind,
             cells,
             tex,
@@ -302,11 +305,12 @@ impl Grid {
             });
             if let Some((_, (x, y))) = target {
                 pass.set_pipeline(&self.pipeline_win);
+                pass.set_bind_group(0, &self.bind_win, &[]);
                 pass.set_viewport(x, y, self.size.0 as f32, self.size.1 as f32, 0.0, 1.0);
             } else {
                 pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.bind, &[]);
             }
-            pass.set_bind_group(0, &self.bind, &[]);
             pass.set_vertex_buffer(0, self.cells.slice(..));
             for &(s, e) in &runs {
                 pass.draw(0..4, (s * row) as u32..(e * row) as u32);

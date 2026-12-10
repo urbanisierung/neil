@@ -45,3 +45,47 @@ little about a real GPU. The transferable part is the CPU-side work on the main 
 (grid -> draw data, DOM/style/layout/shaping, scene encode). Software raster runs on Mesa's own
 worker threads, so `main_thread_cpu` is mostly the app's cost; for the GL backend (egui) llvmpipe
 also does vertex/setup work on the calling thread, so its `main_thread_cpu` is an upper bound.
+
+## Round 2: hybrid (`hybrid-grid/`): terminal as a Blitz custom widget
+
+Blitz 0.3.0-beta.6 already has the hook. `blitz_dom::Widget` (feature `custom-widget`, which the
+app already builds via dioxus-native) is attached with `object { data: CustomWidgetAttr::new(w) }`.
+In `can_create_surfaces` the widget gets the vello renderer's `wgpu_context::DeviceHandle` and
+registers its own `wgpu::Texture` (`try_register_custom_resource` -> `ResourceId`). In `paint`
+it returns a Scene with one `Paint::Resource` rect. No Blitz patch.
+
+`hybrid-grid` = Blitz chrome (top bar, 40-row list, 30-line pane; `src/chrome.rs`, 2720x1000) +
+the terminal widget. `HYBRID=grid` (default): wgpu-grid's renderer (`src/grid.rs`) draws into a
+texture on vello's device. `HYBRID=parley`: models S22's widget, cached parley glyph runs
+(one per colour per row) painted into the widget scene (`src/rows.rs`, from vello-rows).
+Knobs: `CHROME=0`, `WORKLOAD=typing` (1 cell/frame, termgrid `step_typing`), `DAMAGE=1` (dirty
+rows only), `GATE=1` (no vdom poll/resolve on terminal frames), `CACHE=1` (chrome recorded once
+as an `anyrender::Scene` and replayed), `SPIKE_RETAINED=1` (patched renderer: terminal frames
+skip Blitz paint and vello, draw the grid into the retained frame and present), `SHOT=file.png`.
+The renderer is a copy of `vendor/anyrender_vello_gpu` (`anyrender_vello_gpu_timed/`, 40-line diff:
+thread-CPU marks + `render_retained`). Part times use `CLOCK_THREAD_CPUTIME_ID`. `blitz-term`
+takes the same chrome with `CHROME=1`, and `wgpu-grid` takes `DAMAGE=1` / `WORKLOAD=typing`.
+Defaults unchanged.
+
+```sh
+SCREEN=2800x1100x24 RUNS=2 spikes/run.sh hybrid-grid          # chrome needs a bigger Xvfb screen
+SCREEN=2800x1100x24 CHROME=1 NO_BUILD=1 spikes/run.sh blitz-term
+SCREEN=2800x1100x24 HYBRID=parley NO_BUILD=1 spikes/run.sh hybrid-grid
+```
+
+Main-thread CPU ms/frame, 235x49 flood, same chrome, llvmpipe (2026-12-10):
+
+| | total | terminal | style/layout | blitz-paint encode | vello render | present+wait |
+|---|---:|---:|---:|---:|---:|---:|
+| blitz-term (DOM rows) | 11.5-12.2 | 1.3 (html+vdom) | 1.0 | 7.8-8.2 | 2.9-3.1 (incl. present) | |
+| hybrid, parley-run widget (S22 model) | 12.1-12.2 | 1.05 + 0.89 paint | 0.1 | 7.9 | 1.6 | 0.25 |
+| **hybrid, wgpu-grid widget** | **3.8-4.1** | 0.56 | 0.13 | 2.1 (chrome) | 0.83 | 0.29 |
+| hybrid grid, GATE+CACHE (replayed Scene) | 4.7-5.1 | | 0 | 2.7-2.9 replay | 1.0-1.15 | |
+| **hybrid grid, SPIKE_RETAINED** | **0.97-1.00** | 0.38 | 0 | 0 | 0 | 0.4 |
+
+Typing (1 cell/frame): blitz-term 11.05; hybrid grid 4.14; hybrid parley 12.1; hybrid grid
+RETAINED+DAMAGE 0.75-0.88; wgpu-grid 0.67 (full upload) / 0.61 (DAMAGE).
+Binary: grid renderer +58,560 B; dropping the HTML parser (only the DOM terminal needs it) -852,160 B
+in the spike. Reading: the wgpu grid beats the parley-run widget by ~8 ms (3x) even with the full
+window repaint. The rest is the chrome's per-frame vello encode. Caching the scene does not help,
+but a retained frame does. Full write-up: round-2 hybrid report (coordinator).
