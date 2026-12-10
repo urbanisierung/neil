@@ -24,11 +24,11 @@ fn target(st: &UiState, ctx: &ReduceCtx) -> Option<SessionId> {
 }
 
 /// The commands of the session in focus: its own, else the built-ins.
-fn commands(st: &UiState, id: &SessionId) -> Vec<SlashCmd> {
+fn commands<'a>(st: &'a UiState, id: &SessionId) -> std::borrow::Cow<'a, [SlashCmd]> {
     if st.slash_for.as_ref() == Some(id) && !st.slash.is_empty() {
-        st.slash.clone()
+        std::borrow::Cow::Borrowed(&st.slash)
     } else {
-        crate::slash::builtins()
+        std::borrow::Cow::Owned(crate::slash::builtins())
     }
 }
 
@@ -37,14 +37,15 @@ pub(super) fn rows(st: &UiState, ctx: &ReduceCtx) -> Vec<MenuRow> {
     let Some(id) = target(st, ctx) else {
         return vec![];
     };
-    (commands(st, &id).into_iter())
+    (commands(st, &id).iter())
         .map(|c| {
-            let mut text = c.line();
+            let label = c.line();
+            let mut text = label.clone();
             if c.takes_args() {
                 text.push(' ');
             }
             MenuRow {
-                label: c.line(),
+                label,
                 detail: format!("slash command · {}", c.detail()),
                 chord: None,
                 target: Target::Slash(text),
@@ -71,7 +72,7 @@ pub(super) fn insert(st: &mut UiState, text: &str, ctx: &ReduceCtx) {
         None => {
             // The field the object's own key opens: `i` on an ask, else `f` follow up….
             let scope = super::scope(st, ctx);
-            let reply = scope.resolve(&"i".parse().expect("a fixed chord")) == Some(&act::REPLY);
+            let reply = scope.resolve(&crate::KeyChord::plain("i")) == Some(&act::REPLY);
             let what = if reply {
                 FieldUse::Reply
             } else {
@@ -91,11 +92,10 @@ pub(super) fn insert(st: &mut UiState, text: &str, ctx: &ReduceCtx) {
     };
     f.buf.insert_text(text);
     let name = text.trim().trim_start_matches('/');
-    if let Some(d) = commands(st, &id)
-        .iter()
+    let danger = (commands(st, &id).iter())
         .find(|c| c.name == name)
-        .and_then(|c| c.danger)
-    {
+        .and_then(|c| c.danger);
+    if let Some(d) = danger {
         st.toast = Some(Toast::warn(format!("/{name}: {d} Ctrl+Enter sends it.")));
     }
 }

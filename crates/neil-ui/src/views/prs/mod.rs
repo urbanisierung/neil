@@ -1070,7 +1070,8 @@ pub fn title(ui: &UiState) -> String {
     )
 }
 
-/// `checks_failed` → `checks failed`.
+/// `checks_failed` → `checks failed`. Not inlined: one copy for its many callers.
+#[inline(never)]
 fn words(s: &str) -> String {
     s.replace(['_', '-'], " ")
 }
@@ -1238,49 +1239,43 @@ fn read_lines(ui: &UiState, id: &str) -> Vec<DetailLine> {
         ("pass", "passing"),
         ("skipping", "skipped"),
     ];
+    // The rank of a bucket in `BUCKETS`; `BUCKETS.len()` for any other.
     let rank = |b: &str| {
         BUCKETS
             .iter()
             .position(|(k, _)| *k == b)
             .unwrap_or(BUCKETS.len())
     };
-    fn word(b: &str) -> String {
-        BUCKETS
-            .iter()
-            .find(|(k, _)| *k == b)
-            .map_or_else(|| words(b), |(_, w)| (*w).to_string())
-    }
     if d.checks.is_empty() {
         v.push(DetailLine::field("Checks", "none reported"));
     } else {
-        let mut checks: Vec<_> = d.checks.iter().collect();
-        checks.sort_by(|a, b| (rank(&a.bucket), &a.name).cmp(&(rank(&b.bucket), &b.name)));
-        let mut counts: Vec<String> = vec![];
-        for (k, w) in BUCKETS {
-            let n = checks.iter().filter(|c| c.bucket == k).count();
+        let ranked: Vec<(usize, &neil_core::pr_detail::PrCheck)> =
+            d.checks.iter().map(|c| (rank(&c.bucket), c)).collect();
+        let mut n = [0usize; BUCKETS.len() + 1];
+        for (r, _) in &ranked {
+            n[*r] += 1;
+        }
+        let mut head = String::from("Checks");
+        for (i, n) in n.into_iter().enumerate() {
             if n > 0 {
-                counts.push(format!("{n} {w}"));
+                let w = BUCKETS.get(i).map_or("other", |(_, w)| w);
+                head.push_str(&format!(" · {n} {w}"));
             }
         }
-        let other = checks
-            .iter()
-            .filter(|c| rank(&c.bucket) == BUCKETS.len())
-            .count();
-        if other > 0 {
-            counts.push(format!("{other} other"));
+        v.push(DetailLine::new(LineStyle::Meta, head));
+        let shown = crate::search::top_by(&ranked, CHECKS_SHOWN, |a, b| {
+            (a.0, &a.1.name) < (b.0, &b.1.name)
+        });
+        for (r, c) in shown {
+            let word = BUCKETS
+                .get(r)
+                .map_or_else(|| words(&c.bucket), |(_, w)| (*w).to_string());
+            v.push(DetailLine::field(&word, c.name.clone()));
         }
-        v.push(DetailLine::new(
-            LineStyle::Meta,
-            format!("Checks · {}", counts.join(" · ")),
-        ));
-        v.extend(
-            (checks.iter().take(CHECKS_SHOWN))
-                .map(|c| DetailLine::field(&word(&c.bucket), c.name.clone())),
-        );
-        if checks.len() > CHECKS_SHOWN {
+        if d.checks.len() > CHECKS_SHOWN {
             v.push(DetailLine::new(
                 LineStyle::Note,
-                format!("{} more checks", checks.len() - CHECKS_SHOWN),
+                format!("{} more checks", d.checks.len() - CHECKS_SHOWN),
             ));
         }
     }
@@ -1294,12 +1289,11 @@ fn read_lines(ui: &UiState, id: &str) -> Vec<DetailLine> {
             "APPROVED" => 1,
             _ => 2,
         };
-        let mut r: Vec<_> = d.reviewers.iter().collect();
-        r.sort_by_key(|x| first(&x.state));
-        v.extend(
-            r.iter()
-                .map(|x| DetailLine::field(&x.author, words(&x.state.to_lowercase()))),
-        );
+        for pass in 0..3 {
+            for x in d.reviewers.iter().filter(|x| first(&x.state) == pass) {
+                v.push(DetailLine::field(&x.author, words(&x.state.to_lowercase())));
+            }
+        }
     }
     // Files: the count and the total, then the largest changes.
     let (add, del) = (d.files.iter()).fold((0u64, 0u64), |(a, r), f| {
@@ -1309,18 +1303,18 @@ fn read_lines(ui: &UiState, id: &str) -> Vec<DetailLine> {
         LineStyle::Meta,
         format!("Files · {} · +{add} −{del}", d.files.len()),
     ));
-    let mut files: Vec<_> = d.files.iter().collect();
-    files.sort_by_key(|f| std::cmp::Reverse(f.additions.saturating_add(f.deletions)));
-    v.extend((files.iter().take(FILES_SHOWN)).map(|f| {
-        DetailLine::field(
+    let size = |f: &&neil_core::pr_detail::PrFile| f.additions.saturating_add(f.deletions);
+    let files: Vec<&neil_core::pr_detail::PrFile> = d.files.iter().collect();
+    for f in crate::search::top_by(&files, FILES_SHOWN, |a, b| size(a) > size(b)) {
+        v.push(DetailLine::field(
             &format!("+{} −{}", f.additions, f.deletions),
             f.path.clone(),
-        )
-    }));
-    if files.len() > FILES_SHOWN {
+        ));
+    }
+    if d.files.len() > FILES_SHOWN {
         v.push(DetailLine::new(
             LineStyle::Note,
-            format!("{} more files", files.len() - FILES_SHOWN),
+            format!("{} more files", d.files.len() - FILES_SHOWN),
         ));
     }
     v

@@ -43,10 +43,19 @@ fn session(st: &UiState, ctx: &ReduceCtx) -> Option<SessionId> {
 /// A key on the pane: the scroll keys and `/`. Returns whether it was one of them; `/` on
 /// a pane without a terminal here is not.
 pub(super) fn key(st: &mut UiState, action: &StageAction, ctx: &ReduceCtx) -> bool {
-    let scroll = [&act::TERM_BACK, &act::TERM_FORWARD, &act::TERM_LIVE].contains(&action);
-    if !scroll && *action != act::FIND_IN_PANE {
+    // 1 back, 2 forward, 3 live, 0 `/`: each action compared once.
+    let what = if *action == act::TERM_BACK {
+        1
+    } else if *action == act::TERM_FORWARD {
+        2
+    } else if *action == act::TERM_LIVE {
+        3
+    } else if *action == act::FIND_IN_PANE {
+        0
+    } else {
         return false;
-    }
+    };
+    let scroll = what > 0;
     let Some(_) = session(st, ctx) else {
         if scroll {
             st.toast = Some(Toast::warn("This session has no terminal here"));
@@ -56,15 +65,14 @@ pub(super) fn key(st: &mut UiState, action: &StageAction, ctx: &ReduceCtx) -> bo
     if let Some(p) = st.stage_vm.pane_mut() {
         p.term = true;
     }
-    if *action == act::TERM_BACK {
-        st.term_back = (st.term_back + TERM_PAGE as usize).min(MAX_BACK);
-    } else if *action == act::TERM_FORWARD {
-        st.term_back = st.term_back.saturating_sub(TERM_PAGE as usize);
-    } else if *action == act::TERM_LIVE {
-        st.term_back = 0;
-    } else {
-        st.search.max_chars = Some(search::MAX_QUERY);
-        st.stage_vm.layer = Some(Layer::Find);
+    match what {
+        1 => st.term_back = (st.term_back + TERM_PAGE as usize).min(MAX_BACK),
+        2 => st.term_back = st.term_back.saturating_sub(TERM_PAGE as usize),
+        3 => st.term_back = 0,
+        _ => {
+            st.search.max_chars = Some(search::MAX_QUERY);
+            st.stage_vm.layer = Some(Layer::Find);
+        }
     }
     true
 }

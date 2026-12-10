@@ -15,23 +15,11 @@ use crate::{
         age::age_text,
         handoff,
         keys::{Scope, StageAction},
-        line::{FleetKind, STALE_SECS},
+        line::{FleetKind, STALE_SECS, group_digits},
         pane::{self, Chip},
     },
 };
 use neil_core::sync_status::Tone as SourceTone;
-
-fn group_digits(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
 
 /// The mode word of a stage without an item (§2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -204,7 +192,7 @@ pub fn clear_blocks(st: &UiState, vm: &ClearVm, now: i64, width_px: f32) -> Vec<
     let mut out = Vec::with_capacity(3);
     // Moving now: none on "No sessions yet." (row 7), where the checklist is the content.
     if vm.why != ClearWhy::NoSessions {
-        let mut moving: Vec<(&crate::rail::Fact, FleetKind)> = (st.rail.values())
+        let moving: Vec<(&crate::rail::Fact, FleetKind)> = (st.rail.values())
             .filter(|f| !f.archived)
             .filter_map(|f| match f.bucket {
                 Bucket::Moving => Some((f, FleetKind::Moving)),
@@ -212,18 +200,23 @@ pub fn clear_blocks(st: &UiState, vm: &ClearVm, now: i64, width_px: f32) -> Vec<
                 _ => None,
             })
             .collect();
-        moving.sort_by(|a, b| (b.0.last_change, &a.0.title).cmp(&(a.0.last_change, &b.0.title)));
         let more = moving.len().saturating_sub(rows_max);
-        let mut head: Vec<String> = (vm.moving_rows.iter())
-            .map(|(k, n)| format!("{} {}", group_digits(*n), k.word()))
-            .collect();
-        if more > 0 {
-            head.push(format!("+{} more", group_digits(more)));
+        // The newest change first, then by title; the first `rows_max` only.
+        let moving = crate::search::top_by(&moving, rows_max, |a, b| {
+            (b.0.last_change, &a.0.title) < (a.0.last_change, &b.0.title)
+        });
+        let mut head = String::new();
+        for (k, n) in &vm.moving_rows {
+            head.push_str(&format!("{} {} · ", group_digits(*n), k.word()));
         }
+        if more > 0 {
+            head.push_str(&format!("+{} more", group_digits(more)));
+        }
+        let head = head.trim_end_matches(" · ").to_string();
         out.push(ClearBlock {
             kind: ClearBlockKind::Moving,
-            head: head.join(" · "),
-            rows: (moving.iter().take(rows_max))
+            head,
+            rows: (moving.iter())
                 .map(|(f, k)| ClearRow {
                     mark: Some(*k),
                     lead: String::new(),
@@ -310,13 +303,11 @@ pub fn clear_blocks(st: &UiState, vm: &ClearVm, now: i64, width_px: f32) -> Vec<
         head: String::new(),
         rows: next,
         empty: "Nothing scheduled, no source to watch.",
-        chips: {
-            let mut keys = GO_TO.to_vec();
-            if vm.why == ClearWhy::NoSessions {
-                keys.insert(0, "alt+s");
-            }
-            chips_of(&keys)
-        },
+        chips: chips_of(if vm.why == ClearWhy::NoSessions {
+            &["alt+s", "alt+r", "alt+o"]
+        } else {
+            &GO_TO
+        }),
     });
     out.truncate(blocks_for(width_px));
     out

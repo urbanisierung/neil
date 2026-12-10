@@ -7,7 +7,8 @@
 //! the dialogs reuse the palette frame (`.palette`, as the menu does) and the one text
 //! field component.
 use super::widgets::{HelpOverlay, TextField};
-use crate::stage::layers::{DialogVm, GroupNameVm, GroupPickVm, LayerVm, ProfileVm};
+use crate::lineedit::LineEdit;
+use crate::stage::layers::{LayerVm, ProfileRowVm};
 use crate::view::Hint;
 use dioxus::prelude::*;
 
@@ -16,10 +17,33 @@ use dioxus::prelude::*;
 pub fn StageLayer(vm: LayerVm, onaction: EventHandler<crate::Action>) -> Element {
     match vm {
         LayerVm::Help(v) => rsx! { HelpOverlay { v, onaction } },
-        LayerVm::Profile(p) => rsx! { ProfileList { p } },
-        LayerVm::Dialog(d) => rsx! { StageDialog { d } },
-        LayerVm::GroupPick(g) => rsx! { GroupPick { g } },
-        LayerVm::GroupName(g) | LayerVm::Text(g) => rsx! { TextLayer { g } },
+        LayerVm::Profile(p) => list_el("Profile", &p.rows, &p.hints),
+        // The group picker of the Sessions lens (B49): the own groups, then "new group…".
+        LayerVm::GroupPick(g) => list_el(&g.title, &g.rows, &g.hints),
+        LayerVm::Dialog(d) => field_el(
+            d.title,
+            &d.guide,
+            &d.edit,
+            d.placeholder,
+            d.preview.as_deref(),
+            d.ready.as_deref(),
+            d.missing.as_deref().map(|m| (m, "status")),
+            &d.choices,
+            &d.hints,
+        ),
+        // A field of Neil's own text (B49, B53): the title of an own group, a Settings
+        // value, a diary prompt, a note; the refusal under it.
+        LayerVm::GroupName(g) | LayerVm::Text(g) => field_el(
+            &g.title,
+            &[],
+            &g.edit,
+            g.placeholder,
+            None,
+            None,
+            g.error.as_deref().map(|e| (e, "alert")),
+            &[],
+            &g.hints,
+        ),
     }
 }
 
@@ -36,15 +60,15 @@ fn foot(hints: &[Hint]) -> Element {
     }
 }
 
-/// Profile… (`Shift+P`): the rows, the one in force marked, the chosen one lit.
-#[component]
-fn ProfileList(p: ProfileVm) -> Element {
+/// Profile… (`Shift+P`) and the group picker: the rows, the one in force marked, the chosen
+/// one lit.
+fn list_el(title: &str, rows: &[ProfileRowVm], hints: &[Hint]) -> Element {
     rsx! {
         div { class: "overlay overlay-top",
-            div { class: "palette layer-panel", role: "dialog", aria_label: "Profile",
-                div { class: "modal-title layer-title", "Profile" }
+            div { class: "palette layer-panel", role: "dialog", aria_label: "{title}",
+                div { class: "modal-title layer-title", "{title}" }
                 div { class: "palette-list", role: "listbox",
-                    for (i, r) in p.rows.iter().enumerate() {
+                    for (i, r) in rows.iter().enumerate() {
                         div {
                             key: "{i}",
                             class: if r.chosen { "pal on" } else { "pal" },
@@ -52,96 +76,59 @@ fn ProfileList(p: ProfileVm) -> Element {
                             aria_selected: r.chosen,
                             span { class: "pal-label", "{r.label}" }
                             if r.current { span { class: "tag", "now" } }
-                            span { class: "pal-detail", "{r.items}" }
+                            if !r.items.is_empty() { span { class: "pal-detail", "{r.items}" } }
                         }
                     }
                 }
-                {foot(&p.hints)}
+                {foot(hints)}
             }
         }
     }
 }
 
-/// The group picker of the Sessions lens (B49): the own groups, then "new group…".
-#[component]
-fn GroupPick(g: GroupPickVm) -> Element {
-    let title = g.title.clone();
-    rsx! {
-        div { class: "overlay overlay-top",
-            div { class: "palette layer-panel", role: "dialog", aria_label: "{title}",
-                div { class: "modal-title layer-title", "{title}" }
-                div { class: "palette-list", role: "listbox",
-                    for (i, r) in g.rows.iter().enumerate() {
-                        div {
-                            key: "{i}",
-                            class: if r.chosen { "pal on" } else { "pal" },
-                            role: "option",
-                            aria_selected: r.chosen,
-                            span { class: "pal-label", "{r.label}" }
-                            if r.current { span { class: "tag", "now" } }
-                        }
-                    }
-                }
-                {foot(&g.hints)}
-            }
-        }
-    }
-}
-
-/// A field of Neil's own text (B49, B53): the title of an own group, a Settings value, a
-/// diary prompt, a note.
-#[component]
-fn TextLayer(g: GroupNameVm) -> Element {
-    let title = g.title.clone();
-    rsx! {
-        div { class: "overlay overlay-top",
-            div { class: "palette layer-panel", role: "dialog", aria_label: "{title}",
-                div { class: "modal-title layer-title", "{title}" }
-                div { class: "palette-input",
-                    TextField { edit: g.edit.clone(), placeholder: g.placeholder.to_string(), cols: 56 }
-                }
-                if let Some(e) = g.error.as_ref() {
-                    div { class: "layer-missing", role: "alert", "{e}" }
-                }
-                {foot(&g.hints)}
-            }
-        }
-    }
-}
-
-/// A dialog (§9.7): title, how to fill it, the field, what `Ctrl+Enter` would do, the
+/// A dialog (§9.7) and a field of Neil's own text: title, how to fill it, the field, what
+/// `Ctrl+Enter` would do or what is missing (`note`: the words and their role), the
 /// choices the draft narrows.
-#[component]
-fn StageDialog(d: DialogVm) -> Element {
-    let title = d.title;
+#[allow(clippy::too_many_arguments)]
+fn field_el(
+    title: &str,
+    guide: &[String],
+    edit: &LineEdit,
+    placeholder: &str,
+    preview: Option<&str>,
+    ready: Option<&str>,
+    note: Option<(&str, &'static str)>,
+    choices: &[String],
+    hints: &[Hint],
+) -> Element {
     rsx! {
         div { class: "overlay overlay-top",
             div { class: "palette layer-panel", role: "dialog", aria_label: "{title}",
                 div { class: "modal-title layer-title", "{title}" }
-                for (i, g) in d.guide.iter().enumerate() {
+                for (i, g) in guide.iter().enumerate() {
                     div { class: "layer-guide", key: "{i}", "{g}" }
                 }
                 div { class: "palette-input",
-                    TextField { edit: d.edit.clone(), placeholder: d.placeholder.to_string(), cols: 56 }
+                    TextField { edit: edit.clone(), placeholder: placeholder.to_string(), cols: 56 }
                 }
-                if let Some(p) = d.preview.as_ref() {
+                if let Some(p) = preview {
                     pre { class: "layer-guide", role: "region", aria_label: "preview", "{p}" }
                 }
-                if let Some(r) = d.ready.as_ref() {
+                if let Some(r) = ready {
                     div { class: "layer-ready", role: "status", "Ctrl+Enter {r}" }
-                } else if let Some(m) = d.missing.as_ref() {
-                    div { class: "layer-missing", role: "status", "{m}" }
+                } else if let Some((m, role)) = note {
+                    div { class: "layer-missing", role, "{m}" }
                 }
-                if !d.choices.is_empty() {
+                if !choices.is_empty() {
                     div { class: "palette-list",
-                        for (i, c) in d.choices.iter().enumerate() {
+                        for (i, c) in choices.iter().enumerate() {
                             div { key: "{i}", class: "pal",
                                 span { class: "pal-label", "{c}" }
                             }
                         }
                     }
                 }
-                {foot(&d.hints)}
+                {foot(hints)}
             }
         }
     }
@@ -150,7 +137,10 @@ fn StageDialog(d: DialogVm) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stage::{Dialog, layers::ProfileRowVm};
+    use crate::stage::{
+        Dialog,
+        layers::{DialogVm, GroupNameVm, GroupPickVm, ProfileVm},
+    };
     use dioxus_native::{DioxusDocument, DocumentConfig};
 
     thread_local! {
@@ -224,6 +214,7 @@ mod tests {
         use crate::stage::layers::GroupRowVm;
         let row = |label: &str, current, chosen| GroupRowVm {
             label: label.into(),
+            items: String::new(),
             current,
             chosen,
         };

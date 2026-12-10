@@ -35,6 +35,29 @@ pub fn line_count(text: &str) -> usize {
     text.trim_end().lines().count()
 }
 
+/// The first `k` of `items` in the order `less` gives, stable (equal items keep their
+/// order): a bounded insertion, `O(n·k)`. For the few rows a block or a detail shows (a
+/// PR's checks, the moving sessions of the clear frame); far less code than a
+/// `sort_by` instantiation per comparator (the release size budget).
+pub fn top_by<T: Copy>(items: &[T], k: usize, less: impl Fn(&T, &T) -> bool) -> Vec<T> {
+    let at = top_at(items.len(), k, &|a, b| less(&items[a], &items[b]));
+    at.into_iter().map(|i| items[i]).collect()
+}
+
+/// [`top_by`] on indices, one copy for every item type.
+#[inline(never)]
+fn top_at(n: usize, k: usize, less: &dyn Fn(usize, usize) -> bool) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for x in 0..n {
+        let at = out.iter().position(|&y| less(x, y)).unwrap_or(out.len());
+        if at < k {
+            out.insert(at, x);
+            out.truncate(k);
+        }
+    }
+    out
+}
+
 /// The view to show the match at `back` offset `m` (`Orchestrator::vt_search`: the view at
 /// `m` shows it on its top row): scrolled `rows - 1 - rows / 3` lines further back, so the
 /// match sits a third of the grid above its bottom row. The terminal is drawn pinned to its
@@ -74,14 +97,12 @@ fn low(c: char) -> char {
 /// Where `q` is in `t` (non-overlapping, from the left), as one flag per char of `t`.
 fn found(t: &[char], q: &[char]) -> Vec<bool> {
     let mut on = vec![false; t.len()];
-    if q.is_empty() {
-        return on;
-    }
+    let n = q.len();
     let mut i = 0;
-    while i + q.len() <= t.len() {
-        if t[i..i + q.len()].iter().zip(q).all(|(a, b)| low(*a) == *b) {
-            on[i..i + q.len()].fill(true);
-            i += q.len();
+    while n > 0 && i + n <= t.len() {
+        if t[i..i + n].iter().zip(q).all(|(a, b)| low(*a) == *b) {
+            on[i..i + n].fill(true);
+            i += n;
         } else {
             i += 1;
         }
@@ -97,34 +118,35 @@ fn found(t: &[char], q: &[char]) -> Vec<bool> {
 /// when `hit` is a `0`. Rows below the grid are the caller's to drop.
 pub fn marks(query: &str, matches: &[usize], hit: usize, back: usize, screen: &str) -> Marks {
     let q = needle(query);
+    let mut m = Marks::default();
     if q.is_empty() || matches.is_empty() {
-        return Marks::default();
+        return m;
     }
-    let on_screen: Vec<usize> = if matches.contains(&0) {
-        screen
-            .lines()
-            .enumerate()
-            .filter(|(_, l)| found(&l.chars().collect::<Vec<_>>(), &q).contains(&true))
-            .map(|(j, _)| back + j)
-            .collect()
-    } else {
-        vec![]
-    };
-    let row = |m: usize| (m > 0 && m <= back).then(|| back - m);
-    let mut rows: Vec<usize> = matches.iter().filter_map(|m| row(*m)).collect();
-    rows.extend(&on_screen);
-    let current = match matches.get(hit.min(matches.len() - 1)) {
-        Some(0) => on_screen.last().copied(),
-        Some(m) => row(*m),
-        None => None,
-    };
+    let cur = matches[hit.min(matches.len() - 1)];
+    let mut rows: Vec<usize> = vec![];
+    for &x in matches {
+        if x > 0 && x <= back {
+            rows.push(back - x);
+        }
+    }
+    if cur > 0 && cur <= back {
+        m.current = Some(back - cur);
+    }
+    if matches.contains(&0) {
+        for (j, l) in screen.lines().enumerate() {
+            if found(&l.chars().collect::<Vec<_>>(), &q).contains(&true) {
+                rows.push(back + j);
+                if cur == 0 {
+                    m.current = Some(back + j);
+                }
+            }
+        }
+    }
     rows.sort_unstable();
     rows.dedup();
-    rows.retain(|r| Some(*r) != current);
-    Marks {
-        current,
-        others: rows,
-    }
+    rows.retain(|r| Some(*r) != m.current);
+    m.others = rows;
+    m
 }
 
 /// A search to mark on the terminal the window draws: the query, its matches (`back`
@@ -190,74 +212,55 @@ pub fn mark_html(html: &str, query: &str, marks: &Marks) -> String {
     out
 }
 
-/// A piece of a row's HTML: a tag, or one char of text (decoded) with its source.
-enum Bit<'a> {
-    Tag(&'a str),
-    Ch(char, &'a str),
-}
-
-fn bits(s: &str) -> Vec<Bit<'_>> {
-    let mut out = vec![];
-    let mut i = 0;
-    while let Some(c) = s[i..].chars().next() {
-        let rest = &s[i..];
-        let (bit, n) = if c == '<' {
-            let n = rest.find('>').map_or(rest.len(), |e| e + 1);
-            (Bit::Tag(&rest[..n]), n)
-        } else {
-            let ent = [
-                ("&lt;", '<'),
-                ("&gt;", '>'),
-                ("&amp;", '&'),
-                ("&quot;", '"'),
-            ]
-            .into_iter()
-            .find(|(e, _)| rest.starts_with(e));
-            match ent {
-                Some((e, d)) => (Bit::Ch(d, &rest[..e.len()]), e.len()),
-                None => (Bit::Ch(c, &rest[..c.len_utf8()]), c.len_utf8()),
-            }
-        };
-        out.push(bit);
-        i += n;
+/// The next piece of a row's HTML: its length, and the char of text it decodes to (`None`
+/// for a tag).
+fn bit(rest: &str) -> (usize, Option<char>) {
+    let Some(c) = rest.chars().next() else {
+        return (0, None);
+    };
+    if c == '<' {
+        return (rest.find('>').map_or(rest.len(), |e| e + 1), None);
     }
-    out
+    for (e, d) in [
+        ("&lt;", '<'),
+        ("&gt;", '>'),
+        ("&amp;", '&'),
+        ("&quot;", '"'),
+    ] {
+        if rest.starts_with(e) {
+            return (e.len(), Some(d));
+        }
+    }
+    (c.len_utf8(), Some(c))
 }
 
 /// A row's inner HTML with the text that matches `q` wrapped in `vt-q` spans, closed
 /// before every tag and opened again after it, so the markup stays nested.
 fn highlight(row: &str, q: &[char], out: &mut String) {
-    let bits = bits(row);
-    let text: Vec<char> = bits
-        .iter()
-        .filter_map(|b| match b {
-            Bit::Ch(c, _) => Some(*c),
-            Bit::Tag(_) => None,
-        })
-        .collect();
+    let mut text = vec![];
+    let mut i = 0;
+    while i < row.len() {
+        let (n, c) = bit(&row[i..]);
+        text.extend(c);
+        i += n;
+    }
     let on = found(&text, q);
-    let (mut open, mut i) = (false, 0);
-    for b in bits {
-        match b {
-            Bit::Tag(t) => {
-                if open {
-                    out.push_str("</span>");
-                    open = false;
-                }
-                out.push_str(t);
-            }
-            Bit::Ch(_, src) => {
-                if on[i] && !open {
-                    out.push_str("<span class=\"vt-q\">");
-                    open = true;
-                } else if !on[i] && open {
-                    out.push_str("</span>");
-                    open = false;
-                }
-                out.push_str(src);
-                i += 1;
-            }
+    let (mut open, mut i, mut t) = (false, 0, 0);
+    while i < row.len() {
+        let (n, c) = bit(&row[i..]);
+        // A tag closes the span; text opens or closes it where the match starts or ends.
+        let want = c.is_some() && on[t];
+        if want != open {
+            out.push_str(if want {
+                "<span class=\"vt-q\">"
+            } else {
+                "</span>"
+            });
+            open = want;
         }
+        out.push_str(&row[i..i + n]);
+        t += usize::from(c.is_some());
+        i += n;
     }
     if open {
         out.push_str("</span>");

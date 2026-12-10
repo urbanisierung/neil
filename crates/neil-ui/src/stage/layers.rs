@@ -47,14 +47,9 @@ pub struct GroupPickVm {
     pub hints: Vec<Hint>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GroupRowVm {
-    pub label: String,
-    /// Every session that moves is in this group already.
-    pub current: bool,
-    /// Chosen with `Up` / `Down`: `Enter` acts on it.
-    pub chosen: bool,
-}
+/// A row of the group picker: the label, whether every session that moves is in this
+/// group already (`current`), whether it is chosen; no detail (`items` empty).
+pub type GroupRowVm = ProfileRowVm;
 
 /// A modal field of Neil's own text (B49, B53): the title of an own group, a value of the
 /// Settings form, a diary prompt, a note.
@@ -258,6 +253,7 @@ pub fn group_pick(st: &UiState) -> GroupPickVm {
     let rows = (own_groups::rows(st).into_iter().enumerate())
         .map(|(i, r)| GroupRowVm {
             label: r.label,
+            items: String::new(),
             current: r.current,
             chosen: st.stage_vm.dot_row == Some(i),
         })

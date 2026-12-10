@@ -78,9 +78,16 @@ pub fn StageClear(
             }
             if let Some(n) = notice { {notice_el(n, onchip)} }
             div { class: "stage-acts", role: "toolbar", aria_label: "actions",
-                for c in vm.start.iter() { {chip_el(c, onchip)} }
+                {chips_el(&vm.start, onchip)}
             }
         }
+    }
+}
+
+/// Chips as a fragment, one loop for the start chips and the keys of every block.
+fn chips_el(chips: &[crate::stage::pane::Chip], onchip: EventHandler<KeyChord>) -> Element {
+    rsx! {
+        for c in chips.iter() { {chip_el(c, onchip)} }
     }
 }
 
@@ -107,9 +114,7 @@ fn block_el(b: &ClearBlock, onchip: EventHandler<KeyChord>) -> Element {
                 }
             }
             if !b.chips.is_empty() {
-                div { class: "clear-keys",
-                    for c in b.chips.iter() { {chip_el(c, onchip)} }
-                }
+                div { class: "clear-keys", {chips_el(&b.chips, onchip)} }
             }
         }
     }

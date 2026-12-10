@@ -28,7 +28,7 @@
 //! - **Every other key is used up** while the picker or the field is open (`Ctrl+Shift+P`
 //!   excepted, as in every layer): nothing behind them acts.
 use super::{Layer, Press, keys::StageAction, keys::act, lens};
-use crate::{Cmd, Toast, UiState, lineedit::LineEdit, model::GroupTarget};
+use crate::{Cmd, UiState, groups::warn, lineedit::LineEdit, model::GroupTarget};
 use neil_core::SessionId;
 use neil_orchestrator::GroupEdit;
 
@@ -80,6 +80,11 @@ fn group_of(st: &UiState, id: &SessionId) -> Option<i64> {
     crate::groups::place(st, id).map(|(g, _)| g)
 }
 
+/// Every session of `ids` (one at least) is in the own group `g` already.
+fn all_in(st: &UiState, ids: &[SessionId], g: i64) -> bool {
+    !ids.is_empty() && ids.iter().all(|id| group_of(st, id) == Some(g))
+}
+
 /// The rows of the open picker; empty when none is open.
 pub fn rows(st: &UiState) -> Vec<PickRow> {
     let Some(Draft::Pick(ids)) = &st.stage_vm.group else {
@@ -89,7 +94,7 @@ pub fn rows(st: &UiState) -> Vec<PickRow> {
         .map(|(g, title)| PickRow {
             label: title.to_string(),
             group: Some(g),
-            current: !ids.is_empty() && ids.iter().all(|id| group_of(st, id) == Some(g)),
+            current: all_in(st, ids, g),
         })
         .collect();
     out.push(PickRow {
@@ -98,11 +103,6 @@ pub fn rows(st: &UiState) -> Vec<PickRow> {
         current: false,
     });
     out
-}
-
-fn warn(st: &mut UiState, m: &str) -> Vec<Cmd> {
-    st.toast = Some(Toast::warn(m));
-    vec![]
 }
 
 fn open_name(st: &mut UiState, target: GroupTarget, text: &str) {
@@ -130,11 +130,12 @@ pub(super) fn key(
     let is = |a: &StageAction| action == a;
     let first = row.first().cloned();
     let ids = if marks.is_empty() { row } else { marks };
-    if is(&act::GROUP_MOVE_TO) || is(&act::GROUP_NEW) {
+    let new = is(&act::GROUP_NEW);
+    if new || is(&act::GROUP_MOVE_TO) {
         if ids.is_empty() {
             return warn(st, "No session selected");
         }
-        if is(&act::GROUP_NEW) {
+        if new {
             open_name(st, GroupTarget::New(ids), "");
         } else {
             st.stage_vm.group = Some(Draft::Pick(ids));
@@ -147,19 +148,17 @@ pub(super) fn key(
     let Some(gid) = first.and_then(|id| group_of(st, &id)) else {
         return warn(st, "Not in an own group: shift+g puts it in one");
     };
-    if is(&act::GROUP_RENAME) {
-        let title = (own(st).into_iter())
-            .find(|(g, _)| *g == gid)
-            .map(|(_, t)| t.to_string())
-            .unwrap_or_default();
-        open_name(st, GroupTarget::Rename(gid), &title);
-        return vec![];
-    }
-    // `Alt+J` down, `Alt+K` up: one place among the own groups, never out of bounds.
+    // `F2` rename; `Alt+J` down, `Alt+K` up: one place among the own groups, never out of
+    // bounds.
     let groups = own(st);
     let Some(at) = groups.iter().position(|(g, _)| *g == gid) else {
         return vec![];
     };
+    if is(&act::GROUP_RENAME) {
+        let title = groups[at].1.to_string();
+        open_name(st, GroupTarget::Rename(gid), &title);
+        return vec![];
+    }
     let to = if is(&act::GROUP_DOWN) {
         at + 1
     } else if let Some(to) = at.checked_sub(1) {
@@ -191,7 +190,8 @@ pub(super) fn layer_key(
     }
     match layer {
         Layer::GroupPick if is(&act::DOT_UP) || is(&act::DOT_DOWN) => {
-            let n = rows(st).len();
+            // The own groups, then "new group…" ([`rows`]).
+            let n = own(st).len() + 1;
             let vm = &mut st.stage_vm;
             let at = match (vm.dot_row, is(&act::DOT_UP)) {
                 (None, true) => n - 1,
@@ -221,11 +221,17 @@ pub(super) fn layer_key(
 
 /// `Enter` in the picker: only on a chosen row, only directly after `Up` or `Down`.
 fn pick(st: &mut UiState, armed: bool) -> Vec<Cmd> {
-    let row = (st.stage_vm.dot_row).and_then(|i| rows(st).into_iter().nth(i));
-    let (true, Some(row), Some(Draft::Pick(ids))) = (armed, row, st.stage_vm.group.clone()) else {
+    let (true, Some(i), Some(Draft::Pick(ids))) =
+        (armed, st.stage_vm.dot_row, st.stage_vm.group.clone())
+    else {
         return vec![];
     };
-    match row.group {
+    // Row `i` of [`rows`]: an own group, or "new group…" after the last.
+    let groups = own(st);
+    if i > groups.len() {
+        return vec![];
+    }
+    match groups.get(i).map(|(g, _)| *g) {
         None => {
             st.stage_vm.dot_row = None;
             st.stage_vm.dot_armed = false;
@@ -233,9 +239,10 @@ fn pick(st: &mut UiState, armed: bool) -> Vec<Cmd> {
             vec![]
         }
         Some(g) => {
+            let current = all_in(st, &ids, g);
             close(st);
             lens::clear_marks(st);
-            if row.current {
+            if current {
                 return vec![];
             }
             vec![Cmd::Group(GroupEdit::Assign {

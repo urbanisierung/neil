@@ -19,7 +19,7 @@ pub enum Dest {
     NoGroup,
 }
 
-fn warn(st: &mut UiState, m: &str) -> Vec<Cmd> {
+pub(crate) fn warn(st: &mut UiState, m: &str) -> Vec<Cmd> {
     st.toast = Some(Toast::warn(m));
     vec![]
 }
