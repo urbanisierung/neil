@@ -4550,6 +4550,7 @@ dependencies = [
  "neil-ui",
  "ratatui",
  "tokio",
+ "toml",
 ]
 
 [[package]]
