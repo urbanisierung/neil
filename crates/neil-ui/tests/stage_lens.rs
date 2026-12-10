@@ -7064,6 +7064,9 @@ struct Seen {
     layer: String,
     toast: bool,
     toggles: (bool, bool, bool),
+    zoom: u16,
+    hub: neil_ui::views::Hub,
+    panes: (usize, usize),
 }
 
 impl H {
@@ -7077,6 +7080,9 @@ impl H {
             layer: format!("{:?}", st.stage_vm.layer),
             toast: st.toast.is_some(),
             toggles: (st.light_theme, st.notify_muted, st.stage.here_only),
+            zoom: st.zoom.percent(),
+            hub: st.hub.clone(),
+            panes: (st.stage_vm.panes.len(), st.stage_vm.focus),
         }
     }
 
@@ -7218,7 +7224,11 @@ fn every_action_offered_by_name_in_a_lens_does_something() {
             let Some(row) = first.filter(|r| r.label == label) else {
                 continue; // another row with the same words comes first; it is tested itself
             };
-            let before = h.seen();
+            // The menu closes by itself: that is no act. A layer that opens is.
+            let before = Seen {
+                layer: format!("{:?}", None::<Layer>),
+                ..h.seen()
+            };
             let cmds = h.press("enter");
             if !h.did(&before, &cmds) {
                 silent.push(format!("{lens:?}: {}", row.label));
@@ -7226,4 +7236,189 @@ fn every_action_offered_by_name_in_a_lens_does_something() {
         }
     }
     assert!(silent.is_empty(), "silent acts: {silent:#?}");
+}
+
+/// Selects the first row of `lens` that is one session; the session.
+fn select_session(h: &mut H, lens: LensId) -> SessionId {
+    for _ in 0..200 {
+        if let Some(RowId::Object(ObjectRef::Session(id))) = h.selected(lens) {
+            return id;
+        }
+        h.press("down");
+    }
+    panic!("{lens:?} has no session row to select");
+}
+
+fn set_view(h: &mut H, id: &SessionId, f: impl FnOnce(&mut neil_board::SessionView)) {
+    let i = h.index[id];
+    f(&mut h.fx.views[i]);
+}
+
+/// The acts of a cloud session that have no key (`work on it here…`, `work on this PR
+/// here…`, `new local session alongside…`) run from the selected row of a lens as they do
+/// from its pane: the by-name row opens the Shift-confirm, drawn in the lens; `Ctrl+Enter`
+/// commits; any other key closes it. (The bug: in a lens the row did nothing at all.)
+#[test]
+fn the_acts_of_a_cloud_session_confirm_and_commit_from_the_row_of_a_lens() {
+    use neil_orchestrator::CloudFollow;
+    for lens in [LensId::Sessions, LensId::Queue] {
+        let mut h = H::new(fixture_f());
+        cloud_ready(&mut h);
+        h.open_lens(lens);
+        let id = select_session(&mut h, lens);
+        set_view(&mut h, &id, |v| {
+            v.prs = vec![PrView {
+                repo: "acme/api".into(),
+                number: 7,
+                light: Light::Blue,
+                stage: "open".into(),
+            }];
+        });
+        let cases: [(&str, Confirm, Cmd); 3] = [
+            (
+                "new local session alongside…",
+                Confirm::Alongside,
+                Cmd::Alongside(id.clone(), "claude/fix-login".into()),
+            ),
+            (
+                "work on it here…",
+                Confirm::Teleport,
+                Cmd::FollowCloud(id.clone(), CloudFollow::Teleport),
+            ),
+            (
+                "work on this PR here…",
+                Confirm::FromPr,
+                Cmd::FollowCloud(id.clone(), CloudFollow::FromPr(7)),
+            ),
+        ];
+        for (label, confirm, cmd) in cases {
+            let at = format!("{lens:?}: {label}");
+            let out = h.by_name(label);
+            assert!(out.is_empty(), "{at}: the name only asks: {out:?}");
+            assert_eq!(
+                h.object(),
+                Some(ObjectRef::Lens(lens)),
+                "{at}: still the lens"
+            );
+            let p = h.st().stage_vm.pane().unwrap();
+            assert_eq!(p.input.confirm.as_ref(), Some(&confirm), "{at}");
+            // The lens draws the confirm, with the words of the pane's.
+            let drawn = h
+                .vm(lens, false)
+                .confirm
+                .unwrap_or_else(|| panic!("{at}: drawn"));
+            assert_eq!(Some(drawn.text), h.read(stage::confirm_text), "{at}");
+            // Another key closes it and commits nothing.
+            assert!(h.press("x").is_empty(), "{at}");
+            assert!(
+                h.st().stage_vm.pane().unwrap().input.confirm.is_none(),
+                "{at}"
+            );
+            h.by_name(label);
+            assert_eq!(
+                format!("{:?}", h.press("ctrl+enter")),
+                format!("{:?}", vec![cmd]),
+                "{at}"
+            );
+            assert!(
+                h.st().stage_vm.pane().unwrap().input.confirm.is_none(),
+                "{at}"
+            );
+        }
+    }
+}
+
+/// A refusal of those acts shows its reason in the lens, as in the pane: no confirm, no
+/// command, a toast. The guard is the stage's own (`commit::refusal`), one function.
+#[test]
+fn a_refused_act_of_a_cloud_session_says_why_in_a_lens() {
+    // (label, what makes the guard refuse)
+    type Spoil = fn(&mut neil_board::SessionView);
+    let cases: [(&str, &str, Spoil); 6] = [
+        ("new local session alongside…", "no branch", |v| {
+            v.branch = None
+        }),
+        ("new local session alongside…", "no checkout", |v| {
+            v.work_dir = None
+        }),
+        ("new local session alongside…", "archived", |v| {
+            v.archived = true
+        }),
+        ("work on it here…", "running", |v| {
+            v.facts.status = "running".into()
+        }),
+        ("work on it here…", "no checkout", |v| v.work_dir = None),
+        ("work on this PR here…", "no PR", |v| v.prs.clear()),
+    ];
+    for lens in [LensId::Sessions, LensId::Queue] {
+        for (label, why, spoil) in cases {
+            let mut h = H::new(fixture_f());
+            cloud_ready(&mut h);
+            h.open_lens(lens);
+            let id = select_session(&mut h, lens);
+            set_view(&mut h, &id, spoil);
+            let at = format!("{lens:?}: {label}, {why}");
+            h.fx.state.toast = None;
+            let out = h.by_name(label);
+            assert!(out.is_empty(), "{at}: {out:?}");
+            assert!(
+                h.st().stage_vm.pane().unwrap().input.confirm.is_none(),
+                "{at}"
+            );
+            assert!(h.st().toast.is_some(), "{at}: a refusal says why");
+        }
+    }
+}
+
+/// An act of one session with no one session selected (a title row, a group head) says so.
+#[test]
+fn an_act_of_a_session_with_no_session_selected_says_so() {
+    for lens in [LensId::PullRequests, LensId::Workflows, LensId::Feed] {
+        let mut h = H::new(fixture_f());
+        cloud_ready(&mut h);
+        h.open_lens(lens);
+        for label in [
+            "new local session alongside…",
+            "work on it here…",
+            "work on this PR here…",
+        ] {
+            h.fx.state.toast = None;
+            let out = h.by_name(label);
+            assert!(out.is_empty(), "{lens:?}: {label}: {out:?}");
+            assert!(h.st().toast.is_some(), "{lens:?}: {label}");
+            assert!(h.st().stage_vm.pane().unwrap().input.confirm.is_none());
+        }
+    }
+}
+
+/// The `.` list of marked rows: every row it offers ends in a command or a toast.
+#[test]
+fn every_row_of_the_dot_list_of_marked_rows_does_something() {
+    for lens in [LensId::Sessions, LensId::Queue] {
+        let mut h = H::new(fixture_f());
+        h.open_lens(lens);
+        select_session(&mut h, lens);
+        h.press("space");
+        h.press(".");
+        let n = h.read(stage::dot_rows).len();
+        assert!(n > 0, "{lens:?}: marked rows have acts");
+        for i in 0..n {
+            let mut h = H::new(fixture_f());
+            h.open_lens(lens);
+            select_session(&mut h, lens);
+            h.press("space");
+            h.press(".");
+            h.press(&"down ".repeat(i + 1));
+            let before = h.seen();
+            let before = Seen {
+                layer: format!("{:?}", None::<Layer>),
+                ..before
+            };
+            let out = h.press("enter");
+            assert!(
+                h.did(&before, &out),
+                "{lens:?}: row {i} of the `.` list did nothing"
+            );
+        }
+    }
 }

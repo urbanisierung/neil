@@ -260,10 +260,19 @@ pub(super) fn by_name(st: &UiState) -> Vec<(&'static str, Action)> {
 
 /// A row of [`by_name`], chosen in the menu: the view's act on the lens in focus.
 pub(super) fn run_by_name(st: &mut UiState, a: &Action, ctx: &ReduceCtx) -> Vec<Cmd> {
-    match view_in_focus(st) {
-        Some(v) => run(st, v, a, ctx),
-        None => vec![],
+    let Some(v) = view_in_focus(st) else {
+        return vec![];
+    };
+    // The view's reducer is the classic one: with no row or no data it does nothing, and a
+    // row of the menu must not end in nothing.
+    let (hub, mode) = (st.hub.clone(), format!("{:?}", st.mode));
+    let out = run(st, v, a, ctx);
+    if out.is_empty() && st.hub == hub && format!("{:?}", st.mode) == mode {
+        st.toast = Some(crate::Toast::warn(
+            "Nothing to do here: no row or data for it",
+        ));
     }
+    out
 }
 
 /// Rows a `PgUp` or `PgDn` moves.

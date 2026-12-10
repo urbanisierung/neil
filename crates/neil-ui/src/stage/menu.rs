@@ -574,6 +574,11 @@ fn run(
     if is(&act::SEND_F1) {
         return super::send_f1(st);
     }
+    if let Some(why) = cannot_why(st, a) {
+        // Offered by name whatever the pane shows: when it cannot act, it says why.
+        st.toast = Some(crate::Toast::warn(why));
+        return vec![];
+    }
     if super::coming(st, a) {
         // Phase 0 seam: the notice only.
     } else if let Some(d) = dialog_of(a) {
@@ -581,11 +586,11 @@ fn run(
     } else if a.is_outside() && super::commit::confirm_of(a).is_some() {
         // An outside act by name with no chord (`work on it here…`): its confirm only, on
         // the session in the pane or the selected row of the lens; its guards say why not.
-        match st.stage_vm.pane().and_then(|p| match &p.object { ObjectRef::Session(i) => Some(i.clone()), _ => None }) {
+        match super::commit::object_session(st) {
             Some(id) => {
                 super::commit::ask(st, a, &id, ctx);
             }
-            None => {}
+            None => st.toast = Some(crate::Toast::warn(super::commit::NO_SESSION)),
         }
     } else if a.is_outside() {
         // Never by `Enter` in the find field.
@@ -620,6 +625,16 @@ fn run(
     } else if let Some(cmd) = screen_cmd(st, a) {
         // B42: a screen of the app (setup, integrations, charts…): the app opens it.
         return vec![cmd];
+    } else if let Some(z) = [
+        (&act::ZOOM_IN, Action::ZoomIn),
+        (&act::ZOOM_OUT, Action::ZoomOut),
+        (&act::ZOOM_RESET, Action::ZoomReset),
+    ]
+    .into_iter()
+    .find_map(|(l, z)| (l == a).then_some(z))
+    {
+        // The window turns the chord into the zoom; by name the same step is done here.
+        return crate::reduce(st, z, ctx);
     } else if is(&act::ANSWER_HERE_ONLY) {
         // The `here` filter of the queue (§3): the app reads the board and ranks again.
         st.stage.here_only = !st.stage.here_only;
@@ -638,6 +653,37 @@ fn run(
         return super::act_on(st, scope, a, &press, ctx);
     }
     vec![]
+}
+
+/// Why a command that is listed by name cannot act on the stage as it is now; `None` when
+/// it can (or when its own path says why). Pane, facts column, filters and the lens in
+/// focus: each does nothing in these states, and a row must not end in nothing.
+fn cannot_why(st: &UiState, a: &StageAction) -> Option<&'static str> {
+    let vm = &st.stage_vm;
+    let p = vm.pane()?;
+    let is = |x: &StageAction| a == x;
+    if (is(&act::CLOSE_PANE) || is(&act::NEXT_PANE) || is(&act::PREV_PANE)) && vm.panes.len() < 2 {
+        Some("There is only one pane")
+    } else if is(&act::SPLIT_RIGHT) {
+        let queue = ObjectRef::Lens(super::LensId::Queue);
+        let full = match vm.panes.iter().position(|p| p.object == queue) {
+            Some(i) => i == vm.focus,
+            None => vm.panes.len() >= super::panes::max(st),
+        };
+        full.then_some("No room for another pane here")
+    } else if is(&act::FACTS_COLUMN) && matches!(p.object, ObjectRef::Lens(_)) {
+        Some("The facts column is of a session: open one first")
+    } else if is(&act::FILTERS_OFF) {
+        let on = st.stage.profile.is_some()
+            || st.stage.here_only
+            || vm.lenses.iter().any(|(_, s)| !s.filter.is_empty());
+        (!on).then_some("No filter is on")
+    } else if super::LensId::of_action(a).is_some_and(|l| super::lens::lens_in_focus(st) == Some(l))
+    {
+        Some("You are already here")
+    } else {
+        None
+    }
 }
 
 /// The session of the pane in focus, if it is one.
