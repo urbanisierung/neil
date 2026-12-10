@@ -58,7 +58,10 @@ pub enum Msg {
 
 pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     match m {
-        Msg::Open(k) => app.dialogs.open = Some(k),
+        Msg::Open(k) => {
+            app.dialogs.open = Some(k);
+            on_open(app, k, fx);
+        }
         Msg::Close => app.dialogs.open = None,
         Msg::Attach(m) => attach::update(app, m, fx),
         Msg::CloudGuide(m) => cloud_guide::update(app, m, fx),
@@ -69,6 +72,28 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Slack(m) => slack::update(app, m, fx),
         Msg::Updates(m) => updates::update(app, m, fx),
     }
+}
+
+/// What a dialog does when it opens (loads, hooks): one arm per dialog that needs it.
+fn on_open(app: &mut App, k: Kind, fx: &mut Fx) {
+    match k {
+        Kind::Attach => attach::open(app, fx),
+        Kind::CloudGuide => cloud_guide::open(app, fx),
+        Kind::Feedback => feedback::open(app, fx),
+        Kind::Organize => organize::open(app, fx),
+        Kind::Slack => slack::open(app, fx),
+        _ => {}
+    }
+}
+
+/// A bracketed paste goes to the open dialog's text field, if it has one.
+pub fn paste(app: &App, text: String) -> Option<RootMsg> {
+    Some(RootMsg::Dialog(match app.dialogs.open? {
+        Kind::Attach => Msg::Attach(attach::Msg::Paste(text)),
+        Kind::Feedback => Msg::Feedback(feedback::Msg::Paste(text)),
+        Kind::Slack => Msg::Slack(slack::Msg::Paste(text)),
+        _ => return None,
+    }))
 }
 
 /// The open dialog, if any (the shell draws it after the layers).

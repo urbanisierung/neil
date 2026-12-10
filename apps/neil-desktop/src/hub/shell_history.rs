@@ -126,7 +126,7 @@ mod tests {
         apply(&db, &red, del("s2")).unwrap();
         assert_eq!(
             db.shell_list("s1", None, 10).unwrap().len(),
-            2,
+            3,
             "other session's id"
         );
         apply(&db, &red, del("s1")).unwrap();

@@ -116,6 +116,29 @@ impl Jobs {
         Self { h, wake }
     }
 
+    /// The handle (a dialog clones the hooks it needs out of it when it opens).
+    pub fn handle(&self) -> &AppHandle {
+        &self.h
+    }
+
+    /// Runs `f` on a blocking thread of the app runtime; the message it returns goes to the
+    /// loop (H3: hooks block, the loop never does).
+    pub fn blocking(&self, f: impl FnOnce() -> Msg + Send + 'static) {
+        let w = self.wake.clone();
+        self.h.rt.spawn_blocking(move || {
+            w.send(f());
+        });
+    }
+
+    /// Sends `m` to the loop after `d` (a timer; no thread waits).
+    pub fn after(&self, d: std::time::Duration, m: Msg) {
+        let w = self.wake.clone();
+        self.h.rt.spawn(async move {
+            tokio::time::sleep(d).await;
+            w.send(m);
+        });
+    }
+
     /// Reads the board on a blocking thread and sends it to the loop.
     pub fn read_board(&self) {
         let (h, w) = (self.h.clone(), self.wake.clone());
@@ -289,6 +312,10 @@ impl Program for App {
             )),
             _ => None,
         }
+    }
+
+    fn paste(&self, text: String) -> Option<Msg> {
+        views::dialogs::paste(self, text)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Option<Msg> {
