@@ -275,11 +275,13 @@ pub async fn exec(h: Arc<AppHandle>, c: Cmd) -> Result<(), String> {
     r.map_err(|e| neil_orchestrator::error_chain(&e))
 }
 
-/// Puts `st` at the window size of `cols` x `rows` cells.
+/// Puts `st` at the window size of `cols` x `rows` cells. A class with room for fewer
+/// panes closes them from the right (`panes::fit_width`, as the GUI's window does).
 pub fn set_size(st: &mut UiState, cols: u16, rows: u16) {
     let (w, h) = win_px(cols, rows);
     st.win_w = w;
     st.win_h = h;
+    stage::panes::fit_width(st);
     stage::lens::fit_page(st, w, h);
 }
 
