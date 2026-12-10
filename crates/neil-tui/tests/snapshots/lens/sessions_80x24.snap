@@ -1,5 +1,5 @@
 # 80x24
-Neil  │ 5 sessions · 1 need you
+ Neil ▾  Sessions  15 waiting · oldest 18m  ● 8 asks  ▲ 7 stuck
 ┌ Sessions ────────────────────────────────────────────────────────────────────┐
 │ 30 · 30 cloud (cl) · 0 local (lo) · 8 asks · 7 stuck · 13 moving · 2 quiet   │
 │ / filter: title, repo, branch, state  by repository · name  rows 1–12 of 23 …│
@@ -22,9 +22,9 @@ Neil  │ 5 sessions · 1 need you
 │                                                                              │
 │ o open on claude.ai · Enter open on the stage · / filter · Alt+Enter go type…│
 └──────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ j k move  Enter open  / filter  r refresh / check now    , menu    Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................
+.hhhhhh..ffffffff..fffffffffffffffffffffff..kkffffff..llfffffff.................
 dhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 d..............................................................................d
 dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
@@ -47,7 +47,7 @@ d..............................................................................d
 d..............................................................................d
 dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+.hhhfffff..hhhhhfffff..hfffffff..hffffffffffffffffffff....hfffff....ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................

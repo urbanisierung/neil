@@ -390,6 +390,13 @@ impl Host {
         }
     }
 
+    /// Keeps a command that was not run (at most [`UNRUN_CAP`]).
+    pub fn keep(&mut self, c: Cmd) {
+        if self.unrun.len() < UNRUN_CAP {
+            self.unrun.push(c);
+        }
+    }
+
     /// The index in [`Host::rows`] of the selected row.
     pub fn selected(&self) -> usize {
         self.rows.iter().position(|r| r.selected).unwrap_or(0)

@@ -32,16 +32,13 @@ fn open(t: &mut TestLoop<App>, w: LensId) {
 #[test]
 fn without_a_spawner_the_lens_says_unavailable() {
     let mut t = TestLoop::new(App::with_fleet(Fleet::demo(3)), 100, 30);
-    assert!(t.render().contains("demo session 00000"));
+    assert_eq!(t.core.app.host.lens(), None);
     open(&mut t, LensId::Artifacts);
     let s = t.render();
     assert!(s.contains("Unavailable"), "{s}");
-    assert!(
-        !s.contains("demo session 00000"),
-        "the lens replaces the Stage:\n{s}"
-    );
+    assert_eq!(t.core.app.host.lens(), Some(LensId::Artifacts));
     t.press("esc");
-    assert!(t.render().contains("demo session 00000"));
+    assert!(!t.render().contains("Unavailable"));
     assert_eq!(t.core.app.host.lens(), None);
 }
 
@@ -70,7 +67,8 @@ fn artifacts_open_load_and_esc_closes() {
     assert!(t.render().contains("Demo artifact 2"));
     t.press("j").click(10, 3);
     t.press("esc");
-    assert!(t.render().contains("demo session 00001"));
+    assert_eq!(t.core.app.host.lens(), None);
+    assert!(!t.render().contains("Demo artifact"));
 }
 
 fn feed_data() -> feed::Data {

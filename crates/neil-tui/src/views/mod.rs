@@ -29,6 +29,25 @@ pub fn update(app: &mut App, msg: Msg, fx: &mut Fx) {
     }
 }
 
+/// Routes a pointer event to the area whose hit id it carries (`<area>` or `<area>.<part>`).
+/// Each area maps its own targets; a click on the stage is a stage event (`drive::In`).
+pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
+    let id = ev.target.as_ref()?.id.as_ref();
+    let area = id.split('.').next().unwrap_or(id);
+    if matches!(ev.act, crate::rt::MouseAct::Right) {
+        return action_row::right_click(app, ev);
+    }
+    match area {
+        "line" => line::mouse(app, ev),
+        "left" => left::mouse(app, ev),
+        "stage" | "pane" => stage::mouse(app, ev),
+        "facts" => facts::mouse(app, ev),
+        "actions" => action_row::mouse(app, ev),
+        "layer" => layers::mouse(app, ev),
+        _ => None,
+    }
+}
+
 /// The shell: Line, then Left · Stage · Facts by width class, then the action row; layers
 /// on top.
 pub fn view(app: &App) -> Node<Msg> {
@@ -48,15 +67,21 @@ pub fn view(app: &App) -> Node<Msg> {
         body.push(left::view(app, w));
     }
     body.push(stage::view(app));
-    if let Some(w) = app.fit.facts {
+    if let Some(w) = app.fit.facts.filter(|_| facts::on(app)) {
         body.push(facts::view(app, w));
     }
     let mut root = vec![line::view(app), row("grow", body), action_row::view(app)];
     if app.fit.left.is_none() && app.left_open {
         root.push(left::overlay(app));
     }
-    if app.fit.facts.is_none() && app.facts_open {
+    if app.fit.facts.is_none() && facts::on_overlay(app) {
         root.push(facts::overlay(app));
+    }
+    if let Some(n) = layers::stage_layer(app) {
+        root.push(n);
+    }
+    if let Some(n) = layers::confirm::view(app) {
+        root.push(n);
     }
     if let Some(l) = app.layers.last() {
         root.push(layers::view(app, *l));

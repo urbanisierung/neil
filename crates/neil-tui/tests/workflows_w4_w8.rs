@@ -81,7 +81,7 @@ fn w8_find_in_the_feed_by_typing_after_slash() {
     assert!(t.render().contains("demo PR 3 merged"));
     // Esc with nothing to clear leaves the lens
     t.press("esc");
-    assert!(t.render().contains("demo session 00001"));
+    assert_eq!(t.core.app.host.lens(), None);
 }
 
 #[test]

@@ -1,5 +1,5 @@
 # 80x24
-Neil  │ 5 sessions · 1 need you
+ Neil ▾  Sessions  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Sessions ────────────────────────────────────────────────────────────────────┐
 │ 0 · 0 cloud (cl) · 0 local (lo)                                              │
 │ / filter: title, repo, branch, state  by repository · name                   │
@@ -22,9 +22,9 @@ Neil  │ 5 sessions · 1 need you
 │                                                                              │
 │ / filter · . all actions · , menu · Esc back                                 │
 └──────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ j k move  Enter open  / filter  r refresh / check now    , menu    Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................
+.hhhhhh..ffffffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg........
 dhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 d..............................................................................d
 dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
@@ -47,7 +47,7 @@ dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+.hhhfffff..hhhhhfffff..hfffffff..hffffffffffffffffffff....hfffff....ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................
