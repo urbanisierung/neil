@@ -1,0 +1,168 @@
+//! View-time filter: which stored sessions and PRs the current config lets the UI show.
+//!
+//! `profiles.<p>.cloud_scope` (cloud rows) and `profiles.<p>.repos` (all rows) are applied
+//! to everything read from the database, not only to discovery routing. Rows are hidden,
+//! never deleted: when the config changes back, they show again. A row with no repository,
+//! or of a profile that is not configured, is always shown. Built once per config load;
+//! [`ScopeFilter::visible`] is a few hash lookups per row.
+use crate::config::Config;
+use std::collections::{HashMap, HashSet};
+
+/// One compiled pattern list (`owner/*`, `owner/name`, `!` excludes), lowercased.
+#[derive(Clone, Debug, Default)]
+struct Compiled {
+    incl_exact: HashSet<String>,
+    incl_owner: HashSet<String>,
+    excl_exact: HashSet<String>,
+    excl_owner: HashSet<String>,
+    /// No include entries: everything not excluded is in.
+    only_excl: bool,
+}
+
+impl Compiled {
+    fn new<S: AsRef<str>>(patterns: &[S]) -> Self {
+        let mut c = Compiled::default();
+        for p in patterns.iter().map(AsRef::as_ref) {
+            let (excl, body) = match p.strip_prefix('!') {
+                Some(b) => (true, b),
+                None => (false, p),
+            };
+            let body = body.to_ascii_lowercase();
+            let (exact, owner) = if excl {
+                (&mut c.excl_exact, &mut c.excl_owner)
+            } else {
+                (&mut c.incl_exact, &mut c.incl_owner)
+            };
+            match body.strip_suffix("/*") {
+                Some(o) => owner.insert(o.to_string()),
+                None => exact.insert(body),
+            };
+        }
+        c.only_excl = c.incl_exact.is_empty() && c.incl_owner.is_empty();
+        c
+    }
+
+    /// Same answer as [`crate::cloud_discovery::scope_allows`]; `repo` is lowercase.
+    fn allows(&self, repo: &str) -> bool {
+        let owner = repo.split_once('/').map(|(o, _)| o);
+        let hit = |exact: &HashSet<String>, own: &HashSet<String>| {
+            exact.contains(repo) || owner.is_some_and(|o| own.contains(o))
+        };
+        if hit(&self.excl_exact, &self.excl_owner) {
+            return false;
+        }
+        self.only_excl || hit(&self.incl_exact, &self.incl_owner)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct ProfileScope {
+    /// `cloud_scope` when set and not empty (empty means all).
+    cloud: Option<Compiled>,
+    /// `repos` when set; `Some(None)` = an empty list (allows no repository).
+    repos: Option<Option<Compiled>>,
+}
+
+/// The compiled view filter of one config.
+#[derive(Clone, Debug, Default)]
+pub struct ScopeFilter {
+    profiles: HashMap<String, ProfileScope>,
+}
+
+impl ScopeFilter {
+    pub fn new(cfg: &Config) -> Self {
+        let profiles = (cfg.profiles.iter())
+            .filter_map(|(name, p)| {
+                let cloud = (p.cloud_scope.as_deref())
+                    .filter(|v| !v.is_empty())
+                    .map(Compiled::new);
+                let repos = (p.repos.as_deref()).map(|v| (!v.is_empty()).then(|| Compiled::new(v)));
+                (cloud.is_some() || repos.is_some())
+                    .then(|| (name.clone(), ProfileScope { cloud, repos }))
+            })
+            .collect();
+        ScopeFilter { profiles }
+    }
+
+    /// No profile narrows anything: every row is visible.
+    pub fn is_noop(&self) -> bool {
+        self.profiles.is_empty()
+    }
+
+    /// Does the config let a row of `profile` (in the cloud when `cloud`) on `repo` show?
+    pub fn visible(&self, profile: &str, cloud: bool, repo: Option<&str>) -> bool {
+        let (Some(s), Some(repo)) = (self.profiles.get(profile), repo) else {
+            return true;
+        };
+        if repo.is_empty() {
+            return true;
+        }
+        let lower;
+        let repo = if repo.bytes().any(|b| b.is_ascii_uppercase()) {
+            lower = repo.to_ascii_lowercase();
+            lower.as_str()
+        } else {
+            repo
+        };
+        if cloud && s.cloud.as_ref().is_some_and(|c| !c.allows(repo)) {
+            return false;
+        }
+        match &s.repos {
+            None => true,
+            Some(None) => false,
+            Some(Some(c)) => c.allows(repo),
+        }
+    }
+
+    /// [`Self::visible`] for a stored location string (`"cloud"` / `"local"`).
+    pub fn visible_at(&self, profile: &str, location: &str, repo: Option<&str>) -> bool {
+        self.visible(profile, location == crate::Location::Cloud.as_str(), repo)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(s: &str) -> Config {
+        toml::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn cloud_scope_with_exclude() {
+        let f = ScopeFilter::new(&cfg(
+            "[profiles.work]\ncloud_scope = [\"acme/*\", \"!acme/secret\"]\n",
+        ));
+        assert!(f.visible("work", true, Some("acme/api")));
+        assert!(f.visible("work", true, Some("ACME/Api")));
+        assert!(!f.visible("work", true, Some("acme/secret")));
+        assert!(!f.visible("work", true, Some("other/x")));
+        // Local rows: cloud_scope does not apply.
+        assert!(f.visible("work", false, Some("other/x")));
+        // Unknown repo, unknown profile: shown.
+        assert!(f.visible("work", true, None));
+        assert!(f.visible("gone", true, Some("other/x")));
+    }
+
+    #[test]
+    fn repos_apply_everywhere_and_match_scope_allows() {
+        let f = ScopeFilter::new(&cfg("[profiles.p]\nrepos = [\"!a/b\"]\n"));
+        assert!(f.visible("p", false, Some("a/c")));
+        assert!(!f.visible("p", false, Some("a/b")));
+        let none = ScopeFilter::new(&cfg("[profiles.p]\nrepos = []\n"));
+        assert!(!none.visible("p", true, Some("a/c")));
+        assert!(none.visible("p", true, None));
+        for pats in [vec!["acme/*", "!acme/secret"], vec!["!x/*"], vec!["a/b"]] {
+            let c = Compiled::new(&pats);
+            for r in ["acme/api", "acme/secret", "x/y", "a/b", "q/r"] {
+                assert_eq!(c.allows(r), crate::cloud_discovery::scope_allows(&pats, r));
+            }
+        }
+    }
+
+    #[test]
+    fn empty_scope_or_no_profiles_is_noop() {
+        assert!(ScopeFilter::new(&cfg("")).is_noop());
+        assert!(ScopeFilter::new(&cfg("[profiles.p]\ncloud_scope = []\n")).is_noop());
+    }
+}

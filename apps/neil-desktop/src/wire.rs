@@ -58,6 +58,8 @@ pub struct Wire {
     pub gh: GhClient<ProcessExec>,
     /// Views of archived rows, kept while nothing they are built from changed (plan 5.3).
     archived_cache: std::sync::Mutex<ArchivedViews>,
+    /// Unarchived rows the last [`Self::views`] hid by profile scope.
+    scope_hidden: std::sync::atomic::AtomicUsize,
     /// The database was damaged at start and moved aside; this says where (improve 8.2).
     /// New sessions are off until the next start.
     pub db_note: Option<String>,
@@ -811,6 +813,7 @@ fn wire_with(
         runner,
         notifier,
         archived_cache: Default::default(),
+        scope_hidden: Default::default(),
         db_note: None,
     })
 }
@@ -849,15 +852,28 @@ impl Wire {
         }
     }
 
+    /// Every stored session the current config lets show (profile `cloud_scope` / `repos`,
+    /// see [`neil_core::scope_filter`]): hidden rows stay in the database.
     pub fn views(&self) -> Vec<SessionView> {
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let rows = self
+        let mut rows = self
             .db
             .list_sessions(SessionFilter {
                 include_archived: true,
                 parent: None,
             })
             .unwrap_or_default();
+        let scope = self.orchestrator.scope();
+        let mut hidden = 0;
+        if !scope.is_noop() {
+            rows.retain(|r| {
+                let keep = scope.visible_at(&r.profile, &r.location, r.repo.as_deref());
+                hidden += usize::from(!keep && r.archived_at.is_none());
+                keep
+            });
+        }
+        self.scope_hidden
+            .store(hidden, std::sync::atomic::Ordering::Relaxed);
         let rules = self.orchestrator.rules();
         // Status layer (opt-in): newest `session.cloud_status` of each adopted session.
         // One read per kind for all sessions, not one per adopted session (that was
@@ -962,6 +978,11 @@ impl Wire {
             v.facts.blocked_children = blocked.get(&v.facts.id).copied().unwrap_or(0);
         }
         out
+    }
+
+    /// Unarchived sessions the last [`Self::views`] hid by profile scope.
+    pub fn scope_hidden(&self) -> usize {
+        self.scope_hidden.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Times the archived-view cache served a row (tests, bench).

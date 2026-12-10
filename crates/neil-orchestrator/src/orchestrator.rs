@@ -610,6 +610,8 @@ struct Settings {
     cfg: Arc<Config>,
     rules: Arc<Rules>,
     gate: Gate,
+    /// View filter compiled from `cfg` (profile `cloud_scope` / `repos`).
+    scope: Arc<neil_core::scope_filter::ScopeFilter>,
 }
 
 pub struct Orchestrator {
@@ -856,6 +858,7 @@ impl Orchestrator {
                 cfg: deps.cfg.clone(),
                 rules: deps.rules.clone(),
                 gate: deps.gate.clone(),
+                scope: Arc::new(neil_core::scope_filter::ScopeFilter::new(&deps.cfg)),
             })),
             d: deps,
         })
@@ -871,6 +874,12 @@ impl Orchestrator {
     /// The config in effect (the one at start, or the last [`Self::reload_config`]).
     pub fn cfg(&self) -> Arc<Config> {
         self.settings().cfg.clone()
+    }
+
+    /// The view filter compiled from [`Self::cfg`]: which stored rows the config lets show
+    /// (and be polled). Swapped with the config on reload.
+    pub fn scope(&self) -> Arc<neil_core::scope_filter::ScopeFilter> {
+        self.settings().scope.clone()
     }
 
     /// The rules compiled from [`Self::cfg`].
@@ -897,9 +906,14 @@ impl Orchestrator {
                 )
             }
         };
+        let scope = Arc::new(neil_core::scope_filter::ScopeFilter::new(&cfg));
         let cfg = Arc::new(cfg);
-        *self.settings.write().unwrap_or_else(|e| e.into_inner()) =
-            Arc::new(Settings { cfg, rules, gate });
+        *self.settings.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(Settings {
+            cfg,
+            rules,
+            gate,
+            scope,
+        });
         if let Some(p) = fallback {
             tracing::info!(from = %active, to = %p, "active profile gone after a config change");
             *active = p;
