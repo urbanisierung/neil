@@ -134,6 +134,7 @@ pub fn win_px(cols: u16, rows: u16) -> (f32, f32) {
 pub fn feed(app: &mut App, ev: In, at: i64, fx: &mut Fx) {
     use stage::Input;
     let src = app.src.clone();
+    let had_layer = app.ui.stage_vm.layer.is_some();
     let out = with_ctx(&src, at, |ctx| {
         let input = match &ev {
             In::Key {
@@ -157,6 +158,10 @@ pub fn feed(app: &mut App, ev: In, at: i64, fx: &mut Fx) {
     });
     let (w, h) = (app.ui.win_w, app.ui.win_h);
     stage::lens::fit_page(&mut app.ui, w, h);
+    // A closed layer gives the keys back to the stage, not to the first column.
+    if had_layer && app.ui.stage_vm.layer.is_none() {
+        fx.focus = Some(super::ID.into());
+    }
     arm(app);
     run(app, out, fx);
 }
