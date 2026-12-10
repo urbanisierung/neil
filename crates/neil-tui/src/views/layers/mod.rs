@@ -51,7 +51,27 @@ pub enum Msg {
 
 /// The seam to the action dispatcher (S1, 1.6 replaces the body): run `a` as if its key was
 /// pressed. Never called from a view, only from `update`.
-pub fn run_action(app: &mut App, a: Action, _fx: &mut Fx) {
+pub fn run_action(app: &mut App, a: Action, fx: &mut Fx) {
+    // Actions that only open one of this lane's layers are handled here; the rest wait for
+    // the dispatcher.
+    let open = match &a {
+        Action::OpenHelp => Some(Layer::Help),
+        Action::OpenCapabilities => Some(Layer::Capabilities),
+        Action::OpenWizard(id) => {
+            app.lu.wizard.wizard_id = Some(id.clone());
+            Some(Layer::Wizard)
+        }
+        Action::OpenSetupPage(p) => {
+            setup::request(app, *p);
+            Some(Layer::Setup)
+        }
+        Action::OpenSetup(_) => Some(Layer::Setup),
+        _ => None,
+    };
+    if let Some(l) = open {
+        app.rt(RtMsg::OpenLayer(l), fx);
+        return;
+    }
     app.lu.pending.push(a);
 }
 
@@ -108,6 +128,3 @@ pub fn opened(app: &mut App, l: Layer, fx: &mut Fx) {
         Layer::Setup => setup::opened(app, fx),
     }
 }
-
-#[allow(dead_code)]
-fn _unused(_: RtMsg) {}

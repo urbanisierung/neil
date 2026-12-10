@@ -265,6 +265,7 @@ impl Program for App {
             KeyCode::Char('q') if plain(k) && self.layers.is_empty() => rt(RtMsg::Quit),
             KeyCode::Char('k') if ctrl => rt(RtMsg::OpenLayer(Layer::Menu)),
             KeyCode::Char(',') if plain(k) => rt(RtMsg::OpenLayer(Layer::Menu)),
+            KeyCode::F(1) if plain(k) => rt(RtMsg::OpenLayer(Layer::Help)),
             KeyCode::Char('?') if !ctrl && !alt => rt(RtMsg::OpenLayer(Layer::Help)),
             KeyCode::Char('b') if alt => Some(Msg::Stage(views::stage::Msg::ToggleFacts)),
             KeyCode::Char('0') if plain(k) => Some(Msg::Stage(views::stage::Msg::ToggleLeft)),
@@ -282,6 +283,9 @@ impl Program for App {
             return None;
         }
         match (t.id.as_ref(), &ev.act, t.item) {
+            ("layer.menu.list", MouseAct::Click { .. }, Some(i)) => Some(Msg::Layer(
+                views::layers::Msg::Menu(views::layers::menu::Msg::Click(i)),
+            )),
             (views::stage::ID, MouseAct::Click { .. }, Some(i)) => {
                 Some(Msg::Stage(views::stage::Msg::Select(i)))
             }
@@ -323,7 +327,17 @@ pub fn launch(
         let _reader = wake::spawn_reader(waker.clone(), gate.clone())?;
         started(waker.clone());
         let theme = Theme::default().quantize(ColorDepth::from_env());
-        let mut core = loop_::Core::new(App::live(Jobs::new(h, waker.clone())), theme);
+        let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
+        views::layers::setup::attach(&mut app, &h, &waker);
+        app.lu.wizard.cfg = h.cfg.clone();
+        app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(
+            h.rt.clone(),
+            waker.clone(),
+        ));
+        if let (Some(f), Some(hk)) = (&h.find_repos, app.lu.wizard.hooks.as_mut()) {
+            hk.find = Some(f.clone());
+        }
+        let mut core = loop_::Core::new(app, theme);
         core.kitty = modes.kitty;
         // `NEIL_TUI_STATS=<file>`: the probe's in-process key -> flushed-bytes times.
         let stats_file = std::env::var_os("NEIL_TUI_STATS");
