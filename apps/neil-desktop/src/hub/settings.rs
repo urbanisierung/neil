@@ -204,7 +204,12 @@ pub fn perform_with(env: Env<'_>, running: &Config, db: Option<&Db>, r: Request)
         Request::TestNotify { .. } => Outcome::Notified(test_notify(env, running)),
         Request::CloudDoctor { .. } => Outcome::CloudChecked(cloud_doctor(env, running, db)),
         Request::OpenFile { path, .. } => {
-            match neil_ui::gui::open_file_os(Path::new(&path), None) {
+            #[cfg(feature = "gui")]
+            let r = neil_ui::gui::open_file_os(Path::new(&path), None);
+            // The terminal UI opens files itself (it suspends to `$EDITOR`).
+            #[cfg(not(feature = "gui"))]
+            let r = Err::<(), String>("open it in your editor".into());
+            match r {
                 Ok(()) => Outcome::Opened,
                 Err(e) => Outcome::Failed(format!("Cannot open {path}: {e}")),
             }

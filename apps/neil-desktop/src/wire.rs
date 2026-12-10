@@ -720,7 +720,7 @@ fn install_narro(w: &Wire, dir: &Path) {
 
 /// Start the hub views of one wiring (plan 3 D16): the one place the app starts each
 /// view's background task and builds its loader (`hub::<view>::{spawn, load}`).
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 pub fn start_hub(w: &Wire) -> crate::hub::Hub {
     crate::hub::start(
         w.db.clone(),

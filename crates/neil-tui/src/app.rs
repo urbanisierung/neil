@@ -164,6 +164,10 @@ pub struct App {
     /// The first board has arrived (or there is no handle).
     pub loaded: bool,
     pub jobs: Option<Jobs>,
+    /// The Settings lens (4.5).
+    pub settings: views::lens::settings::State,
+    /// The dialogs (4.6, 4.7).
+    pub dialogs: views::dialogs::State,
     sized: bool,
 }
 
@@ -194,6 +198,8 @@ impl App {
             facts_open: false,
             loaded: true,
             jobs: None,
+            settings: Default::default(),
+            dialogs: Default::default(),
             sized: false,
         }
     }

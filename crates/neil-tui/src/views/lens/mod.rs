@@ -14,8 +14,12 @@ pub mod workflows;
 
 /// Messages of this area (its lane adds them).
 #[derive(Clone, Debug)]
-pub enum Msg {}
+pub enum Msg {
+    Settings(settings::Msg),
+}
 
-pub fn update(_app: &mut crate::App, m: Msg, _fx: &mut crate::rt::Fx) {
-    match m {}
+pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
+    match m {
+        Msg::Settings(m) => settings::update(app, m, fx),
+    }
 }
