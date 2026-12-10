@@ -41,7 +41,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, features: "gui,web,keychain,plugins,os-notify" }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, features: "gui,web,keychain,plugins,os-notify" }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm, features: "gui,web,keychain,plugins,os-notify" }
           - { target: aarch64-apple-darwin, os: macos-latest, features: "gui,web,keychain,plugins,os-notify" }
           # Cross-compiled on the arm64 runner; best effort.
@@ -134,7 +134,7 @@ jobs:
   installers:
     # The installers are released (and signed) with the binaries, stamped with the
     # release public key from crates/neil-update/release-key.pub at this tag.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       sums: ${{ steps.stamp.outputs.sums }}
     steps:
@@ -160,7 +160,7 @@ jobs:
     needs: [build, installers]
     # Sign whatever built; a failed optional target is simply absent.
     if: ${{ !cancelled() && needs.installers.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # Required reviewer (the owner) approves each run; the secret is scoped here.
     environment: release
     permissions:
@@ -228,7 +228,7 @@ jobs:
   publish:
     needs: sign
     if: ${{ !cancelled() && needs.sign.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write

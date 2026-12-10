@@ -64,6 +64,7 @@ away_open | open on claude.ai | Open | InsideNeil | - | first-key
 open_claude | open on claude.ai | GoType | InsideNeil | - | 
 check_now | check now | Refresh | Harmless | - | 
 attach | attach here… | Attach | OutsideEffect | - | way:ShiftConfirm
+alongside | new local session alongside… | PastedShell | OutsideEffect | - | way:ShiftConfirm
 start_session_on | start a session on it… | StartWork | OutsideEffect | - | way:Field
 shell_with_command | open a shell with it… | PastedShell | OutsideEffect | - | way:ShiftConfirm
 skip | skip… | Reject | OutsideEffect | - | way:ShiftConfirm
@@ -158,7 +159,6 @@ send_f1 | send F1 to the terminal | Paste | Harmless | - |
 scheduled | scheduled | GoLens | Harmless | - | 
 teleport | work on it here… | PastedShell | OutsideEffect | - | way:ShiftConfirm
 from_pr | work on this PR here… | PastedShell | OutsideEffect | - | way:ShiftConfirm
-alongside | new local session alongside… | PastedShell | OutsideEffect | - | way:ShiftConfirm
 add_checkout | add its checkout in Settings… | Open | Harmless | - | 
 cancel_clone | cancel the clone | Reject | Harmless | - | 
 ## menu map
@@ -487,6 +487,7 @@ enter [Plain] => away_open | Open | InsideNeil | - | once
 alt+enter [Alt] => open_claude | GoType | InsideNeil | - | once
 r [Plain] => check_now | Refresh | Harmless | - | once
 shift+d [ShiftOutside] => attach | Attach | OutsideEffect | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 a [Plain] => archive | Archive | InsideNeil | - | once
 e [Plain] => note | Note | InsideNeil | - | once
 w [Plain] => why | Why | Harmless | - | once
@@ -537,6 +538,7 @@ ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
 alt+enter [Alt] => open_claude | GoType | InsideNeil | - | once
 r [Plain] => check_now | Refresh | Harmless | - | once
 shift+d [ShiftOutside] => attach | Attach | OutsideEffect | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 a [Plain] => archive | Archive | InsideNeil | - | once
 e [Plain] => note | Note | InsideNeil | - | once
 w [Plain] => why | Why | Harmless | - | once
@@ -588,6 +590,7 @@ f [Plain] => start_session_on | StartWork | OutsideEffect | - | once
 alt+enter [Alt] => open_claude | GoType | InsideNeil | - | once
 r [Plain] => check_now | Refresh | Harmless | - | once
 shift+d [ShiftOutside] => attach | Attach | OutsideEffect | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 a [Plain] => archive | Archive | InsideNeil | - | once
 e [Plain] => note | Note | InsideNeil | - | once
 w [Plain] => why | Why | Harmless | - | once
@@ -1217,6 +1220,7 @@ enter [Plain] => away_open | Open | InsideNeil | - | once
 alt+enter [Alt] => open_claude | GoType | InsideNeil | - | once
 r [Plain] => check_now | Refresh | Harmless | - | once
 shift+d [ShiftOutside] => attach | Attach | OutsideEffect | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 a [Plain] => archive | Archive | InsideNeil | - | once
 e [Plain] => note | Note | InsideNeil | - | once
 w [Plain] => why | Why | Harmless | - | once
@@ -1267,6 +1271,7 @@ esc [Plain] => visit_back | Back | Harmless | - | once
 alt+enter [Alt] => open_claude | GoType | InsideNeil | - | once
 r [Plain] => check_now | Refresh | Harmless | - | once
 shift+d [ShiftOutside] => attach | Attach | OutsideEffect | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 a [Plain] => archive | Archive | InsideNeil | - | once
 e [Plain] => note | Note | InsideNeil | - | once
 w [Plain] => why | Why | Harmless | - | once
@@ -1318,6 +1323,7 @@ f [Plain] => start_session_on | StartWork | OutsideEffect | - | once
 alt+enter [Alt] => open_claude | GoType | InsideNeil | - | once
 r [Plain] => check_now | Refresh | Harmless | - | once
 shift+d [ShiftOutside] => attach | Attach | OutsideEffect | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 a [Plain] => archive | Archive | InsideNeil | - | once
 e [Plain] => note | Note | InsideNeil | - | once
 w [Plain] => why | Why | Harmless | - | once
@@ -1612,6 +1618,7 @@ v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 a [Plain] => archive | Archive | InsideNeil | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
@@ -1680,6 +1687,7 @@ v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 a [Plain] => archive | Archive | InsideNeil | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
@@ -1748,6 +1756,7 @@ v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 a [Plain] => archive | Archive | InsideNeil | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
@@ -1812,6 +1821,7 @@ v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 a [Plain] => archive | Archive | InsideNeil | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
@@ -1875,6 +1885,7 @@ v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
 a [Plain] => archive | Archive | InsideNeil | - | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
@@ -1937,6 +1948,7 @@ shift+k [ShiftInside] => extend_up | Extend | Harmless | - | once
 v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
@@ -2004,6 +2016,7 @@ shift+k [ShiftInside] => extend_up | Extend | Harmless | - | once
 v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
@@ -2071,6 +2084,7 @@ shift+k [ShiftInside] => extend_up | Extend | Harmless | - | once
 v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
@@ -2134,6 +2148,7 @@ shift+k [ShiftInside] => extend_up | Extend | Harmless | - | once
 v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once
@@ -2196,6 +2211,7 @@ shift+k [ShiftInside] => extend_up | Extend | Harmless | - | once
 v [Plain] => layout | Layout | Harmless | - | once
 s [Plain] => sort | Sort | Harmless | - | once
 t [Plain] => terminal_view | TerminalView | Harmless | stream | once
+shift+l [ShiftOutside] => alongside | PastedShell | OutsideEffect | - | once
 u [Plain] => unread | Unread | InsideNeil | - | once
 c [Plain] => collapse | Collapse | Harmless | - | once
 r [Plain] => refresh | Refresh | Harmless | - | once

@@ -276,7 +276,9 @@ impl Orchestrator {
         };
         let req = crate::SpawnRequest {
             repo: row.repo.as_deref().and_then(|r| r.parse().ok()),
-            env: row.env_id.parse().ok(),
+            // The cloud row's environment is not a local one: the repository's or the
+            // profile's default local environment (`spawn` picks it).
+            env: None,
             task: String::new(),
             title: Some(format!("{} (local)", row.title)),
             profile: Some(row.profile.clone()),

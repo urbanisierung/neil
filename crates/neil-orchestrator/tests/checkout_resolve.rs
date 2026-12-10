@@ -213,7 +213,15 @@ async fn alongside_starts_a_linked_local_session_in_a_worktree_of_the_cloud_bran
     cfg.global.max_concurrent_sessions = 1;
     let h = harness(cfg, vec![]);
     let id = found_session(&h, root.path(), "acme/api").await;
+    // A cloud row's environment is no local Neil environment: the local session takes the
+    // repository's or the profile's own ("invalid environment: unknown default" before).
+    let mut row = h.db.get_session(&id).unwrap();
+    row.id = "66666666-6666-7666-8666-666666666666".parse().unwrap();
+    row.env_id = "env_01CloudOnlyXyz".into();
+    h.db.insert_session(&row).unwrap();
+    let id = row.id;
     let new = h.o.alongside(&id, "claude/fix").await.unwrap();
+    assert_eq!(h.db.get_session(&new).unwrap().env_id, "default");
     assert_eq!(
         h.db.get_session(&new).unwrap().status,
         SessionStatus::Running
