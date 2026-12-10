@@ -98,8 +98,10 @@ fn the_first_board_read_puts_the_oldest_item_on_stage() {
     use std::sync::Arc;
     let fx = hosted_asks();
     let (clock, _) = neil_tui::views::stage::drive::fixed(fx.now * 1000);
-    let mut ui = neil_ui::UiState::default();
-    ui.stage = fx.state.stage.clone();
+    let ui = neil_ui::UiState {
+        stage: fx.state.stage.clone(),
+        ..Default::default()
+    };
     let app = neil_tui::App::with_stage(ui, src(&fx), clock);
     let mut t = TestLoop::new(app, 120, 40);
     assert!(t.core.app.ui.stage_vm.panes.is_empty());
