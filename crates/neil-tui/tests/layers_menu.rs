@@ -158,13 +158,55 @@ fn snapshots_at_three_sizes() {
 /// The Sessions lens over a few sessions: `Shift+G` is the group picker, `Ctrl+N` the title
 /// field of a new group.
 fn lens() -> TestLoop<App> {
-    let (mut t, _) = stage::tui(stage::part(&[0, 1, 2, 3]), 120, 40);
+    use neil_board::SessionView;
+    use neil_core::{Light, config::load_str};
+    use neil_rules::SessionFacts;
+    use neil_tui::views::lens::host::Host;
+    const NOW: i64 = 1_700_000_000;
+    let views: Vec<SessionView> = (0..4)
+        .map(|i| SessionView {
+            facts: SessionFacts {
+                id: format!("s{i:05}").parse().unwrap(),
+                repo: Some(format!("acme/demo-{}", i % 3)),
+                status: "running".into(),
+                state: "working".into(),
+                light: Light::Green,
+                age_secs: 60 + i as u64,
+                unread: 0,
+                context: None,
+                blocked_children: 0,
+            },
+            parent: None,
+            title: format!("Demo task {i}"),
+            overlay: Default::default(),
+            prs: vec![],
+            archived: false,
+            attention: vec![],
+            profile: "default".into(),
+            cloud_session_id: None,
+            location: Default::default(),
+            agent: Default::default(),
+            discovered: false,
+            subagents: vec![],
+            branch: None,
+            status_child: false,
+            last_change: NOW - 60,
+            last_seen: None,
+            work_dir: None,
+            checkout: None,
+            clone_plan: None,
+        })
+        .collect();
+    let mut a = App::with_fleet(Fleet::demo(5));
+    let cfg = load_str(include_str!("../../../examples/neil.toml")).unwrap();
+    a.host = Host::new(std::sync::Arc::new(cfg));
+    a.host.feed_views(views, NOW);
+    let mut t = TestLoop::new(a, 120, 40);
     t.press("alt+s");
     t
 }
 
 #[test]
-#[ignore = "lens host (3.1) does not pass Shift+G to the reducer: Host::takes; S3 seam, reported"]
 fn group_picker_and_name_field_are_drawn_and_keyed_by_the_reducer() {
     let mut t = lens();
     t.press("shift+g");

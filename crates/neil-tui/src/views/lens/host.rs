@@ -272,15 +272,10 @@ impl Host {
     }
 
     fn settle(&mut self, cmds: Vec<Cmd>) -> Vec<Cmd> {
-        // Layers the TUI has no view for yet (menu, help, profile, dialogs, group picker):
-        // closed again, with a word, until their lanes (4.x) draw them.
-        // 3.3: the field of a message to a cloud session is drawn by the watch pane.
-        let cloud = matches!(
-            (self.st.stage_vm.text.as_ref()).map(|t| &t.what),
-            Some(stage::text_field::TextUse::CloudSend(_))
-        );
-        let drawn =
-            |l: &Layer| matches!(l, Layer::DotList | Layer::Find) || (*l == Layer::Text && cloud);
+        // Layers the TUI has no view for yet (the dialogs, 4.7): closed again, with a word,
+        // until their lane draws them. Menu, help, profile, groups and text fields are drawn
+        // by `views::layers::stage_layer` (4.1-4.2).
+        let drawn = |l: &Layer| !matches!(l, Layer::Dialog(_));
         if self.st.stage_vm.layer.as_ref().is_some_and(|l| !drawn(l)) {
             self.st.stage_vm.layer = None;
             self.st.toast = Some(Toast::warn("Not in the terminal UI yet"));
