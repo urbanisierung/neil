@@ -37,7 +37,17 @@ the shots of this round re-taken with demo data (`ONLY=stage`, `stage-edge`,
 
 ## Gates
 
-See the report to the parent session (fmt, clippy, tests, budgets, criterion A/B, size).
+At 97f19f2 (merged origin 43cac10):
+
+- fmt (workspace + site): clean. clippy workspace and `-p neil-ui --features gui`, `-D warnings`: clean.
+- Tests: neil-ui 1661, neil-ui gui 1716, neil-vt 134, neil-orchestrator 236, neil-desktop 334; 0 failed.
+- Budgets: all ok (three panes 154.9 µs, now with a 120-line tail; stage clear 16.5 µs; lens_rows 351.5 µs).
+- Criterion A/B against e8e493f: storage append_event −15.2 % / −16.0 % (2 runs, B52). `ui/` noisy:
+  fleet_rows_for/2000 ≈ +5–7 %, visible_ids/2000 −2…+9 %, with no code on those paths changed.
+  Flagged, not explained.
+- Size (1.100.1 release, gui): local 48,613,000 B, CI estimated ≈ 48,687,000 B, about 72 KB under
+  the 48,758,784 B gate. A trim pass took 55 KB off r5's own additions (shared `top_by` in place of
+  four stable sorts, merged layer components). No profile changes.
 
 ## Decisions needed
 
