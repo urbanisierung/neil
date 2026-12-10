@@ -1,0 +1,4 @@
+[env]
+# Bundled SQLite (libsqlite3-sys): drop the modules neil never uses (full-text search, R-tree,
+# dbstat, soundex). Saving and reasons: docs/design/size-2026-12.md ("TUI headroom").
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_FTS5 -USQLITE_ENABLE_RTREE -USQLITE_ENABLE_DBSTAT_VTAB -USQLITE_SOUNDEX"
