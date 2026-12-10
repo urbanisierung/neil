@@ -357,7 +357,6 @@ fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
             "edit_config",
             "teleport",
             "from_pr",
-            "alongside",
             // B53: the anu composer is a dialog found by name.
             "anu_post"
         ])
@@ -1601,4 +1600,25 @@ fn same_verb_on_the_rows_of_a_lens() {
             assert_eq!(on(archive), archived || marks, "{what}: a on a {row} row");
         }
     }
+}
+
+/// A direct key for "new local session alongside…" on a cloud session (it was only in the
+/// menu by name): `Shift+L`, through the same confirm. Not on a hosted session.
+#[test]
+fn shift_l_starts_a_local_session_alongside_a_cloud_one() {
+    for kind in [
+        ObjectKind::WatchedSession,
+        ObjectKind::WatchedFailed,
+        ObjectKind::WatchedAsk,
+    ] {
+        let a = Scope::Object(kind).resolve(&k("shift+l"));
+        assert_eq!(a.map(|a| a.name), Some("alongside"), "{}", kind.name());
+        assert_eq!(a.unwrap().way, Some(Way::ShiftConfirm));
+    }
+    assert_ne!(
+        Scope::Object(ObjectKind::HostedSession)
+            .resolve(&k("shift+l"))
+            .map(|a| a.name),
+        Some("alongside")
+    );
 }

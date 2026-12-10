@@ -786,7 +786,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 35] = [
+pub const BY_NAME: [&StageAction; 34] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -819,7 +819,6 @@ pub const BY_NAME: [&StageAction; 35] = [
     &act::SCHEDULED,
     &act::TELEPORT,
     &act::FROM_PR,
-    &act::ALONGSIDE,
     &act::ADD_CHECKOUT,
     &act::CANCEL_CLONE,
 ];
@@ -968,6 +967,8 @@ const WATCHED_SESSION: &[Row] = &[
     b("alt+enter", &OPEN_CLAUDE),
     b("r", &CHECK_NOW),
     b("shift+d", &ATTACH),
+    // A local claude next to it, through its confirm (it was in the menu by name only).
+    b("shift+l", &ALONGSIDE),
     b("a", &ARCHIVE),
     b("e", &NOTE),
     b("w", &WHY),
@@ -1037,6 +1038,8 @@ const LENS: &[Row] = &[
     b("s", &SORT),
     b("t", &TERMINAL_VIEW),
     b("a", &ARCHIVE),
+    // The selected cloud row: a local session alongside it (its confirm, its guards).
+    b("shift+l", &ALONGSIDE),
     b("u", &UNREAD),
     b("c", &COLLAPSE),
     b("r", &REFRESH),
