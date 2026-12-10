@@ -64,14 +64,14 @@ pub fn view(app: &App) -> Node<Msg> {
         body.push(left::view(app, w));
     }
     body.push(stage::view(app));
-    if let Some(w) = app.fit.facts {
+    if let Some(w) = app.fit.facts.filter(|_| facts::on(app)) {
         body.push(facts::view(app, w));
     }
     let mut root = vec![line::view(app), row("grow", body), action_row::view(app)];
     if app.fit.left.is_none() && app.left_open {
         root.push(left::overlay(app));
     }
-    if app.fit.facts.is_none() && app.facts_open {
+    if app.fit.facts.is_none() && facts::on_overlay(app) {
         root.push(facts::overlay(app));
     }
     if let Some(n) = layers::stage_layer(app) {
