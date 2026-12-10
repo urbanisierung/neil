@@ -157,8 +157,10 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.subsecond]
 opt-level = "z"
-[profile.release.package.blitz-html]
-opt-level = "z"
+# The terminal painter: one scene per changed frame, glyph lookups cached; "s" keeps it
+# small (the binary size gate), the frame cost is vello's encoding, not this code.
+[profile.release.package.neil-termgrid]
+opt-level = "s"
 
 # Hot paths stay at opt-level 3 (frame view-model, terminal feed/probe, rules, SQLite engine).
 [profile.release.package.neil-vt]
@@ -231,6 +233,7 @@ portable-pty = "0.9.0"
 async-trait = "0.1.92"
 bytes = "1.12.2"
 neil-vt = { path = "crates/neil-vt" }
+neil-termgrid = { path = "crates/neil-termgrid" }
 neil-core = { path = "crates/neil-core" }
 cel-interpreter = "0.10"
 proptest = "1"

@@ -20,9 +20,10 @@ neil-narro.workspace = true
 zeroize.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"], optional = true }
 # Default features off: devtools/hot-reload, logger, asset, document and the file-input dialog
-# are unused in neil (size: docs/design/size-2026-12.md).
+# are unused in neil (size: docs/design/size-2026-12.md). No "html": nothing sets inner HTML
+# (the terminal is painted from cells, gui/term_paint.rs), so no HTML parser (html5ever).
 dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"], optional = true }
-dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features = ["accessibility", "net", "html", "svg", "system-fonts", "vello-gpu", "apple-font-embolden"], optional = true }
+dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features = ["accessibility", "net", "svg", "system-fonts", "vello-gpu", "apple-font-embolden"], optional = true }
 # The local terminal of the cloud hand-off (a PTY for the user's shell).
 neil-backend = { workspace = true, optional = true }
 # Native folder picker (XDG desktop portal on Linux, no GTK).
@@ -39,19 +40,15 @@ blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["
 # The renderer's scene API (already in the tree through dioxus-native, same version): the
 # terminal paints its cell grid into the scene as a custom widget (`gui/term_paint.rs`).
 anyrender = { version = "=0.15.1", default-features = false, optional = true }
-# Its geometry, paint and text types (all in the tree through the renderer, same versions):
-# glyph runs and cell rectangles; each char matched to a font and its glyph once.
-kurbo = { version = "=0.13.1", default-features = false, optional = true }
+# Its paint types (in the tree through the renderer, same version), and the grid painter.
 peniko = { version = "=0.6.1", default-features = false, optional = true }
-fontique = { version = "=0.13.0", default-features = false, features = ["std"], optional = true }
-skrifa = { version = "=0.49.0", default-features = false, features = ["std"], optional = true }
-smol_str = { workspace = true, optional = true }
+neil-termgrid = { workspace = true, optional = true }
 # The renderer's event types (already in the tree through dioxus-native, same version): the
 # key events of the headless shell-key test (I23).
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false, optional = true }
 
 [features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:kurbo", "dep:peniko", "dep:fontique", "dep:skrifa", "dep:smol_str"]
+gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:tokio", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:peniko", "dep:neil-termgrid"]
 
 [dev-dependencies]
 tempfile.workspace = true
