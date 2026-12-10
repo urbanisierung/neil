@@ -4546,6 +4546,7 @@ dependencies = [
  "criterion",
  "neil-board",
  "neil-core",
+ "neil-rules",
  "neil-runner",
  "neil-ui",
  "ratatui",

@@ -61,6 +61,9 @@ fn mark(l: Light) -> (&'static str, Role) {
 }
 
 pub fn view(app: &App) -> Node<RootMsg> {
+    if let Some(lens) = crate::views::lens::view(app) {
+        return lens;
+    }
     let fleet = app.fleet.clone();
     let row = Rc::new(
         move |i: usize, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool| {

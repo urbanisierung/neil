@@ -48,3 +48,27 @@ gated inside the binary (`NEIL_TUI_STATS`): the PTY path alone has a 1.8 ms p99 
 - `crates/neil-ui/src/stage/fit.rs`: `fit_cols` (new code only).
 - `apps/neil-desktop`: features `tui`, `app-handle`; `tui_launch.rs`; `demo` builds without
   `gui`; `--gui`, `--headless` flags.
+
+## 3.1 Lenses Queue and Sessions (`views/lens/host.rs`)
+
+`App::host: Host` holds the `UiState` of `neil-ui`, the config and the last `SessionView`s; the TUI maps keys and
+clicks to `neil_ui::stage::event` and paints `LensVm` (no lens logic of its own).
+
+- Open a lens/pane: `Host::open(LensId)` (`Msg::Lens(lens::Msg::Open(id))`; `Alt+S` Sessions, `Alt+G` Queue in
+  `App::key`). `Host::lens()` says which is open; `views::stage::view` draws it through `lens::view`
+  (add your arm in `lens/mod.rs::view`, paint with `host::view(app, title)`).
+- Run an Action: `Host::action(Action)` (`neil_ui::reduce`); a stage input: `Host::event(Input)`;
+  keys/clicks: `Host::key`, `Host::click`. They return `Vec<Cmd>`.
+- Run Cmds: `host::run(app, cmds)` -> `Jobs::run_cmd(cmd) -> Option<Cmd>` (off the loop; the answer is
+  `lens::Msg::Done(toast)`). Wired: Refresh, ItemOverlay, Archive, Unarchive, Overlay, Batch. The rest is
+  returned and kept in `Host::unrun` (tests read it).
+- Feeding: `Jobs::read_board` sends `lens::Msg::Views` before `RtMsg::Board`; `App::rt` calls `Host::feed_now`.
+  Tests: `Host::feed_views(views, now)`.
+- Layers: `Layer::DotList` (the `.` list of marked rows) and `Find` (filter) are drawn in the lens; any other
+  stage layer is closed again with a toast until 4.x draw it; Menu/Help keys stay the shell's.
+
+TODO (not done): Cmds not run (answers/sends need a terminal guard: phase 2; Spawn, Resume, Follow/Clone,
+Group edits, OpenPr/OpenClaude, ApprovePrs, Narro, Config, Allow, CloudCheck, ReloadView and the rest);
+`ReduceCtx` has `guard`/`screen` = none; the peek/foot of the lens vm is not drawn; the head's state counts
+are text, not click targets (`Click::FilterWord`); needs rows are one line; mouse `Shift` range needs a
+terminal that reports it.

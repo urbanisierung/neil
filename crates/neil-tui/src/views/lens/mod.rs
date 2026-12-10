@@ -4,6 +4,7 @@ pub mod allow;
 pub mod artifacts;
 pub mod diary;
 pub mod feed;
+pub mod host;
 pub mod ledger;
 pub mod notices;
 pub mod prs;
@@ -12,10 +13,43 @@ pub mod sessions;
 pub mod settings;
 pub mod workflows;
 
-/// Messages of this area (its lane adds them).
-#[derive(Clone, Debug)]
-pub enum Msg {}
+use crate::ui::Node;
+use neil_board::SessionView;
+use neil_ui::{Toast, stage::LensId};
+use std::sync::Arc;
 
-pub fn update(_app: &mut crate::App, m: Msg, _fx: &mut crate::rt::Fx) {
-    match m {}
+/// Messages of this area (its lanes add them).
+#[derive(Clone, Debug)]
+pub enum Msg {
+    /// 3.1: input of the Queue lens.
+    Queue(queue::Msg),
+    /// 3.1: input of the Sessions lens.
+    Sessions(sessions::Msg),
+    /// 3.1: the session views of a board read (they come first, the board follows).
+    Views(Arc<Vec<SessionView>>),
+    /// 3.1: a job of the reducer's Cmds ended; the toast to show.
+    Done(Option<Toast>),
+    /// 3.1: open this lens on the Stage.
+    Open(LensId),
+}
+
+pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
+    match m {
+        Msg::Queue(m) | Msg::Sessions(m) => host::update(app, m, fx),
+        Msg::Views(v) => app.host.set_views(v),
+        Msg::Done(t) => {
+            app.host.st.toast = t;
+            app.host.remake();
+        }
+        Msg::Open(l) => app.host.open(l),
+    }
+}
+
+/// The lens on the Stage, drawn; `None` while no lens is open.
+pub fn view(app: &crate::App) -> Option<Node<crate::Msg>> {
+    match app.host.lens()? {
+        LensId::Queue => Some(queue::view(app)),
+        LensId::Sessions => Some(sessions::view(app)),
+        _ => None,
+    }
 }
