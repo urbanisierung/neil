@@ -166,6 +166,10 @@ pub struct App {
     /// State of the hub lenses (phase 3b); each lens owns its part.
     pub lenses: views::lens::Lenses,
     pub jobs: Option<Jobs>,
+    /// The Settings lens (4.5).
+    pub settings: views::lens::settings::State,
+    /// The dialogs (4.6, 4.7).
+    pub dialogs: views::dialogs::State,
     sized: bool,
 }
 
@@ -197,6 +201,8 @@ impl App {
             loaded: true,
             lenses: Default::default(),
             jobs: None,
+            settings: Default::default(),
+            dialogs: Default::default(),
             sized: false,
         }
     }

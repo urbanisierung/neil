@@ -15,6 +15,7 @@ pub mod workflows;
 /// Messages of this area (one sub-enum per lens; lanes add variants to their own).
 #[derive(Clone, Debug)]
 pub enum Msg {
+    Settings(settings::Msg),
     Workflows(workflows::Msg),
     Feed(feed::Msg),
     Ledger(ledger::Msg),
@@ -39,6 +40,7 @@ pub struct Lenses {
 
 pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
     match m {
+        Msg::Settings(m) => settings::update(app, m, fx),
         Msg::Workflows(m) => workflows::update(app, m, fx),
         Msg::Feed(m) => feed::update(app, m, fx),
         Msg::Ledger(m) => ledger::update(app, m, fx),

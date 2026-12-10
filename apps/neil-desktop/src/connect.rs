@@ -356,7 +356,7 @@ fn claude_run_of(cfg: &Config, profile: &str, home: &Path) -> ClaudeRun {
 
 /// The Slack connector's server name for `profile` (read only, like the hub); blocks on
 /// `claude mcp list`, so call it off the UI thread.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 pub(crate) fn slack_server(cfg: &Config, profile: &str) -> Option<String> {
     let run = claude_run_of(cfg, profile, &home());
     slack_via(&SystemSlackSource, &run).map(|v| v.name)
@@ -1809,7 +1809,7 @@ pub fn open_url(u: &str) -> Result<(), String> {
     neil_core::browser::open(u, None)
 }
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// [`open_url`] in the browser of the orchestrator's active profile
 /// (`profiles.<p>.browser`, else `global.browser`, else the OS default).
 pub fn open_url_profile(o: &neil_orchestrator::Orchestrator, u: &str) -> Result<(), String> {
