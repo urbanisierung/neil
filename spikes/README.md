@@ -89,3 +89,41 @@ Binary: grid renderer +58,560 B; dropping the HTML parser (only the DOM terminal
 in the spike. Reading: the wgpu grid beats the parley-run widget by ~8 ms (3x) even with the full
 window repaint. The rest is the chrome's per-frame vello encode. Caching the scene does not help,
 but a retained frame does. Full write-up: round-2 hybrid report (coordinator).
+
+### P0.3: S22's real widget in the harness (`HYBRID=s22`)
+
+`hybrid-grid` runs S22's real terminal widget (`crates/neil-ui/src/gui/term_paint.rs`,
+`Surface`) behind the same seam as the grid and the model (`src/s22.rs`): `TermWidget` hands
+`can_create_surfaces`, `requires_redraw` and `paint` to it as Blitz does, and each frame
+gives it a fresh `neil_vt::grid::grid_trimmed` of the screen, as the app's live reads do
+(timed as `s22_update`; its paint as `widget_paint`). The file is copied byte-equal, never
+edited, and not committed: `src/s22stub/` stands in for the two neil-ui modules it calls
+(`crate::perf`, `crate::search`), `s22shim/` for the `dioxus_native` names it uses.
+
+```sh
+spikes/hybrid-grid/fetch-s22.sh                     # copies term_paint.rs from origin/stage/term-paint
+SCREEN=2800x1100x24 RUNS=3 HYBRID=s22 spikes/run.sh hybrid-grid
+SCREEN=2800x1100x24 RUNS=3 HYBRID=s22 WORKLOAD=typing NO_BUILD=1 spikes/run.sh hybrid-grid
+SCREEN=2800x1100x24 RUNS=3 NO_BUILD=1 spikes/run.sh hybrid-grid   # G, same build
+```
+
+Feature `s22` is on by default; without the copied file the build fails at `src/s22.rs`.
+`--no-default-features --features grid,parley-widget,html` builds the seam with the parley
+model instead (`s22=model` in the first-frame line). The plan's P0.3 threshold compares
+`HYBRID=s22` with `HYBRID=grid` (main-thread ms/frame, mean of 3 runs, flood and typing).
+
+Result (2026-12-10, S22 at `06b59ec`, llvmpipe, 2720x1000 chrome, 3 runs each; raw lines in
+`hybrid-grid/results-p03-s22-llvmpipe.txt`). Main-thread CPU ms/frame
+(`main_thread_cpu_exact`), mean of the 3 run means:
+
+| | S22 real widget | grid widget | S22 / grid | S22 - grid |
+|---|---:|---:|---:|---:|
+| flood | 9.12 (8.80-9.35) | 3.26 (3.16-3.34) | 2.80x | 5.86 ms |
+| typing | 9.49 (8.98-10.21) | 2.81 (2.79-2.84) | 3.38x | 6.68 ms |
+
+S22 parts per frame: `s22_update` (grid copy) 0.70-0.82, `widget_paint` (scene build)
+1.67-1.91; the rest is the chrome's Blitz paint encode and vello. Process CPU (incl. software
+raster) is lower for S22 (97-119 vs 129-152 ms/frame): on llvmpipe the grid's texture path
+costs more raster, as round 2 found. **P0.3 verdict: go to P2** (both workloads >= 2.0x and
+>= 3.0 ms). The harness hands S22's widget a new grid every frame, so its cached-scene path
+(unchanged generation) is not exercised; a real idle-cursor frame is cheaper.
