@@ -299,7 +299,7 @@ impl<M> Widget<M> for Pane<M> {
     }
 
     fn on_key(&self, k: &KeyEvent) -> Option<M> {
-        let shell = matches!(k.code, KeyCode::Char('q' | '?' | ',' | '0'))
+        let shell = matches!(k.code, KeyCode::Char('q' | '?' | '0'))
             && !self.scr.editing
             && !k.modifiers.contains(KeyModifiers::CONTROL);
         let owned = k
@@ -307,7 +307,7 @@ impl<M> Widget<M> for Pane<M> {
             .intersects(KeyModifiers::ALT | KeyModifiers::SUPER)
             || matches!(k.code, KeyCode::Tab | KeyCode::BackTab)
             || (k.modifiers.contains(KeyModifiers::CONTROL) && !self.scr.editing);
-        (!shell && !owned).then(|| (self.key)(k.clone()))
+        (!shell && !owned).then(|| (self.key)(*k))
     }
 }
 
@@ -427,7 +427,7 @@ impl<M> Pane<M> {
                 v = v.trim();
             }
             lines.push(Line::from(vec![
-                Span::styled(format!("{k:<14}"), role(Role::Muted)),
+                Span::styled(format!("{k:<14} "), role(Role::Muted)),
                 Span::raw(v.to_string()),
             ]));
         }
@@ -452,7 +452,7 @@ fn line_of<'a>(l: &DetailLine, cx: &RenderCx<'_>) -> Line<'a> {
             role(Role::Accent).add_modifier(Modifier::ITALIC),
         )],
         LineStyle::Field => vec![
-            Span::styled(format!("{:<14}", l.label), role(Role::Muted)),
+            Span::styled(format!("{:<14} ", l.label), role(Role::Muted)),
             Span::raw(l.text.clone()),
         ],
         LineStyle::Plain => vec![Span::raw(l.text.clone())],

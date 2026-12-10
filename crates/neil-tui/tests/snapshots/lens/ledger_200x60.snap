@@ -12,11 +12,11 @@
 │   demo session 0: refactor module 0         12k in · 24k out · 90k cache  ~$0.42  merged │estimate: ~$2.43                                                                                           │
 │ ▾ Wed 9 Dec                                                                588k · ~$6.41 │model claude-opus-4-1: 159k                                                                                │
 │   demo session 3: refactor module 3                 48k in · 27k out · 90k cache  ~$2.88 │                                                                                                           │
-│   demo session 1: refactor module 1        24k in · 27k out · 90k cache  ~$2.52  PR open │model claude-opus-4-184%                                                                                   │
-│   demo session 2: refactor module 2          36k in · 27k out · 90k cache  ~$0.54  no PR │model claude-sonnet-4-516%                                                                                 │
-│   demo session 0: refactor module 0         12k in · 27k out · 90k cache  ~$0.47  merged │$/merged PR   ~$1.78                                                                                       │
-│ ▾ Thu 10 Dec                                                               600k · ~$6.95 │no-PR share   33%                                                                                          │
-│   demo session 3: refactor module 3                 48k in · 30k out · 90k cache  ~$3.10 │transcript lines skipped0                                                                                  │
+│   demo session 1: refactor module 1        24k in · 27k out · 90k cache  ~$2.52  PR open │model claude-opus-4-1 84%                                                                                  │
+│   demo session 2: refactor module 2          36k in · 27k out · 90k cache  ~$0.54  no PR │model claude-sonnet-4-5 16%                                                                                │
+│   demo session 0: refactor module 0         12k in · 27k out · 90k cache  ~$0.47  merged │$/merged PR    ~$1.78                                                                                      │
+│ ▾ Thu 10 Dec                                                               600k · ~$6.95 │no-PR share    33%                                                                                         │
+│   demo session 3: refactor module 3                 48k in · 30k out · 90k cache  ~$3.10 │transcript lines skipped 0                                                                                 │
 │   demo session 1: refactor module 1        24k in · 30k out · 90k cache  ~$2.75  PR open │                                                                                                           │
 │   demo session 2: refactor module 2          36k in · 30k out · 90k cache  ~$0.58  no PR │                                                                                                           │
 │   demo session 0: refactor module 0         12k in · 30k out · 90k cache  ~$0.51  merged │                                                                                                           │
@@ -73,11 +73,11 @@ d..............................................ggggggggggggggggggggggggggggggggg
 d.............................................gggggggggggggggggggggggggggggggggggggggggggg.d...........................................................................................................d
 d.mmmmmmmmmmm................................................................ggggggggggggg.d...........................................................................................................d
 d.....................................................gggggggggggggggggggggggggggggggggggg.d...........................................................................................................d
-d............................................ggggggggggggggggggggggggggggggggggggggggggggg.dggggggggggggggggggggg......................................................................................d
-d..............................................ggggggggggggggggggggggggggggggggggggggggggg.dggggggggggggggggggggggg....................................................................................d
-d.............................................gggggggggggggggggggggggggggggggggggggggggggg.dgggggggggggggg.............................................................................................d
-d.mmmmmmmmmmmm...............................................................ggggggggggggg.dgggggggggggggg.............................................................................................d
-d.....................................................gggggggggggggggggggggggggggggggggggg.dgggggggggggggggggggggggg...................................................................................d
+d............................................ggggggggggggggggggggggggggggggggggggggggggggg.dgggggggggggggggggggggg.....................................................................................d
+d..............................................ggggggggggggggggggggggggggggggggggggggggggg.dgggggggggggggggggggggggg...................................................................................d
+d.............................................gggggggggggggggggggggggggggggggggggggggggggg.dggggggggggggggg............................................................................................d
+d.mmmmmmmmmmmm...............................................................ggggggggggggg.dggggggggggggggg............................................................................................d
+d.....................................................gggggggggggggggggggggggggggggggggggg.dggggggggggggggggggggggggg..................................................................................d
 d............................................ggggggggggggggggggggggggggggggggggggggggggggg.d...........................................................................................................d
 d..............................................ggggggggggggggggggggggggggggggggggggggggggg.d...........................................................................................................d
 d.............................................gggggggggggggggggggggggggggggggggggggggggggg.d...........................................................................................................d

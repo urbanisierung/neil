@@ -13,14 +13,14 @@
 │sub.recovered  acme/demo#54                                                   │
 │demo event 14: checks on acme/demo#54                                         │
 │TODAY 05:36 · 10m ago                                                         │
-│Event         subscription recovered                                          │
-│Subscription  acme-prs                                                        │
-│Source        github.com/acme/demo/pull/54                                    │
+│Event          subscription recovered                                         │
+│Subscription   acme-prs                                                       │
+│Source         github.com/acme/demo/pull/54                                   │
 │Message                                                                       │
 │Demo detail line one.                                                         │
 │Second line of the demo message.                                              │
 │                                                                              │
-│at            05:36 · 10m ago                                                 │
+│at             05:36 · 10m ago                                                │
 │j/k move  Enter open source  / filter  r refresh  Space read  Shift+Space all │
 └──────────────────────────────────────────────────────────────────────────────┘
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
@@ -38,14 +38,14 @@ dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 d..............................................................................d
 d..............................................................................d
 dggggggggggggggggggggg.........................................................d
-dgggggggggggggg................................................................d
-dgggggggggggggg................................................................d
-dgggggggggggggg................................................................d
+dggggggggggggggg...............................................................d
+dggggggggggggggg...............................................................d
+dggggggggggggggg...............................................................d
 dggggggg.......................................................................d
 d..............................................................................d
 d..............................................................................d
 d..............................................................................d
-dgggggggggggggg................................................................d
+dggggggggggggggg...............................................................d
 d...ggggggg.....gggggggggggggg.ggggggggg.gggggggggg.....ggggggg...........gggggd
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 -- bg

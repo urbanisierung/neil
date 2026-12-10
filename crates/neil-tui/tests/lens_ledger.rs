@@ -62,17 +62,26 @@ fn data() -> ledger::Data {
             agent: "claude".into(),
             created_day: "2026-12-04".into(),
             partial: false,
-            result: [Outcome::Merged, Outcome::PrOpen, Outcome::NoPr, Outcome::Active][i],
+            result: [
+                Outcome::Merged,
+                Outcome::PrOpen,
+                Outcome::NoPr,
+                Outcome::Active,
+            ][i],
         })
         .collect();
     let t0 = 1_764_806_400.0;
-    let pts = (0..7).map(|d| (t0 + f64::from(d) * 86_400.0, f64::from((d * 5) % 7 + 2))).collect();
+    let pts = (0..7)
+        .map(|d| (t0 + f64::from(d) * 86_400.0, f64::from((d * 5) % 7 + 2)))
+        .collect();
     ledger::Data {
         rows,
         sessions,
         show_usd: true,
         today: "2026-12-10".into(),
-        charts: vec![Chart::new("spend", "Spend per day", Kind::Bar, Axis::Time, "$").series("usd", pts)],
+        charts: vec![
+            Chart::new("spend", "Spend per day", Kind::Bar, Axis::Time, "$").series("usd", pts),
+        ],
         ..Default::default()
     }
 }
@@ -80,7 +89,9 @@ fn data() -> ledger::Data {
 fn host(c: u16, r: u16) -> TestLoop<Host> {
     let mut t = TestLoop::new(Host(App::with_fleet(Fleet::default())), c, r);
     t.core.focus.set(ledger::ID);
-    t.msg(Msg::Lens(lens::Msg::Ledger(ledger::Msg::Loaded(Arc::new(data())))));
+    t.msg(Msg::Lens(lens::Msg::Ledger(ledger::Msg::Loaded(Arc::new(
+        data(),
+    )))));
     t
 }
 
@@ -108,9 +119,9 @@ fn keys_cycle_mode_period_and_reload() {
     assert!(title(&t).contains("by session"), "{}", title(&t));
     t.press("v");
     assert!(title(&t).contains("by model"), "{}", title(&t));
-    t.press("[");
+    t.press(",");
     let earlier = title(&t);
-    t.press("]");
+    t.press(".");
     assert_ne!(earlier, title(&t));
     t.press("/").type_text("opus").press("enter");
     assert!(t.render().contains("/ opus"));
@@ -124,7 +135,20 @@ fn keys_cycle_mode_period_and_reload() {
 fn click_selects_and_empty_says_so() {
     let mut t = host(120, 40);
     t.click(10, 5);
-    assert!(t.core.app.0.lenses.ledger.0.screen().rows.iter().any(|r| r.selected));
-    t.msg(Msg::Lens(lens::Msg::Ledger(ledger::Msg::Loaded(Arc::new(Default::default())))));
+    assert!(
+        t.core
+            .app
+            .0
+            .lenses
+            .ledger
+            .0
+            .screen()
+            .rows
+            .iter()
+            .any(|r| r.selected)
+    );
+    t.msg(Msg::Lens(lens::Msg::Ledger(ledger::Msg::Loaded(Arc::new(
+        Default::default(),
+    )))));
     assert!(t.render().contains("No usage"), "{}", t.render());
 }

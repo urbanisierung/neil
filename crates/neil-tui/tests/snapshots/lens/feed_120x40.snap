@@ -3,21 +3,21 @@
 │acme-ci: demo rate limit                                        │sub.recovered  acme/demo#54                          │
 │ ▾ TODAY                                                        │demo event 14: checks on acme/demo#54                │
 │   ● 05:36 acme-prs  demo event 14: checks on acm sub.recovered │TODAY 05:36 · 10m ago                                │
-│   ● 04:06 acme-ci  demo event 13: checks on acme/ gh.pr_merged │Event         subscription recovered                 │
-│   ● 02:36 acme-prs  demo event 12: checks on acme gh.ci_failed │Subscription  acme-prs                               │
-│   ● 01:06 acme-ci  demo event 11: checks on acme/d claude.done │Source        github.com/acme/demo/pull/54           │
+│   ● 04:06 acme-ci  demo event 13: checks on acme/ gh.pr_merged │Event          subscription recovered                │
+│   ● 02:36 acme-prs  demo event 12: checks on acme gh.ci_failed │Subscription   acme-prs                              │
+│   ● 01:06 acme-ci  demo event 11: checks on acme/d claude.done │Source         github.com/acme/demo/pull/54          │
 │ ▾ YESTERDAY                                                    │Message                                              │
 │   ● 23:36 acme-prs  demo event 10: checks on acm sub.recovered │Demo detail line one.                                │
 │   ● 22:06 acme-ci  demo event 9: checks on acme/d gh.pr_merged │Second line of the demo message.                     │
 │   ● 20:36 acme-prs  demo event 8: checks on acme/ gh.ci_failed │                                                     │
-│   ● 19:06 acme-ci  demo event 7: checks on acme/de claude.done │at            05:36 · 10m ago                        │
-│     17:36 acme-prs  demo event 6: checks on acme sub.recovered │read          unread                                 │
-│     16:06 acme-ci  demo event 5: checks on acme/d gh.pr_merged │SUB           acme-prs                               │
-│     14:36 acme-prs  demo event 4: checks on acme/ gh.ci_failed │kind          github                                 │
-│     13:06 acme-ci  demo event 3: checks on acme/de claude.done │state         running                                │
-│     11:36 acme-prs  demo event 2: checks on acme sub.recovered │last          05:36 ok                               │
-│     10:06 acme-ci  demo event 1: checks on acme/d gh.pr_merged │runs          3 / 20 today                           │
-│                                                                │spend         $1.25 today                            │
+│   ● 19:06 acme-ci  demo event 7: checks on acme/de claude.done │at             05:36 · 10m ago                       │
+│     17:36 acme-prs  demo event 6: checks on acme sub.recovered │read           unread                                │
+│     16:06 acme-ci  demo event 5: checks on acme/d gh.pr_merged │SUB            acme-prs                              │
+│     14:36 acme-prs  demo event 4: checks on acme/ gh.ci_failed │kind           github                                │
+│     13:06 acme-ci  demo event 3: checks on acme/de claude.done │state          running                               │
+│     11:36 acme-prs  demo event 2: checks on acme sub.recovered │last           05:36 ok                              │
+│     10:06 acme-ci  demo event 1: checks on acme/d gh.pr_merged │runs           3 / 20 today                          │
+│                                                                │spend          $1.25 today                           │
 │                                                                │                                                     │
 │                                                                │                                                     │
 │                                                                │                                                     │
@@ -44,21 +44,21 @@ dhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 dkkkkkkkkkkkkkkkkkkkkkkkk........................................d.....................................................d
 d.mmmmmmm........................................................d.....................................................d
 d................................................................dggggggggggggggggggggg................................d
-d...h...............................................gggggggggggg.dgggggggggggggg.......................................d
-d...h...............................................gggggggggggg.dgggggggggggggg.......................................d
-d...h................................................ggggggggggg.dgggggggggggggg.......................................d
+d...h...............................................gggggggggggg.dggggggggggggggg......................................d
+d...h...............................................gggggggggggg.dggggggggggggggg......................................d
+d...h................................................ggggggggggg.dggggggggggggggg......................................d
 d.mmmmmmmmmmm....................................................dggggggg..............................................d
 d...h..............................................ggggggggggggg.d.....................................................d
 d...h...............................................gggggggggggg.d.....................................................d
 d...h...............................................gggggggggggg.d.....................................................d
-d...h................................................ggggggggggg.dgggggggggggggg.......................................d
-d..................................................ggggggggggggg.dgggggggggggggg.......................................d
-d...................................................gggggggggggg.dgggggggggggggg.......................................d
-d...................................................gggggggggggg.dgggggggggggggg.......................................d
-d....................................................ggggggggggg.dgggggggggggggg.......................................d
-d..................................................ggggggggggggg.dgggggggggggggg.......................................d
-d...................................................gggggggggggg.dgggggggggggggg.......................................d
-d................................................................dgggggggggggggg.......................................d
+d...h................................................ggggggggggg.dggggggggggggggg......................................d
+d..................................................ggggggggggggg.dggggggggggggggg......................................d
+d...................................................gggggggggggg.dggggggggggggggg......................................d
+d...................................................gggggggggggg.dggggggggggggggg......................................d
+d....................................................ggggggggggg.dggggggggggggggg......................................d
+d..................................................ggggggggggggg.dggggggggggggggg......................................d
+d...................................................gggggggggggg.dggggggggggggggg......................................d
+d................................................................dggggggggggggggg......................................d
 d................................................................d.....................................................d
 d................................................................d.....................................................d
 d................................................................d.....................................................d
