@@ -52,7 +52,11 @@ fn StageTerm(t: LiveTerm, live: bool, onchip: EventHandler<KeyChord>) -> Element
     let html = h.and_then(|h| {
         if live {
             let snap = h.term.read();
-            crate::model::snap_for(snap.as_ref(), Some(&t.id)).map(|s| s.html.clone())
+            // The search marks its matches on it (B53), as classic marked the match row.
+            crate::model::snap_for(snap.as_ref(), Some(&t.id)).map(|s| match &t.hits {
+                Some(hits) => hits.mark(&s.html, s.back, &s.text),
+                None => s.html.clone(),
+            })
         } else {
             h.snaps.read().html(&t.id).map(str::to_string)
         }
@@ -84,6 +88,7 @@ fn StageTerm(t: LiveTerm, live: bool, onchip: EventHandler<KeyChord>) -> Element
             }
             if let Some(e) = t.ended.as_ref() { div { class: "stage-ended", role: "status", "{e}" } }
             if let Some(w) = t.scrolled.as_ref() { div { class: "stage-dim", role: "status", "{w}" } }
+            if let Some(f) = t.find.as_ref() { div { class: "stage-fld", role: "search", aria_label: "find in the terminal history", "{f}" } }
             if let Some(rows) = t.history.as_ref() {
                 div { class: "stage-term flat", role: "log", aria_label: "history",
                     if rows.is_empty() { div { class: "stage-dim", "No commands yet." } }

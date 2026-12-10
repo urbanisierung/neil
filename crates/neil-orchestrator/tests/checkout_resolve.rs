@@ -228,7 +228,7 @@ async fn alongside_starts_a_linked_local_session_in_a_worktree_of_the_cloud_bran
     assert!(
         links.get(&new).is_some_and(|l| l
             .iter()
-            .any(|(o, k, _)| o == id.as_str() && k == "alongside")),
+            .any(|(o, k, _, child)| o == id.as_str() && k == "alongside" && *child)),
         "{links:?}"
     );
     // The checkout is as it was: still on main, its file unchanged.

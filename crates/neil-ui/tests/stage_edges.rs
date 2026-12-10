@@ -203,7 +203,7 @@ impl H {
 
     fn clear(&mut self) -> ClearVm {
         match self.screen(1440.0) {
-            Some(StageScreen::Clear(c)) => c,
+            Some(StageScreen::Clear(c)) => *c,
             other => panic!("the stage without an item was expected: {other:?}"),
         }
     }
@@ -1965,4 +1965,188 @@ fn f_on_a_pr_pane_opens_the_start_field() {
     let f = vm.field.expect("the start a session on it… field");
     assert!(f.text.contains("acme/api#301"), "{:?}", f.text);
     assert!(f.text.contains("pr 301"), "{:?}", f.text);
+}
+
+/// C6 (§17 rows 1 to 7, "the frame"): under the card the stage with no item shows what
+/// the model knows, as many blocks as the width has room for: Moving now (the sessions
+/// that move or wait for a review, newest change first, with its age), Handled (the last
+/// acts) and Next (enabled schedules, the watched sources, the go-to keys). No block on a
+/// card alone; a block with no row says so.
+#[test]
+fn the_frame_under_the_clear_card_holds_moving_handled_and_next() {
+    use neil_ui::stage::{
+        ActKind, HandledAct,
+        clear::{ClearBlockKind as K, block_rows, blocks_for},
+        line::FleetKind,
+        queue::{ItemKey, ItemKind},
+    };
+    let mut h = H::new(quiet_fleet());
+    h.refresh();
+    let kinds = |vm: &ClearVm| vm.blocks.iter().map(|b| b.kind).collect::<Vec<_>>();
+    let vm = h.clear();
+    assert_eq!(
+        kinds(&vm),
+        [K::Moving, K::Handled, K::Next],
+        "1440: three blocks"
+    );
+    // Moving now: the moving and the review session, not the quiet one, newest first.
+    let moving = &vm.blocks[0];
+    let title = |i: usize| neil_ui::rail::clean_title(&pool(false).views[i].title);
+    let mut want = vec![
+        (title(MOVING), FleetKind::Moving),
+        (title(REVIEW), FleetKind::Review),
+    ];
+    let change = |i: usize| pool(false).views[i].last_change;
+    if change(REVIEW) > change(MOVING) {
+        want.reverse();
+    }
+    let got: Vec<_> = (moving.rows.iter())
+        .map(|r| (r.title.clone(), r.mark.unwrap()))
+        .collect();
+    assert_eq!(got, want);
+    assert!(
+        moving.rows.iter().all(|r| !r.age.is_empty()),
+        "{:?}",
+        moving.rows
+    );
+    assert_eq!(moving.head, "1 moving · 1 review · 1 quiet");
+    let caps = |b: &neil_ui::stage::clear::ClearBlock| {
+        b.chips.iter().map(|c| c.cap.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(caps(moving), ["Alt+S"]);
+    // Handled: none yet, in one dim line.
+    assert!(vm.blocks[1].rows.is_empty() && !vm.blocks[1].empty.is_empty());
+    assert_eq!(caps(&vm.blocks[1]), ["Alt+G"]);
+    // Next: no schedule, no source label yet; the go-to keys.
+    assert!(vm.blocks[2].rows.is_empty());
+    assert_eq!(caps(&vm.blocks[2]), ["Alt+R", "Alt+O"]);
+
+    // An act, a schedule and the sources: each in its block.
+    let st = &mut h.fx.state;
+    st.stage_vm.handled.insert(
+        0,
+        HandledAct {
+            key: ItemKey::new(ItemKind::Stuck, fid(MOVING).as_str()),
+            act: ActKind::Snoozed,
+            at: NOW - 300,
+        },
+    );
+    st.schedules = vec![
+        neil_ui::ScheduleLine {
+            name: "nightly-deps".into(),
+            enabled: true,
+            next: "2026-12-03 02:30".into(),
+        },
+        neil_ui::ScheduleLine {
+            name: "paused-one".into(),
+            enabled: false,
+            next: "never".into(),
+        },
+    ];
+    st.source_ages = vec![
+        ("cloud now".into(), SourceTone::Quiet),
+        ("github: rate limited".into(), SourceTone::Failed),
+        ("slack …".into(), SourceTone::Quiet),
+    ];
+    let vm = h.clear();
+    let r = &vm.blocks[1].rows[0];
+    assert_eq!(
+        (
+            r.lead.as_str(),
+            r.title.clone(),
+            r.note.as_str(),
+            r.age.as_str()
+        ),
+        ("snoozed", title(MOVING), "stuck", "5m")
+    );
+    assert_eq!(vm.blocks[1].head, "1 in all");
+    let next: Vec<_> = (vm.blocks[2].rows.iter())
+        .map(|r| (r.lead.as_str(), r.title.as_str(), r.age.as_str()))
+        .collect();
+    assert_eq!(
+        next,
+        [
+            ("nightly-deps", "", "2026-12-03 02:30"),
+            ("cloud", "checked", "now"),
+            ("github", "failed: rate limited", ""),
+            ("slack", "not checked yet", ""),
+        ]
+    );
+
+    // Narrower: two blocks at 1024, one at 760; the first stays.
+    for (w, n) in [
+        (1920.0, 3),
+        (1440.0, 3),
+        (1024.0, 2),
+        (900.0, 2),
+        (760.0, 1),
+    ] {
+        assert_eq!(blocks_for(w), n, "{w}");
+        let Some(StageScreen::Clear(vm)) = h.screen(w) else {
+            panic!("clear at {w}")
+        };
+        assert_eq!(kinds(&vm), [K::Moving, K::Handled, K::Next][..n], "{w}");
+    }
+    // The rows a block lists follow the height: 3 to 12.
+    assert_eq!(
+        (block_rows(500.0), block_rows(900.0), block_rows(4000.0)),
+        (3, 12, 12)
+    );
+    h.fx.state.win_h = 500.0;
+    h.fx.state.schedules = (0..9)
+        .map(|i| neil_ui::ScheduleLine {
+            name: format!("s{i}"),
+            enabled: true,
+            next: "later".into(),
+        })
+        .collect();
+    assert_eq!(h.clear().blocks[2].rows.len(), 3);
+}
+
+/// C6: the filtered and the stale card have the frame too; "No sessions yet." (row 7) has
+/// no Moving now (the checklist is its content) and Next gives `Alt+S` itself.
+#[test]
+fn the_frame_follows_the_filtered_stale_and_setup_cards() {
+    use neil_ui::stage::clear::ClearBlockKind as K;
+    let kinds = |vm: &ClearVm| vm.blocks.iter().map(|b| b.kind).collect::<Vec<_>>();
+    let mut fx = quiet_fleet();
+    checked(&mut fx, Some(OLD), Some(OLD));
+    let mut h = H::new(fx);
+    h.refresh();
+    let vm = h.clear();
+    assert_eq!(vm.state, ClearState::Stale);
+    assert_eq!(kinds(&vm), [K::Moving, K::Handled, K::Next]);
+
+    // Row 2: the asks of the fleet are all Personal; the filter is Work.
+    let mut fx = part(true, &(0..14).collect::<Vec<_>>(), (0, 0, 0));
+    for v in &mut fx.views {
+        v.profile = "personal".into();
+    }
+    checked(&mut fx, Some(FRESH), Some(FRESH));
+    fx.state.profiles = vec![
+        ProfileTag {
+            name: "default".into(),
+            label: "Work".into(),
+        },
+        ProfileTag {
+            name: "personal".into(),
+            label: "Personal".into(),
+        },
+    ];
+    fx.state.stage.profile = Some("default".into());
+    let mut h = H::new(fx);
+    h.refresh();
+    let vm = h.clear();
+    assert_eq!(vm.state, ClearState::Filtered, "{vm:?}");
+    assert_eq!(kinds(&vm), [K::Moving, K::Handled, K::Next]);
+
+    let mut fx = part(false, &[], (0, 0, 0));
+    checked(&mut fx, Some(FRESH), Some(FRESH));
+    let mut h = H::new(fx);
+    h.refresh();
+    let vm = h.clear();
+    assert_eq!(vm.why, ClearWhy::NoSessions);
+    assert_eq!(kinds(&vm), [K::Handled, K::Next]);
+    let caps: Vec<_> = vm.blocks[1].chips.iter().map(|c| c.cap.clone()).collect();
+    assert_eq!(caps, ["Alt+S", "Alt+R", "Alt+O"]);
 }

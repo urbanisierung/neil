@@ -83,6 +83,14 @@ pub enum Layer {
     Profile,
     /// A dialog (§9.7), opened by [`super::open_dialog`].
     Dialog(Dialog),
+    /// `Shift+G` in the Sessions lens: the group picker ([`super::own_groups`]).
+    GroupPick,
+    /// `Ctrl+N`, `F2`, "new group…": the title field of an own group
+    /// ([`super::own_groups`]).
+    GroupName,
+    /// A field of Neil's own text over the stage: a value of the Settings form, a diary
+    /// prompt, a note ([`super::text_field`], B53).
+    Text,
 }
 
 /// The dialogs whose content leaves Neil (§9.7, §10): committed by `Ctrl+Enter` only.
@@ -94,14 +102,18 @@ pub enum Dialog {
     RunWorkflow,
     /// Edit config with Claude….
     EditConfig,
+    /// Post to anu… (B53): the first `Ctrl+Enter` asks for the preview, the second posts
+    /// the text it showed ([`super::anu`]).
+    AnuPost,
 }
 
 impl Dialog {
-    pub const ALL: [Dialog; 4] = [
+    pub const ALL: [Dialog; 5] = [
         Dialog::NewSession,
         Dialog::ResumeSession,
         Dialog::RunWorkflow,
         Dialog::EditConfig,
+        Dialog::AnuPost,
     ];
 }
 
@@ -112,7 +124,9 @@ impl Layer {
             Layer::Help => Scope::Menu,
             Layer::Menu => Scope::FindField,
             Layer::Find => Scope::Field(FieldKind::Filter),
-            Layer::DotList | Layer::Profile => Scope::DotList,
+            Layer::DotList | Layer::Profile | Layer::GroupPick => Scope::DotList,
+            // A title is Neil's own: the keys of the note field, `Enter` saves.
+            Layer::GroupName | Layer::Text => Scope::Field(FieldKind::Note),
             // Reading: the registry has no dialog scope yet (`keys.rs`, "Not in this
             // table yet"). A dialog reads its keys like a field whose content leaves
             // Neil: `Enter` stays inside, `Ctrl+Enter` commits, `Esc` closes.

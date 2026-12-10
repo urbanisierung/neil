@@ -1,12 +1,14 @@
 //! The Stage layers that have no panel of their own component (B38): help, the profile
-//! list and the dialogs. Mapping only: [`crate::stage::layers::LayerVm`] is made by the
-//! stage module and the keys go through the stage reducer; nothing here handles a key.
+//! list, the dialogs, and the group picker and title field of the Sessions lens (B49).
+//! Mapping only: [`crate::stage::layers::LayerVm`] is made by the stage module and the
+//! keys go through the stage reducer; nothing here handles a key.
 //!
 //! Help reuses the classic overlay ([`super::widgets::HelpOverlay`]); the profile list and
 //! the dialogs reuse the palette frame (`.palette`, as the menu does) and the one text
 //! field component.
 use super::widgets::{HelpOverlay, TextField};
-use crate::stage::layers::{DialogVm, LayerVm, ProfileVm};
+use crate::lineedit::LineEdit;
+use crate::stage::layers::{LayerVm, ProfileRowVm};
 use crate::view::Hint;
 use dioxus::prelude::*;
 
@@ -15,8 +17,33 @@ use dioxus::prelude::*;
 pub fn StageLayer(vm: LayerVm, onaction: EventHandler<crate::Action>) -> Element {
     match vm {
         LayerVm::Help(v) => rsx! { HelpOverlay { v, onaction } },
-        LayerVm::Profile(p) => rsx! { ProfileList { p } },
-        LayerVm::Dialog(d) => rsx! { StageDialog { d } },
+        LayerVm::Profile(p) => list_el("Profile", &p.rows, &p.hints),
+        // The group picker of the Sessions lens (B49): the own groups, then "new group…".
+        LayerVm::GroupPick(g) => list_el(&g.title, &g.rows, &g.hints),
+        LayerVm::Dialog(d) => field_el(
+            d.title,
+            &d.guide,
+            &d.edit,
+            d.placeholder,
+            d.preview.as_deref(),
+            d.ready.as_deref(),
+            d.missing.as_deref().map(|m| (m, "status")),
+            &d.choices,
+            &d.hints,
+        ),
+        // A field of Neil's own text (B49, B53): the title of an own group, a Settings
+        // value, a diary prompt, a note; the refusal under it.
+        LayerVm::GroupName(g) | LayerVm::Text(g) => field_el(
+            &g.title,
+            &[],
+            &g.edit,
+            g.placeholder,
+            None,
+            None,
+            g.error.as_deref().map(|e| (e, "alert")),
+            &[],
+            &g.hints,
+        ),
     }
 }
 
@@ -33,15 +60,15 @@ fn foot(hints: &[Hint]) -> Element {
     }
 }
 
-/// Profile… (`Shift+P`): the rows, the one in force marked, the chosen one lit.
-#[component]
-fn ProfileList(p: ProfileVm) -> Element {
+/// Profile… (`Shift+P`) and the group picker: the rows, the one in force marked, the chosen
+/// one lit.
+fn list_el(title: &str, rows: &[ProfileRowVm], hints: &[Hint]) -> Element {
     rsx! {
         div { class: "overlay overlay-top",
-            div { class: "palette layer-panel", role: "dialog", aria_label: "Profile",
-                div { class: "modal-title layer-title", "Profile" }
+            div { class: "palette layer-panel", role: "dialog", aria_label: "{title}",
+                div { class: "modal-title layer-title", "{title}" }
                 div { class: "palette-list", role: "listbox",
-                    for (i, r) in p.rows.iter().enumerate() {
+                    for (i, r) in rows.iter().enumerate() {
                         div {
                             key: "{i}",
                             class: if r.chosen { "pal on" } else { "pal" },
@@ -49,46 +76,59 @@ fn ProfileList(p: ProfileVm) -> Element {
                             aria_selected: r.chosen,
                             span { class: "pal-label", "{r.label}" }
                             if r.current { span { class: "tag", "now" } }
-                            span { class: "pal-detail", "{r.items}" }
+                            if !r.items.is_empty() { span { class: "pal-detail", "{r.items}" } }
                         }
                     }
                 }
-                {foot(&p.hints)}
+                {foot(hints)}
             }
         }
     }
 }
 
-/// A dialog (§9.7): title, how to fill it, the field, what `Ctrl+Enter` would do, the
+/// A dialog (§9.7) and a field of Neil's own text: title, how to fill it, the field, what
+/// `Ctrl+Enter` would do or what is missing (`note`: the words and their role), the
 /// choices the draft narrows.
-#[component]
-fn StageDialog(d: DialogVm) -> Element {
-    let title = d.title;
+#[allow(clippy::too_many_arguments)]
+fn field_el(
+    title: &str,
+    guide: &[String],
+    edit: &LineEdit,
+    placeholder: &str,
+    preview: Option<&str>,
+    ready: Option<&str>,
+    note: Option<(&str, &'static str)>,
+    choices: &[String],
+    hints: &[Hint],
+) -> Element {
     rsx! {
         div { class: "overlay overlay-top",
             div { class: "palette layer-panel", role: "dialog", aria_label: "{title}",
                 div { class: "modal-title layer-title", "{title}" }
-                for (i, g) in d.guide.iter().enumerate() {
+                for (i, g) in guide.iter().enumerate() {
                     div { class: "layer-guide", key: "{i}", "{g}" }
                 }
                 div { class: "palette-input",
-                    TextField { edit: d.edit.clone(), placeholder: d.placeholder.to_string(), cols: 56 }
+                    TextField { edit: edit.clone(), placeholder: placeholder.to_string(), cols: 56 }
                 }
-                if let Some(r) = d.ready.as_ref() {
+                if let Some(p) = preview {
+                    pre { class: "layer-guide", role: "region", aria_label: "preview", "{p}" }
+                }
+                if let Some(r) = ready {
                     div { class: "layer-ready", role: "status", "Ctrl+Enter {r}" }
-                } else if let Some(m) = d.missing.as_ref() {
-                    div { class: "layer-missing", role: "status", "{m}" }
+                } else if let Some((m, role)) = note {
+                    div { class: "layer-missing", role, "{m}" }
                 }
-                if !d.choices.is_empty() {
+                if !choices.is_empty() {
                     div { class: "palette-list",
-                        for (i, c) in d.choices.iter().enumerate() {
+                        for (i, c) in choices.iter().enumerate() {
                             div { key: "{i}", class: "pal",
                                 span { class: "pal-label", "{c}" }
                             }
                         }
                     }
                 }
-                {foot(&d.hints)}
+                {foot(hints)}
             }
         }
     }
@@ -97,7 +137,10 @@ fn StageDialog(d: DialogVm) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stage::{Dialog, layers::ProfileRowVm};
+    use crate::stage::{
+        Dialog,
+        layers::{DialogVm, GroupNameVm, GroupPickVm, ProfileVm},
+    };
     use dioxus_native::{DioxusDocument, DocumentConfig};
 
     thread_local! {
@@ -164,6 +207,55 @@ mod tests {
         }
     }
 
+    /// B49: the group picker draws its rows, the chosen one and the current group; the
+    /// title field its title, the draft and its keys.
+    #[test]
+    fn group_layers_are_drawn() {
+        use crate::stage::layers::GroupRowVm;
+        let row = |label: &str, current, chosen| GroupRowVm {
+            label: label.into(),
+            items: String::new(),
+            current,
+            chosen,
+        };
+        let page = html(LayerVm::GroupPick(GroupPickVm {
+            title: "Move 2 sessions to".into(),
+            rows: vec![row("Epic", true, false), row("new group…", false, true)],
+            hints: vec![hint("Enter", "move")],
+        }));
+        for w in [
+            "Move 2 sessions to",
+            "Epic",
+            "new group…",
+            "now",
+            "pal on",
+            "move",
+        ] {
+            assert!(page.contains(w), "{w:?} not in the picker");
+        }
+        let page = html(LayerVm::GroupName(GroupNameVm {
+            title: "Rename group".into(),
+            edit: crate::lineedit::LineEdit::from("Epic"),
+            placeholder: "group name",
+            error: None,
+            hints: vec![hint("Enter", "save"), hint("Esc", "cancel")],
+        }));
+        for w in ["Rename group", "Epic", "save", "cancel"] {
+            assert!(page.contains(w), "{w:?} not in the field");
+        }
+        // B53: the same field for a value of Settings, with the refusal under it.
+        let page = html(LayerVm::Text(GroupNameVm {
+            title: "Settings · ui · send_delay_s".into(),
+            edit: crate::lineedit::LineEdit::from("x"),
+            placeholder: "the value",
+            error: Some("not a number".into()),
+            hints: vec![hint("Enter", "save")],
+        }));
+        for w in ["Settings · ui · send_delay_s", "not a number", "alert"] {
+            assert!(page.contains(w), "{w:?} not in the field");
+        }
+    }
+
     /// B38: a dialog draws its title, the guide, the field, what is missing and the
     /// choices; with a ready draft it says what `Ctrl+Enter` does.
     #[test]
@@ -177,6 +269,7 @@ mod tests {
             choices: vec!["acme/api".into(), "acme/web".into()],
             ready: None,
             missing: Some("Press Enter, then type the task.".into()),
+            preview: None,
             hints: vec![hint("Ctrl+Enter", "start")],
         };
         let page = html(LayerVm::Dialog(d.clone()));
@@ -192,8 +285,18 @@ mod tests {
         let page = html(LayerVm::Dialog(DialogVm {
             ready: Some("starts a session in acme/api".into()),
             missing: None,
-            ..d
+            ..d.clone()
         }));
         assert!(page.contains("Ctrl+Enter starts a session in acme/api"));
+        // B53: the anu composer draws the preview it will post.
+        let page = html(LayerVm::Dialog(DialogVm {
+            dialog: Dialog::AnuPost,
+            title: "Post to anu",
+            ready: Some("posts it as me".into()),
+            missing: None,
+            preview: Some("│ Hiring · code K7Q2".into()),
+            ..d
+        }));
+        assert!(page.contains("code K7Q2") && page.contains("Ctrl+Enter posts it as me"));
     }
 }

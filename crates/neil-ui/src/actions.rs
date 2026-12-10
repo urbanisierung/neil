@@ -2098,7 +2098,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
                 -1
             };
             st.search_hit = crate::search::step(st.search_hit, st.search_matches.len(), dir);
-            st.term_back = st.search_matches[st.search_hit];
+            st.term_back = crate::search::back_for(st.search_matches[st.search_hit], st.term_rows);
             vec![]
         }
         Action::AttachFiles | Action::AttachClipboard => match st.selected.clone() {
@@ -2425,6 +2425,10 @@ pub fn pr_task_ready(st: &mut UiState, cfg: &Config, repo: &str, text: String) {
 /// The app's answer to `AnuAct::Preview(text)`: show the preview, but only while the
 /// compose box still holds exactly that text (an edit meanwhile asks again at Enter).
 pub fn anu_previewed(st: &mut UiState, text: String, code: String, render: String) {
+    // The Stage layout's composer is a dialog (B53).
+    if crate::stage::anu::previewed(st, &text, &code, &render) {
+        return;
+    }
     if matches!(&st.mode, Mode::AnuCompose { buf } if buf.as_str() == text) {
         st.mode = Mode::AnuPreview { text, code, render };
     }

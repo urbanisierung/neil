@@ -634,12 +634,28 @@ session, or one with failed checks, has `f` start a session on its PR…
 - `Down` pulls the next queue item into the pane in focus.
 - Only the terminal of the focused pane is live. Other panes show a
   snapshot, refreshed at most once a second and only when its generation
-  changed.
+  changed. A snapshot at the bottom also brings the tail of the history
+  (scrollback, then the screen) in the same read, so a pane that shows the
+  screen as lines fills its height with as many lines as fit, the newest
+  at the bottom like a terminal (B50).
 - The wheel over a snapshot scrolls it into its scrollback (head
   `scrolled · 9 lines up`); while it is scrolled back, output does not
   refresh it. The focus brings it back to the bottom. The wheel over a pull
   request, or the whole log or diff of a run or config change, pages it as
   `PgUp` `PgDn`. The wheel moves no focus and no selection.
+- With the keys at Neil, `Shift+PgUp` `Shift+PgDn` page the terminal of
+  the hosted session in focus into its scrollback (20 lines a page; they
+  show the terminal, as `t` does) and `End` goes back to the live tail.
+  `PgUp` `PgDn` keep paging the evidence. In terminal focus all three are
+  the PTY's (§12.2). Another session in the pane in focus starts live
+  (B53).
+- `/` on a hosted session finds in its terminal history: the find field
+  over the terminal (`/ err · match 2/7 · Enter older · Shift+Enter
+  newer`). Typing jumps to the newest match; `Enter` an older match,
+  `Shift+Enter` a newer one, the field stays open; `Down` leaves the
+  field and keeps the search (`/` opens it again with it); `Esc` clears
+  the search, the place stays. The window finds the matches off the UI
+  thread; the reducer reads no terminal (B53).
 - A session has one grid. It is resized only by an act of the person
   (terminal focus, a split, a facts toggle, a window resize), debounced
   150 ms. No app event resizes a PTY. The GUI holds no PTY handle (I14).
@@ -905,11 +921,14 @@ selection keeps its screen line when rows above it change.
 | by state | Needs you, then `Review`, `Moving`, `Quiet` | title rows inside each; the seen fold is in Quiet |
 | table | as by repository | one list column over the room of both; a head line with column names: mark · title `× n` · repository · branch · PR and checks in words (`#479 · 1 of 5 failed`) · reason · where · age |
 
-**Own groups.** (Not built; r4, B49: the keys are not bound until they are.)
-`Shift+G` new group or move to group · `F2` rename ·
-`Alt+J` `Alt+K` move the group · `Ctrl+N` new group from the marks · drag
-a group head. A session in an own group is not listed under its
-repository.
+**Own groups.** (Built r5, B49.) `Shift+G` new group or move to group (a
+picker: the own groups in order, then "new group…"; `Up` `Down`, `Enter`,
+`Esc`) · `F2` rename the own group under the selection (a title field:
+`Enter` save, `Esc` cancel; an empty title is refused) · `Alt+J` `Alt+K`
+move that group down / up one place (not past the ends) · `Ctrl+N` new
+group from the marks (with none, from the selected row) · drag a group
+head. What moves is the marked rows, else the selected row; the marks are
+used up. A session in an own group is not listed under its repository.
 
 **Peek.** Blocks top down; the first keeps its room, the terminal lines
 or Activity take what is left. A peek of 880 or wider (a list in one
@@ -988,6 +1007,36 @@ Allow rules (by name, below).
 Each shows the existing view body inside the lens frame of §9.1 with the
 keys of §12.4.
 
+**Text fields of a lens** (B53). An act of a lens that needs a field of
+its own opens the *text field*: one modal field over the stage, the title
+field of an own group (§9.3) made general. It has the keys of the note
+field (§12.5): type, `Enter` save, `Shift+Enter` a new line in a
+multi-line value, `Ctrl+Z` undo, `Esc` cancel. Every other key is used up.
+A refusal (an empty text, a topic of three levels, a value the form does
+not take) keeps the field open with the text and says why under it.
+Everything it saves stays inside Neil until a separate act writes it.
+
+- Settings: `Enter` or `Space` on a text or number field opens it with
+  the value; `Enter` takes it into the draft. By name (§9.6) while the
+  lens is in focus: "settings: add an entry…" (its id), "settings: rename
+  the entry…", "settings: make the entry the default", "settings: reset
+  the value (removes the key)", "settings: show the draft as a diff",
+  "settings: save the draft…" and "settings: undo the last save…". Save
+  and undo each open a confirm that says what is written; `Ctrl+Enter`
+  writes the user config file by the Settings view's writer, off the UI
+  thread. With nothing to save or no save to undo the name says so.
+- Diary, on a session picked in a day or topic (`l`): "diary: assign a
+  topic… (area / topic)" (it starts with the session's topic), "diary:
+  add a learning…", "diary: edit the note…", "diary: memory files of the
+  repo" (the memory overlay, a read).
+- Ledger, in the Learnings list mode: "ledger: edit the learning…",
+  "ledger: add a learning…".
+- On the session in focus (a pane, or the selected row of the Sessions
+  lens): "assign a topic…", "add a learning…".
+
+The topic, the learnings and the note go to Neil's own database through
+the commands the classic views give (`Cmd::Diary`, the note overlay).
+
 **Allow rules** (improve PLAN 12.4). A rule is one exact read-only command
 in one folder (`Bash(git status)` in `/home/me/acme-api`), kept in Neil's
 own user config (`[[allow_rules.rule]]`) and given to local sessions
@@ -1049,8 +1098,20 @@ the field empty the panel shows a map.
   claude.ai", and on the session in focus "memory of this session", "attach
   files", "attach the clipboard image" (staged for the next message typed
   in its terminal) (each a modal overlay with its own keys, a copy, or a
-  read; `Esc` closes it). A result
+  read; `Esc` closes it), "assign a topic…" and "add a learning…" (the
+  text field, §9.5), "post to anu…" (a dialog, §9.7) and "anu: use
+  identity {name}" for each identity not in use (a local switch). A result
   row shows the command's own key when it has one.
+- Claude's slash commands (B53): while the pane in focus shows a live
+  Claude session that Neil hosts, the list has its slash commands, `/name`
+  with the source and the words (the session's own commands found on disk
+  off the UI thread, else the built-ins). `slash` lists them all; `/` or a
+  name narrows them. `Enter` on one only writes `/name` (and a blank after
+  one that takes arguments) into the reply field (an ask) or the follow
+  up… field (any other hosted session), at the cursor, with the kept draft.
+  From inside the field `Ctrl+P` opens the menu over it. Nothing leaves
+  before `Ctrl+Enter` (T1); one that cannot be undone (`/clear`) says so
+  when it goes in.
 - By name, an act with an outside effect opens its dialog or its confirm.
   `Enter` in the find field never runs one.
 - When the strip names an item the panel shows it in a band with the
@@ -1073,6 +1134,15 @@ edit config with Claude…: `Tab` `Shift+Tab` field · `Enter` next field (a
 new line in a multi-line field) · `Ctrl+Enter` start, resume, run, send ·
 `Esc` close, the draft is kept. Profile… (`Shift+P`): a list; `Up` `Down`
 · `Enter` choose · `Esc`.
+
+**Post to anu…** (by name, B53; only with an anu identity for the
+profile, else the name says so). The dialog names the identity it posts
+as. `Enter` is a new line. The first `Ctrl+Enter` asks for the preview (a
+local render; nothing is posted) and the dialog shows it with its code;
+`Ctrl+Enter` again, on exactly the text the preview showed, posts it with
+that code and closes the dialog. An edit drops the preview: the next
+`Ctrl+Enter` asks for a new one. A held `Ctrl+Enter` does nothing (F5).
+`Esc` closes, the draft is kept, the preview is not.
 
 **Lock card** (T5). In the place of the card's status line: "Keys are
 off. You typed `r`. Nothing was sent." `Esc` turn keys on. Where the pane has no card (a lens, a PR pane, a watch pane) the lock card is one 36 px bar over the action row. The pane then
@@ -1190,7 +1260,12 @@ A key's modifier says what kind of act it is.
 | `Ctrl` + key | app commands | `K P Z T N` `,` `=` `-` `0` `Enter` |
 | `Ctrl+Shift` + key | Neil's keys while a terminal has the keyboard; they work elsewhere too | `T Space L N C V` · `P` · `A` (PR lens) |
 
-No chord is in two classes. No chord uses `Ctrl+Alt`. Marks below: †
+No chord is in two classes. No chord uses `Ctrl+Alt`. `Shift` on a key
+that is neither an arrow nor a letter is a plain key: `Shift+Tab`,
+`Shift+Enter` (a newer match in a terminal's find field, §12.5), and
+`Shift+PgUp` `Shift+PgDn`, the scrollback of a hosted session's terminal
+with the keys at Neil (§8; in terminal focus they are the PTY's, as every
+key outside §12.2) (B53). Marks below: †
 also in the find field; ‡ also in terminal focus; § also in every text
 field. `Ctrl` reads `Cmd` as well on macOS. `Alt` is Option on macOS and
 may be Super on Linux (§13).
@@ -1248,7 +1323,7 @@ same byte as `Enter` there, so no program can depend on it.
 | Any object with a related object | `Shift+O` the related object in a pane beside: session → its PR; PR → its session; run → the session it started |
 | Hosted ask, yes/no | `y` `n` select · `Enter` send · `i` reply (`Ctrl+Enter` sends) |
 | Hosted ask, numbered | `1`–`9` select · `Enter` send · `i` reply |
-| Hosted session (any) | `t` terminal view · `Alt+Enter` type in it · `f` follow up… · `a` archive… · `Shift+X` terminate… · `e` note · `w` why · `b` browser check… · `o` open elsewhere · `[` `]` facts page · shells `Alt+T` new (an empty shell, no command), `Alt+X` close (a confirm when a job runs, §10), `Alt+H`, `Alt+1`–`5` |
+| Hosted session (any) | `t` terminal view · `Alt+Enter` type in it · `f` follow up… · `a` archive… · `Shift+X` terminate… · `e` note · `w` why · `b` browser check… · `o` open elsewhere · `[` `]` facts page · shells `Alt+T` new (an empty shell, no command), `Alt+X` close (a confirm when a job runs, §10), `Alt+H`, `Alt+1`–`5` · `Shift+PgUp` `Shift+PgDn` scroll the terminal back, forward · `End` back to live · `/` find in its history (§8) |
 | Watched ask (away card) | `Enter` open on claude.ai · `Alt+Enter` the same · `Shift+D` attach here… (when offered) · `a` archive… · `e` note · `w` why · `r` check now · `[` `]` |
 | Watched session (any) | `Alt+Enter` open on claude.ai · `r` check now · `Shift+D` (when offered) · `a` · `e` · `w` · `[` `]` |
 | Run-locally request | `Shift+S` open a shell with it… · `Shift+X` skip… · `i` result field (`Ctrl+Enter`) |
@@ -1281,7 +1356,7 @@ marked rows (§9.4).
 | `/` · `v` · `s` | filter (the field in the lens head) · layout · sort |
 | `t` (hosted row) · `a` · `u` · `c` · `r` | terminal view · archive… (a title row: all its sessions, the confirm lists them) · unread · collapse the group · refresh / check now |
 | `Shift+A` `Shift+M` `Ctrl+Shift+A` · `f` | PR lens: approve…, auto-merge…, approve all… · start a session on it… (the selected PR opens on the stage with the field, as `f` on its pane; B41) |
-| `Shift+F` | PR lens: scope (r4, B49: the Sessions-lens group keys `Shift+G` `Ctrl+N` `F2` `Alt+J` `Alt+K` are not bound until built) |
+| `Shift+G` `Ctrl+N` `F2` `Alt+J` `Alt+K` · `Shift+F` | Sessions lens: groups, group order (B49) · PR lens: scope |
 | `Shift+A` `Shift+X` · `r` | Allow rules lens: allow… a suggestion, revoke… a rule (each a confirm) · read the suggestions again |
 | pointer | click selects · check box marks · `Shift`+click range · double click opens |
 
@@ -1291,8 +1366,10 @@ marked rows (§9.4).
 |-------|------|
 | Reply, follow up…, start a session…, browser check…, result | type · `Enter` new line · `Ctrl+Enter` send · `Esc` close (the draft is kept until the item leaves) |
 | Note | type · `Enter` save · `Esc` |
+| Text field over the stage (title of an own group, a Settings value, a diary prompt; §9.5) | type · `Enter` save · `Shift+Enter` new line (a multi-line value) · `Ctrl+Z` undo · `Esc` cancel |
 | Find field (menu) | type · `Up` `Down` · `Enter` open · `Alt+Enter` go type in it · `Shift+Enter` open beside · `Esc` · the `Alt` chords marked † |
 | Filter (lens), find in pane | type · `Enter` open the first match (a title row: unfold it) / next match · `Down` to the list, the filter stays · `Esc` clear |
+| Find in a terminal's history | type · `Enter` older match · `Shift+Enter` newer match · `Down` leave the field, the search stays · `Esc` clear (§8) |
 
 On a stuck item whose reason is a failed check, `f` opens its field with a
 draft that names the failed check and its first two error lines. The
@@ -1610,7 +1687,7 @@ one source checked (I17).
 
 | # | Where | State | Text | Mode / style | Key |
 |---|-------|-------|------|--------------|-----|
-| 1 | Stage | queue empty | "Nothing needs you." + the digest + what is moving now + start chips | `Clear` | `Ctrl+K` |
+| 1 | Stage | queue empty | "Nothing needs you." + the digest + what is moving now + start chips; the frame under the card (below) | `Clear` | `Ctrl+K` |
 | 2 | Stage | a filter hides the whole queue | "Nothing in Work needs you." + warn card "14 items wait in Personal. The profile filter hides them. Oldest 1d." | `Filtered` | `Shift+P`, `Ctrl+Shift+P` |
 | 3 | Stage | `here` filter, only away items wait | "Nothing here needs you. 48 wait on claude.ai." | `Filtered` | `Ctrl+Shift+P` |
 | 4 | Stage | all sources down | "Cannot check anything — {reason}. Shown: the last known state, 6 minutes old." Answer keys off. | `Stale` | `r` check now |
@@ -1638,7 +1715,7 @@ one source checked (I17).
 | 26 | Strip | not sent from a visit | §8.2 | red | `Ctrl+Shift+L` |
 | 27 | Strip | `Ctrl+Enter` in a terminal | §8.2 | warn | `Ctrl+Shift+T` |
 | 28 | Lens | no rows | "{Lens} is empty." + what fills it | — | per lens |
-| 29 | Lens | filter matches nothing | "No match for “{text}” in 2,015 sessions." The field keeps the text. | — | `Esc` clear · `,` find anything |
+| 29 | Lens | filter matches nothing | "No match for “{text}” in 2,015 sessions." The field keeps the text. | — | `Esc` clear · `,` menu |
 | 29a | Sessions lens | nothing needs the person | Needs you is one dim line: "Nothing needs you." The groups start under it. | — | — |
 | 30 | Lens | source stale or failing | head note `github: last ok 4m ago — {error}` / `cloud: last ok 6m ago — {reason}` | — | `r` |
 | 31 | Menu | no result | "Nothing found." | — | `Esc` |
@@ -1646,6 +1723,21 @@ one source checked (I17).
 | 33 | Workflows | none defined | "No workflows. They live in {dir}." | — | by name: edit config with Claude… |
 | 34 | Settings | `super` not used | §13.4 | notice | — |
 | 35 | Any | refused act | notice with the reason | — | — |
+
+**The frame under the card** (rows 1 to 5 and 7; C6). The card stays a
+centred card of at most 760 px. Under it the stage shows what the model
+already holds, in blocks of the stage's panel style that take the rest of
+the frame's height: **Moving now** (the sessions that move or wait for a
+review, the newest change first, each with its repo and the age of that
+change; the head counts the fleet by state, `+n more`; `Alt+S`),
+**Handled** (the last acts of `ui.handled`, newest first: act, item, kind,
+age; `Alt+G`) and **Next** (the enabled schedules with their next run, the
+sources Neil watches with the age of their last check or their failure;
+the go-to keys `Alt+R` `Alt+O`). Three blocks from 1300 px, two from
+900 px, one below (in that order); each lists 3 to 12 rows by the window's
+height. A block with no row says so in one dim line. Row 7 has no Moving
+now (the checklist is the content) and Next gives `Alt+S`. Nothing in the
+frame reads a source or a terminal: it is the model as it is.
 
 ## 18. Safety invariants
 

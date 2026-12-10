@@ -666,7 +666,6 @@ pub fn wants(st: &UiState, asked: &BTreeSet<String>) -> Vec<String> {
     });
     let next = super::queue::prefetch_next(&st.stage.queue, on_stage_any.as_ref())
         .filter(|k| k.kind == ItemKind::Pr);
-    let poll = st.hub.data.prs.now;
     let mut out: Vec<String> = Vec::new();
     for key in on_stage.into_iter().chain(next) {
         let id = key.id;
@@ -679,22 +678,81 @@ pub fn wants(st: &UiState, asked: &BTreeSet<String>) -> Vec<String> {
         if watched(&st.hub.data.prs, repo, n).is_none() {
             continue;
         }
-        let due = match st.stage_vm.pr.slot(&id) {
-            None => true,
-            Some(s) => match (&s.failed, &s.detail) {
-                (Some((_, at)), _) => *at != poll,
-                (None, Some(d)) => {
-                    let head = head_of(st, &id);
-                    s.poll != poll && !head.is_empty() && head != d.head_sha
-                }
-                (None, None) => true,
-            },
-        };
-        if due {
+        if due(st, &id) {
             out.push(id);
         }
     }
     out
+}
+
+/// Whether the detail of `id` is to be read: never read, failed under an earlier poll of
+/// the pull requests, or read at a head that is no longer the one shown (once a poll). The
+/// cache is by (pull request, head): a poll that did not move the head reads nothing.
+fn due(st: &UiState, id: &str) -> bool {
+    let poll = st.hub.data.prs.now;
+    match st.stage_vm.pr.slot(id) {
+        None => true,
+        Some(s) => match (&s.failed, &s.detail) {
+            (Some((_, at)), _) => *at != poll,
+            (None, Some(d)) => {
+                let head = head_of(st, id);
+                s.poll != poll && !head.is_empty() && head != d.head_sha
+            }
+            (None, None) => true,
+        },
+    }
+}
+
+/// B51: how long the selection of the PR lens stays on a row before its detail is read
+/// (`gui/app.rs` waits this long, then asks [`lens_still_wants`]): moving through the rows
+/// reads only the row the person stops on.
+pub const LENS_SETTLE_MS: u64 = 250;
+
+/// B51: the watched pull request selected in the PR lens in focus (a Neil row, an external
+/// row or a group head is none).
+fn lens_pr(st: &UiState) -> Option<String> {
+    if super::lens::lens_in_focus(st) != Some(super::LensId::PullRequests) {
+        return None;
+    }
+    prs::selected_watched(st).map(|w| format!("{}#{}", w.repo, w.number))
+}
+
+/// B51: the read the PR lens wants: its selected watched pull request, when it is due
+/// ([`due`]) and not being read (`asked`). At most one read a pull request is in flight.
+pub fn lens_wants(st: &UiState, asked: &BTreeSet<String>) -> Option<String> {
+    lens_pr(st).filter(|id| !asked.contains(id) && due(st, id))
+}
+
+/// B51: after [`LENS_SETTLE_MS`]: `id` is still the selection of the lens and still due.
+pub fn lens_still_wants(st: &UiState, id: &str) -> bool {
+    lens_pr(st).as_deref() == Some(id) && due(st, id)
+}
+
+/// B51: what the stage knows of the checks, reviewers and files of a watched pull request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LensRead<'a> {
+    /// Not read yet at the head shown.
+    Reading,
+    /// The last read failed: the short reason.
+    Failed(&'a str),
+    /// Read at the head shown (or the last known when a later read failed at that head).
+    Known(&'a PrDetail),
+}
+
+/// B51: [`LensRead`] of `id`. A detail read at another head than the one the watch shows
+/// is not shown as this head's.
+pub fn lens_read<'a>(st: &'a UiState, id: &str) -> LensRead<'a> {
+    let Some(s) = st.stage_vm.pr.slot(id) else {
+        return LensRead::Reading;
+    };
+    let shown = split_id(id)
+        .and_then(|(r, n)| watched(&st.hub.data.prs, r, n))
+        .map_or("", |w| w.head_sha.as_str());
+    match (&s.detail, &s.failed) {
+        (Some(d), _) if shown.is_empty() || shown == d.head_sha => LensRead::Known(d),
+        (_, Some((why, _))) => LensRead::Failed(why),
+        _ => LensRead::Reading,
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1322,7 +1380,8 @@ pub fn demo_detail(repo: &str, number: u64) -> PrDetail {
     ];
     let files: Vec<PrFile> = (0..n_files)
         .map(|i| {
-            let name = names[i % names.len()];
+            // #88 (dark mode) changes the theme and settings files first.
+            let name = names[(i + if number == 88 { 6 } else { 0 }) % names.len()];
             let path = if i < names.len() {
                 name.to_string()
             } else {
@@ -1362,20 +1421,7 @@ pub fn demo_detail(repo: &str, number: u64) -> PrDetail {
         body: format!(
             "Adds cursor pagination to the list of sessions.\nThe cursor is opaque; the page size defaults to 50.\nSee docs/API.md for the new query parameters.\n\nTests cover the first, a middle and the last page of {repo}#{number}."
         ),
-        checks: vec![
-            PrCheck {
-                name: "test (ubuntu)".into(),
-                bucket: "pass".into(),
-            },
-            PrCheck {
-                name: "lint".into(),
-                bucket: "pass".into(),
-            },
-            PrCheck {
-                name: "build (macos)".into(),
-                bucket: if number == 88 { "pending" } else { "pass" }.into(),
-            },
-        ],
+        checks: demo_checks(number),
         comments: comments
             .iter()
             .map(|(a, b)| PrComment {
@@ -1395,18 +1441,51 @@ pub fn demo_detail(repo: &str, number: u64) -> PrDetail {
             author: "alice".into(),
         })
         .collect(),
-        reviewers: vec![PrReviewer {
-            author: "reviewer".into(),
-            state: if number == 303 {
-                "CHANGES_REQUESTED"
-            } else {
-                "COMMENTED"
-            }
-            .into(),
-        }],
+        reviewers: demo_reviewers(number),
         files,
         diff_note: String::new(),
     }
+}
+
+/// The checks of a demo pull request (B51: the PR lens shows them by name). The watched
+/// demo rows say why each is not ready (`demo.rs`): #88 waits on one required check.
+fn demo_checks(number: u64) -> Vec<PrCheck> {
+    let mut v: Vec<(&str, &str)> = vec![
+        ("test (ubuntu)", "pass"),
+        ("lint", "pass"),
+        (
+            "build (macos)",
+            if number == 88 { "pending" } else { "pass" },
+        ),
+    ];
+    if number == 88 {
+        v.extend([
+            ("e2e (chromium)", "pass"),
+            ("visual diff (optional)", "fail"),
+            ("preview deploy", "skipping"),
+        ]);
+    }
+    (v.into_iter())
+        .map(|(n, b)| PrCheck {
+            name: n.into(),
+            bucket: b.into(),
+        })
+        .collect()
+}
+
+/// The reviewers of a demo pull request: #303 has changes requested (its demo reason).
+fn demo_reviewers(number: u64) -> Vec<PrReviewer> {
+    let v: &[(&str, &str)] = match number {
+        303 => &[("reviewer", "CHANGES_REQUESTED"), ("carol", "COMMENTED")],
+        88 => &[("carol", "APPROVED"), ("reviewer", "COMMENTED")],
+        _ => &[("reviewer", "COMMENTED")],
+    };
+    (v.iter())
+        .map(|(a, s)| PrReviewer {
+            author: (*a).into(),
+            state: (*s).into(),
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -2008,5 +2087,165 @@ mod tests {
         assert_eq!(a.head_sha, format!("{:07x}{:033x}", 301 * 7919 + 4242, 301));
         assert!(a.files.iter().all(|f| !f.patch.is_empty()));
         assert_eq!(a.comments.len(), 5);
+    }
+
+    // B51: the detail of the watched pull request selected in the PR lens.
+
+    /// Shot 282 (`ONLY=watch`): the demo's watched #88 has checks of every kind, two
+    /// reviewers and its files, with no network.
+    #[test]
+    fn the_demo_gives_the_watched_prs_checks_reviewers_and_files() {
+        let d = demo_detail("acme/web", 88);
+        let has = |b: &str| d.checks.iter().any(|c| c.bucket == b);
+        assert!(has("fail") && has("pending") && has("pass") && has("skipping"));
+        assert_eq!(d.reviewers.len(), 2);
+        assert_eq!(d.files[0].path, "src/settings.rs");
+        let r = demo_detail("acme/api", 303).reviewers;
+        assert_eq!(r[0].state, "CHANGES_REQUESTED");
+    }
+
+    /// The PR lens in focus with the row of `acme/api#n` selected.
+    fn lens_on(st: &mut UiState, n: u64) {
+        use crate::views::list;
+        let p = Pane::new(
+            ObjectRef::Lens(super::super::LensId::PullRequests),
+            StageKind::Focus,
+        );
+        st.stage_vm.panes = vec![p];
+        st.stage_vm.focus = 0;
+        let key = format!("acme/api#{n}");
+        let vis = list::visible(&prs::rows(st), &st.hub.prs.list);
+        st.hub.prs.list.sel = vis.iter().position(|r| r.key == key).expect("row");
+    }
+
+    fn plain(st: &UiState) -> Vec<String> {
+        prs::detail(st)
+    }
+
+    #[test]
+    fn the_lens_asks_for_its_selected_watched_pr_once_and_keeps_it_by_head() {
+        let mut st = state();
+        let none = BTreeSet::new();
+        // No lens: nothing is asked.
+        assert_eq!(lens_wants(&st, &none), None);
+        lens_on(&mut st, 303);
+        let id = "acme/api#303".to_string();
+        assert_eq!(lens_wants(&st, &none), Some(id.clone()));
+        assert!(lens_still_wants(&st, &id));
+        // In flight: not asked again.
+        let asked = BTreeSet::from([id.clone()]);
+        assert_eq!(lens_wants(&st, &asked), None);
+        // The selection moved on before the wait ended: the read is dropped.
+        lens_on(&mut st, 301);
+        assert!(!lens_still_wants(&st, &id));
+        lens_on(&mut st, 303);
+        // Read at the head shown: kept; a poll that did not move the head reads nothing.
+        let mut d = demo_detail("acme/api", 303);
+        d.head_sha = "c".repeat(40);
+        st.stage_vm.pr.finish(&id, Ok(d.clone()), 100);
+        assert_eq!(lens_wants(&st, &none), None);
+        st.hub.data.prs.now = 160;
+        assert_eq!(lens_wants(&st, &none), None);
+        // The head moved: read once more under the new poll.
+        st.hub.data.prs.watched[2].head_sha = "e".repeat(40);
+        assert_eq!(lens_wants(&st, &none), Some(id.clone()));
+        d.head_sha = "e".repeat(40);
+        st.stage_vm.pr.finish(&id, Ok(d), 160);
+        assert_eq!(lens_wants(&st, &none), None);
+        // A Neil row or a group head is not a watched PR: nothing is asked.
+        st.hub.prs.list.sel = 0;
+        assert_eq!(lens_wants(&st, &none), None);
+    }
+
+    #[test]
+    fn the_lens_detail_says_reading_then_the_reason_of_a_failed_read() {
+        let mut st = state();
+        lens_on(&mut st, 303);
+        assert!(
+            plain(&st).iter().any(|l| l == "reading checks…"),
+            "{:?}",
+            plain(&st)
+        );
+        st.stage_vm.pr.finish(
+            "acme/api#303",
+            Err("gh: HTTP 502\n  bad gateway".into()),
+            100,
+        );
+        let v = plain(&st);
+        assert!(!v.iter().any(|l| l == "reading checks…"));
+        assert!(
+            v.iter()
+                .any(|l| l == "Checks, reviewers and files not read: gh: HTTP 502 bad gateway"),
+            "{v:?}"
+        );
+    }
+
+    #[test]
+    fn the_lens_detail_shows_checks_failed_first_reviewers_and_top_files() {
+        let mut st = state();
+        lens_on(&mut st, 303);
+        let mut d = demo_detail("acme/api", 303);
+        d.head_sha = "c".repeat(40);
+        d.checks = [
+            ("lint", "pass"),
+            ("e2e", "fail"),
+            ("build", "pending"),
+            ("a-docs", "skipping"),
+        ]
+        .iter()
+        .map(|(n, b)| PrCheck {
+            name: (*n).into(),
+            bucket: (*b).into(),
+        })
+        .collect();
+        d.reviewers = vec![
+            PrReviewer {
+                author: "carol".into(),
+                state: "APPROVED".into(),
+            },
+            PrReviewer {
+                author: "dan".into(),
+                state: "CHANGES_REQUESTED".into(),
+            },
+        ];
+        d.files = (0..7u64)
+            .map(|i| PrFile {
+                path: format!("src/f{i}.rs"),
+                additions: i * 2,
+                deletions: 1,
+                patch: vec![],
+            })
+            .collect();
+        st.stage_vm.pr.finish("acme/api#303", Ok(d), 100);
+        let v = plain(&st);
+        let at = |s: &str| {
+            v.iter()
+                .position(|l| l == s)
+                .unwrap_or_else(|| panic!("{s}: {v:?}"))
+        };
+        assert!(!v.iter().any(|l| l == "reading checks…"));
+        let head = at("Checks · 1 failing · 1 running · 1 passing · 1 skipped");
+        assert_eq!(
+            v[head + 1..head + 5],
+            [
+                "failing  e2e",
+                "running  build",
+                "passing  lint",
+                "skipped  a-docs"
+            ]
+        );
+        assert!(at("Reviewers") < at("dan  changes requested"));
+        assert!(at("dan  changes requested") < at("carol  approved"));
+        let files = at("Files · 7 · +42 −7");
+        assert_eq!(v[files + 1], "+12 −1  src/f6.rs");
+        assert_eq!(v[files + 5], "+4 −1  src/f2.rs");
+        assert_eq!(v[files + 6], "2 more files");
+        // Before the checklist of 282.
+        assert!(files < at("Ready to approve when:"));
+        // A head that moved since the read is not shown as the head's checks.
+        st.hub.data.prs.watched[2].head_sha = "e".repeat(40);
+        let v = plain(&st);
+        assert!(v.iter().any(|l| l == "reading checks…"), "{v:?}");
+        assert!(!v.iter().any(|l| l == "failing  e2e"));
     }
 }

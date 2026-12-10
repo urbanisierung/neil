@@ -1983,6 +1983,100 @@ fn a_background_pane_with_an_empty_screen_says_so_and_shows_facts() {
     }
 }
 
+/// B50 (shot 324): a pane out of the focus that draws its screen as lines fills its height
+/// with the tail of the history the snapshot brought (scrollback then the screen), the
+/// newest line at the bottom like a terminal; the screen alone is all a snapshot without a
+/// tail gives. The question is still read from the screen, and the terminal of a pane out
+/// of the focus is still never read.
+#[test]
+fn a_background_pane_fills_its_lines_from_the_tail_of_its_history() {
+    use stage::pane::Block;
+    use std::cell::RefCell;
+    let mut r = three_panes(1920.0);
+    (r.fx.state.stage_vm.panes.iter_mut()).for_each(|p| p.term = false);
+    let st = r.st();
+    let focus = st.stage_vm.focus;
+    let background = stage::snapshots::background_sessions(st);
+    assert_eq!(background.len(), 2);
+    let screen_text = "log 098\nlog 099\nRun it? (y/n)\n";
+    let tail: String = (0..100)
+        .map(|i| format!("log {i:03}"))
+        .chain(["Run it? (y/n)".to_string()])
+        .collect::<Vec<_>>()
+        .join("\n");
+    let term = || neil_ui::TermSnap {
+        html: "<pre>screen</pre>".into(),
+        text: screen_text.into(),
+        back: 0,
+        max_back: 98,
+    };
+    let lines_of = |snaps: &stage::snapshots::Snaps| {
+        let asked = RefCell::new(Vec::<SessionId>::new());
+        let screen = |id: &SessionId| {
+            asked.borrow_mut().push(id.clone());
+            Some("the live screen\n".to_string())
+        };
+        let src = PaneSrc {
+            snaps: Some(snaps),
+            ..Default::default()
+        };
+        let panes = with_ctx_on(&r, Some(&screen), |ctx| {
+            stage::pane::screens_with(st, ctx, &src, st.win_w, r.fx.now)
+        });
+        let ObjectRef::Session(live) = &st.stage_vm.panes[focus].object else {
+            panic!("a session pane")
+        };
+        assert!(
+            asked.borrow().iter().all(|id| id == live),
+            "no background read"
+        );
+        (panes.iter().enumerate())
+            .filter(|(i, _)| *i != focus)
+            .map(|(i, p)| {
+                let StageScreen::Pane(vm) = &p.screen else {
+                    panic!("pane {i} is a session pane")
+                };
+                (vm.blocks.iter())
+                    .find_map(|b| match &b.block {
+                        Block::Terminal(l) => Some(l.clone()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("pane {i} draws lines: {:?}", vm.blocks))
+            })
+            .collect::<Vec<_>>()
+    };
+    // The screen alone: its three lines.
+    let mut snaps = stage::snapshots::Snaps::default();
+    for id in &background {
+        snaps.put(id, Some(term()), stage::snapshots::Gen::Known(1), 0);
+    }
+    for l in lines_of(&snaps) {
+        assert_eq!(l, ["log 098", "log 099", "Run it? (y/n)"]);
+    }
+    // With the tail: as many lines as the pane has room for, the newest at the bottom.
+    for id in &background {
+        let t = Some(tail.clone());
+        snaps.put_with(id, Some(term()), t, stage::snapshots::Gen::Known(2), 0);
+    }
+    for l in lines_of(&snaps) {
+        let n = l.len();
+        assert!(
+            (stage::pane::TERMINAL_LINES..=stage::wide::TERMINAL_LINES_MAX).contains(&n),
+            "{n}: {l:?}"
+        );
+        assert!(n > 3, "more than the screen: {l:?}");
+        assert_eq!(l.last().map(String::as_str), Some("Run it? (y/n)"));
+        let want: Vec<String> = (100 - (n - 1)..100)
+            .map(|i| format!("log {i:03}"))
+            .collect();
+        assert_eq!(
+            l[..n - 1],
+            want[..],
+            "the last lines of the history, in order"
+        );
+    }
+}
+
 /// A lens in a pane that has not the focus renders as well.
 #[test]
 fn a_lens_pane_without_the_focus_renders() {

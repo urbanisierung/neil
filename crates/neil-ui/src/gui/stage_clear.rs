@@ -5,7 +5,7 @@ use crate::{
     KeyChord,
     stage::{
         NoticeVm,
-        clear::{ClearVm, IntroVm},
+        clear::{ClearBlock, ClearVm, IntroVm},
         line::FleetKind,
     },
 };
@@ -59,18 +59,62 @@ pub fn StageClear(
                     for (i , d) in vm.digest.iter().enumerate() {
                         div { key: "{i}", class: "stage-line-t", "{d}" }
                     }
-                    for (k , n) in vm.moving_rows.iter().copied() {
-                        div { key: "{k.word()}", class: "stage-tr",
-                            span { class: fleet_class(k) }
-                            b { "{n}" }
-                            span { "{k.word()}" }
+                    if vm.blocks.is_empty() {
+                        for (k , n) in vm.moving_rows.iter().copied() {
+                            div { key: "{k.word()}", class: "stage-tr",
+                                span { class: fleet_class(k) }
+                                b { "{n}" }
+                                span { "{k.word()}" }
+                            }
                         }
+                    }
+                }
+                // C6: the frame under the card: what moves, what was handled, what is next.
+                if !vm.blocks.is_empty() {
+                    div { class: "stage-clear-more",
+                        for b in vm.blocks.iter() { {block_el(b, onchip)} }
                     }
                 }
             }
             if let Some(n) = notice { {notice_el(n, onchip)} }
             div { class: "stage-acts", role: "toolbar", aria_label: "actions",
-                for c in vm.start.iter() { {chip_el(c, onchip)} }
+                {chips_el(&vm.start, onchip)}
+            }
+        }
+    }
+}
+
+/// Chips as a fragment, one loop for the start chips and the keys of every block.
+fn chips_el(chips: &[crate::stage::pane::Chip], onchip: EventHandler<KeyChord>) -> Element {
+    rsx! {
+        for c in chips.iter() { {chip_el(c, onchip)} }
+    }
+}
+
+/// One block of the frame under the card (C6): a cap and its head, rows, keys at its foot.
+fn block_el(b: &ClearBlock, onchip: EventHandler<KeyChord>) -> Element {
+    let cap = b.kind.cap();
+    rsx! {
+        div { key: "{cap}", class: "stage-blk clear-blk", role: "group", aria_label: "{cap}",
+            div { class: "stage-bh",
+                span { class: "stage-cap", "{cap}" }
+                span { class: "spacer" }
+                if !b.head.is_empty() { span { class: "stage-age", "{b.head}" } }
+            }
+            if b.rows.is_empty() { div { class: "stage-dim pad", "{b.empty}" } }
+            div { class: "clear-rows", role: "list",
+                for (i , r) in b.rows.iter().enumerate() {
+                    div { key: "{i}", class: if i == 0 { "stage-tr first" } else { "stage-tr" }, role: "listitem",
+                        if let Some(k) = r.mark { span { class: fleet_class(k) } }
+                        if !r.lead.is_empty() { b { class: "clear-lead", "{r.lead}" } }
+                        span { class: "stage-path", "{r.title}" }
+                        if !r.note.is_empty() { span { class: "stage-dim xs", "{r.note}" } }
+                        if !r.age.is_empty() { span { class: "stage-age", "{r.age}" } }
+                    }
+                }
+            }
+            if !b.chips.is_empty() {
+                div { class: "clear-keys", {chips_el(&b.chips, onchip)} }
             }
         }
     }

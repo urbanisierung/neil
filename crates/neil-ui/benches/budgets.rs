@@ -433,6 +433,12 @@ fn main() {
             st.stage_vm.focus = 1;
             let st3 = &st;
             let mut snaps = snapshots::Snaps::default();
+            // B50: each snapshot brings the tail of its history, as the window reads it.
+            let tail: String = (0..snapshots::TAIL_LINES)
+                .map(|i| format!("● Bash cargo test -p api routes::case_{i}"))
+                .chain(["Apply the change? (y/n)".to_string()])
+                .collect::<Vec<_>>()
+                .join("\n");
             for id in snapshots::background_sessions(st3) {
                 let term = neil_ui::TermSnap {
                     html: "<pre>Apply the change? (y/n)</pre>".into(),
@@ -440,7 +446,8 @@ fn main() {
                     back: 0,
                     max_back: 0,
                 };
-                snaps.put(&id, Some(term), snapshots::Gen::Known(1), 0);
+                let t = Some(tail.clone());
+                snaps.put_with(&id, Some(term), t, snapshots::Gen::Known(1), 0);
             }
             assert_eq!(snaps.len(), 2);
             let src = pane::PaneSrc {
@@ -474,6 +481,31 @@ fn main() {
                 st.stage_vm.panes,
                 st.stage_vm.focus,
             ) = was;
+        }
+        // C6: the stage with no item at 1440 over the same 2000 sessions: the card and the
+        // frame under it (Moving now is one pass over the facts). Put back after.
+        {
+            use stage::pane;
+            let was = (
+                std::mem::take(&mut st.stage_vm.panes),
+                std::mem::take(&mut st.stage.queue),
+            );
+            let blocks = match pane::screen(&st, &ctx, 1440.0, now) {
+                Some(pane::StageScreen::Clear(c)) => c.blocks.len(),
+                _ => 0,
+            };
+            assert_eq!(blocks, 3, "the clear frame has its three blocks");
+            let frame = || {
+                let l = stage::line::fit_line(stage::line::line_vm(&st, None, None), 1440.0);
+                let p = pane::screen(&st, &ctx, 1440.0, now);
+                std::hint::black_box((l, p));
+            };
+            checks.push((
+                "frame view-model, stage clear @2000",
+                median(frame, 50),
+                ms(2),
+            ));
+            (st.stage_vm.panes, st.stage.queue) = was;
         }
         let (mut slowest, mut moved) = (Duration::ZERO, false);
         for k in [

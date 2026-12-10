@@ -19,17 +19,17 @@ pub enum Dest {
     NoGroup,
 }
 
-fn warn(st: &mut UiState, m: &str) -> Vec<Cmd> {
+pub(crate) fn warn(st: &mut UiState, m: &str) -> Vec<Cmd> {
     st.toast = Some(Toast::warn(m));
     vec![]
 }
 
-fn user_groups(st: &UiState) -> Vec<&GroupNode> {
+pub(crate) fn user_groups(st: &UiState) -> Vec<&GroupNode> {
     st.all.groups.iter().filter(|g| g.user.is_some()).collect()
 }
 
 /// The user group a session sits in and its place among the group's roots.
-fn place(st: &UiState, id: &SessionId) -> Option<(i64, usize)> {
+pub(crate) fn place(st: &UiState, id: &SessionId) -> Option<(i64, usize)> {
     user_groups(st).into_iter().find_map(|g| {
         let i = g.roots.iter().position(|r| crate::view::holds(r, id))?;
         Some((g.user?, i))

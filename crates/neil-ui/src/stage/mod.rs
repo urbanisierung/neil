@@ -66,6 +66,7 @@ pub mod age;
 /// The Allow rules lens and the spawn notice of the rules that apply (improve PLAN 12.4).
 pub mod allow_lens;
 pub mod answer;
+pub mod anu;
 pub mod clear;
 pub mod cloud_pane;
 pub mod commit;
@@ -87,6 +88,9 @@ pub mod old_keys;
 pub mod other_items;
 /// The panes of a workflow run, a config change and a Neil item (PLAN 14.8; §6.1).
 pub mod other_pane;
+/// The own groups of the Sessions lens (B49; §9.3, §12.4): the group picker, the title
+/// field and the order keys.
+pub mod own_groups;
 /// The pane view-model (PLAN phase 7; §4.3, §4.4, §6): head, blocks, cards, the action
 /// row and what the stage body shows ([`pane::screen`]).
 pub mod pane;
@@ -105,11 +109,14 @@ pub mod safe_pane;
 /// The cancel window `ui.send_delay_s` (PLAN task 15.3; §11).
 pub mod send_delay;
 pub mod sessions_head;
-/// The terminal snapshots of the panes out of the focus (PLAN task 13.2; §8).
-pub mod snapshots;
 /// The strip of a session pane in Focus (PLAN phase 12; §8.2): what it names, the hold on
 /// its chords after a rename.
+pub mod slash_pick;
+/// The terminal snapshots of the panes out of the focus (PLAN task 13.2; §8).
+pub mod snapshots;
 pub mod strip;
+pub mod term_find;
+pub mod text_field;
 pub mod title_key;
 pub mod verdict;
 /// Visits (PLAN tasks 12.4, 12.5; §8.3): `Ctrl+Shift+L` opens one, `Esc` goes back to the
@@ -291,6 +298,15 @@ pub enum PrevEvent {
     Text,
 }
 
+/// What a [`Confirm::WriteSettings`] writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsWrite {
+    /// The draft, into the user config file.
+    Save,
+    /// The file as it was before the last save.
+    Undo,
+}
+
 /// The act a [`Confirm::CloneFirst`] goes on with once the clone is done.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CloneFlow {
@@ -355,6 +371,10 @@ pub enum Confirm {
     AutoMergePr(crate::views::prs::PrTarget),
     /// `Shift+X` in the Settings lens: the draft is thrown away. Inside Neil.
     DiscardSettings,
+    /// "settings: save the draft…" or "settings: undo the last save…" by name in the
+    /// Settings lens (B53): the user config file is written by the Settings view's writer
+    /// (off the UI thread, `views::settings::io`), at `Ctrl+Enter` only.
+    WriteSettings(SettingsWrite),
     /// `Shift+R` on a workflow run, rerun…: `Cmd::RunWorkflow` of its workflow (the name is
     /// the workflow's own, as the run item shows it). Leaves Neil ([`other_pane`]).
     RerunRun(String),
@@ -905,6 +925,17 @@ pub struct StageVm {
     pub intro: bool,
     /// The Allow rules lens: suggestions, the rules, the write in flight ([`allow_lens`]).
     pub allow: allow_lens::AllowState,
+    /// The open group picker or title field of an own group ([`own_groups`]). `Some`
+    /// exactly while `layer` is [`Layer::GroupPick`] or [`Layer::GroupName`].
+    pub group: Option<own_groups::Draft>,
+    /// The session of the pane in focus whose terminal `UiState::term_back` and the
+    /// search are about ([`term_find::settle`]): another session starts live.
+    pub term_of: Option<SessionId>,
+    /// The open text field of [`Layer::Text`] ([`text_field`]). `Some` exactly while the
+    /// layer is open.
+    pub text: Option<text_field::TextDraft>,
+    /// The preview of the anu composer ([`anu`]); there only while its dialog is open.
+    pub anu_preview: Option<anu::Preview>,
 }
 
 impl StageVm {
@@ -1062,6 +1093,8 @@ pub fn event(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec<C
     }
     let in_settings = hub_lens::in_settings(st);
     let mut out = event_inner(st, ev, ctx, now_ms);
+    // §8: another session in the pane in focus starts at its live tail, with no search.
+    term_find::settle(st);
     // §8: the pane in focus shows the live terminal; a snapshot scrolled back is over.
     panes::settle_snap(st);
     // §9.5: the Settings lens was left with a draft: the notice names the way back.
@@ -1234,11 +1267,24 @@ fn event_inner(st: &mut UiState, ev: Input, ctx: &ReduceCtx, now_ms: i64) -> Vec
     send_delay::settle(st, ctx);
     // The `.` list opens with no row chosen: a list that closed keeps none.
     let vm = &mut st.stage_vm;
-    if !matches!(vm.layer, Some(Layer::DotList | Layer::Profile))
-        && (vm.dot_row.is_some() || vm.dot_armed)
+    if !matches!(
+        vm.layer,
+        Some(Layer::DotList | Layer::Profile | Layer::GroupPick)
+    ) && (vm.dot_row.is_some() || vm.dot_armed)
     {
         vm.dot_row = None;
         vm.dot_armed = false;
+    }
+    // The draft of an own group is there exactly while its picker or field is open.
+    if !matches!(vm.layer, Some(Layer::GroupPick | Layer::GroupName)) && vm.group.is_some() {
+        vm.group = None;
+    }
+    // The same for the text field and the anu preview (B53).
+    if vm.layer != Some(Layer::Text) && vm.text.is_some() {
+        vm.text = None;
+    }
+    if vm.layer != Some(Layer::Dialog(Dialog::AnuPost)) && vm.anu_preview.is_some() {
+        vm.anu_preview = None;
     }
     // The menu's state is there exactly while its panel is open.
     menu::sync(st, ctx);
@@ -1890,6 +1936,8 @@ fn act_on(
         return handoff::check(st, true, k.now_ms);
     } else if let Some(lens) = LensId::of_action(action) {
         open(st, ObjectRef::Lens(lens));
+    } else if term_find::key(st, action, ctx) {
+        // B53: the scrollback and the history search of the session's terminal.
     } else if pr_pane::on_find(st, action) {
         // §6.3: `/` on a pull request is the search of its diff view.
     } else if let Some(layer) = Layer::opened_by(action) {
@@ -1997,6 +2045,18 @@ fn layer_key(
     if layer == Layer::Menu {
         return menu::key(st, action, k, ctx);
     }
+    // The group picker and the title field of an own group are modal (B49).
+    if matches!(layer, Layer::GroupPick | Layer::GroupName) {
+        return own_groups::layer_key(st, layer, action, k);
+    }
+    // The text field over the stage is modal too (B53).
+    if layer == Layer::Text {
+        return text_field::layer_key(st, action, k);
+    }
+    // `/` over a session's terminal: the search of its history (B53).
+    if layer == Layer::Find && term_find::find_key(st, action, k, ctx) {
+        return vec![];
+    }
     // `/` in a lens: the filter field of the lens reads its keys.
     if layer == Layer::Find && lens::filter_key(st, action, k, ctx) {
         return vec![];
@@ -2005,7 +2065,7 @@ fn layer_key(
     if layer == Layer::Find && pr_pane::find_key(st, action, k) {
         return vec![];
     }
-    // `,` in the sheet is the menu, as its hint says (find anything by name).
+    // `,` in the sheet is the menu, as its hint says (find a name there).
     if layer == Layer::Help && k.chord.key == "," && !(k.chord.ctrl || k.chord.alt || k.chord.meta)
     {
         if !k.repeat {
@@ -2245,7 +2305,7 @@ mod notice_tests {
             },
             Notice::OldKey {
                 old: "Ctrl+K".into(),
-                new: "the menu",
+                new: "menu",
             },
             Notice::DraftKept {
                 chord: "Ctrl+,".into(),

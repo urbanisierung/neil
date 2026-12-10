@@ -16,6 +16,12 @@
 //! and while it is scrolled back new output does not read it again, so the lines the
 //! person scrolled to stay where they are. The pane in focus is always at the bottom.
 //!
+//! B50: a snapshot at the bottom also carries the tail of the session's history
+//! ([`TAIL_LINES`] lines of scrollback then the screen, [`Snapshot::tail`]), read in the same
+//! read: a pane that draws the screen as lines fills its height with them, the newest at
+//! the bottom like a terminal. A snapshot scrolled back has no tail (its pane draws the
+//! scrolled screen).
+//!
 //! A snapshot is read-only: it takes no keys, a click gives it no terminal focus (I11)
 //! and nothing here sizes a grid (I14).
 use crate::{TermSnap, UiState};
@@ -26,6 +32,10 @@ use super::ObjectRef;
 
 /// A snapshot is read again at most once in this time (§8: once a second).
 pub const EVERY_MS: u64 = 1000;
+
+/// Lines of the tail read with a snapshot at the bottom (B50): twice the most terminal
+/// lines a pane draws (`wide::TERMINAL_LINES_MAX`), since a pane drops blank lines.
+pub const TAIL_LINES: usize = 2 * super::wide::TERMINAL_LINES_MAX;
 
 /// What the window knows of the generation of a session's screen, asked without a wait
 /// for the parser.
@@ -166,6 +176,10 @@ impl SnapPace {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     pub term: TermSnap,
+    /// B50: the last [`TAIL_LINES`] lines of the history then the screen, oldest first,
+    /// read with the screen when the snapshot is at the bottom. `None`: not read (scrolled
+    /// back, or a screen kept from the live terminal); the pane reads `term.text`.
+    pub tail: Option<String>,
     /// The generation asked just before the read, so a change during the read is seen.
     pub generation: Gen,
     /// The caller's clock (ms) at the read that brought this screen.
@@ -191,6 +205,12 @@ impl Snaps {
         self.by.get(id).map(|s| s.term.text.clone())
     }
 
+    /// B50: the tail of the history of `id` (scrollback then the screen), when the
+    /// snapshot has one: what a pane that draws lines shows, to fill its height.
+    pub fn tail(&self, id: &SessionId) -> Option<&str> {
+        self.by.get(id).and_then(|s| s.tail.as_deref())
+    }
+
     /// The styled screen of the snapshot of `id`, to draw.
     pub fn html(&self, id: &SessionId) -> Option<&str> {
         self.by.get(id).map(|s| s.term.html.as_str())
@@ -206,7 +226,21 @@ impl Snaps {
 
     /// A read gave `term` for `id` (`None`: no frame): the store would change.
     pub fn differs(&self, id: &SessionId, term: Option<&TermSnap>) -> bool {
-        self.by.get(id).map(|s| &s.term) != term
+        self.differs_with(id, term, None)
+    }
+
+    /// [`Self::differs`] for a read that also brought a tail (B50).
+    pub fn differs_with(
+        &self,
+        id: &SessionId,
+        term: Option<&TermSnap>,
+        tail: Option<&str>,
+    ) -> bool {
+        match (self.by.get(id), term) {
+            (Some(s), Some(t)) => &s.term != t || s.tail.as_deref() != tail,
+            (None, None) => false,
+            _ => true,
+        }
     }
 
     /// The result of a read. `true` when the store changed: the same screen again keeps
@@ -218,13 +252,26 @@ impl Snaps {
         generation: Gen,
         at_ms: u64,
     ) -> bool {
-        if !self.differs(id, term.as_ref()) {
+        self.put_with(id, term, None, generation, at_ms)
+    }
+
+    /// [`Self::put`] with the tail the read brought (B50).
+    pub fn put_with(
+        &mut self,
+        id: &SessionId,
+        term: Option<TermSnap>,
+        tail: Option<String>,
+        generation: Gen,
+        at_ms: u64,
+    ) -> bool {
+        if !self.differs_with(id, term.as_ref(), tail.as_deref()) {
             return false;
         }
         match term {
             Some(term) => {
                 let s = Snapshot {
                     term,
+                    tail,
                     generation,
                     at_ms,
                 };
@@ -402,6 +449,48 @@ mod tests {
         assert_eq!(p.pass_at(&at(7, 0), 60_010).read, std::slice::from_ref(&a));
         let r = p.pass_at(&at(8, 0), 60_500);
         assert_eq!((r.read.len(), r.due_ms), (0, Some(61_010)));
+    }
+
+    /// B50: a read at the bottom brings the tail too; a new tail with the same screen is a
+    /// change, the same pair is not; a put without a tail (a screen kept from the live
+    /// terminal, or scrolled back) has none.
+    #[test]
+    fn a_snapshot_keeps_the_tail_of_its_history() {
+        let mut s = Snaps::default();
+        let a = id("a");
+        assert!(s.put_with(
+            &a,
+            Some(snap("one")),
+            Some("old\none".into()),
+            Gen::Known(1),
+            0
+        ));
+        assert_eq!(s.tail(&a), Some("old\none"));
+        assert_eq!(
+            s.text(&a).as_deref(),
+            Some("one"),
+            "the screen stays the screen"
+        );
+        assert!(!s.differs_with(&a, Some(&snap("one")), Some("old\none")));
+        assert!(!s.put_with(
+            &a,
+            Some(snap("one")),
+            Some("old\none".into()),
+            Gen::Known(2),
+            9
+        ));
+        assert!(s.differs_with(&a, Some(&snap("one")), Some("older\nold\none")));
+        assert!(s.put_with(
+            &a,
+            Some(snap("one")),
+            Some("older\nold\none".into()),
+            Gen::Known(3),
+            9
+        ));
+        assert_eq!(s.tail(&a), Some("older\nold\none"));
+        assert!(s.put(&a, Some(snap("one")), Gen::Known(4), 10));
+        assert_eq!(s.tail(&a), None);
+        const { assert!(TAIL_LINES >= super::super::wide::TERMINAL_LINES_MAX) };
     }
 
     /// PLAN rule 5: the store changes only when a snapshot changed.

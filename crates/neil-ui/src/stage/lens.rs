@@ -1386,6 +1386,25 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             }
         }
     }
+    // Sessions started from another (alongside, teleport) are its children (C1).
+    let by_link = super::links::families(st);
+    for (root, kids) in &by_link {
+        let Some((root, _)) = st.rail.get_key_value(root) else {
+            continue;
+        };
+        let taken = |c: &SessionId| (families.iter()).any(|(r, u)| *r == c || u.contains(&c));
+        let kids: Vec<&SessionId> = (kids.iter())
+            .filter_map(|c| st.rail.get_key_value(c).map(|(k, _)| k))
+            .filter(|c| !taken(c))
+            .collect();
+        if kids.is_empty() || taken(root) && !families.iter().any(|(r, _)| *r == root) {
+            continue;
+        }
+        match families.iter_mut().find(|(r, _)| *r == root) {
+            Some((_, under)) => under.extend(kids),
+            None => families.push((root, kids)),
+        }
+    }
     let owned = names.len();
     let in_family: HashSet<&SessionId> = (families.iter())
         .flat_map(|(root, under)| under.iter().copied().chain([*root]))
@@ -2484,6 +2503,11 @@ pub(super) fn key(
             Some(LensRow::Folded { name, .. }) => fold_group(st, lens, name, false),
             _ => {}
         }
+    } else if lens == LensId::Sessions && super::own_groups::is_key(action) {
+        // §9.3 "Own groups" (B49): the picker, the title field, the order keys.
+        let ids = row.as_ref().map(row_sessions).unwrap_or_default();
+        let marks = marked(st, lens);
+        return Some(super::own_groups::key(st, action, marks, ids));
     } else if lens == LensId::Queue && is(&act::SORT) {
         // `s` (§9.2): rank, age, kind. The selected row stays selected; the window follows it.
         let s = state_mut(st, lens);
@@ -3881,7 +3905,7 @@ impl<'a> RowCx<'a> {
             vm.dim = true;
         }
         // C1 seam (Phase 0): line 2 of a linked session row.
-        if let Some(link) = super::links::line(st, id) {
+        if let Some(link) = super::links::line(st, id, matches!(row, LensRow::Member { .. })) {
             vm.sub = link;
             vm.lines = 2;
         }

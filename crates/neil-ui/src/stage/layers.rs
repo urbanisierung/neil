@@ -1,5 +1,6 @@
 //! What the stage draws for the layers that are no panel of their own module (B38): help
-//! (`?`, `F1`), the profile list (`Shift+P`) and the dialogs (`Ctrl+K` new session…,
+//! (`?`, `F1`), the profile list (`Shift+P`), the group picker and title field of the
+//! Sessions lens (`Shift+G`, `Ctrl+N`, `F2`; B49) and the dialogs (`Ctrl+K` new session…,
 //! resume session…, run workflow…, edit config with Claude…; stage-spec §9.7).
 //!
 //! The reducer already owns their state ([`super::Layer`], the drafts of
@@ -29,7 +30,42 @@ pub enum LayerVm {
     Help(HelpView),
     Profile(ProfileVm),
     Dialog(DialogVm),
+    /// `Shift+G` in the Sessions lens: the group picker (B49).
+    GroupPick(GroupPickVm),
+    /// `Ctrl+N`, `F2`, "new group…": the title field of an own group (B49).
+    GroupName(GroupNameVm),
+    /// A field of Neil's own text: a Settings value, a diary prompt, a note (B53).
+    Text(TextFieldVm),
 }
+
+/// The group picker (§9.3 "Own groups"): the own groups, then "new group…".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupPickVm {
+    /// `move 3 sessions to`.
+    pub title: String,
+    pub rows: Vec<GroupRowVm>,
+    pub hints: Vec<Hint>,
+}
+
+/// A row of the group picker: the label, whether every session that moves is in this
+/// group already (`current`), whether it is chosen; no detail (`items` empty).
+pub type GroupRowVm = ProfileRowVm;
+
+/// A modal field of Neil's own text (B49, B53): the title of an own group, a value of the
+/// Settings form, a diary prompt, a note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextFieldVm {
+    /// `New group · 3 sessions`, `Rename group`, `Topic · area / topic`.
+    pub title: String,
+    pub edit: LineEdit,
+    pub placeholder: &'static str,
+    /// Why the last `Enter` was refused.
+    pub error: Option<String>,
+    pub hints: Vec<Hint>,
+}
+
+/// The title field of an own group: a new group, or a rename.
+pub type GroupNameVm = TextFieldVm;
 
 /// The profile list (§9.7): rows, the chosen one, the keys.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +100,8 @@ pub struct DialogVm {
     pub ready: Option<String>,
     /// What is missing when `ready` is `None`.
     pub missing: Option<String>,
+    /// The anu composer: the preview of the draft as it is now (B53).
+    pub preview: Option<String>,
     pub hints: Vec<Hint>,
 }
 
@@ -103,6 +141,9 @@ pub fn view(st: &UiState, ctx: &ReduceCtx, height: f32) -> Option<LayerVm> {
         Layer::Help => Some(LayerVm::Help(help(st, ctx, height))),
         Layer::Profile => Some(LayerVm::Profile(profile(st))),
         Layer::Dialog(d) => Some(LayerVm::Dialog(dialog(st, d, ctx))),
+        Layer::GroupPick => Some(LayerVm::GroupPick(group_pick(st))),
+        Layer::GroupName => group_name(st).map(LayerVm::GroupName),
+        Layer::Text => text(st).map(LayerVm::Text),
         Layer::Menu | Layer::Find | Layer::DotList => None,
     }
 }
@@ -164,7 +205,7 @@ pub fn help(st: &UiState, ctx: &ReduceCtx, height: f32) -> HelpView {
         hints.push(hint("PgDn PgUp", "next / previous page"));
     }
     hints.push(hint("Tab", "next tab"));
-    hints.push(hint(",", "find anything"));
+    hints.push(hint(",", "menu"));
     hints.push(hint("Esc", "close"));
     v.hints = hints;
     // The notes of §13.3 are on the "What can I do" tab (383: the key page was too dense).
@@ -193,6 +234,75 @@ pub fn profile(st: &UiState) -> ProfileVm {
             hint("Esc", "close"),
         ],
     }
+}
+
+fn sessions_words(n: usize) -> String {
+    match n {
+        1 => "1 session".into(),
+        n => format!("{n} sessions"),
+    }
+}
+
+/// The group picker (`Shift+G`, B49).
+pub fn group_pick(st: &UiState) -> GroupPickVm {
+    use super::own_groups::{self, Draft};
+    let n = match &st.stage_vm.group {
+        Some(Draft::Pick(ids)) => ids.len(),
+        _ => 0,
+    };
+    let rows = (own_groups::rows(st).into_iter().enumerate())
+        .map(|(i, r)| GroupRowVm {
+            label: r.label,
+            items: String::new(),
+            current: r.current,
+            chosen: st.stage_vm.dot_row == Some(i),
+        })
+        .collect();
+    GroupPickVm {
+        title: format!("Move {} to", sessions_words(n)),
+        rows,
+        hints: vec![
+            hint("Up Down", "choose"),
+            hint("Enter", "move"),
+            hint("Esc", "close"),
+        ],
+    }
+}
+
+/// The title field of an own group (`Ctrl+N`, `F2`, "new group…"; B49).
+pub fn group_name(st: &UiState) -> Option<GroupNameVm> {
+    use super::own_groups::Draft;
+    let Some(Draft::Name { target, edit }) = &st.stage_vm.group else {
+        return None;
+    };
+    let title = match target {
+        crate::model::GroupTarget::New(ids) => format!("New group · {}", sessions_words(ids.len())),
+        crate::model::GroupTarget::Rename(_) => "Rename group".into(),
+    };
+    Some(GroupNameVm {
+        title,
+        edit: edit.clone(),
+        placeholder: "group name",
+        error: None,
+        hints: vec![hint("Enter", "save"), hint("Esc", "cancel")],
+    })
+}
+
+/// The text field over the stage ([`super::text_field`], B53).
+pub fn text(st: &UiState) -> Option<TextFieldVm> {
+    let t = st.stage_vm.text.as_ref()?;
+    let mut hints = vec![hint("Enter", "save")];
+    if t.edit.multiline {
+        hints.push(hint("Shift+Enter", "new line"));
+    }
+    hints.push(hint("Esc", "cancel"));
+    Some(TextFieldVm {
+        title: super::text_field::title(st, t),
+        edit: t.edit.clone(),
+        placeholder: super::text_field::placeholder(t),
+        error: t.error.clone(),
+        hints,
+    })
 }
 
 /// The repositories new session… can start in: the choices of the spawn wizard's repo
@@ -230,6 +340,7 @@ pub fn verb_of(d: Dialog) -> &'static str {
         Dialog::ResumeSession => "resume",
         Dialog::RunWorkflow => "run",
         Dialog::EditConfig => "send",
+        Dialog::AnuPost => "preview, then post",
     }
 }
 
@@ -326,6 +437,31 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
             None,
             verb_of(d),
         ),
+
+        Dialog::AnuPost => {
+            let shown = super::anu::preview(st).is_some();
+            let who = super::anu::active(st).unwrap_or("the active identity");
+            let ready = if shown {
+                Some(format!("posts it as {who}"))
+            } else if t.is_empty() {
+                None
+            } else {
+                Some("shows the preview; nothing is posted yet".to_string())
+            };
+            (
+                "Post to anu",
+                vec![
+                    format!("Posts as {who}."),
+                    "Ctrl+Enter shows the preview. Ctrl+Enter again posts exactly that."
+                        .to_string(),
+                ],
+                "what to post",
+                vec![],
+                ready,
+                t.is_empty().then(|| "Write the post.".to_string()),
+                if shown { "post" } else { "preview" },
+            )
+        }
     };
     DialogVm {
         dialog: d,
@@ -336,6 +472,9 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
         choices,
         ready,
         missing,
+        preview: (d == Dialog::AnuPost)
+            .then(|| super::anu::preview(st).map(|p| p.render.clone()))
+            .flatten(),
         hints: vec![
             hint("Ctrl+Enter", verb),
             hint("Enter", "new line"),

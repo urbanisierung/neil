@@ -15,23 +15,11 @@ use crate::{
         age::age_text,
         handoff,
         keys::{Scope, StageAction},
-        line::{FleetKind, STALE_SECS},
+        line::{FleetKind, STALE_SECS, group_digits},
         pane::{self, Chip},
     },
 };
 use neil_core::sync_status::Tone as SourceTone;
-
-fn group_digits(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
 
 /// The mode word of a stage without an item (§2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -108,10 +96,231 @@ pub struct ClearVm {
     /// row, and once the setup badge is gone (dismissed, hidden, nothing left). Filled by
     /// [`clear_screen`] only, like [`Self::start`].
     pub setup: Box<[crate::setup::RailItem]>,
+    /// C6 (§17 "the frame"): the blocks under the card, so the frame holds what the model
+    /// knows when nothing waits: what is moving, what was handled, what comes next. As
+    /// many as the width has room for ([`blocks_for`]), in this order; a block with no row
+    /// says so in one dim line. Filled by [`clear_screen`] only, like [`Self::start`].
+    pub blocks: Vec<ClearBlock>,
 }
 
-/// [`clear_vm`] with its start chips, for the stage body.
+/// A block of the frame under the card (C6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClearBlockKind {
+    /// The sessions that move or wait for a review, the newest change first, with the
+    /// age of that change; the head counts the fleet by state.
+    Moving,
+    /// The last acts of `ui.handled` (§6.5 rule 5), newest first.
+    Handled,
+    /// What comes next: the enabled schedules with their next run, the sources Neil
+    /// watches with the age of their last check; the go-to keys.
+    Next,
+}
+
+impl ClearBlockKind {
+    pub fn cap(self) -> &'static str {
+        match self {
+            ClearBlockKind::Moving => "Moving now",
+            ClearBlockKind::Handled => "Handled",
+            ClearBlockKind::Next => "Next",
+        }
+    }
+}
+
+/// One row of a block: `● Paginate list endpoints  api  2m`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClearRow {
+    /// The fleet mark of a session row.
+    pub mark: Option<FleetKind>,
+    /// A word before the title: the act of a Handled row (`answered`), a schedule's name.
+    pub lead: String,
+    pub title: String,
+    /// The short repo, the kind of a handled item, the tone of a source.
+    pub note: String,
+    /// The age (`2m`), or the time of a next run.
+    pub age: String,
+}
+
+/// A block of the frame under the card (C6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClearBlock {
+    pub kind: ClearBlockKind,
+    /// Right of the cap: the fleet counts (`2 moving · 1 review`), `+3 more`.
+    pub head: String,
+    pub rows: Vec<ClearRow>,
+    /// The one dim line of a block with no row.
+    pub empty: &'static str,
+    /// Keys at its foot (the go-to keys of Next, `Alt+G` to the Handled list).
+    pub chips: Vec<Chip>,
+}
+
+/// How many blocks the frame has room for at `width_px` (C6): one under 900 px (the
+/// card's own width), two under 1300 px, else three.
+pub fn blocks_for(width_px: f32) -> usize {
+    if width_px < 900.0 {
+        1
+    } else if width_px < 1300.0 {
+        2
+    } else {
+        3
+    }
+}
+
+/// The rows a block lists at the window's height `win_h` (0: unknown, as 900 px): what
+/// is left under the Line, the card and the action row, one 24 px row each, 3 to 12.
+pub fn block_rows(win_h: f32) -> usize {
+    let h = if win_h > 0.0 { win_h } else { 900.0 };
+    (((h - 420.0) / 24.0).floor().max(0.0) as usize).clamp(3, 12)
+}
+
+/// The go-to keys at the foot of Next: lenses (§9) as the registry names them; `Alt+S`
+/// first when Moving now (which has it) is not drawn.
+const GO_TO: [&str; 2] = ["alt+r", "alt+o"];
+
+fn chips_of(keys: &[&str]) -> Vec<Chip> {
+    (keys.iter())
+        .filter_map(|k| pane::chip_of(Scope::Normal, &k.parse().ok()?))
+        .collect()
+}
+
+/// The blocks under the card ([`ClearVm::blocks`]). Reads the model only: the board's
+/// facts (`st.rail`), `ui.handled`, the schedules and the source ages the window keeps.
+/// One pass over the facts, no clock, no I/O.
+pub fn clear_blocks(st: &UiState, vm: &ClearVm, now: i64, width_px: f32) -> Vec<ClearBlock> {
+    use crate::rail::Bucket;
+    use crate::stage::age::age_short;
+    let rows_max = block_rows(st.win_h);
+    let mut out = Vec::with_capacity(3);
+    // Moving now: none on "No sessions yet." (row 7), where the checklist is the content.
+    if vm.why != ClearWhy::NoSessions {
+        let moving: Vec<(&crate::rail::Fact, FleetKind)> = (st.rail.values())
+            .filter(|f| !f.archived)
+            .filter_map(|f| match f.bucket {
+                Bucket::Moving => Some((f, FleetKind::Moving)),
+                Bucket::Ready => Some((f, FleetKind::Review)),
+                _ => None,
+            })
+            .collect();
+        let more = moving.len().saturating_sub(rows_max);
+        // The newest change first, then by title; the first `rows_max` only.
+        let moving = crate::search::top_by(&moving, rows_max, |a, b| {
+            (b.0.last_change, &a.0.title) < (a.0.last_change, &b.0.title)
+        });
+        let mut head = String::new();
+        for (k, n) in &vm.moving_rows {
+            head.push_str(&format!("{} {} · ", group_digits(*n), k.word()));
+        }
+        if more > 0 {
+            head.push_str(&format!("+{} more", group_digits(more)));
+        }
+        let head = head.trim_end_matches(" · ").to_string();
+        out.push(ClearBlock {
+            kind: ClearBlockKind::Moving,
+            head,
+            rows: (moving.iter())
+                .map(|(f, k)| ClearRow {
+                    mark: Some(*k),
+                    lead: String::new(),
+                    title: crate::rail::clean_title(&f.title),
+                    note: f.repo.clone(),
+                    age: age_short(f.last_change, now),
+                })
+                .collect(),
+            empty: "Nothing is moving.",
+            chips: chips_of(&["alt+s"]),
+        });
+    }
+    // Handled: the last acts, newest first.
+    let handled = &st.stage_vm.handled;
+    out.push(ClearBlock {
+        kind: ClearBlockKind::Handled,
+        head: match handled.len() {
+            0 => String::new(),
+            n => format!("{} in all", group_digits(n)),
+        },
+        rows: (handled.iter().take(rows_max))
+            .map(|h| {
+                let fact = (h.key.kind.session())
+                    .then(|| h.key.id.parse().ok())
+                    .flatten()
+                    .and_then(|id: neil_core::SessionId| st.rail.get(&id));
+                let ext =
+                    (st.stage.extra.iter()).find(|e| e.kind == h.key.kind && e.id == h.key.id);
+                let title = match (fact, ext) {
+                    (Some(f), _) => crate::rail::clean_title(&f.title),
+                    (None, Some(e)) => e.title.clone(),
+                    (None, None) => h.key.id.clone(),
+                };
+                ClearRow {
+                    mark: None,
+                    lead: crate::stage::queue::handled_word(h.act),
+                    title,
+                    note: h.key.kind.word().into(),
+                    age: age_short(h.at, now),
+                }
+            })
+            .collect(),
+        empty: "Nothing handled since Neil started.",
+        chips: chips_of(&["alt+g"]),
+    });
+    // Next: the schedules that will run, then the sources Neil watches.
+    let mut next: Vec<ClearRow> = (st.schedules.iter())
+        .filter(|s| s.enabled)
+        .map(|s| ClearRow {
+            mark: None,
+            lead: s.name.clone(),
+            title: String::new(),
+            note: "scheduled".into(),
+            age: s.next.clone(),
+        })
+        .collect();
+    // The sources, as the window labels them (`sync_status::label`): `cloud now`,
+    // `github 4m`, `cloud …` (not checked yet), `cloud: not signed in` (failed).
+    next.extend(st.source_ages.iter().map(|(text, tone)| {
+        let (lead, title, age) = match (tone, text.split_once(':')) {
+            (SourceTone::Failed, Some((name, why))) => {
+                (name, format!("failed: {}", why.trim()), "")
+            }
+            _ => match text.split_once(' ') {
+                Some((name, "…")) => (name, "not checked yet".to_string(), ""),
+                Some((name, age)) => (name, "checked".to_string(), age),
+                None => (text.as_str(), String::new(), ""),
+            },
+        };
+        ClearRow {
+            mark: None,
+            lead: lead.trim().to_string(),
+            title,
+            note: "watched".into(),
+            age: match age {
+                "" | "now" => age.to_string(),
+                a => format!("{a} ago"),
+            },
+        }
+    }));
+    next.truncate(rows_max);
+    out.push(ClearBlock {
+        kind: ClearBlockKind::Next,
+        head: String::new(),
+        rows: next,
+        empty: "Nothing scheduled, no source to watch.",
+        chips: chips_of(if vm.why == ClearWhy::NoSessions {
+            &["alt+s", "alt+r", "alt+o"]
+        } else {
+            &GO_TO
+        }),
+    });
+    out.truncate(blocks_for(width_px));
+    out
+}
+
+/// [`clear_vm`] with its start chips and the blocks of the frame, for the stage body at
+/// the window's width.
 pub fn clear_screen(st: &UiState, now: i64) -> Option<ClearVm> {
+    clear_screen_at(st, now, st.win_w)
+}
+
+/// [`clear_screen`] for a stage body `width_px` wide.
+pub fn clear_screen_at(st: &UiState, now: i64, width_px: f32) -> Option<ClearVm> {
     let mut vm = clear_vm(st, now)?;
     vm.start = (vm.keys.iter())
         .filter_map(|k| {
@@ -128,6 +337,7 @@ pub fn clear_screen(st: &UiState, now: i64) -> Option<ClearVm> {
             .unwrap_or_default()
             .into();
     }
+    vm.blocks = clear_blocks(st, &vm, now, width_px);
     Some(vm)
 }
 
@@ -225,6 +435,7 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
         .collect(),
         start: vec![],
         setup: Box::default(),
+        blocks: vec![],
     };
     // Row 4.
     if !cloud_ok && !github_ok {
