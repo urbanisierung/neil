@@ -55,8 +55,13 @@ fn frame_of(vt: &dyn VtEngine, back: usize, ended: bool) -> Frame {
 pub struct Session {
     orch: Arc<neil_orchestrator::Orchestrator>,
     id: SessionId,
-    rt: tokio::runtime::Handle,
-    keys: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    keys: tokio::sync::mpsc::UnboundedSender<Input>,
+}
+
+/// What the writer task of a session takes, in order.
+enum Input {
+    Keys(Vec<u8>),
+    Size(u16, u16),
 }
 
 impl Session {
@@ -66,14 +71,17 @@ impl Session {
         rt: tokio::runtime::Handle,
     ) -> Arc<Self> {
         // One writer per terminal: keys reach the PTY in the order they were typed.
-        let (keys, mut rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+        let (keys, mut rx) = tokio::sync::mpsc::unbounded_channel::<Input>();
         let (o, i) = (orch.clone(), id.clone());
         rt.spawn(async move {
-            while let Some(b) = rx.recv().await {
-                let _ = o.send_keys(&i, &b, neil_board::Surface::Local).await;
+            while let Some(x) = rx.recv().await {
+                let _ = match x {
+                    Input::Keys(b) => o.send_keys(&i, &b, neil_board::Surface::Local).await,
+                    Input::Size(r, c) => o.resize(&i, r, c).await,
+                };
             }
         });
-        Arc::new(Self { orch, id, rt, keys })
+        Arc::new(Self { orch, id, keys })
     }
 }
 
@@ -97,13 +105,10 @@ impl Host for Session {
         self.orch.input_modes(&self.id).unwrap_or_default()
     }
     fn write(&self, bytes: Vec<u8>) {
-        let _ = self.keys.send(bytes);
+        let _ = self.keys.send(Input::Keys(bytes));
     }
     fn resize(&self, rows: u16, cols: u16) {
-        let (o, i) = (self.orch.clone(), self.id.clone());
-        self.rt.spawn(async move {
-            let _ = o.resize(&i, rows, cols).await;
-        });
+        let _ = self.keys.send(Input::Size(rows, cols));
     }
     fn search(&self, query: &str) -> Vec<usize> {
         self.orch.vt_search(&self.id, query)

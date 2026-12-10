@@ -10,9 +10,9 @@
 //! - **Resize.** A pane's new size reaches the PTY [`RESIZE_DEBOUNCE`] after the last
 //!   change: a resize burst is one PTY resize.
 
+use super::Map;
 use super::host::Host;
 use super::{Frame, TermKey};
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
@@ -56,7 +56,7 @@ pub enum Cmd {
 pub struct Feed {
     tx: mpsc::UnboundedSender<Cmd>,
     /// Frames the loop has not applied yet, per terminal.
-    flight: Arc<std::sync::Mutex<BTreeMap<TermKey, ()>>>,
+    flight: Arc<std::sync::Mutex<Vec<TermKey>>>,
     acked: Arc<Notify>,
 }
 
@@ -84,7 +84,8 @@ impl Feed {
             .flight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if f.remove(key).is_some() {
+        if let Some(i) = f.iter().position(|x| x == key) {
+            f.swap_remove(i);
             self.acked.notify_one();
         }
     }
@@ -106,10 +107,10 @@ struct Watch {
 async fn run(
     mut rx: mpsc::UnboundedReceiver<Cmd>,
     out: impl Fn(Out) + Send,
-    flight: Arc<std::sync::Mutex<BTreeMap<TermKey, ()>>>,
+    flight: Arc<std::sync::Mutex<Vec<TermKey>>>,
     acked: Arc<Notify>,
 ) {
-    let mut w: BTreeMap<TermKey, Watch> = BTreeMap::new();
+    let mut w: Map<TermKey, Watch> = Map::default();
     let mut due: Option<Instant> = None;
     loop {
         let wait = due.unwrap_or_else(|| Instant::now() + FALLBACK);
@@ -138,7 +139,7 @@ async fn run(
     }
 }
 
-fn apply(w: &mut BTreeMap<TermKey, Watch>, c: Cmd, out: &impl Fn(Out)) {
+fn apply(w: &mut Map<TermKey, Watch>, c: Cmd, out: &impl Fn(Out)) {
     match c {
         Cmd::Watch(k, host) => {
             w.insert(
@@ -196,9 +197,9 @@ fn apply(w: &mut BTreeMap<TermKey, Watch>, c: Cmd, out: &impl Fn(Out)) {
 
 /// Applies due resizes and sends the frames that may go; returns when to look again.
 fn pass(
-    w: &mut BTreeMap<TermKey, Watch>,
+    w: &mut Map<TermKey, Watch>,
     out: &impl Fn(Out),
-    flight: &std::sync::Mutex<BTreeMap<TermKey, ()>>,
+    flight: &std::sync::Mutex<Vec<TermKey>>,
     now: Instant,
 ) -> Option<Instant> {
     let mut due: Option<Instant> = None;
@@ -223,7 +224,7 @@ fn pass(
         if flight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(k)
+            .contains(k)
         {
             // Waits for the loop's ack (which wakes the thread).
             continue;
@@ -254,7 +255,7 @@ fn pass(
         flight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(k.clone(), ());
+            .push(k.clone());
         out(Out::Frame(k.clone(), f));
     }
     due

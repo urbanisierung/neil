@@ -8,7 +8,6 @@ use crate::term::{self, HostRef, Msg, Tab, TermKey, input::Act};
 use crate::ui::{Node, Text, col, row, text};
 use crate::{App, Msg as RootMsg};
 use neil_core::SessionId;
-use std::collections::BTreeMap;
 
 /// Hit id of the tab row (`item` = tab index).
 pub const TABS: &str = "session.tabs";
@@ -36,7 +35,7 @@ impl Tabs {
 pub struct Sessions {
     /// The session whose pane the Stage shows.
     pub open: Option<SessionId>,
-    pub tabs: BTreeMap<SessionId, Tabs>,
+    pub tabs: term::Map<SessionId, Tabs>,
 }
 
 /// The terminal the open session's pane shows.
@@ -76,7 +75,7 @@ pub fn update(app: &mut App, m: SMsg, fx: &mut crate::rt::Fx) {
                     h.rt.clone(),
                 ))
             });
-            app.term.sessions.tabs.entry(id.clone()).or_default();
+            app.term.sessions.tabs.entry_or_default(id.clone());
             app.term.sessions.open = Some(id);
             match host {
                 Some(h) => term::update(app, Msg::Watch(key.clone(), h), fx),
@@ -140,7 +139,7 @@ pub fn update(app: &mut App, m: SMsg, fx: &mut crate::rt::Fx) {
             let Some(s) = app.term.sessions.open.clone() else {
                 return;
             };
-            let tabs = app.term.sessions.tabs.entry(s.clone()).or_default();
+            let tabs = app.term.sessions.tabs.entry_or_default(s.clone());
             if tabs.shells.len() >= MAX_SHELLS {
                 app.term.note = Some(format!("{MAX_SHELLS} shells are open already"));
                 return;
@@ -181,8 +180,9 @@ pub fn update(app: &mut App, m: SMsg, fx: &mut crate::rt::Fx) {
         }
         SMsg::ShellUp(k, h) => {
             let Tab::Shell(n) = k.tab else { return };
-            let tabs = app.term.sessions.tabs.entry(k.session.clone()).or_default();
+            let tabs = app.term.sessions.tabs.entry_or_default(k.session.clone());
             tabs.shells.push(n);
+            app.term.shells.push(h.clone());
             term::update(app, Msg::Watch(k.clone(), h), fx);
             if app.term.sessions.open.as_ref() == Some(&k.session) {
                 update(app, SMsg::Tab(k.tab), fx);

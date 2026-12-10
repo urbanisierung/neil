@@ -59,6 +59,11 @@ pub trait Program {
     fn paste(&self, _text: String) -> Option<Self::Msg> {
         None
     }
+    /// Whether keys are recorded for the key-latency probe (not while they go to a
+    /// terminal: its echo comes from the PTY, not from Neil).
+    fn key_latency(&self) -> bool {
+        true
+    }
     fn focus(&self, _gained: bool) -> Option<Self::Msg> {
         None
     }
@@ -329,12 +334,14 @@ impl<P: Program> Core<P> {
 
 /// The output side of [`run`]: a ratatui terminal plus what the loop needs around a frame.
 pub trait Screen {
-    /// Draws one frame from `core`.
-    fn frame<P: Program>(&mut self, core: &mut Core<P>) -> std::io::Result<()>;
+    /// Draws one frame from `core`; returns the time it took to render and encode it
+    /// (without waiting for the terminal to take the bytes).
+    fn frame<P: Program>(&mut self, core: &mut Core<P>) -> std::io::Result<Duration>;
 }
 
 impl<B: ratatui::backend::Backend> Screen for ratatui::Terminal<B> {
-    fn frame<P: Program>(&mut self, core: &mut Core<P>) -> std::io::Result<()> {
+    fn frame<P: Program>(&mut self, core: &mut Core<P>) -> std::io::Result<Duration> {
+        let t0 = Instant::now();
         // The size comes from resize events: a fixed viewport never asks the terminal
         // (crossterm opens /dev/tty for every size query).
         if let Some((w, h)) = core.resized.take() {
@@ -350,15 +357,51 @@ impl<B: ratatui::backend::Backend> Screen for ratatui::Terminal<B> {
             }
         })
         .map_err(|e| std::io::Error::other(e.to_string()))?;
-        Ok(())
+        Ok(t0.elapsed())
+    }
+}
+
+/// A writer whose `flush` waits while `hold` is on: ratatui flushes inside its draw, the
+/// loop flushes once the frame is encoded (so the frame's own time leaves out the wait for
+/// a slow terminal).
+pub struct Deferred<W: std::io::Write> {
+    pub w: W,
+    pub hold: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl<W: std::io::Write> Deferred<W> {
+    pub fn new(w: W) -> Self {
+        Self {
+            w,
+            hold: Default::default(),
+        }
+    }
+}
+
+impl<W: std::io::Write> std::io::Write for Deferred<W> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.w.write(b)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        if self.hold.get() {
+            Ok(())
+        } else {
+            self.w.flush()
+        }
     }
 }
 
 /// Synchronized output (DEC 2026) around each frame on a real terminal: no tearing.
-pub struct Synced<W: std::io::Write>(pub ratatui::Terminal<ratatui::backend::CrosstermBackend<W>>);
+pub struct Synced<W: std::io::Write>(
+    pub ratatui::Terminal<ratatui::backend::CrosstermBackend<Deferred<W>>>,
+    /// The writer's [`Deferred::hold`].
+    pub std::rc::Rc<std::cell::Cell<bool>>,
+);
 
 impl<W: std::io::Write> Screen for Synced<W> {
-    fn frame<P: Program>(&mut self, core: &mut Core<P>) -> std::io::Result<()> {
+    fn frame<P: Program>(&mut self, core: &mut Core<P>) -> std::io::Result<Duration> {
+        let t0 = Instant::now();
+        self.1.set(true);
         use ratatui::crossterm::{
             queue,
             terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate},
@@ -372,7 +415,10 @@ impl<W: std::io::Write> Screen for Synced<W> {
             queue!(self.0.backend_mut(), cursor::style(c.shape))?;
         }
         queue!(self.0.backend_mut(), EndSynchronizedUpdate)?;
-        std::io::Write::flush(self.0.backend_mut())
+        let took = t0.elapsed();
+        self.1.set(false);
+        std::io::Write::flush(self.0.backend_mut())?;
+        Ok(took)
     }
 }
 
@@ -400,14 +446,13 @@ fn run_marked<P: Program, S: Screen>(
         if core.dirty() {
             let due = last_draw.map_or(Duration::ZERO, |t| FRAME_MIN.saturating_sub(t.elapsed()));
             if due.is_zero() {
-                let t0 = Instant::now();
-                screen.frame(core)?;
+                let took = screen.frame(core)?;
                 let now = Instant::now();
                 if core.latency.is_some() {
                     let fed = crate::term::take_out_stamp();
                     if fed > 0 {
                         let age = neil_core::activity::probe_ns().saturating_sub(fed);
-                        core.term_frames.push((now - t0, Duration::from_nanos(age)));
+                        core.term_frames.push((took, Duration::from_nanos(age)));
                     }
                 }
                 last_draw = Some(now);
@@ -457,7 +502,11 @@ fn handle<P: Program>(core: &mut Core<P>, w: Wake<P::Msg>) -> bool {
         Wake::Msg(m) => core.msg(m),
         Wake::Input(i) => {
             let now = Instant::now();
-            if core.latency.is_some() && core.key_at.is_none() && matches!(i, Input::Key(_)) {
+            if core.latency.is_some()
+                && core.key_at.is_none()
+                && matches!(i, Input::Key(_))
+                && core.app.key_latency()
+            {
                 core.key_at = Some(now);
             }
             core.input(i, now)

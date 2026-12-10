@@ -27,7 +27,6 @@ use ratatui::crossterm::event::{
 };
 use ratatui::layout::Rect;
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -81,6 +80,71 @@ static OUT_NS: AtomicU64 = AtomicU64::new(0);
 /// the last call carried (0: none), cleared.
 pub fn take_out_stamp() -> u64 {
     OUT_NS.swap(0, Relaxed)
+}
+
+/// A small map in insertion order: a handful of terminals at most, so a linear search
+/// beats a tree in code size and time.
+#[derive(Debug)]
+pub struct Map<K, V>(Vec<(K, V)>);
+
+impl<K, V> Default for Map<K, V> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<K: PartialEq, V> Map<K, V> {
+    pub fn get(&self, k: &K) -> Option<&V> {
+        self.0.iter().find(|e| &e.0 == k).map(|e| &e.1)
+    }
+    pub fn get_mut(&mut self, k: &K) -> Option<&mut V> {
+        self.0.iter_mut().find(|e| &e.0 == k).map(|e| &mut e.1)
+    }
+    pub fn contains_key(&self, k: &K) -> bool {
+        self.get(k).is_some()
+    }
+    pub fn insert(&mut self, k: K, v: V) {
+        match self.get_mut(&k) {
+            Some(x) => *x = v,
+            None => self.0.push((k, v)),
+        }
+    }
+    pub fn remove(&mut self, k: &K) -> Option<V> {
+        let i = self.0.iter().position(|e| &e.0 == k)?;
+        Some(self.0.remove(i).1)
+    }
+    pub fn entry_or_default(&mut self, k: K) -> &mut V
+    where
+        V: Default,
+    {
+        let i = match self.0.iter().position(|e| e.0 == k) {
+            Some(i) => i,
+            None => {
+                self.0.push((k, V::default()));
+                self.0.len() - 1
+            }
+        };
+        &mut self.0[i].1
+    }
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.0.iter().map(|e| (&e.0, &e.1))
+    }
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&K, &mut V)> {
+        self.0.iter_mut().map(|e| (&e.0, &mut e.1))
+    }
+    pub fn values(&self) -> impl Iterator<Item = &V> {
+        self.0.iter().map(|e| &e.1)
+    }
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.0.iter_mut().map(|e| &mut e.1)
+    }
+}
+
+impl<K: PartialEq, V> std::ops::Index<&K> for Map<K, V> {
+    type Output = V;
+    fn index(&self, k: &K) -> &V {
+        self.get(k).expect("no such key")
+    }
 }
 
 /// A [`host::Host`] in a message.
@@ -149,7 +213,7 @@ struct Press {
 pub struct Terms {
     /// `None` without a live app (tests deliver frames as messages).
     pub feed: Option<Feed>,
-    pub views: BTreeMap<TermKey, View>,
+    pub views: Map<TermKey, View>,
     /// Terminal focus.
     pub focus: Option<TermKey>,
     pub prefix: input::Prefix,
@@ -160,6 +224,8 @@ pub struct Terms {
     /// A short line for the pane's strip ("copied 12 characters").
     pub note: Option<String>,
     pub sessions: crate::views::stage::session::Sessions,
+    /// Local shells started here: ended when Neil quits (as the GUI, D3).
+    pub shells: Vec<HostRef>,
     press: Option<Press>,
     next_hit: u32,
 }
@@ -172,6 +238,13 @@ impl Terms {
     fn send(&self, c: Cmd) {
         if let Some(f) = &self.feed {
             f.send(c);
+        }
+    }
+
+    /// Ends every local shell (quit). A signal each, no waiting.
+    pub fn stop_shells(&mut self) {
+        for h in self.shells.drain(..) {
+            h.0.stop();
         }
     }
 
@@ -427,6 +500,20 @@ fn key(app: &mut App, k: TermKey, ev: &KeyEvent, fx: &mut Fx) {
     }
 }
 
+/// The keys a pane takes outside terminal focus (see [`key`]).
+fn pane_key(ev: &KeyEvent) -> bool {
+    let shift = ev.modifiers.contains(KeyModifiers::SHIFT);
+    let plain = !ev
+        .modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER);
+    plain
+        && match ev.code {
+            KeyCode::Enter | KeyCode::End | KeyCode::Char('/') => true,
+            KeyCode::PageUp | KeyCode::PageDown => shift,
+            _ => false,
+        }
+}
+
 /// What the strip shows while `Ctrl+g` waits for its key.
 pub const PREFIX_HINT: &str =
     "Ctrl+g: Esc leave · g send Ctrl+g · c copy · / find · z full screen · [ ] tabs · s shell";
@@ -621,6 +708,9 @@ pub fn view(app: &App, k: &TermKey) -> Option<Node<RootMsg>> {
             if input::route(&mut prefix.clone(), ev, modes) == input::Route::Neil {
                 return None;
             }
+        } else if !editing && !pane_key(ev) {
+            // Outside terminal focus a pane takes only its own keys.
+            return None;
         }
         Some(RootMsg::Term(Msg::Key(key.clone(), *ev)))
     });

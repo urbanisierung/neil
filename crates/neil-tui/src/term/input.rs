@@ -1,10 +1,7 @@
 //! Keys, paste and mouse into a focused terminal (plan 2.2): crossterm events -> the bytes
 //! an xterm sends (`neil_ui::termkeys`), and the `Ctrl+g` prefix (02-evaluation E4).
-//!
-//! TASK 2.2 (to implement). Only this file (and its tests) is in scope.
 
-use neil_ui::KeyChord;
-use neil_ui::termkeys::{self, Mods, StageRoute};
+use neil_ui::termkeys::{self, Mods};
 use neil_vt::{InputModes, MouseMode};
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -53,10 +50,9 @@ pub enum Route {
     /// `Ctrl+g` armed the prefix (nothing written).
     Armed,
     Act(Act),
-    /// A chord Neil keeps in terminal focus: the app's key handler gets it (`Ctrl+q`, and
-    /// what `termkeys::stage_route` calls Neil's: F1, zoom).
+    /// A chord Neil keeps in terminal focus: the app's key handler gets it (`Ctrl+q`).
     Neil,
-    /// Swallowed: held back (`Ctrl+Enter`), an unknown prefix key, a bare modifier.
+    /// Swallowed: an unknown prefix key, a bare modifier.
     Drop,
 }
 
@@ -112,8 +108,8 @@ fn prefixed(code: KeyCode) -> Route {
 
 /// A key press while a terminal has the keyboard. Order: the armed prefix takes the key;
 /// `Ctrl+g` arms it; `Ctrl+q` is Neil's; the kitty `Ctrl+Shift` chords are actions;
-/// `termkeys::stage_route` keeps its chords (F1, zoom: Neil; `Ctrl+Enter`: dropped); every
-/// other key is encoded as an xterm sends it (Alt = `ESC` prefix, `Ctrl+C` = 0x03).
+/// every other key (F1 and `Ctrl+Enter` too: the TUI has no zoom, and help is `?` outside
+/// terminal focus) is encoded as an xterm sends it (Alt = `ESC` prefix, `Ctrl+C` = 0x03).
 pub fn route(prefix: &mut Prefix, k: &KeyEvent, modes: InputModes) -> Route {
     let km = k.modifiers;
     let (ctrl, shift, alt) = (
@@ -158,11 +154,6 @@ pub fn route(prefix: &mut Prefix, k: &KeyEvent, modes: InputModes) -> Route {
         shift: shift || sh,
         alt,
     };
-    match termkeys::stage_route(&KeyChord::from_key_name(&name, m.ctrl, m.shift, m.alt)) {
-        StageRoute::Neil => return Route::Neil,
-        StageRoute::HeldBack => return Route::Drop,
-        StageRoute::Pty => {}
-    }
     let text = matches!(k.code, KeyCode::Char(_)).then_some(name.as_str());
     termkeys::encode_key(&name, text, m, modes, true).map_or(Route::Drop, Route::Bytes)
 }
@@ -351,9 +342,9 @@ mod tests {
         }
         let d = InputModes::default();
         assert_eq!(go(K::Char(' '), cs, d), Route::Act(Act::Menu));
-        // Ctrl+Enter (kitty only) is held back; F1 is Neil's (stage_route).
-        assert_eq!(go(K::Enter, C, d), Route::Drop);
-        assert_eq!(go(K::F(1), N, d), Route::Neil);
+        // Ctrl+Enter and F1 reach the application (no zoom, no F1 help in the TUI).
+        assert_eq!(go(K::Enter, C, d), Route::Bytes(vec![b'\r']));
+        assert_eq!(go(K::F(1), N, d), Route::Bytes(b"\x1bOP".to_vec()));
     }
 
     #[test]

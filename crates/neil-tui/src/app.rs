@@ -310,6 +310,10 @@ impl Program for App {
         crate::term::raw_mouse(self, ev, under, now)
     }
 
+    fn key_latency(&self) -> bool {
+        self.term.focus.is_none()
+    }
+
     fn paste(&self, s: String) -> Option<Msg> {
         crate::term::paste(self, s)
     }
@@ -380,17 +384,26 @@ pub fn launch(
         }
         let (cols, rows) = ratatui::crossterm::terminal::size()?;
         core.input(Input::Resize(cols, rows), std::time::Instant::now());
-        let backend = ratatui::backend::CrosstermBackend::new(std::io::BufWriter::with_capacity(
+        let out = loop_::Deferred::new(std::io::BufWriter::with_capacity(
             64 * 1024,
             std::io::stdout(),
         ));
-        let mut screen = loop_::Synced(ratatui::Terminal::with_options(
-            backend,
-            ratatui::TerminalOptions {
-                viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, cols, rows)),
-            },
-        )?);
-        let stats = loop_::run(&mut core, &mut screen, &rx)?;
+        let hold = out.hold.clone();
+        let backend = ratatui::backend::CrosstermBackend::new(out);
+        let mut screen = loop_::Synced(
+            ratatui::Terminal::with_options(
+                backend,
+                ratatui::TerminalOptions {
+                    viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(
+                        0, 0, cols, rows,
+                    )),
+                },
+            )?,
+            hold,
+        );
+        let stats = loop_::run(&mut core, &mut screen, &rx);
+        core.app.term.stop_shells();
+        let stats = stats?;
         screen.0.backend_mut().flush()?;
         if let (Some(f), Some(v)) = (stats_file, core.latency.as_ref()) {
             let us: Vec<String> = v.iter().map(|d| d.as_micros().to_string()).collect();

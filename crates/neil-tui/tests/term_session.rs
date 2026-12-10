@@ -230,3 +230,13 @@ fn find_scrolls_to_the_match() {
     let _ = r.feed();
     let _ = Cmd::Unwatch;
 }
+
+#[test]
+fn outside_terminal_focus_neils_keys_pass_the_pane() {
+    let mut r = Rig::new(120, 40);
+    // The pane has the ring focus but not the keyboard: Esc closes it, Ctrl+Q quits.
+    r.t.press("esc");
+    assert!(r.t.core.app.term.sessions.open.is_none());
+    r.t.press("ctrl+q");
+    assert!(r.t.core.quit);
+}
