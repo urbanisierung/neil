@@ -4544,10 +4544,13 @@ version = "0.2.0"
 dependencies = [
  "cascivo-tui",
  "criterion",
+ "neil-backend",
  "neil-board",
  "neil-core",
+ "neil-orchestrator",
  "neil-rules",
  "neil-runner",
+ "neil-storage",
  "neil-ui",
  "ratatui",
  "serde_json",
