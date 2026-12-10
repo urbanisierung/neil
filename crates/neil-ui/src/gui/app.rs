@@ -4004,7 +4004,9 @@ fn Main() -> Element {
         // B51: the watched pull request selected in the PR lens, once the selection has
         // stayed on it for `LENS_SETTLE_MS` (moving through the rows reads nothing), at most
         // one read a pull request; cached by its head in the same `stage_vm.pr`.
-        if let Some(id) = crate::stage::pr_pane::lens_wants(&st, &pr_asked.borrow()) {
+        // The `Ref` must end before the body: it inserts into the same set (a `borrow_mut`).
+        let lens_want = crate::stage::pr_pane::lens_wants(&st, &pr_asked.borrow());
+        if let Some(id) = lens_want {
             pr_asked.borrow_mut().insert(id.clone());
             let asked = pr_asked.clone();
             let hook = super::hub().and_then(|x| x.pr_detail.clone());

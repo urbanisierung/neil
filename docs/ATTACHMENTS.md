@@ -16,6 +16,10 @@ There are three ways to attach a file:
 | Paste an image | Copy an image (for example, a screenshot), click the terminal and press `Ctrl+Shift+V` (`Cmd+V` on macOS). If the clipboard holds no image, Neil pastes the text as usual. |
 | File picker | Open the palette (`Ctrl+K`) and choose **Attach files to the next message…**. **Attach the clipboard image** is in the palette too. |
 
+After you attach a file, Neil confirms it with a message at the bottom of the window:
+
+![Neil confirms the attached clipboard image](screenshots/210-attach-toast.png)
+
 Each file gets a chip above the terminal, with a small preview for images. Click `×` on a chip
 to remove the file before you send it.
 

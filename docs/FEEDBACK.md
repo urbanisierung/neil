@@ -25,6 +25,12 @@ again. A draft counts as one run against the shared daily limit
 (`organize.max_per_day`). Without `claude`, or when the limit is used up, Neil fills a plain
 template from your own words instead, and says so. Nothing is sent until you open the issue.
 
+![The feedback dialog with an AI draft in the preview](screenshots/233-feedback-ai-draft.png)
+
+When you press `Ctrl+Enter`, Neil opens the prefilled issue page and says so. You still press Submit on GitHub.
+
+![Neil confirms that it opened the issue page](screenshots/234-feedback-opened.png)
+
 ### Agents can leave a draft
 
 An agent (or a script) can write feedback for you:

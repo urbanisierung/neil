@@ -19,7 +19,8 @@
 #   ONLY=nav scripts/ui-shots.sh      # Settings by its chord, Ctrl+, (121)
 #   ONLY=prs scripts/ui-shots.sh      # the pull-request lens, Alt+R (122-123)
 #   ONLY=watch scripts/ui-shots.sh    # PR watch: watched rows (280), approve-all confirm (281), a PR with two reasons (282)
-#   ONLY=stage-layers scripts/ui-shots.sh # help, profile list, new session dialog (383-385); ONLY=stage takes them too
+#   ONLY=docs scripts/ui-shots.sh     # the pages docs/ATTACHMENTS.md and docs/FEEDBACK.md: two staged attachments (210), the image strip (211), the large view (212; NEIL_DEMO_ATTACH, clipboard image via xclip), the feedback dialog with an AI draft (233) and after Ctrl+Enter (234); 210 is the attach toast (the Stage has no chips or strip, so 211 and 212 are not reachable)
+#   ONLY=stage-layers scripts/ui-shots.sh # help, profile list, new session dialog (383-385), Sessions-lens group picker (398), terminal find (399), Settings value edit (400); ONLY=stage takes them too
 #   ONLY=ent-a|ent-b|ent-c|ent-d scripts/ui-shots.sh # the enterprise tracks A-D (386-395); ONLY=ent runs all four
 #   ONLY=feed scripts/ui-shots.sh     # the Feed lens, Alt+F (124-125)
 #   ONLY=artifacts scripts/ui-shots.sh # the Artifacts lens (menu: artifacts), quick look (271-272)
@@ -118,6 +119,8 @@ shot() {
   local old="$TMP/old-$1.png"
   [[ -f "$COMMITTED/$1.png" ]] && cp "$COMMITTED/$1.png" "$old"
   DISPLAY=$DISP import -window root "$OUT/$1.png"
+  # A panic in the app paints an error text on white (the process lives on): fail with the log.
+  ! grep -q "panicked at" "$TMP/app.log" || { echo "FAIL: the app panicked before '$1'; log:" >&2; cat "$TMP/app.log" >&2; exit 1; }
   # An all-black frame means nothing was painted.
   local peak; peak=$(convert "$OUT/$1.png" -colorspace Gray -format '%[fx:maxima*1000]' info: | cut -d. -f1)
   (( peak > 300 )) || { echo "FAIL: $1 is blank (brightest pixel $peak/1000)" >&2; cat "$TMP/app.log" >&2; exit 1; }
@@ -290,6 +293,42 @@ key j j j j; sleep 1.0
 shot 282-prs-watched-reasons     # B39: a watched PR with two reasons (Details rows share a label)
 stop
 fi
+if [[ -z "$ONLY" || "$ONLY" == docs ]]; then
+# --- docs/ATTACHMENTS.md and docs/FEEDBACK.md (demo data only) ---------------------------------
+# Attach: "Add token expiry tests" is local (NEIL_DEMO_ATTACH names an image in its output; a
+# relative name resolves in the demo dir, which is made by the app, so the image is written
+# into it once the app is up; TMPDIR makes the dir findable). The native file picker cannot be
+# driven, so the clipboard image (xclip, X11) is the way in. Needs xclip.
+if command -v xclip >/dev/null; then
+mkdir -p "$TMP/t"
+TMPDIR="$TMP/t" NEIL_DEMO_ATTACH=coverage.png launch demo; fit "$W" "$H"
+DD=$(ls -d "$TMP"/t/neil-demo-* | head -1)
+convert -size 640x360 gradient:'#1e3a5f-#7fb3d5' -fill white -font DejaVu-Sans -pointsize 28 \
+  -gravity center -annotate 0 'coverage by module' "$DD/coverage.png"
+DISPLAY=$DISP xclip -selection clipboard -t image/png -i "$DD/coverage.png"
+sleep 1.5; park
+key alt+s; sleep 1.0
+key slash; typ "token expiry"
+key Down; sleep 0.6
+key Return; sleep 2.0
+key comma; sleep 1.0; typ "attach the clip"; key Down; key Return; sleep 1.2
+shot 210-attach-toast            # the clipboard image staged for the next message (the Stage shows a toast, no chips)
+stop
+else
+echo "docs: xclip missing, attach shot skipped"
+fi
+# Feedback: nothing is sent (the demo's `open` hook accepts only github.com and opens no browser;
+# `draft` is a fixed text, no model).
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+key comma; sleep 1.0; typ "send feedback"; key Down; key Return; sleep 1.5
+typ "the palette loses focus"
+key ctrl+g; sleep 2.5
+shot 233-feedback-ai-draft       # the feedback overlay: kind, note, the AI draft in the preview
+key ctrl+Return; sleep 1.0       # "open on GitHub": the demo hook only says yes, no browser, nothing sent
+shot 234-feedback-opened         # (the agent-draft row of `neil feedback draft` is not in the Stage queue)
+stop
+fi
 # B38: the Stage layers help (`?`), profile (`Shift+P`) and new session (`Ctrl+K`), demo data.
 if [[ -z "$ONLY" || "$ONLY" == stage || "$ONLY" == stage-layers ]]; then
 launch demo; fit "$W" "$H"; sleep 2.0
@@ -303,6 +342,28 @@ key Escape; sleep 0.6
 key ctrl+k; sleep 1.0; typ "acme"
 shot 385-stage-new-session       # new session dialog: guide, repositories narrowed by the draft
 key Escape; sleep 0.6
+stop
+# R5: the group picker, the terminal find and a Settings value edit.
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+s; sleep 1.2             # Sessions lens
+key j; key j; sleep 0.6          # a session of the lens
+key shift+g; sleep 1.2
+shot 398-stage-group-picker      # "Move 1 session to": the groups, new group…
+key Escape; sleep 0.6
+key Return; sleep 1.5            # open the session on the stage (hosted terminal)
+key slash; typ "test"
+shot 399-stage-terminal-find     # find in the pane: the word typed, match n/m, Enter older
+key Escape; sleep 0.5
+stop
+launch demo; fit "$W" "$H"; sleep 2.0
+park
+key ctrl+comma; sleep 1.5        # Settings: Environments, its group, Enter on a text value
+key j; key j; key Return; sleep 0.8
+key j; key j; key Return; sleep 0.8
+key Return; sleep 1.0            # the value field (cloud_env_id); Enter saves, Esc cancels
+shot 400-stage-settings-edit
+key Escape; sleep 0.5
 stop
 fi
 # ent-a begin (docs/design/enterprise/PLAN.md, track A; only that track edits here)
