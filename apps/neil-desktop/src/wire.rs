@@ -1499,6 +1499,115 @@ mod tests {
         std::fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
 
+    /// Profile scope is applied at view time, from the config in effect: hidden rows stay in
+    /// the database and come back when the config does (hot reload, no restart).
+    #[test]
+    fn scope_filters_every_view_live_and_hides_never_deletes() {
+        use neil_core::{Light, scope_filter::ScopeFilter};
+        use neil_storage::{PrTrackerRow, SessionRow, SessionStatus};
+        let t = tempfile::tempdir().unwrap();
+        let data = t.path().join("data");
+        std::fs::create_dir(&data).unwrap();
+        let toml = include_str!("../../../examples/neil.toml")
+            .replace("~/.local/share/neil", data.to_str().unwrap());
+        let scoped =
+            format!("{toml}\n[profiles.work]\ncloud_scope = [\"acme/*\", \"!acme/secret\"]\n");
+        let w = super::build_wire_cfg(neil_core::config::load_str(&scoped).unwrap(), None).unwrap();
+        for (id, repo, n) in [
+            ("a1", "acme/api", 1),
+            ("s1", "acme/secret", 2),
+            ("x1", "other/x", 3),
+        ] {
+            let row = SessionRow {
+                id: id.parse().unwrap(),
+                parent_id: None,
+                env_id: "default".into(),
+                repo: Some(repo.into()),
+                title: format!("title {id}"),
+                status: SessionStatus::Failed,
+                state: String::new(),
+                light: Light::Green,
+                pid: None,
+                cloud_session_id: Some(format!("session_{id}")),
+                prompt_sha: String::new(),
+                created_at: 1_796_256_000,
+                updated_at: 1_796_259_600,
+                archived_at: None,
+                profile: "work".into(),
+                location: "cloud".into(),
+                work_dir: None,
+                agent: "claude".into(),
+            };
+            w.db.insert_session(&row).unwrap();
+            w.db.set_resume_state(&row.id, neil_storage::ResumeState::NotResumable, "cloud")
+                .unwrap();
+            w.db.upsert_pr(&PrTrackerRow {
+                session_id: row.id.clone(),
+                repo: repo.into(),
+                number: n,
+                stage: "open".into(),
+                problems: serde_json::json!([]),
+                snapshot: serde_json::json!({}),
+                updated_at: 1_796_259_600,
+            })
+            .unwrap();
+        }
+        let ctx = crate::hub::HubCtx {
+            db: w.db.clone(),
+            bus: w.bus.clone(),
+            cfg: w.orchestrator.cfg(),
+            redactor: Arc::new(Redactor::default()),
+            runner: w.runner.clone(),
+            changed: tokio::sync::broadcast::channel(1).0,
+            prs_poke: tokio::sync::Notify::new(),
+            config_home: Some(t.path().join("cfg")),
+            scope: {
+                let o = w.orchestrator.clone();
+                Arc::new(move || o.scope())
+            },
+        };
+        let shown = |w: &Wire| {
+            let mut v: Vec<_> = w.views().into_iter().filter_map(|v| v.repo).collect();
+            v.sort();
+            let mut prs: Vec<_> = crate::hub::prs::load(&ctx)
+                .neil
+                .into_iter()
+                .map(|p| p.repo)
+                .collect();
+            prs.sort();
+            let mut cli: Vec<_> = crate::sessions::entries(w, false)
+                .unwrap()
+                .into_iter()
+                .map(|e| e.title)
+                .collect();
+            cli.sort();
+            (v, prs, cli)
+        };
+        let (v, prs, cli) = shown(&w);
+        assert_eq!(v, ["acme/api"]);
+        assert_eq!(prs, ["acme/api"]);
+        assert_eq!(cli, ["title a1"]);
+        assert_eq!(w.scope_hidden(), 2);
+        assert_eq!(
+            crate::sessions::entries(&w, true).unwrap().len(),
+            3,
+            "--all"
+        );
+        // The scope leaves the config: everything shows at once, nothing was deleted.
+        w.apply(neil_core::config::load_str(&toml).unwrap())
+            .unwrap();
+        assert!(w.orchestrator.scope().is_noop());
+        let (v, prs, cli) = shown(&w);
+        assert_eq!((v.len(), prs.len(), cli.len()), (3, 3, 3));
+        assert_eq!(w.scope_hidden(), 0);
+        // And it comes back.
+        w.apply(neil_core::config::load_str(&scoped).unwrap())
+            .unwrap();
+        assert_eq!(shown(&w).0, ["acme/api"]);
+        assert_eq!(w.scope_hidden(), 2);
+        let _ = ScopeFilter::default();
+    }
+
     #[test]
     fn api_rows_are_not_discovered() {
         use serde_json::json;
