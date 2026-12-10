@@ -25,7 +25,7 @@ use neil_core::{Light, SessionId};
 use neil_ui::stage::Click;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::sync::Weak as ArcWeak;
 
 /// The focus and hit id of the group tree.
@@ -194,9 +194,9 @@ struct Cache {
     vis: Rc<Vec<Vis>>,
 }
 
-/// The column's state, kept next to the app's group scroll state.
+/// The column's state (`App::left_local`): view state the reducer does not hold.
 #[derive(Default)]
-struct Local {
+pub struct Local {
     cursor: RefCell<Option<Cursor>>,
     /// Keys whose fold is the opposite of the reducer's.
     toggled: RefCell<BTreeSet<String>>,
@@ -206,22 +206,11 @@ struct Local {
 thread_local! {
     /// Models built on this thread (a test reads it: one per board read, not per frame).
     static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static LOCALS: RefCell<Vec<(Weak<ListState>, Rc<Local>)>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The state of this app's column (one per `app.groups`; entries of dropped apps go).
+/// The state of this app's column.
 fn local(app: &App) -> Rc<Local> {
-    let me = Rc::downgrade(&app.groups);
-    LOCALS.with(|l| {
-        let mut l = l.borrow_mut();
-        l.retain(|(w, _)| w.strong_count() > 0);
-        if let Some((_, s)) = l.iter().find(|(w, _)| w.ptr_eq(&me)) {
-            return s.clone();
-        }
-        let s = Rc::new(Local::default());
-        l.push((me, s.clone()));
-        s
-    })
+    app.left_local.clone()
 }
 
 fn closed(e: &Entry, app: &App, toggled: &BTreeSet<String>) -> bool {

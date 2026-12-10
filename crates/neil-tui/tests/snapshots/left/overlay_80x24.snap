@@ -1,5 +1,5 @@
 # 80x24
-Neil  │ 14 sessions · 6 need you
+ Neil ▾  Triage  6 waiting · oldest ≥ 2d  ● 4 (1)  ▲ 2  opened 2
 ┌ Sessions ────────────────────────────────────────────────────────────────────┐
 │ ● cloud_wai Task 1                                   acme/web                │
 │ ○ stalled   Task╭ Groups ──────────────────────────────────╮i                │
@@ -24,7 +24,7 @@ Neil  │ 14 sessions · 6 need you
 └──────────────────────────────────────────────────────────────────────────────┘
  j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................
+.hhhhhh..ffffff..fffffffffffffffffffffff..kkfffff..llf..gggggggf................
 dhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 d..............................................................................d
 d.g.ggggggg.......dhhhhhhhhdddddddddddddddddddddddddddddddddddg................d

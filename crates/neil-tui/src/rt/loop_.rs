@@ -43,7 +43,7 @@ pub trait Program {
     }
     /// A key before any widget or the focus ring sees it, while no modal is open: the
     /// program's own reducer takes the keys it owns (the stage: `Tab` is the next pane).
-    fn intercept(&self, _key: &KeyEvent, _kitty: bool) -> Option<Self::Msg> {
+    fn intercept(&self, _key: &KeyEvent, _kitty: bool, _focus: Option<&str>) -> Option<Self::Msg> {
         None
     }
     fn mouse(&self, _ev: &MouseIn) -> Option<Self::Msg> {
@@ -226,7 +226,7 @@ impl<P: Program> Core<P> {
         self.view();
         let view = self.view.as_ref().expect("built above");
         if view.active_modal().is_none()
-            && let Some(m) = self.app.intercept(k, self.kitty)
+            && let Some(m) = self.app.intercept(k, self.kitty, focused.as_deref())
         {
             self.msg(m);
             return;

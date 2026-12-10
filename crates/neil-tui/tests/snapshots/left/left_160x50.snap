@@ -1,5 +1,5 @@
 # 160x50
-Neil  │ 14 sessions · 6 need you
+ Neil ▾  Triage  6 waiting · oldest ≥ 2d  ● 4 asks (1 here)  ▲ 2 stuck  PR 0  run 0  config 0  opened 2  next  ask Task 0 · cloud · ≥ 2d  +5
 ┌────────────────────────────┐┌ Sessions ──────────────────────────────────────────────────────────────────────────────────┐┌──────────────────────────────────┐
 │Groups                      ││ ● cloud_wai Task 1                                                 acme/web                ││ Facts                            │
 │ ▾ ◆ Release train     ●1 2 ││ ○ stalled   Task 60                                                acme/api                ││ Task 1                           │
@@ -50,7 +50,7 @@ Neil  │ 14 sessions · 6 need you
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────┘
  j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................................................................................................
+.hhhhhh..ffffff..fffffffffffffffffffffff..kkfffffffffffffff..llfffffff..gggg..ggggg..gggggggg..gggggggf..gggg..ggggfffffffffffffffffffff..gg....................
 dddddddddddddddddddddddddddddddhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 dhhhhhhhhhhhhhhhhhhhhhhhhhhhhdd............................................................................................dd.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.d
 d.g.h...................lllg.dd.g.ggggggg..........................................................gggggggg................dd..................................d

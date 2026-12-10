@@ -224,6 +224,8 @@ pub struct App {
     pub seed: Option<Arc<neil_ui::handle::StageSeedFn>>,
     /// The stage's own view state (pane widths after a drag; 1.4).
     pub stage_local: views::stage::Local,
+    /// The Left column's own view state (cursor, folds, row cache; 1.3).
+    pub left_local: Rc<views::left::Local>,
     sized: bool,
 }
 
@@ -287,6 +289,7 @@ impl App {
             sent: Vec::new(),
             seed: None,
             stage_local: views::stage::Local::default(),
+            left_local: Rc::default(),
             sized: false,
         }
     }
@@ -365,11 +368,21 @@ impl Program for App {
     /// Every key goes to the stage reducer while the stage has the keyboard: no layer of the
     /// shell and no overlay column is open (those are modal and take keys themselves).
     /// `Ctrl+Q` always quits.
-    fn intercept(&self, k: &KeyEvent, _kitty: bool) -> Option<Msg> {
+    fn intercept(&self, k: &KeyEvent, _kitty: bool, focus: Option<&str>) -> Option<Msg> {
         if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
             return Some(Msg::Rt(RtMsg::Quit));
         }
         if !self.layers.is_empty() || self.left_open || self.facts_open {
+            return None;
+        }
+        // The Left column with the focus takes its own keys (Tab and Esc go back to the
+        // stage: Tab through the reducer's pane order, Esc as the stage's back).
+        if focus == Some(views::left::ID)
+            && !matches!(k.code, KeyCode::Tab | KeyCode::BackTab | KeyCode::Esc)
+            && !k
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
             return None;
         }
         // Shell toggles the registry does not have yet (1.7 moves them there).
