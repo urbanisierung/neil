@@ -21,8 +21,13 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
-const W: u32 = 2000;
-const H: u32 = 940;
+// Round 2: `CHROME=1` wraps the terminal in the hybrid spike's chrome (../hybrid-grid/src/chrome.rs)
+// in a 2720x1000 window; unset = the round-1 run (terminal only, 2000x940).
+#[path = "../../hybrid-grid/src/chrome.rs"]
+mod chrome;
+fn size() -> (u32, u32) {
+    if chrome::enabled() { (chrome::W, chrome::H) } else { (2000, 940) }
+}
 const LABEL: &str = "blitz-term";
 
 thread_local! { static HTML: RefCell<String> = const { RefCell::new(String::new()) }; }
@@ -66,8 +71,7 @@ fn app() -> Element {
     let html = HTML.with(|h| h.borrow().clone());
     let rows = term_rows(&html).unwrap_or_default();
     let css = use_hook(css);
-    rsx! {
-        style { "{css}" }
+    let term = rsx! {
         div { class: "term",
             pre { class: "vt",
                 for (k , r) in rows {
@@ -75,6 +79,11 @@ fn app() -> Element {
                 }
             }
         }
+    };
+    if chrome::enabled() {
+        rsx! { style { "{css} {chrome::CSS}" } {chrome::chrome(term)} }
+    } else {
+        rsx! { style { "{css}" } {term} }
     }
 }
 
@@ -89,7 +98,9 @@ struct App {
 }
 
 impl ApplicationHandler for App {
+    #[allow(non_snake_case)]
     fn can_create_surfaces(&mut self, el: &dyn ActiveEventLoop) {
+        let (W, H) = size();
         let attrs = WindowAttributes::default()
             .with_title("blitz-term")
             .with_surface_size(winit::dpi::PhysicalSize::new(W, H));
@@ -132,11 +143,13 @@ impl ApplicationHandler for App {
 }
 
 impl App {
+    #[allow(non_snake_case)]
     fn frame(&mut self) {
+        let (W, H) = size();
         self.stats.begin();
         let s = &mut self.stats;
         let doc = self.doc.as_mut().unwrap();
-        timed(s, "vt_feed", || self.wl.step());
+        timed(s, "vt_feed", || self.wl.step_env());
         let html = timed(s, "vt_html", || {
             neil_vt::render_html(&self.wl.vt, &neil_vt::HtmlOpts::default())
         });

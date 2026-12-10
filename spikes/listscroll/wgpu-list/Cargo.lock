@@ -733,6 +733,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "listdata"
+version = "0.0.0"
+dependencies = [
+ "termgrid",
+]
+
+[[package]]
 name = "litrs"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2023,18 +2030,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "wgpu-grid"
-version = "0.0.0"
-dependencies = [
- "bytemuck",
- "fontdue",
- "pollster",
- "termgrid",
- "wgpu",
- "winit",
-]
-
-[[package]]
 name = "wgpu-hal"
 version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2088,6 +2083,18 @@ dependencies = [
  "windows",
  "windows-core",
  "windows-result",
+]
+
+[[package]]
+name = "wgpu-list"
+version = "0.0.0"
+dependencies = [
+ "bytemuck",
+ "fontdue",
+ "listdata",
+ "pollster",
+ "wgpu",
+ "winit",
 ]
 
 [[package]]

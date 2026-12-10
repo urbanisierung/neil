@@ -28,14 +28,22 @@ fn mark(p: &egui::Painter, center: Pos2, m: Mark) {
     let col = c(listdata::mark_rgb(m));
     let r = Rect::from_center_size(center, vec2(10.0, 10.0));
     match m {
-        Mark::Blocked => p.rect_filled(r, 1.0, col),
-        Mark::Stuck => p.rect_stroke(r.shrink(1.0), 1.0, Stroke::new(2.0, col), egui::StrokeKind::Middle),
-        Mark::Flowing => p.circle_filled(center, 5.0, col),
+        Mark::Blocked => {
+            p.rect_filled(r, 1.0, col);
+        }
+        Mark::Stuck => {
+            p.rect_stroke(r.shrink(1.0), 1.0, Stroke::new(2.0, col), egui::StrokeKind::Middle);
+        }
+        Mark::Flowing => {
+            p.circle_filled(center, 5.0, col);
+        }
         Mark::Ready => {
             p.rect_filled(Rect::from_min_size(r.min, vec2(10.0, 3.0)), 0.0, col);
             p.rect_filled(Rect::from_min_size(pos2(r.min.x, r.max.y - 3.0), vec2(10.0, 3.0)), 0.0, col);
         }
-        Mark::Rest => p.circle_stroke(center, 4.0, Stroke::new(2.0, col)),
+        Mark::Rest => {
+            p.circle_stroke(center, 4.0, Stroke::new(2.0, col));
+        }
     }
 }
 
@@ -84,6 +92,30 @@ fn row(ui: &mut egui::Ui, s: &Session, selected: bool) {
     p.text(pos2(age_x + cols::AGE_W, rect.center().y), Align2::RIGHT_CENTER, &s.age, mono(11.0), c(theme::DIM));
 }
 
+fn draw(ui: &mut egui::Ui, fleet: &[Session], frame: usize) {
+    let (scroll, sel) = schedule(frame);
+    let full = Rect::from_min_size(Pos2::ZERO, vec2(W as f32, H as f32));
+    let p = ui.painter();
+    p.rect_filled(full, 0.0, c(theme::PANEL));
+    let head = Rect::from_min_size(Pos2::ZERO, vec2(W as f32, HEAD_H as f32));
+    p.text(pos2(14.0, head.center().y), Align2::LEFT_CENTER, "Sessions", semi(13.0), c(theme::FG));
+    p.text(pos2(90.0, head.center().y), Align2::LEFT_CENTER, format!("{} · row {}", listdata::N, sel + 1), sans(12.0), c(theme::DIM));
+    p.hline(0.0..=W as f32, HEAD_H as f32 - 0.5, Stroke::new(1.0, c(theme::BD)));
+    let body = Rect::from_min_max(pos2(0.0, HEAD_H as f32), pos2(W as f32, H as f32));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        egui::ScrollArea::vertical()
+            .vertical_scroll_offset(scroll as f32)
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+            .auto_shrink([false, false])
+            .show_rows(ui, ROW_H as f32, fleet.len(), |ui, range| {
+                for i in range {
+                    row(ui, &fleet[i], i == sel);
+                }
+            });
+    });
+}
+
 struct App {
     fleet: Vec<Session>,
     stats: Stats,
@@ -101,6 +133,7 @@ impl eframe::App for App {
             } else {
                 ctx.request_repaint_after(t - Instant::now());
             }
+            draw(ui, &self.fleet, FRAMES - 1);
             return;
         }
         if self.last.is_some() {
@@ -118,31 +151,8 @@ impl eframe::App for App {
             return;
         }
         self.stats.begin();
-        let (scroll, sel) = schedule(self.frame);
         let t = Instant::now();
-        timed(&mut self.stats, "ui_rows_layout_paint", || {
-            let full = Rect::from_min_size(Pos2::ZERO, vec2(W as f32, H as f32));
-            let p = ui.painter();
-            p.rect_filled(full, 0.0, c(theme::PANEL));
-            let head = Rect::from_min_size(Pos2::ZERO, vec2(W as f32, HEAD_H as f32));
-            p.text(pos2(14.0, head.center().y), Align2::LEFT_CENTER, "Sessions", semi(13.0), c(theme::FG));
-            p.text(pos2(90.0, head.center().y), Align2::LEFT_CENTER, format!("{} · row {}", listdata::N, sel + 1), sans(12.0), c(theme::DIM));
-            p.hline(0.0..=W as f32, HEAD_H as f32 - 0.5, Stroke::new(1.0, c(theme::BD)));
-            let body = Rect::from_min_max(pos2(0.0, HEAD_H as f32), pos2(W as f32, H as f32));
-            let fleet = &self.fleet;
-            ui.scope_builder(egui::UiBuilder::new().max_rect(body), |ui| {
-                ui.spacing_mut().item_spacing = Vec2::ZERO;
-                egui::ScrollArea::vertical()
-                    .vertical_scroll_offset(scroll as f32)
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .auto_shrink([false, false])
-                    .show_rows(ui, ROW_H as f32, fleet.len(), |ui, range| {
-                        for i in range {
-                            row(ui, &fleet[i], i == sel);
-                        }
-                    });
-            });
-        });
+        timed(&mut self.stats, "ui_rows_layout_paint", || draw(ui, &self.fleet, self.frame));
         self.stats.add_part("ui_total", t.elapsed());
         listdata::first_frame(LABEL);
         self.frame += 1;

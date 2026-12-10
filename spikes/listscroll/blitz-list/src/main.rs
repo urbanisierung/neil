@@ -51,7 +51,7 @@ html, body { margin:0; height:100%; background:var(--cv-bg); color:var(--cv-fg);
 .ltitle { flex:1; min-width:0; overflow:hidden; white-space:nowrap; }
 .lc { flex:none; overflow:hidden; white-space:nowrap; font-size:var(--cv-fs-xs); color:var(--cv-dim); }
 .lc1 { width:110px; } .lc2 { width:190px; font-family:var(--cv-mono); color:var(--cv-faint); } .lc4 { width:150px; }
-.lc3 { width:110px; } .badge { padding:1px 6px; border-radius:8px; background:#243050; color:var(--cv-acc); }
+.lc3 { width:110px; } .badge { display:inline-block; line-height:16px; padding:0 6px; border-radius:8px; background:#243050; color:var(--cv-acc); }
 .lud { display:block; flex:none; width:6px; height:6px; border-radius:3px; background:var(--cv-acc); }
 .lud.off { background:transparent; }
 .lend { flex:none; width:72px; white-space:pre; text-align:right; font-family:var(--cv-mono); font-size:var(--cv-fs-xs); color:var(--cv-dim); }

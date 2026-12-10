@@ -44,6 +44,9 @@ path = "src/lib.rs"
 name = "anti_aliasing"
 path = "tests/anti_aliasing.rs"
 
+[dependencies.libc]
+version = "0.2"
+
 [dependencies.anyrender]
 version = "0.15.1"
 
