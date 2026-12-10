@@ -2653,6 +2653,7 @@ pub fn page_view(ui: &SetupUi) -> Option<PageView> {
             }
             v.keys = key_docs(&[
                 "profiles.x.label",
+                "profiles.x.claude_config_dir",
                 "profiles.x.default_location",
                 "profiles.x.default_agent",
                 "global.default_profile",
