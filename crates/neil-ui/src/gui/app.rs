@@ -555,6 +555,8 @@ fn forward<M: 'static>(
 /// Everything the board refresh reads (DB, registries), gathered on a blocking thread.
 struct BoardRead {
     views: Vec<SessionView>,
+    /// Unarchived sessions the profile scope hides (already left out of `views`).
+    scope_hidden: usize,
     board: neil_board::Board,
     archived: std::collections::BTreeSet<SessionId>,
     tools: Vec<crate::ToolLine>,
@@ -833,6 +835,7 @@ fn read_board(
         h.orch.set_last_seen(&narrow.seen_flush);
     }
     let v = (h.views)();
+    let scope_hidden = (h.scope_hidden)();
     let archived: std::collections::BTreeSet<SessionId> = v
         .iter()
         .filter(|s| s.archived)
@@ -930,6 +933,7 @@ fn read_board(
             .map(|f| (f.drafts)())
             .unwrap_or_default(),
         views: v,
+        scope_hidden,
     }
 }
 
@@ -1599,6 +1603,7 @@ fn Main() -> Element {
                 if let Some(r) = board_job.take().await {
                     let BoardRead {
                         views: v,
+                        scope_hidden,
                         board: b,
                         archived,
                         tools: tl,
@@ -1619,6 +1624,9 @@ fn Main() -> Element {
                         now: rail_now,
                     } = r;
                     views_at = rail_now;
+                    if ui.peek().scope_hidden != scope_hidden {
+                        ui.write().scope_hidden = scope_hidden;
+                    }
                     // The rail changes with its facts, and its ages once a minute (§5.1).
                     if *ui.peek().rail != rail || ui.peek().rail_now / 60 != rail_now / 60 {
                         let mut w = ui.write();
@@ -4099,6 +4107,9 @@ fn Main() -> Element {
                                         }
                                         super::lens::LensEvent::Word(w) => {
                                             click_ev(crate::stage::Click::FilterWord(w))
+                                        }
+                                        super::lens::LensEvent::Scope => {
+                                            dispatch.call(Action::OpenSetupPage(neil_core::onboard::Page::Config))
                                         }
                                     },
                                 }

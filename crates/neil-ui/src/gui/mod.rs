@@ -338,6 +338,9 @@ pub struct GuiHandle {
     pub rt: tokio::runtime::Handle,
     /// Session views for the current filter (DB read).
     pub views: Arc<ViewsFn>,
+    /// How many unarchived sessions the profile scope (`cloud_scope`/`repos`) hides from
+    /// `views`; read with them on the board thread.
+    pub scope_hidden: Arc<dyn Fn() -> usize + Send + Sync>,
     pub build: Arc<BuildFn>,
     /// Terminal snapshot for a session, scrolled back by this many lines (`None` = no
     /// frame to show).

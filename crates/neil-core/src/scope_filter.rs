@@ -8,6 +8,9 @@
 use crate::config::Config;
 use std::collections::{HashMap, HashSet};
 
+/// The current filter, read per pass (it follows a config applied in place).
+pub type ScopeFn = std::sync::Arc<dyn Fn() -> std::sync::Arc<ScopeFilter> + Send + Sync>;
+
 /// One compiled pattern list (`owner/*`, `owner/name`, `!` excludes), lowercased.
 #[derive(Clone, Debug, Default)]
 struct Compiled {
@@ -82,6 +85,12 @@ impl ScopeFilter {
             })
             .collect();
         ScopeFilter { profiles }
+    }
+
+    /// A provider of the filter that narrows nothing (tests, one-shot tools).
+    pub fn noop_fn() -> ScopeFn {
+        let f = std::sync::Arc::new(ScopeFilter::default());
+        std::sync::Arc::new(move || f.clone())
     }
 
     /// No profile narrows anything: every row is visible.

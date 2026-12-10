@@ -1491,6 +1491,13 @@ impl Orchestrator {
     /// included, gets the title and the state word only: never question, option, command
     /// or last-message text (I10, stage-spec §16, §18).
     async fn notify(&self, row: &SessionRow, what: &str, targets: &[String]) {
+        // A session the current config hides (profile scope) does not notify.
+        if !self
+            .scope()
+            .visible_at(&row.profile, &row.location, row.repo.as_deref())
+        {
+            return;
+        }
         // What the remote human sees is this moment's screen; replies are checked against it.
         let guard = self.issue_guard(&row.id);
         let m = Outbound {

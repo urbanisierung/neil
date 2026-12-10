@@ -427,6 +427,8 @@ pub struct UiState {
     /// Rail head filter and the (local, cloud) counts it is computed from (§3.2).
     pub where_filter: Where,
     pub where_counts: (usize, usize),
+    /// Unarchived sessions the profile scope hides from every list (the Sessions lens says so).
+    pub scope_hidden: usize,
     /// Footer source ages (WP8), from `neil_core::sync_status`, refreshed at 1 Hz.
     pub source_ages: Vec<(String, neil_core::sync_status::Tone)>,
     /// The last good check per source, unix seconds (stage-spec §7.1): the Line makes

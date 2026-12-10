@@ -117,7 +117,11 @@ pub fn load(ctx: &HubCtx) -> Data {
             parent: None,
         })
         .unwrap_or_default();
-    for s in &sessions {
+    let scope = (ctx.scope)();
+    for s in sessions
+        .iter()
+        .filter(|s| scope.visible_at(&s.profile, &s.location, s.repo.as_deref()))
+    {
         for p in ctx.db.prs_for(&s.id).unwrap_or_default() {
             // Open pull requests only.
             if matches!(p.stage.as_str(), "merged" | "closed") {

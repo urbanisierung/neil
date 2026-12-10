@@ -727,6 +727,10 @@ pub fn start_hub(w: &Wire) -> crate::hub::Hub {
         w.orchestrator.cfg(),
         Arc::new(Redactor::default()),
         w.runner.clone(),
+        {
+            let o = w.orchestrator.clone();
+            Arc::new(move || o.scope())
+        },
     )
 }
 

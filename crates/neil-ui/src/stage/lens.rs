@@ -2749,6 +2749,8 @@ pub struct LensHead {
     /// the head (its own strip, not beside the page count), with the time of the last good
     /// poll once: `… still work. Cloud rows as of 21:26.` Empty while the list works.
     pub strip: String,
+    /// "N hidden by profile scope" on the Sessions lens; empty when nothing is hidden.
+    pub scope: String,
 }
 
 /// The filter field of the head (§9.1 "Filter field").
@@ -4778,6 +4780,9 @@ pub fn lens_vm_with(
     let mut head = head(st, lens, &b, now);
     head.stale.splice(0..0, source_notes(st, now));
     head.strip = strip_of(st, lens, super::cloud_pane::offset(ctx));
+    if lens == LensId::Sessions {
+        head.scope = crate::profiles::scope_hidden_line(st.scope_hidden).unwrap_or_default();
+    }
     if !b.rows.is_empty() {
         // The page of the offset, of the pages counted from row 0.
         let page = b.pages.partition_point(|start| *start <= offset).max(1);

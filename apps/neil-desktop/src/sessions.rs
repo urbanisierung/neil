@@ -93,6 +93,22 @@ fn holders(_: &std::path::Path, _: bool, _: bool) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The left-behind sessions the current config lets show (`all`: every one).
+pub(crate) fn entries(w: &wire::Wire, all: bool) -> Result<Vec<ResumeEntry>> {
+    let es = w.orchestrator.resume_entries()?;
+    let scope = w.orchestrator.scope();
+    if all || scope.is_noop() {
+        return Ok(es);
+    }
+    Ok(es
+        .into_iter()
+        .filter(|e| {
+            (w.db.get_session(&e.id))
+                .is_ok_and(|r| scope.visible_at(&r.profile, &r.location, r.repo.as_deref()))
+        })
+        .collect())
+}
+
 pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
     if let SessionsCmd::CloudHook { .. } = cmd {
         return Ok(cloud_hook()); // no data folder needed
@@ -114,8 +130,8 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
         w.orchestrator.recover().await?;
     }
     match cmd {
-        SessionsCmd::List { json } => {
-            let es = w.orchestrator.resume_entries()?;
+        SessionsCmd::List { json, all } => {
+            let es = entries(&w, all)?;
             if json {
                 let v: Vec<_> = es
                     .iter()
@@ -146,9 +162,7 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
                     "Neil is running: resume from its window (palette: Resume session); a session is hosted by one Neil process"
                 ));
             }
-            let es: Vec<_> = w
-                .orchestrator
-                .resume_entries()?
+            let es: Vec<_> = entries(&w, false)?
                 .into_iter()
                 .filter(|e| e.resumable)
                 .collect();

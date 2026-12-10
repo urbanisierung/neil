@@ -440,10 +440,12 @@ async fn view(State(s): State<S>, Path(id): Path<String>) -> impl IntoResponse {
         return (StatusCode::NOT_FOUND, Html(String::new()));
     };
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let scope = w.orchestrator.scope();
     let facts: Vec<_> =
         w.db.list_sessions(Default::default())
             .unwrap_or_default()
             .iter()
+            .filter(|r| scope.visible_at(&r.profile, &r.location, r.repo.as_deref()))
             .map(|r| w.facts(r, now))
             .collect();
     let ids: Vec<String> = w

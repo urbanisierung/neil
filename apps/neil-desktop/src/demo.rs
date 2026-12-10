@@ -2778,6 +2778,7 @@ pub async fn run() -> Result<ExitCode> {
         bus: w.bus.clone(),
         rt: tokio::runtime::Handle::current(),
         views: Arc::new(move || v.views()),
+        scope_hidden: Arc::new(|| 0),
         build: Arc::new(move |s, f| b.board(s, f)),
         term: Arc::new(move |id, back| t.term(id, back)),
         notices: Arc::new(move || n.notices()),

@@ -67,16 +67,29 @@ fn outcome(db: &Db, s: &SessionRow) -> (String, Vec<String>) {
 /// The diary now. Called on a blocking thread.
 pub fn load(ctx: &HubCtx) -> Data {
     let (offset, now) = (local_offset(), now_unix());
-    build(&ctx.db, &ctx.cfg, offset, now)
+    build(&ctx.db, &ctx.cfg, &ctx.scope, offset, now)
 }
 
-pub(crate) fn build(db: &Db, cfg: &neil_core::config::Config, offset: i32, now: i64) -> Data {
-    let sessions = db
+pub(crate) fn build(
+    db: &Db,
+    cfg: &neil_core::config::Config,
+    scope: &neil_core::scope_filter::ScopeFn,
+    offset: i32,
+    now: i64,
+) -> Data {
+    let scope = scope();
+    let mut sessions = db
         .list_sessions(SessionFilter {
             include_archived: true,
             parent: None,
         })
         .unwrap_or_default();
+    let hidden: std::collections::HashSet<String> = sessions
+        .iter()
+        .filter(|s| !scope.visible_at(&s.profile, &s.location, s.repo.as_deref()))
+        .map(|s| s.id.as_str().to_string())
+        .collect();
+    sessions.retain(|s| !hidden.contains(s.id.as_str()));
     inherit(db, &sessions);
     let topics: Vec<Topic> = db
         .list_topics()
@@ -151,6 +164,7 @@ pub(crate) fn build(db: &Db, cfg: &neil_core::config::Config, offset: i32, now: 
         .list_learnings(None)
         .unwrap_or_default()
         .into_iter()
+        .filter(|l| l.session_id.as_ref().is_none_or(|s| !hidden.contains(s)))
         .map(|l| Learning {
             id: l.id,
             session_id: l.session_id,
@@ -448,7 +462,13 @@ mod tests {
             ("rejected", Some(20))
         );
         // The one row feeds the Ledger mode and the Diary inspector alike (one `Data`).
-        let d = build(&db, &neil_core::config::Config::default(), 0, 1_796_300_000);
+        let d = build(
+            &db,
+            &neil_core::config::Config::default(),
+            &neil_core::scope_filter::ScopeFilter::noop_fn(),
+            0,
+            1_796_300_000,
+        );
         assert_eq!(d.learnings.len(), 1);
         let topic = d.learnings[0].topic_id.unwrap();
         assert_eq!(neil_ui::views::diary::learnings_of(&d, topic).len(), 1);
@@ -491,7 +511,13 @@ mod tests {
             updated_at: 1,
         })
         .unwrap();
-        let d = build(&db, &neil_core::config::Config::default(), 0, 1_796_300_000);
+        let d = build(
+            &db,
+            &neil_core::config::Config::default(),
+            &neil_core::scope_filter::ScopeFilter::noop_fn(),
+            0,
+            1_796_300_000,
+        );
         let e = d.entries.iter().find(|e| e.id == "a1").unwrap();
         assert!(e.archived);
         assert_eq!(e.note.as_deref(), Some("check dead-letter queue"));

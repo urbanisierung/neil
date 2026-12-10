@@ -72,6 +72,8 @@ pub struct CloudDiscoverySource<E: Exec> {
     /// and no clean-up for them here, and their busy / idle state is not replaced.
     pub api_served: crate::cloud_api_source::ApiServed,
     pub call_timeout: Duration,
+    /// Rows the config hides are not followed (their repositories are not read).
+    pub scope: neil_core::scope_filter::ScopeFn,
     state: Mutex<St>,
 }
 
@@ -199,6 +201,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             serves: vec![],
             api_served: Arc::default(),
             call_timeout: Duration::from_secs(20),
+            scope: neil_core::scope_filter::ScopeFilter::noop_fn(),
             state: Mutex::default(),
         }
     }
@@ -323,6 +326,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
     /// Repositories of the cloud rows this source follows (Neil-started and adopted).
     fn row_repos(&self, now: i64) -> Vec<String> {
         let rows = self.db.list_sessions(SessionFilter::default());
+        let scope = (self.scope)();
         let mut rows: Vec<_> = rows
             .into_iter()
             .flatten()
@@ -330,6 +334,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                 r.location == "cloud"
                     && r.cloud_session_id.is_some()
                     && self.serves_profile(&r.profile)
+                    && scope.visible_at(&r.profile, &r.location, r.repo.as_deref())
                     && now - r.updated_at < ACCOUNT_REPO_TTL
             })
             .collect();

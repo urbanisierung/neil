@@ -551,6 +551,16 @@ pub fn snapshot(
                 light: None,
             }),
     );
+    if st.scope_hidden > 0 {
+        let a = Action::OpenSetupPage(neil_core::onboard::Page::Config);
+        all.push(PaletteItem {
+            keys: km.and_then(|k| k.key_for(&a)),
+            label: "Show profile scope setting".into(),
+            detail: crate::profiles::scope_hidden_line(st.scope_hidden).unwrap_or_default(),
+            action: a,
+            light: None,
+        });
+    }
     if let Some(info) = &st.setup {
         all.extend(setup_items(info, km));
     }

@@ -1467,7 +1467,14 @@ fn gui_handle(
         orch: w.orchestrator.clone(),
         bus: w.bus.clone(),
         rt: tokio::runtime::Handle::current(),
-        views: Arc::new(move || v.views()),
+        views: Arc::new({
+            let v = v.clone();
+            move || v.views()
+        }),
+        scope_hidden: Arc::new({
+            let s = w.clone();
+            move || s.scope_hidden()
+        }),
         build: Arc::new(move |s, f| b.board(s, f)),
         term: Arc::new(move |id, back| t.term(id, back)),
         // The last thing the window reads for a frame: the first call opens the gate for
