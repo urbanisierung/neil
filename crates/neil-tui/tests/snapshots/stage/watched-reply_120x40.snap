@@ -38,7 +38,7 @@
 │                        ││└──────────────────────────────────────────────────────────────────────────────────────────┘│
 │                        ││ Alt+Enter send · Enter new line · Esc cancel                                               │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ Enter save  Esc back                                                                                       Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..ffffffffffffffffffffffffff..kkfffffffffffffff..llggggggg..gggg..ggggg..gggggggg.........................
 ddddddddddddddddddddddddddehhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -79,7 +79,7 @@ d........................ded....................................................
 d........................dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddde
 d........................degggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggge
 ddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................................
+.hhhhhfffff..hhhfffff.......................................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................

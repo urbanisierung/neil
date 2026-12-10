@@ -22,7 +22,7 @@
 │                                                                              │
 │ / filter · . all actions · , menu · Esc back                                 │
 └──────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ j k move  Enter open  / filter  r refresh / check now    , menu    Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..ffffffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg........
 dhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -47,7 +47,7 @@ dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+.hhhfffff..hhhhhfffff..hfffffff..hffffffffffffffffffff....hfffff....ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................

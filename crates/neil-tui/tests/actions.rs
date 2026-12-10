@@ -37,11 +37,14 @@ fn snap(name: &str, text: &str) {
 }
 
 fn state(t: &TestLoop<App>) -> (neil_ui::stage::StageVm, usize) {
-    (t.core.app.ui.stage_vm.clone(), t.core.app.sent.len())
+    (
+        t.core.app.host.st.stage_vm.clone(),
+        t.core.app.host.unrun.len(),
+    )
 }
 
 fn sends(t: &TestLoop<App>) -> usize {
-    (t.core.app.sent.iter())
+    (t.core.app.host.unrun.iter())
         .filter(|c| {
             matches!(
                 c,
@@ -240,11 +243,11 @@ fn send_chips_are_not_clickable() {
 fn dot_opens_the_list_from_the_reducer() {
     let mut t = start(120, 40);
     t.press(".");
-    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::DotList));
+    assert_eq!(t.core.app.host.st.stage_vm.layer, Some(Layer::DotList));
     let screen = t.render();
     assert!(screen.contains("Actions"), "{screen}");
     let rows = neil_tui::views::stage::drive::with_ctx(&t.core.app.src, t.core.app.now_ms(), |c| {
-        neil_ui::stage::dot_rows(&t.core.app.ui, c)
+        neil_ui::stage::dot_rows(&t.core.app.host.st, c)
     });
     assert!(rows.len() > 5);
     for r in &rows {
@@ -252,15 +255,15 @@ fn dot_opens_the_list_from_the_reducer() {
     }
     snap("dot_list_120", &list_text(&t));
     // Up / Down choose, Esc closes.
-    assert_eq!(t.core.app.ui.stage_vm.dot_row, None);
+    assert_eq!(t.core.app.host.st.stage_vm.dot_row, None);
     t.press("down");
-    assert_eq!(t.core.app.ui.stage_vm.dot_row, Some(0));
+    assert_eq!(t.core.app.host.st.stage_vm.dot_row, Some(0));
     t.press("down");
-    assert_eq!(t.core.app.ui.stage_vm.dot_row, Some(1));
+    assert_eq!(t.core.app.host.st.stage_vm.dot_row, Some(1));
     t.press("up");
-    assert_eq!(t.core.app.ui.stage_vm.dot_row, Some(0));
+    assert_eq!(t.core.app.host.st.stage_vm.dot_row, Some(0));
     t.press("esc");
-    assert_eq!(t.core.app.ui.stage_vm.layer, None);
+    assert_eq!(t.core.app.host.st.stage_vm.layer, None);
     assert!(!t.render().contains("Actions"));
 }
 
@@ -280,18 +283,18 @@ fn enter_on_a_chosen_row_presses_its_key_and_a_click_chooses() {
     let mut t = start(120, 40);
     t.press(".");
     let rows = neil_tui::views::stage::drive::with_ctx(&t.core.app.src, t.core.app.now_ms(), |c| {
-        neil_ui::stage::dot_rows(&t.core.app.ui, c)
+        neil_ui::stage::dot_rows(&t.core.app.host.st, c)
     });
     // Click the second row: it is chosen, the list stays open, nothing is sent.
     let label = rows[1].action.label;
     let (x, y) = find(&t, label).expect("row on screen");
     t.click(x, y);
-    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::DotList));
-    assert_eq!(t.core.app.ui.stage_vm.dot_row, Some(1));
+    assert_eq!(t.core.app.host.st.stage_vm.layer, Some(Layer::DotList));
+    assert_eq!(t.core.app.host.st.stage_vm.dot_row, Some(1));
     assert_eq!(sends(&t), 0);
     // Enter acts: the list closes and the row's key was pressed.
     t.press("enter");
-    assert_eq!(t.core.app.ui.stage_vm.layer, None);
+    assert_eq!(t.core.app.host.st.stage_vm.layer, None);
     assert_eq!(sends(&t), 0);
 }
 
@@ -300,16 +303,16 @@ fn right_click_on_the_stage_opens_the_same_list() {
     let mut t = start(120, 40);
     let (x, y) = (50, 12);
     t.right_click(x, y);
-    assert_eq!(t.core.app.ui.stage_vm.layer, Some(Layer::DotList));
+    assert_eq!(t.core.app.host.st.stage_vm.layer, Some(Layer::DotList));
     let a = list_text(&t);
     t.press("esc");
-    assert_eq!(t.core.app.ui.stage_vm.layer, None);
+    assert_eq!(t.core.app.host.st.stage_vm.layer, None);
     t.press(".");
     assert_eq!(a, list_text(&t));
     // Right click on the Line or the left column is not the stage's.
     t.press("esc");
     t.right_click(2, 0);
-    assert_eq!(t.core.app.ui.stage_vm.layer, None);
+    assert_eq!(t.core.app.host.st.stage_vm.layer, None);
     // Nothing is sent by it, and a right click with a field open does not type.
     t.press("i");
     let before = state(&t);

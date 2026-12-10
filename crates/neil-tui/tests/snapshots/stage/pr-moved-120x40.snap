@@ -38,7 +38,7 @@
 │                        ││ Not approved: the head moved. Nothing was sent.                                            │
 │                        ││ Shift+A approve… · f start a session on it… · d diff · o open · Down next · Shift+Down sno…│
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ Shift+A approve…  f start a session on it…  d diff  o open  Down next    . all actions (+3)  , menu        Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..ffffff..fffffffff..kkgggggg..llggggggg..ffff..ggggg..gggggggg..gggg..gggfffffffffffffff..gg....................
 ddddddddddddddddddddddddddehhhhhhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -79,7 +79,7 @@ d........................de.....................................................
 d........................de............................................................................................e
 d........................degggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggge
 ddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................................
+.hhhhhhhfffffffff..hfffffffffffffffffffffff..hfffff..hfffff..hhhhfffff....hfffffffffffffffff..hfffff........ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................

@@ -58,7 +58,7 @@
 │                            ││                                                                                                                                                                        │
 │                            ││ [Alt+Enter] open on claude.ai  [r] check now  [Down] next  [Shift+Down] snooze  [Shift+Up] pin  [Shift+Right] mute  [a] archive…  [e] note  [w] why  [.] all actions  …│
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ Alt+Enter open on claude.ai  r check now  Down next  Shift+Down snooze  Shift+Up pin  Shift+Right mute  a archive…  e note  w why    . all actions  , menu                                 Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..ffffffffffffffffffffffffff..kkfffffffffffffff..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg..gggg..ggggffffffffffffffffffffffffffffffffffffffffffff..............
 ddddddddddddddddddddddddddddddehhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -119,7 +119,7 @@ d............................de.................................................
 d............................de........................................................................................................................................................................e
 d............................degggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggge
 ddddddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................................................................................................................
+.hhhhhhhhhffffffffffffffffff..hffffffffff..hhhhfffff..hhhhhhhhhhfffffff..hhhhhhhhffff..hhhhhhhhhhhfffff..hfffffffff..hfffff..hffff....hffffffffffff..hfffff.................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................

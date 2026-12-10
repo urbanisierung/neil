@@ -80,8 +80,8 @@ fn base_label(l: &str) -> &str {
 
 /// The reducer's chips for what has the keyboard now (the row the GUI draws).
 fn chips_of(app: &App) -> (Vec<Chip>, usize, Option<&'static str>) {
-    drive::with_ctx(&app.src, app.now_ms(), |ctx| {
-        let ui = &app.ui;
+    drive::with_ctx(&drive::src_of(app), app.now_ms(), |ctx| {
+        let ui = &app.host.st;
         match stage::pane::screen_with(ui, ctx, &PaneSrc::default(), ui.win_w, ui.stage_clock) {
             Some(StageScreen::Pane(v)) => (v.actions.chips, v.actions.dropped, v.actions.quiet),
             Some(StageScreen::Lens(_)) => {
@@ -272,7 +272,7 @@ fn press(app: &App, chord: KeyChord) -> Msg {
 pub fn right_click(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
     let t = ev.target.as_ref()?;
     let area = t.id.split('.').next().unwrap_or(&t.id);
-    if !matches!(area, "stage" | "pane" | "actions") || app.ui.stage_vm.layer.is_some() {
+    if !matches!(area, "stage" | "pane" | "actions") || app.host.st.stage_vm.layer.is_some() {
         return None;
     }
     let dot: KeyChord = ".".parse().ok()?;
@@ -293,8 +293,8 @@ struct Line {
 
 /// The rows (reducer order) and the dim last line.
 fn rows(app: &App) -> (Vec<Line>, Option<String>) {
-    drive::with_ctx(&app.src, app.now_ms(), |ctx| {
-        let rows = stage::dot_rows(&app.ui, ctx)
+    drive::with_ctx(&drive::src_of(app), app.now_ms(), |ctx| {
+        let rows = stage::dot_rows(&app.host.st, ctx)
             .into_iter()
             .map(|r| Line {
                 // No hint for a key a legacy terminal cannot send; the row still clicks.
@@ -306,7 +306,7 @@ fn rows(app: &App) -> (Vec<Line>, Option<String>) {
                 label: r.action.label,
             })
             .collect();
-        (rows, stage::dot::note(&app.ui, ctx))
+        (rows, stage::dot::note(&app.host.st, ctx))
     })
 }
 
@@ -321,7 +321,7 @@ pub fn dot_list(app: &App) -> Node<Msg> {
     let body = Body {
         rows,
         note: note_lines,
-        chosen: app.ui.stage_vm.dot_row,
+        chosen: app.host.st.stage_vm.dot_row,
     };
     Node::leaf(&format!("w-{LIST_W} h-{h}"), body).overlay(Placement::Center)
 }
@@ -404,7 +404,7 @@ pub fn dot_mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
     let MouseAct::Click { .. } = ev.act else {
         return None;
     };
-    if t.id.as_ref() != DOT_ROW || app.ui.stage_vm.layer != Some(Layer::DotList) {
+    if t.id.as_ref() != DOT_ROW || app.host.st.stage_vm.layer != Some(Layer::DotList) {
         return None;
     }
     let i = t.item?;
