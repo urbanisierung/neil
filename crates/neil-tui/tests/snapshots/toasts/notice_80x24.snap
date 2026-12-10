@@ -1,0 +1,75 @@
+# 80x24
+Neil  │ 30 sessions · 8 need you
+┌ Sessions ────────────────────────────────────────────────────────────────────┐
+│ ▶ running   demo session 00000: refactor module 0    acme/demo-0             │
+│ ● waiting   demo session 00001: refactor module 1    acme/demo-1             │
+│ ○ done      demo session 00002: refactor module 2    acme/demo-2             │
+│ ◌ starting  demo session 00003: refactor module 3    acme/demo-3             │
+│ ▶ running   demo session 00004: refactor module 4    acme/demo-4             │
+│ ● waiting   demo session 00005: refactor module 5    acme/demo-0             │
+│ ○ done      demo session 00006: refactor module 6    acme/demo-1             │
+│ ◌ starting  demo session 00007: refactor module 7    acme/demo-2             │
+│ ▶ running   demo session 00008: refactor module 8    acme/demo-3             │
+│ ● waiting   demo session 00009: refactor module 9    acme/demo-4             │
+│ ○ done      demo session 00010: refactor module 10   acme/demo-0             │
+│ ◌ starting  demo session 00011: refactor module 11   acme/demo-1             │
+│ ▶ running   demo session 00012: refactor module 12   acme/demo-2             │
+│ ● waiting   demo session 00013: refactor module 13   acme/demo-3             │
+│ ○ done      demo session 00014: refactor module 14   acme/demo-4             │
+│ ◌ starting  demo session 00015: refactor module 15   acme/demo-0             │
+│ ▶ running   demo session 00016: refactor module 16   acme/demo-1             │
+│ ● waiting   demo session 00017: refactor module 17   acme/demo-2             │
+│ ○ done      demo session 00018: refactor module 18   acme/demo-3             │
+│ ◌ starting  demo session 00019: ref╭─────────────────────────────────────────╮
+└────────────────────────────────────│ i asks to run a tool (session 0190aaaa) │
+ j/k move · Tab focus · Ctrl+K menu ·╰─────────────────────────────────────────╯
+-- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
+hhhhhh..........................................................................
+dhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+d..............................................................................d
+d.l.lllllll............................................ggggggggggg.............d
+d.g.gggg...............................................ggggggggggg.............d
+d.m.mmmmmmmm...........................................ggggggggggg.............d
+d.j.jjjjjjj............................................ggggggggggg.............d
+d.l.lllllll............................................ggggggggggg.............d
+d.g.gggg...............................................ggggggggggg.............d
+d.m.mmmmmmmm...........................................ggggggggggg.............d
+d.j.jjjjjjj............................................ggggggggggg.............d
+d.l.lllllll............................................ggggggggggg.............d
+d.g.gggg...............................................ggggggggggg.............d
+d.m.mmmmmmmm...........................................ggggggggggg.............d
+d.j.jjjjjjj............................................ggggggggggg.............d
+d.l.lllllll............................................ggggggggggg.............d
+d.g.gggg...............................................ggggggggggg.............d
+d.m.mmmmmmmm...........................................ggggggggggg.............d
+d.j.jjjjjjj............................................ggggggggggg.............d
+d.l.lllllll............................................ggggggggggg.............d
+d.g.gggg...............................................ggggggggggg.............d
+d.m.mmmmmmmm.........................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+dddddddddddddddddddddddddddddddddddddmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+gggggggggggggggggggggggggggggggggggggmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+-- bg
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+................................................................................
+.oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo.
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+................................................................................
+.....................................ccccccccccccccccccccccccccccccccccccccccccc
+.....................................ccccccccccccccccccccccccccccccccccccccccccc
+.....................................ccccccccccccccccccccccccccccccccccccccccccc

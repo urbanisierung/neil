@@ -109,11 +109,65 @@ impl Fleet {
 pub struct Jobs {
     h: Arc<AppHandle>,
     wake: Waker<Msg>,
+    /// The notices the loop has seen (a read is sent only when they changed).
+    notices: Arc<std::sync::Mutex<Vec<neil_ui::Notice>>>,
 }
 
 impl Jobs {
     pub fn new(h: Arc<AppHandle>, wake: Waker<Msg>) -> Self {
-        Self { h, wake }
+        Self {
+            h,
+            wake,
+            notices: Default::default(),
+        }
+    }
+
+    /// The handle, for hooks a job calls (`h.integrations`, `h.hub`...).
+    pub fn handle(&self) -> &Arc<AppHandle> {
+        &self.h
+    }
+
+    /// Runs `f` on a blocking thread; it sends any number of messages to the loop.
+    pub fn run(&self, f: impl FnOnce(&dyn Fn(Msg)) + Send + 'static) {
+        let w = self.wake.clone();
+        self.h.rt.spawn_blocking(move || {
+            f(&|m| {
+                w.send(m);
+            })
+        });
+    }
+
+    /// Sends `f()` to the loop after `d` (a timer; the loop itself never polls).
+    pub fn after(&self, d: std::time::Duration, f: impl FnOnce() -> Msg + Send + 'static) {
+        let w = self.wake.clone();
+        self.h.rt.spawn(async move {
+            tokio::time::sleep(d).await;
+            w.send(f());
+        });
+    }
+
+    /// Reads the notices off the loop; the loop hears of it only when they changed.
+    pub fn read_notices(&self) {
+        let (h, w, seen) = (self.h.clone(), self.wake.clone(), self.notices.clone());
+        self.h.rt.spawn_blocking(move || {
+            let v = (h.notices)();
+            let mut last = seen.lock().unwrap_or_else(|e| e.into_inner());
+            if *last != v {
+                last.clone_from(&v);
+                w.send(Msg::Rt(RtMsg::Row(views::action_row::Msg::Notices(v))));
+            }
+        });
+    }
+
+    /// Notices once a second (and on every bus burst, see [`Jobs::watch`]).
+    pub fn watch_notices(&self) {
+        let j = self.clone();
+        self.h.rt.spawn(async move {
+            loop {
+                j.read_notices();
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        });
     }
 
     /// Reads the board on a blocking thread and sends it to the loop.
@@ -139,6 +193,7 @@ impl Jobs {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 while rx.try_recv().is_ok() {}
                 j.read_board();
+                j.read_notices();
             }
         });
     }
@@ -168,6 +223,8 @@ pub struct App {
     pub settings: views::lens::settings::State,
     /// The dialogs (4.6, 4.7).
     pub dialogs: views::dialogs::State,
+    /// Toasts and the perf overlay (4.8).
+    pub row: views::action_row::State,
     sized: bool,
 }
 
@@ -176,6 +233,7 @@ impl App {
     pub fn live(jobs: Jobs) -> Self {
         jobs.read_board();
         jobs.watch();
+        jobs.watch_notices();
         let mut a = Self::with_fleet(Fleet::default());
         a.loaded = false;
         a.jobs = Some(jobs);
@@ -200,8 +258,21 @@ impl App {
             jobs: None,
             settings: Default::default(),
             dialogs: Default::default(),
+            row: Default::default(),
             sized: false,
         }
+    }
+
+    /// Runs `f` off the loop (live), or inline (no handle: tests); returns the messages the
+    /// inline run produced, for the caller to apply. Live, the messages arrive on their own.
+    pub fn spawn(&self, f: impl FnOnce(&dyn Fn(Msg)) + Send + 'static) -> Vec<Msg> {
+        if let Some(j) = &self.jobs {
+            j.run(f);
+            return Vec::new();
+        }
+        let out = std::cell::RefCell::new(Vec::new());
+        f(&|m| out.borrow_mut().push(m));
+        out.into_inner()
     }
 
     pub(crate) fn rt(&mut self, m: RtMsg, fx: &mut Fx) {
@@ -212,8 +283,10 @@ impl App {
                 self.loaded = true;
                 self.selected = self.selected.min(self.fleet.rows.len().saturating_sub(1));
             }
+            RtMsg::Row(m) => views::action_row::update(self, m, fx),
             RtMsg::CloseLayer => {
-                if self.layers.pop().is_none() {
+                if std::mem::take(&mut self.row.perf) {
+                } else if self.layers.pop().is_none() {
                     self.left_open = false;
                     self.facts_open = false;
                 }
@@ -244,11 +317,12 @@ impl Program for App {
     type Msg = Msg;
 
     fn update(&mut self, msg: Msg, fx: &mut Fx) {
+        views::action_row::count_msg();
         views::update(self, msg, fx);
     }
 
     fn view(&self) -> Node<Msg> {
-        views::view(self)
+        views::action_row::timed_view(|| views::view(self))
     }
 
     /// Shell keys of phase 0 (the registry wiring and E4 defaults land in 1.6/1.7).
@@ -257,7 +331,15 @@ impl Program for App {
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         let rt = |m| Some(Msg::Rt(m));
         match k.code {
-            KeyCode::Char('q') if ctrl => rt(RtMsg::Quit),
+            KeyCode::Char('q') if ctrl => return rt(RtMsg::Quit),
+            KeyCode::F(12) => return rt(RtMsg::Row(views::action_row::Msg::Perf)),
+            _ => {}
+        }
+        // An open dialog owns the keyboard (modal); Esc is its own business too.
+        if self.dialogs.open.is_some() {
+            return views::dialogs::key(self, k);
+        }
+        match k.code {
             KeyCode::Esc if plain(k) => rt(RtMsg::CloseLayer),
             KeyCode::Char('q') if plain(k) && self.layers.is_empty() => rt(RtMsg::Quit),
             KeyCode::Char('k') if ctrl => rt(RtMsg::OpenLayer(Layer::Menu)),
@@ -265,7 +347,7 @@ impl Program for App {
             KeyCode::Char('?') if !ctrl && !alt => rt(RtMsg::OpenLayer(Layer::Help)),
             KeyCode::Char('b') if alt => Some(Msg::Stage(views::stage::Msg::ToggleFacts)),
             KeyCode::Char('0') if plain(k) => Some(Msg::Stage(views::stage::Msg::ToggleLeft)),
-            _ => None,
+            _ => views::dialogs::open_key(self, k),
         }
     }
 
@@ -289,6 +371,10 @@ impl Program for App {
             )),
             _ => None,
         }
+    }
+
+    fn paste(&self, text: String) -> Option<Msg> {
+        views::dialogs::paste(self, text)
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Option<Msg> {
@@ -318,6 +404,12 @@ pub fn launch(
         let theme = Theme::default().quantize(ColorDepth::from_env());
         let mut core = loop_::Core::new(App::live(Jobs::new(h, waker.clone())), theme);
         core.kitty = modes.kitty;
+        let w = waker.clone();
+        suspend::install(modes, gate.clone(), move || {
+            if let Ok((c, r)) = ratatui::crossterm::terminal::size() {
+                w.input(Input::Resize(c, r));
+            }
+        });
         // `NEIL_TUI_STATS=<file>`: the probe's in-process key -> flushed-bytes times.
         let stats_file = std::env::var_os("NEIL_TUI_STATS");
         if stats_file.is_some() {
@@ -354,6 +446,7 @@ pub fn launch(
     };
     let r = run();
     gate.stop();
+    suspend::forget();
     suspend::leave(&mut out, modes);
     std::panic::set_hook(prev);
     r
