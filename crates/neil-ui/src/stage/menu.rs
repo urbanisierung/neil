@@ -699,7 +699,12 @@ fn session_cmd(st: &mut UiState, a: &StageAction, ctx: &ReduceCtx) -> Option<Vec
     let name = a.name;
     if !matches!(
         name,
-        "memory" | "slack_thread" | "attach_files" | "attach_clipboard"
+        "memory"
+            | "slack_thread"
+            | "attach_files"
+            | "attach_clipboard"
+            | "add_checkout"
+            | "cancel_clone"
     ) {
         return None;
     }
@@ -715,6 +720,18 @@ fn session_cmd(st: &mut UiState, a: &StageAction, ctx: &ReduceCtx) -> Option<Vec
         ("memory", Some(id)) => vec![Cmd::OpenMemory(id)],
         ("attach_files", Some(id)) => vec![Cmd::Attach(id, false)],
         ("attach_clipboard", Some(id)) => vec![Cmd::Attach(id, true)],
+        ("add_checkout", Some(id)) => {
+            match (ctx.view)(&id).and_then(|v| v.facts.repo.filter(|r| !r.is_empty())) {
+                Some(repo) => vec![Cmd::OpenSetupRepo(repo)],
+                None => {
+                    st.toast = Some(crate::Toast::warn(
+                        "Neil knows no repository of this session",
+                    ));
+                    vec![]
+                }
+            }
+        }
+        ("cancel_clone", Some(id)) => vec![Cmd::CancelClone(id)],
         _ => {
             st.toast = Some(crate::Toast::warn(
                 "Open a session first: this acts on the session in focus",

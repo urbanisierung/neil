@@ -42,6 +42,8 @@ fn sv(i: &str, parent: Option<&str>, repo: &str, light: Light) -> SessionView {
         last_change: 0,
         last_seen: None,
         work_dir: None,
+        checkout: None,
+        clone_plan: None,
     }
 }
 fn run(c: &Config, rank: &LightRank, s: &[SessionView], now: i64, f: BoardFilter) -> Board {

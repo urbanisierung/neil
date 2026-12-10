@@ -12,6 +12,15 @@ use neil_orchestrator::{OverlayEdit, SpawnRequest};
 use neil_runner::{Answer, MenuDigit, PtyGuard};
 use std::collections::BTreeSet;
 
+/// What follows a [`Cmd::CloneCheckout`] once the clone is there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CloneThen {
+    /// `Cmd::FollowCloud` (teleport, from a PR).
+    Follow(neil_orchestrator::CloudFollow),
+    /// `Cmd::Alongside` on this cloud branch.
+    Alongside(String),
+}
+
 #[derive(Debug)]
 pub enum Cmd {
     /// GitHub's own pull request form for a branch (brief "create PR…"): nothing is written.
@@ -23,6 +32,17 @@ pub enum Cmd {
     /// A new local claude next to a cloud session, in its own worktree on a new local branch
     /// cut from the given cloud branch (nothing pushed, the cloud session untouched).
     Alongside(SessionId, String),
+    /// Clone the repository of a cloud session that has no checkout here (`git clone`
+    /// into the profile's work folder, off the UI thread, cancellable), then do `then` in
+    /// it. A failed or cancelled clone leaves no folder behind.
+    CloneCheckout {
+        id: SessionId,
+        then: CloneThen,
+    },
+    /// Stop the clone running for this session.
+    CancelClone(SessionId),
+    /// Open Settings → Repositories with this repository's slug in the filter.
+    OpenSetupRepo(String),
     /// The local terminal of the cloud hand-off (the GUI hosts it).
     Local(crate::view::LocalCmd),
     Answer {

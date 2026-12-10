@@ -98,6 +98,12 @@ pub const HOWTO: &[HowTo] = &[
     ),
     r(
         LOCAL,
+        "add a cloud session's checkout, or clone it",
+        WATCHED,
+        &act::ADD_CHECKOUT,
+    ),
+    r(
+        LOCAL,
         "start a session on a pull request",
         PRS,
         &act::START_SESSION_ON,

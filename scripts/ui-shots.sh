@@ -20,7 +20,7 @@
 #   ONLY=prs scripts/ui-shots.sh      # the pull-request lens, Alt+R (122-123)
 #   ONLY=watch scripts/ui-shots.sh    # PR watch: watched rows (280), approve-all confirm (281), a PR with two reasons (282)
 #   ONLY=stage-layers scripts/ui-shots.sh # help, profile list, new session dialog (383-385); ONLY=stage takes them too
-#   ONLY=ent-a|ent-b|ent-c|ent-d scripts/ui-shots.sh # the enterprise tracks A-D (386-395); ONLY=ent runs all four
+#   ONLY=ent-a|ent-b|ent-c|ent-d scripts/ui-shots.sh # the enterprise tracks A-D (386-398); ONLY=ent runs all four
 #   ONLY=feed scripts/ui-shots.sh     # the Feed lens, Alt+F (124-125)
 #   ONLY=artifacts scripts/ui-shots.sh # the Artifacts lens (menu: artifacts), quick look (271-272)
 #   ONLY=cloudguide scripts/ui-shots.sh # the "Try cloud discovery" guide: top, a failing step, the hook step (144-146)
@@ -100,6 +100,7 @@ declare -A MASKS=() BUDGETS=()
 BUDGETS[79-setup-repair-next]=30000
 BUDGETS[271-artifacts-open]=30000; BUDGETS[272-artifacts-quicklook]=30000
 BUDGETS[124-feed]=30000; BUDGETS[125-feed-read]=30000
+MASKS[398-ent-clone-confirm]="0,-90,-60,-30"   # the demo's random work folder in the confirm text
 MASKS[37-notices]="200,90,1180,400"       # the rows' and the detail's "Ns ago"
 mask() { # in out shot
   local w h; read -r w h < <(identify -format '%w %h\n' "$1")
@@ -352,6 +353,17 @@ key Escape; sleep 0.6
 key alt+s; sleep 0.8
 key slash; typ "rotate"; key Down; sleep 1.0
 shot 396-ent-alongside           # Sessions lens: the cloud row says "linked to 2 local sessions" (demo data)
+key Escape; sleep 0.6
+stop
+# 398: a cloud session found on claude.ai whose repository has no checkout here (NEIL_DEMO_CLONE=1):
+# the alongside key opens the clone confirm; it names `git clone <url> <work folder>/<name>` and
+# nothing runs until Ctrl+Enter. The target is the demo's temp work folder (masked in CHECK mode).
+NEIL_DEMO_CLONE=1 launch demo; fit "$W" "$H"; sleep 2.0
+park
+key alt+s; sleep 1.5
+key slash; typ "gateway"; key Down Down; sleep 1.0   # the filter also hits a needs-you row: the second row is the cloud session
+key comma; sleep 0.6; typ "alongside"; key Down Return; sleep 1.0
+shot 398-ent-clone-confirm       # the clone confirm: URL and target named, plus the Settings → Repositories way
 key Escape; sleep 0.6
 stop
 # 397: setup, "Add a profile": the Claude login folder box (default ~/.claude-<name>)

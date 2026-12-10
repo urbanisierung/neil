@@ -291,6 +291,25 @@ pub enum PrevEvent {
     Text,
 }
 
+/// The act a [`Confirm::CloneFirst`] goes on with once the clone is done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloneFlow {
+    Teleport,
+    FromPr,
+    Alongside,
+}
+
+impl CloneFlow {
+    /// The confirm of the act itself.
+    pub fn confirm(self) -> Confirm {
+        match self {
+            Self::Teleport => Confirm::Teleport,
+            Self::FromPr => Confirm::FromPr,
+            Self::Alongside => Confirm::Alongside,
+        }
+    }
+}
+
 /// An open confirm (T2): it accepts `Ctrl+Enter` only and closes on every other key. It
 /// is about the object of its pane; [`confirm_text`] names it. What `Ctrl+Enter` does
 /// (task 6.2; `EndShell` 6.8):
@@ -318,6 +337,11 @@ pub enum Confirm {
     /// `work on this PR here…` (by name), as `Teleport` with its first PR:
     /// `Cmd::FollowCloud(_, FromPr(n))`.
     FromPr,
+    /// The key of one of the three above, when the session's repository has no checkout on
+    /// this machine and a clone is possible: names `git clone <url> <target>`; `Ctrl+Enter`
+    /// clones (off the UI thread, cancellable), then goes on with the act. Never for a
+    /// repository the config hides.
+    CloneFirst(CloneFlow),
     /// `Alt+X` on shell tab `n` while a job runs in it (§10): `LocalCmd::Close`.
     EndShell(u8),
     /// `a` in a lens (§9.3, §9.4): archive these rows, the row or the marked rows

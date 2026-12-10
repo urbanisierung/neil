@@ -29,6 +29,13 @@ pub struct SessionView {
     /// Working directory of a local session. Local-only information: never put it on a
     /// board, a bridge or any remote surface.
     pub work_dir: Option<String>,
+    /// The checkout of a cloud session Neil did not spawn (no `work_dir`): a `[[repos]]`
+    /// path, a clone under the profile's work folders whose `origin` is its repository, or
+    /// one Neil cloned. Resolved off the UI thread and cached; `None` while unknown, and
+    /// always for a repository the config hides. Local-only, like `work_dir`.
+    pub checkout: Option<String>,
+    /// What a clone of the repository would do, offered when there is no checkout.
+    pub clone_plan: Option<neil_core::checkout::ClonePlan>,
     /// Coding agent the session runs (claude or opencode); fixed at spawn.
     pub agent: Agent,
     /// Adopted by cloud discovery: Neil did not start it.
@@ -43,6 +50,14 @@ pub struct SessionView {
     pub last_change: i64,
     /// Unix time the user last looked at it (round 3, D18); `None` = never.
     pub last_seen: Option<i64>,
+}
+
+impl SessionView {
+    /// The folder claude works in for this session on this machine: its own working
+    /// directory, else the resolved checkout of its repository.
+    pub fn checkout_dir(&self) -> Option<&str> {
+        self.work_dir.as_deref().or(self.checkout.as_deref())
+    }
 }
 
 /// A subagent a cloud session reported through its status ref.

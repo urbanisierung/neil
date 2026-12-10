@@ -186,7 +186,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.summarise` | Write a short diary summary of this login's finished sessions (costs money). | `false` |
 | `profiles.<p>.narro_hosts` | Sites this login's browser checks may open. | integration list |
 | `repos.slug` | A repository offered in the new-session picker (`owner/name`). | none |
-| `repos.path` | Where this repository is checked out here; its sessions start there. | none |
+| `repos.path` | Checkout of this repository; optional: found under work_dirs by its origin, else cloned. | none |
 | `repos.environment` | Environment sessions for this repository use. | `default` |
 | `repos.match` | Folder patterns that count as this repository. | none |
 | `repos.prompt` | Extra instructions added for sessions in this repository. | empty |
@@ -353,6 +353,7 @@ every_secs = 120
 
 [[repos]]
 slug = "acme/api"
+# path = "~/src/api"   # optional: found under work_dirs by its origin remote when unset
 policy = "keelstack"
 [repos.review_flow]
 approve = true

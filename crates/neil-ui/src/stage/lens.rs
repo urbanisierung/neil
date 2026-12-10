@@ -4472,7 +4472,7 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
         }),
         // A key of the selected session (work on it here…, alongside…): its words, as on
         // a pane; the keys are those of the archive confirm.
-        Some(Confirm::Teleport | Confirm::FromPr | Confirm::Alongside) => {
+        Some(Confirm::Teleport | Confirm::FromPr | Confirm::Alongside | Confirm::CloneFirst(_)) => {
             super::commit::confirm_text(st, ctx).map(|text| LensConfirm {
                 text,
                 rows: vec![],

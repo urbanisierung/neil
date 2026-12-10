@@ -291,7 +291,16 @@ it there; uncommitted changes get a worktree under Neil's data dir, nothing is s
 branch and checkout, also while it runs: fetches the branch, makes a worktree under Neil's data
 dir on a new local branch `neil/<id>-<n>` and starts a fresh claude there; the cloud session is
 untouched, nothing is pushed, stashed or reset; several are allowed, the cloud row then says
-"linked to N local sessions" and `Shift+O` opens the next), `scheduled`, `send F1 to the terminal`, `profile…`, `notices`, `artifacts`, `allow rules`, `what can I do`, `only what I can
+"linked to N local sessions" and `Shift+O` opens the next). A cloud session found on claude.ai
+has no folder of its own: the checkout is `[[repos]] path`, else a git checkout one level under the
+profile's work_dirs whose `origin` is the repository (scanned once per config load, off the UI
+thread; repositories outside the profile's scope are never looked for). With none, the key says
+`No checkout of owner/name known: add it under Settings → Repositories (slug + path)` and, when
+a work folder exists, opens a confirm naming `git clone <url> <work_dirs[0]>/<name>` (ssh URL if
+your checkouts use ssh; `<name>-<owner>` if the name is taken); `Ctrl+Enter` clones off the UI
+thread with progress in the toast (`cancel the clone` stops it and removes the partial folder),
+then goes on. Neil reads no token: plain `git` with your credential helper. `add its checkout in
+Settings…` opens Settings → Repositories on the slug. `scheduled`, `send F1 to the terminal`, `profile…`, `notices`, `artifacts`, `allow rules`, `what can I do`, `only what I can
 answer here`, `setup`, `integrations`, `charts`, `try cloud discovery`, `open the config
 file`, `check the config`, `show Neil's paths`.
 

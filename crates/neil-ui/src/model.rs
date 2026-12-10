@@ -921,6 +921,8 @@ fn same_but_age(x: &SessionView, y: &SessionView) -> bool {
         cloud_session_id,
         location,
         work_dir,
+        checkout,
+        clone_plan,
         agent,
         discovered,
         branch,
@@ -949,6 +951,8 @@ fn same_but_age(x: &SessionView, y: &SessionView) -> bool {
         && *cloud_session_id == y.cloud_session_id
         && *location == y.location
         && *work_dir == y.work_dir
+        && *checkout == y.checkout
+        && *clone_plan == y.clone_plan
         && *agent == y.agent
         && *discovered == y.discovered
         && *branch == y.branch

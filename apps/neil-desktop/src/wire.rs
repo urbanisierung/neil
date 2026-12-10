@@ -978,8 +978,34 @@ impl Wire {
         cache.map.retain(|id, _| archived_now.contains(id));
         drop(cache);
         // After the archived cache, which does not key on it.
+        // Cloud sessions found on claude.ai have no working directory: read their
+        // repository's checkout from the resolver's cache (never scanning here: the scan
+        // runs on its own thread, once per config load). One read per repository.
+        let mut by_repo: std::collections::HashMap<
+            (String, String),
+            (Option<String>, Option<neil_core::checkout::ClonePlan>),
+        > = Default::default();
         for v in out.iter_mut() {
             v.facts.blocked_children = blocked.get(&v.facts.id).copied().unwrap_or(0);
+            let Some(repo) = v.facts.repo.as_deref().filter(|r| !r.is_empty()) else {
+                continue;
+            };
+            if v.location != neil_core::Location::Cloud || v.work_dir.is_some() || v.archived {
+                continue;
+            }
+            let (checkout, plan) = by_repo
+                .entry((v.profile.clone(), repo.to_string()))
+                .or_insert_with(|| {
+                    let c = self.orchestrator.session_checkout(&v.profile, repo);
+                    let plan = match c {
+                        Some(_) => None,
+                        None => self.orchestrator.clone_plan(&v.profile, repo),
+                    };
+                    (c.map(|p| p.to_string_lossy().into_owned()), plan)
+                })
+                .clone();
+            v.checkout = checkout;
+            v.clone_plan = plan;
         }
         out
     }
@@ -1070,6 +1096,8 @@ impl Wire {
             // An unreadable column reads as the default (cloud), like a legacy row.
             location: r.location.parse().unwrap_or_default(),
             work_dir: r.work_dir.clone(),
+            checkout: None,
+            clone_plan: None,
             // Unreadable reads as claude (every row before the column existed).
             agent: r.agent.parse().unwrap_or_default(),
             // DISCOVERED means "guessed from GitHub"; a row the claude login listed is a

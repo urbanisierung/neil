@@ -368,7 +368,9 @@ cfg!(
         #[serde(default)]
         pub review_flow: Option<ReviewFlow>,
         /// Local checkout of this repository on this machine (absolute or `~/…`). Sessions
-        /// on it, cloud and local, start there.
+        /// on it, cloud and local, start there. Optional: without it Neil finds a checkout
+        /// one level under the profile's `work_dirs` by its `origin` remote, and offers to
+        /// clone one for a cloud session that has none.
         #[serde(default)]
         pub path: Option<String>,
     }

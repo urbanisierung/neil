@@ -52,7 +52,52 @@ pub fn seed(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
     if let Some(local) = ids.get("deps") {
         db.add_link(local.as_str(), id.as_str(), "manual", now - 300)?;
     }
-    seed_alongside(db, now)
+    seed_alongside(db, now)?;
+    // `NEIL_DEMO_CLONE=1` (shot 398): a cloud session found on claude.ai whose repository has
+    // no checkout on this machine, so its keys offer a clone.
+    if std::env::var("NEIL_DEMO_CLONE").as_deref() == Ok("1") {
+        seed_no_checkout(db, now)?;
+    }
+    Ok(())
+}
+
+/// The title of the demo's cloud session with no checkout here (`NEIL_DEMO_CLONE=1`).
+pub const NO_CHECKOUT_TITLE: &str = "Gateway rate limits";
+
+/// A cloud session of `acme/gateway` found on claude.ai: it keeps running, its branch is
+/// known, and Neil has no working directory for it (the repository has no checkout here).
+fn seed_no_checkout(db: &neil_storage::Db, now: i64) -> Result<()> {
+    let row = SessionRow {
+        id: SessionId::new(),
+        parent_id: None,
+        env_id: "default".into(),
+        repo: Some("acme/gateway".into()),
+        title: NO_CHECKOUT_TITLE.into(),
+        status: SessionStatus::Exited,
+        state: "cloud_active".into(),
+        light: Light::Green,
+        pid: None,
+        cloud_session_id: Some("session_01DemoGatewayLimitsM2".into()),
+        prompt_sha: neil_core::cloud_discovery::ADOPTED_MARK.into(),
+        created_at: now - 500,
+        updated_at: now - 500,
+        archived_at: None,
+        profile: "work".into(),
+        location: "cloud".into(),
+        work_dir: None,
+        agent: "claude".into(),
+    };
+    db.insert_session(&row)?;
+    db.append_event(
+        &neil_core::NewEvent {
+            session_id: row.id.clone(),
+            kind: "session.discovered".into(),
+            data: json!({"repo": "acme/gateway", "branch": "claude/gateway-rate-limits",
+                "url": "https://claude.ai/code/session_01DemoGatewayLimitsM2"}),
+        },
+        now - 490,
+    )?;
+    Ok(())
 }
 
 /// The title of the demo's cloud session that has two local sessions alongside.

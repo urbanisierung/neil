@@ -886,6 +886,7 @@ pub fn effect_class(c: &Cmd) -> Effect {
         // chose and `Enter` on it; never from a typed word.
         Cmd::SendKeys { .. } => Chord,
         Cmd::Spawn(_) | Cmd::Resume(_) | Cmd::FollowCloud(..) | Cmd::Alongside(..) => Out,
+        Cmd::CloneCheckout { .. } => Out,
         Cmd::Terminate(_) => Out,
         Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_) => Out,
         Cmd::Narro { .. } | Cmd::Plugin { .. } => Out,
@@ -985,6 +986,8 @@ pub fn effect_class(c: &Cmd) -> Effect {
         Cmd::OpenMemory(_)
         | Cmd::OpenSetup(_)
         | Cmd::OpenSetupPage(_)
+        | Cmd::OpenSetupRepo(_)
+        | Cmd::CancelClone(_)
         | Cmd::ExplainSetting
         | Cmd::ShowPaths
         | Cmd::OpenIntegrations(_)
@@ -5560,6 +5563,7 @@ fn runs_or_speaks(c: &Cmd) -> bool {
             | Cmd::Resume(_)
             | Cmd::FollowCloud(..)
             | Cmd::Alongside(..)
+            | Cmd::CloneCheckout { .. }
             | Cmd::RunWorkflow(_)
             | Cmd::Plugin { .. }
             | Cmd::Local(LocalCmd::Paste { .. })
@@ -7790,6 +7794,9 @@ fn committed(h: &Harness, c: &Confirm, id: &SessionId) -> bool {
             [Cmd::FollowCloud(i, neil_orchestrator::CloudFollow::FromPr(_))] if i == id
         ),
         Confirm::Alongside => matches!(out[..], [Cmd::Alongside(i, _)] if i == id),
+        Confirm::CloneFirst(_) => {
+            matches!(out[..], [Cmd::CloneCheckout { id: i, .. }] if i == id)
+        }
         // The confirm of a lens (`tests/stage_lens.rs`); here for one row.
         Confirm::ArchiveRows(ids) => {
             matches!(out[..], [Cmd::Archive(i)] if ids[..] == [i.clone()])
@@ -8001,6 +8008,82 @@ fn alongside_runs_only_after_shift_confirm_and_is_offered_while_running() {
     assert!(committed(&h, &Confirm::Alongside, &id), "{:?}", h.cmds);
     assert!(
         matches!(&h.cmds[..], [(_, Cmd::Alongside(_, b))] if b == "claude/fix-login"),
+        "{:?}",
+        h.cmds
+    );
+}
+
+/// A cloud session found on claude.ai has no working directory: its checkout is resolved
+/// off the UI thread and arrives as `SessionView::checkout`, which passes the guard. With
+/// none, the key says where to add it; with a clone possible it opens a confirm that names
+/// the command, and only `Ctrl+Enter` starts it (then the act goes on).
+#[test]
+fn alongside_without_work_dir_uses_the_resolved_checkout_or_offers_a_clone() {
+    let prep = |h: &mut Harness, checkout: Option<&str>, plan: bool| {
+        let i = h.at(ASK_AWAY);
+        let v = &mut h.fx.views[i];
+        v.facts.status = "exited".into();
+        v.facts.repo = Some("acme/api".into());
+        v.work_dir = None;
+        v.checkout = checkout.map(Into::into);
+        v.clone_plan = plan.then(|| neil_core::checkout::ClonePlan {
+            repo: "acme/api".into(),
+            url: "https://github.com/acme/api.git".into(),
+            target: "/home/demo/src/api".into(),
+        });
+        v.cloud_session_id = Some("session_01AbCdEfGhJkMnPqRsTuVw".into());
+        v.branch = Some("claude/fix-login".into());
+    };
+    let id = fid(ASK_AWAY);
+    // A resolved checkout is as good as a working directory.
+    let mut h = stage(Scope::AwayAsk);
+    prep(&mut h, Some("/home/demo/code/api"), false);
+    h.feed(&menu_keys(",", "new local session alongside"));
+    h.press("Down Enter");
+    assert_eq!(confirm(&h), Some(Confirm::Alongside));
+    // None known, no clone possible: the toast says where to add it; no confirm.
+    let mut h = stage(Scope::AwayAsk);
+    prep(&mut h, None, false);
+    h.feed(&menu_keys(",", "new local session alongside"));
+    h.press("Down Enter");
+    assert_eq!(confirm(&h), None);
+    assert_eq!(
+        h.fx.state.toast.as_ref().map(|t| t.text.as_str()),
+        Some("No checkout of acme/api known: add it under Settings → Repositories (slug + path)")
+    );
+    // None known, clone possible: the confirm names the command; nothing runs until Ctrl+Enter.
+    let mut h = stage(Scope::AwayAsk);
+    prep(&mut h, None, true);
+    h.feed(&menu_keys(",", "new local session alongside"));
+    h.press("Down Enter");
+    assert_eq!(
+        confirm(&h),
+        Some(Confirm::CloneFirst(neil_ui::stage::CloneFlow::Alongside))
+    );
+    assert!(outside(&h).is_empty(), "{:?}", h.cmds);
+    let text = confirm_text(&h).unwrap_or_default();
+    assert!(
+        text.contains("git clone https://github.com/acme/api.git /home/demo/src/api"),
+        "{text}"
+    );
+    h.press("x");
+    assert_eq!(confirm(&h), None);
+    assert!(outside(&h).is_empty(), "{:?}", h.cmds);
+    h.feed(&menu_keys(",", "new local session alongside"));
+    h.press("Down Enter").press("Ctrl+Enter");
+    assert!(
+        matches!(&h.cmds[..], [(_, Cmd::CloneCheckout { id: i, then: neil_ui::CloneThen::Alongside(b) })]
+            if *i == id && b == "claude/fix-login"),
+        "{:?}",
+        h.cmds
+    );
+    // The add-checkout command opens Settings → Repositories on the slug.
+    let mut h = stage(Scope::AwayAsk);
+    prep(&mut h, None, false);
+    h.feed(&menu_keys(",", "add its checkout in Settings"));
+    h.press("Down Enter");
+    assert!(
+        matches!(&h.cmds[..], [(_, Cmd::OpenSetupRepo(r))] if r == "acme/api"),
         "{:?}",
         h.cmds
     );

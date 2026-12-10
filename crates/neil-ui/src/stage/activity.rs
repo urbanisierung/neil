@@ -734,6 +734,8 @@ mod tests {
             last_change: NOW - 300,
             last_seen: None,
             work_dir: None,
+            checkout: None,
+            clone_plan: None,
         }
     }
 

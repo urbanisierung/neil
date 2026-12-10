@@ -1744,13 +1744,25 @@ fn setup_hooks(
         }),
         probe: Arc::new(SystemProbe),
         home: std::env::var_os("HOME").map(PathBuf::from),
-        find_checkout: Arc::new(move |slug: &str| {
-            use neil_core::onboard::pick;
-            let slug: neil_core::RepoSlug = slug.parse().ok()?;
-            let home = std::env::var_os("HOME").map(PathBuf::from)?;
-            let dirs = pick::checkout_search_dirs(&SystemProbe, &ccfg_dirs, &home);
-            pick::find_checkout(&SystemProbe, &slug, &dirs, Some(&home))
-        }),
+        find_checkout: {
+            let orch = w.orchestrator.clone();
+            Arc::new(move |slug: &str| {
+                use neil_core::onboard::pick;
+                let profile = orch.active_profile();
+                // A repository the config hides is not looked for (nor suggested).
+                if !orch.scope().visible_at(&profile, "cloud", Some(slug)) {
+                    return None;
+                }
+                // `[[repos]]`, Neil's own clones, then the `origin` scan of the work folders.
+                if let Some(p) = orch.session_checkout_blocking(&profile, slug) {
+                    return Some(p);
+                }
+                let slug: neil_core::RepoSlug = slug.parse().ok()?;
+                let home = std::env::var_os("HOME").map(PathBuf::from)?;
+                let dirs = pick::checkout_search_dirs(&SystemProbe, &ccfg_dirs, &home);
+                pick::find_checkout(&SystemProbe, &slug, &dirs, Some(&home))
+            })
+        },
     }
 }
 

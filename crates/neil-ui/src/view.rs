@@ -1969,6 +1969,14 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
             format!("Working on PR {n} here{}", name(id))
         }
         Cmd::Alongside(id, _) => format!("Starting a local session alongside{}", name(id)),
+        Cmd::CloneCheckout { id, then } => format!(
+            "Cloned the repository and {}{}",
+            match then {
+                crate::CloneThen::Follow(_) => "went on to work on it here",
+                crate::CloneThen::Alongside(_) => "started a local session alongside",
+            },
+            name(id)
+        ),
         Cmd::Local(_) => return None,
         Cmd::Group(e) => match e {
             neil_orchestrator::GroupEdit::Create { title, .. } => {
@@ -2037,6 +2045,8 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::Attach(..)
         | Cmd::OpenSetup(_)
         | Cmd::OpenSetupPage(_)
+        | Cmd::OpenSetupRepo(_)
+        | Cmd::CancelClone(_)
         | Cmd::OpenConfigFile(_)
         | Cmd::ExplainSetting
         | Cmd::CheckConfig

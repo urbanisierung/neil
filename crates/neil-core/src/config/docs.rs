@@ -169,7 +169,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("profiles.<p>.summarise", "Write a short diary summary of this login's finished sessions (costs money).", "`false`", L, None, FieldKind::Bool),
     f("profiles.<p>.narro_hosts", "Sites this login's browser checks may open.", "integration list", A, None, FieldKind::List(&FieldKind::Text)),
     f("repos.slug", "A repository offered in the new-session picker (`owner/name`).", "none", W, Some(S::Repos), FieldKind::Text),
-    f("repos.path", "Where this repository is checked out here; its sessions start there.", "none", W, Some(S::Repos), FieldKind::Path),
+    f("repos.path", "Checkout of this repository; optional: found under work_dirs by its origin, else cloned.", "none", W, Some(S::Repos), FieldKind::Path),
     f("repos.environment", "Environment sessions for this repository use.", "`default`", A, None, FieldKind::Ref(RefKind::Environment)),
     f("repos.match", "Folder patterns that count as this repository.", "none", A, None, FieldKind::List(&FieldKind::Text)),
     f("repos.prompt", "Extra instructions added for sessions in this repository.", "empty", L, None, FieldKind::MultiText),

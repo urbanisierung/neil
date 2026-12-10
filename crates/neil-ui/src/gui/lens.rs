@@ -1275,6 +1275,8 @@ pub(in crate::gui) mod tests {
                 last_change: 0,
                 last_seen: None,
                 work_dir: None,
+                checkout: None,
+                clone_plan: None,
                 attention: vec![],
             })
             .collect()

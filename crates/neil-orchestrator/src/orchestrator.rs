@@ -638,6 +638,10 @@ pub struct Orchestrator {
     safe_mode: Mutex<Option<String>>,
     /// Finds a repository's checkout on this machine (see [`Orchestrator::repo_checkout`]).
     checkouts: Mutex<CheckoutFinder>,
+    /// Checkouts of cloud sessions' repositories, scanned once per config load, and the
+    /// clones in flight (`crate::checkouts`, `crate::clone_flow`).
+    pub(crate) resolver: crate::checkouts::CheckoutResolver,
+    pub(crate) clones: Mutex<HashMap<SessionId, crate::clone_flow::CloneJob>>,
     /// Why a session could not be started, until [`Orchestrator::take_start_failure`] reads it.
     start_failures: Mutex<HashMap<SessionId, String>>,
     /// Teleported sessions whose local claude id is not known yet (`crate::cloud_follow`).
@@ -843,6 +847,8 @@ impl Orchestrator {
             active_profile: Mutex::new(deps.profile.clone()),
             safe_mode: Mutex::default(),
             checkouts: Mutex::new(Arc::new(system_checkout)),
+            resolver: Default::default(),
+            clones: Mutex::new(HashMap::new()),
             start_failures: Mutex::new(HashMap::new()),
             teleports: Mutex::new(HashMap::new()),
             scans: Mutex::default(),

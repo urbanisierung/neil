@@ -1433,7 +1433,7 @@
         },
         "path": {
           "default": null,
-          "description": "Where this repository is checked out here; its sessions start there.",
+          "description": "Checkout of this repository; optional: found under work_dirs by its origin, else cloned.",
           "type": [
             "string",
             "null"
