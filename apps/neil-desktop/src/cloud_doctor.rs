@@ -418,6 +418,7 @@ impl Setup {
                         p.repos
                             .iter()
                             .flatten()
+                            .filter(|r| cd::is_exact_repo(r))
                             .map(ToString::to_string)
                             .collect::<Vec<_>>()
                     })
@@ -432,9 +433,11 @@ impl Setup {
                 };
                 let mut legacy: Vec<String> = src.map(|s| s.repos.clone()).unwrap_or_default();
                 legacy.extend(cfg.repos.iter().map(|r| r.slug.to_string()));
-                legacy.extend(
-                    shared().flat_map(|(_, p)| p.repos.iter().flatten().map(ToString::to_string)),
-                );
+                legacy.extend(shared().flat_map(|(_, p)| {
+                    (p.repos.iter().flatten())
+                        .filter(|r| cd::is_exact_repo(r))
+                        .map(ToString::to_string)
+                }));
                 (
                     shared()
                         .map(|(n, p)| (n.clone(), p.cloud_scope.clone()))
@@ -775,7 +778,7 @@ impl<E: Exec + 'static> Doctor<'_, E> {
             Some(e) => e.1 |= scoped,
             None => owners.push((o.to_string(), scoped)),
         };
-        for p in self.s.patterns() {
+        for p in self.s.patterns().filter(|p| !cd::is_exclude(p)) {
             add_owner(owner_of(p), true);
         }
         for r in &self.opts.repos {
@@ -1038,7 +1041,7 @@ impl<E: Exec + 'static> Doctor<'_, E> {
         self.opts.repos.iter().for_each(|r| add(r));
         self.s
             .patterns()
-            .filter(|p| !p.ends_with("/*"))
+            .filter(|p| cd::is_exact_repo(p))
             .for_each(&mut add);
         top.iter().for_each(|r| add(r));
         self.s.legacy.iter().for_each(|r| add(r));

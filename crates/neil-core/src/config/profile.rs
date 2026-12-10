@@ -241,9 +241,10 @@ impl Profile {
             .is_none_or(|v| v.iter().any(|e| e == env))
     }
     pub fn allows_repo(&self, slug: &str) -> bool {
+        // An empty list allows none (what two disjoint layers narrow to), not all.
         self.repos
             .as_ref()
-            .is_none_or(|v| v.iter().any(|r| r.as_str() == slug))
+            .is_none_or(|v| !v.is_empty() && crate::cloud_discovery::scope_allows(v, slug))
     }
     pub fn allows_bridge(&self, bridge: &str) -> bool {
         self.notify

@@ -279,22 +279,52 @@ pub fn parse_owner_repos(json: &str, since: i64) -> Vec<String> {
     v.into_iter().map(|(_, n)| n).collect()
 }
 
-/// `owner/*` or `owner/name` (a `cloud_scope` entry).
+/// `owner/*` or `owner/name`, with a leading `!` to exclude it (a `cloud_scope` or
+/// profile `repos` entry). `!` alone and `!!a/b` are not patterns.
 pub fn valid_scope(pattern: &str) -> bool {
+    let pattern = pattern.strip_prefix('!').unwrap_or(pattern);
     match pattern.strip_suffix("/*") {
         Some(o) => valid_repo(&format!("{o}/x")),
         None => valid_repo(pattern),
     }
 }
 
-/// Does `repo` (`owner/name`) match the scope `pattern`? Case-insensitive.
+/// An exclude entry: `!owner/*` or `!owner/name`.
+pub fn is_exclude(pattern: &str) -> bool {
+    pattern.starts_with('!')
+}
+
+/// A concrete `owner/name` entry (not an exclude, not `owner/*`): a repository to watch.
+pub fn is_exact_repo(pattern: &str) -> bool {
+    !is_exclude(pattern) && !pattern.ends_with("/*")
+}
+
+/// Does `repo` (`owner/name`) match the body of the scope `pattern` (a leading `!` is not
+/// looked at: the same patterns exclude and include)? Case-insensitive.
 pub fn scope_matches(pattern: &str, repo: &str) -> bool {
+    let pattern = pattern.strip_prefix('!').unwrap_or(pattern);
     match pattern.strip_suffix("/*") {
         Some(o) => repo
             .split_once('/')
             .is_some_and(|(ro, _)| ro.eq_ignore_ascii_case(o)),
         None => pattern.eq_ignore_ascii_case(repo),
     }
+}
+
+/// Does a scope list let `repo` in? An exclude that matches always wins; a list of only
+/// excludes means everything else; an empty list means everything.
+pub fn scope_allows<S: AsRef<str>>(patterns: &[S], repo: &str) -> bool {
+    let hit = |excl: bool| {
+        patterns
+            .iter()
+            .map(AsRef::as_ref)
+            .filter(|p| is_exclude(p) == excl)
+            .any(|p| scope_matches(p, repo))
+    };
+    if hit(true) {
+        return false;
+    }
+    patterns.iter().all(|p| is_exclude(p.as_ref())) || hit(false)
 }
 
 /// The profile a discovered session of `repo` goes to: the first profile whose `cloud_scope`
@@ -304,9 +334,10 @@ pub fn route(
     default_profile: &str,
     repo: &str,
 ) -> Option<String> {
-    let hit = profiles
-        .iter()
-        .find(|(_, sc)| sc.iter().flatten().any(|p| scope_matches(p, repo)));
+    let hit = profiles.iter().find(|(_, sc)| {
+        sc.as_deref()
+            .is_some_and(|v| !v.is_empty() && scope_allows(v, repo))
+    });
     if let Some((n, _)) = hit {
         return Some(n.clone());
     }
@@ -717,6 +748,31 @@ mod tests {
             commits: 1,
             last_subject: String::new(),
         }
+    }
+
+    #[test]
+    fn scope_excludes_win_and_a_list_of_only_excludes_means_the_rest() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let s = l(&["acme/*", "!acme/secret"]);
+        assert!(scope_allows(&s, "acme/api") && !scope_allows(&s, "acme/secret"));
+        assert!(!scope_allows(&s, "other/api"));
+        let s = l(&["!acme/*"]);
+        assert!(!scope_allows(&s, "ACME/api") && scope_allows(&s, "other/api"));
+        // an exclude wins over an include of the same repository
+        let s = l(&["!acme/*", "acme/api"]);
+        assert!(!scope_allows(&s, "acme/api") && !scope_allows(&s, "other/x"));
+        assert!(scope_allows::<String>(&[], "any/thing"));
+        for ok in ["!acme/*", "!acme/api", "acme/*"] {
+            assert!(valid_scope(ok), "{ok}");
+        }
+        for bad in ["!", "!!a/b", "!a", "!*/x", "!/*"] {
+            assert!(!valid_scope(bad), "{bad}");
+        }
+        // routing: an excluded repository goes to no scoped profile
+        let ps = vec![("a".to_string(), Some(l(&["!acme/secret"])))];
+        assert_eq!(route(&ps, "d", "acme/api").as_deref(), Some("a"));
+        assert_eq!(route(&ps, "d", "acme/secret").as_deref(), Some("d"));
+        assert!(is_exact_repo("a/b") && !is_exact_repo("a/*") && !is_exact_repo("!a/b"));
     }
 
     #[test]

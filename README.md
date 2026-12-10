@@ -84,6 +84,9 @@ place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INT
   `~/.claude-<name>`, saved as `claude_config_dir`; two profiles never share one) and shows the
   line to sign in once: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude`, then `/login`. Neil never
   runs the login or reads a token; it only notes that a login file is already there.
+  A profile's `cloud_scope` and `repos` take `owner/*` and `owner/name`; put `!` before either to
+  exclude it (`["acme/*", "!acme/secret"]`). An exclude always wins, a list of only excludes
+  means everything else, an empty list means everything.
 - Light / dark theme, zoom, responsive layout; theme, order and auto-advance are remembered.
 
 | | |

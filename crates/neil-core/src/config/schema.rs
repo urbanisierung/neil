@@ -896,9 +896,11 @@ cfg!(
         /// `[[environments]]` ids this profile may use. Absent ⇒ all.
         #[serde(default)]
         pub environments: Option<Vec<String>>,
-        /// Repo slugs this profile may spawn on (and the wizard offers). Absent ⇒ all.
+        /// Repos this profile may spawn on (and the wizard offers): `owner/name` or
+        /// `owner/*`, each with `!` in front to exclude (an exclude wins; only excludes ⇒ all
+        /// the others). Absent ⇒ all.
         #[serde(default)]
-        pub repos: Option<Vec<RepoSlug>>,
+        pub repos: Option<Vec<String>>,
         /// Working directories for spawned processes; the first is used.
         #[serde(default)]
         pub work_dirs: Vec<String>,

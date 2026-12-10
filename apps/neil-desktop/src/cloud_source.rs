@@ -354,11 +354,14 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             add(&mut out, &r);
         }
         let patterns = || self.scopes.iter().flat_map(|(_, p)| p.iter());
-        for p in patterns().filter(|p| !p.ends_with("/*")) {
+        for p in patterns().filter(|p| cd::is_exact_repo(p)) {
             add(&mut out, p);
         }
         let st = self.st();
-        for p in patterns().filter_map(|p| p.strip_suffix("/*")) {
+        for p in patterns()
+            .filter(|p| !cd::is_exclude(p))
+            .filter_map(|p| p.strip_suffix("/*"))
+        {
             for r in st
                 .owners
                 .get(&p.to_ascii_lowercase())
@@ -386,6 +389,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             .scopes
             .iter()
             .flat_map(|(_, p)| p.iter())
+            .filter(|p| !cd::is_exclude(p))
             .filter_map(|p| p.strip_suffix("/*"))
             .collect();
         for owner in owners {

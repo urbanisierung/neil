@@ -170,14 +170,14 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.claude_config_dir` | Folder holding this login's Claude settings and credentials. | `~/.claude` |
 | `profiles.<p>.browser` | Browser command for this login's links, such as one Chrome profile. | `global.browser`, else the system default |
 | `profiles.<p>.gh_config_dir` | Folder of another GitHub login (`gh`) used to find this login's cloud sessions. | the default `gh` login |
-| `profiles.<p>.cloud_scope` | Organizations / repositories whose cloud sessions this profile shows (empty: all). | none |
+| `profiles.<p>.cloud_scope` | Repos whose cloud sessions it shows: `owner/*`, `owner/name`; `!` excludes (empty: all). | none |
 | `profiles.<p>.opencode_bin` | A different opencode program for this login. | `global.opencode_bin` |
 | `profiles.<p>.default_agent` | Agent a new session runs when you do not say: `claude` or `opencode`. | `claude` |
 | `profiles.<p>.home` | Home folder sessions of this login see. | your home |
 | `profiles.<p>.data_dir` | Separate Neil data folder for this login. | `global.data_dir` |
 | `profiles.<p>.default_environment` | Environment new sessions of this login use. | `global.default_environment` |
 | `profiles.<p>.environments` | Environments this login may use. | all |
-| `profiles.<p>.repos` | Repositories this login may use. | all |
+| `profiles.<p>.repos` | Repos this login may use: `owner/name`, `owner/*`; `!` excludes, and wins (empty: all). | all |
 | `profiles.<p>.default_location` | Where a new session runs when you do not say: `cloud` or `local`. | `cloud` |
 | `profiles.<p>.work_dirs` | Folders local sessions may work in; the first is the default. | your home |
 | `profiles.<p>.permission_mode` | How much a local session may do without asking you. | `default` (ask) |

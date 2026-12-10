@@ -909,7 +909,7 @@ fn commit_editor(ui: &mut UiState) -> bool {
     let text = ed.line.text.trim().to_string();
     let ok = match &ed.target {
         Target::Field { sec, id, field } => {
-            match form::parse_field(field.name, field.doc.kind, &ed.line.text) {
+            match form::parse_field(*sec, field.name, field.doc.kind, &ed.line.text) {
                 Ok(v) => set_field(ui, *sec, id, *field, v),
                 Err(m) => {
                     if let Some(e) = ui.hub.settings.editor.as_mut() {
@@ -1633,7 +1633,13 @@ fn field_lines(ui: &UiState, sec: Sec, e: &Entry, out: &mut Vec<String>) {
         }
         if sec == Sec::Profiles && f.name == "cloud_scope" && (sel || editing.is_some()) {
             out.push(
-                "      Organizations / repositories whose cloud sessions this profile shows. Empty: every repository."
+                "      Organizations / repositories whose cloud sessions this profile shows. Empty: every repository. ! before one excludes it (an exclude wins)."
+                    .into(),
+            );
+        }
+        if sec == Sec::Profiles && f.name == "repos" && (sel || editing.is_some()) {
+            out.push(
+                "      owner/name or owner/*; ! before one excludes it (an exclude wins). Empty: every repository."
                     .into(),
             );
         }

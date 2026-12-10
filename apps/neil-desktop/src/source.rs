@@ -558,7 +558,11 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                     .profiles
                     .values()
                     .filter(|p| p.gh_config_dir.is_none())
-                    .flat_map(|p| p.repos.iter().flatten().map(ToString::to_string)),
+                    .flat_map(|p| {
+                        (p.repos.iter().flatten())
+                            .filter(|r| neil_core::cloud_discovery::is_exact_repo(r))
+                            .map(ToString::to_string)
+                    }),
             );
             let default_profile = neil_core::config::active_profile_name(&w.cfg, None, None)
                 .unwrap_or_else(|_| "default".into());
@@ -567,7 +571,10 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                     continue;
                 };
                 let runner = gh_login_runner(dir);
-                let prepos = p.repos.iter().flatten().map(ToString::to_string).collect();
+                let prepos = (p.repos.iter().flatten())
+                    .filter(|r| neil_core::cloud_discovery::is_exact_repo(r))
+                    .map(ToString::to_string)
+                    .collect();
                 let scopes = p
                     .cloud_scope
                     .iter()

@@ -373,7 +373,7 @@ fn validate_profiles(cfg: &Config, env_names: &[String], e: &mut Vec<ConfigError
             if !crate::cloud_discovery::valid_scope(pat) {
                 e.push(ConfigError::invalid(
                     format!("profiles.{name}.cloud_scope[{i}]"),
-                    format!("{pat:?} is not owner/* or owner/name"),
+                    format!("{pat:?} is not owner/*, owner/name or ! before either"),
                 ));
             }
         }
@@ -398,6 +398,14 @@ fn validate_profiles(cfg: &Config, env_names: &[String], e: &mut Vec<ConfigError
                         ));
                     }
                 }
+            }
+        }
+        for (i, pat) in p.repos.iter().flatten().enumerate() {
+            if !crate::cloud_discovery::valid_scope(pat) {
+                e.push(ConfigError::invalid(
+                    format!("profiles.{name}.repos[{i}]"),
+                    format!("{pat:?} is not owner/*, owner/name or ! before either"),
+                ));
             }
         }
         for (k, v) in [

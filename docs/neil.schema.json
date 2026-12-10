@@ -1106,7 +1106,7 @@
         },
         "cloud_scope": {
           "default": null,
-          "description": "Organizations / repositories whose cloud sessions this profile shows (empty: all).",
+          "description": "Repos whose cloud sessions it shows: `owner/*`, `owner/name`; `!` excludes (empty: all).",
           "items": {
             "type": "string"
           },
@@ -1270,9 +1270,9 @@
         },
         "repos": {
           "default": null,
-          "description": "Repositories this login may use.",
+          "description": "Repos this login may use: `owner/name`, `owner/*`; `!` excludes, and wins (empty: all).",
           "items": {
-            "$ref": "#/$defs/RepoSlug"
+            "type": "string"
           },
           "type": [
             "array",

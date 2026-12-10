@@ -291,13 +291,19 @@ pub fn parse(kind: FieldKind, text: &str) -> Result<Option<toml::Value>, String>
     Ok(Some(v))
 }
 
-/// [`parse`] for the field `name`: `cloud_scope` takes patterns separated by commas or spaces,
-/// each `owner/*` or `owner/name`; everything else is parsed by its kind.
+/// [`parse`] for the field `name`: a profile's `cloud_scope` and `repos` take patterns
+/// separated by commas or spaces, each `owner/*` or `owner/name`, with `!` before either to
+/// exclude it; everything else is parsed by its kind.
 ///
 /// # Errors
 /// A message for the row when the text is not a value of that field.
-pub fn parse_field(name: &str, kind: FieldKind, text: &str) -> Result<Option<toml::Value>, String> {
-    if name != "cloud_scope" {
+pub fn parse_field(
+    sec: super::Sec,
+    name: &str,
+    kind: FieldKind,
+    text: &str,
+) -> Result<Option<toml::Value>, String> {
+    if !(sec == super::Sec::Profiles && matches!(name, "cloud_scope" | "repos")) {
         return parse(kind, text);
     }
     let mut items: Vec<&str> = vec![];
@@ -306,7 +312,9 @@ pub fn parse_field(name: &str, kind: FieldKind, text: &str) -> Result<Option<tom
         .filter(|s| !s.is_empty())
     {
         if !neil_core::cloud_discovery::valid_scope(p) {
-            return Err(format!("{p:?}: use owner/* or owner/name"));
+            return Err(format!(
+                "{p:?}: use owner/*, owner/name, or ! before either"
+            ));
         }
         if !items.contains(&p) {
             items.push(p);
@@ -520,4 +528,24 @@ pub fn toml_lines(v: Option<&toml::Value>, path: &str) -> Vec<String> {
         return vec!["(not set)".into()];
     }
     v
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    use crate::views::settings::Sec;
+    use neil_core::config::docs::FieldKind;
+
+    #[test]
+    fn scopes_take_excludes_and_say_how_to_write_them() {
+        let k = FieldKind::List(&FieldKind::Text);
+        for name in ["cloud_scope", "repos"] {
+            let v = parse_field(Sec::Profiles, name, k, "acme/* !acme/secret").unwrap();
+            assert_eq!(v.unwrap().as_array().unwrap().len(), 2);
+            for bad in ["!", "!!a/b"] {
+                let e = parse_field(Sec::Profiles, name, k, bad).unwrap_err();
+                assert!(e.contains("! before either"), "{e}");
+            }
+        }
+    }
 }

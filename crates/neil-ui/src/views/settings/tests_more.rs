@@ -451,7 +451,10 @@ fn cloud_scope_takes_commas_or_spaces_and_checks_each_pattern() {
         .error
         .clone()
         .expect("a reason");
-    assert!(e.contains("use owner/* or owner/name"), "{e}");
+    assert!(
+        e.contains("use owner/*, owner/name, or ! before either"),
+        "{e}"
+    );
     assert!(!type_enter(&mut u, "acme/api, a/b/c"));
     assert_eq!(
         cfg(&u).profiles["work"].cloud_scope.as_ref().unwrap().len(),
@@ -471,15 +474,11 @@ fn cloud_scope_takes_commas_or_spaces_and_checks_each_pattern() {
         .into_iter()
         .find(|f| f.name == "cloud_scope")
         .unwrap();
-    assert!(
-        f.doc
-            .summary
-            .contains("whose cloud sessions this profile shows")
-    );
+    assert!(f.doc.summary.contains("whose cloud sessions it shows"));
     // the selected row says it in full
     at(&mut u, Sec::Profiles, "work", "cloud_scope");
     assert!(detail(&u).iter().any(|l| l.contains(
-        "Organizations / repositories whose cloud sessions this profile shows. Empty: every repository."
+        "Organizations / repositories whose cloud sessions this profile shows. Empty: every repository. ! before one excludes it (an exclude wins)."
     )));
 }
 

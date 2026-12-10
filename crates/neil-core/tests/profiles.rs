@@ -495,6 +495,23 @@ fn profile_env_vars_are_injective_and_unambiguous() {
 }
 
 #[test]
+fn profile_repos_take_patterns_and_excludes() {
+    let c = load_str(
+        "[profiles.a]\nrepos = [\"acme/*\", \"!acme/secret\"]\n[profiles.b]\nrepos = [\"!acme/*\"]\n",
+    )
+    .unwrap();
+    let (a, b) = (&c.profiles["a"], &c.profiles["b"]);
+    assert!(a.allows_repo("acme/api") && !a.allows_repo("acme/secret") && !a.allows_repo("x/y"));
+    assert!(!b.allows_repo("acme/api") && b.allows_repo("x/y"));
+    let bad = load_str("[profiles.a]\nrepos = [\"!!a/b\"]\n").unwrap();
+    let e = check(&bad).err().unwrap_or_default();
+    assert!(
+        e.iter().any(|e| e.to_string().contains("repos[0]")),
+        "{e:?}"
+    );
+}
+
+#[test]
 fn profiles_with_colliding_env_suffixes_are_rejected() {
     let errs = |src: &str| {
         check(&load_str(src).unwrap())
