@@ -4,7 +4,7 @@ pub struct Size {
     pub cols: u16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Color {
     #[default]
     Default,

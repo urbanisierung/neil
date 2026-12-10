@@ -5,6 +5,7 @@ pub mod decision;
 mod engine;
 #[cfg(feature = "ghostty")]
 mod ghostty_engine;
+pub mod grid;
 pub mod html;
 mod modes;
 pub mod probe;

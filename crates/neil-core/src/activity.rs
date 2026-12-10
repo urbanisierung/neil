@@ -3,6 +3,7 @@
 //! catch up at once when the window comes back.
 
 use std::sync::OnceLock;
+use std::sync::atomic::Ordering::Relaxed;
 use tokio::sync::watch;
 
 /// Window state as the pollers see it.
@@ -95,7 +96,33 @@ fn out() -> &'static tokio::sync::Notify {
 
 /// Note that terminal output was fed (cheap; never blocks).
 pub fn output() {
+    if FEED_PROBE.load(std::sync::atomic::Ordering::Relaxed) {
+        let t = probe_ns().max(1);
+        let _ = FEED_NS.compare_exchange(0, t, Relaxed, Relaxed);
+    }
     out().notify_one();
+}
+
+/// Latency probe (`NEIL_PERF=probe`): the time of the oldest output not yet taken by a
+/// terminal read ([`take_feed`]); 0 = none. Off, [`output`] costs one relaxed load more.
+static FEED_PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FEED_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Nanoseconds since the first call (a process clock for the probe).
+pub fn probe_ns() -> u64 {
+    static T0: OnceLock<std::time::Instant> = OnceLock::new();
+    u64::try_from(T0.get_or_init(std::time::Instant::now).elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// Start stamping output for the latency probe.
+pub fn probe_feeds() {
+    probe_ns();
+    FEED_PROBE.store(true, Relaxed);
+}
+
+/// The stamp of the oldest output since the last call (0 = none), and clear it.
+pub fn take_feed() -> u64 {
+    FEED_NS.swap(0, Relaxed)
 }
 
 /// Threads that drain terminal output (the orchestrator's pump). The backends' readers

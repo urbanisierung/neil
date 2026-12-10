@@ -216,6 +216,11 @@ impl Snaps {
         self.by.get(id).map(|s| s.term.html.as_str())
     }
 
+    /// The snapshot of `id` as the terminal draws it.
+    pub fn term(&self, id: &SessionId) -> Option<&TermSnap> {
+        self.by.get(id).map(|s| &s.term)
+    }
+
     pub fn len(&self) -> usize {
         self.by.len()
     }
@@ -309,6 +314,7 @@ mod tests {
 
     fn snap(text: &str) -> TermSnap {
         TermSnap {
+            grid: None,
             html: format!("<pre>{text}</pre>"),
             text: text.into(),
             back: 0,

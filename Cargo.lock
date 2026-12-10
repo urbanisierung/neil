@@ -4303,12 +4303,14 @@ dependencies = [
 name = "neil-ui"
 version = "0.2.0"
 dependencies = [
+ "anyrender",
  "blitz-dom",
  "blitz-traits",
  "criterion",
  "dioxus",
  "dioxus-native",
  "image",
+ "kurbo",
  "neil-backend",
  "neil-board",
  "neil-core",
@@ -4317,8 +4319,11 @@ dependencies = [
  "neil-rules",
  "neil-runner",
  "neil-vt",
+ "parley",
+ "peniko",
  "rfd",
  "serde_json",
+ "smol_str",
  "tempfile",
  "time",
  "tokio",

@@ -394,7 +394,16 @@ impl<Rend: WindowRenderer> View<Rend> {
         if let Some(waker) = &self.waker {
             let cx = std::task::Context::from_waker(waker);
             if self.doc.poll(Some(cx)) {
-                self.request_redraw();
+                // Local patch (PATCH.md): only a poll that changed the document draws. A
+                // mutation asks for its own redraw (`DocumentMutator`); a woken task that
+                // wrote nothing visible must not repaint the whole window. It is polled
+                // again instead (upstream got that poll from the redraw's window event), so
+                // the vdom goes back to waiting with its waker registered.
+                if self.doc.inner().has_changes() {
+                    self.request_redraw();
+                } else {
+                    waker.wake_by_ref();
+                }
                 return true;
             }
         }

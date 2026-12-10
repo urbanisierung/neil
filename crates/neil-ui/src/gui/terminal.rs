@@ -72,19 +72,117 @@ impl GridPace {
 /// pinned to its last rows (where the prompt is) as soon as it is taller than the pane.
 /// `focused`: keys go straight to the session (terminal focus); a click asks for it.
 ///
-/// Each row is its own element keyed by its content ([`term_rows`]): a new snapshot
-/// changes only the rows that changed, so the renderer lays out and shapes those alone.
-/// Before, the whole grid was one `innerHTML` and every output chunk rebuilt and
-/// re-shaped all of it (the stage terminal fell far behind a busy agent).
+/// A snapshot with cells (`TermSnap::grid`, every live read) is painted by the terminal
+/// surface ([`super::term_paint`]): one element sized to the rows, the cells drawn straight
+/// into the scene, so a new snapshot costs the renderer no DOM, style, layout or shaping
+/// per cell. Its plain text is the element's accessible label, at most once a second.
+/// A snapshot of HTML only (tests, older reads) is drawn as rows of the DOM ([`term_rows`]).
 #[component]
-pub fn Terminal(html: String, focused: bool, onfocus: EventHandler<()>) -> Element {
+pub fn Terminal(
+    snap: crate::TermSnap,
+    marks: Option<super::term_paint::RowMarks>,
+    focused: bool,
+    onfocus: EventHandler<()>,
+) -> Element {
+    use super::term_paint::Surface;
     crate::perf::term_render();
     let class = if focused { "term term-focused" } else { "term" };
-    let rows = term_rows(&html);
-    rsx! {
-        div { class: "{class}", onclick: move |_| onfocus.call(()),
-            div { class: "term-fill" }
-            if let Some(rows) = rows {
+    let probe = use_hook(|| {
+        crate::perf::probing()
+            .then(|| dioxus_native::CustomWidgetAttr::new(super::term_paint::PaintProbe))
+    });
+    // The surface and what it paints next; made once per mounted terminal.
+    let surface = use_hook(|| {
+        let feed: super::term_paint::FeedRef = Default::default();
+        let attr = dioxus_native::CustomWidgetAttr::new(Surface::new(feed.clone()));
+        (feed, attr)
+    });
+    // The accessible text, replaced at most once a second (screen readers get no flood).
+    let mut sel_gen = use_signal(|| 0u32);
+    let mut label = use_hook(|| {
+        std::rc::Rc::new(std::cell::RefCell::new((
+            None::<std::time::Instant>,
+            String::new(),
+        )))
+    });
+    let body = if let Some(grid) = snap.grid.clone() {
+        let n = grid.rows.len();
+        let generation = {
+            let mut f = surface.0.borrow_mut();
+            let same = f
+                .grid
+                .as_ref()
+                .is_some_and(|g| std::sync::Arc::ptr_eq(g, &grid));
+            if !same {
+                f.set_grid(grid);
+            }
+            if f.marks != marks {
+                f.marks = marks;
+                f.generation += 1;
+            }
+            f.generation
+        };
+        {
+            let mut l = label.borrow_mut();
+            if l.0
+                .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(1))
+                && l.1 != snap.text
+            {
+                *l = (Some(std::time::Instant::now()), snap.text.clone());
+            }
+        }
+        let text = label.borrow().1.clone();
+        let attr = surface.1.clone();
+        // Selection: a drag over the cells (the surface paints it; Ctrl+Shift+C copies it).
+        let (f1, f2, f3) = (surface.0.clone(), surface.0.clone(), surface.0.clone());
+        let g = generation + 1_000_000 * u64::from(*sel_gen.read());
+        rsx! {
+            div { class: "term-body",
+                // The surface takes no pointer events (see `term_paint::pointer_events`): its
+                // wrapper, the same box, listens.
+                onpointerdown: move |e| {
+                    let p = e.data().element_coordinates();
+                    if e.data().trigger_button() == Some(dioxus::html::input_data::MouseButton::Primary)
+                        && f1.borrow_mut().press(p.x, p.y)
+                    {
+                        sel_gen += 1;
+                    }
+                },
+                onpointermove: move |e| {
+                    let p = e.data().element_coordinates();
+                    if f2.borrow_mut().drag_to(p.x, p.y) {
+                        sel_gen += 1;
+                    }
+                },
+                onpointerup: move |_| {
+                    if f3.borrow_mut().release() {
+                        sel_gen += 1;
+                    }
+                },
+                object {
+                    class: "vt vt-surface",
+                    data: attr,
+                    "data-g": "{g}",
+                    role: "log",
+                    aria_label: "{text}",
+                    style: "height: calc({n} * 1.35em)",
+                }
+            }
+        }
+    } else {
+        let html = match &marks {
+            Some(m) => crate::search::mark_html(
+                &snap.html,
+                &m.query,
+                &crate::search::Marks {
+                    current: m.current,
+                    others: m.others.clone(),
+                },
+            ),
+            None => snap.html.clone(),
+        };
+        match term_rows(&html) {
+            Some(rows) => rsx! {
                 div { class: "term-body",
                     pre { class: "vt",
                         for (k , r) in rows {
@@ -92,9 +190,18 @@ pub fn Terminal(html: String, focused: bool, onfocus: EventHandler<()>) -> Eleme
                         }
                     }
                 }
-            } else {
-                div { class: "term-body", dangerous_inner_html: "{html}" }
+            },
+            None => rsx! { div { class: "term-body", dangerous_inner_html: "{html}" } },
+        }
+    };
+    let _ = &mut label;
+    rsx! {
+        div { class: "{class}", onclick: move |_| onfocus.call(()),
+            if let Some(p) = probe {
+                object { data: p, style: "position:absolute;left:0;top:0;width:1px;height:1px" }
             }
+            div { class: "term-fill" }
+            {body}
         }
     }
 }
@@ -468,15 +575,15 @@ impl LocalShell {
     /// The pane's snapshot (`back` lines into history), like a session's.
     pub fn snap(&self, back: usize) -> TermSnap {
         let vt = self.vt();
-        let o = Default::default();
         let view = (back > 0).then(|| vt.scrollback_view(back)).flatten();
-        let html = match view {
-            Some((view, _)) => neil_vt::html::render_html_trimmed(&*view, &o),
-            None => neil_vt::html::render_html_trimmed(&**vt, &o),
+        let grid = match view {
+            Some((view, _)) => neil_vt::grid::grid_trimmed(&*view),
+            None => neil_vt::grid::grid_trimmed(&**vt),
         };
         let max_back = vt.scrollback_len();
         TermSnap {
-            html,
+            html: String::new(),
+            grid: Some(Arc::new(grid)),
             text: vt.screen_text(),
             back: back.min(max_back),
             max_back,

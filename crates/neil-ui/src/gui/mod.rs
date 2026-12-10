@@ -31,6 +31,7 @@ mod stage_pr;
 mod stage_watched;
 mod stage_wide;
 mod strip;
+mod term_paint;
 mod terminal;
 mod triage;
 mod updates;

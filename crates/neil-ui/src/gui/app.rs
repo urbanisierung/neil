@@ -420,6 +420,12 @@ fn load_view(v: ViewId, mut ui: Signal<UiState>) {
     });
 }
 
+/// The shortest gap between two passes of the UI loop woken by the shown terminal's
+/// output (about 80 a second at most: the terminal keeps up with a 60 Hz display).
+const TERM_GAP: Duration = Duration::from_millis(12);
+/// How long a pass waits for the terminal read it started (async; see the loop).
+const TERM_WAIT: Duration = Duration::from_millis(12);
+
 /// One background read at a time (B4): asks made while it runs fold into one more read
 /// after it, so a burst of bus events never queues a pile of blocking jobs.
 /// One snapshot read for a pane out of the focus: the session, the generation asked
@@ -2072,20 +2078,38 @@ fn Main() -> Element {
                 // B8: the snapshot (it takes the session's terminal lock and renders HTML) is
                 // read on a blocking thread, one read at a time; the pane keeps the last
                 // snapshot meanwhile. A read for another selection or scroll is dropped.
+                // Read the terminal only when it may have changed (asked before the read
+                // starts, so output is read in the pass it woke): output arrived, another
+                // session or scroll position, or the 1 Hz fallback (the read is cached by the
+                // engine's generation, so a needless one is cheap but still a wakeup).
+                if sel.is_some()
+                    && (term_due || sel != term_for || back != term_back_for || slow_due)
+                {
+                    term_job.ask();
+                    term_due = false;
+                    term_for.clone_from(&sel);
+                    term_back_for = back;
+                }
                 if let Some(id) = sel.clone()
                     && term_job.ready()
                 {
                     let (th, l) = (h.term.clone(), local.clone());
                     term_job.run(h.rt.spawn_blocking(move || {
+                        crate::perf::term_snapped();
                         let t = match &l {
                             Some(s) => Some(s.snap(back)),
                             None => th(&id, back),
                         };
                         // The rows it draws, pinned to the pane's bottom: where a search
                         // match is placed (`search::back_for`). Counted here, off the UI.
-                        let rows = t.as_ref().map_or(0, |t| crate::search::rows_of(&t.html));
+                        let rows = t.as_ref().map_or(0, crate::TermSnap::rows);
                         (id, back, t, rows)
                     }));
+                    // The read is short: wait for it here (async, the window keeps drawing
+                    // meanwhile), so the output is drawn in this pass instead of one pass
+                    // later. Bounded: a slow read is taken by a later pass.
+                    let done = std::future::poll_fn(|cx| term_job.poll_done(cx));
+                    let _ = tokio::task::unconstrained(tokio::time::timeout(TERM_WAIT, done)).await;
                 }
                 let mut fresh = false;
                 let t = match term_job.take().await {
@@ -2106,17 +2130,6 @@ fn Main() -> Element {
                         .clone()
                         .filter(|(i, _)| sel.as_ref() == Some(i)),
                 };
-                // Read the terminal only when it may have changed: output arrived, another
-                // session or scroll position, or the 1 Hz fallback (the read is cached by the
-                // engine's generation, so a needless one is cheap but still a wakeup).
-                if sel.is_some()
-                    && (term_due || sel != term_for || back != term_back_for || slow_due)
-                {
-                    term_job.ask();
-                    term_due = false;
-                    term_for.clone_from(&sel);
-                    term_back_for = back;
-                }
                 // A shown history list reads itself again when a command was stored or the
                 // search changed (both wake this loop; no polling).
                 if let Some(id) = &sel {
@@ -2192,6 +2205,8 @@ fn Main() -> Element {
                         super::attach::scan(ui, h, id, &snap.text, cwd, &mut img_seen);
                     }
                     out_gen = out_gen.wrapping_add(1);
+                    crate::perf::count(1);
+                    crate::perf::term_applied();
                     term.set(t);
                 }
                 // §8: only the terminal of the pane in focus is live. A session pane out
@@ -2505,6 +2520,8 @@ fn Main() -> Element {
                 // `unconstrained`: the winit loop runs inside one never-yielding `block_on` poll, so
                 // tokio's coop budget is never refilled; a budgeted timer would self-wake forever
                 // (UI thread spins, input dies) after ~128 ticks.
+                crate::perf::count(0);
+                let mut term_woke = false;
                 let view_msg = tokio::task::unconstrained(async {
                     tokio::select! {
                         _ = tokio::time::sleep(sleep_for) => None,
@@ -2532,7 +2549,9 @@ fn Main() -> Element {
                         // (search text, context use) is read within a second; until then
                         // output does not wake the loop again.
                         _ = neil_core::activity::output_ready(), if term_shown || !out_pending => {
+                            crate::perf::count(3);
                             term_due |= term_shown;
+                            term_woke = term_shown;
                             out_pending = true;
                             None
                         }
@@ -2570,12 +2589,17 @@ fn Main() -> Element {
                         data_due = true;
                     }
                 }
-                // At most one pass per frame (25 fps): a flood of output or UI writes never
-                // turns the loop into a busy one.
+                // At most one pass per frame (25 fps; a pass for the shown terminal's output
+                // [`TERM_GAP`], so it can follow output at the display's rate): a flood of
+                // output or UI writes never turns the loop into a busy one.
                 let gap = tick_at.elapsed();
-                if gap < Duration::from_millis(40) {
-                    tokio::task::unconstrained(tokio::time::sleep(Duration::from_millis(40) - gap))
-                        .await;
+                let min = if term_woke {
+                    TERM_GAP
+                } else {
+                    Duration::from_millis(40)
+                };
+                if gap < min {
+                    tokio::task::unconstrained(tokio::time::sleep(min - gap)).await;
                 }
             }
         }
@@ -2893,15 +2917,18 @@ fn Main() -> Element {
             // external helper (argv only, text on stdin; see `clip.rs`). Reads, never types.
             if let Cmd::CopyTerm { id, back } = cmd {
                 let o = h.orch.clone();
-                let task = h.rt.spawn_blocking(move || match o.vt_text_at(&id, back) {
-                    None => Err("Terminal not attached here — nothing to copy".to_string()),
-                    Some(t) => {
-                        let n = crate::search::line_count(&t);
-                        crate::clip::copy_wait(&t)
-                            .map(|()| n)
-                            .map_err(|e| format!("Not copied — {e}"))
-                    }
-                });
+                // A selection on the terminal surface is copied instead of the page.
+                let sel = super::term_paint::selected_text();
+                let task =
+                    h.rt.spawn_blocking(move || match sel.or_else(|| o.vt_text_at(&id, back)) {
+                        None => Err("Terminal not attached here — nothing to copy".to_string()),
+                        Some(t) => {
+                            let n = crate::search::line_count(&t);
+                            crate::clip::copy_wait(&t)
+                                .map(|()| n)
+                                .map_err(|e| format!("Not copied — {e}"))
+                        }
+                    });
                 spawn(async move {
                     let t = match tokio::task::unconstrained(task).await {
                         Ok(Ok(n)) => crate::Toast::ok(format!(

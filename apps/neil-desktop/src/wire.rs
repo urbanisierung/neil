@@ -1279,9 +1279,10 @@ impl Wire {
     /// is always the live screen: prompts are read from there, never from history.
     #[cfg(feature = "gui")]
     pub fn term(&self, id: &neil_core::SessionId, back: usize) -> Option<neil_ui::TermSnap> {
-        let (html, max_back) = self.orchestrator.vt_html_at(id, back)?;
+        let (grid, max_back) = self.orchestrator.vt_grid_at(id, back)?;
         Some(neil_ui::TermSnap {
-            html,
+            html: String::new(),
+            grid: Some(grid),
             text: self.orchestrator.screen_text(id).unwrap_or_default(),
             back: back.min(max_back),
             max_back,
