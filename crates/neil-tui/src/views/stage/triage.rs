@@ -19,3 +19,8 @@ pub fn view(app: &App, pane: usize) -> Node<RootMsg> {
     let t: Text = text(what).class("truncate text-muted");
     col("grow", [Node::from(t)])
 }
+
+/// A pointer event inside a triage body (`pane.triage*` ids). A click never answers (H7).
+pub fn mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<RootMsg> {
+    None
+}

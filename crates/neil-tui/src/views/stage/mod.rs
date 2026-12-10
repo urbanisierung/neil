@@ -160,10 +160,19 @@ pub fn view(app: &App) -> Node<RootMsg> {
     })
 }
 
-/// A pointer event on the stage (`stage`, `pane.<i>...` ids; 1.2, 1.4).
-pub fn mouse(_app: &App, ev: &crate::rt::MouseIn) -> Option<RootMsg> {
+/// The stage's own view state that the reducer does not hold (1.4: pane widths after a
+/// border drag).
+#[derive(Clone, Debug, Default)]
+pub struct Local {}
+
+/// A pointer event on the stage (`stage`, `pane.<i>...` ids; 1.2, 1.4). Targets inside a
+/// triage body (`pane.triage*`) are the triage's ([`triage::mouse`]).
+pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<RootMsg> {
     use crate::rt::MouseAct;
     let t = ev.target.as_ref()?;
+    if t.id.starts_with("pane.triage") {
+        return triage::mouse(app, ev);
+    }
     match (t.id.as_ref(), &ev.act, t.item) {
         (ID, MouseAct::Click { .. }, Some(i)) => Some(RootMsg::Stage(Msg::Select(i))),
         (ID, MouseAct::Wheel(n), _) => Some(RootMsg::Stage(Msg::Scroll(i32::from(*n) * 3))),

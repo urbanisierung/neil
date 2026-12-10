@@ -222,6 +222,8 @@ pub struct App {
     pub sent: Vec<neil_ui::Cmd>,
     /// The demo's first stage state, applied with the first board read.
     pub seed: Option<Arc<neil_ui::handle::StageSeedFn>>,
+    /// The stage's own view state (pane widths after a drag; 1.4).
+    pub stage_local: views::stage::Local,
     sized: bool,
 }
 
@@ -284,6 +286,7 @@ impl App {
             armed: None,
             sent: Vec::new(),
             seed: None,
+            stage_local: views::stage::Local::default(),
             sized: false,
         }
     }

@@ -74,6 +74,12 @@ pub fn view(app: &App) -> Node<Msg> {
     if app.fit.facts.is_none() && app.facts_open {
         root.push(facts::overlay(app));
     }
+    if let Some(n) = layers::stage_layer(app) {
+        root.push(n);
+    }
+    if let Some(n) = layers::confirm::view(app) {
+        root.push(n);
+    }
     if let Some(l) = app.layers.last() {
         root.push(layers::view(app, *l));
     }

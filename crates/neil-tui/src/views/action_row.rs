@@ -19,3 +19,25 @@ pub fn view(app: &App) -> Node<Msg> {
 pub fn mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<Msg> {
     None
 }
+
+/// The `.` list (`Layer::DotList`; 1.6 fills it from `neil_ui::stage::dot_rows`).
+pub fn dot_list(app: &App) -> Node<Msg> {
+    let t: Text = text("All actions (1.6). Esc closes.").class("wrap");
+    crate::ui::modal(
+        "Actions",
+        crate::ui::col("w-44 py-1", [Node::from(t)]),
+        Msg::Stage(crate::views::stage::Msg::In(
+            crate::views::stage::drive::In::Key {
+                chord: "esc".parse().expect("esc"),
+                typed: None,
+                repeat: false,
+            },
+            app.now_ms(),
+        )),
+    )
+}
+
+/// A pointer event on the `.` list (`layer.dot*` ids; 1.6).
+pub fn dot_mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<Msg> {
+    None
+}

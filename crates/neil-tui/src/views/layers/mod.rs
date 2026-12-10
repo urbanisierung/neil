@@ -39,7 +39,45 @@ pub fn view(_app: &App, l: Layer) -> Node<RootMsg> {
     )
 }
 
-/// A pointer event on a layer (`layer.*` ids; lanes 1.2 confirm, 4.x).
-pub fn mouse(_app: &App, _ev: &crate::rt::MouseIn) -> Option<RootMsg> {
+/// A pointer event on a layer (`layer.*` ids; lanes 1.2 confirm, 1.6 dot list, 4.x).
+pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<RootMsg> {
+    let id = ev.target.as_ref()?.id.as_ref();
+    if id.starts_with("layer.confirm") {
+        return confirm::mouse(app, ev);
+    }
+    if id.starts_with("layer.dot") {
+        return crate::views::action_row::dot_mouse(app, ev);
+    }
     None
+}
+
+/// The layer the stage reducer has open (`app.ui.stage_vm.layer`), one arm per layer:
+/// `.` is the action row's list (1.6); help, menu, find, profile, dialogs and fields are
+/// lanes 4.x (each replaces its arm with its module's `view`).
+pub fn stage_layer(app: &App) -> Option<Node<RootMsg>> {
+    use neil_ui::stage::answer::Layer as L;
+    let l = app.ui.stage_vm.layer?;
+    let name = match l {
+        L::DotList => return Some(crate::views::action_row::dot_list(app)),
+        L::Help => "Help",
+        L::Menu => "Menu",
+        L::Find => "Find",
+        L::Profile => "Profiles",
+        L::Dialog(_) => "Dialog",
+        L::GroupPick | L::GroupName => "Group",
+        L::Text => "Text",
+    };
+    let t: Text = text(format!("{name} arrives with its lane. Esc closes.")).class("wrap");
+    Some(modal(
+        name,
+        col("w-44 py-1", [Node::from(t)]),
+        RootMsg::Stage(crate::views::stage::Msg::In(
+            crate::views::stage::drive::In::Key {
+                chord: "esc".parse().expect("esc"),
+                typed: None,
+                repeat: false,
+            },
+            app.now_ms(),
+        )),
+    ))
 }
