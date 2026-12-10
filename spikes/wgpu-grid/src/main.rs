@@ -167,6 +167,10 @@ fn init(window: Arc<dyn Window>, w: u32, h: u32) -> Gpu {
         .find(|m| caps.present_modes.contains(m))
         .unwrap_or(cfg.present_mode);
     cfg.desired_maximum_frame_latency = 1;
+    // Colours are plain sRGB bytes blended as-is (like a terminal): use a non-sRGB view.
+    if caps.formats.contains(&cfg.format.remove_srgb_suffix()) {
+        cfg.format = cfg.format.remove_srgb_suffix();
+    }
     println!("[{LABEL}] present_mode={:?} format={:?}", cfg.present_mode, cfg.format);
     surface.configure(&device, &cfg);
 
@@ -260,7 +264,7 @@ struct App {
 
 impl App {
     fn frame(&mut self) {
-        let t = Instant::now();
+        self.stats.begin();
         let g = self.gpu.as_ref().unwrap();
         let s = &mut self.stats;
         timed(s, "vt_feed", || self.wl.step());
@@ -292,9 +296,11 @@ impl App {
             g.queue.submit([enc.finish()]);
         });
         // GPU (llvmpipe/lavapipe raster) finishing the submitted work, then present.
+        let rc = termgrid::thread_cpu();
         timed(s, "gpu_wait", || g.device.poll(wgpu::PollType::wait_indefinitely()).unwrap());
         timed(s, "present", || g.queue.present(frame));
-        s.frames.push(t.elapsed());
+        s.add_part("gpu_wait_present_main_thread_cpu", termgrid::thread_cpu() - rc);
+        s.end();
         termgrid::first_frame(LABEL);
         self.frame += 1;
         if self.frame == FRAMES {

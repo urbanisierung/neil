@@ -68,20 +68,21 @@ impl eframe::App for App {
             }
             return;
         }
-        let now = Instant::now();
-        if let Some(prev) = self.last {
-            self.stats.frames.push(now - prev); // previous frame, start to start
+        // A frame is start-to-start of `ui`, so it includes tessellation, GL render, swap.
+        if self.last.is_some() {
+            self.stats.end();
             if let Some(cpu) = frame.info().cpu_usage {
                 self.stats.add_part("eframe_cpu_usage_prev(ui+tessellate+gl_calls)", Duration::from_secs_f32(cpu));
             }
         }
-        self.last = Some(now);
+        self.last = Some(Instant::now());
         if self.frame == FRAMES {
             self.stats.report(LABEL);
             self.idle = Some(Idle::start());
             ctx.request_repaint_after(Duration::from_secs(termgrid::IDLE_SECS));
             return;
         }
+        self.stats.begin();
         let t = Instant::now();
         let s = &mut self.stats;
         timed(s, "vt_feed", || self.wl.step());
@@ -103,7 +104,7 @@ impl eframe::App for App {
 
 fn main() -> eframe::Result {
     let opts = eframe::NativeOptions {
-        vsync: false,
+        glow_options: eframe::egui_glow::GlowConfiguration { vsync: false, ..Default::default() },
         viewport: egui::ViewportBuilder::default().with_inner_size([2000.0, 940.0]).with_title(LABEL),
         ..Default::default()
     };

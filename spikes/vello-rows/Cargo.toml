@@ -12,7 +12,6 @@ anyrender_vello_gpu = "*"
 parley = "=0.13.0"
 kurbo = "0.13.1"
 peniko = "0.6"
-bytemuck = "1"
 winit = "=0.31.0-beta.4"
 
 [workspace]

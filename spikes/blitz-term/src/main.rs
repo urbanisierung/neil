@@ -133,7 +133,7 @@ impl ApplicationHandler for App {
 
 impl App {
     fn frame(&mut self) {
-        let t = Instant::now();
+        self.stats.begin();
         let s = &mut self.stats;
         let doc = self.doc.as_mut().unwrap();
         timed(s, "vt_feed", || self.wl.step());
@@ -148,7 +148,7 @@ impl App {
         let mut inner = doc.inner.borrow_mut();
         timed(s, "style_layout_shape", || inner.resolve(0.0));
         let mut encode = std::time::Duration::ZERO;
-        let r = Instant::now();
+        let (r, rc) = (Instant::now(), termgrid::thread_cpu());
         self.renderer.render(|scene| {
             let e = Instant::now();
             blitz_paint::paint_scene(scene, &mut inner, 1.0, W, H, 0, 0);
@@ -157,7 +157,8 @@ impl App {
         let render = r.elapsed();
         s.add_part("paint_scene_encode", encode);
         s.add_part("vello_render_submit_present", render - encode);
-        s.frames.push(t.elapsed());
+        s.add_part("render_main_thread_cpu_excl_encode", (termgrid::thread_cpu() - rc).saturating_sub(encode));
+        s.end();
         if self.frame == 0 {
             println!("[{LABEL}] dom_nodes={}", inner.tree().len());
         }

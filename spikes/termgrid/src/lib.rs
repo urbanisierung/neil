@@ -132,9 +132,31 @@ pub fn rgb(c: Color) -> Option<[u8; 3]> {
 pub struct Stats {
     pub frames: Vec<Duration>,
     pub parts: Vec<(&'static str, Vec<Duration>)>,
+    open: Option<(Instant, Duration)>,
+    proc_cpu0: Option<f64>,
+}
+
+/// CPU time of the calling thread (ns precision, /proc/thread-self/schedstat). Software
+/// rasterisers (llvmpipe/lavapipe) raster on their own worker threads, so the main
+/// thread's CPU time is the app's CPU-side cost (plus driver submit work on that thread).
+pub fn thread_cpu() -> Duration {
+    let s = std::fs::read_to_string("/proc/thread-self/schedstat").unwrap_or_default();
+    Duration::from_nanos(s.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
 impl Stats {
+    /// Start a frame: wall clock and main-thread CPU.
+    pub fn begin(&mut self) {
+        self.proc_cpu0.get_or_insert_with(cpu_time_s);
+        self.open = Some((Instant::now(), thread_cpu()));
+    }
+    /// End the frame started with `begin`.
+    pub fn end(&mut self) {
+        if let Some((t, c)) = self.open.take() {
+            self.frames.push(t.elapsed());
+            self.add_part("main_thread_cpu", thread_cpu().saturating_sub(c));
+        }
+    }
     pub fn add_part(&mut self, name: &'static str, d: Duration) {
         match self.parts.iter_mut().find(|p| p.0 == name) {
             Some(p) => p.1.push(d),
@@ -153,6 +175,10 @@ impl Stats {
         println!("[{label}] frames={} frame_ms {}", self.frames.len(), f(&self.frames));
         for (name, v) in &self.parts {
             println!("[{label}]   {name}_ms {}", f(v));
+        }
+        if let Some(c0) = self.proc_cpu0 {
+            let per = (cpu_time_s() - c0) * 1e3 / self.frames.len().max(1) as f64;
+            println!("[{label}] process_cpu_ms_per_frame={per:.2} (all threads, incl. software raster)");
         }
         println!("[{label}] peak_rss_kb={}", peak_rss_kb());
     }

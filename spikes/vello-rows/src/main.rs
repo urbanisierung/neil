@@ -107,7 +107,7 @@ struct App {
 
 impl App {
     fn frame(&mut self) {
-        let t = Instant::now();
+        self.stats.begin();
         let s = &mut self.stats;
         timed(s, "vt_feed", || self.wl.step());
         timed(s, "grid_to_rows", || {
@@ -133,7 +133,7 @@ impl App {
         });
         let (specs, cache, cell_w) = (&self.specs, &self.cache, self.cell_w);
         let mut encode = Duration::ZERO;
-        let r = Instant::now();
+        let (r, rc) = (Instant::now(), termgrid::thread_cpu());
         self.renderer.render(|scene| {
             let e = Instant::now();
             scene.fill(Fill::NonZero, Affine::IDENTITY, rgb_color(BG), None, &Rect::new(0.0, 0.0, W as f64, H as f64), AA);
@@ -150,12 +150,11 @@ impl App {
                         let PositionedLayoutItem::GlyphRun(gr) = item else { continue };
                         let run = gr.run();
                         let b = gr.style().brush;
-                        let coords: &[i16] = bytemuck::cast_slice(run.normalized_coords());
                         scene.draw_glyphs(
                             run.font(),
                             run.font_size(),
                             true,
-                            coords,
+                            &[], // static fonts: no variation coords
                             kurbo::Vec2::ZERO,
                             Fill::NonZero,
                             &anyrender::Paint::from(Color::from_rgba8(b[0], b[1], b[2], b[3])),
@@ -172,7 +171,8 @@ impl App {
         });
         s.add_part("scene_encode", encode);
         s.add_part("vello_render_submit_present", r.elapsed() - encode);
-        s.frames.push(t.elapsed());
+        s.add_part("render_main_thread_cpu_excl_encode", (termgrid::thread_cpu() - rc).saturating_sub(encode));
+        s.end();
         termgrid::first_frame(LABEL);
         self.frame += 1;
         if self.frame == FRAMES {
