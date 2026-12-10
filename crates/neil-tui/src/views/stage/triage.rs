@@ -755,7 +755,11 @@ impl Paint<'_, '_> {
 
     fn line(&mut self, r: Rect, l: &Ln) {
         if let Some(f) = l.fill {
+            // A filled line covers what was drawn under it: clear the text, then style.
             let s = self.style(Role::Fg, false, Some(f));
+            for x in r.left()..r.right() {
+                self.buf[(x, r.y)].set_symbol(" ");
+            }
             self.buf.set_style(r, s);
         }
         let mut x = r.x;
@@ -999,9 +1003,15 @@ impl<M> Widget<M> for Body {
             }
             let h = (l.len() as u16).min(main_rect.height);
             let r = Rect::new(main_rect.x, main_rect.y, main_rect.width, h);
-            let bg = p.style(Role::Fg, false, Some(Role::Surface2));
-            p.buf.set_style(r, bg);
             l.iter_mut().for_each(|x| x.fill = Some(Role::Surface2));
+            // Clear what the card drew under it: the view covers its rows.
+            let blank = Ln {
+                segs: vec![],
+                fill: Some(Role::Surface2),
+            };
+            for y in r.top()..r.bottom() {
+                p.line(Rect::new(r.x, y, r.width, 1), &blank);
+            }
             p.lines(r, &l);
         }
         if let Some(f) = vm.field.as_ref() {
