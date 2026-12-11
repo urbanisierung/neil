@@ -196,6 +196,38 @@ pub struct SpawnRequest {
     /// otherwise): the other repositories of a multi-repository start
     /// (docs/design/tui/08-local-repos.md). Each is resolved and checked like `dir`.
     pub add_dirs: Vec<std::path::PathBuf>,
+    /// The session profile it starts from (local claude only; boxed: rarely set).
+    pub session_profile: Option<Box<ProfileLaunch>>,
+}
+
+/// What a session profile adds to one local session (`neil_core::session_profile`).
+/// Stored, so the session is listed as loose while in no project and a resume repeats it.
+#[derive(Clone, Debug, Default)]
+pub struct ProfileLaunch {
+    /// The profile's name (`""`: none, but a loose session).
+    pub name: String,
+    /// `claude --append-system-prompt` text (the profile's instructions). Never written
+    /// into a folder.
+    pub append_system_prompt: Option<String>,
+    /// Claude `--permission-mode` instead of the account's.
+    pub permission_mode: Option<neil_core::local::PermissionMode>,
+    /// Folders the session may use besides the account's `work_dirs` (the profile's working
+    /// and `--add-dir` folders; still canonicalized and checked). The scratch root
+    /// (`neil_core::session_profile::scratch_root`) is always allowed.
+    pub extra_roots: Vec<std::path::PathBuf>,
+}
+
+/// `--append-system-prompt <text>` (nothing for none or blank text).
+pub fn append_args(text: Option<&str>) -> Vec<String> {
+    match text.filter(|t| !t.trim().is_empty()) {
+        Some(t) => vec!["--append-system-prompt".into(), t.into()],
+        None => vec![],
+    }
+}
+
+/// A stored `--permission-mode` (`session_resume.permission_mode`).
+pub fn parse_permission_mode(s: &str) -> Option<neil_core::local::PermissionMode> {
+    serde_json::from_value(serde_json::Value::String(s.into())).ok()
 }
 
 /// `--add-dir <p>` for each folder (a resume repeats them).
@@ -1145,6 +1177,11 @@ impl Orchestrator {
         }
         let mut roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
         roots.extend(r.extra_root.clone());
+        if let Some(sp) = &r.session_profile {
+            roots.extend(sp.extra_roots.iter().cloned());
+            let data = neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref());
+            roots.push(neil_core::session_profile::scratch_root(&data));
+        }
         let parent_dir = parent_row
             .as_ref()
             .and_then(|p| p.work_dir.as_ref().map(std::path::PathBuf::from));
@@ -1282,6 +1319,13 @@ impl Orchestrator {
             }
             self.d.db.set_resume_claude_id(&id, id.as_str())?;
             let model = r.model.as_deref().map(str::trim).filter(|m| !m.is_empty());
+            if let Some(sp) = &r.session_profile {
+                let append = (sp.append_system_prompt.as_deref()).filter(|t| !t.trim().is_empty());
+                extra.args.extend(append_args(append));
+                // repeated by `claude --resume`; also marks the session as loose
+                let mode = sp.permission_mode.map(|m| m.as_arg());
+                self.d.db.set_resume_profile(&id, &sp.name, append, mode)?;
+            }
             extra.args.extend(launch_args(model, &r.allowed_tools));
             if model.is_some() || !r.allowed_tools.is_empty() {
                 // repeated by `claude --resume` after a restart
@@ -1301,7 +1345,12 @@ impl Orchestrator {
                 session_id: id.clone(),
                 env,
                 cloud_env_id,
-                prompt: prompt.text,
+                // A local session with no task starts interactive (a quick session).
+                prompt: if location == neil_core::Location::Local && r.task.trim().is_empty() {
+                    String::new()
+                } else {
+                    prompt.text
+                },
                 cwd,
                 size: PtySize {
                     rows: 40,
@@ -1313,7 +1362,10 @@ impl Orchestrator {
                 profile: profile_name,
                 extra,
                 location,
-                permission_mode: profile.permission_mode(),
+                permission_mode: (r.session_profile.as_ref())
+                    .and_then(|sp| sp.permission_mode)
+                    .filter(|_| location == neil_core::Location::Local)
+                    .unwrap_or_else(|| profile.permission_mode()),
                 granted_env: profile.local_env.clone(),
             },
         );

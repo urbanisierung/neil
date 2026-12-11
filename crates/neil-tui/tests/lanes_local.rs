@@ -181,6 +181,7 @@ fn one_repo_starts_in_its_checkout() {
             repos: vec!["acme/widgets".into()],
             cwd: "acme/widgets".into(),
             prompt: "fix the build".into(),
+            profile: None,
         }]
     );
     let l = &t.core.app.0.lanes;

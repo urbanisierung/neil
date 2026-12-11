@@ -278,6 +278,16 @@ pub fn prompts_dir() -> Result<PathBuf> {
     ))
 }
 
+/// The session profiles folder (`neil_core::session_profile::dir` under the config folder).
+pub fn session_profiles_dir() -> Result<PathBuf> {
+    let env = |k: &str| std::env::var_os(k);
+    let cfg = neil_core::config::user_config_path(&env)
+        .context("no user config folder (set HOME or XDG_CONFIG_HOME)")?;
+    Ok(neil_core::session_profile::dir(
+        cfg.parent().unwrap_or(std::path::Path::new(".")),
+    ))
+}
+
 pub fn run_prompts(c: PromptsCmd) -> Result<ExitCode> {
     let dir = prompts_dir()?;
     let (all, errs) = neil_core::snippets::load_dir(&dir);
@@ -525,6 +535,7 @@ pub async fn spawn_planned(
             allowed_tools: Vec::new(),
             model: None,
             add_dirs: Vec::new(),
+            ..Default::default()
         };
         ids.push(spawn_into(w, req, s.project).await?);
     }

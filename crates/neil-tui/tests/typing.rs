@@ -988,6 +988,19 @@ fn lane_watch_repo() -> Box<dyn Rig> {
     })
 }
 
+fn lane_profile_name() -> Box<dyn Rig> {
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    // `Q`: the session profiles view; `n`: the name of a new profile.
+    t.press("shift+q").press("n");
+    rig(t, |t| {
+        use neil_tui::views::lanes::profiles::Mode;
+        Got::Exact(match lanes_of(t).profiles.as_ref().map(|p| &p.mode) {
+            Some(Mode::Name { text, .. }) => text.clone(),
+            other => format!("<no name field: {other:?}>"),
+        })
+    })
+}
+
 // ---------------------------------------------------------------- hub lenses
 
 /// A hub lens of the full app with its filter field open (`/`).
@@ -1120,6 +1133,7 @@ fn rows() -> Vec<Row> {
         row("lanes picker: watch a command", lane_picker_command),
         row("lanes local flow: repos filter", lane_local_repos).drop(" "),
         row("lanes local flow: prompt", lane_local_prompt),
+        row("lanes session profile: name", lane_profile_name),
         row("lanes watch a PR: repository", lane_watch_repo).drop(" "),
         row("home plan prompt", home_plan),
         row("home new prompt: name", home_prompt_name).cap(64),

@@ -839,6 +839,18 @@ pub mod act {
         V::Open,
         Harmless,
     );
+    pub const LANES_QUICK: A = a(
+        "lanes_quick",
+        "lanes: quick session from profile",
+        V::Open,
+        Harmless,
+    );
+    pub const LANES_PROFILES: A = a(
+        "lanes_profiles",
+        "lanes: session profiles (instructions, model…)",
+        V::Open,
+        Harmless,
+    );
     pub const LANES_CLASSIC: A = a("lanes_classic", "lanes: classic stage", V::Open, Harmless);
 }
 
@@ -858,6 +870,7 @@ pub mod lanes {
         ("m", "move"),
         ("d", "delete"),
         ("L", "new local session"),
+        ("Q", "quick session"),
         ("S", "subscriptions"),
         ("h/l", "fold"),
     ];
@@ -868,7 +881,9 @@ pub mod lanes {
         ("o", "open in browser"),
         ("x", "archive"),
         ("u", "remove"),
+        ("m", "move to project"),
         ("L", "new local session"),
+        ("Q", "quick session"),
         ("h/l", "fold"),
     ];
     /// The context menu of a project or an activity (`.`, Shift+F10, right click).
@@ -903,6 +918,24 @@ pub mod lanes {
     pub const LOCAL_CWD: &[(&str, &str)] =
         &[("↑↓", "pick"), ("Enter", "working folder"), ("Esc", "back")];
     pub const LOCAL_PROMPT: &[(&str, &str)] = &[("Enter", "start"), ("Esc", "back")];
+    /// The session profile step (only when there are profiles).
+    pub const LOCAL_PROFILE: &[(&str, &str)] =
+        &[("↑↓", "pick"), ("Enter", "use profile"), ("Esc", "back")];
+    /// The session profiles view (`Q`, Ctrl+K "lanes: session profiles").
+    pub const PROFILES: &[(&str, &str)] = &[
+        ("Enter", "start quick session"),
+        ("e", "edit"),
+        ("n", "new"),
+        ("r", "rename"),
+        ("d", "delete"),
+        ("Esc", "close"),
+    ];
+    /// Moving an activity: pick the project in Projects.
+    pub const MOVE_ACT: &[(&str, &str)] = &[
+        ("j/k", "pick project"),
+        ("Enter", "move into it"),
+        ("Esc", "cancel"),
+    ];
     /// The prompt step with saved prompts listed under it.
     pub const LOCAL_PROMPT_SAVED: &[(&str, &str)] = &[
         ("↑↓", "saved prompt"),
@@ -1056,7 +1089,7 @@ pub mod lanes {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 47] = [
+pub const BY_NAME: [&StageAction; 49] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -1103,6 +1136,8 @@ pub const BY_NAME: [&StageAction; 47] = [
     &act::LANES_OPEN,
     &act::LANES_LOCAL,
     &act::LANES_SUBS,
+    &act::LANES_QUICK,
+    &act::LANES_PROFILES,
     &act::LANES_CLASSIC,
 ];
 

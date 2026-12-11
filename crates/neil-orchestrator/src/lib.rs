@@ -23,7 +23,8 @@ pub use clone_flow::{CheckoutHow, CheckoutReader, CloneJob};
 pub use cloud_follow::{ATTACH_UNAVAILABLE, CloudFollow};
 pub use orchestrator::{
     AskedPrompt, Clock, Deps, GroupEdit, OrchError, Orchestrator, OverlayEdit, ProcProbe,
-    SYNC_HOLD, SpawnRequest, SystemClock, TestClock, error_chain, no_checkout_message,
+    ProfileLaunch, SYNC_HOLD, SpawnRequest, SystemClock, TestClock, error_chain,
+    no_checkout_message,
 };
 pub use resume::ResumeEntry;
 

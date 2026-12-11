@@ -30,6 +30,7 @@ pub mod pr_detail;
 pub mod project;
 pub mod prompt;
 pub mod scope_filter;
+pub mod session_profile;
 pub mod snippets;
 pub mod sort;
 pub mod sync_status;

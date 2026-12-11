@@ -141,6 +141,7 @@ impl Host for WfHost {
                 allowed_tools: Vec::new(),
                 model: None,
                 add_dirs: Vec::new(),
+                ..Default::default()
             })
             .await
             .map(|id| id.to_string())

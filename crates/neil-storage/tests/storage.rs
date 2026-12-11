@@ -39,8 +39,8 @@ fn wal_on_file_db() {
 #[test]
 fn migrate_idempotent_and_newer_refused() {
     let mut c = rusqlite::Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 29);
-    assert_eq!(migrate(&mut c).unwrap(), 29);
+    assert_eq!(migrate(&mut c).unwrap(), 30);
+    assert_eq!(migrate(&mut c).unwrap(), 30);
     c.pragma_update(None, "user_version", 99).unwrap();
     assert!(matches!(
         migrate(&mut c),
@@ -307,7 +307,7 @@ fn v1_database_migrates_to_default_profile() {
         [],
     )
     .unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 29);
+    assert_eq!(migrate(&mut c).unwrap(), 30);
     let p: String = c
         .query_row("SELECT profile FROM sessions WHERE id='s1'", [], |r| {
             r.get(0)
@@ -377,6 +377,22 @@ fn resume_info_roundtrip() {
     let r = db.resume_info(&s.id).unwrap().unwrap();
     assert_eq!(r.add_dirs, vec!["/w/acme/api".to_string()]);
     assert_eq!(r.claude_session_id, "abc");
+    // the session profile, its instructions and permission mode survive too
+    assert_eq!(r.profile, None);
+    assert!(db.profiled_sessions().unwrap().is_empty());
+    db.set_resume_profile(&s.id, "investigate", Some("Read first."), Some("plan"))
+        .unwrap();
+    db.set_resume_profile(&t.id, "", None, None).unwrap();
+    let r = db.resume_info(&s.id).unwrap().unwrap();
+    assert_eq!(r.profile.as_deref(), Some("investigate"));
+    assert_eq!(r.append_prompt.as_deref(), Some("Read first."));
+    assert_eq!(r.permission_mode.as_deref(), Some("plan"));
+    assert_eq!(r.add_dirs, vec!["/w/acme/api".to_string()]);
+    assert_eq!(db.profiled_sessions().unwrap().len(), 2);
+    assert_eq!(
+        db.recent_session_profiles().unwrap(),
+        vec![String::new(), "investigate".to_string()]
+    );
 }
 
 #[test]

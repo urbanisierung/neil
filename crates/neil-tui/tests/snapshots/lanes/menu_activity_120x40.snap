@@ -4,11 +4,11 @@
 │ ▾ Billing            2 ││ ▾ ● Move invoices to the ledger  ││Move invoices to the ledger                             │
 │  ▾ API               1 ││  ┏ Move invoices to the ledger ━━┓│local session                                           │
 │     Auth             0 ││ ▾┃▸ Show details           Enter ┃│                                                        │
-│   Docs               0 ││  ┃  Archive                x     ┃│Repository acme/billing                                 │
-│                        ││  ┃  Remove from project    u     ┃│Account    default                                      │
-│                        ││  ┃  Add activity…          a     ┃│Id         l1                                           │
-│                        ││  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│                                                        │
-│                        ││                                  ││The session is not running here; its pane shows when it │
+│   Docs               0 ││  ┃  Move to project…       m     ┃│Repository acme/billing                                 │
+│                        ││  ┃  Archive                x     ┃│Account    default                                      │
+│                        ││  ┃  Remove from project    u     ┃│Id         l1                                           │
+│                        ││  ┃  Add activity…          a     ┃│                                                        │
+│                        ││  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│The session is not running here; its pane shows when it │
 │                        ││                                  ││does.                                                   │
 │                        ││                                  ││                                                        │
 │                        ││                                  ││                                                        │
@@ -45,11 +45,11 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gg..................................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
 g..g...................g.gg..hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g...g..................g.gg.ghffffffffffffff...........mmmmm.hg........................................................g
-g.g....................g.gg..hfffffffff................m.....hg........................................................g
+g.g....................g.gg..hffffffffffffffffff.......m.....hg........................................................g
+g........................gg..hfffffffff................m.....hg........................................................g
 g........................gg..hfffffffffffffffffffff....m.....hg........................................................g
 g........................gg..hfffffffffffffff..........m.....hg........................................................g
-g........................gg..hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg........................................................g
-g........................gg..................................ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g........................gg..hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gg..................................ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gg..................................gg........................................................g
 g........................gg..................................gg........................................................g
@@ -90,7 +90,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 .............................ccccccccccccccccccccccccccccccccc..........................................................
 .............................ccccccccccccccccccccccccccccccccc..........................................................
 .............................ccccccccccccccccccccccccccccccccc..........................................................
-........................................................................................................................
+.............................ccccccccccccccccccccccccccccccccc..........................................................
 ........................................................................................................................
 ........................................................................................................................
 ........................................................................................................................

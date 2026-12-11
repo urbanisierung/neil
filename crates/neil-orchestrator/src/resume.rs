@@ -188,7 +188,12 @@ impl Orchestrator {
         let profile = neil_core::config::profile(cfg, &row.profile)
             .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {:?}", row.profile)))?;
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-        let roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+        let mut roots = neil_core::local::local_roots(&profile.work_dirs, home.as_deref());
+        if info.profile.is_some() {
+            // a session profile's scratch folder (`neil_core::session_profile::scratch_root`)
+            let data = neil_core::config::expand_home(&cfg.global.data_dir, home.as_deref());
+            roots.push(neil_core::session_profile::scratch_root(&data));
+        }
         let dir = row
             .work_dir
             .as_deref()
@@ -236,6 +241,9 @@ impl Orchestrator {
                 extra: LaunchExtras {
                     args: ["--resume".to_string(), info.claude_session_id.clone()]
                         .into_iter()
+                        .chain(crate::orchestrator::append_args(
+                            info.append_prompt.as_deref(),
+                        ))
                         .chain(crate::orchestrator::launch_args(
                             info.model.as_deref(),
                             &info.allowed_tools,
@@ -251,7 +259,9 @@ impl Orchestrator {
                     ..Default::default()
                 },
                 location: neil_core::Location::Local,
-                permission_mode: profile.permission_mode(),
+                permission_mode: (info.permission_mode.as_deref())
+                    .and_then(crate::orchestrator::parse_permission_mode)
+                    .unwrap_or_else(|| profile.permission_mode()),
                 granted_env: profile.local_env.clone(),
             },
         );

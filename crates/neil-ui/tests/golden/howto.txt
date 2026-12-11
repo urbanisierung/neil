@@ -36,6 +36,7 @@ Shift+L | work locally next to a cloud session
 f | start a session on a pull request
 Alt+T | open a shell in the checkout
 , then | open claude.ai
+, then | start a session with my own instructions
 ## Pull requests
 d | read the diff
 Shift+A | approve
@@ -69,9 +70,10 @@ a | add activity
 N | sub-project
 r | rename
 x | archive
-m | move
+m | move · move to project
 d | delete
 L | new local session
+Q | quick session
 S | subscriptions
 h/l | fold
 Enter | details · move under it

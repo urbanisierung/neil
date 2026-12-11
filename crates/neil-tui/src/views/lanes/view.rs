@@ -62,6 +62,7 @@ fn title(app: &App, l: Lane, name: &str, n: Option<usize>) -> String {
 pub fn active(app: &App) -> bool {
     app.lanes.picker.is_none()
         && app.lanes.local.is_none()
+        && app.lanes.profiles.is_none()
         && app.lanes.menu.is_none()
         && app.layers.is_empty()
         && app.dialogs.open.is_none()
@@ -83,7 +84,13 @@ pub fn widths(cols: u16) -> (u16, u16) {
 pub fn body(app: &App) -> Node<Root> {
     let (pw, aw) = widths(app.cols);
     let np = app.home.snap.projects.len();
-    let na = super::project(app).map(|p| app.home.snap.in_project(p).count());
+    let na = super::project(app).map(|p| {
+        if p == super::rows::LOOSE {
+            app.home.snap.loose.len()
+        } else {
+            app.home.snap.in_project(p).count()
+        }
+    });
     row(
         "grow",
         [
@@ -167,6 +174,17 @@ fn projects(app: &App) -> Vec<Node<Root>> {
         Mode::Move(id) => {
             out.push(
                 text(format!("Move {} under…", name_of(*id)))
+                    .class("text-accent wrap shrink-0")
+                    .into(),
+            );
+            out.push(gap());
+        }
+        Mode::MoveAct(a) => {
+            let t = (snap.acts.iter())
+                .find(|x| x.id == *a)
+                .map_or(String::new(), |x| x.title.clone());
+            out.push(
+                text(format!("Move {t} into…"))
                     .class("text-accent wrap shrink-0")
                     .into(),
             );
@@ -376,7 +394,7 @@ pub fn footer(app: &App) -> Node<Root> {
         vec![hints::TERMINAL]
     } else if l.menu.is_some() {
         vec![hints::MENU]
-    } else if l.picker.is_some() || l.local.is_some() || l.subs.is_some() {
+    } else if l.picker.is_some() || l.local.is_some() || l.subs.is_some() || l.profiles.is_some() {
         // The modal shows its own keys.
         vec![]
     } else {
@@ -385,6 +403,7 @@ pub fn footer(app: &App) -> Node<Root> {
             (Mode::Delete(_), _) => vec![hints::DELETE],
             (Mode::Archive(_), _) => vec![hints::ARCHIVE],
             (Mode::Move(_), _) => vec![hints::MOVE],
+            (Mode::MoveAct(_), _) => vec![hints::MOVE_ACT],
             (_, Lane::Projects) => vec![hints::PROJECTS],
             (_, Lane::Activities) => vec![hints::ACTIVITIES],
             (_, Lane::Details) => vec![hints::DETAILS],
@@ -412,6 +431,7 @@ pub fn footer(app: &App) -> Node<Root> {
 pub fn overlay(app: &App) -> Option<Node<Root>> {
     (super::menu::view(app))
         .or_else(|| super::subs::view(app))
+        .or_else(|| super::profiles::view(app))
         .or_else(|| super::local::view(app))
         .or_else(|| picker::view(app))
 }

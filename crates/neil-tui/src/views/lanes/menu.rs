@@ -68,6 +68,27 @@ fn name(app: &App, p: ProjectId) -> String {
 
 /// The rows for project `p`.
 pub fn for_project(app: &App, p: ProjectId) -> State {
+    if p == super::rows::LOOSE {
+        let q = || Msg::Profiles(super::profiles::Msg::Open);
+        return State {
+            title: super::rows::LOOSE_LABEL.into(),
+            items: vec![
+                item("Open sessions", "Enter", Msg::Focus(Lane::Activities)),
+                item("Quick session from profile…", "Q", q()),
+                item(
+                    "New project…",
+                    "n",
+                    Msg::Begin(Mode::Name {
+                        parent: None,
+                        rename: None,
+                        text: String::new(),
+                    }),
+                ),
+            ],
+            sel: 0,
+            at: (0, 0),
+        };
+    }
     let nm = |parent, rename, text| {
         Msg::Begin(Mode::Name {
             parent,
@@ -119,8 +140,11 @@ pub fn for_activity(app: &App, sel: ASel) -> State {
             if super::open::is_cloud(app, a) {
                 items.push(item("Open in browser", "o", Msg::Open(a)));
             }
+            items.push(item("Move to project…", "m", Msg::Begin(Mode::MoveAct(a))));
             items.push(item("Archive", "x", Msg::Run(Op::Archive(a))));
-            items.push(item("Remove from project", "u", Msg::Run(Op::Unassign(a))));
+            if x.is_some_and(|x| x.project_id.is_some()) {
+                items.push(item("Remove from project", "u", Msg::Run(Op::Unassign(a))));
+            }
             items.push(item("Add activity…", "a", Msg::Add));
             State {
                 title,

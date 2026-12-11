@@ -45,9 +45,16 @@ pub struct ResumeRow {
     pub allowed_tools: Vec<String>,
     /// `--add-dir` folders the session was spawned with (empty: none).
     pub add_dirs: Vec<String>,
+    /// Session profile the session started from (`None`: none; `Some("")`: started with
+    /// no profile, but loose).
+    pub profile: Option<String>,
+    /// `--append-system-prompt` text (`None`: none).
+    pub append_prompt: Option<String>,
+    /// `--permission-mode` of the session's profile (`None`: the account's).
+    pub permission_mode: Option<String>,
 }
 
-const SEL: &str = "SELECT session_id,claude_session_id,pid,pid_start,state,reason,model,allowed_tools,add_dirs FROM session_resume";
+const SEL: &str = "SELECT session_id,claude_session_id,pid,pid_start,state,reason,model,allowed_tools,add_dirs,profile,append_prompt,permission_mode FROM session_resume";
 
 impl Db {
     pub fn resume_info(&self, id: &SessionId) -> Result<Option<ResumeRow>> {
@@ -97,6 +104,44 @@ impl Db {
         )?;
         Ok(())
     }
+    /// Remember the session profile, its instructions and permission mode so a resume
+    /// repeats them (and the session is listed as loose while in no project).
+    pub fn set_resume_profile(
+        &self,
+        id: &SessionId,
+        profile: &str,
+        append_prompt: Option<&str>,
+        permission_mode: Option<&str>,
+    ) -> Result<()> {
+        self.conn().execute(
+            "INSERT INTO session_resume(session_id,profile,append_prompt,permission_mode)
+             VALUES(?1,?2,?3,?4)
+             ON CONFLICT(session_id) DO UPDATE SET profile=?2, append_prompt=?3,
+               permission_mode=?4",
+            params![id.as_str(), profile, append_prompt, permission_mode],
+        )?;
+        Ok(())
+    }
+    /// Session profile names, most recently started first, each once ('' = none).
+    pub fn recent_session_profiles(&self) -> Result<Vec<String>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT profile FROM session_resume WHERE profile IS NOT NULL
+             GROUP BY profile ORDER BY MAX(rowid) DESC",
+        )?;
+        Ok(st
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?)
+    }
+    /// Ids of the sessions started from a session profile (or as loose sessions).
+    pub fn profiled_sessions(&self) -> Result<Vec<String>> {
+        let c = self.rconn();
+        let mut st =
+            c.prepare_cached("SELECT session_id FROM session_resume WHERE profile IS NOT NULL")?;
+        Ok(st
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?)
+    }
     pub fn set_resume_proc(&self, id: &SessionId, pid: u32, start: Option<u64>) -> Result<()> {
         self.conn().execute(
             "INSERT INTO session_resume(session_id,pid,pid_start) VALUES(?1,?2,?3)
@@ -132,5 +177,8 @@ fn to_row(r: &rusqlite::Row) -> rusqlite::Result<ResumeRow> {
             .get::<_, Option<String>>(8)?
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default(),
+        profile: r.get(9)?,
+        append_prompt: r.get(10)?,
+        permission_mode: r.get(11)?,
     })
 }

@@ -9,7 +9,10 @@
 use neil_core::plan::Plan;
 use neil_core::project::{ActivityId, ProjectId};
 use neil_storage::{ActivityEventRow, ActivityRow, ProjectRow};
+use std::path::PathBuf;
 use std::sync::Arc;
+
+pub use neil_core::session_profile::SessionProfile;
 
 /// One `[[subscription]]` of the config, as the Subscriptions view lists it (edited in
 /// Settings, not there).
@@ -58,6 +61,9 @@ pub struct Snapshot {
     pub candidates: Vec<ActivityId>,
     /// The live log of each command watch (newest [`LOG_ROWS`] rows, oldest first).
     pub logs: Vec<(ActivityId, Vec<ActivityEventRow>)>,
+    /// Loose sessions: unassigned top-level Local activities started from a session profile
+    /// (or as a quick session), newest first. The lanes list them under "Loose sessions".
+    pub loose: Vec<ActivityId>,
     pub now: i64,
 }
 
@@ -133,6 +139,8 @@ pub struct LocalStart {
     /// The repository the session runs in (one of `repos`).
     pub cwd: String,
     pub prompt: String,
+    /// The session profile it starts from (`None`: none).
+    pub profile: Option<String>,
 }
 
 pub trait Store: Send + Sync {
@@ -276,6 +284,27 @@ pub trait Store: Send + Sync {
     fn prompt_remove(&self, _name: &str) -> Result<(), String> {
         Err("prompts are not available here".into())
     }
+    /// The session profiles, most recently used first (the example one is written when
+    /// none exist). Blocks (files, storage).
+    fn session_profiles(&self) -> Result<Vec<SessionProfile>, String> {
+        Ok(Vec::new())
+    }
+    /// The file of session profile `name` (to open in `$EDITOR`), created with a stub
+    /// when `create` (refused when it exists). Blocks.
+    fn session_profile_file(&self, _name: &str, _create: bool) -> Result<PathBuf, String> {
+        Err("session profiles are not available here".into())
+    }
+    fn session_profile_rename(&self, _from: &str, _to: &str) -> Result<(), String> {
+        Err("session profiles are not available here".into())
+    }
+    fn session_profile_remove(&self, _name: &str) -> Result<(), String> {
+        Err("session profiles are not available here".into())
+    }
+    /// Starts a loose local session (in no project) from session profile `name`: its
+    /// working folder, else a fresh scratch folder. Returns one line. Blocks.
+    fn start_quick(&self, _name: &str) -> Result<String, String> {
+        Err("starting a session is not available here".into())
+    }
 }
 
 fn e(x: impl std::fmt::Display) -> String {
@@ -307,6 +336,14 @@ impl Store for neil_storage::Db {
         let acts = self.activities(ActivityScope::All).map_err(e)?;
         let candidates = candidates(&acts, |_| true);
         let logs = logs(self, &acts);
+        let profiled: std::collections::HashSet<String> =
+            self.profiled_sessions().map_err(e)?.into_iter().collect();
+        let loose = (acts.iter())
+            .filter(|a| a.kind == neil_core::project::ActivityKind::Local)
+            .filter(|a| a.project_id.is_none() && a.parent_id.is_none())
+            .filter(|a| profiled.contains(&a.key))
+            .map(|a| a.id)
+            .collect();
         Ok(Snapshot {
             projects: self
                 .projects_all()
@@ -317,6 +354,7 @@ impl Store for neil_storage::Db {
             acts,
             candidates,
             logs,
+            loose,
             suggest: un
                 .into_iter()
                 .filter_map(|(a, p)| Some((a.id, p?)))
