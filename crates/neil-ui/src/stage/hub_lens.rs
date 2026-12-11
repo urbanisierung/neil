@@ -509,7 +509,8 @@ pub fn layer_words(st: &UiState) -> Option<String> {
     let p = st.stage_vm.pane()?;
     if let Some(c) = &p.input.confirm {
         let text = confirm_text(c)?;
-        return Some(format!("{text} Ctrl+Enter does it, Esc keeps."));
+        let k = super::keys::accept_key();
+        return Some(format!("{text} {k} does it, Esc keeps."));
     }
     let typed = p.input.locked.as_ref()?;
     let words: Vec<String> = typed

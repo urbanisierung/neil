@@ -339,3 +339,17 @@ fn help_notes_say_what_the_spec_asks() {
         ]
     );
 }
+
+/// Hints name the key the table binds, legacy-safe first (TUI plan 1.7): a rebind of the
+/// table moves the hint with it.
+#[test]
+fn hints_name_the_keys_of_the_table() {
+    use neil_ui::stage::keys::{Scope, accept_key, act, key_of, send_key};
+    assert_eq!(accept_key(), "Ctrl+J");
+    assert_eq!(send_key(), "Alt+Enter");
+    assert_eq!(
+        key_of(Scope::Normal, &act::NEW_SESSION).as_deref(),
+        Some("Ctrl+N")
+    );
+    assert_eq!(key_of(Scope::Confirm, &act::NEW_SESSION), None);
+}

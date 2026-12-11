@@ -450,11 +450,10 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
             };
             (
                 "Post to anu",
-                vec![
-                    format!("Posts as {who}."),
-                    "Ctrl+Enter shows the preview. Ctrl+Enter again posts exactly that."
-                        .to_string(),
-                ],
+                vec![format!("Posts as {who}."), {
+                    let k = super::keys::send_key();
+                    format!("{k} shows the preview. {k} again posts exactly that.")
+                }],
                 "what to post",
                 vec![],
                 ready,
@@ -476,7 +475,7 @@ pub fn dialog(st: &UiState, d: Dialog, ctx: &ReduceCtx) -> DialogVm {
             .then(|| super::anu::preview(st).map(|p| p.render.clone()))
             .flatten(),
         hints: vec![
-            hint("Ctrl+Enter", verb),
+            hint(&super::keys::send_key(), verb),
             hint("Enter", "new line"),
             hint("Esc", "close, the draft is kept"),
         ],

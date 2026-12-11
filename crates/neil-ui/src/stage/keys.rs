@@ -158,6 +158,27 @@ pub fn chord_text(c: &KeyChord) -> String {
     s
 }
 
+/// The key a hint names for `action` in `scope`: the first chord the scope binds to it
+/// (the table lists the legacy-safe chord first), as the screen writes it. One place, so a
+/// hint follows the table; `None` when the scope does not bind the action.
+pub fn key_of(scope: Scope, action: &StageAction) -> Option<String> {
+    scope
+        .bindings()
+        .iter()
+        .find(|b| b.action.is_some_and(|a| a == action))
+        .map(|b| key_words(&b.chord))
+}
+
+/// [`key_of`] for the accept key of a confirm.
+pub fn accept_key() -> String {
+    key_of(Scope::Confirm, &act::CONFIRM_ACCEPT).unwrap_or_else(|| "Ctrl+Enter".into())
+}
+
+/// [`key_of`] for the send key of a dialog's field (the reply field's scope).
+pub fn send_key() -> String {
+    key_of(Scope::Field(FieldKind::Reply), &act::FIELD_SEND).unwrap_or_else(|| "Ctrl+Enter".into())
+}
+
 /// The chord as the screen writes it (`Ctrl+Shift+Space`, `Alt+Enter`, `Shift+U`,
 /// `Alt+Shift+T`): the modifiers in the order of the spec and of the chips, the key with
 /// a capital where it is a word. A plain letter stays as it is typed (`y`, not `Y`: a
