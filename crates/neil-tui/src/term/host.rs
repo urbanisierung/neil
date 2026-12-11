@@ -176,7 +176,14 @@ impl Engine {
                 paste,
             )
             .map_err(|e| format!("the shell did not start: {e}"))?;
-        Ok(Self::run(rt, host, pty, spawned, (rows, cols), Box::new(|| {})))
+        Ok(Self::run(
+            rt,
+            host,
+            pty,
+            spawned,
+            (rows, cols),
+            Box::new(|| {}),
+        ))
     }
 
     /// Runs `argv` (no shell) with `env` added to Neil's own. No history or log sink is

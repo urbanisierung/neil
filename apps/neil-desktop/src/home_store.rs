@@ -182,8 +182,13 @@ fn add_profile(target: &std::path::Path, name: &str) -> Result<String, String> {
     } else {
         Mode::New
     };
-    let text = render(existing.as_deref(), &edits, mode, &crate::connect::validator)
-        .map_err(|e| e.to_string())?;
+    let text = render(
+        existing.as_deref(),
+        &edits,
+        mode,
+        &crate::connect::validator,
+    )
+    .map_err(|e| e.to_string())?;
     write(target, &text).map_err(|e| e.to_string())?;
     Ok(format!(
         "added [profiles.{name}] claude_config_dir = \"{dir}\" to {}",
@@ -219,12 +224,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let f = d.join("neil.toml");
-        std::fs::write(&f, "# mine\n[profiles.work]\nclaude_config_dir = \"~/.claude-work\"\n").unwrap();
+        std::fs::write(
+            &f,
+            "# mine\n[profiles.work]\nclaude_config_dir = \"~/.claude-work\"\n",
+        )
+        .unwrap();
         let line = add_profile(&f, "side").unwrap();
-        assert!(line.contains("[profiles.side]") && line.contains("~/.claude-side"), "{line}");
+        assert!(
+            line.contains("[profiles.side]") && line.contains("~/.claude-side"),
+            "{line}"
+        );
         let t = std::fs::read_to_string(&f).unwrap();
         assert!(t.contains("# mine") && t.contains("[profiles.work]"), "{t}");
-        assert!(t.contains("[profiles.side]") && t.contains("claude_config_dir = \"~/.claude-side\""), "{t}");
+        assert!(
+            t.contains("[profiles.side]") && t.contains("claude_config_dir = \"~/.claude-side\""),
+            "{t}"
+        );
         // An existing profile is never overwritten; a bad name is refused; the file is as it was.
         let before = t.clone();
         assert!(add_profile(&f, "side").unwrap_err().contains("exists"));
@@ -234,13 +249,20 @@ mod tests {
         // No file yet: it is created.
         let g = d.join("new/neil.toml");
         add_profile(&g, "solo").unwrap();
-        assert!(std::fs::read_to_string(&g).unwrap().contains("[profiles.solo]"));
+        assert!(
+            std::fs::read_to_string(&g)
+                .unwrap()
+                .contains("[profiles.solo]")
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
     fn cancel_ends_a_slow_planner_child_quickly() {
-        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
         let cancel = Arc::new(AtomicBool::new(false));
         let mut run = crate::plan::claude_planner_cancel(
             "sleep",
@@ -256,7 +278,11 @@ mod tests {
         });
         let r = run(&["30".to_string()], "");
         assert!(r.unwrap_err().contains("cancelled"));
-        assert!(t.elapsed() < std::time::Duration::from_secs(3), "{:?}", t.elapsed());
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(3),
+            "{:?}",
+            t.elapsed()
+        );
     }
 
     #[test]

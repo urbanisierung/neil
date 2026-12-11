@@ -310,7 +310,12 @@ fn n_makes_a_new_prompt_with_a_name_and_a_body() {
     g.type_text("review");
     g.press("alt+enter");
     assert!(g.screen().contains("exists"), "{}", g.screen());
-    assert!(g.store.calls().iter().all(|c| !c.starts_with("prompt_save")));
+    assert!(
+        g.store
+            .calls()
+            .iter()
+            .all(|c| !c.starts_with("prompt_save"))
+    );
     for _ in 0..6 {
         g.press("backspace");
     }

@@ -26,7 +26,7 @@
 │                        ││ Vars     none                                                                              │
 │                        ││ Review the diff.                                                                           │
 │                        ││ Be brief.                                                                                  │
-│                        ││j/k move · Enter paste (never sends) · d delete · r reload · Esc back                       │
+│                        ││j/k move · Enter paste (never sends) · n new · d delete · Esc back                          │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
  r check now                                                                                                Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)

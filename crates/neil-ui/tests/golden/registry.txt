@@ -158,6 +158,10 @@ z => Snooze
 "Artifacts: claude.ai pages your sessions made" | view | Some("Shift+W") | ToggleArtifacts
 "Charts" | view | None | OpenCharts
 "Organize sessions" | view | None | OpenOrganize
+"Home: projects" | view | None | OpenHome
+"Home: new project" | view | None | NewProject
+"Home: accounts" | view | None | OpenAccounts
+"Home: prompts" | view | None | OpenPrompts
 "Post to Slack thread" | view | None | OpenSlackThread
 "Workflow log" | view | None | ToggleWfLog
 "Switch to light theme" | view | Some("Ctrl+T") | ToggleTheme
@@ -245,6 +249,10 @@ z => Snooze
 "Artifacts: claude.ai pages your sessions made" | view | Some("Shift+W") | ToggleArtifacts
 "Charts" | view | None | OpenCharts
 "Organize sessions" | view | None | OpenOrganize
+"Home: projects" | view | None | OpenHome
+"Home: new project" | view | None | NewProject
+"Home: accounts" | view | None | OpenAccounts
+"Home: prompts" | view | None | OpenPrompts
 "Post to Slack thread" | view | None | OpenSlackThread
 "Workflow log" | view | None | ToggleWfLog
 "Switch to light theme" | view | Some("Ctrl+T") | ToggleTheme

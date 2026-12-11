@@ -15,8 +15,8 @@ use crate::ui::vlist::{ListState, VList, nav};
 use crate::ui::{Node, RenderCx, Role, Widget, col, text};
 use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
-use neil_core::project::{ActivityId, ActivityKind, ProjectId};
 use neil_core::SessionId;
+use neil_core::project::{ActivityId, ActivityKind, ProjectId};
 use neil_storage::ActivityRow;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -277,7 +277,10 @@ pub fn view(app: &App) -> Node<Root> {
                         let k = needs(&sn, &nm, Scope::Project(p.id));
                         let (lead, d) = match k {
                             0 => (("◆", Role::Accent), format!("{n} activities")),
-                            _ => (("●", Role::Danger), format!("{n} activities · {k} need you")),
+                            _ => (
+                                ("●", Role::Danger),
+                                format!("{n} activities · {k} need you"),
+                            ),
                         };
                         paint(a, b, cx, sel, lead, &p.name, &d);
                     }
@@ -347,8 +350,14 @@ mod tests {
             ],
             ..Default::default()
         };
-        let nm: Vec<SessionId> = ["s1", "s2", "s4", "s5"].map(|s| s.parse().unwrap()).to_vec();
-        assert_eq!(needs(&snap, &nm, Scope::Project(7)), 2, "terminal has no light");
+        let nm: Vec<SessionId> = ["s1", "s2", "s4", "s5"]
+            .map(|s| s.parse().unwrap())
+            .to_vec();
+        assert_eq!(
+            needs(&snap, &nm, Scope::Project(7)),
+            2,
+            "terminal has no light"
+        );
         assert_eq!(needs(&snap, &nm, Scope::Project(8)), 1);
         assert_eq!(needs(&snap, &nm, Scope::Unsorted), 1);
         assert_eq!(needs(&snap, &nm, Scope::Filed), 3);

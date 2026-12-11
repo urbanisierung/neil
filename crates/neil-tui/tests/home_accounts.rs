@@ -95,7 +95,12 @@ fn a_new_account_is_written_by_the_store_then_signs_in() {
     g.type_text("work");
     g.press("enter");
     assert!(g.screen().contains("work exists"), "{}", g.screen());
-    assert!(g.store.calls().iter().all(|c| !c.starts_with("add_account")));
+    assert!(
+        g.store
+            .calls()
+            .iter()
+            .all(|c| !c.starts_with("add_account"))
+    );
     // A good name: the store writes the profile (its summary line is shown), then the login
     // is asked for.
     g.press("a");

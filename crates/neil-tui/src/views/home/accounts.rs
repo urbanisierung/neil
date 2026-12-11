@@ -13,8 +13,8 @@
 use super::store::{AccountLine, Login};
 use super::{Msg as Home, job};
 use crate::rt::{Fx, MouseIn};
-use crate::ui::vlist::{ListState, nav};
 use crate::term::{self, HostRef, Msg as TMsg, Tab, TermKey};
+use crate::ui::vlist::{ListState, nav};
 use crate::ui::{Node, Role, col, text};
 use crate::views::lens::artifacts::{self as a, Frame};
 use crate::{App, Msg as Root};

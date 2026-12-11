@@ -7,7 +7,7 @@ use neil_core::project::ActivityKind as K;
 use neil_storage::ActivityRow;
 use neil_tui::views::home::{self, Msg as H, Page, store::Snapshot};
 use neil_tui::views::layers::Msg as LayerMsg;
-use neil_tui::{Msg, App};
+use neil_tui::{App, Msg};
 use neil_ui::keymap::Action as A;
 use neil_ui::stage::menu::menu;
 use stage::*;
@@ -46,7 +46,10 @@ fn with_snapshot(t: &mut neil_tui::rt::test::TestLoop<App>) -> String {
     };
     t.core.app.home.snap = Arc::new(Snapshot {
         projects: vec![p],
-        acts: vec![row(1, K::Local, &key, Some(1)), row(2, K::Terminal, "t1", Some(1))],
+        acts: vec![
+            row(1, K::Local, &key, Some(1)),
+            row(2, K::Terminal, "t1", Some(1)),
+        ],
         ..Default::default()
     });
     t.core.app.home.loaded = true;
@@ -62,7 +65,8 @@ fn the_menu_lists_the_home_pages_and_runs_them() {
         ("prompts", Page::Prompts),
     ] {
         let (mut t, _) = tui(hosted_asks(), 120, 40);
-        t.press(",").type_text(&format!("home {}", q.split(' ').next().unwrap()));
+        t.press(",")
+            .type_text(&format!("home {}", q.split(' ').next().unwrap()));
         let m = menu(&t.core.app.host.st).unwrap();
         let labels: Vec<_> = m.rows().map(|r| r.label.clone()).collect();
         assert!(

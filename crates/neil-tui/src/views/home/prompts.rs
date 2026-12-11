@@ -8,8 +8,8 @@ use super::store::PromptLine;
 use super::{Msg as Home, job};
 use crate::rt::{Fx, MouseIn};
 use crate::ui::textarea::{Edit, TextArea};
-use crate::ui::{Node, col, text};
 use crate::ui::vlist::{ListState, nav};
+use crate::ui::{Node, col, text};
 use crate::views::lens::artifacts::{self as a, Frame};
 use crate::{App, Msg as Root};
 use neil_core::snippets::valid_name;
@@ -307,14 +307,19 @@ fn form_view(f: &Form) -> Node<Root> {
             "grow border",
             [Node::leaf(
                 "grow",
-                f.body
-                    .view("home.prompts.body", "The prompt; {{var}} asks a value", f.in_body),
+                f.body.view(
+                    "home.prompts.body",
+                    "The prompt; {{var}} asks a value",
+                    f.in_body,
+                ),
             )],
         )
         .title("Text"),
     ];
     if !f.error.is_empty() {
-        kids.push(Node::from(text(f.error.clone()).class("text-warning shrink-0")));
+        kids.push(Node::from(
+            text(f.error.clone()).class("text-warning shrink-0"),
+        ));
     }
     col("grow", kids)
 }
