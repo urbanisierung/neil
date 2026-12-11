@@ -524,6 +524,7 @@ pub async fn spawn_planned(
             extra_root: None,
             allowed_tools: Vec::new(),
             model: None,
+            add_dirs: Vec::new(),
         };
         let id = w.orchestrator.spawn(req).await?;
         w.db.activities_refresh(&[], now())?;

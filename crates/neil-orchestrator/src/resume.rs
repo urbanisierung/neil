@@ -240,6 +240,7 @@ impl Orchestrator {
                             info.model.as_deref(),
                             &info.allowed_tools,
                         ))
+                        .chain(crate::orchestrator::add_dir_args(&info.add_dirs))
                         .collect(),
                     hooks: (agent == neil_core::Agent::Claude)
                         .then(|| self.hook_layer())

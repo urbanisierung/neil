@@ -192,6 +192,17 @@ pub struct SpawnRequest {
     /// Claude `--model` for this one spawn only (local claude; opencode ignores it). Only
     /// "Configure with agent" sets it (`config_agent.model` or `--model`).
     pub model: Option<String>,
+    /// Folders a local session may also use (`claude --add-dir`, local claude only; ignored
+    /// otherwise): the other repositories of a multi-repository start
+    /// (docs/design/tui/08-local-repos.md). Each is resolved and checked like `dir`.
+    pub add_dirs: Vec<std::path::PathBuf>,
+}
+
+/// `--add-dir <p>` for each folder (a resume repeats them).
+pub fn add_dir_args(dirs: &[String]) -> Vec<String> {
+    dirs.iter()
+        .flat_map(|d| ["--add-dir".to_string(), d.clone()])
+        .collect()
 }
 
 /// [`neil_vt::probe`] for a session of `agent`. The decision and context parsers read
@@ -1190,6 +1201,17 @@ impl Orchestrator {
         if location == neil_core::Location::Cloud && by_hand {
             cloud_cwd_ok(work_dir.as_deref(), r.repo.as_ref())?;
         }
+        let add_dirs: Vec<String> = if location == neil_core::Location::Local
+            && agent == neil_core::Agent::Claude
+        {
+            (r.add_dirs.iter())
+                .map(|d| neil_core::local::resolve_local_dir(d, &roots, home.as_deref()))
+                .map(|d| d.map(|d| d.to_string_lossy().into_owned()))
+                .collect::<Result<_, _>>()
+                .map_err(|m| ConfigError::invalid("add_dir", m))?
+        } else {
+            vec![]
+        };
         let cwd = work_dir
             .clone()
             .or_else(|| profile.work_dir(home.as_deref()));
@@ -1265,6 +1287,10 @@ impl Orchestrator {
             if model.is_some() || !r.allowed_tools.is_empty() {
                 // repeated by `claude --resume` after a restart
                 self.d.db.set_resume_launch(&id, model, &r.allowed_tools)?;
+            }
+            if !add_dirs.is_empty() {
+                extra.args.extend(add_dir_args(&add_dirs));
+                self.d.db.set_resume_add_dirs(&id, &add_dirs)?;
             }
         }
         if location == neil_core::Location::Local {

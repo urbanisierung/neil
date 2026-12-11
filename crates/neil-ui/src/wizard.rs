@@ -446,6 +446,7 @@ impl WizardRun {
             extra_root: None,
             allowed_tools: Vec::new(),
             model: None,
+            add_dirs: Vec::new(),
         })))
     }
 }

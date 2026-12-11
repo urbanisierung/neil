@@ -129,6 +129,76 @@ pub struct ClonePlan {
     pub target: String,
 }
 
+/// Where a local session's repository lives (docs/design/tui/08-local-repos.md).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalCheckout {
+    /// `[[repos]] path` of the repository: used as is, never cloned.
+    Configured(PathBuf),
+    /// `<base>/<owner>/<name>` is already a checkout: reused.
+    Reuse(PathBuf),
+    /// Nothing there yet: clone `url` into `target`.
+    Clone { url: String, target: PathBuf },
+}
+
+impl LocalCheckout {
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Configured(p) | Self::Reuse(p) => p,
+            Self::Clone { target, .. } => target,
+        }
+    }
+}
+
+/// The checkout folder of `owner/name` under the work folder `base`: `<base>/<owner>/<name>`.
+pub fn org_target(base: &Path, owner: &str, name: &str) -> PathBuf {
+    base.join(owner).join(name)
+}
+
+/// The rule for a local session's repository `owner/name`: its configured path, else
+/// `<base>/<owner>/<name>` reused when it is a checkout ([`TargetState::ThisRepo`]), cloned
+/// when [`TargetState::Free`], refused when [`TargetState::Taken`]. `base`: the profile's
+/// first work folder (`None`: nothing can be cloned).
+pub fn plan_local(
+    owner: &str,
+    name: &str,
+    configured: Option<PathBuf>,
+    base: Option<&Path>,
+    form: RemoteForm,
+    state: &dyn Fn(&Path) -> TargetState,
+) -> Result<LocalCheckout, String> {
+    if let Some(p) = configured {
+        return Ok(LocalCheckout::Configured(p));
+    }
+    let base = base.ok_or_else(|| {
+        format!("no folder to clone {owner}/{name} into: add a work folder to the profile")
+    })?;
+    let target = org_target(base, owner, name);
+    match state(&target) {
+        TargetState::ThisRepo => Ok(LocalCheckout::Reuse(target)),
+        TargetState::Free => Ok(LocalCheckout::Clone {
+            url: clone_url(owner, name, form),
+            target,
+        }),
+        TargetState::Taken => Err(format!(
+            "{} exists and is not a checkout: nothing was cloned",
+            target.display()
+        )),
+    }
+}
+
+/// The working folder and the `--add-dir` folders of a session over `repos` (`(slug,
+/// folder)`, in the order picked): the folder of `cwd`, then every other one. `None` when
+/// `cwd` is not among them.
+pub fn session_dirs(repos: &[(String, PathBuf)], cwd: &str) -> Option<(PathBuf, Vec<PathBuf>)> {
+    let k = slug_key(cwd);
+    let (_, dir) = repos.iter().find(|(s, _)| slug_key(s) == k)?;
+    let rest = (repos.iter())
+        .filter(|(s, p)| slug_key(s) != k && p != dir)
+        .map(|(_, p)| p.clone())
+        .collect();
+    Some((dir.clone(), rest))
+}
+
 impl ClonePlan {
     /// The command, for the confirm and for Copy.
     pub fn command(&self) -> String {
@@ -149,6 +219,52 @@ fn shell_word(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_layout_reuse_or_clone() {
+        use TargetState::*;
+        let base = Path::new("/w");
+        let at = |st: TargetState| move |_: &Path| st;
+        assert_eq!(
+            org_target(base, "acme", "widgets"),
+            PathBuf::from("/w/acme/widgets")
+        );
+        let f = RemoteForm::Https;
+        assert_eq!(
+            plan_local("acme", "widgets", None, Some(base), f, &at(ThisRepo)),
+            Ok(LocalCheckout::Reuse("/w/acme/widgets".into()))
+        );
+        assert_eq!(
+            plan_local("acme", "widgets", None, Some(base), RemoteForm::Ssh, &at(Free)),
+            Ok(LocalCheckout::Clone {
+                url: "git@github.com:acme/widgets.git".into(),
+                target: "/w/acme/widgets".into()
+            })
+        );
+        assert!(plan_local("acme", "widgets", None, Some(base), f, &at(Taken)).is_err());
+        assert!(plan_local("acme", "widgets", None, None, f, &at(Free)).is_err());
+        // A configured path wins and is never cloned, even without a work folder.
+        let c = plan_local("acme", "widgets", Some("/src/w".into()), None, f, &at(Taken));
+        assert_eq!(c, Ok(LocalCheckout::Configured("/src/w".into())));
+        assert_eq!(c.unwrap().path(), Path::new("/src/w"));
+    }
+
+    #[test]
+    fn cwd_and_added_dirs() {
+        let r = vec![
+            ("acme/widgets".to_string(), PathBuf::from("/w/acme/widgets")),
+            ("acme/api".to_string(), PathBuf::from("/w/acme/api")),
+            ("acme/docs".to_string(), PathBuf::from("/w/acme/docs")),
+        ];
+        let (cwd, add) = session_dirs(&r, "Acme/API").unwrap();
+        assert_eq!(cwd, PathBuf::from("/w/acme/api"));
+        assert_eq!(
+            add,
+            vec![PathBuf::from("/w/acme/widgets"), PathBuf::from("/w/acme/docs")]
+        );
+        assert_eq!(session_dirs(&r[..1], "acme/widgets").unwrap().1, Vec::<PathBuf>::new());
+        assert!(session_dirs(&r, "acme/other").is_none());
+    }
 
     fn p(u: &str) -> Option<(RemoteForm, String, String)> {
         parse_remote(u)
