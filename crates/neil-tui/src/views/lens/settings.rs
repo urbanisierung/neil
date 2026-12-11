@@ -1643,7 +1643,12 @@ fn main_key(app: &mut App, k: &KeyEvent, fx: &mut Fx) {
     }
     if !ctrl
         && !s.fields
-        && let Some(n) = nav(k, s.sec, s.model.secs.len(), s.secs_list.rows())
+        && let Some(n) = nav(
+            k,
+            s.sec,
+            s.model.secs.len() + ACTIONS.len(),
+            s.secs_list.rows(),
+        )
     {
         s.sec = n;
         s.sel = 0;
@@ -1683,6 +1688,11 @@ fn main_key(app: &mut App, k: &KeyEvent, fx: &mut Fx) {
             s.sel = 0;
         }
         'h' => s.fields = false,
+        '\n' | 'l' if !s.fields && action_at(s).is_some() => {
+            if let Some(i) = action_at(s) {
+                run_action_row(app, i, fx);
+            }
+        }
         'l' | '\n' if !s.fields => s.fields = list_len(s) > 0,
         '\n' => activate(app),
         ' ' => toggle(app),
@@ -1740,15 +1750,18 @@ fn main_key(app: &mut App, k: &KeyEvent, fx: &mut Fx) {
     }
 }
 
-fn click(app: &mut App, id: &str, item: Option<usize>) {
+fn click(app: &mut App, id: &str, item: Option<usize>, fx: &mut Fx) {
     let s = &mut app.settings;
     match (id, item) {
         (SECS, Some(i)) if s.pop.is_none() => {
             s.search = None;
-            s.sec = i.min(s.model.secs.len().saturating_sub(1));
+            s.sec = i.min((s.model.secs.len() + ACTIONS.len()).saturating_sub(1));
             s.sel = 0;
             s.fields = false;
             s.edit = None;
+            if let Some(a) = action_at(s) {
+                run_action_row(app, a, fx);
+            }
         }
         (ITEMS, Some(i)) if s.pop.is_none() => {
             s.edit = None;
@@ -1831,7 +1844,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 main_key(app, &k, fx);
             }
         }
-        Msg::Click(id, item) => click(app, &id, item),
+        Msg::Click(id, item) => click(app, &id, item, fx),
         Msg::Wheel(id, n) => match id.as_str() {
             SECS => app.settings.secs_list.scroll(n),
             ITEMS => app.settings.items_list.scroll(n),
@@ -1841,6 +1854,39 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
 }
 
 const SECS: &str = "settings.sections";
+
+/// Two action rows after the sections (06-setup): they open a layer, not a section.
+const ACTIONS: [(&str, &str); 2] = [
+    (
+        "Setup repositories...",
+        "Choose which repositories Neil may use (profiles.<p>.repos and cloud_scope).",
+    ),
+    (
+        "Reset Neil...",
+        "Start from scratch: how `neil reset` moves the data folder aside.",
+    ),
+];
+
+/// The action row the section cursor is on, when it is past the last section.
+fn action_at(s: &State) -> Option<usize> {
+    s.sec
+        .checked_sub(s.model.secs.len())
+        .filter(|i| *i < ACTIONS.len())
+}
+
+/// Opens the layer of action row `i`.
+fn run_action_row(app: &mut App, i: usize, fx: &mut Fx) {
+    // The layers are drawn over the shell, not over this lens: it closes first.
+    app.settings.open = false;
+    fx.focus = Some(crate::views::stage::ID.into());
+    match i {
+        0 => crate::views::layers::run_action(app, neil_ui::keymap::Action::OpenScopeSetup, fx),
+        _ => app.rt(
+            crate::rt::RtMsg::OpenLayer(crate::views::layers::Layer::Reset),
+            fx,
+        ),
+    }
+}
 const ITEMS: &str = "settings.fields";
 const POP: &str = "settings.pop";
 
@@ -2103,6 +2149,18 @@ pub fn view(app: &App) -> Node<RootMsg> {
     let m2 = model.clone();
     let secs_paint = Rc::new(
         move |i: usize, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, _| {
+            if i >= m2.secs.len() {
+                let label = ACTIONS.get(i - m2.secs.len()).map_or("", |x| x.0);
+                form::put(
+                    b,
+                    a.x + 1,
+                    a.y,
+                    a.width.saturating_sub(1),
+                    label,
+                    cx.style(),
+                );
+                return;
+            }
             let def = &DEFS[m2.secs[i].def];
             let n = form::put(
                 b,
@@ -2122,7 +2180,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
         "grow",
         Items {
             id: SECS,
-            len: model.secs.len(),
+            len: model.secs.len() + ACTIONS.len(),
             h: 1,
             selected: s.sec,
             active: !s.fields,
@@ -2171,6 +2229,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
     );
     let title = match &s.search {
         Some(q) => format!("Search: {} match(es)", q.hits.len()),
+        None if action_at(s).is_some() => "Setup".to_string(),
         None => model
             .secs
             .get(s.sec)
@@ -2180,7 +2239,10 @@ pub fn view(app: &App) -> Node<RootMsg> {
     if let Some(q) = &s.search {
         right.push(Node::leaf("h-1", Input(q.line.clone())));
     }
-    if s.data.is_some() || list_len(s) > 0 {
+    if let Some(i) = action_at(s) {
+        right.push(line(format!(" {}", ACTIONS[i].1), "text-muted"));
+        right.push(line(" Enter opens it.", "text-muted"));
+    } else if s.data.is_some() || list_len(s) > 0 {
         right.push(items);
     } else {
         right.push(line(" Reading settings…", "text-muted"));

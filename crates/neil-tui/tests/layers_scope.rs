@@ -77,7 +77,8 @@ struct Rig {
 impl Rig {
     /// `text`: the user's config file before; `gh`: what `gh repo list` answers.
     fn new(name: &str, cols: u16, rows: u16, text: Option<&str>, gh: Option<Vec<String>>) -> Self {
-        let dir = std::env::temp_dir().join(format!("neil-tui-scope-{}-{name}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("neil-tui-scope-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("neil.toml");
@@ -224,7 +225,10 @@ fn candidates_fill_in_as_the_jobs_answer_and_a_line_says_it_is_loading() {
     assert_eq!(r.model().cands.len(), 3);
     assert!(r.model().cands.iter().all(|c| c.source == Source::Local));
     let s = r.t.render();
-    assert!(s.contains("acme/api") && s.contains("loading GitHub"), "{s}");
+    assert!(
+        s.contains("acme/api") && s.contains("loading GitHub"),
+        "{s}"
+    );
     assert!(!s.contains("loading local"), "{s}");
     // GitHub: three new ones, `acme/web` was known and stays local.
     assert!(r.deliver_one());
@@ -316,10 +320,26 @@ fn review_writes_through_the_hooks_keeps_the_file_and_closes() {
     r.press("enter");
     let w = r.writes.lock().unwrap().clone();
     assert_eq!(w.len(), 1);
-    assert!(w[0].contains("# my own notes") && w[0].contains("# keep"), "{}", w[0]);
+    assert!(
+        w[0].contains("# my own notes") && w[0].contains("# keep"),
+        "{}",
+        w[0]
+    );
     assert!(r.layers().is_empty(), "closed");
-    let toast = r.t.core.app.host.st.toast.as_ref().expect("a toast").text.clone();
-    assert!(toast.starts_with("Saved: ") && toast.contains("neil.toml"), "{toast}");
+    let toast =
+        r.t.core
+            .app
+            .host
+            .st
+            .toast
+            .as_ref()
+            .expect("a toast")
+            .text
+            .clone();
+    assert!(
+        toast.starts_with("Saved: ") && toast.contains("neil.toml"),
+        "{toast}"
+    );
     let cfg = load_str(&std::fs::read_to_string(&r.file).unwrap()).unwrap();
     let p = profile(&cfg, "work").unwrap();
     assert!(p.allows_repo("acme/api") && !p.allows_repo("acme/web"));
@@ -430,7 +450,10 @@ fn comments_and_other_keys_survive() {
     assert_eq!(cfg.global.max_concurrent_sessions, 3);
     let v = validator();
     let text = render(Some(OLD), &m.edits("work"), Mode::Edit, &|c| v.check(c)).unwrap();
-    assert!(text.contains("# my own notes") && text.contains("# keep"), "{text}");
+    assert!(
+        text.contains("# my own notes") && text.contains("# keep"),
+        "{text}"
+    );
     assert!(text.contains("label = \"Work\""), "{text}");
 }
 
@@ -445,7 +468,10 @@ fn should_open_table() {
     let cfg = Config::default();
     let st = Saved::default();
     assert!(should_open(&cfg, &st, true, &none));
-    assert!(!should_open(&cfg, &st, false, &none), "a database with sessions");
+    assert!(
+        !should_open(&cfg, &st, false, &none),
+        "a database with sessions"
+    );
     assert!(!should_open(&cfg, &st, true, &off), "NEIL_NO_SETUP=1");
     let mut skipped = Saved::default();
     skipped.scope_skipped = true;
@@ -459,7 +485,12 @@ fn should_open_table() {
         assert!(!should_open(&with(t), &st, true, &none), "{t}");
     }
     // A profile without scope keys does not count.
-    assert!(should_open(&with("[profiles.default]\nlabel = \"x\"\n"), &st, true, &none));
+    assert!(should_open(
+        &with("[profiles.default]\nlabel = \"x\"\n"),
+        &st,
+        true,
+        &none
+    ));
 }
 
 fn boot(r: &mut Rig, empty: bool) {

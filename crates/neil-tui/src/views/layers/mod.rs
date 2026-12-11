@@ -8,6 +8,7 @@
 
 pub mod confirm;
 pub mod help;
+pub mod reset;
 pub mod scope;
 pub mod setup;
 pub mod stage_vm;
@@ -27,6 +28,7 @@ pub enum Layer {
     Wizard,
     Setup,
     Scope,
+    Reset,
 }
 
 /// The state of every layer, one field per module (a layer's state lives while open).
@@ -36,6 +38,7 @@ pub struct LayerUi {
     pub wizard: wizard::State,
     pub setup: setup::State,
     pub scope: scope::State,
+    pub reset: reset::State,
     /// The actions the dispatcher ran through the reducer, newest last (at most
     /// [`PENDING_CAP`]; tests read what a layer chose).
     pub pending: Vec<Action>,
@@ -46,6 +49,7 @@ pub enum Msg {
     Help(help::Msg),
     Wizard(wizard::Msg),
     Setup(setup::Msg),
+    Reset(reset::Msg),
     /// Keys for the stage reducer, in order (a click on a row of a reducer layer).
     Chords(Vec<&'static str>),
     /// Pasted text for the field of the reducer's layer.
@@ -119,6 +123,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Help(m) => help::update(app, m, fx),
         Msg::Wizard(m) => wizard::update(app, m, fx),
         Msg::Setup(m) => setup::update(app, m, fx),
+        Msg::Reset(m) => reset::update(app, m, fx),
         Msg::Chords(cs) => {
             for c in cs {
                 feed_chord(app, c.parse().expect("chord"), None, fx);
@@ -170,6 +175,7 @@ pub fn key(app: &App, l: Layer, k: &KeyEvent) -> Option<RootMsg> {
         Layer::Wizard => wizard::key(app, k),
         Layer::Setup => setup::key(app, k),
         Layer::Scope => scope::key(app, k),
+        Layer::Reset => reset::key(app, k),
     }
 }
 
@@ -180,6 +186,7 @@ pub fn paste(app: &App, l: Layer, s: String) -> Option<RootMsg> {
         Layer::Wizard => wizard::paste(app, s),
         Layer::Setup => setup::paste(app, s),
         Layer::Scope => scope::paste(app, s),
+        Layer::Reset => reset::paste(app, s),
     }
 }
 
@@ -189,6 +196,7 @@ pub fn view(app: &App, l: Layer) -> Node<RootMsg> {
         Layer::Wizard => wizard::view(app),
         Layer::Setup => setup::view(app),
         Layer::Scope => scope::view(app),
+        Layer::Reset => reset::view(app),
     }
 }
 
@@ -199,6 +207,7 @@ pub fn opened(app: &mut App, l: Layer, fx: &mut Fx) {
         Layer::Wizard => wizard::opened(app, fx),
         Layer::Setup => setup::opened(app, fx),
         Layer::Scope => scope::opened(app, fx),
+        Layer::Reset => reset::opened(app, fx),
     }
 }
 
