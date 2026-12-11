@@ -28,7 +28,7 @@ use crate::views::stage::drive::{self, In};
 use crate::views::stage::triage::{click_safe, width, wrap};
 use crate::{App, Msg};
 use neil_ui::KeyChord;
-use neil_ui::stage::pane::{Chip, ChipRole, PaneSrc, StageScreen};
+use neil_ui::stage::pane::{Chip, ChipRole, StageScreen};
 use neil_ui::stage::{self, Click, Layer};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Direction, Rect};
@@ -80,18 +80,16 @@ fn base_label(l: &str) -> &str {
 
 /// The reducer's chips for what has the keyboard now (the row the GUI draws).
 fn chips_of(app: &App) -> (Vec<Chip>, usize, Option<&'static str>) {
-    drive::with_ctx(&drive::src_of(app), app.now_ms(), |ctx| {
-        let ui = &app.host.st;
-        match stage::pane::screen_with(ui, ctx, &PaneSrc::default(), ui.win_w, ui.stage_clock) {
-            Some(StageScreen::Pane(v)) => (v.actions.chips, v.actions.dropped, v.actions.quiet),
-            Some(StageScreen::Lens(_)) => {
-                let r = stage::pane::hub_lens_row(ui, ctx, ui.win_w);
-                (r.chips, r.dropped, r.quiet)
-            }
-            Some(StageScreen::Clear(c)) => (c.start, 0, None),
-            None => (vec![], 0, None),
-        }
-    })
+    let ui = &app.host.st;
+    match &*drive::screen_at(app, ui.win_w) {
+        Some(StageScreen::Pane(v)) => (v.actions.chips.clone(), v.actions.dropped, v.actions.quiet),
+        Some(StageScreen::Lens(_)) => drive::with_ctx(&drive::src_of(app), app.now_ms(), |ctx| {
+            let r = stage::pane::hub_lens_row(ui, ctx, ui.win_w);
+            (r.chips, r.dropped, r.quiet)
+        }),
+        Some(StageScreen::Clear(c)) => (c.start.clone(), 0, None),
+        None => (vec![], 0, None),
+    }
 }
 
 /// The row at `cols` cells: the reducer's chips, the unreachable ones out, then fitted.

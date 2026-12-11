@@ -10,7 +10,7 @@
 use super::stage::drive::{self, In};
 use crate::ui::{Node, Text, col, heading, modal, row, text};
 use crate::{App, Msg, rt::RtMsg, views::stage::Msg as StageMsg};
-use neil_ui::stage::pane::{Block, PaneSrc, StageScreen, screen_with};
+use neil_ui::stage::pane::{Block, StageScreen};
 
 /// The facts block of the pane that has the keys, as the reducer lays it out in a pane
 /// of the class `cols` falls in: its rows, page, page count, head and note.
@@ -25,20 +25,11 @@ struct Page {
 fn page_of(app: &App, cols: u16) -> Option<Page> {
     app.host.st.stage_vm.pane()?;
     let (w, _) = drive::win_px(cols, app.rows);
-    let now = app.now_ms();
-    let screen = drive::with_ctx(&drive::src_of(app), now, |ctx| {
-        screen_with(
-            &app.host.st,
-            ctx,
-            &PaneSrc::default(),
-            w,
-            app.host.st.stage_clock,
-        )
-    })?;
-    let StageScreen::Pane(vm) = screen else {
+    let screen = drive::screen_at(app, w);
+    let Some(StageScreen::Pane(vm)) = &*screen else {
         return None;
     };
-    vm.blocks.into_iter().find_map(|b| match b.block {
+    vm.blocks.iter().find_map(|b| match &b.block {
         Block::Facts {
             rows,
             page,
@@ -47,11 +38,11 @@ fn page_of(app: &App, cols: u16) -> Option<Page> {
             note,
             ..
         } => Some(Page {
-            rows,
-            page,
-            pages,
-            head,
-            note,
+            rows: rows.clone(),
+            page: *page,
+            pages: *pages,
+            head: head.clone(),
+            note: note.clone(),
         }),
         _ => None,
     })
