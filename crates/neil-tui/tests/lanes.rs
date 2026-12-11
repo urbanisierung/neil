@@ -38,6 +38,12 @@ impl Program for P {
     fn intercept(&self, k: &KeyEvent, kitty: bool, f: Option<&str>) -> Option<Msg> {
         self.0.intercept(k, kitty, f)
     }
+    fn text_key(&self, k: &KeyEvent) -> Option<Msg> {
+        self.0.text_key(k)
+    }
+    fn typing(&self) -> bool {
+        self.0.typing()
+    }
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
         self.0.mouse(ev)
     }
@@ -328,11 +334,11 @@ fn picker_assigns_discovered_sessions_in_scope() {
     t.press("n").type_text("Billing").press("enter");
     t.press("a");
     // Cloud group: mark its one session, back; local group (newest first): mark the second,
-    // "Move invoices", which has a terminal.
+    // "Move invoices", which has a terminal. In a group, `j` types into its filter: arrows.
     t.press("enter").press("space").press("left");
     t.press("j")
         .press("enter")
-        .press("j")
+        .press("down")
         .press("space")
         .press("enter");
     let filed = db

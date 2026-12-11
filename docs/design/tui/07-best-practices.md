@@ -214,3 +214,33 @@ the 40 KB headroom. Measure each with the size script before merge.
 | P6 | Not done (size/scope): dim selection in idle lanes (item 2), danger-styled lane status (item 3: `lanes.status` mixes results and errors), footer cues, zoom, which-key. |
 
 Tests: `tests/lanes.rs` `focus_frame_follows_the_lane_and_dims_under_an_overlay` (corner glyph, title fg role and bold per lane for each focus, picker open, NO_COLOR, 16 colours; goldens `focus_picker_80x24`, `focus_nocolor_80x24`), `no_color_selection_is_reverse_video`, `ui::theme` unit test; existing style-aware goldens updated. Release binary: 20,930,800 → 20,936,560 B (gate 20,971,520).
+
+## 5. The input rule (text fields own typed keys)
+
+Rule: while any text field has the keyboard, every printable character goes to that field.
+This covers `Shift` variants, non-ASCII text (`ä é €`) and paste. Fields include pickers with
+a filter, name and rename edits, the prompt and reply fields, the command menu, settings
+fields, the wizard, lens filters and the terminal find bar. Only these keys can be shortcuts
+in a field: `Esc`, `Enter`, `Tab`/`Shift+Tab`, the arrows, `Backspace`/`Delete`,
+`Home`/`End`, and `Ctrl` or `Alt` chords. No letter, digit, `Space`, `/`, `?`, `.` or `q` is
+a shortcut there. Lists in a field use the arrows, not `j`/`k`.
+
+Where it lives:
+- `views::types(k)` is the predicate for a typed key (a character without `Ctrl`, `Alt` or
+  meta).
+- `Program::text_key` runs first in `Core::key`, before any widget, modal, keymap or shell
+  shortcut. The app sends typed keys straight to the field of its own state there (for
+  example, the lanes picker filter, whose list widget would eat `g`, `G`, `j` and `k`).
+- `Program::typing` tells the loop that a field has the keyboard. A paste that no field
+  handler takes is then typed into the field, one line, at most 512 characters.
+- `views::typing(app)` (a stage or hub-lens field) gates the shell's own plain-key toggles
+  (`0`).
+- Typed text is never parsed as a chord string. `+` and `ä` are keys, not chord syntax.
+
+The one exception is a list whose items cannot contain the key. In the lanes picker,
+`Space` marks while the filter is empty. In the local-session repository filter, `Space`
+always marks (repository names have no spaces).
+
+Test: `crates/neil-tui/tests/typing.rs` opens each input, types all printable ASCII plus
+`äé€` key by key, and asserts the stored value. It then does the same with a paste. A new
+text field gets a row in that table.
