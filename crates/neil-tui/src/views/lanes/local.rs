@@ -27,6 +27,19 @@ use std::rc::Rc;
 
 pub const ID: &str = "lanes.local";
 
+/// Model suggestions after the ones used before (`claude --model` takes these aliases).
+const MODEL_ALIASES: [&str; 3] = ["opus", "sonnet", "haiku"];
+
+/// The row for "no `--model` flag".
+const DEFAULT_MODEL: &str = "default";
+
+/// A typed model name: no spaces, no leading dash (it must not read as another flag).
+fn typed_model(t: &str) -> Option<String> {
+    let t = t.trim();
+    (!t.is_empty() && !t.starts_with('-') && !t.contains(char::is_whitespace))
+        .then(|| t.to_string())
+}
+
 /// Saved prompts listed under the prompt field.
 const PROMPT_ROWS: usize = 5;
 
@@ -45,6 +58,9 @@ pub enum Step {
     Repos,
     /// Which picked repository is the working folder (only with two or more).
     Cwd,
+    /// Which model (`claude --model`): last used first, then the aliases; typing filters or
+    /// names another.
+    Model,
     Prompt,
     /// The checkouts and the start run; progress lines arrive.
     Starting,
@@ -58,6 +74,7 @@ pub enum Job {
     Load(ProjectId),
     Gh,
     Prompts,
+    Models,
     Prs(String),
     Start(LocalStart),
 }
@@ -87,6 +104,11 @@ pub struct State {
     pub prs: Option<Result<Vec<PrLine>, String>>,
     /// Saved prompts.
     pub prompts: Vec<PromptLine>,
+    /// Models earlier sessions started with, last used first.
+    pub recent: Vec<String>,
+    /// The model step's filter / typed name, and the model picked ("" = default).
+    pub model_filter: String,
+    pub model: String,
     /// Watch: what was picked; [`update`] adds the watch and closes.
     pub done: Option<(String, u64)>,
     pub progress: String,
@@ -108,6 +130,7 @@ pub enum Msg {
     /// The open pull requests of a repository.
     Prs(String, Result<Vec<PrLine>, String>),
     Prompts(Vec<PromptLine>),
+    Models(Vec<String>),
     Sel(usize),
     Mark,
     Enter,
@@ -165,7 +188,7 @@ impl State {
             project,
             loading_local: true,
             loading_gh: true,
-            pending: vec![Job::Load(project), Job::Gh, Job::Prompts],
+            pending: vec![Job::Load(project), Job::Gh, Job::Prompts, Job::Models],
             ..Default::default()
         }
     }
@@ -244,6 +267,29 @@ impl State {
         v
     }
 
+    /// The Model rows: last used first, then claude's default (no flag), then the aliases;
+    /// the typed name when it is not among them. `None` is the default.
+    pub fn model_rows(&self) -> Vec<Option<String>> {
+        let mut all: Vec<String> = vec![];
+        let tail = std::iter::once(DEFAULT_MODEL).chain(MODEL_ALIASES);
+        for m in self.recent.iter().map(String::as_str).chain(tail) {
+            if !all.iter().any(|a| key_of(a) == key_of(m)) {
+                all.push(m.to_string());
+            }
+        }
+        let mut v: Vec<Option<String>> = fuzzy(&self.model_filter, &all, Clone::clone)
+            .into_iter()
+            .map(|m| (m != DEFAULT_MODEL).then_some(m))
+            .collect();
+        if let Some(t) = typed_model(&self.model_filter)
+            && !v.iter().flatten().any(|m| key_of(m) == key_of(&t))
+            && key_of(&t) != DEFAULT_MODEL
+        {
+            v.push(Some(t));
+        }
+        v
+    }
+
     /// The saved prompts matching what is typed (fuzzy on name and text), best first.
     pub fn prompt_rows(&self) -> Vec<PromptLine> {
         let mut v = fuzzy(&self.prompt, &self.prompts, |p| {
@@ -271,6 +317,7 @@ impl State {
             repos: self.marked.clone(),
             cwd,
             prompt: prompt.into(),
+            model: (!self.model.is_empty()).then(|| self.model.clone()),
         })
     }
 
@@ -278,6 +325,7 @@ impl State {
         match self.step {
             Step::Repos => self.rows().len(),
             Step::Cwd => self.marked.len(),
+            Step::Model => self.model_rows().len(),
             Step::Pr => self.pr_rows().len(),
             Step::Prompt => self.prompt_rows().len(),
             Step::Starting => 0,
@@ -309,6 +357,7 @@ impl State {
                 }
             }
             Msg::Prompts(v) => self.prompts = v,
+            Msg::Models(v) => self.recent = v,
             Msg::Sel(i) => {
                 let i = i.min(len.saturating_sub(1));
                 match self.step {
@@ -367,13 +416,22 @@ impl State {
                     self.step = if self.marked.len() > 1 {
                         Step::Cwd
                     } else {
-                        Step::Prompt
+                        Step::Model
                     };
                 }
                 Step::Cwd => {
                     self.sel = 0;
-                    self.step = Step::Prompt;
+                    self.step = Step::Model;
                 }
+                Step::Model => match self.model_rows().get(self.sel) {
+                    Some(m) => {
+                        self.error = None;
+                        self.model = m.clone().unwrap_or_default();
+                        self.sel = 0;
+                        self.step = Step::Prompt;
+                    }
+                    None => self.error = Some("Type a model name without spaces".into()),
+                },
                 Step::Prompt => {
                     // Nothing typed: the selected saved prompt is the prompt.
                     if self.prompt.trim().is_empty() {
@@ -400,11 +458,16 @@ impl State {
                 match self.step {
                     Step::Repos => self.filter.clear(),
                     Step::Cwd => self.step = Step::Repos,
-                    Step::Prompt if self.marked.len() > 1 => self.step = Step::Cwd,
-                    Step::Prompt => {
+                    Step::Model if !self.model_filter.is_empty() => self.model_filter.clear(),
+                    Step::Model if self.marked.len() > 1 => self.step = Step::Cwd,
+                    Step::Model => {
                         self.step = Step::Repos;
                         // A single repository taken from the selection is not kept marked.
                         self.marked.clear();
+                    }
+                    Step::Prompt => {
+                        self.sel = 0;
+                        self.step = Step::Model;
                     }
                     Step::Pr if !self.filter.is_empty() => self.filter.clear(),
                     Step::Pr => {
@@ -421,6 +484,7 @@ impl State {
             Msg::Type(c) => {
                 let t = match self.step {
                     Step::Repos | Step::Pr => &mut self.filter,
+                    Step::Model => &mut self.model_filter,
                     Step::Prompt => &mut self.prompt,
                     _ => return,
                 };
@@ -437,6 +501,7 @@ impl State {
             Msg::Paste(p) => {
                 let t = match self.step {
                     Step::Repos | Step::Pr => &mut self.filter,
+                    Step::Model => &mut self.model_filter,
                     Step::Prompt => &mut self.prompt,
                     _ => return,
                 };
@@ -500,6 +565,7 @@ pub fn run(job: Job, s: &dyn Store, send: &dyn Fn(Msg)) {
         Job::Load(p) => send(Msg::Loaded(s.local_repos(p))),
         Job::Gh => send(Msg::Gh(s.gh_repos())),
         Job::Prompts => send(Msg::Prompts(s.prompts())),
+        Job::Models => send(Msg::Models(s.recent_models())),
         Job::Prs(r) => {
             let v = s.open_prs(&r);
             send(Msg::Prs(r, v));
@@ -596,7 +662,10 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     }
     let len = s.rows_len();
     let cur = if s.step == Step::Cwd { s.cwd } else { s.sel };
-    let lists = matches!(s.step, Step::Repos | Step::Cwd | Step::Pr | Step::Prompt);
+    let lists = matches!(
+        s.step,
+        Step::Repos | Step::Cwd | Step::Model | Step::Pr | Step::Prompt
+    );
     let m = match (k.code, s.step) {
         (KeyCode::Esc, _) => Msg::Back,
         (KeyCode::Enter, _) => Msg::Enter,
@@ -610,8 +679,12 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
         (KeyCode::Char(' '), Step::Repos) => Msg::Mark,
         (KeyCode::Char('j'), Step::Cwd) => Msg::Sel((cur + 1).min(len.saturating_sub(1))),
         (KeyCode::Char('k'), Step::Cwd) => Msg::Sel(cur.saturating_sub(1)),
-        (KeyCode::Backspace, Step::Repos | Step::Prompt | Step::Pr) => Msg::Type(None),
-        (KeyCode::Char(c), Step::Repos | Step::Prompt | Step::Pr) => Msg::Type(Some(c)),
+        (KeyCode::Backspace, Step::Repos | Step::Model | Step::Prompt | Step::Pr) => {
+            Msg::Type(None)
+        }
+        (KeyCode::Char(c), Step::Repos | Step::Model | Step::Prompt | Step::Pr) => {
+            Msg::Type(Some(c))
+        }
         _ => return None,
     };
     Some(wrap(m))
@@ -620,7 +693,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
 /// Whether typed or pasted text goes to the flow.
 pub fn takes_text(app: &App) -> bool {
     (app.lanes.local.as_ref())
-        .is_some_and(|s| matches!(s.step, Step::Repos | Step::Prompt | Step::Pr))
+        .is_some_and(|s| matches!(s.step, Step::Repos | Step::Model | Step::Prompt | Step::Pr))
 }
 
 pub fn view(app: &App) -> Option<Node<Root>> {
@@ -635,7 +708,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     let list = |rows: Vec<(String, (&'static str, Role), String)>, sel: usize| -> Node<Root> {
         let rows = Rc::new(rows);
         let r2 = rows.clone();
-        let typing = matches!(s.step, Step::Repos | Step::Pr);
+        let typing = matches!(s.step, Step::Repos | Step::Model | Step::Pr);
         let v = VList::new(
             ID,
             rows.len(),
@@ -755,6 +828,38 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             body.push(list(rows, s.cwd));
             hints::LOCAL_CWD
         }
+        Step::Model => {
+            body.push(line(format!("Model: {}▏", s.model_filter)));
+            let rows: Vec<_> = (s.model_rows().into_iter())
+                .map(|m| match m {
+                    None => (
+                        "default".to_string(),
+                        ("›", Role::Muted),
+                        "claude's own choice".to_string(),
+                    ),
+                    Some(m) => {
+                        let d = if s.recent.iter().any(|r| key_of(r) == key_of(&m)) {
+                            "used before"
+                        } else if MODEL_ALIASES.contains(&m.as_str()) {
+                            "alias"
+                        } else {
+                            "typed"
+                        };
+                        (m, ("›", Role::Muted), d.to_string())
+                    }
+                })
+                .collect();
+            if rows.is_empty() {
+                body.push(
+                    text("No match — type a model name")
+                        .class("text-muted grow")
+                        .into(),
+                );
+            } else {
+                body.push(list(rows, s.sel));
+            }
+            hints::LOCAL_MODEL
+        }
         Step::Prompt | Step::Starting => {
             let cwd = s.marked.get(s.cwd).cloned().unwrap_or_default();
             body.push(line(format!("Working folder: {cwd}")));
@@ -765,6 +870,12 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             if !rest.is_empty() {
                 body.push(line(format!("Added: {}", rest.join(", "))));
             }
+            let model = if s.model.is_empty() {
+                "default"
+            } else {
+                &s.model
+            };
+            body.push(line(format!("Model: {model}")));
             let saved = s.prompt_rows();
             if s.step == Step::Prompt {
                 body.push(line(format!("Prompt: {}▏", s.prompt)));
@@ -810,6 +921,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         Step::Repos if s.marked.is_empty() => format!("Choose repositories · {name}"),
         Step::Repos => format!("Choose repositories · {name} · {} marked", s.marked.len()),
         Step::Cwd => format!("Choose the working folder · {name}"),
+        Step::Model => format!("Choose the model · {name}"),
         Step::Prompt | Step::Starting => format!("New local session in {name}"),
     };
     Some(modal(
@@ -865,8 +977,10 @@ mod tests {
         s.apply(Msg::Enter);
         assert_eq!(
             (s.step, s.marked.clone()),
-            (Step::Prompt, vec!["acme/widgets".to_string()])
+            (Step::Model, vec!["acme/widgets".to_string()])
         );
+        s.apply(Msg::Enter); // the default model
+        assert_eq!(s.step, Step::Prompt);
         s.apply(Msg::Enter);
         assert_eq!(s.error.as_deref(), Some("Type a prompt first"));
         typed(&mut s, "fix it");
@@ -879,6 +993,7 @@ mod tests {
                 repos: vec!["acme/widgets".into()],
                 cwd: "acme/widgets".into(),
                 prompt: "fix it".into(),
+                model: None,
             })]
         );
     }
@@ -893,11 +1008,15 @@ mod tests {
         assert_eq!(s.step, Step::Cwd);
         s.apply(Msg::Sel(1));
         s.apply(Msg::Enter);
+        assert_eq!(s.step, Step::Model);
+        s.apply(Msg::Enter);
         typed(&mut s, "go");
         let r = s.request().unwrap();
         assert_eq!(r.repos, ["acme/api", "acme/widgets"]);
         assert_eq!(r.cwd, "acme/widgets");
-        // back walks the steps: prompt -> working folder -> repositories
+        // back walks the steps: prompt -> model -> working folder -> repositories
+        s.apply(Msg::Back);
+        assert_eq!(s.step, Step::Model);
         s.apply(Msg::Back);
         assert_eq!(s.step, Step::Cwd);
         s.apply(Msg::Back);
@@ -906,6 +1025,25 @@ mod tests {
         // Space unmarks (the cursor is back on the first row)
         s.apply(Msg::Mark);
         assert_eq!(s.marked, ["acme/widgets"]);
+    }
+
+    #[test]
+    fn models_list_last_used_first_then_aliases_and_default() {
+        let mut s = st();
+        s.apply(Msg::Models(vec!["claude-x-1".into(), "sonnet".into()]));
+        s.step = Step::Model;
+        let rows: Vec<_> = s
+            .model_rows()
+            .into_iter()
+            .map(|m| m.unwrap_or_default())
+            .collect();
+        // used before first (no duplicate of sonnet), then default, then the other aliases
+        assert_eq!(rows, ["claude-x-1", "sonnet", "", "opus", "haiku"]);
+        typed(&mut s, "hai");
+        assert_eq!(s.model_rows(), [Some("haiku".into()), Some("hai".into())]);
+        s.model_filter.clear();
+        typed(&mut s, "-rm");
+        assert!(s.model_rows().is_empty(), "a flag-like name is no model");
     }
 
     #[test]
@@ -928,6 +1066,7 @@ mod tests {
     fn a_saved_prompt_is_taken_with_tab_or_an_empty_enter() {
         let mut s = st();
         s.apply(Msg::Enter);
+        s.apply(Msg::Enter); // the default model
         let p = |n: &str, b: &str| PromptLine {
             name: n.into(),
             body: b.into(),

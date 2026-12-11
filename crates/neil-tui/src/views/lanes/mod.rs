@@ -435,6 +435,13 @@ fn enter_term(app: &mut App, fx: &mut Fx) {
     let Some(k) = shown_term(app) else {
         return;
     };
+    // A local session a restart left behind (status failed, no process): Enter resumes it
+    // (`claude --resume`, off the loop through the stage's command runner); the pane
+    // follows the orchestrator by id, so it shows the agent once it runs.
+    if let Some(id) = left_over(app) {
+        crate::views::stage::drive::run(app, vec![neil_ui::Cmd::Resume(id)], fx);
+        return;
+    }
     let ended = app.term.views.get(&k).map(|v| v.frame.ended);
     if app.lanes.term.as_ref() == Some(&k) && ended != Some(false) {
         if ended.is_some() {
@@ -446,6 +453,13 @@ fn enter_term(app: &mut App, fx: &mut Fx) {
     if ended.is_some() {
         term::update(app, term::Msg::Enter(k), fx);
     }
+}
+
+/// The opened local session when it is not running (failed: what a restart leaves).
+fn left_over(app: &App) -> Option<SessionId> {
+    let id = app.lanes.opened.as_ref()?;
+    let v = crate::views::stage::drive::view_of(app, id)?;
+    (v.location == neil_core::Location::Local && v.facts.status == "failed").then(|| id.clone())
 }
 
 /// Closes the shell of terminal activity `a` (its own shell, or the one of a session it was
