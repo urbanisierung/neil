@@ -80,6 +80,8 @@ h/l | fold
 g | next needs you
 z | zoom lane
 w | catch-up
+% | usage
+I | instances
 Enter | details · move under it
 o | open in browser
 u | remove

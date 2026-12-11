@@ -24,6 +24,7 @@
       "items": [
         "keyboard",
         "find",
+        "review",
         "attachments",
         "subscriptions",
         "workflows",
@@ -97,6 +98,7 @@
     "anu": "anu.network",
     "lanes": "Lanes: projects and activities",
     "find": "Find",
+    "review": "Review",
     "grants": "Grants",
     "cloud-follow": "Cloud follow",
     "security-review": "Security review",
