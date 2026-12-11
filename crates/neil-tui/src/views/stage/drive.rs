@@ -200,6 +200,10 @@ pub fn arm(app: &mut App) {
 pub fn run(app: &mut App, out: Vec<Cmd>, fx: &mut Fx) {
     use neil_ui::keymap::Action;
     for c in out {
+        // Commands that open a dialog of the TUI (memory, integrations, ...).
+        if crate::views::dialogs::open_cmd(app, &c) {
+            continue;
+        }
         // The layers the shell owns (capabilities, setup): the reducer asks, the layer opens.
         let open = match &c {
             Cmd::OpenCapabilities => Some(Action::OpenCapabilities),

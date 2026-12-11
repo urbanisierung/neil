@@ -1,0 +1,75 @@
+# 80x24
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
+┌ Stale ───────────────────────────────────────────────────────────────────────┐
+│ Cannot check anything. Nothing was checked yet.                              │
+╭ Integrations: what Neil is connected to ─────────────────────────────────[x]─╮
+│ 3 need you · 7 connected · 2 off                                             │
+│ > Browser checks (Narro)   error       narro not found                       │
+│     Let a session check a web page in a real browser.                        │
+│   anu.network              needs setup no API key stored                     │
+│   Workflows and schedules  needs setup Secret "gh-token" (used by release) … │
+│   Claude Code              connected   claude 2.4.1                          │
+│   GitHub (pull requests)   connected   signed in as octocat                  │
+│   Slack                    connected   via Claude (claude.ai Slack)          │
+│   Desktop notifications    connected   on                                    │
+│   CLI tools                connected   1 tool                                │
+│   Backups                  connected   every 24 h, keep 7                    │
+│   Updates                  connected   neil 0.2.0                            │
+│   Plugins                  off         none installed                        │
+│   Web page                 unavailable this build has no web page (build wi… │
+│ j k move · Enter open · t test · T test all connected · r re-check · Esc cl… │
+╰──────────────────────────────────────────────────────────────────────────────╯
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘
+ j k move · Enter open · t test · T test all connected · r re-check Ctrl+Q quit
+-- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
+ehhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+e..............................................................................e
+dhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddddddddddddddddddgggdd
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.d
+d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.d
+d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.d
+d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.d
+d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.d
+d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.d
+d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.d
+d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.d
+d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+e..............................................................................e
+e..............................................................................e
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.ggggggggggg.
+-- bg
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+................................................................................
+................................................................................
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+................................................................................
+................................................................................
+................................................................................
+................................................................................

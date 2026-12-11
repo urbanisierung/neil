@@ -1111,7 +1111,7 @@ fn new_session(st: &mut UiState, text: &str, ctx: &ReduceCtx) -> Vec<Cmd> {
     })]
 }
 
-/// Opens a dialog (§9.7): `Ctrl+K` calls it for new session…; the menu (phase 9) for the
+/// Opens a dialog (§9.7): `Ctrl+N` calls it for new session…; the menu (phase 9) for the
 /// three that are found by name. Returns whether it opened. While it is open,
 /// `StageVm::layer` is `Layer::Dialog`: text and plain `Enter` stay in the dialog (`Enter`
 /// is the next field, or a new line), `Esc` closes it and keeps the draft, and only

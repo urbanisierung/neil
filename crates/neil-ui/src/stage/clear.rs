@@ -509,7 +509,7 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
                 hidden: n,
             };
             let text = format!("Nothing in {label} needs you.");
-            let keys = &["Shift+P", "Ctrl+Shift+P"];
+            let keys = &["Shift+P", "Alt+Shift+P"];
             return Some(mk(ClearState::Filtered, why, text, Some(card), keys));
         }
         let away = q.hidden_here;
@@ -518,12 +518,12 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
             group_digits(away)
         );
         let why = ClearWhy::HereFilter { away };
-        return Some(mk(ClearState::Filtered, why, text, None, &["Ctrl+Shift+P"]));
+        return Some(mk(ClearState::Filtered, why, text, None, &["Alt+Shift+P"]));
     }
     // Rows 7 and 1.
     if q.all.sessions == 0 {
         let text = "No sessions yet.".to_string();
-        let keys = &["Ctrl+K", "Ctrl+,"];
+        let keys = &["Ctrl+N", "8"];
         return Some(mk(
             ClearState::Clear,
             ClearWhy::NoSessions,
@@ -533,7 +533,7 @@ pub fn clear_vm(st: &UiState, now: i64) -> Option<ClearVm> {
         ));
     }
     let text = "Nothing needs you.".to_string();
-    let mut vm = mk(ClearState::Clear, ClearWhy::Empty, text, None, &["Ctrl+K"]);
+    let mut vm = mk(ClearState::Clear, ClearWhy::Empty, text, None, &["Ctrl+N"]);
     vm.digest = digest(st.stage.missed);
     Some(vm)
 }

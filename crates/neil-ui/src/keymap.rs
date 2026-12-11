@@ -93,6 +93,13 @@ impl KeyChord {
             "pagedown" => "PgDn".into(),
             "end" => "End".into(),
             "tab" => "Tab".into(),
+            // A function key: `F10`, as on the key.
+            k if k.len() > 1
+                && k.starts_with('f')
+                && k[1..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                k.to_uppercase()
+            }
             k if self.ctrl || self.alt || self.shift || self.meta => k.to_uppercase(),
             k => k.into(),
         };
@@ -408,8 +415,9 @@ fn typed(logical: LogicalKey<'_>) -> ChordOutcome {
 ///   (as `ctrl+shift+c`, `ctrl+shift+v`) and `Cmd+Enter` (as `ctrl+enter`) are Neil's.
 ///   On Windows and Linux the meta key makes a `super+` chord of its own.
 /// - K5: with the go modifier in a text field other than the find field, a character
-///   types (macOS) or is nothing, and `Enter` is nothing; other named keys stay chords
-///   (word movement).
+///   types (macOS) or is nothing, and `Enter` is nothing on macOS; other named keys stay
+///   chords (word movement). On Windows and Linux `Alt+Enter` is a chord in a field: the
+///   send key of a terminal without the kitty protocol (TUI plan E4).
 /// - K1: macOS with Option: the typed ASCII character if the scope binds it as a plain
 ///   key (not in the find field); else the chord of the physical key if the scope binds
 ///   it; else the character as typed.
@@ -498,7 +506,8 @@ pub fn chord_from_event(
     if alt {
         let named = matches!(logical, LogicalKey::Named(_));
         // K5.
-        if focus == ChordFocus::TextField && (!named || logical == LogicalKey::Named("Enter")) {
+        let enter = logical == LogicalKey::Named("Enter");
+        if focus == ChordFocus::TextField && (!named || (enter && platform == Platform::MacOs)) {
             return match platform {
                 Platform::MacOs => typed(logical),
                 _ => Nothing,

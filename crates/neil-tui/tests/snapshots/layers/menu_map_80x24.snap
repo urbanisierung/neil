@@ -12,14 +12,14 @@
   │   Alt+F          feed                                                    │
   │   Alt+L          ledger                                                  │
   │   Alt+D          diary                                                   │
-  │   Ctrl+,         settings                                                │
+  │   Alt+,          settings                                                │
   │ PANES                                                                    │
   │   Alt+V          split right                                             │
   │   Alt+C          close pane                                              │
   │   Alt+B          facts column                                            │
   │   Tab            next pane                                               │
   │ NEIL                                                                     │
-  │   Ctrl+K         new session…                                            │
+  │   Ctrl+N         new session…                                            │
   ╰──────────────────────────────────────────────────────────────────────────╯
 
 

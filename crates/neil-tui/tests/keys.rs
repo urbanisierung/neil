@@ -85,3 +85,50 @@ fn registry_chords_in_legacy_and_kitty_terminals() {
         "key table changed; review and run with UPDATE_SNAPSHOTS=1"
     );
 }
+
+/// Plan 1.7, E4: every stage action keeps, in every scope that binds it, one chord a legacy
+/// terminal (no kitty protocol) can send and the TUI reads back as that chord. Kitty-only
+/// chords may stay as extra bindings. A text field may leave out the global chords (in a
+/// field `Alt` and a character type nothing, K5): `Esc` leaves the field first. An action
+/// of the field itself is reachable in it.
+#[test]
+fn every_stage_action_has_a_legacy_chord_in_each_scope() {
+    use neil_ui::stage::keys::{Scope, all_bindings};
+    use std::collections::{BTreeMap, BTreeSet};
+    let reach = |s: Scope, c: &KeyChord| -> bool {
+        let Some(ev) = deliver(c, Proto::Legacy) else {
+            return false;
+        };
+        matches!(chord_on(&ev, &s, Platform::Linux), ChordOutcome::Chord(got) if got == *c)
+    };
+    // (scope, action) -> (any legacy chord, chords)
+    let mut seen: BTreeMap<(String, &str), (bool, BTreeSet<String>)> = BTreeMap::new();
+    for (s, b) in all_bindings() {
+        let Some(a) = b.action else { continue };
+        let e = seen.entry((s.name(), a.name)).or_default();
+        e.0 |= reach(s, &b.chord);
+        e.1.insert(format!(
+            "{:?}",
+            b.chord
+                .label_for(Platform::Linux, neil_ui::keymap::GoMod::Alt)
+        ));
+    }
+    // The actions some scope that is no text field reaches.
+    let outside: BTreeSet<&str> = (seen.iter())
+        .filter(|((s, _), (ok, _))| *ok && !s.starts_with("field:") && s != "find_field")
+        .map(|((_, a), _)| *a)
+        .collect();
+    let bad: Vec<String> = (seen.iter())
+        .filter(|((s, a), _)| {
+            !((s.starts_with("field:") || s == "find_field") && outside.contains(a))
+        })
+        .filter(|(_, (ok, _))| !ok)
+        .map(|((s, a), (_, c))| format!("{s}: {a} {c:?}"))
+        .collect();
+    assert!(
+        bad.is_empty(),
+        "{} unreachable:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+}

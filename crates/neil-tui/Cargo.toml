@@ -20,6 +20,8 @@ neil-runner.workspace = true
 # The terminal pane (phase 2): grids, PTYs and the orchestrator's session terminals.
 neil-vt.workspace = true
 neil-backend.workspace = true
+# The settings lens reads config values (already in the binary through neil-ui).
+toml.workspace = true
 neil-orchestrator.workspace = true
 # Jobs run on the app's runtime (AppHandle::rt); never on the loop thread.
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }

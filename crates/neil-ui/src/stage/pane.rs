@@ -318,7 +318,7 @@ const ROW_PAD: f32 = 12.0 * 2.0;
 const CHIP_GAP: f32 = 12.0;
 /// The three caps of a locked pane (§9.7), each resolved in `Scope::Locked`: a chord the
 /// registry does not bind there has no cap.
-const LOCK_CAPS: [&str; 3] = ["esc", "ctrl+z", "ctrl+shift+space"];
+const LOCK_CAPS: [&str; 3] = ["esc", "ctrl+z", "ctrl+k"];
 /// The question of a card: 16 px (§6.2).
 const QUESTION_FONT: f32 = 16.0;
 const OPTION_FONT: f32 = 13.0;
@@ -2878,7 +2878,7 @@ pub(crate) mod tests {
         let mut w = World::asks(&[YES_NO]);
         w.pane().input.locked = Some(vec![KeyChord::plain("r")]);
         let vm = w.vm();
-        assert_eq!(caps(&vm.actions), ["Esc", "Ctrl+Z", "Ctrl+Shift+Space"]);
+        assert_eq!(caps(&vm.actions), ["Esc", "Ctrl+Z", "Ctrl+K"]);
         assert!(decision_of(&vm).status_text.starts_with("Keys are off"));
         let lock = vm.lock.unwrap();
         assert!(lock.in_card);
@@ -2900,7 +2900,7 @@ pub(crate) mod tests {
             ["field_send", "field_newline", "back"],
             "no answer key, no `.`, no `,`"
         );
-        assert_eq!(caps(&vm.actions), ["Ctrl+Enter", "Enter", "Esc"]);
+        assert_eq!(caps(&vm.actions), ["Alt+Enter", "Enter", "Esc"]);
         let f = vm.field.unwrap();
         assert_eq!((f.title, f.text.as_str()), ("reply", "use the new table"));
         assert_eq!(f.hint, vm.actions.chips);
@@ -2915,7 +2915,7 @@ pub(crate) mod tests {
         w.pane().input.confirm = Some(crate::stage::Confirm::Archive);
         let vm = w.vm();
         assert_eq!(names(&vm.actions), ["confirm_accept", "confirm_cancel"]);
-        assert_eq!(caps(&vm.actions), ["Ctrl+Enter", "Esc"]);
+        assert_eq!(caps(&vm.actions), ["Ctrl+J", "Esc"]);
         assert!(vm.confirm.unwrap().starts_with("Archive title of a"));
         w.pane().input.confirm = None;
         w.st.stage_vm.layer = Some(Layer::DotList);
@@ -3490,7 +3490,7 @@ pub(crate) mod tests {
         let start: Vec<(&str, &str)> = (c.start.iter())
             .map(|c| (c.cap.as_str(), c.action))
             .collect();
-        assert_eq!(start, [("Ctrl+K", "new_session")]);
+        assert_eq!(start, [("Ctrl+N", "new_session")]);
         assert_eq!(c.start[0].label, act::NEW_SESSION.label);
     }
 

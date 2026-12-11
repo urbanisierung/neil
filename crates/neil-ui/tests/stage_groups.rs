@@ -1,5 +1,5 @@
 //! The own groups of the Sessions lens (stage-spec §9.3 "Own groups", §12.4; B49):
-//! `Shift+G` the group picker, `Ctrl+N` new group from the marks, `F2` rename the own
+//! `Shift+G` the group picker, `Shift+N` new group from the marks, `F2` rename the own
 //! group under the selection, `Alt+J` `Alt+K` move that group. Every test drives the real
 //! reducer (`neil_ui::stage::event`) on fixture F, with own groups put on its board.
 #[path = "support/stage_fixture.rs"]
@@ -204,7 +204,7 @@ fn group(cmds: &[Cmd]) -> GroupEdit {
 fn keys_are_bound_in_the_sessions_lens_only() {
     let keys = [
         ("shift+g", &act::GROUP_MOVE_TO),
-        ("ctrl+n", &act::GROUP_NEW),
+        ("shift+n", &act::GROUP_NEW),
         ("f2", &act::GROUP_RENAME),
         ("alt+j", &act::GROUP_DOWN),
         ("alt+k", &act::GROUP_UP),
@@ -324,14 +324,15 @@ fn shift_g_new_group_asks_for_a_title() {
     h.unchanged("saved");
 }
 
-/// `Ctrl+N`: a new group from the marks, which are used up.
+/// `Shift+N` (`Ctrl+N` is new session, TUI plan E4): a new group from the marks, which
+/// are used up.
 #[test]
 fn ctrl_n_makes_a_group_of_the_marks() {
     let mut h = H::new();
     h.press("space shift+j shift+j");
     let marked = lens::marked(&h.fx.state, LensId::Sessions);
     assert_eq!(marked.len(), 3);
-    h.press("ctrl+n");
+    h.press("shift+n");
     assert_eq!(h.layer(), Some(Layer::GroupName));
     match h.drawn() {
         Some(LayerVm::GroupName(f)) => assert_eq!(f.title, "New group · 3 sessions"),
@@ -362,7 +363,7 @@ fn esc_cancels_with_no_change() {
         "shift+g esc",
         "shift+g down esc",
         "shift+g down down enter esc",
-        "ctrl+n esc",
+        "shift+n esc",
         "f2 esc",
     ] {
         h.press(keys);
@@ -374,8 +375,8 @@ fn esc_cancels_with_no_change() {
         );
     }
     let mut h = H::grouped(&[(1, "Alpha", &[None])]);
-    h.press("ctrl+n").text("Gone").press("esc");
-    h.unchanged("ctrl+n typed then esc");
+    h.press("shift+n").text("Gone").press("esc");
+    h.unchanged("shift+n typed then esc");
     h.press("f2").text(" two").press("esc");
     h.unchanged("f2 typed then esc");
     // Opened again, the field starts from the title, not the draft.
@@ -390,7 +391,7 @@ fn esc_cancels_with_no_change() {
 #[test]
 fn empty_name_is_rejected() {
     let mut h = H::grouped(&[(1, "Alpha", &[None])]);
-    for keys in ["ctrl+n", "shift+g down down enter"] {
+    for keys in ["shift+n", "shift+g down down enter"] {
         h.press(keys);
         assert_eq!(h.layer(), Some(Layer::GroupName), "{keys}");
         h.press("enter");

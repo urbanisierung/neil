@@ -115,8 +115,11 @@ shows one notice that the classic layout is gone.
 - A stray letter locks the pane: nothing is sent, and the card says "Keys are off". `Esc`
   turns them on again.
 - `Enter` sends only what is drawn as selected.
-- Things that leave Neil or cannot be undone have a confirm. `Ctrl+Enter` accepts it.
-  Any other key closes the confirm and does nothing else.
+- Things that leave Neil or cannot be undone have a confirm. `Ctrl+Enter` accepts it
+  (`Ctrl+J` in a terminal without the kitty keyboard protocol). Any other key closes
+  the confirm and does nothing else.
+- The digits `1` to `8` open the lenses only where no object has the keyboard (the stage
+  with no item, a lens). On an object a digit is an answer key or a stray key.
 - `Ctrl+Z` takes back your last act where Neil can.
 
 ### First run
@@ -133,7 +136,9 @@ are shown by `.` on that object.
 | Key | Action |
 |---|---|
 | `,` | menu |
+| `Ctrl+K` | menu |
 | `Ctrl+P` | menu |
+| `F10` | menu |
 | `Ctrl+Shift+Space` | menu |
 | `Alt+G` | queue |
 | `Alt+S` | sessions |
@@ -142,6 +147,7 @@ are shown by `.` on that object.
 | `Alt+F` | feed |
 | `Alt+L` | ledger |
 | `Alt+D` | diary |
+| `Alt+,` | settings |
 | `Ctrl+,` | settings |
 | `Alt+V` | split right |
 | `Alt+C` | close pane |
@@ -157,17 +163,27 @@ are shown by `.` on that object.
 | `F1` | how do I… |
 | `Esc` | back |
 | `Ctrl+Z` | take back my last act |
-| `Ctrl+K` | new session… |
+| `Ctrl+N` | new session… |
 | `Shift+P` | profile… |
+| `Alt+Shift+P` | filters off |
 | `Ctrl+Shift+P` | filters off |
 | `Ctrl+T` | theme |
-| `Ctrl+=` | zoom in |
-| `Ctrl+-` | zoom out |
-| `Ctrl+0` | zoom 100% |
+| `Alt+Shift+L` | look |
 | `Ctrl+Shift+L` | look |
+| `Alt+Shift+N` | not now |
 | `Ctrl+Shift+N` | not now |
+| `Alt+Shift+C` | copy |
 | `Ctrl+Shift+C` | copy |
+| `Alt+Shift+V` | paste |
 | `Ctrl+Shift+V` | paste |
+| `1` | queue |
+| `2` | sessions |
+| `3` | pull requests |
+| `4` | workflows |
+| `5` | feed |
+| `6` | ledger |
+| `7` | diary |
+| `8` | settings |
 <!-- stage-keymap:end -->
 
 Regenerate the table after a key changes: `UPDATE_DOCS=1 cargo test -p neil-ui --test docs_ux`.
@@ -433,13 +449,16 @@ Only these chords stay Neil's (stage-spec §12.2):
 | Chord | Action |
 |---|---|
 | `Ctrl+Shift+T` | leave the terminal |
-| `Ctrl+Shift+Space` | the menu |
+| `Ctrl+Shift+Space` · `F10` | the menu |
 | `Ctrl+Shift+L` | look: open the item the strip names (a visit) |
 | `Ctrl+Shift+N` | not now: put the strip's item off; it stays in the queue |
 | `Ctrl+Shift+C` `Ctrl+Shift+V` | copy, paste (macOS also `Cmd+C`, `Cmd+V`) |
 | `Ctrl+Enter` | held back: not sent to the terminal; the strip says why |
 | `F1` | the quick sheet; `send F1 to the terminal` (by name) sends it to the program |
-| `Ctrl+=` `Ctrl+-` `Ctrl+0` | zoom |
+
+A terminal without the kitty keyboard protocol cannot send `Ctrl+Shift+<key>` (TUI plan E4).
+There `Alt+Shift+T` `L` `N` `C` `V` do the same as their `Ctrl+Shift` twins, and `F10`
+opens the menu. Zoom is the terminal's own.
 
 Why `Ctrl+Shift`: a terminal sends the same byte for `Ctrl+Shift+<key>` as for `Ctrl+<key>`,
 so no program needs it. A missed `Shift` sends `Ctrl+L` (redraw) or `Ctrl+N` (history),

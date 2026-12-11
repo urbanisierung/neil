@@ -1026,7 +1026,7 @@ fn shift_o_is_drawn_only_when_it_opens_something() {
 /// Any cap but the three in a locked pane (§9.7), a pane and a lens alike.
 #[test]
 fn a_locked_pane_has_the_three_caps_and_no_other() {
-    let three: BTreeSet<&str> = ["esc", "ctrl+z", "ctrl+shift+space"].into();
+    let three: BTreeSet<&str> = ["esc", "ctrl+z", "ctrl+k"].into();
     let mut seen = 0;
     let mut bad = BTreeSet::new();
     for o in obs() {

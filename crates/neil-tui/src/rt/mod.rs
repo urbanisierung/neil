@@ -25,4 +25,6 @@ pub enum RtMsg {
     OpenLayer(crate::views::layers::Layer),
     /// The frame size changed.
     Resized(u16, u16),
+    /// Notices, toasts and the perf overlay (4.8).
+    Row(crate::views::toasts::Msg),
 }

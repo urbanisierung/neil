@@ -5,7 +5,7 @@
 //! `(Rect, &mut Buffer)` and does not depend on cascivo's tree.
 
 pub use cascivo_tui::prelude::{
-    App as CascivoApp, ClassStyle, Col, ColorDepth, Dispatch, Focus, Keymap, LayoutOut,
+    App as CascivoApp, ClassStyle, Col, ColorDepth, Dispatch, Focus, Keymap, Kind, LayoutOut,
     NARROW_COLS, Node, NodeKind, Placement, RenderCx, Role, StateFlags, Text, Theme, Widget,
     button, card, col, dispatch, heading, input, keyhints, list, modal, progress, render, row,
     spacer, sparkline, statusbar, table, tabs, text, toast, toasts,

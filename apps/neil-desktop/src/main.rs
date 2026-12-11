@@ -7,7 +7,6 @@ mod cli;
 mod cloud_api_source;
 mod cloud_doctor;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod cloud_guide;
 mod cloud_source;
 mod config_cmd;
@@ -25,7 +24,6 @@ mod detach;
 mod detail_hook;
 mod doctor;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod feedback_ai;
 mod feedback_cmd;
 #[cfg(feature = "app-handle")]
@@ -35,11 +33,9 @@ mod keyprobe;
 mod ledger_cmd;
 mod limits_cmd;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod naming;
 mod open_cmd;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod organize;
 mod plan;
 mod plugin;
@@ -50,13 +46,11 @@ mod routines;
 mod search_corpus;
 mod sessions;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod slack_post;
 mod source;
 mod startup;
 mod subscribe;
 #[cfg(feature = "app-handle")]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))] // 4.7 wires its hooks
 mod summarise;
 mod tools;
 mod tui_launch;
@@ -1499,6 +1493,7 @@ async fn run_ready(
     if tui_launch::ui() == tui_launch::Ui::Tui {
         let mut h = app_handle(&r.w, r.wf.clone(), r.plugin_hooks());
         h.hub = Some(Arc::new(wire::start_hub(&r.w).hooks()));
+        h.integrations = Some(integration_hooks(profile, paths, r.w.orchestrator.clone()));
         h.setup = Some(setup_hooks(&r.w, r.status_rx.clone(), paths));
         let log = detach::log_file(&wire::data_dir(&r.w.cfg));
         let end = tui_launch::run(h, &log, quit).await;
@@ -1552,7 +1547,7 @@ fn launch_gui(
 }
 
 /// Everything the window draws from, for one wiring (safe or full): the shared handle plus
-/// the hooks whose code is still GUI-only (ungated in TUI phase 4.7).
+/// the hooks whose code is still GUI-only (setup, integrations).
 #[cfg(feature = "gui")]
 fn gui_handle(
     w: &Arc<wire::Wire>,
@@ -1562,24 +1557,15 @@ fn gui_handle(
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
     paths: &[std::path::PathBuf],
 ) -> neil_ui::handle::AppHandle {
-    let cfg = w.orchestrator.cfg();
     neil_ui::handle::AppHandle {
         setup: Some(setup_hooks(w, status, paths)),
         integrations: Some(integration_hooks(profile, paths, w.orchestrator.clone())),
-        feedback: Some(feedback_ai::gui_hooks(w)),
-        cloud_guide: Some(cloud_guide::live_hooks(
-            w.runner.clone(),
-            cfg.clone(),
-            tokio::runtime::Handle::current(),
-        )),
-        organize: Some(organize::gui_hooks(w)),
-        slack: Some(slack_post::gui_hooks(w)),
         ..app_handle(w, wf, plugins)
     }
 }
 
-/// The handle every front end draws from, for one wiring (safe or full). Hooks that are
-/// still GUI-only are `None` here.
+/// The handle every front end draws from, for one wiring (safe or full). `setup` and
+/// `integrations` are still GUI-only and `None` here.
 #[cfg(feature = "app-handle")]
 fn app_handle(
     w: &Arc<wire::Wire>,
@@ -1672,19 +1658,24 @@ fn app_handle(
         stage_seed: None,
         find_repos: Some(repo_finder(&cfg, &w.orchestrator.active_profile())),
         plugins,
+        // Still GUI-only (other TUI lanes ungate them): `gui_handle` sets them.
         setup: None,
         integrations: None,
-        feedback: None,
-        cloud_guide: None,
-        organize: None,
-        slack: None,
+        feedback: Some(feedback_ai::gui_hooks(w)),
+        cloud_guide: Some(cloud_guide::live_hooks(
+            w.runner.clone(),
+            cfg.clone(),
+            tokio::runtime::Handle::current(),
+        )),
+        organize: Some(organize::gui_hooks(w)),
+        slack: Some(slack_post::gui_hooks(w)),
         hub: None,
     }
 }
 
 /// The integrations hub on the real machine (`connect::Hooks::live`): it writes the same file
 /// setup writes, through `onboard::write`; secrets go to the keychain only.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 fn integration_hooks(
     profile: Option<&str>,
     paths: &[std::path::PathBuf],
@@ -1702,9 +1693,19 @@ fn integration_hooks(
         connect::Hooks::live(ctx),
         Arc::new(move |id| connect::card(&c, id)),
         Arc::new(move |u: &str| connect::open_url_profile(&o, u)),
-        Arc::new(neil_ui::gui::open_file_os),
+        open_file_hook(),
         None,
     )
+}
+
+/// `e` in the hub: the GUI opens the OS editor; the TUI has no opener of its own (it suspends
+/// to `$EDITOR` where it edits), so the card says where to go.
+#[cfg(feature = "app-handle")]
+fn open_file_hook() -> Arc<neil_ui::handle::OpenFileFn> {
+    #[cfg(feature = "gui")]
+    return Arc::new(neil_ui::gui::open_file_os);
+    #[cfg(not(feature = "gui"))]
+    Arc::new(|_, _| Err("open it in your editor".into()))
 }
 
 /// The file setup writes and `e` opens: the highest-precedence config file in use (never

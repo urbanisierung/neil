@@ -33,8 +33,8 @@ pub struct LayerUi {
     pub help: help::State,
     pub wizard: wizard::State,
     pub setup: setup::State,
-    /// Actions layers asked for and the dispatcher (S1, 1.6) has not taken yet. Until it
-    /// lands, `run_action` leaves them here so tests can see what a layer chose.
+    /// The actions the dispatcher ran through the reducer, newest last (at most
+    /// [`PENDING_CAP`]; tests read what a layer chose).
     pub pending: Vec<Action>,
 }
 
@@ -51,11 +51,22 @@ pub enum Msg {
     Run(Action),
 }
 
-/// The seam to the action dispatcher (S1, 1.6 replaces the body): run `a` as if its key was
-/// pressed. Never called from a view, only from `update`.
+/// How many dispatched actions [`LayerUi::pending`] keeps.
+pub const PENDING_CAP: usize = 16;
+
+/// The action dispatcher (S1): run `a` as the GUI's palette does. Never called from a view,
+/// only from `update`.
+/// - Actions that open a dialog, the Settings lens, the perf row (4.5-4.8) or one of this
+///   lane's layers open it here.
+/// - Every other action goes through the classic reducer (`neil_ui::reduce`, on the one
+///   stage state `host.st`); the commands it gives open a dialog or a layer when they name
+///   one, else they run as the stage's commands do (`drive::run`: the orchestrator, the
+///   lens runner, or `host.unrun` with no live handle).
 pub fn run_action(app: &mut App, a: Action, fx: &mut Fx) {
-    // Actions that only open one of this lane's layers are handled here; the rest wait for
-    // the dispatcher.
+    // 4.5-4.8: dialogs, the Settings lens and the perf overlay.
+    if crate::views::dialogs::open_action(app, &a, fx) {
+        return;
+    }
     let open = match &a {
         Action::OpenCapabilities => Some(Layer::Capabilities),
         Action::OpenWizard(id) => {
@@ -73,7 +84,29 @@ pub fn run_action(app: &mut App, a: Action, fx: &mut Fx) {
         app.rt(RtMsg::OpenLayer(l), fx);
         return;
     }
-    app.lu.pending.push(a);
+    if app.lu.pending.len() >= PENDING_CAP {
+        app.lu.pending.remove(0);
+    }
+    app.lu.pending.push(a.clone());
+    let cmds = app.host.action(a);
+    let mut rest = Vec::with_capacity(cmds.len());
+    for c in cmds {
+        if crate::views::dialogs::open_cmd(app, &c) {
+            continue;
+        }
+        let again = match &c {
+            neil_ui::Cmd::OpenSetup(s) => Some(Action::OpenSetup(*s)),
+            neil_ui::Cmd::OpenSetupPage(p) => Some(Action::OpenSetupPage(*p)),
+            neil_ui::Cmd::OpenCapabilities => Some(Action::OpenCapabilities),
+            _ => None,
+        };
+        match again {
+            Some(a) => run_action(app, a, fx),
+            None => rest.push(c),
+        }
+    }
+    crate::views::stage::drive::arm(app);
+    crate::views::stage::drive::run(app, rest, fx);
 }
 
 pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {

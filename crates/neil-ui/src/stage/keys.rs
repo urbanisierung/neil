@@ -41,13 +41,16 @@ pub enum KeyClass {
     Ctrl,
     /// Neil's keys while a terminal has the keyboard.
     CtrlShift,
+    /// The same with `Alt` for `Ctrl`: the twins a terminal without the kitty protocol can
+    /// send (TUI plan E4).
+    AltShift,
 }
 
 const SHIFT_OUTSIDE: &str = "amrxdsl";
-const SHIFT_INSIDE: &str = "opjkgf";
+const SHIFT_INSIDE: &str = "opjkgfn";
 
 impl KeyClass {
-    pub const ALL: [KeyClass; 7] = [
+    pub const ALL: [KeyClass; 8] = [
         KeyClass::Plain,
         KeyClass::ShiftArrow,
         KeyClass::ShiftOutside,
@@ -55,6 +58,7 @@ impl KeyClass {
         KeyClass::Alt,
         KeyClass::Ctrl,
         KeyClass::CtrlShift,
+        KeyClass::AltShift,
     ];
 
     /// Whether the chord has the shape of this class. A `Shift` chord on a key that is
@@ -73,6 +77,7 @@ impl KeyClass {
             KeyClass::Alt => c.alt && !c.ctrl && !c.shift && !c.meta,
             KeyClass::Ctrl => c.ctrl && !c.shift && !c.alt && !c.meta,
             KeyClass::CtrlShift => c.ctrl && c.shift && !c.alt && !c.meta,
+            KeyClass::AltShift => c.alt && c.shift && !c.ctrl && !c.meta,
         }
     }
 
@@ -88,10 +93,11 @@ impl KeyClass {
             KeyClass::Plain => return None,
             KeyClass::ShiftArrow => list("shift+", "down up right"),
             KeyClass::ShiftOutside => list("shift+", "a m r x d s l"),
-            KeyClass::ShiftInside => list("shift+", "o p j k g f"),
-            KeyClass::Alt => list("alt+", "g s r o f l d v c b t x h 1 2 3 4 5 j k enter"),
-            KeyClass::Ctrl => list("ctrl+", "k p z t n , = - 0 enter"),
+            KeyClass::ShiftInside => list("shift+", "o p j k g f n"),
+            KeyClass::Alt => list("alt+", "g s r o f l d v c b t x h 1 2 3 4 5 j k enter ,"),
+            KeyClass::Ctrl => list("ctrl+", "k p z t n , r o j enter"),
             KeyClass::CtrlShift => list("ctrl+shift+", "t space l n c v p a"),
+            KeyClass::AltShift => list("alt+shift+", "t l n c v p a"),
         })
     }
 }
@@ -152,16 +158,17 @@ pub fn chord_text(c: &KeyChord) -> String {
     s
 }
 
-/// The chord as the screen writes it (`Ctrl+Shift+Space`, `Alt+Enter`, `Shift+U`): the
-/// modifiers in the order of the spec, the key with a capital where it is a word. A plain
-/// letter stays as it is typed (`y`, not `Y`: a capital reads as `Shift+Y`, 383).
+/// The chord as the screen writes it (`Ctrl+Shift+Space`, `Alt+Enter`, `Shift+U`,
+/// `Alt+Shift+T`): the modifiers in the order of the spec and of the chips, the key with
+/// a capital where it is a word. A plain letter stays as it is typed (`y`, not `Y`: a
+/// capital reads as `Shift+Y`, 383).
 pub fn key_words(c: &KeyChord) -> String {
     let plain = !(c.ctrl || c.meta || c.shift || c.alt);
     let mods = [
         (c.ctrl, "Ctrl+"),
         (c.meta, "Super+"),
-        (c.shift, "Shift+"),
         (c.alt, "Alt+"),
+        (c.shift, "Shift+"),
     ];
     let mut s: String = mods.iter().filter(|m| m.0).map(|m| m.1).collect();
     s.push_str(&match c.key.as_str() {
@@ -786,7 +793,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 34] = [
+pub const BY_NAME: [&StageAction; 37] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -821,6 +828,10 @@ pub const BY_NAME: [&StageAction; 34] = [
     &act::FROM_PR,
     &act::ADD_CHECKOUT,
     &act::CANCEL_CLONE,
+    // E4: no chord, the terminal zooms; the window still can.
+    &act::ZOOM_IN,
+    &act::ZOOM_OUT,
+    &act::ZOOM_RESET,
 ];
 
 // --- The chord table ---
@@ -853,7 +864,11 @@ use act::*;
 /// type in. `Ctrl+Shift+L`, `N`, `C`, `V` are §12.2 chords that work elsewhere too.
 const NORMAL: &[Row] = &[
     b(",", &MENU),
+    // E4: `Ctrl+K` is the menu; `F10` reaches it in terminal focus too (a legacy terminal
+    // cannot send `Ctrl+Shift+Space`, which stays for the kitty protocol).
+    m("ctrl+k", &MENU, FIELD),
     m("ctrl+p", &MENU, FIELD),
+    m("f10", &MENU, FIELD | TERM),
     m("ctrl+shift+space", &MENU, FIELD | TERM),
     m("alt+g", &LENS_QUEUE, FIND),
     m("alt+s", &LENS_SESSIONS, FIND),
@@ -862,6 +877,10 @@ const NORMAL: &[Row] = &[
     m("alt+f", &LENS_FEED, FIND),
     m("alt+l", &LENS_LEDGER, FIND),
     m("alt+d", &LENS_DIARY, FIND),
+    // E4: `Alt+,` is the settings in a terminal without the kitty protocol, also in the
+    // menu's find field (in a text field `Alt` and a character are nothing, K5); the first
+    // row of an action is the key the screen names. The digits are [`DIGIT_LENSES`].
+    m("alt+,", &SETTINGS, FIND),
     m("ctrl+,", &SETTINGS, FIELD),
     m("alt+v", &SPLIT_RIGHT, FIND),
     m("alt+c", &CLOSE_PANE, FIND),
@@ -878,21 +897,45 @@ const NORMAL: &[Row] = &[
     m("esc", &BACK, FIELD),
     held("ctrl+enter", FIELD | TERM),
     b("ctrl+z", &UNDO),
-    m("ctrl+k", &NEW_SESSION, FIELD),
+    m("ctrl+n", &NEW_SESSION, FIELD),
     b("shift+p", &PROFILE),
+    m("alt+shift+p", &FILTERS_OFF, FIND),
     m("ctrl+shift+p", &FILTERS_OFF, FIELD),
     m("ctrl+t", &THEME, FIELD),
-    m("ctrl+=", &ZOOM_IN, FIELD | TERM),
-    m("ctrl+-", &ZOOM_OUT, FIELD | TERM),
-    m("ctrl+0", &ZOOM_RESET, FIELD | TERM),
+    // Zoom has no chord (E4: the terminal zooms); it is found by name ([`BY_NAME`]).
+    // E4 for a legacy terminal: `Alt+Shift` in place of `Ctrl+Shift` (the terminal lane may
+    // add the `Ctrl+G` prefix in terminal focus); the `Ctrl+Shift` chords stay for kitty.
+    m("alt+shift+l", &LOOK, TERM | PANEL),
     m("ctrl+shift+l", &LOOK, TERM | PANEL),
+    m("alt+shift+n", &NOT_NOW, TERM | PANEL),
     m("ctrl+shift+n", &NOT_NOW, TERM | PANEL),
+    m("alt+shift+c", &COPY, TERM),
     m("ctrl+shift+c", &COPY, TERM),
+    m("alt+shift+v", &PASTE, TERM),
     m("ctrl+shift+v", &PASTE, TERM),
 ];
 
-/// §12.2: with the ‡ rows of [`NORMAL`], the seven reserved chords and zoom.
-const TERMINAL: &[Row] = &[b("ctrl+shift+t", &LEAVE_TERMINAL)];
+/// E4: the lenses on `1` to `8` where no object and no field has the keyboard: the stage
+/// with no item and the lenses. Not on an object: a digit there is an answer key (a
+/// numbered ask) or a stray text key that locks the pane ("Keys that answer"), and a text
+/// stream never moves the stage.
+const DIGIT_LENSES: &[Row] = &[
+    b("1", &LENS_QUEUE),
+    b("2", &LENS_SESSIONS),
+    b("3", &LENS_PRS),
+    b("4", &LENS_WORKFLOWS),
+    b("5", &LENS_FEED),
+    b("6", &LENS_LEDGER),
+    b("7", &LENS_DIARY),
+    b("8", &SETTINGS),
+];
+
+/// §12.2: with the ‡ rows of [`NORMAL`], the reserved chords and their `Alt+Shift` twins
+/// (E4).
+const TERMINAL: &[Row] = &[
+    b("alt+shift+t", &LEAVE_TERMINAL),
+    b("ctrl+shift+t", &LEAVE_TERMINAL),
+];
 
 /// §12.3: any queue item or session; any object with a related object.
 const ITEM: &[Row] = &[
@@ -1008,9 +1051,19 @@ const NEIL_ITEM: &[Row] = &[b("o", &OPEN_FIX)];
 
 const HANDLED_HOSTED: &[Row] = &[b("i", &REPLY), b("t", &TERMINAL_VIEW)];
 
-const VISIT: &[Row] = &[b("ctrl+shift+l", &VISIT_FULL_PANE), b("esc", &VISIT_BACK)];
+const VISIT: &[Row] = &[
+    b("alt+shift+l", &VISIT_FULL_PANE),
+    b("ctrl+shift+l", &VISIT_FULL_PANE),
+    b("esc", &VISIT_BACK),
+];
 
-const CONFIRM: &[Row] = &[b("ctrl+enter", &CONFIRM_ACCEPT)];
+/// E4: `Ctrl+J` accepts in a legacy terminal (it cannot tell `Ctrl+Enter` from `Enter`;
+/// `Ctrl+J` is the LF byte every terminal sends). Like `Ctrl+Enter` it is bound nowhere
+/// else, so no habitual key accepts a confirm.
+const CONFIRM: &[Row] = &[
+    b("ctrl+j", &CONFIRM_ACCEPT),
+    b("ctrl+enter", &CONFIRM_ACCEPT),
+];
 
 const DOT_LIST: &[Row] = &[
     b("up", &DOT_UP),
@@ -1078,6 +1131,7 @@ const LENS_OTHER_ROWS: &[Row] = &[
 const LENS_PRS_ROWS: &[Row] = &[
     b("shift+a", &APPROVE),
     b("shift+m", &AUTO_MERGE),
+    b("alt+shift+a", &APPROVE_ALL),
     b("ctrl+shift+a", &APPROVE_ALL),
     b("shift+f", &PR_SCOPE),
     // B41: the selected pull request's key of §12.3, as on its pane.
@@ -1092,7 +1146,8 @@ const LENS_ALLOW_ROWS: &[Row] = &[b("shift+a", &ALLOW_ACCEPT), b("shift+x", &ALL
 /// ([`super::own_groups`]).
 const LENS_SESSIONS_ROWS: &[Row] = &[
     b("shift+g", &GROUP_MOVE_TO),
-    b("ctrl+n", &GROUP_NEW),
+    // `Ctrl+N` is a new session (E4).
+    b("shift+n", &GROUP_NEW),
     b("f2", &GROUP_RENAME),
     b("alt+j", &GROUP_DOWN),
     b("alt+k", &GROUP_UP),
@@ -1101,12 +1156,18 @@ const LENS_SESSIONS_ROWS: &[Row] = &[
 /// §12.5, every field: `Ctrl+Z` is the field's own undo.
 const FIELD_COMMON: &[Row] = &[b("ctrl+z", &FIELD_UNDO)];
 
-const FIELD_REPLY: &[Row] = &[b("enter", &FIELD_NEWLINE), b("ctrl+enter", &FIELD_SEND)];
+/// E4: `Alt+Enter` sends in every terminal; `Ctrl+Enter` with the kitty protocol.
+const FIELD_REPLY: &[Row] = &[
+    b("enter", &FIELD_NEWLINE),
+    b("alt+enter", &FIELD_SEND),
+    b("ctrl+enter", &FIELD_SEND),
+];
 
 const FIELD_NOTE: &[Row] = &[b("enter", &NOTE_SAVE)];
 
 const FIELD_FILTER: &[Row] = &[
     b("enter", &FILTER_ACCEPT),
+    b("ctrl+r", &FIND_PREV),
     b("shift+enter", &FIND_PREV),
     b("down", &FILTER_TO_LIST),
 ];
@@ -1116,6 +1177,7 @@ const FIND_FIELD: &[Row] = &[
     b("down", &RESULT_DOWN),
     b("enter", &FIND_OPEN),
     b("alt+enter", &GO_TYPE),
+    b("ctrl+o", &FIND_OPEN_BESIDE),
     b("shift+enter", &FIND_OPEN_BESIDE),
 ];
 
@@ -1125,14 +1187,11 @@ const MENU_MAP: &[(&str, &[&str])] = &[
     (
         "GO",
         &[
-            "alt+g", "alt+s", "alt+r", "alt+o", "alt+f", "alt+l", "alt+d", "ctrl+,",
+            "alt+g", "alt+s", "alt+r", "alt+o", "alt+f", "alt+l", "alt+d", "alt+,",
         ],
     ),
     ("PANES", &["alt+v", "alt+c", "alt+b", "tab"]),
-    (
-        "NEIL",
-        &["ctrl+k", "ctrl+t", "ctrl+shift+p", "ctrl+=", "f1"],
-    ),
+    ("NEIL", &["ctrl+n", "ctrl+t", "alt+shift+p", "f1"]),
 ];
 
 /// Plain keys and chords that are not Stage keys (§12.1). `Ctrl+F` and `Ctrl+1`–`6` only
@@ -1458,7 +1517,7 @@ impl Scope {
             v
         };
         match self {
-            Scope::Normal => vec![rows(NORMAL)],
+            Scope::Normal => vec![rows(NORMAL), rows(DIGIT_LENSES)],
             Scope::Object(k) => object(k),
             Scope::Visit(k) => {
                 let mut v = vec![rows(VISIT)];
@@ -1484,6 +1543,7 @@ impl Scope {
                     rows(groups),
                     rows(LENS),
                     rows(NORMAL),
+                    rows(DIGIT_LENSES),
                 ]
             }
             Scope::Confirm => vec![rows(CONFIRM)],

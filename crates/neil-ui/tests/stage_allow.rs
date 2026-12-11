@@ -373,9 +373,9 @@ fn refusal_shows_the_reason() {
 fn spawn_notice_lists_rules_for_the_cwd() {
     let mut h = H::new();
     h.cfg.allow_rules.rule.push(rule(HERE, "git status"));
-    // `Ctrl+K` new session…: the command is the classic spawn; the notice comes with the
+    // `Ctrl+N` new session…: the command is the classic spawn; the notice comes with the
     // app's answer, once the session runs in its folder.
-    h.press("ctrl+k");
+    h.press("ctrl+n");
     h.type_text("acme/api local\nfix the retry loop");
     let out = h.press("ctrl+enter");
     assert!(matches!(&out[..], [Cmd::Spawn(_)]), "{out:?}");

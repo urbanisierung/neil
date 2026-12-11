@@ -145,6 +145,16 @@ fn clickable(app: &App, c: &Chip) -> bool {
 }
 
 pub fn view(app: &App) -> Node<Msg> {
+    // An open dialog is modal: the row shows its keys.
+    if let Some(h) = super::dialogs::hints(app) {
+        let bar = Bar {
+            chips: vec![],
+            n_acts: 0,
+            quiet: Some(h),
+            layer: false,
+        };
+        return row("h-1", [Node::leaf("grow h-1", bar)]);
+    }
     if !app.layers.is_empty() {
         return row("h-1", [Node::leaf("grow h-1", Bar::layer())]);
     }
@@ -161,7 +171,7 @@ pub fn view(app: &App) -> Node<Msg> {
             Bar {
                 chips,
                 n_acts: s.n_acts,
-                quiet: s.quiet,
+                quiet: s.quiet.map(Into::into),
                 layer: false,
             },
         )],
@@ -171,7 +181,7 @@ pub fn view(app: &App) -> Node<Msg> {
 struct Bar {
     chips: Vec<(Chip, bool)>,
     n_acts: usize,
-    quiet: Option<&'static str>,
+    quiet: Option<std::borrow::Cow<'static, str>>,
     layer: bool,
 }
 
@@ -213,8 +223,14 @@ impl<M> Widget<M> for Bar {
             );
             return;
         }
-        if let Some(q) = self.quiet {
-            buf.set_stringn(x, area.y, q, usize::from(stop.saturating_sub(x)), muted);
+        if let Some(q) = &self.quiet {
+            buf.set_stringn(
+                x,
+                area.y,
+                q.as_ref(),
+                usize::from(stop.saturating_sub(x)),
+                muted,
+            );
         }
         for (i, (c, click)) in self.chips.iter().enumerate() {
             if x >= stop {

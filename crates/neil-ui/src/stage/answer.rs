@@ -96,7 +96,7 @@ pub enum Layer {
 /// The dialogs whose content leaves Neil (§9.7, §10): committed by `Ctrl+Enter` only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Dialog {
-    /// `Ctrl+K`.
+    /// `Ctrl+N`.
     NewSession,
     ResumeSession,
     RunWorkflow,
