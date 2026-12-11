@@ -10,6 +10,7 @@
 //! Data is the Home snapshot (`app.home.snap`, read off the loop by `home::Msg::Reload`).
 //! Every write is an [`Op`] run on a blocking job; the answer comes back as [`Msg::Ran`].
 
+pub mod grants;
 pub mod local;
 pub mod menu;
 pub mod open;
@@ -195,6 +196,8 @@ pub enum Msg {
     Subs(subs::Msg),
     /// The session profiles view (quick session).
     Profiles(profiles::Msg),
+    /// Session grants (`G`, `docs/GRANTS.md`).
+    Grants(grants::Msg),
     Scroll(Lane, i32),
     /// Give the Details lane's terminal the keyboard (a terminal activity's shell starts,
     /// or starts again once ended).
@@ -274,6 +277,8 @@ pub struct State {
     pub refs: rows::RefMap,
     /// Session activities whose branches are being read off the loop.
     pub refs_busy: BTreeSet<ActivityId>,
+    /// Session grants: the live list and the `G` dialog.
+    pub grants: grants::State,
 }
 
 /// How long read branches stay fresh, in seconds of `Snapshot::now`: a reload or a project
@@ -287,6 +292,7 @@ pub fn want_refs(app: &mut App) {
     if !app.lanes.on {
         return;
     }
+    grants::want(app);
     let live: BTreeSet<ActivityId> = app.home.snap.acts.iter().map(|a| a.id).collect();
     app.lanes.refs.retain(|a, _| live.contains(a));
     let now = app.home.snap.now;
@@ -771,6 +777,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Local(m) => local::update(app, m, fx),
         Msg::Subs(m) => subs::update(app, m, fx),
         Msg::Profiles(m) => profiles::update(app, m, fx),
+        Msg::Grants(m) => grants::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             Lane::Details => {
@@ -925,6 +932,7 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
         },
         "lanes_subs" => Msg::Subs(subs::Msg::Open(real_project(app))),
         "lanes_quick" | "lanes_profiles" => Msg::Profiles(profiles::Msg::Open),
+        "grants_revoke_all" => Msg::Grants(grants::Msg::RevokeAll),
         _ => return false,
     };
     if !matches!(m, Msg::Show(_)) && !app.lanes.on {
@@ -975,6 +983,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.profiles.is_some() {
         return Some(profiles::key(app, k));
+    }
+    if app.lanes.grants.dialog.is_some() {
+        return Some(grants::key(app, k));
     }
     if app.lanes.picker.is_some() {
         return Some(picker::key(app, k));
@@ -1052,6 +1063,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     let m = match (k.code, l.focus) {
         (KeyCode::Char('n'), _) => Some(name(None, None, String::new())),
         (KeyCode::Char('Q'), _) => Some(Msg::Profiles(profiles::Msg::Open)),
+        (KeyCode::Char('G'), Lane::Activities | Lane::Details) => {
+            Some(Msg::Grants(grants::Msg::Open))
+        }
         // On "Loose sessions": a new local session there is a quick one.
         (KeyCode::Char('L'), _) if loose => Some(Msg::Profiles(profiles::Msg::Open)),
         (KeyCode::Char('m'), Lane::Activities) => match selected(app) {

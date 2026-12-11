@@ -22,6 +22,7 @@
 │ Diary                ││   ┃ The rule choosing which sessions are in that list.           ┃                           │
 │ Organize             ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
 │ Config agent         ││                                                                                              │
+│ Session grants       ││                                                                                              │
 │ Retention            ││                                                                                              │
 │ Backup               ││                                                                                              │
 │ Updates              ││                                                                                              │
@@ -35,7 +36,6 @@
 │ Flows                ││                                                                                              │
 │ Attention            ││                                                                                              │
 │ Queues               ││                                                                                              │
-│ Wizards              ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ↓/↑ field · Enter add · Esc cancel

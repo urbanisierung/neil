@@ -852,6 +852,13 @@ pub mod act {
         Harmless,
     );
     pub const LANES_CLASSIC: A = a("lanes_classic", "lanes: classic stage", V::Open, Harmless);
+    /// Session grants (`docs/GRANTS.md`): revoking only narrows, so no confirm.
+    pub const GRANTS_REVOKE_ALL: A = a(
+        "grants_revoke_all",
+        "grants: revoke all session grants",
+        V::Reject,
+        InsideNeil,
+    );
 }
 
 /// The keys of the three lanes (docs/design/tui/05-lanes.md): key, then what it does. The
@@ -886,6 +893,7 @@ pub mod lanes {
         ("Q", "quick session"),
         ("h/l", "fold"),
         ("c", "copy branch"),
+        ("G", "grant for the waiting session"),
     ];
     /// The context menu of a project or an activity (`.`, Shift+F10, right click).
     pub const MENU: &[(&str, &str)] = &[
@@ -936,6 +944,15 @@ pub mod lanes {
         ("n", "new"),
         ("r", "rename"),
         ("d", "delete"),
+        ("Esc", "close"),
+    ];
+    /// The session grant dialog (`G`, `docs/GRANTS.md`).
+    pub const GRANTS: &[(&str, &str)] = &[
+        ("Ctrl+S", "create grant"),
+        ("Space", "pin / unpin"),
+        ("←/→", "duration, use limit"),
+        ("↑↓", "move"),
+        ("d", "revoke grant"),
         ("Esc", "close"),
     ];
     /// Moving an activity: pick the project in Projects.
@@ -1097,7 +1114,7 @@ pub mod lanes {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 49] = [
+pub const BY_NAME: [&StageAction; 50] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -1147,6 +1164,7 @@ pub const BY_NAME: [&StageAction; 49] = [
     &act::LANES_QUICK,
     &act::LANES_PROFILES,
     &act::LANES_CLASSIC,
+    &act::GRANTS_REVOKE_ALL,
 ];
 
 // --- The chord table ---

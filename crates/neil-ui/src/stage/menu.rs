@@ -796,6 +796,7 @@ fn screen_cmd(st: &UiState, a: &StageAction) -> Option<Cmd> {
         "lanes_quick" => Cmd::OpenHome("lanes_quick"),
         "lanes_profiles" => Cmd::OpenHome("lanes_profiles"),
         "lanes_classic" => Cmd::OpenHome("lanes_classic"),
+        "grants_revoke_all" => Cmd::OpenHome("grants_revoke_all"),
         "cloud_guide" => Cmd::OpenCloudGuide,
         "config_file" => Cmd::OpenConfigFile(None),
         "check_config" => Cmd::CheckConfig,

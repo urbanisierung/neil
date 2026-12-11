@@ -22,6 +22,7 @@
 │ Diary                │┃                                                                                              ┃
 │ Organize             │┃                                                                                              ┃
 │ Config agent         │┃                                                                                              ┃
+│ Session grants       │┃                                                                                              ┃
 │ Retention            │┃                                                                                              ┃
 │ Backup               │┃                                                                                              ┃
 │ Updates              │┃                                                                                              ┃
@@ -35,7 +36,6 @@
 │ Flows                │┃                                                                                              ┃
 │ Attention            │┃                                                                                              ┃
 │ Queues               │┃                                                                                              ┃
-│ Wizards              │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  type to narrow · Enter results · Esc clear

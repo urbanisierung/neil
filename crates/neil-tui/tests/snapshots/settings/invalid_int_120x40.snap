@@ -22,6 +22,7 @@
 │ Diary                │┃                                                                                              ┃
 │ Organize             │┃                                                                                              ┃
 │ Config agent         │┃                                                                                              ┃
+│ Session grants       │┃                                                                                              ┃
 │ Retention            │┃                                                                                              ┃
 │ Backup               │┃                                                                                              ┃
 │ Updates              │┃                                                                                              ┃
@@ -35,7 +36,6 @@
 │ Flows                │┃                                                                                              ┃
 │ Attention            │┃                                                                                              ┃
 │ Queues               │┃                                                                                              ┃
-│ Wizards              │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  ! result is not a valid config: invalid global.max_concurrent_sessions: more than this demo allows (64)
  Enter save · Esc cancel · Ctrl+U clear · Ctrl+Q quit

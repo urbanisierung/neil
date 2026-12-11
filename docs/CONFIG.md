@@ -240,6 +240,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `ui.stale_days` | A session this many days old is in the stale fold of the Sessions lens (stage layout). | `14` |
 | `ui.stuck_after_h` | A running cloud session with no event for this many hours is stuck (stage layout). | `2` |
 | `ui.reduce_motion` | Keep the UI free of animation, transitions and smooth scrolling (stage layout). | `true` |
+| `grants.enabled` | Offer session grants (G): a scoped, expiring auto-allow for one MCP tool of one session. | `true` |
+| `grants.max_minutes` | Longest life of a session grant in minutes; only lowers the 8 h cap. | `480` |
 | `retention.enabled` | Turn on the history cleanup below; off by default, nothing is deleted unless set. | `false` |
 | `retention.archived_events_keep` | Newest events kept per archived session; older terminal noise goes. | `200` |
 | `retention.learnings_max` | Decided learnings kept; the oldest go first (undecided stay). | `2000` |

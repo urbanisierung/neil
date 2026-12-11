@@ -80,6 +80,7 @@ Enter | details · move under it
 o | open in browser
 u | remove
 c | copy branch
+G | grant for the waiting session
 Enter/i | type
 h | back
 / | find

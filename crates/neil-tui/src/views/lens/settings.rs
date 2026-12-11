@@ -128,6 +128,7 @@ pub const DEFS: &[Def] = &[
     d("diary", "Diary", "diary.", S, None),
     d("organize", "Organize", "organize.", S, None),
     d("config_agent", "Config agent", "config_agent.", S, None),
+    d("grants", "Session grants", "grants.", S, None),
     d("retention", "Retention", "retention.", S, None),
     d("backup", "Backup", "backup.", S, None),
     d("update", "Updates", "update.", S, None),
