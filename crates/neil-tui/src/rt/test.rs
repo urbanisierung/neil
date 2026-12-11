@@ -274,6 +274,15 @@ impl<P: Program> TestLoop<P> {
             .join(area);
         let path = dir.join(format!("{name}.snap"));
         let got = self.snapshot_text();
+        if let Some(out) = std::env::var_os("NEIL_SHOT_DIR") {
+            let d = std::path::Path::new(&out).join(area);
+            std::fs::create_dir_all(&d).expect("shot dir");
+            std::fs::write(
+                d.join(format!("{name}.html")),
+                shot_html(&self.buf, &self.core.theme),
+            )
+            .expect("write shot");
+        }
         if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
             std::fs::create_dir_all(&dir).expect("snapshot dir");
             std::fs::write(&path, &got).expect("write snapshot");
@@ -391,4 +400,66 @@ mod tests {
         )));
         assert!(!tc.0.contains('?') && !tc.1.contains('?'));
     }
+}
+
+/// A colored HTML `<pre>` of `buf` in the default theme (`NEIL_SHOT_DIR`, review only).
+fn shot_html(buf: &Buffer, theme: &Theme) -> String {
+    let real = Theme::default();
+    let css = |c: Color, reset: Role| {
+        let c = match c {
+            Color::Reset => real.color(reset),
+            c => Role::ALL
+                .into_iter()
+                .find(|r| theme.color(*r) == c)
+                .map_or(c, |r| real.color(r)),
+        };
+        match c {
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            Color::Indexed(i) => format!("var(--x{i})"),
+            c => format!("{c}").to_lowercase(),
+        }
+    };
+    let mut o = format!(
+        "<pre style=\"background:{};color:{}\">",
+        css(Color::Reset, Role::Bg),
+        css(Color::Reset, Role::Fg)
+    );
+    for y in 0..buf.area.height {
+        let mut skip = 0;
+        for x in 0..buf.area.width {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            let c = &buf[(x, y)];
+            let sym = c.symbol();
+            skip = unicode_width(sym).saturating_sub(1);
+            let m = c.modifier;
+            let (mut fg, mut bg) = (css(c.fg, Role::Fg), css(c.bg, Role::Bg));
+            if m.contains(ratatui::style::Modifier::REVERSED) {
+                std::mem::swap(&mut fg, &mut bg);
+            }
+            let mut st = format!("color:{fg};background:{bg}");
+            if m.contains(ratatui::style::Modifier::BOLD) {
+                st.push_str(";font-weight:bold");
+            }
+            if m.contains(ratatui::style::Modifier::DIM) {
+                st.push_str(";opacity:.6");
+            }
+            if m.contains(ratatui::style::Modifier::UNDERLINED) {
+                st.push_str(";text-decoration:underline");
+            }
+            if m.contains(ratatui::style::Modifier::ITALIC) {
+                st.push_str(";font-style:italic");
+            }
+            let t = sym
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            o.push_str(&format!("<span style=\"{st}\">{t}</span>"));
+        }
+        o.push('\n');
+    }
+    o.push_str("</pre>");
+    o
 }
