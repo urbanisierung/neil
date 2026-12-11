@@ -119,6 +119,7 @@ fn every_chord_is_in_one_class_and_a_member_of_it() {
         keys::key_class(&k("ctrl+shift+a")),
         Some(KeyClass::CtrlShift)
     );
+    assert_eq!(keys::key_class(&k("alt+shift+a")), Some(KeyClass::AltShift));
     assert_eq!(keys::key_class(&k("alt+enter")), Some(KeyClass::Alt));
     assert_eq!(keys::key_class(&k("ctrl+,")), Some(KeyClass::Ctrl));
     assert_eq!(keys::key_class(&k("y")), Some(KeyClass::Plain));
@@ -150,7 +151,10 @@ fn a_chord_resolves_by_the_scope_in_focus() {
     assert_eq!(hosted.resolve(&k("alt+enter")), Some(&act::TYPE_IN_IT));
     assert_eq!(hosted.resolve(&k("alt+g")), Some(&act::LENS_QUEUE));
     assert_eq!(hosted.resolve(&k("shift+down")), Some(&act::SNOOZE));
+    // E4: a digit is a lens where no object has the keyboard, never on an object.
     assert_eq!(hosted.resolve(&k("1")), None);
+    assert_eq!(Scope::Normal.resolve(&k("1")), Some(&act::LENS_QUEUE));
+    assert_eq!(Scope::Normal.resolve(&k("8")), Some(&act::SETTINGS));
     let away = Scope::Object(ObjectKind::WatchedAsk);
     assert_eq!(away.resolve(&k("enter")), Some(&act::AWAY_OPEN));
     assert_eq!(away.resolve(&k("alt+enter")), Some(&act::OPEN_CLAUDE));
@@ -170,7 +174,12 @@ fn a_chord_resolves_by_the_scope_in_focus() {
 
 #[test]
 fn approve_all_is_in_the_pr_lens_only() {
-    let c = k("ctrl+shift+a");
+    for c in [k("alt+shift+a"), k("ctrl+shift+a")] {
+        approve_all_of(&c);
+    }
+}
+
+fn approve_all_of(c: &KeyChord) {
     for s in Scope::all() {
         let pr_lens = matches!(
             s,
@@ -179,13 +188,13 @@ fn approve_all_is_in_the_pr_lens_only() {
                 ..
             }
         );
-        assert_eq!(s.resolve(&c).is_some(), pr_lens, "{}", s.name());
+        assert_eq!(s.resolve(c).is_some(), pr_lens, "{}", s.name());
     }
     let a = Scope::Lens {
         kind: LensKind::PullRequests,
         marks: false,
     }
-    .resolve(&c)
+    .resolve(c)
     .unwrap();
     assert_eq!(
         (a.name, a.risk, a.way),
@@ -221,21 +230,30 @@ fn scope_metadata() {
     assert_eq!(reply.focus(), ChordFocus::TextField);
     assert_eq!(reply.resolve(&k("ctrl+enter")), Some(&act::FIELD_SEND));
     assert_eq!(reply.resolve(&k("enter")), Some(&act::FIELD_NEWLINE));
-    assert_eq!(reply.resolve(&k("ctrl+k")), Some(&act::NEW_SESSION));
+    assert_eq!(reply.resolve(&k("alt+enter")), Some(&act::FIELD_SEND));
+    assert_eq!(reply.resolve(&k("ctrl+n")), Some(&act::NEW_SESSION));
+    assert_eq!(reply.resolve(&k("ctrl+k")), Some(&act::MENU));
     assert_eq!(reply.resolve(&k("ctrl+z")), Some(&act::FIELD_UNDO));
     assert_eq!(Scope::FindField.focus(), ChordFocus::FindField);
     assert!(Scope::FindField.is_field() && !Scope::Menu.is_field());
     assert!(Scope::Confirm.is_confirm());
     assert_eq!(Scope::Confirm.stray(), Stray::CloseAndConsume);
-    assert_eq!(Scope::Confirm.bindings().len(), 1);
-    assert_eq!(
-        Scope::Confirm.resolve(&k("ctrl+enter")),
-        Some(&act::CONFIRM_ACCEPT)
-    );
+    // E4: `Ctrl+J` for a terminal without the kitty protocol, `Ctrl+Enter` with it.
+    assert_eq!(Scope::Confirm.bindings().len(), 2);
+    assert_eq!(Scope::Confirm.resolve(&k("alt+enter")), None);
+    for c in ["ctrl+j", "ctrl+enter"] {
+        assert_eq!(
+            Scope::Confirm.resolve(&k(c)),
+            Some(&act::CONFIRM_ACCEPT),
+            "{c}"
+        );
+    }
     assert_eq!(Scope::Terminal.focus(), ChordFocus::Terminal);
     assert!(Scope::Terminal.reserves(&k("ctrl+enter")));
     assert_eq!(Scope::Terminal.resolve(&k("ctrl+enter")), None);
-    assert_eq!(Scope::Terminal.resolve(&k("ctrl+-")), Some(&act::ZOOM_OUT));
+    // E4: zoom is the terminal's; `F10` is the menu there.
+    assert_eq!(Scope::Terminal.resolve(&k("ctrl+-")), None);
+    assert_eq!(Scope::Terminal.resolve(&k("f10")), Some(&act::MENU));
     assert!(Scope::Object(ObjectKind::PullRequest).is_object());
     assert_eq!(Scope::Locked.resolve(&k("esc")), Some(&act::BACK));
     assert_eq!(Scope::Locked.resolve(&k("ctrl+z")), Some(&act::UNDO));
@@ -247,7 +265,7 @@ fn the_menu_lists_what_normal_does() {
     let map = keys::menu_map();
     assert_eq!(
         map.iter().map(|(g, r)| (*g, r.len())).collect::<Vec<_>>(),
-        [("GO", 8), ("PANES", 4), ("NEIL", 5)]
+        [("GO", 8), ("PANES", 4), ("NEIL", 4)]
     );
     for (c, a) in map.iter().flat_map(|(_, rows)| rows) {
         assert_eq!(Scope::Menu.resolve(c), Some(*a), "{c:?}");

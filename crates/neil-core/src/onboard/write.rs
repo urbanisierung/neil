@@ -44,30 +44,53 @@ pub enum Section {
     Repos,
     Subscription,
     Profiles,
+    Source,
+    State,
+    Attention,
+    Queue,
+    Bind,
+    Wizard,
+    WebView,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [
+    pub const ALL: [Section; 11] = [
         Section::Environments,
         Section::Repos,
         Section::Subscription,
         Section::Profiles,
+        Section::Source,
+        Section::State,
+        Section::Attention,
+        Section::Queue,
+        Section::Bind,
+        Section::Wizard,
+        Section::WebView,
     ];
-    /// The top-level key.
+    /// The key of the section (dotted when nested: `web.view`).
     pub fn key(self) -> &'static str {
         match self {
             Section::Environments => "environments",
             Section::Repos => "repos",
             Section::Subscription => "subscription",
             Section::Profiles => "profiles",
+            Section::Source => "source",
+            Section::State => "state",
+            Section::Attention => "attention",
+            Section::Queue => "queue",
+            Section::Bind => "bind",
+            Section::Wizard => "wizard",
+            Section::WebView => "web.view",
         }
     }
     /// The field holding the id of an array-of-tables entry; `None` for a map (`profiles`).
     pub fn id_key(self) -> Option<&'static str> {
         match self {
-            Section::Environments | Section::Subscription => Some("id"),
             Section::Repos => Some("slug"),
             Section::Profiles => None,
+            Section::State | Section::Attention | Section::Queue => Some("name"),
+            Section::Bind => Some("key"),
+            _ => Some("id"),
         }
     }
     pub fn parse(s: &str) -> Option<Section> {
@@ -79,7 +102,7 @@ impl Section {
             Section::Environments => Some(RefKind::Environment),
             Section::Repos => Some(RefKind::Repo),
             Section::Profiles => Some(RefKind::Profile),
-            Section::Subscription => None,
+            _ => None,
         }
     }
 }
@@ -636,9 +659,7 @@ fn no_entry(section: Section, id: &str) -> WriteError {
 /// The dotted path prefix of an existing entry (`repos[2]`, `profiles.work`).
 fn entry_path(doc: &DocumentMut, section: Section, id: &str) -> Option<String> {
     match section.id_key() {
-        Some(k) => doc
-            .get(section.key())
-            .and_then(Item::as_array_of_tables)?
+        Some(k) => aot(doc, section.key())?
             .iter()
             .position(|t| t.get(k).and_then(Item::as_str) == Some(id))
             .map(|i| format!("{}[{i}]", section.key())),
@@ -648,6 +669,38 @@ fn entry_path(doc: &DocumentMut, section: Section, id: &str) -> Option<String> {
             .contains_key(id)
             .then(|| format!("{}.{id}", section.key())),
     }
+}
+
+/// The array of tables at a dotted `key` (`web.view`).
+fn aot<'a>(doc: &'a DocumentMut, key: &str) -> Option<&'a ArrayOfTables> {
+    let (head, last) = key.rsplit_once('.').unwrap_or(("", key));
+    let mut t: &dyn TableLike = doc.as_table();
+    for seg in head.split('.').filter(|s| !s.is_empty()) {
+        t = t.get(seg)?.as_table_like()?;
+    }
+    t.get(last)?.as_array_of_tables()
+}
+
+/// [`aot`], created (below implicit tables) when missing.
+fn aot_mut<'a>(doc: &'a mut DocumentMut, key: &str) -> Result<&'a mut ArrayOfTables, WriteError> {
+    let bad = |m: &str| WriteError::Conflict(key.into(), m.into());
+    let (head, last) = key.rsplit_once('.').unwrap_or(("", key));
+    let mut t: &mut Table = doc.as_table_mut();
+    for seg in head.split('.').filter(|s| !s.is_empty()) {
+        t = t
+            .entry(seg)
+            .or_insert_with(|| {
+                let mut n = Table::new();
+                n.set_implicit(true);
+                Item::Table(n)
+            })
+            .as_table_mut()
+            .ok_or_else(|| bad("not a table"))?;
+    }
+    t.entry(last)
+        .or_insert(Item::ArrayOfTables(ArrayOfTables::new()))
+        .as_array_of_tables_mut()
+        .ok_or_else(|| bad("not an array of tables"))
 }
 
 /// Replace a string value, keeping its comments and spacing.
@@ -810,15 +863,7 @@ fn apply_op(doc: &mut DocumentMut, op: &Op) -> Result<(), WriteError> {
             }
             let at = match sec.id_key() {
                 Some(k) => {
-                    if !doc.contains_key(sec.key()) {
-                        doc.insert(sec.key(), Item::ArrayOfTables(ArrayOfTables::new()));
-                    }
-                    let arr = doc
-                        .get_mut(sec.key())
-                        .and_then(Item::as_array_of_tables_mut)
-                        .ok_or_else(|| {
-                            WriteError::Conflict(sec.key().into(), "not an array of tables".into())
-                        })?;
+                    let arr = aot_mut(doc, sec.key())?;
                     let mut t = Table::new();
                     t.insert(k, Item::Value(Value::from(id.as_str())));
                     t.decor_mut().set_prefix("\n");
@@ -888,12 +933,24 @@ fn apply_op(doc: &mut DocumentMut, op: &Op) -> Result<(), WriteError> {
                 }
             }
             remove_key(doc, &at)?;
-            let empty = doc.get(section.key()).is_some_and(|i| match i {
-                Item::ArrayOfTables(a) => a.is_empty(),
-                i => i.as_table_like().is_some_and(TableLike::is_empty),
-            });
+            let empty = match section.id_key() {
+                Some(_) => aot(doc, section.key()).is_some_and(ArrayOfTables::is_empty),
+                None => doc
+                    .get(section.key())
+                    .and_then(Item::as_table_like)
+                    .is_some_and(TableLike::is_empty),
+            };
             if empty {
-                doc.remove(section.key());
+                remove_key(doc, section.key())?;
+                // an implicit parent (`web` of `web.view`) left empty goes too
+                if let Some((p, _)) = section.key().split_once('.')
+                    && doc
+                        .get(p)
+                        .and_then(Item::as_table_like)
+                        .is_some_and(TableLike::is_empty)
+                {
+                    doc.remove(p);
+                }
             }
             Ok(())
         }

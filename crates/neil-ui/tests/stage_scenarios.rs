@@ -1439,7 +1439,7 @@ fn s4_approve_a_ready_pr_in_terminal_focus() {
     r.cost.is(7.5, "S4");
 }
 
-/// S9: `Ctrl+K` = 1 from any Normal mode (Triage, a lens, a Focus pane): the new-session
+/// S9: `Ctrl+N` = 1 from any Normal mode (Triage, a lens, a Focus pane): the new-session
 /// dialog is open, nothing left.
 #[test]
 fn s9_new_session_dialog() {
@@ -1449,7 +1449,7 @@ fn s9_new_session_dialog() {
         r.keys_free(before);
         r.cost = Cost::default();
         let n = r.cmds.len();
-        r.keys("ctrl+k");
+        r.keys("ctrl+n");
         assert_eq!(
             r.st().stage_vm.layer,
             Some(Layer::Dialog(Dialog::NewSession)),

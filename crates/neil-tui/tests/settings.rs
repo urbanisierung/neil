@@ -320,3 +320,203 @@ fn snapshots_at_three_sizes() {
         t.snapshot("settings", &format!("notify_{c}x{r}"));
     }
 }
+
+fn send(t: &mut TestLoop<App>, m: settings::Msg) {
+    t.msg(neil_tui::Msg::Lens(neil_tui::views::lens::Msg::Settings(m)));
+}
+
+#[test]
+fn a_new_array_entry_is_a_form_of_its_required_fields() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "queue.filter");
+    t.press("a");
+    let s = t.render();
+    assert!(
+        s.contains("New Queues") && s.contains("name") && s.contains("filter"),
+        "{s}"
+    );
+    assert!(!s.contains("order"), "only required fields: {s}");
+    // a required field left empty: the form stays, the problem shows, nothing is written
+    t.type_text("demo-q").press("enter");
+    assert!(t.render().contains("filter is required"), "{}", t.render());
+    assert!(t.core.app.settings.pop.is_some());
+    assert_eq!(disk.lock().unwrap().saves, 0);
+    t.press("down").paste(r#"session.light == "red""#);
+    t.snapshot("settings", "new_entry_120x40");
+    t.press("enter");
+    let d = text(&disk);
+    assert!(
+        d.contains("[[queue]]\nname = \"demo-q\"\nfilter = 'session.light == \"red\"'")
+            || d.contains(
+                "[[queue]]\nname = \"demo-q\"\nfilter = \"session.light == \\\"red\\\"\""
+            ),
+        "{d}"
+    );
+    assert!(t.core.app.settings.pop.is_none());
+    // the new entry renames and deletes through the writer
+    t.press("d").press("y");
+    assert!(!text(&disk).contains("queue"), "{}", text(&disk));
+}
+
+#[test]
+fn new_entry_snapshots() {
+    for (c, r) in [(80, 24), (200, 60)] {
+        let (mut t, _) = open(c, r, None);
+        find(&mut t, "web.view.title");
+        t.press("a").type_text("demo-tab");
+        t.snapshot("settings", &format!("new_entry_{c}x{r}"));
+    }
+}
+
+#[test]
+fn paste_goes_into_the_inline_editor() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "max_concurrent");
+    t.press("enter")
+        .press("ctrl+u")
+        .paste("12\n")
+        .press("enter");
+    assert!(
+        text(&disk).contains("max_concurrent_sessions = 12"),
+        "{}",
+        text(&disk)
+    );
+}
+
+#[test]
+fn shift_e_opens_the_file_in_the_editor_and_reloads() {
+    let (mut t, disk) = open(120, 40, None);
+    let seen = Rc::new(std::cell::RefCell::new(None));
+    let (d2, s2) = (disk.clone(), seen.clone());
+    t.core.app.settings.editor = neil_tui::views::dialogs::memory::Editor(Rc::new(move |p| {
+        *s2.borrow_mut() = Some(p.to_path_buf());
+        d2.lock().unwrap().text = DEMO.replace("sound = true", "sound = false");
+        Ok(())
+    }));
+    t.press("shift+e");
+    assert_eq!(*seen.borrow(), Some(PathBuf::from("/demo/neil.toml")));
+    find(&mut t, "notify.sound");
+    let r = t
+        .core
+        .app
+        .settings
+        .model
+        .rows()
+        .find(|r| r.covers == "notify.sound")
+        .unwrap()
+        .value
+        .clone();
+    assert_eq!(r, Some(toml::Value::Boolean(false)));
+}
+
+#[test]
+fn a_change_on_disk_reloads_unless_an_edit_is_open() {
+    let (mut t, disk) = open(120, 40, None);
+    let sound = |t: &TestLoop<App>| {
+        t.core
+            .app
+            .settings
+            .model
+            .rows()
+            .find(|r| r.covers == "notify.sound")
+            .unwrap()
+            .value
+            .clone()
+    };
+    // the same bytes: nothing to do
+    send(
+        &mut t,
+        settings::Msg::Disk(Some(content_hash(Some(DEMO.as_bytes())))),
+    );
+    assert!(!t.render().contains("changed on disk"));
+    disk.lock().unwrap().text = DEMO.replace("sound = true", "sound = false");
+    let h = content_hash(Some(text(&disk).as_bytes()));
+    send(&mut t, settings::Msg::Disk(Some(h.clone())));
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+    // an edit in progress is kept; a note says how to reload
+    find(&mut t, "max_concurrent");
+    t.press("enter").press("ctrl+u").type_text("7");
+    disk.lock().unwrap().text = DEMO.to_string();
+    send(
+        &mut t,
+        settings::Msg::Disk(Some(content_hash(Some(DEMO.as_bytes())))),
+    );
+    let s = t.render();
+    assert!(s.contains("changed on disk: r to reload"), "{s}");
+    assert_eq!(t.core.app.settings.edit.as_ref().unwrap().text, "7");
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+    // the hub says the settings changed: same rule
+    t.press("esc");
+    send(&mut t, settings::Msg::Disk(None));
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(true)));
+}
+
+/// A fake `stat`: the mtime is a counter the test bumps, the hash that of the in-memory file.
+fn fake_stat(disk: &Arc<Mutex<Disk>>, tick: &Arc<Mutex<u64>>) -> settings::Stat {
+    let (d, k) = (disk.clone(), tick.clone());
+    settings::Stat(Arc::new(move |_, last| {
+        let m = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*k.lock().unwrap());
+        let hash = (Some(m) != last).then(|| content_hash(Some(d.lock().unwrap().text.as_bytes())));
+        (Some(m), hash)
+    }))
+}
+
+/// What the 2 s poll does with the file, with no clock and no sleeping.
+fn poll(t: &mut TestLoop<App>) {
+    if let Some(m) = settings::check_disk(&t.core.app.settings) {
+        t.msg(m);
+    }
+}
+
+#[test]
+fn the_disk_poll_reloads_when_idle_keeps_an_open_edit_and_ignores_the_same_bytes() {
+    let (mut t, disk) = open(120, 40, None);
+    let tick = Arc::new(Mutex::new(1));
+    t.core.app.settings.stat = fake_stat(&disk, &tick);
+    let sound = |t: &TestLoop<App>| {
+        t.core
+            .app
+            .settings
+            .model
+            .rows()
+            .find(|r| r.covers == "notify.sound")
+            .unwrap()
+            .value
+            .clone()
+    };
+    poll(&mut t); // the first look: the same bytes as loaded
+    assert!(!t.render().contains("changed on disk"));
+    // the mtime moves but the bytes are the same: nothing happens
+    *tick.lock().unwrap() += 1;
+    poll(&mut t);
+    assert!(!t.render().contains("changed on disk"));
+    // idle: the file changes, the lens reloads
+    disk.lock().unwrap().text = DEMO.replace("sound = true", "sound = false");
+    *tick.lock().unwrap() += 1;
+    poll(&mut t);
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+    assert!(t.render().contains("changed on disk: reloaded"));
+    // an edit is open: kept, with a note
+    find(&mut t, "max_concurrent");
+    t.press("enter").press("ctrl+u").type_text("7");
+    disk.lock().unwrap().text = DEMO.to_string();
+    *tick.lock().unwrap() += 1;
+    poll(&mut t);
+    assert!(
+        t.render()
+            .contains("The file changed on disk: r to reload.")
+    );
+    assert_eq!(t.core.app.settings.edit.as_ref().unwrap().text, "7");
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+    // no change of the mtime: no message at all
+    t.press("esc");
+    poll(&mut t);
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+}
+
+#[test]
+fn the_hint_bar_names_shift_e() {
+    let (mut t, _) = open(200, 60, None);
+    find(&mut t, "notify.sound");
+    assert!(t.render().contains("Shift+E edit file"), "{}", t.render());
+}

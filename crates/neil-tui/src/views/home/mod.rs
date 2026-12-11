@@ -21,7 +21,7 @@ pub mod prompts;
 pub mod store;
 
 use crate::rt::{Fx, MouseIn};
-use crate::ui::{Node, col, heading, text};
+use crate::ui::Node;
 use crate::{App, Msg as Root};
 use neil_core::project::{ActivityId, ProjectId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};

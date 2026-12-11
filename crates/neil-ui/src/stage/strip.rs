@@ -1069,7 +1069,7 @@ mod tests {
         assert_eq!((s.tone, s.boxed), (StripTone::Stuck, Some("stuck")));
         assert_eq!(s.title, "Fix the flaky test");
         assert_eq!(s.text, "stalled · acme/api · Work · 10m · +2 more");
-        assert_eq!(caps(&s), ["Ctrl+Shift+L look", "Ctrl+Shift+N not now"]);
+        assert_eq!(caps(&s), ["Alt+Shift+L look", "Alt+Shift+N not now"]);
         assert_eq!(s.label(), "Stuck: Fix the flaky test, acme/api");
         assert_eq!(s.role(), "status");
     }
@@ -1261,7 +1261,7 @@ mod tests {
             s.text
                 .starts_with("not sent  Ctrl+Enter is Neil's commit key")
         );
-        assert_eq!(caps(&s), ["Ctrl+Shift+T leave"]);
+        assert_eq!(caps(&s), ["Alt+Shift+T leave"]);
         assert_eq!(draw(&st, Scope::Normal, 1440.0).tone, StripTone::Plain);
     }
 
@@ -1277,7 +1277,7 @@ mod tests {
         assert_eq!(s.tone, StripTone::Sent);
         assert!(s.text.starts_with("sent  y to "), "{}", s.text);
         assert!(s.text.ends_with("delivered · you are back in the terminal"));
-        assert_eq!(caps(&s), ["Ctrl+Shift+Space menu"]);
+        assert_eq!(caps(&s), ["F10 menu"]);
         st.stage_vm.strip.outcome = Some(Outcome::NotSent {
             key: a,
             reason: "the question changed",
@@ -1288,7 +1288,7 @@ mod tests {
             s.text
                 .contains("the question changed · nothing was delivered")
         );
-        assert_eq!(caps(&s), ["Ctrl+Shift+L look"]);
+        assert_eq!(caps(&s), ["Alt+Shift+L look"]);
         key_down(&mut st);
         assert_eq!(st.stage_vm.strip.outcome, None);
         // Opened: the newest hand-off, while it is set aside.
@@ -1311,7 +1311,7 @@ mod tests {
         // The panel is 760 wide: the repo is the first to go (the strip's drop order).
         assert_eq!(b.text, "stalled · Work · 10m · +2 more");
         let caps: Vec<_> = b.chips.iter().map(|c| c.cap.as_str()).collect();
-        assert_eq!(caps, ["Ctrl+Shift+L", "Ctrl+Shift+N"]);
+        assert_eq!(caps, ["Alt+Shift+L", "Alt+Shift+N"]);
         for c in &b.chips {
             let a = Scope::Menu.resolve(&c.chords[0]).map(|a| a.name);
             assert_eq!(a, Some(c.action));

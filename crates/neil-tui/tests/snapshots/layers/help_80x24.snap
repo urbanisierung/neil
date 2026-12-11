@@ -5,20 +5,20 @@
  │ How do I…  [Keys]  What can I do                                           │
  │──────────────────────────────────────────────────────────────────────────  │
  │HERE                                 HERE (continued)                       │
- │  ,               menu                 Ctrl+Shift+N    not now              │
- │  Shift+Tab       previous pane        Ctrl+Shift+C    copy                 │
- │  Down            next                 Ctrl+Shift+V    paste                │
- │  PgUp            page up            GO                                     │
- │  PgDn            page down            Alt+G           queue                │
- │  /               find inside the pa…  Alt+S           sessions             │
- │  .               all actions          Alt+R           pull requests        │
- │  ?               help                 Alt+O           workflows            │
- │  Esc             back                 Alt+F           feed                 │
- │  Ctrl+Z          take back my last …  Alt+L           ledger               │
- │  Shift+P         profile…             Alt+D           diary                │
- │  Ctrl+-          zoom out             Ctrl+,          settings             │
- │  Ctrl+0          zoom 100%          PANES                                  │
- │  Ctrl+Shift+L    look                 Alt+V           split right          │
+ │  ,               menu                 Alt+Shift+N     not now              │
+ │  Ctrl+,          settings             Alt+Shift+C     copy                 │
+ │  Shift+Tab       previous pane        Alt+Shift+V     paste                │
+ │  Down            next                 1               queue                │
+ │  PgUp            page up              2               sessions             │
+ │  PgDn            page down            3               pull requests        │
+ │  /               find inside the pa…  4               workflows            │
+ │  .               all actions          5               feed                 │
+ │  ?               help                 6               ledger               │
+ │  Esc             back                 7               diary                │
+ │  Ctrl+Z          take back my last …GO                                     │
+ │  Shift+P         profile…             Alt+G           queue                │
+ │  Ctrl+Shift+P    filters off          Alt+S           sessions             │
+ │  Alt+Shift+L     look                 Alt+R           pull requests        │
  │page 1/2  PgDn PgUp next / previous page · Tab next tab · , menu · Esc cl…  │
  ╰────────────────────────────────────────────────────────────────────────────╯
 
@@ -33,16 +33,16 @@
 .emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
 .emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
 .emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
+.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
 .emmmmmmmmmmmmmmmmmmfffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...e.
 .emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
 .emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
-.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
-.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
-.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
-.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
-.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
-.emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
-.emmmmmmmmmmmmmmmmmmfffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...e.
 .emmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...e.
 .egggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..e.
 .eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.

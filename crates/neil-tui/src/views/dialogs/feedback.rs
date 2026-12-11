@@ -233,6 +233,30 @@ fn field(text: &str, placeholder: &str, w: usize, rows: usize, focus: bool) -> V
         .collect()
 }
 
+/// A click on part `i` (kind, title, details, environment, button): it gets the focus, as
+/// Tab would; the checkbox and the button also press, as `Enter` does there.
+pub fn click(app: &mut App, i: usize, fx: &mut Fx) {
+    use ratatui::crossterm::event::KeyCode;
+    let all = [
+        Field::Kind,
+        Field::Title,
+        Field::Text,
+        Field::Env,
+        Field::Send,
+    ];
+    let Some(to) = all.get(i) else { return };
+    for _ in 0..all.len() {
+        match &app.dialogs.feedback.ui {
+            Some(u) if u.view().focus != *to => {}
+            _ => break,
+        }
+        update(app, Msg::Key(kit::press(KeyCode::Tab)), fx);
+    }
+    if i >= 3 && app.dialogs.feedback.ui.is_some() {
+        update(app, Msg::Key(kit::press(KeyCode::Enter)), fx);
+    }
+}
+
 pub fn view(app: &App) -> Node<RootMsg> {
     let w = kit::inner_w(app);
     let s = &app.dialogs.feedback;
@@ -269,7 +293,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
     .map(Ln::muted)
     .collect();
     lines.push(Ln::blank());
-    lines.push(Ln::new("What is it?", on(Field::Kind)).bold());
+    lines.push(Ln::new("What is it?", on(Field::Kind)).bold().hit(0));
     let kinds: Vec<String> = Kind::ALL
         .iter()
         .map(|k| {
@@ -280,20 +304,28 @@ pub fn view(app: &App) -> Node<RootMsg> {
             }
         })
         .collect();
-    lines.push(Ln::plain(kinds.join(" ")));
-    lines.push(Ln::new("Title", on(Field::Title)).bold());
+    lines.push(Ln::plain(kinds.join(" ")).hit(0));
+    lines.push(Ln::new("Title", on(Field::Title)).bold().hit(1));
     let at = lines.len();
-    lines.extend(field(&v.title, "one line", w, 1, v.focus == Field::Title));
-    lines.push(Ln::new("Details", on(Field::Text)).bold());
+    lines.extend(
+        field(&v.title, "one line", w, 1, v.focus == Field::Title)
+            .into_iter()
+            .map(|l| l.hit(1)),
+    );
+    lines.push(Ln::new("Details", on(Field::Text)).bold().hit(2));
     let rows = (kit::inner_h(app) / 5).clamp(2, 6);
     let t0 = lines.len();
-    lines.extend(field(
-        &v.text,
-        "what happened, or what would help",
-        w,
-        rows,
-        v.focus == Field::Text,
-    ));
+    lines.extend(
+        field(
+            &v.text,
+            "what happened, or what would help",
+            w,
+            rows,
+            v.focus == Field::Text,
+        )
+        .into_iter()
+        .map(|l| l.hit(2)),
+    );
     let mut focus = match v.focus {
         Field::Title => (at, at),
         Field::Text => (t0, lines.len() - 1),
@@ -303,7 +335,11 @@ pub fn view(app: &App) -> Node<RootMsg> {
         "[{}] Include environment (version, OS, claude version)",
         if v.include_env { "x" } else { " " }
     );
-    lines.push(Ln::new(check, on(Field::Env)).sel(v.focus == Field::Env));
+    lines.push(
+        Ln::new(check, on(Field::Env))
+            .sel(v.focus == Field::Env)
+            .hit(3),
+    );
     let send = if v.can_send {
         "[ Open on GitHub ]  Enter here, Ctrl+Enter anywhere"
     } else {
@@ -312,7 +348,8 @@ pub fn view(app: &App) -> Node<RootMsg> {
     lines.push(
         Ln::new(send, on(Field::Send))
             .bold()
-            .sel(v.focus == Field::Send),
+            .sel(v.focus == Field::Send)
+            .hit(4),
     );
     if matches!(v.focus, Field::Env | Field::Send) {
         let i = lines.len() - 1 - usize::from(v.focus == Field::Env);

@@ -98,6 +98,18 @@ fn exec(app: &mut App, fx: &mut Fx, c: OrgCmd) {
     }
 }
 
+/// A click on suggestion `i` moves the cursor; a double click accepts it (as `Enter`).
+pub fn click(app: &mut App, i: usize, act: bool, fx: &mut Fx) {
+    let Some(u) = app.dialogs.organize.ui.as_mut().filter(|u| !u.busy) else {
+        return;
+    };
+    u.cursor = i.min(u.items.len().saturating_sub(1));
+    if act {
+        let k = kit::press(ratatui::crossterm::event::KeyCode::Enter);
+        update(app, Msg::Key(k), fx);
+    }
+}
+
 pub fn view(app: &App) -> Node<RootMsg> {
     let w = kit::inner_w(app);
     let key = |k| msg(Msg::Key(k));
@@ -115,13 +127,17 @@ pub fn view(app: &App) -> Node<RootMsg> {
     let v = org::view(u);
     let mut lines = vec![Ln::muted(v.count.clone()), Ln::blank()];
     let mut focus = (0, 0);
-    for r in &v.rows {
+    for (n, r) in v.rows.iter().enumerate() {
         let at = lines.len();
         let mark = if r.cursor { "> " } else { "  " };
         let head = format!("{mark}{}  {}", r.item.title, r.item.reason);
-        let head = Ln::plain(kit::clip(&head, w)).bold().sel(r.cursor);
+        let head = Ln::plain(kit::clip(&head, w)).bold().sel(r.cursor).hit(n);
         lines.push(head);
-        lines.push(Ln::muted(kit::clip(&format!("    {}", r.item.sessions), w)).sel(r.cursor));
+        lines.push(
+            Ln::muted(kit::clip(&format!("    {}", r.item.sessions), w))
+                .sel(r.cursor)
+                .hit(n),
+        );
         if r.cursor {
             focus = (at, at + 1);
         }

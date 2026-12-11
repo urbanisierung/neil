@@ -6,7 +6,7 @@
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│      ╭ Updates ───────────────────────────────────────────────────────╮      │
+│      ╭ Updates ───────────────────────────────────────────────────[x]─╮      │
 │      │ filter: all · 3 unread                                         │      │
 │      │ >* nightly-triage                               ok         58m │      │
 │      │      workflow · schedule                                       │      │
@@ -14,7 +14,7 @@
 │      │      needs you: 2                                              │      │
 │      │  * poll failed                                  failed     2h  │      │
 │      │  * release-notes                                failed     1d  │      │
-│      │ j/k move · f filter · r mark all read · Esc close              │      │
+│      │ j/k move · Enter select · o open · f filter · Esc close        │      │
 │      ╰────────────────────────────────────────────────────────────────╯      │
 │                                                                              │
 │                                                                              │
@@ -22,7 +22,7 @@
 │                                                                              │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- r check now                                                        Ctrl+Q quit
+ j/k move · Enter select · o open · f filter · r read · Esc close   Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 ehhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -31,7 +31,7 @@ e.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.e
 e..............................................................................e
 e..............................................................................e
 e..............................................................................e
-e......dhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddd......e
+e......dhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddgggdd......e
 e......d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d......e
 e......d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.d......e
 e......d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d......e
@@ -39,7 +39,7 @@ e......d................................................................d......e
 e......d................................................................d......e
 e......d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.d......e
 e......d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.d......e
-e......d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d......e
+e......d.ggggggggggggggggggggggggggggggggggggggggggggggggggggggg........d......e
 e......dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd......e
 e..............................................................................e
 e..............................................................................e
@@ -47,7 +47,7 @@ e..............................................................................e
 e..............................................................................e
 e..............................................................................e
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-.hffffffffff........................................................ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg...ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................

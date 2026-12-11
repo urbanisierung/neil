@@ -624,6 +624,9 @@ impl Program for App {
     }
 
     fn paste(&self, text: String) -> Option<Msg> {
+        if self.settings.open {
+            return views::lens::settings::paste(self, text);
+        }
         if self.layers.is_empty()
             && self.dialogs.open.is_none()
             && let Some(m) = views::home::paste(self, text.clone())

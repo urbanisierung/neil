@@ -46,6 +46,7 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
         "actions" => action_row::mouse(app, ev),
         "layer" => layers::mouse(app, ev),
         "home" => home::mouse(app, ev),
+        "dlg" => dialogs::mouse(app, ev),
         _ => None,
     }
 }

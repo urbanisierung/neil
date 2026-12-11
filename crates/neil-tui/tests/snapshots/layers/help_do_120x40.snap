@@ -12,7 +12,7 @@
         │  Alt+F           see the feed                      Alt+Enter       type in it · claude.ai if cloud   │
         │  Alt+L           see the ledger                    , then          work on it here                   │
         │  Alt+D           see the diary                     , then          work on this PR here              │
-        │  Ctrl+,          open settings                     Shift+L         work locally next to a cloud s…   │
+        │  Alt+,           open settings                     Shift+L         work locally next to a cloud s…   │
         │  ,               find a command by name            , then          add a cloud session's checkout…   │
         │  .               see every action here             f               start a session on a pull requ…   │
         │  Alt+V           split the stage                   Alt+T           open a shell in the checkout      │
@@ -20,9 +20,9 @@
         │  Tab             move to the next pane           Pull requests                                       │
         │  Esc             go back                           d               read the diff                     │
         │  Ctrl+T          switch the theme                  Shift+A         approve                           │
-        │  Ctrl+=          make the text bigger              Shift+M         merge when checks pass            │
+        │  , then          make the text bigger              Shift+M         merge when checks pass            │
         │Sessions                                            Shift+R         rerun a workflow run              │
-        │  Ctrl+K          start a session                   Ctrl+Shift+A    approve all marked                │
+        │  Ctrl+N          start a session                   Alt+Shift+A     approve all marked                │
         │  , then          resume a session                  Shift+F         change which pull requests show   │
         │  , then          add a second Claude login         /               search inside the diff            │
         │  Enter           open the chosen row             Routines & workflows                                │
