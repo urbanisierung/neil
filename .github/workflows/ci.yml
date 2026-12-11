@@ -40,6 +40,19 @@ jobs:
       - run: cargo check -p neil-desktop --no-default-features --features tui,web,keychain,plugins,os-notify
       # The lean build (no plugins, web, notifications): what the allocator study builds.
       - run: cargo check -p neil-desktop --no-default-features
+  windows-tui:
+    # G5 smoke: the terminal UI builds for Windows (ConPTY, Windows Terminal) and starts. The
+    # release set is built as shipped; a headless TestLoop run drives the reducer, the views
+    # and the key decoder without a console (the real ConPTY paint is a manual check).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --release -p neil-desktop --no-default-features --features tui,web,keychain,plugins,os-notify
+      - run: target\release\neil.exe --version
+      - run: cargo test -p neil-tui --test shell --test stage_other
   plugins:
     runs-on: ubuntu-24.04
     steps:
