@@ -74,7 +74,6 @@ pub const HOWTO: &[HowTo] = &[
     r(VIEWS, "move to the next pane", NORMAL, &act::NEXT_PANE),
     r(VIEWS, "go back", NORMAL, &act::BACK),
     r(VIEWS, "switch the theme", NORMAL, &act::THEME),
-    r(VIEWS, "make the text bigger", NORMAL, &act::ZOOM_IN),
     r(SESS, "start a session", NORMAL, &act::NEW_SESSION),
     r(SESS, "resume a session", NORMAL, &act::RESUME_SESSION),
     r(SESS, "add a second Claude login", NORMAL, &act::SETUP),

@@ -152,6 +152,27 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+        /// Name a session with a cheap model (docs/ORGANIZE.md); a manual name is never replaced
+    Name {
+        session: String,
+        /// Show the gate answer and the prompt; run nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+        /// Suggest session groups (docs/ORGANIZE.md); groups change only with --apply
+    Organize {
+        /// Print the free suggestions and what the model would be sent; run and write nothing
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+        /// Accept every suggestion shown
+        #[arg(long)]
+        apply: bool,
+    },
+        /// Give a session a manual name (always wins over an AI name)
+    Rename { session: String, title: String },
     /// Send feedback to the Neil project: opens a prefilled GitHub issue to review and submit (docs/FEEDBACK.md)
     #[command(args_conflicts_with_subcommands = true)]
     Feedback {

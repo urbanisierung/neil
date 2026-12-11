@@ -52,7 +52,7 @@
 //!   the focus stays; at a one-pane width the row opens on the stage.
 //! - **`Alt+Enter` go type in it** opens the session, then does what `Alt+Enter` does on
 //!   it (§12.1). On another kind of row it does nothing.
-//! - **Zoom and theme** keep the panel open: the window does them, nothing on the stage
+//! - **Theme** keeps the panel open: the window does it, nothing on the stage
 //!   changes. Every other chord of the map closes the panel and acts as in Normal.
 //! - **Pull requests** are those the queue holds (`StageData::queue`); the full list
 //!   comes with the pull-request lens (phase 14).
@@ -472,7 +472,7 @@ pub(super) fn key(
         return enter(st, Enter::Open, k, ctx);
     } else if is(&act::GO_TYPE) {
         return enter(st, Enter::TypeIn, k, ctx);
-    } else if matches!(action.verb, Verb::Zoom | Verb::Theme) {
+    } else if matches!(action.verb, Verb::Theme) {
         // The window's; the panel stays.
     } else {
         // A chord of the map (§12.1 †, §14.2): the panel closes and the chord does what it
@@ -642,16 +642,6 @@ fn run(
     } else if let Some(cmd) = screen_cmd(st, a) {
         // B42: a screen of the app (setup, integrations, charts…): the app opens it.
         return vec![cmd];
-    } else if let Some(z) = [
-        (&act::ZOOM_IN, Action::ZoomIn),
-        (&act::ZOOM_OUT, Action::ZoomOut),
-        (&act::ZOOM_RESET, Action::ZoomReset),
-    ]
-    .into_iter()
-    .find_map(|(l, z)| (l == a).then_some(z))
-    {
-        // The window turns the chord into the zoom; by name the same step is done here.
-        return crate::reduce(st, z, ctx);
     } else if is(&act::ANSWER_HERE_ONLY) {
         // The `here` filter of the queue (§3): the app reads the board and ranks again.
         st.stage.here_only = !st.stage.here_only;

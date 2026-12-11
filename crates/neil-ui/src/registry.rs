@@ -102,7 +102,7 @@ pub struct ActionSpec {
     pub action: fn() -> Action,
     /// Config name (`[[bind]] action = "…"`). Empty: not bindable by name.
     pub name: &'static str,
-    /// What the help overlay says. `{insp_up}`, `{zoom_out}`, `{zoom_reset}`, `{search_next}`
+    /// What the help overlay says. `{insp_up}`, `{search_next}`
     /// and `{search_prev}` stand for the live key of that action.
     pub label: &'static str,
     /// Built-in chords, in the config chord syntax.
@@ -801,17 +801,6 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
-        Action::ZoomIn,
-        "",
-        "zoom in ({zoom_out} out, {zoom_reset} reset)",
-        &["ctrl+="],
-        G,
-        false,
-        Some("View"),
-        Some(("View", "zoom in ({zoom_out} out, {zoom_reset} reset)")),
-        Some("the shell zooms on the physical keys")
-    ),
-    sp!(
         Action::ToggleHelp,
         "toggle_help",
         "this help",
@@ -981,28 +970,6 @@ const CORE: &[ActionSpec] = &[
         NO,
         NOL,
         KEYONLY
-    ),
-    sp!(
-        Action::ZoomOut,
-        "",
-        "zoom out",
-        &["ctrl+-"],
-        G,
-        false,
-        NO,
-        NOL,
-        Some("the shell zooms on the physical keys")
-    ),
-    sp!(
-        Action::ZoomReset,
-        "",
-        "zoom reset",
-        &["ctrl+0"],
-        G,
-        false,
-        NO,
-        NOL,
-        Some("the shell zooms on the physical keys")
     ),
     sp!(
         Action::CopyMatch,
@@ -2246,9 +2213,6 @@ kinds! {
     Action::SubmitAlt => "SubmitAlt",
     Action::ScrollTerm(_) => "ScrollTerm",
     Action::TermLive => "TermLive",
-    Action::ZoomIn => "ZoomIn",
-    Action::ZoomOut => "ZoomOut",
-    Action::ZoomReset => "ZoomReset",
     Action::InspScroll(_) => "InspScroll",
     Action::SearchOpen => "SearchOpen",
     Action::SearchNext => "SearchNext",
@@ -2359,8 +2323,6 @@ fn expand(label: &str, km: &crate::keymap::Keymap) -> String {
     let key = |a: Action| km.key_for(&a).unwrap_or_default();
     label
         .replace("{insp_up}", &key(Action::InspScroll(-INSP_PAGE)))
-        .replace("{zoom_out}", &key(Action::ZoomOut))
-        .replace("{zoom_reset}", &key(Action::ZoomReset))
         .replace("{search_next}", &key(Action::SearchNext))
         .replace("{search_prev}", &key(Action::SearchPrev))
 }

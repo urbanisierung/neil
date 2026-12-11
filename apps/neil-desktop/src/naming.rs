@@ -247,6 +247,20 @@ fn due(db: &Db, s: &SessionRow, dg: &str) -> Result<(), Skip> {
     }
 }
 
+/// What `neil name --dry-run` shows: the gate answer and the exact prompt. Nothing is spawned.
+pub fn dry_run(
+    cfg: &Config,
+    db: &Db,
+    red: &Redactor,
+    s: &SessionRow,
+    now: i64,
+    offset: i32,
+) -> (Result<(), Skip>, String) {
+    let d = data(red, &input_of(db, s));
+    let gate = check(cfg, db, now, offset, false).and_then(|()| due(db, s, &digest(&d)));
+    (gate, prompt(&d))
+}
+
 /// One naming: gate, count, run, validate, store, record cost. `claude` is the spawner (a fake
 /// in tests).
 #[allow(clippy::too_many_arguments)]
@@ -398,6 +412,45 @@ async fn work(ctx: &Arc<HubCtx>, id: &SessionId) {
         Done::Skipped(_) => {}
         Done::Failed(e) => tracing::warn!(error = %e, "session naming failed"),
     }
+}
+
+/// `neil name <id> [--dry-run]`.
+pub async fn cmd_name(w: &crate::wire::Wire, id: &SessionId, dry: bool) -> anyhow::Result<()> {
+    let s = w.db.get_session(id)?;
+    let (offset, now) = (
+        crate::ledger_cmd::local_offset(),
+        crate::ledger_cmd::now_unix(),
+    );
+    let red = Redactor::default();
+    if dry {
+        let (gate, p) = dry_run(&w.cfg, &w.db, &red, &s, now, offset);
+        match gate {
+            Ok(()) => println!(
+                "Would run `claude` with {} (nothing was sent).",
+                w.cfg.organize.model
+            ),
+            Err(e) => println!("Would not run: {e}."),
+        }
+        println!("{p}");
+        return Ok(());
+    }
+    let (bin, claude) = claude_for(&w.cfg, &s.profile);
+    match run_one(&w.cfg, &w.db, &red, &claude, &bin, &s, now, offset, false).await {
+        Done::Named(t) => println!("{t}"),
+        Done::Skipped(e) => println!("{e}."),
+        Done::Failed(e) => anyhow::bail!("naming failed: {e}"),
+    }
+    Ok(())
+}
+
+/// `neil rename <id> <title>`: a manual name, which no AI name replaces.
+pub fn cmd_rename(w: &crate::wire::Wire, id: &SessionId, title: &str) -> anyhow::Result<()> {
+    let t = cap(title, MAX_TITLE);
+    anyhow::ensure!(!t.is_empty(), "title is empty");
+    w.db.get_session(id)?;
+    w.db.set_session_name_manual(id.as_str(), &t, crate::ledger_cmd::now_unix())?;
+    println!("{t}");
+    Ok(())
 }
 
 #[cfg(test)]

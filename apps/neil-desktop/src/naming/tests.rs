@@ -241,6 +241,15 @@ async fn secret_never_reaches_claude() {
 }
 
 #[test]
+fn dry_run_shows_gate_and_prompt() {
+    let (db, s) = setup("t");
+    let (g, p) = dry_run(&cfg(false, 5), &db, &Redactor::default(), &s, NOW, 0);
+    assert!(g.is_ok());
+    assert!(p.contains("title: t"));
+    assert_eq!(db.usage_rows("2026-12-03", "2026-12-04").unwrap().len(), 0);
+}
+
+#[test]
 fn snippet_is_redacted_folded_and_cut() {
     let red = Redactor::default();
     let raw = format!(

@@ -767,11 +767,6 @@ pub enum Action {
     ScrollTerm(i32),
     /// Back to the live tail of the terminal.
     TermLive,
-    /// Zoom (`zoom.rs`). Driven by the physical `Ctrl+=` / `Ctrl+-` / `Ctrl+0` in the shell,
-    /// which also sets the renderer to the new level; never in the palette.
-    ZoomIn,
-    ZoomOut,
-    ZoomReset,
     /// Page the inspector by this many blocks (negative = up).
     InspScroll(i32),
     /// Search the terminal history (a text prompt; `Enter` keeps the highlight).
@@ -1155,7 +1150,7 @@ impl Keymap {
     }
 
     /// [`resolve_in`](Self::resolve_in), but a chord with the Super / Cmd key held means
-    /// nothing here (zoom is handled by the shell on the physical keys before this).
+    /// nothing here.
     pub fn resolve_meta(
         &self,
         c: &KeyChord,

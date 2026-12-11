@@ -497,6 +497,25 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             )?);
             ledger_cmd::run(&w, &a)
         }
+        Some(Cmd::Name { session, dry_run }) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            naming::cmd_name(&w, &parse(&session)?, dry_run).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Organize {
+            dry_run,
+            json,
+            apply,
+        }) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            organize::cmd_organize(&w, dry_run, json, apply).await?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Some(Cmd::Rename { session, title }) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            naming::cmd_rename(&w, &parse(&session)?, &title)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Some(Cmd::Project(c)) => {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             projects_cmd::run_project(&w, c)

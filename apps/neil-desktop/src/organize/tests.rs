@@ -473,6 +473,29 @@ fn a_session_in_a_user_group_is_never_moved() {
     );
 }
 
+#[test]
+fn dry_run_writes_nothing() {
+    let db = model_db();
+    let before = db.groups_all().unwrap();
+    let snap = gather(&db);
+    let c = cfg(true, 5);
+    let (gate, p) = model_dry_run(&c, &db, &Redactor::default(), &snap, NOW, 0);
+    assert_eq!(gate, Ok(()));
+    assert!(p.contains("<<<DATA") && p.contains("session: s1"));
+    let _ = current(&db, &snap);
+    assert_eq!(db.groups_all().unwrap(), before);
+    assert!(
+        db.usage_rows("0000-00-00", "9999-99-99")
+            .unwrap()
+            .is_empty()
+    );
+    for k in [KV_MODEL, KV_DISMISSED, KV_OWNED, KV_DIGEST] {
+        assert!(db.ui_kv_get(k).unwrap().is_none(), "{k}");
+    }
+    let (off, _) = model_dry_run(&cfg(false, 5), &db, &Redactor::default(), &snap, NOW, 0);
+    assert_eq!(off, Err(Skip::Off));
+}
+
 #[tokio::test]
 async fn naming_and_grouping_share_one_daily_cap() {
     let db = model_db();

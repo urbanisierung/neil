@@ -238,7 +238,6 @@ pub enum Verb {
     Profile,
     FiltersOff,
     Theme,
-    Zoom,
     Look,
     NotNow,
     LeaveTerminal,
@@ -360,7 +359,6 @@ impl Needs {
 pub enum Repeat {
     Movement,
     Editing,
-    Zoom,
 }
 
 /// How an act with an outside effect, or a destroy, is reached (§10, I7).
@@ -486,11 +484,6 @@ pub mod act {
     pub const PROFILE: A = a("profile", "profile…", V::Profile, Harmless);
     pub const FILTERS_OFF: A = a("filters_off", "filters off", V::FiltersOff, Harmless);
     pub const THEME: A = a("theme", "theme", V::Theme, Harmless);
-    pub const ZOOM_IN: A = a("zoom_in", "zoom in", V::Zoom, Harmless).repeat(super::Repeat::Zoom);
-    pub const ZOOM_OUT: A =
-        a("zoom_out", "zoom out", V::Zoom, Harmless).repeat(super::Repeat::Zoom);
-    pub const ZOOM_RESET: A =
-        a("zoom_reset", "zoom 100%", V::Zoom, Harmless).repeat(super::Repeat::Zoom);
     pub const LOOK: A = a("look", "look", V::Look, Harmless);
     pub const NOT_NOW: A = a("not_now", "not now", V::NotNow, InsideNeil);
     pub const COPY: A = a("copy", "copy", V::Copy, Harmless);
@@ -858,10 +851,6 @@ pub const BY_NAME: [&StageAction; 41] = [
     &act::NEW_PROJECT,
     &act::ACCOUNTS,
     &act::PROMPTS,
-    // E4: no chord, the terminal zooms; the window still can.
-    &act::ZOOM_IN,
-    &act::ZOOM_OUT,
-    &act::ZOOM_RESET,
 ];
 
 // --- The chord table ---
@@ -932,7 +921,6 @@ const NORMAL: &[Row] = &[
     m("alt+shift+p", &FILTERS_OFF, FIND),
     m("ctrl+shift+p", &FILTERS_OFF, FIELD),
     m("ctrl+t", &THEME, FIELD),
-    // Zoom has no chord (E4: the terminal zooms); it is found by name ([`BY_NAME`]).
     // E4 for a legacy terminal: `Alt+Shift` in place of `Ctrl+Shift` (the terminal lane may
     // add the `Ctrl+G` prefix in terminal focus); the `Ctrl+Shift` chords stay for kitty.
     m("alt+shift+l", &LOOK, TERM | PANEL),
@@ -1797,15 +1785,6 @@ pub const HELP_NOTES: [HelpNote; 6] = [
         id: "ctrl_k_in_fields",
         text: "Ctrl+K is new session… in every text field. It does not delete to the end of \
                the line there.",
-    },
-    HelpNote {
-        id: "ctrl_minus_is_zoom",
-        text: "Ctrl+- is zoom out, also in a terminal. It does not go to the shell as undo.",
-    },
-    HelpNote {
-        id: "zoom_in_on_qwertz",
-        text: "Ctrl+= has no reachable form on a German (QWERTZ) layout: use Ctrl+Shift+= or \
-               the menu.",
     },
 ];
 

@@ -54,7 +54,6 @@ pub mod updates;
 pub mod view;
 pub mod views;
 pub mod wizard;
-pub mod zoom;
 
 pub use actions::{
     CloneThen, Cmd, ReduceCtx, anu_previewed, backspace, pr_task_ready, reduce, set_board,

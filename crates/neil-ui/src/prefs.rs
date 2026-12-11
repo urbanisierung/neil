@@ -4,9 +4,6 @@
 //! no session data, no text from anywhere. The file lives directly in the configured data dir (`ui-prefs.toml`); no
 //! part of the path comes from user input.
 //!
-//! Zoom is *not* persisted: blitz zooms the document itself and has no API to set a level,
-//! so a restored `UiState::zoom` would disagree with the renderer (see `zoom.rs`).
-//!
 //! The stage layout adds one key: `stage_advance` (stage-spec §2.2 `ui.advance`: `auto`,
 //! `key`, `off`). It is written only when it is not `auto`, so a file of the classic
 //! layout is byte for byte what it was, and a file without the key loads as before.

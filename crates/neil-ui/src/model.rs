@@ -606,8 +606,6 @@ pub struct UiState {
     pub inbox_waits: std::collections::BTreeMap<SessionId, i64>,
     /// `Shift+Z` with marks: the sessions the typed duration applies to.
     pub bulk_snooze: Vec<SessionId>,
-    /// The one zoom level (see `zoom.rs`): layout maths use the window size divided by it.
-    pub zoom: crate::zoom::Zoom,
     /// Inspector paged by the wheel / keys: index of the first inspector line shown
     /// (see `paging.rs`). Reset when the selection changes.
     pub insp_top: usize,
