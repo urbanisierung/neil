@@ -6,7 +6,10 @@
 //! rendered by the writer, checked with the app's validator and posted as
 //! `io::Request::Save`; the next load carries it out. An invalid edit is never written: its
 //! problem shows under the field. `u` / `ctrl+z` undo the last save (`io::Request::Undo`).
-//! A new entry that needs more fields stays an unsaved draft until it is valid.
+//! A new entry that needs more fields stays an unsaved draft until it is valid; `a` on an
+//! array section opens a form of its required fields (probed from the schema). `E` opens the
+//! file in `$EDITOR`. While open, a job checks the file every 2 s (and the hub's `changed`
+//! channel): it reloads, or with an edit open it only says so.
 
 use crate::rt::{Fx, MouseAct, MouseIn};
 use crate::ui::form::{self, Control, Ed, Items, Line};
@@ -97,7 +100,13 @@ pub const DEFS: &[Def] = &[
         Shape::Array("id"),
         Some(Section::Subscription),
     ),
-    d("source", "Sources", "source.", Shape::Array("id"), None),
+    d(
+        "source",
+        "Sources",
+        "source.",
+        Shape::Array("id"),
+        Some(Section::Source),
+    ),
     d("notify", "Notifications", "notify.", S, None),
     d(
         "notify.kinds",
@@ -126,25 +135,49 @@ pub const DEFS: &[Def] = &[
     d("overlay", "Overlay", "overlay.", S, None),
     d("light", "Light", "light.", S, None),
     d("group", "Groups", "group.<id>.", M, None),
-    d("bind", "Key bindings", "bind.", Shape::Array("key"), None),
-    d("state", "States", "state.", Shape::Array("name"), None),
+    d(
+        "bind",
+        "Key bindings",
+        "bind.",
+        Shape::Array("key"),
+        Some(Section::Bind),
+    ),
+    d(
+        "state",
+        "States",
+        "state.",
+        Shape::Array("name"),
+        Some(Section::State),
+    ),
     d("flow", "Flows", "flow.<n>.", M, None),
     d(
         "attention",
         "Attention",
         "attention.",
         Shape::Array("name"),
-        None,
+        Some(Section::Attention),
     ),
-    d("queue", "Queues", "queue.", Shape::Array("name"), None),
-    d("wizard", "Wizards", "wizard.", Shape::Array("id"), None),
+    d(
+        "queue",
+        "Queues",
+        "queue.",
+        Shape::Array("name"),
+        Some(Section::Queue),
+    ),
+    d(
+        "wizard",
+        "Wizards",
+        "wizard.",
+        Shape::Array("id"),
+        Some(Section::Wizard),
+    ),
     d("write", "Writes", "write.<n>.", M, None),
     d(
         "web.view",
         "Web views",
         "web.view.",
         Shape::Array("id"),
-        None,
+        Some(Section::WebView),
     ),
 ];
 
@@ -444,6 +477,13 @@ pub enum Pop {
         text: String,
         edits: Box<Edits>,
     },
+    /// A new array entry: its id, then its required fields.
+    Form {
+        section: Section,
+        fields: Vec<(&'static FieldDoc, Line)>,
+        sel: usize,
+        err: Option<String>,
+    },
 }
 
 /// The search: the query and the matching rows (section, item).
@@ -483,8 +523,20 @@ pub struct State {
     pub last_diff: Vec<String>,
     /// Tests: load inline instead of through the app's jobs.
     pub loader: Option<Rc<LoadFn>>,
+    /// `E` opens the file here (tests fake it).
+    pub editor: crate::views::dialogs::memory::Editor,
+    /// The 2 s disk check is armed.
+    polling: bool,
+    disk: Arc<std::sync::Mutex<Probe>>,
     secs_list: Rc<ListState>,
     items_list: Rc<ListState>,
+}
+
+/// What the disk check saw last: the file's mtime, the hub's `changed` receiver.
+#[derive(Default)]
+struct Probe {
+    mtime: Option<std::time::SystemTime>,
+    rx: Option<tokio::sync::broadcast::Receiver<neil_ui::registry::ViewId>>,
 }
 
 /// Messages of the Settings lens.
@@ -494,6 +546,11 @@ pub enum Msg {
     Close,
     Reload,
     Loaded(Option<Arc<Data>>),
+    /// The file changed on disk (its `content_hash`), or the hub says so (`None`).
+    Disk(Option<String>),
+    /// Time for the next disk check.
+    Poll,
+    Paste(String),
     Key(KeyEvent),
     Click(String, Option<usize>),
     Wheel(String, i32),
@@ -526,6 +583,84 @@ pub fn mouse(_app: &App, ev: &MouseIn) -> Option<RootMsg> {
         MouseAct::Wheel(n) => Some(root(Msg::Wheel(id, i32::from(n) * 3))),
         _ => None,
     }
+}
+
+/// Paste while open: into the line being edited.
+pub fn paste(app: &App, t: String) -> Option<RootMsg> {
+    app.settings.open.then(|| root(Msg::Paste(t)))
+}
+
+fn paste_into(s: &mut State, t: &str) {
+    let l = match &mut s.pop {
+        Some(
+            Pop::Prompt { line, .. }
+            | Pop::List {
+                edit: Some(line), ..
+            },
+        ) => Some(line),
+        Some(Pop::Form {
+            fields, sel, err, ..
+        }) => {
+            *err = None;
+            fields.get_mut(*sel).map(|f| &mut f.1)
+        }
+        Some(_) => None,
+        None => s
+            .edit
+            .as_mut()
+            .or(s.search.as_mut().filter(|q| q.typing).map(|q| &mut q.line)),
+    };
+    if let Some(l) = l {
+        l.insert(t);
+        if s.edit.is_none() && s.pop.is_none() {
+            rehit(s);
+        }
+    }
+}
+
+/// One disk check off the loop (the file's mtime, then its hash; the hub's `changed`), and
+/// the next one in 2 s while the lens is open.
+fn poll(app: &mut App) {
+    let s = &mut app.settings;
+    let Some(j) = app.jobs.as_ref().filter(|_| s.open) else {
+        s.polling = false;
+        return;
+    };
+    let path = s.data.as_ref().and_then(|d| d.path.clone());
+    let probe = s.disk.clone();
+    j.blocking(move |h| {
+        let mut p = probe.lock().unwrap_or_else(|e| e.into_inner());
+        if p.rx.is_none() {
+            p.rx = h.hub.as_ref().map(|x| x.changed.subscribe());
+        }
+        let mut hub = false;
+        while let Some(Ok(v)) = p.rx.as_mut().map(|r| r.try_recv()) {
+            hub |= v == neil_ui::registry::ViewId::Settings;
+        }
+        let path = std::path::PathBuf::from(path?);
+        let m = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if m != p.mtime {
+            p.mtime = m;
+            let b = std::fs::read(&path).ok();
+            return Some(root(Msg::Disk(Some(write::content_hash(b.as_deref())))));
+        }
+        hub.then(|| root(Msg::Disk(None)))
+    });
+    j.after(std::time::Duration::from_secs(2), || root(Msg::Poll));
+}
+
+/// The file changed: reload, unless an edit is in progress (then only say so).
+fn disk(app: &mut App, hash: Option<String>) {
+    let s = &mut app.settings;
+    let same = matches!((&hash, &s.data), (Some(h), Some(d)) if *h == d.hash);
+    if !s.open || s.pending.is_some() || same {
+        return;
+    }
+    if s.edit.is_some() || s.pop.is_some() || draft::changes(&s.draft) > 0 {
+        return say(s, "The file changed on disk: r to reload.");
+    }
+    say(s, "The file changed on disk: reloaded.");
+    load(app);
 }
 
 fn compact(app: &App) -> bool {
@@ -937,7 +1072,23 @@ fn entry_op(app: &mut App, c: char) {
     let label = def.label;
     match c {
         'a' => {
-            if section.is_some() || (def.shape == M) {
+            if let (Some(section), Shape::Array(idf)) = (section, def.shape) {
+                let mut fields: Vec<_> = docs::get(&format!("{}{idf}", def.doc))
+                    .into_iter()
+                    .chain(required(def, idf))
+                    .map(|f| (f, Line::default()))
+                    .collect();
+                if fields.is_empty() {
+                    return;
+                }
+                fields.truncate(12);
+                s.pop = Some(Pop::Form {
+                    section,
+                    fields,
+                    sel: 0,
+                    err: None,
+                });
+            } else if section.is_some() || (def.shape == M) {
                 s.pop = Some(Pop::Prompt {
                     ask: Ask::Add,
                     line: Line::default(),
@@ -963,10 +1114,7 @@ fn entry_op(app: &mut App, c: char) {
                     line: Line::new(e.id),
                 })
             }
-            None => say(
-                s,
-                "Only profiles, environments, repositories and subscriptions rename.",
-            ),
+            None => say(s, "Entries of this section do not rename."),
         },
         '*' => {
             let k = match def.key {
@@ -1044,23 +1192,11 @@ fn prompt_done(app: &mut App, ask: Ask, id: String) {
         return say(s, "An id without dots, quotes, brackets or spaces.");
     }
     let (section, key) = (def.writer, def.key);
-    let first_env = key == "environments" && s.model.secs[si].entries.iter().all(|e| e.template);
     let ok = match (ask, section) {
-        (Ask::Add, Some(section)) => commit(app, key, |e, _| {
-            let fields = if section == Section::Subscription {
-                vec![("kind".to_string(), Value::String("github".into()))]
-            } else {
-                vec![]
-            };
-            e.ops.push(Op::Add {
-                section,
-                id: id.clone(),
-                fields,
-            });
-            if first_env {
-                draft::set(e, "global.default_environment", Value::String(id.clone()));
-            }
-        }),
+        (Ask::Add, Some(section)) => {
+            add_entry(app, si, section, id, vec![]);
+            return;
+        }
         (Ask::Add, None) => commit(app, key, |e, _| {
             draft::set(e, &format!("{key}.{id}"), Value::Table(toml::Table::new()))
         }),
@@ -1074,20 +1210,115 @@ fn prompt_done(app: &mut App, ask: Ask, id: String) {
         _ => false,
     };
     if ok {
-        let s = &mut app.settings;
-        s.pop = None;
-        if let Some(sec) = s.model.secs.get(si)
-            && let Some(i) = sec
-                .items
-                .iter()
-                .position(|it| matches!(it, Item::Entry(e) if sec.entries[*e].id == id))
-        {
-            s.search = None;
-            s.sec = si;
-            s.sel = i;
-            s.fields = true;
-            s.items_list.follow();
+        select_entry(app, si, &id);
+    }
+}
+
+/// Adds an entry through the writer and selects it.
+fn add_entry(
+    app: &mut App,
+    si: usize,
+    section: Section,
+    id: String,
+    mut fields: Vec<(String, Value)>,
+) -> bool {
+    let key = DEFS[app.settings.model.secs[si].def].key;
+    let first_env = key == "environments"
+        && app.settings.model.secs[si]
+            .entries
+            .iter()
+            .all(|e| e.template);
+    if section == Section::Subscription && !fields.iter().any(|(k, _)| k == "kind") {
+        fields.push(("kind".into(), Value::String("github".into())));
+    }
+    let ok = commit(app, key, |e, _| {
+        e.ops.push(Op::Add {
+            section,
+            id: id.clone(),
+            fields,
+        });
+        if first_env {
+            draft::set(e, "global.default_environment", Value::String(id.clone()));
         }
+    });
+    if ok {
+        select_entry(app, si, &id);
+    }
+    ok
+}
+
+/// The fields a new `[[def]]` entry must have besides its id: what the loader reports
+/// missing, one at a time (a sample value fills each in for the next try).
+fn required(def: &Def, idf: &str) -> Vec<&'static FieldDoc> {
+    let mut entry = vec![(idf, Value::String("x".into()))];
+    let mut out = vec![];
+    for _ in 0..12 {
+        let body: String = entry.iter().map(|(k, v)| format!("{k} = {v}\n")).collect();
+        let Err(neil_core::ConfigError::Parse { msg, .. }) =
+            load_str(&format!("[[{}]]\n{body}", def.key))
+        else {
+            break;
+        };
+        let Some(f) = msg
+            .strip_prefix("missing field `")
+            .and_then(|m| m.split('`').next())
+            .and_then(|n| docs::get(&format!("{}{n}", def.doc)))
+        else {
+            break;
+        };
+        let v = match f.kind {
+            FieldKind::Bool => Value::Boolean(false),
+            FieldKind::Int { min, .. } => Value::Integer(min),
+            FieldKind::Duration => Value::Integer(60),
+            FieldKind::Float => Value::Float(0.0),
+            FieldKind::List(_) => Value::Array(vec![]),
+            _ => Value::String("x".into()),
+        };
+        entry.push((&f.path[def.doc.len()..], v));
+        out.push(f);
+    }
+    out
+}
+
+/// The form's answer: the id and the other fields (all required); `Err`: what is wrong.
+fn form_done(
+    fields: &[(&'static FieldDoc, Line)],
+) -> Result<(String, Vec<(String, Value)>), String> {
+    let mut out = vec![];
+    for (f, l) in fields {
+        let t = l.text.trim();
+        let name = f.path.rsplit('.').next().unwrap_or(f.path);
+        let v = match form::control(f.kind) {
+            _ if t.is_empty() => return Err(format!("{name} is required.")),
+            Control::Toml => Some(
+                format!("v = {t}")
+                    .parse::<toml::Table>()
+                    .ok()
+                    .and_then(|mut x| x.remove("v"))
+                    .unwrap_or_else(|| Value::String(t.into())),
+            ),
+            _ => gform::parse(f.kind, t).map_err(|m| format!("{name}: {m}"))?,
+        };
+        out.extend(v.map(|v| (name.to_string(), v)));
+    }
+    let id = out.first().map(|(_, v)| gform::show(v)).unwrap_or_default();
+    Ok((id, out.split_off(1.min(out.len()))))
+}
+
+fn select_entry(app: &mut App, si: usize, id: &str) {
+    let s = &mut app.settings;
+    s.pop = None;
+    if let Some(sec) = s.model.secs.get(si)
+        && let Some(i) = sec
+            .items
+            .iter()
+            .position(|it| matches!(it, Item::Entry(e) if sec.entries[*e].id == id))
+    {
+        s.search = None;
+        s.sec = si;
+        s.sel = i;
+        s.fields = true;
+        s.items_list.follow();
     }
 }
 
@@ -1181,6 +1412,21 @@ fn pop_key(app: &mut App, k: &KeyEvent) {
             }
         }
         Pop::List { items, sel, edit } => list_key(k, ch, items, sel, edit),
+        Pop::Form {
+            fields, sel, err, ..
+        } => {
+            let n = fields.len();
+            match k.code {
+                KeyCode::Down => *sel = (*sel + 1) % n,
+                KeyCode::Up => *sel = (*sel + n - 1) % n,
+                _ => match fields[*sel].1.key(k) {
+                    Ed::Submit => return form_submit(app, pop),
+                    Ed::Cancel => return,
+                    _ => *err = None,
+                },
+            }
+            Do::Keep
+        }
     };
     let s = &mut app.settings;
     match todo {
@@ -1219,6 +1465,34 @@ fn pop_key(app: &mut App, k: &KeyEvent) {
                 s.edit = Some(Line::new(edit_text(&r)));
             }
         }
+    }
+}
+
+fn form_submit(app: &mut App, pop: Pop) {
+    let Pop::Form {
+        section,
+        ref fields,
+        ..
+    } = pop
+    else {
+        return;
+    };
+    let r = form_done(fields);
+    let s = &mut app.settings;
+    s.pop = Some(pop);
+    let m = match (r, cur(s).map(|(si, _)| si)) {
+        (Ok((id, f)), Some(si)) => {
+            if add_entry(app, si, section, id, f) {
+                return;
+            }
+            let s = &mut app.settings;
+            s.err.take().map(|e| e.1).or_else(|| s.msg.clone())
+        }
+        (Err(m), _) => Some(m),
+        _ => None,
+    };
+    if let Some(Pop::Form { err, .. }) = &mut app.settings.pop {
+        *err = m;
     }
 }
 
@@ -1395,6 +1669,22 @@ fn main_key(app: &mut App, k: &KeyEvent, fx: &mut Fx) {
         '-' => step(app, -1),
         'a' | 'd' | 'R' | '*' => entry_op(app, c),
         'u' => undo(app),
+        'E' => {
+            let Some(p) = s.data.as_ref().and_then(|d| d.path.clone()) else {
+                return say(s, "No config file path here.");
+            };
+            if s.pending.is_some() {
+                return say(s, "Saving… one moment.");
+            }
+            let ed = s.editor.clone();
+            match (ed.0)(std::path::Path::new(&p)) {
+                Ok(()) => {
+                    say(s, "Reloaded after the editor.");
+                    load(app);
+                }
+                Err(e) => say(s, format!("Editor: {e}")),
+            }
+        }
         'r' => {
             say(s, "Reloading…");
             load(app);
@@ -1479,8 +1769,15 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Open => {
             let s = &mut app.settings;
             s.open = true;
+            let arm = !std::mem::replace(&mut s.polling, true);
             load(app);
+            if arm {
+                poll(app);
+            }
         }
+        Msg::Poll => poll(app),
+        Msg::Disk(h) => disk(app, h),
+        Msg::Paste(t) => paste_into(&mut app.settings, &t),
         Msg::Close => {
             app.settings.open = false;
             fx.focus = Some(crate::views::stage::ID.into());
@@ -1649,6 +1946,53 @@ impl<M> Widget<M> for Input {
     }
 }
 
+/// The new-entry form: one line per field (the selected one edits), then a note.
+struct FormW {
+    rows: Vec<(&'static str, Line)>,
+    sel: usize,
+    note: (String, Role),
+}
+
+impl<M> Widget<M> for FormW {
+    fn render(&self, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>) {
+        let nw = 14.min(a.width / 3);
+        for (i, (n, l)) in self.rows.iter().enumerate().take(usize::from(a.height)) {
+            let y = a.y + i as u16;
+            let vr = Rect::new(a.x + nw, y, a.width.saturating_sub(nw), 1);
+            if i == self.sel {
+                form::put(
+                    b,
+                    a.x,
+                    y,
+                    nw,
+                    n,
+                    cx.style().add_modifier(ratatui::style::Modifier::BOLD),
+                );
+                form::paint_line(
+                    b,
+                    vr,
+                    l,
+                    role(cx, Role::Fg).bg(cx.theme.color(Role::Surface2)),
+                );
+            } else {
+                form::put(b, a.x, y, nw, n, role(cx, Role::Muted));
+                form::put(b, vr.x, y, vr.width, &l.text, cx.style());
+            }
+        }
+        let y = a.y + self.rows.len() as u16;
+        if y < a.bottom() {
+            form::put(b, a.x, y, a.width, &self.note.0, role(cx, self.note.1));
+        }
+    }
+    fn intrinsic(&self, axis: Direction) -> u16 {
+        if axis == Direction::Vertical {
+            self.rows.len() as u16 + 1
+        } else {
+            0
+        }
+    }
+}
+
 fn hints(s: &State) -> &'static str {
     match (&s.pop, &s.edit) {
         (Some(Pop::Pick { ticks: Some(_), .. }), _) => {
@@ -1662,6 +2006,7 @@ fn hints(s: &State) -> &'static str {
         (Some(Pop::View { .. }), _) => " j/k scroll · e edit as TOML · Esc close",
         (Some(Pop::Prompt { .. }), _) => " Enter ok · Esc cancel",
         (Some(Pop::Confirm { .. }), _) => " y/Enter confirm · n/Esc cancel",
+        (Some(Pop::Form { .. }), _) => " ↓/↑ field · Enter add · Esc cancel",
         (None, Some(_)) => " Enter save · Esc cancel · Ctrl+U clear · Ctrl+Q quit",
         _ if s.search.as_ref().is_some_and(|q| q.typing) => {
             " type to narrow · Enter results · Esc clear"
@@ -1915,6 +2260,41 @@ fn popup(p: &Pop, name: &str) -> Node<RootMsg> {
             modal(
                 &t,
                 col("w-40 h-1", [Node::leaf("h-1", Input(line.clone()))]),
+                esc,
+            )
+        }
+        Pop::Form {
+            section,
+            fields,
+            sel,
+            err,
+        } => {
+            let label = DEFS
+                .iter()
+                .find(|d| d.writer == Some(*section))
+                .map_or("entry", |d| d.label);
+            let note = match err {
+                Some(e) => (format!("! {e}"), Role::Danger),
+                None => (fields[*sel].0.summary.replace('`', ""), Role::Muted),
+            };
+            let h = fields.len() + 1;
+            let rows = fields
+                .iter()
+                .map(|(f, l)| (f.path.rsplit('.').next().unwrap_or(f.path), l.clone()))
+                .collect();
+            modal(
+                &format!("New {label}"),
+                col(
+                    &format!("w-60 h-{h}"),
+                    [Node::leaf(
+                        "grow",
+                        FormW {
+                            rows,
+                            sel: *sel,
+                            note,
+                        },
+                    )],
+                ),
                 esc,
             )
         }

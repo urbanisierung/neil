@@ -598,6 +598,9 @@ impl Program for App {
     }
 
     fn paste(&self, text: String) -> Option<Msg> {
+        if self.settings.open {
+            return views::lens::settings::paste(self, text);
+        }
         if self.dialogs.open.is_some() {
             return views::dialogs::paste(self, text);
         }
