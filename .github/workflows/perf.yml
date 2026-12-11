@@ -39,6 +39,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release -p neil-desktop --no-default-features --features tui,web,keychain,plugins,os-notify
       - name: Binary size (budget 20,971,520 B)
+        # Report only while features land (owner decision 2026-12-11); a size pass
+        # restores the hard gate once the app is in a first ready state.
+        continue-on-error: true
         run: |
           bash scripts/size-gate.sh target/release/neil 20971520 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Size gate fails on a padded binary (self-test)
