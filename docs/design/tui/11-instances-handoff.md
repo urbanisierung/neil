@@ -52,7 +52,33 @@ processes claiming 200 slots once); `neil-core` unit tests; `instances_cmd` tabl
 
 ## Gates
 
-PROBE_AND_SIZE
+Release build with the CI features (`tui,web,keychain,plugins,os-notify`).
+
+- `scripts/size-gate.sh`: base `d1a7fab` 21,795,056 B, this lane 21,854,960 B (+59,904 B).
+  Both are over the 20,971,520 B gate, which was already exceeded before this lane (CI step
+  is report-only, owner decision); not raised, no size work started (H10').
+- `scripts/tui-probe.sh` (demo, 200x60), two runs: first frame 52.6 / 49.0 ms, key p99
+  0.99 / 1.19 ms, idle ctx 13.28 /s (budget 14; base run 11.96), RSS 32 MB: all within
+  budget. A 1 s snapshot watcher was measured at 14.28 /s and changed to the 5 s heartbeat.
+- Locked registry: the real app (`--instance probe`) under the same probe with
+  `instances.db` held by an EXCLUSIVE lock for the whole run: first frame 28.6 ms, the same
+  as unlocked (26.0 ms). The key-latency lines fail in both runs alike because the real app
+  opens on its first-run screen, where `j`/`k` change nothing, so the lock is not the cause.
+- `cargo test --workspace --no-fail-fast`: all pass except one timing test in an untouched
+  crate (`neil-orchestrator` `cancel_kills_helpers_and_never_hangs`), which failed once under
+  load and passes alone (3/3).
+
+## Second review
+
+An independent reviewer read the change. It found no high-severity issue. Fixed: a running
+instance now reopens a registry that was deleted or moved aside (inode check, reopen after
+any error); the first heartbeat waits at most 1 s; the scheduler never waits on the registry
+mutex (`try_lock`, and a poisoned mutex is recovered); a slot is claimed only after its
+engine is ready; `neil instances` opens the file read only; `SQLITE_OPEN_NOFOLLOW` is set;
+one unreadable row is skipped; the ask before taking the keyboard checks the selected
+session. Documented as known limits in `docs/PROFILES.md`: the schedule toggle is per
+instance, a cursor can go stale on takeover, the ghost row after a quick restart, and
+leadership flapping after a long pause.
 
 ## Kit gaps
 
