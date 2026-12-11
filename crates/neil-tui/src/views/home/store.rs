@@ -66,6 +66,18 @@ pub struct Login {
     pub env: Vec<(String, String)>,
 }
 
+/// A new local session over picked repositories (docs/design/tui/08-local-repos.md): each is
+/// checked out (reused or cloned), the session runs in `cwd`'s, the others are added.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalStart {
+    pub project: ProjectId,
+    /// `owner/name`, in the order picked.
+    pub repos: Vec<String>,
+    /// The repository the session runs in (one of `repos`).
+    pub cwd: String,
+    pub prompt: String,
+}
+
 pub trait Store: Send + Sync {
     fn snapshot(&self) -> Result<Snapshot, String>;
     /// `to == None`: back to Unsorted.
@@ -121,6 +133,25 @@ pub trait Store: Send + Sync {
         _project: ProjectId,
         _prompt: &str,
         _cloud: bool,
+    ) -> Result<String, String> {
+        Err("starting a session is not available here".into())
+    }
+    /// The repositories a new local session in `project` may use, from config and this
+    /// machine (scope applied, no network). Blocks.
+    fn local_repos(&self, _project: ProjectId) -> Vec<String> {
+        Vec::new()
+    }
+    /// The user's GitHub repositories in scope (gh CLI; Neil reads no token). `None`: gh is
+    /// missing or not signed in. Blocks (network).
+    fn gh_repos(&self) -> Option<Vec<String>> {
+        None
+    }
+    /// Checks out every repository of `s` (reuse or clone; `progress` gets git's lines) and
+    /// starts the local session in `project`. Returns one line. Blocks (minutes for a clone).
+    fn start_local(
+        &self,
+        _s: &LocalStart,
+        _progress: &(dyn Fn(String) + Sync),
     ) -> Result<String, String> {
         Err("starting a session is not available here".into())
     }

@@ -312,7 +312,10 @@ async fn add_dirs_reach_claude_and_its_resume() {
         sp.unwrap().extra.args,
         ["--session-id", id.as_str(), "--add-dir", canon.as_str()]
     );
-    assert_eq!(h.db.resume_info(&id).unwrap().unwrap().add_dirs, [canon.clone()]);
+    assert_eq!(
+        h.db.resume_info(&id).unwrap().unwrap().add_dirs,
+        std::slice::from_ref(&canon)
+    );
     assert_eq!(resumed_args(&h, &id).await, ["--add-dir", canon.as_str()]);
     // a folder outside the work folders is refused before anything is stored
     let mut bad = local(root.path());

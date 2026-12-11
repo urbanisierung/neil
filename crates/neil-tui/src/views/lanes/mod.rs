@@ -10,6 +10,7 @@
 //! Data is the Home snapshot (`app.home.snap`, read off the loop by `home::Msg::Reload`).
 //! Every write is an [`Op`] run on a blocking job; the answer comes back as [`Msg::Ran`].
 
+pub mod local;
 pub mod picker;
 pub mod rows;
 pub mod view;
@@ -167,6 +168,7 @@ pub enum Msg {
     /// Open the add-activity picker for the selected project.
     Add,
     Picker(picker::Msg),
+    Local(local::Msg),
     Scroll(Lane, i32),
 }
 
@@ -184,6 +186,8 @@ pub struct State {
     pub alist: Rc<crate::ui::vlist::ListState>,
     pub mode: Mode,
     pub picker: Option<picker::State>,
+    /// The new-local-session flow (docs/design/tui/08-local-repos.md).
+    pub local: Option<local::State>,
     /// The last result or error.
     pub status: String,
     /// Ops waiting for a runner: only without `Jobs` (the test driver runs them).
@@ -413,6 +417,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             }
         }
         Msg::Picker(m) => picker::update(app, m, fx),
+        Msg::Local(m) => local::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             _ => app.lanes.alist.scroll(d),
@@ -478,6 +483,10 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
             None => Msg::Ran(Err("Create a project first: press n".into())),
         },
         "lanes_add" => Msg::Add,
+        "lanes_local" => match project(app) {
+            Some(p) => Msg::Local(local::Msg::Open(p)),
+            None => Msg::Ran(Err("Create a project first: press n".into())),
+        },
         _ => return false,
     };
     if !matches!(m, Msg::Show(_)) && !app.lanes.on {
@@ -497,6 +506,9 @@ fn plain(k: &KeyEvent) -> bool {
 pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     if !on(app) {
         return None;
+    }
+    if app.lanes.local.is_some() {
+        return Some(local::key(app, k));
     }
     if app.lanes.picker.is_some() {
         return Some(picker::key(app, k));
@@ -555,6 +567,10 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             None => Some(Msg::Ran(Err("Create a project first: press n".into()))),
         },
         (KeyCode::Char('a'), _) => Some(Msg::Add),
+        (KeyCode::Char('L'), _) => match p {
+            Some(p) => Some(Msg::Local(local::Msg::Open(p))),
+            None => Some(Msg::Ran(Err("Create a project first: press n".into()))),
+        },
         (KeyCode::Char('r'), Lane::Projects) => p.map(|p| {
             let n = (app.home.snap.projects.iter())
                 .find(|x| x.id == p)
@@ -643,6 +659,9 @@ fn details_key(app: &App, k: &KeyEvent) -> Option<Root> {
 pub fn paste(app: &App, t: String) -> Option<Root> {
     if !on(app) {
         return None;
+    }
+    if local::takes_text(app) {
+        return Some(local::wrap(local::Msg::Paste(t)));
     }
     let field = matches!(app.lanes.mode, Mode::Name { .. })
         || app.lanes.picker.as_ref().is_some_and(|p| p.input.is_some());

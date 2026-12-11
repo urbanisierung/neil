@@ -372,7 +372,8 @@ fn resume_info_roundtrip() {
     assert_eq!(db.list_resume(ResumeState::NotResumable).unwrap().len(), 2);
     // `--add-dir` folders survive for `claude --resume`
     assert!(db.resume_info(&s.id).unwrap().unwrap().add_dirs.is_empty());
-    db.set_resume_add_dirs(&s.id, &["/w/acme/api".into()]).unwrap();
+    db.set_resume_add_dirs(&s.id, &["/w/acme/api".into()])
+        .unwrap();
     let r = db.resume_info(&s.id).unwrap().unwrap();
     assert_eq!(r.add_dirs, vec!["/w/acme/api".to_string()]);
     assert_eq!(r.claude_session_id, "abc");

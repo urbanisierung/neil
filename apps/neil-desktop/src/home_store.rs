@@ -2,7 +2,7 @@
 //! planner, running a plan, accounts and login are added by the view lane (V2).
 use crate::wire::Wire;
 use neil_core::project::{ActivityId, ProjectId};
-use neil_tui::views::home::store::{AccountLine, Login, PromptLine, Snapshot, Store};
+use neil_tui::views::home::store::{AccountLine, LocalStart, Login, PromptLine, Snapshot, Store};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -92,6 +92,94 @@ impl Store for DesktopStore {
         ids.first()
             .map(|id| format!("session {id} started"))
             .ok_or_else(|| "no session started".into())
+    }
+    fn local_repos(&self, p: ProjectId) -> Vec<String> {
+        let cfg = self.w.orchestrator.cfg();
+        let profile = self.w.orchestrator.active_profile();
+        let exact = |s: &String| !s.contains('*') && !s.starts_with('!') && s.contains('/');
+        let mut v: Vec<String> = vec![];
+        if let Some(pr) = neil_core::config::profile(&cfg, &profile) {
+            v.extend(pr.repos.iter().flatten().filter(|s| exact(s)).cloned());
+            v.extend(
+                pr.cloud_scope
+                    .iter()
+                    .flatten()
+                    .filter(|s| exact(s))
+                    .cloned(),
+            );
+        }
+        v.extend(cfg.repos.iter().map(|r| r.slug.to_string()));
+        if let Ok(Some(pj)) = self.w.db.project_get(p) {
+            v.extend(pj.repos.into_iter().filter(|s| exact(s)));
+        }
+        v.extend(
+            (self.w.orchestrator.detected_checkouts(&profile).into_iter()).map(|(slug, _)| slug),
+        );
+        in_scope(&cfg, &profile, v)
+    }
+    fn gh_repos(&self) -> Option<Vec<String>> {
+        use neil_core::onboard::{Probe, SystemProbe};
+        let gh = SystemProbe.which("gh")?;
+        let v = neil_core::onboard::pick::gh_repo_list(&SystemProbe, &gh, 300);
+        if v.is_empty() {
+            return None;
+        }
+        let cfg = self.w.orchestrator.cfg();
+        let profile = self.w.orchestrator.active_profile();
+        Some(in_scope(
+            &cfg,
+            &profile,
+            v.into_iter().map(|s| s.to_string()),
+        ))
+    }
+    fn start_local(
+        &self,
+        s: &LocalStart,
+        progress: &(dyn Fn(String) + Sync),
+    ) -> Result<String, String> {
+        use neil_orchestrator::CheckoutHow;
+        let o = &self.w.orchestrator;
+        let profile = o.active_profile();
+        let cancel = AtomicBool::new(false);
+        let mut got = vec![];
+        for r in &s.repos {
+            progress(format!("{r}: getting the checkout…"));
+            let line = |l: String| progress(format!("{r}: {l}"));
+            let (dir, how) = o
+                .local_checkout(&profile, r, &cancel, &line)
+                .map_err(|e| e.to_string())?;
+            progress(format!(
+                "{r}: {} {}",
+                match how {
+                    CheckoutHow::Configured => "configured",
+                    CheckoutHow::Reused => "reused",
+                    CheckoutHow::Cloned => "cloned into",
+                },
+                dir.display()
+            ));
+            got.push((r.clone(), dir));
+        }
+        let (dir, add_dirs) = neil_core::checkout::session_dirs(&got, &s.cwd)
+            .ok_or("the working folder is not among the repositories")?;
+        let req = neil_orchestrator::SpawnRequest {
+            repo: Some(s.cwd.parse().map_err(|e| format!("{e}"))?),
+            task: s.prompt.clone(),
+            location: Some(neil_core::Location::Local),
+            dir: Some(dir),
+            add_dirs,
+            ..Default::default()
+        };
+        progress("Starting the session…".into());
+        let h =
+            tokio::runtime::Handle::try_current().map_err(|_| "no runtime to start sessions")?;
+        let id = h
+            .block_on(crate::projects_cmd::spawn_into(
+                &self.w,
+                req,
+                Some(s.project),
+            ))
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(format!("session {id} started in {}", s.cwd))
     }
     fn file(&self, a: ActivityId, to: Option<ProjectId>) -> Result<(), String> {
         self.w.db.file(a, to)
@@ -282,9 +370,47 @@ fn plan_argv(prompt: &str) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
+/// `v` without duplicates (case-insensitive) and what the scope of `profile` hides (local).
+fn in_scope(
+    cfg: &neil_core::config::Config,
+    profile: &str,
+    v: impl IntoIterator<Item = String>,
+) -> Vec<String> {
+    let f = neil_core::scope_filter::ScopeFilter::new(cfg);
+    let mut out: Vec<String> = vec![];
+    for s in v {
+        let s = s.trim().to_string();
+        if !s.is_empty()
+            && f.visible(profile, false, Some(&s))
+            && !out.iter().any(|x| x.eq_ignore_ascii_case(&s))
+        {
+            out.push(s);
+        }
+    }
+    out.sort_by_key(|s| s.to_ascii_lowercase());
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{add_profile, plan_argv};
+    use super::{add_profile, in_scope, plan_argv};
+
+    #[test]
+    fn local_candidates_follow_the_scope() {
+        let cfg: neil_core::config::Config =
+            toml::from_str("[profiles.work]\nrepos = [\"acme/*\", \"!acme/secret\"]\n").unwrap();
+        let v = [
+            "acme/widgets",
+            "Acme/Widgets",
+            "acme/secret",
+            "other/x",
+            "acme/api",
+        ];
+        assert_eq!(
+            in_scope(&cfg, "work", v.map(String::from)),
+            ["acme/api", "acme/widgets"]
+        );
+    }
 
     #[test]
     fn add_profile_writes_once_and_keeps_the_file() {

@@ -284,7 +284,8 @@ impl Orchestrator {
             .find(|x| slug_key(x.slug.as_str()) == slug_key(repo))
             .and_then(|x| x.path.as_deref())
             .map(|p| neil_core::config::expand_home(p, h.as_deref()));
-        let base = neil_core::config::profile(&ctx.cfg, profile).and_then(|p| p.work_dir(h.as_deref()));
+        let base =
+            neil_core::config::profile(&ctx.cfg, profile).and_then(|p| p.work_dir(h.as_deref()));
         let form = ctx.resolver.form_blocking(&ctx.cfg, profile, h.as_deref());
         let state = |p: &std::path::Path| crate::checkouts::target_state(p, owner, name);
         match plan_local(owner, name, configured, base.as_deref(), form, &state).map_err(bad)? {

@@ -1201,17 +1201,16 @@ impl Orchestrator {
         if location == neil_core::Location::Cloud && by_hand {
             cloud_cwd_ok(work_dir.as_deref(), r.repo.as_ref())?;
         }
-        let add_dirs: Vec<String> = if location == neil_core::Location::Local
-            && agent == neil_core::Agent::Claude
-        {
-            (r.add_dirs.iter())
-                .map(|d| neil_core::local::resolve_local_dir(d, &roots, home.as_deref()))
-                .map(|d| d.map(|d| d.to_string_lossy().into_owned()))
-                .collect::<Result<_, _>>()
-                .map_err(|m| ConfigError::invalid("add_dir", m))?
-        } else {
-            vec![]
-        };
+        let add_dirs: Vec<String> =
+            if location == neil_core::Location::Local && agent == neil_core::Agent::Claude {
+                (r.add_dirs.iter())
+                    .map(|d| neil_core::local::resolve_local_dir(d, &roots, home.as_deref()))
+                    .map(|d| d.map(|d| d.to_string_lossy().into_owned()))
+                    .collect::<Result<_, _>>()
+                    .map_err(|m| ConfigError::invalid("add_dir", m))?
+            } else {
+                vec![]
+            };
         let cwd = work_dir
             .clone()
             .or_else(|| profile.work_dir(home.as_deref()));

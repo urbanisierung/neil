@@ -222,7 +222,12 @@ impl CheckoutResolver {
 
     /// The URL form a new clone uses (what most of the user's checkouts use). Blocks on the
     /// first scan: a blocking thread only.
-    pub fn form_blocking(&self, cfg: &Arc<Config>, profile: &str, home: Option<&Path>) -> RemoteForm {
+    pub fn form_blocking(
+        &self,
+        cfg: &Arc<Config>,
+        profile: &str,
+        home: Option<&Path>,
+    ) -> RemoteForm {
         self.scan_of(cfg, profile, home, true)
             .map_or(RemoteForm::Https, |s| choose_form(&s.forms))
     }

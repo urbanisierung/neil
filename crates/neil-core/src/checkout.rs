@@ -235,7 +235,14 @@ mod tests {
             Ok(LocalCheckout::Reuse("/w/acme/widgets".into()))
         );
         assert_eq!(
-            plan_local("acme", "widgets", None, Some(base), RemoteForm::Ssh, &at(Free)),
+            plan_local(
+                "acme",
+                "widgets",
+                None,
+                Some(base),
+                RemoteForm::Ssh,
+                &at(Free)
+            ),
             Ok(LocalCheckout::Clone {
                 url: "git@github.com:acme/widgets.git".into(),
                 target: "/w/acme/widgets".into()
@@ -244,7 +251,14 @@ mod tests {
         assert!(plan_local("acme", "widgets", None, Some(base), f, &at(Taken)).is_err());
         assert!(plan_local("acme", "widgets", None, None, f, &at(Free)).is_err());
         // A configured path wins and is never cloned, even without a work folder.
-        let c = plan_local("acme", "widgets", Some("/src/w".into()), None, f, &at(Taken));
+        let c = plan_local(
+            "acme",
+            "widgets",
+            Some("/src/w".into()),
+            None,
+            f,
+            &at(Taken),
+        );
         assert_eq!(c, Ok(LocalCheckout::Configured("/src/w".into())));
         assert_eq!(c.unwrap().path(), Path::new("/src/w"));
     }
@@ -260,9 +274,15 @@ mod tests {
         assert_eq!(cwd, PathBuf::from("/w/acme/api"));
         assert_eq!(
             add,
-            vec![PathBuf::from("/w/acme/widgets"), PathBuf::from("/w/acme/docs")]
+            vec![
+                PathBuf::from("/w/acme/widgets"),
+                PathBuf::from("/w/acme/docs")
+            ]
         );
-        assert_eq!(session_dirs(&r[..1], "acme/widgets").unwrap().1, Vec::<PathBuf>::new());
+        assert_eq!(
+            session_dirs(&r[..1], "acme/widgets").unwrap().1,
+            Vec::<PathBuf>::new()
+        );
         assert!(session_dirs(&r, "acme/other").is_none());
     }
 

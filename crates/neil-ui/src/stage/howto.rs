@@ -222,9 +222,16 @@ pub fn sections() -> Vec<HelpSection> {
 fn lanes_section() -> HelpSection {
     use super::keys::lanes as l;
     let mut hints: Vec<crate::view::Hint> = vec![];
-    for (k, v) in [l::PROJECTS, l::ACTIVITIES, l::DETAILS, l::MOVE, l::ALWAYS]
-        .iter()
-        .flat_map(|x| x.iter())
+    for (k, v) in [
+        l::PROJECTS,
+        l::ACTIVITIES,
+        l::LOCAL,
+        l::DETAILS,
+        l::MOVE,
+        l::ALWAYS,
+    ]
+    .iter()
+    .flat_map(|x| x.iter())
     {
         match hints.iter_mut().find(|h| h.keys == *k) {
             Some(h) if !h.label.contains(v) => h.label = format!("{} · {v}", h.label),

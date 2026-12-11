@@ -287,18 +287,33 @@ async fn local_checkout_reuses_org_layout_and_respects_config() {
         pinned.path().to_str().unwrap()
     );
     let h = harness(cfg_with(root.path(), &extra), vec![]);
-    let w = repo_with_origin(&root.path().join("acme"), "widgets", "https://github.com/acme/widgets.git");
+    let w = repo_with_origin(
+        &root.path().join("acme"),
+        "widgets",
+        "https://github.com/acme/widgets.git",
+    );
     let (no, quiet) = (AtomicBool::new(false), |_: String| {});
-    let got = h.o.local_checkout("work", "acme/widgets", &no, &quiet).unwrap();
+    let got =
+        h.o.local_checkout("work", "acme/widgets", &no, &quiet)
+            .unwrap();
     assert_eq!(got, (w, CheckoutHow::Reused));
-    let got = h.o.local_checkout("work", "Acme/Docs", &no, &quiet).unwrap();
+    let got =
+        h.o.local_checkout("work", "Acme/Docs", &no, &quiet)
+            .unwrap();
     assert_eq!(got, (pinned.path().to_path_buf(), CheckoutHow::Configured));
     // a non-empty folder that is no checkout is never cloned over
     std::fs::create_dir_all(root.path().join("acme/api")).unwrap();
     std::fs::write(root.path().join("acme/api/notes.txt"), "x").unwrap();
-    let e = h.o.local_checkout("work", "acme/api", &no, &quiet).unwrap_err();
+    let e =
+        h.o.local_checkout("work", "acme/api", &no, &quiet)
+            .unwrap_err();
     assert!(e.to_string().contains("not a checkout"), "{e}");
-    let e = h.o.local_checkout("work", "acme/secret", &no, &quiet).unwrap_err();
+    let e =
+        h.o.local_checkout("work", "acme/secret", &no, &quiet)
+            .unwrap_err();
     assert!(e.to_string().contains("out of scope"), "{e}");
-    assert!(h.o.local_checkout("work", "not-a-slug", &no, &quiet).is_err());
+    assert!(
+        h.o.local_checkout("work", "not-a-slug", &no, &quiet)
+            .is_err()
+    );
 }
