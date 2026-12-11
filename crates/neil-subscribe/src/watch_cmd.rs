@@ -114,13 +114,34 @@ fn child_env(vars: impl IntoIterator<Item = (OsString, OsString)>) -> Vec<(OsStr
         .collect()
 }
 
+/// A piece of a running watch's output, as it is read (kept bytes only, so the pieces of a
+/// run add up to [`RunResult::output`] per stream).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chunk {
+    pub stderr: bool,
+    pub bytes: Vec<u8>,
+}
+
+/// Where live output goes (unbounded: the reader never waits for a slow consumer).
+pub type Live = tokio::sync::mpsc::UnboundedSender<Chunk>;
+
 /// Runs the watch once (no shell, stdin null), with a timeout of `min(every, 60 s)`.
 pub async fn run_once(w: &CommandWatch) -> RunResult {
-    run_with(w, w.every.min(MAX_RUN)).await
+    run_with(w, w.every.min(MAX_RUN), None).await
+}
+
+/// [`run_once`] that also sends each piece of stdout/stderr to `live` as it arrives.
+pub async fn run_live(w: &CommandWatch, live: Live) -> RunResult {
+    run_with(w, w.every.min(MAX_RUN), Some(live)).await
 }
 
 /// Reads `r` to the end, keeping at most [`MAX_OUTPUT`] bytes; true when some were dropped.
-async fn drain<R: AsyncRead + Unpin>(r: Option<R>, buf: &mut Vec<u8>) -> bool {
+async fn drain<R: AsyncRead + Unpin>(
+    r: Option<R>,
+    buf: &mut Vec<u8>,
+    live: Option<&Live>,
+    stderr: bool,
+) -> bool {
     let Some(mut r) = r else { return false };
     let mut chunk = [0u8; 8192];
     let mut cut = false;
@@ -131,12 +152,18 @@ async fn drain<R: AsyncRead + Unpin>(r: Option<R>, buf: &mut Vec<u8>) -> bool {
                 let k = n.min(MAX_OUTPUT - buf.len());
                 buf.extend_from_slice(&chunk[..k]);
                 cut |= k < n;
+                if let (Some(l), true) = (live, k > 0) {
+                    let _ = l.send(Chunk {
+                        stderr,
+                        bytes: chunk[..k].to_vec(),
+                    });
+                }
             }
         }
     }
 }
 
-async fn run_with(w: &CommandWatch, timeout: Duration) -> RunResult {
+async fn run_with(w: &CommandWatch, timeout: Duration, live: Option<Live>) -> RunResult {
     let Some((prog, args)) = w.argv.split_first() else {
         return RunResult {
             output: b"empty argv".to_vec(),
@@ -167,7 +194,11 @@ async fn run_with(w: &CommandWatch, timeout: Duration) -> RunResult {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let (mut cut_out, mut cut_err) = (false, false);
     let done = tokio::time::timeout(timeout, async {
-        let (a, b, st) = tokio::join!(drain(so, &mut out), drain(se, &mut err), child.wait());
+        let (a, b, st) = tokio::join!(
+            drain(so, &mut out, live.as_ref(), false),
+            drain(se, &mut err, live.as_ref(), true),
+            child.wait()
+        );
         (cut_out, cut_err) = (a, b);
         st
     })
@@ -447,11 +478,32 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn live_chunks_add_up_to_the_result_per_stream() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let w = watch(
+            &["sh", "-c", "echo out1; echo err1 >&2; echo out2"],
+            Condition::ExitZero,
+        );
+        let r = run_live(&w, tx).await;
+        let (mut o, mut e) = (Vec::new(), Vec::new());
+        while let Some(c) = rx.recv().await {
+            if c.stderr { &mut e } else { &mut o }.extend(c.bytes);
+        }
+        assert_eq!(
+            (o.as_slice(), e.as_slice()),
+            (&b"out1\nout2\n"[..], &b"err1\n"[..])
+        );
+        assert_eq!(r.exit, Some(0));
+        assert_eq!(r.output, b"out1\nout2\nerr1\n");
+    }
+
+    #[tokio::test]
     async fn timeout_kills_the_child() {
         let t = std::time::Instant::now();
         let r = run_with(
             &watch(&["sleep", "30"], Condition::ExitZero),
             Duration::from_millis(200),
+            None,
         )
         .await;
         assert!(r.timed_out);

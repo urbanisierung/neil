@@ -67,6 +67,13 @@ pub enum Msg {
     Paste(paste::Msg),
     /// A command watch fired (the title): a one-line toast, whatever page is open.
     Fired(String),
+    /// A command watch wrote output (`watch.out` on the bus): the lanes re-read the log.
+    WatchOut,
+}
+
+/// Whether bus event `e` is a command watch's output (the Details log reloads).
+pub fn watch_out(e: &neil_core::Event) -> bool {
+    e.kind == "watch.out"
 }
 
 /// The title of a fired command watch, from the bus event the scheduler appends
@@ -181,6 +188,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Accounts(m) => accounts::update(app, m, fx),
         Msg::Prompts(m) => prompts::update(app, m, fx),
         Msg::Paste(m) => paste::update(app, m, fx),
+        Msg::WatchOut => {
+            // Only when a watch is on screen: nothing else reads the log.
+            if crate::views::lanes::shown_watch(app) {
+                update(app, Msg::Reload, fx);
+            }
+        }
         Msg::Fired(t) => {
             let line = if t.is_empty() {
                 "watch fired".to_string()

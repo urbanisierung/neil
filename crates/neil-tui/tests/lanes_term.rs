@@ -253,7 +253,7 @@ fn a_terminal_activity_runs_a_shell_in_details() {
     assert!(r.app().term.live(&k), "Enter types into it again");
     r.t.press("ctrl+g").press("esc").press("h");
     assert_eq!(r.app().lanes.focus, Lane::Activities);
-    r.t.type_text("x");
+    r.t.type_text("z");
     assert_eq!(written(&e), b"echo hi\r\x03\x1b[A\x1b\th", "nothing typed");
 
     // Right at the edge of Activities enters again; `Ctrl+g g` sends Ctrl+g.

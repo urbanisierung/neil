@@ -1,7 +1,7 @@
 //! Scheduler of command watchers. `Sched` is pure (the caller passes the clock); `run` is
 //! the tokio loop that feeds it from storage and runs the due watches off any UI thread.
 use crate::Emitted;
-use crate::watch_cmd::{CommandWatch, RunResult, Watcher, run_once};
+use crate::watch_cmd::{Chunk, CommandWatch, RunResult, Watcher, run_live};
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -36,6 +36,11 @@ impl Sched {
 
     pub fn is_empty(&self) -> bool {
         self.map.is_empty()
+    }
+
+    /// Whether `id` is scheduled now.
+    pub fn has(&self, id: &str) -> bool {
+        self.map.contains_key(id)
     }
 
     /// Makes the set equal to `specs`: new ones are due at `now`, removed ones are dropped,
@@ -94,18 +99,37 @@ impl Sched {
     }
 }
 
+/// What happens while a watch runs, for a live view of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Trace {
+    /// A run began.
+    Start,
+    /// A piece of its stdout or stderr.
+    Out(Chunk),
+    /// The run ended (exit code, timeout, capped output).
+    Done(RunResult),
+}
+
+enum Ev {
+    Start(String),
+    Out(String, Chunk),
+    Done(String, RunResult),
+}
+
 /// Runs forever (until `stop` completes): every [`TICK`] reads the specs with `loader`
 /// (blocking, so on the blocking pool), runs the due watches (at most [`MAX_CONCURRENT`]
-/// at once) and passes each `watch.fired` to `sink`.
-pub async fn run<L, S, F>(loader: L, sink: S, stop: F)
+/// at once), reports each run's progress to `trace` (only for watches still scheduled, so a
+/// removed or archived one goes quiet) and passes each `watch.fired` to `sink`.
+pub async fn run<L, S, T, F>(loader: L, sink: S, trace: T, stop: F)
 where
     L: Fn() -> Vec<(String, CommandWatch)> + Send + Sync + 'static,
     S: Fn(String, Emitted),
+    T: Fn(&str, Trace),
     F: Future<Output = ()>,
 {
     let loader = Arc::new(loader);
     let sem = Arc::new(Semaphore::new(MAX_CONCURRENT));
-    let (tx, mut rx) = mpsc::unbounded_channel::<(String, RunResult)>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Ev>();
     let mut sched = Sched::new();
     let mut tick = tokio::time::interval(TICK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -113,11 +137,19 @@ where
     loop {
         tokio::select! {
             _ = &mut stop => return,
-            Some((id, r)) = rx.recv() => {
-                if let Some(em) = sched.observe(&id, &r, Instant::now()) {
-                    sink(id, em);
+            Some(ev) = rx.recv() => match ev {
+                Ev::Start(id) if sched.has(&id) => trace(&id, Trace::Start),
+                Ev::Out(id, c) if sched.has(&id) => trace(&id, Trace::Out(c)),
+                Ev::Done(id, r) => {
+                    if sched.has(&id) {
+                        trace(&id, Trace::Done(r.clone()));
+                    }
+                    if let Some(em) = sched.observe(&id, &r, Instant::now()) {
+                        sink(id, em);
+                    }
                 }
-            }
+                _ => {}
+            },
             _ = tick.tick() => {
                 let l = loader.clone();
                 let Ok(specs) = tokio::task::spawn_blocking(neil_core::task::blocking(move || l())).await else { continue };
@@ -126,8 +158,18 @@ where
                     let (tx, sem) = (tx.clone(), sem.clone());
                     tokio::spawn(neil_core::task::boxed(async move {
                         let Ok(_p) = sem.acquire_owned().await else { return };
-                        let r = run_once(&spec).await;
-                        let _ = tx.send((id, r));
+                        let _ = tx.send(Ev::Start(id.clone()));
+                        let (ltx, mut lrx) = mpsc::unbounded_channel::<Chunk>();
+                        let (otx, oid) = (tx.clone(), id.clone());
+                        // Forwards the pieces in order; ends when the run drops `ltx`.
+                        let fwd = tokio::spawn(neil_core::task::boxed(async move {
+                            while let Some(c) = lrx.recv().await {
+                                let _ = otx.send(Ev::Out(oid.clone(), c));
+                            }
+                        }));
+                        let r = run_live(&spec, ltx).await;
+                        let _ = fwd.await;
+                        let _ = tx.send(Ev::Done(id, r));
                     }));
                 }
             }
@@ -138,6 +180,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::watch_cmd::run_once;
     use crate::watch_cmd::{Condition, MAX_OUTPUT, MIN_EVERY};
 
     fn w(argv: &[&str], secs: u64) -> CommandWatch {

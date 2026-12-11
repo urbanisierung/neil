@@ -38,7 +38,7 @@
 ┃                        ┃│                                  ││                                                        │
 ┃                        ┃│                                  ││                                                        │
 ┗━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────┘└────────────────────────────────────────────────────────┘
-n new project · N sub-project · a add activity · r rename · d delete · m …Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
+n new project · N sub-project · a add activity · r rename · d delete · x …Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 hhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg

@@ -8,7 +8,7 @@
 //! Neil never reads a token or a credential file here (the `rg` gate in `tests/credentials.rs`).
 use neil_core::plan::Plan;
 use neil_core::project::{ActivityId, ProjectId};
-use neil_storage::{ActivityRow, ProjectRow};
+use neil_storage::{ActivityEventRow, ActivityRow, ProjectRow};
 use std::sync::Arc;
 
 /// One account (`[profiles.<name>]`) as the Accounts view shows it.
@@ -44,8 +44,13 @@ pub struct Snapshot {
     /// then Local, each in `acts` order (newest first). The desktop store applies the scope
     /// filter; the plain `Db` lists all.
     pub candidates: Vec<ActivityId>,
+    /// The live log of each command watch (newest [`LOG_ROWS`] rows, oldest first).
+    pub logs: Vec<(ActivityId, Vec<ActivityEventRow>)>,
     pub now: i64,
 }
+
+/// Log rows per command watch the snapshot carries.
+pub const LOG_ROWS: usize = 400;
 
 impl Snapshot {
     pub fn unsorted(&self) -> impl Iterator<Item = &ActivityRow> {
@@ -53,6 +58,10 @@ impl Snapshot {
     }
     pub fn in_project(&self, p: ProjectId) -> impl Iterator<Item = &ActivityRow> {
         self.acts.iter().filter(move |a| a.project_id == Some(p))
+    }
+    /// The live log of command watch `a`.
+    pub fn log(&self, a: ActivityId) -> &[ActivityEventRow] {
+        (self.logs.iter().find(|(x, _)| *x == a)).map_or(&[], |(_, v)| v.as_slice())
     }
     pub fn suggestion(&self, a: ActivityId) -> Option<ProjectId> {
         self.suggest.iter().find(|(x, _)| *x == a).map(|(_, p)| *p)
@@ -102,6 +111,15 @@ pub trait Store: Send + Sync {
         _step: &neil_core::plan::Step,
     ) -> Result<String, String> {
         Err("adding an activity is not available here".into())
+    }
+    /// Archives an activity (and what is filed under it): it leaves every list and what runs
+    /// behind it stops (a session, a watch). Returns the status line. Blocks.
+    fn archive_activity(&self, _a: ActivityId) -> Result<String, String> {
+        Err("archiving is not available here".into())
+    }
+    /// Archives a project, its sub-projects and every activity in them. Blocks.
+    fn archive_project(&self, _p: ProjectId) -> Result<String, String> {
+        Err("archiving is not available here".into())
     }
     /// Creates a project under `parent` (`None`: top level). Blocks.
     fn create_project_under(
@@ -197,6 +215,7 @@ impl Store for neil_storage::Db {
         let un = self.unsorted_with_suggestions().map_err(e)?;
         let acts = self.activities(ActivityScope::All).map_err(e)?;
         let candidates = candidates(&acts, |_| true);
+        let logs = logs(self, &acts);
         Ok(Snapshot {
             projects: self
                 .projects_all()
@@ -206,6 +225,7 @@ impl Store for neil_storage::Db {
                 .collect(),
             acts,
             candidates,
+            logs,
             suggest: un
                 .into_iter()
                 .filter_map(|(a, p)| Some((a.id, p?)))
@@ -256,6 +276,12 @@ impl Store for neil_storage::Db {
             Err(x) => Err(e(x)),
         }
     }
+    fn archive_activity(&self, a: ActivityId) -> Result<String, String> {
+        archive_rows(self, a, &|_| Ok(()))
+    }
+    fn archive_project(&self, p: ProjectId) -> Result<String, String> {
+        archive_project_with(self, p, &|a| archive_rows(self, a, &|_| Ok(())).map(|_| ()))
+    }
     fn assign(&self, acts: &[ActivityId], project: ProjectId) -> Result<usize, String> {
         let now = time_now();
         let mut n = 0;
@@ -266,6 +292,102 @@ impl Store for neil_storage::Db {
         }
         Ok(n)
     }
+}
+
+/// The live logs the snapshot carries: one per command watch.
+fn logs(db: &neil_storage::Db, acts: &[ActivityRow]) -> Vec<(ActivityId, Vec<ActivityEventRow>)> {
+    use neil_core::project::ActivityKind as K;
+    (acts.iter().filter(|a| a.kind == K::WatchCmd))
+        .filter_map(|a| Some((a.id, db.activity_log(a.id, LOG_ROWS).ok()?)))
+        .filter(|(_, v)| !v.is_empty())
+        .collect()
+}
+
+/// Archives activity `a` and what hangs under it in the database: the rows leave every list;
+/// a session's row is archived with it (it is not listed again); a watched PR is no longer
+/// polled (its `watch_prs` row goes); a command watch is no longer scheduled (the scheduler
+/// reads only listed activities). `stop` ends the session behind a Local/Cloud row first
+/// (the orchestrator's archive: it stops the process); when it fails nothing is archived.
+pub fn archive_rows(
+    db: &neil_storage::Db,
+    a: ActivityId,
+    stop: &dyn Fn(&neil_core::SessionId) -> Result<(), String>,
+) -> Result<String, String> {
+    use neil_core::project::ActivityKind as K;
+    let now = time_now();
+    let rows = db.activity_subtree(a).map_err(e)?;
+    let Some(first) = rows.first() else {
+        return Err("no such activity".into());
+    };
+    let line = format!("Archived {}", first.title);
+    for r in &rows {
+        if matches!(r.kind, K::Local | K::Cloud)
+            && let Ok(id) = r.key.parse::<neil_core::SessionId>()
+        {
+            stop(&id)?;
+        }
+    }
+    db.activity_archive(a, now).map_err(e)?;
+    for r in &rows {
+        match r.kind {
+            K::Local | K::Cloud => {
+                if let Ok(id) = r.key.parse::<neil_core::SessionId>() {
+                    // Already archived by `stop`, or gone: the row is what the lanes read.
+                    let _ = db.archive(&id, now);
+                }
+            }
+            K::WatchPr => {
+                if let Some((repo, n)) = r.key.split_once('#')
+                    && let Ok(n) = n.parse::<u64>()
+                {
+                    db.watch_pr_remove(repo, n).map_err(e)?;
+                }
+            }
+            K::Terminal | K::Pr | K::Slack | K::WatchCmd => {}
+        }
+    }
+    Ok(line)
+}
+
+/// Archives `p`, its sub-projects (deepest first) and every activity of them with `one`.
+pub fn archive_project_with(
+    db: &neil_storage::Db,
+    p: ProjectId,
+    one: &dyn Fn(ActivityId) -> Result<(), String>,
+) -> Result<String, String> {
+    let all = db.projects_all().map_err(e)?;
+    let parents: Vec<(ProjectId, Option<ProjectId>)> =
+        all.iter().map(|x| (x.id, x.parent_id)).collect();
+    let mut tree = vec![p];
+    let mut i = 0;
+    while i < tree.len() {
+        let at = tree[i];
+        tree.extend(parents.iter().filter(|x| x.1 == Some(at)).map(|x| x.0));
+        i += 1;
+    }
+    if !all.iter().any(|x| x.id == p && x.archived_at.is_none()) {
+        return Err("no such project".into());
+    }
+    let now = time_now();
+    for id in tree.iter().rev() {
+        for a in db
+            .activities(neil_storage::ActivityScope::Project(*id))
+            .map_err(e)?
+        {
+            // A parent's archive already took its children.
+            if let Err(x) = one(a.id)
+                && x != "no such activity"
+            {
+                return Err(x);
+            }
+        }
+        db.project_archive(*id, Some(now)).map_err(e)?;
+    }
+    let name = all
+        .iter()
+        .find(|x| x.id == p)
+        .map_or("", |x| x.name.as_str());
+    Ok(format!("Archived project {name}"))
 }
 
 /// The picker's candidates: unassigned top-level Local/Cloud activities that `keep` lets

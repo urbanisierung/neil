@@ -845,12 +845,14 @@ pub mod lanes {
         ("a", "add activity"),
         ("r", "rename"),
         ("d", "delete"),
+        ("x", "archive"),
         ("m", "move"),
         ("h/l", "fold"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("a", "add activity"),
         ("u", "remove"),
+        ("x", "archive"),
         ("o", "open in browser"),
         ("Enter", "details"),
         ("h/l", "fold"),
@@ -885,6 +887,7 @@ pub mod lanes {
     ];
     pub const NAME: &[(&str, &str)] = &[("Enter", "save"), ("Esc", "cancel")];
     pub const DELETE: &[(&str, &str)] = &[("y", "delete"), ("Esc", "keep")];
+    pub const ARCHIVE: &[(&str, &str)] = &[("y", "archive"), ("Esc", "keep")];
     pub const MOVE: &[(&str, &str)] = &[
         ("j/k", "pick parent"),
         ("Enter", "move under it"),
