@@ -39,6 +39,7 @@ fn with_snapshot(t: &mut neil_tui::rt::test::TestLoop<App>) -> String {
         name: "Billing rewrite".into(),
         note: String::new(),
         account: None,
+        parent_id: None,
         ord: 0,
         archived_at: None,
         created_at: 1,

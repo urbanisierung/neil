@@ -401,6 +401,9 @@ fn close(st: &mut UiState, to_terminal: bool, ctx: &ReduceCtx) {
 
 /// `Up` (`-1`) and `Down` (`1`) in the results: the first move chooses the first row
 /// (`Down`) or the last (`Up`); a move at an end stays there.
+/// Rows a page key moves.
+const PAGE: isize = 8;
+
 fn move_row(m: &mut Menu, by: isize) {
     let n = m.hits.len();
     if n == 0 {
@@ -440,6 +443,14 @@ pub(super) fn key(
         return vec![];
     };
     let Some(action) = action else {
+        // Page keys move the chosen row by a page; the field keeps Home/End (its cursor).
+        let c = k.chord;
+        if !(c.ctrl || c.alt || c.shift || c.meta)
+            && matches!(c.key.as_str(), "pageup" | "pagedown")
+        {
+            move_row(m, if c.key == "pageup" { -PAGE } else { PAGE });
+            return vec![];
+        }
         // `,` in an empty field is the key that opened the panel: it closes it (§9.6).
         // Every other key the scope does not bind is the field's: text, or an editing key
         // (F5: a repeat types too).
@@ -774,6 +785,11 @@ fn screen_cmd(st: &UiState, a: &StageAction) -> Option<Cmd> {
         "new_project" => Cmd::OpenHome("plan"),
         "accounts" => Cmd::OpenHome("accounts"),
         "prompts" => Cmd::OpenHome("prompts"),
+        "lanes" => Cmd::OpenHome("lanes"),
+        "lanes_new_project" => Cmd::OpenHome("lanes_new_project"),
+        "lanes_new_sub" => Cmd::OpenHome("lanes_new_sub"),
+        "lanes_add" => Cmd::OpenHome("lanes_add"),
+        "lanes_classic" => Cmd::OpenHome("lanes_classic"),
         "cloud_guide" => Cmd::OpenCloudGuide,
         "config_file" => Cmd::OpenConfigFile(None),
         "check_config" => Cmd::CheckConfig,

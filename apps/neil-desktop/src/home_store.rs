@@ -23,7 +23,75 @@ impl DesktopStore {
 
 impl Store for DesktopStore {
     fn snapshot(&self) -> Result<Snapshot, String> {
-        self.w.db.snapshot()
+        let mut s = self.w.db.snapshot()?;
+        // The picker lists only what the config's scopes let through.
+        let f = neil_core::scope_filter::ScopeFilter::new(&self.w.cfg);
+        let keep: std::collections::HashSet<_> = s
+            .acts
+            .iter()
+            .filter(|a| {
+                f.visible(
+                    a.account.as_deref().unwrap_or(""),
+                    a.kind == neil_core::project::ActivityKind::Cloud,
+                    a.repo.as_deref(),
+                )
+            })
+            .map(|a| a.id)
+            .collect();
+        s.candidates.retain(|id| keep.contains(id));
+        Ok(s)
+    }
+    fn create_project_under(&self, n: &str, p: Option<ProjectId>) -> Result<ProjectId, String> {
+        self.w.db.create_project_under(n, p)
+    }
+    fn rename_project(&self, id: ProjectId, n: &str) -> Result<(), String> {
+        self.w.db.rename_project(id, n)
+    }
+    fn delete_project(&self, id: ProjectId) -> Result<(), String> {
+        self.w.db.delete_project(id)
+    }
+    fn move_project(&self, id: ProjectId, p: Option<ProjectId>) -> Result<(), String> {
+        self.w.db.move_project(id, p)
+    }
+    fn assign(&self, acts: &[ActivityId], p: ProjectId) -> Result<usize, String> {
+        self.w.db.assign(acts, p)
+    }
+    fn start_session(&self, p: ProjectId, prompt: &str, cloud: bool) -> Result<String, String> {
+        use crate::plan::PlanExecutor;
+        use neil_core::plan::{Location, Step};
+        let proj = self
+            .w
+            .db
+            .project_get(p)
+            .map_err(|e| e.to_string())?
+            .ok_or("no such project")?;
+        // Only an exact `owner/name` pattern names one repository.
+        let repo = proj
+            .repos
+            .first()
+            .filter(|r| !r.contains('*') && neil_core::project::valid_repo_pattern(r))
+            .cloned();
+        let step = Step::StartSession {
+            repo,
+            prompt: prompt.to_string(),
+            account: None,
+            location: Some(if cloud {
+                Location::Cloud
+            } else {
+                Location::Local
+            }),
+        };
+        let mut x = crate::projects_cmd::DbExecutor::new(&self.w.db, vec![]);
+        x.project = Some(p);
+        x.exec(&step).map_err(|e| format!("{e:#}"))?;
+        let h =
+            tokio::runtime::Handle::try_current().map_err(|_| "no runtime to start sessions")?;
+        let ids = h
+            .block_on(crate::projects_cmd::spawn_planned(&self.w, x.sessions))
+            .map_err(|e| format!("{e:#}"))?;
+        ids.first()
+            .map(|id| format!("session {id} started"))
+            .ok_or_else(|| "no session started".into())
     }
     fn file(&self, a: ActivityId, to: Option<ProjectId>) -> Result<(), String> {
         self.w.db.file(a, to)

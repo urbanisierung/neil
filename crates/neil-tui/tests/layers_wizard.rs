@@ -380,3 +380,11 @@ fn clicking_a_picker_row_chooses_it() {
     tl.click(x + 1, y);
     assert!(tl.render().contains("Run new sessions as"));
 }
+
+#[test]
+fn every_printable_key_types_into_the_filter() {
+    let mut tl = open(120, 40);
+    tl.type_text("jk1q8");
+    assert!(tl.render().contains("jk1q8"), "{}", tl.render());
+    assert_eq!(step(&tl), Some(0));
+}

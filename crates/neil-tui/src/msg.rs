@@ -14,4 +14,6 @@ pub enum Msg {
     Layer(views::layers::Msg),
     Dialog(views::dialogs::Msg),
     Home(views::home::Msg),
+    /// The three lanes (docs/design/tui/05-lanes.md).
+    Lanes(views::lanes::Msg),
 }

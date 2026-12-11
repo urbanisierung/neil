@@ -4,11 +4,12 @@ use neil_storage::{ActivityScope, Db, migrate};
 use rusqlite::Connection;
 
 const DOWN: &str = include_str!("../migrations/0025_projects.down.sql");
+const DOWN26: &str = include_str!("../migrations/0026_project_parent.down.sql");
 
 #[test]
 fn migration_up_down_up() {
     let mut c = Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 25);
+    assert_eq!(migrate(&mut c).unwrap(), 26);
     let has = |c: &Connection, t: &str| -> bool {
         c.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
@@ -26,12 +27,97 @@ fn migration_up_down_up() {
     ] {
         assert!(has(&c, t), "{t}");
     }
+    c.execute_batch(DOWN26).unwrap();
+    c.pragma_update(None, "user_version", 25).unwrap();
+    assert!(has(&c, "activity"));
     c.execute_batch(DOWN).unwrap();
     c.pragma_update(None, "user_version", 24).unwrap();
     assert!(!has(&c, "activity"));
     assert!(has(&c, "sessions"));
-    assert_eq!(migrate(&mut c).unwrap(), 25);
+    assert_eq!(migrate(&mut c).unwrap(), 26);
     assert!(has(&c, "activity"));
+    c.execute(
+        "INSERT INTO project(name,note,ord,created_at,parent_id) VALUES ('x','',0,1,NULL)",
+        [],
+    )
+    .unwrap();
+}
+
+#[test]
+fn nested_projects() {
+    let db = db();
+    let a = db.project_create_under("a", None, 1).unwrap();
+    let b = db.project_create_under("b", Some(a), 2).unwrap();
+    let c = db.project_create_under("c", Some(b), 3).unwrap();
+    assert!(db.project_create_under("x", Some(999), 4).is_err());
+    assert!(db.project_create_under(" ", None, 4).is_err());
+    let ps = db.projects_all().unwrap();
+    assert_eq!(ps.iter().find(|p| p.id == c).unwrap().parent_id, Some(b));
+    // cycles and missing parents refused
+    assert!(db.project_set_parent(a, Some(c)).is_err());
+    assert!(db.project_set_parent(a, Some(a)).is_err());
+    assert!(db.project_set_parent(c, Some(999)).is_err());
+    // move to top level
+    assert!(db.project_set_parent(c, None).unwrap());
+    assert_eq!(db.project_get(c).unwrap().unwrap().parent_id, None);
+    assert!(!db.project_set_parent(999, None).unwrap());
+    // depth cap
+    let mut cur = a;
+    for i in 0..neil_core::project::MAX_DEPTH {
+        cur = db
+            .project_create_under(&format!("d{i}"), Some(cur), 5)
+            .unwrap();
+    }
+    assert!(db.project_create_under("deep", Some(cur), 6).is_err());
+    assert!(db.project_set_parent(c, Some(cur)).is_err());
+}
+
+#[test]
+fn delete_subtree_unassigns_activities() {
+    let db = db();
+    let a = db.project_create_under("a", None, 1).unwrap();
+    let b = db.project_create_under("b", Some(a), 2).unwrap();
+    let keep = db.project_create_under("keep", None, 3).unwrap();
+    let items = [
+        NewActivity {
+            kind: ActivityKind::Terminal,
+            key: "t1".into(),
+            title: "one".into(),
+            repo: None,
+            account: None,
+            parent: None,
+        },
+        NewActivity {
+            kind: ActivityKind::Terminal,
+            key: "t2".into(),
+            title: "two".into(),
+            repo: None,
+            account: None,
+            parent: None,
+        },
+        NewActivity {
+            kind: ActivityKind::Terminal,
+            key: "t3".into(),
+            title: "three".into(),
+            repo: None,
+            account: None,
+            parent: None,
+        },
+    ];
+    db.activities_sync(&items, 10).unwrap();
+    let acts = db.activities(ActivityScope::All).unwrap();
+    let id_of = |k: &str| acts.iter().find(|x| x.key == k).unwrap().id;
+    db.activity_file(id_of("t1"), Some(a), 20).unwrap();
+    db.activity_file(id_of("t2"), Some(b), 20).unwrap();
+    db.activity_file(id_of("t3"), Some(keep), 20).unwrap();
+    assert!(db.project_delete(a).unwrap());
+    let ps = db.projects_all().unwrap();
+    assert_eq!(ps.iter().map(|p| p.id).collect::<Vec<_>>(), vec![keep]);
+    let acts = db.activities(ActivityScope::All).unwrap();
+    let pid = |k: &str| acts.iter().find(|x| x.key == k).unwrap().project_id;
+    assert_eq!(pid("t1"), None);
+    assert_eq!(pid("t2"), None);
+    assert_eq!(pid("t3"), Some(keep));
 }
 
 fn db() -> Db {

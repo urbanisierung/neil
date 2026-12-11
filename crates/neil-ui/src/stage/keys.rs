@@ -809,10 +809,65 @@ pub mod act {
     pub const NEW_PROJECT: A = a("new_project", "home: new project", V::Open, Harmless);
     pub const ACCOUNTS: A = a("accounts", "home: accounts", V::Open, Harmless);
     pub const PROMPTS: A = a("prompts", "home: prompts", V::Open, Harmless);
+    /// The three lanes (docs/design/tui/05-lanes.md), by name.
+    pub const LANES: A = a(
+        "lanes",
+        "lanes: projects, activities, details",
+        V::Open,
+        Harmless,
+    );
+    pub const LANES_NEW_PROJECT: A =
+        a("lanes_new_project", "lanes: new project", V::Open, Harmless);
+    pub const LANES_NEW_SUB: A = a("lanes_new_sub", "lanes: new sub-project", V::Open, Harmless);
+    pub const LANES_ADD: A = a("lanes_add", "lanes: add activity", V::Open, Harmless);
+    pub const LANES_CLASSIC: A = a("lanes_classic", "lanes: classic stage", V::Open, Harmless);
+}
+
+/// The keys of the three lanes (docs/design/tui/05-lanes.md): key, then what it does. The
+/// footer and the help read these; the lanes' key handler is `neil_tui::views::lanes::key`.
+pub mod lanes {
+    pub const PROJECTS: &[(&str, &str)] = &[
+        ("n", "new project"),
+        ("N", "sub-project"),
+        ("a", "add activity"),
+        ("r", "rename"),
+        ("d", "delete"),
+        ("m", "move"),
+        ("h/l", "fold"),
+    ];
+    pub const ACTIVITIES: &[(&str, &str)] = &[
+        ("a", "add activity"),
+        ("u", "remove"),
+        ("Enter", "details"),
+        ("h/l", "fold"),
+    ];
+    pub const DETAILS: &[(&str, &str)] = &[("Enter", "terminal"), ("[ ]", "tabs"), ("h", "back")];
+    pub const NAME: &[(&str, &str)] = &[("Enter", "save"), ("Esc", "cancel")];
+    pub const DELETE: &[(&str, &str)] = &[("y", "delete"), ("Esc", "keep")];
+    pub const MOVE: &[(&str, &str)] = &[
+        ("j/k", "pick parent"),
+        ("Enter", "move under it"),
+        ("t", "top level"),
+        ("Esc", "cancel"),
+    ];
+    pub const ALWAYS: &[(&str, &str)] = &[
+        ("Tab", "lane"),
+        ("Ctrl+K", "menu"),
+        ("?", "help"),
+        ("Ctrl+Q", "quit"),
+    ];
+
+    /// One footer line: `key verb · key verb`.
+    pub fn line(keys: &[&[(&str, &str)]]) -> String {
+        let v: Vec<String> = (keys.iter().flat_map(|k| k.iter()))
+            .map(|(k, v)| format!("{k} {v}"))
+            .collect();
+        v.join(" · ")
+    }
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 38] = [
+pub const BY_NAME: [&StageAction; 43] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -851,6 +906,11 @@ pub const BY_NAME: [&StageAction; 38] = [
     &act::NEW_PROJECT,
     &act::ACCOUNTS,
     &act::PROMPTS,
+    &act::LANES,
+    &act::LANES_NEW_PROJECT,
+    &act::LANES_NEW_SUB,
+    &act::LANES_ADD,
+    &act::LANES_CLASSIC,
 ];
 
 // --- The chord table ---

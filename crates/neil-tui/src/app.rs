@@ -355,6 +355,8 @@ pub struct App {
     pub left_local: Rc<views::left::Local>,
     /// Home pages: projects, activities, accounts, prompts (6.8-6.10).
     pub home: views::home::State,
+    /// The three lanes, the main screen (docs/design/tui/05-lanes.md).
+    pub lanes: views::lanes::State,
     /// The terminal panes (phase 2).
     pub term: crate::term::Terms,
     /// Stage screens built during the current view build ([`views::stage::drive::screen_at`]);
@@ -469,6 +471,7 @@ impl App {
             stage_local: views::stage::Local::default(),
             left_local: Rc::default(),
             home: Default::default(),
+            lanes: Default::default(),
             host: Default::default(),
             settings: Default::default(),
             dialogs: Default::default(),
@@ -614,6 +617,27 @@ impl Program for App {
         {
             return Program::key(self, k, false);
         }
+        // A reducer layer with a field or a list (menu, help, profiles, groups) owns every
+        // key, whatever widget the focus ring holds (the left column, a lens list): the
+        // widgets must not eat `j`/`k`/digits/arrows before the layer sees them.
+        if self.layers.is_empty()
+            && !self.settings.open
+            && (matches!(
+                self.host.st.stage_vm.layer,
+                Some(
+                    neil_ui::stage::answer::Layer::Menu
+                        | neil_ui::stage::answer::Layer::Help
+                        | neil_ui::stage::answer::Layer::Profile
+                        | neil_ui::stage::answer::Layer::GroupPick
+                        | neil_ui::stage::answer::Layer::GroupName
+                        | neil_ui::stage::answer::Layer::Find
+                )
+            ) | (self.host.st.stage_vm.layer == Some(neil_ui::stage::answer::Layer::Text)
+                && views::stage::watched::shown(self).is_none()))
+            && k.code != KeyCode::F(12)
+        {
+            return views::stage::key_msg(self, k);
+        }
         if !self.layers.is_empty() || self.left_open || self.facts_open {
             return None;
         }
@@ -621,6 +645,10 @@ impl Program for App {
         // `Ctrl+g` prefix's acts.
         if let Some(m) = crate::term::intercept(self, k) {
             return Some(m);
+        }
+        // The lanes, when they are the screen, take their keys; Ctrl chords go on (Ctrl+K).
+        if let Some(m) = views::lanes::key(self, k) {
+            return m;
         }
         // The Left column with the focus takes its own keys (Tab and Esc go back to the
         // stage: Tab through the reducer's pane order, Esc as the stage's back).
@@ -678,6 +706,13 @@ impl Program for App {
         {
             return m;
         }
+        // The lanes' picker is a modal: its keys come here, not through `intercept`.
+        if self.layers.is_empty()
+            && self.dialogs.open.is_none()
+            && let Some(m) = views::lanes::key(self, k)
+        {
+            return m;
+        }
         if k.code == KeyCode::F(12) {
             return Some(Msg::Rt(RtMsg::Row(views::toasts::Msg::Perf)));
         }
@@ -711,6 +746,21 @@ impl Program for App {
             {
                 return Some(m);
             }
+            // The menu is reachable from every page.
+            if let Some(a) = crate::views::stage::drive::scope(self, self.now_ms()).resolve(
+                &neil_ui::keymap::KeyChord::from_key_name(
+                    &match k.code {
+                        KeyCode::Char(c) => c.to_string(),
+                        _ => String::new(),
+                    },
+                    k.modifiers.contains(KeyModifiers::CONTROL),
+                    false,
+                    false,
+                ),
+            ) && a.name == "menu"
+            {
+                return views::stage::key_msg(self, k);
+            }
             // A hub lens has its own keys (its widgets); the reducer's stage keys are not
             // for it. `Esc` leaves it.
             return match k.code {
@@ -740,6 +790,12 @@ impl Program for App {
     fn paste(&self, text: String) -> Option<Msg> {
         if self.layers.is_empty()
             && let Some(m) = crate::term::paste(self, text.clone())
+        {
+            return Some(m);
+        }
+        if self.layers.is_empty()
+            && self.dialogs.open.is_none()
+            && let Some(m) = views::lanes::paste(self, text.clone())
         {
             return Some(m);
         }
@@ -836,6 +892,7 @@ pub fn launch(
         let theme = Theme::default().quantize(ColorDepth::from_env());
         let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
         app.home.store = store;
+        views::lanes::start(&mut app);
         views::layers::setup::attach(&mut app, &h, &waker);
         views::layers::scope::attach(&mut app, &h);
         app.lu.wizard.cfg = h.cfg.clone();

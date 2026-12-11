@@ -40,6 +40,10 @@ pub struct Snapshot {
     pub acts: Vec<ActivityRow>,
     /// Unsorted activity -> the project suggested for it.
     pub suggest: Vec<(ActivityId, ProjectId)>,
+    /// Unassigned top-level Local and Cloud activities the lanes picker offers: Cloud first,
+    /// then Local, each in `acts` order (newest first). The desktop store applies the scope
+    /// filter; the plain `Db` lists all.
+    pub candidates: Vec<ActivityId>,
     pub now: i64,
 }
 
@@ -87,6 +91,39 @@ pub trait Store: Send + Sync {
     ) -> Result<String, String> {
         Err("adding an activity is not available here".into())
     }
+    /// Creates a project under `parent` (`None`: top level). Blocks.
+    fn create_project_under(
+        &self,
+        _name: &str,
+        _parent: Option<ProjectId>,
+    ) -> Result<ProjectId, String> {
+        Err("creating a project is not available here".into())
+    }
+    /// Renames a project. Blocks.
+    fn rename_project(&self, _id: ProjectId, _name: &str) -> Result<(), String> {
+        Err("renaming a project is not available here".into())
+    }
+    /// Deletes a project and its sub-projects; their activities become unassigned. Blocks.
+    fn delete_project(&self, _id: ProjectId) -> Result<(), String> {
+        Err("deleting a project is not available here".into())
+    }
+    /// Moves a project under `parent` (`None`: top level); a cycle is refused. Blocks.
+    fn move_project(&self, _id: ProjectId, _parent: Option<ProjectId>) -> Result<(), String> {
+        Err("moving a project is not available here".into())
+    }
+    /// Files each activity (its children follow) into `project`; returns how many moved. Blocks.
+    fn assign(&self, _acts: &[ActivityId], _project: ProjectId) -> Result<usize, String> {
+        Err("assigning activities is not available here".into())
+    }
+    /// Starts a local or cloud session in `project` with `prompt`. Returns one line. Blocks.
+    fn start_session(
+        &self,
+        _project: ProjectId,
+        _prompt: &str,
+        _cloud: bool,
+    ) -> Result<String, String> {
+        Err("starting a session is not available here".into())
+    }
     fn accounts(&self) -> Vec<AccountLine> {
         Vec::new()
     }
@@ -127,6 +164,8 @@ impl Store for neil_storage::Db {
         // Derive first, so a session that appeared since the last read has its activity.
         self.activities_refresh(&[], now).map_err(e)?;
         let un = self.unsorted_with_suggestions().map_err(e)?;
+        let acts = self.activities(ActivityScope::All).map_err(e)?;
+        let candidates = candidates(&acts, |_| true);
         Ok(Snapshot {
             projects: self
                 .projects_all()
@@ -134,7 +173,8 @@ impl Store for neil_storage::Db {
                 .into_iter()
                 .filter(|p| p.archived_at.is_none())
                 .collect(),
-            acts: self.activities(ActivityScope::All).map_err(e)?,
+            acts,
+            candidates,
             suggest: un
                 .into_iter()
                 .filter_map(|(a, p)| Some((a.id, p?)))
@@ -156,6 +196,61 @@ impl Store for neil_storage::Db {
         self.project_create(name, note, None, repos, time_now())
             .map_err(e)
     }
+    fn create_project_under(
+        &self,
+        name: &str,
+        parent: Option<ProjectId>,
+    ) -> Result<ProjectId, String> {
+        self.project_create_under(name, parent, time_now())
+            .map_err(e)
+    }
+    fn rename_project(&self, id: ProjectId, name: &str) -> Result<(), String> {
+        match self.project_rename(id, name) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("no such project".into()),
+            Err(x) => Err(e(x)),
+        }
+    }
+    fn delete_project(&self, id: ProjectId) -> Result<(), String> {
+        match self.project_delete(id) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("no such project".into()),
+            Err(x) => Err(e(x)),
+        }
+    }
+    fn move_project(&self, id: ProjectId, parent: Option<ProjectId>) -> Result<(), String> {
+        match self.project_set_parent(id, parent) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("no such project".into()),
+            Err(x) => Err(e(x)),
+        }
+    }
+    fn assign(&self, acts: &[ActivityId], project: ProjectId) -> Result<usize, String> {
+        let now = time_now();
+        let mut n = 0;
+        for a in acts {
+            if self.activity_file(*a, Some(project), now).map_err(e)? {
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+}
+
+/// The picker's candidates: unassigned top-level Local/Cloud activities that `keep` lets
+/// through, Cloud first, then Local, each in `acts` order.
+pub fn candidates(acts: &[ActivityRow], keep: impl Fn(&ActivityRow) -> bool) -> Vec<ActivityId> {
+    use neil_core::project::ActivityKind as K;
+    let pick = |k: K| {
+        acts.iter()
+            .filter(|a| a.kind == k && a.project_id.is_none() && a.parent_id.is_none())
+            .filter(|a| keep(a))
+            .map(|a| a.id)
+            .collect::<Vec<_>>()
+    };
+    let mut v = pick(K::Cloud);
+    v.extend(pick(K::Local));
+    v
 }
 
 pub fn time_now() -> i64 {
