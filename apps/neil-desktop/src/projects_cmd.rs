@@ -501,6 +501,67 @@ impl crate::plan::PlanExecutor for DbExecutor<'_> {
     }
 }
 
+/// Starts the sessions of a confirmed plan and files each one into its project.
+pub async fn spawn_planned(
+    w: &Wire,
+    sessions: Vec<PlannedSession>,
+) -> Result<Vec<neil_core::SessionId>> {
+    let mut ids = vec![];
+    for s in sessions {
+        let req = neil_orchestrator::SpawnRequest {
+            repo: s.repo.as_deref().map(str::parse).transpose()?,
+            env: None,
+            task: s.prompt,
+            title: None,
+            parent: None,
+            profile: s.account,
+            location: s.location.map(|l| match l {
+                neil_core::plan::Location::Local => neil_core::Location::Local,
+                neil_core::plan::Location::Cloud => neil_core::Location::Cloud,
+            }),
+            dir: None,
+            agent: None,
+            extra_root: None,
+            allowed_tools: Vec::new(),
+            model: None,
+        };
+        let id = w.orchestrator.spawn(req).await?;
+        w.db.activities_refresh(&[], now())?;
+        let kinds = [ActivityKind::Local, ActivityKind::Cloud];
+        for k in kinds {
+            if let Some(a) = w.db.activity_by_key(k, id.as_str())? {
+                w.db.activity_file(a.id, s.project, now())?;
+            }
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+/// Runs a CONFIRMED plan (the TUI's Create): the steps, then the planned sessions. Blocking;
+/// call it from a blocking thread of the app's runtime. One line per step, then per session.
+pub fn apply_plan(w: &Wire, plan: &neil_core::plan::Plan) -> Result<Vec<String>> {
+    use crate::plan::PlanExecutor;
+    let prompts = prompts_dir()
+        .map(|d| neil_core::snippets::load_dir(&d).0)
+        .unwrap_or_default();
+    let mut exec = DbExecutor::new(&w.db, prompts);
+    let mut lines = vec![];
+    for (i, step) in plan.steps.iter().enumerate() {
+        let l = exec
+            .exec(step)
+            .with_context(|| format!("step {} ({}) failed", i + 1, step.kind()))?;
+        lines.push(l);
+    }
+    let sessions = std::mem::take(&mut exec.sessions);
+    if !sessions.is_empty() {
+        let h = tokio::runtime::Handle::try_current().context("no runtime to start sessions")?;
+        let ids = h.block_on(spawn_planned(w, sessions))?;
+        lines.extend(ids.iter().map(|id| format!("session {id} started")));
+    }
+    Ok(lines)
+}
+
 /// How long the planning call may take.
 const PLAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
 
@@ -556,35 +617,9 @@ pub async fn run_plan(
     if !matches!(outcome, crate::plan::Outcome::Done { .. }) {
         return Ok(ExitCode::SUCCESS);
     }
-    let mut ids = vec![];
-    for s in std::mem::take(&mut exec.sessions) {
-        let req = neil_orchestrator::SpawnRequest {
-            repo: s.repo.as_deref().map(str::parse).transpose()?,
-            env: None,
-            task: s.prompt,
-            title: None,
-            parent: None,
-            profile: s.account,
-            location: s.location.map(|l| match l {
-                neil_core::plan::Location::Local => neil_core::Location::Local,
-                neil_core::plan::Location::Cloud => neil_core::Location::Cloud,
-            }),
-            dir: None,
-            agent: None,
-            extra_root: None,
-            allowed_tools: Vec::new(),
-            model: None,
-        };
-        let id = w.orchestrator.spawn(req).await?;
+    let ids = spawn_planned(w, std::mem::take(&mut exec.sessions)).await?;
+    for id in &ids {
         println!("session {id}");
-        w.db.activities_refresh(&[], now())?;
-        let kinds = [ActivityKind::Local, ActivityKind::Cloud];
-        for k in kinds {
-            if let Some(a) = w.db.activity_by_key(k, id.as_str())? {
-                w.db.activity_file(a.id, s.project, now())?;
-            }
-        }
-        ids.push(id);
     }
     if ids.is_empty() {
         return Ok(ExitCode::SUCCESS);

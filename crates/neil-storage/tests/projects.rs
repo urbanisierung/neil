@@ -213,15 +213,22 @@ fn derivation_from_stored_fleet() {
         !src.iter()
             .any(|s| matches!(s, Source::Session { id, .. } if id == "old"))
     );
-    let extra = [Source::WatchCmd {
-        id: "build".into(),
-        title: "build".into(),
-    }];
+    let extra = [
+        Source::WatchCmd {
+            id: "build".into(),
+            title: "build".into(),
+        },
+        Source::WatchPr {
+            repo: "acme/api".into(),
+            number: 9,
+            title: "watched".into(),
+        },
+    ];
     let st = d.activities_refresh(&extra, 10).unwrap();
-    assert_eq!(st.added, 7);
+    assert_eq!(st.added, 8);
     let all = d.activities(ActivityScope::All).unwrap();
     let kinds: std::collections::BTreeSet<_> = all.iter().map(|a| a.kind).collect();
-    assert_eq!(kinds.len(), 6, "{kinds:?}");
+    assert_eq!(kinds.len(), 7, "{kinds:?}");
     let t = all.iter().find(|a| a.key == "s1/1").unwrap();
     assert_eq!(t.account.as_deref(), Some("work"));
     assert_eq!(d.activities_refresh(&extra, 11).unwrap().added, 0);

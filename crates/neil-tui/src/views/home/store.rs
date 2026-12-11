@@ -18,6 +18,10 @@ pub struct AccountLine {
     pub label: String,
     /// `None`: not asked yet (the view asks with [`Store::auth_status`]).
     pub login: Option<String>,
+    /// The account's Claude config folder (a path; never read for a credential).
+    pub dir: Option<String>,
+    /// Repositories this account is the default for (`repos` of its profile).
+    pub repos: Vec<String>,
 }
 
 /// One saved prompt (`~/.config/neil/prompts/<name>.md`).
@@ -91,6 +95,10 @@ pub trait Store: Send + Sync {
     }
     fn prompts(&self) -> Vec<PromptLine> {
         Vec::new()
+    }
+    /// Deletes the saved prompt `name`.
+    fn prompt_remove(&self, _name: &str) -> Result<(), String> {
+        Err("prompts are not available here".into())
     }
 }
 

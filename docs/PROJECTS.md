@@ -128,4 +128,16 @@ A command watcher (`neil_subscribe::watch_cmd`) has these rules:
 - It keeps at most 64 KiB of output.
 - It fires only on a rising edge. The first run only sets the baseline.
 
-`neil plan` can add watchers. Nothing runs them on a schedule yet.
+A `neil plan` step (`watch_command`) or the project view adds a watcher. It is an activity of
+kind command watcher; its spec is the newest `watch.spec` event
+(`{"argv":[..],"every_secs":N}`, optional `when` and `cwd`).
+
+The desktop runs them (`neil_subscribe::sched`, started with the subscriptions):
+
+- It reads the specs every 5 s and runs each due watcher at once, then `every` after the
+  last run ended, so a slow command never overlaps itself.
+- At most 4 run at the same time. The work is off the UI thread.
+- A spec below 15 s or with a bad argv is skipped, never run.
+- A removed watcher stops. A changed spec starts again (new baseline).
+- A rising edge stores a `watch.fired` event on the activity (secrets redacted) and
+  refreshes the views.

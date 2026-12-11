@@ -429,6 +429,11 @@ impl App {
                 self.fit = fit_cols(c);
                 views::stage::drive::set_size(&mut self.host.st, c, r);
                 self.host.resize(c, r);
+                // The Left column's Projects section: read the snapshot once, off the loop.
+                if self.home.store.is_some() && !self.home.loaded && !self.home.projects.asked {
+                    self.home.projects.asked = true;
+                    views::home::update(self, views::home::Msg::Reload, fx);
+                }
                 if !self.sized {
                     self.sized = true;
                     fx.focus = Some(views::stage::ID.into());

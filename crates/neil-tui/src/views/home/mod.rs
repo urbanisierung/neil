@@ -13,6 +13,7 @@
 //! - `accounts`, `prompts` (V2): the two list views; add-account opens a `TermPane`.
 
 pub mod accounts;
+pub mod paste;
 pub mod plan;
 pub mod project;
 pub mod projects;
@@ -78,6 +79,23 @@ pub struct State {
     pub plan: plan::State,
     pub accounts: accounts::State,
     pub prompts: prompts::State,
+    /// Prompt picker and its variables (`Ctrl+P`, 6.7).
+    pub paste: paste::State,
+    /// Runs jobs in place of `Jobs` (tests): gets the store and the job.
+    pub runner: Option<Runner>,
+}
+
+/// A job the store runs (see [`job`]).
+pub type JobFn = Box<dyn FnOnce(&dyn store::Store) -> Msg + Send>;
+
+/// A test seam: where [`job`] sends its work when set.
+#[derive(Clone)]
+pub struct Runner(pub Arc<dyn Fn(Shared, JobFn)>);
+
+impl std::fmt::Debug for Runner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Runner")
+    }
 }
 
 impl std::fmt::Debug for dyn store::Store {
@@ -93,6 +111,10 @@ pub fn open(app: &App) -> Option<Page> {
 /// Runs `f` on a blocking thread with the store; the answer is a `Home` message.
 /// With no store or no jobs (tests that do not wire them) the answer is an error line.
 pub fn job(app: &App, f: impl FnOnce(&dyn store::Store) -> Msg + Send + 'static) {
+    if let (Some(r), Some(s)) = (&app.home.runner, app.home.store.clone()) {
+        r.0(s, Box::new(f));
+        return;
+    }
     let (Some(j), Some(s)) = (app.jobs.as_ref(), app.home.store.clone()) else {
         return;
     };
@@ -106,6 +128,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             fx.focus = Some(ID.into());
             update(app, Msg::Reload, fx);
             match p {
+                Page::Project(_) => project::update(app, project::Msg::Opened, fx),
                 Page::Plan => plan::update(app, plan::Msg::Opened, fx),
                 Page::Accounts => accounts::update(app, accounts::Msg::Opened, fx),
                 Page::Prompts => prompts::update(app, prompts::Msg::Opened, fx),
