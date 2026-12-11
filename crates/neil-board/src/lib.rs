@@ -3,6 +3,7 @@ pub mod board;
 pub mod gate;
 pub mod group;
 pub mod overlay;
+pub mod title_key;
 
 pub use board::{
     Board, BoardFilter, BoardInput, GroupNode, GroupStats, PrView, SessionView, SubagentView,
