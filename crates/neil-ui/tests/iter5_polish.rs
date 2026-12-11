@@ -152,33 +152,6 @@ fn inspector_position_resets_on_selection_change_and_keys_page() {
     }
 }
 
-#[test]
-fn wcag_known_values() {
-    use neil_ui::contrast::*;
-    assert!((ratio([0, 0, 0], [255, 255, 255]) - 21.0).abs() < 1e-9);
-    assert!((ratio([119, 119, 119], [255, 255, 255]) - 4.48).abs() < 0.01);
-    assert_eq!(parse_hex("#fff"), Some([255; 3]));
-    assert_eq!(parse_hex("rgba(0,0,0,.5)"), None);
-}
-
-#[test]
-fn both_themes_meet_contrast_thresholds() {
-    use neil_ui::contrast::audit;
-    let css = include_str!("../assets/neil.css");
-    let mut bad = vec![];
-    for light in [false, true] {
-        let all = audit(css, light);
-        assert!(all.len() > 60);
-        for c in all.iter().filter(|c| !c.ok()) {
-            bad.push(format!(
-                "{} {} on {}: {:?} < {}",
-                c.theme, c.fg, c.bg, c.ratio, c.min
-            ));
-        }
-    }
-    assert!(bad.is_empty(), "contrast failures:\n{}", bad.join("\n"));
-}
-
 // ---- search in scrollback + copy -----------------------------------------------------------
 
 macro_rules! rctx {

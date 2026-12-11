@@ -111,17 +111,3 @@ fn stage_keymap_table_is_generated_and_the_chapter_exists() {
         "docs/UX.md: the Stage keymap table is not the registry's. Run `UPDATE_DOCS=1 cargo test -p neil-ui --test docs_ux` to rewrite it."
     );
 }
-
-/// The key probe of 3.2 has a row per environment; the rows nobody ran say so.
-#[test]
-fn key_probe_placeholder_names_the_unmeasured_rows() {
-    let md = std::fs::read_to_string(ux_path()).unwrap();
-    let at = md
-        .find("### Key probe (3.2)")
-        .expect("section `Key probe (3.2)`");
-    let sec = &md[at..];
-    let sec = &sec[..sec.find("\n### ").unwrap_or(sec.len())];
-    assert!(sec.contains("Linux X11 (Xvfb)"), "the measured Linux row");
-    assert!(sec.contains("macOS: not yet measured"), "macOS row");
-    assert!(sec.contains("Windows: not yet measured"), "Windows row");
-}

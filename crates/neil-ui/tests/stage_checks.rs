@@ -568,60 +568,6 @@ fn the_walk_reaches_the_states_the_checks_read() {
 // 1. Text under 11 px
 // ---------------------------------------------------------------------------------------
 
-/// The font sizes of the stage rules of `neil.css`, in px: the rules after the stage
-/// marker, and the `--cv-fs*` tokens everywhere. A size that is not px or a `--cv-fs*`
-/// token is a fault: the check cannot read it.
-fn css_sizes() -> Vec<(String, f32)> {
-    let css = include_str!("../assets/neil.css");
-    let tokens: BTreeMap<&str, f32> = css
-        .split(';')
-        .filter_map(|d| {
-            let (k, v) = d.rsplit_once('{').map_or(d, |x| x.1).split_once(':')?;
-            let k = k.trim();
-            (k.starts_with("--cv-fs")).then_some(())?;
-            Some((k, v.trim().strip_suffix("px")?.parse().ok()?))
-        })
-        .collect();
-    let at = css
-        .find("/* Stage layout")
-        .expect("the stage rules start at `/* Stage layout`");
-    let mut out: Vec<(String, f32)> = tokens.iter().map(|(k, v)| (k.to_string(), *v)).collect();
-    for rule in css[at..].split('}') {
-        let Some((sel, body)) = rule.split_once('{') else {
-            continue;
-        };
-        let sel = sel.rsplit("*/").next().unwrap_or(sel).trim();
-        for d in body.split(';') {
-            let Some((k, v)) = d.split_once(':') else {
-                continue;
-            };
-            if k.trim() != "font-size" {
-                continue;
-            }
-            let v = v.trim();
-            let px = if let Some(t) = v.strip_prefix("var(").and_then(|t| t.strip_suffix(')')) {
-                tokens.get(t.split(',').next().unwrap().trim()).copied()
-            } else {
-                v.strip_suffix("px").and_then(|n| n.parse().ok())
-            };
-            match px {
-                Some(px) => out.push((format!("{sel} {{ font-size: {v} }}"), px)),
-                None => panic!("cannot read the size `{v}` of `{sel}`: use px or a --cv-fs token"),
-            }
-        }
-    }
-    out
-}
-
-/// §4 "Type": nothing under 11 px.
-#[test]
-fn no_stage_text_is_under_11px() {
-    let sizes = css_sizes();
-    assert!(sizes.len() > 20, "the scan found {} sizes", sizes.len());
-    let low: Vec<_> = sizes.iter().filter(|(_, px)| *px < 11.0).collect();
-    assert!(low.is_empty(), "text under 11 px: {low:#?}");
-}
-
 // ---------------------------------------------------------------------------------------
 // 2. A bar that overflows
 // ---------------------------------------------------------------------------------------

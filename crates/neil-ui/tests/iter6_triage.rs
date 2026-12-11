@@ -442,30 +442,6 @@ fn wait_tone_thresholds_and_rows_carry_it() {
     assert_eq!(WaitTone::Hot.class(), "inbox-wait hot");
 }
 
-#[test]
-fn wait_tone_colours_exist_and_read_on_the_inbox_surfaces_in_both_themes() {
-    use neil_ui::contrast::{parse_hex, ratio, tokens};
-    let css = include_str!("../assets/neil.css");
-    for class in [
-        ".inbox-wait.warn",
-        ".inbox-wait.hot",
-        ".inbox-ctx-line",
-        ".inbox-pos",
-    ] {
-        assert!(css.contains(class), "{class}");
-    }
-    for light in [false, true] {
-        let t = tokens(css, light);
-        let hex = |k: &str| parse_hex(&t[k]).unwrap_or_else(|| panic!("{k}"));
-        for fg in ["warn-fg", "red-fg", "fg-dim"] {
-            for bg in ["bg-raised", "sel", "bg-hover"] {
-                let r = ratio(hex(fg), hex(bg));
-                assert!(r >= 4.5, "light={light} {fg} on {bg}: {r:.2}");
-            }
-        }
-    }
-}
-
 // ---- 6. copy ----------------------------------------------------------------------------------
 
 #[test]

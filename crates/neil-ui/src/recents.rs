@@ -115,12 +115,6 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     create_private(path)?.write_all(bytes)
 }
 
-/// `fs::copy` that does not keep the source's mode: the copy is owner-only.
-pub(crate) fn copy_private(src: &Path, dst: &Path) -> std::io::Result<u64> {
-    let mut from = std::fs::File::open(src)?;
-    std::io::copy(&mut from, &mut create_private(dst)?)
-}
-
 #[cfg(all(test, unix))]
 mod private_tests {
     use super::*;
@@ -141,14 +135,10 @@ mod private_tests {
     }
 
     #[test]
-    fn copy_private_drops_group_and_world_bits_and_tightens_existing() {
+    fn write_private_tightens_existing_and_private_dirs_tightens_dirs() {
         let t = tempfile::tempdir().unwrap();
-        let src = t.path().join("src.txt");
-        std::fs::write(&src, b"hello").unwrap();
-        std::fs::set_permissions(&src, std::fs::Permissions::from_mode(0o644)).unwrap();
         let dst = t.path().join("dst.txt");
-        assert_eq!(copy_private(&src, &dst).unwrap(), 5);
-        assert_eq!(std::fs::read(&dst).unwrap(), b"hello");
+        write_private(&dst, b"hello").unwrap();
         assert_eq!(mode(&dst), 0o600);
         std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o666)).unwrap();
         write_private(&dst, b"x").unwrap();

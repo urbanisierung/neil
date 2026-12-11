@@ -197,21 +197,3 @@ pub trait VtEngine: Send {
         (0..self.size().rows).map(|r| self.row_text(r)).collect()
     }
 }
-
-#[derive(Debug, thiserror::Error)]
-pub enum VtError {
-    #[error("not supported: {0}")]
-    NotSupported(&'static str),
-}
-
-/// v0.4 GPU painter seam.
-pub trait VtPainter {
-    fn paint(&self, vt: &dyn VtEngine) -> Result<(), VtError>;
-}
-
-pub struct VelloPainter;
-impl VtPainter for VelloPainter {
-    fn paint(&self, _vt: &dyn VtEngine) -> Result<(), VtError> {
-        Err(VtError::NotSupported("vello painter: v0.4"))
-    }
-}

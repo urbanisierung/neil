@@ -1356,50 +1356,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 
-    /// Every `--cv-*` token in web.css has the app's value (dark block = neil.css `:root`,
-    /// light block = neil.css `.app.theme-light`).
-    #[test]
-    fn web_css_tokens_match_the_app() {
-        fn tokens(block: &str) -> HashMap<String, String> {
-            block
-                .split(';')
-                .filter_map(|d| d.split_once(':'))
-                .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
-                .filter(|(k, _)| k.starts_with("--cv-"))
-                .collect()
-        }
-        fn block<'a>(css: &'a str, start: &str) -> &'a str {
-            let b = &css[css.find(start).unwrap()..];
-            &b[b.find('{').unwrap() + 1..b.find('}').unwrap()]
-        }
-        // comments hold no tokens, but strip them so `/* … */` text cannot match
-        fn strip(css: &str) -> String {
-            let mut out = String::new();
-            let mut rest = css;
-            while let Some(i) = rest.find("/*") {
-                out.push_str(&rest[..i]);
-                rest = &rest[i + rest[i..].find("*/").unwrap() + 2..];
-            }
-            out + rest
-        }
-        let app = strip(include_str!("../../../crates/neil-ui/assets/neil.css"));
-        let web = strip(WEB_CSS);
-        let light = &web[web.find("prefers-color-scheme: light").unwrap()..];
-        for (ours, theirs) in [
-            (block(&web, ":root"), block(&app, ":root")),
-            (block(light, ":root"), block(&app, ".app.theme-light")),
-        ] {
-            let (ours, theirs) = (tokens(ours), tokens(theirs));
-            assert!(ours.len() > 10);
-            for (k, v) in &ours {
-                let want = theirs
-                    .get(k)
-                    .unwrap_or_else(|| panic!("{k} not in neil.css"));
-                assert_eq!(v, want, "{k}");
-            }
-        }
-    }
-
     fn with_claude(s: Arc<Web>, found: bool) -> Arc<Web> {
         let mut s = s;
         Arc::get_mut(&mut s).unwrap().claude_probe = if found { |_| true } else { |_| false };

@@ -1542,8 +1542,8 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let data = t.path().join("data");
         std::fs::create_dir(&data).unwrap();
-        let toml = include_str!("../../../examples/neil.toml")
-            .replace("~/.local/share/neil", data.to_str().unwrap());
+        // Not the example config: its `[[repos]]` and sources are a scope of their own.
+        let toml = format!("[global]\ndata_dir = {:?}\n", data.to_str().unwrap());
         let scoped =
             format!("{toml}\n[profiles.work]\ncloud_scope = [\"acme/*\", \"!acme/secret\"]\n");
         let w = super::build_wire_cfg(neil_core::config::load_str(&scoped).unwrap(), None).unwrap();

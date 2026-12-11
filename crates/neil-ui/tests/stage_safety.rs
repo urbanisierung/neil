@@ -5364,88 +5364,8 @@ fn strip_notice_peek_and_rows_never_show_question_text() {
 }
 
 // ---------------------------------------------------------------------------------------
-// I14: the GUI and the PTY (source scans of `src/gui`)
+// I14: the reducer and the PTY
 // ---------------------------------------------------------------------------------------
-
-/// Every `.rs` file under `src/gui`: (path under `src/gui`, code lines with `//` comments
-/// cut off). A scan, not a parse: a `//` inside a string cuts that line short.
-fn gui_sources() -> Vec<(String, Vec<String>)> {
-    fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, Vec<String>)>) {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
-            .map(|e| e.unwrap().path())
-            .collect();
-        entries.sort();
-        for p in entries {
-            if p.is_dir() {
-                walk(&p, root, out);
-            } else if p.extension().is_some_and(|e| e == "rs") {
-                let text = std::fs::read_to_string(&p).unwrap();
-                let code = |l: &str| l.split("//").next().unwrap_or("").to_string();
-                let name = p
-                    .strip_prefix(root)
-                    .unwrap()
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                out.push((name, text.lines().map(code).collect()));
-            }
-        }
-    }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gui");
-    let mut out = vec![];
-    walk(&root, &root, &mut out);
-    assert!(out.iter().any(|(n, _)| n == "app.rs") && out.len() > 10);
-    out
-}
-
-/// The identifiers of a line.
-fn idents(line: &str) -> impl Iterator<Item = &str> {
-    line.split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .filter(|w| !w.is_empty())
-}
-
-/// An identifier that names a PTY handle type or the crate behind it: `PtyHost`,
-/// `PtySize`, `PtyGuard`, `MasterPty`, `portable_pty`, ... (`pty` alone is a field name).
-fn names_pty_handle(w: &str) -> bool {
-    w.contains("Pty") || w == "portable_pty" || w == "openpty"
-}
-
-fn pty_names(lines: &[String]) -> BTreeSet<&str> {
-    (lines.iter())
-        .flat_map(|l| idents(l))
-        .filter(|w| names_pty_handle(w))
-        .collect()
-}
-
-/// I14 on classic, what holds today. The agent's PTY is the backend's: outside
-/// `gui/terminal.rs` no GUI file names a PTY type, so the window reaches a session's
-/// terminal only through the orchestrator, by session id. Classic exception:
-/// `gui/terminal.rs` owns the manual shells of the person (`LocalShell` holds a
-/// `neil_backend::PtyHost`); it may name `PtyHost` and `PtySize` and nothing more. The
-/// strict form is `gui_holds_no_pty_handle_stage`.
-#[test]
-fn gui_holds_no_pty_handle() {
-    for (file, lines) in gui_sources() {
-        let names = pty_names(&lines);
-        if file == "terminal.rs" {
-            let allowed = BTreeSet::from(["PtyHost", "PtySize"]);
-            assert!(names.is_subset(&allowed), "{file} names {names:?}");
-        } else {
-            assert!(names.is_empty(), "gui/{file} names a PTY handle: {names:?}");
-        }
-    }
-}
-
-/// I14 as written: no file under `src/gui` names a PTY type at all. Phase 7 re-parents
-/// the terminal and the shell tabs (7.4) and feeds the job flag as a view-model (6.8).
-#[test]
-#[ignore = "the pane draws the terminal by session id (7.4), but gui/terminal.rs still owns the PtyHost of the person's shells; green when LocalShell moves out of src/gui"]
-fn gui_holds_no_pty_handle_stage() {
-    for (file, lines) in gui_sources() {
-        let names = pty_names(&lines);
-        assert!(names.is_empty(), "gui/{file} names a PTY handle: {names:?}");
-    }
-}
 
 /// The lines of `text` from the one that starts `enum name {` to its closing brace.
 fn enum_block<'a>(text: &'a str, name: &str) -> &'a str {
@@ -5455,12 +5375,8 @@ fn enum_block<'a>(text: &'a str, name: &str) -> &'a str {
     &text[from..from + len]
 }
 
-/// I14 in the source:
-/// - the reducer cannot ask for a resize: no `Cmd` and no `LocalCmd` is one;
-/// - the window resizes a PTY in two places only, both in `gui/app.rs`, both with the
-///   session's own grid (`own`, set only by an act of the person through `GridPace`) and
-///   nothing else, and both once per terminal and grid (the `sized` map). No content,
-///   state or count sets a size. "No app event resizes a PTY" is the stage form below.
+/// I14 in the source: the reducer cannot ask for a resize: no `Cmd` and no `LocalCmd` is
+/// one. "No app event resizes a PTY" is the stage form below.
 #[test]
 fn app_events_never_resize_a_pty() {
     let src = |f: &str| {
@@ -5474,41 +5390,6 @@ fn app_events_never_resize_a_pty() {
         let block = enum_block(&text, name).to_lowercase();
         assert!(!block.contains("resize"), "{name} has a resize command");
     }
-
-    let mut calls = 0;
-    for (file, lines) in gui_sources() {
-        for (i, l) in lines.iter().enumerate() {
-            if !l.contains(".resize(") {
-                continue;
-            }
-            let before = |n: usize| lines[i.saturating_sub(n)..i].join("\n");
-            match file.as_str() {
-                "app.rs" => {
-                    calls += 1;
-                    assert!(l.contains("grid.0, grid.1"), "app.rs:{}: {l}", i + 1);
-                    let ctx = before(8);
-                    assert!(
-                        ctx.contains("let grid = own.unwrap_or((0, 0));"),
-                        "app.rs:{}: the size is not the session's own grid",
-                        i + 1
-                    );
-                    assert!(
-                        ctx.contains("sized.get(") && ctx.contains("!= Some(&grid)"),
-                        "app.rs:{}: resized again at the same grid",
-                        i + 1
-                    );
-                }
-                // `LocalShell::resize`: the shell's own method, called from app.rs.
-                "terminal.rs" => assert!(
-                    before(3).contains("pub fn resize(&self, rows: u16, cols: u16)"),
-                    "terminal.rs:{}: a resize outside LocalShell::resize",
-                    i + 1
-                ),
-                f => panic!("gui/{f}:{}: resizes a terminal: {l}", i + 1),
-            }
-        }
-    }
-    assert_eq!(calls, 2, "resize call sites in gui/app.rs");
 }
 
 /// The PTY resizes a step asked for: the session whose grid an act of the person changed

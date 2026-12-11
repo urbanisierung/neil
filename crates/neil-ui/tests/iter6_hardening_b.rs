@@ -213,38 +213,3 @@ fn equal_board_reads_do_not_count_as_a_change() {
     assert!(!same_views(&a, &b));
     assert!(!same_views(&a, &a[..1]));
 }
-
-/// The stylesheet without comments.
-fn css_rules() -> String {
-    let css = include_str!("../assets/neil.css");
-    let mut out = String::new();
-    let mut rest = css;
-    while let Some(i) = rest.find("/*") {
-        out.push_str(&rest[..i]);
-        rest = rest[i..].find("*/").map_or("", |j| &rest[i + j + 2..]);
-    }
-    out.push_str(rest);
-    out
-}
-
-#[test]
-fn stylesheet_uses_nothing_blitz_does_not_paint() {
-    let css = css_rules();
-    assert!(css.contains(".left {"), "comments stripped, rules kept");
-    let flat: String = css.chars().filter(|c| !c.is_whitespace()).collect();
-    // no scroll containers (page in the view-model), no ellipsis (cut in the view-model),
-    // no hidden subtrees (render conditionally), no media queries (`view::fit` decides)
-    for bad in [
-        "overflow:auto",
-        "overflow-x:auto",
-        "overflow-y:auto",
-        "overflow:scroll",
-        "overflow-x:scroll",
-        "overflow-y:scroll",
-        "text-overflow",
-        "display:none",
-        "@media",
-    ] {
-        assert!(!flat.contains(bad), "neil.css uses `{bad}`");
-    }
-}

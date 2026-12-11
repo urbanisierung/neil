@@ -11,7 +11,6 @@ pub mod chart_src;
 pub mod clip;
 pub mod cloud_guide;
 pub mod configure;
-pub mod contrast;
 pub mod decision;
 pub mod duration;
 pub mod feedback;
@@ -55,6 +54,7 @@ pub mod updates;
 pub mod view;
 pub mod views;
 pub mod wizard;
+pub mod zoom;
 
 pub use actions::{
     CloneThen, Cmd, ReduceCtx, anu_previewed, backspace, pr_task_ready, reduce, set_board,

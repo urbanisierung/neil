@@ -106,7 +106,11 @@ impl ScopeFilter {
 
     /// A provider of the filter that narrows nothing (tests, one-shot tools).
     pub fn noop_fn() -> ScopeFn {
-        let f = std::sync::Arc::new(ScopeFilter::default());
+        // `any_open`: a default filter would hide every repository from `repo_visible`.
+        let f = std::sync::Arc::new(ScopeFilter {
+            any_open: true,
+            ..Default::default()
+        });
         std::sync::Arc::new(move || f.clone())
     }
 

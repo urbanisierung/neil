@@ -2882,10 +2882,7 @@ pub async fn run() -> Result<ExitCode> {
         // Fixed facts and no browser: the demo's shots are the same everywhere.
         feedback: Some(neil_ui::handle::FeedbackHooks {
             env: Arc::new(|| {
-                neil_runner::feedback::EnvFacts::new(
-                    &["web", "os-notify", "tui"],
-                    Some("2.1.4"),
-                )
+                neil_runner::feedback::EnvFacts::new(&["web", "os-notify", "tui"], Some("2.1.4"))
             }),
             open: Arc::new(|u: &str| {
                 if u.starts_with("https://github.com/") {
@@ -4221,7 +4218,7 @@ mod tests {
 
     /// Every watched seed is a cloud row found by a cloud source, with its events oldest
     /// first, and the head of its last push is the newest commit of its branch.
-        #[test]
+    #[test]
     fn watched_seeds_are_whole() {
         let now = 1_800_000_000;
         for s in WATCHED_SEEDS {
@@ -4312,7 +4309,7 @@ mod tests {
     }
 
     /// Every hub view has something to show on the seeded demo database.
-        #[test]
+    #[test]
     fn seeded_demo_fills_every_hub_view() {
         let db = neil_storage::Db::open_in_memory().unwrap();
         let now = 1_800_000_000;

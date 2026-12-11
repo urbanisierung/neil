@@ -15,10 +15,7 @@ pub mod search;
 pub mod shellmarks;
 mod vt100_engine;
 
-pub use engine::{
-    Cell, CellRef, Color, CursorPlace, InputModes, MouseMode, Size, VelloPainter, VtEngine,
-    VtError, VtPainter,
-};
+pub use engine::{Cell, CellRef, Color, CursorPlace, InputModes, MouseMode, Size, VtEngine};
 #[cfg(feature = "ghostty")]
 pub use ghostty_engine::GhosttyEngine;
 pub use html::{HtmlOpts, render_html, render_html_trimmed, used_rows};

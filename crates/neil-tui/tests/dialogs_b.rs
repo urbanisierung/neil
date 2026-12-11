@@ -256,7 +256,6 @@ fn facts() -> EnvFacts {
         os: "linux".into(),
         arch: "x86_64".into(),
         claude_version: Some("2.1.4".into()),
-        gui: false,
     }
 }
 

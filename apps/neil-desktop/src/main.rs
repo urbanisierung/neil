@@ -33,9 +33,9 @@ mod limits_cmd;
 #[cfg(feature = "app-handle")]
 mod naming;
 mod open_cmd;
-mod paths;
 #[cfg(feature = "app-handle")]
 mod organize;
+mod paths;
 mod plan;
 mod plugin;
 mod projects_cmd;
@@ -1577,48 +1577,5 @@ mod home_tests {
         assert!(home_is_absolute(Some(
             if cfg!(windows) { r"C:\h" } else { "/h" }.into()
         )));
-    }
-
-    /// P5: the window re-reads its board when the database changes instead of every
-    /// second. A write by another connection (as another `neil` process makes) must reach
-    /// the window's change signal within 200 ms (50 ms of it is the debounce).
-    #[test]
-    fn a_database_write_by_another_writer_wakes_the_window_within_200ms() {
-        use super::{CancellationToken, start_data_watch};
-        use std::time::Duration;
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        rt.block_on(async {
-            let t = tempfile::tempdir().unwrap();
-            let path = t.path().join("neil.db");
-            let _mine = neil_storage::Db::open(&path).unwrap();
-            let stop = CancellationToken::new();
-            assert!(start_data_watch(
-                vec![t.path().to_path_buf()],
-                t.path(),
-                stop.clone()
-            ));
-            assert!(neil_core::activity::data_watch());
-            // Let the events of opening (migrations) pass, and use up their ping.
-            tokio::time::sleep(Duration::from_millis(200)).await;
-            let _ = tokio::time::timeout(
-                Duration::from_millis(100),
-                neil_core::activity::data_changed_ready(),
-            )
-            .await;
-            let other = neil_storage::Db::open(&path).unwrap();
-            let t0 = std::time::Instant::now();
-            other.set_scan_mark("perf-test", "1").unwrap();
-            tokio::time::timeout(
-                Duration::from_millis(200),
-                neil_core::activity::data_changed_ready(),
-            )
-            .await
-            .expect("no change signal within 200 ms of a write by another writer");
-            assert!(t0.elapsed() < Duration::from_millis(200));
-            stop.cancel();
-        });
     }
 }

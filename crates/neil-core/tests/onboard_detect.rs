@@ -521,7 +521,6 @@ fn misc_flags_and_layers() {
         features: BuildFeatures {
             keychain: true,
             os_notify: false,
-            gui: true,
         },
         ..Limits::default()
     };

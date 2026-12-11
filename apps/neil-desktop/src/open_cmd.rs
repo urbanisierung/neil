@@ -29,11 +29,7 @@ fn running(dir: &Path) -> bool {
     std::fs::create_dir_all(dir).is_ok() && neil_storage::AppLock::acquire(dir).is_err()
 }
 
-pub fn run(
-    link: &str,
-    dir: &Path,
-    instance: Option<&str>,
-) -> Result<ExitCode> {
+pub fn run(link: &str, dir: &Path, instance: Option<&str>) -> Result<ExitCode> {
     let l = Link::parse(link).map_err(|e| anyhow!("{e}"))?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
