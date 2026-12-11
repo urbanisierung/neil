@@ -273,6 +273,11 @@ pub fn act(app: &mut App, k: TermKey, a: Act, fx: &mut crate::rt::Fx) -> bool {
         Act::NewShell => SMsg::NewShell,
         _ => return false,
     };
+    if crate::views::lanes::is_term_id(&k.session) {
+        // A terminal activity is one shell: another is another activity.
+        app.term.note = Some("One shell per terminal: add another with a".into());
+        return true;
+    }
     let _ = k;
     update(app, m, fx);
     true
@@ -285,8 +290,9 @@ fn tab_label(t: Tab) -> String {
     }
 }
 
-/// What the strip says about the shown terminal: one state at a time.
-fn strip(app: &App, k: &TermKey) -> (String, &'static str) {
+/// What the strip says about the shown terminal: one state at a time. `idle`: how to type
+/// into it, shown outside terminal focus.
+pub fn strip(app: &App, k: &TermKey, idle: &str) -> (String, &'static str) {
     let t = &app.term;
     let v = t.views.get(k);
     if t.prefix.armed {
@@ -306,10 +312,7 @@ fn strip(app: &App, k: &TermKey) -> (String, &'static str) {
         return (n.clone(), "text-muted");
     }
     let Some(v) = v else {
-        return (
-            "Alt+T or a click types into the terminal".into(),
-            "text-muted",
-        );
+        return (idle.into(), "text-muted");
     };
     if v.frame.ended && v.frame.grid.rows.is_empty() {
         return ("Not running here".into(), "text-muted");
@@ -335,10 +338,16 @@ fn strip(app: &App, k: &TermKey) -> (String, &'static str) {
             "text-muted",
         )
     } else {
-        (
-            "Alt+T or a click types into the terminal · wheel: history".into(),
-            "text-muted",
-        )
+        (format!("{idle} · wheel: history"), "text-muted")
+    }
+}
+
+/// How to type into a pane outside terminal focus: the lanes' Details takes `Enter`.
+pub fn idle_hint(app: &App) -> &'static str {
+    if crate::views::lanes::on(app) {
+        "Enter or a click types into the terminal"
+    } else {
+        "Alt+T or a click types into the terminal"
     }
 }
 
@@ -369,7 +378,7 @@ pub fn pane(app: &App, s: &SessionId, border: bool) -> Node<RootMsg> {
     }
     let plus: Text = text(" + shell (Ctrl+g s)").class("text-muted grow truncate");
     tab_nodes.push(Node::from(plus));
-    let (s, class) = strip(app, &k);
+    let (s, class) = strip(app, &k, idle_hint(app));
     let strip: Text = text(s).class(class);
     let body = match term::view(app, &k) {
         Some(n) => n,

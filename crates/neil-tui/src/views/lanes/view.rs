@@ -193,6 +193,11 @@ fn details(app: &App) -> Vec<Node<Root>> {
             ]
         }
         ASel::Act(a) => {
+            if let Some(k) =
+                (app.lanes.term.as_ref()).filter(|k| super::term_of(app, a).as_ref() == Some(*k))
+            {
+                return vec![term_pane(app, k)];
+            }
             if let Some(id) = (app.lanes.opened.as_ref())
                 .filter(|o| super::session_of(app, a).as_ref() == Some(*o))
             {
@@ -224,9 +229,30 @@ fn details(app: &App) -> Vec<Node<Root>> {
     }
 }
 
+/// A terminal activity's shell: the strip, then the terminal (or why there is none yet).
+fn term_pane(app: &App, k: &crate::term::TermKey) -> Node<Root> {
+    let (s, class) =
+        crate::views::stage::session::strip(app, k, crate::views::stage::session::idle_hint(app));
+    let body = match crate::term::view(app, k) {
+        Some(n) => n,
+        None if app.lanes.starting.contains(k) => muted("Starting the shell…"),
+        None => muted("No shell running — press Enter to start one"),
+    };
+    col(
+        "grow",
+        [text(s).class(&format!("{class} h-1 truncate")).into(), body],
+    )
+}
+
 /// The footer: the keys of the focused lane (or of the open edit).
 pub fn footer(app: &App) -> Node<Root> {
     let l = &app.lanes;
+    if app.term.focus.is_some() {
+        // The terminal has every key but the prefix's.
+        return text(hints::line(&[hints::TERMINAL]))
+            .class("text-muted truncate h-1")
+            .into();
+    }
     let keys: Vec<&[(&str, &str)]> = match (&l.mode, l.focus) {
         (Mode::Name { .. }, _) => vec![hints::NAME],
         (Mode::Delete(_), _) => vec![hints::DELETE],

@@ -168,6 +168,12 @@ pub enum Msg {
     Add,
     Picker(picker::Msg),
     Scroll(Lane, i32),
+    /// Give the Details lane's terminal the keyboard (a terminal activity's shell starts,
+    /// or starts again once ended).
+    EnterTerm,
+    /// A terminal activity's shell started (made off the loop).
+    TermUp(TermKey, term::HostRef),
+    TermFailed(TermKey, String),
 }
 
 #[derive(Debug, Default)]
@@ -190,6 +196,52 @@ pub struct State {
     pub pending: Vec<Op>,
     /// The session whose pane the Details lane opened (closed again when it changes).
     pub opened: Option<SessionId>,
+    /// The terminal (a terminal activity's shell) the Details lane shows.
+    pub term: Option<TermKey>,
+    /// Terminal activities whose shell is starting off the loop.
+    pub starting: Vec<TermKey>,
+}
+
+/// The session-id prefix of a terminal activity's own shell (`term:<activity id>`).
+const TERM_ID: &str = "term:";
+
+/// Whether `s` names a terminal activity's shell, not a session.
+pub fn is_term_id(s: &SessionId) -> bool {
+    s.as_str().starts_with(TERM_ID)
+}
+
+/// The terminal of a terminal activity: the session shell it was discovered from when that
+/// runs here, else a shell of its own (started when Details shows it).
+pub fn term_of(app: &App, a: ActivityId) -> Option<TermKey> {
+    let x = app.home.snap.acts.iter().find(|x| x.id == a)?;
+    if x.kind != ActivityKind::Terminal {
+        return None;
+    }
+    if let Some((s, n)) = x.key.split_once('/')
+        && let (Ok(session), Ok(n)) = (s.parse::<SessionId>(), n.parse::<u8>())
+    {
+        let k = TermKey {
+            session,
+            tab: term::Tab::Shell(n),
+        };
+        if app.term.views.contains_key(&k) {
+            return Some(k);
+        }
+    }
+    Some(TermKey {
+        session: format!("{TERM_ID}{a}").parse().ok()?,
+        tab: term::Tab::Shell(0),
+    })
+}
+
+/// The terminal the Details lane shows: a terminal activity's shell or the opened
+/// session's selected tab.
+pub fn shown_term(app: &App) -> Option<TermKey> {
+    if let Some(k) = &app.lanes.term {
+        return Some(k.clone());
+    }
+    let id = app.lanes.opened.as_ref()?;
+    Some(crate::views::stage::session::shown_of(app, id))
 }
 
 /// Turns the lanes on as the main screen and reads the snapshot (`app::launch`).
@@ -258,8 +310,73 @@ fn root(m: Msg) -> Root {
 }
 
 fn focus(app: &mut App, l: Lane, fx: &mut Fx) {
+    // Another lane takes the keyboard back from the Details terminal.
+    if l != Lane::Details && app.term.focus.is_some() {
+        term::update(app, term::Msg::Leave, fx);
+    }
     app.lanes.focus = l;
     fx.focus = Some(l.id().into());
+}
+
+/// Starts the shell of terminal activity `k` off the loop (in the home folder).
+fn spawn(app: &mut App, k: TermKey, fx: &mut Fx) {
+    if app.lanes.starting.contains(&k) {
+        return;
+    }
+    let size = (app.term.views.values())
+        .map(|v| v.pane.area.get())
+        .find(|a| a.width > 0)
+        .map_or((24, 80), |a| (a.height, a.width));
+    let Some(j) = app.jobs.as_ref() else {
+        // No job runner (tests): an engine of Neil's own, up at once.
+        let e = term::host::Engine::test(size.0, size.1);
+        term_up(app, k, term::HostRef(e), fx);
+        return;
+    };
+    app.lanes.starting.push(k.clone());
+    let (h, w) = (j.handle().clone(), j.wake().clone());
+    let rt = h.rt.clone();
+    h.rt.spawn_blocking(neil_core::task::blocking(move || {
+        let dir = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|d| d.is_dir())
+            .unwrap_or_else(|| "/".into());
+        let m = match term::host::Engine::shell(&rt, &k.session, &dir, size.0, size.1, None) {
+            Ok(e) => Msg::TermUp(k, term::HostRef(e)),
+            Err(e) => Msg::TermFailed(k, e),
+        };
+        w.send(root(m));
+    }));
+}
+
+/// A terminal activity's shell is up: shown, ended when Neil quits, and given the keyboard
+/// when the Details lane has the focus on it.
+fn term_up(app: &mut App, k: TermKey, h: term::HostRef, fx: &mut Fx) {
+    app.lanes.starting.retain(|x| *x != k);
+    app.term.shells.push(h.clone());
+    term::update(app, term::Msg::Watch(k.clone(), h), fx);
+    if app.lanes.focus == Lane::Details && app.lanes.term.as_ref() == Some(&k) {
+        term::update(app, term::Msg::Enter(k), fx);
+    }
+}
+
+/// Gives the Details terminal the keyboard; a terminal activity's shell that ended (or
+/// never started) starts again first.
+fn enter_term(app: &mut App, fx: &mut Fx) {
+    let Some(k) = shown_term(app) else {
+        return;
+    };
+    let ended = app.term.views.get(&k).map(|v| v.frame.ended);
+    if app.lanes.term.as_ref() == Some(&k) && ended != Some(false) {
+        if ended.is_some() {
+            term::update(app, term::Msg::Unwatch(k.clone()), fx);
+        }
+        spawn(app, k, fx);
+        return;
+    }
+    if ended.is_some() {
+        term::update(app, term::Msg::Enter(k), fx);
+    }
 }
 
 fn run(app: &mut App, op: Op) {
@@ -286,7 +403,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 fx.focus = Some(crate::views::stage::ID.into());
             }
         }
-        Msg::Focus(l) => focus(app, l, fx),
+        Msg::Focus(l) => {
+            focus(app, l, fx);
+            if l == Lane::Details {
+                enter_term(app, fx);
+            }
+        }
         Msg::SelProject(i) => {
             let (r, _) = project_rows(app);
             if let Some(x) = r.get(i) {
@@ -417,6 +539,15 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             Lane::Projects => app.lanes.plist.scroll(d),
             _ => app.lanes.alist.scroll(d),
         },
+        Msg::EnterTerm => {
+            focus(app, Lane::Details, fx);
+            enter_term(app, fx);
+        }
+        Msg::TermUp(k, h) => term_up(app, k, h, fx),
+        Msg::TermFailed(k, e) => {
+            app.lanes.starting.retain(|x| *x != k);
+            app.lanes.status = e;
+        }
     }
     sync_details(app, fx);
 }
@@ -438,10 +569,22 @@ fn sync_details(app: &mut App, fx: &mut Fx) {
     if !app.lanes.on {
         return;
     }
-    let want = match selected(app) {
-        Some(ASel::Act(a)) => session_of(app, a),
+    let sel = match selected(app) {
+        Some(ASel::Act(a)) => Some(a),
         _ => None,
     };
+    let want_term = sel.and_then(|a| term_of(app, a));
+    if want_term != app.lanes.term {
+        app.lanes.term = want_term.clone();
+        if let Some(k) = want_term
+            && !app.term.views.contains_key(&k)
+        {
+            let keep = fx.focus.take();
+            spawn(app, k, fx);
+            fx.focus = keep.or_else(|| Some(app.lanes.focus.id().into()));
+        }
+    }
+    let want = sel.and_then(|a| session_of(app, a));
     if want == app.lanes.opened {
         return;
     }
@@ -478,6 +621,7 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
             None => Msg::Ran(Err("Create a project first: press n".into())),
         },
         "lanes_add" => Msg::Add,
+        "lanes_terminal" => Msg::EnterTerm,
         _ => return false,
     };
     if !matches!(m, Msg::Show(_)) && !app.lanes.on {
@@ -624,10 +768,15 @@ fn details_key(app: &App, k: &KeyEvent) -> Option<Root> {
         KeyCode::Left | KeyCode::Char('h') | KeyCode::Esc => {
             Some(root(Msg::Focus(Lane::Activities)))
         }
-        KeyCode::Enter => {
-            let id = app.lanes.opened.clone()?;
-            let k: TermKey = crate::views::stage::session::shown_of(app, &id);
-            Some(Root::Term(term::Msg::Enter(k)))
+        KeyCode::Enter | KeyCode::Char('i') => Some(root(Msg::EnterTerm)),
+        // The pane's own keys outside terminal focus: history, live end, find.
+        KeyCode::End | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Char('/') => {
+            let t = shown_term(app)?;
+            let mut e = *k;
+            if matches!(e.code, KeyCode::PageUp | KeyCode::PageDown) {
+                e.modifiers |= KeyModifiers::SHIFT;
+            }
+            Some(Root::Term(term::Msg::Key(t, e)))
         }
         KeyCode::Char('[') => Some(Root::Term(term::Msg::Session(
             crate::views::stage::session::SMsg::Cycle(-1),

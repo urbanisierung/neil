@@ -682,6 +682,15 @@ pub fn intercept(app: &App, ev: &KeyEvent) -> Option<RootMsg> {
         if esc && t.full.is_some() {
             return Some(RootMsg::Term(Msg::Full(None)));
         }
+        // The lanes route their Details pane's keys themselves (`lanes::details_key`): only
+        // a find being typed is the pane's.
+        if crate::views::lanes::on(app) {
+            let k = crate::views::lanes::shown_term(app)?;
+            let editing = (t.views.get(&k))
+                .and_then(|v| v.find.as_ref())
+                .is_some_and(|f| f.editing);
+            return editing.then_some(RootMsg::Term(Msg::Key(k, *ev)));
+        }
         // The pane of an open session (`SMsg::Open`) takes its own keys and `Esc`.
         let k = crate::views::stage::session::shown(app)?;
         let editing = (t.views.get(&k))
@@ -723,6 +732,8 @@ pub fn sync(app: &mut App, fx: &mut Fx) {
         .chain(app.term.sessions.open.clone())
         .chain(want.clone())
         .chain(app.term.focus.as_ref().map(|k| k.session.clone()))
+        // A terminal activity's shell has no agent terminal.
+        .filter(|s| !crate::views::lanes::is_term_id(s))
         .collect();
     let gone: Vec<TermKey> = app
         .term
