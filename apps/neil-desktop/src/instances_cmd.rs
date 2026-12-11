@@ -67,21 +67,26 @@ impl Live {
             m.sessions = sessions;
             m.clone()
         };
-        let read = match self.reg.lock() {
-            Ok(mut g) => {
-                if g.is_none() {
-                    *g = Registry::open(&self.path).ok();
-                }
-                match g.as_mut().map(|r| r.beat(&me)) {
-                    Some(Ok(peers)) => Some(peers),
-                    Some(Err(e)) => {
-                        tracing::debug!("instances: {e}");
-                        None
-                    }
-                    None => None,
-                }
+        let read = {
+            let mut g = self.reg.lock().unwrap_or_else(|p| p.into_inner());
+            // Deleted, or moved aside and made again by another instance: follow the file
+            // all instances now share.
+            if g.as_ref().is_some_and(|r| !r.same_file()) {
+                *g = None;
             }
-            Err(_) => None,
+            if g.is_none() {
+                *g = Registry::open(&self.path).ok();
+            }
+            match g.as_mut().map(|r| r.beat(&me)) {
+                Some(Ok(peers)) => Some(peers),
+                Some(Err(e)) => {
+                    tracing::debug!("instances: {e}");
+                    // Reopen on the next beat (a broken file is repaired by the open).
+                    *g = None;
+                    None
+                }
+                None => None,
+            }
         };
         let last = instance::current();
         instance::publish(match read {
@@ -101,9 +106,8 @@ impl Live {
 
     fn leave(&self) {
         let n = self.me.lock().map(|m| m.nonce.clone()).unwrap_or_default();
-        if let Ok(g) = self.reg.lock()
-            && let Some(r) = g.as_ref()
-        {
+        let g = self.reg.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(r) = g.as_ref() {
             let _ = r.leave(&n);
         }
     }
@@ -120,8 +124,18 @@ impl instance::Gate for Live {
         let snap = instance::current()
             .map(|s| (*s).clone())
             .unwrap_or_default();
-        let Ok(g) = self.reg.lock() else {
-            return Slot::Wait;
+        // Never wait for a heartbeat that holds the registry (a slow disk): ask again on the
+        // next tick, or run alone when the registry has not been read for a while.
+        let g = match self.reg.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return if snap.known(now) {
+                    Slot::Wait
+                } else {
+                    Slot::Run
+                };
+            }
         };
         match g.as_ref() {
             Some(r) => neil_storage::instances::slot(r, &snap, profile, key, due_ms, now),
@@ -152,7 +166,10 @@ pub async fn start(w: &Arc<Wire>, stop: CancellationToken) {
         w: w.clone(),
     });
     let first = live.clone();
-    let _ = tokio::task::spawn_blocking(neil_core::task::blocking(move || first.beat())).await;
+    // A hung disk never holds back the rest of start-up: after 1 s the schedulers start
+    // without a snapshot (they run alone until the first good read).
+    let beat = tokio::task::spawn_blocking(neil_core::task::blocking(move || first.beat()));
+    let _ = tokio::time::timeout(Duration::from_secs(1), beat).await;
     instance::install(live.clone());
     tokio::spawn(neil_core::task::boxed(async move {
         let mut tick = tokio::time::interval(Duration::from_millis(BEAT_MS as u64));
@@ -246,7 +263,7 @@ pub fn run(data_dir: &Path, json: bool) -> ExitCode {
     let p = path_for(data_dir);
     let now = now_ms();
     let peers = if p.exists() {
-        match Registry::open(&p).and_then(|r| r.peers(now)) {
+        match Registry::open_read_only(&p).and_then(|r| r.peers(now)) {
             Ok(v) => v,
             Err(e) => {
                 eprintln!("instances: unknown ({e})");

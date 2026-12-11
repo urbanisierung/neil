@@ -42,6 +42,22 @@ pub fn data_root(data_dir: &Path, instance: Option<&str>) -> PathBuf {
 pub struct Registry {
     c: Connection,
     path: PathBuf,
+    /// Device and inode at open (unix; `(0, 0)` elsewhere).
+    id: Option<(u64, u64)>,
+}
+
+fn file_id(p: &Path) -> Option<(u64, u64)> {
+    let m = std::fs::metadata(p).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((m.dev(), m.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = m;
+        Some((0, 0))
+    }
 }
 
 type R<T> = Result<T, String>;
@@ -98,7 +114,8 @@ impl Registry {
             path,
             OpenFlags::SQLITE_OPEN_READ_WRITE
                 | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(e)?;
         c.busy_timeout(Duration::from_millis(BUSY_MS)).map_err(e)?;
@@ -108,7 +125,32 @@ impl Registry {
         Ok(Self {
             c,
             path: path.to_path_buf(),
+            id: file_id(path),
         })
+    }
+
+    /// Opens an existing registry read only, for `neil instances`: no schema, no repair,
+    /// no permission change.
+    pub fn open_read_only(path: &Path) -> R<Self> {
+        let c = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY
+                | OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )
+        .map_err(e)?;
+        c.busy_timeout(Duration::from_millis(BUSY_MS)).map_err(e)?;
+        Ok(Self {
+            c,
+            path: path.to_path_buf(),
+            id: file_id(path),
+        })
+    }
+
+    /// The file at the path is still the one this connection opened (not deleted, not
+    /// moved aside and made again by another instance).
+    pub fn same_file(&self) -> bool {
+        file_id(&self.path).is_some_and(|id| Some(id) == self.id)
     }
 
     pub fn path(&self) -> &Path {
@@ -173,7 +215,8 @@ impl Registry {
                 })
             })
             .map_err(e)?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(e)
+        // A row that does not read (hand-edited, another version) is skipped, not fatal.
+        Ok(rows.filter_map(Result::ok).collect())
     }
 
     /// Claims schedule slot `key` for `nonce`: `true` when this call took it, `false` when

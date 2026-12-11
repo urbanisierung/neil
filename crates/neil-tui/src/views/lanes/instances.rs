@@ -104,7 +104,13 @@ pub fn asks(app: &mut App) -> bool {
     let Some((name, local)) = selected_elsewhere(app) else {
         return false;
     };
-    let hosted = app.lanes.opened.is_some() || app.lanes.term.is_some();
+    let hosted = match super::selected(app) {
+        Some(super::rows::ASel::Act(a)) => {
+            let id = super::session_of(app, a);
+            id.is_some() && app.lanes.opened == id
+        }
+        _ => false,
+    };
     if !local || !hosted {
         app.lanes.status = format!(
             "Live in {name}: its terminal is there, type in that window (this Neil does not host it)"

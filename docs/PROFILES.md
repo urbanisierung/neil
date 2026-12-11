@@ -261,3 +261,17 @@ and a new one is made; a deleted one is made again on the next heartbeat.
 What still runs in every instance: event-triggered workflows and command watches (they come
 from the instance's own database), and `neil wf serve` (a separate process with no row).
 `neil demo` joins no registry.
+
+Known limits (by design for now):
+
+- The schedule toggle (`neil wf schedule enable/disable`) lives in each instance's own database, but
+  only the leader runs the schedule: toggle it in the instance that leads its profile
+  (`neil instances`). A toggle in a follower changes nothing until that follower leads.
+- A new leader polls a config subscription from its own last cursor, so events the old
+  leader already reported since then can be reported again once after a takeover.
+- An instance that restarts within 20 s of a crash sees its old row until it is dead:
+  for those seconds it may show `schedules: run by <its own name>` and `⧉` on its own
+  sessions. Schedules are late, not lost.
+- A process paused for longer than 20 s (a suspended laptop) leads again when it comes back
+  if it is the oldest; the slot claims keep each run single.
+- `neil instances` opens the registry read only: it never creates, repairs or changes it.

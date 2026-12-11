@@ -325,3 +325,33 @@ fn two_processes_claim_each_slot_once() {
         .unwrap();
     assert_eq!((n, distinct), (200, 200));
 }
+
+#[test]
+fn a_replaced_file_is_noticed_and_a_bad_row_skipped() {
+    let d = tempfile::tempdir().unwrap();
+    let p = registry_path(d.path());
+    let mut a = Inst::new(&p, "aa", "a", 1_000);
+    a.beat(1_000);
+    assert!(a.reg.same_file());
+    std::fs::remove_file(&p).unwrap();
+    assert!(!a.reg.same_file(), "deleted under it");
+    let mut b = Inst::new(&p, "bb", "b", 2_000);
+    b.beat(2_000);
+    // A hand-made row that does not read is skipped, the others still are.
+    let c = rusqlite::Connection::open(&p).unwrap();
+    c.execute(
+        "INSERT INTO peers VALUES('x','x','work',-1,1,2000,'[]')",
+        [],
+    )
+    .unwrap();
+    let ro = Registry::open_read_only(&p).unwrap();
+    let names: Vec<String> = ro
+        .peers(2_000)
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(names, ["b"]);
+    // Read only: it cannot write.
+    assert!(ro.claim("k", "n", 1).is_err());
+}
