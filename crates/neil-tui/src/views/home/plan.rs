@@ -204,8 +204,11 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
         Phase::Planning => (k.code == KeyCode::Esc).then(|| w(Msg::Abort)),
         Phase::Review(_) if plain(k) => match k.code {
             KeyCode::Enter | KeyCode::Char('c') => msg(Msg::Create),
-            KeyCode::Char('e') => msg(Msg::EditAgain),
             KeyCode::Char('E') => msg(Msg::CreateEmpty),
+            KeyCode::Char('e') if k.modifiers.contains(KeyModifiers::SHIFT) => {
+                msg(Msg::CreateEmpty)
+            }
+            KeyCode::Char('e') => msg(Msg::EditAgain),
             KeyCode::Esc | KeyCode::Char('x') => Some(Root::Home(Home::Close)),
             _ => None,
         },

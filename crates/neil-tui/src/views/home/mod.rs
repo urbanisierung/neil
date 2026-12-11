@@ -63,6 +63,8 @@ pub enum Msg {
     Plan(plan::Msg),
     Accounts(accounts::Msg),
     Prompts(prompts::Msg),
+    /// `Ctrl+P` picker (6.7).
+    Paste(paste::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -168,6 +170,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Plan(m) => plan::update(app, m, fx),
         Msg::Accounts(m) => accounts::update(app, m, fx),
         Msg::Prompts(m) => prompts::update(app, m, fx),
+        Msg::Paste(m) => paste::update(app, m, fx),
     }
 }
 

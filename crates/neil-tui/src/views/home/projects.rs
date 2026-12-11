@@ -7,7 +7,10 @@
 //! files it (the drop is found from the list's last frame; the press selects the row).
 
 use super::{Msg as Home, Page, store::Snapshot};
-use crate::rt::{Fx, MouseAct, MouseIn, hits::{self, Target}};
+use crate::rt::{
+    Fx, MouseAct, MouseIn,
+    hits::{self, Target},
+};
 use crate::ui::vlist::{ListState, VList, nav};
 use crate::ui::{Node, RenderCx, Role, Widget, col, text};
 use crate::views::lens::artifacts::paint;
@@ -105,7 +108,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
             _ => Some(w(Msg::Pick(None))),
         };
     }
-    if k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+    if k.modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
         return None;
     }
     if let Some(i) = nav(k, s.sel, rs.len(), s.list.rows()) {
@@ -215,12 +220,19 @@ pub fn view(app: &App) -> Node<Root> {
             "{} projects · {} unsorted{}{}",
             snap.projects.len(),
             snap.unsorted().count(),
-            if app.home.status.is_empty() { "" } else { " · " },
+            if app.home.status.is_empty() {
+                ""
+            } else {
+                " · "
+            },
             app.home.status
         ),
     };
     let (sn, r2) = (snap.clone(), rs.clone());
-    let first_act = rs.iter().position(|r| matches!(r, R::Act(_))).unwrap_or(usize::MAX);
+    let first_act = rs
+        .iter()
+        .position(|r| matches!(r, R::Act(_)))
+        .unwrap_or(usize::MAX);
     let body = Node::leaf(
         "grow",
         Rows {
@@ -233,12 +245,26 @@ pub fn view(app: &App) -> Node<Root> {
                     R::Project(p) => {
                         let p = &sn.projects[p];
                         let n = sn.in_project(p.id).count();
-                        paint(a, b, cx, sel, ("◆", Role::Accent), &p.name, &format!("{n} activities"));
+                        paint(
+                            a,
+                            b,
+                            cx,
+                            sel,
+                            ("◆", Role::Accent),
+                            &p.name,
+                            &format!("{n} activities"),
+                        );
                     }
                     R::Head => {
                         let st = cx.style().add_modifier(ratatui::style::Modifier::BOLD);
                         let n = sn.unsorted().count();
-                        b.set_stringn(a.x, a.y, format!("Unsorted ({n})"), usize::from(a.width), st);
+                        b.set_stringn(
+                            a.x,
+                            a.y,
+                            format!("Unsorted ({n})"),
+                            usize::from(a.width),
+                            st,
+                        );
                     }
                     R::Act(i) => {
                         let x = &sn.acts[i];
@@ -257,6 +283,6 @@ pub fn view(app: &App) -> Node<Root> {
         },
     )
     .id(super::ID);
-    let hints = "j/k move · Enter open · f file to suggestion · F pick · drag onto a project · n new · a accounts · p prompts · Esc back";
+    let hints = "j/k · Enter open · f file · F pick · drag to a project · n new · a · p · Esc";
     frame("Projects", sub, body, hints)
 }

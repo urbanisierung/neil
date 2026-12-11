@@ -96,6 +96,9 @@ pub fn view(app: &App) -> Node<Msg> {
     if let Some(d) = dialogs::view(app) {
         root.push(d);
     }
+    if let Some(p) = home::paste::view(app) {
+        root.push(p);
+    }
     root.extend(toasts::perf_view(app));
     root.extend(toasts::toast_view(app));
     col("", root)

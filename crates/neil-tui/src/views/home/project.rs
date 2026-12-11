@@ -104,7 +104,9 @@ fn w(m: Msg) -> Root {
 pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     let s = &app.home.project;
     let rs = rows(&app.home.snap, page(app)?);
-    if k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) {
+    if k.modifiers
+        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    {
         return None;
     }
     if let Some(i) = nav(k, s.sel, rs.len(), s.list.rows()) {
@@ -143,13 +145,26 @@ pub fn paste(_app: &App, _t: String) -> Option<Root> {
 pub fn view(app: &App) -> Node<Root> {
     let snap = app.home.snap.clone();
     let Some(p) = page(app).and_then(|p| snap.projects.iter().find(|x| x.id == p)) else {
-        let sub = if app.home.loaded { "This project is gone" } else { "Reading…" };
-        return frame("Project", sub.into(), col("grow", Vec::<Node<Root>>::new()), "Esc back");
+        let sub = if app.home.loaded {
+            "This project is gone"
+        } else {
+            "Reading…"
+        };
+        return frame(
+            "Project",
+            sub.into(),
+            col("grow", Vec::<Node<Root>>::new()),
+            "Esc back",
+        );
     };
     let rs = Rc::new(rows(&snap, p.id));
     let s = &app.home.project;
     let t = |s: String, c: &str| -> Node<Root> { text(s).class(c).into() };
-    let repos = if p.repos.is_empty() { "no repositories".into() } else { p.repos.join(", ") };
+    let repos = if p.repos.is_empty() {
+        "no repositories".into()
+    } else {
+        p.repos.join(", ")
+    };
     let head = col(
         "shrink-0 px-1",
         [
@@ -191,9 +206,18 @@ pub fn view(app: &App) -> Node<Root> {
     let sub = format!(
         "{} activities{}{}",
         snap.in_project(p.id).count(),
-        if app.home.status.is_empty() { "" } else { " · " },
+        if app.home.status.is_empty() {
+            ""
+        } else {
+            " · "
+        },
         app.home.status
     );
     let inner = col("grow", [head, body]);
-    frame("Project", sub, inner, "j/k move · u back to Unsorted · Esc back to Projects")
+    frame(
+        "Project",
+        sub,
+        inner,
+        "j/k move · u back to Unsorted · Esc back to Projects",
+    )
 }

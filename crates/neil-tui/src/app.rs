@@ -502,6 +502,10 @@ impl Program for App {
         if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
             return Some(Msg::Rt(RtMsg::Quit));
         }
+        // 6.7: the prompt picker, and Ctrl+P where a prompt can be pasted.
+        if let Some(m) = views::home::paste::intercept(self, k) {
+            return Some(m);
+        }
         // 4.5/4.6/4.8: the settings lens and the dialogs are modal, F12 and the lens key are
         // the shell's own.
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);

@@ -405,12 +405,16 @@ impl TreeData for Ctx {
         let e = &self.model.entries[v.entry as usize];
         let mut r = match &e.kind {
             Kind::Proj {
-                title, n, head, ..
+                title, n, head, key, ..
             } => {
                 let mut r = Row::new(title);
                 r.head = *head;
                 r.count = Some(*n);
-                r.lead = (!*head).then_some(("◆", Role::Accent));
+                r.lead = match (*head, key.as_str()) {
+                    (true, _) => None,
+                    (_, "\0unsorted") => Some(("○", Role::Muted)),
+                    _ => Some(("◆", Role::Accent)),
+                };
                 r
             }
             Kind::Group {
