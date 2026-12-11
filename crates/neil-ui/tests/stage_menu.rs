@@ -641,7 +641,11 @@ fn help_profile_and_dialogs_open_and_are_drawn() {
         Some(LayerVm::Dialog(d)) => {
             assert_eq!(d.title, "New session");
             assert!(d.ready.is_none() && d.missing.is_some());
-            assert!(d.hints.iter().any(|x| x.keys == "Ctrl+Enter"));
+            assert!(
+                d.hints
+                    .iter()
+                    .any(|x| x.keys == neil_ui::stage::keys::send_key())
+            );
         }
         other => panic!("not drawn: {other:?}"),
     }
