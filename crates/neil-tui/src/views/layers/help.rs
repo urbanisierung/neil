@@ -160,7 +160,7 @@ pub(crate) fn frame(
 ) -> Node<RootMsg> {
     let (w, h) = body_size(app);
     col(
-        "border rounded bg-surface2 px-1",
+        &format!("bg-surface2 px-1 {}", crate::ui::theme::FOCUS),
         [col(
             &format!("w-{w} h-{h}"),
             [Node::leaf("grow", Doc(rows))],

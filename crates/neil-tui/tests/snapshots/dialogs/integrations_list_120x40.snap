@@ -10,23 +10,23 @@
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
-│          ╭ Integrations: what Neil is connected to ───────────────────────────[x]─────────────────────────╮          │
-│          │ 3 need you · 7 connected · 2 off                                                               │          │
-│          │ > Browser checks (Narro)   error       narro not found                                         │          │
-│          │     Let a session check a web page in a real browser.                                          │          │
-│          │   anu.network              needs setup no API key stored                                       │          │
-│          │   Workflows and schedules  needs setup Secret "gh-token" (used by rel…                         │          │
-│          │   Claude Code              connected   claude 2.4.1                                            │          │
-│          │   GitHub (pull requests)   connected   signed in as octocat                                    │          │
-│          │   Slack                    connected   via Claude (claude.ai Slack)                            │          │
-│          │   Desktop notifications    connected   on                                                      │          │
-│          │   CLI tools                connected   1 tool                                                  │          │
-│          │   Backups                  connected   every 24 h, keep 7                                      │          │
-│          │   Updates                  connected   neil 0.2.0                                              │          │
-│          │   Plugins                  off         none installed                                          │          │
-│          │   Web page                 unavailable this build has no web page (bu…                         │          │
-│          │ j k move · Enter open · t test · T test all connected · r re-check · …                         │          │
-│          ╰────────────────────────────────────────────────────────────────────────────────────────────────╯          │
+│          ┏ Integrations: what Neil is connected to ━━━━━━━━━━━━━━━━━━━━━━━━━━━[x]━━━━━━━━━━━━━━━━━━━━━━━━━┓          │
+│          ┃ 3 need you · 7 connected · 2 off                                                               ┃          │
+│          ┃ > Browser checks (Narro)   error       narro not found                                         ┃          │
+│          ┃     Let a session check a web page in a real browser.                                          ┃          │
+│          ┃   anu.network              needs setup no API key stored                                       ┃          │
+│          ┃   Workflows and schedules  needs setup Secret "gh-token" (used by rel…                         ┃          │
+│          ┃   Claude Code              connected   claude 2.4.1                                            ┃          │
+│          ┃   GitHub (pull requests)   connected   signed in as octocat                                    ┃          │
+│          ┃   Slack                    connected   via Claude (claude.ai Slack)                            ┃          │
+│          ┃   Desktop notifications    connected   on                                                      ┃          │
+│          ┃   CLI tools                connected   1 tool                                                  ┃          │
+│          ┃   Backups                  connected   every 24 h, keep 7                                      ┃          │
+│          ┃   Updates                  connected   neil 0.2.0                                              ┃          │
+│          ┃   Plugins                  off         none installed                                          ┃          │
+│          ┃   Web page                 unavailable this build has no web page (bu…                         ┃          │
+│          ┃ j k move · Enter open · t test · T test all connected · r re-check · …                         ┃          │
+│          ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛          │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
@@ -51,23 +51,23 @@ d......................g.de.....................................................
 d........................de............................................................................................e
 d........................de............................................................................................e
 d........................de............................................................................................e
-d..........dhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddddddddddddgggdddddddddddddddddddddddddd..........e
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
-d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........e
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
-d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........e
-d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........e
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
-d..........d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................d..........e
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
-d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
-d..........dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..........e
+d..........hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhggghhhhhhhhhhhhhhhhhhhhhhhhhh..........e
+d..........h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................h..........e
+d..........h.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................h..........e
+d..........h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................h..........e
+d..........h.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................h..........e
+d..........h.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................h..........e
+d..........h.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................h..........e
+d..........h.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................h..........e
+d..........h.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................h..........e
+d..........h.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................h..........e
+d..........h.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................h..........e
+d..........h.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................h..........e
+d..........h.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.........................h..........e
+d..........h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................h..........e
+d..........h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................h..........e
+d..........h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................h..........e
+d..........hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh..........e
 d........................de............................................................................................e
 d........................de............................................................................................e
 d........................de............................................................................................e

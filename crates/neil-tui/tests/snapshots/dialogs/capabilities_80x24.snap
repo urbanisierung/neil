@@ -2,24 +2,24 @@
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Stale ───────────────────────────────────────────────────────────────────────┐
 │ Cannot check anything. Nothing was checked yet.                              │
-│ r   ╭ Capabilities ────────────────────────────────────────────────────╮     │
-│     │  How do I…   Keys  [What can I do]                               │     │
-│     │ Filter: / to filter   51 things                                  │     │
-│     │ Sessions                                                         │     │
-│     │ > ○ Cloud sessions            built-in                           │     │
-│     │   ○ Cloud discovery           built-in · not enabled             │     │
-│     │   ○ Local sessions            built-in                           │     │
-│     │   ○ opencode sessions         built-in                           │     │
-│     │   ● Resume after a restart    ready                              │     │
-│     │   ● Attachments and images    ready                              │     │
-│     │   ○ Session rail relevance    built-in                           │     │
-│     │   ○ New-session wizard        built-in                           │     │
-│     │                                                                  │     │
-│     │                                                                  │     │
-│     │                                                                  │     │
-│     │ Run Claude Code in Anthropic's cloud on your repos and watch ev… │     │
-│     │ page 1/7  ↑/↓ move · Enter run the row's action · Tab keyboard … │     │
-│     ╰──────────────────────────────────────────────────────────────────╯     │
+│ r   ┏ Capabilities ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓     │
+│     ┃  How do I…   Keys  [What can I do]                               ┃     │
+│     ┃ Filter: / to filter   51 things                                  ┃     │
+│     ┃ Sessions                                                         ┃     │
+│     ┃ > ○ Cloud sessions            built-in                           ┃     │
+│     ┃   ○ Cloud discovery           built-in · not enabled             ┃     │
+│     ┃   ○ Local sessions            built-in                           ┃     │
+│     ┃   ○ opencode sessions         built-in                           ┃     │
+│     ┃   ● Resume after a restart    ready                              ┃     │
+│     ┃   ● Attachments and images    ready                              ┃     │
+│     ┃   ○ Session rail relevance    built-in                           ┃     │
+│     ┃   ○ New-session wizard        built-in                           ┃     │
+│     ┃                                                                  ┃     │
+│     ┃                                                                  ┃     │
+│     ┃                                                                  ┃     │
+│     ┃ Run Claude Code in Anthropic's cloud on your repos and watch ev… ┃     │
+│     ┃ page 1/7  ↑/↓ move · Enter run the row's action · Tab keyboard … ┃     │
+│     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
  Esc close                                                          Ctrl+Q quit
@@ -27,24 +27,24 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 ehhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 e..............................................................................e
-e.ggggdhhhhhhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddgggg.e
-e.....d.gggggggggggfggggggfhhhhhhhhhhhhhhhf..............................d.....e
-e.....d.ggggggggggggggggggggggggggggggg..................................d.....e
-e.....d.hhhhhhhh.........................................................d.....e
-e.....d.ffggffffffffffffffffffffffffffgggggggg...........................d.....e
-e.....d.ffggffffffffffffffffffffffffffgggggggggggggggggggggg.............d.....e
-e.....d.ffggffffffffffffffffffffffffffgggggggg...........................d.....e
-e.....d.ffggffffffffffffffffffffffffffgggggggg...........................d.....e
-e.....d.ffjjffffffffffffffffffffffffffggggg..............................d.....e
-e.....d.ffjjffffffffffffffffffffffffffggggg..............................d.....e
-e.....d.ffggffffffffffffffffffffffffffgggggggg...........................d.....e
-e.....d.ffggffffffffffffffffffffffffffgggggggg...........................d.....e
-e.....d..................................................................d.....e
-e.....d..................................................................d.....e
-e.....d..................................................................d.....e
-e.....d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d.....e
-e.....d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d.....e
-e.....dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.....e
+e.gggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggg.e
+e.....h.gggggggggggfggggggfhhhhhhhhhhhhhhhf..............................h.....e
+e.....h.ggggggggggggggggggggggggggggggg..................................h.....e
+e.....h.hhhhhhhh.........................................................h.....e
+e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
+e.....h.ffggffffffffffffffffffffffffffgggggggggggggggggggggg.............h.....e
+e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
+e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
+e.....h.ffjjffffffffffffffffffffffffffggggg..............................h.....e
+e.....h.ffjjffffffffffffffffffffffffffggggg..............................h.....e
+e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
+e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
+e.....h..................................................................h.....e
+e.....h..................................................................h.....e
+e.....h..................................................................h.....e
+e.....h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.h.....e
+e.....h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.h.....e
+e.....hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.....e
 e..............................................................................e
 eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 gggggggggg..........................................................ggggggggggg.

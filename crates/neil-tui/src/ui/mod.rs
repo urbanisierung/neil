@@ -7,8 +7,8 @@
 pub use cascivo_tui::prelude::{
     App as CascivoApp, ClassStyle, Col, ColorDepth, Dispatch, Focus, Keymap, Kind, LayoutOut,
     NARROW_COLS, Node, NodeKind, Placement, RenderCx, Role, StateFlags, Text, Theme, Widget,
-    button, card, col, dispatch, heading, input, keyhints, list, modal, progress, render, row,
-    spacer, sparkline, statusbar, table, tabs, text, toast, toasts,
+    button, card, col, dispatch, heading, input, keyhints, list, progress, render, row, spacer,
+    sparkline, statusbar, table, tabs, text, toast, toasts,
 };
 
 pub mod chart;
@@ -21,7 +21,13 @@ pub mod select;
 pub mod spinner;
 pub mod split;
 pub mod textarea;
+pub mod theme;
 pub mod tone;
 pub mod tree;
 pub mod vlist;
 pub mod vtable;
+
+/// cascivo's modal in the focused frame ([`theme::MODAL`]).
+pub fn modal<M: Clone + 'static>(title: &str, body: Node<M>, on_close: M) -> Node<M> {
+    cascivo_tui::prelude::modal(title, body, on_close).class(theme::MODAL)
+}

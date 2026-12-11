@@ -381,7 +381,8 @@ pub fn pane(app: &App, s: &SessionId, border: bool) -> Node<RootMsg> {
         body,
     ];
     if border {
-        col("grow border", rows).title(&title)
+        let on = app.term.focus.is_some();
+        col(&format!("grow {}", crate::ui::theme::frame(on)), rows).title(&title)
     } else {
         col("grow", rows)
     }

@@ -878,7 +878,6 @@ pub fn launch(
     started: impl FnOnce(Waker<Msg>),
 ) -> std::io::Result<crate::rt::Stats> {
     use crate::rt::{input::Input, loop_, suspend, wake};
-    use crate::ui::{ColorDepth, Theme};
     use std::io::Write as _;
     let mut out = std::io::stdout();
     let modes = suspend::enter(&mut out)?;
@@ -889,7 +888,7 @@ pub fn launch(
     let run = || -> std::io::Result<crate::rt::Stats> {
         let _reader = wake::spawn_reader(waker.clone(), gate.clone())?;
         started(waker.clone());
-        let theme = Theme::default().quantize(ColorDepth::from_env());
+        let theme = crate::ui::theme::from_env();
         let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
         app.home.store = store;
         views::lanes::start(&mut app);

@@ -6,7 +6,7 @@ use super::{RenderCx, Role, Widget};
 use crate::rt::hits::{self, Target};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Direction, Rect};
-use ratatui::widgets::{Block, BorderType, Clear, Widget as _};
+use ratatui::widgets::{Clear, Widget as _};
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -48,10 +48,7 @@ impl<M> Widget<M> for Popup {
         Clear.render(r, buf);
         let st = cx.style().bg(cx.theme.color(Role::Surface2));
         buf.set_style(r, st);
-        let b = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(st.fg(cx.theme.color(Role::BorderStrong)))
-            .title(self.title.as_ref());
+        let b = crate::ui::theme::block(cx, st, true).title(self.title.as_ref());
         let inner = b.inner(r);
         b.render(r, buf);
         hits::push(inner, Target::new(self.id.clone()));

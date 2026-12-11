@@ -14,16 +14,16 @@
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
-│                        ││╭ Updates ───────────────────────────────────[x]─────────────────╮                          │
-│                        │││ filter: all · 3 unread                                         │                          │
-│                        │││ >* nightly-triage                            …                 │                          │
-│                        │││      workflow · schedule                                       │                          │
-│                        │││      triaged: 12                                               │                          │
-│                        │││      needs you: 2                                              │                          │
-│                        │││  * poll failed                               …                 │                          │
-│                        │││  * release-notes                             …                 │                          │
-│                        │││ j/k move · Enter select · o open · f filter ·…                 │                          │
-│                        ││╰────────────────────────────────────────────────────────────────╯                          │
+│                        ││┏ Updates ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[x]━━━━━━━━━━━━━━━━━┓                          │
+│                        ││┃ filter: all · 3 unread                                         ┃                          │
+│                        ││┃ >* nightly-triage                            …                 ┃                          │
+│                        ││┃      workflow · schedule                                       ┃                          │
+│                        ││┃      triaged: 12                                               ┃                          │
+│                        ││┃      needs you: 2                                              ┃                          │
+│                        ││┃  * poll failed                               …                 ┃                          │
+│                        ││┃  * release-notes                             …                 ┃                          │
+│                        ││┃ j/k move · Enter select · o open · f filter ·…                 ┃                          │
+│                        ││┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                          │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
@@ -55,16 +55,16 @@ d........................de.....................................................
 d........................de............................................................................................e
 d........................de............................................................................................e
 d........................de............................................................................................e
-d........................dedhhhhhhhhhdddddddddddddddddddddddddddddddddddgggdddddddddddddddddd..........................e
-d........................ded.gggggggggggggggggggggggggggggggggggggggggggggg.................d..........................e
-d........................ded.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.................d..........................e
-d........................ded.gggggggggggggggggggggggggggggggggggggggggggggg.................d..........................e
-d........................ded................................................................d..........................e
-d........................ded................................................................d..........................e
-d........................ded.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.................d..........................e
-d........................ded.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.................d..........................e
-d........................ded.gggggggggggggggggggggggggggggggggggggggggggggg.................d..........................e
-d........................dedddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..........................e
+d........................dehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhggghhhhhhhhhhhhhhhhhh..........................e
+d........................deh.gggggggggggggggggggggggggggggggggggggggggggggg.................h..........................e
+d........................deh.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.................h..........................e
+d........................deh.gggggggggggggggggggggggggggggggggggggggggggggg.................h..........................e
+d........................deh................................................................h..........................e
+d........................deh................................................................h..........................e
+d........................deh.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.................h..........................e
+d........................deh.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.................h..........................e
+d........................deh.gggggggggggggggggggggggggggggggggggggggggggggg.................h..........................e
+d........................dehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh..........................e
 d........................de............................................................................................e
 d........................de............................................................................................e
 d........................de............................................................................................e

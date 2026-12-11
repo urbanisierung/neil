@@ -24,6 +24,19 @@ fn title(app: &App, l: Lane, name: &str) -> String {
     }
 }
 
+/// Whether the lanes have the keys: nothing (picker, menu, dialog, layer) draws over them.
+pub fn active(app: &App) -> bool {
+    app.lanes.picker.is_none()
+        && app.layers.is_empty()
+        && app.dialogs.open.is_none()
+        && app.host.st.stage_vm.layer.is_none()
+}
+
+/// The frame class of lane `l` (focused: heavy accent; idle: plain muted).
+fn frame(app: &App, l: Lane) -> &'static str {
+    crate::ui::theme::frame(app.lanes.focus == l && active(app))
+}
+
 /// Lane widths at `cols`: Projects, Activities (Details takes the rest).
 pub fn widths(cols: u16) -> (u16, u16) {
     let p = (cols * 22 / 100).clamp(18, 36);
@@ -36,17 +49,21 @@ pub fn body(app: &App) -> Node<Root> {
     row(
         "grow",
         [
-            col(&format!("w-{pw} border shrink-0"), projects(app)).title(&title(
+            col(
+                &format!("w-{pw} shrink-0 {}", frame(app, Lane::Projects)),
+                projects(app),
+            )
+            .title(&title(app, Lane::Projects, "Projects")),
+            col(
+                &format!("w-{aw} shrink-0 {}", frame(app, Lane::Activities)),
+                activities(app),
+            )
+            .title(&title(app, Lane::Activities, "Activities")),
+            col(&format!("grow {}", frame(app, Lane::Details)), details(app)).title(&title(
                 app,
-                Lane::Projects,
-                "Projects",
+                Lane::Details,
+                "Details",
             )),
-            col(&format!("w-{aw} border shrink-0"), activities(app)).title(&title(
-                app,
-                Lane::Activities,
-                "Activities",
-            )),
-            col("grow border", details(app)).title(&title(app, Lane::Details, "Details")),
         ],
     )
 }

@@ -362,3 +362,68 @@ fn ctrl_chords_go_on_to_the_shell() {
     let app = &t.core.app.0;
     assert!(lanes::key(app, &k(ratatui::crossterm::event::KeyCode::Char('k'))).is_none());
 }
+
+/// Corner symbol and title style (fg, bold) of each lane's frame, left to right.
+fn frames(t: &TestLoop<P>) -> Vec<(String, ratatui::style::Color, bool)> {
+    use ratatui::style::Modifier;
+    let b = t.buffer();
+    let (pw, aw) = lanes::view::widths(b.area.width);
+    let y = (0..b.area.height)
+        .find(|&y| matches!(b[(0, y)].symbol(), "┌" | "┏"))
+        .expect("lane frame row");
+    [0, pw, pw + aw]
+        .into_iter()
+        .map(|x| {
+            let title = &b[(x + 2, y)];
+            let c = b[(x, y)].symbol().to_string();
+            (c, title.fg, title.modifier.contains(Modifier::BOLD))
+        })
+        .collect()
+}
+
+#[test]
+fn focus_frame_follows_the_lane_and_dims_under_an_overlay() {
+    use neil_tui::rt::test::snapshot_theme;
+    use neil_tui::ui::{ColorDepth, Role};
+    let (mut t, _) = at(filed(), 80, 24);
+    let th = t.core.theme.clone();
+    let (acc, mu) = (th.color(Role::Accent), th.color(Role::Muted));
+    for (i, chord) in ["", "tab", "tab"].into_iter().enumerate() {
+        if !chord.is_empty() {
+            t.press(chord);
+        }
+        let f = frames(&t);
+        for (j, (c, fg, bold)) in f.iter().enumerate() {
+            let on = i == j;
+            assert_eq!(c, if on { "┏" } else { "┌" }, "lane {j} at focus {i}");
+            assert_eq!((*fg, *bold), (if on { acc } else { mu }, on), "lane {j}");
+        }
+    }
+    // The picker has the keys: every lane idle, the picker framed as focused.
+    t.press("shift+tab").press("shift+tab").press("a");
+    assert!(
+        frames(&t)
+            .iter()
+            .all(|(c, fg, b)| c == "┌" && *fg == mu && !b)
+    );
+    assert!(t.render().contains('┏'), "{}", t.render());
+    t.snapshot("lanes", "focus_picker_80x24");
+    t.press("esc");
+    // NO_COLOR: no colour at all, focus still shows by weight.
+    t.core.theme = snapshot_theme().quantize(ColorDepth::None);
+    t.resize(80, 24);
+    let f = frames(&t);
+    assert_eq!(f[0].0, "┏");
+    assert!(f[0].2 && !f[1].2 && f[1].0 == "┌");
+    assert!(f.iter().all(|x| x.1 == ratatui::style::Color::Reset));
+    t.snapshot("lanes", "focus_nocolor_80x24");
+    // 16 colours: the accent is a basic colour, distinct from the muted one.
+    t.core.theme = snapshot_theme().quantize(ColorDepth::Ansi16);
+    t.resize(80, 24);
+    let f = frames(&t);
+    assert!(!matches!(
+        f[0].1,
+        ratatui::style::Color::Rgb(..) | ratatui::style::Color::Indexed(_)
+    ));
+    assert_ne!(f[0].1, f[1].1);
+}
