@@ -885,6 +885,45 @@
       },
       "type": "object"
     },
+    "OpenCfg": {
+      "additionalProperties": false,
+      "description": "`[open]`: which browser opens the links Neil shows (pull requests, claude.ai pages).\nUser layer only. `profiles.<p>.browser` and `global.browser` (an argv) still win.",
+      "properties": {
+        "browser": {
+          "default": "",
+          "description": "Browser for links Neil opens: `system` or `chrome`.",
+          "enum": [
+            "system",
+            "chrome"
+          ],
+          "type": "string",
+          "x-neil-default": "`system`",
+          "x-neil-tier": "later"
+        },
+        "browser_cmd": {
+          "description": "Your own browser command, with `{url}` where the link goes (wins over `browser`).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "chrome_profile": {
+          "description": "Chrome profile folder (`Profile 2`); enter lists your profiles.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "Chrome's last used",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "OrganizeCfg": {
       "additionalProperties": false,
       "description": "`[organize]`: AI names for sessions. User layer only; applied without restart.",
@@ -3276,6 +3315,13 @@
         "sound_name": "",
         "urgency": "normal"
       }
+    },
+    "open": {
+      "$ref": "#/$defs/OpenCfg",
+      "default": {
+        "browser": ""
+      },
+      "description": "Which browser opens links (`[open]`, docs/CONFIG.md). User config only."
     },
     "organize": {
       "$ref": "#/$defs/OrganizeCfg",

@@ -832,6 +832,50 @@ fn open_editor(ui: &mut UiState, target: Target, text: &str, multiline: bool) {
     ui.mode = Mode::ViewEdit;
 }
 
+/// The field that lists the Chrome profiles instead of taking typed text.
+const CHROME_FIELD: &str = "open.chrome_profile";
+
+/// Open the guided Chrome profile picker (`folder — name`). `false`: there are none to
+/// list (or still being read), so the field takes typed text.
+fn chrome_picker(
+    ui: &mut UiState,
+    sec: Sec,
+    id: &str,
+    f: Field,
+    cur: Option<&toml::Value>,
+) -> bool {
+    let Some(list) = neil_core::browser::chrome_profiles_cached() else {
+        say(
+            ui,
+            "Reading Chrome's profile list: press enter again in a moment.",
+        );
+        return true;
+    };
+    if list.is_empty() {
+        say(
+            ui,
+            "No Chrome profiles found: type the profile folder, such as Profile 2.",
+        );
+        return false;
+    }
+    let mut options = vec![String::new()];
+    options.extend(neil_core::browser::chrome_pick_options(&list));
+    let cur = cur.and_then(toml::Value::as_str).unwrap_or_default();
+    let sel = options
+        .iter()
+        .position(|o| !cur.is_empty() && neil_core::browser::chrome_dir_of(o) == cur)
+        .unwrap_or(0);
+    ui.hub.settings.picker = Some(Picker {
+        sec,
+        id: id.to_string(),
+        field: f,
+        options,
+        sel,
+        ticks: None,
+    });
+    true
+}
+
 /// `enter` on a field: toggle a switch, open a picker, or edit the text.
 fn edit_field(ui: &mut UiState, sec: Sec) {
     let (Some(e), Some(f)) = (sel_entry(ui, sec), sel_field(ui, sec)) else {
@@ -847,6 +891,9 @@ fn edit_field(ui: &mut UiState, sec: Sec) {
         return;
     }
     let cur = field_value(ui, sec, &e.id, &f);
+    if f.doc.path == CHROME_FIELD && chrome_picker(ui, sec, &e.id, f, cur.as_ref()) {
+        return;
+    }
     match f.doc.kind {
         FieldKind::Bool => {
             let on = cur.and_then(|v| v.as_bool()).unwrap_or(false);
@@ -1305,16 +1352,21 @@ fn pick(ui: &mut UiState) {
                 .collect();
             (!items.is_empty()).then_some(toml::Value::Array(items))
         }
-        None => p
-            .options
-            .get(p.sel)
-            .filter(|o| !o.is_empty())
-            .map(|o| toml::Value::String(o.clone())),
+        None => p.options.get(p.sel).filter(|o| !o.is_empty()).map(|o| {
+            let o = if p.field.doc.path == CHROME_FIELD {
+                neil_core::browser::chrome_dir_of(o)
+            } else {
+                o
+            };
+            toml::Value::String(o.to_string())
+        }),
     };
     set_field(ui, p.sec, &p.id, p.field, v);
 }
 
 pub fn reduce(ui: &mut UiState, a: &Action, _ctx: &ReduceCtx) -> Option<Vec<Cmd>> {
+    // Read Chrome's profile list in the background, ready for the guided picker.
+    neil_core::browser::chrome_profiles_prefetch();
     sync(ui);
     if ui.hub.settings.editor.is_some() && !matches!(ui.mode, Mode::ViewEdit) {
         ui.hub.settings.editor = None;

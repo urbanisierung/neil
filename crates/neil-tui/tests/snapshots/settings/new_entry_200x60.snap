@@ -13,6 +13,7 @@
 │ Thresholds           ││                                                                                                                                                                              │
 │ Interface            ││                                                                                                                                                                              │
 │ Rail                 ││                                                                                                                                                                              │
+│ Browser              ││                                                                                                                                                                              │
 │ Keys                 ││                                                                                                                                                                              │
 │ Shell                ││                                                                                                                                                                              │
 │ Allow rules          ││                                                                                                                                                                              │
@@ -25,13 +26,13 @@
 │ Backup               ││                                                                                                                                                                              │
 │ Updates              ││                                                                                                                                                                              │
 │ Web and remote       ││                                                                                                                                                                              │
-│ Integrations         ││                                                                                                                                                                              │
-│ Overlay              ││                                           ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
-│ Light                ││                                           ┃ id            demo-tab                                       ┃                                                                   │
-│ Groups               ││                                           ┃ title                                                        ┃                                                                   │
-│ Key bindings         ││                                           ┃ queue                                                        ┃                                                                   │
-│ States               ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
-│ Flows                ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Integrations         ││                                           ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
+│ Overlay              ││                                           ┃ id            demo-tab                                       ┃                                                                   │
+│ Light                ││                                           ┃ title                                                        ┃                                                                   │
+│ Groups               ││                                           ┃ queue                                                        ┃                                                                   │
+│ Key bindings         ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
+│ States               ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Flows                ││                                                                                                                                                                              │
 │ Attention            ││                                                                                                                                                                              │
 │ Queues               ││                                                                                                                                                                              │
 │ Wizards              ││                                                                                                                                                                              │
@@ -40,7 +41,6 @@
 │ Setup repositories...││                                                                                                                                                                              │
 │ Config sync...       ││                                                                                                                                                                              │
 │ Reset Neil...        ││                                                                                                                                                                              │
-│                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │

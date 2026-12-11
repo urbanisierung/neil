@@ -823,7 +823,7 @@ pub static ALL: &[Capability] = &[
         title: "Profiles",
         summary: "Keep several Claude logins apart, each with its own folders, tools and settings.",
         category: Category::Profiles,
-        sections: &["profiles"],
+        sections: &["profiles", "open"],
         files: &[ConfigFile::NeilToml],
         commands: &["accounts"],
         docs: "docs/PROFILES.md",

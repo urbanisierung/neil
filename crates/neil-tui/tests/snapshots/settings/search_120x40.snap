@@ -13,6 +13,7 @@
 │ Thresholds           │┃                                                                                              ┃
 │ Interface            │┃                                                                                              ┃
 │ Rail                 │┃                                                                                              ┃
+│ Browser              │┃                                                                                              ┃
 │ Keys                 │┃                                                                                              ┃
 │ Shell                │┃                                                                                              ┃
 │ Allow rules          │┃                                                                                              ┃
@@ -35,7 +36,6 @@
 │ Attention            │┃                                                                                              ┃
 │ Queues               │┃                                                                                              ┃
 │ Wizards              │┃                                                                                              ┃
-│ Writes               │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  type to narrow · Enter results · Esc clear

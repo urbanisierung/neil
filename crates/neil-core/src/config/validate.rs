@@ -125,6 +125,25 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     let envs: HashSet<&str> = env_names.iter().map(String::as_str).collect();
     let queues: HashSet<&str> = cfg.queue.iter().map(|x| x.name.as_str()).collect();
     let unknown_env = |path: String, id: &str| super::profile::unknown_env(path, id, &env_names);
+    if !matches!(cfg.open.browser.as_str(), "" | "system" | "chrome") {
+        e.push(ConfigError::invalid(
+            "open.browser",
+            "must be `system` or `chrome`",
+        ));
+    }
+    if let Some(d) = &cfg.open.chrome_profile
+        && !crate::browser::valid_chrome_profile(d)
+    {
+        e.push(ConfigError::invalid(
+            "open.chrome_profile",
+            "must be a Chrome profile folder name such as `Default` or `Profile 2`",
+        ));
+    }
+    if let Some(b) = &cfg.open.browser_cmd
+        && let Err(m) = crate::browser::validate_argv(b)
+    {
+        e.push(ConfigError::invalid("open.browser_cmd", m));
+    }
     if let Some(b) = &cfg.global.browser
         && let Err(m) = crate::browser::validate_argv(b)
     {

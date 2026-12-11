@@ -917,7 +917,7 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
         "lanes_terminal" => Msg::EnterTerm,
         "lanes_open" => match selected(app) {
             Some(ASel::Act(a)) => Msg::Open(a),
-            _ => Msg::Ran(Err("Select a cloud session in Activities first".into())),
+            _ => Msg::Ran(Err("Select an activity first".into())),
         },
         "lanes_local" => match real_project(app) {
             Some(p) => Msg::Local(local::Msg::Open(p)),
@@ -1159,6 +1159,13 @@ fn activate(app: &App, lane: Lane, i: usize) -> Msg {
         && let Some(r @ ASel::Pr(..)) = act_rows(app).0.get(i).map(ARow::sel)
     {
         return Msg::OpenRef(r);
+    }
+    // Enter on a page-kind activity opens its page; the others show their pane.
+    if lane == Lane::Activities
+        && let Some(ASel::Act(a)) = act_rows(app).0.get(i).map(ARow::sel)
+        && open::is_link(app, a)
+    {
+        return Msg::Open(a);
     }
     Msg::Focus(lane.next(1))
 }

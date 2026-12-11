@@ -167,7 +167,7 @@ lanes_new_project | lanes: new project | Open | Harmless | - |
 lanes_new_sub | lanes: new sub-project | Open | Harmless | - | 
 lanes_add | lanes: add activity | Open | Harmless | - | 
 lanes_terminal | lanes: type in the terminal | Open | Harmless | - | 
-lanes_open | lanes: open the cloud session in the browser | Open | Harmless | - | 
+lanes_open | lanes: open the activity (page, pane or log) | Open | Harmless | - | 
 lanes_local | lanes: new local session | Open | Harmless | - | 
 lanes_subs | lanes: subscriptions (PRs ready to merge…) | Open | Harmless | - | 
 lanes_quick | lanes: quick session from profile | Open | Harmless | - | 

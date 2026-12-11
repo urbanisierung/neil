@@ -119,6 +119,7 @@ pub const DEFS: &[Def] = &[
     d("thresholds", "Thresholds", "thresholds.", S, None),
     d("ui", "Interface", "ui.", S, None),
     d("rail", "Rail", "rail.", S, None),
+    d("open", "Browser", "open.", S, None),
     d("keys", "Keys", "keys.", S, None),
     d("shell", "Shell", "shell.", S, None),
     d("allow_rules", "Allow rules", "allow_rules.", S, None),
@@ -994,6 +995,9 @@ fn activate(app: &mut App) {
         set_value(app, si, &r, None);
         return;
     }
+    if r.doc.path == CHROME_FIELD && chrome_pick(s, &r) {
+        return;
+    }
     match r.ctl {
         Control::Toggle => toggle(app),
         Control::Cycle | Control::Pick => {
@@ -1044,6 +1048,37 @@ fn activate(app: &mut App) {
         }
         _ => s.edit = Some(Line::new(edit_text(&r))),
     }
+}
+
+/// The field whose Enter lists the Chrome profiles (name and folder) to choose from.
+const CHROME_FIELD: &str = "open.chrome_profile";
+
+/// Open the Chrome profile picker. `false`: no profiles to list (Chrome absent), so the
+/// field takes typed text; while the list is still being read, says so and keeps the keys.
+fn chrome_pick(s: &mut State, r: &Row) -> bool {
+    let Some(list) = neil_core::browser::chrome_profiles_cached() else {
+        s.err = Some((
+            r.key().to_string(),
+            "Reading Chrome's profiles: press Enter again".into(),
+        ));
+        return true;
+    };
+    if list.is_empty() {
+        return false;
+    }
+    let mut o = vec!["(default)".to_string()];
+    o.extend(neil_core::browser::chrome_pick_options(&list));
+    let now = r.value.as_ref().and_then(Value::as_str).unwrap_or_default();
+    let sel = o
+        .iter()
+        .position(|x| !now.is_empty() && neil_core::browser::chrome_dir_of(x) == now)
+        .unwrap_or(0);
+    s.pop = Some(Pop::Pick {
+        opts: o,
+        sel,
+        ticks: None,
+    });
+    true
 }
 
 fn toggle(app: &mut App) {
@@ -1481,6 +1516,13 @@ fn pop_key(app: &mut App, k: &KeyEvent) {
         }
         Do::Set(v) => {
             if let Some((si, r)) = cur_row(s) {
+                // A Chrome profile option reads `folder — name`: the folder is the value.
+                let v = match v {
+                    Some(Value::String(t)) if r.doc.path == CHROME_FIELD => Some(Value::String(
+                        neil_core::browser::chrome_dir_of(&t).to_string(),
+                    )),
+                    v => v,
+                };
                 set_value(app, si, &r, v);
             }
         }
@@ -1815,6 +1857,8 @@ fn click(app: &mut App, id: &str, item: Option<usize>, fx: &mut Fx) {
 pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     match m {
         Msg::Open => {
+            // Read Chrome's profile list in the background for the guided picker.
+            neil_core::browser::chrome_profiles_prefetch();
             let s = &mut app.settings;
             s.open = true;
             let arm = !std::mem::replace(&mut s.polling, true);

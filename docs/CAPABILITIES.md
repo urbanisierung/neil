@@ -43,7 +43,7 @@ new config section or command without an entry there fails CI.
 | Old bridges | The old [bridges] section is accepted and ignored so older files still load. | `bridges` | - | [SLACK_THREADS.md](SLACK_THREADS.md) |
 | CLI tools | Register command-line tools Claude may use, with allowed arguments and no loose secrets. | - | `tools` | [TOOLS.md](TOOLS.md) |
 | Plugins | Add sandboxed WebAssembly plugins that extend Neil, each with only the access you grant. | - | `plugin` | [PLUGINS.md](PLUGINS.md) |
-| Profiles | Keep several Claude logins apart, each with its own folders, tools and settings. | `profiles` | `accounts` | [PROFILES.md](PROFILES.md) |
+| Profiles | Keep several Claude logins apart, each with its own folders, tools and settings. | `profiles`, `open` | `accounts` | [PROFILES.md](PROFILES.md) |
 | Key bindings | Change the keys for any action. | `bind`, `keys` | - | [UX.md](UX.md) |
 | Web surface | A small page on your machine that shows chosen fields of your sessions. | `surface`, `web` | - | [CONFIG.md](CONFIG.md) |
 | Remote surface | Let your phone or another machine see and answer sessions, with only the verbs you list. | - | - | [SECURITY.md](SECURITY.md) |

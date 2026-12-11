@@ -27,6 +27,8 @@ const ARRAY_TABLES: &[&str] = &[
 /// everything under `[profiles.*]`, and sections the example leaves out.
 const HAND_LIST: &[&str] = &[
     "global.browser",
+    "open.chrome_profile",
+    "open.browser_cmd",
     "profiles.<p>.browser",
     "profiles.<p>.label",
     "profiles.<p>.claude_bin",

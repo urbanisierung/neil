@@ -635,11 +635,48 @@ fn o_opens_the_cloud_session_page_in_activities_and_details() {
 }
 
 #[test]
-fn o_on_a_local_session_says_why_and_opens_nothing() {
+fn o_on_a_local_session_resumes_in_its_pane_without_the_browser_or_a_warning() {
     let (mut t, log) = opening(Ok(()));
     t.press("tab").press("o");
     assert!(log.lock().unwrap().is_empty());
-    assert!(t.render().contains("Only cloud sessions"), "{}", t.render());
+    let s = t.render();
+    assert!(
+        !s.contains("Only cloud sessions") && !s.contains("only"),
+        "{s}"
+    );
+    assert!(s.contains("Resumed in the terminal pane"), "{s}");
+}
+
+#[test]
+fn open_works_for_a_watched_pr_and_enter_opens_it_too() {
+    use neil_core::project::ActivityKind;
+    let db = discovered();
+    db.activities_sync(
+        &[act(
+            K::WatchPr,
+            "acme/widgets#7",
+            "Merged cleanup",
+            "acme/widgets",
+            None,
+        )],
+        1_001,
+    )
+    .unwrap();
+    let b = db.project_create_under("Billing", None, 1_000).unwrap();
+    let id = db
+        .activity_by_key(ActivityKind::WatchPr, "acme/widgets#7")
+        .unwrap()
+        .unwrap()
+        .id;
+    db.activity_file(id, Some(b), 1_000).unwrap();
+    let (mut t, log) = rig(db, Ok(()));
+    t.press("tab").press("o");
+    assert_eq!(
+        log.lock().unwrap().clone(),
+        ["https://github.com/acme/widgets/pull/7"]
+    );
+    t.press("enter");
+    assert_eq!(log.lock().unwrap().len(), 2);
 }
 
 #[test]

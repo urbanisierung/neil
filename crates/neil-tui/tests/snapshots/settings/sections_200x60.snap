@@ -13,14 +13,15 @@
 ┃ Thresholds           ┃│   How many sessions run at once; more wait in line. · default 4                                                                                                              │
 ┃ Interface            ┃│ default_environment               —                                                                                                                                 default  │
 ┃ Rail                 ┃│   The environment a new session uses when you name none. · default default                                                                                                   │
-┃ Keys                 ┃│ perf_overlay                      off                                                                                                                               default  │
-┃ Shell                ┃│   Start with the performance overlay on; the key ctrl+shift+d toggles it. · default false                                                                                    │
-┃ Allow rules          ┃│ keep_sessions                     off                                                                                                                               default  │
-┃ Ledger               ┃│   Keep local sessions running while Neil is closed or updated (macOS, Linux). · default false                                                                                │
-┃ Prices               ┃│ default_profile                   —                                                                                                                                 default  │
-┃ Diary                ┃│   The Claude login used when you name none; needed with several profiles. · default the only profile                                                                         │
-┃ Organize             ┃│ browser                           —                                                                                                                                 default  │
-┃ Config agent         ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the system default browser                                                                │
+┃ Browser              ┃│ perf_overlay                      off                                                                                                                               default  │
+┃ Keys                 ┃│   Start with the performance overlay on; the key ctrl+shift+d toggles it. · default false                                                                                    │
+┃ Shell                ┃│ keep_sessions                     off                                                                                                                               default  │
+┃ Allow rules          ┃│   Keep local sessions running while Neil is closed or updated (macOS, Linux). · default false                                                                                │
+┃ Ledger               ┃│ default_profile                   —                                                                                                                                 default  │
+┃ Prices               ┃│   The Claude login used when you name none; needed with several profiles. · default the only profile                                                                         │
+┃ Diary                ┃│ browser                           —                                                                                                                                 default  │
+┃ Organize             ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the system default browser                                                                │
+┃ Config agent         ┃│                                                                                                                                                                              │
 ┃ Retention            ┃│                                                                                                                                                                              │
 ┃ Backup               ┃│                                                                                                                                                                              │
 ┃ Updates              ┃│                                                                                                                                                                              │
@@ -40,7 +41,6 @@
 ┃ Setup repositories...┃│                                                                                                                                                                              │
 ┃ Config sync...       ┃│                                                                                                                                                                              │
 ┃ Reset Neil...        ┃│                                                                                                                                                                              │
-┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │

@@ -733,6 +733,22 @@ cfg!(
     }
 );
 cfg!(
+    /// `[open]`: which browser opens the links Neil shows (pull requests, claude.ai pages).
+    /// User layer only. `profiles.<p>.browser` and `global.browser` (an argv) still win.
+    #[derive(Default)]
+    pub struct OpenCfg {
+        /// `""` / `system`: the OS opener; `chrome`: Google Chrome (with `chrome_profile`).
+        #[serde(default)]
+        pub browser: String,
+        /// Chrome profile directory (`Default`, `Profile 2`) for `browser = "chrome"`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub chrome_profile: Option<String>,
+        /// Your own command, `{url}` marks the link (else it is appended). Wins over `browser`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub browser_cmd: Option<Vec<String>>,
+    }
+);
+cfg!(
     /// `[config_agent]`: the model "Configure with agent" (`neil config agent`) starts claude
     /// with. User layer only; applied without restart.
     pub struct ConfigAgentCfg {
@@ -1012,6 +1028,8 @@ pub struct Config {
     pub bind: Vec<Bind>,
     /// How key chords are read (`[keys]`).
     pub keys: KeysCfg,
+    /// Which browser opens links (`[open]`, docs/CONFIG.md). User config only.
+    pub open: OpenCfg,
     /// Your own "new session" forms (`[[wizard]]`).
     pub wizard: Vec<Wizard>,
     /// Kinds of text Neil may type into a session (`[write.<n>]`).
