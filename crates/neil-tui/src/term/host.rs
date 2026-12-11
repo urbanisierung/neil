@@ -310,9 +310,10 @@ impl Engine {
                 me.feed(&b);
             }
             if let Some(me) = w.upgrade() {
-                me.ended.store(true, Ordering::Release);
+                // Already ended: `stop` saved it (quit).
+                let was = me.ended.swap(true, Ordering::AcqRel);
                 neil_core::activity::output();
-                if me.keep.is_some() {
+                if me.keep.is_some() && !was {
                     // Off the runtime's workers: file writes.
                     let _ = tokio::task::spawn_blocking(move || me.save()).await;
                 }
@@ -380,7 +381,7 @@ impl Host for Engine {
     }
     fn stop(&self) {
         // Quit: a shell that is still running keeps what it shows (an ended one saved it).
-        if !self.ended.load(Ordering::Acquire) {
+        if self.keep.is_some() && !self.ended.swap(true, Ordering::AcqRel) {
             self.save();
         }
         if let Some((h, id)) = &self.pty {

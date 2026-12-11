@@ -372,6 +372,17 @@ fn spawn(app: &mut App, k: TermKey, fx: &mut Fx) {
     }));
 }
 
+/// Removes the kept terminal folders of activities that are gone (deleted), off the loop.
+pub fn prune_terms(app: &App) {
+    let Some(j) = app.jobs.as_ref() else { return };
+    let live: Vec<ActivityId> = app.home.snap.acts.iter().map(|a| a.id).collect();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let data = neil_core::config::expand_home(&j.handle().cfg.global.data_dir, home.as_deref());
+    j.run(move |_| {
+        term::persist::prune(&data, &live);
+    });
+}
+
 /// A terminal activity's shell is up: shown, ended when Neil quits, and given the keyboard
 /// when the Details lane has the focus on it.
 fn term_up(app: &mut App, k: TermKey, h: term::HostRef, fx: &mut Fx) {
