@@ -116,6 +116,10 @@ pub struct Jobs {
     notices: Arc<std::sync::Mutex<Vec<neil_ui::Notice>>>,
 }
 
+/// Boxed job closures: one task type per helper, not per call site (binary size).
+type RunFn = Box<dyn FnOnce(&dyn Fn(Msg)) + Send>;
+type BlockingFn = Box<dyn FnOnce(&AppHandle) -> Option<Msg> + Send>;
+
 impl Jobs {
     pub fn new(h: Arc<AppHandle>, wake: Waker<Msg>) -> Self {
         Self {
@@ -133,7 +137,7 @@ impl Jobs {
     /// Runs `f` on a blocking thread; it sends any number of messages to the loop.
     pub fn run(&self, f: impl FnOnce(&dyn Fn(Msg)) + Send + 'static) {
         // Boxed: one tokio task per helper, not one per call site (binary size).
-        let f: Box<dyn FnOnce(&dyn Fn(Msg)) + Send> = Box::new(f);
+        let f: RunFn = Box::new(f);
         let w = self.wake.clone();
         self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             f(&|m| {
@@ -201,7 +205,7 @@ impl Jobs {
 
     /// Runs `f` with the handle on a blocking thread; its message (if any) goes to the loop.
     pub fn blocking(&self, f: impl FnOnce(&AppHandle) -> Option<Msg> + Send + 'static) {
-        let f: Box<dyn FnOnce(&AppHandle) -> Option<Msg> + Send> = Box::new(f);
+        let f: BlockingFn = Box::new(f);
         let (h, w) = (self.h.clone(), self.wake.clone());
         self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             if let Some(m) = f(&h) {
