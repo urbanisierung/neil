@@ -790,6 +790,7 @@ fn screen_cmd(st: &UiState, a: &StageAction) -> Option<Cmd> {
         "lanes_new_sub" => Cmd::OpenHome("lanes_new_sub"),
         "lanes_add" => Cmd::OpenHome("lanes_add"),
         "lanes_terminal" => Cmd::OpenHome("lanes_terminal"),
+        "lanes_open" => Cmd::OpenHome("lanes_open"),
         "lanes_classic" => Cmd::OpenHome("lanes_classic"),
         "cloud_guide" => Cmd::OpenCloudGuide,
         "config_file" => Cmd::OpenConfigFile(None),

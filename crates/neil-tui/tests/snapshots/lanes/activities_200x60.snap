@@ -58,7 +58,7 @@
 │                                  │┃                                                      ┃│                                                                                                          │
 │                                  │┃                                                      ┃│                                                                                                          │
 └──────────────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-a add activity · u remove · Enter details · h/l fold                                                                                                      Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
+a add activity · u remove · o open in browser · Enter details · h/l fold                                                                                  Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 gggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg

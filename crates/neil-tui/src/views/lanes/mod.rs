@@ -10,6 +10,7 @@
 //! Data is the Home snapshot (`app.home.snap`, read off the loop by `home::Msg::Reload`).
 //! Every write is an [`Op`] run on a blocking job; the answer comes back as [`Msg::Ran`].
 
+pub mod open;
 pub mod picker;
 pub mod rows;
 pub mod view;
@@ -167,6 +168,10 @@ pub enum Msg {
     /// Open the add-activity picker for the selected project.
     Add,
     Picker(picker::Msg),
+    /// `o`: the cloud session of this activity on claude.ai (a process spawn, off the loop).
+    Open(ActivityId),
+    /// The opener finished: the URL it was given, and whether the page opened.
+    Opened(String, Result<(), String>),
     Scroll(Lane, i32),
     /// Give the Details lane's terminal the keyboard (a terminal activity's shell starts,
     /// or starts again once ended).
@@ -200,6 +205,8 @@ pub struct State {
     pub term: Option<TermKey>,
     /// Terminal activities whose shell is starting off the loop.
     pub starting: Vec<TermKey>,
+    /// Replaces the shell's browser opener (tests).
+    pub opener: Option<open::Opener>,
 }
 
 /// The session-id prefix of a terminal activity's own shell (`term:<activity id>`).
@@ -290,6 +297,11 @@ pub fn act_rows(app: &App) -> (Vec<ARow>, usize) {
 }
 
 /// The activity the Details lane shows.
+fn selected_is(app: &App, kind: ActivityKind) -> bool {
+    matches!(selected(app), Some(ASel::Act(a))
+        if app.home.snap.acts.iter().any(|x| x.id == a && x.kind == kind))
+}
+
 pub fn selected(app: &App) -> Option<ASel> {
     let (r, i) = act_rows(app);
     r.get(i).map(ARow::sel)
@@ -405,7 +417,9 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         }
         Msg::Focus(l) => {
             focus(app, l, fx);
-            if l == Lane::Details {
+            // Only a local shell takes the keyboard on focus; a cloud session's Details keep
+            // the lane keys (o opens it in the browser, Enter still types).
+            if l == Lane::Details && !selected_is(app, ActivityKind::Cloud) {
                 enter_term(app, fx);
             }
         }
@@ -535,6 +549,8 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             }
         }
         Msg::Picker(m) => picker::update(app, m, fx),
+        Msg::Open(a) => open::start(app, a, fx),
+        Msg::Opened(url, r) => open::done(app, &url, r, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             _ => app.lanes.alist.scroll(d),
@@ -622,6 +638,10 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
         },
         "lanes_add" => Msg::Add,
         "lanes_terminal" => Msg::EnterTerm,
+        "lanes_open" => match selected(app) {
+            Some(ASel::Act(a)) => Msg::Open(a),
+            _ => Msg::Ran(Err("Select a cloud session in Activities first".into())),
+        },
         _ => return false,
     };
     if !matches!(m, Msg::Show(_)) && !app.lanes.on {
@@ -710,6 +730,10 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             p.map(|p| Msg::Begin(Mode::Delete(p)))
         }
         (KeyCode::Char('m'), Lane::Projects) => p.map(|p| Msg::Begin(Mode::Move(p))),
+        (KeyCode::Char('o'), Lane::Activities | Lane::Details) => match selected(app) {
+            Some(ASel::Act(a)) => Some(Msg::Open(a)),
+            _ => None,
+        },
         (KeyCode::Char('u'), Lane::Activities) => match selected(app) {
             Some(ASel::Act(a)) => Some(Msg::Run(Op::Unassign(a))),
             _ => None,

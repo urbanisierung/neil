@@ -70,6 +70,7 @@ d | delete
 m | move
 h/l | fold
 u | remove
+o | open in browser
 Enter | details · move under it
 Enter/i | type in the terminal
 / | find

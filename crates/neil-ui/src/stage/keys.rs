@@ -826,6 +826,12 @@ pub mod act {
         V::Open,
         Harmless,
     );
+    pub const LANES_OPEN: A = a(
+        "lanes_open",
+        "lanes: open the cloud session in the browser",
+        V::Open,
+        Harmless,
+    );
     pub const LANES_CLASSIC: A = a("lanes_classic", "lanes: classic stage", V::Open, Harmless);
 }
 
@@ -844,11 +850,13 @@ pub mod lanes {
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("a", "add activity"),
         ("u", "remove"),
+        ("o", "open in browser"),
         ("Enter", "details"),
         ("h/l", "fold"),
     ];
     pub const DETAILS: &[(&str, &str)] = &[
         ("Enter/i", "type in the terminal"),
+        ("o", "open in browser"),
         ("/", "find"),
         ("[ ]", "tabs"),
         ("h", "back"),
@@ -886,7 +894,7 @@ pub mod lanes {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 44] = [
+pub const BY_NAME: [&StageAction; 45] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -930,6 +938,7 @@ pub const BY_NAME: [&StageAction; 44] = [
     &act::LANES_NEW_SUB,
     &act::LANES_ADD,
     &act::LANES_TERMINAL,
+    &act::LANES_OPEN,
     &act::LANES_CLASSIC,
 ];
 

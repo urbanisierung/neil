@@ -56,22 +56,59 @@ pub fn browser_for<'a>(cfg: &'a Config, profile: Option<&'a Profile>) -> Option<
         .filter(|b| !b.is_empty())
 }
 
-/// The OS default opener.
-fn default_argv() -> Vec<String> {
-    #[cfg(target_os = "macos")]
-    return vec!["open".into()];
-    #[cfg(windows)]
-    return vec!["rundll32".into(), "url.dll,FileProtocolHandler".into()];
-    #[cfg(all(unix, not(target_os = "macos")))]
-    vec!["xdg-open".into()]
+/// The platforms the default opener differs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Os {
+    Mac,
+    Windows,
+    Unix,
 }
 
-/// Start the browser for `url` and return at once; the child is reaped on a helper thread.
-/// Errors name the program, never the URL (it may carry a session id).
+impl Os {
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Os::Mac
+        } else if cfg!(windows) {
+            Os::Windows
+        } else {
+            Os::Unix
+        }
+    }
+}
+
+/// The OS default opener of `os`: `open`, `rundll32 url.dll,FileProtocolHandler` or `xdg-open`.
+pub fn default_argv_for(os: Os) -> Vec<String> {
+    match os {
+        Os::Mac => vec!["open".into()],
+        Os::Windows => vec!["rundll32".into(), "url.dll,FileProtocolHandler".into()],
+        Os::Unix => vec!["xdg-open".into()],
+    }
+}
+
+/// True where the default opener cannot show a page: Unix with neither `DISPLAY` nor
+/// `WAYLAND_DISPLAY` set (`var` reads an environment variable; empty counts as unset).
+pub fn headless(os: Os, var: impl Fn(&str) -> Option<String>) -> bool {
+    let set = |k: &str| var(k).is_some_and(|v| !v.is_empty());
+    os == Os::Unix && !set("DISPLAY") && !set("WAYLAND_DISPLAY")
+}
+
+/// How long [`open`] waits for the opener to fail. A browser still running after that is
+/// a success (one that stays in the foreground).
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Start the browser for `url`. BLOCKS up to [`SETTLE`] (a job thread only): an opener
+/// that exits with an error in that time (`xdg-open` without a browser) is an `Err`, else
+/// the child is reaped on a helper thread. Without a display the default opener is not
+/// started. Errors name the program, never the URL (it may carry a session id).
 pub fn open(url: &str, browser: Option<&[String]>) -> Result<(), String> {
     let (prog, args) = match browser {
         Some(b) => build_argv(b, url)?,
-        None => build_argv(&default_argv(), url)?,
+        None => {
+            if headless(Os::current(), |k| std::env::var(k).ok()) {
+                return Err("no display".into());
+            }
+            build_argv(&default_argv_for(Os::current()), url)?
+        }
     };
     let mut child = Command::new(&prog)
         .args(args)
@@ -80,6 +117,15 @@ pub fn open(url: &str, browser: Option<&[String]>) -> Result<(), String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("could not start {prog}: {e}"))?;
+    let t0 = std::time::Instant::now();
+    while t0.elapsed() < SETTLE {
+        match child.try_wait() {
+            Ok(Some(st)) if st.success() => return Ok(()),
+            Ok(Some(st)) => return Err(format!("{prog} failed ({st})")),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+            Err(e) => return Err(format!("{prog}: {e}")),
+        }
+    }
     std::thread::spawn(move || {
         let _ = child.wait();
     });
@@ -151,6 +197,29 @@ mod tests {
         assert!(build_argv(&v(&["x"]), "file:///x").is_err());
         assert!(build_argv(&v(&["{url}"]), "https://a.b").is_err());
         assert!(open("file:///x", Some(&v(&["true"]))).is_err());
+    }
+    #[test]
+    fn default_opener_per_os() {
+        assert_eq!(default_argv_for(Os::Mac), ["open"]);
+        assert_eq!(default_argv_for(Os::Unix), ["xdg-open"]);
+        assert_eq!(
+            default_argv_for(Os::Windows),
+            ["rundll32", "url.dll,FileProtocolHandler"]
+        );
+        let (p, a) = build_argv(&default_argv_for(Os::Unix), "https://claude.ai/code/x").unwrap();
+        assert_eq!(p, "xdg-open");
+        assert_eq!(a, ["https://claude.ai/code/x"]);
+    }
+    #[test]
+    fn headless_is_unix_without_a_display() {
+        let none = |_: &str| None;
+        let wl = |k: &str| (k == "WAYLAND_DISPLAY").then(|| "wayland-0".to_string());
+        let empty = |_: &str| Some(String::new());
+        assert!(headless(Os::Unix, none));
+        assert!(headless(Os::Unix, empty));
+        assert!(!headless(Os::Unix, wl));
+        assert!(!headless(Os::Mac, none));
+        assert!(!headless(Os::Windows, none));
     }
     #[test]
     fn profile_beats_global_beats_default() {

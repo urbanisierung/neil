@@ -2,8 +2,8 @@
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ ▶ Projects ────┐┌ Activities ──────────┐┌ Details ───────────────────────────┐
 │ ▾ Bi┏ Add to Billing ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓     │
-│  ▾ A┃ Sessions not in a project (1) · Space marks · Enter adds         ┃     │
-│     ┃ ● Tidy the docs index                    local session acme/docs ┃     │
+│  ▾ A┃ Discovered sessions are in the groups below                      ┃     │
+│     ┃ ▸ Discovered local sessions (1) ›                                ┃     │
 │   Do┃ + New local Claude session                                       ┃     │
 │     ┃ + New cloud Claude session                                       ┃     │
 │     ┃ + New terminal                                                   ┃; its│
@@ -19,7 +19,7 @@
 │     ┃                                                                  ┃     │
 │     ┃                                                                  ┃     │
 │     ┃                                                                  ┃     │
-│     ┃ ↑↓ move · Space mark · Enter add/start · Esc close               ┃     │
+│     ┃ ↑↓ move · Enter/→ open group or start · Esc close                ┃     │
 │     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     │
 └────────────────┘└──────────────────────┘└────────────────────────────────────┘
 n new project · N sub-project · a…Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
