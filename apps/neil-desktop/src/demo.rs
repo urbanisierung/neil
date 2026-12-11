@@ -1243,18 +1243,18 @@ fn with_watched(seeds: &'static [Seed], watched: bool) -> Vec<&'static Seed> {
         .collect()
 }
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// A commit of a watched demo branch: (short sha, subject, seconds ago).
 type DemoCommit = (&'static str, &'static str, i64);
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// A changed file: (path, status, additions, deletions).
 type DemoFile = (&'static str, char, u32, u32);
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// The commits (newest first), the files (largest change first) and the totals (files,
 /// additions, deletions) of a branch.
 type DemoLists = (&'static [DemoCommit], &'static [DemoFile], (u64, u64, u64));
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// What GitHub would give for a branch of [`WATCHED_SEEDS`]. The newest sha is the head of
 /// the branch's last `pr.pushed` event.
 fn watched_lists(branch: &str) -> Option<DemoLists> {
@@ -1366,7 +1366,7 @@ fn watched_lists(branch: &str) -> Option<DemoLists> {
     })
 }
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// The demo's detail reader (WP6): made-up commits and files, no GitHub, no git. The branch
 /// `claude/split-router-tests` answers like a rate-limited GitHub (403) for the failed block.
 fn demo_detail(
@@ -1511,7 +1511,7 @@ const BRIEF_FLAKY: Kind = Kind::Row {
     ],
 };
 
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 /// The demo's transcript reader: the waiting docs session asks to run a command locally.
 /// Never starts claude.
 fn demo_local_request(
@@ -2544,21 +2544,27 @@ pub async fn run() -> Result<ExitCode> {
     )?;
     // The probe's 2,000-session run goes through here: seeding is not app start-up.
     crate::startup::span("demo-seed");
-    #[cfg(feature = "gui")]
-    neil_ui::gui::set_hub(
-        crate::hub::start_demo(
-            w.db.clone(),
-            w.bus.clone(),
-            w.orchestrator.cfg(),
-            Arc::new(neil_runner::Redactor::default()),
-            w.runner.clone(),
-            config_home,
-        )
-        .hooks_with(
-            Some(Arc::new(demo_local_request)),
-            Some(Arc::new(demo_detail)),
-        ),
+    let hub_hooks = crate::hub::start_demo(
+        w.db.clone(),
+        w.bus.clone(),
+        w.orchestrator.cfg(),
+        Arc::new(neil_runner::Redactor::default()),
+        w.runner.clone(),
+        config_home,
+    )
+    .hooks_with(
+        Some(Arc::new(demo_local_request)),
+        Some(Arc::new(demo_detail)),
     );
+    // The TUI reads it from the handle; the window from its global slot.
+    #[cfg_attr(not(feature = "gui"), allow(unused_mut))]
+    let mut hub_slot = Some(hub_hooks);
+    #[cfg(feature = "gui")]
+    if crate::tui_launch::ui() == crate::tui_launch::Ui::Gui
+        && let Some(h) = hub_slot.take()
+    {
+        neil_ui::gui::set_hub(h);
+    }
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
@@ -2930,8 +2936,11 @@ pub async fn run() -> Result<ExitCode> {
             },
             remove: Arc::new(|_| {}),
         }),
-        cloud_guide: None,
-        organize: None,
+        // Canned results: nothing is read or written (`NEIL_DEMO_CLOUDGUIDE` opens a fixture).
+        cloud_guide: Some(crate::cloud_guide::demo_hooks(
+            crate::cloud_guide::demo_start().flatten(),
+        )),
+        organize: Some(demo_organize()),
         // Nothing leaves the machine in the demo: a post "reaches" the root and then its
         // thread reply fails once, so the retry path can be shown.
         slack: Some(neil_ui::handle::SlackHooks {
@@ -2944,7 +2953,9 @@ pub async fn run() -> Result<ExitCode> {
             ),
             retry: Arc::new(|_, _, _| neil_ui::slack_thread::SlackOutcome::ThreadRetried),
         }),
+        hub: None,
     };
+    h.integrations = demo_integrations();
     #[cfg(feature = "gui")]
     {
         h.setup = setup_kind
@@ -2952,10 +2963,8 @@ pub async fn run() -> Result<ExitCode> {
             .map(|k| demo_setup(k, &dir))
             .transpose()?;
         h.integrations = demo_integrations();
-        h.cloud_guide = Some(crate::cloud_guide::demo_hooks(
-            crate::cloud_guide::demo_start().flatten(),
-        ));
     }
+    h.hub = hub_slot.map(Arc::new);
     match crate::tui_launch::ui() {
         #[cfg(feature = "tui")]
         crate::tui_launch::Ui::Tui => {
@@ -2979,6 +2988,62 @@ pub async fn run() -> Result<ExitCode> {
     stop.cancel();
     let _ = std::fs::remove_dir_all(&dir);
     Ok(ExitCode::SUCCESS)
+}
+
+/// "Organize sessions" on fixed suggestions: accepting or dismissing one only drops it from
+/// this list (demo data; no session is changed, nothing is stored, no model runs).
+fn demo_organize() -> neil_ui::handle::OrganizeHooks {
+    use neil_ui::organize::OrgItem;
+    use std::sync::Mutex;
+    let item = |id: &str, title: &str, reason: &str, sessions: &str| OrgItem {
+        id: id.into(),
+        title: title.into(),
+        reason: reason.into(),
+        sessions: sessions.into(),
+    };
+    let rows = Arc::new(Mutex::new(vec![
+        item(
+            "g-payments",
+            "New group \"payments\"",
+            "same repo, 3 sessions",
+            "refund job, ledger fix, retry policy",
+        ),
+        item(
+            "m-docs",
+            "Move \"docs pass\" into \"billing\"",
+            "same repo",
+            "docs pass",
+        ),
+        item(
+            "g-infra",
+            "New group \"infra\"",
+            "terraform in 2 sessions",
+            "tf plan, tf apply",
+        ),
+    ]));
+    let (list, apply, dismiss) = (rows.clone(), rows.clone(), rows);
+    neil_ui::handle::OrganizeHooks {
+        list: Arc::new(move |refresh| {
+            let v = list.lock().map(|v| v.clone()).unwrap_or_default();
+            Ok((v, refresh.then(|| "The demo asks no model.".to_string())))
+        }),
+        apply: Arc::new(move |id| {
+            let mut v = apply.lock().map_err(|_| "busy".to_string())?;
+            let n = v.len();
+            match id {
+                Some(id) => v.retain(|i| i.id != id),
+                None => v.clear(),
+            }
+            Ok(format!("Accepted {} (demo: nothing changed)", n - v.len()))
+        }),
+        dismiss: Arc::new(move |id| {
+            dismiss
+                .lock()
+                .map_err(|_| "busy".to_string())?
+                .retain(|i| i.id != id);
+            Ok("Dismissed".into())
+        }),
+    }
 }
 
 /// Claude's memory files and the repository's `CLAUDE.md` for the memory overlay: the demo
@@ -3328,7 +3393,7 @@ fn seed_artifacts(
         .collect();
     db.upsert_artifacts(&out)?;
     // The GUI hub's artifact scan mark (the TUI reads artifacts in phase 3.6).
-    #[cfg(feature = "gui")]
+    #[cfg(feature = "app-handle")]
     db.set_scan_mark(crate::hub::artifacts::PASS_KEY, &(now - 60).to_string())?;
     Ok(())
 }
@@ -3830,12 +3895,16 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
 /// `NEIL_DEMO_INTEGRATIONS=mixed` (or `=<id>`: the hub opens on that card): the hub on fixed
 /// reports covering every status, a fake test (one fails), fake writes. Nothing is stored,
 /// written, opened or sent; no keychain, no network.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 fn demo_integrations() -> Option<neil_ui::handle::IntegrationsHooks> {
     // `NEIL_DEMO_NEIL` turns the fixture on as well: its reports give the stage a Neil item.
+    // In the terminal the hub is always there (no env var needed).
     let v = std::env::var("NEIL_DEMO_INTEGRATIONS")
         .ok()
-        .or_else(|| std::env::var_os("NEIL_DEMO_NEIL").map(|_| "mixed".to_string()))?;
+        .or_else(|| std::env::var_os("NEIL_DEMO_NEIL").map(|_| "mixed".to_string()))
+        .or_else(|| {
+            (crate::tui_launch::ui() == crate::tui_launch::Ui::Tui).then(|| "mixed".into())
+        })?;
     let start = match v.as_str() {
         "mixed" | "" => None,
         id => Some(Some(neil_core::integrations::Id::parse(id)?)),

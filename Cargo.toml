@@ -172,8 +172,11 @@ opt-level = 3
 # neil-storage at "s": SQLite itself (libsqlite3-sys) stays at 3; the wrapper is not the hot part. -128 KB, budgets hold.
 [profile.release.package.neil-storage]
 opt-level = "s"
+# neil-ui at "z": the stage reducer and its view-models run once per event or board read,
+# microseconds; the TUI links all of them (plan 1.x), and "3" or "s" put the binary over the
+# 20 MiB gate. The frame budget (bench `frame`, tui-probe) holds.
 [profile.release.package.neil-ui]
-opt-level = 3
+opt-level = "z"
 [profile.release.package.cel-interpreter]
 opt-level = 3
 [profile.release.package.libsqlite3-sys]
@@ -197,8 +200,9 @@ opt-level = 3
 [profile.release.package.neil-core]
 opt-level = "z"
 # The TUI frame path (key -> view -> layout -> buffer diff -> bytes): plan E7 budgets.
+# neil-tui at "s" (S4a: the layers are cold code; the size gate); cascivo/ratatui stay at 3.
 [profile.release.package.neil-tui]
-opt-level = 3
+opt-level = "s"
 [profile.release.package.cascivo-tui]
 opt-level = 3
 [profile.release.package.ratatui-core]

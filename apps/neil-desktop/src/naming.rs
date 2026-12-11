@@ -247,6 +247,7 @@ fn due(db: &Db, s: &SessionRow, dg: &str) -> Result<(), Skip> {
     }
 }
 
+#[cfg(any(feature = "gui", test))]
 /// What `neil name --dry-run` shows: the gate answer and the exact prompt. Nothing is spawned.
 pub fn dry_run(
     cfg: &Config,
@@ -414,6 +415,7 @@ async fn work(ctx: &Arc<HubCtx>, id: &SessionId) {
     }
 }
 
+#[cfg(feature = "gui")]
 /// `neil name <id> [--dry-run]`.
 pub async fn cmd_name(w: &crate::wire::Wire, id: &SessionId, dry: bool) -> anyhow::Result<()> {
     let s = w.db.get_session(id)?;
@@ -443,6 +445,7 @@ pub async fn cmd_name(w: &crate::wire::Wire, id: &SessionId, dry: bool) -> anyho
     Ok(())
 }
 
+#[cfg(feature = "gui")]
 /// `neil rename <id> <title>`: a manual name, which no AI name replaces.
 pub fn cmd_rename(w: &crate::wire::Wire, id: &SessionId, title: &str) -> anyhow::Result<()> {
     let t = cap(title, MAX_TITLE);

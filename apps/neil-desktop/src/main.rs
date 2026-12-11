@@ -6,7 +6,7 @@ mod check_cmd;
 mod cli;
 mod cloud_api_source;
 mod cloud_doctor;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod cloud_guide;
 mod cloud_source;
 mod config_cmd;
@@ -20,37 +20,37 @@ mod demo_links;
 #[cfg(feature = "app-handle")]
 mod demo_scheduled;
 mod detach;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod detail_hook;
 mod doctor;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod feedback_ai;
 mod feedback_cmd;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod hub;
 mod init;
 mod keyprobe;
 mod ledger_cmd;
 mod limits_cmd;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod naming;
 mod open_cmd;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod organize;
 mod plan;
 mod plugin;
 mod projects_cmd;
 mod retention;
 mod routines;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod search_corpus;
 mod sessions;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod slack_post;
 mod source;
 mod startup;
 mod subscribe;
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 mod summarise;
 mod tools;
 mod tui_launch;
@@ -1056,6 +1056,25 @@ async fn run_safe(
     );
     let mut changes = spawn_config_watch(paths, current, status_tx, stop.clone());
     let orch = spawn_orchestrator(&w.orchestrator, &stop);
+    // In a terminal the TUI runs in safe mode: banner, every problem, setup to fix them.
+    #[cfg(feature = "tui")]
+    if tui_launch::ui() == tui_launch::Ui::Tui {
+        let wf = workflows::Live::new(
+            &w,
+            w.orchestrator.active_profile(),
+            neil_workflow::Registry::builtin(),
+        )?;
+        let h = neil_ui::handle::AppHandle {
+            setup: Some(setup_hooks(&w, status_rx, paths)),
+            ..app_handle(&w, wf, Default::default())
+        };
+        let log = detach::log_file(&dd.dir);
+        let end = run_safe_tui(h, &log, changes, quit).await;
+        stop.cancel();
+        let _ = orch.await;
+        drop(app_lock);
+        return end;
+    }
     #[cfg(feature = "gui")]
     let end = if tui_launch::ui() != tui_launch::Ui::Gui {
         headless_safe(quit, &mut changes, status_rx).await
@@ -1087,6 +1106,48 @@ async fn run_safe(
     let _ = orch.await;
     drop(app_lock);
     Ok(end)
+}
+
+/// Safe mode in the terminal UI: it runs until the user quits, or until the config watch sees
+/// a valid file; then the TUI is stopped and the full app starts (the caller loops).
+#[cfg(feature = "tui")]
+async fn run_safe_tui(
+    h: neil_ui::handle::AppHandle,
+    log: &std::path::Path,
+    mut changes: tokio::sync::mpsc::UnboundedReceiver<wire::Change>,
+    quit: &CancellationToken,
+) -> Result<SafeEnd> {
+    let tui_quit = CancellationToken::new();
+    let watcher = {
+        let (tq, quit) = (tui_quit.clone(), quit.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    () = quit.cancelled() => {
+                        tq.cancel();
+                        break false;
+                    }
+                    c = changes.recv() => match c {
+                        Some(wire::Change::LeaveSafe(..)) => {
+                            tq.cancel();
+                            break true;
+                        }
+                        Some(c) => report_change(&c),
+                        None => break false,
+                    }
+                }
+            }
+        })
+    };
+    let r = tui_launch::run(h, log, tui_quit).await;
+    let fixed = if watcher.is_finished() {
+        watcher.await.unwrap_or(false)
+    } else {
+        watcher.abort();
+        false
+    };
+    r?;
+    Ok(if fixed { SafeEnd::Fixed } else { SafeEnd::Quit })
 }
 
 /// Safe mode in an open window: wait for the config to become valid, stop the safe wiring
@@ -1430,7 +1491,10 @@ async fn run_ready(
     let r = start_ready(paths, cfg, source, profile).await?;
     #[cfg(feature = "tui")]
     if tui_launch::ui() == tui_launch::Ui::Tui {
-        let h = app_handle(&r.w, r.wf.clone(), r.plugin_hooks());
+        let mut h = app_handle(&r.w, r.wf.clone(), r.plugin_hooks());
+        h.hub = Some(Arc::new(wire::start_hub(&r.w).hooks()));
+        h.integrations = Some(integration_hooks(profile, paths, r.w.orchestrator.clone()));
+        h.setup = Some(setup_hooks(&r.w, r.status_rx.clone(), paths));
         let log = detach::log_file(&wire::data_dir(&r.w.cfg));
         let end = tui_launch::run(h, &log, quit).await;
         r.shutdown().await;
@@ -1483,7 +1547,7 @@ fn launch_gui(
 }
 
 /// Everything the window draws from, for one wiring (safe or full): the shared handle plus
-/// the hooks whose code is still GUI-only (ungated in TUI phase 4.7).
+/// the hooks whose code is still GUI-only (setup, integrations).
 #[cfg(feature = "gui")]
 fn gui_handle(
     w: &Arc<wire::Wire>,
@@ -1493,24 +1557,15 @@ fn gui_handle(
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
     paths: &[std::path::PathBuf],
 ) -> neil_ui::handle::AppHandle {
-    let cfg = w.orchestrator.cfg();
     neil_ui::handle::AppHandle {
         setup: Some(setup_hooks(w, status, paths)),
         integrations: Some(integration_hooks(profile, paths, w.orchestrator.clone())),
-        feedback: Some(feedback_ai::gui_hooks(w)),
-        cloud_guide: Some(cloud_guide::live_hooks(
-            w.runner.clone(),
-            cfg.clone(),
-            tokio::runtime::Handle::current(),
-        )),
-        organize: Some(organize::gui_hooks(w)),
-        slack: Some(slack_post::gui_hooks(w)),
         ..app_handle(w, wf, plugins)
     }
 }
 
-/// The handle every front end draws from, for one wiring (safe or full). Hooks that are
-/// still GUI-only are `None` here.
+/// The handle every front end draws from, for one wiring (safe or full). `setup` and
+/// `integrations` are still GUI-only and `None` here.
 #[cfg(feature = "app-handle")]
 fn app_handle(
     w: &Arc<wire::Wire>,
@@ -1603,18 +1658,24 @@ fn app_handle(
         stage_seed: None,
         find_repos: Some(repo_finder(&cfg, &w.orchestrator.active_profile())),
         plugins,
+        // Still GUI-only (other TUI lanes ungate them): `gui_handle` sets them.
         setup: None,
         integrations: None,
-        feedback: None,
-        cloud_guide: None,
-        organize: None,
-        slack: None,
+        feedback: Some(feedback_ai::gui_hooks(w)),
+        cloud_guide: Some(cloud_guide::live_hooks(
+            w.runner.clone(),
+            cfg.clone(),
+            tokio::runtime::Handle::current(),
+        )),
+        organize: Some(organize::gui_hooks(w)),
+        slack: Some(slack_post::gui_hooks(w)),
+        hub: None,
     }
 }
 
 /// The integrations hub on the real machine (`connect::Hooks::live`): it writes the same file
 /// setup writes, through `onboard::write`; secrets go to the keychain only.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 fn integration_hooks(
     profile: Option<&str>,
     paths: &[std::path::PathBuf],
@@ -1632,14 +1693,24 @@ fn integration_hooks(
         connect::Hooks::live(ctx),
         Arc::new(move |id| connect::card(&c, id)),
         Arc::new(move |u: &str| connect::open_url_profile(&o, u)),
-        Arc::new(neil_ui::gui::open_file_os),
+        open_file_hook(),
         None,
     )
 }
 
+/// `e` in the hub: the GUI opens the OS editor; the TUI has no opener of its own (it suspends
+/// to `$EDITOR` where it edits), so the card says where to go.
+#[cfg(feature = "app-handle")]
+fn open_file_hook() -> Arc<neil_ui::handle::OpenFileFn> {
+    #[cfg(feature = "gui")]
+    return Arc::new(neil_ui::gui::open_file_os);
+    #[cfg(not(feature = "gui"))]
+    Arc::new(|_, _| Err("open it in your editor".into()))
+}
+
 /// The file setup writes and `e` opens: the highest-precedence config file in use (never
 /// the system file or `./neil.toml`), else where `neil init` would write.
-#[cfg(feature = "gui")]
+#[cfg(feature = "app-handle")]
 fn setup_target(paths: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
     use std::path::{Path, PathBuf};
     let env = |k: &str| std::env::var_os(k);
@@ -1685,9 +1756,50 @@ fn repo_finder(
     })
 }
 
+/// Opens a file for editing. The window build knows editors that open their own window; a
+/// terminal-only build uses the OS opener (no line).
+#[cfg(feature = "app-handle")]
+fn open_file_os(path: &std::path::Path, line: Option<usize>) -> Result<(), String> {
+    #[cfg(feature = "gui")]
+    return neil_ui::gui::open_file_os(path, line);
+    #[cfg(not(feature = "gui"))]
+    {
+        use std::process::{Command, Stdio};
+        let _ = line;
+        let mut c = if cfg!(target_os = "macos") {
+            Command::new("open")
+        } else if cfg!(windows) {
+            Command::new("explorer.exe")
+        } else {
+            Command::new("xdg-open")
+        };
+        let mut child = c
+            .arg(path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("could not start an editor: {e}"))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+}
+
+/// The OS folder picker (window build only; a terminal asks for a typed path).
+#[cfg(feature = "app-handle")]
+fn pick_folder_os() -> Result<Option<std::path::PathBuf>, String> {
+    #[cfg(feature = "gui")]
+    return neil_ui::gui::pick_folder_os();
+    #[cfg(not(feature = "gui"))]
+    Err("no folder picker in a terminal".into())
+}
+
 /// First-run setup, safe mode and the config status for the window (onboarding T12).
-/// Detection, checks and writes are plain functions here; the GUI runs them off its thread.
-#[cfg(feature = "gui")]
+/// Detection, checks and writes are plain functions here; the front end runs them off its
+/// thread.
+#[cfg(feature = "app-handle")]
 fn setup_hooks(
     w: &Arc<wire::Wire>,
     status: tokio::sync::watch::Receiver<wire::StartupStatus>,
@@ -1738,7 +1850,7 @@ fn setup_hooks(
                 features: neil_core::onboard::BuildFeatures {
                     keychain: cfg!(feature = "keychain"),
                     os_notify: cfg!(feature = "os-notify"),
-                    gui: true,
+                    gui: cfg!(feature = "gui"),
                 },
                 ..Default::default()
             };
@@ -1759,7 +1871,7 @@ fn setup_hooks(
             Some(p) => write::write(p, text).map_err(|e| e.to_string()),
             None => Err("there is no place for the config file (HOME is not set)".into()),
         }),
-        open_file: Arc::new(neil_ui::gui::open_file_os),
+        open_file: Arc::new(open_file_os),
         check_config: Arc::new(move || wire::load_validated(&check_paths).map(|_| ())),
         test_notify: Arc::new(move || {
             use neil_bridge::{Notifier, NotifyKind, NotifyOutcome, NotifyRequest};
@@ -1794,7 +1906,7 @@ fn setup_hooks(
             let list = pick::gh_repo_list(&SystemProbe, &gh, pick::GH_LIST_LIMIT);
             (!list.is_empty()).then(|| list.iter().map(ToString::to_string).collect())
         }),
-        pick_folder: Arc::new(neil_ui::gui::pick_folder_os),
+        pick_folder: Arc::new(pick_folder_os),
         read_config: Arc::new(move || {
             let p = read_from.clone()?;
             // A small local file; a missing one means "no file yet".

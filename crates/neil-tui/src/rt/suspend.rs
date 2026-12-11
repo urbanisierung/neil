@@ -80,9 +80,57 @@ pub fn suspend<R>(
     Ok((r, m?))
 }
 
+/// What the launcher registers so a view can hand the terminal over (see [`external`]).
+struct Hand {
+    modes: Modes,
+    gate: crate::rt::wake::ReaderGate,
+    /// Asks the loop for a full repaint (a resize input), once the terminal is back.
+    repaint: Box<dyn Fn() + Send>,
+}
+
+static HAND: std::sync::Mutex<Option<Hand>> = std::sync::Mutex::new(None);
+
+/// Registers the live terminal; [`external`] works only after this (and before [`forget`]).
+pub fn install(
+    modes: Modes,
+    gate: crate::rt::wake::ReaderGate,
+    repaint: impl Fn() + Send + 'static,
+) {
+    *HAND.lock().unwrap_or_else(|e| e.into_inner()) = Some(Hand {
+        modes,
+        gate,
+        repaint: Box::new(repaint),
+    });
+}
+
+/// Unregisters the terminal (before the final [`leave`]).
+pub fn forget() {
+    *HAND.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Runs `f` with the terminal handed over (the user's `$EDITOR`): modes off, `f`, modes back
+/// on, full repaint. Called on the loop thread, which waits; nothing is drawn meanwhile. With
+/// no terminal registered (tests, headless) it just runs `f`.
+pub fn external<R>(f: impl FnOnce() -> R) -> std::io::Result<R> {
+    let mut g = HAND.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(h) = g.as_mut() else {
+        drop(g);
+        return Ok(f());
+    };
+    let (r, m) = suspend(&mut std::io::stdout(), h.modes, &h.gate, f)?;
+    h.modes = m;
+    (h.repaint)();
+    Ok(r)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn external_runs_the_closure_without_a_terminal() {
+        assert_eq!(external(|| 7).unwrap(), 7);
+    }
 
     #[test]
     fn leave_undoes_every_mode_enter_sets() {

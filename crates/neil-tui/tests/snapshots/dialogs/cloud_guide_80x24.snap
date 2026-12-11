@@ -1,0 +1,75 @@
+# 80x24
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
+┌╭Try cloud discovery─────────────────────────────────────────────────────────╮┐
+││ Six short steps. Each one checks itself.                                   ││
+││   1. gh is logged in with repo scope  ● pass                               ││
+││      signed in as octo-demo, repo scope ok                                 ││
+││ > 2. Turn discovery on  ● pass                                             ││
+││      [[source]] kind = "cloud_discovery" is in your config.                ││
+││      status_ref: off                                                       ││
+││      [r] recheck                                                           ││
+││   3. Neil can see your cloud pushes  ● pass                                ││
+││      2 repositories with claude/* pushes                                   ││
+││   4. Start a test session  ● pass                                          ││
+││      1 cloud row(s) in the list                                            ││
+││   5. Live status hook (optional)  ○ pending                                ││
+││      status_ref off                                                        ││
+││   6. If something is missing                                               ││
+││      nothing to fix so far                                                 ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││ j k move  Enter act  r recheck  c copy  Esc close                          ││
+└╰────────────────────────────────────────────────────────────────────────────╯┘
+ r check now                                                        Ctrl+Q quit
+-- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
+deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
+de.gggggggggggggggggggggggggggggggggggggggg...................................ed
+de.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj...............................ed
+de.gggggggggggggggggggggggggggggggggggggggggg.................................ed
+de.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.ed
+de.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj................ed
+de.gggggggggggggggggggg.......................................................ed
+de.hhhhhhhhhhhhhhhh...........................................................ed
+de.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj................................ed
+de.gggggggggggggggggggggggggggggggggggggggg...................................ed
+de.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj..........................................ed
+de.ggggggggggggggggggggggggggggggg............................................ed
+de.ggggggggggggggggggggggggggggggggggggggggggg................................ed
+de.ggggggggggggggggggg........................................................ed
+de.ffffffffffffffffffffffffffff...............................................ed
+de.gggggggggggggggggggggggggg.................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de.ggggggggggggggggggggggggggggggggggggggggggggggggg..........................ed
+deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
+.hffffffffff........................................................ggggggggggg.
+-- bg
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.ccoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooocc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+................................................................................

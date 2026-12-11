@@ -1,0 +1,75 @@
+# 80x24
+╭ Setup ───────────────────────────────────────────────────────────────────────╮
+│ Setup · Config file  [broken]                                                │
+│ 1/9  Config file                                                             │
+│ Safe mode: the config has 4 problems. Neil cannot start sessions until it i… │
+│ Existing sessions can still be viewed, answered and stopped. New sessions,   │
+│ workflows, bridges, the web page and plugins are off. The file is watched:   │
+│ fix it and Neil notices.                                                     │
+│ 1. /home/u/.config/neil/neil.toml:3 (bogus)                                  │
+│    unknown field `bogus`, expected one of `layout`, `data_dir`,              │
+│    `max_concurrent_sessions`, `claude_bin`, `opencode_bin`,                  │
+│    `default_environment`, `default_profile`, `perf_overlay`,                 │
+│    `keep_sessions`, `browser`                                                │
+│ 2. /home/u/.config/neil/neil.toml:2 (global.max_concurrent_sessions)         │
+│    must be at least 1                                                        │
+│    How many sessions run at once; more wait in line.                         │
+│ 3. /home/u/.config/neil/neil.toml:6 (profiles.work.environment)              │
+│    no environment named "nope"                                               │
+│ 4. /home/u/.config/neil/neil.toml:7 (profiles.work.work_dirs)                │
+│    is not a folder                                                           │
+│                                                                              │
+│ n Next page  Enter Fix                              PgUp/PgDn scroll 1-16/28 │
+│ Enter fix  a fix all  n next page  e open the file  r re-check               │
+│ Esc leave setup                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+-- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
+dhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+d.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d.llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d..............................................................................d
+d..............................................................................d
+d..............................................................................d
+d..............................................................................d
+d..............................................................................d
+d..............................................................................d
+d..............................................................................d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d..............................................................................d
+d..............................................................................d
+d..............................................................................d
+d..............................................................................d
+d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.d
+d.....................................................gggggggggggggggggggggggg.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d
+dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+-- bg
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

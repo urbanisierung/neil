@@ -1,0 +1,75 @@
+# 80x24
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
+┌╭Organize sessions───────────────────────────────────────────────────────────╮┐
+││ 3 suggestions                                                              ││
+││                                                                            ││
+││   New group "payments"  same repo, 3 sessions                              ││
+││     api retry, ledger fix, refund job                                      ││
+││ > Move "docs pass" into "billing"  same repo                               ││
+││     docs pass                                                              ││
+││   New group "infra"  terraform in 2 sessions                               ││
+││     tf plan, tf apply                                                      ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││ ↑/↓ move  Enter accept  a accept all  d dismiss  Esc close                 ││
+└╰────────────────────────────────────────────────────────────────────────────╯┘
+ r check now                                                        Ctrl+Q quit
+-- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
+deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
+de.ggggggggggggg..............................................................ed
+de............................................................................ed
+de.fffffffffffffffffffffffffffffffffffffffffffff..............................ed
+de.ggggggggggggggggggggggggggggggggggggg......................................ed
+de.ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff.ed
+de.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.ed
+de.ffffffffffffffffffffffffffffffffffffffffffff...............................ed
+de.ggggggggggggggggggggg......................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de............................................................................ed
+de.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.................ed
+deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
+.hffffffffff........................................................ggggggggggg.
+-- bg
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.ccoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooocc.
+.ccoooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooocc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+................................................................................

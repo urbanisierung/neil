@@ -177,7 +177,7 @@ pub fn store_agent(db: &Db, d: &AgentDraft, today: &str) -> Result<(), String> {
 }
 
 /// The waiting agent drafts, oldest first. A damaged row is skipped.
-#[cfg(any(feature = "gui", test))]
+#[cfg(any(feature = "app-handle", test))]
 pub fn list_agent(db: &Db) -> Vec<AgentDraft> {
     let mut v: Vec<AgentDraft> = db
         .ui_kv_list(DRAFT_PREFIX)
@@ -189,7 +189,7 @@ pub fn list_agent(db: &Db) -> Vec<AgentDraft> {
     v
 }
 
-#[cfg(any(feature = "gui", test))]
+#[cfg(any(feature = "app-handle", test))]
 pub fn remove_agent(db: &Db, id: &str) {
     let _ = db.ui_kv_delete(&format!("{DRAFT_PREFIX}{id}"));
 }
