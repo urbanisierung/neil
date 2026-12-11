@@ -124,7 +124,7 @@ pub fn view_of(kind: ActivityKind) -> &'static dyn KindView;   // the only match
 | Details | State in words, labels, assignees, linked PRs, comment count, first 20 lines of the body, tokens of its sessions. |
 | Actions | `o` browser. `s` start a session: local or cloud, brief = title, URL, body (editable, usage preflight line shown). The session files under the issue. |
 | Refresh | `kinds/poll.rs`. |
-| Preset | Subscription condition "assigned to me" files Issue rows (in the `note` lane's subscription work, section S3). |
+| Preset | Subscription condition "assigned to me" files Issue rows (section S3). |
 
 ### S2 Run (`a r`, mark `≫`) — native
 
