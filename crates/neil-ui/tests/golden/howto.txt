@@ -70,9 +70,16 @@ d | delete
 m | move
 h/l | fold
 u | remove
-Enter | details · terminal · move under it
+Enter | details · move under it
+Enter/i | type in the terminal
+/ | find
 [ ] | tabs
 h | back
+Ctrl+g Esc | leave the terminal
+Ctrl+g c | copy
+Ctrl+g / | find
+Ctrl+g z | full screen
+Ctrl+g g | send Ctrl+g
 j/k | pick parent
 t | top level
 Esc | cancel
