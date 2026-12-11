@@ -251,23 +251,84 @@ fn fold_and_focus_by_keys_and_click() {
 }
 
 #[test]
+fn picker_top_level_has_groups_then_the_start_items() {
+    for (c, r) in [(80, 24), (120, 40)] {
+        let (mut t, _) = at(discovered(), c, r);
+        t.press("n").type_text("Billing").press("enter");
+        t.press("a");
+        let s = t.render();
+        assert!(
+            s.contains("Add to Billing")
+                && s.contains("Discovered cloud sessions (1) ›")
+                && s.contains("Discovered local sessions (2) ›"),
+            "{s}"
+        );
+        assert!(
+            !s.contains("Replay webhook") && !s.contains("terminal 1"),
+            "the sessions are one level down:\n{s}"
+        );
+        t.snapshot("lanes", &format!("picker_top_{c}x{r}"));
+    }
+}
+
+#[test]
+fn picker_group_lists_only_its_sessions_and_filters_as_you_type() {
+    for (c, r) in [(80, 24), (120, 40)] {
+        let (mut t, _) = at(discovered(), c, r);
+        t.press("n").type_text("Billing").press("enter");
+        t.press("a").press("j").press("enter");
+        let s = t.render();
+        assert!(
+            s.contains("Add to Billing › Discovered local sessions"),
+            "breadcrumb:\n{s}"
+        );
+        assert!(
+            s.contains("Move invoices") && s.contains("Tidy the docs"),
+            "{s}"
+        );
+        assert!(!s.contains("Replay webhook"), "{s}");
+        t.snapshot("lanes", &format!("picker_group_{c}x{r}"));
+        // Filter: every word, any case, in the title or the repository.
+        t.type_text("docs");
+        let s = t.render();
+        assert!(
+            s.contains("Tidy the docs") && !s.contains("Move invoices"),
+            "{s}"
+        );
+        assert!(s.contains("filter: docs") && s.contains("1 of 2"), "{s}");
+        // Esc clears the filter, the next Esc goes up, the next closes.
+        t.press("esc");
+        assert!(t.render().contains("Move invoices"));
+        t.press("esc");
+        assert!(t.render().contains("Discovered cloud sessions (1) ›"));
+        t.press("esc");
+        assert!(lanes(&t).picker.is_none());
+    }
+}
+
+#[test]
+fn picker_right_drills_and_left_goes_back() {
+    let (mut t, _) = at(discovered(), 120, 40);
+    t.press("n").type_text("Billing").press("enter");
+    t.press("a").press("right");
+    assert!(t.render().contains("Replay webhook"), "{}", t.render());
+    t.type_text("zzz");
+    assert!(!t.render().contains("Replay webhook"));
+    t.press("left");
+    assert!(lanes(&t).picker.as_ref().unwrap().level.is_none());
+    assert!(lanes(&t).picker.as_ref().unwrap().filter.is_empty());
+}
+
+#[test]
 fn picker_assigns_discovered_sessions_in_scope() {
     let (mut t, db) = at(discovered(), 120, 40);
     t.press("n").type_text("Billing").press("enter");
     t.press("a");
-    let s = t.render();
-    assert!(
-        s.contains("Add to Billing") && s.contains("Sessions not in a project (3)"),
-        "{s}"
-    );
-    assert!(
-        !s.contains("terminal 1"),
-        "children follow their parent, not listed:\n{s}"
-    );
-    t.snapshot("lanes", "picker_120x40");
-    // Cloud first, then local newest first: mark the cloud one and "Move invoices".
-    t.press("space")
-        .press("j")
+    // Cloud group: mark its one session, back; local group (newest first): mark the second,
+    // "Move invoices", which has a terminal.
+    t.press("enter").press("space").press("left");
+    t.press("j")
+        .press("enter")
         .press("j")
         .press("space")
         .press("enter");
@@ -288,11 +349,28 @@ fn picker_assigns_discovered_sessions_in_scope() {
         s.contains("Replay webhook") && s.contains("terminal 1"),
         "{s}"
     );
-    // Assigned ones are no longer offered.
+    // Assigned ones are no longer offered; an empty group is not listed.
     t.press("a");
-    assert!(t.render().contains("Sessions not in a project (1)"));
+    let s = t.render();
+    assert!(s.contains("Discovered local sessions (1) ›"), "{s}");
+    assert!(!s.contains("Discovered cloud sessions"), "{s}");
     t.press("esc");
     assert!(lanes(&t).picker.is_none());
+}
+
+#[test]
+fn picker_enter_in_a_group_adds_the_current_one() {
+    let (mut t, db) = at(discovered(), 120, 40);
+    t.press("n").type_text("Billing").press("enter");
+    t.press("a").press("enter").press("enter");
+    let n = |db: &Db| {
+        db.activities(ActivityScope::All)
+            .unwrap()
+            .into_iter()
+            .filter(|a| a.project_id.is_some())
+            .count()
+    };
+    assert_eq!(n(&db), 1);
 }
 
 #[test]
@@ -300,9 +378,9 @@ fn picker_starts_a_terminal_and_a_watch() {
     let (mut t, db) = at(discovered(), 120, 40);
     t.press("n").type_text("Billing").press("enter");
     let p = db.projects_all().unwrap()[0].id;
-    // Down past the three sessions to "New terminal" (local, cloud, terminal).
+    // Down past the two groups to "New terminal" (groups, local, cloud, terminal).
     t.press("a");
-    for _ in 0..5 {
+    for _ in 0..4 {
         t.press("j");
     }
     t.press("enter");
@@ -314,7 +392,7 @@ fn picker_starts_a_terminal_and_a_watch() {
     );
     // The watch-PR field parses before anything runs.
     t.press("a");
-    for _ in 0..6 {
+    for _ in 0..5 {
         t.press("j");
     }
     t.press("enter").type_text("acme/api").press("enter");
@@ -440,4 +518,140 @@ fn no_color_selection_is_reverse_video() {
     let rev = (0..b.area.height)
         .any(|y| (1..17).all(|x| b[(x, y)].modifier.contains(Modifier::REVERSED)));
     assert!(rev, "{}", t.render());
+}
+
+// --- open a cloud session on claude.ai (`o`) ---
+
+const CSID: &str = "session_01DemoCloud0001";
+
+/// "Billing" with the cloud session c1 and the local l1 filed in it; the board knows c1's
+/// claude.ai id. The opener logs its URLs and answers `res`.
+fn opening(res: Result<(), String>) -> (TestLoop<P>, Arc<std::sync::Mutex<Vec<String>>>) {
+    use neil_core::project::ActivityKind;
+    let db = discovered();
+    let b = db.project_create_under("Billing", None, 1_000).unwrap();
+    for (k, key) in [(ActivityKind::Cloud, "c1"), (ActivityKind::Local, "l1")] {
+        let id = db.activity_by_key(k, key).unwrap().unwrap().id;
+        db.activity_file(id, Some(b), 1_000).unwrap();
+    }
+    rig(db, res)
+}
+
+/// [`opening`] over any Db.
+fn rig(db: Db, res: Result<(), String>) -> (TestLoop<P>, Arc<std::sync::Mutex<Vec<String>>>) {
+    let (mut t, _) = at(db, 120, 40);
+    let log = Arc::new(std::sync::Mutex::new(vec![]));
+    let l2 = log.clone();
+    let app = &mut t.core.app.0;
+    app.lanes.opener = Some(lanes::open::Opener(Arc::new(move |l, _| {
+        l2.lock().unwrap().push(l.url());
+        res.clone()
+    })));
+    let view = |id: &str, csid: Option<&str>| neil_board::SessionView {
+        facts: neil_rules::SessionFacts {
+            id: id.parse().unwrap(),
+            repo: Some("acme/billing".into()),
+            status: "exited".into(),
+            state: "cloud_waiting".into(),
+            light: neil_core::Light::Grey,
+            age_secs: 60,
+            unread: 0,
+            context: None,
+            blocked_children: 0,
+        },
+        parent: None,
+        title: id.into(),
+        overlay: Default::default(),
+        prs: vec![],
+        archived: false,
+        attention: vec![],
+        profile: "default".into(),
+        cloud_session_id: csid.map(str::to_string),
+        location: neil_core::Location::Cloud,
+        agent: Default::default(),
+        discovered: true,
+        subagents: vec![],
+        branch: None,
+        status_child: false,
+        last_change: 0,
+        last_seen: None,
+        work_dir: None,
+        checkout: None,
+        clone_plan: None,
+    };
+    let cfg = neil_core::config::load_str(include_str!("../../../examples/neil.toml")).unwrap();
+    app.host = neil_tui::views::lens::host::Host::new(Arc::new(cfg));
+    app.host
+        .feed_views(vec![view("c1", Some(CSID)), view("l1", None)], 1_000);
+    t.msg(Msg::Home(H::Reload));
+    (t, log)
+}
+
+#[test]
+fn o_opens_the_cloud_session_page_in_activities_and_details() {
+    let (mut t, log) = opening(Ok(()));
+    // Activities lane: the third row is the cloud session (after the local one and its terminal).
+    t.press("tab").press("j").press("j");
+    t.press("o");
+    assert_eq!(
+        log.lock().unwrap().clone(),
+        [format!("https://claude.ai/code/{CSID}")]
+    );
+    assert!(
+        t.render()
+            .contains(&format!("Opened https://claude.ai/code/{CSID}")),
+        "{}",
+        t.render()
+    );
+    // Details lane: the same key.
+    t.press("tab").press("o");
+    assert_eq!(log.lock().unwrap().len(), 2);
+    // Ctrl+K menu command.
+    let mut fx = Fx::default();
+    assert!(lanes::open_cmd(&mut t.core.app.0, "lanes_open", &mut fx));
+    assert_eq!(log.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn o_on_a_local_session_says_why_and_opens_nothing() {
+    let (mut t, log) = opening(Ok(()));
+    t.press("tab").press("o");
+    assert!(log.lock().unwrap().is_empty());
+    assert!(t.render().contains("Only cloud sessions"), "{}", t.render());
+}
+
+#[test]
+fn a_failed_open_shows_the_url_and_copies_it() {
+    let (mut t, log) = opening(Err(
+        "no display (DISPLAY and WAYLAND_DISPLAY are unset)".into()
+    ));
+    t.press("tab").press("j").press("j").press("o");
+    assert_eq!(log.lock().unwrap().len(), 1);
+    let s = t.render();
+    assert!(
+        s.contains("not opened: no display") && s.contains(CSID),
+        "{s}"
+    );
+    // The URL went to the host clipboard (OSC 52) too.
+    let mut fx = Fx::default();
+    let app = &mut t.core.app.0;
+    lanes::open::done(app, "https://claude.ai/code/x", Err("e".into()), &mut fx);
+    assert_eq!(
+        fx.emit,
+        neil_tui::term::select::osc52("https://claude.ai/code/x")
+    );
+}
+
+#[test]
+fn ctrl_o_in_the_picker_group_opens_the_cloud_session() {
+    let db = discovered();
+    db.project_create_under("Billing", None, 1_000).unwrap();
+    let (mut t, log) = rig(db, Ok(()));
+    t.press("a").press("enter");
+    assert!(t.render().contains("Replay webhook"), "{}", t.render());
+    t.press("ctrl+o");
+    assert_eq!(
+        log.lock().unwrap().clone(),
+        [format!("https://claude.ai/code/{CSID}")]
+    );
 }

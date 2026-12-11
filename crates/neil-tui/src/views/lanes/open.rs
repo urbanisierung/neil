@@ -82,7 +82,7 @@ pub fn done(app: &mut App, url: &str, r: Result<(), String>, fx: &mut Fx) {
             toast(
                 app,
                 Kind::Warning,
-                &format!("Not opened ({e}). Copied: {url}"),
+                &format!("Copied {url} · not opened: {e}"),
             );
         }
     }

@@ -105,7 +105,7 @@ pub fn open(url: &str, browser: Option<&[String]>) -> Result<(), String> {
         Some(b) => build_argv(b, url)?,
         None => {
             if headless(Os::current(), |k| std::env::var(k).ok()) {
-                return Err("no display (DISPLAY and WAYLAND_DISPLAY are unset)".into());
+                return Err("no display".into());
             }
             build_argv(&default_argv_for(Os::current()), url)?
         }
