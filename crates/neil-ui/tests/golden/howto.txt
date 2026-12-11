@@ -61,3 +61,21 @@ Alt+Enter | send what I wrote
 Enter | start a new line · save a note
 Ctrl+Z | undo in the field
 Esc | leave without sending
+## Lanes: projects, activities, details
+n | new project
+N | sub-project
+a | add activity
+r | rename
+d | delete
+m | move
+h/l | fold
+u | remove
+Enter | details · terminal · move under it
+[ ] | tabs
+h | back
+j/k | pick parent
+t | top level
+Esc | cancel
+Tab | lane
+Ctrl+K | menu
+? | help

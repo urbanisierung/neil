@@ -214,7 +214,31 @@ pub fn sections() -> Vec<HelpSection> {
             }),
         }
     }
+    out.push(lanes_section());
     out
+}
+
+/// The keys of the three lanes (`keys::lanes`), one row per key.
+fn lanes_section() -> HelpSection {
+    use super::keys::lanes as l;
+    let mut hints: Vec<crate::view::Hint> = vec![];
+    for (k, v) in [l::PROJECTS, l::ACTIVITIES, l::DETAILS, l::MOVE, l::ALWAYS]
+        .iter()
+        .flat_map(|x| x.iter())
+    {
+        match hints.iter_mut().find(|h| h.keys == *k) {
+            Some(h) if !h.label.contains(v) => h.label = format!("{} · {v}", h.label),
+            Some(_) => {}
+            None => hints.push(crate::view::Hint {
+                keys: (*k).into(),
+                label: (*v).into(),
+            }),
+        }
+    }
+    HelpSection {
+        title: "Lanes: projects, activities, details".into(),
+        hints,
+    }
 }
 
 /// The sheet as text, one line per row; the golden `howto.txt` snapshots it.
