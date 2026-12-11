@@ -55,7 +55,7 @@ gets Claude Code's normal prompt.
 |---|---|
 | Tools | MCP tools only (`mcp__<server>__<tool>`). Bash and file tools have allow rules and Claude Code's own modes. |
 | Pinned arguments | At least 1, at most 16; strings up to 200 characters, numbers, booleans. |
-| Life | Default 60 min; hard cap 8 h. `grants.max_minutes` can only lower it. |
+| Life | Default 60 min; hard cap 8 h. `grants.max_minutes` can only lower it, also for grants already made. |
 | Per session | At most 16 live grants. |
 | Where | Local claude sessions in the terminal UI. The web and remote surfaces can never create one (`Verb::Grant` is local-only). |
 | Not covered | Cloud sessions (answer on claude.ai), opencode sessions (no hook layer), tools that always ask. `G` says why. |
@@ -104,6 +104,15 @@ server, hooks in a `--settings` file):
 So the allow is a `PreToolUse` decision: the user's and the organisation's `deny` and
 `ask` rules always win. A `PreToolUse` allow can also cover a call that would not have
 prompted; that changes nothing for that call but counts a use.
+
+The nonce authenticates the **session**, not the hook: claude's tool processes inherit
+the same environment, so a process of the session could report a different "waiting call".
+That is why a grant is only made when the session's screen shows, as the pending prompt,
+that tool's MCP prompt (its `(MCP)` title starts with the server name, option 2 names the
+server, option 1 is exactly "Yes") with each pinned value on its own `name: value` row of
+the prompt block, not just anywhere in the transcript. Otherwise Neil makes no grant and
+leaves the prompt to you. The grant socket serves at most 32 connections at once, each
+bounded by 300 ms; a flood only makes prompts appear (fail closed).
 
 Matching runs in memory on the orchestrator, off the UI thread. Stored per grant: tool
 name, pinned pointers and values, times and counts. Pinned values pass the redactor; a

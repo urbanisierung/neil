@@ -2913,7 +2913,7 @@ impl Orchestrator {
             ticks,
             self.quiet_loop(&shutdown),
             self.hook_loop(&shutdown),
-            self.grant_loop(&shutdown)
+            self.clone().grant_loop(shutdown.clone())
         );
     }
 }

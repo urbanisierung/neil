@@ -18,6 +18,8 @@ use serde_json::Value;
 
 /// File name of the grant socket, next to the hook datagram socket.
 pub const SOCK_NAME: &str = "grant.sock";
+/// Most grant-socket connections served at once.
+pub const MAX_CONNS: usize = 32;
 /// Most live grants one session may hold.
 pub const MAX_PER_SESSION: usize = 16;
 
@@ -238,7 +240,7 @@ impl Grant {
             && self
                 .pins
                 .iter()
-                .all(|p| input.pointer(&p.pointer) == Some(&p.value))
+                .all(|p| lookup(input, &p.pointer) == Some(&p.value))
     }
 
     /// Minutes left at `now` (rounded up).
@@ -277,6 +279,67 @@ impl Grant {
             "max_uses": self.max_uses,
         })
     }
+}
+
+/// Pure. The value at RFC 6901 `pointer` in `v`, through objects only (an array index never
+/// matches a key pinned from an object).
+pub fn lookup<'a>(v: &'a Value, pointer: &str) -> Option<&'a Value> {
+    let mut cur = v;
+    for raw in pointer.strip_prefix('/')?.split('/') {
+        let key = raw.replace("~1", "/").replace("~0", "~");
+        cur = cur.as_object()?.get(&key)?;
+    }
+    Some(cur)
+}
+
+/// Pure. Whether the terminal `screen` shows, as the waiting prompt whose question line is
+/// `question`, an MCP permission prompt for exactly `tool` with every pinned value. Only the
+/// prompt block is read (from the question up to the rule above it, at most 40 rows), never
+/// the transcript: its one `(MCP)` title starts with the server name, its option 2 names the
+/// server, each top-level pin is its own `name: <value as JSON>` row, a nested pin's JSON
+/// value is in the block. Anything doubtful is `false`.
+pub fn prompt_shows(
+    screen: &str,
+    question: &str,
+    option2: Option<&str>,
+    tool: &str,
+    pins: &[Pin],
+) -> bool {
+    let Some((server, _)) = tool.strip_prefix("mcp__").and_then(|r| r.split_once("__")) else {
+        return false;
+    };
+    let rows: Vec<&str> = screen.lines().collect();
+    let q = question.trim();
+    let Some(qi) = (!q.is_empty())
+        .then(|| rows.iter().rposition(|l| l.trim() == q))
+        .flatten()
+    else {
+        return false;
+    };
+    let rule = |l: &str| {
+        let t = l.trim();
+        !t.is_empty() && t.chars().all(|c| matches!(c, '─' | '━' | '-' | '╌' | '═'))
+    };
+    let top = rows[..qi]
+        .iter()
+        .rposition(|l| rule(l))
+        .map_or(0, |i| i + 1)
+        .max(qi.saturating_sub(40));
+    let block: Vec<&str> = rows[top..qi].iter().map(|l| l.trim()).collect();
+    let titles: Vec<&&str> = block.iter().filter(|l| l.contains("(MCP)")).collect();
+    let title_ok = titles.len() == 1 && titles[0].starts_with(&format!("{server} "));
+    let option_ok = option2.is_some_and(|o| o.contains(&format!(" {server} ")));
+    let pins_ok = pins.iter().all(|p| {
+        let json = p.value.to_string();
+        match p.pointer.strip_prefix('/').filter(|k| !k.contains('/')) {
+            Some(k) => {
+                let k = k.replace("~1", "/").replace("~0", "~");
+                block.iter().any(|l| *l == format!("{k}: {json}"))
+            }
+            None => block.iter().any(|l| l.contains(&json)),
+        }
+    });
+    title_ok && option_ok && pins_ok
 }
 
 /// `mcp__slack__post_message` → `slack · post_message`.
@@ -472,7 +535,7 @@ fn row_of(g: &Grant) -> neil_storage::GrantRow {
     }
 }
 
-fn grant_of(r: &neil_storage::GrantRow) -> Option<Grant> {
+fn grant_of(r: &neil_storage::GrantRow, now_ms: u64, cap: u32) -> Option<Grant> {
     let v: Value = serde_json::from_str(&r.pins).ok()?;
     let pins = v
         .as_array()?
@@ -486,7 +549,10 @@ fn grant_of(r: &neil_storage::GrantRow) -> Option<Grant> {
         pins,
         created_ms: u64::try_from(r.created_ms).ok()?,
         expires_ms: u64::try_from(r.expires_ms).ok()?,
-        max_uses: r.max_uses.and_then(|m| u32::try_from(m).ok()),
+        max_uses: match r.max_uses {
+            None => None,
+            Some(m) => Some(u32::try_from(m).ok().filter(|m| *m > 0)?),
+        },
         uses: u32::try_from(r.uses).ok()?,
     };
     // A stored row is checked like a new one: a row that would be refused now never matches.
@@ -496,7 +562,8 @@ fn grant_of(r: &neil_storage::GrantRow) -> Option<Grant> {
         && g.pins
             .iter()
             .all(|p| valid_pointer(&p.pointer) && pinnable(&p.value))
-        && g.expires_ms <= g.created_ms + u64::from(CAP_MINUTES) * 60_000;
+        && g.created_ms <= now_ms
+        && g.expires_ms <= g.created_ms + u64::from(cap.clamp(1, CAP_MINUTES)) * 60_000;
     ok.then_some(g)
 }
 
@@ -508,16 +575,26 @@ impl crate::Orchestrator {
         u64::try_from(self.d.clock.now()).unwrap_or(0) * 1000
     }
 
+    /// The configured cap in ms: lowering `grants.max_minutes` also shortens live grants.
+    fn grant_cap_ms(&self) -> u64 {
+        u64::from(cap_minutes(Some(self.cfg().grants.max_minutes))) * 60_000
+    }
+
+    /// Live at `now` under the configured cap.
+    fn grant_live(&self, g: &Grant, now: u64, cap_ms: u64) -> bool {
+        g.live(now) && now < g.created_ms.saturating_add(cap_ms)
+    }
+
     fn flagged(&self, v: &str) -> bool {
         self.d.redactor.redact(v) != v
     }
 
     /// Live grants of this run, oldest first.
     pub fn live_grants(&self) -> Vec<Grant> {
-        let now = self.grant_now_ms();
+        let (now, cap) = (self.grant_now_ms(), self.grant_cap_ms());
         lock(&self.grants.list)
             .iter()
-            .filter(|g| g.live(now))
+            .filter(|g| self.grant_live(g, now, cap))
             .cloned()
             .collect()
     }
@@ -583,6 +660,9 @@ impl crate::Orchestrator {
                 return Err(format!("{} is not a value of the waiting call", p.pointer));
             }
         }
+        // The waiting call must be the one on screen: a report from the session's own
+        // processes (they inherit the nonce) or a stale one never makes a grant.
+        self.prompt_check(&spec.session, &spec.tool, &spec.pins)?;
         let now = self.grant_now_ms();
         let held = lock(&self.grants.list)
             .iter()
@@ -611,34 +691,36 @@ impl crate::Orchestrator {
     /// Types "1" (Yes, once) into the waiting MCP prompt of `id`, only when the screen shows
     /// an MCP prompt for `tool`'s server whose option 1 is exactly "Yes" and every pinned
     /// value is on screen. Everything doubtful is refused (the prompt stays for the person).
+    /// `Ok` when session `id`'s screen shows, as its pending anchored prompt, the MCP prompt
+    /// of `tool` with every pinned value, and option 1 is exactly "Yes" ([`prompt_shows`]).
+    fn prompt_check(&self, id: &SessionId, tool: &str, pins: &[Pin]) -> Result<(), String> {
+        let live = crate::orchestrator::lock(&self.live);
+        let l = live.get(id).ok_or("the session ended")?;
+        let vt = crate::orchestrator::lock(&l.vt);
+        let d = neil_vt::decision::extract_vt(&**vt).ok_or("no prompt on screen")?;
+        let yes = d
+            .options
+            .iter()
+            .any(|o| o.number == 1 && option_words(&o.label) == "Yes");
+        let option2 = d
+            .options
+            .iter()
+            .find(|o| o.number == 2)
+            .map(|o| o.label.as_str());
+        let shows = prompt_shows(&vt.screen_text(), &d.question, option2, tool, pins);
+        if d.has_option(1) && yes && shows {
+            Ok(())
+        } else {
+            Err("the prompt on screen is not this call: answer it yourself".into())
+        }
+    }
+
     async fn yes_once(&self, id: &SessionId, tool: &str, pins: &[Pin]) -> Result<(), String> {
         use neil_runner::{Answer, MenuDigit};
         let (g, _) = self
             .issue_guard_with_question(id)
             .map_err(|e| e.to_string())?;
-        let server = tool
-            .strip_prefix("mcp__")
-            .and_then(|r| r.split_once("__"))
-            .map(|(s, _)| s.to_string())
-            .unwrap_or_default();
-        {
-            let live = crate::orchestrator::lock(&self.live);
-            let l = live.get(id).ok_or("the session ended")?;
-            let vt = crate::orchestrator::lock(&l.vt);
-            let d = neil_vt::decision::extract_vt(&**vt).ok_or("no prompt on screen")?;
-            let yes = d
-                .options
-                .iter()
-                .any(|o| o.number == 1 && option_words(&o.label) == "Yes");
-            let screen = vt.screen_text();
-            let mcp = screen
-                .lines()
-                .any(|l| l.contains("(MCP)") && l.contains(&server));
-            let values = pins.iter().all(|p| screen.contains(&p.shown()));
-            if !(d.has_option(1) && yes && mcp && values) {
-                return Err("the prompt on screen is not this tool's".into());
-            }
-        }
+        self.prompt_check(id, tool, pins)?;
         let one = MenuDigit::new(1).ok_or("menu digit")?;
         self.answer(g, Answer::Option(one), neil_board::Surface::Local)
             .await
@@ -692,12 +774,12 @@ impl crate::Orchestrator {
 
     /// Drops expired and used-up grants.
     async fn expire_grants(&self) {
-        let now = self.grant_now_ms();
+        let (now, cap) = (self.grant_now_ms(), self.grant_cap_ms());
         let gone: Vec<Grant> = {
             let mut l = lock(&self.grants.list);
             let (keep, gone) = std::mem::take(&mut *l)
                 .into_iter()
-                .partition(|g| g.live(now));
+                .partition(|g| self.grant_live(g, now, cap));
             *l = keep;
             gone
         };
@@ -723,7 +805,8 @@ impl crate::Orchestrator {
         let _ = db.track(db.grants_prune(now as i64));
         let rows = db.track(db.grants()).unwrap_or_default();
         for r in rows {
-            let g = grant_of(&r);
+            let cap = cap_minutes(Some(self.cfg().grants.max_minutes));
+            let g = grant_of(&r, now, cap);
             let usable = g.as_ref().is_some_and(|g| {
                 g.live(now)
                     && crate::orchestrator::lock(&self.live)
@@ -768,6 +851,9 @@ impl crate::Orchestrator {
         let now = self.grant_now_ms();
         match r.ask {
             Ask::Prompt => {
+                if !self.cfg().grants.enabled {
+                    return (false, None);
+                }
                 let args = args_of(&r.input, |v| self.flagged(v));
                 let p = Pending {
                     tool: r.tool,
@@ -783,11 +869,11 @@ impl crate::Orchestrator {
                 if !self.cfg().grants.enabled {
                     return (false, None);
                 }
+                let cap = self.grant_cap_ms();
                 let mut l = lock(&self.grants.list);
-                let Some(g) = l
-                    .iter_mut()
-                    .find(|g| g.matches(&id, &r.tool, &r.input, now))
-                else {
+                let Some(g) = l.iter_mut().find(|g| {
+                    g.matches(&id, &r.tool, &r.input, now) && now < g.created_ms.saturating_add(cap)
+                }) else {
                     return (false, None);
                 };
                 g.uses += 1;
@@ -801,7 +887,10 @@ impl crate::Orchestrator {
     /// Serves the grant socket until `stop` (0600 in the 0700 hooks dir). Each request gets
     /// at most [`HOOK_BUDGET_MS`] in all; a slow or broken client is dropped.
     #[cfg(unix)]
-    pub(crate) async fn grant_loop(&self, stop: &tokio_util::sync::CancellationToken) {
+    pub(crate) async fn grant_loop(
+        self: std::sync::Arc<Self>,
+        stop: tokio_util::sync::CancellationToken,
+    ) {
         use std::os::unix::fs::PermissionsExt;
         let mut rx = self.recovered.subscribe();
         tokio::select! {
@@ -829,12 +918,25 @@ impl crate::Orchestrator {
             }
         };
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONNS));
         loop {
             tokio::select! {
                 _ = stop.cancelled() => break,
                 _ = tick.tick() => self.expire_grants().await,
                 r = l.accept() => match r {
-                    Ok((s, _)) => self.grant_conn(s).await,
+                    // Each connection on its own task (a slow client never holds the
+                    // others), at most MAX_CONNS at once; beyond that a client is dropped and
+                    // its hook prints nothing.
+                    Ok((s, _)) => {
+                        let Ok(slot) = slots.clone().try_acquire_owned() else {
+                            continue;
+                        };
+                        let me = self.clone();
+                        tokio::spawn(async move {
+                            me.grant_conn(s).await;
+                            drop(slot);
+                        });
+                    }
                     Err(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
                 },
             }
@@ -844,7 +946,11 @@ impl crate::Orchestrator {
     }
 
     #[cfg(not(unix))]
-    pub(crate) async fn grant_loop(&self, _: &tokio_util::sync::CancellationToken) {}
+    pub(crate) async fn grant_loop(
+        self: std::sync::Arc<Self>,
+        _: tokio_util::sync::CancellationToken,
+    ) {
+    }
 
     #[cfg(unix)]
     async fn grant_conn(&self, mut s: tokio::net::UnixStream) {
@@ -1189,5 +1295,81 @@ mod tests {
             "slack · post_message with channel C123, 60 min left, 0 uses"
         );
         assert!(!g.event_data().to_string().contains("text"));
+    }
+
+    const SCREEN: &str = " Tool use\n demo — Post Tool: (MCP)\n\n channel: \"C123\"\n text: \"hi\"\n\n Do you want to proceed?\n ❯ 1. Yes\n";
+    const OPT2: &str = "2. Yes, and don't ask again for demo — Post commands in /work";
+
+    #[test]
+    fn prompt_block_must_show_this_call() {
+        let pins = [pin("/channel", json!("C123"))];
+        let q = "Do you want to proceed?";
+        let t = "mcp__demo__post";
+        assert!(prompt_shows(SCREEN, q, Some(OPT2), t, &pins));
+        // Another value, another server, no option 2, a value only in the text.
+        assert!(!prompt_shows(
+            SCREEN,
+            q,
+            Some(OPT2),
+            t,
+            &[pin("/channel", json!("C124"))]
+        ));
+        assert!(!prompt_shows(
+            SCREEN,
+            q,
+            Some(OPT2),
+            "mcp__dem__post",
+            &pins
+        ));
+        assert!(!prompt_shows(SCREEN, q, None, t, &pins));
+        assert!(!prompt_shows(
+            SCREEN,
+            q,
+            Some(OPT2),
+            t,
+            &[pin("/channel", json!("hi"))]
+        ));
+        // A Bash prompt under an old MCP line of the transcript.
+        let bash = format!(
+            "{}\n ⏺ demo - post (MCP)(channel: \"C123\")\n────────\n Bash command\n rm -rf build\n\n Do you want to proceed?\n ❯ 1. Yes\n",
+            "earlier output"
+        );
+        assert!(!prompt_shows(
+            &bash,
+            q,
+            Some("2. Yes, and don't ask again for rm commands"),
+            t,
+            &pins
+        ));
+    }
+
+    #[test]
+    fn lookup_walks_objects_only() {
+        let v = json!({"a": {"0": "x", "b~/c": 1}, "l": ["x"]});
+        assert_eq!(lookup(&v, "/a/0"), Some(&json!("x")));
+        assert_eq!(lookup(&v, "/a/b~0~1c"), Some(&json!(1)));
+        assert_eq!(lookup(&v, "/l/0"), None, "no array index");
+        assert_eq!(lookup(&json!({"a": ["x"]}), "/a/0"), None);
+        assert_eq!(lookup(&v, ""), None);
+    }
+
+    #[test]
+    fn stored_rows_are_checked_again() {
+        let s = sid();
+        let g = spec(&s).build("g".into(), 1000, 480, never).unwrap();
+        let ok = row_of(&g);
+        assert!(grant_of(&ok, 2000, 480).is_some());
+        assert!(grant_of(&ok, 500, 480).is_none(), "made in the future");
+        assert!(grant_of(&ok, 2000, 30).is_none(), "longer than the cap now");
+        let neg = neil_storage::GrantRow {
+            max_uses: Some(-1),
+            ..ok.clone()
+        };
+        assert!(grant_of(&neg, 2000, 480).is_none());
+        let zero = neil_storage::GrantRow {
+            max_uses: Some(0),
+            ..ok
+        };
+        assert!(grant_of(&zero, 2000, 480).is_none());
     }
 }

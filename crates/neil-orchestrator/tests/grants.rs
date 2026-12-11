@@ -229,6 +229,31 @@ async fn matching_call_is_allowed_everything_else_gets_the_prompt() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stale_or_spoofed_call_makes_no_grant_and_types_nothing() {
+    let r = running("").await;
+    r.waiting(call("C123")).await;
+    // The session's own process reports another channel (it has the nonce in its env).
+    assert_eq!(
+        r.ask(&hook("PermissionRequest", TOOL, call("C_OTHER")))
+            .await,
+        None
+    );
+    let s = r.spec(vec![("/channel", json!("C_OTHER"))]);
+    assert!(r.h.o.create_grant(s, Surface::Local).await.is_err());
+    // The MCP prompt was answered; a Bash prompt waits now, the old call is still pending.
+    r.waiting(call("C123")).await;
+    let bash = "\x1b[2J\x1b[H demo \u{2014} Post Tool: (MCP)\r\n channel: \"C123\"\r\n\u{2500}\u{2500}\u{2500}\u{2500}\r\n Bash command\r\n rm -rf build\r\n\r\n Do you want to proceed?\r\n \u{276f} 1. Yes\r\n   2. Yes, and don't ask again for rm commands in /work\r\n   3. No\r\n\r\n tab to amend \u{b7} ctrl+x r to report unwanted prompt \u{b7} esc to cancel";
+    r.h.fake.push_output(&r.id, bash.as_bytes()).unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let s = r.spec(vec![("/channel", json!("C123"))]);
+    let e = r.h.o.create_grant(s, Surface::Local).await.unwrap_err();
+    assert!(e.contains("not this call"), "{e}");
+    assert!(r.h.o.live_grants().is_empty());
+    assert!(r.h.fake.inputs(&r.id).iter().all(|b| b.as_slice() != b"1"));
+    r.stop.cancel();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expiry_and_use_limit_end_a_grant() {
     let r = running("").await;
     r.waiting(call("C123")).await;
@@ -309,7 +334,14 @@ async fn config_can_only_lower_the_cap_and_can_switch_grants_off() {
     r.stop.cancel();
 
     let r = running("[grants]\nenabled = false\n").await;
-    r.waiting(call("C123")).await;
+    // Off: the waiting call is not even kept, and nothing can be made.
+    r.h.fake.push_output(&r.id, PROMPT.as_bytes()).unwrap();
+    assert_eq!(
+        r.ask(&hook("PermissionRequest", TOOL, call("C123"))).await,
+        None
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(r.h.o.grant_pending(&r.id).is_none());
     let s = r.spec(vec![("/channel", json!("C123"))]);
     assert!(r.h.o.create_grant(s, Surface::Local).await.is_err());
     r.stop.cancel();
@@ -413,4 +445,27 @@ async fn helper_is_silent_when_neil_is_down_slow_or_odd() {
     ] {
         assert_eq!(ask(d.path().join("none.sock"), b).0, None);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn idle_connections_do_not_hold_other_hooks() {
+    let r = running("").await;
+    r.waiting(call("C123")).await;
+    r.h.o
+        .create_grant(r.spec(vec![("/channel", json!("C123"))]), Surface::Local)
+        .await
+        .unwrap();
+    // Clients that connect and say nothing (another process with the session's env).
+    let idle: Vec<_> = (0..8)
+        .map(|_| std::os::unix::net::UnixStream::connect(&r.gsock).unwrap())
+        .collect();
+    let t = Instant::now();
+    assert_eq!(r.pre(call("C123")).await, Some(PRE_ALLOW));
+    assert!(
+        t.elapsed() < Duration::from_millis(250),
+        "{:?}",
+        t.elapsed()
+    );
+    drop(idle);
+    r.stop.cancel();
 }

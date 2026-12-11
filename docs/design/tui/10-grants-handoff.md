@@ -83,6 +83,23 @@ silent listener, late reply, odd replies), unit tests in `grants.rs`,
 `neil-storage` unit + up/down test, `neil-tui/tests/lanes_grants.rs` (snapshots
 `lanes_grants/` at 80x24, 120x40, 200x60).
 
+## Second review (opus, independent)
+
+No high-severity finding. Fixed: (1) "Yes once" and creation read only the prompt block
+(`grants::prompt_shows`: one `(MCP)` title starting with the server, option 2 naming the
+server, each top-level pin its own `name: value` row), and the check now runs **before** a
+grant is made, so a stale pending call (a Bash prompt under an old MCP line) makes no grant
+and types nothing; (2) the nonce authenticates the session, not the hook (tool processes
+inherit it), so a spoofed "waiting call" is refused by the same screen check (documented);
+(3) the grant socket serves each connection on its own task (at most 32), the client's
+`connect` runs on a thread under the 300 ms budget; (4) stored rows are checked again
+(`max_uses` must convert, `created_ms <= now`, span within the configured cap); (5) a
+lowered `grants.max_minutes` also shortens live grants; (6) with grants off the waiting
+call is not kept; (7) pointers walk objects only. Not changed: (8) the socket file is
+replaced on start; the data dir is already locked to one Neil.
+Limit kept: two tools of one server with the same title and the same pinned values cannot
+be told apart on screen; the pending tool name must still equal the grant's.
+
 ## Kit gaps
 
 None new.
