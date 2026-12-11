@@ -24,12 +24,7 @@ fn world() -> World {
     sh(&bare, &["init", "-q", "--bare", "-b", "main"]);
     let a = t.path().join("a");
     let b = t.path().join("b");
-    World {
-        bare,
-        a,
-        b,
-        _t: t,
-    }
+    World { bare, a, b, _t: t }
 }
 
 fn write(dir: &Path, rel: &str, text: &str) {
@@ -152,10 +147,7 @@ fn conflicted(w: &World) {
         engine::sync(&w.b, 5).problem,
         Some(Problem::Conflict(_))
     ));
-    assert_eq!(
-        engine::conflict(&w.b),
-        Some(vec!["neil.toml".to_string()])
-    );
+    assert_eq!(engine::conflict(&w.b), Some(vec!["neil.toml".to_string()]));
 }
 
 #[test]
@@ -244,7 +236,10 @@ fn timer_debounces_and_pulls() {
 
 #[test]
 fn urls() {
-    assert_eq!(url_of(" acme/widgets "), "https://github.com/acme/widgets.git");
+    assert_eq!(
+        url_of(" acme/widgets "),
+        "https://github.com/acme/widgets.git"
+    );
     assert_eq!(
         url_of("git@github.com:acme/widgets.git"),
         "git@github.com:acme/widgets.git"

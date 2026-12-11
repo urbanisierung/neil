@@ -76,6 +76,9 @@ pub struct State {
     /// The first-run repository scope wizard was skipped ("for now"): it does not open by
     /// itself again (Ctrl+K "Setup: repositories..." still reaches it).
     pub scope_skipped: bool,
+    /// Config sync was offered once after the first-run wizard (09-config-sync): it is not
+    /// offered by itself again (Settings and Ctrl+K still reach it).
+    pub sync_offered: bool,
     /// Answers given so far, restored when setup is reopened.
     pub draft: Option<Answers>,
     /// Setup pages the user skipped (`Page::name`); unknown names are dropped on load.

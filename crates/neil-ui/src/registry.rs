@@ -1399,6 +1399,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::OpenConfigSync,
+        "",
+        "sync config with git",
+        &[],
+        G,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
         Action::OpenConfigFile,
         "",
         "open the config file",
@@ -2250,6 +2261,7 @@ kinds! {
     Action::OpenSetup(_) => "OpenSetup",
     Action::OpenSetupPage(_) => "OpenSetupPage",
     Action::OpenScopeSetup => "OpenScopeSetup",
+    Action::OpenConfigSync => "OpenConfigSync",
     Action::OpenConfigFile => "OpenConfigFile",
     Action::ExplainSetting => "ExplainSetting",
     Action::CheckConfig => "CheckConfig",

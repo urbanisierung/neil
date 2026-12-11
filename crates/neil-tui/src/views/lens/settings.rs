@@ -1855,11 +1855,15 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
 
 const SECS: &str = "settings.sections";
 
-/// Two action rows after the sections (06-setup): they open a layer, not a section.
-const ACTIONS: [(&str, &str); 2] = [
+/// Action rows after the sections (06-setup, 09-config-sync): they open a layer, not a section.
+const ACTIONS: [(&str, &str); 3] = [
     (
         "Setup repositories...",
         "Choose which repositories Neil may use (profiles.<p>.repos and cloud_scope).",
+    ),
+    (
+        "Config sync...",
+        "Keep neil.toml, prompts and profiles in a private git repository (auto commit, pull, push).",
     ),
     (
         "Reset Neil...",
@@ -1881,6 +1885,7 @@ fn run_action_row(app: &mut App, i: usize, fx: &mut Fx) {
     fx.focus = Some(crate::views::stage::ID.into());
     match i {
         0 => crate::views::layers::run_action(app, neil_ui::keymap::Action::OpenScopeSetup, fx),
+        1 => crate::views::layers::run_action(app, neil_ui::keymap::Action::OpenConfigSync, fx),
         _ => app.rt(
             crate::rt::RtMsg::OpenLayer(crate::views::layers::Layer::Reset),
             fx,

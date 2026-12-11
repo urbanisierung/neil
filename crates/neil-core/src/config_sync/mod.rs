@@ -44,7 +44,11 @@ pub fn url_of(input: &str) -> String {
 /// A short label of a remote URL (`owner/name` for GitHub).
 pub fn short(url: &str) -> String {
     let t = url.trim().trim_end_matches(".git");
-    for p in ["https://github.com/", "git@github.com:", "ssh://git@github.com/"] {
+    for p in [
+        "https://github.com/",
+        "git@github.com:",
+        "ssh://git@github.com/",
+    ] {
         if let Some(r) = t.strip_prefix(p) {
             return r.to_string();
         }
@@ -87,8 +91,7 @@ pub fn valid_name(name: &str) -> bool {
     !n.is_empty()
         && n.len() <= 100
         && !n.starts_with(['.', '-'])
-        && n
-            .chars()
+        && n.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 

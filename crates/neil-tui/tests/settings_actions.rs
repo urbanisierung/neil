@@ -26,10 +26,18 @@ fn the_rows_are_listed_and_enter_opens_the_setup_layer() {
 }
 
 #[test]
+fn the_config_sync_row_opens_the_sync_layer() {
+    let mut t = open(120, 40);
+    assert!(t.render().contains("Config sync..."));
+    t.press("j").press("enter");
+    assert_eq!(t.core.app.layers, vec![Layer::Sync]);
+}
+
+#[test]
 fn the_reset_row_confirms_then_names_the_command_and_moves_nothing() {
     for (c, r) in [(80, 24), (120, 40)] {
         let mut t = open(c, r);
-        t.press("j").press("enter");
+        t.press("j").press("j").press("enter");
         assert_eq!(t.core.app.layers, vec![Layer::Reset]);
         let s = t.render();
         assert!(s.contains("starts Neil from scratch"), "{s}");
@@ -51,7 +59,7 @@ fn the_reset_row_confirms_then_names_the_command_and_moves_nothing() {
 #[test]
 fn esc_cancels_the_confirm() {
     let mut t = open(120, 40);
-    t.press("j").press("enter").press("esc");
+    t.press("j").press("j").press("enter").press("esc");
     assert!(t.core.app.layers.is_empty());
     assert!(
         !t.core.app.settings.open,

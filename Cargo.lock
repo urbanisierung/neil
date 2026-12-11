@@ -2563,6 +2563,7 @@ dependencies = [
  "proptest",
  "ratatui",
  "serde_json",
+ "tempfile",
  "time",
  "tokio",
  "toml",

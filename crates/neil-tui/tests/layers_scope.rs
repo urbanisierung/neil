@@ -510,7 +510,15 @@ fn boot_opens_the_wizard_before_the_plan_and_the_plan_follows() {
     // The wizard is on top alone; the plan (a first run on defaults) waits behind it.
     assert_eq!(r.layers(), vec![Layer::Scope]);
     r.press("s");
-    assert_eq!(r.layers(), vec![Layer::Setup], "the plan opens after");
+    r.pump();
+    // 09-config-sync: config sync is offered once on top, then the plan.
+    assert_eq!(
+        r.layers(),
+        vec![Layer::Setup, Layer::Sync],
+        "the plan opens after"
+    );
+    r.press("s");
+    assert_eq!(r.layers(), vec![Layer::Setup]);
     r.press("esc");
     assert!(r.layers().is_empty());
 }

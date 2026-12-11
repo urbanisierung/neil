@@ -79,9 +79,7 @@ impl Timer {
             }
             _ => {}
         }
-        self.dirty_since
-            .is_some_and(|d| now - d >= DEBOUNCE_SECS)
-            || now >= self.next_pull
+        self.dirty_since.is_some_and(|d| now - d >= DEBOUNCE_SECS) || now >= self.next_pull
     }
 
     pub fn pending(&self) -> bool {

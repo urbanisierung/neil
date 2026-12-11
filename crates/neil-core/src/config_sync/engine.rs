@@ -143,7 +143,9 @@ pub fn enabled(dir: &Path) -> bool {
 
 /// The remote URL (`origin`).
 pub fn remote(dir: &Path) -> Option<String> {
-    is_repo(dir).then(|| get(dir, "remote.origin.url")).flatten()
+    is_repo(dir)
+        .then(|| get(dir, "remote.origin.url"))
+        .flatten()
 }
 
 /// Unix seconds of the last clean round on this machine.
@@ -161,7 +163,12 @@ fn marker(dir: &Path) -> PathBuf {
 /// The files of a paused conflict, if sync is paused.
 pub fn conflict(dir: &Path) -> Option<Vec<String>> {
     let t = std::fs::read_to_string(marker(dir)).ok()?;
-    Some(t.lines().filter(|l| !l.is_empty()).map(String::from).collect())
+    Some(
+        t.lines()
+            .filter(|l| !l.is_empty())
+            .map(String::from)
+            .collect(),
+    )
 }
 
 /// `-c user.name/-c user.email` when the person has no git identity (commits need one).
@@ -265,7 +272,12 @@ fn remote_branch(dir: &Path, local: &str) -> Option<String> {
     [local, "main", "master"].into_iter().find_map(|b| {
         git(
             dir,
-            &["rev-parse", "-q", "--verify", &format!("refs/remotes/origin/{b}")],
+            &[
+                "rev-parse",
+                "-q",
+                "--verify",
+                &format!("refs/remotes/origin/{b}"),
+            ],
         )
         .ok
         .then(|| b.to_string())

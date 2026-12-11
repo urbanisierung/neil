@@ -338,6 +338,24 @@ fn caps_filter() -> Box<dyn Rig> {
     })
 }
 
+/// The Config sync layer (09-config-sync) on a demo folder: its Pick or Create stage.
+fn sync_input(keys: &[&str]) -> Box<dyn Rig> {
+    use neil_tui::rt::RtMsg;
+    use neil_tui::views::layers::Layer;
+    let mut app = App::with_fleet(Fleet::demo(3));
+    app.lu.sync.ops = neil_tui::views::layers::sync::Ops {
+        dir: Some("/demo/.config/neil".into()),
+        repos: std::sync::Arc::new(|| Ok(vec!["acme/widgets".into()])),
+        ..Default::default()
+    };
+    let mut t = TestLoop::new(app, WIDE.0, WIDE.1);
+    t.msg(Msg::Rt(RtMsg::OpenLayer(Layer::Sync)));
+    for k in keys {
+        t.press(k);
+    }
+    rig(t, |t| Got::Exact(t.core.app.lu.sync.input.text.clone()))
+}
+
 /// The new-session wizard on three demo repos (as `layers_wizard.rs` opens it).
 fn wizard() -> TestLoop<App> {
     use neil_core::config::{ensure_spawn_wizard, load_str};
@@ -1138,6 +1156,10 @@ fn rows() -> Vec<Row> {
         row("integrations field", hub_field),
         row("capabilities filter (/)", caps_filter),
         row("wizard repo filter", wizard_filter),
+        row("config sync: repository", || sync_input(&["c"])),
+        row("config sync: new repository name", || {
+            sync_input(&["n", "ctrl+u"])
+        }),
         row("wizard prompt", wizard_prompt),
         row("feedback title", feedback_title),
         row("feedback details", feedback_details),

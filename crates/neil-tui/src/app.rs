@@ -922,6 +922,13 @@ pub fn launch(
         views::lanes::start(&mut app);
         views::layers::setup::attach(&mut app, &h, &waker);
         views::layers::scope::attach(&mut app, &h);
+        if let Some(dir) = app.lu.sync.ops.dir.clone() {
+            let w = waker.clone();
+            neil_core::config_sync::worker::on_change(move || {
+                w.send(views::layers::sync::wrap(views::layers::sync::Msg::Changed));
+            });
+            neil_core::config_sync::worker::start(dir);
+        }
         app.lu.wizard.cfg = h.cfg.clone();
         app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(
             h.rt.clone(),
