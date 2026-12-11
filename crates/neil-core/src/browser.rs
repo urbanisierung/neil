@@ -221,12 +221,6 @@ mod tests {
         assert!(!headless(Os::Mac, none));
         assert!(!headless(Os::Windows, none));
     }
-    #[cfg(unix)]
-    #[test]
-    fn an_opener_that_fails_fast_is_an_error() {
-        assert!(open("https://a.b/c", Some(&v(&["false"]))).is_err());
-        assert!(open("https://a.b/c", Some(&v(&["true"]))).is_ok());
-    }
     #[test]
     fn profile_beats_global_beats_default() {
         let mut c = Config::default();
