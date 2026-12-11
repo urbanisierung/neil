@@ -894,6 +894,7 @@ pub fn launch(
         app.home.store = store;
         views::lanes::start(&mut app);
         views::layers::setup::attach(&mut app, &h, &waker);
+        views::layers::scope::attach(&mut app, &h);
         app.lu.wizard.cfg = h.cfg.clone();
         app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(
             h.rt.clone(),

@@ -73,6 +73,9 @@ pub struct State {
     steps: BTreeMap<String, StepState>,
     /// The first-start plan (S01) has been shown.
     pub seen_plan: bool,
+    /// The first-run repository scope wizard was skipped ("for now"): it does not open by
+    /// itself again (Ctrl+K "Setup: repositories..." still reaches it).
+    pub scope_skipped: bool,
     /// Answers given so far, restored when setup is reopened.
     pub draft: Option<Answers>,
     /// Setup pages the user skipped (`Page::name`); unknown names are dropped on load.

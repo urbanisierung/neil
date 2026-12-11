@@ -464,6 +464,7 @@ fn setup_items(info: &crate::model::SetupInfo, km: Option<&Keymap>) -> Vec<Palet
         Action::DismissSetup,
     ));
     for (label, a) in [
+        ("Setup: repositories...", Action::OpenScopeSetup),
         ("Settings: open config file", Action::OpenConfigFile),
         ("Settings: explain a setting…", Action::ExplainSetting),
         ("Settings: check config", Action::CheckConfig),

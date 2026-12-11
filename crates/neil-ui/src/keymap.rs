@@ -817,6 +817,8 @@ pub enum Action {
     OpenSetup(Option<neil_core::onboard::Step>),
     /// Open setup on this page (safe mode's "Fix in setup", palette; not bindable).
     OpenSetupPage(neil_core::onboard::Page),
+    /// The repository scope wizard: which repositories Neil may touch (palette only).
+    OpenScopeSetup,
     /// Open the config file in the editor (palette only; not bindable).
     OpenConfigFile,
     /// Ask which setting to explain (palette only).

@@ -789,6 +789,8 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         }
         Action::OpenSetup(step) => vec![Cmd::OpenSetup(step)],
         Action::OpenSetupPage(p) => vec![Cmd::OpenSetupPage(p)],
+        // The terminal shell opens its own scope wizard layer before it reaches here.
+        Action::OpenScopeSetup => vec![],
         Action::OpenIntegrations(id) => vec![Cmd::OpenIntegrations(id)],
         Action::OpenCharts => vec![Cmd::OpenCharts],
         Action::OpenHome => vec![Cmd::OpenHome("projects")],

@@ -890,7 +890,7 @@ pub static ALL: &[Capability] = &[
         category: Category::Cli,
         sections: &[],
         files: &[ConfigFile::NeilToml],
-        commands: &["init", "doctor"],
+        commands: &["init", "doctor", "reset"],
         docs: "docs/ONBOARDING.md",
         setup: None,
         primary: Act::Docs,
