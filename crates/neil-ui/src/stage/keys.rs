@@ -850,7 +850,12 @@ pub mod lanes {
         ("t", "top level"),
         ("Esc", "cancel"),
     ];
-    pub const ALWAYS: &[(&str, &str)] = &[("Tab", "lane"), ("Ctrl+K", "menu"), ("?", "help")];
+    pub const ALWAYS: &[(&str, &str)] = &[
+        ("Tab", "lane"),
+        ("Ctrl+K", "menu"),
+        ("?", "help"),
+        ("Ctrl+Q", "quit"),
+    ];
 
     /// One footer line: `key verb · key verb`.
     pub fn line(keys: &[&[(&str, &str)]]) -> String {

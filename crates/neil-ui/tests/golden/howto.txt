@@ -79,3 +79,4 @@ Esc | cancel
 Tab | lane
 Ctrl+K | menu
 ? | help
+Ctrl+Q | quit

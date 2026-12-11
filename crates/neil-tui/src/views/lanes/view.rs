@@ -214,15 +214,23 @@ pub fn footer(app: &App) -> Node<Root> {
         (Mode::Name { .. }, _) => vec![hints::NAME],
         (Mode::Delete(_), _) => vec![hints::DELETE],
         (Mode::Move(_), _) => vec![hints::MOVE],
-        (_, Lane::Projects) => vec![hints::PROJECTS, hints::ALWAYS],
-        (_, Lane::Activities) => vec![hints::ACTIVITIES, hints::ALWAYS],
-        (_, Lane::Details) => vec![hints::DETAILS, hints::ALWAYS],
+        (_, Lane::Projects) => vec![hints::PROJECTS],
+        (_, Lane::Activities) => vec![hints::ACTIVITIES],
+        (_, Lane::Details) => vec![hints::DETAILS],
     };
+    // The lane's keys left (cut when narrow), the shell's keys always on the right.
+    let always = format!(" {}", hints::line(&[hints::ALWAYS]));
+    let w = always.chars().count();
     row(
         "h-1",
-        [text(hints::line(&keys))
-            .class("text-muted truncate grow")
-            .into()],
+        [
+            text(hints::line(&keys))
+                .class("text-muted truncate grow")
+                .into(),
+            text(always)
+                .class(&format!("text-muted w-{w} shrink-0"))
+                .into(),
+        ],
     )
 }
 
