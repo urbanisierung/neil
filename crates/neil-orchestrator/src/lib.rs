@@ -19,7 +19,7 @@ pub mod tree;
 pub mod watchdog;
 
 pub use allow::AllowSuggestion;
-pub use clone_flow::{CheckoutReader, CloneJob};
+pub use clone_flow::{CheckoutHow, CheckoutReader, CloneJob};
 pub use cloud_follow::{ATTACH_UNAVAILABLE, CloudFollow};
 pub use orchestrator::{
     AskedPrompt, Clock, Deps, GroupEdit, OrchError, Orchestrator, OverlayEdit, ProcProbe,

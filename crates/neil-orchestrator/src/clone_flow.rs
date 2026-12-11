@@ -240,3 +240,100 @@ enum CloneFail {
     Other(String),
     Git(CloneError, ClonePlan),
 }
+
+/// How [`Orchestrator::local_checkout`] got the folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckoutHow {
+    Configured,
+    Reused,
+    Cloned,
+}
+
+impl Orchestrator {
+    /// The folder of `repo` for a new local session of `profile`
+    /// (docs/design/tui/08-local-repos.md): `[[repos]] path`, else
+    /// `<work_dirs[0]>/<owner>/<name>`, reused when it is a checkout (a `git fetch` runs in
+    /// the background, never waited for), else cloned there with plain `git` and the user's
+    /// own credential helper (no token is read or passed). Out of scope is refused. BLOCKS
+    /// (scan, clone): a blocking thread only. `progress` gets git's latest progress line.
+    pub fn local_checkout(
+        &self,
+        profile: &str,
+        repo: &str,
+        cancel: &AtomicBool,
+        progress: &(dyn Fn(String) + Sync),
+    ) -> Result<(PathBuf, CheckoutHow), OrchError> {
+        use neil_core::checkout::{LocalCheckout, parse_remote, plan_local, slug_key};
+        if let Some(reason) = self.safe_mode() {
+            return Err(OrchError::SafeMode(reason));
+        }
+        let ctx = self.checkout_ctx();
+        let bad = |m: String| OrchError::NotResumable(m);
+        let repo = repo.trim();
+        let (owner, name) = repo
+            .split_once('/')
+            .filter(|_| parse_remote(&format!("https://github.com/{repo}")).is_some())
+            .ok_or_else(|| bad(format!("{repo:?} is not owner/name")))?;
+        if !ctx.scope.visible_at(profile, "local", Some(repo)) {
+            return Err(bad(format!(
+                "{repo} is out of scope for profile {profile:?}: it is never cloned"
+            )));
+        }
+        let h = home();
+        let configured = (ctx.cfg.repos.iter())
+            .find(|x| slug_key(x.slug.as_str()) == slug_key(repo))
+            .and_then(|x| x.path.as_deref())
+            .map(|p| neil_core::config::expand_home(p, h.as_deref()));
+        let base = neil_core::config::profile(&ctx.cfg, profile).and_then(|p| p.work_dir(h.as_deref()));
+        let form = ctx.resolver.form_blocking(&ctx.cfg, profile, h.as_deref());
+        let state = |p: &std::path::Path| crate::checkouts::target_state(p, owner, name);
+        match plan_local(owner, name, configured, base.as_deref(), form, &state).map_err(bad)? {
+            LocalCheckout::Configured(p) => Ok((p, CheckoutHow::Configured)),
+            LocalCheckout::Reuse(p) => {
+                fetch_in_background(&p);
+                Ok((p, CheckoutHow::Reused))
+            }
+            LocalCheckout::Clone { url, target } => {
+                if let Some(org) = target.parent() {
+                    std::fs::create_dir_all(org)
+                        .map_err(|e| bad(format!("{} could not be created: {e}", org.display())))?;
+                }
+                run_clone("git", &url, &target, cancel, CLONE_TIMEOUT, progress).map_err(|e| {
+                    bad(match e {
+                        CloneError::Cancelled => "clone cancelled: nothing was left behind".into(),
+                        e => format!(
+                            "clone of {repo} failed: {e}. To do it yourself: {}",
+                            ClonePlan {
+                                repo: repo.into(),
+                                url,
+                                target: target.to_string_lossy().into_owned(),
+                            }
+                            .command()
+                        ),
+                    })
+                })?;
+                ctx.resolver.remember(profile, repo, target.clone());
+                Ok((target, CheckoutHow::Cloned))
+            }
+        }
+    }
+}
+
+/// `git fetch --quiet` in `dir` on its own thread; the result is only logged.
+fn fetch_in_background(dir: &std::path::Path) {
+    let dir = dir.to_path_buf();
+    let _ = std::thread::Builder::new()
+        .name("neil-git-fetch".into())
+        .spawn(move || {
+            let r = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["fetch", "--quiet"])
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            tracing::debug!(dir = %dir.display(), ok = r.is_ok_and(|s| s.success()), "background fetch");
+        });
+}
