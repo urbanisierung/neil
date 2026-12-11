@@ -10,7 +10,7 @@
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
-│          ╭ Integrations: what Neil is connected to ───────────────────────────────────────────────────────╮          │
+│          ╭ Integrations: what Neil is connected to ───────────────────────────[x]─────────────────────────╮          │
 │          │ 3 need you · 7 connected · 2 off                                                               │          │
 │          │ > Browser checks (Narro)   error       narro not found                                         │          │
 │          │     Let a session check a web page in a real browser.                                          │          │
@@ -38,7 +38,7 @@
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- r check now                                                                                                Ctrl+Q quit
+ j k move · Enter open · t test · T test all connected · r re-check · Esc close                             Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 ddddddddddddddddddddddddddehhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
@@ -51,7 +51,7 @@ d......................g.de.....................................................
 d........................de............................................................................................e
 d........................de............................................................................................e
 d........................de............................................................................................e
-d..........dhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddd..........e
+d..........dhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddddddddddddgggdddddddddddddddddddddddddd..........e
 d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
 d..........d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d..........e
 d..........d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d..........e
@@ -79,7 +79,7 @@ d........................de.....................................................
 d........................de............................................................................................e
 d........................de............................................................................................e
 ddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-.hffffffffff................................................................................................ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.............................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................

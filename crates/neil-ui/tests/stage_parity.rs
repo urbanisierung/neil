@@ -222,9 +222,9 @@ const ROUTES: &[Route] = &[
     W("copy_match", Hosted, &act::COPY),
     W("CopyTerm", Hosted, &act::COPY),
     S("toggle_theme", Home, "", K("ctrl+t")),
-    W("ZoomIn", Home, &act::ZOOM_IN),
-    W("ZoomOut", Home, &act::ZOOM_OUT),
-    W("ZoomReset", Home, &act::ZOOM_RESET),
+    S("ZoomIn", Home, "", M("zoom in")),                          // by name: E4, the terminal zooms
+    S("ZoomOut", Home, "", M("zoom out")),
+    S("ZoomReset", Home, "", M("zoom 100%")),
     S("toggle_help", Home, "", K("?")),
     S("OpenHelp", Home, "", K("f1")),
     S("cancel", Ask, "alt+s", K("esc")),

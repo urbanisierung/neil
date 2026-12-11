@@ -427,3 +427,66 @@ fn registry_actions_of_this_lane_open_their_screens() {
     );
     assert!(t.core.app.settings.open);
 }
+
+fn find_on(t: &TestLoop<App>, needle: &str) -> (u16, u16) {
+    for (y, l) in t.render().lines().enumerate() {
+        if let Some(b) = l.find(needle) {
+            return (l[..b].chars().count() as u16, y as u16);
+        }
+    }
+    panic!("{needle} not on screen");
+}
+
+#[test]
+fn a_click_picks_an_integrations_row_and_a_double_click_opens_it() {
+    for (c, r) in SIZES {
+        let mut t = hub_shell(c, r, &Log::default());
+        let cursor =
+            |t: &TestLoop<App>| t.core.app.dialogs.integrations.ui.as_ref().unwrap().cursor;
+        let names: Vec<String> = t
+            .core
+            .app
+            .dialogs
+            .integrations
+            .ui
+            .as_ref()
+            .unwrap()
+            .reports
+            .iter()
+            .map(|r| r.name.clone())
+            .collect();
+        // Scroll the window, then click a row that shows below the cursor's detail line.
+        for _ in 0..4 {
+            t.press("j");
+        }
+        let want = 2;
+        let (x, y) = find_on(&t, &format!("{:<24}", names[want]));
+        t.click(x, y);
+        assert_eq!(cursor(&t), want, "{c}x{r}");
+        let (x, y) = find_on(&t, &format!("{:<24}", names[want]));
+        t.click(x, y);
+        t.click(x, y);
+        let ui = t.core.app.dialogs.integrations.ui.as_ref().unwrap();
+        assert!(
+            matches!(ui.screen, neil_ui::integrations::Screen::Card(_)),
+            "{c}x{r}"
+        );
+    }
+}
+
+#[test]
+fn the_action_row_shows_the_hubs_own_hints_per_screen() {
+    let mut t = hub_shell(120, 40, &Log::default());
+    let last = |t: &TestLoop<App>| t.render().lines().last().unwrap().to_string();
+    let l = last(&t);
+    assert!(l.contains("test"), "{l}");
+    t.press("enter");
+    let ui = t.core.app.dialogs.integrations.ui.as_ref().unwrap();
+    let want = neil_ui::integrations::hints(ui)
+        .first()
+        .unwrap()
+        .label
+        .clone();
+    let l = last(&t);
+    assert!(l.contains(&want) && !l.contains("Tab field ·"), "{l}");
+}

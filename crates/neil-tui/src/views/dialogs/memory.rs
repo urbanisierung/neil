@@ -52,6 +52,8 @@ fn run_editor(p: &Path) -> Result<(), String> {
 pub struct State {
     pub ui: Option<MemoryUi>,
     pub editor: Editor,
+    /// The session the opening command named (`Cmd::OpenMemory`); taken by the next open.
+    pub session: Option<neil_core::SessionId>,
 }
 
 #[derive(Clone, Debug)]
@@ -76,18 +78,14 @@ pub fn opened(app: &mut App, k: dialogs::Kind) {
         return;
     }
     app.dialogs.memory.ui = None;
+    // By id, never by title (two sessions can share one): the command's, else the Stage's.
+    let id = (app.dialogs.memory.session.take())
+        .or_else(|| neil_ui::stage::session_in_focus(&app.host.st));
     let Some(j) = app.jobs.as_ref() else { return };
-    let (h, title) = (
-        j.handle().clone(),
-        app.fleet.rows.get(app.selected).map(|r| r.title.clone()),
-    );
+    let h = j.handle().clone();
     app.spawn(move |out| {
         let views = (h.views)();
-        let Some(v) = views
-            .iter()
-            .find(|v| Some(&v.title) == title.as_ref())
-            .or_else(|| views.iter().find(|v| v.work_dir.is_some()))
-        else {
+        let Some(v) = pick_view(&views, id.as_ref()) else {
             return;
         };
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
@@ -102,6 +100,17 @@ pub fn opened(app: &mut App, k: dialogs::Kind) {
             mem_dir.as_deref(),
         )))));
     });
+}
+
+/// The session whose memory is shown: the one with `id`, else the first with a folder.
+pub fn pick_view<'a>(
+    views: &'a [neil_board::SessionView],
+    id: Option<&neil_core::SessionId>,
+) -> Option<&'a neil_board::SessionView> {
+    views
+        .iter()
+        .find(|v| id.is_some_and(|i| &v.facts.id == i))
+        .or_else(|| views.iter().find(|v| v.work_dir.is_some()))
 }
 
 pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {

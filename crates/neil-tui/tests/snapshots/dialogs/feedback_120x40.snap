@@ -1,7 +1,7 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌────────────────────────┐┌ Stale ─────────────────────────────────────────────────────────────────────────────────────┐
-│Groups   ╭Send feedback to Neil─────────────────────────────────────────────────────────────────────────────╮         │
+│Groups   ╭Send feedback to Neil─────────────────────────────────────────────────────────────────────────[x]─╮         │
 │ acme/dem│ Opens a prefilled issue on GitHub. You review it and press Submit there; Neil sends nothing and  │         │
 │ acme/dem│ uses no token.                                                                                   │         │
 │ acme/dem│                                                                                                  │         │
@@ -38,11 +38,11 @@
 │         │ Ctrl+Enter open on GitHub  Ctrl+G redraft with AI  Tab next field  PgUp/PgDn preview  Esc cancel │         │
 │         ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯         │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- r check now                                                                                                Ctrl+Q quit
+ Tab next field · Ctrl+G draft with AI · Ctrl+Enter open · Esc cancel                                       Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 dddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-dhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.........d
+dhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggee.........d
 d.........e.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..egggggggg.d
 d.........e.gggggggggggggg...................................................................................e.........d
 d.........e..................................................................................................e.........d
@@ -79,7 +79,7 @@ d.........e.....................................................................
 d.........e.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.e.........d
 d.........eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.........d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-.hffffffffff................................................................................................ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.......................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................

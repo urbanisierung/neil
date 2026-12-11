@@ -398,7 +398,7 @@ Ctrl+Y | copy the visible page
 # Groups
 Ctrl+N | new group from selection (marked: all)
 Shift+G | move to group… (marked: all)
-f2 | rename the group of the session
+F2 | rename the group of the session
 Alt+K | move session / group up one place
 Alt+J | move session / group down one place
 # New session dialog
@@ -503,6 +503,7 @@ Ctrl+Enter | local terminal: preview its output as the result
 Ctrl+K | wizard: spawn
 Ctrl+N | new group from selection
 Ctrl+Z | undo the last archive (while its toast shows)
+F2 | rename group
 Shift+D | attach to cloud session (claude --cloud)
 Shift+G | move to group
 Shift+J | mark and extend down (range)
@@ -519,7 +520,6 @@ Space | mark for a bulk action
 a | archive / unarchive (marked: all of them)
 e | edit note
 f | ended session: follow-up in same repo
-f2 | rename group
 m | mute / unmute (marked: all)
 o | open pull request in browser
 p | pin / unpin (marked: all of them)

@@ -1208,7 +1208,7 @@ mod tests {
             .iter()
             .map(|c| format!("{} {}", c.cap, c.label))
             .collect();
-        assert_eq!(caps, ["Ctrl+Shift+L look", "Ctrl+Shift+N not now"]);
+        assert_eq!(caps, ["Alt+Shift+L look", "Alt+Shift+N not now"]);
         assert_eq!(s.label(), "New ask: Pick the region, acme/api");
         assert_eq!(s.role(), "alert");
         // The pane's own state stays in the state block.
@@ -1267,7 +1267,7 @@ mod tests {
         assert_eq!(s.tone, StripTone::Plain);
         assert_eq!(s.text, "1 put off · oldest: [ask] Pick the region · 4m");
         let caps: Vec<&str> = s.chips.iter().map(|c| c.cap.as_str()).collect();
-        assert_eq!(caps, ["Ctrl+Shift+L", "Ctrl+Shift+N"]);
+        assert_eq!(caps, ["Alt+Shift+L", "Alt+Shift+N"]);
         w.st.source_as_of.cloud = Some(NOW - 360);
         let s = strip_of(&w.vm_at(1440.0, 900.0)).clone();
         assert_eq!((s.tone, s.boxed), (StripTone::Stale, Some("stale")));

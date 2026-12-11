@@ -116,7 +116,11 @@ fn capabilities_rows_come_from_the_registry_and_run_goes_to_pending() {
     assert!(s.contains(&rows[0].title[..10]) || s.contains("Sessions"));
     t.press("down").press("enter");
     assert!(t.core.app.layers.is_empty(), "Run closes the dialog");
-    assert_eq!(t.core.app.lu.pending.len(), 1);
+    // The action went to the dispatcher: queued, or (the actions of lane 4.5-4.8: dialogs,
+    // settings, perf) already opened by `dialogs::open_action`.
+    let app = &t.core.app;
+    let taken = usize::from(app.dialogs.open.is_some() || app.settings.open || app.row.perf);
+    assert_eq!(app.lu.pending.len() + taken, 1);
 }
 
 #[test]

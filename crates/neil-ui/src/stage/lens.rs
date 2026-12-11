@@ -3421,7 +3421,8 @@ pub struct LensVm {
 pub struct LensLock {
     /// `Keys are off. You typed `r`. Nothing was sent.`
     pub text: String,
-    /// Exactly three caps: `esc`, `ctrl+z`, `ctrl+shift+space`.
+    /// Exactly three caps: `esc`, `ctrl+z`, `ctrl+k` (the menu, also in a terminal without
+    /// the kitty protocol, TUI plan E4).
     pub caps: Vec<String>,
 }
 
@@ -4483,7 +4484,7 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                 .collect::<Vec<_>>()
                 .join(" ")
         ),
-        caps: ["esc", "ctrl+z", "ctrl+shift+space"].map(chord).to_vec(),
+        caps: ["esc", "ctrl+z", "ctrl+k"].map(chord).to_vec(),
     });
     let confirm = match &p.input.confirm {
         Some(Confirm::ArchiveRows(ids)) => Some(LensConfirm {
@@ -4492,7 +4493,7 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                 .map(|id| recover::title(st, id, ctx))
                 .collect(),
             more: ids.len().saturating_sub(CONFIRM_ROWS),
-            caps: [("ctrl+enter", "archive"), ("esc", "cancel")]
+            caps: [("ctrl+j", "archive"), ("esc", "cancel")]
                 .map(|(k, label)| {
                     let c: KeyChord = k.parse().expect("a fixed chord");
                     LensAction::of("", &[&c], label.into())
@@ -4508,7 +4509,7 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                 text,
                 rows: vec![],
                 more: 0,
-                caps: [("ctrl+enter", "confirm"), ("esc", "cancel")]
+                caps: [("ctrl+j", "confirm"), ("esc", "cancel")]
                     .into_iter()
                     .chain(clone.then_some(("r", "set a path")))
                     .map(|(k, label)| {

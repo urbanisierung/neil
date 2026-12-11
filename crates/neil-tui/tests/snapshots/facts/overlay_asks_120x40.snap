@@ -1,9 +1,9 @@
 # 120x40
  Neil ▾  Focus  3 waiting · oldest 1d  ● 3 asks  ▲ 0 stuck  PR 0  run 0  config 0  next  ask Task 5 · 7h 0m  +1
 ┌────────────────────────┐┌─ 1 of 3 ■ Task 2 · infra · here because: oldest ask (1d) ──────────────────────────────────┐
-│Groups                  ││ session pane                                                                               │
-│ ▾ acme/api        ●1 1 ││                                                                                            │
-│    ● Task 9            ││                                                                                            │
+│Groups                  ││ agent  + shell (Ctrl+g s)                                                                  │
+│ ▾ acme/api        ●1 1 ││Alt+T or a click types into the terminal                                                    │
+│    ● Task 9            ││reading…                                                                                    │
 │ ▾ acme/infra      ●2 2 ││                                                                                            │
 │    ● Task 2            ││                                                                                            │
 │    ● Task 5            ││                                                                                            │
@@ -42,42 +42,42 @@
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffffffffffffffff..kkffffff..llggggggg..gggg..ggggg..gggggggg..gggg..ggggffffffffffffff..gg.........
 ddddddddddddddddddddddddddddggggggggldddddddggggggggggggggggggggggggggggggggggggggggdddddddddddddddddddddddddddddddddddd
-dhhhhhhhhhhhhhhhhhhhhhhhhddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
-d.g.................lllg.dd............................................................................................d
-d..g.l...................dd............................................................................................d
-d.g.................lllg.dd............................................................................................d
-d........................dd............................................................................................d
-d..g.l...................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd...........dhhhhhhhdddddddddddddddddddddddddddddddddddd.....................................d
-d........................dd...........d.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.d.....................................d
-d........................dd...........d..........................................d.....................................d
-d........................dd...........d.gggggggggggggggggggggggggggggggggggggggg.d.....................................d
-d........................dd...........d..........................................d.....................................d
-d........................dd...........dddddddddddddddddddddddddddddddddddddddddddd.....................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
-d........................dd............................................................................................d
+dhhhhhhhhhhhhhhhhhhhhhhhhddhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d.g.................lllg.ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d..g.l...................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d.g.................lllg.ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d..g.l...................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddgggggggggggdhhhhhhhddddddddddddddddddddddddddddddddddddgggggggggggggggggggggggggggggggggggggd
+d........................ddgggggggggggd.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.dgggggggggggggggggggggggggggggggggggggd
+d........................ddgggggggggggd..........................................dgggggggggggggggggggggggggggggggggggggd
+d........................ddgggggggggggd.gggggggggggggggggggggggggggggggggggggggg.dgggggggggggggggggggggggggggggggggggggd
+d........................ddgggggggggggd..........................................dgggggggggggggggggggggggggggggggggggggd
+d........................ddgggggggggggddddddddddddddddddddddddddddddddddddddddddddgggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 .hhhfffffff..hffffff..hhhhfffff..hhhhhhhhhhfffffff..hhhhhhhhffff....hffffffffffffffffff..hfffff.............ggggggggggg.
 -- bg

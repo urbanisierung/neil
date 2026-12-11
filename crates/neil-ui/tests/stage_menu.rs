@@ -586,7 +586,7 @@ fn answer_here_only_toggles_the_here_filter() {
     assert_eq!(h.object(), Some(ObjectRef::Lens(LensId::Notices)));
 }
 
-/// B38: help (`?`, `F1`), the profile list (`Shift+P`) and new session… (`Ctrl+K`) open
+/// B38: help (`?`, `F1`), the profile list (`Shift+P`) and new session… (`Ctrl+N`) open
 /// as layers and each has a view the stage draws; `Esc` closes each.
 #[test]
 fn help_profile_and_dialogs_open_and_are_drawn() {
@@ -633,15 +633,19 @@ fn help_profile_and_dialogs_open_and_are_drawn() {
             assert_eq!(h.drawn(), None);
         }
     }
-    // Every dialog, by `Ctrl+K` and by name in the menu.
+    // Every dialog, by `Ctrl+N` and by name in the menu.
     let mut h = H::new();
-    h.press("ctrl+k");
+    h.press("ctrl+n");
     assert_eq!(h.layer(), Some(Layer::Dialog(Dialog::NewSession)));
     match h.drawn() {
         Some(LayerVm::Dialog(d)) => {
             assert_eq!(d.title, "New session");
             assert!(d.ready.is_none() && d.missing.is_some());
-            assert!(d.hints.iter().any(|x| x.keys == "Ctrl+Enter"));
+            assert!(
+                d.hints
+                    .iter()
+                    .any(|x| x.keys == neil_ui::stage::keys::send_key())
+            );
         }
         other => panic!("not drawn: {other:?}"),
     }

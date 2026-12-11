@@ -6,7 +6,7 @@ Alt+O | see workflows
 Alt+F | see the feed
 Alt+L | see the ledger
 Alt+D | see the diary
-Ctrl+, | open settings
+Alt+, | open settings
 , | find a command by name
 . | see every action here
 Alt+V | split the stage
@@ -14,9 +14,9 @@ Alt+C | close a pane
 Tab | move to the next pane
 Esc | go back
 Ctrl+T | switch the theme
-Ctrl+= | make the text bigger
+, then | make the text bigger
 ## Sessions
-Ctrl+K | start a session
+Ctrl+N | start a session
 , then | resume a session
 , then | add a second Claude login
 Enter | open the chosen row
@@ -42,7 +42,7 @@ d | read the diff
 Shift+A | approve
 Shift+M | merge when checks pass
 Shift+R | rerun a workflow run
-Ctrl+Shift+A | approve all marked
+Alt+Shift+A | approve all marked
 Shift+F | change which pull requests show
 / | search inside the diff
 ## Routines & workflows
@@ -52,13 +52,13 @@ Shift+F | change which pull requests show
 [ | look back a period
 , then | edit my config with Claude
 ## Terminal
-Ctrl+Shift+T | leave the terminal
+Alt+Shift+T | leave the terminal
 F1 | open this sheet
 , then | send F1 to the program
-Ctrl+Shift+C | copy
-Ctrl+Shift+V | paste
+Alt+Shift+C | copy
+Alt+Shift+V | paste
 ## Text fields
-Ctrl+Enter | send what I wrote
+Alt+Enter | send what I wrote
 Enter | start a new line · save a note
 Ctrl+Z | undo in the field
 Esc | leave without sending

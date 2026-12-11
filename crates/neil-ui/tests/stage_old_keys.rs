@@ -326,7 +326,7 @@ fn help_first_page_is_the_map() {
     assert_eq!(go[0].label, "queue");
     assert!(
         go.iter()
-            .any(|h| h.keys == "Ctrl+," && h.label == "settings")
+            .any(|h| h.keys == "Alt+," && h.label == "settings")
     );
     let rows: usize = keys::menu_map().iter().map(|(_, r)| r.len()).sum();
     let hints: usize = page.iter().map(|s| s.hints.len()).sum();

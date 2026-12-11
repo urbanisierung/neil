@@ -4552,6 +4552,8 @@ dependencies = [
  "neil-runner",
  "neil-storage",
  "neil-ui",
+ "neil-vt",
+ "proptest",
  "ratatui",
  "serde_json",
  "time",

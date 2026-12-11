@@ -45,6 +45,7 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
         "facts" => facts::mouse(app, ev),
         "actions" => action_row::mouse(app, ev),
         "layer" => layers::mouse(app, ev),
+        "dlg" => dialogs::mouse(app, ev),
         _ => None,
     }
 }
@@ -62,6 +63,9 @@ pub fn view(app: &App) -> Node<Msg> {
         ))
         .class("wrap");
         return col("p-1", [Node::from(t)]);
+    }
+    if let Some(n) = stage::session::full(app) {
+        return n;
     }
     let mut body: Vec<Node<Msg>> = Vec::with_capacity(3);
     if let Some(w) = app.fit.left {

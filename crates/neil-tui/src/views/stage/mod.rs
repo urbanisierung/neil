@@ -401,20 +401,22 @@ fn body(app: &App, i: usize) -> Node<RootMsg> {
     let Some(p) = vm.panes.get(i) else {
         return col("grow", []);
     };
+    // The session's terminal, shown (`t`) or with the keyboard: the terminal pane (2.5).
+    if let ObjectRef::Session(id) = &p.object {
+        let typing = matches!(&app.host.st.mode, neil_ui::Mode::Terminal { id: t } if t == id);
+        if (p.term || typing || vm.kind != StageKind::Triage)
+            && !(drive::view_of(app, id))
+                .is_some_and(|v| neil_ui::stage::reach::reach(v, false).watched())
+        {
+            return session::pane(app, id, false);
+        }
+    }
     if vm.kind == StageKind::Triage {
         return triage::view(app, i);
     }
     let what = match &p.object {
-        // 2.5: `session::view(app, i)`; the watch pane: `watched::view(app, i)`.
-        ObjectRef::Session(id) => {
-            let watched = (drive::view_of(app, id))
-                .is_some_and(|v| neil_ui::stage::reach::reach(v, false).watched());
-            if watched {
-                "watched session"
-            } else {
-                "session"
-            }
-        }
+        // The watch pane: `watched::view(app, i)`.
+        ObjectRef::Session(_) => "watched session",
         // Lens lanes: `lens::view(app, i)`.
         ObjectRef::Lens(_) => "lens",
         // `pr::view(app, i)`.
@@ -644,6 +646,10 @@ pub fn view(app: &App) -> Node<RootMsg> {
     }
     if let Some(w) = watched::view(app) {
         return focusable(w);
+    }
+    // A session opened as a pane of its own (`session::SMsg::Open`).
+    if let Some(p) = session::view(app) {
+        return focusable(p);
     }
     let vm = &app.host.st.stage_vm;
     if vm.panes.is_empty() {

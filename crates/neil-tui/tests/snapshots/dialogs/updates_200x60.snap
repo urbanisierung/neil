@@ -24,7 +24,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
-│                            ││                                    ╭ Updates ───────────────────────────────────────────────────────╮                      ││                                          │
+│                            ││                                    ╭ Updates ───────────────────────────────────[x]─────────────────╮                      ││                                          │
 │                            ││                                    │ filter: all · 3 unread                                         │                      ││                                          │
 │                            ││                                    │ >* nightly-triage                            …                 │                      ││                                          │
 │                            ││                                    │      workflow · schedule                                       │                      ││                                          │
@@ -32,7 +32,7 @@
 │                            ││                                    │      needs you: 2                                              │                      ││                                          │
 │                            ││                                    │  * poll failed                               …                 │                      ││                                          │
 │                            ││                                    │  * release-notes                             …                 │                      ││                                          │
-│                            ││                                    │ j/k move · f filter · r mark all read · Esc c…                 │                      ││                                          │
+│                            ││                                    │ j/k move · Enter select · o open · f filter ·…                 │                      ││                                          │
 │                            ││                                    ╰────────────────────────────────────────────────────────────────╯                      ││                                          │
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
@@ -58,7 +58,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────┘
- r check now                                                                                                                                                                                Ctrl+Q quit
+ j/k move · Enter select · o open · f filter · r read · Esc close                                                                                                                           Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 ddddddddddddddddddddddddddddddehhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeedddddddddddddddddddddddddddddddddddddddddddd
@@ -85,7 +85,7 @@ d............................de.................................................
 d............................de............................................................................................................................ed..........................................d
 d............................de............................................................................................................................ed..........................................d
 d............................de............................................................................................................................ed..........................................d
-d............................de....................................dhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddd......................ed..........................................d
+d............................de....................................dhhhhhhhhhdddddddddddddddddddddddddddddddddddgggdddddddddddddddddd......................ed..........................................d
 d............................de....................................d.gggggggggggggggggggggggggggggggggggggggggggggg.................d......................ed..........................................d
 d............................de....................................d.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.................d......................ed..........................................d
 d............................de....................................d.gggggggggggggggggggggggggggggggggggggggggggggg.................d......................ed..........................................d
@@ -119,7 +119,7 @@ d............................de.................................................
 d............................de............................................................................................................................ed..........................................d
 d............................de............................................................................................................................ed..........................................d
 ddddddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeedddddddddddddddddddddddddddddddddddddddddddd
-.hffffffffff................................................................................................................................................................................ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg...........................................................................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................
