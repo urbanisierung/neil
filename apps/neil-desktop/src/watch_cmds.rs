@@ -32,12 +32,28 @@ pub(crate) fn load(db: &Db) -> Vec<(String, CommandWatch)> {
         .collect()
 }
 
-/// Stores a fired watch (redacted) and tells the views.
-pub(crate) fn store(db: &Db, id: &str, em: &Emitted, ts: i64) {
+/// Stores a fired watch (redacted), puts a `watch.fired` event on the bus (on the
+/// subscription host session; the TUI toasts "watch fired: <title>" from it) and tells the
+/// views. One call is one rising edge: `Sched::observe` emits only on the edge.
+pub(crate) fn store(db: &Db, bus: &neil_core::EventBus, id: &str, em: &Emitted, ts: i64) {
     let Ok(aid) = id.parse::<i64>() else { return };
     let text = crate::subscribe::redactor().redact(&em.data.to_string());
-    if db.activity_event_add(aid, ts, &em.kind, &text).is_ok() {
-        neil_core::activity::data_changed();
+    if db.activity_event_add(aid, ts, &em.kind, &text).is_err() {
+        return;
+    }
+    neil_core::activity::data_changed();
+    let title = (db.activities(ActivityScope::All).ok())
+        .and_then(|v| v.into_iter().find(|a| a.id == aid))
+        .map(|a| a.title)
+        .unwrap_or_default();
+    let Ok(host) = db.sub_host(ts) else { return };
+    let e = crate::source::redacted(neil_core::NewEvent {
+        session_id: host,
+        kind: em.kind.clone(),
+        data: serde_json::json!({"activity": aid, "title": title, "result": em.data}),
+    });
+    if let Ok(ev) = db.append_event(&e, ts) {
+        bus.publish(ev);
     }
 }
 
@@ -48,7 +64,7 @@ pub fn spawn_watch_cmds(w: &Arc<Wire>, stop: CancellationToken) {
             move || load(&w1.db),
             move |id, em| {
                 let ts = time::OffsetDateTime::now_utc().unix_timestamp();
-                store(&w2.db, &id, &em, ts);
+                store(&w2.db, &w2.bus, &id, &em, ts);
             },
             stop.cancelled_owned(),
         )
@@ -85,6 +101,8 @@ mod tests {
     #[tokio::test]
     async fn spec_in_db_runs_and_fires_once_on_a_rising_edge() {
         let db = Db::open_in_memory().unwrap();
+        let bus = neil_core::EventBus::new(16);
+        let mut rx = bus.subscribe();
         let dir = tempfile::tempdir().unwrap();
         let flag = dir.path().join("flag");
         let spec = serde_json::json!({"argv": ["test", "-e", flag], "every_secs": 15});
@@ -109,7 +127,7 @@ mod tests {
             for (wid, w) in s.due(t) {
                 let r = run_once(&w).await;
                 if let Some(em) = s.observe(&wid, &r, t) {
-                    store(&db, &wid, &em, 3);
+                    store(&db, &bus, &wid, &em, 3);
                     fired += 1;
                 }
             }
@@ -118,5 +136,11 @@ mod tests {
         assert_eq!(fired, 1);
         let ev = db.activity_events(id, 50).unwrap();
         assert_eq!(ev.iter().filter(|e| e.kind == "watch.fired").count(), 1);
+        // The bus carried exactly one event, with the title, on the subscription host.
+        let e = rx.try_recv().expect("a bus event");
+        assert!(rx.try_recv().is_err(), "once per rising edge");
+        assert_eq!(e.kind, "watch.fired");
+        assert_eq!(e.data["title"], "w1");
+        assert_eq!(e.session_id, db.sub_host(3).unwrap());
     }
 }

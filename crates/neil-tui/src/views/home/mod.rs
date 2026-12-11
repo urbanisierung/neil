@@ -65,6 +65,14 @@ pub enum Msg {
     Prompts(prompts::Msg),
     /// `Ctrl+P` picker (6.7).
     Paste(paste::Msg),
+    /// A command watch fired (the title): a one-line toast, whatever page is open.
+    Fired(String),
+}
+
+/// The title of a fired command watch, from the bus event the scheduler appends
+/// (`watch.fired` with `data.title`).
+pub fn fired(e: &neil_core::Event) -> Option<String> {
+    (e.kind == "watch.fired").then(|| e.data["title"].as_str().unwrap_or("").to_string())
 }
 
 #[derive(Debug, Default)]
@@ -172,6 +180,14 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Accounts(m) => accounts::update(app, m, fx),
         Msg::Prompts(m) => prompts::update(app, m, fx),
         Msg::Paste(m) => paste::update(app, m, fx),
+        Msg::Fired(t) => {
+            let line = if t.is_empty() {
+                "watch fired".to_string()
+            } else {
+                format!("watch fired: {t}")
+            };
+            crate::views::toasts::toast(app, crate::ui::Kind::Warning, &line);
+        }
     }
 }
 

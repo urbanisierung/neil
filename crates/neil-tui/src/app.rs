@@ -249,12 +249,20 @@ impl Jobs {
         let mut rx = self.h.bus.subscribe();
         self.h.rt.spawn(async move {
             loop {
+                // A fired command watch (`watch.fired` on the bus) is a toast line.
+                let mut fired: Vec<String> = vec![];
                 match rx.recv().await {
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Ok(e) => fired.extend(views::home::fired(&e)),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(_) => return,
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                while rx.try_recv().is_ok() {}
+                while let Ok(e) = rx.try_recv() {
+                    fired.extend(views::home::fired(&e));
+                }
+                for t in fired {
+                    j.wake.send(Msg::Home(views::home::Msg::Fired(t)));
+                }
                 j.read_board();
                 j.read_notices();
             }

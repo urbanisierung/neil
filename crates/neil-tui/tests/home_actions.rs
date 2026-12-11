@@ -142,3 +142,24 @@ fn enter_on_a_terminal_activity_does_nothing() {
     t.press("enter");
     assert_eq!(t.core.app.home.page, Some(Page::Project(1)));
 }
+
+#[test]
+fn a_fired_watch_is_a_one_line_toast() {
+    let (mut t, _) = tui(hosted_asks(), 120, 40);
+    t.msg(Msg::Home(H::Fired("cargo test -p billing".into())));
+    let s = t.render();
+    assert!(s.contains("watch fired: cargo test -p billing"), "{s}");
+}
+
+#[test]
+fn only_watch_fired_bus_events_make_a_toast() {
+    let ev = |kind: &str| neil_core::Event {
+        id: 1,
+        session_id: neil_core::SessionId::new(),
+        ts: time::OffsetDateTime::UNIX_EPOCH,
+        kind: kind.into(),
+        data: serde_json::json!({"title": "w1"}),
+    };
+    assert_eq!(home::fired(&ev("watch.fired")).as_deref(), Some("w1"));
+    assert_eq!(home::fired(&ev("gh.label_added")), None);
+}
