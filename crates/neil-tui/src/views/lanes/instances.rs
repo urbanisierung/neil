@@ -275,14 +275,19 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     ))
 }
 
-/// Passes each new heartbeat snapshot to the loop (checked once a second; a message only
+/// Passes each new heartbeat snapshot to the loop (checked every heartbeat; a message only
 /// when it changed). Live app only; tests send [`Msg::Snap`].
 pub fn watch(jobs: &crate::app::Jobs) {
     let w = jobs.wake().clone();
     jobs.handle().rt.spawn(neil_core::task::boxed(async move {
         let mut last: Option<Arc<Snapshot>> = None;
         loop {
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            // The heartbeat's own cadence: a faster check finds nothing new and costs idle
+            // wake-ups (the probe's context-switch budget).
+            tokio::time::sleep(std::time::Duration::from_millis(
+                neil_core::instance::BEAT_MS as u64,
+            ))
+            .await;
             let Some(s) = neil_core::instance::current() else {
                 continue;
             };
