@@ -284,7 +284,7 @@ mod tests {
             );
         }
         let groups: Vec<_> = sections().iter().map(|s| s.title.clone()).collect();
-        assert_eq!(groups.len(), 7, "{groups:?}");
+        assert_eq!(groups.len(), 8, "{groups:?}");
     }
 
     #[test]
