@@ -123,7 +123,7 @@ fn session_key(app: &App, i: usize) -> Option<String> {
     match rs.get(i)? {
         R::Act(j, _) => {
             let a = &app.home.snap.acts[*j];
-            matches!(a.kind, ActivityKind::Local | ActivityKind::Cloud).then(|| a.key.clone())
+            a.kind.is_session().then(|| a.key.clone())
         }
         R::Head(..) => None,
     }

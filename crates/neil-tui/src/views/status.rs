@@ -326,6 +326,30 @@ pub fn queued(word: &str) -> Badge {
 /// A session open in another Neil instance (`tui9-instances`, docs/PROFILES.md).
 pub const ELSEWHERE: Cell = ("⧉", ro(Role::Info));
 
+/// A row of an item kind (`neil_core::kind::State`): the "needs you" cell and the state's
+/// glyph, the same eight glyphs for every kind. `needs` is already gated by the kind's
+/// `can_need`.
+pub fn item(st: &neil_core::kind::ItemState, needs: bool) -> Badge {
+    use neil_core::kind::State as S;
+    let tone = match st.state {
+        S::Open | S::Waiting => ro(Role::Info),
+        S::Running => ro(Role::Warning),
+        S::Ok | S::Done => ro(Role::Success),
+        S::Failed => ro(Role::Danger),
+        S::Closed | S::Unknown => ro(Role::Muted),
+    };
+    let mut word = st.state.word().to_string();
+    if !st.text.is_empty() {
+        word = format!("{word} · {}", st.text);
+    }
+    Badge {
+        cells: vec![attn(needs), (st.state.glyph(), tone)],
+        needs,
+        facts: vec![("State", word)],
+        headline: None,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {

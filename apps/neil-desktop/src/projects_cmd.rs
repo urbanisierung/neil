@@ -507,6 +507,25 @@ impl crate::plan::PlanExecutor for DbExecutor<'_> {
                 }
                 "noted".into()
             }
+            Step::AddItem {
+                item,
+                key,
+                title,
+                repo,
+                spec,
+            } => {
+                // `validate` checked the kind against the allow-list; check again here, as
+                // the executor is the last step before the database.
+                let kind = ActivityKind::parse(item)
+                    .filter(|k| neil_core::kind::add_item_allowed(k.spec()))
+                    .ok_or_else(|| anyhow!("{item:?} is not added by add_item"))?;
+                let repo = repo.as_deref().map(str::to_ascii_lowercase);
+                let id = self.file(base(kind, key.clone(), title.clone(), repo))?;
+                if let Some(v) = spec {
+                    self.db.activity_spec_put(id, &v.to_string())?;
+                }
+                format!("{} added", kind.label())
+            }
         })
     }
 }

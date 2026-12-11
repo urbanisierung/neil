@@ -204,6 +204,23 @@ impl Db {
 }
 
 impl Db {
+    /// Input and output tokens of the sessions `ids` (Neil session ids), all days.
+    pub fn session_tokens(&self, ids: &[String]) -> Result<u64> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT COALESCE(SUM(input + output), 0) FROM usage_day
+             WHERE owner_kind = 'session' AND owner_id = ?1",
+        )?;
+        let mut n = 0u64;
+        for id in ids {
+            n += st.query_row([id], |r| r.get::<_, i64>(0))?.max(0) as u64;
+        }
+        Ok(n)
+    }
+
     /// Every stored `usage_day` row for days `from..=to` (`YYYY-MM-DD`), in a stable order.
     /// The ledger view and `neil ledger` group and price them themselves.
     pub fn usage_rows(&self, from: &str, to: &str) -> Result<Vec<UsageDayRow>> {

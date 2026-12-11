@@ -66,6 +66,12 @@ pub struct Snapshot {
     pub loose: Vec<ActivityId>,
     /// Local activities whose session runs opencode (the row mark and Details say so).
     pub opencode: Vec<ActivityId>,
+    /// The last known state of polled rows (`activity_state`): what another instance, or an
+    /// earlier run, read. This run's reads win (`views::lanes::kinds::state`).
+    pub states: Vec<(ActivityId, neil_core::kind::ItemState)>,
+    /// Rows of a kind with `parent_of_sessions`: (row, tokens of the sessions filed under
+    /// it from the ledger, how many sessions).
+    pub tokens: Vec<(ActivityId, u64, usize)>,
     pub now: i64,
     /// The find index (`/` in the lanes): one lowercase string per project and activity,
     /// archived projects included; built on the job that reads the snapshot
@@ -352,6 +358,20 @@ pub trait Store: Send + Sync {
     fn pr_status(&self, _repo: &str, _number: u64) -> Option<neil_core::pr_status::PrStatus> {
         None
     }
+    /// Stores the last known state of a polled row (`activity_state`; the poll's job, the
+    /// leader instance only). Blocks.
+    fn activity_state_put(
+        &self,
+        _a: ActivityId,
+        _s: &neil_core::kind::ItemState,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Files session row `child` under row `parent` (a kind with `parent_of_sessions`;
+    /// `views::lanes::kinds::can_nest` checks first). Blocks.
+    fn nest(&self, _child: ActivityId, _parent: ActivityId) -> Result<(), String> {
+        Err("filing under a row is not available here".into())
+    }
     /// The user's GitHub repositories in scope (gh CLI; Neil reads no token). `None`: gh is
     /// missing or not signed in. Blocks (network).
     fn gh_repos(&self) -> Option<Vec<String>> {
@@ -425,6 +445,16 @@ fn e(x: impl std::fmt::Display) -> String {
 }
 
 impl Store for neil_storage::Db {
+    fn activity_state_put(
+        &self,
+        a: ActivityId,
+        st: &neil_core::kind::ItemState,
+    ) -> Result<(), String> {
+        neil_storage::Db::activity_state_put(self, a, st).map_err(e)
+    }
+    fn nest(&self, child: ActivityId, parent: ActivityId) -> Result<(), String> {
+        self.activity_nest(child, parent, time_now()).map_err(e)
+    }
     fn pr_subs(&self) -> Result<Vec<neil_storage::PrSubRow>, String> {
         neil_storage::Db::pr_subs(self).map_err(e)
     }
@@ -466,7 +496,19 @@ impl Store for neil_storage::Db {
         let (projects, archived): (Vec<_>, Vec<_>) = (self.projects_all().map_err(e)?)
             .into_iter()
             .partition(|p| p.archived_at.is_none());
+        let states = self.activity_states().map_err(e)?;
+        let mut tokens = vec![];
+        for p in acts.iter().filter(|a| a.kind.spec().parent_of_sessions) {
+            let ids: Vec<String> = (acts.iter())
+                .filter(|c| c.parent_id == Some(p.id) && c.kind.is_session())
+                .map(|c| c.key.clone())
+                .collect();
+            let t = self.session_tokens(&ids).map_err(e)?;
+            tokens.push((p.id, t, ids.len()));
+        }
         let s = Snapshot {
+            states,
+            tokens,
             projects,
             acts,
             candidates,
@@ -570,7 +612,7 @@ pub fn archive_rows(
     };
     let line = format!("Archived {}", first.title);
     for r in &rows {
-        if matches!(r.kind, K::Local | K::Cloud)
+        if r.kind.is_session()
             && let Ok(id) = r.key.parse::<neil_core::SessionId>()
         {
             stop(&id)?;
@@ -578,21 +620,17 @@ pub fn archive_rows(
     }
     db.activity_archive(a, now).map_err(e)?;
     for r in &rows {
-        match r.kind {
-            K::Local | K::Cloud => {
-                if let Ok(id) = r.key.parse::<neil_core::SessionId>() {
-                    // Already archived by `stop`, or gone: the row is what the lanes read.
-                    let _ = db.archive(&id, now);
-                }
-            }
-            K::WatchPr => {
-                if let Some((repo, n)) = r.key.split_once('#')
-                    && let Ok(n) = n.parse::<u64>()
-                {
-                    db.watch_pr_remove(repo, n).map_err(e)?;
-                }
-            }
-            K::Terminal | K::Pr | K::Slack | K::WatchCmd => {}
+        if r.kind.is_session()
+            && let Ok(id) = r.key.parse::<neil_core::SessionId>()
+        {
+            // Already archived by `stop`, or gone: the row is what the lanes read.
+            let _ = db.archive(&id, now);
+        }
+        if r.kind == K::WatchPr
+            && let Some((repo, n)) = r.key.split_once('#')
+            && let Ok(n) = n.parse::<u64>()
+        {
+            db.watch_pr_remove(repo, n).map_err(e)?;
         }
     }
     Ok(line)

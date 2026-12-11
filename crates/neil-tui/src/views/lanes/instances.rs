@@ -57,7 +57,7 @@ pub fn live_in<'a>(app: &'a App, key: &str) -> Option<&'a str> {
 }
 
 fn session_row(x: &neil_storage::ActivityRow) -> bool {
-    matches!(x.kind, ActivityKind::Local | ActivityKind::Cloud)
+    x.kind.is_session()
 }
 
 /// The selected session activity's other instance, if it is live there.

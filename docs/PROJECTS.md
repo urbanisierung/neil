@@ -9,7 +9,9 @@ anywhere, and Neil never reads a token.
 ## Projects and activities
 
 A *project* has a name, the repositories it covers (`owner/name` or `owner/*`) and a default
-account. An *activity* is one thing that runs inside a project. It is one of seven kinds:
+account. An *activity* is one thing that runs inside a project. Each kind is one row of the
+kind table (`neil_core::kind::KINDS`: stored name, mark, `a` letter, origin, polled,
+can need you, parent of sessions). Today there are seven kinds:
 
 - a local session
 - a cloud session
@@ -31,6 +33,12 @@ neil project file 42             # back to Unsorted
 neil project show Billing
 neil project list | rename | repos | account | archive | rm | refresh | set-account
 ```
+
+**State of polled rows.** A kind that changes on its own (a watched PR today) is read by one
+generic poll: at most every 120 s (30 s while it runs), 8 rows at a time, the selected row
+first, never on the UI thread. Only the leader instance reads (docs/PROFILES.md); it stores
+the last state in `activity_state`, so other instances and a restart show it. A failed read
+keeps the last value. `activity_spec` holds what an item kind needs for its work.
 
 **Discovery.** When `neil.toml` lists repositories (in `[[repos]]` or in the `repos` of a
 `[[source]]`), cloud discovery adopts no session outside them.
@@ -75,6 +83,9 @@ neil plan "add invoices to acme/api and watch the CI" [--json] [--yes] [--budget
    - `watch_command`
    - `attach_prompt`
    - `note`
+   - `add_item` (a row of an item kind with its work spec; offered only once such a kind
+     exists. Derived and hidden kinds, and kinds with a step of their own, are refused. A
+     spec is a JSON object of at most 4 KiB with no secret or environment key.)
 3. Neil refuses the plan if it has an unknown step or a step that fails validation.
 4. Neil prints the plan as a checklist and asks you to confirm.
 

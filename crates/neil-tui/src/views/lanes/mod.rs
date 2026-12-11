@@ -15,6 +15,7 @@ pub mod find;
 pub mod grants;
 pub mod handoff;
 pub mod instances;
+pub mod kinds;
 pub mod local;
 pub mod menu;
 pub mod open;
@@ -227,8 +228,10 @@ pub enum Msg {
     GoProject(ProjectId),
     /// A watched PR's status was read (`repo#number`; `None`: gh could not say).
     PrStatus(String, Option<neil_core::pr_status::PrStatus>),
-    /// The batch of status reads ended.
-    PrBatchDone,
+    /// A polled row was read (`kinds/poll.rs`): activity, its key, the value.
+    Polled(ActivityId, String, kinds::poll::Polled),
+    /// The batch of polled reads ended.
+    PollDone,
     /// The branches and PRs of a session activity were read (at `Snapshot::now`).
     Refs(
         ActivityId,
@@ -301,6 +304,8 @@ pub struct State {
     pub opener: Option<open::Opener>,
     /// Watched PRs' status (read by gh off the loop, cached).
     pub status_cache: status::Cache,
+    /// The generic poll of polled kinds (`kinds/poll.rs`).
+    pub poll: kinds::poll::Cache,
     /// The read branches and PRs of session activities (shown under each).
     pub refs: rows::RefMap,
     /// Session activities whose branches are being read off the loop.
@@ -359,7 +364,7 @@ pub fn want_refs(app: &mut App) {
             ARow::Act { idx, .. } => app.home.snap.acts.get(*idx),
             _ => None,
         })
-        .filter(|a| matches!(a.kind, ActivityKind::Local | ActivityKind::Cloud))
+        .filter(|a| a.kind.is_session())
         .filter(|a| !l.refs_busy.contains(&a.id))
         .filter(|a| l.refs.get(&a.id).is_none_or(|x| now - x.at >= REFS_TTL))
         .cloned()
@@ -502,7 +507,7 @@ pub fn selected(app: &App) -> Option<ASel> {
 /// The session of a session activity, when the board knows it (its pane can be drawn).
 pub fn session_of(app: &App, a: ActivityId) -> Option<SessionId> {
     let x = app.home.snap.acts.iter().find(|x| x.id == a)?;
-    if !matches!(x.kind, ActivityKind::Local | ActivityKind::Cloud) {
+    if !x.kind.is_session() {
         return None;
     }
     let id: SessionId = x.key.parse().ok()?;
@@ -688,7 +693,8 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             status::refresh(app);
         }
         Msg::PrStatus(k, st) => status::got(app, k, st, fx),
-        Msg::PrBatchDone => app.lanes.status_cache.busy = false,
+        Msg::Polled(a, k, v) => kinds::poll::got(app, a, k, v, fx),
+        Msg::PollDone => app.lanes.poll.busy = false,
         Msg::Fold(l, i, open) => {
             let set = |s: &mut BTreeSet<i64>, id: i64| {
                 if open {
@@ -1023,12 +1029,11 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
 /// Why `a` takes no attachment, or its session and title.
 pub fn attach_target(app: &App, a: ActivityId) -> Result<(SessionId, String), String> {
     let x = (app.home.snap.acts.iter().find(|x| x.id == a)).ok_or("Gone")?;
-    match x.kind {
-        ActivityKind::Local => {}
-        ActivityKind::Cloud => {
-            return Err("Cloud sessions take no attachments here: o opens it on claude.ai".into());
-        }
-        _ => return Err("Attach works on a local session".into()),
+    if x.kind == ActivityKind::Cloud {
+        return Err("Cloud sessions take no attachments here: o opens it on claude.ai".into());
+    }
+    if x.kind != ActivityKind::Local {
+        return Err("Attach works on a local session".into());
     }
     let id = session_of(app, a)
         .ok_or("The session is not running here: start or resume it, then attach")?;
@@ -1278,10 +1283,31 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         (_, Lane::Details) => return Some(details_key(app, k)),
         (_, lane) => match tree_key(app, lane, k) {
             Some(m) => m,
-            None => edge(lane, k),
+            // A key no lane arm took goes to the selected row's kind.
+            None => match (lane == Lane::Activities)
+                .then(|| kind_key(app, k))
+                .flatten()
+            {
+                Some(r) => return Some(Some(r)),
+                None => edge(lane, k),
+            },
         },
     };
     Some(m.map(root))
+}
+
+/// The selected activity row, when one is selected.
+fn selected_row(app: &App) -> Option<&neil_storage::ActivityRow> {
+    let Some(ASel::Act(a)) = selected(app) else {
+        return None;
+    };
+    app.home.snap.acts.iter().find(|x| x.id == a)
+}
+
+/// The selected row's kind's own key (`KindView::key`).
+fn kind_key(app: &App, k: &KeyEvent) -> Option<Root> {
+    let x = selected_row(app)?;
+    kinds::view_of(x.kind).key(app, x, k)
 }
 
 /// What a lanes confirm says when a key other than its answer closed it (V4).
@@ -1367,21 +1393,11 @@ fn activate(app: &App, lane: Lane, i: usize) -> Msg {
 }
 
 fn details_key(app: &App, k: &KeyEvent) -> Option<Root> {
-    // A command watch's log: the keys scroll it.
-    if selected_is(app, ActivityKind::WatchCmd) {
-        let page = i32::from(app.lanes.dlist.rows().max(2) - 1);
-        let d = match k.code {
-            KeyCode::Up | KeyCode::Char('k') => Some(-1),
-            KeyCode::Down | KeyCode::Char('j') => Some(1),
-            KeyCode::PageUp => Some(-page),
-            KeyCode::PageDown | KeyCode::Char(' ') => Some(page),
-            KeyCode::Home | KeyCode::Char('g') => Some(i32::MIN / 2),
-            KeyCode::End | KeyCode::Char('G') => Some(i32::MAX / 2),
-            _ => None,
-        };
-        if let Some(d) = d {
-            return Some(root(Msg::Scroll(Lane::Details, d)));
-        }
+    // The kind's own Details keys first (a command watch's log scrolls).
+    if let Some(x) = selected_row(app)
+        && let Some(r) = kinds::view_of(x.kind).details_key(app, x, k)
+    {
+        return Some(r);
     }
     match k.code {
         KeyCode::Left | KeyCode::Char('h') | KeyCode::Esc => {

@@ -52,65 +52,7 @@ pub fn subtree(parents: &[(ProjectId, Option<ProjectId>)], root: ProjectId) -> V
     out
 }
 
-/// What an activity is. The string forms are stored; never rename one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum ActivityKind {
-    /// A session running on this machine (claude, opencode).
-    Local,
-    /// A claude.ai cloud session.
-    Cloud,
-    /// A plain terminal (a shell of a session, or one of its own).
-    Terminal,
-    /// A pull request a session opened.
-    Pr,
-    /// A Slack thread followed for a session.
-    Slack,
-    /// A pull request watched without a session.
-    WatchPr,
-    /// A command run on an interval, fired on a rising edge.
-    WatchCmd,
-}
-
-impl ActivityKind {
-    pub const ALL: [ActivityKind; 7] = [
-        Self::Local,
-        Self::Cloud,
-        Self::Terminal,
-        Self::Pr,
-        Self::Slack,
-        Self::WatchPr,
-        Self::WatchCmd,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Local => "local",
-            Self::Cloud => "cloud",
-            Self::Terminal => "terminal",
-            Self::Pr => "pr",
-            Self::Slack => "slack",
-            Self::WatchPr => "watch_pr",
-            Self::WatchCmd => "watch_cmd",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|k| k.as_str() == s)
-    }
-
-    /// Short label for lists.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Local => "local session",
-            Self::Cloud => "cloud session",
-            Self::Terminal => "terminal",
-            Self::Pr => "pull request",
-            Self::Slack => "Slack thread",
-            Self::WatchPr => "watched PR",
-            Self::WatchCmd => "command watcher",
-        }
-    }
-}
+pub use crate::kind::ActivityKind;
 
 /// An activity as derived from stored data, before it has a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -370,14 +312,14 @@ mod tests {
     }
 
     #[test]
-    fn kinds_round_trip_and_are_seven() {
+    fn kinds_round_trip() {
         for k in ActivityKind::ALL {
             assert_eq!(ActivityKind::parse(k.as_str()), Some(k));
         }
         assert_eq!(ActivityKind::parse("nope"), None);
         let set: std::collections::HashSet<_> =
             ActivityKind::ALL.iter().map(|k| k.as_str()).collect();
-        assert_eq!(set.len(), 7);
+        assert_eq!(set.len(), ActivityKind::ALL.len());
     }
 
     #[test]

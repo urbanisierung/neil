@@ -150,9 +150,7 @@ pub fn run(job: Job, s: &dyn crate::views::home::store::Store, send: &dyn Fn(Msg
 }
 
 fn session_of(x: &neil_storage::ActivityRow) -> Option<SessionId> {
-    matches!(x.kind, ActivityKind::Local | ActivityKind::Cloud)
-        .then(|| x.key.parse().ok())
-        .flatten()
+    x.kind.is_session().then(|| x.key.parse().ok()).flatten()
 }
 
 fn open(app: &mut App) {

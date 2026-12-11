@@ -403,8 +403,9 @@ fn details(app: &App) -> Vec<Node<Root>> {
             let Some(x) = snap.acts.iter().find(|x| x.id == a) else {
                 return vec![muted("Gone")];
             };
-            if x.kind == neil_core::project::ActivityKind::WatchCmd {
-                return watch_pane(app, x);
+            let kind = super::kinds::view_of(x.kind);
+            if let Some(p) = kind.pane(app, x) {
+                return p;
             }
             let mut v = vec![
                 text(x.title.clone())
@@ -422,24 +423,33 @@ fn details(app: &App) -> Vec<Node<Root>> {
                 fact("Account", x.account.as_deref().unwrap_or("default")),
                 fact("Id", &x.key),
             ]);
-            if x.kind == neil_core::project::ActivityKind::Local {
-                v.extend(agent_facts(app, x));
+            if let Some(t) = super::kinds::tokens_line(app, x) {
+                v.push(fact("Tokens", t));
             }
-            if matches!(
-                x.kind,
-                neil_core::project::ActivityKind::Local | neil_core::project::ActivityKind::Cloud
-            ) {
-                v.push(gap());
-                v.push(muted(
-                    "The session is not running here; its pane shows when it does.",
-                ));
-                v.extend(refs_block(app, a));
-            }
+            kind.details(app, x, &mut v);
             v
         }
         ASel::Branch(..) | ASel::Pr(..) => ref_details(app, sel),
         ASel::Title(k) => title_details(app, k),
     }
+}
+
+/// The tail of a session's Details when its pane is not here: the agent (local), then its
+/// branches and PRs.
+pub(super) fn session_details(
+    app: &App,
+    x: &neil_storage::ActivityRow,
+    local: bool,
+    v: &mut Vec<Node<Root>>,
+) {
+    if local {
+        v.extend(agent_facts(app, x));
+    }
+    v.push(gap());
+    v.push(muted(
+        "The session is not running here; its pane shows when it does.",
+    ));
+    v.extend(refs_block(app, x.id));
 }
 
 /// A title group (S2): its members, each with its state glyph.
@@ -597,7 +607,7 @@ fn ref_details(app: &App, sel: ASel) -> Vec<Node<Root>> {
 /// A command watch: the command, how its newest run stands, then its live output (stdout,
 /// `! `-marked stderr, the exit status of each run), scrollable; it follows the newest line
 /// until scrolled up.
-fn watch_pane(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
+pub(super) fn watch_pane(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
     let snap = &app.home.snap;
     let rows = snap.log(x.id);
     let all: std::sync::Arc<[String]> = super::watchlog::lines(rows).into();

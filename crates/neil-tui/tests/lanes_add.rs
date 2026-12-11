@@ -188,7 +188,10 @@ fn a_letter_starts_each_kind() {
     let p = lanes(&t).picker.as_ref().unwrap();
     assert_eq!(
         p.input.as_ref().map(|(s, _)| *s),
-        Some(neil_tui::views::lanes::picker::Start::Cloud)
+        Some(neil_tui::views::lanes::picker::Start::Kind(
+            neil_core::project::ActivityKind::Cloud,
+            'c'
+        ))
     );
     // a t: a terminal (the plain Db cannot add it, the error says so)
     let (mut t, _) = at(&BOTH, Agent::Claude);
@@ -209,7 +212,10 @@ fn a_letter_starts_each_kind() {
     let p = lanes(&t).picker.as_ref().unwrap();
     assert_eq!(
         p.input.as_ref().map(|(s, _)| *s),
-        Some(neil_tui::views::lanes::picker::Start::WatchCmd)
+        Some(neil_tui::views::lanes::picker::Start::Kind(
+            neil_core::project::ActivityKind::WatchCmd,
+            'w'
+        ))
     );
     // a s: subscriptions of the project
     let (mut t, _) = at(&BOTH, Agent::Claude);

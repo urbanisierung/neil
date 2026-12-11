@@ -547,11 +547,16 @@ impl Store for DesktopStore {
     fn add_activity(&self, p: ProjectId, step: &neil_core::plan::Step) -> Result<String, String> {
         use crate::plan::PlanExecutor;
         use neil_core::plan::Step;
+        // The allow-list: a terminal, a watch, or a row of an item kind (`add_item`, whose
+        // kind `validate` checks against `neil_core::kind::add_item_allowed`).
         if !matches!(
             step,
-            Step::OpenTerminal { .. } | Step::WatchPr { .. } | Step::WatchCommand { .. }
+            Step::OpenTerminal { .. }
+                | Step::WatchPr { .. }
+                | Step::WatchCommand { .. }
+                | Step::AddItem { .. }
         ) {
-            return Err("only a terminal or a watch can be added here".into());
+            return Err("only a terminal, a watch or an item can be added here".into());
         }
         let one = neil_core::plan::Plan {
             title: "activity".into(),

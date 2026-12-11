@@ -16,7 +16,7 @@ use crate::ui::{Node, RenderCx, Role, Widget, col, text};
 use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
 use neil_core::SessionId;
-use neil_core::project::{ActivityId, ActivityKind, ProjectId};
+use neil_core::project::{ActivityId, ProjectId};
 use neil_storage::ActivityRow;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -75,7 +75,7 @@ pub fn needs(snap: &Snapshot, needs_me: &[SessionId], scope: Scope) -> usize {
         Scope::Filed => a.project_id.is_some(),
     };
     (snap.acts.iter().filter(hit))
-        .filter(|a| matches!(a.kind, ActivityKind::Local | ActivityKind::Cloud))
+        .filter(|a| a.kind.is_session())
         .filter(|a| needs_me.iter().any(|s| s.as_str() == a.key))
         .count()
 }
@@ -319,6 +319,7 @@ pub fn view(app: &App) -> Node<Root> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use neil_core::project::ActivityKind;
 
     fn act(id: i64, kind: ActivityKind, key: &str, project: Option<i64>) -> ActivityRow {
         ActivityRow {

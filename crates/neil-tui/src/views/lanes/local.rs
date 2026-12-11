@@ -798,8 +798,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
     if let Some(s) = app.lanes.local.as_mut()
         && let Some((repo, n)) = s.done.take()
     {
-        let (project, start) = (s.project, super::picker::Start::WatchPr);
-        match super::picker::op_of(project, start, &format!("{repo}#{n}"), None) {
+        match super::kinds::watch_pr::op(s.project, &format!("{repo}#{n}")) {
             Ok(op) => {
                 app.lanes.local = None;
                 super::update(app, Lanes::Run(op), fx);

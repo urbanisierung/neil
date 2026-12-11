@@ -113,7 +113,8 @@ impl Index {
                 // Unsorted: not in the lanes (the add-activity picker lists it).
                 None => continue,
             };
-            let pr = matches!(a.kind, ActivityKind::Pr | ActivityKind::WatchPr);
+            // A row whose key is a pull request (`owner/name#12`) gets the PR fields.
+            let pr = a.kind == ActivityKind::Pr || a.kind == ActivityKind::WatchPr;
             rows.push(Entry {
                 target: Target::Act(a.id),
                 proj,
@@ -297,15 +298,7 @@ pub fn wrap(m: Msg) -> Root {
 
 fn needs_set(app: &App) -> BTreeSet<ActivityId> {
     (app.home.snap.acts.iter())
-        .filter(|a| {
-            matches!(
-                a.kind,
-                ActivityKind::Local
-                    | ActivityKind::Cloud
-                    | ActivityKind::WatchCmd
-                    | ActivityKind::WatchPr
-            )
-        })
+        .filter(|a| a.kind.spec().can_need)
         .filter(|a| super::status::needs(app, a))
         .map(|a| a.id)
         .collect()

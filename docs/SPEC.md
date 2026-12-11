@@ -233,6 +233,17 @@ CREATE TABLE user_overlay (
 
 ---
 
+### Activity kinds (`neil_core::kind`, migration 0032)
+
+An activity's kind is one row of `KINDS` (`kind`, stored string, label, mark, `add` letter,
+`origin` Derived | Direct | Hidden, `polled`, `can_need`, `parent_of_sessions`, `item`). The
+TUI adds one `KindView` per kind (`views/lanes/kinds/<kind>.rs`); `view_of` is the only
+`match` on the kind. Polled rows keep their last state in `activity_state(activity_id, state,
+needs, text, url, facts, read_at)` with eight states `open running ok failed waiting done
+closed unknown` (`○ ◔ ✓ ✗ ? ● ⊘ …`); item kinds keep their work spec in
+`activity_spec(activity_id, spec)`, JSON without secrets or environment. Plans add item rows
+with one generic step `add_item`.
+
 ## 8. Configuration Schema (`~/.config/neil/neil.toml`)
 
 ```toml

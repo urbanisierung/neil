@@ -4,6 +4,7 @@ use neil_storage::{ActivityScope, Db, migrate};
 use rusqlite::Connection;
 
 const DOWN: &str = include_str!("../migrations/0025_projects.down.sql");
+const DOWN32: &str = include_str!("../migrations/0032_activity_state.down.sql");
 const DOWN31: &str = include_str!("../migrations/0031_session_grant.down.sql");
 const DOWN30: &str = include_str!("../migrations/0030_session_profile.down.sql");
 const DOWN29: &str = include_str!("../migrations/0029_pr_subs.down.sql");
@@ -14,7 +15,7 @@ const DOWN26: &str = include_str!("../migrations/0026_project_parent.down.sql");
 #[test]
 fn migration_up_down_up() {
     let mut c = Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 31);
+    assert_eq!(migrate(&mut c).unwrap(), 32);
     let has = |c: &Connection, t: &str| -> bool {
         c.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
@@ -31,9 +32,15 @@ fn migration_up_down_up() {
         "repo_account",
         "pr_subs",
         "session_grant",
+        "activity_state",
+        "activity_spec",
     ] {
         assert!(has(&c, t), "{t}");
     }
+    c.execute_batch(DOWN32).unwrap();
+    c.pragma_update(None, "user_version", 31).unwrap();
+    assert!(!has(&c, "activity_state"));
+    assert!(!has(&c, "activity_spec"));
     c.execute_batch(DOWN31).unwrap();
     c.pragma_update(None, "user_version", 30).unwrap();
     assert!(!has(&c, "session_grant"));
@@ -53,7 +60,7 @@ fn migration_up_down_up() {
     c.pragma_update(None, "user_version", 24).unwrap();
     assert!(!has(&c, "activity"));
     assert!(has(&c, "sessions"));
-    assert_eq!(migrate(&mut c).unwrap(), 31);
+    assert_eq!(migrate(&mut c).unwrap(), 32);
     assert!(has(&c, "activity"));
     c.execute(
         "INSERT INTO project(name,note,ord,created_at,parent_id) VALUES ('x','',0,1,NULL)",

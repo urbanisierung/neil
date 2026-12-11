@@ -4,6 +4,7 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Activity kinds are one table (`neil_core::kind`): each kind is one row and one view file in the lanes, ready for new kinds. Watched PRs are read by a generic poll (selected first, 8 at a time, only the leader instance; others show the stored state, migration 0032 `activity_state` / `activity_spec`). Plans gain the `add_item` step for item kinds (none yet). No visible change otherwise.
 - Handoff card `H` in the lanes: a local session continues in the cloud after read-only checks (repository allowed, tree clean, branch pushed, not behind; Neil never pushes, `p` asks the session to), with a brief assembled without a model; a cloud session continues here by teleport or alongside, with the reason in words. Linked rows show `→` / `←`; `o` jumps between them.
 - Review (`R`, docs/REVIEW.md): a local session's changes against the merge base, file by file, in Details; hunk marks, notes sent to the session as one prompt (`Ctrl+S`); `Δn` on the row for files not seen; on a cloud session, its PR diff. Read-only `git` only.
 

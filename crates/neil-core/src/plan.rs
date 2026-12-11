@@ -30,6 +30,28 @@ pub const STEP_KINDS: &[&str] = &[
     "watch_command",
     "attach_prompt",
     "note",
+    "add_item",
+];
+
+/// Longest `add_item` key, in bytes.
+pub const MAX_ITEM_KEY: usize = 200;
+/// Longest `add_item` spec, serialized, in bytes (the `activity_spec` cap).
+pub const MAX_ITEM_SPEC: usize = 4096;
+
+/// Spec keys `add_item` refuses at any depth: a spec holds no secret and no environment.
+const SECRET_KEYS: &[&str] = &[
+    "env",
+    "environment",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "api_key",
+    "apikey",
+    "authorization",
+    "cookie",
+    "credential",
+    "credentials",
 ];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -84,6 +106,17 @@ pub enum Step {
     },
     Note {
         text: String,
+    },
+    /// A row of an item kind (`neil_core::kind`, `item: true`): one generic step instead of
+    /// one per kind. `item` is the kind's stored string; `spec` lands in `activity_spec`.
+    AddItem {
+        item: String,
+        key: String,
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spec: Option<serde_json::Value>,
     },
 }
 
@@ -319,9 +352,69 @@ pub fn validate(plan: &Plan, ctx: &PlanContext) -> Result<(), PlanError> {
                 }
             }
             Step::Note { text: t } => text(&f("text"), t, MAX_NOTE, true)?,
+            Step::AddItem {
+                item,
+                key,
+                title,
+                repo,
+                spec,
+            } => {
+                let k = crate::kind::ActivityKind::parse(item).ok_or_else(|| {
+                    invalid(format!("{}: no kind {:?}", f("item"), bounded(item, 40)))
+                })?;
+                if !crate::kind::add_item_allowed(k.spec()) {
+                    return Err(invalid(format!(
+                        "{}: a {} is not added by add_item",
+                        f("item"),
+                        k.label()
+                    )));
+                }
+                text(&f("key"), key, MAX_ITEM_KEY, true)?;
+                text(&f("title"), title, MAX_TITLE, true)?;
+                if key.contains('\n') || title.contains('\n') {
+                    return Err(invalid(format!("{}: one line only", f("title"))));
+                }
+                if let Some(r) = repo {
+                    slug(&f("repo"), r)?;
+                }
+                if let Some(v) = spec {
+                    item_spec(&f("spec"), v)?;
+                }
+            }
         }
     }
     Ok(())
+}
+
+/// A spec is a JSON object of at most [`MAX_ITEM_SPEC`] bytes with no secret-like key.
+fn item_spec(field: &str, v: &serde_json::Value) -> Result<(), PlanError> {
+    if !v.is_object() {
+        return Err(invalid(format!("{field}: a JSON object")));
+    }
+    if v.to_string().len() > MAX_ITEM_SPEC {
+        return Err(invalid(format!("{field}: at most {MAX_ITEM_SPEC} bytes")));
+    }
+    fn walk(v: &serde_json::Value) -> Option<String> {
+        match v {
+            serde_json::Value::Object(m) => m.iter().find_map(|(k, x)| {
+                let l = k.to_ascii_lowercase();
+                (SECRET_KEYS
+                    .iter()
+                    .any(|s| l == *s || l.ends_with(&format!("_{s}"))))
+                .then(|| k.clone())
+                .or_else(|| walk(x))
+            }),
+            serde_json::Value::Array(a) => a.iter().find_map(walk),
+            _ => None,
+        }
+    }
+    match walk(v) {
+        Some(k) => Err(invalid(format!(
+            "{field}: holds {:?}; a spec has no secret and no environment",
+            bounded(&k, 40)
+        ))),
+        None => Ok(()),
+    }
 }
 
 fn one_line(s: &str, n: usize) -> String {
@@ -340,6 +433,7 @@ impl Step {
             Step::WatchCommand { .. } => "watch_command",
             Step::AttachPrompt { .. } => "attach_prompt",
             Step::Note { .. } => "note",
+            Step::AddItem { .. } => "add_item",
         }
     }
 
@@ -389,6 +483,15 @@ impl Step {
                 format!("Attach saved prompt \"{}\"", one_line(name, 60))
             }
             Step::Note { text } => format!("Note: {}", one_line(text, 100)),
+            Step::AddItem {
+                item, title, repo, ..
+            } => {
+                let label = crate::kind::ActivityKind::parse(item).map_or("item", |k| k.label());
+                match repo {
+                    Some(r) => format!("Add {label} \"{}\" in {r}", one_line(title, 80)),
+                    None => format!("Add {label} \"{}\"", one_line(title, 80)),
+                }
+            }
         }
     }
 }
@@ -431,8 +534,22 @@ pub fn planner_prompt(user_prompt: &str, ctx: &PlanContext) -> String {
          - {\"kind\":\"watch_pr\",\"repo\":\"owner/name\",\"number\":integer}\n\
          - {\"kind\":\"watch_command\",\"argv\":[string,...],\"every_secs\":integer >= 15}\n\
          - {\"kind\":\"attach_prompt\",\"name\":string}  (a saved prompt from the list below)\n\
-         - {\"kind\":\"note\",\"text\":string}\n\
-         Use only accounts and saved prompts listed below. If the request needs something no step does, add a note step saying so.\n\
+         - {\"kind\":\"note\",\"text\":string}\n",
+    );
+    // `add_item` is offered only once some kind may be added by it.
+    let items: Vec<String> = (crate::kind::KINDS.iter())
+        .filter(|k| crate::kind::add_item_allowed(k))
+        .map(|k| format!("\"{}\"", k.stored))
+        .collect();
+    if !items.is_empty() {
+        let _ = writeln!(
+            s,
+            "- {{\"kind\":\"add_item\",\"item\":{},\"key\":string,\"title\":string,\"repo\"?:\"owner/name\",\"spec\"?:object}}",
+            items.join("|")
+        );
+    }
+    s.push_str(
+        "Use only accounts and saved prompts listed below. If the request needs something no step does, add a note step saying so.\n\
          Nothing runs until the user confirms the plan.\n\n",
     );
     let _ = writeln!(s, "Known repositories: {}", list(&ctx.repos));
@@ -536,13 +653,65 @@ mod tests {
         let j = serde_json::to_string(&p).unwrap();
         assert_eq!(parse_plan(&j).unwrap(), p);
         let kinds: Vec<_> = p.steps.iter().map(|s| s.kind()).collect();
-        for k in STEP_KINDS {
+        // `add_item` has no kind to add yet: its own test below.
+        for k in STEP_KINDS.iter().filter(|k| **k != "add_item") {
             assert!(kinds.contains(k), "{k} not covered");
         }
         // The tag is snake_case "kind".
         assert!(j.contains(r#""kind":"watch_command""#));
         assert!(j.contains(r#""location":"cloud""#));
         validate(&p, &ctx()).unwrap();
+    }
+
+    fn item(item: &str, spec: Option<serde_json::Value>) -> Step {
+        Step::AddItem {
+            item: item.into(),
+            key: "acme/widgets#12".into(),
+            title: "Fix the cache".into(),
+            repo: Some("acme/widgets".into()),
+            spec,
+        }
+    }
+
+    #[test]
+    fn add_item_round_trips_and_refuses_kinds_off_the_allow_list() {
+        let p = plan(vec![item(
+            "watch_pr",
+            Some(serde_json::json!({"branch": "main"})),
+        )]);
+        let j = serde_json::to_string(&p).unwrap();
+        assert!(j.contains(r#""kind":"add_item""#), "{j}");
+        assert_eq!(parse_plan(&j).unwrap(), p);
+        assert_eq!(
+            p.steps[0].describe(),
+            "Add watched PR \"Fix the cache\" in acme/widgets"
+        );
+        // Every kind today is derived, hidden or has its own step.
+        for k in crate::kind::ActivityKind::ALL {
+            let e = validate(&plan(vec![item(k.as_str(), None)]), &ctx()).unwrap_err();
+            assert!(e.to_string().contains("not added by add_item"), "{e}");
+        }
+        let e = validate(&plan(vec![item("rocket", None)]), &ctx()).unwrap_err();
+        assert!(e.to_string().contains("no kind"), "{e}");
+    }
+
+    #[test]
+    fn add_item_spec_holds_no_secret() {
+        let bad = [
+            serde_json::json!({"env": {"A": "1"}}),
+            serde_json::json!({"nested": [{"GH_TOKEN": "x"}]}),
+            serde_json::json!({"api_key": "x"}),
+            serde_json::json!(["not", "an", "object"]),
+            serde_json::json!({"t": "x".repeat(MAX_ITEM_SPEC)}),
+        ];
+        for v in bad {
+            assert!(item_spec("spec", &v).is_err(), "{v}");
+        }
+        item_spec(
+            "spec",
+            &serde_json::json!({"workflow": "ci.yml", "branch": "main"}),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -724,7 +893,9 @@ mod tests {
     #[test]
     fn prompt_lists_kinds_and_context_names() {
         let p = planner_prompt("x", &ctx());
-        for k in STEP_KINDS {
+        // `add_item` shows once an item kind exists (none yet).
+        assert!(!p.contains("add_item"));
+        for k in STEP_KINDS.iter().filter(|k| **k != "add_item") {
             assert!(p.contains(&format!("\"{k}\"")), "{k}");
         }
         for n in ["acme/api", "acme/web", "work", "personal", "review"] {

@@ -1,65 +1,32 @@
-//! Status of the Activities rows: what each needs from the user and how it stands. Sessions
-//! read the board (live), command watches read the snapshot's log, watched PRs read a cache
-//! filled by `gh` off the loop. A PR is read at most once per [`TTL`] and one batch at a
-//! time, so a busy bus never becomes a request storm; nothing here blocks the loop.
+//! Status of the Activities rows: what each needs from the user and how it stands. Each
+//! kind's view says (`kinds/`): sessions read the board (live), command watches read the
+//! snapshot's log, watched PRs read a cache filled by `gh` off the loop through the generic
+//! poll (`kinds/poll.rs`: at most once per TTL, one batch at a time, so a busy bus never
+//! becomes a request storm); nothing here blocks the loop.
 
-use super::{Msg, root};
 use crate::App;
 use crate::rt::Fx;
-use crate::views::status::{self, Badge};
-use neil_core::SessionId;
+use crate::views::status::Badge;
 use neil_core::pr_status::PrStatus;
-use neil_core::project::{ActivityKind, ProjectId};
+use neil_core::project::ProjectId;
 use neil_storage::ActivityRow;
 use std::collections::BTreeMap;
 
 /// Seconds a PR's status is trusted before it is read again.
-pub const TTL: i64 = 120;
-/// PRs read in one batch (the rest follow on a later pass).
-const BATCH: usize = 8;
+pub const TTL: i64 = super::kinds::poll::TTL;
 
 /// What the lanes know of watched PRs (in memory, per run).
 #[derive(Debug, Default)]
 pub struct Cache {
     /// `repo#number` -> (status or `None` when gh could not say, read at).
     pub pr: BTreeMap<String, (Option<PrStatus>, i64)>,
-    /// A batch is being read.
-    pub busy: bool,
     /// `repo#number` -> the `updated` stamp the user last looked at.
     pub seen: BTreeMap<String, String>,
 }
 
-fn split(key: &str) -> Option<(&str, u64)> {
-    let (r, n) = key.rsplit_once('#')?;
-    Some((r, n.parse().ok()?))
-}
-
-/// The status of one activity (`Badge::default()`: this kind shows none).
+/// The status of one activity (`Badge::default()`: this kind shows none): its kind's view.
 pub fn badge(app: &App, x: &ActivityRow) -> Badge {
-    match x.kind {
-        ActivityKind::Local | ActivityKind::Cloud => {
-            let Ok(id) = x.key.parse::<SessionId>() else {
-                return Badge::default();
-            };
-            match crate::views::stage::drive::view_of(app, &id) {
-                Some(v) if v.facts.status == "queued" => {
-                    status::queued(&super::usage::queued_word(app))
-                }
-                Some(v) => status::session(&v.facts.state, v.facts.light, v.facts.unread),
-                None => Badge::default(),
-            }
-        }
-        ActivityKind::WatchCmd => status::command(app.home.snap.log(x.id), app.home.snap.now),
-        ActivityKind::WatchPr => match app.lanes.status_cache.pr.get(&x.key) {
-            Some((Some(s), _)) => {
-                let c = &app.lanes.status_cache;
-                let unread = c.seen.get(&x.key).is_some_and(|u| *u != s.updated);
-                status::pr(s, unread)
-            }
-            _ => status::pr_unknown(),
-        },
-        _ => Badge::default(),
-    }
+    super::kinds::view_of(x.kind).badge(app, x)
 }
 
 /// One badge per row, and the number of activities that need the user under each group.
@@ -124,48 +91,12 @@ pub fn mark_seen(app: &mut App) {
     }
 }
 
-/// Reads the PRs whose status is missing or older than [`TTL`], one batch at a time, off the
-/// loop. Called when the snapshot loads and when a PR is selected: no timer of its own.
+/// Reads what is stale: the usage strip, then the rows of polled kinds through the generic
+/// poll (`kinds/poll.rs`). Called when the snapshot loads and when a row is selected: no
+/// timer of its own.
 pub fn refresh(app: &mut App) {
     super::usage::refresh(app);
-    let c = &app.lanes.status_cache;
-    if !app.lanes.on || c.busy {
-        return;
-    }
-    let now = app.home.snap.now;
-    let sel = match super::selected(app) {
-        Some(super::rows::ASel::Act(a)) => Some(a),
-        _ => None,
-    };
-    let mut want: Vec<(String, String, u64)> = Vec::new();
-    for x in &app.home.snap.acts {
-        let stale = c.pr.get(&x.key).is_none_or(|(_, at)| now - at >= TTL);
-        let Some((r, n)) = split(&x.key).filter(|_| stale && x.kind == ActivityKind::WatchPr)
-        else {
-            continue;
-        };
-        let v = (x.key.clone(), r.to_string(), n);
-        // The selected PR is read first.
-        if Some(x.id) == sel {
-            want.insert(0, v);
-        } else {
-            want.push(v);
-        }
-    }
-    want.truncate(BATCH);
-    if want.is_empty() {
-        return;
-    }
-    let (Some(j), Some(s)) = (app.jobs.as_ref(), app.home.store.clone()) else {
-        return;
-    };
-    app.lanes.status_cache.busy = true;
-    j.run(move |send| {
-        for (key, repo, n) in want {
-            send(root(Msg::PrStatus(key, s.pr_status(&repo, n))));
-        }
-        send(root(Msg::PrBatchDone));
-    });
+    super::kinds::poll::refresh(app);
 }
 
 /// A PR was read.

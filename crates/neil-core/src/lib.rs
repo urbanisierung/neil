@@ -21,6 +21,7 @@ pub mod event;
 pub mod ids;
 pub mod instance;
 pub mod integrations;
+pub mod kind;
 pub mod ledger;
 pub mod light;
 pub mod limits;

@@ -16,7 +16,6 @@ use crate::rt::Fx;
 use crate::ui::Kind;
 use crate::views::toasts::toast;
 use crate::{App, Msg as Root};
-use neil_core::SessionId;
 use neil_core::project::{ActivityId, ActivityKind};
 use neil_ui::handle::OpenFn;
 use std::sync::Arc;
@@ -53,35 +52,7 @@ pub fn target(app: &App, a: ActivityId) -> Result<Target, &'static str> {
     let Some(x) = app.home.snap.acts.iter().find(|x| x.id == a) else {
         return Err("That activity is gone");
     };
-    Ok(match x.kind {
-        ActivityKind::Cloud => {
-            let csid = (x.key.parse::<SessionId>().ok())
-                .and_then(|id| crate::views::stage::drive::view_of(app, &id))
-                .and_then(|v| v.cloud_session_id.clone());
-            match csid.as_deref().and_then(neil_ui::ClaudeLink::session) {
-                Some(l) => Target::Link(neil_ui::BrowserLink::Claude(l)),
-                None => {
-                    Target::Nothing("This session has no claude.ai page yet: it shows in Details")
-                }
-            }
-        }
-        ActivityKind::Pr | ActivityKind::WatchPr => {
-            let pr = x
-                .key
-                .rsplit_once('#')
-                .and_then(|(r, n)| neil_ui::PrLink::new(r, n.parse().ok()?));
-            match pr {
-                Some(l) => Target::Link(neil_ui::BrowserLink::Pr(l)),
-                None => Target::Nothing("This pull request has no address Neil can open"),
-            }
-        }
-        ActivityKind::Local => Target::Pane("Resumed in the terminal pane"),
-        ActivityKind::Terminal => Target::Pane("Terminal focused"),
-        ActivityKind::WatchCmd => Target::Pane("Showing the command's log"),
-        ActivityKind::Slack => {
-            Target::Nothing("Slack threads have no link here: Enter shows them in Details")
-        }
-    })
+    super::kinds::view_of(x.kind).target(app, x)
 }
 
 /// True for an activity that opens in the browser (the menu says so).
@@ -92,12 +63,10 @@ pub fn is_link(app: &App, a: ActivityId) -> bool {
 /// The menu's word for "open" on activity `a`.
 pub fn menu_label(app: &App, a: ActivityId) -> &'static str {
     match target(app, a) {
-        Ok(Target::Pane(_)) => {
-            match (app.home.snap.acts.iter().find(|x| x.id == a)).map(|x| x.kind) {
-                Some(ActivityKind::WatchCmd) => "Open log",
-                _ => "Open terminal",
-            }
-        }
+        Ok(Target::Pane(_)) => (app.home.snap.acts.iter().find(|x| x.id == a))
+            .map_or("Open terminal", |x| {
+                super::kinds::view_of(x.kind).open_label()
+            }),
         _ => "Open in browser",
     }
 }

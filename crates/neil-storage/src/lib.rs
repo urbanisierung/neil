@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+mod activity_state;
 mod artifacts;
 mod backup;
 mod bulk;
@@ -28,6 +29,7 @@ mod subs;
 mod threads;
 mod usage;
 
+pub use activity_state::MAX_SPEC;
 pub use artifacts::ArtifactRow;
 pub use backup::{
     AppLock, BackupError, Busy, backup_file, backup_name, restore, rotate, schema_version, verify,

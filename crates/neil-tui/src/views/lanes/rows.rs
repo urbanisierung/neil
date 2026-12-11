@@ -496,17 +496,9 @@ pub fn rollup(s: &Snapshot, rows: &mut [PRow], needs: &dyn Fn(&ActivityRow) -> b
     }
 }
 
-/// The mark of an activity kind.
+/// The mark of an activity kind (its `KindSpec::mark`, its view's colour).
 pub fn mark(k: ActivityKind) -> (&'static str, Role) {
-    match k {
-        ActivityKind::Local => ("●", Role::Accent),
-        ActivityKind::Cloud => ("◆", Role::Info),
-        ActivityKind::Terminal => ("$", Role::Muted),
-        ActivityKind::Pr => ("#", Role::Success),
-        ActivityKind::Slack => ("@", Role::Muted),
-        ActivityKind::WatchPr => ("◎", Role::Warning),
-        ActivityKind::WatchCmd => ("⟳", Role::Warning),
-    }
+    super::kinds::mark(k)
 }
 
 /// The mark of activity `a`: an opencode session is `◇`, not the Claude `●`.

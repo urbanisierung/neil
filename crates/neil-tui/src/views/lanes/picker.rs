@@ -12,13 +12,12 @@
 //! claude.ai (plain `o` is a filter character there), `Esc` clears the filter, then goes
 //! back (`Left` goes back at once).
 
-use super::{Msg as Lanes, Op};
+use super::{Msg as Lanes, Op, kinds};
 use crate::rt::{Fx, MouseAct, MouseIn};
 use crate::ui::vlist::{ListState, VList};
 use crate::ui::{Node, Role, col, modal, text};
 use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
-use neil_core::plan::Step;
 use neil_core::project::{ActivityId, ActivityKind, ProjectId};
 use neil_ui::stage::keys::lanes as hints;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -28,41 +27,45 @@ use std::rc::Rc;
 pub const ID: &str = "lanes.pick";
 
 /// Interval of a command watch started here.
-pub const WATCH_SECS: u64 = 60;
+pub const WATCH_SECS: u64 = super::kinds::watch_cmd::WATCH_SECS;
 
+/// A start row: a kind's picker row (its kind, the row's letter, from `KINDS` and the kind's
+/// view), or one of the picker's own entries that are no kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
-    Local,
-    Opencode,
-    Cloud,
-    Terminal,
-    WatchPr,
-    WatchCmd,
+    Kind(ActivityKind, char),
     Subs,
     Slack,
     Quick,
 }
 
 impl Start {
-    pub const ALL: [Start; 9] = [
-        Start::Local,
-        Start::Opencode,
-        Start::Cloud,
-        Start::Terminal,
-        Start::WatchPr,
-        Start::WatchCmd,
-        Start::Subs,
-        Start::Slack,
-        Start::Quick,
-    ];
+    /// The picker's own entries, after the kinds' rows.
+    pub const OWN: [Start; 3] = [Start::Subs, Start::Slack, Start::Quick];
+
+    /// Every start row: the kinds' rows in table order, then [`Start::OWN`].
+    pub fn all() -> Vec<Start> {
+        (kinds::add_rows().into_iter())
+            .map(|(k, r)| Start::Kind(k, r.letter))
+            .chain(Self::OWN)
+            .collect()
+    }
+
+    /// The kind's row behind a kind start.
+    pub fn row(self) -> Option<kinds::AddRow> {
+        let Start::Kind(k, c) = self else {
+            return None;
+        };
+        kinds::view_of(k)
+            .adds()
+            .iter()
+            .find(|r| r.letter == c)
+            .copied()
+    }
+
     pub fn label(self) -> &'static str {
         match self {
-            Start::Local => "New local Claude session",
-            Start::Opencode => "New opencode session",
-            Start::Cloud => "New cloud Claude session",
-            Start::Terminal => "New terminal",
-            Start::WatchPr => "Watch a pull request",
-            Start::WatchCmd => "Watch a command",
+            Start::Kind(..) => self.row().map_or("", |r| r.label),
             Start::Subs => "Subscribe to pull requests",
             Start::Slack => "Start a Slack thread",
             Start::Quick => "Quick session from a profile",
@@ -71,27 +74,33 @@ impl Start {
     /// The key that starts it at the top level of the picker (`a` then this).
     pub fn letter(self) -> char {
         match self {
-            Start::Local => 'l',
-            Start::Opencode => 'o',
-            Start::Cloud => 'c',
-            Start::Terminal => 't',
-            Start::WatchPr => 'p',
-            Start::WatchCmd => 'w',
+            Start::Kind(_, c) => c,
             Start::Subs => 's',
             Start::Slack => 'k',
             Start::Quick => 'q',
         }
     }
     pub fn of_letter(c: char) -> Option<Start> {
-        Self::ALL.into_iter().find(|s| s.letter() == c)
+        Self::all().into_iter().find(|s| s.letter() == c)
+    }
+    fn mark(self) -> (&'static str, Role) {
+        self.row().map_or(("+", Role::Accent), |r| r.mark)
     }
     fn field(self) -> &'static str {
-        match self {
-            Start::Local | Start::Cloud | Start::Opencode => "Prompt",
-            Start::WatchPr => "Pull request (owner/name#12)",
-            Start::WatchCmd => "Command (e.g. cargo test)",
+        match self.row().map(|r| r.flow) {
+            Some(kinds::Flow::Field { label, .. }) => label,
             _ => "Command",
         }
+    }
+    /// The field starts a session: the usage line shows under it.
+    fn preflight(self) -> bool {
+        matches!(
+            self.row().map(|r| r.flow),
+            Some(kinds::Flow::Field {
+                preflight: true,
+                ..
+            })
+        )
     }
 }
 
@@ -180,29 +189,12 @@ pub enum Msg {
     Fill,
 }
 
-/// Suggestions shown under a field.
-const SUGGESTIONS: usize = 5;
-
-/// What the field of `s` suggests for the typed `t`, best first (in memory: the snapshot).
-/// A command watch: the commands watched before, newest first, matched fuzzily.
+/// What the field of `s` suggests for the typed `t`, best first (the kind's view says).
 pub fn suggestions(app: &App, s: Start, t: &str) -> Vec<String> {
-    if s != Start::WatchCmd {
-        return Vec::new();
+    match s {
+        Start::Kind(k, _) => kinds::view_of(k).suggest(app, t),
+        _ => Vec::new(),
     }
-    let mut acts: Vec<_> = (app.home.snap.acts.iter())
-        .filter(|a| a.kind == ActivityKind::WatchCmd && !a.title.trim().is_empty())
-        .collect();
-    acts.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
-    let mut seen: Vec<String> = vec![];
-    for a in acts {
-        let c = a.title.trim().to_string();
-        if !seen.contains(&c) {
-            seen.push(c);
-        }
-    }
-    let mut v = neil_core::onboard::pick::fuzzy_filter(t, seen);
-    v.truncate(SUGGESTIONS);
-    v
 }
 
 /// Unassigned top-level sessions of a group, in candidate order.
@@ -243,7 +235,7 @@ pub fn items(app: &App) -> Vec<Item> {
     (Group::ALL.into_iter())
         .filter(|g| !sessions(app, *g).is_empty())
         .map(Item::Group)
-        .chain(Start::ALL.into_iter().map(Item::Start))
+        .chain(Start::all().into_iter().map(Item::Start))
         .collect()
 }
 
@@ -257,43 +249,11 @@ fn repo_of(app: &App, p: ProjectId) -> Option<String> {
     p.repos.iter().find(|r| !r.ends_with("/*")).cloned()
 }
 
-/// The op a filled field stands for, or why not.
+/// The op a filled field stands for, or why not (the kind's view says).
 pub fn op_of(project: ProjectId, s: Start, t: &str, repo: Option<String>) -> Result<Op, String> {
-    let t = t.trim();
     match s {
-        Start::Local | Start::Cloud if t.is_empty() => Err("Type a prompt first".into()),
-        Start::Opencode | Start::Subs | Start::Slack | Start::Quick => {
-            Err("This start has its own flow".into())
-        }
-        Start::Local | Start::Cloud => Ok(Op::Start {
-            project,
-            prompt: t.into(),
-            cloud: s == Start::Cloud,
-        }),
-        Start::Terminal => Ok(Op::Add(project, Step::OpenTerminal { repo })),
-        Start::WatchPr => {
-            let bad = || "Write it as owner/name#12".to_string();
-            let (r, n) = t.split_once('#').ok_or_else(bad)?;
-            let number: u64 = n.trim().parse().map_err(|_| bad())?;
-            let r = r.trim().to_ascii_lowercase();
-            if !neil_core::project::valid_repo_pattern(&r) || r.ends_with("/*") {
-                return Err(bad());
-            }
-            Ok(Op::Add(project, Step::WatchPr { repo: r, number }))
-        }
-        Start::WatchCmd => {
-            let argv: Vec<String> = t.split_whitespace().map(String::from).collect();
-            if argv.is_empty() {
-                return Err("Type a command first".into());
-            }
-            Ok(Op::Add(
-                project,
-                Step::WatchCommand {
-                    argv,
-                    every_secs: WATCH_SECS,
-                },
-            ))
-        }
+        Start::Kind(k, c) => kinds::view_of(k).add_op(project, c, t.trim(), repo),
+        Start::Subs | Start::Slack | Start::Quick => Err("This start has its own flow".into()),
     }
 }
 
@@ -430,21 +390,6 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                         return;
                     }
                     Some(Item::Session(a)) => Ok(Op::Assign(vec![a], project)),
-                    Some(Item::Start(Start::Terminal)) => {
-                        op_of(project, Start::Terminal, "", repo_of(app, project))
-                    }
-                    Some(Item::Start(Start::Local)) => {
-                        super::local::update(app, super::local::Msg::Open(project), fx);
-                        return;
-                    }
-                    Some(Item::Start(Start::Opencode)) => {
-                        super::local::update(
-                            app,
-                            super::local::Msg::OpenAgent(project, neil_core::Agent::Opencode),
-                            fx,
-                        );
-                        return;
-                    }
                     Some(Item::Start(Start::Subs)) => {
                         app.lanes.picker = None;
                         super::update(app, Lanes::Subs(super::subs::Msg::Open(Some(project))), fx);
@@ -466,15 +411,20 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                         );
                         return;
                     }
-                    Some(Item::Start(Start::WatchPr)) => {
-                        super::local::update(app, super::local::Msg::OpenWatch(project), fx);
-                        return;
-                    }
-                    Some(Item::Start(s)) => {
-                        p.sug = 0;
-                        p.input = Some((s, String::new()));
-                        return;
-                    }
+                    Some(Item::Start(st @ Start::Kind(k, c))) => match st.row().map(|r| r.flow) {
+                        Some(kinds::Flow::Now) => {
+                            kinds::view_of(k).add_op(project, c, "", repo_of(app, project))
+                        }
+                        Some(kinds::Flow::Open(f)) => {
+                            f(app, project, fx);
+                            return;
+                        }
+                        Some(kinds::Flow::Field { .. }) | None => {
+                            p.sug = 0;
+                            p.input = Some((st, String::new()));
+                            return;
+                        }
+                    },
                     None => return,
                 }
             };
@@ -636,12 +586,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                     paint(a, b, cx, sel, m, &x.title, d.trim());
                 }
                 Item::Start(s) => {
-                    let mark = if s == Start::Opencode {
-                        ("◇", Role::Accent)
-                    } else {
-                        ("+", Role::Accent)
-                    };
-                    paint(a, b, cx, sel, mark, s.label(), &s.letter().to_string());
+                    paint(a, b, cx, sel, s.mark(), s.label(), &s.letter().to_string());
                 }
             }),
             Rc::new(|i| w(Msg::Sel(i))),
@@ -659,7 +604,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                     .class("truncate shrink-0")
                     .into(),
             );
-            if matches!(s, Start::Cloud | Start::Quick | Start::Opencode)
+            if s.preflight()
                 && let Some(t) = super::usage::preflight_line(app)
             {
                 body.push(muted(t));
@@ -701,11 +646,16 @@ pub fn view(app: &App) -> Option<Node<Root>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use neil_core::plan::Step;
+
+    const WATCH_PR: Start = Start::Kind(ActivityKind::WatchPr, 'p');
+    const CLOUD: Start = Start::Kind(ActivityKind::Cloud, 'c');
+    const WATCH_CMD: Start = Start::Kind(ActivityKind::WatchCmd, 'w');
 
     #[test]
     fn fields_parse_or_say_why() {
         assert_eq!(
-            op_of(1, Start::WatchPr, "Acme/Api#12", None),
+            op_of(1, WATCH_PR, "Acme/Api#12", None),
             Ok(Op::Add(
                 1,
                 Step::WatchPr {
@@ -714,16 +664,27 @@ mod tests {
                 }
             ))
         );
-        assert!(op_of(1, Start::WatchPr, "acme/api", None).is_err());
-        assert!(op_of(1, Start::WatchPr, "acme/*#3", None).is_err());
-        assert!(op_of(1, Start::Cloud, "  ", None).is_err());
+        assert!(op_of(1, WATCH_PR, "acme/api", None).is_err());
+        assert!(op_of(1, WATCH_PR, "acme/*#3", None).is_err());
+        assert!(op_of(1, CLOUD, "  ", None).is_err());
         assert!(matches!(
-            op_of(1, Start::Cloud, "fix it", None),
+            op_of(1, CLOUD, "fix it", None),
             Ok(Op::Start { cloud: true, .. })
         ));
         assert!(matches!(
-            op_of(1, Start::WatchCmd, "cargo test", None),
+            op_of(1, WATCH_CMD, "cargo test", None),
             Ok(Op::Add(1, Step::WatchCommand { every_secs: 60, .. }))
         ));
+    }
+
+    #[test]
+    fn rows_keep_todays_order_and_letters() {
+        let l: String = Start::all().iter().map(|s| s.letter()).collect();
+        assert_eq!(l, "loctpwskq");
+        assert_eq!(Start::of_letter('c'), Some(CLOUD));
+        assert_eq!(CLOUD.field(), "Prompt");
+        assert!(CLOUD.preflight());
+        assert!(!WATCH_CMD.preflight());
+        assert_eq!(Start::of_letter('o').unwrap().mark().0, "◇");
     }
 }

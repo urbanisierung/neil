@@ -238,13 +238,12 @@ fn open(app: &mut App, fx: &mut Fx) {
         app.lanes.status = "Select a session to review its changes".into();
         return;
     };
-    match x.kind {
-        ActivityKind::Local => {}
-        ActivityKind::Cloud => return open_cloud(app, x.id),
-        _ => {
-            app.lanes.status = "Review works on a session: local changes, or a cloud PR".into();
-            return;
-        }
+    if x.kind == ActivityKind::Cloud {
+        return open_cloud(app, x.id);
+    }
+    if x.kind != ActivityKind::Local {
+        app.lanes.status = "Review works on a session: local changes, or a cloud PR".into();
+        return;
     }
     let Ok(id) = x.key.parse::<SessionId>() else {
         return;

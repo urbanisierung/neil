@@ -207,12 +207,14 @@ fn open(app: &mut App) {
         app.lanes.status = "Select a waiting local session first".into();
         return;
     };
-    let why = match x.kind {
-        ActivityKind::Local => None,
-        ActivityKind::Cloud => Some(
+    let why = if x.kind == ActivityKind::Local {
+        None
+    } else if x.kind == ActivityKind::Cloud {
+        Some(
             "Grants are for local claude sessions: answer a cloud session's prompts on claude.ai (o)",
-        ),
-        _ => Some("Grants are for local claude sessions: select one that waits on a prompt"),
+        )
+    } else {
+        Some("Grants are for local claude sessions: select one that waits on a prompt")
     };
     let id = local_session(&x);
     match (why, id) {
