@@ -67,6 +67,7 @@ N | sub-project
 a | add activity
 r | rename
 d | delete
+x | archive
 m | move
 h/l | fold
 u | remove
