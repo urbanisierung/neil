@@ -1,0 +1,6 @@
+# Test goldens and fixtures are compared byte for byte: keep LF on every checkout (Windows CI).
+*.snap text eol=lf
+**/golden/** text eol=lf
+**/tests/snapshots/** text eol=lf
+crates/neil-ui/src/stage/*.txt text eol=lf
+crates/neil-ui/tests/*.txt text eol=lf

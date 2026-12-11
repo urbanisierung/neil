@@ -279,12 +279,15 @@ impl<P: Program> TestLoop<P> {
             std::fs::write(&path, &got).expect("write snapshot");
             return;
         }
-        let want = std::fs::read_to_string(&path).unwrap_or_else(|_| {
-            panic!(
-                "no snapshot {}; run with UPDATE_SNAPSHOTS=1\n{got}",
-                path.display()
-            )
-        });
+        // A Windows checkout may turn LF into CRLF (core.autocrlf): compare without it.
+        let want = std::fs::read_to_string(&path)
+            .unwrap_or_else(|_| {
+                panic!(
+                    "no snapshot {}; run with UPDATE_SNAPSHOTS=1\n{got}",
+                    path.display()
+                )
+            })
+            .replace("\r\n", "\n");
         if want != got {
             let first = want
                 .lines()
