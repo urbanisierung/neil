@@ -2,8 +2,8 @@
 //! `neil_core::project`). Local-only metadata. An activity with no project is Unsorted.
 use crate::{Db, Result, StorageError};
 use neil_core::project::{
-    ActivityId, ActivityKind, MAX_NOTE, MAX_REPOS, NewActivity, ProjectId, Source, valid_name,
-    valid_repo_pattern,
+    ActivityId, ActivityKind, MAX_DEPTH, MAX_NOTE, MAX_REPOS, NewActivity, ProjectId, Source,
+    creates_cycle, subtree, valid_name, valid_repo_pattern,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use std::collections::HashMap;
@@ -20,6 +20,8 @@ pub struct ProjectRow {
     pub note: String,
     /// Default account (profile) of the project's new activities.
     pub account: Option<String>,
+    /// Parent project; `None` is top level.
+    pub parent_id: Option<ProjectId>,
     pub ord: i64,
     pub archived_at: Option<i64>,
     pub created_at: i64,
@@ -69,6 +71,31 @@ pub struct SyncStats {
 
 fn invalid(msg: impl Into<String>) -> StorageError {
     StorageError::Invalid(msg.into())
+}
+
+/// Every `(project, parent)` pair in list order.
+fn pairs(c: &rusqlite::Connection) -> Result<Vec<(ProjectId, Option<ProjectId>)>> {
+    let mut st = c.prepare_cached("SELECT id,parent_id FROM project ORDER BY ord,id")?;
+    let v = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+/// Nesting depth of `id` (top level is 0); bounded, so a bad loop cannot hang.
+fn depth_of(pairs: &[(ProjectId, Option<ProjectId>)], id: ProjectId) -> usize {
+    let mut d = 0;
+    let mut cur = id;
+    while d <= MAX_DEPTH + pairs.len() {
+        match pairs.iter().find(|(i, _)| *i == cur).and_then(|(_, p)| *p) {
+            Some(p) => {
+                d += 1;
+                cur = p;
+            }
+            None => break,
+        }
+    }
+    d
 }
 
 fn clip(s: &str, max: usize) -> &str {
@@ -180,7 +207,7 @@ impl Db {
             repos.entry(id).or_default().push(p);
         }
         let mut st = c.prepare_cached(
-            "SELECT id,name,note,account,ord,archived_at,created_at FROM project ORDER BY ord,id",
+            "SELECT id,name,note,account,ord,archived_at,created_at,parent_id FROM project ORDER BY ord,id",
         )?;
         let rows = st
             .query_map([], |r| {
@@ -192,6 +219,7 @@ impl Db {
                     ord: r.get(4)?,
                     archived_at: r.get(5)?,
                     created_at: r.get(6)?,
+                    parent_id: r.get(7)?,
                     repos: vec![],
                 })
             })?
@@ -272,12 +300,92 @@ impl Db {
         )? > 0)
     }
 
-    /// Delete a project; its activities go back to Unsorted.
+    /// A new project at the bottom of the list, under `parent` (`None`: top level).
+    pub fn project_create_under(
+        &self,
+        name: &str,
+        parent: Option<ProjectId>,
+        now: i64,
+    ) -> Result<ProjectId> {
+        let name = name.trim();
+        if !valid_name(name) {
+            return Err(invalid(
+                "a project name is 1-80 characters without control characters",
+            ));
+        }
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        if let Some(p) = parent {
+            let pairs = pairs(&tx)?;
+            if !pairs.iter().any(|(i, _)| *i == p) {
+                return Err(invalid("no such parent project"));
+            }
+            if depth_of(&pairs, p) + 1 > MAX_DEPTH {
+                return Err(invalid(format!("projects nest at most {MAX_DEPTH} deep")));
+            }
+        }
+        let ord: i64 = tx.query_row("SELECT COALESCE(MAX(ord)+1,0) FROM project", [], |r| {
+            r.get(0)
+        })?;
+        tx.execute(
+            "INSERT INTO project(name,note,ord,created_at,parent_id) VALUES (?1,'',?2,?3,?4)",
+            params![name, ord, now, parent],
+        )?;
+        let id = tx.last_insert_rowid();
+        tx.commit()?;
+        Ok(id)
+    }
+
+    /// Move a project (with its sub-projects) under `parent`, or to the top level.
+    /// Refuses a loop, a missing parent and nesting deeper than [`MAX_DEPTH`].
+    /// `false` when the project does not exist.
+    pub fn project_set_parent(&self, id: ProjectId, parent: Option<ProjectId>) -> Result<bool> {
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        let pairs = pairs(&tx)?;
+        if !pairs.iter().any(|(i, _)| *i == id) {
+            return Ok(false);
+        }
+        if let Some(p) = parent {
+            if !pairs.iter().any(|(i, _)| *i == p) {
+                return Err(invalid("no such parent project"));
+            }
+            if creates_cycle(&pairs, id, parent) {
+                return Err(invalid("a project cannot move under itself"));
+            }
+            let below = subtree(&pairs, id)
+                .into_iter()
+                .map(|n| depth_of(&pairs, n) - depth_of(&pairs, id))
+                .max()
+                .unwrap_or(0);
+            if depth_of(&pairs, p) + 1 + below > MAX_DEPTH {
+                return Err(invalid(format!("projects nest at most {MAX_DEPTH} deep")));
+            }
+        }
+        tx.execute(
+            "UPDATE project SET parent_id=?1 WHERE id=?2",
+            params![parent, id],
+        )?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Delete a project and all its sub-projects; their activities go back to Unsorted.
     pub fn project_delete(&self, id: ProjectId) -> Result<bool> {
-        Ok(self
-            .conn()
-            .execute("DELETE FROM project WHERE id=?1", [id])?
-            > 0)
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        let all = subtree(&pairs(&tx)?, id);
+        let mut gone = false;
+        // Deepest first, so no row is ever deleted before its children.
+        for n in all.iter().rev() {
+            tx.execute(
+                "UPDATE activity SET project_id=NULL WHERE project_id=?1",
+                [n],
+            )?;
+            gone |= tx.execute("DELETE FROM project WHERE id=?1", [n])? > 0 && *n == id;
+        }
+        tx.commit()?;
+        Ok(gone)
     }
 
     /// Insert new activities and refresh the title/repo of known ones. A new activity is

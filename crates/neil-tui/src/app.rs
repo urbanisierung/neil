@@ -355,6 +355,8 @@ pub struct App {
     pub left_local: Rc<views::left::Local>,
     /// Home pages: projects, activities, accounts, prompts (6.8-6.10).
     pub home: views::home::State,
+    /// The three lanes, the main screen (docs/design/tui/05-lanes.md).
+    pub lanes: views::lanes::State,
     /// The terminal panes (phase 2).
     pub term: crate::term::Terms,
     /// Stage screens built during the current view build ([`views::stage::drive::screen_at`]);
@@ -469,6 +471,7 @@ impl App {
             stage_local: views::stage::Local::default(),
             left_local: Rc::default(),
             home: Default::default(),
+            lanes: Default::default(),
             host: Default::default(),
             settings: Default::default(),
             dialogs: Default::default(),
@@ -622,6 +625,10 @@ impl Program for App {
         if let Some(m) = crate::term::intercept(self, k) {
             return Some(m);
         }
+        // The lanes, when they are the screen, take their keys; Ctrl chords go on (Ctrl+K).
+        if let Some(m) = views::lanes::key(self, k) {
+            return m;
+        }
         // The Left column with the focus takes its own keys (Tab and Esc go back to the
         // stage: Tab through the reducer's pane order, Esc as the stage's back).
         if focus == Some(views::left::ID)
@@ -743,6 +750,12 @@ impl Program for App {
         {
             return Some(m);
         }
+        if self.layers.is_empty()
+            && self.dialogs.open.is_none()
+            && let Some(m) = views::lanes::paste(self, text.clone())
+        {
+            return Some(m);
+        }
         if self.settings.open {
             return views::lens::settings::paste(self, text);
         }
@@ -836,6 +849,7 @@ pub fn launch(
         let theme = Theme::default().quantize(ColorDepth::from_env());
         let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
         app.home.store = store;
+        views::lanes::start(&mut app);
         views::layers::setup::attach(&mut app, &h, &waker);
         app.lu.wizard.cfg = h.cfg.clone();
         app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(
