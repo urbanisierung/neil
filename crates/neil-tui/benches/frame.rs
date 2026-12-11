@@ -76,6 +76,45 @@ fn bench(cr: &mut Criterion) {
         });
     }
     {
+        // Plan 2.6: a flood frame in a 200x60 session pane: each frame the terminal scrolled
+        // by a line (frame applied -> view -> buffer -> bytes).
+        use neil_tui::term::{
+            Frame, Msg as TMsg, Tab, TermKey, feed::Out, host::Engine, host::Host,
+        };
+        let id: neil_core::SessionId = "demo-session-1".parse().expect("id");
+        let mut c = Core::new(App::with_fleet(Fleet::demo(1)), Theme::default());
+        c.input(Input::Resize(200, 60), Instant::now());
+        let open = neil_tui::views::stage::session::SMsg::Open(id.clone());
+        c.msg(neil_tui::Msg::Term(TMsg::Session(open)));
+        let k = TermKey {
+            session: id,
+            tab: Tab::Agent,
+        };
+        let e = Engine::test(55, 196);
+        let mut frames: Vec<Frame> = Vec::new();
+        for i in 0..64 {
+            e.feed(format!("\x1b[3{}m{i:06} {}\x1b[0m\r\n", i % 8, "flood ".repeat(30)).as_bytes());
+            frames.push(e.frame(0).expect("frame"));
+        }
+        let backend = CrosstermBackend::new(Sink(0));
+        let mut term = ratatui::Terminal::with_options(
+            backend,
+            ratatui::TerminalOptions {
+                viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 200, 60)),
+            },
+        )
+        .expect("terminal");
+        let mut i = 0;
+        g.bench_function("term_flood_frame", |b| {
+            b.iter(|| {
+                let f = frames[i % frames.len()].clone();
+                i += 1;
+                c.msg(neil_tui::Msg::Term(TMsg::Out(Out::Frame(k.clone(), f))));
+                term.draw(|fr| c.draw(fr.buffer_mut())).expect("draw");
+            })
+        });
+    }
+    {
         let app = App::with_fleet(Fleet::demo(2_000));
         g.bench_function("view_build", |b| {
             b.iter(|| std::hint::black_box(app.view()))

@@ -1,9 +1,9 @@
 # 80x24
  Neil ▾  Focus  3 waiting · oldest 1d  ● 3 asks  ▲ 0 stuck
 ┌─ 1 of 3 ■ Task 2 · infra · here because: oldest ask (1d) ────────────────────┐
-│ session pane                                                                 │
-│                                                                              │
-│                                                                              │
+│ agent  + shell (Ctrl+g s)                                                    │
+│Alt+T or a click types into the terminal                                      │
+│reading…                                                                      │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -26,26 +26,26 @@
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffffffffffffffff..kkffffff..llggggggg......................
 ddggggggggldddddddggggggggggggggggggggggggggggggggggggggggdddddddddddddddddddddd
+dhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d.................dhhhhhhhdddddddddddddddddddddddddddddddddddd.................d
-d.................d.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.d.................d
-d.................d..........................................d.................d
-d.................d.gggggggggggggggggggggggggggggggggggggggg.d.................d
-d.................d..........................................d.................d
-d.................dddddddddddddddddddddddddddddddddddddddddddd.................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dgggggggggggggggggdhhhhhhhddddddddddddddddddddddddddddddddddddgggggggggggggggggd
+dgggggggggggggggggd.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.dgggggggggggggggggd
+dgggggggggggggggggd..........................................dgggggggggggggggggd
+dgggggggggggggggggd.gggggggggggggggggggggggggggggggggggggggg.dgggggggggggggggggd
+dgggggggggggggggggd..........................................dgggggggggggggggggd
+dgggggggggggggggggddddddddddddddddddddddddddddddddddddddddddddgggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
+dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 .hhhfffffff..hffffff..hhhhfffff....hffffffffffffffffff..hfffff......ggggggggggg.
 -- bg

@@ -173,6 +173,10 @@ impl Jobs {
         });
     }
 
+    pub fn wake(&self) -> &Waker<Msg> {
+        &self.wake
+    }
+
     /// Runs `f` on the app runtime's blocking pool (never on the loop thread) and sends the
     /// message it returns to the loop.
     pub fn spawn_blocking<F: FnOnce(&AppHandle) -> Msg + Send + 'static>(&self, f: F) {
@@ -307,6 +311,8 @@ pub struct App {
     pub left_local: Rc<views::left::Local>,
     /// Home pages: projects, activities, accounts, prompts (6.8-6.10).
     pub home: views::home::State,
+    /// The terminal panes (phase 2).
+    pub term: crate::term::Terms,
     sized: bool,
 }
 
@@ -329,6 +335,10 @@ impl App {
         };
         a.clock = views::stage::drive::wall();
         a.seed = h.stage_seed.clone();
+        let w = jobs.wake().clone();
+        a.term.feed = Some(crate::term::feed::Feed::start(&h.rt, move |o| {
+            w.send(Msg::Term(crate::term::Msg::Out(o)));
+        }));
         a.loaded = false;
         a.jobs = Some(jobs);
         a
@@ -382,6 +392,7 @@ impl App {
             settings: Default::default(),
             dialogs: Default::default(),
             watched: Default::default(),
+            term: Default::default(),
             sized: false,
         }
     }
@@ -478,6 +489,7 @@ impl Program for App {
         views::toasts::count_msg();
         views::update(self, msg, fx);
         views::lens::sync(self, fx);
+        crate::term::sync(self, fx);
         // `Enter` on a notice asks for its session; the shell takes the request. The Stage
         // focus (S1) will show that session; until then the lens closes.
         // TODO(S1): `Msg::Stage(Select)` of the session (`FleetRow` has no id to match yet).
@@ -520,6 +532,11 @@ impl Program for App {
         }
         if !self.layers.is_empty() || self.left_open || self.facts_open {
             return None;
+        }
+        // Terminal focus (phase 2): every key is the terminal's, except `Ctrl+Q` and the
+        // `Ctrl+g` prefix's acts.
+        if let Some(m) = crate::term::intercept(self, k) {
+            return Some(m);
         }
         // The Left column with the focus takes its own keys (Tab and Esc go back to the
         // stage: Tab through the reducer's pane order, Esc as the stage's back).
@@ -623,7 +640,28 @@ impl Program for App {
         views::stage::key_msg(self, k)
     }
 
+    fn raw_mouse(
+        &self,
+        ev: &ratatui::crossterm::event::MouseEvent,
+        under: Option<&crate::rt::Target>,
+        now: std::time::Instant,
+    ) -> Option<Msg> {
+        if !self.layers.is_empty() {
+            return None;
+        }
+        crate::term::raw_mouse(self, ev, under, now)
+    }
+
+    fn key_latency(&self) -> bool {
+        self.term.focus.is_none()
+    }
+
     fn paste(&self, text: String) -> Option<Msg> {
+        if self.layers.is_empty()
+            && let Some(m) = crate::term::paste(self, text.clone())
+        {
+            return Some(m);
+        }
         if self.settings.open {
             return views::lens::settings::paste(self, text);
         }
@@ -688,6 +726,12 @@ impl Program for App {
     }
 }
 
+fn join_us(it: impl Iterator<Item = std::time::Duration>) -> String {
+    it.map(|d| d.as_micros().to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// Runs the TUI on this thread until the user quits: terminal modes on, panic hook, input
 /// reader, the loop; everything restored on the way out (also after an error). `started`
 /// gets a waker for the loop (to stop it from elsewhere, e.g. on SIGTERM).
@@ -732,28 +776,40 @@ pub fn launch(
         let stats_file = std::env::var_os("NEIL_TUI_STATS");
         if stats_file.is_some() {
             core.latency = Some(Vec::with_capacity(1024));
+            neil_core::activity::probe_feeds();
         }
         let (cols, rows) = ratatui::crossterm::terminal::size()?;
         core.input(Input::Resize(cols, rows), std::time::Instant::now());
-        let backend = ratatui::backend::CrosstermBackend::new(std::io::BufWriter::with_capacity(
+        let out = loop_::Deferred::new(std::io::BufWriter::with_capacity(
             64 * 1024,
             std::io::stdout(),
         ));
-        let mut screen = loop_::Synced(ratatui::Terminal::with_options(
-            backend,
-            ratatui::TerminalOptions {
-                viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, cols, rows)),
-            },
-        )?);
-        let stats = loop_::run(&mut core, &mut screen, &rx)?;
+        let hold = out.hold.clone();
+        let backend = ratatui::backend::CrosstermBackend::new(out);
+        let mut screen = loop_::Synced(
+            ratatui::Terminal::with_options(
+                backend,
+                ratatui::TerminalOptions {
+                    viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(
+                        0, 0, cols, rows,
+                    )),
+                },
+            )?,
+            hold,
+        );
+        let stats = loop_::run(&mut core, &mut screen, &rx);
+        core.app.term.stop_shells();
+        let stats = stats?;
         screen.0.backend_mut().flush()?;
         if let (Some(f), Some(v)) = (stats_file, core.latency.as_ref()) {
             let us: Vec<String> = v.iter().map(|d| d.as_micros().to_string()).collect();
             let _ = std::fs::write(
                 f,
                 format!(
-                    "{{\"key_to_bytes_us\":[{}],\"views\":{},\"draws\":{},\"wakeups\":{}}}\n",
+                    "{{\"key_to_bytes_us\":[{}],\"term_frame_us\":[{}],\"out_to_frame_us\":[{}],\"views\":{},\"draws\":{},\"wakeups\":{}}}\n",
                     us.join(","),
+                    join_us(core.term_frames.iter().map(|f| f.0)),
+                    join_us(core.term_frames.iter().map(|f| f.1)),
                     stats.views,
                     stats.draws,
                     stats.wakeups
