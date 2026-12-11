@@ -72,7 +72,7 @@ discard with `x`, keep editing); leaving the view keeps the draft (`●` on the 
 ## Sync the config with git
 
 Settings → "Config sync..." (or Ctrl+K "config sync") keeps `neil.toml`, `prompts/*.md` and
-`profiles/*.md` of the user config folder in a private git repository of yours: type
+`session-profiles/*.md` of the user config folder in a private git repository of yours: type
 `owner/name` or a git URL, pick one of your GitHub repositories, or let Neil create a private
 one with `gh` (after you confirm). Neil commits and pushes each change by itself and pulls
 on start and every 5 minutes, with your own git credentials. Nothing else in the folder is

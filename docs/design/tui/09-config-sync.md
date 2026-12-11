@@ -1,6 +1,6 @@
 # 09 Config sync (lane `stage/tui7-sync`)
 
-Owner need: the config file, custom prompts and session profiles (`<config>/profiles/*.md`,
+Owner need: the config file, custom prompts and session profiles (`<config>/session-profiles/*.md`,
 lane `stage/tui7-profiles`) live in an optional git repository of the user's, and the user
 never commits by hand. Optional in onboarding, changeable later in Settings.
 
@@ -9,7 +9,7 @@ never commits by hand. Optional in onboarding, changeable later in Settings.
 | # | Decision |
 |---|---|
 | C1 | **The config folder is the working tree** (`~/.config/neil`, the folder of the user-level `neil.toml`; `neil_core::config_sync::config_dir`). Not a separate clone that Neil links: every edit (Settings, `$EDITOR`, prompts, profiles, another lane) already lands in the working tree, so there is no copy step, no symlink and no second place that can drift. `git init -b main` runs only when the folder is not a repository yet. |
-| C2 | **Allowlist** (`engine::allowed`): `neil.toml`, `.gitignore`, `prompts/*.md`, `profiles/*.md` (one level, no dot files). Neil stages exactly these paths (`git add -A -- <paths>`, never `git add .`) and writes a `.gitignore` (`/*` + re-includes) when there is none, as a second fence. Secrets stay in the keychain; the database, caches and logs live in the data folder, not here. |
+| C2 | **Allowlist** (`engine::allowed`): `neil.toml`, `.gitignore`, `prompts/*.md`, `session-profiles/*.md` (one level, no dot files). Neil stages exactly these paths (`git add -A -- <paths>`, never `git add .`) and writes a `.gitignore` (`/*` + re-includes) when there is none, as a second fence. Secrets stay in the keychain; the database, caches and logs live in the data folder, not here. |
 | C3 | **Settings live in git itself**: `git config neil.sync true/false`, `remote.origin.url`, `neil.lastsync` (unix s). A paused conflict is `.git/neil-sync-conflict` (file list). No migration, no `neil.toml` key (that file is synced; the on/off switch is per machine). `onboarding.toml` gets `sync_offered` (serde default). |
 | C4 | **A round** (`engine::sync`): commit allowlisted changes ("Update Neil config"; `commit.gpgsign=false` and a fallback identity only for this commit, so a background round never opens a pinentry or fails for a missing `user.email`) → `git fetch origin` → merge `origin/<branch>` (fast-forward, else a merge commit; `--allow-unrelated-histories` for a second machine) → `git push origin HEAD:<branch>` (never `--force`). A rejected push fetches, merges and pushes once more. Never rebase, never reset. |
 | C5 | **Conflicts keep both**: the remote copy is written as `<file>.remote`, the merge is aborted (this machine's files stay exactly as they were), sync pauses. The UI offers *Keep mine* (`merge -X ours`; the remote copy stays as `.remote`) and *Take theirs* (`merge -X theirs`; this machine's copy is saved as `.local` first). Both create a merge commit and push normally. `.remote`/`.local` files are ignored by the `.gitignore`. |

@@ -1,4 +1,4 @@
-//! Config sync: the user config folder (`neil.toml`, `prompts/`, `profiles/`) is a git
+//! Config sync: the user config folder (`neil.toml`, `prompts/`, `session-profiles/`) is a git
 //! working tree that Neil commits, pulls and pushes by itself (docs/design/tui/09-config-sync.md).
 //!
 //! The folder itself is the repository (no second clone to link): every edit, by Neil or by

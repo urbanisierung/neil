@@ -1,6 +1,6 @@
 //! One sync round on the config folder, which is itself the git working tree.
 //!
-//! Rules: only allowlisted files are staged (`neil.toml`, `prompts/*.md`, `profiles/*.md`,
+//! Rules: only allowlisted files are staged (`neil.toml`, `prompts/*.md`, `session-profiles/*.md`,
 //! `.gitignore`); merges are fast-forward or a merge commit; Neil never force-pushes,
 //! rebases or resets. A conflict keeps both sides (the remote copy as `<file>.remote`),
 //! aborts the merge and pauses sync until the person chooses ([`resolve`]).
@@ -15,7 +15,7 @@ use std::{
 /// The `.gitignore` Neil writes: everything is ignored but the allowlist.
 pub const GITIGNORE: &str = "# Written by Neil (config sync): only these files are shared.\n\
 # Secrets, tokens, caches and the database never live here.\n\
-/*\n!/.gitignore\n!/neil.toml\n!/prompts/\n/prompts/*\n!/prompts/*.md\n!/profiles/\n/profiles/*\n!/profiles/*.md\n";
+/*\n!/.gitignore\n!/neil.toml\n!/prompts/\n/prompts/*\n!/prompts/*.md\n!/session-profiles/\n/session-profiles/*\n!/session-profiles/*.md\n";
 
 /// The commit message of every automatic commit (generic: no host or user names).
 pub const MESSAGE: &str = "Update Neil config";
@@ -23,7 +23,7 @@ pub const MESSAGE: &str = "Update Neil config";
 /// Top-level files that sync.
 const FILES: [&str; 2] = [".gitignore", "neil.toml"];
 /// Folders whose `*.md` files (one level) sync.
-const DIRS: [&str; 2] = ["prompts", "profiles"];
+const DIRS: [&str; 2] = ["prompts", "session-profiles"];
 /// The paused-by-conflict marker, inside `.git` (never synced).
 const CONFLICT: &str = "neil-sync-conflict";
 

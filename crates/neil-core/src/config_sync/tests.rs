@@ -54,7 +54,7 @@ fn allowlist() {
         "neil.toml",
         ".gitignore",
         "prompts/review.md",
-        "profiles/acme.md",
+        "session-profiles/acme.md",
     ] {
         assert!(engine::allowed(ok), "{ok}");
     }
@@ -107,14 +107,14 @@ fn second_machine_gets_the_config_and_both_converge() {
     assert_eq!(read(&w.b, "neil.toml"), "x = 1\n");
     // Different files on both machines at once: a merge commit, no conflict.
     write(&w.a, "prompts/a.md", "from a\n");
-    write(&w.b, "profiles/b.md", "from b\n");
+    write(&w.b, "session-profiles/b.md", "from b\n");
     assert_eq!(engine::sync(&w.a, 3).problem, None);
     let r = engine::sync(&w.b, 4);
     assert_eq!(r.problem, None, "{r:?}");
     assert_eq!(engine::sync(&w.a, 5).problem, None);
     for d in [&w.a, &w.b] {
         assert_eq!(read(d, "prompts/a.md"), "from a\n");
-        assert_eq!(read(d, "profiles/b.md"), "from b\n");
+        assert_eq!(read(d, "session-profiles/b.md"), "from b\n");
     }
     let ha = sh(&w.a, &["rev-parse", "HEAD"]);
     let hb = sh(&w.b, &["rev-parse", "HEAD"]);
