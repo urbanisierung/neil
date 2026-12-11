@@ -614,6 +614,27 @@ impl Program for App {
         {
             return Program::key(self, k, false);
         }
+        // A reducer layer with a field or a list (menu, help, profiles, groups) owns every
+        // key, whatever widget the focus ring holds (the left column, a lens list): the
+        // widgets must not eat `j`/`k`/digits/arrows before the layer sees them.
+        if self.layers.is_empty()
+            && !self.settings.open
+            && (matches!(
+                self.host.st.stage_vm.layer,
+                Some(
+                    neil_ui::stage::answer::Layer::Menu
+                        | neil_ui::stage::answer::Layer::Help
+                        | neil_ui::stage::answer::Layer::Profile
+                        | neil_ui::stage::answer::Layer::GroupPick
+                        | neil_ui::stage::answer::Layer::GroupName
+                        | neil_ui::stage::answer::Layer::Find
+                )
+            ) | (self.host.st.stage_vm.layer == Some(neil_ui::stage::answer::Layer::Text)
+                && views::stage::watched::shown(self).is_none()))
+            && k.code != KeyCode::F(12)
+        {
+            return views::stage::key_msg(self, k);
+        }
         if !self.layers.is_empty() || self.left_open || self.facts_open {
             return None;
         }
@@ -710,6 +731,21 @@ impl Program for App {
                 && let Some(m) = views::lens::workflows::key(k)
             {
                 return Some(m);
+            }
+            // The menu is reachable from every page.
+            if let Some(a) = crate::views::stage::drive::scope(self, self.now_ms()).resolve(
+                &neil_ui::keymap::KeyChord::from_key_name(
+                    &match k.code {
+                        KeyCode::Char(c) => c.to_string(),
+                        _ => String::new(),
+                    },
+                    k.modifiers.contains(KeyModifiers::CONTROL),
+                    false,
+                    false,
+                ),
+            ) && a.name == "menu"
+            {
+                return views::stage::key_msg(self, k);
             }
             // A hub lens has its own keys (its widgets); the reducer's stage keys are not
             // for it. `Esc` leaves it.
