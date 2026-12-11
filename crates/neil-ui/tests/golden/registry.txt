@@ -19,6 +19,7 @@ alt+h => ShellHistory
 alt+j => MoveDown
 alt+k => MoveUp
 alt+t => ShellNew
+alt+u => LocalResult
 alt+up => MoveUp
 alt+w => ShellClose
 b => NarroTest
@@ -33,7 +34,6 @@ ctrl+4 => GoView(Ledger)
 ctrl+5 => GoView(Diary)
 ctrl+6 => GoView(Settings)
 ctrl+e => Settings(OpenFile)
-ctrl+enter => LocalResult
 ctrl+f => SearchOpen
 ctrl+g => SearchNext
 ctrl+k => OpenWizard("spawn")
@@ -364,7 +364,7 @@ x | terminate (asks first)
 Shift+D | attach to a cloud session
 Shift+R | run what a cloud session asks in a local terminal
 Shift+X | skip a cloud session's local request
-Ctrl+Enter | preview the local terminal's output as the result
+Alt+U | preview the local terminal's output as the result
 # Sessions
 j | next session
 k | previous session
@@ -407,7 +407,7 @@ Alt+K | move session / group up one place
 Alt+J | move session / group down one place
 # New session dialog
 Enter | take the field, go on (prompt: start)
-Ctrl+Enter | start with the defaults of open fields
+Ctrl+S | start with the defaults of open fields
 Shift+Enter | new line in the prompt
 ↑ ↓ Tab | move through the choices
 → | directory: open the highlighted folder
@@ -503,7 +503,7 @@ y | answer yes to the pending prompt
 # Sessions
 Alt+J | move down in its group
 Alt+K | move up in its group
-Ctrl+Enter | local terminal: preview its output as the result
+Alt+U | local terminal: preview its output as the result
 Ctrl+K | wizard: spawn
 Ctrl+N | new group from selection
 Ctrl+Z | undo the last archive (while its toast shows)

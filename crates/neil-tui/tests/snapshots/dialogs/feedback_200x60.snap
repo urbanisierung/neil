@@ -22,7 +22,7 @@
 │                            ││                   ┃ Details                                                                                          ┃     ││                                          │
 │                            ││                   ┃ > Esc twice, then arrows do nothing                                                              ┃     ││                                          │
 │                            ││                   ┃ [x] Include environment (version, OS, claude version)                                            ┃     ││                                          │
-│                            ││                   ┃ [ Open on GitHub ]  Enter here, Ctrl+Enter anywhere                                              ┃     ││                                          │
+│                            ││                   ┃ [ Open on GitHub ]  Enter here, Ctrl+S anywhere                                                  ┃     ││                                          │
 │                            ││                   ┃                                                                                                  ┃     ││                                          │
 │                            ││                   ┃ Exactly what will be sent                                                                        ┃     ││                                          │
 │                            ││                   ┃ Title: Palette loses focus                                                                       ┃     ││                                          │
@@ -45,7 +45,7 @@
 │                            ││                   ┃                                                                                                  ┃     ││                                          │
 │                            ││                   ┃                                                                                                  ┃     ││                                          │
 │                            ││                   ┃                                                                                                  ┃     ││                                          │
-│                            ││                   ┃ Ctrl+Enter open on GitHub  Ctrl+G redraft with AI  Tab next field  PgUp/PgDn preview  Esc cancel ┃     ││                                          │
+│                            ││                   ┃ Ctrl+S open on GitHub  Ctrl+G redraft with AI  Tab next field  PgUp/PgDn preview  Esc cancel     ┃     ││                                          │
 │                            ││                   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     ││                                          │
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
@@ -58,7 +58,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────┘
- Tab next field · Ctrl+G draft with AI · Ctrl+Enter open · Esc cancel                                                                                                                       Ctrl+Q quit
+ Tab next field · Ctrl+G draft with AI · Ctrl+S open · Esc cancel                                                                                                                           Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 dddddddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -83,7 +83,7 @@ d............................dd...................h.fffffffffffffffffffff.......
 d............................dd...................h.hhhhhhh..........................................................................................h.....dd..........................................d
 d............................dd...................h.fffffffffffffffffffffffffffffffffff..............................................................h.....dd..........................................d
 d............................dd...................h.ggggggggggggggggggggggggggggggggggggggggggggggggggggg............................................h.....dd..........................................d
-d............................dd...................h.ggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................h.....dd..........................................d
+d............................dd...................h.ggggggggggggggggggggggggggggggggggggggggggggggg..................................................h.....dd..........................................d
 d............................dd...................h..................................................................................................h.....dd..........................................d
 d............................dd...................h.ggggggggggggggggggggggggg........................................................................h.....dd..........................................d
 d............................dd...................h.gggggggggggggggggggggggggg.......................................................................h.....dd..........................................d
@@ -106,7 +106,7 @@ d............................dd...................h.............................
 d............................dd...................h..................................................................................................h.....dd..........................................d
 d............................dd...................h..................................................................................................h.....dd..........................................d
 d............................dd...................h..................................................................................................h.....dd..........................................d
-d............................dd...................h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.h.....dd..........................................d
+d............................dd...................h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.....h.....dd..........................................d
 d............................dd...................hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.....dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
@@ -119,7 +119,7 @@ d............................dd.................................................
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.......................................................................................................................ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg...........................................................................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................

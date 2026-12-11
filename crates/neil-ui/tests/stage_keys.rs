@@ -239,7 +239,13 @@ fn scope_metadata() {
     assert!(Scope::Confirm.is_confirm());
     assert_eq!(Scope::Confirm.stray(), Stray::CloseAndConsume);
     // E4: `Ctrl+J` for a terminal without the kitty protocol, `Ctrl+Enter` with it.
-    assert_eq!(Scope::Confirm.bindings().len(), 2);
+    // E1 (tui8): `Ctrl+S` first, the key the hints name.
+    assert_eq!(Scope::Confirm.bindings().len(), 3);
+    assert_eq!(
+        Scope::Confirm.resolve(&k("ctrl+s")),
+        Some(&act::CONFIRM_ACCEPT)
+    );
+    assert_eq!(reply.resolve(&k("ctrl+s")), Some(&act::FIELD_SEND));
     assert_eq!(Scope::Confirm.resolve(&k("alt+enter")), None);
     for c in ["ctrl+j", "ctrl+enter"] {
         assert_eq!(
@@ -343,8 +349,8 @@ fn help_notes_say_what_the_spec_asks() {
 #[test]
 fn hints_name_the_keys_of_the_table() {
     use neil_ui::stage::keys::{Scope, accept_key, act, key_of, send_key};
-    assert_eq!(accept_key(), "Ctrl+J");
-    assert_eq!(send_key(), "Alt+Enter");
+    assert_eq!(accept_key(), "Ctrl+S");
+    assert_eq!(send_key(), "Ctrl+S");
     assert_eq!(
         key_of(Scope::Normal, &act::NEW_SESSION).as_deref(),
         Some("Ctrl+N")

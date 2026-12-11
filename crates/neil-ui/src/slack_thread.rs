@@ -2,7 +2,7 @@
 //! message and, at once, a first reply in its thread (docs/SLACK_THREADS.md). It has no
 //! Slack logic: the app posts through Claude's Slack connector; this module only edits the
 //! fields, decides what a key does and what the dialog shows. Nothing is sent without
-//! Enter on the thread field (or Ctrl+Enter). When the root is posted and the thread reply
+//! Enter on the thread field (or the commit key `Ctrl+S`). When the root is posted and the thread reply
 //! fails, `r` retries the reply only.
 use crate::{KeyChord, lineedit::LineEdit, lineedit::Outcome, view::Hint};
 
@@ -226,7 +226,9 @@ fn edit(u: &mut SlackThreadUi, c: &KeyChord, typed: Option<&str>) -> Vec<SlackCm
         u.focus = next(u.focus, c.shift);
         return vec![];
     }
-    if c.key == "enter" && c.ctrl && !c.alt {
+    if (c.key == "enter" && c.ctrl && !c.alt)
+        || crate::stage::keys::commit::is(&c.clone().normalized())
+    {
         return submit(u);
     }
     if let Some(t) = typed.filter(|t| plain && !t.is_empty() && !t.chars().any(char::is_control)) {

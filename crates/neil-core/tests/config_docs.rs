@@ -29,6 +29,7 @@ const HAND_LIST: &[&str] = &[
     "bridges.slack",
     "bridges.slack_threads",
     "global.browser",
+    "keys.commit",
     "open.chrome_profile",
     "open.browser_cmd",
     "profiles.<p>.browser",

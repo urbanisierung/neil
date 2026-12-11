@@ -779,7 +779,7 @@ pub fn view(app: &App) -> Option<Node<RootMsg>> {
     // The field's own keys replace the reducer's (`Enter` adds a line here).
     let foot = match (&app.host.st.toast, field_open) {
         (Some(t), _) => format!(" {}", t.text),
-        (None, true) => format!(" {}", textarea::HINT),
+        (None, true) => format!(" {}", textarea::hint()),
         (None, false) => row_line(&vm),
     };
     kids.push(line(foot, "truncate text-muted"));

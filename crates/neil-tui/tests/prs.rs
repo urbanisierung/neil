@@ -266,10 +266,14 @@ fn keys_work_without_the_kitty_protocol() {
         .host
         .set_pr_detail(&id, Ok(pr_pane::demo_detail(repo, n)), NOW);
     t.press("pagedown").press("pageup").press("d").press("d");
-    // Without kitty Ctrl+Enter is Enter: the bar names Ctrl+J, which commits.
+    // Without kitty Ctrl+Enter is Enter: the bar names Ctrl+S (E1), which commits; Ctrl+J
+    // stays a silent alias.
     t.press("shift+a");
     assert!(t.core.app.host.confirm_open(), "{}", t.render());
-    assert!(t.render().contains("Ctrl+J"), "{}", t.render());
+    assert!(t.render().contains("Ctrl+S"), "{}", t.render());
+    t.press("ctrl+s");
+    assert!(matches!(&t.core.app.host.unrun[..], [Cmd::ApprovePrs(..)]));
+    t.core.app.host.unrun.clear();
     t.press("enter");
     assert!(t.core.app.host.unrun.is_empty(), "Enter only closes");
     t.press("shift+a");

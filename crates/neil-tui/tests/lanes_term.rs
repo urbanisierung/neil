@@ -320,6 +320,10 @@ fn a_local_session_activity_takes_keys_in_details() {
     // Esc in Activities is the lanes' (it no longer closes the pane under them).
     r.t.press("esc");
     assert_eq!(r.app().term.sessions.open.as_ref(), Some(&id));
+    // V8: Esc there moves one lane left; Enter comes back.
+    assert_eq!(r.app().lanes.focus, Lane::Projects);
+    r.t.press("enter");
+    assert_eq!(r.app().lanes.focus, Lane::Activities);
     r.t.press("enter");
     assert_eq!(r.app().lanes.focus, Lane::Details);
     assert!(

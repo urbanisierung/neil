@@ -1198,7 +1198,7 @@ const CORE: &[ActionSpec] = &[
         Action::LocalResult,
         "local_result",
         "preview the local terminal's output as the result",
-        &["ctrl+enter"],
+        &["alt+u"],
         SESSIONS,
         false,
         Some("Session"),
@@ -2437,7 +2437,7 @@ pub fn help_sections(
                 ("New session dialog", false) => hints.extend(
                     [
                         ("Enter", "take the field, go on (prompt: start)"),
-                        ("Ctrl+Enter", "start with the defaults of open fields"),
+                        ("Ctrl+S", "start with the defaults of open fields"),
                         ("Shift+Enter", "new line in the prompt"),
                         ("↑ ↓ Tab", "move through the choices"),
                         ("→", "directory: open the highlighted folder"),

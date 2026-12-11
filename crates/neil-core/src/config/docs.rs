@@ -316,6 +316,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("rail.muted_active", "Let muted or snoozed sessions be in ACTIVE (else their group, unless they need you).", "`false`", L, None, FieldKind::Bool),
     f("rail.group_by", "Split collapsed groups by `repo` or `status`; the sidebar switch is remembered.", "`repo`", L, None, FieldKind::Enum(&super::schema::RAIL_GROUP_BY)),
     f("keys.go_modifier", "Linux: modifier of the go chords; `super` keeps `alt` where the desktop takes Super.", "`alt`", L, None, FieldKind::Enum(&["alt", "super", "super!"])),
+    f("keys.commit", "The commit key: accepts a confirm, sends a field (any terminal; Ctrl+J, Alt+Enter stay).", "`ctrl+s`", L, None, FieldKind::Text),
     f("open.browser", "Browser for links Neil opens: `system` or `chrome`.", "`system`", L, None, FieldKind::Enum(&["system", "chrome"])),
     f("open.chrome_profile", "Chrome profile folder (`Profile 2`); enter lists your profiles.", "Chrome's last used", L, None, FieldKind::Text),
     f("open.browser_cmd", "Your own browser command, with `{url}` where the link goes (wins over `browser`).", "none", L, None, FieldKind::List(&FieldKind::Text)),

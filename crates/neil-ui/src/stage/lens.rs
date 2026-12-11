@@ -1,6 +1,6 @@
 //! The state of a lens and its keys (stage-spec §9.1, §9.3, §9.4, §12.4; PLAN phase 10).
 //! Reducer part only: rows, the selection, marks, bulk acts. Nothing here has an outside
-//! effect but through a confirm ([`Confirm::ArchiveRows`], `Ctrl+Enter`).
+//! effect but through a confirm ([`Confirm::ArchiveRows`], `Ctrl+S`).
 //!
 //! **Rows** ([`rows`]). The model is the one of the classic rail (`rail.rs`: the facts
 //! of the board read, its marks, its search index); nothing is read here.
@@ -2062,7 +2062,7 @@ pub(super) fn archive_offered(ids: &[SessionId], ctx: &ReduceCtx) -> bool {
     (ids.iter()).any(|id| (ctx.view)(id).is_some_and(|v| !v.archived))
 }
 
-/// `Ctrl+Enter` in [`Confirm::ArchiveRows`]: the rows are archived in Neil (nothing
+/// `Ctrl+S` in [`Confirm::ArchiveRows`]: the rows are archived in Neil (nothing
 /// stops), as one command and one `Ctrl+Z` entry. The marks are used up.
 pub(super) fn archive(st: &mut UiState, ids: &[SessionId], ctx: &ReduceCtx) -> Vec<Cmd> {
     let ids: Vec<SessionId> = (ids.iter())
@@ -2722,7 +2722,7 @@ fn row_sessions(r: &LensRow) -> Vec<SessionId> {
 /// A click on a row of the lens in focus (§12.4). It selects the row; the check box
 /// toggles its mark; `Shift` marks the rows from the selection to it; a double click
 /// opens it. It only moves the selection and the marks, and opens a row: nothing leaves
-/// Neil (I1, I7), archive stays `a` and `Ctrl+Enter`. Returns whether the lens took it.
+/// Neil (I1, I7), archive stays `a` and `Ctrl+S`. Returns whether the lens took it.
 pub(super) fn click(st: &mut UiState, row: &RowId, p: Pointer, ctx: &ReduceCtx) -> bool {
     let Some(lens) = lens_in_focus(st) else {
         return false;
@@ -3357,7 +3357,9 @@ impl LensAction {
         LensAction {
             action,
             keys: chords.iter().map(|c| chord_text(c)).collect(),
-            caps: chords.iter().map(|c| c.label()).collect(),
+            caps: (chords.iter())
+                .map(|c| super::keys::commit::shown(c).label())
+                .collect(),
             label,
         }
     }
@@ -4493,7 +4495,7 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                 .map(|id| recover::title(st, id, ctx))
                 .collect(),
             more: ids.len().saturating_sub(CONFIRM_ROWS),
-            caps: [("ctrl+j", "archive"), ("esc", "cancel")]
+            caps: [(super::keys::commit::CANON, "archive"), ("esc", "cancel")]
                 .map(|(k, label)| {
                     let c: KeyChord = k.parse().expect("a fixed chord");
                     LensAction::of("", &[&c], label.into())
@@ -4509,7 +4511,7 @@ fn layers(st: &UiState, lens: LensId, ctx: &ReduceCtx) -> (Option<LensLock>, Opt
                 text,
                 rows: vec![],
                 more: 0,
-                caps: [("ctrl+j", "confirm"), ("esc", "cancel")]
+                caps: [(super::keys::commit::CANON, "confirm"), ("esc", "cancel")]
                     .into_iter()
                     .chain(clone.then_some(("r", "set a path")))
                     .map(|(k, label)| {

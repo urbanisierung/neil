@@ -345,6 +345,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `rail.muted_active` | Let muted or snoozed sessions be in ACTIVE (else their group, unless they need you). | `false` |
 | `rail.group_by` | Split collapsed groups by `repo` or `status`; the sidebar switch is remembered. | `repo` |
 | `keys.go_modifier` | Linux: modifier of the go chords; `super` keeps `alt` where the desktop takes Super. | `alt` |
+| `keys.commit` | The commit key: accepts a confirm, sends a field (any terminal; Ctrl+J, Alt+Enter stay). | `ctrl+s` |
 | `open.browser` | Browser for links Neil opens: `system` or `chrome`. | `system` |
 | `open.chrome_profile` | Chrome profile folder (`Profile 2`); enter lists your profiles. | Chrome's last used |
 | `open.browser_cmd` | Your own browser command, with `{url}` where the link goes (wins over `browser`). | none |

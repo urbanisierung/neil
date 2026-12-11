@@ -4,8 +4,8 @@
 //!
 //! Keys (the reply field of a watched session, plan 3.3):
 //! - `Enter` (and `Shift+Enter`, `Ctrl+J`) inserts a new line. It never sends.
-//! - `Alt+Enter` sends; `Ctrl+Enter` too where the terminal reports it (kitty protocol). A
-//!   legacy terminal sends `Ctrl+Enter` as a plain `Enter`, so the hint names `Alt+Enter`.
+//! - The commit key sends (E1: `Ctrl+S`, `keys.commit`; every terminal sends it). `Alt+Enter`
+//!   and, with the kitty protocol, `Ctrl+Enter` stay as silent aliases.
 //! - `Esc` cancels; the other keys are `LineEdit`'s (arrows, home/end, word moves,
 //!   backspace/delete, `Ctrl+U`/`Ctrl+K`/`Ctrl+W`, `Ctrl+Z` undo, `Ctrl+Y` redo).
 //! - A paste inserts its text (newlines kept, control characters such as ESC dropped, at
@@ -29,8 +29,18 @@ use std::rc::Rc;
 /// The most characters the field holds (a message to a cloud session: the GUI's cap).
 pub const MAX_CHARS: usize = 16 * 1024;
 
-/// The keys of the field, for its hint line. `Alt+Enter` works in every terminal.
-pub const HINT: &str = "Alt+Enter send · Enter new line · Esc cancel";
+/// The keys of the field, for its hint line: the commit key works in every terminal.
+pub fn hint() -> String {
+    format!(
+        "{} send · Enter new line · Esc cancel",
+        neil_ui::stage::keys::commit::words()
+    )
+}
+
+/// Whether the key event is the commit key (E1).
+pub fn is_commit(ev: &KeyEvent) -> bool {
+    chord(ev).is_some_and(|c| neil_ui::stage::keys::commit::is(&c.normalized()))
+}
 
 /// What a key or a paste did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +49,7 @@ pub enum Edit {
     Edited,
     /// The caret or the selection moved.
     Moved,
-    /// `Alt+Enter` / `Ctrl+Enter`: the caller sends the text.
+    /// The commit key (or its aliases): the caller sends the text.
     Send,
     /// `Esc`.
     Cancel,
@@ -116,8 +126,11 @@ impl TextArea {
             m.contains(KeyModifiers::ALT),
         );
         let mut e = self.edit.borrow_mut();
+        let commit = is_commit(ev);
         match ev.code {
             // A repeat of the send key never sends twice.
+            _ if commit && ev.kind == KeyEventKind::Repeat => Edit::Ignored,
+            _ if commit => Edit::Send,
             KeyCode::Enter if (ctrl || alt) && ev.kind == KeyEventKind::Repeat => Edit::Ignored,
             KeyCode::Enter if ctrl || alt => Edit::Send,
             KeyCode::Enter => {

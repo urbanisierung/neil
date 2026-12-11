@@ -1,7 +1,7 @@
 //! Slack thread (4.7): the GUI's "Post to Slack thread" as a modal. `neil_ui::slack_thread`
 //! decides; this file turns keys and paste into its events, runs the post hooks off the loop
 //! (H3) and paints its view. Nothing is posted without Enter on the thread field (or
-//! `Ctrl+Enter`); when only the thread reply failed, `r` retries it.
+//! the commit key `Ctrl+S`); when only the thread reply failed, `r` retries it.
 
 #[path = "dlg_kit.rs"]
 pub(super) mod kit;

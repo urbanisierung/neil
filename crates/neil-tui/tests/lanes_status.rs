@@ -268,10 +268,7 @@ fn z_zooms_the_focused_lane() {
     assert!(t.render().contains("Projects"), "{}", t.render());
     t.press("z");
     let s = t.render();
-    assert!(
-        s.contains("Activities") && !s.contains("Projects"),
-        "{s}"
-    );
+    assert!(s.contains("Activities") && !s.contains("Projects"), "{s}");
     assert!(t.core.app.0.lanes.zoom);
     t.snapshot("lanes_status", "zoom_120x40");
     t.press("z");

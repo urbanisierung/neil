@@ -222,9 +222,13 @@ fn projects(app: &App) -> Vec<Node<Root>> {
                 n => format!(" and {n} sub-project{}", if n == 1 { "" } else { "s" }),
             };
             out.push(
-                text(format!("Delete {}{sub}?", name_of(*id)))
-                    .class("text-danger wrap shrink-0")
-                    .into(),
+                text(format!(
+                    "Delete project {}{sub}? {}",
+                    name_of(*id),
+                    hints::confirm_words("deletes")
+                ))
+                .class("text-warning bold wrap shrink-0")
+                .into(),
             );
             out.push(muted("Its activities stay, unassigned."));
             out.push(gap());
@@ -251,10 +255,11 @@ fn projects(app: &App) -> Vec<Node<Root>> {
         Mode::Archive(id) => {
             out.push(
                 text(format!(
-                    "Archive {} with its sub-projects and activities?",
-                    name_of(*id)
+                    "Archive project {} with its sub-projects and activities? {}",
+                    name_of(*id),
+                    hints::confirm_words("archives")
                 ))
-                .class("text-danger wrap shrink-0")
+                .class("text-warning bold wrap shrink-0")
                 .into(),
             );
             out.push(muted("Running sessions stop."));
@@ -602,6 +607,10 @@ pub fn footer(app: &App) -> Node<Root> {
 
 /// What draws over the lanes: the new-local-session flow or the add-activity picker.
 pub fn overlay(app: &App) -> Option<Node<Root>> {
+    // V3: help opened from a modal (F1) is drawn alone; the modal comes back when it closes.
+    if app.host.st.stage_vm.layer == Some(neil_ui::stage::answer::Layer::Help) {
+        return None;
+    }
     (super::menu::view(app))
         .or_else(|| super::subs::view(app))
         .or_else(|| super::profiles::view(app))

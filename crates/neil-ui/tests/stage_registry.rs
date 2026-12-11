@@ -217,7 +217,8 @@ fn hosted_kind(k: ObjectKind) -> bool {
 fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
     // E4: without the kitty protocol the final key is `Ctrl+J` in a confirm and
     // `Alt+Enter` in the reply field.
-    let final_chords = [k("ctrl+j"), k("alt+enter"), k("ctrl+enter")];
+    // E1 (tui8): `Ctrl+S` is the commit key of both.
+    let final_chords = [k("ctrl+s"), k("ctrl+j"), k("alt+enter"), k("ctrl+enter")];
     let finals: BTreeSet<&str> = FINAL_KEYS.iter().map(|(n, _)| *n).collect();
     let mut by_way: std::collections::BTreeMap<String, BTreeSet<&str>> = Default::default();
     for a in keys::actions() {
@@ -431,15 +432,16 @@ fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
 /// lens chord), so nothing but the two accept chords acts while it is open.
 #[test]
 fn confirm_scope_binds_exactly_ctrl_enter() {
-    let accept = [k("ctrl+j"), k("ctrl+enter")];
+    // E1 (tui8): `Ctrl+S` first, the key the hints name.
+    let accept = [k("ctrl+s"), k("ctrl+j"), k("ctrl+enter")];
     let confirms: Vec<Scope> = (Scope::all().into_iter())
         .filter(|s| s.is_confirm())
         .collect();
     assert!(!confirms.is_empty());
     for scope in &confirms {
         let all: Vec<Binding> = scope.layers().into_iter().flatten().collect();
-        assert_eq!(all.len(), 2, "{}: {all:?}", scope.name());
-        assert_eq!(scope.bindings().len(), 2, "{}", scope.name());
+        assert_eq!(all.len(), 3, "{}: {all:?}", scope.name());
+        assert_eq!(scope.bindings().len(), 3, "{}", scope.name());
         let got: Vec<KeyChord> = scope.bindings().iter().map(|b| b.chord.clone()).collect();
         assert_eq!(got, accept, "{}", scope.name());
         for b in scope.bindings() {

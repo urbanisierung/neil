@@ -26,7 +26,7 @@
 //! [`LineEdit::paste`]); backspace/delete; ctrl+backspace / ctrl+w / ctrl+delete delete by
 //! word; ctrl+u / ctrl+k delete to the start / end of the logical line; ctrl+z undo,
 //! ctrl+shift+z / ctrl+y redo; enter and ctrl+enter `Commit` (shift+enter inserts `\n` in
-//! multiline); esc `Cancel`; ctrl+e `External` in multiline. Up/down on the first/last
+//! multiline; Neil's commit key `Ctrl+S` is the caller's, E1); esc `Cancel`; ctrl+e `External` in multiline. Up/down on the first/last
 //! visual line (or single-line) return `Ignored` without moving so a caller can use them.
 //!
 //! Undo: snapshots of text, cursor and anchor, capped at 200. Consecutive non-whitespace

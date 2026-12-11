@@ -651,7 +651,7 @@ pub fn intro_vm(st: &UiState) -> Option<IntroVm> {
             ["/", "filter the rail", "find inside the pane; , finds anything"],
             ["Shift+U, Shift+N, Shift+W", "updates, notices, artifacts", ", and the name; updates are in the feed"],
             ["Enter on a run or a PR", "rerun, open", "Shift+R rerun… · o open"],
-            ["y in a confirm", "confirm", "Ctrl+Enter"],
+            ["y in a confirm", "confirm", "Ctrl+S"],
             ["Shift+A on a session", "auto-advance", "preference ui.advance; Shift+A is approve… on a PR"],
             ["Shift+O on a session", "open on claude.ai", "Alt+Enter; Shift+O is \"related beside\""],
         ],

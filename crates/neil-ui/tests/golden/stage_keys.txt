@@ -118,8 +118,8 @@ result_down | next result | Next | Harmless | - | repeat:Movement
 find_open | open | Accept | Harmless | - | 
 find_open_beside | open beside | Open | Harmless | - | 
 field_undo | undo in the field | Edit | Harmless | - | repeat:Editing
-field_newline | new line | Edit | Harmless | - | repeat:Editing
 field_send | send | Send | OutsideEffect | - | way:Field
+field_newline | new line | Edit | Harmless | - | repeat:Editing
 note_save | save | Accept | InsideNeil | - | 
 filter_accept | open the first match / next match | Accept | Harmless | - | 
 find_prev | newer match | Move | Harmless | - | repeat:Movement
@@ -2538,6 +2538,7 @@ ctrl+shift+v [CtrlShift] => paste | Paste | Harmless | - | once
 7 [Plain] => lens_diary | GoLens | Harmless | - | once
 8 [Plain] => settings | GoLens | Harmless | - | once
 ## scope confirm (focus Object, stray CloseAndConsume)
+ctrl+s [Ctrl] => confirm_accept | Accept | OutsideEffect | - | once
 ctrl+j [Ctrl] => confirm_accept | Accept | OutsideEffect | - | once
 ctrl+enter [Ctrl] => confirm_accept | Accept | OutsideEffect | - | once
 ## scope locked (focus Object, stray Nothing)
@@ -2671,6 +2672,7 @@ ctrl+shift+l [CtrlShift] => look | Look | Harmless | - | once
 alt+shift+n [AltShift] => not_now | NotNow | InsideNeil | - | once
 ctrl+shift+n [CtrlShift] => not_now | NotNow | InsideNeil | - | once
 ## scope field:reply (focus TextField, stray Text)
+ctrl+s [Ctrl] => field_send | Send | OutsideEffect | - | once
 enter [Plain] => field_newline | Edit | Harmless | - | repeat
 alt+enter [Alt] => field_send | Send | OutsideEffect | - | once
 ctrl+enter [Ctrl] => field_send | Send | OutsideEffect | - | once

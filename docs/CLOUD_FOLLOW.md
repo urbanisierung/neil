@@ -157,7 +157,7 @@ result goes back by copy (R3).
    (interactive commands and logins work). It replaces the centre pane of that cloud
    session, under a tab bar with its folder. One local terminal at a time.
    Local surface only: the web surface cannot open it or type into it.
-5. **Preview.** `Ctrl+Enter` (in the terminal, or from the tab bar) captures the output
+5. **Preview.** `Alt+U` (in the terminal, or from the tab bar) captures the output
    from the line where you first pressed Enter: plain text, secrets masked (`Redactor`),
    cut to 8 KB keeping the first and last lines. The preview shows the exact text that
    would leave the machine. `Enter` copies it and opens the session on claude.ai; `Esc`

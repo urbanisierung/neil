@@ -1610,8 +1610,8 @@ fn edge_26_not_sent_from_a_visit() {
     assert_eq!(caps, [("Alt+Shift+L".to_string(), "look".to_string())]);
 }
 
-/// Row 27: `Ctrl+Enter` in a terminal. The strip says `not sent  Ctrl+Enter is Neil's commit
-/// key · you are in a terminal` (warn) until the next key; `Alt+Shift+T` (and
+/// Row 27: `Ctrl+Enter` in a terminal. The strip says `not sent  Ctrl+S commits outside
+/// the terminal · you are in a terminal` (warn) until the next key; `Alt+Shift+T` (and
 /// `Ctrl+Shift+T` with the kitty protocol) leaves.
 #[test]
 fn edge_27_ctrl_enter_in_a_terminal() {
@@ -1622,7 +1622,7 @@ fn edge_27_ctrl_enter_in_a_terminal() {
     assert_eq!(s.tone, stage::strip::StripTone::Warn);
     assert_eq!(
         s.text,
-        "not sent  Ctrl+Enter is Neil's commit key · you are in a terminal"
+        "not sent  Ctrl+S commits outside the terminal · you are in a terminal"
     );
     let caps: Vec<_> = s.chips.iter().map(|c| c.cap.clone()).collect();
     assert_eq!(caps, ["Alt+Shift+T"]);

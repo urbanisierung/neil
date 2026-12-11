@@ -201,7 +201,7 @@ fn the_reply_field_snapshots() {
         t.press("enter");
         t.type_text("for one more release.");
         let s = t.render();
-        assert!(s.contains("Alt+Enter send"), "{c}x{r}:\n{s}");
+        assert!(s.contains("Ctrl+S send"), "{c}x{r}:\n{s}");
         assert!(s.contains("for one more release."), "{c}x{r}:\n{s}");
         assert!(t.core.cursor().is_some());
         t.snapshot("stage", &format!("watched-reply_{c}x{r}"));

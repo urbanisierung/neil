@@ -22,7 +22,7 @@
 │┃                                                                            ┃│
 │┃ Tab next field  Enter post  Alt+Enter new line  Esc cancel                 ┃│
 └┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛┘
- Tab next field · Enter post · Alt+Enter new line · Esc cancel      Ctrl+Q quit
+ Tab next field · Enter/Ctrl+S post · Alt+Enter new line · Esc canc Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 ehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhggghhe
@@ -47,7 +47,7 @@ eh............................................................................he
 eh............................................................................he
 eh.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.................he
 ehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhe
-.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.

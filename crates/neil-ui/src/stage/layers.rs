@@ -190,11 +190,19 @@ pub fn help_sections(st: &UiState, ctx: &ReduceCtx) -> Vec<HelpSection> {
 
 /// Help (`?`, `F1`): the Stage keymap on the classic overlay.
 pub fn help(st: &UiState, ctx: &ReduceCtx, height: f32) -> HelpView {
+    help_with(st, ctx, height, vec![])
+}
+
+/// [`help`] with `first` before the Stage's sections on the keys tab (V2: the lanes put the
+/// focused lane's keys there, then their global keys).
+pub fn help_with(st: &UiState, ctx: &ReduceCtx, height: f32, first: Vec<HelpSection>) -> HelpView {
     let do_tab = tab_of(st.help_page) == crate::help::HelpTab::Do;
     let (sections, page, base) = if do_tab {
         (super::howto::sections(), st.help_page - DO_PAGE, DO_PAGE)
     } else {
-        (help_sections(st, ctx), st.help_page, 0)
+        let mut s = first;
+        s.extend(help_sections(st, ctx));
+        (s, st.help_page, 0)
     };
     let mut v = crate::help::view_sections(sections, page, height);
     // The page number written back keeps the tab (`DO_PAGE`).

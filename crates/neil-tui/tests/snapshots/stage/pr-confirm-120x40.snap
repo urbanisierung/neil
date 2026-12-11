@@ -35,10 +35,10 @@
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││ Approve acme/api#301 “Demo change 301” at 0246f95? You opened 0 of 23 files.               │
-│                        ││ pinned to head 0246f95 · Ctrl+Enter confirms (Ctrl+J without kitty) · any other key cancels│
-│                        ││ Ctrl+J accept · Esc cancel                                                                 │
+│                        ││ pinned to head 0246f95 · Ctrl+S confirms · any other key cancels                           │
+│                        ││ Ctrl+S accept · Esc cancel                                                                 │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- Ctrl+J accept  Esc cancel                                                                                  Ctrl+Q quit
+ Ctrl+S accept  Esc cancel                                                                                  Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..ffffff..fffffffff..kkgggggg..llggggggg..ffff..ggggg..gggggggg..gggg..gggfffffffffffffff..gg....................
 ddddddddddddddddddddddddddehhhhhhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee

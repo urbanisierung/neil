@@ -728,6 +728,9 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             Mode::Normal => {}
         },
         Msg::Cancel => {
+            if let Mode::Delete(_) | Mode::Archive(_) = app.lanes.mode {
+                app.lanes.status = CANCELLED.into();
+            }
             app.lanes.mode = Mode::Normal;
         }
         Msg::Run(op) => {
@@ -1021,6 +1024,14 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     if !on(app) {
         return None;
     }
+    // V3: F1 in a modal of the lanes opens help on its keys tab (the modal's keys first).
+    let l = &app.lanes;
+    let modal = l.local.is_some() || l.subs.is_some() || l.profiles.is_some() || l.picker.is_some();
+    if modal && k.code == KeyCode::F(1) {
+        return Some(Some(Root::Layer(crate::views::layers::Msg::Chords(vec![
+            "?",
+        ]))));
+    }
     if app.lanes.local.is_some() {
         return Some(local::key(app, k));
     }
@@ -1063,11 +1074,13 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             _ => None,
         });
     }
+    // V4: `y` (or the commit key) answers a confirm; any other key cancels it.
     if let Mode::Delete(_) | Mode::Archive(_) = l.mode {
-        return Some(match k.code {
-            KeyCode::Char('y') | KeyCode::Enter => Some(root(Msg::Submit)),
-            _ => Some(root(Msg::Cancel)),
-        });
+        return Some(Some(root(if confirms(k) {
+            Msg::Submit
+        } else {
+            Msg::Cancel
+        })));
     }
     if l.mode == Mode::Normal
         && l.focus == Lane::Activities
@@ -1183,12 +1196,27 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     Some(m.map(root))
 }
 
+/// What a lanes confirm says when a key other than its answer closed it (V4).
+pub const CANCELLED: &str = "cancelled";
+
+/// V4: the keys that answer a lanes confirm: `y`, or the commit key (E1). A repeat of a
+/// held key never answers.
+pub fn confirms(k: &KeyEvent) -> bool {
+    if k.kind == ratatui::crossterm::event::KeyEventKind::Repeat {
+        return false;
+    }
+    (k.code == KeyCode::Char('y') && plain(k)) || crate::ui::textarea::is_commit(k)
+}
+
 /// Left/Right where the tree has nowhere to go: the next lane.
 fn edge(lane: Lane, k: &KeyEvent) -> Option<Msg> {
     match (k.code, lane) {
         (KeyCode::Right | KeyCode::Char('l'), Lane::Projects) => Some(Msg::Focus(Lane::Activities)),
         (KeyCode::Right | KeyCode::Char('l'), Lane::Activities) => Some(Msg::Focus(Lane::Details)),
-        (KeyCode::Left | KeyCode::Char('h'), Lane::Activities) => Some(Msg::Focus(Lane::Projects)),
+        // V8: Esc with nothing typed and nothing open moves one lane left.
+        (KeyCode::Left | KeyCode::Char('h') | KeyCode::Esc, Lane::Activities) => {
+            Some(Msg::Focus(Lane::Projects))
+        }
         _ => None,
     }
 }
