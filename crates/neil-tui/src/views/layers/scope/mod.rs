@@ -538,8 +538,8 @@ fn wrap_text(t: &str, w: usize) -> Vec<String> {
 }
 
 pub fn view(app: &App) -> Node<RootMsg> {
-    let w = usize::from(app.cols.saturating_sub(8).clamp(20, 76));
-    let h = usize::from(app.rows.saturating_sub(6).clamp(8, 30));
+    let w = usize::from(app.cols.saturating_sub(8).clamp(20, 64));
+    let h = usize::from(app.rows.saturating_sub(6).clamp(8, 24));
     let st = &app.lu.scope;
     let mut rows = lines(app, w, h);
     rows.truncate(h.saturating_sub(1));
