@@ -1,5 +1,5 @@
-//! The Line: row 0 (plan E5, task 1.1). The cell port of the GUI `Line` component
-//! (`neil_ui::gui::stage`): the same view-model (`neil_ui::stage::line::line_of`), the same
+//! The Line: row 0 (plan E5, task 1.1). The cell port of the former GUI's `Line`
+//! component: the same view-model (`neil_ui::stage::line::line_of`), the same
 //! [`Drop`] order, a measure in cells instead of pixels, and the same click map (`go_of`).
 //!
 //! `view` builds the layout once: one `line_of`, fitted to `app.cols`, turned into a flat list

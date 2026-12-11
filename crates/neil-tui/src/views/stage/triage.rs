@@ -2,7 +2,7 @@
 //! answer-safety rules of the pointer (plan 1.2; UX.md "Keys that answer", "Triage and Focus").
 //!
 //! Mapping only: every word comes from the stage view-model (`neil_ui::stage::pane::PaneVm`,
-//! built by `screens_with`), as `gui/stage_hosted.rs` maps it to the GUI. No stage rule is
+//! built by `screens_with`), as the removed GUI mapped it to pixels. No stage rule is
 //! written here: keys go to the reducer through the driver ([`super::drive`]), clicks are
 //! the reducer's chips (`drive::In::Chip`).
 //!

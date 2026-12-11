@@ -3,8 +3,7 @@
 //! reqwest is built with `rustls-no-provider` and gets this config through
 //! `ClientBuilder::tls_backend_preconfigured`. It is what reqwest 0.12 `rustls-tls` built: rustls
 //! on **ring**, the bundled Mozilla roots (`webpki-roots`, not the OS store), TLS 1.2 and 1.3,
-//! HTTP/1.1 ALPN. One crypto library in the binary: the GUI renderer's net provider uses ring too
-//! (`vendor/blitz-net/PATCH.md`).
+//! HTTP/1.1 ALPN. One crypto library in the binary.
 
 use std::sync::Arc;
 

@@ -53,8 +53,6 @@ const MODAL_CHORDS: &[&str] = &[
     "ctrl+g", // search: next match
     "ctrl+y", // search: copy the matched line
     "ctrl+v", // paste into the hub's box / a prompt
-    "ctrl+=", // zoom (physical keys, handled by the shell)
-    "ctrl+-", "ctrl+0",
 ];
 
 #[test]

@@ -162,9 +162,6 @@ home | home: projects | Open | Harmless | - |
 new_project | home: new project | Open | Harmless | - | 
 accounts | home: accounts | Open | Harmless | - | 
 prompts | home: prompts | Open | Harmless | - | 
-zoom_in | zoom in | Zoom | Harmless | - | repeat:Zoom
-zoom_out | zoom out | Zoom | Harmless | - | repeat:Zoom
-zoom_reset | zoom 100% | Zoom | Harmless | - | repeat:Zoom
 ## menu map
 GO: alt+g lens_queue · alt+s lens_sessions · alt+r lens_prs · alt+o lens_workflows · alt+f lens_feed · alt+l lens_ledger · alt+d lens_diary · alt+, settings
 PANES: alt+v split_right · alt+c close_pane · alt+b facts_column · tab next_pane
@@ -174,8 +171,6 @@ option_follows_qwerty: On macOS an Option chord follows the QWERTY position of t
 left_alt_only: On a layout with AltGr only the left Alt makes a chord.
 rebind: To move a chord, add a [[bind]] entry with key and action to your config.
 ctrl_k_in_fields: Ctrl+K is new session… in every text field. It does not delete to the end of the line there.
-ctrl_minus_is_zoom: Ctrl+- is zoom out, also in a terminal. It does not go to the shell as undo.
-zoom_in_on_qwertz: Ctrl+= has no reachable form on a German (QWERTZ) layout: use Ctrl+Shift+= or the menu.
 ## scope normal (focus Object, stray Lock)
 , [Plain] => menu | Menu | Harmless | - | once
 ctrl+k [Ctrl] => menu | Menu | Harmless | - | once

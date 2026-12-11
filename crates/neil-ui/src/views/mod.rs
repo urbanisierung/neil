@@ -6,7 +6,7 @@
 //!   registry), `State` (kept for the life of the process), `Data` (loaded by the app's
 //!   `hub/<name>.rs`), `reduce`, and the renderer-free `rows` / `detail` / `inspector` /
 //!   `footer` / `empty` / `badge` / `palette` functions.
-//! - `gui/views/<name>.rs`: the Dioxus body, drawn from [`screen`].
+//! - `neil-tui` draws each [`screen`] in cells.
 //!
 //! The shared navigation keys (`j/k`, `h/l`, `enter`, `o`, `/`, `v`, `r`, `[` `]`, `esc`)
 //! are global actions; Sessions keeps its meaning of them, every other view hands them to its

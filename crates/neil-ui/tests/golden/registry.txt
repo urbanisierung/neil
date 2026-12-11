@@ -1,4 +1,4 @@
-## default_bindings (142)
+## default_bindings (139)
   => Settings(Toggle)
 $ => Ledger(ToggleUsd)
 * => Settings(MakeDefault)
@@ -25,16 +25,13 @@ b => NarroTest
 c => Settings(AskClaude)
 c => ToggleCollapse
 ctrl+, => GoView(Settings)
-ctrl+- => ZoomOut
 ctrl+/ => SlashPicker
-ctrl+0 => ZoomReset
 ctrl+1 => GoView(Sessions)
 ctrl+2 => GoView(Prs)
 ctrl+3 => GoView(Feed)
 ctrl+4 => GoView(Ledger)
 ctrl+5 => GoView(Diary)
 ctrl+6 => GoView(Settings)
-ctrl+= => ZoomIn
 ctrl+e => Settings(OpenFile)
 ctrl+enter => LocalResult
 ctrl+f => SearchOpen
@@ -391,7 +388,6 @@ Shift+N | notification trace
 Shift+U | updates: workflow results and subscription events
 Shift+W | artifacts: claude.ai pages your sessions published or linked
 Ctrl+T | light / dark theme
-Ctrl+= | zoom in (Ctrl+- out, Ctrl+0 reset)
 ? | this help
 Esc | close / cancel
 Ctrl+Shift+D | performance overlay: frame time, memory, wakeups
@@ -536,7 +532,6 @@ z | snooze 1 h / wake (marked: all)
 # View
 / | filter sessions by text
 ? | this help
-Ctrl+= | zoom in (Ctrl+- out, Ctrl+0 reset)
 Ctrl+F | search history (older / newer match: Ctrl+G / Ctrl+Shift+G)
 Ctrl+P | command palette: any action or session
 Ctrl+Shift+A | archived drawer

@@ -41,11 +41,9 @@ fn hidden_from_the_palette_only_with_a_reason() {
 
 #[test]
 fn chorded_specs_are_in_help() {
-    // Chords named inside another entry's label ("zoom in (… out, … reset)").
+    // Chords named inside another entry's label.
     let in_label = [
         "OpenCapabilities",
-        "ZoomOut",
-        "ZoomReset",
         "InspScroll",
         "CopyMatch",
     ];

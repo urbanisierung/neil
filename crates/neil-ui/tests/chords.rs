@@ -174,9 +174,9 @@ fn azerty_digits() {
     );
 }
 
-/// §13.1: on QWERTZ `=` is Shift+0, so zoom in is `Ctrl+Shift+=` there.
+/// §13.1: on QWERTZ `=` is Shift+0, so `Ctrl+=` is `Ctrl+Shift+=` there.
 #[test]
-fn zoom_keys() {
+fn ctrl_equals_and_minus_keys() {
     let s = scope(Object, &[]);
     assert_eq!(
         ev(Character("="), "Equal", "ctrl", Linux, &s),
@@ -721,7 +721,7 @@ fn linux_x11_azerty_rows() {
         (Character("]"), "Minus", "", chord("]")),
     ]);
     replay("fr", &rows, ChordFocus::Object);
-    // `Ctrl+)` is the key that is `-` on US: it is not zoom.
+    // `Ctrl+)` is the key that is `-` on US: it is not `Ctrl+-`.
     let s = scope(ChordFocus::Object, &[]);
     assert_eq!(
         ev(Character(")"), "Minus", "ctrl", Linux, &s),
@@ -734,7 +734,7 @@ fn linux_x11_qwertz_rows() {
     let mut rows = common_rows();
     rows.extend(digit_rows(["1", "2", "3", "4", "5"], "0"));
     rows.extend([
-        // `-` is on the US `/` key; `=` is Shift+0, so zoom in is Ctrl+Shift+0, which is
+        // `-` is on the US `/` key; `=` is Shift+0, so `Ctrl+=` is Ctrl+Shift+0, which is
         // `ctrl+=` after shift is dropped for symbols (§13.1), or Ctrl+´ (a dead key: K2).
         (Character("-"), "Slash", "ctrl", chord("ctrl+-")),
         (Character("="), "Digit0", "ctrl shift", chord("ctrl+=")),

@@ -5,7 +5,7 @@
 //!
 //! - **Artifacts.** The claude.ai artifacts that Neil's sessions published or linked, newest
 //!   first, from the rows the drawer already keeps (`UiState::artifacts`, loaded off the UI
-//!   thread by `gui/artifacts.rs`): name, session, kind (`published` or `linked`), age.
+//!   thread): name, session, kind (`published` or `linked`), age.
 //!   `Enter` is the quick look of the drawer when the source is a local text file (read off
 //!   the UI thread: [`State::want_read`]), else the page in the browser; `Enter` in the quick
 //!   look opens the page, `Esc` closes the look, the row keys scroll it. `v` cycles the

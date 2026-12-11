@@ -1296,7 +1296,7 @@ pub fn session_details(s: &SessionView, live: bool) -> Vec<(String, String)> {
         v.push(("Repo".into(), r.clone()));
     }
     v.push(("Where".into(), s.location.to_string()));
-    // Short key, so the value is never cut (no text-overflow in Blitz).
+    // Short key, so the value is never cut (no text-overflow).
     if let Some(b) = &s.branch {
         v.push(("Branch".into(), b.clone()));
     }
@@ -1878,8 +1878,8 @@ pub fn confirm_view(st: &UiState) -> Option<ConfirmView> {
 }
 
 /// What fits at a logical window width. Decided here and rendered conditionally: hiding a
-/// pane with a CSS media query leaves it in the DOM, and blitz mis-tracks layout children
-/// of `display: none` subtrees that keep changing (selection change at a narrow width).
+/// pane with a CSS media query leaves it in the DOM, and the old HTML renderer mis-tracked layout
+/// children of `display: none` subtrees that kept changing (selection change at a narrow width).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fit {
     pub inspector: bool,

@@ -2,7 +2,7 @@
 //!
 //! Mapping only. The chips are the stage reducer's (`neil_ui::stage::pane::ActionRow` of
 //! the pane in focus, or the key row of a lens in focus, or the start chips of the stage
-//! with no item: what `gui/stage.rs` `ActionRow` draws), so a chip shows only when its key
+//! with no item: what the former GUI's `ActionRow` drew), so a chip shows only when its key
 //! acts now, `.` and `,` are never dropped, and no key is written here.
 //!
 //! In cells:

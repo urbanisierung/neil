@@ -251,7 +251,7 @@ fn scope_metadata() {
     assert_eq!(Scope::Terminal.focus(), ChordFocus::Terminal);
     assert!(Scope::Terminal.reserves(&k("ctrl+enter")));
     assert_eq!(Scope::Terminal.resolve(&k("ctrl+enter")), None);
-    // E4: zoom is the terminal's; `F10` is the menu there.
+    // E4: `Ctrl+-` is the terminal's; `F10` is the menu there.
     assert_eq!(Scope::Terminal.resolve(&k("ctrl+-")), None);
     assert_eq!(Scope::Terminal.resolve(&k("f10")), Some(&act::MENU));
     assert!(Scope::Object(ObjectKind::PullRequest).is_object());
@@ -333,9 +333,7 @@ fn help_notes_say_what_the_spec_asks() {
             "option_follows_qwerty",
             "left_alt_only",
             "rebind",
-            "ctrl_k_in_fields",
-            "ctrl_minus_is_zoom",
-            "zoom_in_on_qwertz"
+            "ctrl_k_in_fields"
         ]
     );
 }

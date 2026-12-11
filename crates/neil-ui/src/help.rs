@@ -1,7 +1,7 @@
 //! Help overlay (`?`): the keyboard reference in titled sections, paged to the window
 //! height and searchable. Generated from the live keymap; a pure view-model, the shell only
-//! maps it. Labels are cut here (blitz paints no ellipsis) and every line has one fixed
-//! height, so the page size is plain arithmetic (no scroll containers in blitz).
+//! maps it. Labels are cut here and every line has one fixed
+//! height, so the page size is plain arithmetic.
 use crate::{
     keymap::{Action, Keymap},
     view::{HelpSection, Hint},
