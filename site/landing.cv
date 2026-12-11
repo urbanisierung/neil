@@ -9,7 +9,7 @@ section "Overview" gap=6
     badge "2 working" variant=success
     badge "7 sessions" variant=outline
   h1 "Run a fleet of Claude Code sessions. Look up only when one needs you."
-  p size=lg muted "Neil runs in your terminal. It supervises Claude Code sessions in the cloud and on your machine side by side, in one fleet. Each session gets a state mark and a live terminal pane. Everything that waits for your answer lands in one keyboard-first queue. Pure Rust."
+  p size=lg muted "Neil runs in your terminal. It supervises Claude Code sessions in the cloud and on your machine side by side, in one fleet. Projects hold activities, each with a status glyph and a live terminal pane. Everything that waits for your answer lands in one keyboard-first queue. Pure Rust."
   tabs
     section "Linux / macOS"
       code-snippet "curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh" language=bash showCopyButton
@@ -20,8 +20,134 @@ section "Overview" gap=6
     button "Source on GitHub" variant=secondary href=https://github.com/urbanisierung/neil
     text as=span size=sm muted "then try neil demo: scripted sessions, no account needed"
 
+section "Lanes" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Lanes"
+    h2 "Projects, activities, details."
+  p size=lg muted "The main screen is three lanes side by side. Pick a project, see what belongs to it, read or drive the selected activity. Nothing is listed until you file it, so the screen shows only your work."
+  columns 2 gap=8
+    col gap=3
+      h3 "Three lanes, one set of keys"
+      p "Projects, then Activities, then Details. Tab moves between lanes, h and l fold, z zooms one, and the footer lists the keys that work right now. The same key means the same thing in every lane. Sub-projects nest as far as you need."
+    row gap=2 wrap align=center
+      kbd "Tab"
+      text as=span size=sm muted "next lane"
+  columns 2 gap=8
+    col gap=3
+      h3 "Status at a glance"
+      p "Every activity row has a status column. A row that needs you starts with ! and sorts first. Glyphs carry the meaning, so it survives colour-blindness and NO_COLOR. A merged PR is purple, and no two states share a glyph."
+    row gap=2 wrap align=center
+      kbd "g"
+      text as=span size=sm muted "next row that needs you, all projects"
+
+section "Activities" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Activities"
+    h2 "Eight kinds. Two keys to add any of them."
+  p size=lg muted "Press a, then a letter. Sessions run through the real orchestrator; the rest are watched read-only."
+  columns 2 gap=8
+    col gap=3
+      h3 "Sessions"
+      p "Local sessions (Claude Code or opencode), cloud sessions, and quick sessions from a profile. A session lists its branches and each branch its PRs."
+    row gap=2 wrap align=center
+      kbd "a"
+      kbd "l"
+      text as=span size=sm muted "local · a o opencode · a c cloud · a q quick"
+  columns 2 gap=8
+    col gap=3
+      h3 "Watches and terminals"
+      p "Watch a pull request, watch a command that runs every 60 seconds and keeps its log, or open a terminal with a shell of its own whose history survives a restart. Subscribe to a repository and get told when PRs are ready."
+    row gap=2 wrap align=center
+      kbd "a"
+      kbd "p"
+      text as=span size=sm muted "PR · a w command · a t terminal · a s subscription"
+  columns 2 gap=8
+    col gap=3
+      h3 "Discovered sessions"
+      p "Sessions Neil finds on this machine or on claude.ai stay out of your way until you pick them: a k lists them, Space marks, Enter files them in the project."
+    row gap=2 wrap align=center
+      kbd "a"
+      kbd "k"
+      text as=span size=sm muted "pick discovered sessions"
+
+section "Find" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Find"
+    h2 "One search across every project."
+  p size=lg muted "Press / and type a few characters. Words match in any order. Neil jumps to the activity, branch or PR, even in a folded sub-project or another project, and Esc puts everything back."
+  columns 2 gap=8
+    col gap=3
+      h3 "Find, then jump"
+      p "Search titles, repositories, branches and PR numbers (#41 or 41). Enter unfolds what hides the row and selects it. A toggle widens the search to archived rows. The index is built off the UI thread and a key scans it in microseconds."
+    row gap=2 wrap align=center
+      kbd "/"
+      text as=span size=sm muted "find · Esc restores"
+  columns 2 gap=8
+    col gap=3
+      h3 "Everything that needs you"
+      p "Project rows show a count of the rows under them that need you, and the Projects title shows the total. g visits them all and wraps."
+    row gap=2 wrap align=center
+      kbd "g"
+      text as=span size=sm muted "next needs-you row"
+
+section "PRs" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Finish PRs"
+    h2 "See what blocks a PR, and when it is ready."
+  p size=lg muted "Neil reads each PR with read-only gh calls. Your own gh login is used; Neil never reads a token."
+  columns 2 gap=8
+    col gap=3
+      h3 "A legend you can read"
+      p "State, CI, review and merge each have their own glyph column. Details says it in words: Blocked by a failing check, or Ready to merge. O opens the failing check, o opens the PR."
+    row gap=2 wrap align=center
+      kbd "o"
+      text as=span size=sm muted "open the PR · O the failing check"
+  columns 2 gap=8
+    col gap=3
+      h3 "Subscriptions"
+      p "Subscribe to a repository and a label. Each PR that becomes ready (approved, checks green, mergeable) is filed as an activity and sends one OS notification. The first check is a baseline and stays silent."
+    row gap=2 wrap align=center
+      kbd "S"
+      text as=span size=sm muted "subscriptions"
+
+section "Sessions" gap=10
+  col gap=2
+    text size=sm weight=semibold muted "Sessions"
+    h2 "Start fast, hand over files, allow one call."
+  p size=lg muted ""
+  columns 2 gap=8
+    col gap=3
+      h3 "Profiles and quick sessions"
+      p "A profile is a Markdown file with your instructions and settings. Q starts a session from one in two keys, in a scratch folder. Neil gives the text to Claude with --append-system-prompt and never writes a CLAUDE.md into a repository."
+    row gap=2 wrap align=center
+      kbd "Q"
+      text as=span size=sm muted "quick session from a profile"
+  columns 2 gap=8
+    col gap=3
+      h3 "Attach files and images"
+      p "With a local session selected, @ stages a file and Ctrl+V an image from the clipboard. It reaches the session as one paste. Neil writes only under its own data folder."
+    row gap=2 wrap align=center
+      kbd "@"
+      text as=span size=sm muted "attach a file · Ctrl+V an image"
+  columns 2 gap=8
+    col gap=3
+      h3 "opencode next to Claude"
+      p "With more than one agent installed, a new session asks which to use. An opencode row has its own glyph and says so in Details. Allow rules, grants and context percent stay Claude-only."
+    row gap=2 wrap align=center
+      kbd "a"
+      kbd "o"
+      text as=span size=sm muted "new opencode session"
+  columns 2 gap=8
+    col gap=3
+      h3 "Grants: allow one call, for a while"
+      p "On a session that waits for an MCP tool prompt, G allows exactly that call. At least one argument is pinned, the default is 60 minutes, the cap is 8 hours, and your own deny rules still win. It ends with the session, is never available from the web surface, and every use is an event."
+    row gap=2 wrap align=center
+      kbd "G"
+      text as=span size=sm muted "grant · d revoke"
+
+
 section "Lights" gap=4
-  h2 "Seven states, one meaning each"
+  h2 "Seven states, one meaning each (the classic Stage)"
   row gap=6 wrap
     row gap=2 align=center
       svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='4.5' fill='var(--red)'/></svg>"
@@ -200,7 +326,7 @@ section "Keyboard" gap=6
       kbd "."
       text as=span muted "keys of this object: pin, mute, snooze, note"
     row gap=2 align=center wrap
-      kbd "a"
+      kbd "x"
       kbd "Ctrl+Z"
       text as=span muted "archive, undo"
     row gap=2 align=center wrap

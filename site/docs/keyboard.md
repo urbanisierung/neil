@@ -4,6 +4,32 @@ Every action in Neil has a key. You do not need to memorize them: the action row
 
 The complete tables, generated from the key registry, are in [UX design](../../docs/UX.md#keys-with-no-object-in-focus) and [Keys per view](../../docs/UX.md#keys-per-view). Every key can be rebound with `[[bind]]` in `neil.toml` (see the [config reference](../../docs/CONFIG.md)). Every action has a key that works in a terminal without the kitty keyboard protocol; with the protocol on, more chords work.
 
+## The lanes
+
+The main screen has three lanes: Projects, Activities, Details. The same key means the same in each (outside terminal focus). See [Lanes](../../docs/LANES.md).
+
+| Key | Action |
+|---|---|
+| `Tab` / `Shift+Tab`, `h j k l`, arrows | Focus and move |
+| `Enter` | Open, show, or type in the terminal |
+| `o` / `O` | Open in the browser / open the failing check of a PR |
+| `/` | Find across all projects (in terminal focus: find in the scrollback) |
+| `g` | Next row that needs you, across projects |
+| `a` then `l` `o` `c` `t` `p` `w` `s` `k` `q` | Add an activity: local, opencode, cloud, terminal, PR watch, command watch, subscription, discovered, quick session |
+| `L` `Q` `S` | Local session, quick session, subscriptions |
+| `n` `N` `r` `d` `m` `x` `u` `c` | Project and activity edits |
+| `.` | Keys of this row |
+| `@` / `Ctrl+V` | Attach a file / a clipboard image to the selected local session |
+| `G` | Grant: allow the waiting session's MCP call for a while |
+| `z` | Zoom the focused lane |
+| `?` / `F1` | Help (`F1` also inside dialogs) |
+| `Esc` | Clear, else close, else leave the lane |
+| `Ctrl+S` | Commit: accept a confirm, send a field |
+| `Ctrl+g` then `Esc` / `@` / `v` | In the terminal: leave / attach a file / attach an image |
+| `Ctrl+K`, `Ctrl+Q` | Menu, quit |
+
+`Ctrl+S` is the commit key everywhere. The older chords still work. Change it with `keys.commit` in `neil.toml`.
+
 ## Move and triage
 
 | Key | Action |
@@ -24,7 +50,7 @@ The complete tables, generated from the key registry, are in [UX design](../../d
 | `y` / `n` | Yes / no, for a y/n prompt |
 | `1` to `9` | Pick option N of a numbered menu |
 | `Enter` | Send what is drawn as selected |
-| `i` | Reply with a line (`Ctrl+Enter` sends) |
+| `i` | Reply with a line (`Ctrl+S` sends) |
 
 Answer keys only go to a prompt that is pending on the live screen. If the terminal moved on, Neil sends nothing and says why. A stray letter locks the pane ("Keys are off") until `Esc`.
 

@@ -1,9 +1,85 @@
 {
   "groups": [
-    { "title": "Start", "items": ["getting-started", "install"] },
-    { "title": "Use", "items": ["terminal-ui", "keyboard", "profiles", "local", "backup", "slack-threads", "anu"] },
-    { "title": "Configure", "items": ["capabilities", "config", "security"] },
-    { "title": "Project", "items": ["faq", "spec", "ux", "plan"] }
+    {
+      "title": "Start",
+      "items": [
+        "getting-started",
+        "install",
+        "onboarding"
+      ]
+    },
+    {
+      "title": "Concepts",
+      "items": [
+        "lanes",
+        "projects",
+        "terminal-ui",
+        "profiles",
+        "local",
+        "organize"
+      ]
+    },
+    {
+      "title": "Use",
+      "items": [
+        "keyboard",
+        "find",
+        "attachments",
+        "subscriptions",
+        "workflows",
+        "shells",
+        "cloud-follow",
+        "notifications",
+        "ledger",
+        "diary",
+        "charts",
+        "tools"
+      ]
+    },
+    {
+      "title": "Integrations",
+      "items": [
+        "slack-threads",
+        "anu",
+        "narro",
+        "plugins",
+        "opencode",
+        "integrations",
+        "agents-config"
+      ]
+    },
+    {
+      "title": "Configure",
+      "items": [
+        "config",
+        "capabilities",
+        "backup",
+        "deeplinks",
+        "feedback"
+      ]
+    },
+    {
+      "title": "Trust",
+      "items": [
+        "security",
+        "grants",
+        "security-review",
+        "security-audit-2026-12"
+      ]
+    },
+    {
+      "title": "Project",
+      "items": [
+        "spec",
+        "ux",
+        "plan",
+        "faq",
+        "releasing",
+        "performance",
+        "benchmarks",
+        "verify-cloud"
+      ]
+    }
   ],
   "other": "More",
   "titles": {
@@ -18,6 +94,14 @@
     "ux": "UX design",
     "plan": "Implementation plan",
     "slack-threads": "Slack",
-    "anu": "anu.network"
+    "anu": "anu.network",
+    "lanes": "Lanes: projects and activities",
+    "find": "Find",
+    "grants": "Grants",
+    "cloud-follow": "Cloud follow",
+    "security-review": "Security review",
+    "security-audit-2026-12": "Security audit 2026-12",
+    "agents-config": "Agent config",
+    "verify-cloud": "Verify cloud"
   }
 }
