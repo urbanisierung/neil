@@ -1,5 +1,5 @@
 //! Hint widths: the Stage hint bar must never overflow its row. Widths are estimated the
-//! same way `view::ellipsize` does (the cut is made on whole hints, never mid-word). All sizes are logical px at 100 % zoom.
+//! same way `view::ellipsize` does (the cut is made on whole hints, never mid-word).
 use crate::view::{Hint, char_em};
 
 const KBD_PAD: f32 = 6.0 * 2.0 + 2.0;

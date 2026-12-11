@@ -1,7 +1,7 @@
 //! Manual shell terminals of a session (docs/design/session-terminals-eval.md, phase 1):
 //! up to [`MAX_PER_SESSION`] plain shells per session, [`MAX_TOTAL`] in all (decision D8),
 //! shown as tabs beside the agent's terminal. Pure: the GUI hosts the PTYs
-//! (`gui/terminal.rs`); this is the state the views draw and the commands it asks for.
+//! (the terminal host); this is the state the views draw and the commands it asks for.
 //!
 //! The cloud hand-off's local terminal (roadmap-next 4.2) is one of these shells: the one
 //! opened with a pre-filled command (decision D7, tied to the cloud session's id).

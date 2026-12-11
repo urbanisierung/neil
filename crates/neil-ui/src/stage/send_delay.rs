@@ -14,7 +14,7 @@
 //! ([`answer::delivered`]).
 //!
 //! One timer, off the UI thread: the reducer has none. [`super::next_clock`] names
-//! [`Pending::due_ms`], and the app's one stage clock (`gui/app.rs`, `arm_hold`: one
+//! [`Pending::due_ms`], and the app's one stage clock (the app's `arm_hold`: one
 //! sleeping task, the same one that ends a hold) sleeps until then and sends the tick.
 //! Nothing polls and nothing is written per frame. The time on the card is
 //! [`Pending::at`], written once at the `Enter`; there is no countdown.

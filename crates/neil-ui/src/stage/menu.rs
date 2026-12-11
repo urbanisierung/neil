@@ -1,5 +1,5 @@
 //! The menu (stage-spec §9.6, §12.5, §14.2; PLAN task 9.2): one panel with the find field.
-//! View-model and keys; the GUI mapping is `gui/menu.rs` (task 9.3).
+//! View-model and keys; the cell mapping is in `neil-tui` (task 9.3).
 //!
 //! The panel is [`Layer::Menu`]; its state is `StageVm::menu` ([`Menu`]), there exactly
 //! while the layer is open ([`sync`]). The keys are those of `Scope::FindField`; no chord

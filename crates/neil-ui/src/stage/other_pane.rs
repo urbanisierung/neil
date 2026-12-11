@@ -1,7 +1,7 @@
 //! The panes of a workflow run, a config change by Claude and a Neil item (stage-spec §6.1
 //! rows "Workflow run", "Config change" and "Neil item", §12.3, §14.1 column "PR · run ·
-//! config", §17 rows 8, 9 and 17; PLAN task 14.8). Feature-free and pure: the GUI
-//! (`gui/stage_other.rs`) only maps an [`OtherPaneVm`].
+//! config", §17 rows 8, 9 and 17; PLAN task 14.8). Feature-free and pure: the cell
+//! views only map an [`OtherPaneVm`].
 //!
 //! - **Run** — main: the step list and the output; right: the run's facts and the
 //!   sessions it started. Keys: `Shift+R` rerun… (a confirm, [`Confirm::RerunRun`];

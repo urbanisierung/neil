@@ -2173,7 +2173,7 @@ use neil_orchestrator::handoff::{self, Capture, LocalRequest, Route, RouteCaps};
 
 /// The hand-off as the window holds it. The request is read off the UI thread when a
 /// `cloud_waiting` row is opened (one transcript read per state); the shell itself lives in
-/// the GUI (`gui/terminal.rs`), this is what the views draw.
+/// the terminal host, this is what the views draw.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CloudLoop {
     /// The local request of the selected session, with the session it was read for.

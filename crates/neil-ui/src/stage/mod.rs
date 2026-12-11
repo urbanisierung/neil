@@ -1,5 +1,5 @@
 //! Stage layout (`global.layout = "stage"`, docs/design/redesign/round3.md): feature-free
-//! view-models. The GUI mapping lives in `gui/stage.rs`; no logic there.
+//! view-models. The cell mapping lives in `neil-tui`; no logic there.
 //!
 //! This file is the stage reducer (PLAN phase 5, stage-spec §2 and §10): the state
 //! [`StageVm`] (`UiState::stage_vm`), the input [`Input`] and the entry [`event`].

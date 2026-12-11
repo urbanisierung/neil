@@ -2,7 +2,7 @@
 //! acts of a lens or of the session in focus that need a field of their own. It is the
 //! title field of an own group (B49, [`super::own_groups`]) made general: the same keys
 //! (the note field of §12.5: text, `Enter` save, `Ctrl+Z` undo, `Esc` cancel), the same
-//! drawing (`gui/stage_layers.rs`), the layer [`Layer::Text`] with its state in
+//! drawing (the views), the layer [`Layer::Text`] with its state in
 //! `StageVm::text` ([`TextDraft`]), there exactly while the layer is open.
 //!
 //! What it is for ([`TextUse`]):

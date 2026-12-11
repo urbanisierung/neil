@@ -4,7 +4,7 @@
 //!
 //! Feature-free and pure: [`blocks`] makes the blocks of [`super::pane::PaneVm`] from the
 //! session's view, what the window loaded for it ([`PaneSrc`]) and the age clock. Every
-//! word is made here; the GUI (`gui/stage_watched.rs`) only maps them. Nothing on a watched
+//! word is made here; the views only map them. Nothing on a watched
 //! object says "terminal", "tail" or "live", and none of its keys is an answer key (§7.5).
 //!
 //! | Width | Blocks |

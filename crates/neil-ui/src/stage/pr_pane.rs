@@ -1,6 +1,6 @@
 //! The pull-request pane (stage-spec §6.1 rows "Pull request to approve or review" and
 //! "Pull request of mine, ready", §6.3, §12.3 "Pull request", §17 rows 16 and 17; PLAN task
-//! 14.3). Feature-free and pure: the GUI (`gui/stage_pr.rs`) only maps a [`PrPaneVm`].
+//! 14.3). Feature-free and pure: the views only map a [`PrPaneVm`].
 //!
 //! - **Approve (I9, §6.3, §10, §18).** `Shift+A` on a pull request item runs the gate of
 //!   the PRs view (`views::prs::selected`, the one the PR lens uses, [`super::hub_lens`]). A
@@ -704,7 +704,7 @@ fn due(st: &UiState, id: &str) -> bool {
 }
 
 /// B51: how long the selection of the PR lens stays on a row before its detail is read
-/// (`gui/app.rs` waits this long, then asks [`lens_still_wants`]): moving through the rows
+/// (the app waits this long, then asks [`lens_still_wants`]): moving through the rows
 /// reads only the row the person stops on.
 pub const LENS_SETTLE_MS: u64 = 250;
 

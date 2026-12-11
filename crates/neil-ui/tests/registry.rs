@@ -42,11 +42,7 @@ fn hidden_from_the_palette_only_with_a_reason() {
 #[test]
 fn chorded_specs_are_in_help() {
     // Chords named inside another entry's label.
-    let in_label = [
-        "OpenCapabilities",
-        "InspScroll",
-        "CopyMatch",
-    ];
+    let in_label = ["OpenCapabilities", "InspScroll", "CopyMatch"];
     for s in SPECS.iter().filter(|s| !s.default_chords.is_empty()) {
         let k = kind(&(s.action)());
         assert!(
