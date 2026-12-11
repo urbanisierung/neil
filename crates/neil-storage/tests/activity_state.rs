@@ -68,6 +68,11 @@ fn spec_is_json_and_capped() {
         .unwrap();
     assert!(db.activity_spec(id).unwrap().unwrap().contains("ci.yml"));
     assert!(db.activity_spec_put(id, "not json").is_err());
+    assert!(db.activity_spec_put(id, r#"{"env":{"A":"1"}}"#).is_err());
+    assert!(
+        db.activity_spec_put(id, r#"{"u":"https://x:y@acme.example"}"#)
+            .is_err()
+    );
     let big = format!(r#"{{"t":"{}"}}"#, "x".repeat(MAX_SPEC));
     assert!(db.activity_spec_put(id, &big).is_err());
 }

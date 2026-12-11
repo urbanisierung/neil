@@ -8,7 +8,7 @@ use neil_core::project::ActivityId;
 use rusqlite::{OptionalExtension, params};
 
 /// Longest stored spec, in bytes.
-pub const MAX_SPEC: usize = 4096;
+pub const MAX_SPEC: usize = neil_core::plan::MAX_ITEM_SPEC;
 
 fn state_row(r: &rusqlite::Row) -> rusqlite::Result<(ActivityId, ItemState)> {
     let facts: String = r.get(5)?;
@@ -85,13 +85,16 @@ impl Db {
         .optional()?)
     }
 
-    /// Stores the work spec of activity `a`; refuses one over [`MAX_SPEC`] bytes or not JSON.
+    /// Stores the work spec of activity `a`; refuses one that is not a JSON object, is over
+    /// [`MAX_SPEC`] bytes or holds a secret (`neil_core::plan::check_item_spec`).
     pub fn activity_spec_put(&self, a: ActivityId, spec: &str) -> Result<()> {
-        if spec.len() > MAX_SPEC || serde_json::from_str::<serde_json::Value>(spec).is_err() {
-            return Err(crate::StorageError::Invalid(format!(
+        let v: serde_json::Value = serde_json::from_str(spec).map_err(|_| {
+            crate::StorageError::Invalid(format!(
                 "an activity spec is JSON of at most {MAX_SPEC} bytes"
-            )));
-        }
+            ))
+        })?;
+        // The same check as the plan step: no secret, no environment, capped.
+        neil_core::plan::check_item_spec(&v).map_err(crate::StorageError::Invalid)?;
         self.conn().execute(
             "INSERT OR REPLACE INTO activity_spec (activity_id, spec) VALUES (?1, ?2)",
             params![a, spec],

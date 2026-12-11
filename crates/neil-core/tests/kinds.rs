@@ -105,4 +105,15 @@ fn item_state_is_capped_and_keeps_only_https() {
     }
     .clean();
     assert!(ok.url.is_some());
+    for bad in [
+        "https://user:pw@github.com/acme/widgets",
+        "https://github.com/acme/widgets?access_token=abc",
+    ] {
+        let s = ItemState {
+            url: Some(bad.into()),
+            ..Default::default()
+        }
+        .clean();
+        assert_eq!(s.url, None, "{bad}");
+    }
 }

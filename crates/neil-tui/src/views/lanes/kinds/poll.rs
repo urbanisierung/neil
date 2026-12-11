@@ -108,6 +108,9 @@ pub fn due(app: &App) -> Vec<(ActivityRow, PollReq)> {
         .collect();
     // Selected first, then the oldest read; stable, so ties keep the snapshot's order.
     neil_core::sort::by_key(&mut v, |(s, t, _, _)| (*s, *t));
+    // Two rows of one source (the same PR watched twice) are one read.
+    let mut seen = std::collections::BTreeSet::new();
+    v.retain(|(_, _, x, _)| seen.insert((x.kind, x.key.clone())));
     v.truncate(BATCH);
     v.into_iter().map(|(_, _, x, r)| (x.clone(), r)).collect()
 }
@@ -115,7 +118,15 @@ pub fn due(app: &App) -> Vec<(ActivityRow, PollReq)> {
 /// Reads the rows that are due, one batch at a time, off the loop. Called when the
 /// snapshot loads and when a row is selected.
 pub fn refresh(app: &mut App) {
-    if !app.lanes.on || app.lanes.poll.busy {
+    if !app.lanes.on {
+        return;
+    }
+    if !leader(app) {
+        // The leader reads; this instance shows what it stored.
+        super::watch_pr::adopt(app);
+        return;
+    }
+    if app.lanes.poll.busy {
         return;
     }
     let want = due(app);
@@ -142,7 +153,10 @@ pub fn run_batch(
     send: &dyn Fn(crate::Msg),
 ) {
     for (x, r) in want {
-        let v = (r.read)(s, &x);
+        // A reader that panics is a failed read; the batch still ends (`PollDone`), so the
+        // queue never stays busy.
+        let v = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (r.read)(s, &x)))
+            .unwrap_or(Polled::Item(None));
         let stored = match &v {
             Polled::Item(Some(st)) => Some(st.clone()),
             Polled::Pr(Some(p)) => Some(super::watch_pr::as_item(p, now)),
@@ -158,13 +172,35 @@ pub fn run_batch(
 
 /// A read came back.
 pub fn got(app: &mut App, a: ActivityId, key: String, v: Polled, fx: &mut Fx) {
-    app.lanes.poll.at.insert(a, app.home.snap.now);
+    let now = app.home.snap.now;
+    // Every row of the same source got this read (`due` reads one of them).
+    let kind = app
+        .home
+        .snap
+        .acts
+        .iter()
+        .find(|x| x.id == a)
+        .map(|x| x.kind);
+    let same: Vec<ActivityId> = (app.home.snap.acts.iter())
+        .filter(|x| x.id == a || (Some(x.kind) == kind && x.key == key))
+        .map(|x| x.id)
+        .collect();
+    for id in &same {
+        app.lanes.poll.at.insert(*id, now);
+    }
+    if same.is_empty() {
+        app.lanes.poll.at.insert(a, now);
+    }
     match v {
         Polled::Pr(st) => super::super::status::got(app, key, st, fx),
         // A failed read keeps the last good state (stale beats blank).
         Polled::Item(None) => {}
         Polled::Item(Some(st)) => {
-            app.lanes.poll.items.insert(a, st.clean());
+            let st = st.clean();
+            for id in same {
+                app.lanes.poll.items.insert(id, st.clone());
+            }
+            app.lanes.poll.items.entry(a).or_insert(st);
         }
     }
 }

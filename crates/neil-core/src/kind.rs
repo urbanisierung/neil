@@ -267,8 +267,12 @@ impl ItemState {
             *k = cap(k, 40);
             *v = cap(v, MAX_ITEM_TEXT);
         }
+        // https only, no user or password, nothing that names a secret.
         self.url = self.url.filter(|u| {
-            u.starts_with("https://") && u.len() <= 2048 && !u.chars().any(char::is_whitespace)
+            u.starts_with("https://")
+                && u.len() <= 2048
+                && !u.chars().any(char::is_whitespace)
+                && !crate::plan::looks_secret(u)
         });
         self
     }

@@ -38,21 +38,22 @@ pub const MAX_ITEM_KEY: usize = 200;
 /// Longest `add_item` spec, serialized, in bytes (the `activity_spec` cap).
 pub const MAX_ITEM_SPEC: usize = 4096;
 
-/// Spec keys `add_item` refuses at any depth: a spec holds no secret and no environment.
-const SECRET_KEYS: &[&str] = &[
-    "env",
-    "environment",
+/// Words a spec key may not contain (compared without case, `_` and `-`): a spec holds no
+/// secret and no environment.
+const SECRET_WORDS: &[&str] = &[
     "token",
     "secret",
     "password",
     "passwd",
-    "api_key",
     "apikey",
     "authorization",
     "cookie",
     "credential",
-    "credentials",
+    "privatekey",
+    "bearer",
 ];
+/// Spec keys refused as a whole word (same comparison).
+const SECRET_KEYS: &[&str] = &["env", "environment", "headers", "auth", "pat"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -371,8 +372,10 @@ pub fn validate(plan: &Plan, ctx: &PlanContext) -> Result<(), PlanError> {
                 }
                 text(&f("key"), key, MAX_ITEM_KEY, true)?;
                 text(&f("title"), title, MAX_TITLE, true)?;
-                if key.contains('\n') || title.contains('\n') {
-                    return Err(invalid(format!("{}: one line only", f("title"))));
+                for (name, v) in [("key", key), ("title", title)] {
+                    if v.contains('\n') {
+                        return Err(invalid(format!("{}: one line only", f(name))));
+                    }
                 }
                 if let Some(r) = repo {
                     slug(&f("repo"), r)?;
@@ -386,35 +389,82 @@ pub fn validate(plan: &Plan, ctx: &PlanContext) -> Result<(), PlanError> {
     Ok(())
 }
 
-/// A spec is a JSON object of at most [`MAX_ITEM_SPEC`] bytes with no secret-like key.
-fn item_spec(field: &str, v: &serde_json::Value) -> Result<(), PlanError> {
+/// Whether a string looks like a secret: a known token prefix, a URL with a user or
+/// password, or an argument or query that names one (`--token=…`, `?api_key=…`).
+pub fn looks_secret(v: &str) -> bool {
+    let l = v.to_ascii_lowercase();
+    const PREFIX: &[&str] = &[
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "sk-",
+        "xox",
+        "glpat-",
+        "bearer ",
+    ];
+    if PREFIX.iter().any(|p| l.trim_start().starts_with(p)) {
+        return true;
+    }
+    if let Some((_, rest)) = l.split_once("://")
+        && rest
+            .split(['/', '?', '#'])
+            .next()
+            .is_some_and(|h| h.contains('@'))
+    {
+        return true;
+    }
+    let squash: String = l.chars().filter(|c| *c != '_' && *c != '-').collect();
+    SECRET_WORDS
+        .iter()
+        .any(|w| squash.contains(&format!("{w}=")) || squash.contains(&format!("{w}:")))
+}
+
+/// An item spec as `add_item` and `activity_spec` take it: a JSON object of at most
+/// [`MAX_ITEM_SPEC`] bytes, no key that names a secret or the environment, no value that
+/// looks like a secret ([`looks_secret`]). `Err` says which.
+pub fn check_item_spec(v: &serde_json::Value) -> Result<(), String> {
     if !v.is_object() {
-        return Err(invalid(format!("{field}: a JSON object")));
+        return Err("a spec is a JSON object".into());
     }
     if v.to_string().len() > MAX_ITEM_SPEC {
-        return Err(invalid(format!("{field}: at most {MAX_ITEM_SPEC} bytes")));
+        return Err(format!("a spec is at most {MAX_ITEM_SPEC} bytes"));
+    }
+    fn bad_key(k: &str) -> bool {
+        let n: String = (k.chars())
+            .filter(|c| *c != '_' && *c != '-')
+            .collect::<String>()
+            .to_ascii_lowercase();
+        SECRET_KEYS.contains(&n.as_str()) || SECRET_WORDS.iter().any(|w| n.contains(w))
     }
     fn walk(v: &serde_json::Value) -> Option<String> {
         match v {
             serde_json::Value::Object(m) => m.iter().find_map(|(k, x)| {
-                let l = k.to_ascii_lowercase();
-                (SECRET_KEYS
-                    .iter()
-                    .any(|s| l == *s || l.ends_with(&format!("_{s}"))))
-                .then(|| k.clone())
-                .or_else(|| walk(x))
+                if bad_key(k) {
+                    Some(format!("the key {:?}", bounded(k, 40)))
+                } else {
+                    walk(x)
+                }
             }),
             serde_json::Value::Array(a) => a.iter().find_map(walk),
+            serde_json::Value::String(s) if looks_secret(s) => {
+                Some("a value that looks like a secret".into())
+            }
             _ => None,
         }
     }
     match walk(v) {
-        Some(k) => Err(invalid(format!(
-            "{field}: holds {:?}; a spec has no secret and no environment",
-            bounded(&k, 40)
-        ))),
+        Some(w) => Err(format!(
+            "it holds {w}; a spec has no secret and no environment"
+        )),
         None => Ok(()),
     }
+}
+
+fn item_spec(field: &str, v: &serde_json::Value) -> Result<(), PlanError> {
+    check_item_spec(v).map_err(|e| invalid(format!("{field}: {e}")))
 }
 
 fn one_line(s: &str, n: usize) -> String {
@@ -701,6 +751,11 @@ mod tests {
             serde_json::json!({"env": {"A": "1"}}),
             serde_json::json!({"nested": [{"GH_TOKEN": "x"}]}),
             serde_json::json!({"api_key": "x"}),
+            serde_json::json!({"accessToken": "x"}),
+            serde_json::json!({"private-key": "x"}),
+            serde_json::json!({"url": "https://u:ghp_x@github.com/acme/widgets"}),
+            serde_json::json!({"argv": ["gh", "--token=abc"]}),
+            serde_json::json!({"x": "ghp_abcdef"}),
             serde_json::json!(["not", "an", "object"]),
             serde_json::json!({"t": "x".repeat(MAX_ITEM_SPEC)}),
         ];

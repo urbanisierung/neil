@@ -519,6 +519,10 @@ impl crate::plan::PlanExecutor for DbExecutor<'_> {
                 let kind = ActivityKind::parse(item)
                     .filter(|k| neil_core::kind::add_item_allowed(k.spec()))
                     .ok_or_else(|| anyhow!("{item:?} is not added by add_item"))?;
+                // Checked before the row exists, so a refused spec leaves no row behind.
+                if let Some(v) = spec {
+                    neil_core::plan::check_item_spec(v).map_err(|e| anyhow!("{e}"))?;
+                }
                 let repo = repo.as_deref().map(str::to_ascii_lowercase);
                 let id = self.file(base(kind, key.clone(), title.clone(), repo))?;
                 if let Some(v) = spec {

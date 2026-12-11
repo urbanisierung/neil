@@ -34,16 +34,15 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 /// A line that matches on a kind: an arm `ActivityKind::X =>` (or `K::X =>` where `K` is the
 /// kind), an or-pattern `| ActivityKind::X`, or `matches!(…, ActivityKind::X …)`.
-fn matches_on_kind(line: &str, alias: bool) -> bool {
+fn matches_on_kind(line: &str, alias: Option<&str>) -> bool {
     let l = line.trim();
     if l.starts_with("//") {
         return false;
     }
-    let names: &[&str] = if alias {
-        &["ActivityKind::", "K::"]
-    } else {
-        &["ActivityKind::"]
-    };
+    let mut names = vec!["ActivityKind::".to_string()];
+    if let Some(a) = alias {
+        names.push(format!("{a}::"));
+    }
     names.iter().any(|n| {
         let arm = l.find("=>").is_some_and(|i| l[..i].contains(n));
         let or = l.starts_with(&format!("| {n}"));
@@ -72,14 +71,24 @@ fn no_match_on_the_kind_outside_the_table_and_view_of() {
             continue;
         }
         let src = std::fs::read_to_string(f).unwrap();
-        let alias = src.contains("ActivityKind as K");
+        // `use …::ActivityKind::*` hides the name: refused outright.
+        if src.contains("ActivityKind::*") {
+            bad.push(format!("{p}: glob import of ActivityKind"));
+        }
+        let alias = src.split("ActivityKind as ").nth(1).and_then(|r| {
+            let a: String = r
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            (!a.is_empty()).then_some(a)
+        });
         // A multi-line `matches!(` whose kinds sit on the next lines.
         let mut in_matches = false;
         for (i, line) in src.lines().enumerate() {
             if line.contains("matches!(") && !line.contains(')') {
                 in_matches = true;
             }
-            let hit = matches_on_kind(line, alias)
+            let hit = matches_on_kind(line, alias.as_deref())
                 || (in_matches && line.trim_start().starts_with("ActivityKind::"));
             if hit {
                 bad.push(format!("{p}:{}: {}", i + 1, line.trim()));
@@ -98,18 +107,15 @@ fn no_match_on_the_kind_outside_the_table_and_view_of() {
 
 #[test]
 fn the_grep_sees_what_it_should() {
-    assert!(matches_on_kind("        ActivityKind::Local => {}", false));
-    assert!(matches_on_kind("            | ActivityKind::Cloud", false));
-    assert!(matches_on_kind("matches!(x.kind, ActivityKind::Pr)", false));
-    assert!(matches_on_kind("K::WatchPr => {", true));
+    assert!(matches_on_kind("        ActivityKind::Local => {}", None));
+    assert!(matches_on_kind("            | ActivityKind::Cloud", None));
+    assert!(matches_on_kind("matches!(x.kind, ActivityKind::Pr)", None));
+    assert!(matches_on_kind("Kd::WatchPr => {", Some("Kd")));
     assert!(!matches_on_kind(
         "Group::Cloud => ActivityKind::Cloud,",
-        false
+        None
     ));
-    assert!(!matches_on_kind(
-        "if x.kind == ActivityKind::Local {",
-        false
-    ));
+    assert!(!matches_on_kind("if x.kind == ActivityKind::Local {", None));
 }
 
 // --- the generic poll -------------------------------------------------------------------
@@ -217,23 +223,22 @@ fn a_non_leader_reads_nothing_and_shows_the_stored_state() {
     }));
     assert!(!poll::leader(&app));
     assert!(poll::due(&app).is_empty());
-    // The leader stored a state: the badge shows it.
+    // The leader stored a state: the badge shows it, as the leader draws it.
     let x = app.home.snap.acts[0].clone();
-    let st = ItemState {
-        state: State::Failed,
-        needs: true,
-        text: "Blocked by: CI failing".into(),
-        read_at: NOW,
-        ..Default::default()
+    let failing = PrStatus {
+        ci: Ci::Fail,
+        ..green()
     };
-    db.activity_state_put(x.id, &st).unwrap();
+    db.activity_state_put(x.id, &kinds::watch_pr::as_item(&failing, NOW))
+        .unwrap();
     app.home.snap = Arc::new(Snapshot {
         now: NOW,
         ..db.snapshot().unwrap()
     });
+    poll::refresh(&mut app);
     let b = views::lanes::status::badge(&app, &x);
     assert!(b.needs);
-    assert_eq!(b.glyphs(), "!✗");
+    assert_eq!(b, views::status::pr(&failing, false));
     // Alone (no registry), this instance leads.
     app.lanes.instances.snap = None;
     assert!(poll::leader(&app));
@@ -368,4 +373,81 @@ fn reads_are_stored_for_other_instances() {
     assert_eq!(st.len(), 2);
     assert_eq!(st[0].1.state, State::Open);
     assert_eq!(st[0].1.text, "Ready to merge");
+}
+
+#[test]
+fn a_non_leader_shows_the_leaders_pr_badge_and_lens() {
+    let (mut app, db) = app_with(1);
+    let x = app.home.snap.acts[0].clone();
+    // The leader's batch stored the full status.
+    db.activity_state_put(x.id, &kinds::watch_pr::as_item(&green(), NOW))
+        .unwrap();
+    app.home.snap = Arc::new(Snapshot {
+        now: NOW,
+        ..db.snapshot().unwrap()
+    });
+    let peer = |nonce: &str, started| Peer {
+        nonce: nonce.into(),
+        name: format!("demo-{nonce}"),
+        profile: "work".into(),
+        pid: 4242,
+        started_ms: started,
+        beat_ms: NOW * 1000,
+        sessions: vec![],
+    };
+    app.lanes.instances.snap = Some(Arc::new(Instances {
+        me: "b".into(),
+        peers: vec![peer("a", 1), peer("b", 2)],
+        at_ms: NOW * 1000,
+        ok: true,
+    }));
+    poll::refresh(&mut app);
+    // The PR cache the lens shares holds it; the badge is the PR badge.
+    assert_eq!(
+        app.lanes
+            .status_cache
+            .pr
+            .get(&x.key)
+            .and_then(|(s, _)| s.clone()),
+        Some(green())
+    );
+    let b = views::lanes::status::badge(&app, &x);
+    assert_eq!(b, views::status::pr(&green(), false));
+}
+
+#[test]
+fn a_panicking_reader_still_ends_the_batch() {
+    fn boom(_: &dyn Store, _: &neil_storage::ActivityRow) -> Polled {
+        panic!("reader failed")
+    }
+    let (app, _) = app_with(1);
+    let x = app.home.snap.acts[0].clone();
+    let want = vec![(x, poll::PollReq::new(boom))];
+    let n = std::sync::atomic::AtomicUsize::new(0);
+    let store = Slow {
+        db: Db::open_in_memory().unwrap(),
+        delay: Duration::ZERO,
+        reads: Default::default(),
+    };
+    poll::run_batch(&store, want, NOW, &|m| {
+        n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(format!("{m:?}").contains("Poll"), "{m:?}");
+    });
+    assert_eq!(n.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[test]
+fn one_source_watched_twice_is_one_read() {
+    let (mut app, _) = app_with(3);
+    // Two rows of the same PR (another project, the same key).
+    let mut acts = app.home.snap.acts.clone();
+    let mut dup = acts[0].clone();
+    dup.id = 999;
+    acts.push(dup.clone());
+    app.home.snap = Arc::new(Snapshot {
+        acts,
+        ..(*app.home.snap).clone()
+    });
+    let d = poll::due(&app);
+    assert_eq!(d.iter().filter(|(x, _)| x.key == dup.key).count(), 1);
 }

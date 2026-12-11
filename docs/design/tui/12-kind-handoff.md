@@ -56,6 +56,14 @@ Plan: [`12-activities-r3-plan.md`](12-activities-r3-plan.md) §2.1. Design:
 - `Origin` keeps three values; `item` (a fourth flag) says which kinds `add_item` may add.
   Today none: watched PRs and command watches keep their own steps. `add_item` shows in the
   planner prompt only once an item kind exists.
+- A PR read stores its full status as one fact (`watch_pr::encode`); a non-leader fills the
+  shared PR cache from it (`watch_pr::adopt`), so the PRs lens and badges match the leader.
+- Specs and item URLs: `neil_core::plan::check_item_spec` (keys naming a secret or the
+  environment, values that look like a token or carry `user:pass@`) runs in `validate`, in
+  the executor before the row exists, and in `Db::activity_spec_put`; `ItemState::clean`
+  drops such URLs.
+- The poll reads one row per source (a PR watched twice is one read) and catches a panicking
+  reader, so `PollDone` always clears `busy`.
 - Picker rows come from the kinds' `adds()` in table order; `Start` is `Kind(kind, letter)`
   plus the picker's own `s k q`. Opencode `o` is the local session kind's second row.
 - The PR status read is the poll's first user. Its PR cache (`status::Cache`) stays, as the
@@ -67,6 +75,17 @@ Plan: [`12-activities-r3-plan.md`](12-activities-r3-plan.md) §2.1. Design:
   `if` there (not a `match`).
 - `tokens` sums `usage_day` input and output of `owner_kind = 'session'` rows by Neil session
   id.
+
+## Second review
+
+An independent review read the migration, the poll and the allow-list. Fixed: PR lens on a
+non-leader, weak secret filter, spec check only in `validate`, a stuck `busy` on a reader
+panic, a duplicate read per source, the error text of a multi-line key, and the H18 grep
+(any alias, glob imports). Left as is: equality chains on the kind (`==`) for session-only
+logic in `grants.rs`, `review.rs`, `mod.rs`, `find.rs` (not per-kind behaviour); the stored
+state shows on the leader until its first read after a restart; an unknown stored kind
+still reads as `local` in `projects.rs` (filtered from lists by `known_kinds_sql`, but a lane
+that adds a kind should keep its rows out of a build that does not know it).
 
 ## Cut or deferred
 
