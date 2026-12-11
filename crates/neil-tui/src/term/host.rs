@@ -51,6 +51,12 @@ fn frame_of(vt: &dyn VtEngine, back: usize, ended: bool) -> Frame {
     }
 }
 
+/// Where a terminal activity's shell keeps its scrollback and folder.
+struct Keep {
+    dir: std::path::PathBuf,
+    osc7: Mutex<super::persist::Osc7>,
+}
+
 /// A session's agent terminal, hosted by the orchestrator.
 pub struct Session {
     orch: Arc<neil_orchestrator::Orchestrator>,
@@ -123,6 +129,8 @@ pub struct Engine {
     vt: Mutex<Box<dyn VtEngine>>,
     ended: AtomicBool,
     pty: Option<(neil_backend::PtyHost, SessionId)>,
+    /// A terminal activity's folder ([`super::persist`]): its scrollback and folder are kept.
+    keep: Option<Keep>,
     /// Test engines: what was written and asked for.
     pub written: Mutex<Vec<u8>>,
     pub resizes: Mutex<Vec<(u16, u16)>>,
@@ -135,6 +143,7 @@ impl Engine {
             vt: Mutex::new(neil_vt::new_engine(Size { rows, cols })),
             ended: AtomicBool::new(false),
             pty: None,
+            keep: None,
             written: Mutex::default(),
             resizes: Mutex::default(),
         })
@@ -156,8 +165,40 @@ impl Engine {
         cols: u16,
         paste: Option<Vec<u8>>,
     ) -> Result<Arc<Self>, String> {
+        Self::shell_in(rt, for_id, dir, (rows, cols), paste, None)
+    }
+
+    /// A terminal activity's shell: its history file, scrollback and last folder live in
+    /// `keep` (`<data_dir>/terminals/<id>`, [`super::persist`]). The saved scrollback is
+    /// shown above the new shell, which starts in the last folder (else `home`). Blocking
+    /// (fs, the fork): call it off the loop.
+    pub fn activity_shell(
+        rt: &tokio::runtime::Handle,
+        for_id: &SessionId,
+        keep: std::path::PathBuf,
+        id: i64,
+        home: &std::path::Path,
+        size: (u16, u16),
+    ) -> Result<Arc<Self>, String> {
+        let saved = super::persist::load(&keep);
+        let dir = saved.cwd.clone().unwrap_or_else(|| home.to_path_buf());
+        // No folder (read-only data dir): a plain shell.
+        let opts = super::persist::ensure(&keep)
+            .ok()
+            .map(|()| (keep, id, saved));
+        Self::shell_in(rt, for_id, &dir, size, None, opts)
+    }
+
+    fn shell_in(
+        rt: &tokio::runtime::Handle,
+        for_id: &SessionId,
+        dir: &std::path::Path,
+        (rows, cols): (u16, u16),
+        paste: Option<Vec<u8>>,
+        keep: Option<(std::path::PathBuf, i64, super::persist::Saved)>,
+    ) -> Result<Arc<Self>, String> {
         let sh = std::env::var("SHELL").ok();
-        let ms = neil_backend::manual_shell(
+        let mut ms = neil_backend::manual_shell(
             sh.as_deref(),
             std::env::vars(),
             None,
@@ -166,6 +207,11 @@ impl Engine {
             false,
         )
         .map_err(|e| format!("the shell did not start: {e}"))?;
+        if let Some((k, id, _)) = &keep {
+            let names = super::persist::ENV_NAMES;
+            ms.line.env.retain(|(n, _)| !names.contains(&n.as_str()));
+            (ms.line.env).extend(super::persist::shell_env(&ms.line.program, k, *id));
+        }
         let host = neil_backend::PtyHost::new();
         let pty = SessionId::new();
         let spawned = host
@@ -176,13 +222,20 @@ impl Engine {
                 paste,
             )
             .map_err(|e| format!("the shell did not start: {e}"))?;
-        Ok(Self::run(
+        let keep = keep.map(|(k, _, saved)| {
+            let pre = saved
+                .scrollback
+                .map(|(t, when)| super::persist::banner(&t, when));
+            (k, dir.to_path_buf(), pre)
+        });
+        Ok(Self::run_kept(
             rt,
             host,
             pty,
             spawned,
             (rows, cols),
             Box::new(|| {}),
+            keep,
         ))
     }
 
@@ -212,13 +265,38 @@ impl Engine {
         host: neil_backend::PtyHost,
         pty: SessionId,
         spawned: neil_backend::SpawnedSession,
-        (rows, cols): (u16, u16),
+        size: (u16, u16),
         on_exit: Box<dyn FnOnce() + Send>,
     ) -> Arc<Self> {
+        Self::run_kept(rt, host, pty, spawned, size, on_exit, None)
+    }
+
+    /// [`Self::run`] with a terminal activity's folder, the folder the shell started in and
+    /// the restored scrollback to show first.
+    fn run_kept(
+        rt: &tokio::runtime::Handle,
+        host: neil_backend::PtyHost,
+        pty: SessionId,
+        spawned: neil_backend::SpawnedSession,
+        (rows, cols): (u16, u16),
+        on_exit: Box<dyn FnOnce() + Send>,
+        keep: Option<(std::path::PathBuf, std::path::PathBuf, Option<Vec<u8>>)>,
+    ) -> Arc<Self> {
+        let mut vt = neil_vt::new_engine(Size { rows, cols });
+        let keep = keep.map(|(dir, cwd, pre)| {
+            if let Some(b) = pre {
+                vt.feed(&b);
+            }
+            Keep {
+                dir,
+                osc7: Mutex::new(super::persist::Osc7::at(cwd)),
+            }
+        });
         let me = Arc::new(Self {
-            vt: Mutex::new(neil_vt::new_engine(Size { rows, cols })),
+            vt: Mutex::new(vt),
             ended: AtomicBool::new(false),
             pty: Some((host, pty)),
+            keep,
             written: Mutex::default(),
             resizes: Mutex::default(),
         });
@@ -226,15 +304,34 @@ impl Engine {
         rt.spawn(neil_core::task::boxed(async move {
             while let Some(b) = out.recv().await {
                 let Some(me) = w.upgrade() else { return };
+                if let Some(k) = &me.keep {
+                    lock(&k.osc7).feed(&b);
+                }
                 me.feed(&b);
             }
             if let Some(me) = w.upgrade() {
-                me.ended.store(true, Ordering::Release);
+                // Already ended: `stop` saved it (quit).
+                let was = me.ended.swap(true, Ordering::AcqRel);
                 neil_core::activity::output();
+                if me.keep.is_some() && !was {
+                    // Off the runtime's workers: file writes.
+                    let _ = tokio::task::spawn_blocking(move || me.save()).await;
+                }
             }
             on_exit();
         }));
         me
+    }
+
+    /// Writes a terminal activity's scrollback and folder ([`super::persist::save`]).
+    /// Blocking: a job thread, or after the loop ended (quit).
+    pub fn save(&self) {
+        let Some(k) = &self.keep else { return };
+        let text = neil_vt::search::tail_text(&**lock(&self.vt), super::persist::LINES);
+        let lines: Vec<String> = text.lines().map(str::to_string).collect();
+        let cwd = lock(&k.osc7).cwd.clone();
+        // Best effort: a full or read-only disk loses only this copy.
+        let _ = super::persist::save(&k.dir, &lines, cwd.as_deref());
     }
 }
 
@@ -283,6 +380,10 @@ impl Host for Engine {
         neil_vt::search::tail_text(&**lock(&self.vt), n)
     }
     fn stop(&self) {
+        // Quit: a shell that is still running keeps what it shows (an ended one saved it).
+        if self.keep.is_some() && !self.ended.swap(true, Ordering::AcqRel) {
+            self.save();
+        }
         if let Some((h, id)) = &self.pty {
             let _ = h.terminate(id);
         }

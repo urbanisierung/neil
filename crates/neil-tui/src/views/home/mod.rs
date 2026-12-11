@@ -160,6 +160,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             Ok(s) => {
                 app.home.snap = s;
                 app.home.loaded = true;
+                crate::views::lanes::prune_terms(app);
                 projects::update(app, projects::Msg::Snapshot, fx);
                 project::update(app, project::Msg::Snapshot, fx);
             }

@@ -12,6 +12,7 @@ pub mod find;
 pub mod host;
 pub mod input;
 pub mod pane;
+pub mod persist;
 pub mod select;
 
 use crate::rt::Fx;
