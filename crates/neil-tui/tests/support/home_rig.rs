@@ -77,6 +77,19 @@ impl Store for Fake {
     fn prompts(&self) -> Vec<PromptLine> {
         self.prompts.clone()
     }
+    fn plan_cancel(&self) {
+        self.rec("plan_cancel");
+    }
+    fn add_account(&self, n: &str) -> Result<String, String> {
+        self.rec(format!("add_account:{n}"));
+        Ok(format!(
+            "added [profiles.{n}] claude_config_dir = \"~/.claude-{n}\""
+        ))
+    }
+    fn prompt_save(&self, n: &str, body: &str) -> Result<(), String> {
+        self.rec(format!("prompt_save:{n}:{body}"));
+        Ok(())
+    }
     fn prompt_remove(&self, n: &str) -> Result<(), String> {
         self.rec(format!("prompt_remove:{n}"));
         Ok(())

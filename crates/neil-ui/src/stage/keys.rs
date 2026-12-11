@@ -811,10 +811,15 @@ pub mod act {
     pub const HELP_DO: A = a("help_do", "how do I…", V::Help, Harmless);
     /// D1: the Scheduled group of the Workflows lens (D).
     pub const SCHEDULED: A = a("scheduled", "scheduled", V::GoLens, Harmless);
+    /// The Home pages, by name (6.x): projects, a new project (the plan page), accounts, prompts.
+    pub const HOME: A = a("home", "home: projects", V::Open, Harmless);
+    pub const NEW_PROJECT: A = a("new_project", "home: new project", V::Open, Harmless);
+    pub const ACCOUNTS: A = a("accounts", "home: accounts", V::Open, Harmless);
+    pub const PROMPTS: A = a("prompts", "home: prompts", V::Open, Harmless);
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 37] = [
+pub const BY_NAME: [&StageAction; 41] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -849,6 +854,10 @@ pub const BY_NAME: [&StageAction; 37] = [
     &act::FROM_PR,
     &act::ADD_CHECKOUT,
     &act::CANCEL_CLONE,
+    &act::HOME,
+    &act::NEW_PROJECT,
+    &act::ACCOUNTS,
+    &act::PROMPTS,
     // E4: no chord, the terminal zooms; the window still can.
     &act::ZOOM_IN,
     &act::ZOOM_OUT,

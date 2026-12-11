@@ -103,6 +103,16 @@ pub fn claude_planner(
     env: &[(String, String)],
     timeout: Duration,
 ) -> impl FnMut(&[String], &str) -> Result<String, String> + use<> {
+    claude_planner_cancel(program, env, timeout, Default::default())
+}
+
+/// [`claude_planner`] whose child is killed within ~50 ms once `cancel` is set.
+pub fn claude_planner_cancel(
+    program: &str,
+    env: &[(String, String)],
+    timeout: Duration,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> impl FnMut(&[String], &str) -> Result<String, String> + use<> {
     let program = program.to_string();
     let env = env.to_vec();
     move |args: &[String], input: &str| {
@@ -134,6 +144,11 @@ pub fn claude_planner(
         let status = loop {
             match child.try_wait() {
                 Ok(Some(s)) => break s,
+                Ok(None) if cancel.load(std::sync::atomic::Ordering::Relaxed) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err("planning cancelled".into());
+                }
                 Ok(None) if start.elapsed() >= timeout => {
                     let _ = child.kill();
                     let _ = child.wait();

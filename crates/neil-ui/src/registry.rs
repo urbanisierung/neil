@@ -2031,6 +2031,52 @@ const CORE: &[ActionSpec] = &[
         NOL,
         KEYONLY
     ),
+    // Home pages: no default chord (Alt+H is the shell history of a session); the menu
+    // (Ctrl+K) lists them by name.
+    sp!(
+        Action::OpenHome,
+        "open_home",
+        "home: projects",
+        &[],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::NewProject,
+        "new_project",
+        "home: new project (plan)",
+        &[],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::OpenAccounts,
+        "open_accounts",
+        "home: accounts",
+        &[],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
+    sp!(
+        Action::OpenPrompts,
+        "open_prompts",
+        "home: prompts",
+        &[],
+        G,
+        true,
+        Some("Views"),
+        NOL,
+        NO
+    ),
 ];
 
 const fn concat<const N: usize>(parts: &[&[ActionSpec]]) -> [ActionSpec; N] {
@@ -2258,6 +2304,10 @@ kinds! {
     Action::Ledger(_) => "Ledger",
     Action::Diary(_) => "Diary",
     Action::Settings(_) => "Settings",
+    Action::OpenHome => "OpenHome",
+    Action::NewProject => "NewProject",
+    Action::OpenAccounts => "OpenAccounts",
+    Action::OpenPrompts => "OpenPrompts",
 }
 
 /// The spec of an action: the one whose representative is equal, else the first of its

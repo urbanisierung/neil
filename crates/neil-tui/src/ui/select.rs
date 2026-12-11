@@ -113,6 +113,11 @@ impl Select {
         }
     }
 
+    /// Scrolls the list by `d` rows (the wheel); the highlight stays.
+    pub fn scroll(&self, d: i32) {
+        self.state.scroll(d);
+    }
+
     /// Sets the filter text and re-filters; the highlight stays on the same item if it
     /// still matches, else goes to the first row.
     pub fn set_filter(&mut self, s: &str) {

@@ -62,7 +62,8 @@ fn escape_while_planning_drops_the_late_answer() {
     g.t.press("esc");
     g.pump();
     assert!(matches!(phase(&g), Phase::Edit), "{:?}", phase(&g));
-    assert_eq!(g.store.calls(), ["plan"]);
+    // Esc also tells the store to kill the planner child.
+    assert_eq!(g.store.calls(), ["plan", "plan_cancel"]);
 }
 
 #[test]

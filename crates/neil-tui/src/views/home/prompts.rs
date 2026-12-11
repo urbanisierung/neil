@@ -1,17 +1,19 @@
 //! Saved prompts (plan 6.10): `<config folder>/prompts/*.md` with their variables.
 //! `Enter` pastes the selected prompt (the same path as `Ctrl+P`: variables are asked one
-//! per line, nothing is ever sent); `d` deletes after a confirm. Making a new prompt is a
-//! file in the folder (`neil prompts path`); there is no editor here.
+//! per line, nothing is ever sent); `d` deletes after a confirm. `n` makes a new prompt: a
+//! name and a body (`Tab` switches, `Alt+Enter` saves through `Store::prompt_save`).
 
 use super::paste as picker;
 use super::store::PromptLine;
 use super::{Msg as Home, job};
 use crate::rt::{Fx, MouseIn};
-use crate::ui::Node;
+use crate::ui::textarea::{Edit, TextArea};
+use crate::ui::{Node, col, text};
 use crate::ui::vlist::{ListState, nav};
 use crate::views::lens::artifacts::{self as a, Frame};
 use crate::{App, Msg as Root};
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use neil_core::snippets::valid_name;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -29,6 +31,22 @@ pub enum Msg {
     /// `d`: asks first.
     Delete,
     ConfirmDelete(bool),
+    /// `n`: a new prompt.
+    New,
+    Key(KeyEvent),
+    FormPaste(String),
+    /// `prompt_save` ended.
+    Saved(Result<(), String>),
+}
+
+/// The form of a new prompt.
+#[derive(Debug, Default)]
+pub struct Form {
+    pub name: String,
+    pub body: TextArea,
+    /// `true`: typing in the body.
+    pub in_body: bool,
+    pub error: String,
 }
 
 #[derive(Debug)]
@@ -39,6 +57,8 @@ pub struct State {
     pub loaded: bool,
     /// The name asked about by the delete confirm.
     pub confirm: Option<String>,
+    /// The new-prompt form while open.
+    pub form: Option<Form>,
 }
 
 impl Default for State {
@@ -49,6 +69,7 @@ impl Default for State {
             list: ListState::new(),
             loaded: false,
             confirm: None,
+            form: None,
         }
     }
 }
@@ -80,6 +101,24 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 picker::update(app, picker::Msg::Use(l), fx);
             }
         }
+        Msg::New => s.form = Some(Form::default()),
+        Msg::FormPaste(t) => {
+            if let Some(f) = s.form.as_mut().filter(|f| f.in_body) {
+                f.body.paste(&t);
+            }
+        }
+        Msg::Key(k) => form_key(app, &k),
+        Msg::Saved(r) => match r {
+            Ok(()) => {
+                s.form = None;
+                update(app, Msg::Reload, fx);
+            }
+            Err(e) => {
+                if let Some(f) = s.form.as_mut() {
+                    f.error = e;
+                }
+            }
+        },
         Msg::Delete => s.confirm = s.items.get(s.sel).map(|l| l.name.clone()),
         Msg::ConfirmDelete(yes) => {
             let Some(n) = s.confirm.take() else { return };
@@ -93,8 +132,59 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     }
 }
 
+fn form_key(app: &mut App, k: &KeyEvent) {
+    let Some(f) = app.home.prompts.form.as_mut() else {
+        return;
+    };
+    f.error.clear();
+    if k.code == KeyCode::Tab || k.code == KeyCode::BackTab {
+        f.in_body = !f.in_body;
+        return;
+    }
+    if f.in_body {
+        match f.body.key(k) {
+            Edit::Cancel => app.home.prompts.form = None,
+            Edit::Send => save(app),
+            _ => {}
+        }
+        return;
+    }
+    match k.code {
+        KeyCode::Esc => app.home.prompts.form = None,
+        KeyCode::Enter if k.modifiers.contains(KeyModifiers::ALT) => save(app),
+        KeyCode::Enter => f.in_body = true,
+        KeyCode::Backspace => {
+            f.name.pop();
+        }
+        KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) && f.name.len() < 64 => {
+            f.name.push(c);
+        }
+        _ => {}
+    }
+}
+
+fn save(app: &mut App) {
+    let s = &mut app.home.prompts;
+    let Some(f) = s.form.as_mut() else { return };
+    let (name, body) = (f.name.clone(), f.body.text());
+    if !valid_name(&name) {
+        f.error = "A name is lower-case letters, digits, - and _ (up to 64)".into();
+    } else if body.trim().is_empty() {
+        f.error = "Type the prompt text".into();
+    } else if s.items.iter().any(|l| l.name == name) {
+        f.error = format!("{name} exists: pick another name");
+    } else {
+        job(app, move |st| {
+            Home::Prompts(Msg::Saved(st.prompt_save(&name, &body)))
+        });
+    }
+}
+
 pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     let s = &app.home.prompts;
+    if s.form.is_some() {
+        return Some(w(Msg::Key(*k)));
+    }
     if s.confirm.is_some() {
         return match k.code {
             KeyCode::Char('y') | KeyCode::Enter => Some(w(Msg::ConfirmDelete(true))),
@@ -107,6 +197,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     match k.code {
         KeyCode::Esc => Some(Root::Home(Home::Close)),
         KeyCode::Enter => Some(w(Msg::Paste)),
+        KeyCode::Char('n') => Some(w(Msg::New)),
         KeyCode::Char('d') => Some(w(Msg::Delete)),
         KeyCode::Char('r') => Some(w(Msg::Reload)),
         _ => None,
@@ -117,9 +208,9 @@ pub fn mouse(_app: &App, ev: &MouseIn) -> Option<Root> {
     a::pointer(ev, LIST, |i| w(Msg::Select(i)), |d| w(Msg::Scroll(d)))
 }
 
-/// A paste into the page is not a thing.
-pub fn paste(_app: &App, _t: String) -> Option<Root> {
-    None
+/// A paste goes into the new prompt's body.
+pub fn paste(app: &App, t: String) -> Option<Root> {
+    app.home.prompts.form.as_ref().map(|_| w(Msg::FormPaste(t)))
 }
 
 fn first_line(body: &str) -> String {
@@ -186,6 +277,10 @@ pub fn view(app: &App) -> Node<Root> {
             ("Prompts", "Reading…")
         },
     );
+    let body = match &s.form {
+        Some(f) => form_view(f),
+        None => body,
+    };
     a::frame(
         app,
         Frame {
@@ -194,7 +289,32 @@ pub fn view(app: &App) -> Node<Root> {
             body,
             detail_title: dt,
             detail,
-            hints: "j/k move · Enter paste (never sends) · d delete · r reload · Esc back".into(),
+            hints: if s.form.is_some() {
+                "Tab name/text · Alt+Enter save · Esc cancel"
+            } else {
+                "j/k move · Enter paste (never sends) · n new · d delete · Esc back"
+            }
+            .into(),
         },
     )
+}
+
+fn form_view(f: &Form) -> Node<Root> {
+    let caret = if f.in_body { "" } else { "▏" };
+    let mut kids = vec![
+        Node::from(text(format!("Name: {}{caret}", f.name)).class("shrink-0")),
+        col(
+            "grow border",
+            [Node::leaf(
+                "grow",
+                f.body
+                    .view("home.prompts.body", "The prompt; {{var}} asks a value", f.in_body),
+            )],
+        )
+        .title("Text"),
+    ];
+    if !f.error.is_empty() {
+        kids.push(Node::from(text(f.error.clone()).class("text-warning shrink-0")));
+    }
+    col("grow", kids)
 }

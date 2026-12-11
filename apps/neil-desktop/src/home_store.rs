@@ -4,14 +4,20 @@ use crate::wire::Wire;
 use neil_core::project::{ActivityId, ProjectId};
 use neil_tui::views::home::store::{AccountLine, Login, PromptLine, Snapshot, Store};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub struct DesktopStore {
     pub w: Arc<Wire>,
+    /// Set by `plan_cancel`: the running planner child is killed.
+    cancel: Arc<AtomicBool>,
 }
 
 impl DesktopStore {
     pub fn new(w: Arc<Wire>) -> Self {
-        Self { w }
+        Self {
+            w,
+            cancel: Arc::default(),
+        }
     }
 }
 
@@ -35,16 +41,21 @@ impl Store for DesktopStore {
             &neil_core::accounts::spawn_env(&self.w.cfg, &account, home().as_deref()),
             &[],
         );
-        let mut run = crate::plan::claude_planner(
+        self.cancel.store(false, Ordering::Relaxed);
+        let mut run = crate::plan::claude_planner_cancel(
             &exe.to_string_lossy(),
             &env,
             std::time::Duration::from_secs(180),
+            self.cancel.clone(),
         );
         let out = run(&args, "")?;
         let plan = parse_plan(&out).map_err(|e| e.to_string())?;
         let ctx = crate::projects_cmd::plan_context(&self.w).map_err(|e| e.to_string())?;
         validate(&plan, &ctx).map_err(|e| e.to_string())?;
         Ok(plan)
+    }
+    fn plan_cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
     }
     fn apply(&self, plan: &neil_core::plan::Plan) -> Result<Vec<String>, String> {
         crate::projects_cmd::apply_plan(&self.w, plan).map_err(|e| format!("{e:#}"))
@@ -121,10 +132,63 @@ impl Store for DesktopStore {
             })
             .collect()
     }
+    fn prompt_save(&self, name: &str, body: &str) -> Result<(), String> {
+        let d = crate::projects_cmd::prompts_dir().map_err(|e| e.to_string())?;
+        neil_core::snippets::save(&d, name, body)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    fn add_account(&self, name: &str) -> Result<String, String> {
+        let env = |k: &str| std::env::var_os(k);
+        let target = std::env::var_os("NEIL_CONFIG")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| neil_core::config::user_config_path(&env))
+            .ok_or("there is no place for the config file (HOME is not set)")?;
+        add_profile(&target, name)
+    }
     fn prompt_remove(&self, name: &str) -> Result<(), String> {
         let d = crate::projects_cmd::prompts_dir().map_err(|e| e.to_string())?;
         neil_core::snippets::remove(&d, name).map_err(|e| e.to_string())
     }
+}
+
+/// Adds `[profiles.<name>]` with `claude_config_dir = "~/.claude-<name>"` to the config file
+/// at `target` (the writer keeps comments, backs up, validates). Never overwrites a profile.
+fn add_profile(target: &std::path::Path, name: &str) -> Result<String, String> {
+    use neil_core::onboard::write::{Edits, Mode, Op, Section, render, write};
+    if !neil_core::config::profile::valid_profile_name(name) {
+        return Err("A name is lower-case letters, digits, - and _ (up to 32)".into());
+    }
+    let existing = std::fs::read_to_string(target).ok();
+    if let Some(t) = &existing {
+        let cfg = neil_core::config::load_str(t)
+            .map_err(|e| format!("{} does not load: {e}", target.display()))?;
+        if name == "default" || cfg.profiles.contains_key(name) {
+            return Err(format!("{name} exists: l signs in to it"));
+        }
+    }
+    let dir = format!("~/.claude-{name}");
+    let edits = Edits {
+        ops: vec![Op::Add {
+            section: Section::Profiles,
+            id: name.into(),
+            fields: vec![("claude_config_dir".into(), dir.clone().into())],
+        }],
+        ..Default::default()
+    };
+    let mode = if existing.is_some() {
+        Mode::Edit
+    } else {
+        Mode::New
+    };
+    let text = render(existing.as_deref(), &edits, mode, &crate::connect::validator)
+        .map_err(|e| e.to_string())?;
+    write(target, &text).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "added [profiles.{name}] claude_config_dir = \"{dir}\" to {}",
+        target.display()
+    ))
 }
 
 fn home() -> Option<std::path::PathBuf> {
@@ -147,7 +211,53 @@ fn plan_argv(prompt: &str) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::plan_argv;
+    use super::{add_profile, plan_argv};
+
+    #[test]
+    fn add_profile_writes_once_and_keeps_the_file() {
+        let d = std::env::temp_dir().join(format!("neil-addprof-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("neil.toml");
+        std::fs::write(&f, "# mine\n[profiles.work]\nclaude_config_dir = \"~/.claude-work\"\n").unwrap();
+        let line = add_profile(&f, "side").unwrap();
+        assert!(line.contains("[profiles.side]") && line.contains("~/.claude-side"), "{line}");
+        let t = std::fs::read_to_string(&f).unwrap();
+        assert!(t.contains("# mine") && t.contains("[profiles.work]"), "{t}");
+        assert!(t.contains("[profiles.side]") && t.contains("claude_config_dir = \"~/.claude-side\""), "{t}");
+        // An existing profile is never overwritten; a bad name is refused; the file is as it was.
+        let before = t.clone();
+        assert!(add_profile(&f, "side").unwrap_err().contains("exists"));
+        assert!(add_profile(&f, "work").is_err());
+        assert!(add_profile(&f, "Bad Name").is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
+        // No file yet: it is created.
+        let g = d.join("new/neil.toml");
+        add_profile(&g, "solo").unwrap();
+        assert!(std::fs::read_to_string(&g).unwrap().contains("[profiles.solo]"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn cancel_ends_a_slow_planner_child_quickly() {
+        use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut run = crate::plan::claude_planner_cancel(
+            "sleep",
+            &[("PATH".into(), std::env::var("PATH").unwrap_or_default())],
+            std::time::Duration::from_secs(60),
+            cancel.clone(),
+        );
+        let c = cancel.clone();
+        let t = std::time::Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            c.store(true, Ordering::Relaxed);
+        });
+        let r = run(&["30".to_string()], "");
+        assert!(r.unwrap_err().contains("cancelled"));
+        assert!(t.elapsed() < std::time::Duration::from_secs(3), "{:?}", t.elapsed());
+    }
 
     #[test]
     fn argv_is_closed_and_long_prompts_are_refused() {

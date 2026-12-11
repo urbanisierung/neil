@@ -1347,7 +1347,7 @@ async fn run_test(
 
 // ---------- config edits ----------
 
-fn validator(c: &Config) -> Result<(), Vec<neil_core::ConfigError>> {
+pub(crate) fn validator(c: &Config) -> Result<(), Vec<neil_core::ConfigError>> {
     validate(
         c,
         &ValidateCtx {

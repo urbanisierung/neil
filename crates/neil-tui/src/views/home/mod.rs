@@ -1,7 +1,7 @@
 //! Home: projects and activities. Phase 6 views (6.8-6.10).
 //!
-//! One page at a time takes the Stage (`State::page`), like a hub lens: `Alt+H` opens the
-//! project list, `Esc` closes it (a page may use `Esc` for its own back first). Data comes
+//! One page at a time takes the Stage (`State::page`), like a hub lens: the menu (`Ctrl+K`,
+//! "home") opens the project list, `Esc` closes it (a page may use `Esc` for its own back first). Data comes
 //! from a [`store::Store`] through a blocking job; a page never reads storage on the loop.
 //!
 //! Skeleton layout (the lanes fill their modules, they do not rename these entry points):
@@ -24,7 +24,7 @@ use crate::rt::{Fx, MouseIn};
 use crate::ui::Node;
 use crate::{App, Msg as Root};
 use neil_core::project::{ActivityId, ProjectId};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::KeyEvent;
 use std::sync::Arc;
 use store::{Shared, Snapshot};
 
@@ -138,6 +138,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             }
         }
         Msg::Close => {
+            accounts::close_pane(app);
             app.home.page = None;
             fx.focus = Some(crate::views::stage::ID.into());
         }
@@ -174,10 +175,31 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     }
 }
 
-/// The key that opens Home from the shell (no registry default yet; 1.7 moves it there).
-pub fn open_key(app: &App, k: &KeyEvent) -> Option<Root> {
-    (app.layers.is_empty() && k.code == KeyCode::Char('h') && k.modifiers == KeyModifiers::ALT)
-        .then_some(Root::Home(Msg::Open(Page::Projects)))
+/// The registry actions that open a Home page (`OpenHome`, `NewProject`, `OpenAccounts`,
+/// `OpenPrompts`; no chord, the menu lists them): the dispatcher asks here. True when taken.
+pub fn open_action(app: &mut App, a: &neil_ui::keymap::Action, fx: &mut Fx) -> bool {
+    use neil_ui::keymap::Action as A;
+    let page = match a {
+        A::OpenHome => Page::Projects,
+        A::NewProject => Page::Plan,
+        A::OpenAccounts => Page::Accounts,
+        A::OpenPrompts => Page::Prompts,
+        _ => return false,
+    };
+    update(app, Msg::Open(page), fx);
+    true
+}
+
+/// The action a menu command (`Cmd::OpenHome(page)`) stands for.
+pub fn action_of(page: &str) -> Option<neil_ui::keymap::Action> {
+    use neil_ui::keymap::Action as A;
+    Some(match page {
+        "projects" => A::OpenHome,
+        "plan" => A::NewProject,
+        "accounts" => A::OpenAccounts,
+        "prompts" => A::OpenPrompts,
+        _ => return None,
+    })
 }
 
 /// Keys while a page is open. `None`: not Home's (no page open). `Some(None)`: taken, no
@@ -194,6 +216,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
 }
 
 pub fn mouse(app: &App, ev: &MouseIn) -> Option<Root> {
+    if let Some(m) = paste::mouse(app, ev) {
+        return Some(m);
+    }
     match app.home.page? {
         Page::Projects => projects::mouse(app, ev),
         Page::Project(_) => project::mouse(app, ev),

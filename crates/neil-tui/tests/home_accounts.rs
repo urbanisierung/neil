@@ -83,26 +83,30 @@ fn login_hands_the_stage_a_command_and_logs_nothing() {
 }
 
 #[test]
-fn a_new_account_shows_the_block_and_writes_nothing() {
+fn a_new_account_is_written_by_the_store_then_signs_in() {
     let mut g = opened(120, 30);
     g.press("a");
     g.type_text("Bad Name");
     g.press("enter");
     assert!(g.screen().contains("lower-case"), "{}", g.screen());
-    g.press("a");
-    g.type_text("side");
-    g.press("enter");
-    let s = g.screen();
-    assert!(
-        s.contains("[profiles.side]") && s.contains(".claude-side"),
-        "{s}"
-    );
     assert!(g.store.calls().iter().all(|c| c.starts_with("auth_status")));
-    // An existing name selects it instead.
+    // An existing name selects it instead; nothing is written.
     g.press("a");
     g.type_text("work");
     g.press("enter");
     assert!(g.screen().contains("work exists"), "{}", g.screen());
+    assert!(g.store.calls().iter().all(|c| !c.starts_with("add_account")));
+    // A good name: the store writes the profile (its summary line is shown), then the login
+    // is asked for.
+    g.press("a");
+    g.type_text("side");
+    g.press("enter");
+    let c = g.store.calls();
+    assert!(c.contains(&"add_account:side".to_string()), "{c:?}");
+    assert!(c.contains(&"login:side".to_string()), "{c:?}");
+    assert!(g.screen().contains("[profiles.side]"), "{}", g.screen());
+    let req = g.t.core.app.home.accounts.request.clone().expect("request");
+    assert_eq!(req.account, "side");
 }
 
 #[test]

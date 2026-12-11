@@ -135,6 +135,11 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Abort => {
             s.seq += 1;
             s.phase = Phase::Edit;
+            // Kills the planner child (a flag read by the running job).
+            super::job(app, |st| {
+                st.plan_cancel();
+                Home::Plan(Msg::Snapshot)
+            });
         }
         Msg::Created(r) => {
             match r {

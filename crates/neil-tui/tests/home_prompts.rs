@@ -237,3 +237,92 @@ fn snapshots() {
         g.t.snapshot("home", &format!("prompts_{c}x{r}"));
     }
 }
+
+fn find(g: &Rig, needle: &str) -> (u16, u16) {
+    let s = g.screen();
+    for (y, l) in s.lines().enumerate() {
+        if let Some(x) = l.find(needle) {
+            return (l[..x].chars().count() as u16 + 1, y as u16);
+        }
+    }
+    panic!("{needle} not on screen:\n{s}");
+}
+
+#[test]
+fn picker_click_selects_and_confirms_a_row() {
+    let mut g = mk(fake(), 120, 30);
+    let out = pane(&mut g, false);
+    g.press("ctrl+p");
+    let (x, y) = find(&g, "› review");
+    g.t.click(x, y);
+    g.pump();
+    assert!(g.t.core.app.home.paste.picker.is_none());
+    let b = out.lock().unwrap().clone();
+    assert_eq!(b, pane_bytes("Review the diff.\nBe brief.", false), "{b:?}");
+    // A row with variables asks for them after the click.
+    g.press("ctrl+p");
+    let (x, y) = find(&g, "fix-issue");
+    g.t.click(x, y);
+    g.pump();
+    assert!(g.screen().contains("fix-issue: issue"), "{}", g.screen());
+}
+
+#[test]
+fn picker_wheel_scrolls_the_rows() {
+    let many = Fake {
+        prompts: (0..40)
+            .map(|i| PromptLine {
+                name: format!("p{i:02}"),
+                body: format!("Body {i}\n"),
+                vars: vec![],
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let mut g = mk(many, 120, 30);
+    pane(&mut g, false);
+    g.press("ctrl+p");
+    assert!(g.screen().contains("p00") && !g.screen().contains("p30"));
+    let (x, y) = find(&g, "p00");
+    g.t.wheel(x, y, 10);
+    g.pump();
+    let s = g.screen();
+    assert!(!s.contains("p00") && s.contains("p30"), "{s}");
+    assert!(g.t.core.app.home.paste.picker.is_some());
+}
+
+#[test]
+fn n_makes_a_new_prompt_with_a_name_and_a_body() {
+    let mut g = mk(fake(), 120, 30);
+    g.open(Page::Prompts);
+    g.press("n");
+    // A bad name is refused and nothing is saved.
+    g.type_text("Bad Name");
+    g.press("tab");
+    g.type_text("text");
+    g.press("alt+enter");
+    assert!(g.screen().contains("lower-case"), "{}", g.screen());
+    // An existing name too.
+    g.press("tab");
+    for _ in 0..8 {
+        g.press("backspace");
+    }
+    g.type_text("review");
+    g.press("alt+enter");
+    assert!(g.screen().contains("exists"), "{}", g.screen());
+    assert!(g.store.calls().iter().all(|c| !c.starts_with("prompt_save")));
+    for _ in 0..6 {
+        g.press("backspace");
+    }
+    g.type_text("deploy-notes");
+    g.press("tab");
+    g.press("enter");
+    g.type_text("Write notes for {{env}}");
+    g.press("alt+enter");
+    let c = g.store.calls();
+    assert!(
+        c.contains(&"prompt_save:deploy-notes:text\nWrite notes for {{env}}".to_string()),
+        "{c:?}"
+    );
+    assert!(g.t.core.app.home.prompts.form.is_none());
+}

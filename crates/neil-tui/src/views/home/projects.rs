@@ -15,7 +15,9 @@ use crate::ui::vlist::{ListState, VList, nav};
 use crate::ui::{Node, RenderCx, Role, Widget, col, text};
 use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
-use neil_core::project::ActivityId;
+use neil_core::project::{ActivityId, ActivityKind, ProjectId};
+use neil_core::SessionId;
+use neil_storage::ActivityRow;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Direction, Rect};
@@ -50,6 +52,32 @@ enum R {
     Project(usize),
     Head,
     Act(usize),
+}
+
+/// Which activities [`needs`] counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Project(ProjectId),
+    /// Activities in no project.
+    Unsorted,
+    /// Every filed activity (the Projects heading).
+    Filed,
+}
+
+/// How many activities of `scope` need the person: a session-like activity (Local, Cloud;
+/// its key is the session id) whose session is on the board's needs-me list (`Board::needs_me`) (red, not
+/// silenced). A child session counts as its own activity wherever it is filed; terminals,
+/// pull requests and watchers have no light of their own. Pure: no IO.
+pub fn needs(snap: &Snapshot, needs_me: &[SessionId], scope: Scope) -> usize {
+    let hit = |a: &&ActivityRow| match scope {
+        Scope::Project(p) => a.project_id == Some(p),
+        Scope::Unsorted => a.project_id.is_none(),
+        Scope::Filed => a.project_id.is_some(),
+    };
+    (snap.acts.iter().filter(hit))
+        .filter(|a| matches!(a.kind, ActivityKind::Local | ActivityKind::Cloud))
+        .filter(|a| needs_me.iter().any(|s| s.as_str() == a.key))
+        .count()
 }
 
 fn rows(s: &Snapshot) -> Vec<R> {
@@ -206,6 +234,7 @@ pub fn frame(title: &str, sub: String, body: Node<Root>, hints: &str) -> Node<Ro
 
 pub fn view(app: &App) -> Node<Root> {
     let (snap, s) = (app.home.snap.clone(), &app.home.projects);
+    let nm = Rc::new(app.host.st.all.needs_me.clone());
     let rs = Rc::new(rows(&snap));
     let sub = match (app.home.store.is_some(), app.home.loaded, &s.pick) {
         (false, ..) => "Projects are not available in this session".to_string(),
@@ -245,15 +274,12 @@ pub fn view(app: &App) -> Node<Root> {
                     R::Project(p) => {
                         let p = &sn.projects[p];
                         let n = sn.in_project(p.id).count();
-                        paint(
-                            a,
-                            b,
-                            cx,
-                            sel,
-                            ("◆", Role::Accent),
-                            &p.name,
-                            &format!("{n} activities"),
-                        );
+                        let k = needs(&sn, &nm, Scope::Project(p.id));
+                        let (lead, d) = match k {
+                            0 => (("◆", Role::Accent), format!("{n} activities")),
+                            _ => (("●", Role::Danger), format!("{n} activities · {k} need you")),
+                        };
+                        paint(a, b, cx, sel, lead, &p.name, &d);
                     }
                     R::Head => {
                         let st = cx.style().add_modifier(ratatui::style::Modifier::BOLD);
@@ -285,4 +311,47 @@ pub fn view(app: &App) -> Node<Root> {
     .id(super::ID);
     let hints = "j/k · Enter open · f file · F pick · drag to a project · n new · a · p · Esc";
     frame("Projects", sub, body, hints)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn act(id: i64, kind: ActivityKind, key: &str, project: Option<i64>) -> ActivityRow {
+        ActivityRow {
+            id,
+            kind,
+            key: key.into(),
+            project_id: project,
+            parent_id: None,
+            title: key.into(),
+            repo: None,
+            account: None,
+            ord: 0,
+            created_at: 0,
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn needs_counts_session_activities_on_the_needs_me_list() {
+        use ActivityKind as K;
+        let snap = Snapshot {
+            acts: vec![
+                act(1, K::Local, "s1", Some(7)),
+                act(2, K::Cloud, "s2", Some(7)),
+                act(3, K::Local, "s3", Some(7)),
+                act(4, K::Terminal, "s1", Some(7)),
+                act(5, K::Local, "s4", None),
+                act(6, K::Cloud, "s5", Some(8)),
+            ],
+            ..Default::default()
+        };
+        let nm: Vec<SessionId> = ["s1", "s2", "s4", "s5"].map(|s| s.parse().unwrap()).to_vec();
+        assert_eq!(needs(&snap, &nm, Scope::Project(7)), 2, "terminal has no light");
+        assert_eq!(needs(&snap, &nm, Scope::Project(8)), 1);
+        assert_eq!(needs(&snap, &nm, Scope::Unsorted), 1);
+        assert_eq!(needs(&snap, &nm, Scope::Filed), 3);
+        assert_eq!(needs(&snap, &[], Scope::Filed), 0);
+    }
 }

@@ -883,6 +883,11 @@ pub enum Action {
     Ledger(crate::views::ledger::Act),
     Diary(crate::views::diary::Act),
     Settings(crate::views::settings::Act),
+    /// Home (projects, plans, accounts, prompts): the pages of the Stage that are not a lens.
+    OpenHome,
+    NewProject,
+    OpenAccounts,
+    OpenPrompts,
 }
 
 impl Action {

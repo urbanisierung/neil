@@ -564,9 +564,6 @@ impl Program for App {
         {
             return None;
         }
-        if let Some(m) = views::home::open_key(self, k) {
-            return Some(m);
-        }
         // A dialog's open key, unless a text field has the keyboard.
         if matches!(
             views::stage::drive::scope(self, self.now_ms()).focus(),

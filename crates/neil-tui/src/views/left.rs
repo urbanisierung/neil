@@ -57,6 +57,8 @@ enum Kind {
         n: usize,
         open: Option<Page>,
         head: bool,
+        /// Activities that need the person ([`home::projects::needs`]).
+        needs: usize,
     },
 }
 
@@ -91,12 +93,15 @@ fn projects(app: &App) -> Vec<Entry> {
         end: 0,
         has_kids: false,
     };
-    let p = |key: &str, title: &str, n, open, head| Kind::Proj {
+    let nm = &app.host.st.all.needs_me;
+    use home::projects::Scope as S;
+    let p = |key: &str, title: &str, n, open, head, sc| Kind::Proj {
         key: key.into(),
         title: title.into(),
         n,
         open,
         head,
+        needs: home::projects::needs(s, nm, sc),
     };
     let mut v = vec![e(
         0,
@@ -106,6 +111,7 @@ fn projects(app: &App) -> Vec<Entry> {
             s.projects.len(),
             Some(Page::Projects),
             true,
+            S::Filed,
         ),
     )];
     for x in &s.projects {
@@ -115,13 +121,21 @@ fn projects(app: &App) -> Vec<Entry> {
             s.in_project(x.id).count(),
             Some(Page::Project(x.id)),
             false,
+            S::Project(x.id),
         );
         v.push(e(1, k));
     }
     if un > 0 {
         v.push(e(
             1,
-            p("\0unsorted", "Unsorted", un, Some(Page::Projects), false),
+            p(
+                "\0unsorted",
+                "Unsorted",
+                un,
+                Some(Page::Projects),
+                false,
+                S::Unsorted,
+            ),
         ));
     }
     v[0].end = v.len() as u32;
@@ -427,11 +441,13 @@ impl TreeData for Ctx {
                 n,
                 head,
                 key,
+                needs,
                 ..
             } => {
                 let mut r = Row::new(title);
                 r.head = *head;
                 r.count = Some(*n);
+                r.alert = *needs;
                 r.lead = match (*head, key.as_str()) {
                     (true, _) => None,
                     (_, "\0unsorted") => Some(("○", Role::Muted)),

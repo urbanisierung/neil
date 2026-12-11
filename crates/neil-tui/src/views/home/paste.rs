@@ -69,7 +69,26 @@ pub enum Msg {
     Key(KeyEvent),
     /// A prompt chosen on the Prompts page.
     Use(PromptLine),
+    /// A click on picker row `i` (of the filtered rows): highlights and confirms it.
+    Click(usize),
+    /// The wheel over the picker: rows to scroll.
+    Wheel(i32),
 }
+
+/// The pointer over the picker (hit id `home.paste`); `None` while it is closed.
+pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Root> {
+    use crate::rt::MouseAct;
+    app.home.paste.picker.as_ref()?;
+    let t = ev.target.as_ref().filter(|t| t.id.as_ref() == ID)?;
+    let m = match (&ev.act, t.item) {
+        (MouseAct::Click { .. }, Some(i)) => Msg::Click(i),
+        (MouseAct::Wheel(n), _) => Msg::Wheel(i32::from(*n) * 3),
+        _ => return None,
+    };
+    Some(Root::Home(Home::Paste(m)))
+}
+
+const ID: &str = "home.paste";
 
 /// The bytes written into a pane for `text`: no trailing newline; bracketed markers only
 /// when the pane's app enabled bracketed paste.
@@ -77,8 +96,24 @@ pub fn pane_bytes(text: &str, bracketed: bool) -> Vec<u8> {
     paste_bytes(text, bracketed)
 }
 
+/// The terminal pane with the focus: its app's bracketed-paste state (DECSET 2004) and a
+/// writer that queues bytes for its host on the feed (never on the loop). `State::pane`
+/// (a host that sets it itself) wins.
+pub fn pane(app: &App) -> Option<PaneTarget> {
+    if let Some(p) = &app.home.paste.pane {
+        return Some(p.clone());
+    }
+    let key = app.term.focus.clone()?;
+    let feed = app.term.feed.clone()?;
+    let bracketed = app.term.views.get(&key)?.frame.modes.bracketed_paste;
+    Some(PaneTarget {
+        bracketed,
+        write: Arc::new(move |b| feed.send(crate::term::feed::Cmd::Write(key.clone(), b))),
+    })
+}
+
 fn dest(app: &App) -> Option<Dest> {
-    if app.home.paste.pane.is_some() {
+    if pane(app).is_some() {
         Some(Dest::Pane)
     } else if app.watched.reply.is_some() {
         Some(Dest::Reply)
@@ -134,11 +169,26 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             choose(app, l, fx);
         }
         Msg::Key(k) => key_in(app, &k, fx),
+        Msg::Click(i) => {
+            let Some(p) = app.home.paste.picker.as_mut().filter(|p| p.vars.is_none()) else {
+                return;
+            };
+            p.sel.highlight_row(i);
+            if let Some((i, _)) = p.sel.current() {
+                let l = p.prompts[i].clone();
+                choose(app, l, fx);
+            }
+        }
+        Msg::Wheel(d) => {
+            if let Some(p) = &app.home.paste.picker {
+                p.sel.scroll(d);
+            }
+        }
     }
 }
 
 fn dest_for_page(app: &App) -> Dest {
-    if app.home.paste.pane.is_some() {
+    if pane(app).is_some() {
         Dest::Pane
     } else {
         Dest::Plan
@@ -216,10 +266,10 @@ fn finish(app: &mut App, l: &PromptLine, values: &BTreeMap<String, String>, fx: 
     };
     match d {
         Dest::Pane => {
-            if let Some(p) = &app.home.paste.pane {
+            if let Some(p) = pane(app) {
                 (p.write)(pane_bytes(&t, p.bracketed));
             }
-            if app.home.page.is_some() {
+            if matches!(app.home.page, Some(Page::Prompts)) {
                 super::update(app, Home::Close, fx);
             }
         }
@@ -252,7 +302,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         None => col(
             "w-50 h-12",
             [
-                p.sel.node("home.paste"),
+                p.sel.node(ID),
                 Node::from(text("Enter paste (never sends) · Esc cancel").class("text-muted")),
             ],
         ),

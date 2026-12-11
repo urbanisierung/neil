@@ -72,6 +72,8 @@ pub trait Store: Send + Sync {
     fn plan(&self, _prompt: &str) -> Result<Plan, String> {
         Err("planning is not available here".into())
     }
+    /// Ends the running [`Store::plan`] child at once (Esc while planning). No-op when none runs.
+    fn plan_cancel(&self) {}
     /// Runs a confirmed plan (its steps, then its sessions). Returns one line per step.
     fn apply(&self, _plan: &Plan) -> Result<Vec<String>, String> {
         Err("running a plan is not available here".into())
@@ -96,8 +98,17 @@ pub trait Store: Send + Sync {
     fn login(&self, _account: &str) -> Option<Login> {
         None
     }
+    /// Writes `[profiles.<name>]` (`claude_config_dir = "~/.claude-<name>"`) to the user's
+    /// config; never overwrites an existing profile. Returns the summary line.
+    fn add_account(&self, _name: &str) -> Result<String, String> {
+        Err("adding an account is not available here".into())
+    }
     fn prompts(&self) -> Vec<PromptLine> {
         Vec::new()
+    }
+    /// Saves prompt `name` (a file in the prompts folder), replacing one of that name.
+    fn prompt_save(&self, _name: &str, _body: &str) -> Result<(), String> {
+        Err("prompts are not available here".into())
     }
     /// Deletes the saved prompt `name`.
     fn prompt_remove(&self, _name: &str) -> Result<(), String> {

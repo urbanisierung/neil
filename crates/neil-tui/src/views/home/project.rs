@@ -1,8 +1,8 @@
 //! Project page (plan 6.8): the project's name, note and repositories, then its activities
 //! grouped by kind (Local, Cloud, Terminal, PR, Slack, watched PR, command watcher), the
 //! children of an activity (`parent_id`) indented under it. `Esc` goes back to Projects,
-//! `u` files the selected activity back to Unsorted. `Enter` does nothing yet: opening a
-//! session from here is left for later.
+//! `u` files the selected activity back to Unsorted. `Enter` (or a double click) on a Local
+//! or Cloud activity (its key is the session id) puts that session on the Stage and closes Home.
 
 use super::projects::{Rows, frame};
 use super::{Msg as Home, Page, store::Snapshot};
@@ -22,6 +22,8 @@ pub enum Msg {
     Snapshot,
     Select(usize),
     Scroll(i32),
+    /// Put the session of this activity key on the Stage (closes Home).
+    Go(String),
 }
 
 #[derive(Debug, Default)]
@@ -77,7 +79,7 @@ fn page(app: &App) -> Option<ProjectId> {
     }
 }
 
-pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
+pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     let rs = page(app).map_or(vec![], |p| rows(&app.home.snap, p));
     let n = rs.len();
     let s = &mut app.home.project;
@@ -94,6 +96,36 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
             s.list.follow();
         }
         Msg::Scroll(d) => s.list.scroll(d),
+        Msg::Go(key) => go(app, &key, fx),
+    }
+}
+
+/// `Go`: the session on the Stage, as a click on its row in the Left column does.
+fn go(app: &mut App, key: &str, fx: &mut Fx) {
+    use crate::ui::Kind as Tk;
+    use crate::views::toasts;
+    let id = key
+        .parse::<neil_core::SessionId>()
+        .ok()
+        .filter(|id| app.host.st.all.find(id).is_some());
+    let Some(id) = id else {
+        return toasts::toast(app, Tk::Warning, "That session is not on the board");
+    };
+    super::update(app, Home::Close, fx);
+    let ev = crate::views::stage::drive::In::Click(neil_ui::stage::Click::Row(id));
+    let m = Root::Stage(crate::views::stage::Msg::In(ev, app.now_ms()));
+    crate::views::update(app, m, fx);
+}
+
+/// The session key of row `i`, for the kinds whose key is a session id.
+fn session_key(app: &App, i: usize) -> Option<String> {
+    let rs = rows(&app.home.snap, page(app)?);
+    match rs.get(i)? {
+        R::Act(j, _) => {
+            let a = &app.home.snap.acts[*j];
+            matches!(a.kind, ActivityKind::Local | ActivityKind::Cloud).then(|| a.key.clone())
+        }
+        R::Head(..) => None,
     }
 }
 
@@ -119,6 +151,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     }
     match (k.code, rs.get(s.sel)) {
         (KeyCode::Esc, _) => Some(Root::Home(Home::Open(Page::Projects))),
+        (KeyCode::Enter, _) => session_key(app, s.sel).map(|k| w(Msg::Go(k))),
         (KeyCode::Char('u'), Some(R::Act(i, _))) => {
             Some(Root::Home(Home::File(app.home.snap.acts[*i].id, None)))
         }
@@ -129,12 +162,12 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
 pub fn mouse(app: &App, ev: &MouseIn) -> Option<Root> {
     let t = ev.target.as_ref().filter(|t| t.id == super::ID)?;
     match (&ev.act, t.item) {
+        (MouseAct::Click { count }, Some(i)) if *count >= 2 => session_key(app, i)
+            .map(|k| w(Msg::Go(k)))
+            .or(Some(w(Msg::Select(i)))),
         (MouseAct::Click { .. }, Some(i)) => Some(w(Msg::Select(i))),
         (MouseAct::Wheel(n), _) => Some(w(Msg::Scroll(i32::from(*n) * 3))),
-        _ => {
-            let _ = app;
-            None
-        }
+        _ => None,
     }
 }
 
@@ -218,6 +251,6 @@ pub fn view(app: &App) -> Node<Root> {
         "Project",
         sub,
         inner,
-        "j/k move · u back to Unsorted · Esc back to Projects",
+        "j/k move · Enter open session · u back to Unsorted · Esc back to Projects",
     )
 }
