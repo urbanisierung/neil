@@ -5,6 +5,7 @@ pub mod action_row;
 pub mod dialogs;
 pub mod facts;
 pub mod home;
+pub mod lanes;
 pub mod layers;
 pub mod left;
 pub mod lens;
@@ -27,6 +28,7 @@ pub fn update(app: &mut App, msg: Msg, fx: &mut Fx) {
         Msg::Layer(m) => layers::update(app, m, fx),
         Msg::Dialog(m) => dialogs::update(app, m, fx),
         Msg::Home(m) => home::update(app, m, fx),
+        Msg::Lanes(m) => lanes::update(app, m, fx),
     }
 }
 
@@ -46,6 +48,7 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
         "actions" => action_row::mouse(app, ev),
         "layer" => layers::mouse(app, ev),
         "home" => home::mouse(app, ev),
+        "lanes" => lanes::mouse(app, ev),
         "dlg" => dialogs::mouse(app, ev),
         _ => None,
     }
@@ -69,25 +72,37 @@ pub fn view(app: &App) -> Node<Msg> {
     if let Some(n) = stage::session::full(app) {
         return n;
     }
-    let mut body: Vec<Node<Msg>> = Vec::with_capacity(3);
-    if let Some(w) = app.fit.left {
-        body.push(left::view(app, w));
-    }
-    body.push(stage::view(app));
-    if let Some(w) = app.fit.facts.filter(|_| facts::on(app)) {
-        body.push(facts::view(app, w));
-    }
+    let lanes = lanes::on(app);
     let mut root = vec![line::view(app)];
     if let Some(b) = layers::setup::banner(app) {
         root.push(b);
     }
-    root.push(row("grow", body));
-    root.push(action_row::view(app));
-    if app.fit.left.is_none() && app.left_open {
+    if lanes {
+        root.push(lanes::view::body(app));
+        root.push(match app.layers.is_empty() && app.dialogs.open.is_none() {
+            true => lanes::view::footer(app),
+            false => action_row::view(app),
+        });
+    } else {
+        let mut body: Vec<Node<Msg>> = Vec::with_capacity(3);
+        if let Some(w) = app.fit.left {
+            body.push(left::view(app, w));
+        }
+        body.push(stage::view(app));
+        if let Some(w) = app.fit.facts.filter(|_| facts::on(app)) {
+            body.push(facts::view(app, w));
+        }
+        root.push(row("grow", body));
+        root.push(action_row::view(app));
+    }
+    if !lanes && app.fit.left.is_none() && app.left_open {
         root.push(left::overlay(app));
     }
-    if app.fit.facts.is_none() && facts::on_overlay(app) {
+    if !lanes && app.fit.facts.is_none() && facts::on_overlay(app) {
         root.push(facts::overlay(app));
+    }
+    if let Some(n) = lanes.then(|| lanes::view::overlay(app)).flatten() {
+        root.push(n);
     }
     if let Some(n) = layers::stage_layer(app) {
         root.push(n);

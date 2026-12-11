@@ -20,6 +20,38 @@ pub const MAX_NOTE: usize = 4096;
 /// Most repositories one project lists.
 pub const MAX_REPOS: usize = 64;
 
+/// Deepest nesting of projects (a top-level project has depth 0).
+pub const MAX_DEPTH: usize = 16;
+
+/// Would giving `id` the parent `new_parent` make a loop? `parents` is every
+/// `(project, parent)` pair. True when `new_parent` is `id` or one of its descendants.
+pub fn creates_cycle(
+    parents: &[(ProjectId, Option<ProjectId>)],
+    id: ProjectId,
+    new_parent: Option<ProjectId>,
+) -> bool {
+    let Some(p) = new_parent else { return false };
+    p == id || subtree(parents, id).contains(&p)
+}
+
+/// `root` first, then its descendants (depth first, children in slice order).
+/// Safe on malformed input: every project is visited once.
+pub fn subtree(parents: &[(ProjectId, Option<ProjectId>)], root: ProjectId) -> Vec<ProjectId> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if !seen.insert(n) {
+            continue;
+        }
+        out.push(n);
+        for (c, _) in parents.iter().rev().filter(|(_, p)| *p == Some(n)) {
+            stack.push(*c);
+        }
+    }
+    out
+}
+
 /// What an activity is. The string forms are stored; never rename one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ActivityKind {
@@ -294,6 +326,37 @@ pub fn valid_repo_pattern(p: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{creates_cycle, subtree};
+
+    const TREE: &[(i64, Option<i64>)] = &[
+        (1, None),
+        (2, Some(1)),
+        (3, Some(2)),
+        (4, Some(1)),
+        (5, None),
+    ];
+
+    #[test]
+    fn subtree_is_depth_first_in_slice_order() {
+        assert_eq!(subtree(TREE, 1), vec![1, 2, 3, 4]);
+        assert_eq!(subtree(TREE, 5), vec![5]);
+        assert_eq!(subtree(TREE, 99), vec![99]);
+    }
+
+    #[test]
+    fn subtree_survives_a_loop() {
+        let bad = [(1, Some(2)), (2, Some(1))];
+        assert_eq!(subtree(&bad, 1), vec![1, 2]);
+    }
+
+    #[test]
+    fn cycles_are_found() {
+        assert!(creates_cycle(TREE, 1, Some(1)));
+        assert!(creates_cycle(TREE, 1, Some(3)));
+        assert!(!creates_cycle(TREE, 3, Some(1)));
+        assert!(!creates_cycle(TREE, 1, None));
+        assert!(!creates_cycle(TREE, 1, Some(5)));
+    }
     use super::*;
 
     fn session(id: &str, cloud: bool, repo: Option<&str>) -> Source {
