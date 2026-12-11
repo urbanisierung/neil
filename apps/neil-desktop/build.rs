@@ -26,14 +26,53 @@ fn main() {
         .unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=NEIL_BUILD_ID={id}");
     // Identical code folding: -174 KB on the TUI binary (docs/design/size-2026-12.md, "TUI
-    // headroom"). Only where rustc links with its bundled lld by default (x86_64 Linux GNU);
-    // Rust makes no promise that two functions have distinct addresses. NEIL_NO_ICF=1 opts out
-    // (e.g. a packager who sets another linker that has no --icf).
+    // headroom"). Rust makes no promise that two functions have distinct addresses. Only lld
+    // knows --icf: rustup's x86_64 Linux GNU rustc links with its bundled lld, distro rustc
+    // packages often with ld.bfd. So each flag is used only if a test link with the same
+    // rustc, linker and RUSTFLAGS accepts it. NEIL_NO_ICF=1 skips both.
     println!("cargo:rerun-if-env-changed=NEIL_NO_ICF");
     if std::env::var("TARGET").as_deref() == Ok("x86_64-unknown-linux-gnu")
         && std::env::var_os("NEIL_NO_ICF").is_none()
     {
-        println!("cargo:rustc-link-arg-bins=-Wl,--icf=all");
-        println!("cargo:rustc-link-arg-bins=-Wl,-z,pack-relative-relocs");
+        for flag in ["-Wl,--icf=all", "-Wl,-z,pack-relative-relocs"] {
+            if links_with(flag) {
+                println!("cargo:rustc-link-arg-bins={flag}");
+            } else {
+                println!("cargo:warning=linker does not accept {flag}; binary is a bit larger");
+            }
+        }
     }
+}
+
+/// Link an empty program with `flag`, the way cargo links this crate's binary.
+fn links_with(flag: &str) -> bool {
+    let (Some(rustc), Some(out)) = (std::env::var_os("RUSTC"), std::env::var_os("OUT_DIR")) else {
+        return false;
+    };
+    let dir = std::path::Path::new(&out).join("link-probe");
+    let src = dir.join("probe.rs");
+    if std::fs::create_dir_all(&dir).is_err() || std::fs::write(&src, "fn main() {}\n").is_err() {
+        return false;
+    }
+    let mut cmd = Command::new(rustc);
+    cmd.arg("--crate-type=bin")
+        .arg("--target=x86_64-unknown-linux-gnu")
+        .arg("-o")
+        .arg(dir.join("probe"))
+        .arg(format!("-Clink-arg={flag}"));
+    if let Some(linker) = std::env::var_os("RUSTC_LINKER") {
+        cmd.arg("-C").arg({
+            let mut a = std::ffi::OsString::from("linker=");
+            a.push(linker);
+            a
+        });
+    }
+    if let Ok(f) = std::env::var("CARGO_ENCODED_RUSTFLAGS") {
+        cmd.args(f.split('\x1f').filter(|a| !a.is_empty()));
+    }
+    cmd.arg(&src)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
