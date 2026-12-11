@@ -4,6 +4,7 @@ use neil_storage::{ActivityScope, Db, migrate};
 use rusqlite::Connection;
 
 const DOWN: &str = include_str!("../migrations/0025_projects.down.sql");
+const DOWN27: &str = include_str!("../migrations/0027_resume_add_dirs.down.sql");
 const DOWN26: &str = include_str!("../migrations/0026_project_parent.down.sql");
 
 #[test]
@@ -27,6 +28,8 @@ fn migration_up_down_up() {
     ] {
         assert!(has(&c, t), "{t}");
     }
+    c.execute_batch(DOWN27).unwrap();
+    c.pragma_update(None, "user_version", 26).unwrap();
     c.execute_batch(DOWN26).unwrap();
     c.pragma_update(None, "user_version", 25).unwrap();
     assert!(has(&c, "activity"));

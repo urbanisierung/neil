@@ -71,6 +71,7 @@ m | move
 h/l | fold
 u | remove
 Enter | details · terminal · move under it
+L | new local session
 [ ] | tabs
 h | back
 j/k | pick parent
