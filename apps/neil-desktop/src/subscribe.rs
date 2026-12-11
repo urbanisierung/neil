@@ -300,7 +300,7 @@ fn record_cost(
     })
 }
 
-fn redactor() -> &'static neil_runner::Redactor {
+pub(crate) fn redactor() -> &'static neil_runner::Redactor {
     static R: std::sync::LazyLock<neil_runner::Redactor> =
         std::sync::LazyLock::new(neil_runner::Redactor::default);
     &R

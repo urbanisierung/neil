@@ -16,6 +16,7 @@ fn taken(app: &App, before_pending: usize) -> bool {
         || app.dialogs.open.is_some()
         || app.settings.open
         || app.row.perf
+        || app.home.page.is_some()
         || !app.layers.is_empty()
 }
 

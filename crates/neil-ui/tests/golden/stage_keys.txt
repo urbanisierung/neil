@@ -158,6 +158,10 @@ teleport | work on it here… | PastedShell | OutsideEffect | - | way:ShiftConfi
 from_pr | work on this PR here… | PastedShell | OutsideEffect | - | way:ShiftConfirm
 add_checkout | add its checkout in Settings… | Open | Harmless | - | 
 cancel_clone | cancel the clone | Reject | Harmless | - | 
+home | home: projects | Open | Harmless | - | 
+new_project | home: new project | Open | Harmless | - | 
+accounts | home: accounts | Open | Harmless | - | 
+prompts | home: prompts | Open | Harmless | - | 
 zoom_in | zoom in | Zoom | Harmless | - | repeat:Zoom
 zoom_out | zoom out | Zoom | Harmless | - | repeat:Zoom
 zoom_reset | zoom 100% | Zoom | Harmless | - | repeat:Zoom

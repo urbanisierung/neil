@@ -254,12 +254,20 @@ impl Jobs {
         let mut rx = self.h.bus.subscribe();
         self.h.rt.spawn(async move {
             loop {
+                // A fired command watch (`watch.fired` on the bus) is a toast line.
+                let mut fired: Vec<String> = vec![];
                 match rx.recv().await {
-                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Ok(e) => fired.extend(views::home::fired(&e)),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
                     Err(_) => return,
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                while rx.try_recv().is_ok() {}
+                while let Ok(e) = rx.try_recv() {
+                    fired.extend(views::home::fired(&e));
+                }
+                for t in fired {
+                    j.wake.send(Msg::Home(views::home::Msg::Fired(t)));
+                }
                 j.read_board();
                 j.read_notices();
             }
@@ -314,6 +322,8 @@ pub struct App {
     pub stage_local: views::stage::Local,
     /// The Left column's own view state (cursor, folds, row cache; 1.3).
     pub left_local: Rc<views::left::Local>,
+    /// Home pages: projects, activities, accounts, prompts (6.8-6.10).
+    pub home: views::home::State,
     /// The terminal panes (phase 2).
     pub term: crate::term::Terms,
     /// Stage screens built during the current view build ([`views::stage::drive::screen_at`]);
@@ -393,6 +403,7 @@ impl App {
             seed: None,
             stage_local: views::stage::Local::default(),
             left_local: Rc::default(),
+            home: Default::default(),
             host: Default::default(),
             settings: Default::default(),
             dialogs: Default::default(),
@@ -446,6 +457,11 @@ impl App {
                 self.fit = fit_cols(c);
                 views::stage::drive::set_size(&mut self.host.st, c, r);
                 self.host.resize(c, r);
+                // The Left column's Projects section: read the snapshot once, off the loop.
+                if self.home.store.is_some() && !self.home.loaded && !self.home.projects.asked {
+                    self.home.projects.asked = true;
+                    views::home::update(self, views::home::Msg::Reload, fx);
+                }
                 if !self.sized {
                     self.sized = true;
                     fx.focus = Some(views::stage::ID.into());
@@ -515,10 +531,15 @@ impl Program for App {
         if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
             return Some(Msg::Rt(RtMsg::Quit));
         }
+        // 6.7: the prompt picker, and Ctrl+P where a prompt can be pasted.
+        if let Some(m) = views::home::paste::intercept(self, k) {
+            return Some(m);
+        }
         // 4.5/4.6/4.8: the settings lens and the dialogs are modal, F12 and the lens key are
         // the shell's own.
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if self.settings.open
+            || (self.home.page.is_some() && self.layers.is_empty())
             || self.dialogs.open.is_some()
             || k.code == KeyCode::F(12)
             || (self.row.perf && k.code == KeyCode::Esc)
@@ -577,7 +598,17 @@ impl Program for App {
         if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
             return Some(Msg::Rt(RtMsg::Quit));
         }
+        // 6.7: also here, for a field the shell treats as modal (the reply field).
+        if let Some(m) = views::home::paste::intercept(self, k) {
+            return Some(m);
+        }
         if let Some(m) = views::lens::settings::key(self, k) {
+            return m;
+        }
+        if self.layers.is_empty()
+            && !self.dialogs.open.is_some()
+            && let Some(m) = views::home::key(self, k)
+        {
             return m;
         }
         if k.code == KeyCode::F(12) {
@@ -648,6 +679,12 @@ impl Program for App {
         if self.settings.open {
             return views::lens::settings::paste(self, text);
         }
+        if self.layers.is_empty()
+            && self.dialogs.open.is_none()
+            && let Some(m) = views::home::paste(self, text.clone())
+        {
+            return Some(m);
+        }
         if self.dialogs.open.is_some() {
             return views::dialogs::paste(self, text);
         }
@@ -666,6 +703,12 @@ impl Program for App {
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
         if self.settings.open {
             return views::lens::settings::mouse(self, ev);
+        }
+        if self.layers.is_empty()
+            && self.home.page.is_some()
+            && let Some(m) = views::home::mouse(self, ev)
+        {
+            return Some(m);
         }
         if self.layers.is_empty()
             && let Some(m) = views::stage::watched::mouse(self, ev)
@@ -708,6 +751,7 @@ fn join_us(it: impl Iterator<Item = std::time::Duration>) -> String {
 /// gets a waker for the loop (to stop it from elsewhere, e.g. on SIGTERM).
 pub fn launch(
     h: Arc<AppHandle>,
+    store: Option<views::home::store::Shared>,
     started: impl FnOnce(Waker<Msg>),
 ) -> std::io::Result<crate::rt::Stats> {
     use crate::rt::{input::Input, loop_, suspend, wake};
@@ -724,6 +768,7 @@ pub fn launch(
         started(waker.clone());
         let theme = Theme::default().quantize(ColorDepth::from_env());
         let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
+        app.home.store = store;
         views::layers::setup::attach(&mut app, &h, &waker);
         app.lu.wizard.cfg = h.cfg.clone();
         app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(

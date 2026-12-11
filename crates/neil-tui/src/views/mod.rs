@@ -45,6 +45,7 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
         "facts" => facts::mouse(app, ev),
         "actions" => action_row::mouse(app, ev),
         "layer" => layers::mouse(app, ev),
+        "home" => home::mouse(app, ev),
         "dlg" => dialogs::mouse(app, ev),
         _ => None,
     }
@@ -99,6 +100,9 @@ pub fn view(app: &App) -> Node<Msg> {
     }
     if let Some(d) = dialogs::view(app) {
         root.push(d);
+    }
+    if let Some(p) = home::paste::view(app) {
+        root.push(p);
     }
     root.extend(toasts::perf_view(app));
     root.extend(toasts::toast_view(app));

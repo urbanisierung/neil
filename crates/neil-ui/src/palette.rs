@@ -345,6 +345,10 @@ fn commands(
     );
     add("Charts", "view", Action::OpenCharts);
     add("Organize sessions", "view", Action::OpenOrganize);
+    add("Home: projects", "view", Action::OpenHome);
+    add("Home: new project", "view", Action::NewProject);
+    add("Home: accounts", "view", Action::OpenAccounts);
+    add("Home: prompts", "view", Action::OpenPrompts);
     add("Post to Slack thread", "view", Action::OpenSlackThread);
     add("Workflow log", "view", Action::ToggleWfLog);
     let theme = if st.light_theme {

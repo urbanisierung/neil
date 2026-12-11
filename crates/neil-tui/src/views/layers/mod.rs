@@ -98,6 +98,7 @@ pub fn run_action(app: &mut App, a: Action, fx: &mut Fx) {
             neil_ui::Cmd::OpenSetup(s) => Some(Action::OpenSetup(*s)),
             neil_ui::Cmd::OpenSetupPage(p) => Some(Action::OpenSetupPage(*p)),
             neil_ui::Cmd::OpenCapabilities => Some(Action::OpenCapabilities),
+            neil_ui::Cmd::OpenHome(p) => crate::views::home::action_of(p),
             _ => None,
         };
         match again {

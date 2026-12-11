@@ -327,6 +327,11 @@ fn the_config_names_are_the_ones_users_already_have() {
         "group_delete",
         "move_up",
         "move_down",
+        // Home pages (plan 6.8-6.10)
+        "open_home",
+        "new_project",
+        "open_accounts",
+        "open_prompts",
     ];
     want.sort();
     assert_eq!(got, want);

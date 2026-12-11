@@ -998,6 +998,7 @@ pub fn effect_class(c: &Cmd) -> Effect {
         | Cmd::OpenFeedback
         | Cmd::OpenFeedbackDraft(_)
         | Cmd::OpenCharts
+        | Cmd::OpenHome(_)
         | Cmd::OpenOrganize
         | Cmd::OpenSlackThread(_)
         | Cmd::OpenCloudGuide

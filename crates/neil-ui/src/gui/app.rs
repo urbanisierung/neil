@@ -164,6 +164,7 @@ async fn exec(o: Arc<Orchestrator>, open: Arc<super::OpenFn>, c: Cmd) -> Result<
         | Cmd::OpenFeedback
         | Cmd::OpenFeedbackDraft(_)
         | Cmd::OpenCharts
+        | Cmd::OpenHome(_)
         | Cmd::OpenOrganize
         | Cmd::OpenSlackThread(_)
         | Cmd::OpenCloudGuide

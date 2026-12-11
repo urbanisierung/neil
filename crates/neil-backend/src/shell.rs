@@ -24,6 +24,20 @@ pub fn shell_command(
 
 /// The PTY command for [`shell_command`]'s line: only its environment (nothing inherited
 /// beyond it), started in `cwd`.
+/// `argv` as a command (no shell) with `env` added to this process's environment.
+pub fn argv_builder(
+    argv: &[String],
+    env: &[(String, String)],
+) -> Option<portable_pty::CommandBuilder> {
+    let (prog, args) = argv.split_first()?;
+    let mut cmd = portable_pty::CommandBuilder::new(prog);
+    cmd.args(args);
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    Some(cmd)
+}
+
 pub fn shell_builder(cl: &CommandLine, cwd: &Path) -> portable_pty::CommandBuilder {
     let mut cmd = portable_pty::CommandBuilder::new(&cl.program);
     cmd.args(&cl.args);

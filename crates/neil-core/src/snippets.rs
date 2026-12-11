@@ -75,7 +75,7 @@ pub fn default_dir(config_dir: &Path) -> PathBuf {
 }
 
 /// Is `name` a valid snippet name?
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     let b = name.as_bytes();
     (1..=64).contains(&b.len())
         && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())

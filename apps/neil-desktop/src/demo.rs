@@ -2524,6 +2524,7 @@ pub async fn run() -> Result<ExitCode> {
         seed_hub(&w.db, &ids, now)?;
     }
     seed_artifacts(&w.db, &ids, now, &dir)?;
+    seed_projects(&w.db, now)?;
     // Enterprise tracks B, C, D (docs/design/enterprise/PLAN.md): their demo rows.
     crate::demo_agents::seed(&w.db, &ids, now)?;
     // Not in the edge-state and setup fleets: its stuck cloud session would be on the stage
@@ -2974,7 +2975,11 @@ pub async fn run() -> Result<ExitCode> {
                 let _ = tokio::signal::ctrl_c().await;
                 q.cancel();
             });
-            if let Err(e) = crate::tui_launch::run(h, &dir.join("neil.log"), quit).await {
+            let store: std::sync::Arc<dyn neil_tui::views::home::store::Store> =
+                std::sync::Arc::new(w.db.clone());
+            if let Err(e) =
+                crate::tui_launch::run(h, Some(store), &dir.join("neil.log"), quit).await
+            {
                 eprintln!("neil demo: {e:#}");
             }
         }
@@ -3048,6 +3053,78 @@ fn demo_organize() -> neil_ui::handle::OrganizeHooks {
 
 /// Claude's memory files and the repository's `CLAUDE.md` for the memory overlay: the demo
 /// profiles' config dir is `<dir>/claude`, and the checkout of every demo repo is `dir`.
+/// One project, "Billing rewrite", holding all seven activity kinds (a session with its
+/// terminal, PR and Slack thread, a cloud session, a watched PR, a command watcher), and a few
+/// Unsorted activities whose repository suggests it. Demo names only.
+fn seed_projects(db: &neil_storage::Db, now: i64) -> Result<()> {
+    use neil_core::project::{ActivityKind as K, NewActivity};
+    let a = |kind, key: &str, title: &str, parent: Option<(K, &str)>| NewActivity {
+        kind,
+        key: key.into(),
+        title: title.into(),
+        repo: Some("acme/billing".into()),
+        account: None,
+        parent: parent.map(|(k, p)| (k, p.into())),
+    };
+    let own = [
+        a(
+            K::Local,
+            "demo-proj-local",
+            "Move invoices to the ledger",
+            None,
+        ),
+        a(
+            K::Terminal,
+            "demo-proj-local/1",
+            "Shell: cargo test",
+            Some((K::Local, "demo-proj-local")),
+        ),
+        a(
+            K::Pr,
+            "acme/billing#412",
+            "Ledger writes behind a flag",
+            Some((K::Local, "demo-proj-local")),
+        ),
+        a(
+            K::Slack,
+            "demo-proj-slack",
+            "Thread: invoice rounding",
+            Some((K::Local, "demo-proj-local")),
+        ),
+        a(K::Cloud, "demo-proj-cloud", "Replay webhook failures", None),
+        a(K::WatchPr, "acme/billing#398", "Watch: retry policy", None),
+        a(
+            K::WatchCmd,
+            "demo-proj-cmd",
+            "Watch: cargo test -p billing",
+            None,
+        ),
+    ];
+    let un = [
+        a(K::Local, "demo-un-1", "Fix tax rounding", None),
+        a(K::Cloud, "demo-un-2", "Draft the migration notes", None),
+        NewActivity {
+            repo: Some("acme/docs".into()),
+            ..a(K::Local, "demo-un-3", "Tidy the docs index", None)
+        },
+    ];
+    let all: Vec<_> = own.iter().chain(un.iter()).cloned().collect();
+    db.activities_sync(&all, now)?;
+    let p = db.project_create(
+        "Billing rewrite",
+        "Move billing to the new ledger.",
+        None,
+        &["acme/billing".to_string()],
+        now,
+    )?;
+    for x in own.iter().filter(|x| x.parent.is_none()) {
+        if let Some(r) = db.activity_by_key(x.kind, &x.key)? {
+            db.activity_file(r.id, Some(p), now)?;
+        }
+    }
+    Ok(())
+}
+
 fn seed_memory(dir: &std::path::Path) -> Result<()> {
     let mem =
         neil_core::ledger::paths::project_dir(&dir.join("claude"), &dir.display().to_string())

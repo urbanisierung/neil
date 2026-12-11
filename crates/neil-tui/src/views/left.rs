@@ -19,6 +19,7 @@ use crate::app::Fleet;
 use crate::ui::tree::{Act, Fold, Row, Tree, TreeData};
 use crate::ui::vlist::ListState;
 use crate::ui::{Node, Role, col, heading, modal};
+use crate::views::home::{self, Page, store::Snapshot};
 use crate::views::stage::drive::{Clock, In};
 use crate::{App, Msg, rt::RtMsg, views::stage};
 use neil_core::{Light, SessionId};
@@ -48,6 +49,17 @@ enum Kind {
         pinned: bool,
         silenced: bool,
     },
+    /// The Projects heading, a project or Unsorted (plan 6.8). `open`: the page a click or
+    /// `Enter` opens; `head`: the heading that folds.
+    Proj {
+        key: String,
+        title: String,
+        n: usize,
+        open: Option<Page>,
+        head: bool,
+        /// Activities that need the person ([`home::projects::needs`]).
+        needs: usize,
+    },
 }
 
 struct Entry {
@@ -63,6 +75,72 @@ struct Model {
     entries: Vec<Entry>,
     /// A flat list of groups from `Fleet` (no board yet): no fold column.
     flat: bool,
+    /// Rows before the groups (the Projects section).
+    lead: usize,
+}
+
+/// The Projects section from the Home snapshot: nothing until there is a project or an
+/// Unsorted activity (so a column without Home is as it was).
+fn projects(app: &App) -> Vec<Entry> {
+    let s = &app.home.snap;
+    let un = s.unsorted().count();
+    if s.projects.is_empty() && un == 0 {
+        return vec![];
+    }
+    let e = |depth, kind| Entry {
+        depth,
+        kind,
+        end: 0,
+        has_kids: false,
+    };
+    let nm = &app.host.st.all.needs_me;
+    use home::projects::Scope as S;
+    let p = |key: &str, title: &str, n, open, head, sc| Kind::Proj {
+        key: key.into(),
+        title: title.into(),
+        n,
+        open,
+        head,
+        needs: home::projects::needs(s, nm, sc),
+    };
+    let mut v = vec![e(
+        0,
+        p(
+            "\0projects",
+            "Projects",
+            s.projects.len(),
+            Some(Page::Projects),
+            true,
+            S::Filed,
+        ),
+    )];
+    for x in &s.projects {
+        let k = p(
+            &format!("\0p{}", x.id),
+            &x.name,
+            s.in_project(x.id).count(),
+            Some(Page::Project(x.id)),
+            false,
+            S::Project(x.id),
+        );
+        v.push(e(1, k));
+    }
+    if un > 0 {
+        v.push(e(
+            1,
+            p(
+                "\0unsorted",
+                "Unsorted",
+                un,
+                Some(Page::Projects),
+                false,
+                S::Unsorted,
+            ),
+        ));
+    }
+    v[0].end = v.len() as u32;
+    v[0].has_kids = v.len() > 1;
+    v
 }
 
 fn light_mark(l: Light) -> (&'static str, Role) {
@@ -77,8 +155,17 @@ fn light_mark(l: Light) -> (&'static str, Role) {
 impl Model {
     fn build(app: &App) -> Self {
         let board = &app.host.st.all;
+        let mut head = projects(app);
+        let lead = head.len();
         if board.groups.is_empty() {
-            return Self::flat(&app.fleet);
+            let mut m = Self::flat(&app.fleet);
+            m.lead = lead;
+            for e in &mut m.entries {
+                e.end += lead as u32;
+            }
+            head.append(&mut m.entries);
+            m.entries = head;
+            return m;
         }
         fn node(n: &neil_board::TreeNode, depth: u8, out: &mut Vec<Entry>) {
             let at = out.len();
@@ -99,8 +186,8 @@ impl Model {
             }
             out[at].end = out.len() as u32;
         }
-        let mut entries =
-            Vec::with_capacity(board.groups.iter().map(|g| 1 + g.stats.sessions).sum());
+        let mut entries = head;
+        entries.reserve(board.groups.iter().map(|g| 1 + g.stats.sessions).sum());
         for g in &board.groups {
             let at = entries.len();
             entries.push(Entry {
@@ -123,6 +210,7 @@ impl Model {
         Self {
             entries,
             flat: false,
+            lead,
         }
     }
 
@@ -145,6 +233,7 @@ impl Model {
         Self {
             entries,
             flat: true,
+            lead: 0,
         }
     }
 }
@@ -154,6 +243,7 @@ fn fold_key(e: &Entry) -> String {
     match &e.kind {
         Kind::Group { key, .. } => key.clone(),
         Kind::Session { id, .. } => format!("s:{}", id.as_str()),
+        Kind::Proj { key, .. } => key.clone(),
     }
 }
 
@@ -168,6 +258,7 @@ fn ident(e: &Entry) -> Cursor {
     match &e.kind {
         Kind::Group { key, .. } => Cursor::Group(key.clone()),
         Kind::Session { id, .. } => Cursor::Session(id.clone()),
+        Kind::Proj { key, .. } => Cursor::Group(key.clone()),
     }
 }
 
@@ -188,6 +279,7 @@ struct Sig {
 
 struct Cache {
     fleet: ArcWeak<Fleet>,
+    snap: ArcWeak<Snapshot>,
     model: Rc<Model>,
     /// What `vis` was made from; `None` until the first frame.
     sig: Option<Sig>,
@@ -217,6 +309,7 @@ fn closed(e: &Entry, app: &App, toggled: &BTreeSet<String>) -> bool {
     let (base, key) = match &e.kind {
         Kind::Group { key, .. } => (app.host.st.collapsed.contains(key), key.clone()),
         Kind::Session { id, .. } => (app.host.st.folded.contains(id), fold_key(e)),
+        Kind::Proj { key, .. } => (false, key.clone()),
     };
     base != toggled.contains(&key)
 }
@@ -237,15 +330,17 @@ struct Ctx {
 fn ctx(app: &App) -> Ctx {
     let local = local(app);
     let now = std::sync::Arc::downgrade(&app.fleet);
+    let snap = std::sync::Arc::downgrade(&app.home.snap);
     let toggled = local.toggled.borrow().clone();
     let mut cache = local.cache.borrow_mut();
     let fresh = match cache.as_ref() {
-        Some(c) => c.fleet.ptr_eq(&now),
+        Some(c) => c.fleet.ptr_eq(&now) && c.snap.ptr_eq(&snap),
         None => false,
     };
     if !fresh {
         *cache = Some(Cache {
             fleet: now,
+            snap,
             model: {
                 BUILDS.with(|b| b.set(b.get() + 1));
                 Rc::new(Model::build(app))
@@ -274,7 +369,7 @@ fn ctx(app: &App) -> Ctx {
         vis: c.vis.clone(),
         scroll: app.groups.clone(),
         clock: app.clock.clone(),
-        group_sel: app.group_sel,
+        group_sel: app.group_sel + c.model.lead,
         selected: app.host.st.selected.clone(),
     }
 }
@@ -341,6 +436,25 @@ impl TreeData for Ctx {
         let v = self.vis[i];
         let e = &self.model.entries[v.entry as usize];
         let mut r = match &e.kind {
+            Kind::Proj {
+                title,
+                n,
+                head,
+                key,
+                needs,
+                ..
+            } => {
+                let mut r = Row::new(title);
+                r.head = *head;
+                r.count = Some(*n);
+                r.alert = *needs;
+                r.lead = match (*head, key.as_str()) {
+                    (true, _) => None,
+                    (_, "\0unsorted") => Some(("○", Role::Muted)),
+                    _ => Some(("◆", Role::Accent)),
+                };
+                r
+            }
             Kind::Group {
                 title,
                 own,
@@ -439,10 +553,17 @@ fn apply(c: &Ctx, a: Act) -> Option<Msg> {
                     let ev = In::Click(Click::Row(id.clone()));
                     Some(Msg::Stage(stage::Msg::In(ev, (c.clock)())))
                 }
+                Kind::Proj { head: true, .. } if v.fold.foldable() => {
+                    apply(c, Act::Fold(i, v.fold == Fold::Closed))
+                }
+                Kind::Proj { open, .. } => {
+                    *c.local.cursor.borrow_mut() = Some(ident(e));
+                    Some(Msg::Home(home::Msg::Open((*open)?)))
+                }
                 Kind::Group { .. } if v.fold.foldable() => {
                     apply(c, Act::Fold(i, v.fold == Fold::Closed))
                 }
-                Kind::Group { .. } => Some(Msg::Stage(stage::Msg::Group(i))),
+                Kind::Group { .. } => Some(Msg::Stage(stage::Msg::Group(i - c.model.lead))),
             }
         }
     }

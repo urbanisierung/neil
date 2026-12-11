@@ -26,6 +26,8 @@ mod doctor;
 #[cfg(feature = "app-handle")]
 mod feedback_ai;
 mod feedback_cmd;
+#[cfg(feature = "tui")]
+mod home_store;
 #[cfg(feature = "app-handle")]
 mod hub;
 mod init;
@@ -54,6 +56,7 @@ mod subscribe;
 mod summarise;
 mod tools;
 mod tui_launch;
+mod watch_cmds;
 mod watch_gap;
 #[cfg(feature = "web")]
 mod web;
@@ -1139,7 +1142,7 @@ async fn run_safe_tui(
             }
         })
     };
-    let r = tui_launch::run(h, log, tui_quit).await;
+    let r = tui_launch::run(h, None, log, tui_quit).await;
     let fixed = if watcher.is_finished() {
         watcher.await.unwrap_or(false)
     } else {
@@ -1453,6 +1456,7 @@ fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: Cancella
         }
         source::spawn_all(&w, stop.clone());
         subscribe::spawn_all(&w, stop.clone());
+        watch_cmds::spawn_watch_cmds(&w, stop.clone());
         wf.spawn_scheduler(stop);
         // PATH from the cache this start (6.4): ask the login shell later, for the next one.
         neil_core::local::spawn_login_path_refresh(Duration::from_secs(10));
@@ -1496,7 +1500,9 @@ async fn run_ready(
         h.integrations = Some(integration_hooks(profile, paths, r.w.orchestrator.clone()));
         h.setup = Some(setup_hooks(&r.w, r.status_rx.clone(), paths));
         let log = detach::log_file(&wire::data_dir(&r.w.cfg));
-        let end = tui_launch::run(h, &log, quit).await;
+        let store: Arc<dyn neil_tui::views::home::store::Store> =
+            Arc::new(home_store::DesktopStore::new(r.w.clone()));
+        let end = tui_launch::run(h, Some(store), &log, quit).await;
         r.shutdown().await;
         return end.map(|()| ExitCode::SUCCESS);
     }

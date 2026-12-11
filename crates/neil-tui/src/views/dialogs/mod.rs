@@ -273,6 +273,9 @@ pub fn open_cmd(app: &mut App, c: &neil_ui::Cmd) -> bool {
 /// `a` was taken.
 pub fn open_action(app: &mut App, a: &neil_ui::keymap::Action, fx: &mut Fx) -> bool {
     use neil_ui::keymap::Action as A;
+    if crate::views::home::open_action(app, a, fx) {
+        return true;
+    }
     let kind = match a {
         A::OpenMemory => Kind::Memory,
         A::ToggleUpdates => Kind::Updates,

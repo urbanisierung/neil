@@ -176,6 +176,45 @@ impl Engine {
                 paste,
             )
             .map_err(|e| format!("the shell did not start: {e}"))?;
+        Ok(Self::run(
+            rt,
+            host,
+            pty,
+            spawned,
+            (rows, cols),
+            Box::new(|| {}),
+        ))
+    }
+
+    /// Runs `argv` (no shell) with `env` added to Neil's own. No history or log sink is
+    /// attached: the output only reaches the terminal grid. `on_exit` runs when the
+    /// program's output ends. Blocking (the fork): call it off the loop.
+    pub fn command(
+        rt: &tokio::runtime::Handle,
+        argv: &[String],
+        env: &[(String, String)],
+        size: (u16, u16),
+        on_exit: Box<dyn FnOnce() + Send>,
+    ) -> Result<Arc<Self>, String> {
+        let prog = argv.first().ok_or("nothing to run")?;
+        let cmd = neil_backend::argv_builder(argv, env).ok_or("nothing to run")?;
+        let host = neil_backend::PtyHost::new();
+        let pty = SessionId::new();
+        let (rows, cols) = size;
+        let spawned = host
+            .spawn_command_paste(&pty, cmd, neil_backend::PtySize { rows, cols }, None)
+            .map_err(|e| format!("{prog} did not start: {e}"))?;
+        Ok(Self::run(rt, host, pty, spawned, size, on_exit))
+    }
+
+    fn run(
+        rt: &tokio::runtime::Handle,
+        host: neil_backend::PtyHost,
+        pty: SessionId,
+        spawned: neil_backend::SpawnedSession,
+        (rows, cols): (u16, u16),
+        on_exit: Box<dyn FnOnce() + Send>,
+    ) -> Arc<Self> {
         let me = Arc::new(Self {
             vt: Mutex::new(neil_vt::new_engine(Size { rows, cols })),
             ended: AtomicBool::new(false),
@@ -193,8 +232,9 @@ impl Engine {
                 me.ended.store(true, Ordering::Release);
                 neil_core::activity::output();
             }
+            on_exit();
         });
-        Ok(me)
+        me
     }
 }
 
