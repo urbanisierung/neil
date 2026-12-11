@@ -96,6 +96,9 @@ pub enum Placement {
     Center,
     /// Against the bottom-right corner.
     BottomRight,
+    /// At this offset from the host's top-left corner, kept inside the host (anchored
+    /// popups: context menus).
+    At(u16, u16),
 }
 
 /// Key handler of a trapping container (see [`Node::trap`]).

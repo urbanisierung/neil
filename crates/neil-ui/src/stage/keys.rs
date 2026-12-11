@@ -838,23 +838,49 @@ pub mod act {
 
 /// The keys of the three lanes (docs/design/tui/05-lanes.md): key, then what it does. The
 /// footer and the help read these; the lanes' key handler is `neil_tui::views::lanes::key`.
+/// Each table is most useful first: [`lanes::fit`] drops from the end when narrow, so the
+/// order is the priority.
 pub mod lanes {
+
     pub const PROJECTS: &[(&str, &str)] = &[
         ("n", "new project"),
-        ("N", "sub-project"),
         ("a", "add activity"),
+        (".", "actions"),
+        ("N", "sub-project"),
         ("r", "rename"),
-        ("d", "delete"),
         ("m", "move"),
+        ("d", "delete"),
+        ("L", "new local session"),
         ("h/l", "fold"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
-        ("a", "add activity"),
-        ("u", "remove"),
-        ("o", "open in browser"),
         ("Enter", "details"),
+        ("a", "add"),
+        (".", "actions"),
+        ("o", "open in browser"),
+        ("u", "remove"),
+        ("L", "new local session"),
         ("h/l", "fold"),
     ];
+    /// The context menu of a project or an activity (`.`, Shift+F10, right click).
+    pub const MENU: &[(&str, &str)] = &[
+        ("Enter", "run"),
+        ("↑↓", "move"),
+        ("Esc", "close"),
+        ("key", "run directly"),
+    ];
+    /// The add-activity picker: the groups, inside a group, a start field.
+    pub const PICK_TOP: &[(&str, &str)] = &[("Enter/→", "open"), ("↑↓", "move"), ("Esc", "close")];
+    pub const PICK_GROUP: &[(&str, &str)] = &[
+        ("Enter", "add"),
+        ("Space", "mark"),
+        ("↑↓", "move"),
+        ("Esc/←", "back"),
+        ("type", "filter"),
+    ];
+    /// Inside a group whose selected session runs in the cloud.
+    pub const PICK_OPEN: &[(&str, &str)] = &[("Ctrl+O", "open in browser")];
+    pub const PICK_INPUT: &[(&str, &str)] = &[("Enter", "start"), ("Esc", "back")];
     /// Any lane: the new-local-session flow (docs/design/tui/08-local-repos.md).
     pub const LOCAL: &[(&str, &str)] = &[("L", "new local session")];
     pub const LOCAL_REPOS: &[(&str, &str)] = &[
@@ -869,11 +895,12 @@ pub mod lanes {
     pub const LOCAL_PROMPT: &[(&str, &str)] = &[("Enter", "start"), ("Esc", "back")];
     pub const LOCAL_STARTING: &[(&str, &str)] = &[("Esc", "hide (keeps going)")];
     pub const DETAILS: &[(&str, &str)] = &[
-        ("Enter/i", "type in the terminal"),
+        ("Enter/i", "type"),
+        ("h", "back"),
+        (".", "actions"),
         ("o", "open in browser"),
         ("/", "find"),
         ("[ ]", "tabs"),
-        ("h", "back"),
     ];
     /// While the Details terminal has the keyboard (every other key is the program's).
     pub const TERMINAL: &[(&str, &str)] = &[
@@ -892,9 +919,9 @@ pub mod lanes {
         ("Esc", "cancel"),
     ];
     pub const ALWAYS: &[(&str, &str)] = &[
-        ("Tab", "lane"),
         ("Ctrl+K", "menu"),
         ("?", "help"),
+        ("Tab", "lane"),
         ("Ctrl+Q", "quit"),
     ];
 
@@ -904,6 +931,67 @@ pub mod lanes {
             .map(|(k, v)| format!("{k} {v}"))
             .collect();
         v.join(" · ")
+    }
+
+    /// [`line`] in at most `width` cells: whole hints drop from the end (lowest priority
+    /// first), but an `Esc` hint stays while it fits; a lone hint too long is cut with `…`.
+    pub fn fit(keys: &[&[(&str, &str)]], width: usize) -> String {
+        let all: Vec<String> = (keys.iter().flat_map(|k| k.iter()))
+            .map(|(k, v)| format!("{k} {v}"))
+            .collect();
+        fit_parts(all, width)
+    }
+
+    /// [`fit`] for a line already joined with ` · ` (dialogs whose hints are strings).
+    pub fn fit_str(s: &str, width: usize) -> String {
+        let lead = s.len() - s.trim_start().len();
+        let parts: Vec<String> = s.trim().split(" · ").map(str::to_string).collect();
+        let out = fit_parts(parts, width.saturating_sub(lead));
+        format!("{}{out}", &s[..lead])
+    }
+
+    fn fit_parts(mut parts: Vec<String>, width: usize) -> String {
+        let len = |p: &[String]| {
+            p.iter().map(|x| x.chars().count()).sum::<usize>() + 3 * p.len().saturating_sub(1)
+        };
+        while parts.len() > 1 && len(&parts) > width {
+            // The last hint that is not a way out goes first.
+            let i = (parts.iter())
+                .rposition(|p| !p.starts_with("Esc"))
+                .unwrap_or(parts.len() - 1);
+            parts.remove(i);
+        }
+        let s = parts.join(" · ");
+        if s.chars().count() <= width {
+            return s;
+        }
+        let mut c: String = s.chars().take(width.saturating_sub(1)).collect();
+        if width > 0 {
+            c.push('…');
+        }
+        c
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn fit_drops_low_priority_keeps_esc() {
+            let k: &[(&str, &str)] = &[("Enter", "run"), ("a", "add"), ("Esc", "close")];
+            assert_eq!(fit(&[k], 80), "Enter run · a add · Esc close");
+            assert_eq!(fit(&[k], 21), "Enter run · Esc close");
+            assert_eq!(fit(&[k], 9), "Esc close");
+            assert_eq!(fit(&[k], 5), "Esc …");
+            assert_eq!(fit_str(" a b · c d · Esc x", 12), " a b · Esc x");
+        }
+
+        #[test]
+        fn lane_footers_fit_80_columns() {
+            for k in [PROJECTS, ACTIVITIES, DETAILS, MENU, PICK_GROUP, TERMINAL] {
+                assert!(fit(&[k], 44).chars().count() <= 44);
+            }
+        }
     }
 }
 

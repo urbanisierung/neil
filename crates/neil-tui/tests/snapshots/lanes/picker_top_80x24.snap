@@ -1,7 +1,7 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
-┌ ▶ Projects ────┐┌ Activities ──────────┐┌ Details ───────────────────────────┐
-│   Bi┏ Add to Billing ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓dd an│
+┌ ▶ Projects (1) ┐┌ Activities ──────────┐┌ Details ───────────────────────────┐
+│   Bi┏ Add to Billing ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓     │
 │     ┃ Discovered sessions are in the groups below                      ┃     │
 │     ┃ ▸ Discovered cloud sessions (1) ›                                ┃     │
 │     ┃ ▸ Discovered local sessions (2) ›                                ┃     │
@@ -19,16 +19,16 @@
 │     ┃                                                                  ┃     │
 │     ┃                                                                  ┃     │
 │     ┃                                                                  ┃     │
-│     ┃ ↑↓ move · Enter/→ open group or start · Esc close                ┃     │
+│     ┃ Enter/→ open · ↑↓ move · Esc close                               ┃     │
 │Creat┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     │
 └────────────────┘└──────────────────────┘└────────────────────────────────────┘
-n new project · N sub-project · a…Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
+                                                Ctrl+K menu · ? help · Tab lane
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.....hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggg
-g.....h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.hgggggg
-g.....h..................................................................h.....g
+g.....h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.h.....g
+g.....h..................................................................hgggggg
 g.....h.m................................................................h.....g
 g.....h.h................................................................h.....g
 g.....h.h................................................................h.....g

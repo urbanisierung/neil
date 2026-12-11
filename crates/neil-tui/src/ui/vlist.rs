@@ -17,6 +17,8 @@ pub struct ListState {
     top: Cell<usize>,
     follow: Cell<bool>,
     rows: Cell<u16>,
+    /// Top-left cell of the list in the last frame (anchors popups to a row).
+    origin: Cell<(u16, u16)>,
 }
 
 impl ListState {
@@ -39,6 +41,17 @@ impl ListState {
     pub fn scroll(&self, d: i32) {
         self.top
             .set(self.top.get().saturating_add_signed(d as isize));
+    }
+    /// [`Self::window`] for a list painted in `area` (remembers where, see [`Self::row_at`]).
+    pub fn window_in(&self, area: Rect, len: usize, selected: usize) -> std::ops::Range<usize> {
+        self.origin.set((area.x, area.y));
+        self.window(len, area.height, selected)
+    }
+    /// The screen cell of row `i` in the last frame, when it was visible.
+    pub fn row_at(&self, i: usize) -> Option<(u16, u16)> {
+        let (top, n) = (self.top.get(), usize::from(self.rows.get()));
+        let (x, y) = self.origin.get();
+        (i >= top && i < top + n).then(|| (x, y + (i - top) as u16))
     }
     /// The window for `len` rows in `rows` lines with `selected`; updates the state.
     pub fn window(&self, len: usize, rows: u16, selected: usize) -> std::ops::Range<usize> {
@@ -130,7 +143,7 @@ impl<M> Widget<M> for VList<M> {
         let sel = crate::ui::theme::selected(cx, base);
         for (y, i) in self
             .state
-            .window(self.len, area.height, self.selected)
+            .window_in(area, self.len, self.selected)
             .enumerate()
         {
             let line = Rect::new(area.x, area.y + y as u16, area.width, 1);

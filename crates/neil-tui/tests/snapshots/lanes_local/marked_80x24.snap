@@ -1,7 +1,7 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
-┌ ▶ Projects ────┐┌ Activities ──────────┐┌ Details ───────────────────────────┐
-│   Bi┏ Choose repositories · Billing · 2 marked ━━━━━━━━━━━━━━━━━━━━━━━━┓dd an│
+┌ ▶ Projects (1) ┐┌ Activities ──────────┐┌ Details ───────────────────────────┐
+│   Bi┏ Choose repositories · Billing · 2 marked ━━━━━━━━━━━━━━━━━━━━━━━━┓     │
 │     ┃ Filter or owner/name: ▏                                          ┃     │
 │     ┃ [ ] acme/api                                                     ┃     │
 │     ┃ [x] acme/docs                                                    ┃     │
@@ -22,13 +22,13 @@
 │     ┃ Space mark · ↑↓ move · Enter next · type filter · Esc close      ┃     │
 │     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     │
 └────────────────┘└──────────────────────┘└────────────────────────────────────┘
-n new project · N sub-project · a…Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
+                                                Ctrl+K menu · ? help · Tab lane
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.....hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggg
-g.....h..................................................................hgggggg
-g.....h.ggg..............................................................h.....g
+g.....h..................................................................h.....g
+g.....h.ggg..............................................................hgggggg
 g.....h..................................................................h.....g
 g.....h.jjj..............................................................h.....g
 g.....h..................................................................h.....g

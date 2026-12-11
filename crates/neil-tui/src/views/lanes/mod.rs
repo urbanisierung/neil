@@ -11,6 +11,7 @@
 //! Every write is an [`Op`] run on a blocking job; the answer comes back as [`Msg::Ran`].
 
 pub mod local;
+pub mod menu;
 pub mod open;
 pub mod picker;
 pub mod rows;
@@ -181,6 +182,18 @@ pub enum Msg {
     /// A terminal activity's shell started (made off the loop).
     TermUp(TermKey, term::HostRef),
     TermFailed(TermKey, String),
+    /// Open the context menu of row `i` of `lane` (`None`: the selected row), hanging from
+    /// cell `at` (`None`: under the row).
+    OpenMenu {
+        lane: Lane,
+        i: Option<usize>,
+        at: Option<(u16, u16)>,
+    },
+    Menu(menu::CMsg),
+    /// Select project `p` in Projects (a sub-project group's "open").
+    GoProject(ProjectId),
+    /// Archive the session of a session activity (the stage's `Cmd::Archive`).
+    Archive(ActivityId),
 }
 
 #[derive(Debug, Default)]
@@ -197,6 +210,8 @@ pub struct State {
     pub alist: Rc<crate::ui::vlist::ListState>,
     pub mode: Mode,
     pub picker: Option<picker::State>,
+    /// The context menu of a project or an activity.
+    pub menu: Option<menu::State>,
     /// The new-local-session flow (docs/design/tui/08-local-repos.md).
     pub local: Option<local::State>,
     /// The last result or error.
@@ -587,8 +602,65 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             app.lanes.starting.retain(|x| *x != k);
             app.lanes.status = e;
         }
+        Msg::OpenMenu { lane, i, at } => open_menu(app, lane, i, at, fx),
+        Msg::Menu(m) => menu::update(app, m, fx),
+        Msg::GoProject(g) => {
+            // Unfold the ancestors so the row is there to select.
+            let mut up = Some(g);
+            while let Some(p) = up {
+                up = (app.home.snap.projects.iter())
+                    .find(|x| x.id == p)
+                    .and_then(|x| x.parent_id);
+                if let Some(u) = up {
+                    app.lanes.folded.remove(&u);
+                }
+            }
+            app.lanes.proj = Some(g);
+            app.lanes.act = None;
+            app.lanes.plist.follow();
+            focus(app, Lane::Projects, fx);
+        }
+        Msg::Archive(a) => {
+            let id = (app.home.snap.acts.iter())
+                .find(|x| x.id == a)
+                .and_then(|x| x.key.parse::<SessionId>().ok());
+            if let Some(id) = id {
+                app.lanes.status = "Archiving…".into();
+                crate::views::stage::drive::run(app, vec![neil_ui::Cmd::Archive(id)], fx);
+            }
+        }
     }
     sync_details(app, fx);
+}
+
+/// Selects row `i` (when given) and opens its context menu.
+fn open_menu(app: &mut App, lane: Lane, i: Option<usize>, at: Option<(u16, u16)>, fx: &mut Fx) {
+    let lane = if lane == Lane::Projects {
+        lane
+    } else {
+        Lane::Activities
+    };
+    if let Some(i) = i {
+        let m = match lane {
+            Lane::Projects => Msg::SelProject(i),
+            _ => Msg::SelAct(i),
+        };
+        update(app, m, fx);
+    }
+    let s = match lane {
+        Lane::Projects => project(app).map(|p| menu::for_project(app, p)),
+        _ => selected(app).map(|s| menu::for_activity(app, s)),
+    };
+    let Some(mut s) = s else {
+        app.lanes.status = match lane {
+            Lane::Projects => "No project yet: press n to create one",
+            _ => "No activity here yet: press a to add one",
+        }
+        .into();
+        return;
+    };
+    s.at = at.unwrap_or_else(|| menu::anchor(app, lane));
+    app.lanes.menu = Some(s);
 }
 
 /// The message that moves `id` under `to` (`None`: top level), or a status line when that
@@ -695,7 +767,21 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     if app.lanes.picker.is_some() {
         return Some(picker::key(app, k));
     }
+    if app.lanes.menu.is_some() {
+        if !plain(k) {
+            return None;
+        }
+        return Some(menu::key(app, k));
+    }
     let l = &app.lanes;
+    if l.mode == Mode::Normal && menu::opens(k) {
+        let m = Msg::OpenMenu {
+            lane: l.focus,
+            i: None,
+            at: None,
+        };
+        return Some(Some(root(m)));
+    }
     if let Mode::Name { .. } = l.mode {
         if !plain(k) {
             return None;
@@ -866,6 +952,9 @@ pub fn mouse(app: &App, ev: &MouseIn) -> Option<Root> {
     if id == picker::ID {
         return picker::mouse(app, ev);
     }
+    if app.lanes.menu.is_some() {
+        return menu::mouse(app, ev);
+    }
     let lane = match id {
         ID_P => Lane::Projects,
         ID_A => Lane::Activities,
@@ -878,6 +967,11 @@ pub fn mouse(app: &App, ev: &MouseIn) -> Option<Root> {
             _ => Msg::SelAct(i),
         })),
         (MouseAct::Click { .. }, None) => Some(root(Msg::Focus(lane))),
+        (MouseAct::Right, Some(i)) if lane != Lane::Details => Some(root(Msg::OpenMenu {
+            lane,
+            i: Some(i),
+            at: Some((ev.x, ev.y)),
+        })),
         (MouseAct::Wheel(n), _) => Some(root(Msg::Scroll(lane, i32::from(*n) * 3))),
         _ => None,
     }

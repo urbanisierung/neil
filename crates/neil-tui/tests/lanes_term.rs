@@ -248,7 +248,7 @@ fn a_terminal_activity_runs_a_shell_in_details() {
     r.t.press("ctrl+g").press("esc");
     assert!(!r.app().term.live(&k));
     assert_eq!(r.app().lanes.focus, Lane::Details);
-    assert!(r.t.render().contains("Enter/i type in the terminal"));
+    assert!(r.t.render().contains("Enter/i type"));
     r.t.press("enter");
     assert!(r.app().term.live(&k), "Enter types into it again");
     r.t.press("ctrl+g").press("esc").press("h");

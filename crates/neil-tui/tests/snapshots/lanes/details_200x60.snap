@@ -1,11 +1,13 @@
 # 200x60
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
-┌ Projects ────────────────────────┐┌ Activities ──────────────────────────────────────────┐┏ ▶ Details ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┌ Projects (4) ────────────────────┐┌ Activities (2) ──────────────────────────────────────┐┏ ▶ Details ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
 │ ▾ Billing                      2 ││ ▾ ● Move invoices to the ledger                      │┃Move invoices to the ledger                                                                               ┃
 │  ▾ API                         1 ││    $ terminal 1                                      │┃local session                                                                                             ┃
-│     Auth                       0 ││ ▾ API                                              1 │┃repository: acme/billing                                                                                  ┃
-│   Docs                         0 ││    ◆ Replay webhook failures                         │┃account: default                                                                                          ┃
-│                                  ││    Auth                                            0 │┃id: l1                                                                                                    ┃
+│     Auth                       0 ││ ▾ API                                              1 │┃                                                                                                          ┃
+│   Docs                         0 ││    ◆ Replay webhook failures                         │┃Repository acme/billing                                                                                   ┃
+│                                  ││    Auth                                            0 │┃Account    default                                                                                        ┃
+│                                  ││                                                      │┃Id         l1                                                                                             ┃
+│                                  ││                                                      │┃                                                                                                          ┃
 │                                  ││                                                      │┃The session is not running here; its pane shows when it does.                                             ┃
 │                                  ││                                                      │┃                                                                                                          ┃
 │                                  ││                                                      │┃                                                                                                          ┃
@@ -55,21 +57,19 @@
 │                                  ││                                                      │┃                                                                                                          ┃
 │                                  ││                                                      │┃                                                                                                          ┃
 │                                  ││                                                      │┃                                                                                                          ┃
-│                                  ││                                                      │┃                                                                                                          ┃
-│                                  ││                                                      │┃                                                                                                          ┃
 └──────────────────────────────────┘└──────────────────────────────────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-Enter/i type in the terminal · o open in browser · / find · [ ] tabs · h back                                                                             Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
+ Enter/i type · h back · . actions · o open in browser · / find · [ ] tabs                                                                                Ctrl+K menu · ? help · Tab lane · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
-g..................................gg......................................................gh..........................................................................................................h
+g..................................gg......................................................ghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 g..g.............................g.gg..g.g.................................................ghggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggh
-g...g............................g.gg.g..................................................g.ghggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggh
-g.g..............................g.gg..g.m.................................................ghggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggh
-g..................................gg..g.................................................g.ghggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggh
+g...g............................g.gg.g..................................................g.gh..........................................................................................................h
+g.g..............................g.gg..g.m.................................................gh..........................................................................................................h
+g..................................gg..g.................................................g.gh..........................................................................................................h
+g..................................gg......................................................gh..........................................................................................................h
+g..................................gg......................................................gh..........................................................................................................h
 g..................................gg......................................................ghggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggh
-g..................................gg......................................................gh..........................................................................................................h
-g..................................gg......................................................gh..........................................................................................................h
 g..................................gg......................................................gh..........................................................................................................h
 g..................................gg......................................................gh..........................................................................................................h
 g..................................gg......................................................gh..........................................................................................................h

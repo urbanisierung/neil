@@ -678,6 +678,8 @@ const LAYER: u8 = 7;
 /// starting the session stays on the key.
 fn hint_row(buf: &mut Buffer, area: Rect, y: u16, text: &str, st: ratatui::style::Style) {
     let mut x = area.x;
+    // Whole hints drop from the end when narrow (the Esc one stays).
+    let text = neil_ui::stage::keys::lanes::fit_str(text, usize::from(area.width));
     for (n, piece) in text.split(" · ").enumerate() {
         if n > 0 {
             x = put(buf, x, y, " · ", area.right().saturating_sub(x), st);

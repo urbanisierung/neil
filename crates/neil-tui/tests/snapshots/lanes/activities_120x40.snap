@@ -1,11 +1,13 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
-┌ Projects ──────────────┐┏ ▶ Activities ━━━━━━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
+┌ Projects (4) ──────────┐┏ ▶ Activities (2) ━━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
 │ ▾ Billing            2 │┃ ▾ ● Move invoices to the ledger  ┃│Move invoices to the ledger                             │
 │  ▾ API               1 │┃    $ terminal 1                  ┃│local session                                           │
-│     Auth             0 │┃ ▾ API                          1 ┃│repository: acme/billing                                │
-│   Docs               0 │┃    ◆ Replay webhook failures     ┃│account: default                                        │
-│                        │┃    Auth                        0 ┃│id: l1                                                  │
+│     Auth             0 │┃ ▾ API                          1 ┃│                                                        │
+│   Docs               0 │┃    ◆ Replay webhook failures     ┃│Repository acme/billing                                 │
+│                        │┃    Auth                        0 ┃│Account    default                                      │
+│                        │┃                                  ┃│Id         l1                                           │
+│                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│The session is not running here; its pane shows when it │
 │                        │┃                                  ┃│does.                                                   │
 │                        │┃                                  ┃│                                                        │
@@ -35,22 +37,20 @@
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │
-│                        │┃                                  ┃│                                                        │
-│                        │┃                                  ┃│                                                        │
 └────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────┘
-a add activity · u remove · o open in browser · Enter details · h/l fold  Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
+ Enter details · a add · . actions · o open in browser · u remove         Ctrl+K menu · ? help · Tab lane · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh..................................hg........................................................g
+g........................gh..................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
 g..g...................g.gh..g.g.............................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g...g..................g.gh.g..............................g.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g.g....................g.gh..g.m.............................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh..g.............................g.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh..................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh..................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g...g..................g.gh.g..............................g.hg........................................................g
+g.g....................g.gh..g.m.............................hg........................................................g
+g........................gh..g.............................g.hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
+g........................gh..................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g........................gh..................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g

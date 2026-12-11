@@ -119,7 +119,10 @@ fn empty_start_shows_the_next_key_and_no_discovered_session() {
     for (c, r) in [(80, 24), (120, 40), (200, 60)] {
         let (t, _) = at(discovered(), c, r);
         let s = t.render();
-        assert!(s.contains("No projects —") && s.contains("press n"), "{s}");
+        assert!(
+            s.contains("No projects yet.") && s.contains("n  new project"),
+            "{s}"
+        );
         assert!(
             !s.contains("Replay webhook"),
             "discovered stays hidden:\n{s}"
@@ -157,7 +160,7 @@ fn create_project_then_sub_project() {
     let (mut t, db) = at(discovered(), 120, 40);
     t.press("n").type_text("Billing").press("enter");
     assert_eq!(names(&db), [("Billing".into(), None)]);
-    assert!(t.render().contains("No activities — press a to add one"));
+    assert!(t.render().contains("No activities in this project yet."));
     t.press("shift+n").type_text("API").press("enter");
     assert_eq!(
         names(&db),
@@ -654,4 +657,78 @@ fn ctrl_o_in_the_picker_group_opens_the_cloud_session() {
         log.lock().unwrap().clone(),
         [format!("https://claude.ai/code/{CSID}")]
     );
+}
+
+/// The cell where `needle` starts in the rendered screen.
+fn find(t: &TestLoop<P>, needle: &str) -> (u16, u16) {
+    let s = t.render();
+    for (y, l) in s.lines().enumerate() {
+        if let Some(b) = l.find(needle) {
+            return (l[..b].chars().count() as u16, y as u16);
+        }
+    }
+    panic!("{needle} not on screen:\n{s}");
+}
+
+#[test]
+fn right_click_opens_the_entry_menu_and_esc_or_a_click_outside_closes_it() {
+    for (c, r) in [(80, 24), (120, 40)] {
+        let (mut t, _) = at(filed(), c, r);
+        let (x, y) = find(&t, "Docs");
+        t.right_click(x + 1, y);
+        let m = lanes(&t).menu.as_ref().expect("menu open");
+        assert_eq!(m.title, "Docs");
+        assert!(m.items.iter().any(|i| i.label == "Rename…"));
+        assert!(t.render().contains("New sub-project…"));
+        t.snapshot("lanes", &format!("menu_project_{c}x{r}"));
+        t.press("esc");
+        assert!(lanes(&t).menu.is_none());
+        t.right_click(x + 1, y).click(c - 2, r - 3);
+        assert!(lanes(&t).menu.is_none(), "a click outside closes");
+    }
+}
+
+#[test]
+fn dot_or_shift_f10_opens_the_menu_and_its_keys_run_the_lane_actions() {
+    let (mut t, _) = at(filed(), 120, 40);
+    t.press(".");
+    assert!(lanes(&t).menu.is_some());
+    t.press("r");
+    assert!(lanes(&t).menu.is_none());
+    assert!(matches!(
+        &lanes(&t).mode,
+        lanes::Mode::Name {
+            rename: Some(_),
+            ..
+        }
+    ));
+    t.press("esc");
+    // Activities: the selected activity's menu; Enter runs the first row (details).
+    t.press("tab").press("shift+f10");
+    let m = lanes(&t).menu.as_ref().expect("menu open");
+    assert!(m.items.iter().any(|i| i.label == "Remove from project"));
+    assert!(m.items.iter().any(|i| i.label == "Archive session"));
+    t.snapshot("lanes", "menu_activity_120x40");
+    t.press("enter");
+    assert!(lanes(&t).menu.is_none());
+    assert_eq!(lanes(&t).focus, Lane::Details);
+}
+
+#[test]
+fn footer_keys_follow_the_focus_and_fit_80_columns() {
+    let (mut t, _) = at(filed(), 80, 24);
+    let last = |t: &TestLoop<P>| {
+        let s = t.render();
+        let l = s.lines().rfind(|l| !l.trim().is_empty());
+        l.unwrap_or_default().to_string()
+    };
+    assert!(last(&t).contains("n new project"), "{}", last(&t));
+    t.press("tab");
+    assert!(last(&t).contains("Enter details"), "{}", last(&t));
+    t.press(".");
+    assert!(last(&t).contains("Esc close"), "{}", last(&t));
+    for l in t.render().lines() {
+        assert!(l.chars().count() <= 80);
+    }
+    assert!(last(&t).contains("Ctrl+K menu"));
 }
