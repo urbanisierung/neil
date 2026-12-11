@@ -1,6 +1,6 @@
 //! What the stage draws for the layers that are no panel of their own module (B38): help
 //! (`?`, `F1`), the profile list (`Shift+P`), the group picker and title field of the
-//! Sessions lens (`Shift+G`, `Ctrl+N`, `F2`; B49) and the dialogs (`Ctrl+K` new session…,
+//! Sessions lens (`Shift+G`, `Shift+N`, `F2`; B49) and the dialogs (`Ctrl+N` new session…,
 //! resume session…, run workflow…, edit config with Claude…; stage-spec §9.7).
 //!
 //! The reducer already owns their state ([`super::Layer`], the drafts of
@@ -32,7 +32,7 @@ pub enum LayerVm {
     Dialog(DialogVm),
     /// `Shift+G` in the Sessions lens: the group picker (B49).
     GroupPick(GroupPickVm),
-    /// `Ctrl+N`, `F2`, "new group…": the title field of an own group (B49).
+    /// `Shift+N`, `F2`, "new group…": the title field of an own group (B49).
     GroupName(GroupNameVm),
     /// A field of Neil's own text: a Settings value, a diary prompt, a note (B53).
     Text(TextFieldVm),
@@ -269,7 +269,7 @@ pub fn group_pick(st: &UiState) -> GroupPickVm {
     }
 }
 
-/// The title field of an own group (`Ctrl+N`, `F2`, "new group…"; B49).
+/// The title field of an own group (`Shift+N`, `F2`, "new group…"; B49).
 pub fn group_name(st: &UiState) -> Option<GroupNameVm> {
     use super::own_groups::Draft;
     let Some(Draft::Name { target, edit }) = &st.stage_vm.group else {

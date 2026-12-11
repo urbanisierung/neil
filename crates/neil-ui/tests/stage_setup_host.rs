@@ -70,7 +70,7 @@ fn no_sessions_lists_the_setup_checklist() {
     assert!(pages.contains(&Page::Agents), "{pages:?}");
     assert!(vm.setup.iter().all(|r| !r.status.is_empty()));
     let keys: Vec<&str> = vm.start.iter().map(|c| c.cap.as_str()).collect();
-    assert_eq!(keys, ["Ctrl+K", "Ctrl+,"]);
+    assert_eq!(keys, ["Ctrl+N", "8"]);
 }
 
 #[test]

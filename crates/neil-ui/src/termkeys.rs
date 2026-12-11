@@ -21,7 +21,8 @@ pub enum StageRoute {
 
 /// The route of a chord in terminal focus, from the registry (`stage::keys::Scope::Terminal`;
 /// no chord is written here): a chord the scope reserves with an action is Neil's (the
-/// seven chords of §12.2 less `Ctrl+Enter`, and zoom), the chord it reserves with no
+/// seven chords of §12.2 less `Ctrl+Enter`, F1, and the legacy-terminal twins of E4: `F10`
+/// and `Alt+Shift+T` `L` `N` `C` `V`), the chord it reserves with no
 /// action is held back (`Ctrl+Enter`), every other key is the terminal's. The stage layout
 /// asks before it encodes a key, in every tab; classic never asks.
 pub fn stage_route(chord: &crate::KeyChord) -> StageRoute {
@@ -284,8 +285,10 @@ mod tests {
     }
 
     /// §12.2, §14.3 test 7: in terminal focus Neil keeps eight chords (F1 opens the quick
-    /// sheet, enterprise PLAN Phase 0) and zoom. Every other key, with every set of
-    /// modifiers, is the terminal's.
+    /// sheet, enterprise PLAN Phase 0), and for a terminal without the kitty protocol (TUI
+    /// plan E4) `F10` for the menu and the `Alt+Shift` twins of `Ctrl+Shift+T` `L` `N` `C`
+    /// `V`. Zoom is the terminal's (E4). Every other key, with every set of modifiers, is
+    /// the terminal's.
     #[test]
     fn the_stage_keeps_eight_chords_and_zoom_and_all_else_is_the_ptys() {
         use crate::stage::keys::chord_text;
@@ -307,22 +310,36 @@ mod tests {
             "ctrl+shift+v",
             "ctrl+enter",
         ];
-        let zoom = ["ctrl+=", "ctrl+-", "ctrl+0"];
+        let legacy = [
+            "f10",
+            "alt+shift+t",
+            "alt+shift+l",
+            "alt+shift+n",
+            "alt+shift+c",
+            "alt+shift+v",
+        ];
         assert_eq!(route(StageRoute::HeldBack), set(&["ctrl+enter"]));
-        assert_eq!(route(StageRoute::Neil), set(&[&eight[..7], &zoom].concat()));
+        assert_eq!(
+            route(StageRoute::Neil),
+            set(&[&eight[..7], &legacy].concat())
+        );
         let kept: BTreeSet<String> = (all.iter().filter(|c| stage_route(c) != StageRoute::Pty))
             .map(chord_text)
-            .filter(|c| !zoom.contains(&c.as_str()))
+            .filter(|c| !legacy.contains(&c.as_str()))
             .collect();
         assert_eq!(kept, set(&eight), "the reserved set is exactly eight");
+        for z in ["ctrl+=", "ctrl+-", "ctrl+0"] {
+            let c: crate::KeyChord = z.parse().unwrap();
+            assert_eq!(stage_route(&c), StageRoute::Pty, "{z}");
+        }
         // All else: the count says nothing was skipped.
         let pty = all.iter().filter(|c| stage_route(c) == StageRoute::Pty);
         let mine = all.iter().filter(|c| stage_route(c) != StageRoute::Pty);
         assert!(pty.count() > 1_500);
-        // The key names of one chord: F1, five letters in both cases, Space, Enter, and zoom
-        // (`=` and `-` with and without `Shift`, which their chord does not carry).
+        // The key names of one chord: F1, F10, five letters in both cases with `Ctrl+Shift`
+        // and with `Alt+Shift`, Space, Enter.
         let mine: Vec<_> = mine.collect();
-        assert_eq!(mine.len(), 1 + 5 * 2 + 1 + 1 + 2 + 2 + 1, "{mine:?}");
+        assert_eq!(mine.len(), 1 + 1 + 5 * 2 * 2 + 1 + 1, "{mine:?}");
     }
 
     /// §12.2 "Why these letters": the legacy encoding has no `Shift`, so a missed `Shift`

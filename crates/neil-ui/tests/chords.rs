@@ -352,7 +352,8 @@ fn alt_letters() {
     assert_eq!(ev(Character("π"), "KeyP", "alt", MacOs, &s), text("π"));
 }
 
-/// K5: `Alt` chords are live in the find field and in no other field.
+/// K5: `Alt` chords are live in the find field and in no other field, but `Alt+Enter` on
+/// Windows and Linux: the send key of a terminal without the kitty protocol (TUI plan E4).
 #[test]
 fn find_field_and_reply_field() {
     let bound = ["alt+g", "alt+enter", "alt+left"];
@@ -364,7 +365,10 @@ fn find_field_and_reply_field() {
             chord("alt+enter")
         );
         assert_eq!(ev(Character("g"), "KeyG", "alt", p, &reply), Nothing);
-        assert_eq!(ev(Named("Enter"), "Enter", "alt", p, &reply), Nothing);
+        assert_eq!(
+            ev(Named("Enter"), "Enter", "alt", p, &reply),
+            chord("alt+enter")
+        );
     }
     assert_eq!(
         ev(Character("©"), "KeyG", "alt", MacOs, &find),

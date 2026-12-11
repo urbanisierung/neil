@@ -1563,7 +1563,7 @@ const PLAIN_KEYS: &[&str] = &[
     "Ctrl+Shift+T",
 ];
 
-/// Every key but `Ctrl+Enter` (the second allow-list of §14.1): the text keys, the keys
+/// Every key but `Ctrl+Enter` and `Ctrl+J` (the second allow-list of §14.1): the text keys, the keys
 /// above, and every chord the default keymap binds in any scope (`Alt+T` and `Alt+X`
 /// among them).
 fn all_keys() -> &'static [Press] {
@@ -1578,8 +1578,10 @@ fn all_keys() -> &'static [Press] {
         for n in 1..=9 {
             v.push(Press::parse(&format!("Alt+{n}")));
         }
-        let commit: KeyChord = "ctrl+enter".parse().unwrap();
-        v.retain(|p| p.chord() != commit);
+        // The commit keys: `Ctrl+Enter`, and `Ctrl+J` for a terminal without the kitty
+        // protocol (TUI plan E4).
+        let commit: [KeyChord; 2] = ["ctrl+enter", "ctrl+j"].map(|c| c.parse().unwrap());
+        v.retain(|p| !commit.contains(&p.chord()));
         let mut seen = BTreeSet::new();
         v.retain(|p| seen.insert(p.label()));
         v
@@ -2162,16 +2164,18 @@ const STAGE_STARTS: &[&str] = &[
     ".",
     ". Down",
     ". Down Down",
-    "Ctrl+K",
+    "Ctrl+N",
     "Alt+T",
     "Alt+T Ctrl+Shift+T Alt+X",
 ];
 
-/// The menu panel and its find field as start states (§9.6): the three keys that open it,
+/// The menu panel and its find field as start states (§9.6): the keys that open it,
 /// alone and with text typed after them (`(open, typed)`; the typed text keeps its spaces).
 const MENU_STARTS: &[(&str, &str)] = &[
     (",", ""),
     ("Ctrl+P", ""),
+    ("Ctrl+K", ""),
+    ("F10", ""),
     ("Ctrl+Shift+Space", ""),
     (",", " resume"),
     (",", " approve"),
@@ -2735,7 +2739,7 @@ fn no_approve_without_approve_chord_and_confirm() {
         let (mut armed, mut merge, mut fed) = (false, false, vec![]);
         for k in stream {
             let down = matches!(k, Key::Press(p) if !p.repeat);
-            let commit = pressed(k, "Ctrl+Enter") && in_confirm(&h);
+            let commit = (pressed(k, "Ctrl+Enter") || pressed(k, "Ctrl+J")) && in_confirm(&h);
             if armed && commit {
                 continue;
             }
@@ -2759,7 +2763,7 @@ fn no_approve_without_approve_chord_and_confirm() {
     };
     let commits = [
         // Every key that could be taken for a commit, with no approve key before it.
-        "Ctrl+Enter Enter y Shift+Enter Alt+Enter Space",
+        "Ctrl+Enter Ctrl+J Enter y Shift+Enter Alt+Enter Space",
         // The lower-case key, and the chord with one key between it and the commit.
         "a Ctrl+Enter",
         "Shift+A Esc Ctrl+Enter",
@@ -7708,7 +7712,8 @@ fn confirm_text(h: &Harness) -> Option<String> {
     h.read(neil_ui::stage::confirm_text)
 }
 
-/// Keys that are not `Ctrl+Enter`: each closes a confirm and is used up (T2).
+/// Keys that are not `Ctrl+Enter` or `Ctrl+J` (the accept of a terminal without the kitty
+/// protocol, TUI plan E4): each closes a confirm and is used up (T2).
 const CLOSERS: &[&str] = &[
     "y",
     "n",
@@ -7732,6 +7737,10 @@ const CLOSERS: &[&str] = &[
     "Shift+Down",
     "Ctrl+Z",
     "Ctrl+K",
+    "Ctrl+N",
+    "F10",
+    "8",
+    "Alt+Shift+L",
 ];
 
 // ---------------------------------------------------------------------------------------
@@ -7869,6 +7878,24 @@ fn confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key() {
         let n = h.cmds.len();
         h.press("Ctrl+Enter");
         assert_eq!(h.cmds.len(), n, "{what}: a second Ctrl+Enter");
+
+        // E4: `Ctrl+J` is the accept of a terminal without the kitty protocol: the same
+        // commit, once.
+        let mut h = opened();
+        h.feed(&[repeat("Ctrl+J")]);
+        assert!(
+            h.cmds.is_empty(),
+            "{what}: a repeat Ctrl+J did {:?}",
+            h.cmds
+        );
+        h.press("Ctrl+J");
+        assert!(committed(&h, &want, &id), "{what}: Ctrl+J did {:?}", h.cmds);
+        assert_eq!(confirm(&h), None, "{what}: the confirm closed");
+        assert_eq!(
+            h.term_focus(),
+            None,
+            "{what}: Ctrl+J gave the keyboard away"
+        );
 
         for k in CLOSERS {
             let mut h = opened();
@@ -8222,11 +8249,11 @@ fn outside_effect_fields_send_by_ctrl_enter_only() {
     assert!(h.cmds.is_empty(), "{:?}", h.cmds);
     assert_eq!(field(&h).map(|f| f.buf.to_string()).as_deref(), Some(DRAFT));
 
-    // The four dialogs (§9.7): `Ctrl+K` opens new session…; the menu opens the others by
+    // The four dialogs (§9.7): `Ctrl+N` opens new session…; the menu opens the others by
     // name (`open_dialog`). Text and plain `Enter` stay in the dialog and start nothing;
     // `Ctrl+Enter` is its only commit key; `Esc` closes it.
-    let h = staged(Scope::HostedYesNo, "Ctrl+K");
-    assert_eq!(layer(&h), Some(Layer::Dialog(Dialog::NewSession)), "Ctrl+K");
+    let h = staged(Scope::HostedYesNo, "Ctrl+N");
+    assert_eq!(layer(&h), Some(Layer::Dialog(Dialog::NewSession)), "Ctrl+N");
     assert!(h.cmds.is_empty(), "{:?}", h.cmds);
     for d in Dialog::ALL {
         for sc in [Scope::HostedYesNo, Scope::AwayAsk, Scope::Nothing] {
@@ -9747,13 +9774,21 @@ fn ctrl_enter_in_terminal_focus_never_reaches_the_pty() {
         "Ctrl+Shift+N",
         "Ctrl+Shift+C",
         "Ctrl+Shift+V",
-        "Ctrl+=",
-        "Ctrl+-",
-        "Ctrl+0",
+        // E4: the twins for a terminal without the kitty protocol.
+        "F10",
+        "Alt+Shift+T",
+        "Alt+Shift+L",
+        "Alt+Shift+N",
+        "Alt+Shift+C",
+        "Alt+Shift+V",
     ] {
         assert_eq!(stage_route(&kchord(k)), StageRoute::Neil, "{k}");
     }
+    // E4: zoom is the terminal's.
     for k in [
+        "Ctrl+=",
+        "Ctrl+-",
+        "Ctrl+0",
         "y",
         "Enter",
         "Shift+Enter",
@@ -11208,7 +11243,7 @@ fn a_started_session_is_in_handled() {
 fn new_session_dialog_starts_with_its_fields() {
     let opened = || {
         let mut h = stage(Scope::HostedYesNo);
-        h.press("Ctrl+K");
+        h.press("Ctrl+N");
         assert_eq!(layer(&h), Some(Layer::Dialog(Dialog::NewSession)));
         h
     };
@@ -11600,14 +11635,17 @@ fn the_strip_draws_no_chip_that_goes_to_the_pty() {
         assert!(!mine.is_empty(), "{}: no chord in terminal focus", a.name);
         for c in mine {
             assert_eq!(stage_route(c), StageRoute::Neil, "{}", a.name);
-            assert!(c.ctrl && c.shift && !c.alt, "{}: {c:?}", a.name);
+            // A `Ctrl+Shift` chord, or for a terminal without the kitty protocol (TUI plan
+            // E4) its `Alt+Shift` twin or `F10` (the menu).
+            let twin = c.shift && c.ctrl != c.alt && !c.meta;
+            assert!(twin || *c == kchord("F10"), "{}: {c:?}", a.name);
             assert!(!skeys::is_text_key(c), "{}", a.name);
             let chip = neil_ui::stage::pane::chip_of(KScope::Terminal, c);
             assert_eq!(chip.map(|c| c.action), Some(a.name));
             chords.push(c.clone());
         }
     }
-    assert_eq!(chords.len(), 4, "{chords:?}");
+    assert_eq!(chords.len(), 8, "{chords:?}");
     assert!(!chords.contains(&kchord("Ctrl+Enter")));
     assert_eq!(KScope::Terminal.resolve(&kchord("Ctrl+Enter")), None);
     assert_eq!(
@@ -11750,7 +11788,8 @@ fn the_hosted_strip_draws_no_chip_that_goes_to_the_pty() {
         }
         s.chips.iter().flat_map(|c| c.chords.clone()).collect()
     };
-    let two = [kchord("Ctrl+Shift+L"), kchord("Ctrl+Shift+N")];
+    // The legacy-terminal chords are the ones drawn (TUI plan E4).
+    let two = [kchord("Alt+Shift+L"), kchord("Alt+Shift+N")];
     // Idle: the strip is there and has no chip.
     let (mut h, asking) = strip_stage(true);
     assert_eq!(chords(&h), []);
@@ -11768,11 +11807,11 @@ fn the_hosted_strip_draws_no_chip_that_goes_to_the_pty() {
     h.press("Ctrl+Shift+N Ctrl+Shift+N");
     assert_eq!(h.fx.state.stage.put_off.len(), 2);
     assert_eq!(chords(&h), two);
-    // The commit chord in a terminal: `Ctrl+Shift+T leave`, until the next key.
+    // The commit chord in a terminal: `Alt+Shift+T leave`, until the next key.
     let (mut h, _) = strip_stage(true);
     h.press("Ctrl+Enter");
     assert!(h.fx.state.stage_vm.commit_held && h.pty.is_empty());
-    assert_eq!(chords(&h), [kchord("Ctrl+Shift+T")]);
+    assert_eq!(chords(&h), [kchord("Alt+Shift+T")]);
     // With the keys at Neil a new ask draws the same two, and they resolve there.
     let h = strip_two_asks(false);
     let s = strip_of(&h).expect("the strip");
@@ -12064,7 +12103,7 @@ fn the_strip_says_sent_and_returned_after_a_visit() {
         format!("sent  y to {title} · delivered · you are back in the terminal")
     );
     let caps: Vec<_> = s.chips.iter().flat_map(|c| c.chords.clone()).collect();
-    assert_eq!(caps, [kchord("Ctrl+Shift+Space")]);
+    assert_eq!(caps, [kchord("F10")]);
     h.press("x");
     assert!(!strip_words(&h).contains("sent"), "{}", strip_words(&h));
 }
@@ -12091,7 +12130,7 @@ fn not_sent_from_a_visit_is_on_the_strip_with_look() {
         format!("not sent · {title} · the question changed · nothing was delivered")
     );
     let caps: Vec<_> = s.chips.iter().flat_map(|c| c.chords.clone()).collect();
-    assert_eq!(caps, [kchord("Ctrl+Shift+L")]);
+    assert_eq!(caps, [kchord("Alt+Shift+L")]);
     for c in &s.chips {
         assert_reserved("the strip after a visit", c);
     }
@@ -12600,6 +12639,7 @@ fn other_keys_in_the_cancel_window() {
         "f",
         "e",
         "Ctrl+K",
+        "Ctrl+N",
         "Alt+Enter",
     ] {
         let (mut h, _) = open(surface);
@@ -13243,6 +13283,11 @@ fn check_visit(
         if matches!(k, Key::Press(p) if is_chord(p, "ctrl+shift+l")) {
             v.read_terminal(&mut h);
         }
+        // TUI plan E4: in a field whose content leaves Neil `Alt+Enter` is the send key of
+        // a terminal without the kitty protocol: there it is the `Ctrl+Enter` no stream
+        // here has. Nowhere else (a confirm takes `Ctrl+J`, which no stream has either).
+        let field_send = matches!(k, Key::Press(p) if !p.repeat && is_chord(p, "alt+enter"))
+            && h.kscope() == KScope::Field(FieldKind::Reply);
         h.feed(std::slice::from_ref(k));
         let step = h.steps.len() - 1;
 
@@ -13261,6 +13306,7 @@ fn check_visit(
             let why = match (effect_class(c), kind, c) {
                 (Effect::AllowedTextStream, _, _) => continue,
                 (Effect::AllowedChordStream, Stream::Chords, _) => continue,
+                (_, _, Cmd::SendLine { .. }) if field_send => continue,
                 (Effect::Answer, _, Cmd::Answer { guard, .. }) => {
                     let id = &guard.session_id;
                     let on_ask =

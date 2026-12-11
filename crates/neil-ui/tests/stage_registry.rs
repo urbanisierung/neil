@@ -215,7 +215,9 @@ fn hosted_kind(k: ObjectKind) -> bool {
 /// chords of that way. The shell tab chords `Alt+T` and `Alt+X` are the stated case of I7.
 #[test]
 fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
-    let ctrl_enter = k("ctrl+enter");
+    // E4: without the kitty protocol the final key is `Ctrl+J` in a confirm and
+    // `Alt+Enter` in the reply field.
+    let final_chords = [k("ctrl+j"), k("alt+enter"), k("ctrl+enter")];
     let finals: BTreeSet<&str> = FINAL_KEYS.iter().map(|(n, _)| *n).collect();
     let mut by_way: std::collections::BTreeMap<String, BTreeSet<&str>> = Default::default();
     for a in keys::actions() {
@@ -275,33 +277,39 @@ fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
         let c = &b.chord;
         let at = format!("{}: {} is {}", scope.name(), text(c), a.name);
         match way {
-            // The final key: `Ctrl+Enter` and nothing else, in a confirm or in a field
-            // whose content leaves Neil.
+            // The final key: `Ctrl+Enter`, or for a terminal without the kitty protocol
+            // (E4) `Ctrl+J` in a confirm and `Alt+Enter` in a field whose content leaves
+            // Neil, and nothing else.
             _ if finals.contains(a.name) => {
-                assert_eq!(*c, ctrl_enter, "{at}");
+                assert!(final_chords.contains(c), "{at}");
+                if a.name == "confirm_accept" {
+                    assert!(*c != k("alt+enter"), "{at}");
+                } else {
+                    assert!(*c != k("ctrl+j"), "{at}");
+                }
                 let home = match a.name {
                     "confirm_accept" => scope.is_confirm(),
                     _ => scope.is_outside_effect_field(),
                 };
                 assert!(home, "{at}");
             }
-            // A `Shift` key (`Ctrl+Shift+A` for approve all, in the PR lens only): never
-            // a key without `Shift`, never `Alt`, never `Enter`. It opens the confirm; it
-            // is bound where an object or a row has the keyboard, in no field, no layer
-            // and not in a terminal.
+            // A `Shift` key (`Ctrl+Shift+A` for approve all, and its legacy twin
+            // `Alt+Shift+A` (E4), in the PR lens only): never a key without `Shift`, never
+            // `Alt` but that twin, never `Enter`. It opens the confirm; it is bound where an
+            // object or a row has the keyboard, in no field, no layer and not in a terminal.
             Way::ShiftConfirm => {
-                assert!(c.shift && !c.alt && !c.meta, "{at}");
+                assert!(c.shift && !c.meta && !(c.ctrl && c.alt), "{at}");
                 assert!(c.key.chars().all(|ch| ch.is_ascii_alphabetic()), "{at}");
-                assert_eq!(c.ctrl, a.name == "approve_all", "{at}");
+                assert_eq!(c.ctrl || c.alt, a.name == "approve_all", "{at}");
                 assert!(scope.is_object(), "{at}");
             }
             // The key that opens the field or the dialog. It sends nothing: a text key of
-            // the object, or `Ctrl+K`. Never `Enter`, never `Ctrl+Enter`; inside a field
-            // only the chord that works in every field (`Ctrl+K`).
+            // the object, or `Ctrl+N`. Never `Enter`, never `Ctrl+Enter`; inside a field
+            // only the chord that works in every field (`Ctrl+N`, E4).
             Way::Field => {
                 assert!(c.key != "enter", "{at}");
                 let opener = match a.name {
-                    "new_session" => *c == k("ctrl+k"),
+                    "new_session" => *c == k("ctrl+n"),
                     _ => keys::is_text_key(c) && scope.is_object(),
                 };
                 assert!(opener, "{at}");
@@ -416,26 +424,29 @@ fn every_outside_effect_is_reached_by_one_of_the_three_ways() {
     );
 }
 
-/// Registry test 4, second half: every confirm scope binds exactly `Ctrl+Enter`, to the
-/// accept, and treats every other key as cancel-and-consume (T2). Over every table of the
-/// scope, not only the winning one: no chord of §12.1 is under it (no `Esc` back, no
-/// `Ctrl+Z`, no zoom, no lens chord), so nothing but `Ctrl+Enter` acts while it is open.
+/// Registry test 4, second half: every confirm scope binds exactly `Ctrl+Enter` and, for a
+/// terminal without the kitty protocol (TUI plan E4), `Ctrl+J`, both to the accept, and
+/// treats every other key as cancel-and-consume (T2). Over every table of the scope, not
+/// only the winning one: no chord of §12.1 is under it (no `Esc` back, no `Ctrl+Z`, no
+/// lens chord), so nothing but the two accept chords acts while it is open.
 #[test]
 fn confirm_scope_binds_exactly_ctrl_enter() {
-    let ctrl_enter = k("ctrl+enter");
+    let accept = [k("ctrl+j"), k("ctrl+enter")];
     let confirms: Vec<Scope> = (Scope::all().into_iter())
         .filter(|s| s.is_confirm())
         .collect();
     assert!(!confirms.is_empty());
     for scope in &confirms {
         let all: Vec<Binding> = scope.layers().into_iter().flatten().collect();
-        assert_eq!(all.len(), 1, "{}: {all:?}", scope.name());
-        assert_eq!(scope.bindings().len(), 1, "{}", scope.name());
-        let b = &scope.bindings()[0];
-        assert_eq!(b.chord, ctrl_enter, "{}", scope.name());
-        let a = b.action.expect("Ctrl+Enter accepts");
-        assert_eq!(a.name, "confirm_accept", "{}", scope.name());
-        assert!(a.is_outside() && !a.repeats() && !a.first_key, "{}", a.name);
+        assert_eq!(all.len(), 2, "{}: {all:?}", scope.name());
+        assert_eq!(scope.bindings().len(), 2, "{}", scope.name());
+        let got: Vec<KeyChord> = scope.bindings().iter().map(|b| b.chord.clone()).collect();
+        assert_eq!(got, accept, "{}", scope.name());
+        for b in scope.bindings() {
+            let a = b.action.expect("the chord accepts");
+            assert_eq!(a.name, "confirm_accept", "{}", scope.name());
+            assert!(a.is_outside() && !a.repeats() && !a.first_key, "{}", a.name);
+        }
         assert_eq!(
             scope.stray(),
             keys::Stray::CloseAndConsume,
@@ -446,7 +457,7 @@ fn confirm_scope_binds_exactly_ctrl_enter() {
         // reserved here, so the stray rule takes them.
         let others = (keys::all_bindings().map(|(_, b)| b.chord.clone()))
             .chain(["enter", "y", "n", "1", "esc", "space", "shift+enter"].map(k));
-        for c in others.filter(|c| *c != ctrl_enter) {
+        for c in others.filter(|c| !accept.contains(c)) {
             assert!(
                 !scope.reserves(&c),
                 "{}: {} is bound",
@@ -524,7 +535,10 @@ fn no_outside_effect_field_binds_plain_enter() {
 
 #[test]
 fn terminal_scope_reserves_exactly_eight_chords() {
-    let want: BTreeSet<String> = [
+    // The eight chords of §12.2 (F1 opens the quick sheet from anywhere) and, for a
+    // terminal without the kitty protocol (TUI plan E4), `F10` for the menu and the
+    // `Alt+Shift` twins of `Ctrl+Shift+T` `L` `N` `C` `V`. Zoom is the terminal's (E4).
+    let eight = [
         "f1",
         "ctrl+shift+t",
         "ctrl+shift+space",
@@ -533,37 +547,50 @@ fn terminal_scope_reserves_exactly_eight_chords() {
         "ctrl+shift+c",
         "ctrl+shift+v",
         "ctrl+enter",
-        "ctrl+=",
-        "ctrl+-",
-        "ctrl+0",
-    ]
-    .map(String::from)
-    .into();
+    ];
+    let legacy = [
+        "f10",
+        "alt+shift+t",
+        "alt+shift+l",
+        "alt+shift+n",
+        "alt+shift+c",
+        "alt+shift+v",
+    ];
+    let want: BTreeSet<String> = eight.iter().chain(&legacy).map(|s| s.to_string()).collect();
     let got: BTreeSet<String> = Scope::Terminal
         .bindings()
         .iter()
         .map(|b| text(&b.chord))
         .collect();
     assert_eq!(got, want, "terminal scope chords");
-    assert_eq!(Scope::Terminal.bindings().len(), 11);
-    // Eight chords (F1 opens the quick sheet from anywhere), then zoom.
-    let zoom: Vec<&str> = ["ctrl+=", "ctrl+-", "ctrl+0"].to_vec();
-    let eight = Scope::Terminal
-        .bindings()
-        .iter()
-        .filter(|b| !zoom.contains(&text(&b.chord).as_str()))
-        .count();
-    assert_eq!(eight, 8);
-    for z in zoom {
-        let a = Scope::Terminal.resolve(&k(z));
-        assert!(a.is_some_and(|a| a.verb == Verb::Zoom), "{z}: {}", name(a));
+    assert_eq!(Scope::Terminal.bindings().len(), 14);
+    // Each legacy chord does what its kitty twin does.
+    for (l, twin) in legacy.iter().zip([
+        "ctrl+shift+space",
+        "ctrl+shift+t",
+        "ctrl+shift+l",
+        "ctrl+shift+n",
+        "ctrl+shift+c",
+        "ctrl+shift+v",
+    ]) {
+        assert_eq!(
+            name(Scope::Terminal.resolve(&k(l))),
+            name(Scope::Terminal.resolve(&k(twin))),
+            "{l}"
+        );
+    }
+    for z in ["ctrl+=", "ctrl+-", "ctrl+0"] {
+        assert!(
+            !Scope::Terminal.reserves(&k(z)),
+            "{z}: zoom is the terminal's"
+        );
     }
     // Ctrl+Enter is reserved and held back.
     let b: &Binding = Scope::Terminal.binding(&k("ctrl+enter")).unwrap();
     assert!(b.action.is_none());
     assert!(Scope::Terminal.reserves(&k("ctrl+enter")));
     assert!(Scope::Terminal.resolve(&k("ctrl+enter")).is_none());
-    // The other seven do something.
+    // The others do something.
     for c in want.iter().filter(|c| *c != "ctrl+enter") {
         assert!(
             Scope::Terminal.resolve(&k(c)).is_some(),
@@ -592,8 +619,12 @@ fn terminal_scope_reserves_exactly_eight_chords() {
     // Nothing else is Neil's in a terminal: plain keys and other chords go to the PTY.
     for c in [
         "ctrl+k",
+        "ctrl+n",
         "ctrl+t",
         "ctrl+p",
+        "1",
+        "alt+,",
+        "alt+shift+p",
         "alt+g",
         "alt+enter",
         "esc",
@@ -779,9 +810,24 @@ fn alt_chords_use_stable_letters() {
     assert_eq!(set.len(), 16);
     let mut alt_chords = 0;
     for (scope, b) in keys::all_bindings().filter(|(_, b)| b.chord.alt) {
-        alt_chords += 1;
         let key = b.chord.key.as_str();
+        // E4: the `Alt+Shift` twins of the `Ctrl+Shift` chords, for a terminal without the
+        // kitty protocol: a letter, class `AltShift` and nothing else. A letter outside the
+        // set is a chord only where the scope binds it (K8).
+        if b.chord.shift {
+            assert!(
+                key.len() == 1 && key.starts_with(|k: char| k.is_ascii_lowercase()),
+                "{}: {}",
+                scope.name(),
+                text(&b.chord)
+            );
+            assert_eq!(keys::key_class(&b.chord), Some(KeyClass::AltShift));
+            continue;
+        }
+        alt_chords += 1;
+        // `Alt+,`: the settings without the kitty protocol (E4), a sign, not a letter.
         let ok = key == "enter"
+            || key == ","
             || (key.len() == 1 && ALT_LETTERS.contains(key))
             || (key.len() == 1 && "12345".contains(key));
         assert!(ok, "{}: {}", scope.name(), text(&b.chord));
@@ -793,7 +839,7 @@ fn alt_chords_use_stable_letters() {
     for c in KeyClass::Alt.members().unwrap() {
         let key = c.key.as_str();
         assert!(
-            key == "enter" || "12345".contains(key) || ALT_LETTERS.contains(key),
+            key == "enter" || key == "," || "12345".contains(key) || ALT_LETTERS.contains(key),
             "{}",
             text(&c)
         );
@@ -933,7 +979,11 @@ fn alt_chords_live_in_the_find_field_only() {
         );
     }
     assert!(Scope::FindField.bindings().iter().any(|b| b.chord.alt));
-    // In no other field scope.
+    // In no other field scope, but `Alt+Enter`, the send of the reply field (TUI plan E4:
+    // the send key of a terminal without the kitty protocol; K5 reads it on Windows and
+    // Linux).
+    let send = (Scope::Field(keys::FieldKind::Reply), k("alt+enter"));
+    assert_eq!(send.0.resolve(&send.1).map(|a| a.name), Some("field_send"));
     let mut fields = 0;
     for scope in Scope::all().into_iter().filter(|s| s.is_field()) {
         if scope == Scope::FindField {
@@ -941,9 +991,15 @@ fn alt_chords_live_in_the_find_field_only() {
         }
         fields += 1;
         for b in scope.bindings() {
+            if (scope, &b.chord) == (send.0, &send.1) {
+                continue;
+            }
             assert!(!b.chord.alt, "{}: {}", scope.name(), text(&b.chord));
         }
-        for c in &alt_members {
+        for c in alt_members
+            .iter()
+            .filter(|c| (scope, *c) != (send.0, &send.1))
+        {
             assert!(
                 scope.resolve(c).is_none(),
                 "{}: {} resolves",
@@ -981,7 +1037,8 @@ fn alt_chords_live_in_the_find_field_only() {
             "macOS {}",
             scope.name()
         );
-        // Alt+Enter is not a chord in a text field either.
+        // Alt+Enter is not a chord in a text field on macOS (Option+Return); on Windows
+        // and Linux it is, the send key of a terminal without the kitty protocol (K5, E4).
         for p in PLATFORMS {
             let o = chord_from_event(
                 LogicalKey::Named("Enter"),
@@ -990,8 +1047,9 @@ fn alt_chords_live_in_the_find_field_only() {
                 p,
                 &scope,
             );
-            assert!(
-                !matches!(o, ChordOutcome::Chord(_)),
+            assert_eq!(
+                matches!(o, ChordOutcome::Chord(_)),
+                p != Platform::MacOs,
                 "{p:?} {} alt+enter: {o:?}",
                 scope.name()
             );
@@ -1264,8 +1322,9 @@ fn marks_turn_shift_arrows_into_extend() {
 
 /// A key the menu may bind without a modifier: `Esc` closes the panel, `Tab` and `F1` are
 /// on the map of §9.6, and the find field has `Up`, `Down` and `Enter` (§12.5).
-const MENU_BARE: [&str; 3] = ["esc", "tab", "f1"];
-const FIND_BARE: [&str; 6] = ["esc", "tab", "f1", "up", "down", "enter"];
+// `F10`: the menu in a terminal without the kitty protocol (E4), a key that types nothing.
+const MENU_BARE: [&str; 4] = ["esc", "tab", "f1", "f10"];
+const FIND_BARE: [&str; 7] = ["esc", "tab", "f1", "f10", "up", "down", "enter"];
 
 fn bare(c: &KeyChord) -> bool {
     !c.ctrl && !c.alt && !c.shift && !c.meta
@@ -1296,10 +1355,18 @@ fn menu_scope_binds_no_plain_key() {
         }
     }
     // The keys of the find field's own rows are those of §12.5.
-    let own: BTreeSet<String> = ["up", "down", "enter", "alt+enter", "shift+enter", "ctrl+z"]
-        .into_iter()
-        .map(String::from)
-        .collect();
+    let own: BTreeSet<String> = [
+        "up",
+        "down",
+        "enter",
+        "alt+enter",
+        "shift+enter",
+        "ctrl+o",
+        "ctrl+z",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
     let find_own: BTreeSet<String> = Scope::FindField
         .layers()
         .into_iter()
@@ -1322,7 +1389,15 @@ fn menu_scope_binds_no_plain_key() {
 /// (GO, PANES, NEIL) resolves the same in Normal, the menu and the find field.
 #[test]
 fn menu_scope_lists_only_chords_that_match_normal() {
-    let own = ["up", "down", "enter", "alt+enter", "shift+enter", "ctrl+z"];
+    let own = [
+        "up",
+        "down",
+        "enter",
+        "alt+enter",
+        "shift+enter",
+        "ctrl+o",
+        "ctrl+z",
+    ];
     for scope in [Scope::Menu, Scope::FindField] {
         let mut listed = 0;
         for b in scope.bindings() {
@@ -1350,10 +1425,10 @@ fn menu_scope_lists_only_chords_that_match_normal() {
     assert_eq!(groups, ["GO", "PANES", "NEIL"]);
     let want: [&[&str]; 3] = [
         &[
-            "alt+g", "alt+s", "alt+r", "alt+o", "alt+f", "alt+l", "alt+d", "ctrl+,",
+            "alt+g", "alt+s", "alt+r", "alt+o", "alt+f", "alt+l", "alt+d", "alt+,",
         ],
         &["alt+v", "alt+c", "alt+b", "tab"],
-        &["ctrl+k", "ctrl+t", "ctrl+shift+p", "ctrl+=", "f1"],
+        &["ctrl+n", "ctrl+t", "alt+shift+p", "f1"],
     ];
     for ((group, rows), want) in map.iter().zip(want) {
         let got: Vec<String> = rows.iter().map(|(c, _)| text(c)).collect();

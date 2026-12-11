@@ -548,7 +548,14 @@ fn a_lens_sends_nothing() {
                     let what = format!("{lens} {marks:?} {k} f2={f2}");
                     let out = h.press(k);
                     assert!(out.is_empty(), "{what}: {out:?}");
-                    assert_eq!(h.object(), Some(ObjectRef::Lens(lens_of(lens))), "{what}");
+                    // TUI plan E4: a digit is a lens key in a lens (`1` the queue, `2` the
+                    // sessions); it sends nothing either.
+                    let now = match *k {
+                        "1" => "alt+g",
+                        "2" => "alt+s",
+                        _ => lens,
+                    };
+                    assert_eq!(h.object(), Some(ObjectRef::Lens(lens_of(now))), "{what}");
                     let out = h.press("enter");
                     assert!(out.is_empty(), "{what} enter: {out:?}");
                     assert!(!matches!(h.st().mode, Mode::Terminal { .. }), "{what}");
@@ -1810,7 +1817,7 @@ fn labels_say_marked_and_a_lens_has_a_lock_bar_and_an_archive_confirm() {
         "{}",
         lock.text
     );
-    assert_eq!(lock.caps, ["esc", "ctrl+z", "ctrl+shift+space"]);
+    assert_eq!(lock.caps, ["esc", "ctrl+z", "ctrl+k"]);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -5943,7 +5950,7 @@ fn leaving_settings_with_a_draft_says_draft_kept() {
     assert_ne!(h.object(), Some(ObjectRef::Lens(LensId::Settings)));
     assert_eq!(
         said(&h).as_deref(),
-        Some("Draft kept. `Ctrl+,` goes back to it.")
+        Some("Draft kept. `Alt+,` goes back to it.")
     );
     // The next act of the person ends it; it does not come back.
     h.press("j");
@@ -5956,7 +5963,7 @@ fn leaving_settings_with_a_draft_says_draft_kept() {
     h.press("alt+l");
     assert_eq!(
         said(&h).as_deref(),
-        Some("Draft kept. `Ctrl+,` goes back to it.")
+        Some("Draft kept. `Alt+,` goes back to it.")
     );
     // Discarded: nothing is kept, nothing is said.
     h.press("ctrl+,");

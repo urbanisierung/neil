@@ -376,7 +376,7 @@ fn caps(vm: &ClearVm) -> Vec<String> {
 // ---------------------------------------------------------------------------------------
 
 /// Row 1: the queue is empty. "Nothing needs you." + the digest + what is moving now +
-/// start chips; `Clear`; `Ctrl+K`.
+/// start chips; `Clear`; `Ctrl+N`.
 #[test]
 fn edge_01_queue_empty() {
     let mut h = H::new(quiet_fleet());
@@ -392,7 +392,7 @@ fn edge_01_queue_empty() {
     // of clear.rs): it is empty and not drawn.
     assert_eq!(vm.moving_rows.len(), 3, "{:?}", vm.moving_rows);
     assert!(vm.moving >= 1);
-    assert_eq!(caps(&vm), ["Ctrl+K"]);
+    assert_eq!(caps(&vm), ["Ctrl+N"]);
     assert_eq!(h.line().mode, "Clear");
     // No source text and no card: nothing hides, nothing is stale.
     assert_eq!(vm.card, None);
@@ -440,15 +440,15 @@ fn edge_02_profile_filter_hides_the_queue() {
                 .as_str()
         )
     );
-    assert_eq!(vm.keys, ["Shift+P", "Ctrl+Shift+P"]);
-    assert_eq!(caps(&vm), ["Shift+P", "Ctrl+Shift+P"]);
+    assert_eq!(vm.keys, ["Shift+P", "Alt+Shift+P"]);
+    assert_eq!(caps(&vm), ["Shift+P", "Alt+Shift+P"]);
     assert_eq!(h.line().mode, "Filtered");
     // `Shift+P` opens the list of profiles, with the filter in force as the current row.
     h.press("shift+p");
     assert_eq!(h.fx.state.stage_vm.layer, Some(stage::Layer::Profile));
     h.press("esc");
-    // `Ctrl+Shift+P` puts every filter off: the 14 are in the queue again.
-    let out = h.press("ctrl+shift+p");
+    // `Alt+Shift+P` puts every filter off: the 14 are in the queue again.
+    let out = h.press("alt+shift+p");
     assert!(out.iter().any(|c| matches!(c, Cmd::Refresh)), "{out:?}");
     assert_eq!(h.fx.state.stage.profile, None);
     h.refresh();
@@ -456,7 +456,7 @@ fn edge_02_profile_filter_hides_the_queue() {
 }
 
 /// Row 3: the `here` filter and only away items wait. "Nothing here needs you. 2 wait on
-/// claude.ai."; `Filtered`; `Ctrl+Shift+P`.
+/// claude.ai."; `Filtered`; `Alt+Shift+P`.
 #[test]
 fn edge_03_here_filter_only_away_wait() {
     let mut fx = part(true, &[ASK_AWAY, ASK_AWAY_2, MOVING], (0, 0, 0));
@@ -468,10 +468,10 @@ fn edge_03_here_filter_only_away_wait() {
     assert_eq!(vm.state, ClearState::Filtered);
     assert_eq!(vm.why, ClearWhy::HereFilter { away: 2 });
     assert_eq!(vm.text, "Nothing here needs you. 2 wait on claude.ai.");
-    assert_eq!(vm.keys, ["Ctrl+Shift+P"]);
-    assert_eq!(caps(&vm), ["Ctrl+Shift+P"]);
+    assert_eq!(vm.keys, ["Alt+Shift+P"]);
+    assert_eq!(caps(&vm), ["Alt+Shift+P"]);
     assert_eq!(h.line().mode, "Filtered");
-    h.press("ctrl+shift+p");
+    h.press("alt+shift+p");
     assert!(!h.fx.state.stage.here_only);
     h.refresh();
     assert_eq!(h.fx.state.stage.queue.items.len(), 2);
@@ -592,8 +592,8 @@ fn edge_06_stale_cloud_items_stay_in_the_queue() {
     assert!(matches!(out[..], [Cmd::CloudCheck]), "{out:?}");
 }
 
-/// Row 7: no sessions at all. "No sessions yet." + the setup checklist; `Clear`; `Ctrl+K`
-/// and `Ctrl+,`.
+/// Row 7: no sessions at all. "No sessions yet." + the setup checklist; `Clear`; `Ctrl+N`
+/// and `8` (the settings; TUI plan E4: keys a terminal without the kitty protocol sends).
 #[test]
 fn edge_07_no_sessions() {
     use neil_core::onboard::{
@@ -628,11 +628,11 @@ fn edge_07_no_sessions() {
     );
     assert_eq!(vm.text, "No sessions yet.");
     assert!(!vm.setup.is_empty(), "the setup checklist");
-    assert_eq!(vm.keys, ["Ctrl+K", "Ctrl+,"]);
-    assert_eq!(caps(&vm), ["Ctrl+K", "Ctrl+,"]);
+    assert_eq!(vm.keys, ["Ctrl+N", "8"]);
+    assert_eq!(caps(&vm), ["Ctrl+N", "8"]);
     assert_eq!(h.line().mode, "Clear");
-    // `Ctrl+K` opens the new-session dialog.
-    h.press("ctrl+k");
+    // `Ctrl+N` opens the new-session dialog.
+    h.press("ctrl+n");
     assert_eq!(
         h.fx.state.stage_vm.layer,
         Some(stage::Layer::Dialog(stage::Dialog::NewSession))
@@ -1607,11 +1607,12 @@ fn edge_26_not_sent_from_a_visit() {
         .iter()
         .map(|c| (c.cap.clone(), c.label.clone()))
         .collect();
-    assert_eq!(caps, [("Ctrl+Shift+L".to_string(), "look".to_string())]);
+    assert_eq!(caps, [("Alt+Shift+L".to_string(), "look".to_string())]);
 }
 
 /// Row 27: `Ctrl+Enter` in a terminal. The strip says `not sent  Ctrl+Enter is Neil's commit
-/// key · you are in a terminal` (warn) until the next key; `Ctrl+Shift+T` leaves.
+/// key · you are in a terminal` (warn) until the next key; `Alt+Shift+T` (and
+/// `Ctrl+Shift+T` with the kitty protocol) leaves.
 #[test]
 fn edge_27_ctrl_enter_in_a_terminal() {
     let mut h = strip_stage();
@@ -1624,7 +1625,7 @@ fn edge_27_ctrl_enter_in_a_terminal() {
         "not sent  Ctrl+Enter is Neil's commit key · you are in a terminal"
     );
     let caps: Vec<_> = s.chips.iter().map(|c| c.cap.clone()).collect();
-    assert_eq!(caps, ["Ctrl+Shift+T"]);
+    assert_eq!(caps, ["Alt+Shift+T"]);
     // `Ctrl+Shift+T` gives the keys back to Neil.
     h.press("ctrl+shift+t");
     assert!(!matches!(h.fx.state.mode, neil_ui::Mode::Terminal { .. }));
@@ -1651,7 +1652,7 @@ fn filter(h: &mut H, text: &str) {
 }
 
 /// Row 28: a lens with no rows. "{Lens} is empty." + what fills it; the key is the lens's
-/// own (`Ctrl+K` starts a session in Sessions).
+/// own (`Ctrl+N` starts a session in Sessions).
 #[test]
 fn edge_28_lens_with_no_rows() {
     use stage::LensId::*;
@@ -1676,8 +1677,8 @@ fn edge_28_lens_with_no_rows() {
             "{lens:?} says what fills it: {fills:?}"
         );
     }
-    // The Sessions lens: `Ctrl+K` starts one.
-    h.press("alt+s ctrl+k");
+    // The Sessions lens: `Ctrl+N` starts one.
+    h.press("alt+s ctrl+n");
     assert_eq!(
         h.fx.state.stage_vm.layer,
         Some(stage::Layer::Dialog(stage::Dialog::NewSession))

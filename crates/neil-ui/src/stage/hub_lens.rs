@@ -517,7 +517,7 @@ pub fn layer_words(st: &UiState) -> Option<String> {
         .map(|k| format!("`{}`", super::keys::chord_text(k)))
         .collect();
     Some(format!(
-        "Keys are off. You typed {}. Nothing was sent. Esc, Ctrl+Z or Ctrl+Shift+Space.",
+        "Keys are off. You typed {}. Nothing was sent. Esc, Ctrl+Z or Ctrl+K.",
         words.join(" ")
     ))
 }
