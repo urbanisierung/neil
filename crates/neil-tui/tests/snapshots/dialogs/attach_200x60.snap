@@ -11,7 +11,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
-│                            ││                   ╭Attach files──────────────────────────────────────────────────────────────────────────────────────╮     ││                                          │
+│                            ││                   ╭Attach files──────────────────────────────────────────────────────────────────────────────────[x]─╮     ││                                          │
 │                            ││                   │ For: demo session 00000: refactor module 0                                                       │     ││                                          │
 │                            ││                   │                                                                                                  │     ││                                          │
 │                            ││                   │ Path (type it, or paste / drop files onto the terminal)                                          │     ││                                          │
@@ -58,7 +58,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────┘
- r check now                                                                                                                                                                                Ctrl+Q quit
+ Enter attach · Tab staged · Esc close                                                                                                                                                      Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 dddddddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -72,7 +72,7 @@ d............................dd.................................................
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
-d............................dd...................eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.....dd..........................................d
+d............................dd...................eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggee.....dd..........................................d
 d............................dd...................e.gggggggggggggggggggggggggggggggggggggggggg.......................................................e.....dd..........................................d
 d............................dd...................e..................................................................................................e.....dd..........................................d
 d............................dd...................e.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh..........................................e.....dd..........................................d
@@ -119,7 +119,7 @@ d............................dd.................................................
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-.hffffffffff................................................................................................................................................................................ggggggggggg.
+.ggggggggggggggggggggggggggggggggggggg......................................................................................................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................

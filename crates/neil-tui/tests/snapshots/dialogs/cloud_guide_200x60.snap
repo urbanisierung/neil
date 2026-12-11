@@ -11,7 +11,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
-│                            ││                   ╭Try cloud discovery───────────────────────────────────────────────────────────────────────────────╮     ││                                          │
+│                            ││                   ╭Try cloud discovery───────────────────────────────────────────────────────────────────────────[x]─╮     ││                                          │
 │                            ││                   │ Six short steps. Each one checks itself.                                                         │     ││                                          │
 │                            ││                   │   1. gh is logged in with repo scope  ● pass                                                     │     ││                                          │
 │                            ││                   │      signed in as octo-demo, repo scope ok                                                       │     ││                                          │
@@ -58,7 +58,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────┘
- r check now                                                                                                                                                                                Ctrl+Q quit
+ j/k move · Enter act · r recheck · c copy · n new session · Esc close                                                                                                                      Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 dddddddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -72,7 +72,7 @@ d............................dd.................................................
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
-d............................dd...................eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.....dd..........................................d
+d............................dd...................eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggee.....dd..........................................d
 d............................dd...................e.gggggggggggggggggggggggggggggggggggggggg.........................................................e.....dd..........................................d
 d............................dd...................e.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.....................................................e.....dd..........................................d
 d............................dd...................e.gggggggggggggggggggggggggggggggggggggggggg.......................................................e.....dd..........................................d
@@ -119,7 +119,7 @@ d............................dd.................................................
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-.hffffffffff................................................................................................................................................................................ggggggggggg.
+.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................................................................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................

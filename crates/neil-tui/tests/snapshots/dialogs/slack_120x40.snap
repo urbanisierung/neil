@@ -1,7 +1,7 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌────────────────────────┐┌ Stale ─────────────────────────────────────────────────────────────────────────────────────┐
-│Groups   ╭Post to Slack thread──────────────────────────────────────────────────────────────────────────────╮         │
+│Groups   ╭Post to Slack thread──────────────────────────────────────────────────────────────────────────[x]─╮         │
 │ acme/dem│ Slack via Claude                                                                                 │         │
 │ acme/dem│                                                                                                  │         │
 │ acme/dem│ Channel  0/80                                                                                    │         │
@@ -38,11 +38,11 @@
 │         │ Tab next field  Enter post  Alt+Enter new line  Esc cancel                                       │         │
 │         ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯         │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- r check now                                                                                                Ctrl+Q quit
+ Tab next field · Enter post · Alt+Enter new line · Esc cancel                                              Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 ddddddddddddddddddddddddddehhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-dhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.........e
+dhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggee.........e
 d.........e.gggggggggggggggg.................................................................................egggggggg.e
 d.........e..................................................................................................e.........e
 d.........e.hhhhhhhhhhhhh....................................................................................e.........e
@@ -79,7 +79,7 @@ d.........e.....................................................................
 d.........e.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.......................................e.........e
 d.........eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.........e
 ddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-.hffffffffff................................................................................................ggggggggggg.
+.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................

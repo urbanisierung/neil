@@ -25,6 +25,8 @@ pub struct Ln {
     pub sel: bool,
     /// The text cursor, in display columns from the line start.
     pub caret: Option<usize>,
+    /// The item a click on this line means (`dlg.row`, see `dialogs::mouse`).
+    pub hit: Option<usize>,
 }
 
 impl Ln {
@@ -35,7 +37,12 @@ impl Ln {
             bold: false,
             sel: false,
             caret: None,
+            hit: None,
         }
+    }
+    pub fn hit(mut self, i: usize) -> Self {
+        self.hit = Some(i);
+        self
     }
     pub fn plain(text: impl Into<String>) -> Self {
         Self::new(text, Role::Fg)
@@ -230,7 +237,6 @@ impl<M> Widget<M> for Body {
         let old = hits::set_layer(8);
         hits::push(buf.area, Target::block());
         hits::push(r, Target::new("dlg"));
-        hits::set_layer(old);
         Clear.render(r, buf);
         let base = cx.style().bg(cx.theme.color(Role::Surface2));
         buf.set_style(r, base);
@@ -240,6 +246,7 @@ impl<M> Widget<M> for Body {
             .title(self.title.as_str());
         let inner = b.inner(r);
         b.render(r, buf);
+        crate::views::dialogs::close_button(r, buf, cx);
         let area = Rect::new(
             inner.x + 1,
             inner.y,
@@ -247,6 +254,7 @@ impl<M> Widget<M> for Body {
             inner.height,
         );
         if area.is_empty() {
+            hits::set_layer(old);
             return;
         }
         let rows = usize::from(area.height.saturating_sub(1));
@@ -259,6 +267,12 @@ impl<M> Widget<M> for Body {
         let w = usize::from(area.width);
         for (i, l) in self.lines.iter().skip(start).take(rows).enumerate() {
             let y = area.y + i as u16;
+            if let Some(h) = l.hit {
+                hits::push(
+                    Rect::new(r.x, y, r.width, 1),
+                    Target::new("dlg.row").item(h),
+                );
+            }
             let mut st = base.fg(cx.theme.color(l.role));
             if l.bold {
                 st = st.add_modifier(Modifier::BOLD);
@@ -276,6 +290,7 @@ impl<M> Widget<M> for Body {
         let y = area.y + area.height - 1;
         let st = base.fg(cx.theme.color(Role::Muted));
         buf.set_stringn(area.x, y, &self.footer, w, st);
+        hits::set_layer(old);
     }
 
     fn intrinsic(&self, axis: Direction) -> u16 {

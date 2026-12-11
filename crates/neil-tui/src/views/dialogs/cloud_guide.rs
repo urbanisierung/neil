@@ -5,7 +5,7 @@
 
 use super::slack::kit::{self, In, Ln};
 use crate::rt::Fx;
-use crate::ui::{Node, Role};
+use crate::ui::{Kind, Node, Role};
 use crate::views::dialogs::Msg as DlgMsg;
 use crate::{App, Msg as RootMsg};
 use neil_ui::cloud_guide::{self as cg, CloudGuide, GuideCmd, GuideEvent, RootRow, Write};
@@ -27,7 +27,13 @@ pub struct State {
     pub views: Option<Arc<ViewsFn>>,
     /// The test prompt the guide asked a new session for; the new-session wizard takes it.
     pub new_session: Option<String>,
+    /// Starts a cloud session (a test puts a fake; live it is the app's spawn, see
+    /// [`new_session`]).
+    pub spawner: Option<Arc<SpawnFn>>,
 }
+
+/// Starts a session; the id, or why not.
+pub type SpawnFn = dyn Fn(neil_orchestrator::SpawnRequest) -> Result<String, String> + Send + Sync;
 
 /// Messages of this dialog.
 #[derive(Clone, Debug)]
@@ -35,6 +41,8 @@ pub enum Msg {
     Key(KeyEvent),
     /// A result from a hook, or the undo window closing.
     Event(Box<GuideEvent>),
+    /// The session the guide asked for was started, or not (off the loop).
+    Spawned(Result<String, String>),
 }
 
 fn msg(m: Msg) -> RootMsg {
@@ -83,6 +91,14 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             _ => return,
         },
         Msg::Event(e) => *e,
+        Msg::Spawned(Ok(_)) => {
+            app.dialogs.cloud_guide.guide = None;
+            kit::close(app);
+            return toast(app, Kind::Success, "Started the cloud test session");
+        }
+        Msg::Spawned(Err(e)) => {
+            return toast(app, Kind::Warning, &format!("Session not started: {e}"));
+        }
     };
     let s = &mut app.dialogs.cloud_guide;
     let Some(g) = s.guide.as_mut() else {
@@ -162,17 +178,39 @@ fn exec(app: &mut App, fx: &mut Fx, c: GuideCmd) {
             let work = move || neil_ui::clip::copy(&text);
             kit::run(app, fx, work, |r| ev(GuideEvent::Copied(r)));
         }
-        // The new-session wizard is not part of this dialog: keep the prompt for it.
-        GuideCmd::NewSession(t) => {
-            let s = &mut app.dialogs.cloud_guide;
-            s.new_session = Some(t);
-            if let Some(g) = s.guide.as_mut() {
-                g.notice = Some(
-                    "Press c to copy the test prompt, then start a new session with it.".into(),
-                );
-            }
-        }
+        GuideCmd::NewSession(t) => new_session(app, fx, t),
     }
+}
+
+/// The test prompt goes to a new cloud session through the app's spawn (off the loop); the
+/// guide closes when it started. Without a way to spawn (no handle) the prompt is kept and
+/// the guide says to copy it.
+fn new_session(app: &mut App, fx: &mut Fx, task: String) {
+    use neil_orchestrator::SpawnRequest;
+    app.dialogs.cloud_guide.new_session = Some(task.clone());
+    let req = SpawnRequest {
+        task,
+        title: Some("Cloud discovery test".into()),
+        location: Some(neil_core::Location::Cloud),
+        ..Default::default()
+    };
+    if let Some(f) = app.dialogs.cloud_guide.spawner.clone() {
+        return kit::run(app, fx, move || f(req), |r| msg(Msg::Spawned(r)));
+    }
+    if let Some(j) = app.jobs.clone() {
+        // Jobs tells the outcome as a toast and reads the board.
+        j.run_more(neil_ui::Cmd::Spawn(req));
+        app.dialogs.cloud_guide.guide = None;
+        return kit::close(app);
+    }
+    if let Some(g) = app.dialogs.cloud_guide.guide.as_mut() {
+        g.notice =
+            Some("Press c to copy the test prompt, then start a new session with it.".into());
+    }
+}
+
+fn toast(app: &mut App, kind: Kind, t: &str) {
+    crate::views::toasts::toast(app, kind, t);
 }
 
 /// The cloud session rows the "root row" check counts (a read of the board's views).
@@ -233,9 +271,15 @@ pub fn view(app: &App) -> Node<RootMsg> {
             .chip
             .map_or(Role::Fg, |(c, _)| crate::ui::tone::timeline(c.tone()));
         let head = format!("{mark} {}. {}{chip}", s.n, s.title);
-        lines.push(Ln::new(kit::clip(&head, w), role).bold().sel(s.selected));
+        let n = s.n.saturating_sub(1);
+        lines.push(
+            Ln::new(kit::clip(&head, w), role)
+                .bold()
+                .sel(s.selected)
+                .hit(n),
+        );
         if !s.selected {
-            lines.push(Ln::muted(kit::clip(&format!("     {}", s.summary), w)));
+            lines.push(Ln::muted(kit::clip(&format!("     {}", s.summary), w)).hit(n));
             continue;
         }
         for l in &s.lines {

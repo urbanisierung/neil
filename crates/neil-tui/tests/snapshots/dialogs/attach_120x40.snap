@@ -1,7 +1,7 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌────────────────────────┐┌ Stale ─────────────────────────────────────────────────────────────────────────────────────┐
-│Groups   ╭Attach files──────────────────────────────────────────────────────────────────────────────────────╮         │
+│Groups   ╭Attach files──────────────────────────────────────────────────────────────────────────────────[x]─╮         │
 │ acme/dem│ For: demo session 00000: refactor module 0                                                       │         │
 │ acme/dem│                                                                                                  │         │
 │ acme/dem│ Path (type it, or paste / drop files onto the terminal)                                          │         │
@@ -38,11 +38,11 @@
 │         │ Enter attach  Tab staged  Enter on empty done  Esc close                                         │         │
 │         ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯         │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- r check now                                                                                                Ctrl+Q quit
+ Enter attach · Tab staged · Esc close                                                                      Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 dddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-dhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.........d
+dhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggee.........d
 d.........e.gggggggggggggggggggggggggggggggggggggggggg.......................................................egggggggg.d
 d.........e..................................................................................................e.........d
 d.........e.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh..........................................e.........d
@@ -79,7 +79,7 @@ d.........e.....................................................................
 d.........e.gggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................................e.........d
 d.........eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.........d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-.hffffffffff................................................................................................ggggggggggg.
+.ggggggggggggggggggggggggggggggggggggg......................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
