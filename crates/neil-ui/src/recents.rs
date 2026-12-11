@@ -116,7 +116,6 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// `fs::copy` that does not keep the source's mode: the copy is owner-only.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub(crate) fn copy_private(src: &Path, dst: &Path) -> std::io::Result<u64> {
     let mut from = std::fs::File::open(src)?;
     std::io::copy(&mut from, &mut create_private(dst)?)

@@ -2079,18 +2079,6 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.help_page = 0;
             vec![]
         }
-        Action::ZoomIn | Action::ZoomOut | Action::ZoomReset => {
-            st.zoom = match a {
-                Action::ZoomIn => st.zoom.zoom_in(),
-                Action::ZoomOut => st.zoom.zoom_out(),
-                _ => st.zoom.reset(),
-            };
-            // Layout shifts: the rail returns to the selection's page, the inspector to its top.
-            st.fleet_top = None;
-            st.insp_top = 0;
-            st.toast = Some(Toast::ok(st.zoom.label()));
-            vec![]
-        }
         Action::SearchOpen => {
             if st.selected.is_none() {
                 return toast(st, "No session selected");
