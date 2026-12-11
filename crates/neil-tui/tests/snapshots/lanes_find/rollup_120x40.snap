@@ -4,17 +4,17 @@
 ┃ ▾ Widgets         ●2 4 ┃│   ◎ Fix the cache         !○✗··  ││Fix the cache                                           │
 ┃    Docs           ●1 2 ┃│   ⟳ cargo build                · ││watched PR                                              │
 ┃   Billing         ●1 2 ┃│ ▾ ● Fix the widget layout        ││                                                        │
-┃                        ┃│    ⎇ fix/layout pushed           ││!○✗··                                                   │
-┃                        ┃│     # #38 Layout grid · draft    ││State      open                                         │
-┃                        ┃│    ⎇ main pushed                 ││CI         CI failing                                   │
-┃                        ┃│ ▾ ◆ Speed up the parser          ││Review     no review rule                               │
-┃                        ┃│    ⎇ claude/speed-parser pushed  ││Merge      merge state unknown                          │
-┃                        ┃│     # #41 Speed up the parser ·  ││Needs you  yes: CI is failing                           │
-┃                        ┃│ ▾ Docs                      ●1 2 ││                                                        │
-┃                        ┃│    ◎ Rewrite the install  !○✗··  ││Repository acme/widgets                                 │
-┃                        ┃│    ● Tidy the docs index         ││Account    default                                      │
+┃                        ┃│    ⎇ fix/layout pushed           ││Blocked by: CI failing                                  │
+┃                        ┃│     # #38 Layout grid · draft    ││!○✗··                                                   │
+┃                        ┃│    ⎇ main pushed                 ││State      open                                         │
+┃                        ┃│ ▾ ◆ Speed up the parser          ││CI         CI failing                                   │
+┃                        ┃│    ⎇ claude/speed-parser pushed  ││Review     no review rule                               │
+┃                        ┃│     # #41 Speed up the parser ·  ││Merge      merge state unknown                          │
+┃                        ┃│ ▾ Docs                      ●1 2 ││Needs you  yes: CI is failing                           │
+┃                        ┃│    ◎ Rewrite the install  !○✗··  ││                                                        │
+┃                        ┃│    ● Tidy the docs index         ││Repository acme/widgets                                 │
+┃                        ┃│                                  ││Account    default                                      │
 ┃                        ┃│                                  ││Id         acme/widgets#12                              │
-┃                        ┃│                                  ││                                                        │
 ┃                        ┃│                                  ││                                                        │
 ┃                        ┃│                                  ││                                                        │
 ┃                        ┃│                                  ││                                                        │
@@ -46,7 +46,7 @@ h........................hg..................................gghhhhhhhhhhhhhhhhh
 h..g................lllg.hg.g.k...........................gg.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 h.g.................lllg.hg.g.h..............................gg........................................................g
 h........................hg..g.g.............................ggkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
-h........................hg...g.g............................gg........................................................g
+h........................hg...g.g............................ggkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 h........................hg..g.g.............................gg........................................................g
 h........................hg.g.m..............................gg........................................................g
 h........................hg..g.g.............................gg........................................................g

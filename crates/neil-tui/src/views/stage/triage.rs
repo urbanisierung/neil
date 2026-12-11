@@ -77,15 +77,10 @@ pub fn pane_vm(app: &App, pane: usize) -> Option<PaneVm> {
     })
 }
 
-/// The glyph and colour of a session mark (shapes, so 16 colours lose nothing).
+/// The glyph and colour of a session mark (shapes, so 16 colours lose nothing): the one
+/// table of `views::status`.
 pub fn mark(m: Mark) -> (&'static str, Role) {
-    match m {
-        Mark::Blocked => ("■", Role::Danger),
-        Mark::Stuck => ("■", Role::Warning),
-        Mark::Ready => ("●", Role::Info),
-        Mark::Flowing => ("▶", Role::Success),
-        Mark::Rest => ("○", Role::Muted),
-    }
+    crate::views::status::mark(m)
 }
 
 /// The head line of a pane, left to right (§4.3): position, mark, boxed word, title,

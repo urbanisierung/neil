@@ -168,6 +168,8 @@ impl Op {
 pub enum Msg {
     /// Lanes on (`true`) or the classic Stage (`false`).
     Show(bool),
+    /// `z`: zoom the focused lane to the full width, or back.
+    Zoom,
     Focus(Lane),
     /// Projects row `i` selected.
     SelProject(usize),
@@ -263,6 +265,10 @@ pub struct State {
     pub profiles: Option<profiles::State>,
     /// The last result or error.
     pub status: String,
+    /// `z`: the focused lane has the whole width.
+    pub zoom: bool,
+    /// The text of `status` when it is an error (drawn in `danger`; a result is `muted`).
+    pub status_err: Option<String>,
     /// Ops waiting for a runner: only without `Jobs` (the test driver runs them).
     pub pending: Vec<Op>,
     /// The session whose pane the Details lane opened (closed again when it changes).
@@ -281,6 +287,15 @@ pub struct State {
     pub refs_busy: BTreeSet<ActivityId>,
     /// The find bar (`/`), while open.
     pub find: Option<find::State>,
+}
+
+impl State {
+    /// An error line for the status row (`danger`); a result is assigned to `status` (`muted`).
+    pub fn fail(&mut self, text: impl Into<String>) {
+        let t = text.into();
+        self.status_err = Some(t.clone());
+        self.status = t;
+    }
 }
 
 /// How long read branches stay fresh, in seconds of `Snapshot::now`: a reload or a project
@@ -578,7 +593,7 @@ fn run(app: &mut App, op: Op) {
         return;
     }
     let (Some(j), Some(s)) = (app.jobs.as_ref(), app.home.store.clone()) else {
-        app.lanes.status = "Projects are not available in this session".into();
+        app.lanes.fail("Projects are not available in this session");
         return;
     };
     j.run(move |send| send(root(Msg::Ran(op.run(s.as_ref())))));
@@ -683,7 +698,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 text,
             } => {
                 if !neil_core::project::valid_name(&text) {
-                    app.lanes.status = "A name needs 1-80 characters".into();
+                    app.lanes.fail("A name needs 1-80 characters");
                     app.lanes.mode = Mode::Name {
                         parent,
                         rename,
@@ -734,23 +749,24 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                         app.lanes.proj = Some(p);
                     }
                 }
-                Err(e) => app.lanes.status = e,
+                Err(e) => app.lanes.fail(e),
             }
             home::update(app, home::Msg::Reload, fx);
         }
         Msg::Add if project(app) == Some(LOOSE) => {
-            app.lanes.status = NOT_A_PROJECT.into();
+            app.lanes.fail(NOT_A_PROJECT);
         }
         Msg::Add => {
             if let Some(p) = project(app) {
                 app.lanes.picker = Some(picker::State::new(p));
                 home::update(app, home::Msg::Reload, fx);
             } else {
-                app.lanes.status = "Create a project first: press n".into();
+                app.lanes.fail("Create a project first: press n");
             }
         }
         Msg::Attach(clip) => attach(app, clip, fx),
         Msg::Picker(m) => picker::update(app, m, fx),
+        Msg::Zoom => app.lanes.zoom = !app.lanes.zoom,
         Msg::Open(a) => open::start(app, a, fx),
         Msg::Activate(l, i) => {
             let m = activate(app, l, i);
@@ -796,7 +812,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::TermUp(k, h) => term_up(app, k, h, fx),
         Msg::TermFailed(k, e) => {
             app.lanes.starting.retain(|x| *x != k);
-            app.lanes.status = e;
+            app.lanes.fail(e);
         }
         Msg::OpenMenu { lane, i, at } => open_menu(app, lane, i, at, fx),
         Msg::Menu(m) => menu::update(app, m, fx),
@@ -1098,6 +1114,12 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     let p = project(app);
     let loose = p == Some(LOOSE);
     let m = match (k.code, l.focus) {
+        (KeyCode::Char('z'), Lane::Projects | Lane::Activities)
+            if app.term.focus.is_none() && app.lanes.term.is_none() =>
+        {
+            Some(Msg::Zoom)
+        }
+        (KeyCode::Esc, _) if l.zoom && app.term.focus.is_none() => Some(Msg::Zoom),
         (KeyCode::Char('n'), _) => Some(name(None, None, String::new())),
         (KeyCode::Char('Q'), _) => Some(Msg::Profiles(profiles::Msg::Open)),
         // On "Loose sessions": a new local session there is a quick one.

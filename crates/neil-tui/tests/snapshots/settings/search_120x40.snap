@@ -27,6 +27,7 @@
 │ Updates              │┃                                                                                              ┃
 │ Web and remote       │┃                                                                                              ┃
 │ Integrations         │┃                                                                                              ┃
+│ Bridges              │┃                                                                                              ┃
 │ Overlay              │┃                                                                                              ┃
 │ Light                │┃                                                                                              ┃
 │ Groups               │┃                                                                                              ┃
@@ -35,7 +36,6 @@
 │ Flows                │┃                                                                                              ┃
 │ Attention            │┃                                                                                              ┃
 │ Queues               │┃                                                                                              ┃
-│ Wizards              │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  type to narrow · Enter results · Esc clear

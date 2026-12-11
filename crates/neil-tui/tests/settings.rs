@@ -520,3 +520,129 @@ fn the_hint_bar_names_shift_e() {
     find(&mut t, "notify.sound");
     assert!(t.render().contains("Shift+E edit file"), "{}", t.render());
 }
+
+/// E2: whatever the load does, the sections and rows are there; only the values wait.
+fn bare(cols: u16, rows: u16, load: Option<Rc<settings::LoadFn>>) -> TestLoop<App> {
+    let mut app = App::with_fleet(Fleet::demo(5));
+    app.settings.loader = load;
+    let mut t = TestLoop::new(app, cols, rows);
+    t.proto = Proto::Legacy;
+    t.press("ctrl+6");
+    assert!(t.core.app.settings.open);
+    t
+}
+
+fn assert_full(t: &TestLoop<App>) {
+    let m = &t.core.app.settings.model;
+    assert_eq!(m.secs.len(), DEFS.len(), "every section exists");
+    assert!(m.secs.iter().all(|s| !s.items.is_empty()));
+    let names: Vec<_> = m.secs.iter().map(|s| DEFS[s.def].label).collect();
+    for want in ["General", "Bridges", "This device"] {
+        assert!(names.contains(&want), "{want} missing");
+    }
+    assert!(DEFS.len() >= 37, "{} sections", DEFS.len());
+}
+
+#[test]
+fn settings_without_a_loader_are_never_empty() {
+    let t = bare(120, 40, None);
+    assert_full(&t);
+    let r = t.render();
+    assert!(r.contains("General"), "{r}");
+    assert!(r.contains("Could not read settings"), "{r}");
+    assert!(r.contains("Press r"), "{r}");
+    assert!(r.contains("…"), "values wait: {r}");
+}
+
+#[test]
+fn settings_with_a_failing_loader_are_never_empty_and_r_retries() {
+    let mut t = bare(120, 40, Some(Rc::new(|_| None)));
+    assert_full(&t);
+    assert!(t.render().contains("Could not read settings"));
+    t.core.app.settings.loader = Some(loader(
+        Arc::new(Mutex::new(Disk {
+            text: DEMO.into(),
+            ..Default::default()
+        })),
+        None,
+    ));
+    t.press("r");
+    let r = t.render();
+    assert!(!r.contains("Could not read settings"), "{r}");
+    assert!(r.contains("saved on each edit"), "{r}");
+    assert_full(&t);
+}
+
+#[test]
+fn settings_while_reading_say_so_and_keep_the_sections() {
+    let mut t = bare(120, 40, None);
+    t.core.app.settings.fail = None;
+    t.press("down");
+    assert_full(&t);
+    let r = t.render();
+    assert!(r.contains("Reading settings…"), "{r}");
+    assert!(r.contains("General"), "{r}");
+}
+
+/// Every top-level key and every key one level down of `docs/neil.schema.json` has a row
+/// or is in this list, with the reason. A new config key fails here until it is placed.
+const EXEMPT: &[(&str, &str)] = &[
+    ("$schema", "not a setting"),
+    ("version", "file format number, not a setting"),
+];
+
+#[test]
+fn every_schema_key_has_a_settings_row_or_an_exempt_reason() {
+    let v: serde_json::Value =
+        serde_json::from_str(include_str!("../../../docs/neil.schema.json")).unwrap();
+    let defs = &v["$defs"];
+    let resolve = |n: &serde_json::Value| -> serde_json::Value {
+        match n.get("$ref").and_then(|r| r.as_str()) {
+            Some(r) => defs[r.trim_start_matches("#/$defs/")].clone(),
+            None => n.clone(),
+        }
+    };
+    let m = settings::build(&Data::default(), None);
+    let rows: Vec<String> = m.rows().map(|r| r.covers.clone()).collect();
+    let covered = |p: &str| {
+        rows.iter()
+            .any(|r| r == p || r.starts_with(&format!("{p}.")) || p.starts_with(&format!("{r}.")))
+            || FIELDS.iter().any(|f| {
+                f.path == p
+                    || f.path.starts_with(&format!("{p}."))
+                    || p.starts_with(&format!("{}.", f.path))
+            })
+    };
+    let mut missing = vec![];
+    for (k, n) in v["properties"].as_object().unwrap() {
+        if EXEMPT.iter().any(|(e, _)| e == k) {
+            continue;
+        }
+        if !covered(k) {
+            missing.push(k.clone());
+        }
+        let node = resolve(n);
+        for (k2, _) in node
+            .get("properties")
+            .and_then(|p| p.as_object())
+            .into_iter()
+            .flatten()
+        {
+            let p = format!("{k}.{k2}");
+            if !covered(&p) {
+                missing.push(p);
+            }
+        }
+    }
+    assert!(missing.is_empty(), "no Settings row for: {missing:?}");
+}
+
+#[test]
+fn this_device_rows_show_the_prefs() {
+    let (mut t, _d) = open(120, 40, None);
+    t.press("/").type_text("device.theme").press("enter");
+    let r = t.render();
+    assert!(r.contains("device.theme"), "{r}");
+    assert!(r.contains("dark"), "{r}");
+    assert!(r.contains("Not synced"), "{r}");
+}

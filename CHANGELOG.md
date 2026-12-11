@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Terminal look (lanes)
+
+- Settings never opens empty: all sections show at once with `…` values, "Reading settings…", an error line with `r` to retry. New sections "Bridges" (removed Slack keys, read-only) and "This device" (`ui-prefs.toml`: theme, auto-advance, send delay, sidebar grouping, first-run card; not synced). GitHub-like status colours: merged is purple (magenta at 16 colours), idle is grey, `‼` needs your decision, `▲` stuck, `◆` ready; one table in `views::status`. The PRs lens uses the lanes' state column. Pull request Details start with "Blocked by: …" or "Ready to merge"; `z` zooms the focused lane; lane errors show in red.
+
 ### Layout
 
 - The Stage layout is now the default (`global.layout = "stage"`): one pane of what needs you, lenses (`Alt`+letter) for every list, and a one-line strip. The first-run card explains the keys the first time it opens; `Esc` closes it. `layout = "classic"` still opens the old layout for this release; tell us what you miss (docs/FEEDBACK.md).

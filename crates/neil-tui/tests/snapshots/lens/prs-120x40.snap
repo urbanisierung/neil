@@ -4,9 +4,9 @@
 │Groups                  ││ PRs · attention (3) · configured repos                                                     │
 │ acme/demo-0          1 ││ / filter                                                                                   │
 │ acme/demo-1          1 ││▾ WATCHED (team) (3)                                                                        │
-│ acme/demo-2          1 ││  ✓ api #301 Demo change 301                                                acme/api · ready│
-│ acme/demo-3          1 ││  ✓ api #302 Demo change 302 · mine                                  acme/api · ready · mine│
-│ acme/demo-4          1 ││  ○ web #88 Demo change 88                                    acme/web · not ready: 1 requir│
+│ acme/demo-2          1 ││  …··· api #301 Demo change 301                                             acme/api · ready│
+│ acme/demo-3          1 ││  …··· api #302 Demo change 302 · mine                               acme/api · ready · mine│
+│ acme/demo-4          1 ││  …··· web #88 Demo change 88                                 acme/web · not ready: 1 requir│
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
@@ -46,8 +46,8 @@ dhhhhhhhhhhhhhhhhhhhhhhhhdd.....................................................
 d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 d......................g.ddgg..........................................................................................d
 d......................g.dd............................................................................................d
-d......................g.dd.....................................................................gggggggggggggggggggggggd
-d......................g.dd..............................................................ggggggggggggggggggggggggggggggd
+d......................g.dd..gggg...............................................................gggggggggggggggggggggggd
+d......................g.dd..gggg........................................................ggggggggggggggggggggggggggggggd
 d........................dd............................................................................................d
 d........................dd............................................................................................d
 d........................dd............................................................................................d

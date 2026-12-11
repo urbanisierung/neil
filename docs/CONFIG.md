@@ -310,6 +310,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `surface.remote.port` | Port for remote control. | none |
 | `surface.remote.fields` | What remote control may show; can only be less than the built-in limit. | none |
 | `surface.remote.verbs` | What remote control may do; can only be less than the built-in limit. | none |
+| `bridges.slack` | Removed: Slack comes through Claude's own connector; an old section is ignored. | none |
+| `bridges.slack_threads` | Removed with Slack threads; an old section is ignored. | none |
 | `web.view.id` | Short name of a tab on the web page. | none |
 | `web.view.title` | Title of that tab. | none |
 | `web.view.queue` | The saved list that tab shows. | none |
@@ -350,7 +352,6 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `allow_rules.suggest` | Suggest an exact read-only command after you answered yes to it in 3 sessions on 2 days. | `true` |
 | `allow_rules.rule` | Exact read-only commands new local sessions in that folder run without asking. | none |
 | `config_agent.model` | The Claude model for Configure with agent (`--model` overrides once). | `haiku` |
-
 <!-- config-docs:end -->
 
 **Scope always holds.** `cloud_scope` (cloud sessions) and `repos` (all sessions) of a profile

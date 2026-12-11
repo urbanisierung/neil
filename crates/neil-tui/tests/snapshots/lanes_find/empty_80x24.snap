@@ -4,17 +4,17 @@
 │ ▾ Widgets ●2 4 │┃Type to find a        ┃│Fix the cache                       │
 │    Docs   ●1 2 │┃project, activity,    ┃│watched PR                          │
 │   Billing ●1 2 │┃branch or PR in every ┃│                                    │
-│                │┃project.              ┃│!○✗··                               │
-│                │┃Words match in any    ┃│State      open                     │
-│                │┃order; #41 or 41 finds┃│CI         CI failing               │
-│                │┃a PR.                 ┃│Review     no review rule           │
+│                │┃project.              ┃│Blocked by: CI failing              │
+│                │┃Words match in any    ┃│!○✗··                               │
+│                │┃order; #41 or 41 finds┃│State      open                     │
+│                │┃a PR.                 ┃│CI         CI failing               │
+│                │┃                      ┃│Review     no review rule           │
 │                │┃                      ┃│Merge      merge state unknown      │
 │                │┃                      ┃│Needs you  yes: CI is failing       │
 │                │┃                      ┃│                                    │
 │                │┃                      ┃│Repository acme/widgets             │
 │                │┃                      ┃│Account    default                  │
 │                │┃                      ┃│Id         acme/widgets#12          │
-│                │┃                      ┃│                                    │
 │                │┃                      ┃│                                    │
 │                │┃                      ┃│                                    │
 │                │┃                      ┃│                                    │
@@ -30,7 +30,7 @@ g................ghgggggggggggggggggggggghghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
 g..g........lllg.ghgggggggggggggggggggggghgggggggggggggggggggggggggggggggggggggg
 g.g.........lllg.ghgggggggggggggggggggggghg....................................g
 g................ghgggggggggggggggggggggghgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
-g................ghgggggggggggggggggggggghg....................................g
+g................ghgggggggggggggggggggggghgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g................ghgggggggggggggggggggggghg....................................g
 g................ghgggggggggggggggggggggghg....................................g
 g................gh......................hg....................................g

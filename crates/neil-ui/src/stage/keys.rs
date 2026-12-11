@@ -881,6 +881,7 @@ pub mod lanes {
         ("h/l", "fold"),
         ("/", "find"),
         ("g", "next needs you"),
+        ("z", "zoom lane"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("Enter", "details"),
@@ -898,6 +899,7 @@ pub mod lanes {
         ("c", "copy branch"),
         ("/", "find"),
         ("g", "next needs you"),
+        ("z", "zoom lane"),
     ];
     /// The find bar (`/`): text types, `/` too.
     pub const FIND: &[(&str, &str)] = &[

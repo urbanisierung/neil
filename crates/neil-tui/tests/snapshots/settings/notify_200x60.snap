@@ -27,10 +27,11 @@
 │ Updates              │┃   Whether critical notifications still come through in quiet hours. · default false                                                                                          ┃
 │ Web and remote       │┃ rules                             {}                                                                                                                                default  ┃
 │ Integrations         │┃   Which rule name raises which kind of notification. · default built-in                                                                                                      ┃
-│ Overlay              │┃ mute_repos                        —                                                                                                                                 default  ┃
-│ Light                │┃   Repositories (owner/name) whose sessions never raise a desktop notification. · default none                                                                                ┃
-│ Groups               │┃ mute_sessions                     —                                                                                                                                 default  ┃
-│ Key bindings         │┃   Session ids that never raise a desktop notification. · default none                                                                                                        ┃
+│ Bridges              │┃ mute_repos                        —                                                                                                                                 default  ┃
+│ Overlay              │┃   Repositories (owner/name) whose sessions never raise a desktop notification. · default none                                                                                ┃
+│ Light                │┃ mute_sessions                     —                                                                                                                                 default  ┃
+│ Groups               │┃   Session ids that never raise a desktop notification. · default none                                                                                                        ┃
+│ Key bindings         │┃                                                                                                                                                                              ┃
 │ States               │┃                                                                                                                                                                              ┃
 │ Flows                │┃                                                                                                                                                                              ┃
 │ Attention            │┃                                                                                                                                                                              ┃
@@ -38,11 +39,10 @@
 │ Wizards              │┃                                                                                                                                                                              ┃
 │ Writes               │┃                                                                                                                                                                              ┃
 │ Web views            │┃                                                                                                                                                                              ┃
+│ This device          │┃                                                                                                                                                                              ┃
 │ Setup repositories...│┃                                                                                                                                                                              ┃
 │ Config sync...       │┃                                                                                                                                                                              ┃
 │ Reset Neil...        │┃                                                                                                                                                                              ┃
-│                      │┃                                                                                                                                                                              ┃
-│                      │┃                                                                                                                                                                              ┃
 │                      │┃                                                                                                                                                                              ┃
 │                      │┃                                                                                                                                                                              ┃
 │                      │┃                                                                                                                                                                              ┃

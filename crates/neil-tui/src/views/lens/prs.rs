@@ -15,6 +15,7 @@ use super::host::{Host, ID, In};
 use crate::app::Jobs;
 use crate::ui::vlist::VList;
 use crate::ui::{Node, RenderCx, Role, col, text};
+use crate::views::status::{self, Badge};
 use crate::{App, Msg as RootMsg};
 use neil_core::pr_detail::PrDetail;
 use neil_ui::stage::pane::{ActionRow, PaneVm, StageScreen};
@@ -373,7 +374,7 @@ pub fn pump(app: &mut App) {
 // Painting
 // ---------------------------------------------------------------------------------------
 
-fn paint(r: &RowView, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
+fn paint(r: &RowView, badge: &Badge, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
     let st = cx.style();
     let dim = if sel {
         st
@@ -400,7 +401,25 @@ fn paint(r: &RowView, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
         0
     };
     let tw = w.saturating_sub(ind + detail_w + usize::from(detail_w > 0));
-    b.set_stringn(a.x + ind as u16, a.y, &r.row.text, tw, st);
+    // The state column of the lanes (`views::status`), in place of the row's own glyph:
+    // state, CI, review, merge. A leading `[x] ` (marked) stays first.
+    let (mark, rest) = match r.row.text.strip_prefix("[x] ") {
+        Some(t) => ("[x] ", t),
+        None => ("", r.row.text.as_str()),
+    };
+    let rest = rest.split_once(' ').map_or(rest, |(_, t)| t);
+    let mut x = a.x + ind as u16;
+    let end = a.x + tw as u16;
+    x = b.set_stringn(x, a.y, mark, 4, st).0;
+    for (g, t) in badge.cells.iter().skip(1).take(4) {
+        if x >= end {
+            break;
+        }
+        let cs = if sel { st } else { st.fg(t.color(cx.theme)) };
+        x = b.set_stringn(x, a.y, g, 1, cs).0;
+    }
+    x += 1;
+    b.set_stringn(x, a.y, rest, usize::from(end.saturating_sub(x)), st);
     if detail_w > 0 {
         let x = a.x + a.width - detail_w as u16;
         b.set_stringn(x, a.y, &r.row.detail, detail_w, dim);
@@ -461,9 +480,18 @@ pub fn view(app: &App) -> Node<RootMsg> {
     } else {
         let rows = Rc::new(sc.rows.clone());
         let selected = sc.rows.iter().position(|r| r.selected).unwrap_or(0);
+        let badges: Rc<Vec<Badge>> = Rc::new(
+            sc.rows
+                .iter()
+                .map(|r| match app.lanes.status_cache.pr.get(&r.row.key) {
+                    Some((Some(s), _)) => status::pr(s, false),
+                    _ => status::pr_unknown(),
+                })
+                .collect(),
+        );
         let paint_row = Rc::new(
             move |i: usize, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool| {
-                paint(&rows[i], a, b, cx, sel);
+                paint(&rows[i], &badges[i], a, b, cx, sel);
             },
         );
         let list = VList::new(

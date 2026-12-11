@@ -4,9 +4,10 @@
 │   Widgets         ●3 6 │┃   ⟳ build green               !✗ ┃│Fix the cache                                           │
 │                        │┃   ◎ Fix the cache         !○✗↺≠  ┃│watched PR                                              │
 │                        │┃   ◎ Add retries           !○✓✔=  ┃│                                                        │
-│                        │┃   ⟳ lint clean                 ✓ ┃│!○✗↺≠                                                   │
-│                        │┃   ◎ Not read yet           …···  ┃│State      open                                         │
-│                        │┃   ◎ Merged cleanup         ●···  ┃│CI         CI failing                                   │
+│                        │┃   ⟳ lint clean                 ✓ ┃│Blocked by: CI failing, changes requested, conflicts    │
+│                        │┃   ◎ Not read yet           …···  ┃│!○✗↺≠                                                   │
+│                        │┃   ◎ Merged cleanup         ●···  ┃│State      open                                         │
+│                        │┃                                  ┃│CI         CI failing                                   │
 │                        │┃                                  ┃│Review     changes requested                            │
 │                        │┃                                  ┃│Merge      conflicts                                    │
 │                        │┃                                  ┃│Needs you  yes: CI is failing                           │
@@ -14,7 +15,6 @@
 │                        │┃                                  ┃│Repository acme/widgets                                 │
 │                        │┃                                  ┃│Account    default                                      │
 │                        │┃                                  ┃│Id         acme/widgets#12                              │
-│                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │
@@ -46,8 +46,8 @@ g........................gh.g.k.kkkkkkkkkkk...............kl.hghhhhhhhhhhhhhhhhh
 g........................gh..................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh.g.k.kkkkkkkkkkk...........kjjjjg.hg........................................................g
 g........................gh.g.k...........................gj.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
-g........................gh.g.k.......................gggggg.hg........................................................g
-g........................gh.g.k.......................ghgggg.hg........................................................g
+g........................gh.g.k.......................gggggg.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
+g........................gh.g.k.......................g?gggg.hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g

@@ -4,7 +4,8 @@
 │ ▾ Widgets         ●2 4 │┃ ◎ Fix the cache · Widget  !○✗··  ┃│Fix the cache                                           │
 │    Docs           ●1 2 │┃ ● Fix the widget layout · Widge  ┃│watched PR                                              │
 │   Billing         ●1 2 │┃ ⎇ fix/layout · Fix the widget l  ┃│                                                        │
-│                        │┃ # #38 Layout grid · Fix the wid  ┃│!○✗··                                                   │
+│                        │┃ # #38 Layout grid · Fix the wid  ┃│Blocked by: CI failing                                  │
+│                        │┃                                  ┃│!○✗··                                                   │
 │                        │┃                                  ┃│State      open                                         │
 │                        │┃                                  ┃│CI         CI failing                                   │
 │                        │┃                                  ┃│Review     no review rule                               │
@@ -14,7 +15,6 @@
 │                        │┃                                  ┃│Repository acme/widgets                                 │
 │                        │┃                                  ┃│Account    default                                      │
 │                        │┃                                  ┃│Id         acme/widgets#12                              │
-│                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │
@@ -46,7 +46,7 @@ g........................gh..................................hghhhhhhhhhhhhhhhhh
 g..g................lllg.gh.h................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.g.................lllg.gh.g................................hg........................................................g
 g........................gh.g................................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
-g........................gh..................................hg........................................................g
+g........................gh..................................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g

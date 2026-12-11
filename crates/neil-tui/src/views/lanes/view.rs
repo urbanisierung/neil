@@ -34,7 +34,19 @@ fn status_facts(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
     if b.facts.is_empty() {
         return vec![];
     }
-    let mut v: Vec<Node<Root>> = vec![
+    let mut v: Vec<Node<Root>> = vec![];
+    if let Some((words, blocked)) = &b.headline {
+        v.push(
+            text(words.clone())
+                .class(if *blocked {
+                    "text-warning bold truncate shrink-0"
+                } else {
+                    "text-success bold truncate shrink-0"
+                })
+                .into(),
+        );
+    }
+    v.push(
         text(b.glyphs())
             .class(if b.needs {
                 "text-warning truncate shrink-0"
@@ -42,7 +54,7 @@ fn status_facts(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
                 "text-muted truncate shrink-0"
             })
             .into(),
-    ];
+    );
     v.extend(b.facts.iter().map(|(k, w)| fact(k, w)));
     v.push(gap());
     v
@@ -120,27 +132,40 @@ pub fn body(app: &App) -> Node<Root> {
     };
     let at =
         super::find::title(app).unwrap_or_else(|| title(app, Lane::Activities, "Activities", na));
-    let lanes = row(
-        "grow",
-        [
-            col(
-                &format!("w-{pw} shrink-0 {}", frame(app, Lane::Projects)),
+    let width = |w: u16| {
+        if app.lanes.zoom {
+            "grow".to_string()
+        } else {
+            format!("w-{w} shrink-0")
+        }
+    };
+    let lane = |l: Lane| -> Node<Root> {
+        match l {
+            Lane::Projects => col(
+                &format!("{} {}", width(pw), frame(app, Lane::Projects)),
                 projects(app),
             )
             .title(&pt),
-            col(
-                &format!("w-{aw} shrink-0 {}", frame(app, Lane::Activities)),
+            Lane::Activities => col(
+                &format!("{} {}", width(aw), frame(app, Lane::Activities)),
                 activities(app),
             )
             .title(&at),
-            col(&format!("grow {}", frame(app, Lane::Details)), details(app)).title(&title(
-                app,
-                Lane::Details,
-                "Details",
-                None,
-            )),
-        ],
-    );
+            Lane::Details => col(&format!("grow {}", frame(app, Lane::Details)), details(app))
+                .title(&title(app, Lane::Details, "Details", None)),
+        }
+    };
+    // `z`: the focused lane has the whole width (V6).
+    let lanes = if app.lanes.zoom {
+        vec![lane(app.lanes.focus)]
+    } else {
+        vec![
+            lane(Lane::Projects),
+            lane(Lane::Activities),
+            lane(Lane::Details),
+        ]
+    };
+    let lanes = row("grow", lanes);
     match super::find::bar(app) {
         Some(b) => col("grow", [lanes, b]),
         None => lanes,
@@ -264,9 +289,14 @@ fn projects(app: &App) -> Vec<Node<Root>> {
         );
     }
     if !l.status.is_empty() {
+        let err = l.status_err.as_deref() == Some(l.status.as_str());
         out.push(
             text(l.status.clone())
-                .class("text-muted truncate shrink-0")
+                .class(if err {
+                    "text-danger truncate shrink-0"
+                } else {
+                    "text-muted truncate shrink-0"
+                })
                 .into(),
         );
     }
