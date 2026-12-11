@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 struct Demo {
     db: Db,
     gh: Option<Vec<String>>,
+    local: Vec<String>,
     started: Mutex<Vec<LocalStart>>,
     fail: Option<String>,
 }
@@ -36,7 +37,7 @@ impl Store for Demo {
         self.db.create_project_under(n, p)
     }
     fn local_repos(&self, _p: ProjectId) -> Vec<String> {
-        vec!["acme/widgets".into(), "acme/api".into()]
+        self.local.clone()
     }
     fn gh_repos(&self) -> Option<Vec<String>> {
         self.gh.clone()
@@ -100,11 +101,23 @@ impl Program for P {
 }
 
 fn at(gh: Option<Vec<String>>, fail: Option<&str>, c: u16, r: u16) -> (TestLoop<P>, Arc<Demo>) {
+    let local = vec!["acme/widgets".into(), "acme/api".into()];
+    at_with(local, gh, fail, c, r)
+}
+
+fn at_with(
+    local: Vec<String>,
+    gh: Option<Vec<String>>,
+    fail: Option<&str>,
+    c: u16,
+    r: u16,
+) -> (TestLoop<P>, Arc<Demo>) {
     let db = Db::open_in_memory().unwrap();
     db.project_create_under("Billing", None, 1_000).unwrap();
     let s = Arc::new(Demo {
         db,
         gh,
+        local,
         started: Mutex::default(),
         fail: fail.map(String::from),
     });
@@ -126,7 +139,7 @@ fn picker_local_item_opens_the_repo_step() {
     // the picker: no sessions, so the first row is "New local Claude session"
     t.press("a").press("enter");
     let s = t.render();
-    assert!(s.contains("New local session in Billing"), "{s}");
+    assert!(s.contains("Choose repositories · Billing"), "{s}");
     assert!(
         t.core.app.0.lanes.picker.is_none(),
         "the picker gives way to the flow"
@@ -210,4 +223,95 @@ fn ctrl_k_entry_and_esc_close() {
     );
     t.press("esc");
     assert!(t.core.app.0.lanes.local.is_none());
+}
+
+/// No scope, no `[[repos]]`, no checkouts, no gh: the list says what to do, and a typed
+/// `owner/name` is a candidate that Space marks.
+#[test]
+fn empty_list_explains_and_takes_a_typed_repo() {
+    let (mut t, s) = at_with(vec![], None, None, 80, 24);
+    t.press("shift+l");
+    let r = t.render();
+    assert!(r.contains("Choose repositories"), "{r}");
+    assert!(r.contains("No repositories found"), "{r}");
+    assert!(r.contains("type owner/name"), "{r}");
+    t.snapshot("lanes_local", "empty_80x24");
+    t.resize(120, 40);
+    t.snapshot("lanes_local", "empty_120x40");
+    t.type_text("acme/widgets").press("space");
+    let st = t.core.app.0.lanes.local.as_ref().unwrap();
+    assert_eq!(st.marked, ["acme/widgets"]);
+    let r = t.render();
+    assert!(
+        r.contains("[x] acme/widgets") && r.contains("1 marked"),
+        "{r}"
+    );
+    t.press("enter").type_text("go").press("enter");
+    assert_eq!(s.started.lock().unwrap()[0].repos, ["acme/widgets"]);
+}
+
+/// The reads not answered yet: a loading line, not an empty list.
+#[test]
+fn loading_is_said_in_the_list() {
+    let (mut t, _) = at(gh(), None, 80, 24);
+    let mut st = local::State::new(1);
+    st.pending.clear(); // the reads stay unanswered
+    t.core.app.0.lanes.local = Some(st);
+    t.msg(local::wrap(local::Msg::Sel(0)));
+    let r = t.render();
+    assert!(r.contains("Loading repositories"), "{r}");
+}
+
+/// The list has the focus, but every letter goes to the filter (`g` in "widgets" once
+/// jumped to the top instead).
+#[test]
+fn letters_type_into_the_filter_not_the_list() {
+    let (mut t, _) = at(gh(), None, 80, 24);
+    t.press("shift+l").type_text("acme/widgets");
+    let st = t.core.app.0.lanes.local.as_ref().unwrap();
+    assert_eq!(st.filter, "acme/widgets");
+    assert_eq!(st.rows(), ["acme/widgets"]);
+    t.press("esc").type_text("gkj");
+    assert_eq!(t.core.app.0.lanes.local.as_ref().unwrap().filter, "gkj");
+}
+
+/// Space marks the highlighted row (never the filter), `[x]` and the count show it; ↑↓ move
+/// the highlight; Enter with nothing marked takes the highlighted one.
+#[test]
+fn space_marks_and_arrows_move() {
+    let (mut t, _) = at(gh(), None, 80, 24);
+    t.press("shift+l").press("down").press("space");
+    let st = t.core.app.0.lanes.local.as_ref().unwrap();
+    assert_eq!((st.sel, st.filter.as_str()), (1, ""));
+    assert_eq!(st.marked, ["acme/docs"]);
+    t.press("down").press("space").press("up");
+    let st = t.core.app.0.lanes.local.as_ref().unwrap();
+    assert_eq!(st.sel, 1);
+    assert_eq!(st.marked, ["acme/docs", "acme/widgets"]);
+    let r = t.render();
+    assert!(
+        r.contains("[x] acme/docs") && r.contains("[ ] acme/api"),
+        "{r}"
+    );
+    assert!(r.contains("2 marked"), "{r}");
+    t.snapshot("lanes_local", "marked_80x24");
+    t.resize(120, 40);
+    t.snapshot("lanes_local", "marked_120x40");
+    // a pasted space does not reach the filter either
+    t.paste("acme/ api");
+    assert_eq!(
+        t.core.app.0.lanes.local.as_ref().unwrap().filter,
+        "acme/api"
+    );
+    // nothing marked: Enter takes the highlighted row
+    let (mut t, _) = at(gh(), None, 80, 24);
+    t.press("shift+l")
+        .press("down")
+        .press("down")
+        .press("enter");
+    let st = t.core.app.0.lanes.local.as_ref().unwrap();
+    assert_eq!(
+        (st.step, st.marked.clone()),
+        (local::Step::Prompt, vec!["acme/widgets".into()])
+    );
 }

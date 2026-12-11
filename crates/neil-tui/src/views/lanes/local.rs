@@ -239,6 +239,10 @@ impl State {
                     Step::Starting => {}
                 }
             }
+            // A repository name has no spaces: in the list, Space is always the mark.
+            Msg::Type(Some(c)) if self.step == Step::Repos && c.is_whitespace() => {
+                self.apply(Msg::Mark);
+            }
             Msg::Type(c) => {
                 let t = match self.step {
                     Step::Repos => &mut self.filter,
@@ -263,7 +267,16 @@ impl State {
                     Step::Prompt => &mut self.prompt,
                     _ => return,
                 };
-                t.extend(p.chars().filter(|c| !c.is_control()).take(4096));
+                let repos = self.step == Step::Repos;
+                t.extend(
+                    (p.chars())
+                        .filter(|c| !c.is_control() && !(repos && c.is_whitespace()))
+                        .take(4096),
+                );
+                if repos {
+                    self.sel = 0;
+                    self.list.follow();
+                }
             }
             Msg::Progress(l) => self.progress = l,
         }
@@ -281,7 +294,14 @@ fn run_pending(app: &mut App) {
     let Some(st) = app.lanes.local.as_mut() else {
         return;
     };
-    let (Some(j), Some(s)) = (app.jobs.as_ref(), app.home.store.clone()) else {
+    let Some(s) = app.home.store.clone() else {
+        // Nothing to ask: say so instead of loading for ever.
+        st.pending.clear();
+        st.apply(Msg::Loaded(vec![]));
+        st.apply(Msg::Gh(None));
+        return;
+    };
+    let Some(j) = app.jobs.as_ref() else {
         return;
     };
     for job in std::mem::take(&mut st.pending) {
@@ -406,31 +426,30 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     let list = |rows: Vec<(String, (&'static str, Role), String)>, sel: usize| -> Node<Root> {
         let rows = Rc::new(rows);
         let r2 = rows.clone();
-        Node::leaf(
-            "grow",
-            VList::new(
-                ID,
-                rows.len(),
-                sel,
-                s.list.clone(),
-                Rc::new(move |i, a, b, cx, sel| {
-                    let (t, m, d) = &r2[i];
-                    paint(a, b, cx, sel, *m, t, d);
-                }),
-                Rc::new(|i| wrap(Msg::Sel(i))),
-            ),
-        )
-        .id(ID)
+        let typing = s.step == Step::Repos;
+        let v = VList::new(
+            ID,
+            rows.len(),
+            sel,
+            s.list.clone(),
+            Rc::new(move |i, a, b, cx, sel| {
+                let (t, m, d) = &r2[i];
+                paint(a, b, cx, sel, *m, t, d);
+            }),
+            Rc::new(|i| wrap(Msg::Sel(i))),
+        );
+        // The filter types every letter: the list keeps only arrows and pages.
+        Node::leaf("grow", if typing { v.arrows_only() } else { v }).id(ID)
     };
     let keys = match s.step {
         Step::Repos => {
-            body.push(line(format!("Filter: {}▏", s.filter)));
+            body.push(line(format!("Filter or owner/name: {}▏", s.filter)));
             let rows: Vec<_> = (s.rows().into_iter())
                 .map(|r| {
                     let m = if s.is_marked(&r) {
-                        ("✓", Role::Success)
+                        ("[x]", Role::Success)
                     } else {
-                        ("·", Role::Muted)
+                        ("[ ]", Role::Muted)
                     };
                     let d = if s.cands.iter().any(|c| key_of(c) == key_of(&r)) {
                         ""
@@ -440,19 +459,30 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                     (r, m, d.to_string())
                 })
                 .collect();
-            let n = rows.len();
-            body.push(list(rows, s.sel));
-            let mut st = vec![format!("{} marked", s.marked.len())];
-            if s.loading_local || s.loading_gh {
-                st.push("loading…".into());
+            let loading = s.loading_local || s.loading_gh;
+            if rows.is_empty() {
+                // The empty list says what to do, in the list's place (not a cut-off status).
+                let say = if loading {
+                    "Loading repositories…"
+                } else if s.filter.is_empty() {
+                    "No repositories found — type owner/name to add one, or run Setup (Ctrl+K)"
+                } else {
+                    "No match — type the full owner/name to add it"
+                };
+                body.push(text(say).class("text-muted grow").into());
+            } else {
+                body.push(list(rows, s.sel));
+            }
+            let mut st = vec![];
+            if loading {
+                st.push("loading…");
             }
             if s.gh_missing {
-                st.push("gh not signed in: GitHub repositories not listed".into());
+                st.push("gh not signed in: GitHub repositories not listed");
             }
-            if n == 0 && !s.loading_local && !s.loading_gh {
-                st.push("no repository in scope: type owner/name".into());
+            if !st.is_empty() {
+                body.push(muted(st.join(" · ")));
             }
-            body.push(muted(st.join(" · ")));
             hints::LOCAL_REPOS
         }
         Step::Cwd => {
@@ -511,8 +541,14 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     body.push(muted(hints::line(&[keys])));
     let wd = app.cols.saturating_sub(6).clamp(30, 64);
     let h = app.rows.saturating_sub(6).clamp(8, 20);
+    let title = match s.step {
+        Step::Repos if s.marked.is_empty() => format!("Choose repositories · {name}"),
+        Step::Repos => format!("Choose repositories · {name} · {} marked", s.marked.len()),
+        Step::Cwd => format!("Choose the working folder · {name}"),
+        Step::Prompt | Step::Starting => format!("New local session in {name}"),
+    };
     Some(modal(
-        &format!("New local session in {name}"),
+        &title,
         col(&format!("w-{wd} h-{h}"), body),
         wrap(Msg::Back),
     ))
@@ -597,6 +633,22 @@ mod tests {
         // Space unmarks
         s.apply(Msg::Mark);
         assert_eq!(s.marked, ["acme/api"]);
+    }
+
+    #[test]
+    fn a_space_marks_and_never_filters() {
+        let mut s = st();
+        s.apply(Msg::Type(Some(' ')));
+        assert_eq!(
+            (s.filter.as_str(), s.marked.clone()),
+            ("", vec!["acme/api".to_string()])
+        );
+        s.apply(Msg::Paste(" acme/ docs ".into()));
+        assert_eq!(s.filter, "acme/docs");
+        // the prompt keeps its spaces
+        s.step = Step::Prompt;
+        typed(&mut s, "a b");
+        assert_eq!(s.prompt, "a b");
     }
 
     #[test]

@@ -90,6 +90,9 @@ pub struct VList<M> {
     pub row: Rc<RowFn>,
     /// The message for a new selection (keys).
     pub select: Rc<dyn Fn(usize) -> M>,
+    /// `false`: letters (`j`/`k`/`g`/`G`) are not navigation, for a list under a text
+    /// field that types them (arrows and pages still move).
+    pub letters: bool,
 }
 
 impl<M> VList<M> {
@@ -108,7 +111,15 @@ impl<M> VList<M> {
             state,
             row,
             select,
+            letters: true,
         }
+    }
+
+    /// Letters type instead of moving (see [`VList::letters`]).
+    #[must_use]
+    pub fn arrows_only(mut self) -> Self {
+        self.letters = false;
+        self
     }
 }
 
@@ -138,6 +149,9 @@ impl<M> Widget<M> for VList<M> {
         true
     }
     fn on_key(&self, key: &KeyEvent) -> Option<M> {
+        if !self.letters && matches!(key.code, KeyCode::Char(_)) {
+            return None;
+        }
         let i = nav(key, self.selected, self.len, self.state.rows())?;
         self.state.follow();
         Some((self.select)(i))

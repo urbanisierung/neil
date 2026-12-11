@@ -858,11 +858,11 @@ pub mod lanes {
     /// Any lane: the new-local-session flow (docs/design/tui/08-local-repos.md).
     pub const LOCAL: &[(&str, &str)] = &[("L", "new local session")];
     pub const LOCAL_REPOS: &[(&str, &str)] = &[
-        ("type", "filter"),
-        ("↑↓", "move"),
         ("Space", "mark"),
+        ("↑↓", "move"),
         ("Enter", "next"),
-        ("Esc", "clear/close"),
+        ("type", "filter"),
+        ("Esc", "close"),
     ];
     pub const LOCAL_CWD: &[(&str, &str)] =
         &[("↑↓", "pick"), ("Enter", "working folder"), ("Esc", "back")];

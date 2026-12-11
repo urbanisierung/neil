@@ -11,6 +11,16 @@ the session there.
    token). Type to filter, `↑↓` move, `Space` marks (several), `Enter` continues (nothing
    marked: the selected row; a typed exact `owner/name` not in the list is taken as is and
    checked against the scope at start). `Esc` clears the filter, else closes.
+   Title "Choose repositories · <project> · N marked"; rows `[x]`/`[ ]`, the highlighted
+   row in the selection colour. Fix (lane `stage/tui4-repopick`, owner: "spaces are not
+   working, where can I select a repo?"): the focused list ate `j`/`k`/`g`/`G` as
+   navigation, so typing `acme/widgets` lost the `g` and matched nothing — the list is now
+   arrows-only (`VList::arrows_only`), letters always type. Space (typed or pasted
+   whitespace) never reaches the filter: in this step it is the mark. An empty list says
+   so in its place: "Loading repositories…" while the reads run, else "No repositories
+   found — type owner/name to add one, or run Setup (Ctrl+K)" (it used to be a cut-off
+   status tail). No store: the reads answer empty at once (no endless loading). A typed
+   local path is not a candidate (the start checks out `owner/name` only).
 2. **Working folder** (only with 2+ marked): `↑↓` + `Enter` picks the repository the session
    runs in; the others go to `claude --add-dir`. `Esc` back.
 3. **Prompt**: `Enter` starts, `Esc` back.

@@ -303,9 +303,11 @@ pub fn paint(
         st.fg(cx.theme.color(mark.1))
     };
     let w = usize::from(a.width);
-    b.set_stringn(a.x, a.y, mark.0, 1, mst);
+    let mw = mark.0.chars().count().max(1);
+    b.set_stringn(a.x, a.y, mark.0, mw, mst);
     let dw = detail.chars().count().min(w / 2);
-    b.set_stringn(a.x + 2, a.y, title, w.saturating_sub(dw + 4), st);
+    let tx = (mw + 1).min(w) as u16;
+    b.set_stringn(a.x + tx, a.y, title, w.saturating_sub(dw + mw + 3), st);
     b.set_stringn(a.x + (w - dw) as u16, a.y, detail, dw, dim);
 }
 
