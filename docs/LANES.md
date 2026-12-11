@@ -120,6 +120,7 @@ A Terminal activity gets a shell of its own. Its history, last 5000 lines of scr
 | `.` | Keys of this row |
 | `@` / `Ctrl+V` | Attach a file / a clipboard image |
 | `G` | Grant for the waiting session |
+| `R` | Review a local session's changes, or a cloud session's PR diff ([REVIEW.md](REVIEW.md)) |
 | `z` | Zoom the lane |
 | `?` / `F1` | Help |
 | `Esc` | Clear, else close, else leave the lane |

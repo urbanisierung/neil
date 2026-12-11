@@ -17,6 +17,7 @@ pub mod menu;
 pub mod open;
 pub mod picker;
 pub mod profiles;
+pub mod review;
 pub mod rows;
 pub mod status;
 pub mod subs;
@@ -238,6 +239,8 @@ pub enum Msg {
     Copy(String),
     /// Find across projects (`/`) and the needs-you jump (`g`).
     Find(find::Msg),
+    /// The review view (`R`, `docs/REVIEW.md`).
+    Review(review::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -292,6 +295,10 @@ pub struct State {
     pub find: Option<find::State>,
     /// Session grants: the live list and the `G` dialog.
     pub grants: grants::State,
+    /// The review view in Details (`R`), while open.
+    pub review: Option<review::State>,
+    /// Changed files and what was seen of them, per local session (in memory only).
+    pub reviews: review::Memory,
 }
 
 impl State {
@@ -315,6 +322,7 @@ pub fn want_refs(app: &mut App) {
         return;
     }
     grants::want(app);
+    review::want(app);
     let live: BTreeSet<ActivityId> = app.home.snap.acts.iter().map(|a| a.id).collect();
     app.lanes.refs.retain(|a, _| live.contains(a));
     let now = app.home.snap.now;
@@ -827,6 +835,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::OpenMenu { lane, i, at } => open_menu(app, lane, i, at, fx),
         Msg::Menu(m) => menu::update(app, m, fx),
         Msg::Find(m) => find::update(app, m, fx),
+        Msg::Review(m) => review::update(app, m, fx),
         Msg::GoProject(g) => {
             // Unfold the ancestors so the row is there to select.
             let mut up = Some(g);
@@ -1023,7 +1032,8 @@ pub fn typing(app: &App) -> bool {
                 .is_some_and(|p| matches!(p.mode, profiles::Mode::Name { .. }))
             || l.picker.as_ref().is_some_and(picker::typing)
             || matches!(l.mode, Mode::Name { .. })
-            || l.find.is_some())
+            || l.find.is_some()
+            || review::typing(app))
 }
 
 /// Keys while the lanes are the screen. `None`: not the lanes' (Ctrl and Alt chords, `?`,
@@ -1054,6 +1064,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.picker.is_some() {
         return Some(picker::key(app, k));
+    }
+    if app.lanes.review.is_some() && app.lanes.menu.is_none() && app.lanes.find.is_none() {
+        return review::key(app, k);
     }
     if app.lanes.find.is_some() {
         return find::key(app, k);
@@ -1197,6 +1210,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         (KeyCode::Char('c'), Lane::Activities | Lane::Details) => selected(app)
             .and_then(|r| rows::ref_of(&l.refs, r))
             .map(|(b, _)| Msg::Copy(b.name.clone())),
+        (KeyCode::Char('R'), Lane::Activities | Lane::Details) => {
+            Some(Msg::Review(review::Msg::Open))
+        }
         (KeyCode::Char('u'), Lane::Activities) => match selected(app) {
             Some(ASel::Act(a)) => Some(Msg::Run(Op::Unassign(a))),
             _ => None,
@@ -1344,6 +1360,9 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
     }
     if app.lanes.find.is_some() {
         return Some(find::wrap(find::Msg::Paste(t)));
+    }
+    if review::typing(app) {
+        return Some(review::wrap(review::Msg::Paste(t)));
     }
     let field = matches!(app.lanes.mode, Mode::Name { .. })
         || app.lanes.picker.as_ref().is_some_and(|p| p.input.is_some());

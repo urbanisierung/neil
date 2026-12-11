@@ -296,6 +296,19 @@ pub fn grant(utf8: bool) -> (&'static str, Role) {
     (if utf8 { "⚿" } else { "g" }, Role::Warning)
 }
 
+/// Files a local session changed and the user has not seen in review (`tui9-review`): two
+/// cells, `Δ` and the count (`1`…`9`, `+` past nine); none when all are seen.
+pub fn review(unseen: usize) -> Vec<(&'static str, Role)> {
+    const N: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    match unseen {
+        0 => vec![],
+        n => vec![
+            ("Δ", Role::Info),
+            (N.get(n).copied().unwrap_or("+"), Role::Info),
+        ],
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {

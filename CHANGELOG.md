@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Review (`R`, docs/REVIEW.md): a local session's changes against the merge base, file by file, in Details; hunk marks, notes sent to the session as one prompt (`Ctrl+S`); `Δn` on the row for files not seen; on a cloud session, its PR diff. Read-only `git` only.
+
 ### Terminal look (lanes)
 
 - Settings never opens empty: all sections show at once with `…` values, "Reading settings…", an error line with `r` to retry. New sections "Bridges" (removed Slack keys, read-only) and "This device" (`ui-prefs.toml`: theme, auto-advance, send delay, sidebar grouping, first-run card; not synced). GitHub-like status colours: merged is purple (magenta at 16 colours), idle is grey, `‼` needs your decision, `▲` stuck, `◆` ready; one table in `views::status`. The PRs lens uses the lanes' state column. Pull request Details start with "Blocked by: …" or "Ready to merge"; `z` zooms the focused lane; lane errors show in red.

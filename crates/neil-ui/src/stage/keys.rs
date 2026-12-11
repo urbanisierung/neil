@@ -1024,6 +1024,7 @@ pub mod lanes {
         ("g", "next needs you"),
         ("z", "zoom lane"),
         ("G", "grant for the waiting session"),
+        ("R", "review changes"),
     ];
     /// The find bar (`/`): text types, `/` too.
     pub const FIND: &[(&str, &str)] = &[
@@ -1170,7 +1171,22 @@ pub mod lanes {
         ("o", "open in browser"),
         ("/", "find"),
         ("[ ]", "tabs"),
+        ("R", "review changes"),
     ];
+    /// The review view (`R`, `docs/REVIEW.md`): no key writes to the repository.
+    pub const REVIEW: &[(&str, &str)] = &[
+        ("j/k", "file"),
+        ("J/K", "hunk"),
+        ("c", "note on hunk"),
+        ("Ctrl+S", "send notes"),
+        ("Space", "mark hunk"),
+        ("y", "copy diff"),
+        ("r", "read again"),
+        ("o", "copy folder path"),
+        ("Esc", "back"),
+    ];
+    /// The note field of the review: text types.
+    pub const REVIEW_NOTE: &[(&str, &str)] = &[("Enter", "keep note"), ("Esc", "drop")];
     /// While the Details terminal has the keyboard (every other key is the program's).
     pub const TERMINAL: &[(&str, &str)] = &[
         ("Ctrl+g Esc", "leave the terminal"),
