@@ -82,6 +82,16 @@ pub enum Cmd {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Move the data dir (and with --with-config the user config file) aside as `.bak-<UTC time>`
+    /// for a fresh first run. Nothing is deleted; Neil must not be running
+    Reset {
+        /// Do not ask
+        #[arg(long)]
+        yes: bool,
+        /// Also move the user config file (never --config or system layers)
+        #[arg(long)]
+        with_config: bool,
+    },
     /// Replace the database with a backup (Neil must not be running)
     Restore { path: PathBuf },
     #[command(subcommand)]

@@ -15,6 +15,7 @@ mod names;
 mod overlay;
 mod projects;
 mod prs;
+pub mod reset;
 mod resume;
 mod retention;
 mod routines;

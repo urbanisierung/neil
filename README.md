@@ -119,6 +119,7 @@ neil config check [PATH]             # exit 0 ok / 2 with all errors
 neil config explain [KEY]            # what a setting does, its default, current value, which layer set it
 neil config path                     # the config layers, which exist, where `neil init` writes
 neil backup [--out PATH]             # consistent db snapshot (safe while running)
+neil reset [--yes] [--with-config]    # move the data dir (and user config) aside as .bak-<UTC time> for a fresh first run; Neil must be quit
 neil restore PATH                    # replace the db from a backup (Neil must be quit)
 neil secret set <name>               # stdin -> keychain (feature `keychain`)
 neil connect [NAME] [--test|--on|--off|--forget|--set k=v --token-stdin] [--json]   # integrations: see, set up, test

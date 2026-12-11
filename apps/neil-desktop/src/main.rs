@@ -41,6 +41,7 @@ mod paths;
 mod plan;
 mod plugin;
 mod projects_cmd;
+mod reset_cmd;
 mod retention;
 mod routines;
 #[cfg(feature = "app-handle")]
@@ -573,6 +574,13 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
                 // The link is in the inbox: the terminal UI reads it as soon as its board is in.
                 open_cmd::Opened::StartHere => run_app(&paths, cli.profile.as_deref()).await,
             }
+        }
+        Some(Cmd::Reset { yes, with_config }) => {
+            let dir = match wire::startup(&paths) {
+                wire::Startup::Ready(cfg, _) => wire::data_dir(&cfg),
+                wire::Startup::Safe(_) => scope_dir(wire::safe_data_dir(&paths).dir),
+            };
+            Ok(reset_cmd::run(&dir, with_config, yes))
         }
         Some(Cmd::Backup { out }) => backup_cmd(&cli_cfg!(&paths), out),
         Some(Cmd::Restore { path }) => restore_cmd(&cli_cfg!(&paths), &path),
