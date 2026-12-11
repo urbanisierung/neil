@@ -175,6 +175,48 @@ pub fn gh_repo_list(p: &dyn Probe, gh: &Path, limit: usize) -> Vec<RepoSlug> {
     }
 }
 
+/// Open pull requests of one repository listed at once (`gh pr list`).
+pub const GH_PR_LIMIT: usize = 30;
+
+/// The open pull requests of `repo` (`owner/name`), newest first: `(number, title)`. Titles
+/// are cut to 80 characters so the list fits the probe's output cap. Empty when `gh` fails.
+pub fn gh_open_prs(p: &dyn Probe, gh: &Path, repo: &RepoSlug, limit: usize) -> Vec<(u64, String)> {
+    let (n, r) = (limit.to_string(), repo.to_string());
+    let args = [
+        "pr",
+        "list",
+        "--repo",
+        &r,
+        "--state",
+        "open",
+        "--limit",
+        &n,
+        "--json",
+        "number,title",
+        "--jq",
+        r#".[] | "\(.number)\t\(.title[0:80])""#,
+    ];
+    match p.run(gh, &args, GH_TIMEOUT) {
+        Some((0, out)) => pr_lines(&out),
+        _ => vec![],
+    }
+}
+
+fn pr_lines(out: &str) -> Vec<(u64, String)> {
+    let cut = out.len() >= OUTPUT_CAP && !out.ends_with('\n');
+    let mut lines: Vec<&str> = out.lines().collect();
+    if cut {
+        lines.pop();
+    }
+    (lines.into_iter())
+        .filter_map(|l| {
+            let (n, t) = l.split_once('\t')?;
+            let t: String = t.chars().filter(|c| !c.is_control()).collect();
+            Some((n.trim().parse().ok()?, t.trim().to_string()))
+        })
+        .collect()
+}
+
 /// GitHub repositories matching `query` (`gh search repos`).
 pub fn gh_search(p: &dyn Probe, gh: &Path, query: &str, limit: usize) -> Vec<RepoSlug> {
     let q = query.trim();

@@ -66,6 +66,42 @@ pub struct Login {
     pub env: Vec<(String, String)>,
 }
 
+/// Where a repository suggestion comes from; the lists show them in this order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RepoKind {
+    /// Checked out under a work folder of this machine.
+    Checkout,
+    /// Named by the config (`repos`, `cloud_scope`, `[[repos]]`, the project), wildcards
+    /// expanded over the repositories Neil already knows.
+    Preferred,
+    /// Anything else (GitHub's list).
+    #[default]
+    Other,
+}
+
+/// One repository suggestion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepoCand {
+    pub slug: String,
+    pub kind: RepoKind,
+}
+
+impl RepoCand {
+    pub fn new(slug: impl Into<String>, kind: RepoKind) -> Self {
+        Self {
+            slug: slug.into(),
+            kind,
+        }
+    }
+}
+
+/// One open pull request (`gh pr list`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrLine {
+    pub number: u64,
+    pub title: String,
+}
+
 /// A new local session over picked repositories (docs/design/tui/08-local-repos.md): each is
 /// checked out (reused or cloned), the session runs in `cwd`'s, the others are added.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,10 +172,16 @@ pub trait Store: Send + Sync {
     ) -> Result<String, String> {
         Err("starting a session is not available here".into())
     }
-    /// The repositories a new local session in `project` may use, from config and this
-    /// machine (scope applied, no network). Blocks.
-    fn local_repos(&self, _project: ProjectId) -> Vec<String> {
+    /// The repositories a new local session (or a PR watch) in `project` may use, from this
+    /// machine and config (scope applied, no network), best first: checked out, then the
+    /// configured preferences. Blocks.
+    fn local_repos(&self, _project: ProjectId) -> Vec<RepoCand> {
         Vec::new()
+    }
+    /// The open pull requests of `repo` (`owner/name`), newest first (gh CLI; Neil reads no
+    /// token). `Err`: why none can be listed. Blocks (network).
+    fn open_prs(&self, _repo: &str) -> Result<Vec<PrLine>, String> {
+        Err("listing pull requests is not available here".into())
     }
     /// The user's GitHub repositories in scope (gh CLI; Neil reads no token). `None`: gh is
     /// missing or not signed in. Blocks (network).

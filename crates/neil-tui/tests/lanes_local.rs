@@ -8,7 +8,7 @@ use neil_tui::rt::test::TestLoop;
 use neil_tui::rt::{Fx, MouseIn, Program};
 use neil_tui::ui::Node;
 use neil_tui::views::home::Msg as H;
-use neil_tui::views::home::store::{LocalStart, Snapshot, Store};
+use neil_tui::views::home::store::{LocalStart, PrLine, RepoCand, RepoKind, Snapshot, Store};
 use neil_tui::views::lanes::{Msg as L, local};
 use neil_tui::{Msg, views};
 use ratatui::crossterm::event::KeyEvent;
@@ -36,11 +36,23 @@ impl Store for Demo {
     fn create_project_under(&self, n: &str, p: Option<ProjectId>) -> Result<ProjectId, String> {
         self.db.create_project_under(n, p)
     }
-    fn local_repos(&self, _p: ProjectId) -> Vec<String> {
-        self.local.clone()
+    fn local_repos(&self, _p: ProjectId) -> Vec<RepoCand> {
+        (self.local.iter())
+            .map(|s| RepoCand::new(s.clone(), RepoKind::Checkout))
+            .collect()
     }
     fn gh_repos(&self) -> Option<Vec<String>> {
         self.gh.clone()
+    }
+    fn open_prs(&self, repo: &str) -> Result<Vec<PrLine>, String> {
+        let pr = |number, t: &str| PrLine {
+            number,
+            title: t.into(),
+        };
+        match repo {
+            "acme/widgets" => Ok(vec![pr(12, "Fix the build"), pr(31, "Add docs")]),
+            _ => Err("gh is not installed".into()),
+        }
     }
     fn start_local(
         &self,
@@ -174,20 +186,16 @@ fn one_repo_starts_in_its_checkout() {
 fn several_repos_pick_the_working_folder() {
     let (mut t, s) = at(gh(), None, 120, 40);
     t.press("shift+l");
-    // rows: acme/api, acme/docs, acme/widgets
-    t.press("space")
-        .press("down")
-        .press("down")
-        .press("space")
-        .press("enter");
+    // rows: the checkouts acme/widgets, acme/api, then GitHub's acme/docs
+    t.press("space").press("down").press("space").press("enter");
     t.snapshot("lanes_local", "cwd_120x40");
     t.press("down")
         .press("enter")
         .type_text("go")
         .press("enter");
     let got = s.started.lock().unwrap().clone();
-    assert_eq!(got[0].repos, ["acme/api", "acme/widgets"]);
-    assert_eq!(got[0].cwd, "acme/widgets");
+    assert_eq!(got[0].repos, ["acme/widgets", "acme/api"]);
+    assert_eq!(got[0].cwd, "acme/api");
 }
 
 #[test]
@@ -283,14 +291,14 @@ fn space_marks_and_arrows_move() {
     t.press("shift+l").press("down").press("space");
     let st = t.core.app.0.lanes.local.as_ref().unwrap();
     assert_eq!((st.sel, st.filter.as_str()), (1, ""));
-    assert_eq!(st.marked, ["acme/docs"]);
+    assert_eq!(st.marked, ["acme/api"]);
     t.press("down").press("space").press("up");
     let st = t.core.app.0.lanes.local.as_ref().unwrap();
     assert_eq!(st.sel, 1);
-    assert_eq!(st.marked, ["acme/docs", "acme/widgets"]);
+    assert_eq!(st.marked, ["acme/api", "acme/docs"]);
     let r = t.render();
     assert!(
-        r.contains("[x] acme/docs") && r.contains("[ ] acme/api"),
+        r.contains("[x] acme/api") && r.contains("[ ] acme/widgets"),
         "{r}"
     );
     assert!(r.contains("2 marked"), "{r}");
@@ -312,6 +320,30 @@ fn space_marks_and_arrows_move() {
     let st = t.core.app.0.lanes.local.as_ref().unwrap();
     assert_eq!(
         (st.step, st.marked.clone()),
-        (local::Step::Prompt, vec!["acme/widgets".into()])
+        (local::Step::Prompt, vec!["acme/docs".into()])
     );
+}
+
+#[test]
+fn watch_pr_picks_a_repository_then_an_open_pull_request() {
+    let (mut t, _) = at(gh(), None, 120, 40);
+    // the picker: "Watch a pull request" is the fourth start item
+    t.press("a");
+    for _ in 0..3 {
+        t.press("down");
+    }
+    t.press("enter");
+    t.snapshot("lanes_local", "watch_repos_120x40");
+    t.press("enter");
+    t.snapshot("lanes_local", "watch_prs_120x40");
+    let l = &t.core.app.0.lanes;
+    assert_eq!(
+        l.local.as_ref().map(|s| s.repo.as_str()),
+        Some("acme/widgets")
+    );
+    // Filter by title, then pick: the plain demo cannot add activities, the flow closes.
+    t.type_text("docs").press("enter");
+    let l = &t.core.app.0.lanes;
+    assert!(l.local.is_none());
+    assert!(l.status.contains("not available"), "{}", l.status);
 }

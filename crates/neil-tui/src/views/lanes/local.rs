@@ -1,7 +1,14 @@
 //! New local Claude session (docs/design/tui/08-local-repos.md): pick the repositories
 //! (filter as you type, `Space` marks several), then the one the session runs in when there
-//! are several (the others go to `claude --add-dir`), then the prompt. Opened from the
-//! add-activity picker, `L` in the lanes and Ctrl+K "lanes: new local session".
+//! are several (the others go to `claude --add-dir`), then the prompt (saved prompts are
+//! listed under it: `→` takes one). Opened from the add-activity picker, `L` in the lanes
+//! and Ctrl+K "lanes: new local session".
+//!
+//! The same flow watches a pull request ([`Purpose::WatchPr`]): pick one repository from the
+//! same suggestions, then one of its open pull requests (typing a number works too).
+//!
+//! Suggestions come best first: checked out on this machine, then the config's preferences,
+//! then GitHub's list; typing filters them fuzzily (in memory, on the loop).
 //!
 //! Every read and the start run off the loop ([`Job`]): the list fills in two answers
 //! (config and this machine, then GitHub); a clone sends git's progress lines.
@@ -9,15 +16,28 @@
 use super::Msg as Lanes;
 use crate::ui::vlist::{ListState, VList};
 use crate::ui::{Node, Role, col, modal, text};
-use crate::views::home::store::{LocalStart, Store};
+use crate::views::home::store::{LocalStart, PrLine, PromptLine, RepoCand, RepoKind, Store};
 use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
+use neil_core::onboard::pick::fuzzy_score;
 use neil_core::project::ProjectId;
 use neil_ui::stage::keys::lanes as hints;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::rc::Rc;
 
 pub const ID: &str = "lanes.local";
+
+/// Saved prompts listed under the prompt field.
+const PROMPT_ROWS: usize = 5;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Purpose {
+    /// A new local session.
+    #[default]
+    Local,
+    /// Watch a pull request: one repository, then one of its open pull requests.
+    WatchPr,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Step {
@@ -28,6 +48,8 @@ pub enum Step {
     Prompt,
     /// The checkouts and the start run; progress lines arrive.
     Starting,
+    /// Watch: the open pull requests of the picked repository.
+    Pr,
 }
 
 /// Work off the loop; the test driver runs [`State::pending`] itself.
@@ -35,19 +57,24 @@ pub enum Step {
 pub enum Job {
     Load(ProjectId),
     Gh,
+    Prompts,
+    Prs(String),
     Start(LocalStart),
 }
 
 #[derive(Debug, Default)]
 pub struct State {
     pub project: ProjectId,
+    pub purpose: Purpose,
     pub step: Step,
-    /// Every candidate, sorted, unique (case-insensitive).
-    pub cands: Vec<String>,
+    /// Every candidate, unique (case-insensitive), best first (by [`RepoKind`], then as
+    /// they arrived).
+    pub cands: Vec<RepoCand>,
     pub filter: String,
     /// Picked, in the order marked.
     pub marked: Vec<String>,
-    /// Row in [`State::rows`] (Repos) or in `marked` (Cwd).
+    /// Row in [`State::rows`] (Repos), `marked` (Cwd), [`State::pr_rows`] (Pr) or
+    /// [`State::prompt_rows`] (Prompt).
     pub sel: usize,
     /// The working folder: an index into `marked`.
     pub cwd: usize,
@@ -55,6 +82,13 @@ pub struct State {
     pub loading_local: bool,
     pub loading_gh: bool,
     pub gh_missing: bool,
+    /// Watch: the repository picked, and its open pull requests (`None`: loading).
+    pub repo: String,
+    pub prs: Option<Result<Vec<PrLine>, String>>,
+    /// Saved prompts.
+    pub prompts: Vec<PromptLine>,
+    /// Watch: what was picked; [`update`] adds the watch and closes.
+    pub done: Option<(String, u64)>,
     pub progress: String,
     pub error: Option<String>,
     /// Jobs not yet handed to a runner (tests drain them).
@@ -65,13 +99,20 @@ pub struct State {
 #[derive(Clone, Debug)]
 pub enum Msg {
     Open(ProjectId),
-    /// Candidates from config and this machine.
-    Loaded(Vec<String>),
+    /// Watch a pull request of the project.
+    OpenWatch(ProjectId),
+    /// Candidates from this machine and config.
+    Loaded(Vec<RepoCand>),
     /// GitHub's; `None`: gh missing or signed out.
     Gh(Option<Vec<String>>),
+    /// The open pull requests of a repository.
+    Prs(String, Result<Vec<PrLine>, String>),
+    Prompts(Vec<PromptLine>),
     Sel(usize),
     Mark,
     Enter,
+    /// `→` in the prompt: the selected saved prompt becomes the prompt.
+    Fill,
     /// `Esc`: clear the filter, a step back, or close.
     Back,
     Type(Option<char>),
@@ -95,41 +136,120 @@ fn typed_slug(t: &str) -> Option<String> {
     neil_core::checkout::parse_remote(&format!("https://github.com/{o}/{n}")).map(|_| t.to_string())
 }
 
+/// A typed pull request number (`12` or `#12`).
+fn typed_number(t: &str) -> Option<u64> {
+    let t = t.trim();
+    t.strip_prefix('#')
+        .unwrap_or(t)
+        .parse()
+        .ok()
+        .filter(|n| *n > 0)
+}
+
+/// `items` whose text fuzzily matches `f`, best first; ties keep their order. All of them
+/// when `f` is empty.
+fn fuzzy<T: Clone>(f: &str, items: &[T], text: impl Fn(&T) -> String) -> Vec<T> {
+    if f.trim().is_empty() {
+        return items.to_vec();
+    }
+    let mut v: Vec<(i64, usize, &T)> = (items.iter().enumerate())
+        .filter_map(|(i, x)| fuzzy_score(f, &text(x)).map(|s| (s, i, x)))
+        .collect();
+    v.sort_by_key(|(s, i, _)| (std::cmp::Reverse(*s), *i));
+    v.into_iter().map(|(_, _, x)| x.clone()).collect()
+}
+
 impl State {
     pub fn new(project: ProjectId) -> Self {
         Self {
             project,
             loading_local: true,
             loading_gh: true,
-            pending: vec![Job::Load(project), Job::Gh],
+            pending: vec![Job::Load(project), Job::Gh, Job::Prompts],
             ..Default::default()
         }
     }
 
-    /// Adds candidates (deduplicated, sorted).
-    pub fn add(&mut self, v: impl IntoIterator<Item = String>) {
-        for s in v {
-            let s = s.trim().to_string();
-            if !s.is_empty() && !self.cands.iter().any(|c| key_of(c) == key_of(&s)) {
-                self.cands.push(s);
-            }
+    /// The watch flow: the same repository suggestions, then pull requests.
+    pub fn watch(project: ProjectId) -> Self {
+        Self {
+            purpose: Purpose::WatchPr,
+            pending: vec![Job::Load(project), Job::Gh],
+            ..Self::new(project)
         }
-        self.cands.sort_by_key(|c| key_of(c));
     }
 
-    /// The Repos rows: candidates matching the filter, then the typed `owner/name` when it
-    /// is not among them.
+    /// Adds candidates (deduplicated; a better kind wins), best kind first, stable.
+    pub fn add(&mut self, v: impl IntoIterator<Item = RepoCand>) {
+        for c in v {
+            let slug = c.slug.trim().to_string();
+            if slug.is_empty() {
+                continue;
+            }
+            match self
+                .cands
+                .iter_mut()
+                .find(|x| key_of(&x.slug) == key_of(&slug))
+            {
+                Some(x) => x.kind = x.kind.min(c.kind),
+                None => self.cands.push(RepoCand::new(slug, c.kind)),
+            }
+        }
+        self.cands.sort_by_key(|c| c.kind);
+    }
+
+    /// The Repos rows: candidates matching the filter (fuzzy, best first), then the typed
+    /// `owner/name` when it is not among them.
     pub fn rows(&self) -> Vec<String> {
-        let f = key_of(&self.filter);
-        let mut v: Vec<String> = (self.cands.iter())
-            .filter(|c| f.is_empty() || key_of(c).contains(&f))
-            .cloned()
-            .collect();
+        let slugs: Vec<String> = self.cands.iter().map(|c| c.slug.clone()).collect();
+        let mut v = fuzzy(&self.filter, &slugs, Clone::clone);
         if let Some(t) = typed_slug(&self.filter)
             && !v.iter().any(|c| key_of(c) == key_of(&t))
         {
             v.push(t);
         }
+        v
+    }
+
+    fn kind_of(&self, slug: &str) -> Option<RepoKind> {
+        (self.cands.iter())
+            .find(|c| key_of(&c.slug) == key_of(slug))
+            .map(|c| c.kind)
+    }
+
+    /// The Pr rows: open pull requests matching the filter (a number matches by its
+    /// digits, words fuzzily), then the typed number when it is not among them.
+    pub fn pr_rows(&self) -> Vec<PrLine> {
+        let all = match &self.prs {
+            Some(Ok(v)) => v.as_slice(),
+            _ => &[],
+        };
+        let f = self.filter.trim().trim_start_matches('#');
+        let mut v: Vec<PrLine> = if !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()) {
+            (all.iter())
+                .filter(|p| p.number.to_string().starts_with(f))
+                .cloned()
+                .collect()
+        } else {
+            fuzzy(f, all, |p| format!("{} {}", p.number, p.title))
+        };
+        if let Some(n) = typed_number(&self.filter)
+            && !v.iter().any(|p| p.number == n)
+        {
+            v.push(PrLine {
+                number: n,
+                title: String::new(),
+            });
+        }
+        v
+    }
+
+    /// The saved prompts matching what is typed (fuzzy on name and text), best first.
+    pub fn prompt_rows(&self) -> Vec<PromptLine> {
+        let mut v = fuzzy(&self.prompt, &self.prompts, |p| {
+            format!("{} {}", p.name, p.body)
+        });
+        v.truncate(PROMPT_ROWS);
         v
     }
 
@@ -154,15 +274,22 @@ impl State {
         })
     }
 
-    /// One reduction step of the model (no I/O): what [`update`] does to the state.
-    pub fn apply(&mut self, m: Msg) {
-        let len = match self.step {
+    fn rows_len(&self) -> usize {
+        match self.step {
             Step::Repos => self.rows().len(),
             Step::Cwd => self.marked.len(),
-            _ => 0,
-        };
+            Step::Pr => self.pr_rows().len(),
+            Step::Prompt => self.prompt_rows().len(),
+            Step::Starting => 0,
+        }
+    }
+
+    /// One reduction step of the model (no I/O): what [`update`] does to the state.
+    pub fn apply(&mut self, m: Msg) {
+        let len = self.rows_len();
+        let watch = self.purpose == Purpose::WatchPr;
         match m {
-            Msg::Open(_) | Msg::Done(_) => {}
+            Msg::Open(_) | Msg::OpenWatch(_) | Msg::Done(_) => {}
             Msg::Loaded(v) => {
                 self.loading_local = false;
                 self.add(v);
@@ -170,10 +297,18 @@ impl State {
             Msg::Gh(v) => {
                 self.loading_gh = false;
                 match v {
-                    Some(v) => self.add(v),
+                    Some(v) => self.add(v.into_iter().map(|s| RepoCand::new(s, RepoKind::Other))),
                     None => self.gh_missing = true,
                 }
             }
+            Msg::Prs(repo, r) => {
+                // An answer for a repository no longer picked is dropped.
+                if self.step == Step::Pr && key_of(&repo) == key_of(&self.repo) {
+                    self.prs = Some(r);
+                    self.sel = 0;
+                }
+            }
+            Msg::Prompts(v) => self.prompts = v,
             Msg::Sel(i) => {
                 let i = i.min(len.saturating_sub(1));
                 match self.step {
@@ -184,6 +319,7 @@ impl State {
             }
             Msg::Mark => {
                 if self.step == Step::Repos
+                    && !watch
                     && let Some(r) = self.rows().get(self.sel).cloned()
                 {
                     match self.marked.iter().position(|m| key_of(m) == key_of(&r)) {
@@ -194,7 +330,27 @@ impl State {
                     }
                 }
             }
+            Msg::Fill => {
+                if self.step == Step::Prompt
+                    && let Some(p) = self.prompt_rows().get(self.sel)
+                {
+                    self.prompt = p.body.trim().to_string();
+                    self.sel = 0;
+                }
+            }
             Msg::Enter => match self.step {
+                Step::Repos if watch => match self.rows().get(self.sel) {
+                    Some(r) => {
+                        self.error = None;
+                        self.repo = r.clone();
+                        self.prs = None;
+                        self.filter.clear();
+                        self.sel = 0;
+                        self.step = Step::Pr;
+                        self.pending.push(Job::Prs(r.clone()));
+                    }
+                    None => self.error = Some("No repository matches".into()),
+                },
                 Step::Repos => {
                     if self.marked.is_empty() {
                         match self.rows().get(self.sel) {
@@ -207,21 +363,35 @@ impl State {
                     }
                     self.error = None;
                     self.cwd = 0;
+                    self.sel = 0;
                     self.step = if self.marked.len() > 1 {
                         Step::Cwd
                     } else {
                         Step::Prompt
                     };
                 }
-                Step::Cwd => self.step = Step::Prompt,
-                Step::Prompt => match self.request() {
-                    Ok(r) => {
-                        self.error = None;
-                        self.progress = "Getting the repositories…".into();
-                        self.step = Step::Starting;
-                        self.pending.push(Job::Start(r));
+                Step::Cwd => {
+                    self.sel = 0;
+                    self.step = Step::Prompt;
+                }
+                Step::Prompt => {
+                    // Nothing typed: the selected saved prompt is the prompt.
+                    if self.prompt.trim().is_empty() {
+                        self.apply(Msg::Fill);
                     }
-                    Err(e) => self.error = Some(e),
+                    match self.request() {
+                        Ok(r) => {
+                            self.error = None;
+                            self.progress = "Getting the repositories…".into();
+                            self.step = Step::Starting;
+                            self.pending.push(Job::Start(r));
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                }
+                Step::Pr => match self.pr_rows().get(self.sel) {
+                    Some(p) => self.done = Some((self.repo.clone(), p.number)),
+                    None => self.error = Some("Type a pull request number".into()),
                 },
                 Step::Starting => {}
             },
@@ -236,6 +406,11 @@ impl State {
                         // A single repository taken from the selection is not kept marked.
                         self.marked.clear();
                     }
+                    Step::Pr if !self.filter.is_empty() => self.filter.clear(),
+                    Step::Pr => {
+                        self.step = Step::Repos;
+                        self.sel = 0;
+                    }
                     Step::Starting => {}
                 }
             }
@@ -245,7 +420,7 @@ impl State {
             }
             Msg::Type(c) => {
                 let t = match self.step {
-                    Step::Repos => &mut self.filter,
+                    Step::Repos | Step::Pr => &mut self.filter,
                     Step::Prompt => &mut self.prompt,
                     _ => return,
                 };
@@ -256,27 +431,23 @@ impl State {
                         t.pop();
                     }
                 }
-                if self.step == Step::Repos {
-                    self.sel = 0;
-                    self.list.follow();
-                }
+                self.sel = 0;
+                self.list.follow();
             }
             Msg::Paste(p) => {
                 let t = match self.step {
-                    Step::Repos => &mut self.filter,
+                    Step::Repos | Step::Pr => &mut self.filter,
                     Step::Prompt => &mut self.prompt,
                     _ => return,
                 };
-                let repos = self.step == Step::Repos;
+                let one_word = self.step != Step::Prompt;
                 t.extend(
                     (p.chars())
-                        .filter(|c| !c.is_control() && !(repos && c.is_whitespace()))
+                        .filter(|c| !c.is_control() && !(one_word && c.is_whitespace()))
                         .take(4096),
                 );
-                if repos {
-                    self.sel = 0;
-                    self.list.follow();
-                }
+                self.sel = 0;
+                self.list.follow();
             }
             Msg::Progress(l) => self.progress = l,
         }
@@ -289,6 +460,12 @@ pub fn open(app: &mut App, project: ProjectId) {
     run_pending(app);
 }
 
+/// Opens the watch-a-pull-request flow for `project`.
+pub fn open_watch(app: &mut App, project: ProjectId) {
+    app.lanes.local = Some(State::watch(project));
+    run_pending(app);
+}
+
 /// Hands the pending jobs to the job runner (none in tests: they stay for the driver).
 fn run_pending(app: &mut App) {
     let Some(st) = app.lanes.local.as_mut() else {
@@ -296,9 +473,16 @@ fn run_pending(app: &mut App) {
     };
     let Some(s) = app.home.store.clone() else {
         // Nothing to ask: say so instead of loading for ever.
+        let prs = st.pending.iter().find_map(|j| match j {
+            Job::Prs(r) => Some(r.clone()),
+            _ => None,
+        });
         st.pending.clear();
         st.apply(Msg::Loaded(vec![]));
         st.apply(Msg::Gh(None));
+        if let Some(r) = prs {
+            st.apply(Msg::Prs(r, Err("no store to list pull requests".into())));
+        }
         return;
     };
     let Some(j) = app.jobs.as_ref() else {
@@ -315,6 +499,11 @@ pub fn run(job: Job, s: &dyn Store, send: &dyn Fn(Msg)) {
     match job {
         Job::Load(p) => send(Msg::Loaded(s.local_repos(p))),
         Job::Gh => send(Msg::Gh(s.gh_repos())),
+        Job::Prompts => send(Msg::Prompts(s.prompts())),
+        Job::Prs(r) => {
+            let v = s.open_prs(&r);
+            send(Msg::Prs(r, v));
+        }
         Job::Start(req) => {
             // The clone reports from its own threads: lines go through a channel.
             let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -342,6 +531,11 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
         Msg::Open(p) => {
             app.lanes.picker = None;
             open(app, p);
+            return;
+        }
+        Msg::OpenWatch(p) => {
+            app.lanes.picker = None;
+            open_watch(app, p);
             return;
         }
         Msg::Back
@@ -376,6 +570,20 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
     if let Some(s) = app.lanes.local.as_mut() {
         s.apply(m);
     }
+    // Watch: a pull request was picked; the watch is added like the picker's field did.
+    if let Some(s) = app.lanes.local.as_mut()
+        && let Some((repo, n)) = s.done.take()
+    {
+        let (project, start) = (s.project, super::picker::Start::WatchPr);
+        match super::picker::op_of(project, start, &format!("{repo}#{n}"), None) {
+            Ok(op) => {
+                app.lanes.local = None;
+                super::update(app, Lanes::Run(op), fx);
+            }
+            Err(e) => s.error = Some(e),
+        }
+        return;
+    }
     run_pending(app);
 }
 
@@ -386,24 +594,24 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     {
         return None;
     }
-    let len = match s.step {
-        Step::Repos => s.rows().len(),
-        Step::Cwd => s.marked.len(),
-        _ => 0,
-    };
+    let len = s.rows_len();
     let cur = if s.step == Step::Cwd { s.cwd } else { s.sel };
+    let lists = matches!(s.step, Step::Repos | Step::Cwd | Step::Pr | Step::Prompt);
     let m = match (k.code, s.step) {
         (KeyCode::Esc, _) => Msg::Back,
         (KeyCode::Enter, _) => Msg::Enter,
-        (KeyCode::Up, Step::Repos | Step::Cwd) => Msg::Sel(cur.saturating_sub(1)),
-        (KeyCode::Down, Step::Repos | Step::Cwd) => Msg::Sel((cur + 1).min(len.saturating_sub(1))),
-        (KeyCode::PageUp, Step::Repos) => Msg::Sel(cur.saturating_sub(10)),
-        (KeyCode::PageDown, Step::Repos) => Msg::Sel((cur + 10).min(len.saturating_sub(1))),
+        (KeyCode::Up, _) if lists => Msg::Sel(cur.saturating_sub(1)),
+        (KeyCode::Down, _) if lists => Msg::Sel((cur + 1).min(len.saturating_sub(1))),
+        (KeyCode::PageUp, Step::Repos | Step::Pr) => Msg::Sel(cur.saturating_sub(10)),
+        (KeyCode::PageDown, Step::Repos | Step::Pr) => {
+            Msg::Sel((cur + 10).min(len.saturating_sub(1)))
+        }
+        (KeyCode::Right, Step::Prompt) => Msg::Fill,
         (KeyCode::Char(' '), Step::Repos) => Msg::Mark,
         (KeyCode::Char('j'), Step::Cwd) => Msg::Sel((cur + 1).min(len.saturating_sub(1))),
         (KeyCode::Char('k'), Step::Cwd) => Msg::Sel(cur.saturating_sub(1)),
-        (KeyCode::Backspace, Step::Repos | Step::Prompt) => Msg::Type(None),
-        (KeyCode::Char(c), Step::Repos | Step::Prompt) => Msg::Type(Some(c)),
+        (KeyCode::Backspace, Step::Repos | Step::Prompt | Step::Pr) => Msg::Type(None),
+        (KeyCode::Char(c), Step::Repos | Step::Prompt | Step::Pr) => Msg::Type(Some(c)),
         _ => return None,
     };
     Some(wrap(m))
@@ -411,7 +619,8 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
 
 /// Whether typed or pasted text goes to the flow.
 pub fn takes_text(app: &App) -> bool {
-    (app.lanes.local.as_ref()).is_some_and(|s| matches!(s.step, Step::Repos | Step::Prompt))
+    (app.lanes.local.as_ref())
+        .is_some_and(|s| matches!(s.step, Step::Repos | Step::Prompt | Step::Pr))
 }
 
 pub fn view(app: &App) -> Option<Node<Root>> {
@@ -426,7 +635,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     let list = |rows: Vec<(String, (&'static str, Role), String)>, sel: usize| -> Node<Root> {
         let rows = Rc::new(rows);
         let r2 = rows.clone();
-        let typing = s.step == Step::Repos;
+        let typing = matches!(s.step, Step::Repos | Step::Pr);
         let v = VList::new(
             ID,
             rows.len(),
@@ -441,20 +650,24 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         // The filter types every letter: the list keeps only arrows and pages.
         Node::leaf("grow", if typing { v.arrows_only() } else { v }).id(ID)
     };
+    let watch = s.purpose == Purpose::WatchPr;
     let keys = match s.step {
         Step::Repos => {
             body.push(line(format!("Filter or owner/name: {}▏", s.filter)));
             let rows: Vec<_> = (s.rows().into_iter())
                 .map(|r| {
-                    let m = if s.is_marked(&r) {
+                    let m = if watch {
+                        ("›", Role::Muted)
+                    } else if s.is_marked(&r) {
                         ("[x]", Role::Success)
                     } else {
                         ("[ ]", Role::Muted)
                     };
-                    let d = if s.cands.iter().any(|c| key_of(c) == key_of(&r)) {
-                        ""
-                    } else {
-                        "typed"
+                    let d = match s.kind_of(&r) {
+                        Some(RepoKind::Checkout) => "checked out",
+                        Some(RepoKind::Preferred) => "preferred",
+                        Some(RepoKind::Other) => "",
+                        None => "typed",
                     };
                     (r, m, d.to_string())
                 })
@@ -483,7 +696,42 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             if !st.is_empty() {
                 body.push(muted(st.join(" · ")));
             }
-            hints::LOCAL_REPOS
+            if watch {
+                hints::WATCH_REPO
+            } else {
+                hints::LOCAL_REPOS
+            }
+        }
+        Step::Pr => {
+            body.push(line(format!("Filter or number: {}▏", s.filter)));
+            let rows: Vec<_> = (s.pr_rows().into_iter())
+                .map(|p| {
+                    let d = if p.title.is_empty() { "typed" } else { "" };
+                    let t = if p.title.is_empty() {
+                        format!("#{}", p.number)
+                    } else {
+                        format!("#{} {}", p.number, p.title)
+                    };
+                    (t, ("›", Role::Muted), d.to_string())
+                })
+                .collect();
+            if rows.is_empty() {
+                let say = match &s.prs {
+                    None => "Loading open pull requests…".to_string(),
+                    Some(Err(e)) => format!("{e} — type a pull request number"),
+                    Some(Ok(v)) if v.is_empty() => {
+                        "No open pull requests — type a number".to_string()
+                    }
+                    Some(Ok(_)) => "No match — type a number".to_string(),
+                };
+                body.push(text(say).class("text-muted grow").into());
+            } else {
+                body.push(list(rows, s.sel));
+            }
+            if s.prs.is_none() {
+                body.push(muted("loading…".into()));
+            }
+            hints::WATCH_PR
         }
         Step::Cwd => {
             body.push(muted(
@@ -517,17 +765,29 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             if !rest.is_empty() {
                 body.push(line(format!("Added: {}", rest.join(", "))));
             }
+            let saved = s.prompt_rows();
             if s.step == Step::Prompt {
                 body.push(line(format!("Prompt: {}▏", s.prompt)));
             } else {
                 body.push(line(format!("Prompt: {}", s.prompt)));
                 body.push(muted(s.progress.clone()));
             }
-            body.push(text("").class("grow").into());
-            if s.step == Step::Prompt {
-                hints::LOCAL_PROMPT
+            if s.step == Step::Prompt && !saved.is_empty() {
+                body.push(muted("Saved prompts:".into()));
+                let rows = (saved.iter())
+                    .map(|p| {
+                        let first = p.body.lines().next().unwrap_or_default().to_string();
+                        (p.name.clone(), ("›", Role::Muted), first)
+                    })
+                    .collect();
+                body.push(list(rows, s.sel));
             } else {
-                hints::LOCAL_STARTING
+                body.push(text("").class("grow").into());
+            }
+            match s.step {
+                Step::Prompt if saved.is_empty() => hints::LOCAL_PROMPT,
+                Step::Prompt => hints::LOCAL_PROMPT_SAVED,
+                _ => hints::LOCAL_STARTING,
             }
         }
     };
@@ -542,6 +802,8 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     let wd = app.cols.saturating_sub(6).clamp(30, 64);
     let h = app.rows.saturating_sub(6).clamp(8, 20);
     let title = match s.step {
+        Step::Repos if watch => format!("Watch a pull request · {name} · choose the repository"),
+        Step::Pr => format!("Watch a pull request · {name} · {}", s.repo),
         Step::Repos if s.marked.is_empty() => format!("Choose repositories · {name}"),
         Step::Repos => format!("Choose repositories · {name} · {} marked", s.marked.len()),
         Step::Cwd => format!("Choose the working folder · {name}"),
@@ -561,7 +823,10 @@ mod tests {
     fn st() -> State {
         let mut s = State::new(7);
         s.pending.clear();
-        s.apply(Msg::Loaded(vec!["acme/widgets".into(), "acme/api".into()]));
+        s.apply(Msg::Loaded(vec![
+            RepoCand::new("acme/widgets", RepoKind::Preferred),
+            RepoCand::new("acme/api", RepoKind::Checkout),
+        ]));
         s.apply(Msg::Gh(Some(vec!["Acme/API".into(), "acme/docs".into()])));
         s
     }
@@ -575,9 +840,14 @@ mod tests {
     #[test]
     fn candidates_merge_and_filter() {
         let mut s = st();
-        assert_eq!(s.rows(), ["acme/api", "acme/docs", "acme/widgets"]);
+        // checked out first, then preferred, then GitHub's
+        assert_eq!(s.rows(), ["acme/api", "acme/widgets", "acme/docs"]);
         typed(&mut s, "WID");
         assert_eq!(s.rows(), ["acme/widgets"]);
+        s.apply(Msg::Back);
+        // fuzzy: letters in order
+        typed(&mut s, "acmdcs");
+        assert_eq!(s.rows(), ["acme/docs"]);
         s.apply(Msg::Back);
         assert!(s.filter.is_empty());
         // a typed exact owner/name that is not listed is offered as is
@@ -588,7 +858,7 @@ mod tests {
     #[test]
     fn one_repo_goes_straight_to_the_prompt() {
         let mut s = st();
-        s.apply(Msg::Sel(2));
+        s.apply(Msg::Sel(1));
         s.apply(Msg::Enter);
         assert_eq!(
             (s.step, s.marked.clone()),
@@ -614,7 +884,7 @@ mod tests {
     fn several_repos_ask_for_the_working_folder() {
         let mut s = st();
         s.apply(Msg::Mark); // acme/api
-        s.apply(Msg::Sel(2));
+        s.apply(Msg::Sel(1));
         s.apply(Msg::Mark); // acme/widgets
         s.apply(Msg::Enter);
         assert_eq!(s.step, Step::Cwd);
@@ -630,9 +900,9 @@ mod tests {
         s.apply(Msg::Back);
         assert_eq!(s.step, Step::Repos);
         assert_eq!(s.marked.len(), 2);
-        // Space unmarks
+        // Space unmarks (the cursor is back on the first row)
         s.apply(Msg::Mark);
-        assert_eq!(s.marked, ["acme/api"]);
+        assert_eq!(s.marked, ["acme/widgets"]);
     }
 
     #[test]
@@ -649,6 +919,84 @@ mod tests {
         s.step = Step::Prompt;
         typed(&mut s, "a b");
         assert_eq!(s.prompt, "a b");
+    }
+
+    #[test]
+    fn a_saved_prompt_is_taken_with_tab_or_an_empty_enter() {
+        let mut s = st();
+        s.apply(Msg::Enter);
+        let p = |n: &str, b: &str| PromptLine {
+            name: n.into(),
+            body: b.into(),
+            vars: vec![],
+        };
+        s.apply(Msg::Prompts(vec![
+            p("review", "Review the diff"),
+            p("tests", "Add tests"),
+        ]));
+        typed(&mut s, "tst");
+        assert_eq!(s.prompt_rows()[0].name, "tests");
+        s.apply(Msg::Fill);
+        assert_eq!(s.prompt, "Add tests");
+        s.prompt.clear();
+        s.apply(Msg::Sel(0));
+        s.apply(Msg::Enter);
+        assert_eq!(s.step, Step::Starting);
+        assert!(matches!(&s.pending[..], [Job::Start(r)] if r.prompt == "Review the diff"));
+    }
+
+    #[test]
+    fn watch_picks_a_repository_then_a_pull_request() {
+        let mut s = State::watch(7);
+        assert_eq!(s.pending, [Job::Load(7), Job::Gh]);
+        s.pending.clear();
+        s.apply(Msg::Loaded(vec![RepoCand::new(
+            "acme/widgets",
+            RepoKind::Checkout,
+        )]));
+        // Space never marks here: one repository.
+        s.apply(Msg::Mark);
+        assert!(s.marked.is_empty());
+        s.apply(Msg::Enter);
+        assert_eq!((s.step, s.repo.as_str()), (Step::Pr, "acme/widgets"));
+        assert_eq!(s.pending, [Job::Prs("acme/widgets".into())]);
+        assert!(s.prs.is_none());
+        // A stale answer for another repository is dropped.
+        s.apply(Msg::Prs("acme/api".into(), Ok(vec![])));
+        assert!(s.prs.is_none());
+        let pr = |n, t: &str| PrLine {
+            number: n,
+            title: t.into(),
+        };
+        s.apply(Msg::Prs(
+            "acme/widgets".into(),
+            Ok(vec![pr(12, "Fix the build"), pr(31, "Add docs")]),
+        ));
+        typed(&mut s, "docs");
+        assert_eq!(s.pr_rows(), [pr(31, "Add docs")]);
+        s.apply(Msg::Back);
+        typed(&mut s, "1");
+        assert_eq!(s.pr_rows(), [pr(12, "Fix the build"), pr(1, "")]);
+        s.apply(Msg::Enter);
+        assert_eq!(s.done, Some(("acme/widgets".into(), 12)));
+        // A typed number works without the list (gh missing).
+        let mut s = State::watch(7);
+        s.apply(Msg::Loaded(vec![RepoCand::new(
+            "acme/api",
+            RepoKind::Preferred,
+        )]));
+        s.apply(Msg::Enter);
+        s.apply(Msg::Prs(
+            "acme/api".into(),
+            Err("gh is not installed".into()),
+        ));
+        typed(&mut s, "#77");
+        s.apply(Msg::Enter);
+        assert_eq!(s.done, Some(("acme/api".into(), 77)));
+        // Esc goes back to the repositories.
+        s.apply(Msg::Back);
+        s.apply(Msg::Back);
+        assert_eq!(s.step, Step::Repos);
     }
 
     #[test]

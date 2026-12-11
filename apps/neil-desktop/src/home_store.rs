@@ -2,7 +2,9 @@
 //! planner, running a plan, accounts and login are added by the view lane (V2).
 use crate::wire::Wire;
 use neil_core::project::{ActivityId, ProjectId};
-use neil_tui::views::home::store::{AccountLine, LocalStart, Login, PromptLine, Snapshot, Store};
+use neil_tui::views::home::store::{
+    AccountLine, LocalStart, Login, PrLine, PromptLine, RepoCand, RepoKind, Snapshot, Store,
+};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -10,15 +12,76 @@ pub struct DesktopStore {
     pub w: Arc<Wire>,
     /// Set by `plan_cancel`: the running planner child is killed.
     cancel: Arc<AtomicBool>,
+    /// The app's runtime, captured where the store is made: the TUI calls the store from
+    /// its own job threads, which have no runtime context of their own.
+    rt: Option<tokio::runtime::Handle>,
 }
 
 impl DesktopStore {
+    /// Call inside the app's runtime (the start of sessions runs on it).
     pub fn new(w: Arc<Wire>) -> Self {
         Self {
             w,
             cancel: Arc::default(),
+            rt: tokio::runtime::Handle::try_current().ok(),
         }
     }
+}
+
+/// The runtime a blocking store call runs async work on: the captured one, else the
+/// caller's own. Never call from a runtime worker thread (`block_on` would panic there).
+fn runtime(captured: Option<&tokio::runtime::Handle>) -> Result<tokio::runtime::Handle, String> {
+    captured
+        .cloned()
+        .or_else(|| tokio::runtime::Handle::try_current().ok())
+        .ok_or_else(|| "no runtime to start sessions".into())
+}
+
+/// Whether `slug` matches a scope entry (`owner/name`, `owner/*` or `*`; any case).
+fn matches_entry(pat: &str, slug: &str) -> bool {
+    let (p, s) = (
+        pat.trim().to_ascii_lowercase(),
+        slug.trim().to_ascii_lowercase(),
+    );
+    match p.strip_suffix("/*") {
+        _ if p == "*" => true,
+        Some(owner) => s.split_once('/').is_some_and(|(o, _)| o == owner),
+        None => p == s,
+    }
+}
+
+/// Repository suggestions, best first: checked out, then preferred (exact entries, then
+/// the known repositories a wildcard entry matches), deduplicated, scope applied.
+fn order_repos(
+    cfg: &neil_core::config::Config,
+    profile: &str,
+    checkouts: Vec<String>,
+    prefs: Vec<String>,
+    known: Vec<String>,
+) -> Vec<RepoCand> {
+    let exact = |s: &String| !s.contains('*') && !s.starts_with('!') && s.contains('/');
+    let wild: Vec<&String> = prefs
+        .iter()
+        .filter(|s| s.contains('*') && !s.starts_with('!'))
+        .collect();
+    let mut out: Vec<RepoCand> = vec![];
+    let mut put = |v: Vec<String>, kind: RepoKind| {
+        for s in in_scope_ordered(cfg, profile, v) {
+            if !out.iter().any(|c| c.slug.eq_ignore_ascii_case(&s)) {
+                out.push(RepoCand::new(s, kind));
+            }
+        }
+    };
+    put(checkouts, RepoKind::Checkout);
+    let mut p: Vec<String> = prefs.iter().filter(|s| exact(s)).cloned().collect();
+    let mut k: Vec<String> = known
+        .into_iter()
+        .filter(|r| wild.iter().any(|w| matches_entry(w, r)))
+        .collect();
+    k.sort_by_key(|s| s.to_ascii_lowercase());
+    p.extend(k);
+    put(p, RepoKind::Preferred);
+    out
 }
 
 impl Store for DesktopStore {
@@ -84,8 +147,7 @@ impl Store for DesktopStore {
         let mut x = crate::projects_cmd::DbExecutor::new(&self.w.db, vec![]);
         x.project = Some(p);
         x.exec(&step).map_err(|e| format!("{e:#}"))?;
-        let h =
-            tokio::runtime::Handle::try_current().map_err(|_| "no runtime to start sessions")?;
+        let h = runtime(self.rt.as_ref())?;
         let ids = h
             .block_on(crate::projects_cmd::spawn_planned(&self.w, x.sessions))
             .map_err(|e| format!("{e:#}"))?;
@@ -93,29 +155,45 @@ impl Store for DesktopStore {
             .map(|id| format!("session {id} started"))
             .ok_or_else(|| "no session started".into())
     }
-    fn local_repos(&self, p: ProjectId) -> Vec<String> {
+    fn local_repos(&self, p: ProjectId) -> Vec<RepoCand> {
         let cfg = self.w.orchestrator.cfg();
         let profile = self.w.orchestrator.active_profile();
-        let exact = |s: &String| !s.contains('*') && !s.starts_with('!') && s.contains('/');
-        let mut v: Vec<String> = vec![];
+        let mut prefs: Vec<String> = vec![];
         if let Some(pr) = neil_core::config::profile(&cfg, &profile) {
-            v.extend(pr.repos.iter().flatten().filter(|s| exact(s)).cloned());
-            v.extend(
-                pr.cloud_scope
-                    .iter()
-                    .flatten()
-                    .filter(|s| exact(s))
-                    .cloned(),
-            );
+            prefs.extend(pr.repos.iter().flatten().cloned());
+            prefs.extend(pr.cloud_scope.iter().flatten().cloned());
         }
-        v.extend(cfg.repos.iter().map(|r| r.slug.to_string()));
         if let Ok(Some(pj)) = self.w.db.project_get(p) {
-            v.extend(pj.repos.into_iter().filter(|s| exact(s)));
+            prefs.extend(pj.repos);
         }
-        v.extend(
-            (self.w.orchestrator.detected_checkouts(&profile).into_iter()).map(|(slug, _)| slug),
+        prefs.extend(cfg.repos.iter().map(|r| r.slug.to_string()));
+        // Repositories Neil already knows (its activities), for the wildcard entries.
+        let known: Vec<String> = (self.w.db.snapshot().map(|s| s.acts).unwrap_or_default())
+            .into_iter()
+            .filter_map(|a| a.repo)
+            .collect();
+        // Blocks on the first scan of the work folders: a job thread only.
+        let checkouts = (self.w.orchestrator.detected_checkouts(&profile).into_iter())
+            .map(|(slug, _)| slug)
+            .collect();
+        order_repos(&cfg, &profile, checkouts, prefs, known)
+    }
+    fn open_prs(&self, repo: &str) -> Result<Vec<PrLine>, String> {
+        use neil_core::onboard::{Probe, SystemProbe};
+        let slug: neil_core::ids::RepoSlug =
+            (repo.trim().parse()).map_err(|_| format!("{repo} is not an owner/name repository"))?;
+        let gh = SystemProbe
+            .which("gh")
+            .ok_or("gh is not installed: type the pull request number")?;
+        let v = neil_core::onboard::pick::gh_open_prs(
+            &SystemProbe,
+            &gh,
+            &slug,
+            neil_core::onboard::pick::GH_PR_LIMIT,
         );
-        in_scope(&cfg, &profile, v)
+        Ok(v.into_iter()
+            .map(|(number, title)| PrLine { number, title })
+            .collect())
     }
     fn gh_repos(&self) -> Option<Vec<String>> {
         use neil_core::onboard::{Probe, SystemProbe};
@@ -170,8 +248,7 @@ impl Store for DesktopStore {
             ..Default::default()
         };
         progress("Starting the session…".into());
-        let h =
-            tokio::runtime::Handle::try_current().map_err(|_| "no runtime to start sessions")?;
+        let h = runtime(self.rt.as_ref())?;
         let id = h
             .block_on(crate::projects_cmd::spawn_into(
                 &self.w,
@@ -370,8 +447,20 @@ fn plan_argv(prompt: &str) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
-/// `v` without duplicates (case-insensitive) and what the scope of `profile` hides (local).
+/// `v` without duplicates (case-insensitive) and what the scope of `profile` hides (local),
+/// sorted.
 fn in_scope(
+    cfg: &neil_core::config::Config,
+    profile: &str,
+    v: impl IntoIterator<Item = String>,
+) -> Vec<String> {
+    let mut out = in_scope_ordered(cfg, profile, v);
+    out.sort_by_key(|s| s.to_ascii_lowercase());
+    out
+}
+
+/// [`in_scope`] keeping the order of `v`.
+fn in_scope_ordered(
     cfg: &neil_core::config::Config,
     profile: &str,
     v: impl IntoIterator<Item = String>,
@@ -387,13 +476,65 @@ fn in_scope(
             out.push(s);
         }
     }
-    out.sort_by_key(|s| s.to_ascii_lowercase());
     out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{add_profile, in_scope, plan_argv};
+    use super::{add_profile, in_scope, order_repos, plan_argv, runtime};
+    use neil_tui::views::home::store::{RepoCand, RepoKind};
+
+    #[test]
+    fn suggestions_put_checkouts_first_then_preferences() {
+        let cfg: neil_core::config::Config = toml::from_str(
+            "[profiles.work]\nrepos = [\"acme/zeta\", \"tools/*\", \"!acme/secret\", \"acme/*\"]\n",
+        )
+        .unwrap();
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let got = order_repos(
+            &cfg,
+            "work",
+            s(&["acme/widgets", "acme/secret"]),
+            s(&[
+                "acme/zeta",
+                "tools/*",
+                "!acme/secret",
+                "acme/*",
+                "Acme/Widgets",
+            ]),
+            s(&["tools/b", "tools/a", "other/x", "acme/secret"]),
+        );
+        assert_eq!(
+            got,
+            [
+                RepoCand::new("acme/widgets", RepoKind::Checkout),
+                RepoCand::new("acme/zeta", RepoKind::Preferred),
+                RepoCand::new("tools/a", RepoKind::Preferred),
+                RepoCand::new("tools/b", RepoKind::Preferred),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_thread_without_a_runtime_uses_the_captured_one() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let captured = rt.block_on(async { tokio::runtime::Handle::try_current().ok() });
+        // The TUI's job threads are plain threads: no runtime context there.
+        let got = std::thread::spawn(move || {
+            assert!(tokio::runtime::Handle::try_current().is_err());
+            let h = runtime(captured.as_ref())?;
+            Ok::<_, String>(h.block_on(async { 41 + 1 }))
+        })
+        .join()
+        .unwrap();
+        assert_eq!(got, Ok(42));
+        let none = std::thread::spawn(|| runtime(None).err()).join().unwrap();
+        assert_eq!(none.as_deref(), Some("no runtime to start sessions"));
+    }
 
     #[test]
     fn local_candidates_follow_the_scope() {

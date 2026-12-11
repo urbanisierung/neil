@@ -390,13 +390,26 @@ fn picker_starts_a_terminal_and_a_watch() {
         "{}",
         lanes(&t).status
     );
-    // The watch-PR field parses before anything runs.
+    // Watch a PR is guided: a repository (a typed owner/name is offered), then a number.
     t.press("a");
     for _ in 0..5 {
         t.press("j");
     }
-    t.press("enter").type_text("acme/api").press("enter");
-    assert!(lanes(&t).status.contains("owner/name#12"));
+    t.press("enter");
+    assert!(
+        t.render().contains("choose the repository"),
+        "{}",
+        t.render()
+    );
+    t.type_text("acme/api").press("enter");
+    assert!(t.render().contains("acme/api"), "{}", t.render());
+    t.type_text("12").press("enter");
+    assert!(lanes(&t).local.is_none());
+    assert!(
+        lanes(&t).status.contains("not available"),
+        "{}",
+        lanes(&t).status
+    );
     assert!(db.activities(ActivityScope::Project(p)).unwrap().is_empty());
 }
 
@@ -653,5 +666,40 @@ fn ctrl_o_in_the_picker_group_opens_the_cloud_session() {
     assert_eq!(
         log.lock().unwrap().clone(),
         [format!("https://claude.ai/code/{CSID}")]
+    );
+}
+
+#[test]
+fn watch_command_suggests_the_commands_watched_before() {
+    let db = filed();
+    db.activities_sync(
+        &[act(
+            K::WatchCmd,
+            "w1",
+            "cargo test --workspace",
+            "acme/billing",
+            None,
+        )],
+        2_000,
+    )
+    .unwrap();
+    let (mut t, _) = at(db, 120, 40);
+    t.press("a");
+    let n = lanes::picker::items(&t.core.app.0).len();
+    // "Watch a command" is the last item.
+    for _ in 0..n {
+        t.press("j");
+    }
+    t.press("enter");
+    let r = t.render();
+    assert!(r.contains("cargo test --workspace"), "{r}");
+    // Fuzzy filter as you type; → takes the suggestion.
+    t.type_text("ctw");
+    assert!(t.render().contains("cargo test --workspace"));
+    t.press("right");
+    let p = lanes(&t).picker.as_ref().unwrap();
+    assert_eq!(
+        p.input.as_ref().map(|(_, s)| s.as_str()),
+        Some("cargo test --workspace")
     );
 }

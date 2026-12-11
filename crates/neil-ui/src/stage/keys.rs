@@ -867,6 +867,26 @@ pub mod lanes {
     pub const LOCAL_CWD: &[(&str, &str)] =
         &[("↑↓", "pick"), ("Enter", "working folder"), ("Esc", "back")];
     pub const LOCAL_PROMPT: &[(&str, &str)] = &[("Enter", "start"), ("Esc", "back")];
+    /// The prompt step with saved prompts listed under it.
+    pub const LOCAL_PROMPT_SAVED: &[(&str, &str)] = &[
+        ("↑↓", "saved prompt"),
+        ("→", "use it"),
+        ("Enter", "start"),
+        ("Esc", "back"),
+    ];
+    /// Watch a pull request: the repository, then one of its open pull requests.
+    pub const WATCH_REPO: &[(&str, &str)] = &[
+        ("type", "filter or owner/name"),
+        ("↑↓", "move"),
+        ("Enter", "pick"),
+        ("Esc", "clear/close"),
+    ];
+    pub const WATCH_PR: &[(&str, &str)] = &[
+        ("type", "filter or number"),
+        ("↑↓", "move"),
+        ("Enter", "watch"),
+        ("Esc", "back"),
+    ];
     pub const LOCAL_STARTING: &[(&str, &str)] = &[("Esc", "hide (keeps going)")];
     pub const DETAILS: &[(&str, &str)] = &[
         ("Enter/i", "type in the terminal"),

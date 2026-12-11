@@ -10,8 +10,8 @@
 │                        ││                                  ││                                                        │
 │                        │┏ Choose the working folder · Billing ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                         │
 │                        │┃ Which one is the working folder? The others are added.           ┃                         │
-│                        │┃ ▸ acme/api                                        working folder ┃                         │
-│                        │┃ + acme/widgets                                             added ┃                         │
+│                        │┃ ▸ acme/widgets                                    working folder ┃                         │
+│                        │┃ + acme/api                                                 added ┃                         │
 │                        │┃                                                                  ┃                         │
 │                        │┃                                                                  ┃                         │
 │                        │┃                                                                  ┃                         │

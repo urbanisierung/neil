@@ -2,8 +2,11 @@
 //!
 //! Top level: the groups of sessions Neil discovered that are in no project and inside the
 //! configured repository scope (`Snapshot::candidates`, filtered off the loop), each
-//! "Discovered cloud sessions (8) ›", then "start new": a local or cloud session (a prompt
-//! field), a terminal, a watched PR (`owner/name#12`) or a command watch (argv, every 60 s).
+//! "Discovered cloud sessions (8) ›", then "start new": a local session (its own flow), a
+//! cloud session (a prompt field), a terminal, a watched PR (repository, then one of its open
+//! pull requests: the local flow's watch purpose) or a command watch (argv, every 60 s; the
+//! commands watched before are suggested: `↑↓` pick, `→` takes one, `Enter` on an empty
+//! field uses it).
 //! `Enter`/`Right` on a group drills into its sessions: type to filter, `Space` marks,
 //! `Enter` adds the marked (else the current one), `Ctrl+O` opens a cloud session on
 //! claude.ai (plain `o` is a filter character there), `Esc` clears the filter, then goes
@@ -56,6 +59,7 @@ impl Start {
         match self {
             Start::Local | Start::Cloud => "Prompt",
             Start::WatchPr => "Pull request (owner/name#12)",
+            Start::WatchCmd => "Command (e.g. cargo test)",
             _ => "Command",
         }
     }
@@ -102,6 +106,8 @@ pub struct State {
     pub filter: String,
     /// The field of a start item that needs text.
     pub input: Option<(Start, String)>,
+    /// The selected suggestion under the field ([`suggestions`]).
+    pub sug: usize,
     pub list: Rc<ListState>,
 }
 
@@ -114,6 +120,7 @@ impl State {
             level: None,
             filter: String::new(),
             input: None,
+            sug: 0,
             list: Rc::default(),
         }
     }
@@ -135,6 +142,35 @@ pub enum Msg {
     Open,
     Type(Option<char>),
     Paste(String),
+    /// `↑`/`↓` in a field: the previous or next suggestion.
+    Sug(bool),
+    /// `→` in a field: the selected suggestion becomes the text.
+    Fill,
+}
+
+/// Suggestions shown under a field.
+const SUGGESTIONS: usize = 5;
+
+/// What the field of `s` suggests for the typed `t`, best first (in memory: the snapshot).
+/// A command watch: the commands watched before, newest first, matched fuzzily.
+pub fn suggestions(app: &App, s: Start, t: &str) -> Vec<String> {
+    if s != Start::WatchCmd {
+        return Vec::new();
+    }
+    let mut acts: Vec<_> = (app.home.snap.acts.iter())
+        .filter(|a| a.kind == ActivityKind::WatchCmd && !a.title.trim().is_empty())
+        .collect();
+    acts.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
+    let mut seen: Vec<String> = vec![];
+    for a in acts {
+        let c = a.title.trim().to_string();
+        if !seen.contains(&c) {
+            seen.push(c);
+        }
+    }
+    let mut v = neil_core::onboard::pick::fuzzy_filter(t, seen);
+    v.truncate(SUGGESTIONS);
+    v
 }
 
 /// Unassigned top-level sessions of a group, in candidate order.
@@ -228,6 +264,10 @@ pub fn op_of(project: ProjectId, s: Start, t: &str, repo: Option<String>) -> Res
 
 pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     let all = items(app);
+    let sugs = (app.lanes.picker.as_ref())
+        .and_then(|p| p.input.as_ref())
+        .map(|(s, t)| suggestions(app, *s, t))
+        .unwrap_or_default();
     let Some(p) = app.lanes.picker.as_mut() else {
         return;
     };
@@ -276,7 +316,22 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 super::update(app, Lanes::Open(a), fx);
             }
         }
+        Msg::Sug(down) => {
+            let n = sugs.len();
+            p.sug = if down {
+                (p.sug + 1).min(n.saturating_sub(1))
+            } else {
+                p.sug.saturating_sub(1)
+            };
+        }
+        Msg::Fill => {
+            if let (Some((_, t)), Some(x)) = (p.input.as_mut(), sugs.get(p.sug)) {
+                *t = x.clone();
+                p.sug = 0;
+            }
+        }
         Msg::Type(c) => {
+            p.sug = 0;
             if let Some((_, t)) = p.input.as_mut() {
                 match c {
                     Some(c) if t.len() < 4096 => t.push(c),
@@ -298,6 +353,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             }
         }
         Msg::Paste(s) => {
+            p.sug = 0;
             if let Some((_, t)) = p.input.as_mut() {
                 t.extend(s.chars().filter(|c| !c.is_control()).take(4096));
             } else if p.level.is_some() {
@@ -309,6 +365,11 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Enter => {
             let project = p.project;
             let op = if let Some((s, t)) = p.input.clone() {
+                // An empty field takes the selected suggestion.
+                let t = match sugs.get(p.sug) {
+                    Some(x) if t.trim().is_empty() => x.clone(),
+                    _ => t,
+                };
                 op_of(project, s, &t, repo_of(app, project))
             } else if p.level.is_some() {
                 if !p.marked.is_empty() {
@@ -332,7 +393,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                         super::local::update(app, super::local::Msg::Open(project), fx);
                         return;
                     }
+                    Some(Item::Start(Start::WatchPr)) => {
+                        super::local::update(app, super::local::Msg::OpenWatch(project), fx);
+                        return;
+                    }
                     Some(Item::Start(s)) => {
+                        p.sug = 0;
                         p.input = Some((s, String::new()));
                         return;
                     }
@@ -364,6 +430,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
             KeyCode::Esc => Some(w(Msg::Back)),
             KeyCode::Backspace => Some(w(Msg::Type(None))),
             KeyCode::Char(c) => Some(w(Msg::Type(Some(c)))),
+            KeyCode::Up => Some(w(Msg::Sug(false))),
+            KeyCode::Down => Some(w(Msg::Sug(true))),
+            KeyCode::Right => Some(w(Msg::Fill)),
             _ => None,
         };
     }
@@ -493,7 +562,16 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                     .class("truncate shrink-0")
                     .into(),
             );
-            body.push(muted("Enter starts · Esc back".into()));
+            let sugs = suggestions(app, *s, t);
+            for (i, x) in sugs.iter().enumerate() {
+                let m = if i == p.sug { "›" } else { " " };
+                body.push(muted(format!("{m} {x}")));
+            }
+            body.push(muted(if sugs.is_empty() {
+                "Enter starts · Esc back".into()
+            } else {
+                "↑↓ suggestion · → use it · Enter starts · Esc back".into()
+            }));
         }
         (None, Some(_)) => {
             let open =

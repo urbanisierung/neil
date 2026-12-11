@@ -1,8 +1,8 @@
 //! Folder completion, fuzzy ranking and repository search (onboarding §12).
 use neil_core::onboard::Probe;
 use neil_core::onboard::pick::{
-    RepoFinder, Source, complete_dir, expand, fuzzy_filter, fuzzy_score, gh_repo_list, gh_search,
-    tilde,
+    RepoFinder, Source, complete_dir, expand, fuzzy_filter, fuzzy_score, gh_open_prs, gh_repo_list,
+    gh_search, tilde,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -201,4 +201,23 @@ fn finder_lists_local_first_then_github_without_duplicates() {
     );
     assert!(f.search("  ", 10).is_empty());
     assert_eq!(f.search("api", 1).len(), 1);
+}
+
+#[test]
+fn gh_open_prs_parse_number_and_title() {
+    let gh = "/usr/bin/gh";
+    let p = Fake::default().bin("gh", gh).cmd(
+        r#"/usr/bin/gh pr list --repo acme/widgets --state open --limit 30 --json number,title --jq .[] | "\(.number)\t\(.title[0:80])""#,
+        "12\tFix the build\nnope\n7\tAdd \u{1b}docs\n",
+    );
+    let slug = "acme/widgets".parse().unwrap();
+    assert_eq!(
+        gh_open_prs(&p, Path::new(gh), &slug, 30),
+        [
+            (12, "Fix the build".to_string()),
+            (7, "Add docs".to_string())
+        ]
+    );
+    let other = "acme/api".parse().unwrap();
+    assert!(gh_open_prs(&p, Path::new(gh), &other, 30).is_empty());
 }

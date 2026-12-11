@@ -305,7 +305,8 @@ fn origin_of(dir: &Path) -> Option<(RemoteForm, String, String)> {
     parse_remote(String::from_utf8_lossy(&out.stdout).trim())
 }
 
-/// The git checkouts one level under each root (and a root that is one), by their `origin`.
+/// The git checkouts one or two levels under each root (`<root>/<name>`,
+/// `<root>/<owner>/<name>`; a root that is one counts too), by their `origin`.
 fn scan_roots(roots: &[PathBuf]) -> Scan {
     let t = Instant::now();
     let mut out = Scan::default();
@@ -332,13 +333,25 @@ fn scan_roots(roots: &[PathBuf]) -> Scan {
             .map(|e| e.path())
             .collect();
         dirs.sort();
-        for d in dirs {
+        // `<root>/<name>` and `<root>/<owner>/<name>`: an owner folder is looked into once.
+        let mut queue: std::collections::VecDeque<(PathBuf, bool)> =
+            dirs.into_iter().map(|d| (d, true)).collect();
+        while let Some((d, deeper)) = queue.pop_front() {
             if reads >= SCAN_MAX_DIRS || t.elapsed() > SCAN_BUDGET {
                 break;
             }
             reads += 1;
             if is_checkout(&d) {
                 see(&d, &mut out);
+            } else if deeper && let Ok(rd) = std::fs::read_dir(&d) {
+                let mut sub: Vec<PathBuf> = rd
+                    .filter_map(Result::ok)
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                    .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
+                    .map(|e| e.path())
+                    .collect();
+                sub.sort();
+                queue.extend(sub.into_iter().map(|d| (d, false)));
             }
         }
     }
@@ -674,6 +687,28 @@ mod tests {
         assert_eq!(f("acme/gamma"), Lookup::Found(c));
         assert_eq!(f("acme/delta"), Lookup::Missing);
         assert_eq!(f("acme/nothing"), Lookup::Missing);
+    }
+
+    #[test]
+    fn work_dirs_scan_finds_owner_name_checkouts() {
+        let d = tempfile::tempdir().unwrap();
+        let w = repo_with_origin(d.path(), "acme/widgets", "https://github.com/acme/widgets");
+        // Three levels down is not looked into.
+        let _deep = repo_with_origin(d.path(), "x/y/z", "https://github.com/acme/deep");
+        let cfg = cfg_with(d.path(), "");
+        let r = CheckoutResolver::new();
+        assert_eq!(
+            r.lookup(&cfg, "default", "acme/widgets", None, true),
+            Lookup::Found(w.clone())
+        );
+        assert_eq!(
+            r.lookup(&cfg, "default", "acme/deep", None, true),
+            Lookup::Missing
+        );
+        assert_eq!(
+            r.detected(&cfg, "default", None, true),
+            [("acme/widgets".to_string(), w)]
+        );
     }
 
     #[test]
