@@ -80,6 +80,63 @@ pub(crate) fn on_branch(dir: &Path, wt: &Path, branch: &str) -> Result<PathBuf, 
     Ok(wt.to_path_buf())
 }
 
+/// Where [`on_branch`] would put the work, decided read-only (no fetch, switch or worktree
+/// add), with the reason in words for the handoff card (S4, cloud to local).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LocalRoute {
+    /// The checkout itself: it is on the branch already, or clean and can switch.
+    Here { dir: PathBuf, why: String },
+    /// A separate worktree (an existing one holds the branch, or the checkout has changes).
+    Worktree { why: String },
+}
+
+impl LocalRoute {
+    pub fn why(&self) -> &str {
+        match self {
+            LocalRoute::Here { why, .. } | LocalRoute::Worktree { why } => why,
+        }
+    }
+}
+
+/// The read-only preview of [`on_branch`] for `dir` and `branch`. BLOCKS: a job thread.
+pub fn local_route(dir: &Path, branch: &str) -> LocalRoute {
+    let here = |why: String| LocalRoute::Here {
+        dir: dir.to_path_buf(),
+        why,
+    };
+    if !branch_ok(branch) || git_run(dir, &["rev-parse", "--show-toplevel"], T).is_err() {
+        return here("this folder is used as it is (no branch to put it on)".into());
+    }
+    let head = git_run(dir, &["symbolic-ref", "--quiet", "--short", "HEAD"], T).unwrap_or_default();
+    if head.trim() == branch {
+        return here(format!("this folder is on {branch} already"));
+    }
+    let list = git_run(dir, &["worktree", "list", "--porcelain"], T).unwrap_or_default();
+    if worktree_with(&list, branch).is_some_and(|p| p.is_dir()) {
+        return LocalRoute::Worktree {
+            why: format!("another worktree has {branch}: that worktree is used"),
+        };
+    }
+    let clean = git_run(
+        dir,
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+        ],
+        T,
+    )
+    .is_ok_and(|s| s.trim().is_empty());
+    if clean {
+        here(format!("this folder is clean: it switches to {branch}"))
+    } else {
+        LocalRoute::Worktree {
+            why: "this folder has changes, a separate worktree is used".into(),
+        }
+    }
+}
+
 /// The path of the worktree whose `branch refs/heads/<branch>` line names `branch`.
 fn worktree_with(porcelain: &str, branch: &str) -> Option<PathBuf> {
     let want = format!("branch refs/heads/{branch}");
@@ -107,6 +164,26 @@ pub(crate) fn current_branch(dir: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use std::process::Command;
+
+    #[test]
+    fn local_route_says_why_and_changes_nothing() {
+        let (t, _o, c) = repo();
+        let r = local_route(&c, "feat/x");
+        assert!(matches!(r, LocalRoute::Here { .. }), "{r:?}");
+        assert!(r.why().contains("clean"));
+        std::fs::write(c.join("a"), "my work").unwrap();
+        let r = local_route(&c, "feat/x");
+        assert_eq!(
+            r,
+            LocalRoute::Worktree {
+                why: "this folder has changes, a separate worktree is used".into()
+            }
+        );
+        // Nothing moved: still on main, no worktree made.
+        assert_eq!(current_branch(&c).as_deref(), Some("main"));
+        assert!(!t.path().join("wt").exists());
+        assert!(local_route(&c, "main").why().contains("already"));
+    }
 
     fn g(dir: &Path, args: &[&str]) -> String {
         let o = Command::new("git")

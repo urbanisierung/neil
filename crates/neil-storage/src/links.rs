@@ -4,7 +4,7 @@ use crate::{Db, Result};
 use rusqlite::params;
 
 /// The kinds a link row may have.
-pub const LINK_KINDS: [&str; 4] = ["teleport", "from_pr", "manual", "alongside"];
+pub const LINK_KINDS: [&str; 5] = ["teleport", "from_pr", "manual", "alongside", "handoff"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkRow {
