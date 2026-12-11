@@ -24,6 +24,9 @@ pub enum Verb {
     /// Return a captured local result to a cloud session (roadmap-next 4.2 step 6, route R2).
     /// Local surface only: no config can open it on Web or Remote.
     SendCloud,
+    /// Create a session grant (TUI round 3, E9; `docs/GRANTS.md`). Local surface only: no
+    /// config can open it on Web or Remote.
+    Grant,
 }
 
 impl Verb {
@@ -37,13 +40,14 @@ impl Verb {
             "spawn" => Verb::Spawn,
             "terminate" => Verb::Terminate,
             "send_cloud" => Verb::SendCloud,
+            "grant" => Verb::Grant,
             _ => return None,
         })
     }
 
     /// Verbs no remote surface may ever use, whatever the config says.
     pub fn local_only(self) -> bool {
-        self == Verb::SendCloud
+        matches!(self, Verb::SendCloud | Verb::Grant)
     }
 }
 

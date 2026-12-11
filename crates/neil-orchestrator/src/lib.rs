@@ -7,6 +7,7 @@ pub mod checkouts;
 mod clone_flow;
 mod cloud_follow;
 mod csid;
+pub mod grants;
 pub mod handoff;
 pub mod hooks;
 pub mod narro;

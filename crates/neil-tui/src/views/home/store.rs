@@ -195,6 +195,25 @@ pub trait Store: Send + Sync {
     fn agents(&self) -> (Vec<neil_core::Agent>, neil_core::Agent) {
         (vec![neil_core::Agent::Claude], neil_core::Agent::Claude)
     }
+    /// Live session grants (`docs/GRANTS.md`), oldest first.
+    fn grants(&self) -> Result<Vec<neil_orchestrator::grants::Grant>, String> {
+        Ok(vec![])
+    }
+    /// The MCP call session `s` waits on, or why it cannot get a grant now.
+    fn grant_call(
+        &self,
+        _s: &neil_core::SessionId,
+    ) -> Result<neil_orchestrator::grants::Pending, String> {
+        Err("grants are not available here".into())
+    }
+    /// Creates a grant (local terminal UI only) and answers the waiting prompt once.
+    fn grant_create(&self, _spec: neil_orchestrator::grants::Spec) -> Result<String, String> {
+        Err("grants are not available here".into())
+    }
+    /// Revokes one grant (`Some(id)`) or all (`None`); how many.
+    fn grant_revoke(&self, _id: Option<&str>) -> Result<usize, String> {
+        Err("grants are not available here".into())
+    }
     /// Every PR subscription with its cached poll result (`pr_subs`).
     fn pr_subs(&self) -> Result<Vec<neil_storage::PrSubRow>, String> {
         Ok(vec![])

@@ -22,6 +22,7 @@
 ┃ Diary                ┃│ browser                        —                                                    default  │
 ┃ Organize             ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the syste │
 ┃ Config agent         ┃│                                                                                              │
+┃ Session grants       ┃│                                                                                              │
 ┃ Retention            ┃│                                                                                              │
 ┃ Backup               ┃│                                                                                              │
 ┃ Updates              ┃│                                                                                              │
@@ -35,7 +36,6 @@
 ┃ States               ┃│                                                                                              │
 ┃ Flows                ┃│                                                                                              │
 ┃ Attention            ┃│                                                                                              │
-┃ Queues               ┃│                                                                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  j/k move · Enter/l fields · / search · u undo · D last save · Esc close · Ctrl+Q quit

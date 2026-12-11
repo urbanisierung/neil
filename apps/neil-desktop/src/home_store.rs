@@ -106,6 +106,35 @@ impl DesktopStore {
 }
 
 impl Store for DesktopStore {
+    fn grants(&self) -> Result<Vec<neil_orchestrator::grants::Grant>, String> {
+        Ok(self.w.orchestrator.live_grants())
+    }
+    fn grant_call(
+        &self,
+        s: &neil_core::SessionId,
+    ) -> Result<neil_orchestrator::grants::Pending, String> {
+        let o = &self.w.orchestrator;
+        if let Some(why) = o.grant_unavailable(s) {
+            return Err(why.into());
+        }
+        o.grant_pending(s)
+            .ok_or_else(|| "no MCP tool prompt is waiting in this session".into())
+    }
+    fn grant_create(&self, spec: neil_orchestrator::grants::Spec) -> Result<String, String> {
+        let o = self.w.orchestrator.clone();
+        runtime(self.rt.as_ref())?
+            .block_on(async move { o.create_grant(spec, neil_board::Surface::Local).await })
+    }
+    fn grant_revoke(&self, id: Option<&str>) -> Result<usize, String> {
+        let o = self.w.orchestrator.clone();
+        let id = id.map(str::to_string);
+        Ok(runtime(self.rt.as_ref())?.block_on(async move {
+            match id {
+                Some(id) => usize::from(o.revoke_grant(&id).await),
+                None => o.revoke_all_grants().await,
+            }
+        }))
+    }
     fn snapshot(&self) -> Result<Snapshot, String> {
         let mut s = self.w.db.snapshot()?;
         // The picker lists only what the config's scopes let through.

@@ -5,6 +5,7 @@ mod bulk;
 mod db;
 mod diary;
 mod events;
+mod grants;
 mod groups;
 mod hub;
 mod ingest;
@@ -32,6 +33,7 @@ pub use backup::{
 };
 pub use db::{Db, StorageError, WriteFault, private_data_dir, use_lock_path};
 pub use diary::{LearningRow, SessionSummaryRow, TopicRow};
+pub use grants::GrantRow;
 pub use groups::{GroupId, GroupRow, GroupSource};
 pub use hub::{ExtPrRow, WatchPrRow};
 pub use ingest::Ingest;

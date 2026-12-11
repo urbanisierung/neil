@@ -96,6 +96,7 @@ pub fn active(app: &App) -> bool {
     app.lanes.picker.is_none()
         && app.lanes.local.is_none()
         && app.lanes.profiles.is_none()
+        && app.lanes.grants.dialog.is_none()
         && app.lanes.menu.is_none()
         && app.layers.is_empty()
         && app.dialogs.open.is_none()
@@ -322,7 +323,8 @@ fn activities(app: &App) -> Vec<Node<Root>> {
             &[("a", "add activity"), ("L", "new local session")],
         );
     }
-    let (badges, groups) = super::status::for_rows(app, &r);
+    let (mut badges, groups) = super::status::for_rows(app, &r);
+    super::grants::mark_rows(app, &r, &mut badges);
     vec![
         Node::leaf(
             "grow",
@@ -390,6 +392,7 @@ fn details(app: &App) -> Vec<Node<Root>> {
                 gap(),
             ];
             v.extend(status_facts(app, x));
+            v.extend(super::grants::details(app, x));
             v.extend([
                 fact("Repository", x.repo.as_deref().unwrap_or("—")),
                 fact("Account", x.account.as_deref().unwrap_or("default")),
@@ -572,7 +575,12 @@ pub fn footer(app: &App) -> Node<Root> {
         vec![hints::MENU]
     } else if l.find.is_some() {
         vec![hints::FIND]
-    } else if l.picker.is_some() || l.local.is_some() || l.subs.is_some() || l.profiles.is_some() {
+    } else if l.picker.is_some()
+        || l.local.is_some()
+        || l.subs.is_some()
+        || l.profiles.is_some()
+        || l.grants.dialog.is_some()
+    {
         // The modal shows its own keys.
         vec![]
     } else {
@@ -614,6 +622,7 @@ pub fn overlay(app: &App) -> Option<Node<Root>> {
     (super::menu::view(app))
         .or_else(|| super::subs::view(app))
         .or_else(|| super::profiles::view(app))
+        .or_else(|| super::grants::view(app))
         .or_else(|| super::local::view(app))
         .or_else(|| picker::view(app))
 }

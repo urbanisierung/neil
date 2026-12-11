@@ -157,6 +157,7 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
             } else {
                 "Unavailable: this session cannot read or change allow rules".into()
             };
+            crate::views::lanes::grants::want(app);
         }
         Msg::Loaded {
             suggestions,
@@ -291,6 +292,16 @@ pub fn view(app: &App) -> Node<Root> {
     if let Some((rule, accept)) = &s.confirm {
         lines = vec![confirm_text(rule, *accept)];
         hints = "y confirm · any other key cancels".into();
+    }
+    // Session grants (docs/GRANTS.md): every live grant, read with the lanes' list.
+    let grants = crate::views::lanes::grants::lines(app);
+    if s.confirm.is_none() && !grants.is_empty() {
+        lines.push(String::new());
+        lines.push(format!(
+            "Session grants ({}) · Ctrl+K grants: revoke all · G in the lanes",
+            grants.len()
+        ));
+        lines.extend(grants);
     }
     let note = if !s.loaded {
         ("Allow rules", s.status.as_str())

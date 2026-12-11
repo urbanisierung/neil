@@ -100,6 +100,7 @@ All notable changes to this project are documented here.
 - The help overlay (`?`) has a second tab, "What can I do" (Tab key); Ctrl+Shift+H still opens it directly.
 - Terminal UI lanes: `a` then a letter starts any activity (`l o c t p w s k q`, shown on each row); new opencode sessions (`a o`, mark `◇`); attach a file (`@`) or the clipboard image (`Ctrl+V`, `Ctrl+g @`, `Ctrl+g v`) from the lanes.
 - Lanes: `/` finds a project, activity, branch or PR across all projects and jumps to it (Tab: this project, Alt+A: archived, Esc restores); every project row shows `●N` for what needs you, the Projects title the total, and `g` jumps to the next needs-you row (docs/FIND.md).
+- Session grants (`G` in the lanes, docs/GRANTS.md): let one MCP tool with pinned arguments run without a prompt in one local claude session, for a limited time; visible on the row, in Details and the Allow lens, revocable at once (`d`, Ctrl+K "grants: revoke all"); your own `deny` and `ask` rules still win.
 
 ## [0.2.0] - 2026-12-02
 

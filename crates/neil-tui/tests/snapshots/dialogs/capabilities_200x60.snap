@@ -16,7 +16,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                   ┏ Capabilities ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                     ││                                          │
 │                            ││                                   ┃  How do I…   Keys  [What can I do]                               ┃                     ││                                          │
-│                            ││                                   ┃ Filter: / to filter   52 things                                  ┃                     ││                                          │
+│                            ││                                   ┃ Filter: / to filter   53 things                                  ┃                     ││                                          │
 │                            ││                                   ┃ Sessions                                                         ┃                     ││                                          │
 │                            ││                                   ┃ > ○ Cloud sessions            built-in                           ┃                     ││                                          │
 │                            ││                                   ┃   ○ Cloud discovery           built-in · not enabled             ┃                     ││                                          │
@@ -25,7 +25,7 @@
 │                            ││                                   ┃   ● Resume after a restart    ready                              ┃                     ││                                          │
 │                            ││                                   ┃   ● Attachments and images    ready                              ┃                     ││                                          │
 │                            ││                                   ┃   ○ Session rail relevance    built-in                           ┃                     ││                                          │
-│                            ││                                   ┃   ○ New-session wizard        built-in                           ┃                     ││                                          │
+│                            ││                                   ┃   ○ Session grants            built-in                           ┃                     ││                                          │
 │                            ││                                   ┃                                                                  ┃                     ││                                          │
 │                            ││                                   ┃                                                                  ┃                     ││                                          │
 │                            ││                                   ┃                                                                  ┃                     ││                                          │

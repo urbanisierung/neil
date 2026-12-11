@@ -158,3 +158,40 @@ fn send_cloud_is_local_only() {
     assert!(!g.allow(Surface::Remote, Verb::SendCloud));
     assert!(g.allow(Surface::Local, Verb::SendCloud));
 }
+
+#[test]
+fn grant_is_local_only() {
+    let mut c = load_str(include_str!("../../../examples/neil.toml")).unwrap();
+    assert_eq!(Verb::parse("grant"), Some(Verb::Grant));
+    assert!(Verb::Grant.local_only());
+    assert!(Gate::default().allow(Surface::Local, Verb::Grant));
+    assert!(!Gate::default().allow(Surface::Web, Verb::Grant));
+    let wide = GuardCeiling {
+        verbs: &["view", "answer", "grant"],
+        ..CEIL
+    };
+    for remote in [false, true] {
+        let s = if remote {
+            &mut c.surface.remote
+        } else {
+            &mut c.surface.web
+        };
+        s.enabled = true;
+        s.verbs = vec!["grant".into()];
+        // Even a ceiling that lists it cannot open it on a remote surface.
+        assert!(matches!(
+            Gate::from_config(&c, &wide),
+            Err(ConfigError::WidensGuard { .. })
+        ));
+        let s = if remote {
+            &mut c.surface.remote
+        } else {
+            &mut c.surface.web
+        };
+        s.verbs = vec!["view".into(), "answer".into()];
+    }
+    let g = Gate::from_config(&c, &wide).unwrap();
+    assert!(!g.allow(Surface::Web, Verb::Grant));
+    assert!(!g.allow(Surface::Remote, Verb::Grant));
+    assert!(g.allow(Surface::Local, Verb::Grant));
+}

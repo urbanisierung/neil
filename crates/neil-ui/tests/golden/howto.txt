@@ -85,6 +85,7 @@ u | remove
 @ | attach file
 Ctrl+V | attach image
 c | copy branch
+G | grant for the waiting session
 Enter/i | type
 h | back
 [ ] | tabs

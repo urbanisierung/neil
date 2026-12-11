@@ -220,6 +220,14 @@ impl Orchestrator {
         let _ = self.hooks.cfg.set(Cfg { dir, exe, sock });
     }
 
+    /// The grant socket (`<hooks dir>/grant.sock`, next to the datagram socket), when hooks
+    /// are on and its path fits.
+    pub(crate) fn grant_sock(&self) -> Option<PathBuf> {
+        let c = self.hooks.cfg.get()?;
+        let p = c.sock.with_file_name(crate::grants::SOCK_NAME);
+        (p.as_os_str().len() <= MAX_SOCK_PATH).then_some(p)
+    }
+
     /// The hook layer of a new local `claude` session (a fresh nonce), when hooks are on.
     pub(crate) fn hook_layer(&self) -> Option<neil_backend::HookLayer> {
         let c = self.hooks.cfg.get()?;

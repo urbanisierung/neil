@@ -22,6 +22,7 @@
 │ Diary                ││   ┃  • ~/src/other                                               ┃                           │
 │ Organize             ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
 │ Config agent         ││                                                                                              │
+│ Session grants       ││                                                                                              │
 │ Retention            ││                                                                                              │
 │ Backup               ││                                                                                              │
 │ Updates              ││                                                                                              │
@@ -35,7 +36,6 @@
 │ States               ││                                                                                              │
 │ Flows                ││                                                                                              │
 │ Attention            ││                                                                                              │
-│ Queues               ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  a add · e edit · d delete · J/K move · Enter save · Esc cancel

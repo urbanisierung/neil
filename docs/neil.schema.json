@@ -418,6 +418,29 @@
         }
       ]
     },
+    "GrantsCfg": {
+      "additionalProperties": false,
+      "description": "Session grants (`[grants]`, `docs/GRANTS.md`): a scoped, expiring auto-allow for one\nMCP tool of one local claude session, made in the terminal UI only.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Offer session grants (G): a scoped, expiring auto-allow for one MCP tool of one session.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "advanced"
+        },
+        "max_minutes": {
+          "default": 480,
+          "description": "Longest life of a session grant in minutes; only lowers the 8 h cap.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`480`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
     "Group": {
       "additionalProperties": false,
       "properties": {
@@ -3253,6 +3276,14 @@
         "perf_overlay": false
       },
       "description": "Programs, data folder and session limits (`[global]`)."
+    },
+    "grants": {
+      "$ref": "#/$defs/GrantsCfg",
+      "default": {
+        "enabled": true,
+        "max_minutes": 480
+      },
+      "description": "Session grants (`[grants]`)."
     },
     "group": {
       "additionalProperties": {
