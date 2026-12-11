@@ -64,6 +64,8 @@ pub enum Msg {
     ScrollGroups(i32),
     ToggleLeft,
     ToggleFacts,
+    /// Run / config change / Neil item panes (3.4).
+    Other(other::Msg),
     /// 3.3: the watch pane and its reply field.
     Watched(watched::Msg),
 }
@@ -98,6 +100,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             drive::feed(app, ev, app.now_ms(), fx);
         }
         Msg::ToggleFacts => app.facts_open = !app.facts_open,
+        Msg::Other(m) => other::update(app, m, fx),
         Msg::Watched(m) => watched::update(app, m, fx),
     }
 }

@@ -1,0 +1,75 @@
+# 80x24
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
+┌╭Send feedback to Neil───────────────────────────────────────────────────[x]─╮┐
+││ Opens a prefilled issue on GitHub. You review it and press Submit there;   ││
+││ Neil sends nothing and uses no token.                                      ││
+││                                                                            ││
+││ What is it?                                                                ││
+││ [Bug]  Feature request   Improvement                                       ││
+││ Title                                                                      ││
+││ > Palette loses focus                                                      ││
+││ Details                                                                    ││
+││ > Esc twice, then arrows do nothing                                        ││
+││ [x] Include environment (version, OS, claude version)                      ││
+││ [ Open on GitHub ]  Enter here, Ctrl+Enter anywhere                        ││
+││                                                                            ││
+││ Exactly what will be sent                                                  ││
+││ Title: Palette loses focus                                                 ││
+││ Label: bug                                                                 ││
+││                                                                            ││
+││ Esc twice, then arrows do nothing                                          ││
+││                                                                            ││
+││ link: 306 bytes                                                            ││
+││ Ctrl+Enter open on GitHub  Ctrl+G redraft with AI  Esc cancel              ││
+└╰────────────────────────────────────────────────────────────────────────────╯┘
+ Tab next field · Ctrl+G draft with AI · Ctrl+Enter open · Esc canc Ctrl+Q quit
+-- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
+deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggeed
+de.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg...ed
+de.ggggggggggggggggggggggggggggggggggggg......................................ed
+de............................................................................ed
+de.ggggggggggg................................................................ed
+de.fffffffffffffffffffffffffffffffffffff......................................ed
+de.ggggg......................................................................ed
+de.fffffffffffffffffffff......................................................ed
+de.hhhhhhh....................................................................ed
+de.fffffffffffffffffffffffffffffffffff........................................ed
+de.ggggggggggggggggggggggggggggggggggggggggggggggggggggg......................ed
+de.ggggggggggggggggggggggggggggggggggggggggggggggggggg........................ed
+de............................................................................ed
+de.ggggggggggggggggggggggggg..................................................ed
+de.gggggggggggggggggggggggggg.................................................ed
+de.gggggggggg.................................................................ed
+de............................................................................ed
+de.ggggggggggggggggggggggggggggggggg..........................................ed
+de............................................................................ed
+de.mmmmmmmmmmmmmmm............................................................ed
+de.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............ed
+deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.ggggggggggg.
+-- bg
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+................................................................................

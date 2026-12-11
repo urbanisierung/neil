@@ -197,8 +197,24 @@ pub fn arm(app: &mut App) {
 /// own (answers, sends, starts, archive, overlays, links) on the orchestrator ([`exec`]);
 /// the rest on the lens host's runner (3.1, `Jobs::run_cmd`). Without a live handle (tests)
 /// or a runner for it, a command is kept in `host.unrun`.
-pub fn run(app: &mut App, out: Vec<Cmd>, _fx: &mut Fx) {
+pub fn run(app: &mut App, out: Vec<Cmd>, fx: &mut Fx) {
+    use neil_ui::keymap::Action;
     for c in out {
+        // Commands that open a dialog of the TUI (memory, integrations, ...).
+        if crate::views::dialogs::open_cmd(app, &c) {
+            continue;
+        }
+        // The layers the shell owns (capabilities, setup): the reducer asks, the layer opens.
+        let open = match &c {
+            Cmd::OpenCapabilities => Some(Action::OpenCapabilities),
+            Cmd::OpenSetup(s) => Some(Action::OpenSetup(*s)),
+            Cmd::OpenSetupPage(p) => Some(Action::OpenSetupPage(*p)),
+            _ => None,
+        };
+        if let Some(a) = open {
+            crate::views::layers::run_action(app, a, fx);
+            continue;
+        }
         if matches!(c, Cmd::Refresh | Cmd::ItemOverlay { .. }) {
             if let Some(j) = app.jobs.as_ref() {
                 j.read_board();

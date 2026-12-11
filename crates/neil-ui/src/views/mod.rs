@@ -459,9 +459,20 @@ pub fn fit_rows(s: &mut Screen, left_px: u32) {
     }
 }
 
+/// The parts of a screen a view supplies: rows, title, lines, inspector, empty state, error, footer.
+pub type Parts = (
+    Vec<list::Row>,
+    String,
+    Vec<DetailLine>,
+    Vec<(String, String)>,
+    EmptyState,
+    Option<String>,
+    Vec<Hint>,
+);
+
 /// The screen of view `v`.
 pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
-    let (rows, title, lines, inspector, empty, error, footer) = match v {
+    let parts: Parts = match v {
         ViewId::Prs => (
             prs::rows(ui),
             prs::title(ui),
@@ -508,6 +519,12 @@ pub fn screen(ui: &UiState, v: ViewId, km: &Keymap) -> Screen {
             settings::footer(ui, km),
         ),
     };
+    screen_from(ui, v, parts)
+}
+
+/// The screen of view `v` from the parts its own module made (a lens that links one view only).
+pub fn screen_from(ui: &UiState, v: ViewId, parts: Parts) -> Screen {
+    let (rows, title, lines, inspector, empty, error, footer) = parts;
     let l = list_of(ui, v);
     let shown = list::view(&rows, l);
     let empty = if !shown.is_empty() {

@@ -71,6 +71,21 @@ fn new_entry(section: Section, id: &str) -> Op {
             vec![("kind", s("github")), ("repos", arr(&["acme/api"]))],
         ),
         Section::Profiles => add(section, id, vec![("label", s("Side"))]),
+        Section::Source => add(section, id, vec![("kind", s("github_pr"))]),
+        Section::State => add(section, id, vec![("light", s("blue"))]),
+        Section::Attention => add(section, id, vec![("when", s("session.light == \"red\""))]),
+        Section::Queue => add(section, id, vec![("filter", s("session.light == \"red\""))]),
+        Section::Bind => add(section, id, vec![("action", s("next_needs_me"))]),
+        Section::Wizard => add(
+            section,
+            id,
+            vec![("key", s("ctrl+alt+w")), ("run", s("spawn"))],
+        ),
+        Section::WebView => add(
+            section,
+            id,
+            vec![("title", s("Demo")), ("queue", s("demo-q"))],
+        ),
     }
 }
 
@@ -78,13 +93,23 @@ fn new_entry(section: Section, id: &str) -> Op {
 /// entry" and "remove one unreferenced entry" in every keyed section all give a valid file.
 #[test]
 fn class_guard_every_section_every_op_validates() {
-    let cases: [(Section, &str, &str); 4] = [
+    let cases = [
         (Section::Environments, "staging", "prod"),
         (Section::Repos, "acme/side", "acme/other"),
         (Section::Subscription, "watch", "watch2"),
         (Section::Profiles, "side", "side2"),
+        (Section::Source, "demo-src", "demo-src2"),
+        (Section::State, "demo_state", "demo_state2"),
+        (Section::Attention, "demo_att", "demo_att2"),
+        (Section::Queue, "demo-q2", "demo-q3"),
+        (Section::Bind, "ctrl+alt+d", "ctrl+alt+e"),
+        (Section::Wizard, "demo-wiz", "demo-wiz2"),
+        (Section::WebView, "demo-tab", "demo-tab2"),
     ];
-    for (name, base) in [("default", ""), ("example", EX)] {
+    // web views name a queue: both bases carry `demo-q`
+    let q = "\n[[queue]]\nname = \"demo-q\"\nfilter = 'session.light == \"red\"'\n";
+    let ex = format!("{EX}{q}");
+    for (name, base) in [("default", q), ("example", ex.as_str())] {
         for (sec, id, to) in cases {
             let ctx = format!("{name}/{sec:?}");
             let a =
@@ -279,6 +304,49 @@ fn typed_ops_refuse_secret_like_keys() {
         let e = run(REFS, vec![op.clone()]).unwrap_err();
         assert!(matches!(e, WriteError::Secret(_)), "{op:?}: {e:?}");
     }
+}
+
+/// A `[[x]]` block of any array section is appended after the last one (or at the end),
+/// nested keys (`web.view`) included; comments stay; a duplicate id is refused.
+#[test]
+fn add_appends_array_blocks_keeping_comments() {
+    let base = "# mine\n[global]\nmax_concurrent_sessions = 3 # keep\n\n[[queue]]\nname = \"q\"\nfilter = 'session.light == \"red\"'\n";
+    let t = run(
+        base,
+        vec![
+            add(
+                Section::WebView,
+                "tab",
+                vec![("title", s("Tab")), ("queue", s("q"))],
+            ),
+            add(
+                Section::Queue,
+                "q2",
+                vec![("filter", s("session.light == \"red\""))],
+            ),
+        ],
+    )
+    .unwrap();
+    assert!(
+        t.starts_with("# mine\n[global]\nmax_concurrent_sessions = 3 # keep\n"),
+        "{t}"
+    );
+    assert!(t.contains("[[web.view]]\nid = \"tab\"\n"), "{t}");
+    assert!(t.contains("[[queue]]\nname = \"q2\""), "{t}");
+    let c = load_str(&t).unwrap();
+    assert_eq!((c.web.view.len(), c.queue.len()), (1, 2));
+    let e = run(&t, vec![add(Section::WebView, "tab", vec![])]).unwrap_err();
+    assert!(matches!(e, WriteError::Conflict(..)), "{e:?}");
+    let e = run(
+        &t,
+        vec![add(Section::Source, "s", vec![("my_secret", s("x"))])],
+    )
+    .unwrap_err();
+    assert!(matches!(e, WriteError::Secret(_)), "{e:?}");
+    // removing the last web view leaves no empty table behind
+    let d = run(&t, vec![rm(Section::WebView, "tab", None)]).unwrap();
+    assert!(!d.contains("web"), "{d}");
+    assert_eq!(Section::parse("web.view"), Some(Section::WebView));
 }
 
 #[test]

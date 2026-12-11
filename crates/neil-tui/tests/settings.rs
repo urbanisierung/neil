@@ -1,0 +1,452 @@
+//! Plan 4.5: the Settings lens on demo data, through a fake hub loader that carries out the
+//! save and undo requests in memory (no file). Snapshots: `tests/snapshots/settings/`.
+
+use neil_core::ConfigError;
+use neil_core::config::docs::{FIELDS, OPAQUE};
+use neil_core::config::{Config, Layer, Origins, load_str};
+use neil_core::onboard::write::content_hash;
+use neil_tui::app::{App, Fleet};
+use neil_tui::rt::input::Proto;
+use neil_tui::rt::test::TestLoop;
+use neil_tui::ui::form::Control;
+use neil_tui::views::lens::settings::{self, DEFS, def_of};
+use neil_ui::views::settings::draft::{self, Validator};
+use neil_ui::views::settings::{Data, io};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+
+const DEMO: &str = r#"[global]
+max_concurrent_sessions = 4
+
+[notify]
+sound = true
+
+[profiles.work]
+label = "Work (demo)"
+work_dirs = ["~/src/demo"]
+
+[[environments]]
+id = "default"
+cloud_env_id = "env_demo"
+
+[[repos]]
+slug = "acme/demo"
+"#;
+
+fn validator() -> Validator {
+    Validator(Arc::new(|c: &Config| {
+        if c.global.max_concurrent_sessions > 64 {
+            Err(vec![ConfigError::invalid(
+                "global.max_concurrent_sessions",
+                "more than this demo allows (64)",
+            )])
+        } else {
+            Ok(())
+        }
+    }))
+}
+
+#[derive(Default)]
+struct Disk {
+    text: String,
+    undo: Vec<String>,
+    saves: usize,
+}
+
+/// A hub loader over an in-memory user file; `env` adds a stronger layer.
+fn loader(disk: Arc<Mutex<Disk>>, env: Option<&str>) -> Rc<settings::LoadFn> {
+    let env: Option<toml::Table> = env.map(|t| t.parse().unwrap());
+    Rc::new(move |seq| {
+        let mut d = disk.lock().unwrap();
+        let done = seq.and_then(io::take_seq).map(|r| {
+            let outcome = match r {
+                io::Request::Save { edits, repair, .. } => {
+                    match draft::save_text(Some(&d.text), &edits, &validator(), repair) {
+                        Ok(t) => {
+                            let old = std::mem::replace(&mut d.text, t);
+                            d.undo.push(old);
+                            d.saves += 1;
+                            io::Outcome::Saved { restart: vec![] }
+                        }
+                        Err(m) => io::Outcome::Failed(m),
+                    }
+                }
+                io::Request::Undo { .. } => match d.undo.pop() {
+                    Some(t) => {
+                        d.text = t;
+                        io::Outcome::Undone
+                    }
+                    None => io::Outcome::Failed("nothing to undo".into()),
+                },
+                _ => io::Outcome::Opened,
+            };
+            Box::new(io::Done {
+                seq: seq.unwrap(),
+                outcome,
+            })
+        });
+        let mut origins = Origins::default();
+        let user: toml::Table = d.text.parse().unwrap();
+        origins.push(Layer::User, PathBuf::from("/demo/neil.toml"), user);
+        if let Some(e) = &env {
+            origins.push(Layer::Env, PathBuf::from("/demo/env.toml"), e.clone());
+        }
+        Some(Data {
+            loaded: true,
+            path: Some("/demo/neil.toml".into()),
+            text: Some(d.text.clone()),
+            hash: content_hash(Some(d.text.as_bytes())),
+            layered: load_str(&d.text).ok().map(Box::new),
+            origins: Box::new(origins),
+            validator: validator(),
+            done,
+            can_undo: !d.undo.is_empty(),
+            ..Default::default()
+        })
+    })
+}
+
+fn open(cols: u16, rows: u16, env: Option<&str>) -> (TestLoop<App>, Arc<Mutex<Disk>>) {
+    let disk = Arc::new(Mutex::new(Disk {
+        text: DEMO.into(),
+        ..Default::default()
+    }));
+    let mut app = App::with_fleet(Fleet::demo(5));
+    app.settings.loader = Some(loader(disk.clone(), env));
+    let mut t = TestLoop::new(app, cols, rows);
+    t.proto = Proto::Legacy;
+    t.press("ctrl+6");
+    assert!(t.core.app.settings.open);
+    (t, disk)
+}
+
+/// `/`, the query, `Enter`: the selection is on the first match.
+fn find(t: &mut TestLoop<App>, q: &str) {
+    t.press("/").type_text(q).press("enter");
+}
+
+fn text(d: &Arc<Mutex<Disk>>) -> String {
+    d.lock().unwrap().text.clone()
+}
+
+#[test]
+fn every_schema_key_has_a_control_or_an_opaque_view() {
+    let m = settings::build(&Data::default(), None);
+    let rows: Vec<_> = m.rows().collect();
+    for f in FIELDS {
+        assert!(def_of(f.path).is_some(), "{} has no section", f.path);
+        let r = rows
+            .iter()
+            .find(|r| r.covers == f.path || f.path.starts_with(&format!("{}.", r.covers)))
+            .unwrap_or_else(|| panic!("{} has no row", f.path));
+        assert_eq!(
+            r.ctl == Control::Toml,
+            f.kind == neil_core::config::docs::FieldKind::Opaque || r.covers != f.path,
+            "{}",
+            f.path
+        );
+    }
+    for (k, _) in OPAQUE {
+        let r = rows
+            .iter()
+            .find(|r| r.covers == *k || k.starts_with(&format!("{}.", r.covers)))
+            .unwrap_or_else(|| panic!("opaque {k} has no view"));
+        assert_eq!(r.ctl, Control::Toml, "{k}");
+    }
+    // every section of the list is reachable and has rows
+    assert_eq!(m.secs.len(), DEFS.len());
+    assert!(m.secs.iter().all(|s| !s.items.is_empty()));
+}
+
+#[test]
+fn a_bool_toggles_and_saves_and_undo_restores() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "notify.sound");
+    t.press("space");
+    assert!(text(&disk).contains("sound = false"), "{}", text(&disk));
+    assert!(t.render().contains("Saved."));
+    t.press("u");
+    assert_eq!(text(&disk), DEMO);
+    assert!(t.render().contains("Undone"));
+    // ctrl+z works in a legacy terminal too
+    t.press("space").press("ctrl+z");
+    assert_eq!(text(&disk), DEMO);
+}
+
+#[test]
+fn an_int_out_of_range_shows_inline_and_writes_nothing() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "max_concurrent");
+    t.press("enter")
+        .press("ctrl+u")
+        .type_text("5000")
+        .press("enter");
+    let s = t.render();
+    assert!(s.contains("between 1 and 1000"), "{s}");
+    assert_eq!(disk.lock().unwrap().saves, 0);
+    // the validator's problem: also inline, also nothing written
+    t.press("ctrl+u").type_text("100").press("enter");
+    assert!(t.render().contains("more than this demo allows"));
+    assert_eq!(disk.lock().unwrap().saves, 0);
+    t.snapshot("settings", "invalid_int_120x40");
+    t.press("ctrl+u").type_text("8").press("enter");
+    assert!(text(&disk).contains("max_concurrent_sessions = 8"));
+    // + and - step within the range
+    t.type_text("+");
+    assert!(text(&disk).contains("max_concurrent_sessions = 9"));
+}
+
+#[test]
+fn an_enum_cycles_and_picks() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "notify.urgency");
+    t.press("space");
+    assert!(
+        text(&disk).contains("urgency = \"critical\""),
+        "{}",
+        text(&disk)
+    );
+    t.press("enter");
+    assert!(t.render().contains("(default)"));
+    t.press("g").press("j").press("enter");
+    assert!(text(&disk).contains("urgency = \"low\""), "{}", text(&disk));
+    // x resets to the default
+    t.press("x");
+    assert!(!text(&disk).contains("urgency"), "{}", text(&disk));
+}
+
+#[test]
+fn a_list_is_edited_item_by_item() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "work_dirs");
+    t.press("enter");
+    assert!(t.render().contains("~/src/demo"));
+    t.press("a").type_text("~/src/other").press("enter");
+    t.snapshot("settings", "list_editor_120x40");
+    t.press("enter");
+    assert!(
+        text(&disk).contains(r#"work_dirs = ["~/src/demo", "~/src/other"]"#),
+        "{}",
+        text(&disk)
+    );
+}
+
+#[test]
+fn search_narrows_across_sections() {
+    let (mut t, _) = open(120, 40, None);
+    let all = t.core.app.settings.model.rows().count();
+    t.press("/").type_text("quiet");
+    let hits = t.core.app.settings.search.as_ref().unwrap().hits.len();
+    assert!(hits > 0 && hits < all, "{hits} of {all}");
+    let s = t.render();
+    assert!(s.contains("notify.quiet.start"), "{s}");
+    assert!(!s.contains("max_concurrent"), "{s}");
+    t.snapshot("settings", "search_120x40");
+    t.press("esc");
+    assert!(t.core.app.settings.search.is_none());
+}
+
+#[test]
+fn a_key_set_by_a_stronger_layer_shows_who_and_stays() {
+    let (mut t, disk) = open(120, 40, Some("[notify]\nsound = false\n"));
+    find(&mut t, "notify.sound");
+    let s = t.render();
+    assert!(s.contains("locked: set by env (/demo/env.toml)"), "{s}");
+    t.press("space");
+    assert!(t.render().contains("Set by env"));
+    assert_eq!(disk.lock().unwrap().saves, 0);
+}
+
+#[test]
+fn entries_add_rename_and_delete() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "environments.cloud_env_id");
+    t.press("a").type_text("staging").press("enter");
+    assert!(text(&disk).contains("id = \"staging\""), "{}", text(&disk));
+    t.press("shift+r")
+        .press("ctrl+u")
+        .type_text("stage")
+        .press("enter");
+    assert!(text(&disk).contains("id = \"stage\""), "{}", text(&disk));
+    t.press("d").press("y");
+    assert!(!text(&disk).contains("stage"), "{}", text(&disk));
+}
+
+#[test]
+fn opaque_values_show_structured_and_edit_as_toml() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "local_env");
+    t.press("e")
+        .press("ctrl+u")
+        .type_text(r#"["DEMO_VAR"]"#)
+        .press("enter");
+    assert!(text(&disk).contains("DEMO_VAR"), "{}", t.render());
+    t.press("enter");
+    assert!(
+        t.render().contains("local_env = [\"DEMO_VAR\"]"),
+        "{}",
+        t.render()
+    );
+    t.press("esc");
+    assert!(t.core.app.settings.pop.is_none());
+}
+
+#[test]
+fn mouse_selects_and_toggles_and_esc_closes() {
+    let (mut t, disk) = open(120, 40, None);
+    // section list: header row 0, border row 1; "Notifications" is the 7th section
+    t.click(3, 8);
+    assert_eq!(t.core.app.settings.sec, 6);
+    t.press("l");
+    let i = t.core.app.settings.sel;
+    assert_eq!(i, 0);
+    // fields pane: first item at y=2; two rows per item; `sound` is the 6th field
+    t.click(40, 2 + 5 * 2).click(40, 2 + 5 * 2);
+    assert!(text(&disk).contains("sound = false"), "{}", text(&disk));
+    t.press("esc").press("esc");
+    assert!(!t.core.app.settings.open);
+}
+
+#[test]
+fn snapshots_at_three_sizes() {
+    for (c, r) in [(80, 24), (120, 40), (200, 60)] {
+        let (mut t, _) = open(c, r, None);
+        t.snapshot("settings", &format!("sections_{c}x{r}"));
+        for _ in 0..6 {
+            t.press("j");
+        }
+        t.press("l");
+        t.snapshot("settings", &format!("notify_{c}x{r}"));
+    }
+}
+
+fn send(t: &mut TestLoop<App>, m: settings::Msg) {
+    t.msg(neil_tui::Msg::Lens(neil_tui::views::lens::Msg::Settings(m)));
+}
+
+#[test]
+fn a_new_array_entry_is_a_form_of_its_required_fields() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "queue.filter");
+    t.press("a");
+    let s = t.render();
+    assert!(
+        s.contains("New Queues") && s.contains("name") && s.contains("filter"),
+        "{s}"
+    );
+    assert!(!s.contains("order"), "only required fields: {s}");
+    // a required field left empty: the form stays, the problem shows, nothing is written
+    t.type_text("demo-q").press("enter");
+    assert!(t.render().contains("filter is required"), "{}", t.render());
+    assert!(t.core.app.settings.pop.is_some());
+    assert_eq!(disk.lock().unwrap().saves, 0);
+    t.press("down").paste(r#"session.light == "red""#);
+    t.snapshot("settings", "new_entry_120x40");
+    t.press("enter");
+    let d = text(&disk);
+    assert!(
+        d.contains("[[queue]]\nname = \"demo-q\"\nfilter = 'session.light == \"red\"'")
+            || d.contains(
+                "[[queue]]\nname = \"demo-q\"\nfilter = \"session.light == \\\"red\\\"\""
+            ),
+        "{d}"
+    );
+    assert!(t.core.app.settings.pop.is_none());
+    // the new entry renames and deletes through the writer
+    t.press("d").press("y");
+    assert!(!text(&disk).contains("queue"), "{}", text(&disk));
+}
+
+#[test]
+fn new_entry_snapshots() {
+    for (c, r) in [(80, 24), (200, 60)] {
+        let (mut t, _) = open(c, r, None);
+        find(&mut t, "web.view.title");
+        t.press("a").type_text("demo-tab");
+        t.snapshot("settings", &format!("new_entry_{c}x{r}"));
+    }
+}
+
+#[test]
+fn paste_goes_into_the_inline_editor() {
+    let (mut t, disk) = open(120, 40, None);
+    find(&mut t, "max_concurrent");
+    t.press("enter")
+        .press("ctrl+u")
+        .paste("12\n")
+        .press("enter");
+    assert!(
+        text(&disk).contains("max_concurrent_sessions = 12"),
+        "{}",
+        text(&disk)
+    );
+}
+
+#[test]
+fn shift_e_opens_the_file_in_the_editor_and_reloads() {
+    let (mut t, disk) = open(120, 40, None);
+    let seen = Rc::new(std::cell::RefCell::new(None));
+    let (d2, s2) = (disk.clone(), seen.clone());
+    t.core.app.settings.editor = neil_tui::views::dialogs::memory::Editor(Rc::new(move |p| {
+        *s2.borrow_mut() = Some(p.to_path_buf());
+        d2.lock().unwrap().text = DEMO.replace("sound = true", "sound = false");
+        Ok(())
+    }));
+    t.press("shift+e");
+    assert_eq!(*seen.borrow(), Some(PathBuf::from("/demo/neil.toml")));
+    find(&mut t, "notify.sound");
+    let r = t
+        .core
+        .app
+        .settings
+        .model
+        .rows()
+        .find(|r| r.covers == "notify.sound")
+        .unwrap()
+        .value
+        .clone();
+    assert_eq!(r, Some(toml::Value::Boolean(false)));
+}
+
+#[test]
+fn a_change_on_disk_reloads_unless_an_edit_is_open() {
+    let (mut t, disk) = open(120, 40, None);
+    let sound = |t: &TestLoop<App>| {
+        t.core
+            .app
+            .settings
+            .model
+            .rows()
+            .find(|r| r.covers == "notify.sound")
+            .unwrap()
+            .value
+            .clone()
+    };
+    // the same bytes: nothing to do
+    send(
+        &mut t,
+        settings::Msg::Disk(Some(content_hash(Some(DEMO.as_bytes())))),
+    );
+    assert!(!t.render().contains("changed on disk"));
+    disk.lock().unwrap().text = DEMO.replace("sound = true", "sound = false");
+    let h = content_hash(Some(text(&disk).as_bytes()));
+    send(&mut t, settings::Msg::Disk(Some(h.clone())));
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+    // an edit in progress is kept; a note says how to reload
+    find(&mut t, "max_concurrent");
+    t.press("enter").press("ctrl+u").type_text("7");
+    disk.lock().unwrap().text = DEMO.to_string();
+    send(
+        &mut t,
+        settings::Msg::Disk(Some(content_hash(Some(DEMO.as_bytes())))),
+    );
+    let s = t.render();
+    assert!(s.contains("changed on disk: r to reload"), "{s}");
+    assert_eq!(t.core.app.settings.edit.as_ref().unwrap().text, "7");
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+    // the hub says the settings changed: same rule
+    t.press("esc");
+    send(&mut t, settings::Msg::Disk(None));
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(true)));
+}

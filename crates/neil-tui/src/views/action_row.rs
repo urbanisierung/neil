@@ -145,6 +145,16 @@ fn clickable(app: &App, c: &Chip) -> bool {
 }
 
 pub fn view(app: &App) -> Node<Msg> {
+    // An open dialog is modal: the row shows its keys.
+    if let Some(h) = super::dialogs::hints(app) {
+        let bar = Bar {
+            chips: vec![],
+            n_acts: 0,
+            quiet: Some(h),
+            layer: false,
+        };
+        return row("h-1", [Node::leaf("grow h-1", bar)]);
+    }
     if !app.layers.is_empty() {
         return row("h-1", [Node::leaf("grow h-1", Bar::layer())]);
     }
