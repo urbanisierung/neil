@@ -48,13 +48,14 @@ pub fn tty() -> bool {
 #[cfg(feature = "tui")]
 pub async fn run(
     h: neil_ui::handle::AppHandle,
+    store: Option<std::sync::Arc<dyn neil_tui::views::home::store::Store>>,
     log: &std::path::Path,
     quit: tokio_util::sync::CancellationToken,
 ) -> anyhow::Result<()> {
     let _redirect = StderrTo::file(log);
     let h = std::sync::Arc::new(h);
     let stats = tokio::task::spawn_blocking(move || {
-        neil_tui::app::launch(h, move |w| {
+        neil_tui::app::launch(h, store, move |w| {
             tokio::spawn(async move {
                 quit.cancelled().await;
                 w.quit();

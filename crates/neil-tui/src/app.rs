@@ -305,6 +305,8 @@ pub struct App {
     pub stage_local: views::stage::Local,
     /// The Left column's own view state (cursor, folds, row cache; 1.3).
     pub left_local: Rc<views::left::Local>,
+    /// Home pages: projects, activities, accounts, prompts (6.8-6.10).
+    pub home: views::home::State,
     sized: bool,
 }
 
@@ -375,6 +377,7 @@ impl App {
             seed: None,
             stage_local: views::stage::Local::default(),
             left_local: Rc::default(),
+            home: Default::default(),
             host: Default::default(),
             settings: Default::default(),
             dialogs: Default::default(),
@@ -498,6 +501,7 @@ impl Program for App {
         // the shell's own.
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if self.settings.open
+            || (self.home.page.is_some() && self.layers.is_empty())
             || self.dialogs.open.is_some()
             || k.code == KeyCode::F(12)
             || (self.row.perf && k.code == KeyCode::Esc)
@@ -534,6 +538,9 @@ impl Program for App {
         {
             return None;
         }
+        if let Some(m) = views::home::open_key(self, k) {
+            return Some(m);
+        }
         // A dialog's open key, unless a text field has the keyboard.
         if matches!(
             views::stage::drive::scope(self, self.now_ms()).focus(),
@@ -552,6 +559,12 @@ impl Program for App {
             return Some(Msg::Rt(RtMsg::Quit));
         }
         if let Some(m) = views::lens::settings::key(self, k) {
+            return m;
+        }
+        if self.layers.is_empty()
+            && !self.dialogs.open.is_some()
+            && let Some(m) = views::home::key(self, k)
+        {
             return m;
         }
         if k.code == KeyCode::F(12) {
@@ -598,6 +611,12 @@ impl Program for App {
     }
 
     fn paste(&self, text: String) -> Option<Msg> {
+        if self.layers.is_empty()
+            && self.dialogs.open.is_none()
+            && let Some(m) = views::home::paste(self, text.clone())
+        {
+            return Some(m);
+        }
         if self.dialogs.open.is_some() {
             return views::dialogs::paste(self, text);
         }
@@ -616,6 +635,12 @@ impl Program for App {
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
         if self.settings.open {
             return views::lens::settings::mouse(self, ev);
+        }
+        if self.layers.is_empty()
+            && self.home.page.is_some()
+            && let Some(m) = views::home::mouse(self, ev)
+        {
+            return Some(m);
         }
         if self.layers.is_empty()
             && let Some(m) = views::stage::watched::mouse(self, ev)
@@ -652,6 +677,7 @@ impl Program for App {
 /// gets a waker for the loop (to stop it from elsewhere, e.g. on SIGTERM).
 pub fn launch(
     h: Arc<AppHandle>,
+    store: Option<views::home::store::Shared>,
     started: impl FnOnce(Waker<Msg>),
 ) -> std::io::Result<crate::rt::Stats> {
     use crate::rt::{input::Input, loop_, suspend, wake};
@@ -668,6 +694,7 @@ pub fn launch(
         started(waker.clone());
         let theme = Theme::default().quantize(ColorDepth::from_env());
         let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
+        app.home.store = store;
         views::layers::setup::attach(&mut app, &h, &waker);
         app.lu.wizard.cfg = h.cfg.clone();
         app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(

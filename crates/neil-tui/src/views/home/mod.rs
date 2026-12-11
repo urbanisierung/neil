@@ -1,15 +1,212 @@
 //! Home: projects and activities. Phase 6 views (6.8-6.10).
+//!
+//! One page at a time takes the Stage (`State::page`), like a hub lens: `Alt+H` opens the
+//! project list, `Esc` closes it (a page may use `Esc` for its own back first). Data comes
+//! from a [`store::Store`] through a blocking job; a page never reads storage on the loop.
+//!
+//! Skeleton layout (the lanes fill their modules, they do not rename these entry points):
+//! - `projects` (V1): the project list with Unsorted, filing by key/drag; Left-column rows
+//!   are `views/left.rs` (also V1).
+//! - `project` (V1): one project's activities, grouped by kind, children under parents.
+//! - `plan` (V2): new project from a prompt (checklist, confirm, Create), "create empty",
+//!   add activity.
+//! - `accounts`, `prompts` (V2): the two list views; add-account opens a `TermPane`.
 
 pub mod accounts;
 pub mod plan;
 pub mod project;
 pub mod projects;
 pub mod prompts;
+pub mod store;
 
-/// Messages of this area (its lane adds them).
+use crate::rt::{Fx, MouseIn};
+use crate::ui::{Node, col, heading, text};
+use crate::{App, Msg as Root};
+use neil_core::project::{ActivityId, ProjectId};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use std::sync::Arc;
+use store::{Shared, Snapshot};
+
+/// The focus and hit id of every Home page (`home` or `home.<part>`).
+pub const ID: &str = "home";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    /// All projects and Unsorted.
+    Projects,
+    /// One project.
+    Project(ProjectId),
+    /// New project from a prompt (6.9).
+    Plan,
+    Accounts,
+    Prompts,
+}
+
+/// Messages of this area (its lanes add them).
 #[derive(Clone, Debug)]
-pub enum Msg {}
+pub enum Msg {
+    /// Show `Page` (reads the snapshot again).
+    Open(Page),
+    /// Leave Home; the Stage is shown again.
+    Close,
+    /// Read the snapshot again.
+    Reload,
+    /// A snapshot read by [`Reload`](Msg::Reload).
+    Loaded(Result<Arc<Snapshot>, String>),
+    /// A write ended: the toast line (error or ok), then the snapshot is read again.
+    Done(Result<String, String>),
+    /// File this activity (`None`: Unsorted). Runs off the loop; ends in `Done`.
+    File(ActivityId, Option<ProjectId>),
+    Projects(projects::Msg),
+    Project(project::Msg),
+    Plan(plan::Msg),
+    Accounts(accounts::Msg),
+    Prompts(prompts::Msg),
+}
 
-pub fn update(_app: &mut crate::App, m: Msg, _fx: &mut crate::rt::Fx) {
-    match m {}
+#[derive(Debug, Default)]
+pub struct State {
+    /// Set by `app::launch` (and tests); `None`: no projects here (the pages say so).
+    pub store: Option<Shared>,
+    pub page: Option<Page>,
+    pub snap: Arc<Snapshot>,
+    pub loaded: bool,
+    /// A line for the page's status row (the last error or result).
+    pub status: String,
+    pub projects: projects::State,
+    pub project: project::State,
+    pub plan: plan::State,
+    pub accounts: accounts::State,
+    pub prompts: prompts::State,
+}
+
+impl std::fmt::Debug for dyn store::Store {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Store")
+    }
+}
+
+pub fn open(app: &App) -> Option<Page> {
+    app.home.page
+}
+
+/// Runs `f` on a blocking thread with the store; the answer is a `Home` message.
+/// With no store or no jobs (tests that do not wire them) the answer is an error line.
+pub fn job(app: &App, f: impl FnOnce(&dyn store::Store) -> Msg + Send + 'static) {
+    let (Some(j), Some(s)) = (app.jobs.as_ref(), app.home.store.clone()) else {
+        return;
+    };
+    j.run(move |send| send(Root::Home(f(s.as_ref()))));
+}
+
+pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
+    match m {
+        Msg::Open(p) => {
+            app.home.page = Some(p);
+            fx.focus = Some(ID.into());
+            update(app, Msg::Reload, fx);
+            match p {
+                Page::Plan => plan::update(app, plan::Msg::Opened, fx),
+                Page::Accounts => accounts::update(app, accounts::Msg::Opened, fx),
+                Page::Prompts => prompts::update(app, prompts::Msg::Opened, fx),
+                _ => {}
+            }
+        }
+        Msg::Close => {
+            app.home.page = None;
+            fx.focus = Some(crate::views::stage::ID.into());
+        }
+        Msg::Reload => {
+            if app.home.store.is_none() {
+                app.home.status = "Projects are not available in this session".into();
+            }
+            job(app, |s| Msg::Loaded(s.snapshot().map(Arc::new)));
+        }
+        Msg::Loaded(r) => match r {
+            Ok(s) => {
+                app.home.snap = s;
+                app.home.loaded = true;
+                projects::update(app, projects::Msg::Snapshot, fx);
+                project::update(app, project::Msg::Snapshot, fx);
+            }
+            Err(e) => app.home.status = e,
+        },
+        Msg::Done(r) => {
+            app.home.status = match r {
+                Ok(t) | Err(t) => t,
+            };
+            update(app, Msg::Reload, fx);
+        }
+        Msg::File(a, to) => job(app, move |s| {
+            Msg::Done(s.file(a, to).map(|()| "Filed".into()))
+        }),
+        Msg::Projects(m) => projects::update(app, m, fx),
+        Msg::Project(m) => project::update(app, m, fx),
+        Msg::Plan(m) => plan::update(app, m, fx),
+        Msg::Accounts(m) => accounts::update(app, m, fx),
+        Msg::Prompts(m) => prompts::update(app, m, fx),
+    }
+}
+
+/// The key that opens Home from the shell (no registry default yet; 1.7 moves it there).
+pub fn open_key(app: &App, k: &KeyEvent) -> Option<Root> {
+    (app.layers.is_empty()
+        && k.code == KeyCode::Char('h')
+        && k.modifiers == KeyModifiers::ALT)
+        .then_some(Root::Home(Msg::Open(Page::Projects)))
+}
+
+/// Keys while a page is open. `None`: not Home's (no page open). `Some(None)`: taken, no
+/// message. A page takes every key; `Ctrl+Q` is the shell's (the caller handles it first).
+pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
+    let page = app.home.page?;
+    Some(match page {
+        Page::Projects => projects::key(app, k),
+        Page::Project(_) => project::key(app, k),
+        Page::Plan => plan::key(app, k),
+        Page::Accounts => accounts::key(app, k),
+        Page::Prompts => prompts::key(app, k),
+    })
+}
+
+pub fn mouse(app: &App, ev: &MouseIn) -> Option<Root> {
+    match app.home.page? {
+        Page::Projects => projects::mouse(app, ev),
+        Page::Project(_) => project::mouse(app, ev),
+        Page::Plan => plan::mouse(app, ev),
+        Page::Accounts => accounts::mouse(app, ev),
+        Page::Prompts => prompts::mouse(app, ev),
+    }
+}
+
+/// Text pasted while a page is open (a field of the plan page takes it).
+pub fn paste(app: &App, t: String) -> Option<Root> {
+    match app.home.page? {
+        Page::Plan => plan::paste(app, t),
+        Page::Prompts => prompts::paste(app, t),
+        _ => None,
+    }
+}
+
+/// The open page, drawn on the Stage; `None` while Home is closed.
+pub fn view(app: &App) -> Option<Node<Root>> {
+    Some(match app.home.page? {
+        Page::Projects => projects::view(app),
+        Page::Project(_) => project::view(app),
+        Page::Plan => plan::view(app),
+        Page::Accounts => accounts::view(app),
+        Page::Prompts => prompts::view(app),
+    })
+}
+
+/// Placeholder body of a page the lane has not drawn yet.
+pub fn stub(title: &str) -> Node<Root> {
+    col(
+        "p-1",
+        [
+            Node::from(heading(title)),
+            Node::from(text("Not drawn yet.")),
+        ],
+    )
+    .id(ID)
 }

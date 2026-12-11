@@ -28,6 +28,8 @@ mod feedback_ai;
 mod feedback_cmd;
 #[cfg(feature = "app-handle")]
 mod hub;
+#[cfg(feature = "tui")]
+mod home_store;
 mod init;
 mod keyprobe;
 mod ledger_cmd;
@@ -1139,7 +1141,7 @@ async fn run_safe_tui(
             }
         })
     };
-    let r = tui_launch::run(h, log, tui_quit).await;
+    let r = tui_launch::run(h, None, log, tui_quit).await;
     let fixed = if watcher.is_finished() {
         watcher.await.unwrap_or(false)
     } else {
@@ -1496,7 +1498,9 @@ async fn run_ready(
         h.integrations = Some(integration_hooks(profile, paths, r.w.orchestrator.clone()));
         h.setup = Some(setup_hooks(&r.w, r.status_rx.clone(), paths));
         let log = detach::log_file(&wire::data_dir(&r.w.cfg));
-        let end = tui_launch::run(h, &log, quit).await;
+        let store: Arc<dyn neil_tui::views::home::store::Store> =
+            Arc::new(home_store::DesktopStore::new(r.w.clone()));
+        let end = tui_launch::run(h, Some(store), &log, quit).await;
         r.shutdown().await;
         return end.map(|()| ExitCode::SUCCESS);
     }

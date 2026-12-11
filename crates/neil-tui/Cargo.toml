@@ -20,12 +20,13 @@ neil-runner.workspace = true
 # The settings lens reads config values (already in the binary through neil-ui).
 toml.workspace = true
 neil-orchestrator.workspace = true
+# Home views (6.8-6.10) read projects and activities through `views::home::store`.
+neil-storage.workspace = true
 # Jobs run on the app's runtime (AppHandle::rt); never on the loop thread.
 tokio = { workspace = true, features = ["rt", "time", "sync"] }
 
 [dev-dependencies]
 neil-backend.workspace = true
-neil-storage.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 neil-rules.workspace = true
 serde_json.workspace = true

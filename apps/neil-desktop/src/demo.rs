@@ -2974,7 +2974,9 @@ pub async fn run() -> Result<ExitCode> {
                 let _ = tokio::signal::ctrl_c().await;
                 q.cancel();
             });
-            if let Err(e) = crate::tui_launch::run(h, &dir.join("neil.log"), quit).await {
+            let store: std::sync::Arc<dyn neil_tui::views::home::store::Store> =
+                std::sync::Arc::new(w.db.clone());
+            if let Err(e) = crate::tui_launch::run(h, Some(store), &dir.join("neil.log"), quit).await {
                 eprintln!("neil demo: {e:#}");
             }
         }
