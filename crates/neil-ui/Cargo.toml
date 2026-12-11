@@ -18,45 +18,8 @@ neil-runner.workspace = true
 neil-narro.workspace = true
 # The secret typed into the integrations hub is wiped from memory when it is dropped.
 zeroize.workspace = true
-# `AppHandle` (handle.rs) carries a runtime handle and a broadcast sender; the GUI also spawns.
+# `AppHandle` (handle.rs) carries a runtime handle and a broadcast sender.
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
-# Default features off: devtools/hot-reload, logger, asset, document and the file-input dialog
-# are unused in neil (size: docs/design/size-2026-12.md). dioxus-native without "html": no
-# HTML parser (html5ever). The terminal is painted from cells (gui/term_paint.rs); Neil's own
-# terminal markup, where a document still gets it, is read by gui/term_html.rs (native P0.5).
-dioxus = { version = "=0.8.0-alpha.4", default-features = false, features = ["macro", "html", "signals", "hooks"], optional = true }
-dioxus-native = { version = "=0.8.0-alpha.4", default-features = false, features = ["accessibility", "net", "svg", "system-fonts", "vello-gpu", "apple-font-embolden"], optional = true }
-# The local terminal of the cloud hand-off (a PTY for the user's shell).
-neil-backend = { workspace = true, optional = true }
-# Native folder picker (XDG desktop portal on Linux, no GTK).
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"], optional = true }
-# The renderer's GPU API (already in the tree through dioxus-native, same version): a Vulkan
-# probe so the window can skip the unused GL backend (docs/design/gui-memory.md).
-wgpu = { version = "=30.0.2", default-features = false, optional = true }
-# Previews of attached and referenced images (already in the tree through the renderer: same
-# decoders, no new code in the binary beyond the calls).
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"], optional = true }
-# The renderer's DOM (already in the tree through dioxus-native, same version): headless view
-# tests drive a `DioxusDocument` through its `Document` trait.
-blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["custom-widget"], optional = true }
-# The renderer's shell (already in the tree through dioxus-native, same version, vendored):
-# its hooks set the window's HTML parser (gui/term_html.rs) and time paints for the probe.
-blitz-shell = { version = "=0.3.0-beta.6", default-features = false, optional = true }
-# The renderer's scene API (already in the tree through dioxus-native, same version): the
-# terminal paints its cell grid into the scene as a custom widget (`gui/term_paint.rs`).
-anyrender = { version = "=0.15.1", default-features = false, optional = true }
-# The window renderer (already in the tree through dioxus-native, same version, vendored): it
-# reports a frame the surface dropped, and the shell draws it again (gui/mod.rs `launch`).
-anyrender_vello_gpu = { version = "=0.12.1", default-features = false, optional = true }
-# Its paint types (in the tree through the renderer, same version), and the grid painter.
-peniko = { version = "=0.6.1", default-features = false, optional = true }
-neil-termgrid = { workspace = true, optional = true }
-# The renderer's event types (already in the tree through dioxus-native, same version): the
-# key events of the headless shell-key test (I23).
-blitz-traits = { version = "=0.3.0-beta.6", default-features = false, optional = true }
-
-[features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:wgpu", "dep:rfd", "dep:neil-backend", "dep:image", "dep:blitz-dom", "dep:blitz-traits", "dep:anyrender", "dep:peniko", "dep:anyrender_vello_gpu", "dep:neil-termgrid", "dep:blitz-shell"]
 
 [dev-dependencies]
 tempfile.workspace = true

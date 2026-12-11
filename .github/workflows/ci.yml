@@ -14,8 +14,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with: { components: "rustfmt, clippy" }
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # neil-termgrid (fontique "system") links fontconfig on Linux
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2
@@ -28,17 +26,6 @@ jobs:
       # shipped runtime-only config and the desktop `plugin-compile` config. Test them as built.
       - run: cargo nextest run -p neil-desktop
       - run: cargo nextest run -p neil-desktop --features plugin-compile
-  release-ui:
-    # Release-only UI bugs: the optimizer merges identical functions, which once made view
-    # switches 2-6 keep the old body. `ci-opt` = release opts without LTO (faster build).
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev libfontconfig1-dev
-      - run: cargo test --profile ci-opt -p neil-ui --features gui --lib every_view_switch_redraws_the_body
   features:
     runs-on: ubuntu-24.04
     steps:
@@ -47,12 +34,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with: { version: 0.15.2 }
-      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo check -p neil-desktop --features full
-      # The shipped release set (release-build.yml matrix).
-      - run: cargo check -p neil-desktop --no-default-features --features gui,web,keychain,plugins,os-notify
-      # The terminal UI release set (perf.yml `tui-probe` builds and gates it).
+      # The shipped release set (release-build.yml matrix; perf.yml `tui-probe` builds and gates it).
       - run: cargo check -p neil-desktop --no-default-features --features tui,web,keychain,plugins,os-notify
       # The lean build (no plugins, web, notifications): what the allocator study builds.
       - run: cargo check -p neil-desktop --no-default-features

@@ -19,7 +19,6 @@ mod demo_agents;
 mod demo_links;
 #[cfg(feature = "app-handle")]
 mod demo_scheduled;
-mod detach;
 #[cfg(feature = "app-handle")]
 mod detail_hook;
 mod doctor;
@@ -29,12 +28,12 @@ mod feedback_cmd;
 #[cfg(feature = "app-handle")]
 mod hub;
 mod init;
-mod keyprobe;
 mod ledger_cmd;
 mod limits_cmd;
 #[cfg(feature = "app-handle")]
 mod naming;
 mod open_cmd;
+mod paths;
 #[cfg(feature = "app-handle")]
 mod organize;
 mod plan;
@@ -209,13 +208,6 @@ fn probe_running(dir: &std::path::Path) -> Result<()> {
 }
 
 async fn run(mut cli: Cli) -> Result<ExitCode> {
-    // The probe needs no config, instance or data dir.
-    if let Some(Cmd::Keyprobe {
-        macos_option_as_alt,
-    }) = &cli.cmd
-    {
-        return keyprobe::run(*macos_option_as_alt);
-    }
     // `neil open <link>` runs as the instance the link names (or the flag's).
     let instance = match &cli.cmd {
         Some(Cmd::Open { link, .. }) => {
@@ -227,63 +219,28 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
     let paths = wire::config_paths(cli.config.as_deref());
     cli.profile = instance_pin(&paths, cli.profile.as_deref()).or(cli.profile);
     startup::span("config");
-    let ui = tui_launch::decide(
-        cli.gui || cli.detached_child,
-        cli.headless,
-        tui_launch::tty(),
-        gui_available(),
-    );
-    if cli.detached_child {
-        detach::become_session_leader();
-        prefer_gpu_backend();
-        startup::span("gpu-backend");
-    } else if cli.cmd.is_none() {
+    let ui = tui_launch::decide(cli.headless, tui_launch::tty());
+    if cli.cmd.is_none() {
         use std::io::IsTerminal;
-        let detach = detach::should_detach(
-            ui == tui_launch::Ui::Gui,
-            gui_available(),
-            false,
-            cli.foreground,
-            std::env::var("NEIL_FOREGROUND").ok().as_deref(),
-        );
-        if !detach && ui == tui_launch::Ui::Gui {
-            prefer_gpu_backend();
-            startup::span("gpu-backend");
-        }
         let dir = match wire::startup(&paths) {
             wire::Startup::Ready(cfg, _) => wire::data_dir(&cfg),
             wire::Startup::Safe(_) => scope_dir(wire::safe_data_dir(&paths).dir),
         };
         probe_running(&dir)?;
         startup::span("preflight");
-        let log = if detach {
-            detach::log_file(&dir).display().to_string()
+        let log = if ui == tui_launch::Ui::Tui {
+            paths::log_file(&dir).display().to_string()
         } else {
             "this terminal".to_string()
         };
         let tty = std::io::stderr().is_terminal();
-        let rows = detach::path_rows(detach::config_file(&paths).as_deref(), &log);
+        let rows = paths::path_rows(paths::config_file(&paths).as_deref(), &log);
         eprint!(
             "neil {} ({})\n{}",
             env!("CARGO_PKG_VERSION"),
             env!("NEIL_BUILD_ID"),
-            detach::render_rows(&rows, tty)
+            paths::render_rows(&rows, tty)
         );
-        if detach {
-            match detach::spawn_background(&dir) {
-                Ok(_) => {
-                    eprintln!("Started in the background (--foreground to stay attached).");
-                    return Ok(ExitCode::SUCCESS);
-                }
-                Err(e) => eprintln!(
-                    "neil: could not start in the background ({e}); staying in the foreground"
-                ),
-            }
-        }
-    }
-    #[cfg(feature = "gui")]
-    if cli.inbox {
-        neil_ui::gui::start_in_inbox();
     }
     match cli.cmd {
         Some(Cmd::Config(ConfigCmd::Check { path, file, json })) if json || file.is_some() => {
@@ -538,28 +495,6 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             )?);
             ledger_cmd::run(&w, &a)
         }
-        #[cfg(feature = "gui")]
-        Some(Cmd::Name { session, dry_run }) => {
-            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
-            naming::cmd_name(&w, &parse(&session)?, dry_run).await?;
-            Ok(ExitCode::SUCCESS)
-        }
-        #[cfg(feature = "gui")]
-        Some(Cmd::Organize {
-            dry_run,
-            json,
-            apply,
-        }) => {
-            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
-            organize::cmd_organize(&w, dry_run, json, apply).await?;
-            Ok(ExitCode::SUCCESS)
-        }
-        #[cfg(feature = "gui")]
-        Some(Cmd::Rename { session, title }) => {
-            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
-            naming::cmd_rename(&w, &parse(&session)?, &title)?;
-            Ok(ExitCode::SUCCESS)
-        }
         Some(Cmd::Project(c)) => {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             projects_cmd::run_project(&w, c)
@@ -600,20 +535,12 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             cli_cfg!(&paths);
             plugin::cli(&paths, c)
         }
-        Some(Cmd::Open { link, no_start }) => {
+        Some(Cmd::Open { link, .. }) => {
             let cfg = cli_cfg!(&paths);
-            open_cmd::run(
-                &link,
-                &wire::data_dir(&cfg),
-                cli.config.as_deref(),
-                cli.profile.as_deref(),
-                neil_core::config::instance(),
-                !no_start,
-            )
+            open_cmd::run(&link, &wire::data_dir(&cfg), neil_core::config::instance())
         }
         Some(Cmd::Backup { out }) => backup_cmd(&cli_cfg!(&paths), out),
         Some(Cmd::Restore { path }) => restore_cmd(&cli_cfg!(&paths), &path),
-        Some(Cmd::Keyprobe { .. }) => unreachable!("handled before the config loads"),
         None => run_app(&paths, cli.profile.as_deref()).await,
     }
 }
@@ -1068,7 +995,7 @@ async fn run_safe(
             setup: Some(setup_hooks(&w, status_rx, paths)),
             ..app_handle(&w, wf, Default::default())
         };
-        let log = detach::log_file(&dd.dir);
+        let log = paths::log_file(&dd.dir);
         let end = run_safe_tui(h, &log, changes, quit).await;
         stop.cancel();
         let _ = orch.await;
@@ -1495,7 +1422,7 @@ async fn run_ready(
         h.hub = Some(Arc::new(wire::start_hub(&r.w).hooks()));
         h.integrations = Some(integration_hooks(profile, paths, r.w.orchestrator.clone()));
         h.setup = Some(setup_hooks(&r.w, r.status_rx.clone(), paths));
-        let log = detach::log_file(&wire::data_dir(&r.w.cfg));
+        let log = paths::log_file(&wire::data_dir(&r.w.cfg));
         let end = tui_launch::run(h, &log, quit).await;
         r.shutdown().await;
         return end.map(|()| ExitCode::SUCCESS);
@@ -1819,9 +1746,9 @@ fn setup_hooks(
         .values()
         .flat_map(|p| p.work_dirs.iter().cloned())
         .collect();
-    let path_rows = detach::path_rows(
-        detach::config_file(paths).as_deref(),
-        &detach::log_file(&wire::data_dir(&w.cfg))
+    let path_rows = paths::path_rows(
+        paths::config_file(paths).as_deref(),
+        &paths::log_file(&wire::data_dir(&w.cfg))
             .display()
             .to_string(),
     )

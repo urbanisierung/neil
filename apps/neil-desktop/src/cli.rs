@@ -20,32 +20,14 @@ pub struct Cli {
     /// profile called NAME). Instances with different names run side by side.
     #[arg(long, global = true, value_name = "NAME")]
     pub instance: Option<String>,
-    /// Open the GUI with the inbox up (what needs you, longest waiting first)
-    #[cfg(feature = "gui")]
-    #[arg(long, global = true)]
-    pub inbox: bool,
-    /// Keep the app attached to this terminal (logs here; closing the terminal ends it).
-    /// Same as NEIL_FOREGROUND=1. Without it, `neil` starts the GUI in the background.
-    #[arg(long, short = 'f')]
+    /// No effect: `neil` always stays attached to this terminal (kept for scripts).
+    #[arg(long, short = 'f', hide = true)]
     pub foreground: bool,
-    /// Open the desktop window instead of the terminal UI (builds with the `gui` feature).
-    #[arg(long, conflicts_with = "headless")]
-    pub gui: bool,
     /// Run every service without a UI, also in a terminal (Ctrl-C stops).
     #[arg(long)]
     pub headless: bool,
-    /// Set on the background copy started by `neil` (internal).
-    #[arg(long = "detached-child", hide = true)]
-    pub detached_child: bool,
     #[command(subcommand)]
     pub cmd: Option<Cmd>,
-}
-
-/// Which Option keys `neil keyprobe --macos-option-as-alt` reads as Alt.
-#[derive(Clone, Copy, Debug, clap::ValueEnum)]
-pub enum OptionAsAlt {
-    Left,
-    Both,
 }
 
 #[derive(Subcommand)]
@@ -84,20 +66,13 @@ pub enum Cmd {
     /// Open the UI on a throwaway in-memory sample fleet (no process spawned, nothing written outside a temp dir)
     #[cfg(feature = "app-handle")]
     Demo,
-    /// Print one line per key press and release from a bare window, to see what this keyboard,
-    /// layout and window system deliver (no UI; Esc twice or close the window to quit)
-    Keyprobe {
-        /// macOS only: treat the left (or both) Option key as Alt. Ignored elsewhere
-        #[arg(long, value_enum, num_args = 0..=1, default_missing_value = "left", value_name = "left|both")]
-        macos_option_as_alt: Option<OptionAsAlt>,
-    },
     /// Show a session, pull request or view in the running Neil window: a `neil://` link, a
-    /// GitHub pull request URL or a session id. Navigation only; nothing is started or changed
-    /// (starts Neil when it is not running)
+    /// GitHub pull request URL or a session id. Navigation only; nothing is started or changed.
+    /// When Neil is not running the link waits for it
     Open {
         link: String,
-        /// Only leave the link for a running Neil; do not start one
-        #[arg(long)]
+        /// No effect: `neil open` never starts Neil (kept for scripts)
+        #[arg(long, hide = true)]
         no_start: bool,
     },
     /// Write a consistent snapshot of the database (safe while Neil runs)
@@ -177,30 +152,6 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    #[cfg(feature = "gui")]
-    /// Name a session with a cheap model (docs/ORGANIZE.md); a manual name is never replaced
-    Name {
-        session: String,
-        /// Show the gate answer and the prompt; run nothing
-        #[arg(long)]
-        dry_run: bool,
-    },
-    #[cfg(feature = "gui")]
-    /// Suggest session groups (docs/ORGANIZE.md); groups change only with --apply
-    Organize {
-        /// Print the free suggestions and what the model would be sent; run and write nothing
-        #[arg(long, conflicts_with = "apply")]
-        dry_run: bool,
-        /// Print JSON
-        #[arg(long)]
-        json: bool,
-        /// Accept every suggestion shown
-        #[arg(long)]
-        apply: bool,
-    },
-    #[cfg(feature = "gui")]
-    /// Give a session a manual name (always wins over an AI name)
-    Rename { session: String, title: String },
     /// Send feedback to the Neil project: opens a prefilled GitHub issue to review and submit (docs/FEEDBACK.md)
     #[command(args_conflicts_with_subcommands = true)]
     Feedback {

@@ -19,9 +19,9 @@ codegen-units = 1
 strip = "symbols"
 debug = 0
 
-# Cold code at opt-level "z" (also: naga, cel-parser/antlr, usvg/image decoders, fontconfig, x11-dl, subsecond; hot-path crates left at default, budgets hold): the CLI, the plugin runtime (wasmtime), D-Bus (portal,
+# Cold code at opt-level "z" (also: cel-parser/antlr; hot-path crates left at default, budgets hold): the CLI, the plugin runtime (wasmtime), D-Bus (portal,
 # keychain), the HTTP server and clients, TLS, the updater. Start-up, I/O or once-per-command
-# paths only; everything else (the GUI renderer, tokio, serde, the session pump) stays at "s".
+# paths only; everything else (tokio, serde, the session pump) stays at "s".
 # Saving and benches: docs/design/size-2026-12.md.
 [profile.release.package.neil-desktop]
 opt-level = "z"
@@ -133,34 +133,10 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.self-replace]
 opt-level = "z"
-[profile.release.package.naga]
-opt-level = "z"
 [profile.release.package.cel-parser]
 opt-level = "z"
 [profile.release.package.antlr4rust]
 opt-level = "z"
-[profile.release.package.usvg]
-opt-level = "z"
-[profile.release.package.roxmltree]
-opt-level = "z"
-[profile.release.package.svgtypes]
-opt-level = "z"
-[profile.release.package.image]
-opt-level = "z"
-[profile.release.package.image-webp]
-opt-level = "z"
-[profile.release.package.png]
-opt-level = "z"
-[profile.release.package.fontconfig-parser]
-opt-level = "z"
-[profile.release.package.x11-dl]
-opt-level = "z"
-[profile.release.package.subsecond]
-opt-level = "z"
-# The terminal painter: one scene per changed frame, glyph lookups cached; "s" keeps it
-# small (the binary size gate), the frame cost is vello's encoding, not this code.
-[profile.release.package.neil-termgrid]
-opt-level = "s"
 
 # Hot paths stay at opt-level 3 (frame view-model, terminal feed/probe, rules, SQLite engine).
 [profile.release.package.neil-vt]
@@ -246,7 +222,6 @@ portable-pty = "0.9.0"
 async-trait = "0.1.92"
 bytes = "1.12.2"
 neil-vt = { path = "crates/neil-vt" }
-neil-termgrid = { path = "crates/neil-termgrid" }
 neil-core = { path = "crates/neil-core" }
 cel-interpreter = "0.10"
 proptest = "1"
@@ -282,19 +257,3 @@ webpki-roots = "1.0.12"
 [patch.crates-io]
 # Local perf patch (O(1) Grid::visible_row); see vendor/vt100/PATCH.md
 vt100 = { path = "vendor/vt100" }
-# rustls on ring instead of aws-lc-rs (one crypto library in the GUI); see vendor/blitz-net/PATCH.md
-blitz-net = { path = "vendor/blitz-net" }
-# The renderer shell handles no key by itself (no built-in zoom or debug keys); see vendor/blitz-shell/PATCH.md
-blitz-shell = { path = "vendor/blitz-shell" }
-# Glyphs from vello's atlas instead of a path fill per glyph per frame; see vendor/anyrender_vello_gpu/PATCH.md
-anyrender_vello_gpu = { path = "vendor/anyrender_vello_gpu" }
-
-# CI only: optimized like release (so identical functions are merged, as in the shipped
-# binary) but without LTO, to catch release-only UI bugs at a fraction of the build time.
-[profile.ci-opt]
-inherits = "release"
-lto = false
-strip = false
-
-[profile.ci-opt.package."*"]
-codegen-units = 16

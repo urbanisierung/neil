@@ -84,7 +84,6 @@ impl Ring {
         }
     }
 
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     fn push(&self, us: u64) {
         let n = self.n.fetch_add(1, Relaxed);
         self.v[n as usize % RING].store(us.min(u64::from(u32::MAX)) as u32, Relaxed);
@@ -105,17 +104,6 @@ impl Ring {
 /// P0.2). The stage probe's `p50_us` times the `App` body only.
 static PAINT: Ring = Ring::new();
 static LAT_PRESENT: Ring = Ring::new();
-
-/// The shell presented a frame whose redraw started at `start` (vendor/blitz-shell
-/// `ON_PAINT`, set by [`start_probe`] only). On the UI thread: a clock read, two ring stores.
-#[cfg(feature = "gui")]
-fn presented(start: Instant) {
-    PAINT.push(start.elapsed().as_micros() as u64);
-    let f = PRESENT_FEED.swap(0, Relaxed);
-    if f != 0 {
-        LAT_PRESENT.push(neil_core::activity::probe_ns().saturating_sub(f) / 1000);
-    }
-}
 
 /// Probe counters (probe only): 0 loop passes, 1 snapshots applied, 2 pane terminal
 /// renders, 3 output wakes, 4 terminal surface paints with a new scene, 5 with the kept
@@ -208,8 +196,6 @@ pub fn start_probe() {
         return;
     }
     neil_core::activity::probe_feeds();
-    #[cfg(feature = "gui")]
-    let _ = blitz_shell::ON_PAINT.set(presented);
     let _ = std::thread::Builder::new()
         .name("neil-probe".into())
         .spawn(|| {

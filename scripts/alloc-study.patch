@@ -98,7 +98,7 @@ index efb7903..f5dc334 100644
 +## Global allocator experiments; at most one. Off: the system allocator.
 +alloc-mimalloc = ["dep:mimalloc"]
 +alloc-jemalloc = ["dep:tikv-jemallocator"]
- full = ["web", "os-notify", "gui", "ghostty", "keychain", "plugins"]
+ full = ["web", "os-notify", "tui", "ghostty", "keychain", "plugins"]
  
  [dev-dependencies]
 diff --git a/apps/neil-desktop/src/main.rs b/apps/neil-desktop/src/main.rs

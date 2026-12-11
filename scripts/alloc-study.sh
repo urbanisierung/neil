@@ -5,7 +5,7 @@
 #   scripts/alloc-study.sh --no-build   # reuse binaries in $BINDIR (neil-sys, neil-mimalloc, neil-jemalloc)
 #   scripts/alloc-study.sh --bench      # also run the criterion quick profile per allocator via LD_PRELOAD
 #                                       # (needs MIMALLOC_SO and/or JEMALLOC_SO = path to the shared lib)
-#   GUI=1 scripts/alloc-study.sh        # build with the gui feature too (measure on real hardware!)
+#   TUI=1 scripts/alloc-study.sh        # build with the tui feature too
 #
 # Env: RUNS (start-time runs, 20) IDLE_SECS (6) REPS (3, idle/peak repetitions; median taken)
 # Output: Markdown table on stdout. Paste it in docs/design/alloc-study.md with the machine labelled.
@@ -19,7 +19,7 @@ for a in "$@"; do case "$a" in
   -h|--help) sed -n 2,12p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
 
 BINDIR=${BINDIR:-target/alloc-study}; RUNS=${RUNS:-20}; IDLE_SECS=${IDLE_SECS:-6}; REPS=${REPS:-3}
-FEAT=${FEAT:-}; [ "${GUI:-0}" = 1 ] && FEAT="gui,web,keychain,plugins,os-notify"
+FEAT=${FEAT:-}; [ "${TUI:-0}" = 1 ] && FEAT="tui,web,keychain,plugins,os-notify"
 mkdir -p "$BINDIR"
 if [ "$build" = 1 ]; then
   # The allocator features are not in the tree (study rejected them): apply the patch, revert on exit.

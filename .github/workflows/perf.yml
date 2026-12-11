@@ -1,8 +1,6 @@
 name: perf
-# The desktop probe takes ~15 min, so it does not run on every PR: it runs on pushes to
-# main, nightly, on demand, on PRs labelled `perf` (adding the label starts it) and on PRs
-# that change `apps/` or `crates/neil-ui/` (PLAN 11.2; the `changes` job decides).
-# It builds and runs PR code, so it holds a read-only token and no persisted credentials.
+# The terminal UI probe and the 20 MiB size gate. It builds and runs PR code, so it holds a
+# read-only token and no persisted credentials.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
@@ -24,116 +22,20 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  changes:
-    # Does this PR touch the app or the UI crate? The PR's file list from the API (no
-    # checkout, no third-party action). Outside PRs the probe runs anyway.
-    name: changed paths
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      ui: ${{ steps.files.outputs.ui }}
-    steps:
-      - id: files
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          if gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename' \
-              | grep -qE '^(apps/|crates/neil-ui/)'; then ui=true; else ui=false; fi
-          echo "ui=$ui" | tee -a "$GITHUB_OUTPUT"
-
-  desktop-probe:
-    # The real window under Xvfb (software Vulkan): start to first frame (with the first
-    # board read's data), idle CPU, context switches, RSS and binary size. Budgets are the
-    # measured baseline x 1.5 (PLAN 11.2, docs/BENCHMARKS.md "Desktop probe"), so a 1.5x
-    # regression fails; where 1.5x is under what runner noise alone reaches, a floor with
-    # its reason. First-frame budgets are the agreed 1000 ms (empty) and 2000 ms (2000).
-    name: desktop probe
-    needs: changes
-    # On a PR: labelled `perf` or touching apps/ or crates/neil-ui/; adding another label
-    # does not re-run it. `changes` is skipped outside PRs, hence `!cancelled()`.
-    if: >-
-      !cancelled() && (github.event_name != 'pull_request' || (
-        (github.event.action != 'labeled' || github.event.label.name == 'perf') &&
-        (contains(github.event.pull_request.labels.*.name, 'perf') || needs.changes.outputs.ui == 'true')))
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with: { persist-credentials: false }
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev libxkbcommon-x11-0 mesa-vulkan-drivers xvfb xdotool imagemagick
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # GUI binary as before the TUI (tui became a default feature in phase 0; the TUI has its own 20 MiB gate below)
-      - run: cargo build --release -p neil-desktop --no-default-features --features gui,web,os-notify,plugins
-      # default + gui features, rustc 1.100.1 (CI builds about 74 KB larger than a local
-      # build). History: 45,743,880 B before the Stage layout; 47 MiB while classic and Stage
-      # shipped side by side (docs/design/size-2026-12.md). PLAN 17.5, classic removed:
-      # 48,968,072 B -> 47,922,568 B locally (-1,045,504 B), so the gate is back to 46.5 MiB.
-      - name: Binary size (budget 46.5 MiB)
-        run: |
-          s=$(stat -c %s target/release/neil)
-          echo "neil binary: $s bytes" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$s" -le $((93 * 512 * 1024)) ]
-      - name: Start, idle and memory
-        env:
-          IDLE_SECS: "20"
-          RUNS: "3"
-          # Re-measured for PLAN 17.4 (Stage is the only layout), 2026-12-09, container, 4
-          # cores, llvmpipe, medians of 2x3 runs: first frame 759-848 ms, 0.45-0.50 % CPU
-          # (the Stage age clock and the first-run screen's 5 s check for Claude), 9.0-9.2
-          # switches/s, 214 MB. x1.5: 1270 ms (agreed budget 1000 kept), 0.75 %, 14/s, 321 MB.
-          BUDGET_START_MS: "1000"
-          BUDGET_IDLE_CPU_PCT: "0.75"
-          BUDGET_RSS_MB: "321"
-          BUDGET_CTX_PER_S: "14"
-        run: bash scripts/perf-probe.sh target/release/neil | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Demo fleet of 2000 sessions, idle
-        # A big fleet with a live session shown: catches a board read or a repaint that runs
-        # every second for nothing. Re-measured for PLAN 17.4 (as above): first frame
-        # 1398-1595 ms, 1.15-1.20 % CPU, 22.6-26.6 switches/s, 256-258 MB (the base with both
-        # layouts, Stage on: 1394-1440 ms, 1.25 %, 22.9-23.2/s, 256 MB). x1.5: 2390 ms
-        # (agreed budget 2000 kept), 1.8 %, 40/s, 387 MB.
-        env:
-          IDLE_SECS: "20"
-          RUNS: "3"
-          NEIL_DEMO_FLEET: "2000"
-          BUDGET_START_MS: "2000"
-          BUDGET_IDLE_CPU_PCT: "1.8"
-          BUDGET_RSS_MB: "387"
-          BUDGET_CTX_PER_S: "40"
-        run: bash scripts/perf-probe.sh target/release/neil demo | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Stage over a running terminal (PTY resizes, frame time with 1-3 panes)
-        # PLAN 13.6: the demo's "Paginate list endpoints" prints a line every 100 ms. An ask
-        # arriving, a visit opening, a send and Esc add exactly 0 PTY resizes (stage-spec §8, I14;
-        # the script fails on any other count). Frame budgets are the render of the window
-        # under llvmpipe: 2 ms p95 with one, two and three panes (PLAN phase 13; measured 0.8-1.0 ms
-        # locally, docs/BENCHMARKS.md).
-        env:
-          BUDGET_FRAME_P95_US_1: "2000"
-          BUDGET_FRAME_P95_US_2: "2000"
-          BUDGET_FRAME_P95_US_3: "2000"
-        run: bash scripts/stage-probe.sh target/release/neil | tee -a "$GITHUB_STEP_SUMMARY"
-
   tui-probe:
     # The terminal UI (PLAN docs/design/tui, task 0.12): `neil demo` in a PTY. First frame,
     # key-to-bytes latency, bytes per frame, idle CPU / context switches, RSS and a clean
     # quit (scripts/tui_probe.py), plus the 20 MiB binary gate. Budgets: the E7 starting
     # values; task 0.13 replaces them with the CI runner's measurements x 1.5.
     name: tui probe
-    # Adding a label other than `perf` does not re-run it. Needs no `changes` job: no Xvfb,
-    # a small build.
+    # Adding a label other than `perf` does not re-run it. No display server, a small build.
     if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'perf'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with: { persist-credentials: false }
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      # neil-termgrid (fontique "system") links fontconfig on Linux. keyring's linux-native
-      # backend needs no D-Bus library.
-      - run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev
+      # keyring's linux-native backend needs no D-Bus library: no apt packages.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo build --release -p neil-desktop --no-default-features --features tui,web,keychain,plugins,os-notify
       - name: Binary size (budget 20,971,520 B)

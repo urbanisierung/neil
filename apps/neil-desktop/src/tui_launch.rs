@@ -1,6 +1,5 @@
 //! Which UI `neil` runs (TUI plan 0.10, owner decision D3): in a terminal the TUI, in the
-//! foreground, in this process; `--gui` the desktop window (while the `gui` feature
-//! exists); `--headless` or no terminal: services only, as before.
+//! foreground, in this process; `--headless` or no terminal: services only.
 
 use std::sync::OnceLock;
 
@@ -8,25 +7,20 @@ use std::sync::OnceLock;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ui {
     Tui,
-    Gui,
     Headless,
 }
 
 static UI: OnceLock<Ui> = OnceLock::new();
 
-/// Decides once, from the flags and whether stdin and stdout are a terminal.
-pub fn decide(gui_flag: bool, headless: bool, tty: bool, gui_display: bool) -> Ui {
-    let ui = rule(gui_flag, headless, tty, gui_display);
+/// Decides once, from the flag and whether stdin and stdout are a terminal.
+pub fn decide(headless: bool, tty: bool) -> Ui {
+    let ui = rule(headless, tty);
     *UI.get_or_init(|| ui)
 }
 
-fn rule(gui_flag: bool, headless: bool, tty: bool, gui_display: bool) -> Ui {
-    if headless {
-        Ui::Headless
-    } else if cfg!(feature = "tui") && tty && !gui_flag {
+fn rule(headless: bool, tty: bool) -> Ui {
+    if !headless && cfg!(feature = "tui") && tty {
         Ui::Tui
-    } else if cfg!(feature = "gui") && gui_display && (gui_flag || !cfg!(feature = "tui")) {
-        Ui::Gui
     } else {
         Ui::Headless
     }
@@ -113,15 +107,10 @@ mod tests {
 
     #[test]
     fn decision_table() {
-        assert_eq!(rule(false, true, true, true), Ui::Headless);
-        assert_eq!(rule(false, false, false, false), Ui::Headless);
+        assert_eq!(rule(true, true), Ui::Headless);
+        assert_eq!(rule(false, false), Ui::Headless);
         if cfg!(feature = "tui") {
-            assert_eq!(rule(false, false, true, true), Ui::Tui);
-            assert_eq!(rule(false, false, false, true), Ui::Headless);
-        }
-        if cfg!(feature = "gui") {
-            assert_eq!(rule(true, false, true, true), Ui::Gui);
-            assert_eq!(rule(true, false, true, false), Ui::Headless);
+            assert_eq!(rule(false, true), Ui::Tui);
         }
     }
 }

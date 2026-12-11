@@ -2,7 +2,7 @@
 # Performance baseline: binary sizes, start time, idle RSS, and the criterion benches.
 #
 #   scripts/perf-baseline.sh                # headless build + sizes + start + RSS
-#   scripts/perf-baseline.sh --gui          # also build and size the GUI binary
+#   scripts/perf-baseline.sh --tui          # also build and size the terminal UI release set
 #   scripts/perf-baseline.sh --bench        # also run the quick criterion profile
 #   scripts/perf-baseline.sh --no-build     # measure target/release/neil as it is
 #   BIN=path/to/neil scripts/perf-baseline.sh --no-build
@@ -12,10 +12,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-build=1 gui=0 bench=0 gbin=
+build=1 tui=0 bench=0 tbin=
 for a in "$@"; do
   case "$a" in
-    --gui) gui=1 ;;
+    --tui) tui=1 ;;
     --bench) bench=1 ;;
     --no-build) build=0 ;;
     -h|--help) sed -n 2,12p "$0"; exit 0 ;;
@@ -38,11 +38,11 @@ fi
 [ -x "$BIN" ] || { echo "no binary at $BIN" >&2; exit 1; }
 say size_headless_bytes "$(stat -c %s "$BIN" 2>/dev/null || stat -f %z "$BIN")"
 
-if [ "$gui" = 1 ]; then
-  CARGO_TARGET_DIR=$TARGET_DIR/gui-build cargo build --release --locked -p neil-desktop \
-    --no-default-features --features "gui,web,keychain,plugins,os-notify" >/dev/null
-  gbin=$TARGET_DIR/gui-build/release/neil
-  say size_gui_bytes "$(stat -c %s "$gbin" 2>/dev/null || stat -f %z "$gbin")"
+if [ "$tui" = 1 ]; then
+  CARGO_TARGET_DIR=$TARGET_DIR/tui-build cargo build --release --locked -p neil-desktop \
+    --no-default-features --features "tui,web,keychain,plugins,os-notify" >/dev/null
+  tbin=$TARGET_DIR/tui-build/release/neil
+  say size_tui_bytes "$(stat -c %s "$tbin" 2>/dev/null || stat -f %z "$tbin")"
 fi
 
 # Median wall time (ms) of N runs of a command; empty data dir so nothing depends on the host.
@@ -75,10 +75,9 @@ idle() { # name cmd...
   fi
   kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true
 }
-# 0 sessions: the host with an empty data dir. The demo fleet (fixed size, in memory) needs
-# the GUI binary: a headless `neil demo` exits at once, so it is measured only with --gui.
+# 0 sessions: the host with an empty data dir. The terminal UI needs a PTY (see
+# scripts/tui-probe.sh); here only the host is measured.
 idle host_0_sessions "$BIN" --foreground
-[ "$gui" = 1 ] && idle gui_demo_fleet "$gbin" demo
 
 if [ "$bench" = 1 ]; then
   echo; echo "Criterion quick profile (median):"

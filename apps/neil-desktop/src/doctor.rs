@@ -331,15 +331,15 @@ pub fn report(paths: &[PathBuf]) -> Report {
     let data = expand_home(&snap.merged.global.data_dir, Some(&home));
     let state = State::load(&data);
     let list = snap.checklist(&det, &state, &home);
-    let log = crate::detach::log_file(&data);
-    let rows = crate::detach::path_rows(
-        crate::detach::config_file(paths).as_deref(),
+    let log = crate::paths::log_file(&data);
+    let rows = crate::paths::path_rows(
+        crate::paths::config_file(paths).as_deref(),
         &log.display().to_string(),
     );
     let files = check(
         "files",
         Status::Ok,
-        crate::detach::render_rows(&rows, false)
+        crate::paths::render_rows(&rows, false)
             .lines()
             .map(str::trim_start)
             .collect::<Vec<_>>()

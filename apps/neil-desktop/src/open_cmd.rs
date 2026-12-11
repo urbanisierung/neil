@@ -1,12 +1,11 @@
 //! `neil open <link>`: show a session, a pull request or a view in the Neil window of the
 //! right instance. The link only says what to show (`neil_core::deeplink`): it is left in the
 //! instance's inbox (`<data dir>/open-requests`), which the running window reads about once a
-//! second. When that instance is not running, it is started (the same way `neil` starts it, in
-//! the background) and finds the link at startup. A second instance is never started on a data
-//! dir that is in use: the lock decides, and a running instance is only ever asked.
+//! second. When that instance is not running, the link waits for it and is shown at startup.
+//! Nothing is started: the lock decides, and a running instance is only ever asked.
 use anyhow::{Result, anyhow};
 use neil_core::deeplink::{self, Link};
-use std::{ffi::OsString, path::Path, process::ExitCode};
+use std::{path::Path, process::ExitCode};
 
 /// The instance a command runs as: the flag, else `NEIL_INSTANCE`; for `neil open` the link's
 /// own `?instance=` fills it in, and a different one is refused (an instance never receives
@@ -33,10 +32,7 @@ fn running(dir: &Path) -> bool {
 pub fn run(
     link: &str,
     dir: &Path,
-    config: Option<&Path>,
-    profile: Option<&str>,
     instance: Option<&str>,
-    start: bool,
 ) -> Result<ExitCode> {
     let l = Link::parse(link).map_err(|e| anyhow!("{e}"))?;
     let now = std::time::SystemTime::now()
@@ -52,23 +48,8 @@ pub fn run(
         );
         return Ok(ExitCode::SUCCESS);
     }
-    if !start {
-        println!("{name} is not running; the link waits for it (5 minutes).");
-        return Ok(ExitCode::from(1));
-    }
-    let mut args: Vec<OsString> = vec![];
-    if let Some(c) = config {
-        args.extend(["--config".into(), c.into()]);
-    }
-    if let Some(p) = profile {
-        args.extend(["--profile".into(), p.into()]);
-    }
-    if let Some(n) = instance {
-        args.extend(["--instance".into(), n.into()]);
-    }
-    crate::detach::spawn_with(dir, args).map_err(|e| anyhow!("could not start {name}: {e}"))?;
-    println!("{name} was not running: started it; it shows {}.", l.url());
-    Ok(ExitCode::SUCCESS)
+    println!("{name} is not running; the link waits for it (5 minutes).");
+    Ok(ExitCode::from(1))
 }
 
 #[cfg(test)]
