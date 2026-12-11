@@ -14,7 +14,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Direction, Position, Rect};
 use ratatui::style::Modifier;
 use ratatui::text::Span;
-use ratatui::widgets::{Block, BorderType, Clear, Widget as _};
+use ratatui::widgets::{Clear, Widget as _};
 
 /// One painted line of a dialog.
 #[derive(Clone, Debug)]
@@ -240,10 +240,7 @@ impl<M> Widget<M> for Body {
         Clear.render(r, buf);
         let base = cx.style().bg(cx.theme.color(Role::Surface2));
         buf.set_style(r, base);
-        let b = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .border_style(base.fg(cx.theme.color(Role::BorderStrong)))
-            .title(self.title.as_str());
+        let b = crate::ui::theme::block(cx, base, true).title(self.title.as_str());
         let inner = b.inner(r);
         b.render(r, buf);
         crate::views::dialogs::close_button(r, buf, cx);

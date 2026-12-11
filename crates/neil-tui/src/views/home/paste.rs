@@ -309,8 +309,11 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     };
     // Not a cascivo `modal`: that would take the keys before the shell's hook (`intercept`).
     Some(
-        col("border rounded bg-surface2 px-1", [body])
-            .title("Saved prompts")
-            .overlay(Placement::Center),
+        col(
+            &format!("bg-surface2 px-1 {}", crate::ui::theme::FOCUS),
+            [body],
+        )
+        .title("Saved prompts")
+        .overlay(Placement::Center),
     )
 }

@@ -1,83 +1,83 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌────────────────────────┐┌ Stale ─────────────────────────────────────────────────────────────────────────────────────┐
-│Groups   ╭Send feedback to Neil─────────────────────────────────────────────────────────────────────────[x]─╮         │
-│ acme/dem│ Opens a prefilled issue on GitHub. You review it and press Submit there; Neil sends nothing and  │         │
-│ acme/dem│ uses no token.                                                                                   │         │
-│ acme/dem│                                                                                                  │         │
-│ acme/dem│ What is it?                                                                                      │         │
-│ acme/dem│ [Bug]  Feature request   Improvement                                                             │         │
-│         │ Title                                                                                            │         │
-│         │ > Palette loses focus                                                                            │         │
-│         │ Details                                                                                          │         │
-│         │ > Esc twice, then arrows do nothing                                                              │         │
-│         │ [x] Include environment (version, OS, claude version)                                            │         │
-│         │ [ Open on GitHub ]  Enter here, Ctrl+Enter anywhere                                              │         │
-│         │                                                                                                  │         │
-│         │ Exactly what will be sent                                                                        │         │
-│         │ Title: Palette loses focus                                                                       │         │
-│         │ Label: bug                                                                                       │         │
-│         │                                                                                                  │         │
-│         │ Esc twice, then arrows do nothing                                                                │         │
-│         │                                                                                                  │         │
-│         │ Environment:                                                                                     │         │
-│         │ Neil: 0.0.0-demo                                                                                 │         │
-│         │ Build features: web, tui                                                                         │         │
-│         │ OS: linux (x86_64)                                                                               │         │
-│         │ claude CLI: 2.1.4                                                                                │         │
-│         │ link: 291 bytes                                                                                  │         │
-│         │                                                                                                  │         │
-│         │                                                                                                  │         │
-│         │                                                                                                  │         │
-│         │                                                                                                  │         │
-│         │                                                                                                  │         │
-│         │                                                                                                  │         │
-│         │                                                                                                  │         │
-│         │                                                                                                  │         │
-│         │                                                                                                  │         │
-│         │ Ctrl+Enter open on GitHub  Ctrl+G redraft with AI  Tab next field  PgUp/PgDn preview  Esc cancel │         │
-│         ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯         │
+│Groups   ┏Send feedback to Neil━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[x]━┓         │
+│ acme/dem┃ Opens a prefilled issue on GitHub. You review it and press Submit there; Neil sends nothing and  ┃         │
+│ acme/dem┃ uses no token.                                                                                   ┃         │
+│ acme/dem┃                                                                                                  ┃         │
+│ acme/dem┃ What is it?                                                                                      ┃         │
+│ acme/dem┃ [Bug]  Feature request   Improvement                                                             ┃         │
+│         ┃ Title                                                                                            ┃         │
+│         ┃ > Palette loses focus                                                                            ┃         │
+│         ┃ Details                                                                                          ┃         │
+│         ┃ > Esc twice, then arrows do nothing                                                              ┃         │
+│         ┃ [x] Include environment (version, OS, claude version)                                            ┃         │
+│         ┃ [ Open on GitHub ]  Enter here, Ctrl+Enter anywhere                                              ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃ Exactly what will be sent                                                                        ┃         │
+│         ┃ Title: Palette loses focus                                                                       ┃         │
+│         ┃ Label: bug                                                                                       ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃ Esc twice, then arrows do nothing                                                                ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃ Environment:                                                                                     ┃         │
+│         ┃ Neil: 0.0.0-demo                                                                                 ┃         │
+│         ┃ Build features: web, tui                                                                         ┃         │
+│         ┃ OS: linux (x86_64)                                                                               ┃         │
+│         ┃ claude CLI: 2.1.4                                                                                ┃         │
+│         ┃ link: 291 bytes                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃                                                                                                  ┃         │
+│         ┃ Ctrl+Enter open on GitHub  Ctrl+G redraft with AI  Tab next field  PgUp/PgDn preview  Esc cancel ┃         │
+│         ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛         │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
  Tab next field · Ctrl+G draft with AI · Ctrl+Enter open · Esc cancel                                       Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 dddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-dhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggee.........d
-d.........e.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..egggggggg.d
-d.........e.gggggggggggggg...................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e.ggggggggggg......................................................................................e.........d
-d.........e.fffffffffffffffffffffffffffffffffffff............................................................e.........d
-d.........e.ggggg............................................................................................e.........d
-d.........e.fffffffffffffffffffff............................................................................e.........d
-d.........e.hhhhhhh..........................................................................................e.........d
-d.........e.fffffffffffffffffffffffffffffffffff..............................................................e.........d
-d.........e.ggggggggggggggggggggggggggggggggggggggggggggggggggggg............................................e.........d
-d.........e.ggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................e.........d
-d.........e..................................................................................................e.........d
-d.........e.ggggggggggggggggggggggggg........................................................................e.........d
-d.........e.gggggggggggggggggggggggggg.......................................................................e.........d
-d.........e.gggggggggg.......................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e.ggggggggggggggggggggggggggggggggg................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e.gggggggggggg.....................................................................................e.........d
-d.........e.gggggggggggggggg.................................................................................e.........d
-d.........e.gggggggggggggggggggggggg.........................................................................e.........d
-d.........e.gggggggggggggggggg...............................................................................e.........d
-d.........e.ggggggggggggggggg................................................................................e.........d
-d.........e.mmmmmmmmmmmmmmm..................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e..................................................................................................e.........d
-d.........e.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.e.........d
-d.........eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.........d
+dhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhggghh.........d
+d.........h.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..hgggggggg.d
+d.........h.gggggggggggggg...................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h.ggggggggggg......................................................................................h.........d
+d.........h.fffffffffffffffffffffffffffffffffffff............................................................h.........d
+d.........h.ggggg............................................................................................h.........d
+d.........h.fffffffffffffffffffff............................................................................h.........d
+d.........h.hhhhhhh..........................................................................................h.........d
+d.........h.fffffffffffffffffffffffffffffffffff..............................................................h.........d
+d.........h.ggggggggggggggggggggggggggggggggggggggggggggggggggggg............................................h.........d
+d.........h.ggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................h.........d
+d.........h..................................................................................................h.........d
+d.........h.ggggggggggggggggggggggggg........................................................................h.........d
+d.........h.gggggggggggggggggggggggggg.......................................................................h.........d
+d.........h.gggggggggg.......................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h.ggggggggggggggggggggggggggggggggg................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h.gggggggggggg.....................................................................................h.........d
+d.........h.gggggggggggggggg.................................................................................h.........d
+d.........h.gggggggggggggggggggggggg.........................................................................h.........d
+d.........h.gggggggggggggggggg...............................................................................h.........d
+d.........h.ggggggggggggggggg................................................................................h.........d
+d.........h.mmmmmmmmmmmmmmm..................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h..................................................................................................h.........d
+d.........h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.h.........d
+d.........hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.........d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 .gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.......................................ggggggggggg.
 -- bg

@@ -2247,16 +2247,18 @@ pub fn view(app: &App) -> Node<RootMsg> {
     } else {
         right.push(line(" Reading settings…", "text-muted"));
     }
+    let on = s.pop.is_none();
+    let fr = crate::ui::theme::frame;
     let left = col(
-        if compact {
-            "grow border"
-        } else {
-            "w-24 border shrink-0"
-        },
+        &format!(
+            "{} {}",
+            if compact { "grow" } else { "w-24 shrink-0" },
+            fr(on && !s.fields)
+        ),
         [secs],
     )
     .title("Sections");
-    let right = col("grow border", right).title(&title);
+    let right = col(&format!("grow {}", fr(on && s.fields)), right).title(&title);
     let body = match (compact, s.fields) {
         (false, _) => vec![left, right],
         (true, false) => vec![left],

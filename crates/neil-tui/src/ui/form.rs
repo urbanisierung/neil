@@ -3,7 +3,7 @@
 //! never takes focus (the owner routes keys). Renderer-free parts are plain data.
 
 use super::vlist::ListState;
-use super::{RenderCx, Role, Widget};
+use super::{RenderCx, Widget};
 use crate::rt::cursor::{self, Shape};
 use crate::rt::hits::{self, Target};
 use neil_core::config::docs::FieldKind;
@@ -229,9 +229,7 @@ impl<M> Widget<M> for Items {
         hits::push(area, Target::new(self.id));
         let h = self.h.max(1);
         let sel = if self.active {
-            cx.style()
-                .bg(cx.theme.color(Role::Selection))
-                .add_modifier(Modifier::BOLD)
+            crate::ui::theme::selected(cx, cx.style())
         } else {
             cx.style().add_modifier(Modifier::REVERSED)
         };

@@ -7,13 +7,13 @@
 │                                                                              │
 │                                                                              │
 │                                                                              │
-│     ╭ Memory: acme/demo ──────────────────────────────────────────[x]─╮      │
-│     │ Read-only (edit: CLAUDE.md only). Nothing is sent to a session. │      │
-│     │ MEMORY.md                                                       │      │
-│     │ # Memory index                                                  │      │
-│     │ - Release flow                                                  │      │
-│     │ j/k move · Enter view · e edit CLAUDE.md in $EDITOR · Esc back  │      │
-│     ╰─────────────────────────────────────────────────────────────────╯      │
+│     ┏ Memory: acme/demo ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━[x]━┓      │
+│     ┃ Read-only (edit: CLAUDE.md only). Nothing is sent to a session. ┃      │
+│     ┃ MEMORY.md                                                       ┃      │
+│     ┃ # Memory index                                                  ┃      │
+│     ┃ - Release flow                                                  ┃      │
+│     ┃ j/k move · Enter view · e edit CLAUDE.md in $EDITOR · Esc back  ┃      │
+│     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛      │
 │                                                                              │
 │                                                                              │
 │                                                                              │
@@ -32,13 +32,13 @@ d..............................................................................d
 d..............................................................................d
 d..............................................................................d
 d..............................................................................d
-d.....dhhhhhhhhhhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddgggdd......d
-d.....d.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.d......d
-d.....d.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.d......d
-d.....d.................................................................d......d
-d.....d.................................................................d......d
-d.....d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..d......d
-d.....ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd......d
+d.....hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhggghh......d
+d.....h.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.h......d
+d.....h.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.h......d
+d.....h.................................................................h......d
+d.....h.................................................................h......d
+d.....h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..h......d
+d.....hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh......d
 d..............................................................................d
 d..............................................................................d
 d..............................................................................d

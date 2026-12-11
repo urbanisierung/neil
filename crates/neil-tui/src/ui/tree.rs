@@ -169,9 +169,7 @@ impl<M> Widget<M> for Tree<M> {
     fn render(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
         hits::push(area, Target::new(self.id.clone()));
         let base = cx.style();
-        let sel_style = base
-            .bg(cx.theme.color(Role::Selection))
-            .add_modifier(Modifier::BOLD);
+        let sel_style = crate::ui::theme::selected(cx, base);
         let len = self.data.len();
         for (y, i) in self
             .state

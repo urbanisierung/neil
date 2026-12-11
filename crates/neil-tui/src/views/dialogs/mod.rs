@@ -332,14 +332,16 @@ pub fn frame_hits(
         hit,
     };
     rows.push(Node::leaf("h-1", marks));
-    col("border rounded bg-surface2 px-1", [col(w, rows)])
-        .title(title)
-        .overlay(Placement::Center)
-        .trap(|k| {
-            let ctrl_q =
-                k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('q');
-            (!ctrl_q && k.code != KeyCode::F(12)).then(|| RootMsg::Dialog(Msg::Key(*k)))
-        })
+    col(
+        &format!("bg-surface2 px-1 {}", crate::ui::theme::FOCUS),
+        [col(w, rows)],
+    )
+    .title(title)
+    .overlay(Placement::Center)
+    .trap(|k| {
+        let ctrl_q = k.modifiers.contains(KeyModifiers::CONTROL) && k.code == KeyCode::Char('q');
+        (!ctrl_q && k.code != KeyCode::F(12)).then(|| RootMsg::Dialog(Msg::Key(*k)))
+    })
 }
 
 /// How many body rows fit under the frame (border, title, hints, margins).

@@ -1,52 +1,52 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
-┌ ▶ Projects ────┐┌ Activities ──────────┐┌ Details ───────────────────────────┐
-│ ▾ Billing    2 ││ ▾ ● Move invoices t  ││Move invoices to the ledger         │
-│  ▾ API       1 ││    $ terminal 1      ││local session                       │
-│     Auth     0 ││ ▾ API              1 ││repository: acme/billing            │
-│   Docs       0 ││    ◆ Replay webhook  ││account: default                    │
-│                ││    Auth            0 ││id: l1                              │
-│                ││                      ││The session is not running here; its│
-│                ││                      ││pane shows when it does.            │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-│                ││                      ││                                    │
-└────────────────┘└──────────────────────┘└────────────────────────────────────┘
+┏ ▶ Projects ━━━━┓┌ Activities ──────────┐┌ Details ───────────────────────────┐
+┃ ▾ Billing    2 ┃│ ▾ ● Move invoices t  ││Move invoices to the ledger         │
+┃  ▾ API       1 ┃│    $ terminal 1      ││local session                       │
+┃     Auth     0 ┃│ ▾ API              1 ││repository: acme/billing            │
+┃   Docs       0 ┃│    ◆ Replay webhook  ││account: default                    │
+┃                ┃│    Auth            0 ││id: l1                              │
+┃                ┃│                      ││The session is not running here; its│
+┃                ┃│                      ││pane shows when it does.            │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┃                ┃│                      ││                                    │
+┗━━━━━━━━━━━━━━━━┛└──────────────────────┘└────────────────────────────────────┘
 n new project · N sub-project · a…Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
-dhhhhhhhhhhhhddddddhhhhhhhhhhhhddddddddddddhhhhhhhhhdddddddddddddddddddddddddddd
-d................dd......................dd....................................d
-d..g...........g.dd..g.g.................ddggggggggggggggggggggggggggggggggggggd
-d...g..........g.dd.g..................g.ddggggggggggggggggggggggggggggggggggggd
-d.g............g.dd..g.m.................ddggggggggggggggggggggggggggggggggggggd
-d................dd..g.................g.ddggggggggggggggggggggggggggggggggggggd
-d................dd......................ddggggggggggggggggggggggggggggggggggggd
-d................dd......................ddggggggggggggggggggggggggggggggggggggd
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-d................dd......................dd....................................d
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+hhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+h................hg......................gg....................................g
+h..g...........g.hg..g.g.................ggggggggggggggggggggggggggggggggggggggg
+h...g..........g.hg.g..................g.ggggggggggggggggggggggggggggggggggggggg
+h.g............g.hg..g.m.................ggggggggggggggggggggggggggggggggggggggg
+h................hg..g.................g.ggggggggggggggggggggggggggggggggggggggg
+h................hg......................ggggggggggggggggggggggggggggggggggggggg
+h................hg......................ggggggggggggggggggggggggggggggggggggggg
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+h................hg......................gg....................................g
+hhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
