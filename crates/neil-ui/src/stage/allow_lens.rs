@@ -451,7 +451,10 @@ pub fn screen(st: &UiState) -> Screen {
                 ),
                 DetailLine::new(
                     LineStyle::Note,
-                    "Shift+A allows it: a confirm names the rule; Ctrl+Enter writes it. Shift+X revokes it later.",
+                    format!(
+                        "Shift+A allows it: a confirm names the rule; {} writes it. Shift+X revokes it later.",
+                        keys::accept_key()
+                    ),
                 ),
             ],
         ),
