@@ -47,6 +47,7 @@ mod retention;
 mod routines;
 #[cfg(feature = "app-handle")]
 mod search_corpus;
+#[cfg(feature = "tui")]
 mod session_refs;
 mod sessions;
 #[cfg(feature = "app-handle")]
