@@ -95,6 +95,7 @@ All notable changes to this project are documented here.
 - A repository may change display settings only. `./neil.toml` no longer sets `[notify]` or `[[attention]]` (attention rules decide notifications); `<repo>/.neil/workflows` is no longer loaded (`neil wf trust` exits non-zero; `neil wf untrust` still removes old pins); `<repo>/.neil/subscriptions.toml` is no longer read. Migration: move `[notify]` and `[[attention]]` from a repository's `./neil.toml`, `.neil/workflows/*.toml` and `.neil/subscriptions.toml` into your own config (`neil config path`) or your own `workflows` dir (`~/.config/neil/workflows`). `neil doctor` (`warn local`) and the window banner list what was ignored.
 - The help overlay (`?`) has a second tab, "What can I do" (Tab key); Ctrl+Shift+H still opens it directly.
 - Terminal UI lanes: `a` then a letter starts any activity (`l o c t p w s k q`, shown on each row); new opencode sessions (`a o`, mark `◇`); attach a file (`@`) or the clipboard image (`Ctrl+V`, `Ctrl+g @`, `Ctrl+g v`) from the lanes.
+- Lanes: `/` finds a project, activity, branch or PR across all projects and jumps to it (Tab: this project, Alt+A: archived, Esc restores); every project row shows `●N` for what needs you, the Projects title the total, and `g` jumps to the next needs-you row (docs/FIND.md).
 
 ## [0.2.0] - 2026-12-02
 

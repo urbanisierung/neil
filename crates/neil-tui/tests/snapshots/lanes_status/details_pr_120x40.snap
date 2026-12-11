@@ -1,7 +1,7 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
-┌ Projects (1) ──────────┐┏ ▶ Activities (6) ━━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
-│   Widgets            6 │┃   ⟳ build green               !✗ ┃│Fix the cache                                           │
+┌ Projects ●3 (1) ───────┐┏ ▶ Activities (6) ━━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
+│   Widgets         ●3 6 │┃   ⟳ build green               !✗ ┃│Fix the cache                                           │
 │                        │┃   ◎ Fix the cache         !○✗↺≠  ┃│watched PR                                              │
 │                        │┃   ◎ Add retries           !○✓✔=  ┃│                                                        │
 │                        │┃   ⟳ lint clean                 ✓ ┃│!○✗↺≠                                                   │

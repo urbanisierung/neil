@@ -76,6 +76,8 @@ L | new local session
 Q | quick session
 S | subscriptions
 h/l | fold
+/ | find
+g | next needs you
 Enter | details · move under it
 o | open in browser
 u | remove
@@ -84,7 +86,6 @@ Ctrl+V | attach image
 c | copy branch
 Enter/i | type
 h | back
-/ | find
 [ ] | tabs
 Ctrl+g Esc | leave the terminal
 Ctrl+g c | copy

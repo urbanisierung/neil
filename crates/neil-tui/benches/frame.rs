@@ -133,7 +133,69 @@ fn bench(cr: &mut Criterion) {
             b.iter(|| std::hint::black_box(app.view()))
         });
     }
+    {
+        // E3: the find bar's scan of 5,000 indexed rows for one key (budget 200 us).
+        use neil_tui::views::lanes::find::{Filter, Index, scan, words};
+        let (projects, acts) = find_rows(5_000);
+        let ix = Index::build(&projects, &acts, &[]);
+        let w = words("fix wid");
+        let f = Filter {
+            scope: None,
+            archived: false,
+            needs: &|_| false,
+        };
+        g.bench_function("find_scan_5000", |b| {
+            b.iter(|| std::hint::black_box(scan(ix.rows.iter(), &w, &f)))
+        });
+    }
     g.finish();
+}
+
+/// Demo projects and `n` activities for the find bench (acme/*).
+pub fn find_rows(
+    n: usize,
+) -> (
+    Vec<neil_storage::ProjectRow>,
+    Vec<neil_storage::ActivityRow>,
+) {
+    use neil_core::project::ActivityKind as K;
+    let projects = (0..50)
+        .map(|i| neil_storage::ProjectRow {
+            id: i,
+            name: format!("Project {i}"),
+            note: "demo".into(),
+            account: None,
+            parent_id: (i % 5 != 0).then_some(i - i % 5),
+            ord: i,
+            archived_at: None,
+            created_at: 0,
+            repos: vec![format!("acme/repo-{i}")],
+        })
+        .collect();
+    let words = [
+        "fix", "widget", "layout", "parser", "cache", "docs", "billing", "retry",
+    ];
+    let acts = (0..n as i64)
+        .map(|i| neil_storage::ActivityRow {
+            id: 1_000 + i,
+            kind: [K::Local, K::Cloud, K::WatchPr, K::Terminal][i as usize % 4],
+            key: format!("acme/repo-{}#{i}", i % 50),
+            project_id: Some(i % 50),
+            parent_id: None,
+            title: format!(
+                "{} the {} {} number {i}",
+                words[i as usize % 8],
+                words[(i as usize / 8) % 8],
+                words[(i as usize / 64) % 8]
+            ),
+            repo: Some(format!("acme/repo-{}", i % 50)),
+            account: None,
+            ord: i,
+            created_at: i,
+            updated_at: i,
+        })
+        .collect();
+    (projects, acts)
 }
 
 criterion_group!(benches, bench);

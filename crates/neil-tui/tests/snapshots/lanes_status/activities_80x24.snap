@@ -1,7 +1,7 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
-┌ Projects (1) ──┐┏ ▶ Activities (6) ━━━━┓┌ Details ───────────────────────────┐
-│   Widgets    6 │┃   ⟳ build green   !✗ ┃│$ build green                       │
+┌ Projects ●3 (… ┐┏ ▶ Activities (6) ━━━━┓┌ Details ───────────────────────────┐
+│   Widgets ●3 6 │┃   ⟳ build green   !✗ ┃│$ build green                       │
 │                │┃   ◎ Fix the cac  !○✗ ┃│!✗                                  │
 │                │┃   ◎ Add retries  !○✓ ┃│State      last run failed (exit 2) │
 │                │┃   ⟳ lint clean     ✓ ┃│Last run   2 min ago                │

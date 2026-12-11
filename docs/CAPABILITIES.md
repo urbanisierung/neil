@@ -45,6 +45,7 @@ new config section or command without an entry there fails CI.
 | Plugins | Add sandboxed WebAssembly plugins that extend Neil, each with only the access you grant. | - | `plugin` | [PLUGINS.md](PLUGINS.md) |
 | Profiles | Keep several Claude logins apart, each with its own folders, tools and settings. | `profiles`, `open` | `accounts` | [PROFILES.md](PROFILES.md) |
 | Key bindings | Change the keys for any action. | `bind`, `keys` | - | [UX.md](UX.md) |
+| Find across projects | / in the lanes finds any project, activity, branch or PR; g goes to what needs you. | - | - | [FIND.md](FIND.md) |
 | Web surface | A small page on your machine that shows chosen fields of your sessions. | `surface`, `web` | - | [CONFIG.md](CONFIG.md) |
 | Remote surface | Let your phone or another machine see and answer sessions, with only the verbs you list. | - | - | [SECURITY.md](SECURITY.md) |
 | Config commands | Check, explain and edit settings: set, add, rename or remove entries with a diff. | - | `config` | [CONFIG.md](CONFIG.md) |

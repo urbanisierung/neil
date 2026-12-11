@@ -820,6 +820,12 @@ pub mod act {
         a("lanes_new_project", "lanes: new project", V::Open, Harmless);
     pub const LANES_NEW_SUB: A = a("lanes_new_sub", "lanes: new sub-project", V::Open, Harmless);
     pub const LANES_ADD: A = a("lanes_add", "lanes: add activity", V::Open, Harmless);
+    pub const LANES_FIND: A = a(
+        "lanes_find",
+        "lanes: find across projects",
+        V::Open,
+        Harmless,
+    );
     pub const LANES_TERMINAL: A = a(
         "lanes_terminal",
         "lanes: type in the terminal",
@@ -873,6 +879,8 @@ pub mod lanes {
         ("Q", "quick session"),
         ("S", "subscriptions"),
         ("h/l", "fold"),
+        ("/", "find"),
+        ("g", "next needs you"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("Enter", "details"),
@@ -888,6 +896,17 @@ pub mod lanes {
         ("Ctrl+V", "attach image"),
         ("h/l", "fold"),
         ("c", "copy branch"),
+        ("/", "find"),
+        ("g", "next needs you"),
+    ];
+    /// The find bar (`/`): text types, `/` too.
+    pub const FIND: &[(&str, &str)] = &[
+        ("Enter", "jump"),
+        ("↑↓", "move"),
+        ("Esc", "clear, close"),
+        ("Tab", "this project/all"),
+        ("Alt+A", "archived"),
+        ("type", "find"),
     ];
     /// The context menu of a project or an activity (`.`, Shift+F10, right click).
     pub const MENU: &[(&str, &str)] = &[
@@ -1108,7 +1127,7 @@ pub mod lanes {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 49] = [
+pub const BY_NAME: [&StageAction; 50] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -1151,6 +1170,7 @@ pub const BY_NAME: [&StageAction; 49] = [
     &act::LANES_NEW_PROJECT,
     &act::LANES_NEW_SUB,
     &act::LANES_ADD,
+    &act::LANES_FIND,
     &act::LANES_TERMINAL,
     &act::LANES_OPEN,
     &act::LANES_LOCAL,

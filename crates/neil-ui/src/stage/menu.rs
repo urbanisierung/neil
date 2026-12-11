@@ -789,6 +789,7 @@ fn screen_cmd(st: &UiState, a: &StageAction) -> Option<Cmd> {
         "lanes_new_project" => Cmd::OpenHome("lanes_new_project"),
         "lanes_new_sub" => Cmd::OpenHome("lanes_new_sub"),
         "lanes_add" => Cmd::OpenHome("lanes_add"),
+        "lanes_find" => Cmd::OpenHome("lanes_find"),
         "lanes_terminal" => Cmd::OpenHome("lanes_terminal"),
         "lanes_open" => Cmd::OpenHome("lanes_open"),
         "lanes_local" => Cmd::OpenHome("lanes_local"),
