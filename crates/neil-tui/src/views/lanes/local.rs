@@ -61,6 +61,8 @@ pub enum Step {
     /// Which model (`claude --model`): last used first, then the aliases; typing filters or
     /// names another.
     Model,
+    /// Which session profile it starts from (only when there are profiles).
+    Profile,
     Prompt,
     /// The checkouts and the start run; progress lines arrive.
     Starting,
@@ -75,6 +77,7 @@ pub enum Job {
     Gh,
     Prompts,
     Models,
+    Profiles,
     Prs(String),
     Start(LocalStart),
 }
@@ -109,6 +112,10 @@ pub struct State {
     /// The model step's filter / typed name, and the model picked ("" = default).
     pub model_filter: String,
     pub model: String,
+    /// Session profile names, most recently used first.
+    pub profiles: Vec<String>,
+    /// The profile picked (`None`: none).
+    pub profile: Option<String>,
     /// Watch: what was picked; [`update`] adds the watch and closes.
     pub done: Option<(String, u64)>,
     pub progress: String,
@@ -131,6 +138,8 @@ pub enum Msg {
     Prs(String, Result<Vec<PrLine>, String>),
     Prompts(Vec<PromptLine>),
     Models(Vec<String>),
+    /// Session profile names, most recently used first.
+    Profiles(Vec<String>),
     Sel(usize),
     Mark,
     Enter,
@@ -188,7 +197,13 @@ impl State {
             project,
             loading_local: true,
             loading_gh: true,
-            pending: vec![Job::Load(project), Job::Gh, Job::Prompts, Job::Models],
+            pending: vec![
+                Job::Load(project),
+                Job::Gh,
+                Job::Prompts,
+                Job::Models,
+                Job::Profiles,
+            ],
             ..Default::default()
         }
     }
@@ -318,7 +333,24 @@ impl State {
             cwd,
             prompt: prompt.into(),
             model: (!self.model.is_empty()).then(|| self.model.clone()),
+            profile: self.profile.clone(),
         })
+    }
+
+    /// The Profile rows: the profiles, most recently used first, then "no profile" (`None`).
+    pub fn profile_rows(&self) -> Vec<Option<String>> {
+        (self.profiles.iter().cloned().map(Some))
+            .chain([None])
+            .collect()
+    }
+
+    /// The step after the working folder: Profile when there are profiles.
+    fn after_cwd(&self) -> Step {
+        if self.profiles.is_empty() {
+            Step::Prompt
+        } else {
+            Step::Profile
+        }
     }
 
     fn rows_len(&self) -> usize {
@@ -326,6 +358,7 @@ impl State {
             Step::Repos => self.rows().len(),
             Step::Cwd => self.marked.len(),
             Step::Model => self.model_rows().len(),
+            Step::Profile => self.profile_rows().len(),
             Step::Pr => self.pr_rows().len(),
             Step::Prompt => self.prompt_rows().len(),
             Step::Starting => 0,
@@ -358,6 +391,7 @@ impl State {
             }
             Msg::Prompts(v) => self.prompts = v,
             Msg::Models(v) => self.recent = v,
+            Msg::Profiles(v) => self.profiles = v,
             Msg::Sel(i) => {
                 let i = i.min(len.saturating_sub(1));
                 match self.step {
@@ -423,12 +457,17 @@ impl State {
                     self.sel = 0;
                     self.step = Step::Model;
                 }
+                Step::Profile => {
+                    self.profile = self.profile_rows().get(self.sel).cloned().flatten();
+                    self.sel = 0;
+                    self.step = Step::Prompt;
+                }
                 Step::Model => match self.model_rows().get(self.sel) {
                     Some(m) => {
                         self.error = None;
                         self.model = m.clone().unwrap_or_default();
                         self.sel = 0;
-                        self.step = Step::Prompt;
+                        self.step = self.after_cwd();
                     }
                     None => self.error = Some("Type a model name without spaces".into()),
                 },
@@ -464,6 +503,16 @@ impl State {
                         self.step = Step::Repos;
                         // A single repository taken from the selection is not kept marked.
                         self.marked.clear();
+                    }
+                    Step::Profile => {
+                        self.sel = 0;
+                        self.step = Step::Model;
+                    }
+                    Step::Prompt if !self.profiles.is_empty() => {
+                        self.step = Step::Profile;
+                        self.sel = (self.profile_rows().iter())
+                            .position(|p| *p == self.profile)
+                            .unwrap_or(0);
                     }
                     Step::Prompt => {
                         self.sel = 0;
@@ -566,6 +615,11 @@ pub fn run(job: Job, s: &dyn Store, send: &dyn Fn(Msg)) {
         Job::Gh => send(Msg::Gh(s.gh_repos())),
         Job::Prompts => send(Msg::Prompts(s.prompts())),
         Job::Models => send(Msg::Models(s.recent_models())),
+        Job::Profiles => send(Msg::Profiles(
+            (s.session_profiles().unwrap_or_default().into_iter())
+                .map(|p| p.name)
+                .collect(),
+        )),
         Job::Prs(r) => {
             let v = s.open_prs(&r);
             send(Msg::Prs(r, v));
@@ -664,7 +718,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     let cur = if s.step == Step::Cwd { s.cwd } else { s.sel };
     let lists = matches!(
         s.step,
-        Step::Repos | Step::Cwd | Step::Model | Step::Pr | Step::Prompt
+        Step::Repos | Step::Cwd | Step::Model | Step::Profile | Step::Pr | Step::Prompt
     );
     let m = match (k.code, s.step) {
         (KeyCode::Esc, _) => Msg::Back,
@@ -677,8 +731,10 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
         }
         (KeyCode::Right, Step::Prompt) => Msg::Fill,
         (KeyCode::Char(' '), Step::Repos) => Msg::Mark,
-        (KeyCode::Char('j'), Step::Cwd) => Msg::Sel((cur + 1).min(len.saturating_sub(1))),
-        (KeyCode::Char('k'), Step::Cwd) => Msg::Sel(cur.saturating_sub(1)),
+        (KeyCode::Char('j'), Step::Cwd | Step::Profile) => {
+            Msg::Sel((cur + 1).min(len.saturating_sub(1)))
+        }
+        (KeyCode::Char('k'), Step::Cwd | Step::Profile) => Msg::Sel(cur.saturating_sub(1)),
         (KeyCode::Backspace, Step::Repos | Step::Model | Step::Prompt | Step::Pr) => {
             Msg::Type(None)
         }
@@ -860,9 +916,29 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             }
             hints::LOCAL_MODEL
         }
+        Step::Profile => {
+            body.push(muted(
+                "Start from a session profile? Its instructions are added for Claude.".into(),
+            ));
+            let rows = (s.profile_rows().into_iter())
+                .map(|p| match p {
+                    Some(n) => (n, ("›", Role::Accent), String::new()),
+                    None => (
+                        "(no profile)".to_string(),
+                        ("›", Role::Muted),
+                        String::new(),
+                    ),
+                })
+                .collect();
+            body.push(list(rows, s.sel));
+            hints::LOCAL_PROFILE
+        }
         Step::Prompt | Step::Starting => {
             let cwd = s.marked.get(s.cwd).cloned().unwrap_or_default();
             body.push(line(format!("Working folder: {cwd}")));
+            if let Some(p) = &s.profile {
+                body.push(line(format!("Profile: {p}")));
+            }
             let rest: Vec<&str> = (s.marked.iter().enumerate())
                 .filter(|(i, _)| *i != s.cwd)
                 .map(|(_, r)| r.as_str())
@@ -922,6 +998,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         Step::Repos => format!("Choose repositories · {name} · {} marked", s.marked.len()),
         Step::Cwd => format!("Choose the working folder · {name}"),
         Step::Model => format!("Choose the model · {name}"),
+        Step::Profile => format!("Choose a session profile · {name}"),
         Step::Prompt | Step::Starting => format!("New local session in {name}"),
     };
     Some(modal(
@@ -994,6 +1071,7 @@ mod tests {
                 cwd: "acme/widgets".into(),
                 prompt: "fix it".into(),
                 model: None,
+                profile: None,
             })]
         );
     }
@@ -1146,5 +1224,55 @@ mod tests {
         let mut s = State::new(1);
         s.apply(Msg::Gh(None));
         assert!(s.gh_missing && !s.loading_gh && s.loading_local);
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn profiles_add_a_step_last_used_first() {
+        let mut s = State::new(7);
+        s.pending.clear();
+        s.apply(Msg::Loaded(vec![RepoCand::new(
+            "acme/widgets",
+            RepoKind::Checkout,
+        )]));
+        s.apply(Msg::Profiles(vec!["investigate".into(), "triage".into()]));
+        s.apply(Msg::Enter);
+        assert_eq!(s.step, Step::Model);
+        s.apply(Msg::Enter); // claude's default model
+        assert_eq!(s.step, Step::Profile);
+        assert_eq!(
+            s.profile_rows(),
+            [Some("investigate".into()), Some("triage".into()), None]
+        );
+        // Enter takes the last used one
+        s.apply(Msg::Enter);
+        assert_eq!(
+            (s.step, s.profile.as_deref()),
+            (Step::Prompt, Some("investigate"))
+        );
+        // back to the step, pick "no profile"
+        s.apply(Msg::Back);
+        assert_eq!((s.step, s.sel), (Step::Profile, 0));
+        s.apply(Msg::Sel(2));
+        s.apply(Msg::Enter);
+        assert_eq!(s.profile, None);
+        for c in "look".chars() {
+            s.apply(Msg::Type(Some(c)));
+        }
+        assert_eq!(s.request().unwrap().profile, None);
+        s.apply(Msg::Back);
+        s.apply(Msg::Sel(1));
+        s.apply(Msg::Enter);
+        assert_eq!(s.request().unwrap().profile.as_deref(), Some("triage"));
+        // back: prompt -> profile -> model -> repositories
+        s.apply(Msg::Back);
+        s.apply(Msg::Back);
+        assert_eq!(s.step, Step::Model);
+        s.apply(Msg::Back);
+        assert_eq!(s.step, Step::Repos);
     }
 }

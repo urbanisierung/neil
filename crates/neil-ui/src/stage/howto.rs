@@ -115,6 +115,12 @@ pub const HOWTO: &[HowTo] = &[
     ),
     r(LOCAL, "claude.ai if cloud", WATCHED, &act::OPEN_CLAUDE),
     r(LOCAL, "open claude.ai", NORMAL, &act::CLAUDE_HOME),
+    r(
+        LOCAL,
+        "start a session with my own instructions",
+        NORMAL,
+        &act::LANES_QUICK,
+    ),
     r(PULLS, "read the diff", PR, &act::DIFF),
     r(PULLS, "approve", PR, &act::APPROVE),
     r(PULLS, "merge when checks pass", PR, &act::AUTO_MERGE),

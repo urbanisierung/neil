@@ -19,6 +19,13 @@ pub struct Refs {
 /// The read branches of the session activities, by activity.
 pub type RefMap = BTreeMap<ActivityId, Refs>;
 
+/// The pseudo-project "Loose sessions" at the top of Projects: sessions in no project that
+/// were started from a session profile ([`Snapshot::loose`]). Never a stored project id.
+pub const LOOSE: ProjectId = -1;
+
+/// Its label.
+pub const LOOSE_LABEL: &str = "Loose sessions";
+
 /// Deepest row painted (a deeper tree is cut, never looped).
 const DEPTH: u8 = 16;
 
@@ -212,7 +219,16 @@ pub fn projects(s: &Snapshot, folded: &BTreeSet<ProjectId>) -> Vec<PRow> {
         }
     }
     let known: BTreeSet<ProjectId> = s.projects.iter().map(|p| p.id).collect();
-    let mut out = Vec::with_capacity(s.projects.len());
+    let mut out = Vec::with_capacity(s.projects.len() + 1);
+    if !s.loose.is_empty() {
+        out.push(PRow {
+            id: LOOSE,
+            depth: 0,
+            fold: Fold::Leaf,
+            label: LOOSE_LABEL.into(),
+            count: s.loose.len(),
+        });
+    }
     let mut seen = BTreeSet::new();
     // Roots: no parent, or a parent that is not listed (archived).
     let roots: Vec<usize> = (0..s.projects.len())
@@ -297,8 +313,19 @@ fn project_acts(
     refs: &RefMap,
     out: &mut Vec<ARow>,
 ) {
+    let loose = |i: usize| {
+        let a = &s.acts[i];
+        s.loose.contains(&a.id)
+            || (a.project_id.is_none() && a.parent_id.is_some_and(|q| s.loose.contains(&q)))
+    };
     let mine: Vec<usize> = (0..s.acts.len())
-        .filter(|&i| s.acts[i].project_id == Some(p))
+        .filter(|&i| {
+            if p == LOOSE {
+                loose(i)
+            } else {
+                s.acts[i].project_id == Some(p)
+            }
+        })
         .collect();
     let has = |id| mine.iter().any(|&i| s.acts[i].id == id);
     fn add(
@@ -636,6 +663,37 @@ mod tests {
         assert_eq!(&ids(r)[..3], [10, 11, 14]);
         let r = activities(&s, 1, &none, &none, &|_| false, &RefMap::new());
         assert_eq!(&ids(r)[..3], [10, 11, 14]);
+    }
+
+    #[test]
+    fn loose_sessions_are_a_pseudo_project_on_top() {
+        let mut s = snap();
+        assert!(projects(&s, &BTreeSet::new()).iter().all(|r| r.id != LOOSE));
+        let mut loose = a(20, 0, None);
+        loose.project_id = None;
+        let mut child = a(21, 0, Some(20));
+        child.project_id = None;
+        let mut other = a(22, 0, None);
+        other.project_id = None;
+        s.acts.extend([loose, child, other]);
+        s.loose = vec![20];
+        let r = projects(&s, &BTreeSet::new());
+        assert_eq!((r[0].id, r[0].count), (LOOSE, 1));
+        assert_eq!(r[0].label, LOOSE_LABEL);
+        let r = activities(
+            &s,
+            LOOSE,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &|_| false,
+            &RefMap::new(),
+        );
+        let ids: Vec<_> = r.iter().map(ARow::sel).collect();
+        assert_eq!(
+            ids,
+            [ASel::Act(20), ASel::Act(21)],
+            "unprofiled 22 stays out"
+        );
     }
 
     #[test]

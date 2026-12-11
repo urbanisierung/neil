@@ -14,6 +14,7 @@ pub mod local;
 pub mod menu;
 pub mod open;
 pub mod picker;
+pub mod profiles;
 pub mod rows;
 pub mod status;
 pub mod subs;
@@ -28,7 +29,7 @@ use crate::{App, Msg as Root};
 use neil_core::SessionId;
 use neil_core::project::{ActivityId, ActivityKind, ProjectId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use rows::{ARow, ASel, PRow};
+use rows::{ARow, ASel, LOOSE, PRow};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -78,6 +79,8 @@ pub enum Mode {
     Archive(ProjectId),
     /// Picking a new parent for this project.
     Move(ProjectId),
+    /// Picking the project this activity moves into (Projects lane).
+    MoveAct(ActivityId),
 }
 
 /// A write, run off the loop against the store.
@@ -101,6 +104,8 @@ pub enum Op {
         cloud: bool,
     },
     Add(ProjectId, neil_core::plan::Step),
+    /// A loose local session (no project) from a session profile.
+    Quick(String),
 }
 
 /// What an [`Op`] did: the status line, and the project to select after the reload.
@@ -153,6 +158,7 @@ impl Op {
                 Some(project),
             )),
             Op::Add(p, step) => Ok(done(s.add_activity(p, &step)?, Some(p))),
+            Op::Quick(name) => Ok(done(s.start_quick(&name)?, Some(LOOSE))),
         }
     }
 }
@@ -187,6 +193,8 @@ pub enum Msg {
     Local(local::Msg),
     /// The Subscriptions view.
     Subs(subs::Msg),
+    /// The session profiles view (quick session).
+    Profiles(profiles::Msg),
     Scroll(Lane, i32),
     /// Give the Details lane's terminal the keyboard (a terminal activity's shell starts,
     /// or starts again once ended).
@@ -246,6 +254,8 @@ pub struct State {
     pub local: Option<local::State>,
     /// The Subscriptions view (`S`).
     pub subs: Option<subs::State>,
+    /// The session profiles view (`Q`).
+    pub profiles: Option<profiles::State>,
     /// The last result or error.
     pub status: String,
     /// Ops waiting for a runner: only without `Jobs` (the test driver runs them).
@@ -375,11 +385,20 @@ pub fn project_rows(app: &App) -> (Vec<PRow>, usize) {
     (r, i)
 }
 
-/// The selected project (the first one when none was chosen).
+/// The selected project (the first one when none was chosen); may be [`LOOSE`].
 pub fn project(app: &App) -> Option<ProjectId> {
     let (r, i) = project_rows(app);
     r.get(i).map(|x| x.id)
 }
+
+/// The selected project when it is a real one (not "Loose sessions").
+pub fn real_project(app: &App) -> Option<ProjectId> {
+    project(app).filter(|p| *p != LOOSE)
+}
+
+/// Said when a project key is used on "Loose sessions".
+const NOT_A_PROJECT: &str =
+    "Loose sessions is not a project: select a project, or m on a session moves it into one";
 
 pub fn act_rows(app: &App) -> (Vec<ARow>, usize) {
     let Some(p) = project(app) else {
@@ -677,13 +696,20 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 let to = project(app);
                 update(app, move_to(app, id, to), fx);
             }
+            Mode::MoveAct(a) => match real_project(app) {
+                Some(p) => update(app, Msg::Run(Op::Assign(vec![a], p)), fx),
+                None => {
+                    app.lanes.status = "Pick a project to move it into".into();
+                    app.lanes.mode = Mode::MoveAct(a);
+                }
+            },
             Mode::Normal => {}
         },
         Msg::Cancel => {
             app.lanes.mode = Mode::Normal;
         }
         Msg::Run(op) => {
-            if let Op::Move(..) = op {
+            if let Op::Move(..) | Op::Assign(..) = op {
                 app.lanes.mode = Mode::Normal;
             }
             // The shell of an archived terminal ends with it (off the loop: a `Stop` command).
@@ -704,6 +730,9 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 Err(e) => app.lanes.status = e,
             }
             home::update(app, home::Msg::Reload, fx);
+        }
+        Msg::Add if project(app) == Some(LOOSE) => {
+            app.lanes.status = NOT_A_PROJECT.into();
         }
         Msg::Add => {
             if let Some(p) = project(app) {
@@ -741,6 +770,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Opened(url, r) => open::done(app, &url, r, fx),
         Msg::Local(m) => local::update(app, m, fx),
         Msg::Subs(m) => subs::update(app, m, fx),
+        Msg::Profiles(m) => profiles::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             Lane::Details => {
@@ -815,6 +845,9 @@ fn open_menu(app: &mut App, lane: Lane, i: Option<usize>, at: Option<(u16, u16)>
 /// The message that moves `id` under `to` (`None`: top level), or a status line when that
 /// would put a project inside itself.
 fn move_to(app: &App, id: ProjectId, to: Option<ProjectId>) -> Msg {
+    if to == Some(LOOSE) {
+        return Msg::Ran(Err(NOT_A_PROJECT.into()));
+    }
     let parents: Vec<(ProjectId, Option<ProjectId>)> = (app.home.snap.projects.iter())
         .map(|p| (p.id, p.parent_id))
         .collect();
@@ -872,7 +905,7 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
             rename: None,
             text: String::new(),
         }),
-        "lanes_new_sub" => match project(app) {
+        "lanes_new_sub" => match real_project(app) {
             Some(p) => Msg::Begin(Mode::Name {
                 parent: Some(p),
                 rename: None,
@@ -886,11 +919,12 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
             Some(ASel::Act(a)) => Msg::Open(a),
             _ => Msg::Ran(Err("Select a cloud session in Activities first".into())),
         },
-        "lanes_local" => match project(app) {
+        "lanes_local" => match real_project(app) {
             Some(p) => Msg::Local(local::Msg::Open(p)),
             None => Msg::Ran(Err("Create a project first: press n".into())),
         },
-        "lanes_subs" => Msg::Subs(subs::Msg::Open(project(app))),
+        "lanes_subs" => Msg::Subs(subs::Msg::Open(real_project(app))),
+        "lanes_quick" | "lanes_profiles" => Msg::Profiles(profiles::Msg::Open),
         _ => return false,
     };
     if !matches!(m, Msg::Show(_)) && !app.lanes.on {
@@ -920,6 +954,9 @@ pub fn typing(app: &App) -> bool {
     let l = &app.lanes;
     on(app)
         && (l.local.is_some()
+            || l.profiles
+                .as_ref()
+                .is_some_and(|p| matches!(p.mode, profiles::Mode::Name { .. }))
             || l.picker.as_ref().is_some_and(picker::typing)
             || matches!(l.mode, Mode::Name { .. }))
 }
@@ -935,6 +972,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.subs.is_some() {
         return Some(subs::key(app, k));
+    }
+    if app.lanes.profiles.is_some() {
+        return Some(profiles::key(app, k));
     }
     if app.lanes.picker.is_some() {
         return Some(picker::key(app, k));
@@ -983,6 +1023,14 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     if let Some(m) = m {
         return Some(Some(root(m)));
     }
+    if let Mode::MoveAct(_) = l.mode {
+        let m = match k.code {
+            KeyCode::Enter => Some(Msg::Submit),
+            KeyCode::Esc => Some(Msg::Cancel),
+            _ => tree_key(app, Lane::Projects, k).flatten(),
+        };
+        return Some(m.map(root));
+    }
     if let Mode::Move(id) = l.mode {
         let m = match k.code {
             KeyCode::Enter => Some(Msg::Submit),
@@ -1000,14 +1048,25 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         })
     };
     let p = project(app);
+    let loose = p == Some(LOOSE);
     let m = match (k.code, l.focus) {
         (KeyCode::Char('n'), _) => Some(name(None, None, String::new())),
+        (KeyCode::Char('Q'), _) => Some(Msg::Profiles(profiles::Msg::Open)),
+        // On "Loose sessions": a new local session there is a quick one.
+        (KeyCode::Char('L'), _) if loose => Some(Msg::Profiles(profiles::Msg::Open)),
+        (KeyCode::Char('m'), Lane::Activities) => match selected(app) {
+            Some(ASel::Act(a)) => Some(Msg::Begin(Mode::MoveAct(a))),
+            _ => None,
+        },
+        (KeyCode::Char('N' | 'r' | 'd' | 'x' | 'm') | KeyCode::Delete, Lane::Projects) if loose => {
+            Some(Msg::Ran(Err(NOT_A_PROJECT.into())))
+        }
         (KeyCode::Char('N'), _) => match p {
             Some(p) => Some(name(Some(p), None, String::new())),
             None => Some(Msg::Ran(Err("Create a project first: press n".into()))),
         },
         (KeyCode::Char('a'), _) => Some(Msg::Add),
-        (KeyCode::Char('S'), _) => Some(Msg::Subs(subs::Msg::Open(p))),
+        (KeyCode::Char('S'), _) => Some(Msg::Subs(subs::Msg::Open(p.filter(|p| *p != LOOSE)))),
         (KeyCode::Char('L'), _) => match p {
             Some(p) => Some(Msg::Local(local::Msg::Open(p))),
             None => Some(Msg::Ran(Err("Create a project first: press n".into()))),
@@ -1155,6 +1214,9 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
     }
     if local::takes_text(app) {
         return Some(local::wrap(local::Msg::Paste(t)));
+    }
+    if profiles::takes_text(app) {
+        return Some(profiles::wrap(profiles::Msg::Paste(t)));
     }
     let field = matches!(app.lanes.mode, Mode::Name { .. })
         || app.lanes.picker.as_ref().is_some_and(|p| p.input.is_some());

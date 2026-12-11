@@ -241,6 +241,15 @@ async fn resumed_args(h: &H, spawned: &neil_core::SessionId) -> Vec<String> {
     h.db.set_resume_launch(&row.id, i.model.as_deref(), &i.allowed_tools)
         .unwrap();
     h.db.set_resume_add_dirs(&row.id, &i.add_dirs).unwrap();
+    if let Some(p) = &i.profile {
+        h.db.set_resume_profile(
+            &row.id,
+            p,
+            i.append_prompt.as_deref(),
+            i.permission_mode.as_deref(),
+        )
+        .unwrap();
+    }
     h.o.recover().await.unwrap();
     h.o.resume(&row.id).await.unwrap();
     let args = h
@@ -321,4 +330,56 @@ async fn add_dirs_reach_claude_and_its_resume() {
     let mut bad = local(root.path());
     bad.add_dirs = vec!["/".into()];
     assert!(h.o.spawn(bad).await.is_err());
+}
+
+#[tokio::test]
+async fn session_profile_reaches_claude_and_its_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let scratch = neil_core::session_profile::scratch_root(data.path()).join("s1");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let mut cfg = cfg_with(root.path());
+    cfg.global.data_dir = data.path().to_string_lossy().into_owned();
+    let h = harness(cfg, vec![]);
+    h.o.set_proc_probe(Arc::new(|_| None));
+    let mut r = local(root.path());
+    r.task = String::new();
+    r.dir = Some(scratch.clone());
+    r.session_profile = Some(Box::new(neil_orchestrator::ProfileLaunch {
+        name: "investigate".into(),
+        append_system_prompt: Some("Read first.\nNo edits.".into()),
+        permission_mode: Some(neil_core::local::PermissionMode::Plan),
+        extra_roots: vec![],
+    }));
+    r.model = Some("sonnet".into());
+    let id = h.o.spawn(r).await.unwrap();
+    let sp = h.fake.spawned().into_iter().find(|s| s.session_id == id);
+    let sp = sp.unwrap();
+    assert_eq!(sp.prompt, "", "no task: claude starts interactive");
+    assert_eq!(sp.permission_mode, neil_core::local::PermissionMode::Plan);
+    assert_eq!(
+        sp.extra.args,
+        [
+            "--session-id",
+            id.as_str(),
+            "--append-system-prompt",
+            "Read first.\nNo edits.",
+            "--model",
+            "sonnet"
+        ]
+    );
+    let i = h.db.resume_info(&id).unwrap().unwrap();
+    assert_eq!(i.profile.as_deref(), Some("investigate"));
+    assert_eq!(i.permission_mode.as_deref(), Some("plan"));
+    assert_eq!(
+        resumed_args(&h, &id).await,
+        [
+            "--append-system-prompt",
+            "Read first.\nNo edits.",
+            "--model",
+            "sonnet"
+        ]
+    );
+    let last = h.fake.spawned().into_iter().last().unwrap();
+    assert_eq!(last.permission_mode, neil_core::local::PermissionMode::Plan);
 }

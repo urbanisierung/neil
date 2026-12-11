@@ -3,7 +3,8 @@
 use crate::wire::Wire;
 use neil_core::project::{ActivityId, ProjectId};
 use neil_tui::views::home::store::{
-    AccountLine, LocalStart, Login, PrLine, PromptLine, RepoCand, RepoKind, Snapshot, Store,
+    AccountLine, LocalStart, Login, PrLine, PromptLine, RepoCand, RepoKind, SessionProfile,
+    Snapshot, Store,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -333,7 +334,7 @@ impl Store for DesktopStore {
         }
         let (dir, add_dirs) = neil_core::checkout::session_dirs(&got, &s.cwd)
             .ok_or("the working folder is not among the repositories")?;
-        let req = neil_orchestrator::SpawnRequest {
+        let mut req = neil_orchestrator::SpawnRequest {
             repo: Some(s.cwd.parse().map_err(|e| format!("{e}"))?),
             task: s.prompt.clone(),
             location: Some(neil_core::Location::Local),
@@ -342,6 +343,10 @@ impl Store for DesktopStore {
             model: s.model.clone(),
             ..Default::default()
         };
+        if let Some(name) = &s.profile {
+            // The profile's folder is ignored here: the session runs in the checkout.
+            with_profile(&mut req, &load_profile(name)?);
+        }
         progress("Starting the session…".into());
         let h = runtime(self.rt.as_ref())?;
         let id = h
@@ -469,6 +474,70 @@ impl Store for DesktopStore {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+    fn session_profiles(&self) -> Result<Vec<SessionProfile>, String> {
+        use neil_core::session_profile as sp;
+        let d = crate::projects_cmd::session_profiles_dir().map_err(|e| e.to_string())?;
+        sp::ensure_example(&d).map_err(|e| format!("session profiles: {e}"))?;
+        let (v, errs) = sp::load_dir(&d);
+        for e in errs {
+            tracing::warn!(error = %e, "session profile not loaded");
+        }
+        let recent = self.w.db.recent_session_profiles().unwrap_or_default();
+        Ok(sp::by_recent(v, &recent))
+    }
+    fn session_profile_file(&self, name: &str, create: bool) -> Result<std::path::PathBuf, String> {
+        use neil_core::session_profile as sp;
+        let d = crate::projects_cmd::session_profiles_dir().map_err(|e| e.to_string())?;
+        if create {
+            return sp::create(&d, name).map_err(|e| e.to_string());
+        }
+        let f = sp::path(&d, name).map_err(|e| e.to_string())?;
+        f.is_file()
+            .then_some(f)
+            .ok_or_else(|| format!("profile {name} is gone"))
+    }
+    fn session_profile_rename(&self, from: &str, to: &str) -> Result<(), String> {
+        let d = crate::projects_cmd::session_profiles_dir().map_err(|e| e.to_string())?;
+        neil_core::session_profile::rename(&d, from, to).map_err(|e| e.to_string())
+    }
+    fn session_profile_remove(&self, name: &str) -> Result<(), String> {
+        let d = crate::projects_cmd::session_profiles_dir().map_err(|e| e.to_string())?;
+        neil_core::session_profile::remove(&d, name).map_err(|e| e.to_string())
+    }
+    fn start_quick(&self, name: &str) -> Result<String, String> {
+        let p = load_profile(name)?;
+        let h = home();
+        let dir = match &p.work_dir {
+            Some(d) => neil_core::config::expand_home(d, h.as_deref()),
+            None => {
+                let data =
+                    neil_core::config::expand_home(&self.w.cfg.global.data_dir, h.as_deref());
+                scratch_dir(&data, name)?
+            }
+        };
+        let mut req = neil_orchestrator::SpawnRequest {
+            task: String::new(),
+            title: Some(format!("{name} session")),
+            location: Some(neil_core::Location::Local),
+            agent: Some(neil_core::Agent::Claude),
+            dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        with_profile(&mut req, &p);
+        if p.work_dir.is_some()
+            && let Some(sp) = req.session_profile.as_mut()
+        {
+            sp.extra_roots.push(dir.clone());
+        }
+        let rt = runtime(self.rt.as_ref())?;
+        let id = rt
+            .block_on(crate::projects_cmd::spawn_into(&self.w, req, None))
+            .map_err(|e| format!("{e:#}"))?;
+        Ok(format!(
+            "Quick session {id} ({name}) started in {} — under Loose sessions",
+            dir.display()
+        ))
+    }
     fn add_account(&self, name: &str) -> Result<String, String> {
         let env = |k: &str| std::env::var_os(k);
         let target = std::env::var_os("NEIL_CONFIG")
@@ -525,6 +594,46 @@ fn add_profile(target: &std::path::Path, name: &str) -> Result<String, String> {
         "added [profiles.{name}] claude_config_dir = \"{dir}\" to {}",
         target.display()
     ))
+}
+
+/// Session profile `name` from the profiles folder.
+fn load_profile(name: &str) -> Result<SessionProfile, String> {
+    let d = crate::projects_cmd::session_profiles_dir().map_err(|e| e.to_string())?;
+    let f = neil_core::session_profile::path(&d, name).map_err(|e| e.to_string())?;
+    let t = std::fs::read_to_string(&f).map_err(|e| format!("profile {name}: {e}"))?;
+    neil_core::session_profile::parse(name, &t).map_err(|e| format!("profile {name}: {e}"))
+}
+
+/// Adds what session profile `p` sets to `req`: instructions, model, permission mode,
+/// allowed tools and `--add-dir` folders (which may also be used).
+fn with_profile(req: &mut neil_orchestrator::SpawnRequest, p: &SessionProfile) {
+    let h = home();
+    let x = |d: &str| neil_core::config::expand_home(d, h.as_deref());
+    let more: Vec<std::path::PathBuf> = p.add_dirs.iter().map(|d| x(d)).collect();
+    let sp = req.session_profile.get_or_insert_with(Default::default);
+    sp.extra_roots.extend(more.iter().cloned());
+    sp.name = p.name.clone();
+    sp.append_system_prompt = Some(p.instructions.clone()).filter(|t| !t.trim().is_empty());
+    sp.permission_mode = p.permission_mode;
+    req.add_dirs.extend(more);
+    req.model = p.model.clone();
+    req.allowed_tools = p.allowed_tools.clone();
+}
+
+/// A fresh folder for a loose session of profile `name` under the scratch root.
+fn scratch_dir(data: &std::path::Path, name: &str) -> Result<std::path::PathBuf, String> {
+    let root = neil_core::session_profile::scratch_root(data);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let d = root.join(format!("{name}-{stamp}"));
+    std::fs::create_dir_all(&d).map_err(|e| format!("scratch folder: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(d)
 }
 
 fn home() -> Option<std::path::PathBuf> {
