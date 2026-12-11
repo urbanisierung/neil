@@ -525,11 +525,36 @@ pub struct State {
     pub loader: Option<Rc<LoadFn>>,
     /// `E` opens the file here (tests fake it).
     pub editor: crate::views::dialogs::memory::Editor,
+    /// How the disk check looks at the file (tests fake it: no clock, no sleeping).
+    pub stat: Stat,
     /// The 2 s disk check is armed.
     polling: bool,
     disk: Arc<std::sync::Mutex<Probe>>,
     secs_list: Rc<ListState>,
     items_list: Rc<ListState>,
+}
+
+/// Looks at the file: given the mtime seen last, the mtime now and, when it differs, the
+/// file's `content_hash`.
+pub type StatFn = dyn Fn(
+        &std::path::Path,
+        Option<std::time::SystemTime>,
+    ) -> (Option<std::time::SystemTime>, Option<String>)
+    + Send
+    + Sync;
+
+#[derive(Clone)]
+pub struct Stat(pub Arc<StatFn>);
+
+impl Default for Stat {
+    fn default() -> Self {
+        Self(Arc::new(|path, last| {
+            let m = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+            let hash =
+                (m != last).then(|| write::content_hash(std::fs::read(path).ok().as_deref()));
+            (m, hash)
+        }))
+    }
 }
 
 /// What the disk check saw last: the file's mtime, the hub's `changed` receiver.
@@ -627,7 +652,7 @@ fn poll(app: &mut App) {
         return;
     };
     let path = s.data.as_ref().and_then(|d| d.path.clone());
-    let probe = s.disk.clone();
+    let (probe, stat) = (s.disk.clone(), s.stat.clone());
     j.blocking(move |h| {
         let mut p = probe.lock().unwrap_or_else(|e| e.into_inner());
         if p.rx.is_none() {
@@ -637,16 +662,26 @@ fn poll(app: &mut App) {
         while let Some(Ok(v)) = p.rx.as_mut().map(|r| r.try_recv()) {
             hub |= v == neil_ui::registry::ViewId::Settings;
         }
-        let path = std::path::PathBuf::from(path?);
-        let m = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-        if m != p.mtime {
-            p.mtime = m;
-            let b = std::fs::read(&path).ok();
-            return Some(root(Msg::Disk(Some(write::content_hash(b.as_deref())))));
-        }
-        hub.then(|| root(Msg::Disk(None)))
+        look(&mut p, std::path::Path::new(&path?), &stat, hub)
     });
     j.after(std::time::Duration::from_secs(2), || root(Msg::Poll));
+}
+
+/// One look at the file: its new hash when the mtime moved, else the hub's word, else nothing.
+fn look(p: &mut Probe, path: &std::path::Path, stat: &Stat, hub: bool) -> Option<RootMsg> {
+    let (m, hash) = (stat.0)(path, p.mtime);
+    if m != p.mtime {
+        p.mtime = m;
+        return Some(root(Msg::Disk(hash)));
+    }
+    hub.then(|| root(Msg::Disk(None)))
+}
+
+/// One disk check now, without the hub (tests drive the 2 s poll through this).
+pub fn check_disk(s: &State) -> Option<RootMsg> {
+    let path = s.data.as_ref()?.path.clone()?;
+    let mut p = s.disk.lock().unwrap_or_else(|e| e.into_inner());
+    look(&mut p, std::path::Path::new(&path), &s.stat, false)
 }
 
 /// The file changed: reload, unless an edit is in progress (then only say so).
@@ -2017,18 +2052,18 @@ fn hints(s: &State) -> &'static str {
         _ => match cur_row(s).map(|(_, r)| r.ctl) {
             Some(c) => match c {
                 Control::Toggle => {
-                    " Space toggle · x reset · / search · u undo · h sections · Esc back"
+                    " Space toggle · x reset · / search · u undo · h sections · Shift+E edit file · Esc back"
                 }
                 Control::Int { .. } | Control::Seconds => {
-                    " Enter edit · +/- step · x reset · / search · u undo · Esc back"
+                    " Enter edit · +/- step · x reset · / search · u undo · Shift+E edit file · Esc back"
                 }
                 Control::Cycle => {
-                    " Space next · Enter pick · x reset · / search · u undo · Esc back"
+                    " Space next · Enter pick · x reset · / search · u undo · Shift+E edit file · Esc back"
                 }
                 Control::Toml => {
-                    " Enter view · e edit TOML · x reset · / search · u undo · Esc back"
+                    " Enter view · e edit TOML · x reset · / search · u undo · Shift+E edit file · Esc back"
                 }
-                _ => " Enter edit · x reset · / search · u undo · Esc back",
+                _ => " Enter edit · x reset · / search · u undo · Shift+E edit file · Esc back",
             },
             None => " a add · d delete · R rename · * default · / search · Esc back",
         },

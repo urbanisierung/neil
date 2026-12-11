@@ -450,3 +450,73 @@ fn a_change_on_disk_reloads_unless_an_edit_is_open() {
     send(&mut t, settings::Msg::Disk(None));
     assert_eq!(sound(&t), Some(toml::Value::Boolean(true)));
 }
+
+/// A fake `stat`: the mtime is a counter the test bumps, the hash that of the in-memory file.
+fn fake_stat(disk: &Arc<Mutex<Disk>>, tick: &Arc<Mutex<u64>>) -> settings::Stat {
+    let (d, k) = (disk.clone(), tick.clone());
+    settings::Stat(Arc::new(move |_, last| {
+        let m = std::time::UNIX_EPOCH + std::time::Duration::from_secs(*k.lock().unwrap());
+        let hash = (Some(m) != last).then(|| content_hash(Some(d.lock().unwrap().text.as_bytes())));
+        (Some(m), hash)
+    }))
+}
+
+/// What the 2 s poll does with the file, with no clock and no sleeping.
+fn poll(t: &mut TestLoop<App>) {
+    if let Some(m) = settings::check_disk(&t.core.app.settings) {
+        t.msg(m);
+    }
+}
+
+#[test]
+fn the_disk_poll_reloads_when_idle_keeps_an_open_edit_and_ignores_the_same_bytes() {
+    let (mut t, disk) = open(120, 40, None);
+    let tick = Arc::new(Mutex::new(1));
+    t.core.app.settings.stat = fake_stat(&disk, &tick);
+    let sound = |t: &TestLoop<App>| {
+        t.core
+            .app
+            .settings
+            .model
+            .rows()
+            .find(|r| r.covers == "notify.sound")
+            .unwrap()
+            .value
+            .clone()
+    };
+    poll(&mut t); // the first look: the same bytes as loaded
+    assert!(!t.render().contains("changed on disk"));
+    // the mtime moves but the bytes are the same: nothing happens
+    *tick.lock().unwrap() += 1;
+    poll(&mut t);
+    assert!(!t.render().contains("changed on disk"));
+    // idle: the file changes, the lens reloads
+    disk.lock().unwrap().text = DEMO.replace("sound = true", "sound = false");
+    *tick.lock().unwrap() += 1;
+    poll(&mut t);
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+    assert!(t.render().contains("changed on disk: reloaded"));
+    // an edit is open: kept, with a note
+    find(&mut t, "max_concurrent");
+    t.press("enter").press("ctrl+u").type_text("7");
+    disk.lock().unwrap().text = DEMO.to_string();
+    *tick.lock().unwrap() += 1;
+    poll(&mut t);
+    assert!(
+        t.render()
+            .contains("The file changed on disk: r to reload.")
+    );
+    assert_eq!(t.core.app.settings.edit.as_ref().unwrap().text, "7");
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+    // no change of the mtime: no message at all
+    t.press("esc");
+    poll(&mut t);
+    assert_eq!(sound(&t), Some(toml::Value::Boolean(false)));
+}
+
+#[test]
+fn the_hint_bar_names_shift_e() {
+    let (mut t, _) = open(200, 60, None);
+    find(&mut t, "notify.sound");
+    assert!(t.render().contains("Shift+E edit file"), "{}", t.render());
+}

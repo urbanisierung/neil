@@ -331,6 +331,11 @@ pub fn frame(
         })
 }
 
+/// A plain key press (what a click on a field or button stands for).
+pub fn press(code: KeyCode) -> KeyEvent {
+    KeyEvent::new_with_kind(code, KeyModifiers::NONE, KeyEventKind::Press)
+}
+
 /// Closes the open dialog.
 pub fn close(app: &mut App) {
     app.dialogs.open = None;

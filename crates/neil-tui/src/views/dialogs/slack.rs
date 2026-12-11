@@ -145,6 +145,22 @@ fn exec(app: &mut App, fx: &mut Fx, c: SlackCmd) {
     kit::run(app, fx, move || f(a, b, d), |o| msg(Msg::Result(o)));
 }
 
+/// A click on field `i` (channel, root, thread): it gets the focus, as Tab would.
+pub fn click(app: &mut App, i: usize, fx: &mut Fx) {
+    let to = [st::Field::Channel, st::Field::Root, st::Field::Thread].get(i);
+    for _ in 0..3 {
+        match &app.dialogs.slack.ui {
+            Some(u) if Some(&u.focus) != to && to.is_some() => {}
+            _ => return,
+        }
+        update(
+            app,
+            Msg::Key(kit::press(ratatui::crossterm::event::KeyCode::Tab)),
+            fx,
+        );
+    }
+}
+
 pub fn view(app: &App) -> Node<RootMsg> {
     let w = kit::inner_w(app);
     let Some(u) = &app.dialogs.slack.ui else {
@@ -160,14 +176,14 @@ pub fn view(app: &App) -> Node<RootMsg> {
     let v = st::view(u);
     let mut lines = vec![Ln::muted("Slack via Claude"), Ln::blank()];
     let mut focus = (0, 0);
-    for f in &v.fields {
+    for (n, f) in v.fields.iter().enumerate() {
         let head = format!("{}  {}", f.label, f.chars);
-        let mut l = Ln::new(head, if f.focus { Role::Accent } else { Role::Muted });
+        let mut l = Ln::new(head, if f.focus { Role::Accent } else { Role::Muted }).hit(n);
         l.bold = f.focus;
         lines.push(l);
         let first = lines.len();
         for vl in &f.lines {
-            let mut l = Ln::plain(format!("  {}", kit::clip(&vl.text, w - 2)));
+            let mut l = Ln::plain(format!("  {}", kit::clip(&vl.text, w - 2))).hit(n);
             if f.focus {
                 l.caret = vl
                     .caret

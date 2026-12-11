@@ -330,6 +330,16 @@ pub fn copy_in(
     (ok, skipped)
 }
 
+/// A click on the path line (item 0) or on staged file `i - 1`: that part gets the keys.
+pub fn click(app: &mut App, i: usize) {
+    let n = staged_len(app);
+    let s = &mut app.dialogs.attach;
+    s.list_focus = i > 0 && n > 0;
+    if s.list_focus {
+        s.sel = (i - 1).min(n - 1);
+    }
+}
+
 pub fn view(app: &App) -> Node<RootMsg> {
     let w = kit::inner_w(app);
     let s = &app.dialogs.attach;
@@ -350,11 +360,12 @@ pub fn view(app: &App) -> Node<RootMsg> {
                 Role::Accent
             },
         )
-        .bold(),
+        .bold()
+        .hit(0),
     ];
     let at_input = lines.len();
     let text = kit::clip(s.input.as_str(), w.saturating_sub(2));
-    let mut l = Ln::plain(format!("> {text}"));
+    let mut l = Ln::plain(format!("> {text}")).hit(0);
     if !s.list_focus {
         l.caret = Some(
             2 + kit::width(&kit::clip(
@@ -393,7 +404,11 @@ pub fn view(app: &App) -> Node<RootMsg> {
             f.name,
             at::size_label(f.bytes)
         );
-        lines.push(Ln::plain(kit::clip(&row, w)).sel(s.list_focus && i == s.sel));
+        lines.push(
+            Ln::plain(kit::clip(&row, w))
+                .sel(s.list_focus && i == s.sel)
+                .hit(i + 1),
+        );
         if s.list_focus && i == s.sel {
             focus = (at, at);
         }

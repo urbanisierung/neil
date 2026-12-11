@@ -538,3 +538,104 @@ fn views_module_is_the_registry() {
     open(&mut t, Kind::Attach);
     assert_eq!(t.core.app.dialogs.open, Some(Kind::Attach));
 }
+
+// ---- Mouse: fields and buttons ---------------------------------------------------------
+
+/// Screen position of the first cell of `needle`.
+fn find(t: &TestLoop<App>, needle: &str) -> (u16, u16) {
+    for (y, l) in t.render().lines().enumerate() {
+        if let Some(b) = l.find(needle) {
+            return (l[..b].chars().count() as u16, y as u16);
+        }
+    }
+    panic!("{needle} not on screen:\n{}", t.render());
+}
+
+fn click_on(t: &mut TestLoop<App>, needle: &str) {
+    let (x, y) = find(t, needle);
+    t.click(x, y);
+}
+
+#[test]
+fn slack_click_focuses_a_field() {
+    use neil_ui::slack_thread::Field;
+    let mut t = at(120, 40);
+    slack(&mut t);
+    let focus = |t: &TestLoop<App>| t.core.app.dialogs.slack.ui.as_ref().unwrap().focus;
+    click_on(&mut t, "Thread");
+    assert_eq!(focus(&t), Field::Thread);
+    click_on(&mut t, "Channel");
+    assert_eq!(focus(&t), Field::Channel);
+    click_on(&mut t, "Root");
+    assert_eq!(focus(&t), Field::Root);
+}
+
+#[test]
+fn feedback_click_focuses_fields_and_presses_the_buttons() {
+    use neil_ui::feedback::Field;
+    let opened: Arc<Mutex<Vec<String>>> = Default::default();
+    let mut t = at(120, 40);
+    t.core.app.dialogs.feedback.hooks = Some(feedback_hooks(opened.clone()));
+    open(&mut t, Kind::Feedback);
+    let ui = |t: &TestLoop<App>| t.core.app.dialogs.feedback.ui.as_ref().unwrap().view();
+    click_on(&mut t, "Details");
+    assert_eq!(ui(&t).focus, Field::Text);
+    click_on(&mut t, "Title");
+    assert_eq!(ui(&t).focus, Field::Title);
+    // The checkbox is a button: one click flips it.
+    let on = ui(&t).include_env;
+    click_on(&mut t, "Include environment");
+    assert_eq!(ui(&t).include_env, !on);
+    // Not ready: the button says so, nothing opens.
+    click_on(&mut t, "[ Open on GitHub ]");
+    assert!(t.render().contains("Add a short title first"));
+    assert!(opened.lock().unwrap().is_empty());
+    click_on(&mut t, "Title");
+    t.type_text("Palette loses focus");
+    click_on(&mut t, "Details");
+    t.type_text("Esc twice");
+    click_on(&mut t, "[ Open on GitHub ]");
+    assert_eq!(opened.lock().unwrap().len(), 1);
+    assert!(!is_open(&t));
+}
+
+#[test]
+fn organize_click_picks_a_row_and_a_double_click_accepts() {
+    let mut t = at(120, 40);
+    organize(&mut t);
+    let cur = |t: &TestLoop<App>| t.core.app.dialogs.organize.ui.as_ref().unwrap().cursor;
+    click_on(&mut t, "Move \"docs pass\"");
+    assert_eq!(cur(&t), 1);
+    // The second quick click on the same row is a double click.
+    click_on(&mut t, "Move \"docs pass\"");
+    assert_eq!(
+        t.core.app.dialogs.organize.ui.as_ref().unwrap().items.len(),
+        2
+    );
+}
+
+#[test]
+fn attach_click_moves_between_the_path_and_the_staged_rows() {
+    let dir = scratch("click");
+    let (a, b) = (dir.join("one.txt"), dir.join("two.txt"));
+    std::fs::write(&a, "1").unwrap();
+    std::fs::write(&b, "2").unwrap();
+    let mut t = at(120, 40);
+    t.core.app.dialogs.attach.data = Some(dir.join("data"));
+    open(&mut t, Kind::Attach);
+    t.type_text(&a.display().to_string()).press("enter");
+    t.type_text(&b.display().to_string()).press("enter");
+    let s = |t: &TestLoop<App>| {
+        (
+            t.core.app.dialogs.attach.list_focus,
+            t.core.app.dialogs.attach.sel,
+        )
+    };
+    click_on(&mut t, "two.txt");
+    assert_eq!(s(&t), (true, 1));
+    click_on(&mut t, "one.txt");
+    assert_eq!(s(&t), (true, 0));
+    click_on(&mut t, "Path (type it");
+    assert!(!s(&t).0);
+    let _ = std::fs::remove_dir_all(&dir);
+}

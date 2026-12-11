@@ -5,7 +5,7 @@
 //! keychain, config writes, live tests). A secret is typed into a masked buffer that only the
 //! reducer holds; nothing here ever sees, draws or logs its value.
 
-use super::{frame, line, room};
+use super::{frame_hits, line, room};
 use crate::app::App;
 use crate::rt::Fx;
 use crate::ui::{Kind, Node};
@@ -341,9 +341,9 @@ fn tone(t: neil_ui::view::Tone) -> &'static str {
 
 pub fn view(app: &App) -> Node<RootMsg> {
     let Some(ui) = app.dialogs.integrations.ui.as_ref() else {
-        return frame(app, "Integrations", vec![], "Esc close");
+        return frame_hits(app, "Integrations", vec![], "Esc close", vec![]);
     };
-    let (title, rows, hints, focus_at) = match ui.screen {
+    let (title, rows, hints, focus_at, hit) = match ui.screen {
         Screen::Card(_) => match hub::card_view(ui) {
             Some(c) => card_rows(&c),
             None => (
@@ -351,6 +351,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
                 vec![("text-muted", "Reading the settings...".to_string())],
                 "Esc back".to_string(),
                 0,
+                vec![],
             ),
         },
         _ => list_rows(ui),
@@ -366,7 +367,15 @@ pub fn view(app: &App) -> Node<RootMsg> {
         .take(n)
         .map(|(c, t)| line(c, t))
         .collect();
-    frame(app, &title, body, &hints)
+    // The row-to-item map follows the same window as the rows.
+    let hit = hit.into_iter().skip(start).take(n).collect();
+    frame_hits(app, &title, body, &hints, hit)
+}
+
+/// The keys that act on this screen (the model's own hints), for the action row.
+pub fn hints(app: &App) -> Option<String> {
+    let ui = app.dialogs.integrations.ui.as_ref()?;
+    Some(hint_line(&hub::hints(ui)))
 }
 
 fn hint_line(h: &[neil_ui::Hint]) -> String {
@@ -381,7 +390,13 @@ fn pad(s: &str, n: usize) -> String {
     format!("{:<n$}", s.chars().take(n - 1).collect::<String>())
 }
 
-type Rows = (String, Vec<(&'static str, String)>, String, usize);
+type Rows = (
+    String,
+    Vec<(&'static str, String)>,
+    String,
+    usize,
+    Vec<Option<usize>>,
+);
 
 fn list_rows(ui: &HubUi) -> Rows {
     let l = hub::list_view(ui);
@@ -394,7 +409,8 @@ fn list_rows(ui: &HubUi) -> Rows {
         },
     )];
     let mut at = 0;
-    for r in &l.rows {
+    let mut hit = vec![None];
+    for (i, r) in l.rows.iter().enumerate() {
         let test = r
             .test
             .as_ref()
@@ -412,8 +428,10 @@ fn list_rows(ui: &HubUi) -> Rows {
                 r.summary
             ),
         ));
+        hit.push(Some(i));
         if r.cursor {
             v.push(("text-muted", format!("    {}", r.purpose)));
+            hit.push(Some(i));
         }
     }
     if l.rows.is_empty() {
@@ -424,7 +442,27 @@ fn list_rows(ui: &HubUi) -> Rows {
         v,
         hint_line(&l.hints),
         at,
+        hit,
     )
+}
+
+/// A click on item `i` of the list (a double click acts, as `Enter`): the cursor moves, the
+/// reducer's own `Enter` does the rest. Only the list takes it.
+pub fn pick(app: &mut App, i: usize, act: bool, fx: &mut Fx) {
+    let Some(ui) = app.dialogs.integrations.ui.as_mut() else {
+        return;
+    };
+    if ui.screen != Screen::List || ui.reports.is_empty() {
+        return;
+    }
+    ui.cursor = i.min(ui.reports.len() - 1);
+    if act {
+        feed(
+            app,
+            HubEvent::Key(neil_ui::keymap::KeyChord::plain("enter")),
+            fx,
+        );
+    }
 }
 
 fn secret_rows(s: &SecretView, v: &mut Vec<(&'static str, String)>, at: &mut usize) {
@@ -563,5 +601,5 @@ fn card_rows(c: &CardView) -> Rows {
     if c.loading {
         v.push(("text-muted", "Reading the settings...".into()));
     }
-    (c.name.clone(), v, hint_line(&c.hints), at)
+    (c.name.clone(), v, hint_line(&c.hints), at, vec![])
 }
