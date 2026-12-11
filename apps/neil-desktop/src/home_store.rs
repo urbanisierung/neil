@@ -223,6 +223,12 @@ impl Store for DesktopStore {
             .map(|(number, title)| PrLine { number, title })
             .collect())
     }
+    fn pr_status(&self, repo: &str, number: u64) -> Option<neil_core::pr_status::PrStatus> {
+        use neil_core::onboard::{Probe, SystemProbe};
+        let slug: neil_core::ids::RepoSlug = repo.trim().parse().ok()?;
+        let gh = SystemProbe.which("gh")?;
+        neil_core::onboard::pick::gh_pr_status(&SystemProbe, &gh, &slug, number)
+    }
     fn gh_repos(&self) -> Option<Vec<String>> {
         use neil_core::onboard::{Probe, SystemProbe};
         let gh = SystemProbe.which("gh")?;

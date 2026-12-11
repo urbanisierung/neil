@@ -56,6 +56,8 @@ pub struct Row<'a> {
     pub flag: Option<(&'a str, Role)>,
     /// Sessions that need you, shown in red before the count.
     pub alert: usize,
+    /// A status column, one glyph per cell, right-aligned before the count.
+    pub cells: &'a [(&'static str, Role)],
     pub count: Option<usize>,
 }
 
@@ -70,6 +72,7 @@ impl<'a> Row<'a> {
             tone: None,
             flag: None,
             alert: 0,
+            cells: &[],
             count: None,
         }
     }
@@ -213,6 +216,22 @@ fn paint(r: &Row<'_>, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
         let w = s.chars().count() as u16;
         right = right.saturating_sub(w);
         b.set_stringn(right, a.y, &s, usize::from(w), tone(Role::Danger));
+    }
+    // The status column, but never at the label's cost: the label keeps 12 cells, the
+    // column gives up its last glyphs first (the full state is in Details).
+    let fixed = 1
+        + u16::from(r.depth)
+        + if r.fold != Fold::None { 2 } else { 0 }
+        + if r.lead.is_some() { 2 } else { 0 };
+    let used = end.saturating_sub(right) + 1 + fixed;
+    let room = a.width.saturating_sub(used + 12);
+    let cells = &r.cells[..r.cells.len().min(usize::from(room.max(2)))];
+    for (g, role) in cells.iter().rev() {
+        right = right.saturating_sub(1);
+        b.set_stringn(right, a.y, g, 1, tone(*role));
+    }
+    if !cells.is_empty() {
+        right = right.saturating_sub(1);
     }
     let mut x = a.x + 1 + u16::from(r.depth);
     if r.fold != Fold::None {

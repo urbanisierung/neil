@@ -11,6 +11,7 @@ pub mod left;
 pub mod lens;
 pub mod line;
 pub mod stage;
+pub mod status;
 pub mod toasts;
 
 use crate::rt::Fx;

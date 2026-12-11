@@ -201,6 +201,11 @@ pub trait Store: Send + Sync {
     fn open_prs(&self, _repo: &str) -> Result<Vec<PrLine>, String> {
         Err("listing pull requests is not available here".into())
     }
+    /// How pull request `repo`#`number` stands (state, CI, review, mergeability; gh CLI,
+    /// read-only). `None`: not known (gh missing, signed out, offline). Blocks (network).
+    fn pr_status(&self, _repo: &str, _number: u64) -> Option<neil_core::pr_status::PrStatus> {
+        None
+    }
     /// The user's GitHub repositories in scope (gh CLI; Neil reads no token). `None`: gh is
     /// missing or not signed in. Blocks (network).
     fn gh_repos(&self) -> Option<Vec<String>> {

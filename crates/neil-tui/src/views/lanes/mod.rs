@@ -15,6 +15,7 @@ pub mod menu;
 pub mod open;
 pub mod picker;
 pub mod rows;
+pub mod status;
 pub mod view;
 pub mod watchlog;
 
@@ -200,6 +201,10 @@ pub enum Msg {
     Menu(menu::CMsg),
     /// Select project `p` in Projects (a sub-project group's "open").
     GoProject(ProjectId),
+    /// A watched PR's status was read (`repo#number`; `None`: gh could not say).
+    PrStatus(String, Option<neil_core::pr_status::PrStatus>),
+    /// The batch of status reads ended.
+    PrBatchDone,
 }
 
 #[derive(Debug, Default)]
@@ -236,6 +241,8 @@ pub struct State {
     pub starting: Vec<TermKey>,
     /// Replaces the shell's browser opener (tests).
     pub opener: Option<open::Opener>,
+    /// Watched PRs' status (read by gh off the loop, cached).
+    pub status_cache: status::Cache,
 }
 
 /// The session-id prefix of a terminal activity's own shell (`term:<activity id>`).
@@ -318,7 +325,9 @@ pub fn act_rows(app: &App) -> (Vec<ARow>, usize) {
         return (Vec::new(), 0);
     };
     let l = &app.lanes;
-    let r = rows::activities(&app.home.snap, p, &l.folded_groups, &l.folded_acts);
+    let r = rows::activities(&app.home.snap, p, &l.folded_groups, &l.folded_acts, &|x| {
+        status::needs(app, x)
+    });
     let i = (l.act)
         .and_then(|a| r.iter().position(|x| x.sel() == a))
         .unwrap_or(0);
@@ -506,7 +515,11 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 app.lanes.alist.follow();
             }
             focus(app, Lane::Activities, fx);
+            status::mark_seen(app);
+            status::refresh(app);
         }
+        Msg::PrStatus(k, st) => status::got(app, k, st, fx),
+        Msg::PrBatchDone => app.lanes.status_cache.busy = false,
         Msg::Fold(l, i, open) => {
             let set = |s: &mut BTreeSet<i64>, id: i64| {
                 if open {
@@ -925,7 +938,12 @@ fn tree_key(app: &App, lane: Lane, k: &KeyEvent) -> Option<Option<Msg>> {
         _ => {
             let (r, i) = act_rows(app);
             let n = r.len();
-            let d = rows::AData(r, app.home.snap.clone());
+            let d = rows::AData(
+                r,
+                app.home.snap.clone(),
+                vec![Default::default(); n],
+                Default::default(),
+            );
             (key_act(k, &d, i, app.lanes.alist.rows()), n)
         }
     };

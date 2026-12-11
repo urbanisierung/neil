@@ -27,6 +27,7 @@ pub mod notify_rt;
 pub mod onboard;
 pub mod plan;
 pub mod pr_detail;
+pub mod pr_status;
 pub mod project;
 pub mod prompt;
 pub mod scope_filter;

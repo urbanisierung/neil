@@ -4,7 +4,9 @@
 use crate::ui::Role;
 use crate::ui::tree::{Fold, Row, TreeData};
 use crate::views::home::store::Snapshot;
+use crate::views::status::Badge;
 use neil_core::project::{ActivityId, ActivityKind, ProjectId};
+use neil_storage::ActivityRow;
 use std::collections::BTreeSet;
 
 /// Deepest row painted (a deeper tree is cut, never looped).
@@ -118,22 +120,25 @@ pub fn activities(
     root: ProjectId,
     folded_groups: &BTreeSet<ProjectId>,
     folded: &BTreeSet<ActivityId>,
+    needs: &dyn Fn(&ActivityRow) -> bool,
 ) -> Vec<ARow> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
-    project_acts(s, root, 0, folded, &mut out);
+    project_acts(s, root, 0, folded, needs, &mut out);
     for c in children(s, Some(root)) {
-        group(s, c, 0, folded_groups, folded, &mut seen, &mut out);
+        group(s, c, 0, folded_groups, folded, needs, &mut seen, &mut out);
     }
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 fn group(
     s: &Snapshot,
     i: usize,
     depth: u8,
     fg: &BTreeSet<ProjectId>,
     fa: &BTreeSet<ActivityId>,
+    needs: &dyn Fn(&ActivityRow) -> bool,
     seen: &mut BTreeSet<ProjectId>,
     out: &mut Vec<ARow>,
 ) {
@@ -154,9 +159,9 @@ fn group(
     if closed {
         return;
     }
-    project_acts(s, p.id, depth + 1, fa, out);
+    project_acts(s, p.id, depth + 1, fa, needs, out);
     for k in kids {
-        group(s, k, depth + 1, fg, fa, seen, out);
+        group(s, k, depth + 1, fg, fa, needs, seen, out);
     }
 }
 
@@ -165,6 +170,7 @@ fn project_acts(
     p: ProjectId,
     depth: u8,
     folded: &BTreeSet<ActivityId>,
+    needs: &dyn Fn(&ActivityRow) -> bool,
     out: &mut Vec<ARow>,
 ) {
     let mine: Vec<usize> = (0..s.acts.len())
@@ -197,10 +203,18 @@ fn project_acts(
             add(s, mine, c, depth + 1, folded, out);
         }
     }
-    for &i in &mine {
-        if s.acts[i].parent_id.is_none_or(|q| !has(q)) {
-            add(s, &mine, i, depth, folded, out);
-        }
+    let mut roots: Vec<usize> = (mine.iter().copied())
+        .filter(|&i| s.acts[i].parent_id.is_none_or(|q| !has(q)))
+        .collect();
+    // What needs the user first (itself or a child), the rest in their order (stable).
+    let wants = |i: usize| {
+        needs(&s.acts[i])
+            || (mine.iter())
+                .any(|&c| s.acts[c].parent_id == Some(s.acts[i].id) && needs(&s.acts[c]))
+    };
+    roots.sort_by_key(|&i| !wants(i));
+    for i in roots {
+        add(s, &mine, i, depth, folded, out);
     }
 }
 
@@ -235,7 +249,14 @@ impl TreeData for PData {
 }
 
 /// [`TreeData`] over Activities rows (labels borrowed from the snapshot).
-pub struct AData(pub Vec<ARow>, pub std::sync::Arc<Snapshot>);
+pub struct AData(
+    pub Vec<ARow>,
+    pub std::sync::Arc<Snapshot>,
+    /// The status of each row (parallel to the rows; `Badge::default()` for none).
+    pub Vec<Badge>,
+    /// Group rows: how many activities under it need the user.
+    pub std::collections::BTreeMap<ProjectId, usize>,
+);
 
 impl TreeData for AData {
     fn len(&self) -> usize {
@@ -244,17 +265,18 @@ impl TreeData for AData {
     fn row(&self, i: usize) -> Row<'_> {
         match &self.0[i] {
             ARow::Group {
+                id,
                 depth,
                 fold,
                 label,
                 count,
-                ..
             } => {
                 let mut x = Row::new(label);
                 x.depth = *depth;
                 x.fold = *fold;
                 x.head = true;
                 x.count = Some(*count);
+                x.alert = self.3.get(id).copied().unwrap_or(0);
                 x
             }
             ARow::Act {
@@ -265,6 +287,12 @@ impl TreeData for AData {
                 x.depth = *depth;
                 x.fold = *fold;
                 x.lead = Some(mark(a.kind));
+                let b = &self.2[i];
+                x.cells = &b.cells;
+                if b.needs {
+                    x.tone = Some(Role::Warning);
+                    x.head = true;
+                }
                 x
             }
         }
@@ -340,7 +368,7 @@ mod tests {
     #[test]
     fn activities_group_sub_projects_and_nest_children() {
         let s = snap();
-        let r = activities(&s, 1, &BTreeSet::new(), &BTreeSet::new());
+        let r = activities(&s, 1, &BTreeSet::new(), &BTreeSet::new(), &|_| false);
         let v: Vec<_> = r
             .iter()
             .map(|r| match r {
@@ -357,8 +385,32 @@ mod tests {
             ("a13", 2),
         ];
         assert_eq!(v, want.map(|(a, b)| (a.to_string(), b as u8)).to_vec());
-        let r = activities(&s, 1, &BTreeSet::from([2]), &BTreeSet::from([10]));
+        let r = activities(&s, 1, &BTreeSet::from([2]), &BTreeSet::from([10]), &|_| {
+            false
+        });
         assert_eq!(r.len(), 2, "child of 10 and the group's rows are folded");
+    }
+
+    #[test]
+    fn rows_that_need_the_user_come_first_children_stay_under_parents() {
+        let mut s = snap();
+        s.acts.push(a(14, 1, None));
+        let ids = |r: Vec<ARow>| -> Vec<i64> {
+            r.iter()
+                .filter_map(|r| match r {
+                    ARow::Act { id, .. } => Some(*id),
+                    _ => None,
+                })
+                .collect()
+        };
+        let none = BTreeSet::new();
+        let r = activities(&s, 1, &none, &none, &|x| x.id == 14);
+        assert_eq!(&ids(r)[..3], [14, 10, 11]);
+        // A child that needs the user lifts its parent.
+        let r = activities(&s, 1, &none, &none, &|x| x.id == 11);
+        assert_eq!(&ids(r)[..3], [10, 11, 14]);
+        let r = activities(&s, 1, &none, &none, &|_| false);
+        assert_eq!(&ids(r)[..3], [10, 11, 14]);
     }
 
     #[test]
