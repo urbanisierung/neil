@@ -12,6 +12,7 @@
 
 pub mod find;
 pub mod grants;
+pub mod handoff;
 pub mod local;
 pub mod menu;
 pub mod open;
@@ -238,6 +239,8 @@ pub enum Msg {
     Copy(String),
     /// Find across projects (`/`) and the needs-you jump (`g`).
     Find(find::Msg),
+    /// The handoff card (`H`, S4).
+    Handoff(handoff::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -292,6 +295,8 @@ pub struct State {
     pub find: Option<find::State>,
     /// Session grants: the live list and the `G` dialog.
     pub grants: grants::State,
+    /// The handoff card and the handoff links (`H`).
+    pub handoff: handoff::State,
 }
 
 impl State {
@@ -315,6 +320,7 @@ pub fn want_refs(app: &mut App) {
         return;
     }
     grants::want(app);
+    handoff::want(app);
     let live: BTreeSet<ActivityId> = app.home.snap.acts.iter().map(|a| a.id).collect();
     app.lanes.refs.retain(|a, _| live.contains(a));
     let now = app.home.snap.now;
@@ -805,6 +811,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Subs(m) => subs::update(app, m, fx),
         Msg::Profiles(m) => profiles::update(app, m, fx),
         Msg::Grants(m) => grants::update(app, m, fx),
+        Msg::Handoff(m) => handoff::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             Lane::Details => {
@@ -1023,7 +1030,8 @@ pub fn typing(app: &App) -> bool {
                 .is_some_and(|p| matches!(p.mode, profiles::Mode::Name { .. }))
             || l.picker.as_ref().is_some_and(picker::typing)
             || matches!(l.mode, Mode::Name { .. })
-            || l.find.is_some())
+            || l.find.is_some()
+            || handoff::typing(app))
 }
 
 /// Keys while the lanes are the screen. `None`: not the lanes' (Ctrl and Alt chords, `?`,
@@ -1051,6 +1059,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.grants.dialog.is_some() {
         return Some(grants::key(app, k));
+    }
+    if app.lanes.handoff.card.is_some() {
+        return Some(handoff::key(app, k));
     }
     if app.lanes.picker.is_some() {
         return Some(picker::key(app, k));
@@ -1189,8 +1200,13 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             _ => None,
         },
         (KeyCode::Char('m'), Lane::Projects) => p.map(|p| Msg::Begin(Mode::Move(p))),
+        (KeyCode::Char('H'), Lane::Activities | Lane::Details) => {
+            Some(Msg::Handoff(handoff::Msg::Open))
+        }
         (KeyCode::Char('o'), Lane::Activities | Lane::Details) => match selected(app) {
-            Some(ASel::Act(a)) => Some(Msg::Open(a)),
+            Some(ASel::Act(a)) => {
+                Some(handoff::jump_target(app, a).map_or(Msg::Open(a), Msg::Handoff))
+            }
             Some(r @ (ASel::Branch(..) | ASel::Pr(..))) => Some(Msg::OpenRef(r)),
             _ => None,
         },
@@ -1344,6 +1360,9 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
     }
     if app.lanes.find.is_some() {
         return Some(find::wrap(find::Msg::Paste(t)));
+    }
+    if let Some(m) = handoff::paste(app, t.clone()) {
+        return Some(m);
     }
     let field = matches!(app.lanes.mode, Mode::Name { .. })
         || app.lanes.picker.as_ref().is_some_and(|p| p.input.is_some());

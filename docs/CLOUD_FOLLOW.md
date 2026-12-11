@@ -174,7 +174,40 @@ result goes back by copy (R3).
    until a real login is probed (`scripts/probe-cloud-loop.sh`); the card, the events and
    the preview already carry a `Route`, so a new route is one arm in `LocalReturn`.
 
-## Not verified against a real claude / GitHub
+## Handoff both ways (`H`)
+
+`H` on a session row in the lanes opens the handoff card.
+
+**A local session: "Continue in cloud".** Neil checks, read-only and on a job:
+
+| Check | Fails when | Fix on the card |
+|---|---|---|
+| Repository allowed | origin is not a GitHub repository in the profile's cloud scope | add it to `cloud_scope`, or `c` copy the brief |
+| Tree clean | a file is changed or untracked | `p` asks the session to commit and push |
+| Branch pushed | `origin/<branch>` is missing or behind the local branch | `p` |
+| Not behind | origin has commits the branch lacks (as of the last fetch) | `p` (the session pulls and pushes) |
+
+Each check is a line with `✓`, `✗` or `?` (git could not say) and its fix. Neil runs only
+`symbolic-ref`, `config --get`, `status`, `rev-parse --verify` and `rev-list --count`, with
+`GIT_OPTIONAL_LOCKS=0`: no fetch, push, commit or stash, and no file in the repository or
+its `.git` changes. `p` sends one line to the local session ("Please commit your current
+work on this branch and push the branch to origin …"); you see it in its pane, and the
+session does the write with its own tools. `r` checks again.
+
+When every check passes, the brief is an editable field. Neil assembles it without a model:
+the title, the repository, the branch, the last prompt you typed in the session (secrets
+masked) and the check lines. `Ctrl+S` checks once more and starts a cloud session with the
+brief as its task, in the same project. The local row gets `→`, the cloud row `←`; Details
+says where the work went, and `o` on either row jumps to the other. The link is a row in
+Neil's own database (`links`, kind `handoff`).
+
+**A cloud session: "Work on it here".** The card says where the work lands before you press
+a key: "this folder is on the branch already", "this folder is clean: it switches to
+`<branch>`", "another worktree has `<branch>`", or "this folder has changes, a separate
+worktree is used". Teleport is preselected; `←/→` picks a new local session alongside
+instead. `Ctrl+S` (or Enter) starts it. Without a checkout or a known branch the card says
+why and starts nothing.
+
 
 * Whether GitHub search finds the session id inside the `claude.ai/code/session_…` link in
   a PR body (tokenization). If it does not, only PR links printed on screen are found.
@@ -183,6 +216,9 @@ result goes back by copy (R3).
 * Whether the refusal text is the same on every platform and version (the check uses the
   substring `not enabled for your account`).
 * Attach on an account where it is enabled.
+* Handoff to the cloud: whether `claude --cloud "<brief>"` starts on the branch the brief
+  names (the brief asks the session to check it out; claude has no branch flag that Neil
+  knows). Tested with the fake backend only; manual steps in `VERIFY-CLOUD.md` (d).
 
 ## Discovery: sessions Neil did not start
 

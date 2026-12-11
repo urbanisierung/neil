@@ -97,6 +97,7 @@ pub fn active(app: &App) -> bool {
         && app.lanes.local.is_none()
         && app.lanes.profiles.is_none()
         && app.lanes.grants.dialog.is_none()
+        && app.lanes.handoff.card.is_none()
         && app.lanes.menu.is_none()
         && app.layers.is_empty()
         && app.dialogs.open.is_none()
@@ -325,6 +326,7 @@ fn activities(app: &App) -> Vec<Node<Root>> {
     }
     let (mut badges, groups) = super::status::for_rows(app, &r);
     super::grants::mark_rows(app, &r, &mut badges);
+    super::handoff::mark_rows(app, &r, &mut badges);
     vec![
         Node::leaf(
             "grow",
@@ -393,6 +395,7 @@ fn details(app: &App) -> Vec<Node<Root>> {
             ];
             v.extend(status_facts(app, x));
             v.extend(super::grants::details(app, x));
+            v.extend(super::handoff::details(app, x));
             v.extend([
                 fact("Repository", x.repo.as_deref().unwrap_or("—")),
                 fact("Account", x.account.as_deref().unwrap_or("default")),
@@ -580,6 +583,7 @@ pub fn footer(app: &App) -> Node<Root> {
         || l.subs.is_some()
         || l.profiles.is_some()
         || l.grants.dialog.is_some()
+        || l.handoff.card.is_some()
     {
         // The modal shows its own keys.
         vec![]
@@ -623,6 +627,7 @@ pub fn overlay(app: &App) -> Option<Node<Root>> {
         .or_else(|| super::subs::view(app))
         .or_else(|| super::profiles::view(app))
         .or_else(|| super::grants::view(app))
+        .or_else(|| super::handoff::view(app))
         .or_else(|| super::local::view(app))
         .or_else(|| picker::view(app))
 }

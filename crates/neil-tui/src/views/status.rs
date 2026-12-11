@@ -296,6 +296,11 @@ pub fn grant(utf8: bool) -> (&'static str, Role) {
     (if utf8 { "⚿" } else { "g" }, Role::Warning)
 }
 
+/// Handoff links (S4, `views/lanes/handoff.rs`): a local row whose work continued in the
+/// cloud, and a cloud row that came from a local session.
+pub const HANDOFF_OUT: Cell = ("→", ro(Role::Info));
+pub const HANDOFF_IN: Cell = ("←", ro(Role::Info));
+
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {

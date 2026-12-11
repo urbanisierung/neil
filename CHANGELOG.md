@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Handoff card `H` in the lanes: a local session continues in the cloud after read-only checks (repository allowed, tree clean, branch pushed, not behind; Neil never pushes, `p` asks the session to), with a brief assembled without a model; a cloud session continues here by teleport or alongside, with the reason in words. Linked rows show `→` / `←`; `o` jumps between them.
+
 ### Terminal look (lanes)
 
 - Settings never opens empty: all sections show at once with `…` values, "Reading settings…", an error line with `r` to retry. New sections "Bridges" (removed Slack keys, read-only) and "This device" (`ui-prefs.toml`: theme, auto-advance, send delay, sidebar grouping, first-run card; not synced). GitHub-like status colours: merged is purple (magenta at 16 colours), idle is grey, `‼` needs your decision, `▲` stuck, `◆` ready; one table in `views::status`. The PRs lens uses the lanes' state column. Pull request Details start with "Blocked by: …" or "Ready to merge"; `z` zooms the focused lane; lane errors show in red.

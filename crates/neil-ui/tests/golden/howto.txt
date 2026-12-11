@@ -86,6 +86,7 @@ u | remove
 Ctrl+V | attach image
 c | copy branch
 G | grant for the waiting session
+H | handoff: cloud / here
 Enter/i | type
 h | back
 [ ] | tabs

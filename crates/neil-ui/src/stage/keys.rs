@@ -1024,6 +1024,7 @@ pub mod lanes {
         ("g", "next needs you"),
         ("z", "zoom lane"),
         ("G", "grant for the waiting session"),
+        ("H", "handoff: cloud / here"),
     ];
     /// The find bar (`/`): text types, `/` too.
     pub const FIND: &[(&str, &str)] = &[
@@ -1103,6 +1104,25 @@ pub mod lanes {
         ("←/→", "duration, use limit"),
         ("↑↓", "move"),
         ("d", "revoke grant"),
+        ("Esc", "close"),
+    ];
+    /// The handoff card (`H`, docs/CLOUD_FOLLOW.md): checks of a local session.
+    pub const HANDOFF_CHECKS: &[(&str, &str)] = &[
+        ("p", "ask to push"),
+        ("c", "copy brief"),
+        ("r", "check again"),
+        ("Esc", "close"),
+    ];
+    /// Every check passed: the brief field.
+    pub const HANDOFF_BRIEF: &[(&str, &str)] = &[
+        ("Ctrl+S", "start in cloud"),
+        ("Enter", "new line"),
+        ("Esc", "close"),
+    ];
+    /// A cloud session: where its work lands here.
+    pub const HANDOFF_LOCAL: &[(&str, &str)] = &[
+        ("Ctrl+S", "continue here"),
+        ("←/→", "teleport / alongside"),
         ("Esc", "close"),
     ];
     /// Moving an activity: pick the project in Projects.

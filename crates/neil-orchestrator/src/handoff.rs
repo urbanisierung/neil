@@ -858,6 +858,26 @@ impl crate::Orchestrator {
         links_of(&self.d.db.links_all().unwrap_or_default())
     }
 
+    /// Continues cloud session `id` on this machine: `teleport` (the conversation comes here;
+    /// [`crate::branch_here`] picks this folder or a worktree), else a new local session
+    /// alongside on its own branch. Returns the session that now runs here.
+    pub async fn handoff_to_local(
+        &self,
+        id: &SessionId,
+        teleport: bool,
+    ) -> Result<SessionId, crate::OrchError> {
+        if teleport {
+            self.follow_cloud(id, crate::CloudFollow::Teleport).await?;
+            return Ok(id.clone());
+        }
+        let branch = self.session_branch(id).ok_or_else(|| {
+            crate::OrchError::NotResumable(
+                "Neil has not seen the branch of this cloud session yet".into(),
+            )
+        })?;
+        self.alongside(id, &branch).await
+    }
+
     /// Where cloud session `id` would land on this machine, read-only (`None`: no checkout or
     /// no branch known; the line says why). BLOCKS: a job thread.
     pub fn handoff_local_route(
