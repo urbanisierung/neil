@@ -135,6 +135,7 @@ A Terminal activity gets a shell of its own. Its history, last 5000 lines of scr
 | `R` | Review a local session's changes, or a cloud session's PR diff ([REVIEW.md](REVIEW.md)) |
 | `H` | Handoff: a local session to the cloud, a cloud session here ([CLOUD_FOLLOW.md](CLOUD_FOLLOW.md#handoff-both-ways-h)) |
 | `%` | Usage card (plan limits, forecast, top sessions); `%` or `Esc` closes |
+| `I` | Instances: who runs the schedules, which sessions are open where ([profiles](PROFILES.md)) |
 | `z` | Zoom the lane |
 | `?` / `F1` | Help |
 | `Esc` | Clear, else close, else leave the lane |

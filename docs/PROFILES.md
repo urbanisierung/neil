@@ -226,7 +226,52 @@ another instance:
 * **Names.** 1-32 characters of `a-z 0-9 - _`, starting with a letter or digit.
 * **Every command** accepts `--instance`: `neil --instance work sessions list` reads that
   instance's database.
-* **Workflows and subscriptions.** Instances have separate databases. Two instances with the
-  same workflow files both fire them: scope a workflow to a profile, and give each instance
-  its own profile.
+* **Workflows and subscriptions.** Instances have separate databases but share one small
+  registry, so a schedule fires once however many instances run (next section).
 * A taken web port never leaves the page dead: Neil says so on stderr and uses a free port.
+
+## Instances that know each other
+
+Every instance on the machine, named or not, keeps one row in a shared registry,
+`<data root>/instances.db` (the data dir without its `instances/NAME` tail; default
+`~/.local/share/neil/instances.db`). The row holds the instance name (`main` without
+`--instance`), its profile, its pid, a random start nonce (so a reused pid is never taken
+for the old process), its start and heartbeat times and the ids of the sessions whose
+terminal it hosts. Nothing secret is stored.
+
+| What | How |
+|---|---|
+| Heartbeat | every 5 s, on a job; a row older than 20 s is dead and removed; a clean exit removes its row at once |
+| Leader | per profile: the oldest live instance running that profile (when none runs it, the oldest live instance) |
+| Workflow schedules | the leader claims each due slot in the registry (one atomic insert) and runs it; the others count a claimed slot as done and keep an unclaimed one due for 60 s, so a leader killed before its slot is taken over and the slot runs once, late but not lost |
+| Config subscriptions (`[[subscription]]`) | polled by the leader of the instance's profile only |
+| Status line | under Projects: `schedules: run by <name>` when another instance leads this one's profile |
+| `⧉` | a session row whose terminal another instance hosts; Details say `⧉ live in <name>` |
+| Read-only | Details of such a session do not take the keyboard; `Enter`/`i` asks first (`y` takes it, any other key keeps it there), or says that the terminal is only in that window |
+| `I` | the instances card: name, profile, the profiles whose schedules it runs, sessions open |
+| `neil instances [--json]` | the same, read only (a missing registry is "no Neil instance is running" and is not created) |
+
+**Never waits.** The registry has its own connection; each statement gives up after 50 ms
+and runs on a job, never on the UI thread. A locked, slow or unreadable registry shows
+`instances: unknown` under Projects. One failed heartbeat keeps the last rows; after 20 s
+without a good read an instance runs its schedules alone, as Neil did before instances
+knew each other. A file that is not a database is moved aside to `instances.db.corrupt`
+and a new one is made; a deleted one is made again on the next heartbeat.
+
+What still runs in every instance: event-triggered workflows and command watches (they come
+from the instance's own database), and `neil wf serve` (a separate process with no row).
+`neil demo` joins no registry.
+
+Known limits (by design for now):
+
+- The schedule toggle (`neil wf schedule enable/disable`) lives in each instance's own database, but
+  only the leader runs the schedule: toggle it in the instance that leads its profile
+  (`neil instances`). A toggle in a follower changes nothing until that follower leads.
+- A new leader polls a config subscription from its own last cursor, so events the old
+  leader already reported since then can be reported again once after a takeover.
+- An instance that restarts within 20 s of a crash sees its old row until it is dead:
+  for those seconds it may show `schedules: run by <its own name>` and `⧉` on its own
+  sessions. Schedules are late, not lost.
+- A process paused for longer than 20 s (a suspended laptop) leads again when it comes back
+  if it is the oldest; the slot claims keep each run single.
+- `neil instances` opens the registry read only: it never creates, repairs or changes it.

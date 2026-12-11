@@ -1007,6 +1007,7 @@ pub mod lanes {
         ("z", "zoom lane"),
         ("w", "catch-up"),
         ("%", "usage"),
+        ("I", "instances"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("Enter", "details"),
@@ -1030,6 +1031,7 @@ pub mod lanes {
         ("R", "review changes"),
         ("H", "handoff: cloud / here"),
         ("%", "usage"),
+        ("I", "instances"),
     ];
     /// The find bar (`/`): text types, `/` too.
     pub const FIND: &[(&str, &str)] = &[
@@ -1130,6 +1132,8 @@ pub mod lanes {
         ("←/→", "teleport / alongside"),
         ("Esc", "close"),
     ];
+    /// The instances card (`I`, docs/PROFILES.md).
+    pub const INSTANCES: &[(&str, &str)] = &[("Esc", "close")];
     /// Moving an activity: pick the project in Projects.
     pub const MOVE_ACT: &[(&str, &str)] = &[
         ("j/k", "pick project"),

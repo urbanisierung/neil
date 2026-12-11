@@ -323,6 +323,8 @@ pub fn queued(word: &str) -> Badge {
         headline: None,
     }
 }
+/// A session open in another Neil instance (`tui9-instances`, docs/PROFILES.md).
+pub const ELSEWHERE: Cell = ("⧉", ro(Role::Info));
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]

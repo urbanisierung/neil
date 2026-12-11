@@ -167,6 +167,25 @@ impl Scheduler {
             };
             let running = self.history.running(name, now).unwrap_or(true);
             let plan = schedule::decide(&spec, name, &mut st, now, running);
+            // Instances of one profile share the slot: the leader claims it, the others
+            // count it as done, or keep it due (state not saved) until one of them has.
+            // The engine first: a run that cannot start never claims (and so is not lost
+            // for the other instances).
+            let eng = plan.run.as_ref().map(|_| (self.engine_for)(&spec.profile));
+            let gate = match (plan.run.as_ref(), eng.as_ref()) {
+                (Some((slot, _)), Some(Ok(_))) => {
+                    let due = spec.fire_at(name, *slot) * 1000;
+                    Some(neil_core::instance::slot(
+                        &spec.profile,
+                        &format!("wf:{name}:{slot}"),
+                        due,
+                    ))
+                }
+                _ => None,
+            };
+            if gate == Some(neil_core::instance::Slot::Wait) {
+                continue;
+            }
             if let Err(e) = self.history.save_sched(name, &st) {
                 self.note(name, format!("schedule state not saved: {e}"));
                 continue; // fail closed: never run without a persisted next slot
@@ -177,20 +196,23 @@ impl Scheduler {
             let Some((slot, why)) = plan.run else {
                 continue;
             };
+            let eng = match eng {
+                Some(Ok(eng)) if gate == Some(neil_core::instance::Slot::Run) => eng,
+                Some(Err(e)) => {
+                    self.note(
+                        name,
+                        format!("not started: profile {:?}: {e}", spec.profile),
+                    );
+                    continue;
+                }
+                _ => continue,
+            };
             let (trigger, dedupe) = match why {
                 Why::Due => ("schedule", format!("sched:{slot}")),
                 Why::CatchUp => ("schedule:missed", format!("sched:{slot}")),
                 Why::Queued => ("schedule:queued", format!("sched:{slot}")),
             };
-            match (self.engine_for)(&spec.profile) {
-                Ok(eng) => {
-                    self.launch_with(eng, l.clone(), sched_opts(&spec, trigger, Some(dedupe)))
-                }
-                Err(e) => self.note(
-                    name,
-                    format!("not started: profile {:?}: {e}", spec.profile),
-                ),
-            }
+            self.launch_with(eng, l.clone(), sched_opts(&spec, trigger, Some(dedupe)));
         }
     }
 

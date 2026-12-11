@@ -382,6 +382,7 @@ impl App {
         jobs.watch();
         jobs.watch_notices();
         jobs.watch_links();
+        views::lanes::instances::watch(&jobs);
         let h = jobs.handle().clone();
         let mut a = Self::with_fleet(Fleet::default());
         a.host = views::lens::host::Host::new(h.cfg.clone());

@@ -446,9 +446,12 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
         tokio::spawn(neil_core::task::boxed(async move {
             loop {
                 let every = Duration::from_secs(interval_secs(&sub));
-                match tick(&w.db, &host, &sub, poller.as_ref(), now()).await {
-                    Ok(evs) => record(&w, &sub, evs).await,
-                    Err(e) => tracing::warn!("subscription {}: {e}", sub.id),
+                // One instance per profile polls (docs/PROFILES.md); the others skip.
+                if neil_core::instance::is_leader(None) {
+                    match tick(&w.db, &host, &sub, poller.as_ref(), now()).await {
+                        Ok(evs) => record(&w, &sub, evs).await,
+                        Err(e) => tracing::warn!("subscription {}: {e}", sub.id),
+                    }
                 }
                 tokio::select! { _ = stop.cancelled() => return, _ = tokio::time::sleep(every) => {} }
             }
