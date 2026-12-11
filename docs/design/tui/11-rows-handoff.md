@@ -36,7 +36,13 @@ Find (`/`) and `g` open the group of the row they jump to (`find::jump` → `cat
 
 ## Gates
 
-See the commit message of the lane's last commit for fmt, clippy, tests; probe and size below.
+- `cargo fmt --all`, `cargo clippy --workspace --all-targets -D warnings`, `cargo test --workspace`: pass. Goldens: `howto.txt` (`w catch-up`). Schema blessed, `CONFIG.md` table updated.
+- Snapshots regenerated and reviewed: new `lanes_rows/{group_*,open_120x40,details_120x40}`, `lanes_catchup/card_*`; changed `lanes/refs_*` and `lanes_find/rollup_120x40` (branch/PR status became glyphs), `layers/help_*` (the `w` row).
+- Bench `tui/title_group_5000`: 172 µs median (budget 300 µs; first version 3.6 ms at `opt-level = "z"`, now an ASCII fast path and an identity hasher). `tui/find_scan_5000` 124 µs.
+- `scripts/size-gate.sh target/release/neil 20971520` (release set of `perf.yml`):
+  base `d1a7fab` 21,795,056 B, head 21,854,704 B: **+59,648 B**. Both over the 20 MiB gate, which
+  `perf.yml` runs report-only (owner decision 2026-12-11); the gate was not raised.
+- `scripts/tui-probe.sh target/release/neil demo --cols 200 --rows 60`, head (quiet machine): first frame 69.5 ms, key p99 1.03/1.06 ms, pass. Base on the same machine: key p99 1.42/1.30 ms. During a concurrent build the head measured 1.8–3.0 ms (noise). `--cols 80 --rows 24` fails on base and head alike: marker `Ctrl+Q quit` not seen (the 80-column footer is cut); not from this lane.
 
 ## Kit gaps (generic)
 
