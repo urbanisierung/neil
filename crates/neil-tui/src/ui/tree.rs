@@ -171,11 +171,7 @@ impl<M> Widget<M> for Tree<M> {
         let base = cx.style();
         let sel_style = crate::ui::theme::selected(cx, base);
         let len = self.data.len();
-        for (y, i) in self
-            .state
-            .window(len, area.height, self.selected)
-            .enumerate()
-        {
+        for (y, i) in self.state.window_in(area, len, self.selected).enumerate() {
             let line = Rect::new(area.x, area.y + y as u16, area.width, 1);
             let sel = i == self.selected;
             if sel {

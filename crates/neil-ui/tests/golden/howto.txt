@@ -63,20 +63,21 @@ Ctrl+Z | undo in the field
 Esc | leave without sending
 ## Lanes: projects, activities, details
 n | new project
-N | sub-project
 a | add activity
+. | actions
+N | sub-project
 r | rename
-d | delete
 m | move
-h/l | fold
-u | remove
-o | open in browser
-Enter | details · move under it
+d | delete
 L | new local session
-Enter/i | type in the terminal
+h/l | fold
+Enter | details · move under it
+o | open in browser
+u | remove
+Enter/i | type
+h | back
 / | find
 [ ] | tabs
-h | back
 Ctrl+g Esc | leave the terminal
 Ctrl+g c | copy
 Ctrl+g / | find
@@ -85,7 +86,7 @@ Ctrl+g g | send Ctrl+g
 j/k | pick parent
 t | top level
 Esc | cancel
-Tab | lane
 Ctrl+K | menu
 ? | help
+Tab | lane
 Ctrl+Q | quit

@@ -2271,7 +2271,8 @@ pub fn view(app: &App) -> Node<RootMsg> {
         _ => (String::new(), "truncate"),
     };
     root.push(line(m, class));
-    root.push(line(hints(s), "truncate text-muted"));
+    let hint = neil_ui::stage::keys::lanes::fit_str(hints(s), usize::from(app.cols));
+    root.push(line(hint, "truncate text-muted"));
     if let Some(p) = &s.pop {
         let name = cur_row(s)
             .map(|(_, r)| r.key().to_string())

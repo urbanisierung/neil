@@ -798,8 +798,11 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                 .into(),
         );
     }
-    body.push(muted(hints::line(&[keys])));
     let wd = app.cols.saturating_sub(6).clamp(30, 64);
+    body.push(muted(hints::fit(
+        &[keys],
+        usize::from(wd.saturating_sub(4)),
+    )));
     let h = app.rows.saturating_sub(6).clamp(8, 20);
     let title = match s.step {
         Step::Repos if watch => format!("Watch a pull request · {name} · choose the repository"),

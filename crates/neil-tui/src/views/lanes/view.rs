@@ -16,11 +16,44 @@ fn line(s: impl Into<String>) -> Node<Root> {
     text(s.into()).class("truncate shrink-0").into()
 }
 
-fn title(app: &App, l: Lane, name: &str) -> String {
+/// A blank line between a block and the next.
+fn gap() -> Node<Root> {
+    text(String::new()).class("h-1 shrink-0").into()
+}
+
+/// A `label   value` fact row, labels in one column.
+fn fact(label: &str, value: impl AsRef<str>) -> Node<Root> {
+    line(format!("{label:<11}{}", value.as_ref()))
+}
+
+/// An empty state: what is (not) here, then what to press.
+fn empty(what: &str, keys: &[(&str, &str)]) -> Vec<Node<Root>> {
+    let mut v = vec![muted(what)];
+    if !keys.is_empty() {
+        v.push(gap());
+    }
+    let w = keys
+        .iter()
+        .map(|(k, _)| k.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 2;
+    v.extend(keys.iter().map(|(k, d)| {
+        text(format!("{k:<w$}{d}"))
+            .class("text-muted truncate shrink-0")
+            .into()
+    }));
+    v
+}
+
+fn title(app: &App, l: Lane, name: &str, n: Option<usize>) -> String {
+    let n = n
+        .filter(|n| *n > 0)
+        .map_or(String::new(), |n| format!(" ({n})"));
     if app.lanes.focus == l {
-        format!("▶ {name}")
+        format!("▶ {name}{n}")
     } else {
-        name.to_string()
+        format!("{name}{n}")
     }
 }
 
@@ -28,6 +61,7 @@ fn title(app: &App, l: Lane, name: &str) -> String {
 pub fn active(app: &App) -> bool {
     app.lanes.picker.is_none()
         && app.lanes.local.is_none()
+        && app.lanes.menu.is_none()
         && app.layers.is_empty()
         && app.dialogs.open.is_none()
         && app.host.st.stage_vm.layer.is_none()
@@ -47,6 +81,8 @@ pub fn widths(cols: u16) -> (u16, u16) {
 
 pub fn body(app: &App) -> Node<Root> {
     let (pw, aw) = widths(app.cols);
+    let np = app.home.snap.projects.len();
+    let na = super::project(app).map(|p| app.home.snap.in_project(p).count());
     row(
         "grow",
         [
@@ -54,16 +90,17 @@ pub fn body(app: &App) -> Node<Root> {
                 &format!("w-{pw} shrink-0 {}", frame(app, Lane::Projects)),
                 projects(app),
             )
-            .title(&title(app, Lane::Projects, "Projects")),
+            .title(&title(app, Lane::Projects, "Projects", Some(np))),
             col(
                 &format!("w-{aw} shrink-0 {}", frame(app, Lane::Activities)),
                 activities(app),
             )
-            .title(&title(app, Lane::Activities, "Activities")),
+            .title(&title(app, Lane::Activities, "Activities", na)),
             col(&format!("grow {}", frame(app, Lane::Details)), details(app)).title(&title(
                 app,
                 Lane::Details,
                 "Details",
+                None,
             )),
         ],
     )
@@ -101,7 +138,13 @@ fn projects(app: &App) -> Vec<Node<Root>> {
                 (None, None) => "New project".to_string(),
             };
             out.push(muted(format!("{what}:")));
-            out.push(line(format!("{text}▏")));
+            let field = format!("{text}▏");
+            out.push(
+                crate::ui::text(field)
+                    .class("truncate shrink-0 text-accent")
+                    .into(),
+            );
+            out.push(gap());
         }
         Mode::Delete(id) => {
             let parents: Vec<_> = snap.projects.iter().map(|p| (p.id, p.parent_id)).collect();
@@ -112,25 +155,34 @@ fn projects(app: &App) -> Vec<Node<Root>> {
                 0 => String::new(),
                 n => format!(" and {n} sub-project{}", if n == 1 { "" } else { "s" }),
             };
-            out.push(muted(format!(
-                "Delete {}{sub}? Its activities stay, unassigned. y deletes · Esc keeps",
-                name_of(*id)
-            )));
+            out.push(
+                text(format!("Delete {}{sub}?", name_of(*id)))
+                    .class("text-danger wrap shrink-0")
+                    .into(),
+            );
+            out.push(muted("Its activities stay, unassigned."));
+            out.push(gap());
         }
-        Mode::Move(id) => out.push(muted(format!(
-            "Move {} under the selected project · Enter · t top level · Esc",
-            name_of(*id)
-        ))),
+        Mode::Move(id) => {
+            out.push(
+                text(format!("Move {} under…", name_of(*id)))
+                    .class("text-accent wrap shrink-0")
+                    .into(),
+            );
+            out.push(gap());
+        }
         Mode::Normal => {}
     }
     let (r, i) = super::project_rows(app);
     if r.is_empty() {
-        let s = if app.home.loaded || app.home.store.is_none() {
-            "No projects — press n to create one"
+        if app.home.loaded || app.home.store.is_none() {
+            out.extend(empty(
+                "No projects yet.",
+                &[("n", "new project"), ("L", "new local session")],
+            ));
         } else {
-            "Reading…"
-        };
-        out.push(muted(s));
+            out.push(muted("Reading…"));
+        }
     } else {
         out.push(
             Node::leaf(
@@ -147,18 +199,25 @@ fn projects(app: &App) -> Vec<Node<Root>> {
         );
     }
     if !l.status.is_empty() {
-        out.push(muted(l.status.clone()));
+        out.push(
+            text(l.status.clone())
+                .class("text-muted truncate shrink-0")
+                .into(),
+        );
     }
     out
 }
 
 fn activities(app: &App) -> Vec<Node<Root>> {
     if super::project(app).is_none() {
-        return vec![muted("Select a project first")];
+        return empty("Create a project first.", &[("n", "new project")]);
     }
     let (r, i) = super::act_rows(app);
     if r.is_empty() {
-        return vec![muted("No activities — press a to add one")];
+        return empty(
+            "No activities in this project yet.",
+            &[("a", "add activity"), ("L", "new local session")],
+        );
     }
     vec![
         Node::leaf(
@@ -178,20 +237,29 @@ fn activities(app: &App) -> Vec<Node<Root>> {
 fn details(app: &App) -> Vec<Node<Root>> {
     let snap = &app.home.snap;
     let Some(sel) = super::selected(app) else {
-        return vec![muted(match super::project(app) {
-            Some(_) => "Nothing selected — press a to add an activity",
-            None => "No project yet — press n to create one",
-        })];
+        return match super::project(app) {
+            Some(_) => empty("Nothing selected.", &[("a", "add an activity")]),
+            None => empty(
+                "Projects group your sessions, terminals, PRs and watches.",
+                &[("n", "new project")],
+            ),
+        };
     };
     match sel {
         ASel::Group(g) => {
             let p = snap.projects.iter().find(|p| p.id == g);
             let n = snap.in_project(g).count();
-            vec![
-                line(format!("Sub-project {}", p.map_or("", |p| p.name.as_str()))),
-                muted(format!("{n} activities")),
-                muted("Select it in Projects to add to it (a)"),
-            ]
+            let v = vec![
+                text(p.map_or("", |p| p.name.as_str()).to_string())
+                    .class("text-accent truncate shrink-0")
+                    .into(),
+                muted("Sub-project"),
+                gap(),
+                fact("Activities", n.to_string()),
+                gap(),
+                muted(".  actions (open it in Projects, add to it)"),
+            ];
+            v
         }
         ASel::Act(a) => {
             if let Some(k) =
@@ -208,19 +276,20 @@ fn details(app: &App) -> Vec<Node<Root>> {
                 return vec![muted("Gone")];
             };
             let mut v = vec![
-                line(x.title.clone()),
+                text(x.title.clone())
+                    .class("text-accent truncate shrink-0")
+                    .into(),
                 muted(x.kind.label()),
-                muted(format!("repository: {}", x.repo.as_deref().unwrap_or("—"))),
-                muted(format!(
-                    "account: {}",
-                    x.account.as_deref().unwrap_or("default")
-                )),
-                muted(format!("id: {}", x.key)),
+                gap(),
+                fact("Repository", x.repo.as_deref().unwrap_or("—")),
+                fact("Account", x.account.as_deref().unwrap_or("default")),
+                fact("Id", &x.key),
             ];
             if matches!(
                 x.kind,
                 neil_core::project::ActivityKind::Local | neil_core::project::ActivityKind::Cloud
             ) {
+                v.push(gap());
                 v.push(muted(
                     "The session is not running here; its pane shows when it does.",
                 ));
@@ -245,30 +314,37 @@ fn term_pane(app: &App, k: &crate::term::TermKey) -> Node<Root> {
     )
 }
 
-/// The footer: the keys of the focused lane (or of the open edit).
+/// The footer: the keys of what has the focus (the Details terminal, the menu, an edit, a
+/// lane), most useful first and cut whole from the end; the shell's keys on the right.
 pub fn footer(app: &App) -> Node<Root> {
     let l = &app.lanes;
-    if app.term.focus.is_some() {
+    let keys: Vec<&[(&str, &str)]> = if app.term.focus.is_some() {
         // The terminal has every key but the prefix's.
-        return text(hints::line(&[hints::TERMINAL]))
-            .class("text-muted truncate h-1")
-            .into();
-    }
-    let keys: Vec<&[(&str, &str)]> = match (&l.mode, l.focus) {
-        (Mode::Name { .. }, _) => vec![hints::NAME],
-        (Mode::Delete(_), _) => vec![hints::DELETE],
-        (Mode::Move(_), _) => vec![hints::MOVE],
-        (_, Lane::Projects) => vec![hints::PROJECTS],
-        (_, Lane::Activities) => vec![hints::ACTIVITIES],
-        (_, Lane::Details) => vec![hints::DETAILS],
+        vec![hints::TERMINAL]
+    } else if l.menu.is_some() {
+        vec![hints::MENU]
+    } else if l.picker.is_some() || l.local.is_some() {
+        // The modal shows its own keys.
+        vec![]
+    } else {
+        match (&l.mode, l.focus) {
+            (Mode::Name { .. }, _) => vec![hints::NAME],
+            (Mode::Delete(_), _) => vec![hints::DELETE],
+            (Mode::Move(_), _) => vec![hints::MOVE],
+            (_, Lane::Projects) => vec![hints::PROJECTS],
+            (_, Lane::Activities) => vec![hints::ACTIVITIES],
+            (_, Lane::Details) => vec![hints::DETAILS],
+        }
     };
-    // The lane's keys left (cut when narrow), the shell's keys always on the right.
-    let always = format!(" {}", hints::line(&[hints::ALWAYS]));
-    let w = always.chars().count();
+    let cols = usize::from(app.cols);
+    // The shell's keys take at most two fifths; the focused keys get the rest.
+    let always = hints::fit(&[hints::ALWAYS], cols * 2 / 5);
+    let w = always.chars().count() + 1;
+    let left = hints::fit(&keys, cols.saturating_sub(w + 2));
     row(
         "h-1",
         [
-            text(hints::line(&keys))
+            text(format!(" {left}"))
                 .class("text-muted truncate grow")
                 .into(),
             text(always)
@@ -280,5 +356,7 @@ pub fn footer(app: &App) -> Node<Root> {
 
 /// What draws over the lanes: the new-local-session flow or the add-activity picker.
 pub fn overlay(app: &App) -> Option<Node<Root>> {
-    super::local::view(app).or_else(|| picker::view(app))
+    (super::menu::view(app))
+        .or_else(|| super::local::view(app))
+        .or_else(|| picker::view(app))
 }

@@ -37,7 +37,7 @@ pub fn update(app: &mut App, msg: Msg, fx: &mut Fx) {
 pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
     let id = ev.target.as_ref()?.id.as_ref();
     let area = id.split('.').next().unwrap_or(id);
-    if matches!(ev.act, crate::rt::MouseAct::Right) {
+    if matches!(ev.act, crate::rt::MouseAct::Right) && area != "lanes" {
         return action_row::right_click(app, ev);
     }
     match area {

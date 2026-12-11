@@ -73,7 +73,7 @@ fn run_demo(cols: u16, rows: u16) {
         wait_for(
             &mut out,
             &mut writer,
-            b"Ctrl+Q quit",
+            b"Ctrl+K menu",
             Duration::from_secs(30)
         ),
         "no shell at {cols}x{rows}: {}",

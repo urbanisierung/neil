@@ -1,11 +1,13 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
-┏ ▶ Projects ━━━━┓┌ Activities ──────────┐┌ Details ───────────────────────────┐
+┏ ▶ Projects (4) ┓┌ Activities (2) ──────┐┌ Details ───────────────────────────┐
 ┃ ▾ Billing    2 ┃│ ▾ ● Move invoices t  ││Move invoices to the ledger         │
 ┃  ▾ API       1 ┃│    $ terminal 1      ││local session                       │
-┃     Auth     0 ┃│ ▾ API              1 ││repository: acme/billing            │
-┃   Docs       0 ┃│    ◆ Replay webhook  ││account: default                    │
-┃                ┃│    Auth            0 ││id: l1                              │
+┃     Auth     0 ┃│ ▾ API              1 ││                                    │
+┃   Docs       0 ┃│    ◆ Replay webhook  ││Repository acme/billing             │
+┃                ┃│    Auth            0 ││Account    default                  │
+┃                ┃│                      ││Id         l1                       │
+┃                ┃│                      ││                                    │
 ┃                ┃│                      ││The session is not running here; its│
 ┃                ┃│                      ││pane shows when it does.            │
 ┃                ┃│                      ││                                    │
@@ -19,10 +21,8 @@
 ┃                ┃│                      ││                                    │
 ┃                ┃│                      ││                                    │
 ┃                ┃│                      ││                                    │
-┃                ┃│                      ││                                    │
-┃                ┃│                      ││                                    │
 ┗━━━━━━━━━━━━━━━━┛└──────────────────────┘└────────────────────────────────────┘
-n new project · N sub-project · a…Tab lane · Ctrl+K menu · ? help · Ctrl+Q quit
+ n new project · a add activity · . actions     Ctrl+K menu · ? help · Tab lane
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 ................................................................................
 ................................................................................

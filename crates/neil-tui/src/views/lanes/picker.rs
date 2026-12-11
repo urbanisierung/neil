@@ -20,6 +20,7 @@ use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
 use neil_core::plan::Step;
 use neil_core::project::{ActivityId, ActivityKind, ProjectId};
+use neil_ui::stage::keys::lanes as hints;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -554,6 +555,8 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         ),
     )
     .id(ID);
+    let wd = app.cols.saturating_sub(6).clamp(30, 64);
+    let fit = |k: &[&[(&str, &str)]]| hints::fit(k, usize::from(wd.saturating_sub(4)));
     let mut body = vec![muted(head), list];
     match (&p.input, p.level) {
         (Some((s, t)), _) => {
@@ -568,27 +571,22 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                 body.push(muted(format!("{m} {x}")));
             }
             body.push(muted(if sugs.is_empty() {
-                "Enter starts · Esc back".into()
+                fit(&[hints::PICK_INPUT])
             } else {
-                "↑↓ suggestion · → use it · Enter starts · Esc back".into()
+                fit(&[hints::PICK_SUGGEST, hints::PICK_INPUT])
             }));
         }
         (None, Some(_)) => {
             let open =
                 matches!(all.get(p.sel), Some(Item::Session(a)) if super::open::is_cloud(app, *a));
-            let o = if open { " · Ctrl+O open" } else { "" };
-            body.push(muted(format!(
-                "↑↓ move · Space mark · Enter add{o} · Esc/← back"
-            )));
+            let o: &[(&str, &str)] = if open { hints::PICK_OPEN } else { &[] };
+            body.push(muted(fit(&[hints::PICK_GROUP, o])));
         }
-        (None, None) => body.push(muted(
-            "↑↓ move · Enter/→ open group or start · Esc close".into(),
-        )),
+        (None, None) => body.push(muted(fit(&[hints::PICK_TOP]))),
     }
     if !app.lanes.status.is_empty() && p.input.is_some() {
         body.push(muted(app.lanes.status.clone()));
     }
-    let wd = app.cols.saturating_sub(6).clamp(30, 64);
     let h = app.rows.saturating_sub(6).clamp(8, 20);
     let title = match p.level {
         Some(g) => format!("Add to {name} › {}", g.label()),

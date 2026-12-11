@@ -349,6 +349,7 @@ impl Walk<'_> {
         );
         let (dx, dy) = match node.placement() {
             Some(Placement::BottomRight) => (host.width - w, host.height - h),
+            Some(Placement::At(x, y)) => (x.min(host.width - w), y.min(host.height - h)),
             _ => ((host.width - w) / 2, (host.height - h) / 2),
         };
         let rect = Rect::new(host.x + dx, host.y + dy, w, h);
