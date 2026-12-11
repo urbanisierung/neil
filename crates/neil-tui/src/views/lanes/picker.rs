@@ -328,6 +328,10 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                     Some(Item::Start(Start::Terminal)) => {
                         op_of(project, Start::Terminal, "", repo_of(app, project))
                     }
+                    Some(Item::Start(Start::Local)) => {
+                        super::local::update(app, super::local::Msg::Open(project), fx);
+                        return;
+                    }
                     Some(Item::Start(s)) => {
                         p.input = Some((s, String::new()));
                         return;

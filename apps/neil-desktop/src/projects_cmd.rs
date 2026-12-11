@@ -524,18 +524,28 @@ pub async fn spawn_planned(
             extra_root: None,
             allowed_tools: Vec::new(),
             model: None,
+            add_dirs: Vec::new(),
         };
-        let id = w.orchestrator.spawn(req).await?;
-        w.db.activities_refresh(&[], now())?;
-        let kinds = [ActivityKind::Local, ActivityKind::Cloud];
-        for k in kinds {
-            if let Some(a) = w.db.activity_by_key(k, id.as_str())? {
-                w.db.activity_file(a.id, s.project, now())?;
-            }
-        }
-        ids.push(id);
+        ids.push(spawn_into(w, req, s.project).await?);
     }
     Ok(ids)
+}
+
+/// Spawns `req` and files its activity in `project`.
+pub async fn spawn_into(
+    w: &Wire,
+    req: neil_orchestrator::SpawnRequest,
+    project: Option<neil_core::project::ProjectId>,
+) -> Result<neil_core::SessionId> {
+    let id = w.orchestrator.spawn(req).await?;
+    w.db.activities_refresh(&[], now())?;
+    let kinds = [ActivityKind::Local, ActivityKind::Cloud];
+    for k in kinds {
+        if let Some(a) = w.db.activity_by_key(k, id.as_str())? {
+            w.db.activity_file(a.id, project, now())?;
+        }
+    }
+    Ok(id)
 }
 
 /// Runs a CONFIRMED plan (the TUI's Create): the steps, then the planned sessions. Blocking;

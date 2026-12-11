@@ -240,6 +240,7 @@ async fn resumed_args(h: &H, spawned: &neil_core::SessionId) -> Vec<String> {
     h.db.set_resume_proc(&row.id, 4242, Some(99)).unwrap();
     h.db.set_resume_launch(&row.id, i.model.as_deref(), &i.allowed_tools)
         .unwrap();
+    h.db.set_resume_add_dirs(&row.id, &i.add_dirs).unwrap();
     h.o.recover().await.unwrap();
     h.o.resume(&row.id).await.unwrap();
     let args = h
@@ -293,4 +294,31 @@ async fn resume_without_stored_model_is_unchanged() {
     let i = h.db.resume_info(&id).unwrap().unwrap();
     assert_eq!((i.model, i.allowed_tools.is_empty()), (None, true));
     assert!(resumed_args(&h, &id).await.is_empty());
+}
+
+#[tokio::test]
+async fn add_dirs_reach_claude_and_its_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let other = root.path().join("acme").join("api");
+    std::fs::create_dir_all(&other).unwrap();
+    let h = harness(cfg_with(root.path()), vec![]);
+    h.o.set_proc_probe(Arc::new(|_| None));
+    let mut r = local(root.path());
+    r.add_dirs = vec![other.clone()];
+    let id = h.o.spawn(r).await.unwrap();
+    let canon = other.canonicalize().unwrap().to_string_lossy().into_owned();
+    let sp = h.fake.spawned().into_iter().find(|s| s.session_id == id);
+    assert_eq!(
+        sp.unwrap().extra.args,
+        ["--session-id", id.as_str(), "--add-dir", canon.as_str()]
+    );
+    assert_eq!(
+        h.db.resume_info(&id).unwrap().unwrap().add_dirs,
+        std::slice::from_ref(&canon)
+    );
+    assert_eq!(resumed_args(&h, &id).await, ["--add-dir", canon.as_str()]);
+    // a folder outside the work folders is refused before anything is stored
+    let mut bad = local(root.path());
+    bad.add_dirs = vec!["/".into()];
+    assert!(h.o.spawn(bad).await.is_err());
 }

@@ -225,6 +225,7 @@ fn lanes_section() -> HelpSection {
     for (k, v) in [
         l::PROJECTS,
         l::ACTIVITIES,
+        l::LOCAL,
         l::DETAILS,
         l::TERMINAL,
         l::MOVE,

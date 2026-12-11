@@ -72,6 +72,7 @@ h/l | fold
 u | remove
 o | open in browser
 Enter | details · move under it
+L | new local session
 Enter/i | type in the terminal
 / | find
 [ ] | tabs

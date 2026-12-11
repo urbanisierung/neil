@@ -43,9 +43,11 @@ pub struct ResumeRow {
     pub model: Option<String>,
     /// `--allowedTools` rules the session was spawned with (empty: none).
     pub allowed_tools: Vec<String>,
+    /// `--add-dir` folders the session was spawned with (empty: none).
+    pub add_dirs: Vec<String>,
 }
 
-const SEL: &str = "SELECT session_id,claude_session_id,pid,pid_start,state,reason,model,allowed_tools FROM session_resume";
+const SEL: &str = "SELECT session_id,claude_session_id,pid,pid_start,state,reason,model,allowed_tools,add_dirs FROM session_resume";
 
 impl Db {
     pub fn resume_info(&self, id: &SessionId) -> Result<Option<ResumeRow>> {
@@ -85,6 +87,16 @@ impl Db {
         )?;
         Ok(())
     }
+    /// Remember the `--add-dir` folders so a resume repeats them.
+    pub fn set_resume_add_dirs(&self, id: &SessionId, dirs: &[String]) -> Result<()> {
+        let j = (!dirs.is_empty()).then(|| serde_json::to_string(dirs).expect("strings serialize"));
+        self.conn().execute(
+            "INSERT INTO session_resume(session_id,add_dirs) VALUES(?1,?2)
+             ON CONFLICT(session_id) DO UPDATE SET add_dirs=?2",
+            params![id.as_str(), j],
+        )?;
+        Ok(())
+    }
     pub fn set_resume_proc(&self, id: &SessionId, pid: u32, start: Option<u64>) -> Result<()> {
         self.conn().execute(
             "INSERT INTO session_resume(session_id,pid,pid_start) VALUES(?1,?2,?3)
@@ -114,6 +126,10 @@ fn to_row(r: &rusqlite::Row) -> rusqlite::Result<ResumeRow> {
         model: r.get(6)?,
         allowed_tools: r
             .get::<_, Option<String>>(7)?
+            .and_then(|j| serde_json::from_str(&j).ok())
+            .unwrap_or_default(),
+        add_dirs: r
+            .get::<_, Option<String>>(8)?
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default(),
     })

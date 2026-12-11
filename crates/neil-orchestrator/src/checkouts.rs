@@ -220,6 +220,18 @@ impl CheckoutResolver {
         v
     }
 
+    /// The URL form a new clone uses (what most of the user's checkouts use). Blocks on the
+    /// first scan: a blocking thread only.
+    pub fn form_blocking(
+        &self,
+        cfg: &Arc<Config>,
+        profile: &str,
+        home: Option<&Path>,
+    ) -> RemoteForm {
+        self.scan_of(cfg, profile, home, true)
+            .map_or(RemoteForm::Https, |s| choose_form(&s.forms))
+    }
+
     /// Remember a clone Neil made (in memory: not config, not the database).
     pub fn remember(&self, profile: &str, repo: &str, path: PathBuf) {
         let mut st = locked(&self.st);

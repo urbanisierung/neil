@@ -273,3 +273,47 @@ async fn alongside_starts_a_linked_local_session_in_a_worktree_of_the_cloud_bran
     let wt2 = row2.work_dir.unwrap();
     assert_ne!(std::path::PathBuf::from(wt2), wt);
 }
+
+/// New local session (docs/design/tui/08-local-repos.md): `<work>/<owner>/<name>` reused when
+/// it is a checkout, `[[repos]] path` used as is, a foreign folder or out of scope refused.
+#[tokio::test]
+async fn local_checkout_reuses_org_layout_and_respects_config() {
+    use neil_orchestrator::CheckoutHow;
+    use std::sync::atomic::AtomicBool;
+    let root = tempfile::tempdir().unwrap();
+    let pinned = tempfile::tempdir().unwrap();
+    let extra = format!(
+        "repos = [\"acme/*\", \"!acme/secret\"]\n\n[[repos]]\nslug = \"acme/docs\"\npath = {:?}\n\n[[repos]]\nslug = \"acme/widgets\"\n\n[[repos]]\nslug = \"acme/api\"\n\n[[repos]]\nslug = \"acme/secret\"\n",
+        pinned.path().to_str().unwrap()
+    );
+    let h = harness(cfg_with(root.path(), &extra), vec![]);
+    let w = repo_with_origin(
+        &root.path().join("acme"),
+        "widgets",
+        "https://github.com/acme/widgets.git",
+    );
+    let (no, quiet) = (AtomicBool::new(false), |_: String| {});
+    let got =
+        h.o.local_checkout("work", "acme/widgets", &no, &quiet)
+            .unwrap();
+    assert_eq!(got, (w, CheckoutHow::Reused));
+    let got =
+        h.o.local_checkout("work", "Acme/Docs", &no, &quiet)
+            .unwrap();
+    assert_eq!(got, (pinned.path().to_path_buf(), CheckoutHow::Configured));
+    // a non-empty folder that is no checkout is never cloned over
+    std::fs::create_dir_all(root.path().join("acme/api")).unwrap();
+    std::fs::write(root.path().join("acme/api/notes.txt"), "x").unwrap();
+    let e =
+        h.o.local_checkout("work", "acme/api", &no, &quiet)
+            .unwrap_err();
+    assert!(e.to_string().contains("not a checkout"), "{e}");
+    let e =
+        h.o.local_checkout("work", "acme/secret", &no, &quiet)
+            .unwrap_err();
+    assert!(e.to_string().contains("out of scope"), "{e}");
+    assert!(
+        h.o.local_checkout("work", "not-a-slug", &no, &quiet)
+            .is_err()
+    );
+}

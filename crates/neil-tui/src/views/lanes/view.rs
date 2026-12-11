@@ -27,6 +27,7 @@ fn title(app: &App, l: Lane, name: &str) -> String {
 /// Whether the lanes have the keys: nothing (picker, menu, dialog, layer) draws over them.
 pub fn active(app: &App) -> bool {
     app.lanes.picker.is_none()
+        && app.lanes.local.is_none()
         && app.layers.is_empty()
         && app.dialogs.open.is_none()
         && app.host.st.stage_vm.layer.is_none()
@@ -277,7 +278,7 @@ pub fn footer(app: &App) -> Node<Root> {
     )
 }
 
-/// What draws over the lanes: the add-activity picker.
+/// What draws over the lanes: the new-local-session flow or the add-activity picker.
 pub fn overlay(app: &App) -> Option<Node<Root>> {
-    picker::view(app)
+    super::local::view(app).or_else(|| picker::view(app))
 }
