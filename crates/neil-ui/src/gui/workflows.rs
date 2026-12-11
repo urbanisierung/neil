@@ -18,7 +18,9 @@ pub(crate) fn load(mut ui: Signal<UiState>) {
         w.hub.set_workflows(d);
         return;
     };
-    let task = handle().rt.spawn_blocking(move || f());
+    let task = handle()
+        .rt
+        .spawn_blocking(neil_core::task::blocking(move || f()));
     spawn(async move {
         if let Ok(d) = tokio::task::unconstrained(task).await {
             ui.write().hub.set_workflows(Data { loaded: true, ..d });

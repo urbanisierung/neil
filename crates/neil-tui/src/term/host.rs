@@ -73,14 +73,14 @@ impl Session {
         // One writer per terminal: keys reach the PTY in the order they were typed.
         let (keys, mut rx) = tokio::sync::mpsc::unbounded_channel::<Input>();
         let (o, i) = (orch.clone(), id.clone());
-        rt.spawn(async move {
+        rt.spawn(neil_core::task::boxed(async move {
             while let Some(x) = rx.recv().await {
                 let _ = match x {
                     Input::Keys(b) => o.send_keys(&i, &b, neil_board::Surface::Local).await,
                     Input::Size(r, c) => o.resize(&i, r, c).await,
                 };
             }
-        });
+        }));
         Arc::new(Self { orch, id, keys })
     }
 }
@@ -223,7 +223,7 @@ impl Engine {
             resizes: Mutex::default(),
         });
         let (w, mut out) = (Arc::downgrade(&me), spawned.output);
-        rt.spawn(async move {
+        rt.spawn(neil_core::task::boxed(async move {
             while let Some(b) = out.recv().await {
                 let Some(me) = w.upgrade() else { return };
                 me.feed(&b);
@@ -233,7 +233,7 @@ impl Engine {
                 neil_core::activity::output();
             }
             on_exit();
-        });
+        }));
         me
     }
 }

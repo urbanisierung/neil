@@ -187,23 +187,24 @@ pub fn poke() {
 }
 
 pub fn spawn(rt: &tokio::runtime::Handle, db: neil_storage::Db, program: String) {
-    rt.spawn(async move {
+    rt.spawn(neil_core::task::boxed(async move {
         loop {
             match list(&program).await {
                 Outcome::Rows(rows) => {
                     let db = db.clone();
-                    let agents = tokio::task::spawn_blocking(move || {
-                        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-                        let envd =
-                            std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from);
-                        let cfg = neil_core::ledger::paths::config_dir(
-                            envd.as_deref(),
-                            &home.unwrap_or_default(),
-                        );
-                        merge(rows, &neil_ids(&db), |r| last_line(&cfg, r))
-                    })
-                    .await
-                    .unwrap_or_default();
+                    let agents =
+                        tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+                            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                            let envd =
+                                std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from);
+                            let cfg = neil_core::ledger::paths::config_dir(
+                                envd.as_deref(),
+                                &home.unwrap_or_default(),
+                            );
+                            merge(rows, &neil_ids(&db), |r| last_line(&cfg, r))
+                        }))
+                        .await
+                        .unwrap_or_default();
                     neil_ui::stage::sessions_head::publish_agents(agents);
                 }
                 Outcome::Missing => {
@@ -225,7 +226,7 @@ pub fn spawn(rt: &tokio::runtime::Handle, db: neil_storage::Db, program: String)
                 _ = POKE.notified() => {}
             }
         }
-    });
+    }));
 }
 
 #[cfg(test)]

@@ -156,9 +156,9 @@ fn write(
         let res = f();
         vec![GuideEvent::Written { what, res, seq }]
     });
-    let timer = handle().rt.spawn_blocking(|| {
+    let timer = handle().rt.spawn_blocking(neil_core::task::blocking(|| {
         std::thread::sleep(std::time::Duration::from_secs(cg::UNDO_SECS));
-    });
+    }));
     spawn(async move {
         let _ = tokio::task::unconstrained(timer).await;
         feed(ui, GuideEvent::UndoExpired(seq));

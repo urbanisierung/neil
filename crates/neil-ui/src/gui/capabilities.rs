@@ -53,7 +53,9 @@ pub(crate) fn key(
         && ((c.ctrl && !c.alt && c.key == "v") || (c.shift && !c.ctrl && c.key == "insert"))
     {
         drop(w);
-        let task = rt.spawn_blocking(|| crate::clip::paste_max(4096).map(|t| t.to_string()));
+        let task = rt.spawn_blocking(neil_core::task::blocking(|| {
+            crate::clip::paste_max(4096).map(|t| t.to_string())
+        }));
         let mut ui = *ui;
         spawn(async move {
             if let Ok(Ok(t)) = tokio::task::unconstrained(task).await

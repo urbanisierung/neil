@@ -19,7 +19,9 @@ pub(crate) fn load(mut ui: Signal<UiState>) {
         return;
     };
     let profile = ui.peek().profile.clone();
-    let task = handle().rt.spawn_blocking(move || f(&profile));
+    let task = handle()
+        .rt
+        .spawn_blocking(neil_core::task::blocking(move || f(&profile)));
     spawn(async move {
         if let Ok(l) = tokio::task::unconstrained(task).await {
             art::on_load(&mut ui.write(), l);
@@ -30,7 +32,9 @@ pub(crate) fn load(mut ui: Signal<UiState>) {
 /// Read a quick look file off the UI thread.
 fn read(mut ui: Signal<UiState>, a: art::Artifact) {
     let id = a.id.clone();
-    let task = handle().rt.spawn_blocking(move || art::read_quick_look(&a));
+    let task = handle()
+        .rt
+        .spawn_blocking(neil_core::task::blocking(move || art::read_quick_look(&a)));
     spawn(async move {
         let r = match tokio::task::unconstrained(task).await {
             Ok(r) => r,

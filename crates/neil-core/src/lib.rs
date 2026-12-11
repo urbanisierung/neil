@@ -33,6 +33,7 @@ pub mod scope_filter;
 pub mod snippets;
 pub mod sort;
 pub mod sync_status;
+pub mod task;
 pub mod text;
 pub mod ui_thread;
 

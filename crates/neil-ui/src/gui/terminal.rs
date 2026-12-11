@@ -257,7 +257,7 @@ impl RecordTo {
             return;
         }
         let hook = self.hook.clone();
-        tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(neil_core::task::blocking(move || {
             let ok = hook(crate::shells::ShellDb::Record { session, term, rec }).is_ok();
             PENDING.fetch_sub(1, Ordering::AcqRel);
             if ok {
@@ -266,7 +266,7 @@ impl RecordTo {
             } else {
                 DROPPED.fetch_add(1, Ordering::Relaxed);
             }
-        });
+        }));
     }
 }
 
@@ -444,7 +444,7 @@ impl LocalShell {
         });
         let session = for_id.to_string();
         let mut out = spawned.output;
-        rt.spawn(async move {
+        rt.spawn(neil_core::task::boxed(async move {
             let mut found = Vec::new();
             while let Some(b) = out.recv().await {
                 v.lock().unwrap_or_else(|p| p.into_inner()).feed(&b);
@@ -460,7 +460,7 @@ impl LocalShell {
                 neil_core::activity::output();
             }
             e.store(true, Ordering::Release);
-        });
+        }));
         let s = Arc::new(Self {
             for_id: for_id.clone(),
             n,
@@ -622,10 +622,10 @@ pub fn exec(
                 .zip(h.prefs_dir.clone())
                 .filter(|_| cfg.shell.history)
                 .map(|(hook, data_dir)| RecordTo { data_dir, hook });
-            let task = h.rt.spawn_blocking(move || {
+            let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
                 let dir = shell_dir(&cfg, &profile, work_dir.as_deref());
                 LocalShell::open(&rt, id, n, &dir, &cmd, grid, rec).map(|s| (s, show_dir(&dir)))
-            });
+            }));
             spawn(async move {
                 match tokio::task::unconstrained(task).await {
                     Ok(Ok((sh, dir))) => {
@@ -634,7 +634,9 @@ pub fn exec(
                         let Some(t) = st.shells.get_mut(&for_id, n) else {
                             drop(st);
                             if let Some(s) = reg().remove(&(for_id, n)) {
-                                tokio::task::spawn_blocking(move || s.stop());
+                                tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+                                    s.stop()
+                                }));
                             }
                             drop(sh);
                             return;
@@ -662,7 +664,8 @@ pub fn exec(
                 ui.write().toast = Some(crate::Toast::warn("The local terminal is closed"));
                 return;
             };
-            let task = h.rt.spawn_blocking(move || s.capture());
+            let task =
+                h.rt.spawn_blocking(neil_core::task::blocking(move || s.capture()));
             spawn(async move {
                 if let Ok(capture) = tokio::task::unconstrained(task).await {
                     let mut st = ui.write();
@@ -694,7 +697,7 @@ pub fn exec(
         }
         LocalCmd::Close { for_id, n } => {
             if let Some(s) = reg().remove(&(for_id, n)) {
-                h.rt.spawn_blocking(move || s.stop());
+                h.rt.spawn_blocking(neil_core::task::blocking(move || s.stop()));
             }
         }
         LocalCmd::History { for_id, query } => load_history(ui, h, for_id, query),
@@ -720,7 +723,7 @@ pub fn exec(
             // paste (a program in the foreground, a shell mid-command) each line would run.
             match paste_back(&text, s.modes().bracketed_paste) {
                 Ok(b) => {
-                    h.rt.spawn_blocking(move || s.write(&b));
+                    h.rt.spawn_blocking(neil_core::task::blocking(move || s.write(&b)));
                 }
                 Err(why) => ui.write().toast = Some(crate::Toast::warn(why)),
             }
@@ -740,7 +743,9 @@ pub fn exec(
                 }
                 let Some(f) = d.save_file().await else { return };
                 let path = f.path().to_path_buf();
-                let task = tokio::task::spawn_blocking(move || std::fs::write(&path, text));
+                let task = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+                    std::fs::write(&path, text)
+                }));
                 let t = match task.await {
                     Ok(Ok(())) => crate::Toast::ok("History exported"),
                     _ => crate::Toast::warn("The history file was not written"),
@@ -758,7 +763,7 @@ pub fn exec(
                 keys.iter().filter_map(|k| r.remove(k)).collect()
             };
             if !v.is_empty() {
-                h.rt.spawn_blocking(move || stop_all(v));
+                h.rt.spawn_blocking(neil_core::task::blocking(move || stop_all(v)));
             }
         }
     }
@@ -775,12 +780,12 @@ pub fn load_history(
         return;
     };
     let (s, q) = (id.to_string(), query.clone());
-    let task = h.rt.spawn_blocking(move || {
+    let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
         f(crate::shells::ShellDb::List {
             session: s,
             query: q,
         })
-    });
+    }));
     spawn(async move {
         match tokio::task::unconstrained(task).await {
             Ok(Ok(rows)) => {
@@ -806,7 +811,8 @@ fn history_write(
     let Some(f) = super::hub().and_then(|x| x.shell_history.clone()) else {
         return;
     };
-    let task = h.rt.spawn_blocking(move || f(op));
+    let task =
+        h.rt.spawn_blocking(neil_core::task::blocking(move || f(op)));
     spawn(async move {
         if let Ok(Err(e)) = tokio::task::unconstrained(task).await {
             ui.write().toast = Some(crate::Toast::warn(e));

@@ -449,32 +449,32 @@ impl Jobs {
             }
             Cmd::Archive(id) => {
                 let rt = h.rt.clone();
-                rt.spawn(async move {
+                rt.spawn(neil_core::task::boxed(async move {
                     let r = h.orch.archive_by(&id, Surface::Local).await;
                     done(Some(one("Archived", r)));
-                });
+                }));
             }
             Cmd::Unarchive(id) => {
                 let rt = h.rt.clone();
-                rt.spawn(async move {
+                rt.spawn(neil_core::task::boxed(async move {
                     let r = h.orch.unarchive_by(&id, Surface::Local).await;
                     done(Some(one("Restored", r)));
-                });
+                }));
             }
             Cmd::Overlay { id, edit } => {
                 let rt = h.rt.clone();
-                rt.spawn(async move {
+                rt.spawn(neil_core::task::boxed(async move {
                     let r = h.orch.set_overlay(&id, edit, Surface::Local).await;
                     done(Some(one("Done", r)));
-                });
+                }));
             }
             Cmd::Batch(b) => {
                 let rt = h.rt.clone();
                 let (verb, archive) = (bulk::verb(&b), matches!(b, bulk::Batch::Archive(_)));
-                rt.spawn(async move {
+                rt.spawn(neil_core::task::boxed(async move {
                     let r = bulk::run(&h.orch, b).await;
                     done(Some(bulk::toast(verb, archive, Some("Ctrl+Z"), &r)));
-                });
+                }));
             }
             other => return self.run_more(other),
         }

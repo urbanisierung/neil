@@ -120,15 +120,15 @@ where
             }
             _ = tick.tick() => {
                 let l = loader.clone();
-                let Ok(specs) = tokio::task::spawn_blocking(move || l()).await else { continue };
+                let Ok(specs) = tokio::task::spawn_blocking(neil_core::task::blocking(move || l())).await else { continue };
                 let _ = sched.sync(specs, Instant::now());
                 for (id, spec) in sched.due(Instant::now()) {
                     let (tx, sem) = (tx.clone(), sem.clone());
-                    tokio::spawn(async move {
+                    tokio::spawn(neil_core::task::boxed(async move {
                         let Ok(_p) = sem.acquire_owned().await else { return };
                         let r = run_once(&spec).await;
                         let _ = tx.send((id, r));
-                    });
+                    }));
                 }
             }
         }

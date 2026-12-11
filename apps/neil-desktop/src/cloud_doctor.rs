@@ -160,16 +160,17 @@ async fn api_checks(cfg: &Config, now: i64) -> (Vec<Check>, HashSet<String>) {
             .chain(login.serves.iter().cloned())
             .collect();
         let program = login.spec.program.clone();
-        let version = tokio::task::spawn_blocking(move || {
+        let version = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
             neil_core::local::agent_version(std::path::Path::new(&program))
-        })
+        }))
         .await
         .ok()
         .flatten();
         out.push(version_check(&profile, version.as_deref()));
-        let listed = tokio::task::spawn_blocking(move || login.list(now, age))
-            .await
-            .unwrap_or(Err(neil_backend::CloudHostError::NoAnswer));
+        let listed =
+            tokio::task::spawn_blocking(neil_core::task::blocking(move || login.list(now, age)))
+                .await
+                .unwrap_or(Err(neil_backend::CloudHostError::NoAnswer));
         if listed.is_ok() {
             served.extend(names);
         }

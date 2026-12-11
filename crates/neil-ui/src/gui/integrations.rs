@@ -56,7 +56,9 @@ impl Shell {
     /// Run `f` off the UI thread; it sends what it has to say on the channel.
     fn bg(&self, f: impl FnOnce(&UnboundedSender<Msg>) + Send + 'static) {
         let tx = self.tx.clone();
-        handle().rt.spawn_blocking(move || f(&tx));
+        handle()
+            .rt
+            .spawn_blocking(neil_core::task::blocking(move || f(&tx)));
     }
 
     fn toast(&mut self, t: Toast) {

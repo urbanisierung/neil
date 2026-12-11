@@ -15,11 +15,13 @@ fn now() -> i64 {
 fn write_kv(kv: Vec<(String, String)>) {
     let Some(x) = super::hub() else { return };
     let set = x.set_kv.clone();
-    handle().rt.spawn_blocking(move || {
-        for (k, v) in kv {
-            set(&k, &v);
-        }
-    });
+    handle()
+        .rt
+        .spawn_blocking(neil_core::task::blocking(move || {
+            for (k, v) in kv {
+                set(&k, &v);
+            }
+        }));
 }
 
 /// A key while the drawer is open (it is modal). Returns whether the key was its own.

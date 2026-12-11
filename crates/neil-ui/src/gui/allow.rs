@@ -20,7 +20,7 @@ fn user_config(h: &GuiHandle) -> Option<std::path::PathBuf> {
 pub(crate) fn run(h: &GuiHandle, c: AllowCmd, back: impl FnOnce(AllowIn) + 'static) {
     let o = h.orch.clone();
     let path = user_config(h);
-    let task = h.rt.spawn(async move {
+    let task = h.rt.spawn(neil_core::task::boxed(async move {
         match c {
             AllowCmd::Fetch => AllowIn::Suggestions(o.allow_suggestions().await),
             AllowCmd::Set { rule, accept } => {
@@ -35,7 +35,7 @@ pub(crate) fn run(h: &GuiHandle, c: AllowCmd, back: impl FnOnce(AllowIn) + 'stat
                 }
             }
         }
-    });
+    }));
     spawn(async move {
         if let Ok(i) = tokio::task::unconstrained(task).await {
             back(i);
@@ -56,13 +56,13 @@ pub(crate) fn start(
     back: impl FnOnce(Option<AllowIn>) + 'static,
 ) {
     let (o, views) = (h.orch.clone(), h.views.clone());
-    let task = h.rt.spawn(async move {
+    let task = h.rt.spawn(neil_core::task::boxed(async move {
         let id = o.spawn(r).await.map_err(|e| e.to_string())?;
         if let Some(why) = o.take_start_failure(&id) {
             return Err(format!("session could not start: {why}"));
         }
         let waits = o.is_queued(&id);
-        let cwd = tokio::task::spawn_blocking(move || {
+        let cwd = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
             views()
                 .into_iter()
                 .find(|v| v.facts.id == id)
@@ -72,12 +72,12 @@ pub(crate) fn start(
                         .then_some(v.work_dir)
                         .flatten()
                 })
-        })
+        }))
         .await
         .ok()
         .flatten();
         Ok((cwd, waits))
-    });
+    }));
     spawn(async move {
         let res = match tokio::task::unconstrained(task).await {
             Ok(r) => r,

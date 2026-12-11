@@ -174,7 +174,9 @@ pub fn stage(mut ui: Signal<UiState>, h: &'static super::GuiHandle, id: SessionI
     };
     let first = ui.peek().attach.staged_for(&id).len();
     let i2 = id.clone();
-    let task = h.rt.spawn_blocking(move || copy_in(&data, &i2, first, src));
+    let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
+        copy_in(&data, &i2, first, src)
+    }));
     spawn(async move {
         let Ok((ok, skipped)) = tokio::task::unconstrained(task).await else {
             return;
@@ -197,8 +199,8 @@ pub fn stage(mut ui: Signal<UiState>, h: &'static super::GuiHandle, id: SessionI
 
 /// Run `Cmd::Attach`: the file picker or the clipboard image, off the UI thread.
 pub fn exec(mut ui: Signal<UiState>, h: &'static super::GuiHandle, id: SessionId, clipboard: bool) {
-    let task =
-        h.rt.spawn_blocking(move || -> Result<Option<Source>, String> {
+    let task = h.rt.spawn_blocking(neil_core::task::blocking(
+        move || -> Result<Option<Source>, String> {
             if clipboard {
                 return crate::clip::paste_image(at::MAX_FILE_BYTES)
                     .map(|b| b.map(Source::Png))
@@ -217,7 +219,8 @@ pub fn exec(mut ui: Signal<UiState>, h: &'static super::GuiHandle, id: SessionId
                 .set_directory(std::env::var_os("HOME").unwrap_or_default())
                 .pick_files()
                 .map(Source::Paths))
-        });
+        },
+    ));
     spawn(async move {
         match tokio::task::unconstrained(task).await {
             Ok(Ok(Some(src))) => stage(ui, super::handle(), id, src),
@@ -259,7 +262,7 @@ pub fn scan(
     *seen = Some((id.clone(), refs.clone()));
     let Some(data) = data_dir(h) else { return };
     let id = id.clone();
-    let task = h.rt.spawn_blocking(move || {
+    let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
         let home = std::env::var_os("HOME").map(PathBuf::from);
         let cwd = cwd.map(PathBuf::from);
         // Output text is untrusted: only files inside the work dir (or Neil's own data dir).
@@ -278,7 +281,7 @@ pub fn scan(
                 })
             })
             .collect::<Vec<_>>()
-    });
+    }));
     spawn(async move {
         if let Ok(found) = tokio::task::unconstrained(task).await
             && !found.is_empty()

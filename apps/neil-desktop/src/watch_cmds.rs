@@ -59,7 +59,7 @@ pub(crate) fn store(db: &Db, bus: &neil_core::EventBus, id: &str, em: &Emitted, 
 
 pub fn spawn_watch_cmds(w: &Arc<Wire>, stop: CancellationToken) {
     let (w1, w2) = (w.clone(), w.clone());
-    tokio::spawn(async move {
+    tokio::spawn(neil_core::task::boxed(async move {
         sched::run(
             move || load(&w1.db),
             move |id, em| {
@@ -69,7 +69,7 @@ pub fn spawn_watch_cmds(w: &Arc<Wire>, stop: CancellationToken) {
             stop.cancelled_owned(),
         )
         .await;
-    });
+    }));
 }
 
 #[cfg(test)]

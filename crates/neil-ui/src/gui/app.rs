@@ -381,14 +381,16 @@ fn arm_hold(
 
 fn record_event(h: &'static super::GuiHandle, e: neil_core::NewEvent) {
     if let Some(f) = super::hub().and_then(|x| x.record.clone()) {
-        h.rt.spawn_blocking(move || f(e));
+        h.rt.spawn_blocking(neil_core::task::blocking(move || f(e)));
     }
 }
 
 fn load_view(v: ViewId, mut ui: Signal<UiState>) {
     let Some(x) = super::hub() else { return };
     let load = x.load.clone();
-    let task = handle().rt.spawn_blocking(move || load(v));
+    let task = handle()
+        .rt
+        .spawn_blocking(neil_core::task::blocking(move || load(v)));
     spawn(async move {
         if let Ok(Some(d)) = tokio::task::unconstrained(task).await {
             let mut w = ui.write();
@@ -658,11 +660,11 @@ fn detail_pass(
     };
     let start = |req: neil_core::detail::Request, t: crate::brief::DetailTarget| {
         let (f, tx) = (hook.clone(), tx.clone());
-        h.rt.spawn_blocking(move || {
+        h.rt.spawn_blocking(neil_core::task::blocking(move || {
             let o = f(&t, req.etag.as_deref());
             let _ = tx.send((req, o));
             LOOP_WAKE.notify_one();
-        });
+        }));
     };
     // The selection's target needs its detail (branch from events) for this very session.
     let cur = sel
@@ -786,10 +788,13 @@ impl LensPeekLoader {
         }
         if self.job.ready() {
             match self.want.clone() {
-                Some(id) => self.job.run(h.rt.spawn_blocking(move || {
-                    let d = (h.detail)(&id);
-                    (id, d)
-                })),
+                Some(id) => {
+                    self.job
+                        .run(h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                            let d = (h.detail)(&id);
+                            (id, d)
+                        })))
+                }
                 None => self.job = Bg::new(),
             }
         }
@@ -817,11 +822,11 @@ impl LensPeekLoader {
             && let Some(req) = self.loader.due(ms)
         {
             let tx = self.tx.clone();
-            h.rt.spawn_blocking(move || {
+            h.rt.spawn_blocking(neil_core::task::blocking(move || {
                 let o = hook(&t, req.etag.as_deref());
                 let _ = tx.send((req, o));
                 LOOP_WAKE.notify_one();
-            });
+            }));
             self.changed = true;
         }
         if std::mem::take(&mut self.changed) {
@@ -1320,7 +1325,7 @@ fn Main() -> Element {
                     view_saved = ui.peek().view;
                     if let Some(x) = super::hub() {
                         let save = x.save_view.clone();
-                        h.rt.spawn_blocking(move || save(view_saved));
+                        h.rt.spawn_blocking(neil_core::task::blocking(move || save(view_saved)));
                     }
                 }
                 // The handle may have been replaced by an applied config (`apply_config`).
@@ -1341,11 +1346,11 @@ fn Main() -> Element {
                 {
                     recents_saved = ui.peek().recent_repos.clone();
                     let (dir, list) = (dir.to_path_buf(), recents_saved.clone());
-                    h.rt.spawn_blocking(move || {
+                    h.rt.spawn_blocking(neil_core::task::blocking(move || {
                         if let Err(e) = crate::recents::save(&dir, &list) {
                             eprintln!("neil: recent repositories not saved ({:?})", e.kind());
                         }
-                    });
+                    }));
                 }
                 // New-session picker: once the typed text has been still for a moment,
                 // search in the background; results come back without blocking typing.
@@ -1377,22 +1382,22 @@ fn Main() -> Element {
                     if crate::prefs::changed(&mut prefs_saved, now) {
                         // The write (with its fsync) runs off the UI thread.
                         let dir = dir.to_path_buf();
-                        h.rt.spawn_blocking(move || {
+                        h.rt.spawn_blocking(neil_core::task::blocking(move || {
                             if let Err(e) = crate::prefs::save(&dir, now) {
                                 eprintln!("neil: view preferences not saved ({:?})", e.kind());
                             }
-                        });
+                        }));
                     }
                     // `ui.handled` and `ui.last_stage`: the same way, on a change, so the
                     // file holds the last stage when Neil exits.
                     let now = crate::prefs::stage_changed(&mut stage_saved, &ui.peek());
                     if let Some(now) = now {
                         let dir = dir.to_path_buf();
-                        h.rt.spawn_blocking(move || {
+                        h.rt.spawn_blocking(neil_core::task::blocking(move || {
                             if let Err(e) = crate::prefs::save_stage(&dir, &now) {
                                 eprintln!("neil: stage state not saved ({:?})", e.kind());
                             }
-                        });
+                        }));
                     }
                 }
                 // Setup: background results, the clock, and the config watch (1 Hz).
@@ -1409,9 +1414,9 @@ fn Main() -> Element {
                 if edit_job.ready()
                     && let Some(snap) = cfg_edit.peek().clone()
                 {
-                    edit_job.run(
-                        h.rt.spawn_blocking(move || neil_core::onboard::snapshot::changed(&snap)),
-                    );
+                    edit_job.run(h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                        neil_core::onboard::snapshot::changed(&snap)
+                    })));
                 }
                 if let Some(c) = edit_job.take().await
                     && cfg_edit.peek().is_some()
@@ -1447,9 +1452,10 @@ fn Main() -> Element {
                             } else if told.config.is_none()
                                 && let Some(snap) = cfg_edit.peek().clone()
                             {
-                                let task = h.rt.spawn_blocking(move || {
-                                    neil_core::onboard::snapshot::diff(&snap)
-                                });
+                                let task =
+                                    h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                                        neil_core::onboard::snapshot::diff(&snap)
+                                    }));
                                 spawn(async move {
                                     let read = match tokio::task::unconstrained(task).await {
                                         Ok(text) if !text.is_empty() => {
@@ -1484,7 +1490,7 @@ fn Main() -> Element {
                     && let Some(hk) = h.setup.as_ref()
                 {
                     let st = hk.status.clone();
-                    status_job.run(h.rt.spawn_blocking(move || st()));
+                    status_job.run(h.rt.spawn_blocking(neil_core::task::blocking(move || st())));
                 }
                 if let Some(now) = status_job.take().await
                     && *cfg_status.peek() != now
@@ -1640,7 +1646,9 @@ fn Main() -> Element {
                     if !ui.peek().seen_flush.is_empty() {
                         narrow.seen_flush = std::mem::take(&mut ui.write().seen_flush);
                     }
-                    board_job.run(h.rt.spawn_blocking(move || read_board(h, &narrow, filter)));
+                    board_job.run(h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                        read_board(h, &narrow, filter)
+                    })));
                 }
                 if let Some(r) = board_job.take().await {
                     let BoardRead {
@@ -1909,10 +1917,10 @@ fn Main() -> Element {
                     && let Some(id) = sel.clone()
                 {
                     let (o, q, g) = (h.orch.clone(), query.clone(), out_gen);
-                    search_job.run(h.rt.spawn_blocking(move || {
+                    search_job.run(h.rt.spawn_blocking(neil_core::task::blocking(move || {
                         let m = o.vt_search(&id, &q);
                         (id, q, g, m)
-                    }));
+                    })));
                 }
                 if let Some((id, q, g, m)) = search_job.take().await
                     && sel.as_ref() == Some(&id)
@@ -2049,10 +2057,12 @@ fn Main() -> Element {
                     {
                         let (g, mine) = (pal_gen.clone(), pal_gen.load(Relaxed));
                         let q = pal_seen.clone();
-                        palette_job.run(h.rt.spawn_blocking(move || {
-                            let hits = f(&q, &|| g.load(Relaxed) != mine);
-                            (q, hits)
-                        }));
+                        palette_job.run(h.rt.spawn_blocking(neil_core::task::blocking(
+                            move || {
+                                let hits = f(&q, &|| g.load(Relaxed) != mine);
+                                (q, hits)
+                            },
+                        )));
                     }
                     if let Some((q, hits)) = palette_job.take().await
                         && ui.peek().input.as_str() == q
@@ -2104,7 +2114,7 @@ fn Main() -> Element {
                     && term_job.ready()
                 {
                     let (th, l) = (h.term.clone(), local.clone());
-                    term_job.run(h.rt.spawn_blocking(move || {
+                    term_job.run(h.rt.spawn_blocking(neil_core::task::blocking(move || {
                         crate::perf::term_snapped();
                         let t = match &l {
                             Some(s) => Some(s.snap(back)),
@@ -2114,7 +2124,7 @@ fn Main() -> Element {
                         // match is placed (`search::back_for`). Counted here, off the UI.
                         let rows = t.as_ref().map_or(0, crate::TermSnap::rows);
                         (id, back, t, rows)
-                    }));
+                    })));
                     // The read is short: wait for it here (async, the window keeps drawing
                     // meanwhile), so the output is drawn in this pass instead of one pass
                     // later. Bounded: a slow read is taken by a later pass.
@@ -2274,26 +2284,28 @@ fn Main() -> Element {
                         srcs.retain(|s| pass.read.contains(&s.0));
                         if !srcs.is_empty() {
                             let (th, orch) = (h.term.clone(), h.orch.clone());
-                            snap_job.run(h.rt.spawn_blocking(move || {
-                                use crate::stage::snapshots::TAIL_LINES;
-                                (srcs.into_iter())
-                                    .map(|(id, shell, g, back)| {
-                                        let t = match &shell {
-                                            Some(s) => Some(s.snap(back)),
-                                            None => th(&id, back),
-                                        };
-                                        // B50: at the bottom, the tail of the history in the
-                                        // same read, so a pane of lines fills its height.
-                                        let tail = (back == 0 && t.is_some())
-                                            .then(|| match &shell {
-                                                Some(s) => Some(s.tail(TAIL_LINES)),
-                                                None => orch.vt_tail(&id, TAIL_LINES),
-                                            })
-                                            .flatten();
-                                        (id, g, now_ms, t, tail)
-                                    })
-                                    .collect()
-                            }));
+                            snap_job.run(h.rt.spawn_blocking(neil_core::task::blocking(
+                                move || {
+                                    use crate::stage::snapshots::TAIL_LINES;
+                                    (srcs.into_iter())
+                                        .map(|(id, shell, g, back)| {
+                                            let t = match &shell {
+                                                Some(s) => Some(s.snap(back)),
+                                                None => th(&id, back),
+                                            };
+                                            // B50: at the bottom, the tail of the history in the
+                                            // same read, so a pane of lines fills its height.
+                                            let tail = (back == 0 && t.is_some())
+                                                .then(|| match &shell {
+                                                    Some(s) => Some(s.tail(TAIL_LINES)),
+                                                    None => orch.vt_tail(&id, TAIL_LINES),
+                                                })
+                                                .flatten();
+                                            (id, g, now_ms, t, tail)
+                                        })
+                                        .collect()
+                                },
+                            )));
                         }
                     }
                 }
@@ -2318,7 +2330,7 @@ fn Main() -> Element {
                                 .then(|| v.work_dir.clone().unwrap_or_default())
                         })
                         .flatten();
-                    detail_job.run(h.rt.spawn_blocking(move || {
+                    detail_job.run(h.rt.spawn_blocking(neil_core::task::blocking(move || {
                         let slash = scan.map(|wd| {
                             let home = crate::slash::home_dir();
                             let dir = crate::slash::expand_home(&wd, home.as_deref())
@@ -2331,7 +2343,7 @@ fn Main() -> Element {
                             d.why = (h.why)(i);
                         }
                         (id, why, d, slash)
-                    }));
+                    })));
                 }
                 if let Some((id, w, d, slash)) = detail_job.take().await {
                     if id != sel || w != why {
@@ -2350,9 +2362,9 @@ fn Main() -> Element {
                             if grid.0 > 0 && sized.get(&(id.clone(), 0)) != Some(&grid) {
                                 sized.insert((id.clone(), 0), grid);
                                 let (o, id) = (h.orch.clone(), id.clone());
-                                h.rt.spawn(async move {
+                                h.rt.spawn(neil_core::task::boxed(async move {
                                     let _ = o.resize(&id, grid.0, grid.1).await;
-                                });
+                                }));
                             }
                         }
                         let cur = detail.peek();
@@ -2382,7 +2394,9 @@ fn Main() -> Element {
                     asked_local = key;
                     let hook = super::hub().and_then(|x| x.local_request.clone());
                     if let (Some((id, profile, csid, at)), Some(f)) = (want, hook) {
-                        let task = h.rt.spawn_blocking(move || f(&profile, &csid, at));
+                        let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                            f(&profile, &csid, at)
+                        }));
                         spawn(async move {
                             if let Ok(r) = tokio::task::unconstrained(task).await {
                                 let mut st = ui.write();
@@ -2450,7 +2464,9 @@ fn Main() -> Element {
                     for (id, profile, csid) in todo {
                         asked_inbox.insert(id.clone());
                         let Some(f) = hook.clone() else { continue };
-                        let task = h.rt.spawn_blocking(move || f(&profile, &csid, None));
+                        let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                            f(&profile, &csid, None)
+                        }));
                         spawn(async move {
                             if let Ok(Some(r)) = tokio::task::unconstrained(task).await {
                                 let mut st = ui.write();
@@ -2916,7 +2932,9 @@ fn Main() -> Element {
                 let (o, verb) = (h.orch.clone(), crate::bulk::verb(&b));
                 let archive = matches!(b, crate::bulk::Batch::Archive(_));
                 let undo_key = undo_km.key_for(&Action::Undo);
-                let task = h.rt.spawn(async move { crate::bulk::run(&o, b).await });
+                let task = h.rt.spawn(neil_core::task::boxed(async move {
+                    crate::bulk::run(&o, b).await
+                }));
                 spawn(async move {
                     let t = match tokio::task::unconstrained(task).await {
                         Ok(r) => crate::bulk::toast(verb, archive, undo_key.as_deref(), &r),
@@ -2933,8 +2951,8 @@ fn Main() -> Element {
                 let o = h.orch.clone();
                 // A selection on the terminal surface is copied instead of the page.
                 let sel = super::term_paint::selected_text();
-                let task =
-                    h.rt.spawn_blocking(move || match sel.or_else(|| o.vt_text_at(&id, back)) {
+                let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                    match sel.or_else(|| o.vt_text_at(&id, back)) {
                         None => Err("Terminal not attached here — nothing to copy".to_string()),
                         Some(t) => {
                             let n = crate::search::line_count(&t);
@@ -2942,7 +2960,8 @@ fn Main() -> Element {
                                 .map(|()| n)
                                 .map_err(|e| format!("Not copied — {e}"))
                         }
-                    });
+                    }
+                }));
                 spawn(async move {
                     let t = match tokio::task::unconstrained(task).await {
                         Ok(Ok(n)) => crate::Toast::ok(format!(
@@ -2960,7 +2979,7 @@ fn Main() -> Element {
             // line a search match sits on. Same helper path as above: reads, never types.
             if matches!(cmd, Cmd::CopyQuestion(_) | Cmd::CopyMatch { .. }) {
                 let o = h.orch.clone();
-                let task = h.rt.spawn_blocking(move || {
+                let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
                     let (text, done, none) = match &cmd {
                         Cmd::CopyQuestion(id) => (
                             o.screen_text(id)
@@ -2982,7 +3001,7 @@ fn Main() -> Element {
                             .map(|()| done)
                             .map_err(|e| format!("Not copied — {e}")),
                     }
-                });
+                }));
                 spawn(async move {
                     let t = match tokio::task::unconstrained(task).await {
                         Ok(Ok(m)) => crate::Toast::ok(m),
@@ -3012,8 +3031,9 @@ fn Main() -> Element {
                 // page that did not open is told.
                 // Starting the browser is a process spawn: off the UI thread.
                 let (open, l) = (h.open.clone(), link.clone());
-                let task =
-                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Claude(l), Some(&by)));
+                let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                    open(&crate::BrowserLink::Claude(l), Some(&by))
+                }));
                 spawn(async move {
                     let res = match tokio::task::unconstrained(task).await {
                         Ok(r) => r,
@@ -3030,8 +3050,9 @@ fn Main() -> Element {
             // Artifact page: the profile's browser, off the UI thread; Neil never renders it.
             if let Cmd::OpenArtifact { link, profile } = cmd {
                 let (open, l, p) = (h.open.clone(), link.clone(), profile.clone());
-                let task =
-                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Artifact(l), Some(&p)));
+                let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                    open(&crate::BrowserLink::Artifact(l), Some(&p))
+                }));
                 spawn(async move {
                     let res = match tokio::task::unconstrained(task).await {
                         Ok(r) => r,
@@ -3052,8 +3073,9 @@ fn Main() -> Element {
             // PR link: the same off-thread spawn as claude.ai (never on the UI thread).
             if let Cmd::OpenPr(l) = cmd {
                 let (open, link) = (h.open.clone(), l.clone());
-                let task =
-                    h.rt.spawn_blocking(move || open(&crate::BrowserLink::Pr(link), None));
+                let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                    open(&crate::BrowserLink::Pr(link), None)
+                }));
                 spawn(async move {
                     let res = match tokio::task::unconstrained(task).await {
                         Ok(r) => r,
@@ -3083,7 +3105,7 @@ fn Main() -> Element {
             if let Cmd::HubKv(k, v) = &cmd {
                 if let Some(x) = super::hub() {
                     let (set, k, v) = (x.set_kv.clone(), k.clone(), v.clone());
-                    h.rt.spawn_blocking(move || set(&k, &v));
+                    h.rt.spawn_blocking(neil_core::task::blocking(move || set(&k, &v)));
                 }
                 continue;
             }
@@ -3144,7 +3166,8 @@ fn Main() -> Element {
             if let Cmd::Diary(c) = &cmd {
                 if let Some(x) = super::hub() {
                     let (run, c) = (x.diary.clone(), c.clone());
-                    let task = h.rt.spawn_blocking(move || run(c));
+                    let task =
+                        h.rt.spawn_blocking(neil_core::task::blocking(move || run(c)));
                     spawn(async move {
                         let t = match tokio::task::unconstrained(task).await {
                             Ok(Ok(m)) => crate::Toast::ok(m),
@@ -3171,7 +3194,9 @@ fn Main() -> Element {
             }
             // The helper runs off the UI thread (B9); the verdict comes back as a toast.
             if let Cmd::CopyText(t) = cmd {
-                let task = h.rt.spawn_blocking(move || crate::clip::copy_wait(&t));
+                let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
+                    crate::clip::copy_wait(&t)
+                }));
                 spawn(async move {
                     ui.write().toast = Some(match tokio::task::unconstrained(task).await {
                         Ok(Ok(())) => crate::Toast::ok("Copied"),
@@ -3183,9 +3208,9 @@ fn Main() -> Element {
             }
             // Starting the opener is a process spawn: off the UI thread.
             if let Cmd::OpenPath(p) = cmd {
-                let task = h.rt.spawn_blocking(move || {
+                let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
                     super::setup::open_file_os(std::path::Path::new(&p), None)
-                });
+                }));
                 spawn(async move {
                     ui.write().toast = Some(match tokio::task::unconstrained(task).await {
                         Ok(Ok(())) => crate::Toast::ok("Opened"),
@@ -3255,9 +3280,11 @@ fn Main() -> Element {
                     let mut t = view::cmd_feedback_for(&label, false, res);
                     if let Some(c) = cmd_text {
                         let copied =
-                            tokio::task::spawn_blocking(move || crate::clip::copy_wait(&c))
-                                .await
-                                .is_ok_and(|r| r.is_ok());
+                            tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+                                crate::clip::copy_wait(&c)
+                            }))
+                            .await
+                            .is_ok_and(|r| r.is_ok());
                         if copied {
                             t.text.push_str(" (the command is copied)");
                         }
@@ -3270,10 +3297,10 @@ fn Main() -> Element {
             // A message to a cloud session: the reply is the result, shown when it comes.
             if let Cmd::SendCloud { id, message } = &cmd {
                 let (o, id, message) = (h.orch.clone(), id.clone(), message.clone());
-                let task = h.rt.spawn(async move {
+                let task = h.rt.spawn(neil_core::task::boxed(async move {
                     let r = o.send_cloud(&id, &message).await;
                     (id, r.map_err(|e| neil_orchestrator::error_chain(&e)))
-                });
+                }));
                 ui.write().toast = Some(crate::model::Toast::ok(
                     "Sent to the cloud session; waiting for its reply…",
                 ));
@@ -3383,11 +3410,11 @@ fn Main() -> Element {
     let keys_tx = use_hook(|| {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(SessionId, Vec<u8>)>();
         let o = h.orch.clone();
-        h.rt.spawn(async move {
+        h.rt.spawn(neil_core::task::boxed(async move {
             while let Some((id, b)) = rx.recv().await {
                 let _ = o.send_keys(&id, &b, Surface::Local).await;
             }
-        });
+        }));
         tx
     });
     let wheel_tx = keys_tx.clone();
@@ -3785,9 +3812,9 @@ fn Main() -> Element {
                             return;
                         }
                         R::Paste => {
-                            let task = h.rt.spawn_blocking(|| {
+                            let task = h.rt.spawn_blocking(neil_core::task::blocking(|| {
                                 crate::clip::paste_max(16 * 1024).map(|t| t.to_string())
-                            });
+                            }));
                             spawn(async move {
                                 match tokio::task::unconstrained(task).await {
                                     Ok(Ok(t)) => crate::textfield::paste(&mut ui.write(), &t),
@@ -3809,8 +3836,9 @@ fn Main() -> Element {
             // Ctrl+Shift+V paste into it.
             if matches!(ui.peek().mode, Mode::ViewEdit) {
                 if (ctrl && !alt && c.key == "v") || (shift && !ctrl && c.key == "insert") {
-                    let task =
-                        h.rt.spawn_blocking(|| crate::clip::paste_max(4096).map(|t| t.to_string()));
+                    let task = h.rt.spawn_blocking(neil_core::task::blocking(|| {
+                        crate::clip::paste_max(4096).map(|t| t.to_string())
+                    }));
                     spawn(async move {
                         match tokio::task::unconstrained(task).await {
                             Ok(Ok(t)) => crate::views::edit_paste(&mut ui.write(), &t),
@@ -3853,12 +3881,12 @@ fn Main() -> Element {
                     }
                     let modes = sh.modes();
                     if (ctrl && shift && !alt || is_meta) && c.key == "v" {
-                        let task = h.rt.spawn_blocking(move || {
+                        let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
                             let t = crate::clip::paste_max(crate::clip::TERM_PASTE_MAX)
                                 .map_err(|e| format!("Nothing pasted — {e}"))?;
                             sh.write(&crate::termkeys::encode_paste(&t, sh.modes()));
                             Ok::<(), String>(())
-                        });
+                        }));
                         spawn(async move {
                             if let Ok(Err(e)) = tokio::task::unconstrained(task).await {
                                 ui.write().toast = Some(crate::Toast::warn(e));
@@ -3889,7 +3917,7 @@ fn Main() -> Element {
                 if (chord || is_meta) && c.key == "v" {
                     let (o, tx) = (h.orch.clone(), keys_tx.clone());
                     let img_id = id.clone();
-                    let task = h.rt.spawn_blocking(move || {
+                    let task = h.rt.spawn_blocking(neil_core::task::blocking(move || {
                         // An image on the clipboard is attached (like the CLI's own image
                         // paste); otherwise the text is pasted.
                         if let Ok(Some(png)) =
@@ -3903,7 +3931,7 @@ fn Main() -> Element {
                         let modes = o.input_modes(&id).unwrap_or(modes);
                         let _ = tx.send((id, crate::termkeys::encode_paste(&t, modes)));
                         Ok::<Option<Vec<u8>>, String>(None)
-                    });
+                    }));
                     spawn(async move {
                         match tokio::task::unconstrained(task).await {
                             Ok(Err(e)) => ui.write().toast = Some(crate::Toast::warn(e)),
@@ -4724,10 +4752,10 @@ mod bg_tests {
         assert!(bg.ready());
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let c = n.clone();
-        bg.run(rt.spawn_blocking(move || {
+        bg.run(rt.spawn_blocking(neil_core::task::blocking(move || {
             rx.recv().unwrap();
             c.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
-        }));
+        })));
         // Three asks while the read runs: no second job now, one later.
         bg.ask();
         bg.ask();
@@ -4749,7 +4777,7 @@ mod bg_tests {
         });
         assert_eq!(got, 1);
         assert!(bg.ready(), "the folded asks give exactly one more read");
-        bg.run(rt.spawn_blocking(|| 2));
+        bg.run(rt.spawn_blocking(neil_core::task::blocking(|| 2)));
         assert!(!bg.ready());
     }
 

@@ -15,7 +15,8 @@ pub(crate) fn open(mut ui: Signal<UiState>) {
         return;
     };
     let env = fb.env.clone();
-    let task = h.rt.spawn_blocking(move || env());
+    let task =
+        h.rt.spawn_blocking(neil_core::task::blocking(move || env()));
     spawn(async move {
         match tokio::task::unconstrained(task).await {
             Ok(facts) => {
@@ -46,7 +47,8 @@ pub(crate) fn open_draft(mut ui: Signal<UiState>, id: String) {
         return;
     };
     let env = fb.env.clone();
-    let task = h.rt.spawn_blocking(move || env());
+    let task =
+        h.rt.spawn_blocking(neil_core::task::blocking(move || env()));
     spawn(async move {
         match tokio::task::unconstrained(task).await {
             Ok(facts) => {
@@ -73,7 +75,8 @@ fn draft(mut ui: Signal<UiState>, kind: Kind, note: String) {
         return;
     };
     let f = fb.draft.clone();
-    let task = h.rt.spawn_blocking(move || f(kind, note, env));
+    let task =
+        h.rt.spawn_blocking(neil_core::task::blocking(move || f(kind, note, env)));
     spawn(async move {
         let r = tokio::task::unconstrained(task).await;
         let mut w = ui.write();
@@ -93,7 +96,7 @@ fn forget(mut ui: Signal<UiState>, id: String) {
     let h = handle();
     if let Some(fb) = h.feedback.as_ref() {
         let f = fb.remove.clone();
-        h.rt.spawn_blocking(move || f(&id));
+        h.rt.spawn_blocking(neil_core::task::blocking(move || f(&id)));
     }
 }
 
@@ -139,7 +142,8 @@ fn open_link(mut ui: Signal<UiState>, url: String) {
         return;
     };
     let open = fb.open.clone();
-    let task = h.rt.spawn_blocking(move || open(&url));
+    let task =
+        h.rt.spawn_blocking(neil_core::task::blocking(move || open(&url)));
     spawn(async move {
         let t = match tokio::task::unconstrained(task).await {
             Ok(Ok(())) => Toast::ok("Opened GitHub: review the issue and press Submit there"),

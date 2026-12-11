@@ -361,14 +361,14 @@ impl<E: Exec + 'static> Source for GithubPrSource<E> {
                 number: row.number,
             };
             let (runner, sem, limit) = (runner.clone(), sem.clone(), self.call_timeout);
-            jobs.spawn(async move {
+            jobs.spawn(neil_core::task::boxed(async move {
                 let _permit = sem.acquire_owned().await;
                 let gh = GhClient::new(runner);
                 let r = tokio::time::timeout(limit, gh.snapshot(&pr))
                     .await
                     .unwrap_or(Err(GhError::Runner(RunnerError::Timeout)));
                 (i, r)
-            });
+            }));
         }
         let mut results: Vec<Option<Result<PrSnapshot, GhError>>> =
             (0..tracked.len()).map(|_| None).collect();
@@ -639,7 +639,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
             stop.clone(),
             Duration::from_secs(every_secs.max(1)),
         );
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             let mut parked = Parked::default();
             loop {
                 // An unsupported source is asked again only after a config reload.
@@ -684,7 +684,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                     return;
                 }
             }
-        });
+        }));
     }
 }
 

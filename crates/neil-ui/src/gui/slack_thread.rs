@@ -58,7 +58,9 @@ fn exec(ui: Signal<UiState>, cmds: Vec<SlackCmd>) {
                 thread,
             } => (h.retry.clone(), channel, ts, thread),
         };
-        let task = handle().rt.spawn_blocking(move || f(a, b, d));
+        let task = handle()
+            .rt
+            .spawn_blocking(neil_core::task::blocking(move || f(a, b, d)));
         spawn(async move {
             let out = tokio::task::unconstrained(task)
                 .await

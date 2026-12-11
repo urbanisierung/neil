@@ -380,11 +380,13 @@ impl Host for WfHost {
         let r = neil_bridge::NotifyRequest::new(neil_bridge::NotifyKind::WorkflowDone, title, text);
         // The OS call can block (D-Bus round trip, notify-send): keep it off the async
         // worker, like `OsNotifyBridge`.
-        tokio::task::spawn_blocking(move || neil_bridge::send_notification(&r))
-            .await
-            .map_err(|e| e.to_string())?
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+            neil_bridge::send_notification(&r)
+        }))
+        .await
+        .map_err(|e| e.to_string())?
+        .map(|_| ())
+        .map_err(|e| e.to_string())
     }
 
     fn secret(&self, name: &str) -> Result<Secret, String> {
@@ -697,14 +699,14 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
                 sink: Some(tx),
                 ..Default::default()
             };
-            let printer = tokio::spawn(async move {
+            let printer = tokio::spawn(neil_core::task::boxed(async move {
                 while let Some(l) = rx.recv().await {
                     match l.step {
                         Some(s) => println!("[{s}] {}", l.line),
                         None => println!("{}", l.line),
                     }
                 }
-            });
+            }));
             let r = eng.run(&l, opts).await;
             drop(eng);
             let _ = printer.await;
@@ -772,12 +774,12 @@ pub async fn cmd(c: WfCmd, w: Wire, profile: String) -> Result<ExitCode> {
             let eng = Arc::new(Engine::new(Registry::builtin(), host, Some(h.clone())));
             let ef = engines(&w, h.clone(), Registry::builtin(), true);
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<neil_workflow::LogLine>();
-            tokio::spawn(async move {
+            tokio::spawn(neil_core::task::boxed(async move {
                 while let Some(l) = rx.recv().await {
                     let step = l.step.map(|s| format!("[{s}] ")).unwrap_or_default();
                     println!("{} {} {step}{}", ts(l.ts), l.workflow, l.line);
                 }
-            });
+            }));
             let (hl, cfg) = (h.clone(), w.cfg.clone());
             let sched = neil_workflow::Scheduler {
                 engine: eng,
@@ -913,7 +915,7 @@ impl Live {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<neil_workflow::LogLine>();
         let log = Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new()));
         let buf = log.clone();
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             while let Some(l) = rx.recv().await {
                 let step = l.step.map(|s| format!(" [{s}]")).unwrap_or_default();
                 let line = format!("{} {}{step} {}", &ts(l.ts)[11..16], l.workflow, l.line);
@@ -924,7 +926,7 @@ impl Live {
                     b.pop_front();
                 }
             }
-        });
+        }));
         Ok(Arc::new(Self {
             engine,
             kinds,
@@ -980,7 +982,7 @@ impl Live {
                 let mut o = sched_opts(&spec, "schedule:now", None);
                 o.sink = Some(self.tx.clone());
                 let tx = self.tx.clone();
-                self.rt.spawn(async move {
+                self.rt.spawn(neil_core::task::boxed(async move {
                     if let Err(e) = eng.run(&l, o).await {
                         let _ = tx.send(neil_workflow::LogLine {
                             run_id: String::new(),
@@ -990,7 +992,7 @@ impl Live {
                             ts: now_unix(),
                         });
                     }
-                });
+                }));
                 Ok(format!(
                     "Workflow {name} started (profile {})",
                     spec.profile
@@ -1028,7 +1030,7 @@ impl Live {
             return Err("has an approve step (neil wf run --confirm-approve)".into());
         }
         let (eng, tx) = (self.engine.clone(), self.tx.clone());
-        self.rt.spawn(async move {
+        self.rt.spawn(neil_core::task::boxed(async move {
             let r = eng
                 .run(
                     &l,
@@ -1048,7 +1050,7 @@ impl Live {
                     ts: now_unix(),
                 });
             }
-        });
+        }));
         Ok(())
     }
 

@@ -162,11 +162,13 @@ impl Shell {
     /// Run `f` off the UI thread; what it returns (if anything) comes back as a message.
     fn bg(&self, f: impl FnOnce() -> Option<Msg> + Send + 'static) {
         let tx = self.tx.clone();
-        handle().rt.spawn_blocking(move || {
-            if let Some(m) = f() {
-                let _ = tx.send(m);
-            }
-        });
+        handle()
+            .rt
+            .spawn_blocking(neil_core::task::blocking(move || {
+                if let Some(m) = f() {
+                    let _ = tx.send(m);
+                }
+            }));
     }
 
     fn toast(&mut self, t: Toast) {
