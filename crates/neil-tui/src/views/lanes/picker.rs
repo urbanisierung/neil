@@ -1,9 +1,13 @@
 //! Add activity (`a`): a picker over the selected project.
 //!
-//! First the sessions Neil discovered that are in no project and inside the configured
-//! repository scope (`Snapshot::candidates`, filtered off the loop): `Space` marks several,
-//! `Enter` adds them. Then "start new": a local or cloud session (a prompt field), a
-//! terminal, a watched PR (`owner/name#12`) or a command watch (argv, every 60 s).
+//! Top level: the groups of sessions Neil discovered that are in no project and inside the
+//! configured repository scope (`Snapshot::candidates`, filtered off the loop), each
+//! "Discovered cloud sessions (8) ›", then "start new": a local or cloud session (a prompt
+//! field), a terminal, a watched PR (`owner/name#12`) or a command watch (argv, every 60 s).
+//! `Enter`/`Right` on a group drills into its sessions: type to filter, `Space` marks,
+//! `Enter` adds the marked (else the current one), `Ctrl+O` opens a cloud session on
+//! claude.ai (plain `o` is a filter character there), `Esc` clears the filter, then goes
+//! back (`Left` goes back at once).
 
 use super::{Msg as Lanes, Op};
 use crate::rt::{Fx, MouseAct, MouseIn};
@@ -12,7 +16,7 @@ use crate::ui::{Node, Role, col, modal, text};
 use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
 use neil_core::plan::Step;
-use neil_core::project::{ActivityId, ProjectId};
+use neil_core::project::{ActivityId, ActivityKind, ProjectId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -57,8 +61,32 @@ impl Start {
     }
 }
 
+/// A group of discovered sessions at the top level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Cloud,
+    Local,
+}
+
+impl Group {
+    pub const ALL: [Group; 2] = [Group::Cloud, Group::Local];
+    fn kind(self) -> ActivityKind {
+        match self {
+            Group::Cloud => ActivityKind::Cloud,
+            Group::Local => ActivityKind::Local,
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Group::Cloud => "Discovered cloud sessions",
+            Group::Local => "Discovered local sessions",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
+    Group(Group),
     Session(ActivityId),
     Start(Start),
 }
@@ -68,6 +96,10 @@ pub struct State {
     pub project: ProjectId,
     pub sel: usize,
     pub marked: BTreeSet<ActivityId>,
+    /// The group whose sessions are listed (`None`: the top level).
+    pub level: Option<Group>,
+    /// Filter-as-you-type of a group's sessions.
+    pub filter: String,
     /// The field of a start item that needs text.
     pub input: Option<(Start, String)>,
     pub list: Rc<ListState>,
@@ -79,6 +111,8 @@ impl State {
             project,
             sel: 0,
             marked: BTreeSet::new(),
+            level: None,
+            filter: String::new(),
             input: None,
             list: Rc::default(),
         }
@@ -91,17 +125,56 @@ pub enum Msg {
     /// `Space`: mark or unmark the selected session.
     Mark,
     Enter,
-    /// `Esc`: leave the field, else close.
+    /// `Esc`: leave the field, else clear the filter, else go up a level, else close.
     Back,
+    /// `Left`: up a level (closes at the top).
+    Up,
+    /// `Right`: into the group under the cursor.
+    Drill,
+    /// `Ctrl+O`: the selected cloud session on claude.ai.
+    Open,
     Type(Option<char>),
     Paste(String),
 }
 
-pub fn items(app: &App) -> Vec<Item> {
+/// Unassigned top-level sessions of a group, in candidate order.
+pub fn sessions(app: &App, g: Group) -> Vec<ActivityId> {
     let s = &app.home.snap;
     (s.candidates.iter())
-        .filter(|a| s.acts.iter().any(|x| x.id == **a && x.project_id.is_none()))
-        .map(|a| Item::Session(*a))
+        .filter(|a| {
+            s.acts
+                .iter()
+                .any(|x| x.id == **a && x.project_id.is_none() && x.kind == g.kind())
+        })
+        .copied()
+        .collect()
+}
+
+/// What the list shows: the groups and the start items, or one group's sessions (those the
+/// filter matches: every word in the title or repository, any case).
+pub fn items(app: &App) -> Vec<Item> {
+    let Some(p) = app.lanes.picker.as_ref() else {
+        return Vec::new();
+    };
+    if let Some(g) = p.level {
+        let f = p.filter.to_lowercase();
+        let hay = |id: ActivityId| {
+            let x = app.home.snap.acts.iter().find(|x| x.id == id);
+            x.map(|x| format!("{} {}", x.title, x.repo.as_deref().unwrap_or_default()))
+                .unwrap_or_default()
+                .to_lowercase()
+        };
+        return (sessions(app, g).into_iter())
+            .filter(|id| {
+                let h = hay(*id);
+                f.split_whitespace().all(|w| h.contains(w))
+            })
+            .map(Item::Session)
+            .collect();
+    }
+    (Group::ALL.into_iter())
+        .filter(|g| !sessions(app, *g).is_empty())
+        .map(Item::Group)
         .chain(Start::ALL.into_iter().map(Item::Start))
         .collect()
 }
@@ -159,6 +232,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         return;
     };
     let cur = all.get(p.sel.min(all.len().saturating_sub(1))).copied();
+    let go = |p: &mut State, level: Option<Group>| {
+        p.level = level;
+        p.filter.clear();
+        p.sel = 0;
+        p.list.follow();
+    };
     match m {
         Msg::Sel(i) => {
             p.sel = i.min(all.len().saturating_sub(1));
@@ -172,8 +251,29 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             }
         }
         Msg::Back => {
-            if p.input.take().is_none() {
+            if p.input.take().is_some() {
+            } else if !p.filter.is_empty() {
+                p.filter.clear();
+                p.sel = 0;
+            } else if p.level.is_some() {
+                go(p, None);
+            } else {
                 app.lanes.picker = None;
+            }
+        }
+        Msg::Up => {
+            if p.level.is_some() && p.input.is_none() {
+                go(p, None);
+            }
+        }
+        Msg::Drill => {
+            if let (None, Some(Item::Group(g))) = (p.level, cur) {
+                go(p, Some(g));
+            }
+        }
+        Msg::Open => {
+            if let Some(Item::Session(a)) = cur {
+                super::update(app, Lanes::Open(a), fx);
             }
         }
         Msg::Type(c) => {
@@ -185,21 +285,45 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                         t.pop();
                     }
                 }
+            } else if p.level.is_some() {
+                match c {
+                    Some(c) if p.filter.len() < 200 => p.filter.push(c),
+                    Some(_) => {}
+                    None => {
+                        p.filter.pop();
+                    }
+                }
+                p.sel = 0;
+                p.list.follow();
             }
         }
         Msg::Paste(s) => {
             if let Some((_, t)) = p.input.as_mut() {
                 t.extend(s.chars().filter(|c| !c.is_control()).take(4096));
+            } else if p.level.is_some() {
+                p.filter
+                    .extend(s.chars().filter(|c| !c.is_control()).take(200));
+                p.sel = 0;
             }
         }
         Msg::Enter => {
             let project = p.project;
             let op = if let Some((s, t)) = p.input.clone() {
                 op_of(project, s, &t, repo_of(app, project))
-            } else if !p.marked.is_empty() {
-                Ok(Op::Assign(p.marked.iter().copied().collect(), project))
+            } else if p.level.is_some() {
+                if !p.marked.is_empty() {
+                    Ok(Op::Assign(p.marked.iter().copied().collect(), project))
+                } else if let Some(Item::Session(a)) = cur {
+                    Ok(Op::Assign(vec![a], project))
+                } else {
+                    return;
+                }
             } else {
                 match cur {
+                    Some(Item::Group(g)) => {
+                        go(p, Some(g));
+                        return;
+                    }
                     Some(Item::Session(a)) => Ok(Op::Assign(vec![a], project)),
                     Some(Item::Start(Start::Terminal)) => {
                         op_of(project, Start::Terminal, "", repo_of(app, project))
@@ -239,16 +363,35 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
             _ => None,
         };
     }
+    if p.level.is_some()
+        && k.code == KeyCode::Char('o')
+        && k.modifiers.contains(KeyModifiers::CONTROL)
+    {
+        return Some(w(Msg::Open));
+    }
     if ctrl {
         return None;
     }
     let n = items(app).len();
+    if p.level.is_some() {
+        // Printable keys are the filter; arrows move.
+        return match k.code {
+            KeyCode::Char(' ') => Some(w(Msg::Mark)),
+            KeyCode::Char(c) => Some(w(Msg::Type(Some(c)))),
+            KeyCode::Backspace => Some(w(Msg::Type(None))),
+            KeyCode::Enter => Some(w(Msg::Enter)),
+            KeyCode::Esc => Some(w(Msg::Back)),
+            KeyCode::Left => Some(w(Msg::Up)),
+            _ => crate::ui::vlist::nav(k, p.sel, n, p.list.rows()).map(|i| w(Msg::Sel(i))),
+        };
+    }
     if let Some(i) = crate::ui::vlist::nav(k, p.sel, n, p.list.rows()) {
         return Some(w(Msg::Sel(i)));
     }
     match k.code {
         KeyCode::Char(' ') => Some(w(Msg::Mark)),
         KeyCode::Enter => Some(w(Msg::Enter)),
+        KeyCode::Right | KeyCode::Char('l') => Some(w(Msg::Drill)),
         KeyCode::Esc | KeyCode::Char('q') => Some(w(Msg::Back)),
         _ => None,
     }
@@ -276,11 +419,23 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         .map_or("project", |x| x.name.as_str())
         .to_string();
     let all = Rc::new(items(app));
-    let n = all.iter().filter(|i| matches!(i, Item::Session(_))).count();
+    let counts = Group::ALL.map(|g| sessions(app, g).len());
     let muted = |s: String| -> Node<Root> { text(s).class("text-muted truncate shrink-0").into() };
-    let head = match n {
-        0 => "No unassigned sessions in your repository scope".to_string(),
-        n => format!("Sessions not in a project ({n}) · Space marks · Enter adds"),
+    let head = match p.level {
+        Some(g) => {
+            let n = all.len();
+            let total = counts[Group::ALL.iter().position(|x| *x == g).unwrap_or(0)];
+            let f = if p.filter.is_empty() {
+                "type to filter".to_string()
+            } else {
+                format!("filter: {}▏ ({n} of {total})", p.filter)
+            };
+            format!("{} · {f}", g.label())
+        }
+        None if counts.iter().all(|c| *c == 0) => {
+            "No unassigned sessions in your repository scope".to_string()
+        }
+        None => "Discovered sessions are in the groups below".to_string(),
     };
     let marked = Rc::new(p.marked.clone());
     let (a2, s2) = (all.clone(), snap.clone());
@@ -292,6 +447,18 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             p.sel,
             p.list.clone(),
             Rc::new(move |i, a, b, cx, sel| match a2[i] {
+                Item::Group(g) => {
+                    let n = counts[Group::ALL.iter().position(|x| *x == g).unwrap_or(0)];
+                    paint(
+                        a,
+                        b,
+                        cx,
+                        sel,
+                        ("▸", Role::Info),
+                        &format!("{} ({n}) ›", g.label()),
+                        "",
+                    )
+                }
                 Item::Session(id) => {
                     let Some(x) = s2.acts.iter().find(|x| x.id == id) else {
                         return;
@@ -315,8 +482,8 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     )
     .id(ID);
     let mut body = vec![muted(head), list];
-    match &p.input {
-        Some((s, t)) => {
+    match (&p.input, p.level) {
+        (Some((s, t)), _) => {
             body.push(
                 text(format!("{}: {t}▏", s.field()))
                     .class("truncate shrink-0")
@@ -324,8 +491,16 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             );
             body.push(muted("Enter starts · Esc back".into()));
         }
-        None => body.push(muted(
-            "↑↓ move · Space mark · Enter add/start · Esc close".into(),
+        (None, Some(_)) => {
+            let open =
+                matches!(all.get(p.sel), Some(Item::Session(a)) if super::open::is_cloud(app, *a));
+            let o = if open { " · Ctrl+O open" } else { "" };
+            body.push(muted(format!(
+                "↑↓ move · Space mark · Enter add{o} · Esc/← back"
+            )));
+        }
+        (None, None) => body.push(muted(
+            "↑↓ move · Enter/→ open group or start · Esc close".into(),
         )),
     }
     if !app.lanes.status.is_empty() && p.input.is_some() {
@@ -333,8 +508,12 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     }
     let wd = app.cols.saturating_sub(6).clamp(30, 64);
     let h = app.rows.saturating_sub(6).clamp(8, 20);
+    let title = match p.level {
+        Some(g) => format!("Add to {name} › {}", g.label()),
+        None => format!("Add to {name}"),
+    };
     Some(modal(
-        &format!("Add to {name}"),
+        &title,
         col(&format!("w-{wd} h-{h}"), body),
         w(Msg::Back),
     ))

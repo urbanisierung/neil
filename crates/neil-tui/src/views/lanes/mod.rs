@@ -10,6 +10,7 @@
 //! Data is the Home snapshot (`app.home.snap`, read off the loop by `home::Msg::Reload`).
 //! Every write is an [`Op`] run on a blocking job; the answer comes back as [`Msg::Ran`].
 
+pub mod open;
 pub mod picker;
 pub mod rows;
 pub mod view;
@@ -167,6 +168,10 @@ pub enum Msg {
     /// Open the add-activity picker for the selected project.
     Add,
     Picker(picker::Msg),
+    /// `o`: the cloud session of this activity on claude.ai (a process spawn, off the loop).
+    Open(ActivityId),
+    /// The opener finished: the URL it was given, and whether the page opened.
+    Opened(String, Result<(), String>),
     Scroll(Lane, i32),
 }
 
@@ -190,6 +195,8 @@ pub struct State {
     pub pending: Vec<Op>,
     /// The session whose pane the Details lane opened (closed again when it changes).
     pub opened: Option<SessionId>,
+    /// Replaces the shell's browser opener (tests).
+    pub opener: Option<open::Opener>,
 }
 
 /// Turns the lanes on as the main screen and reads the snapshot (`app::launch`).
@@ -413,6 +420,8 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             }
         }
         Msg::Picker(m) => picker::update(app, m, fx),
+        Msg::Open(a) => open::start(app, a, fx),
+        Msg::Opened(url, r) => open::done(app, &url, r, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             _ => app.lanes.alist.scroll(d),
@@ -478,6 +487,10 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
             None => Msg::Ran(Err("Create a project first: press n".into())),
         },
         "lanes_add" => Msg::Add,
+        "lanes_open" => match selected(app) {
+            Some(ASel::Act(a)) => Msg::Open(a),
+            _ => Msg::Ran(Err("Select a cloud session in Activities first".into())),
+        },
         _ => return false,
     };
     if !matches!(m, Msg::Show(_)) && !app.lanes.on {
@@ -566,6 +579,10 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             p.map(|p| Msg::Begin(Mode::Delete(p)))
         }
         (KeyCode::Char('m'), Lane::Projects) => p.map(|p| Msg::Begin(Mode::Move(p))),
+        (KeyCode::Char('o'), Lane::Activities | Lane::Details) => match selected(app) {
+            Some(ASel::Act(a)) => Some(Msg::Open(a)),
+            _ => None,
+        },
         (KeyCode::Char('u'), Lane::Activities) => match selected(app) {
             Some(ASel::Act(a)) => Some(Msg::Run(Op::Unassign(a))),
             _ => None,

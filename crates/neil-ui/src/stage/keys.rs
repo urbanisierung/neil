@@ -820,6 +820,12 @@ pub mod act {
         a("lanes_new_project", "lanes: new project", V::Open, Harmless);
     pub const LANES_NEW_SUB: A = a("lanes_new_sub", "lanes: new sub-project", V::Open, Harmless);
     pub const LANES_ADD: A = a("lanes_add", "lanes: add activity", V::Open, Harmless);
+    pub const LANES_OPEN: A = a(
+        "lanes_open",
+        "lanes: open the cloud session in the browser",
+        V::Open,
+        Harmless,
+    );
     pub const LANES_CLASSIC: A = a("lanes_classic", "lanes: classic stage", V::Open, Harmless);
 }
 
@@ -838,10 +844,16 @@ pub mod lanes {
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("a", "add activity"),
         ("u", "remove"),
+        ("o", "open in browser"),
         ("Enter", "details"),
         ("h/l", "fold"),
     ];
-    pub const DETAILS: &[(&str, &str)] = &[("Enter", "terminal"), ("[ ]", "tabs"), ("h", "back")];
+    pub const DETAILS: &[(&str, &str)] = &[
+        ("Enter", "terminal"),
+        ("o", "open in browser"),
+        ("[ ]", "tabs"),
+        ("h", "back"),
+    ];
     pub const NAME: &[(&str, &str)] = &[("Enter", "save"), ("Esc", "cancel")];
     pub const DELETE: &[(&str, &str)] = &[("y", "delete"), ("Esc", "keep")];
     pub const MOVE: &[(&str, &str)] = &[
@@ -867,7 +879,7 @@ pub mod lanes {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 43] = [
+pub const BY_NAME: [&StageAction; 44] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -910,6 +922,7 @@ pub const BY_NAME: [&StageAction; 43] = [
     &act::LANES_NEW_PROJECT,
     &act::LANES_NEW_SUB,
     &act::LANES_ADD,
+    &act::LANES_OPEN,
     &act::LANES_CLASSIC,
 ];
 
