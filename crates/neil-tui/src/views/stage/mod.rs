@@ -145,7 +145,8 @@ pub fn key_msg(app: &App, k: &KeyEvent) -> Option<RootMsg> {
     let focus = drive::scope(app, at).focus();
     let chord = match crate::rt::input::chord_of(k, &AllKeys(focus)) {
         ChordOutcome::Chord(c) => c,
-        ChordOutcome::Text(t) => t.parse().ok()?,
+        // Typed text is its own key: `+` or `ä` is not a chord to parse.
+        ChordOutcome::Text(t) => neil_ui::keymap::KeyChord::plain(&t.to_ascii_lowercase()),
         ChordOutcome::Nothing => return None,
     };
     // A chord that opens a lens opens it as the lens host does (`host.open`, 3.1): the
