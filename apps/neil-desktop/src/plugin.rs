@@ -29,29 +29,23 @@ fn caps(c: &CapabilitySet) -> String {
 pub fn cli(paths: &[PathBuf], c: PluginCmd) -> Result<ExitCode> {
     let r = registry(paths)?;
     match c {
-        PluginCmd::Install { path } => {
+        PluginCmd::Install { path, yes } => {
             let p = r.install(&path)?;
-            println!(
-                "installed {} {} ({}), {}",
-                p.manifest.name,
-                p.manifest.version,
-                &p.sha256[..12],
-                if p.enabled {
-                    "enabled (same component as before)"
-                } else {
-                    "disabled"
-                }
-            );
-            if !p.enabled {
-                println!("it asks for:");
-                for c in &p.manifest.capabilities {
-                    println!("  {:<15} {}", c.as_str(), c.describe());
-                }
+            print!("{}", neil_plugin::install::ask_text(&p));
+            if p.enabled {
+                println!("enabled (same component and grants as before)");
+            } else if yes || ask_yes()? {
+                let p = r.enable(&p.manifest.name, &p.manifest.capabilities)?;
+                println!("granted {}, enabled", caps(&p.granted));
+            } else {
                 println!(
-                    "grant with: neil plugin enable {} --grant <list> | --grant-all",
+                    "installed, disabled. grant with: neil plugin enable {} --grant <list> | --grant-all",
                     p.manifest.name
                 );
+                return Ok(ExitCode::SUCCESS);
             }
+            compile(&r, &p.manifest.name);
+            println!("restart neil to load it");
         }
         PluginCmd::List { json } => {
             let ps = r.list()?;
@@ -193,11 +187,79 @@ impl neil_plugin::broker::SecretStore for KeychainSecrets {
     }
 }
 
+/// The Feed row text (`sub.failed`) of a plugin that was suspended for failures or for
+/// running over its time budget.
+pub fn suspended_text(plugin: &str) -> String {
+    format!(
+        "plugin {plugin} is suspended: it failed or ran over its time or fuel budget 3 times in a row; restart neil to run it again (see `neil plugin show {plugin}`)"
+    )
+}
+
+/// The one question of `install`. Without a terminal the answer is no (use `--yes`).
+fn ask_yes() -> Result<bool> {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        println!("(no terminal: pass --yes to grant)");
+        return Ok(false);
+    }
+    print!("grant all of this and enable? [y/N] ");
+    std::io::stdout().flush()?;
+    let mut l = String::new();
+    std::io::stdin().read_line(&mut l)?;
+    Ok(matches!(l.trim(), "y" | "Y" | "yes"))
+}
+
+/// Compiles the installed plugin with the helper next to `neil`. A failure is reported,
+/// not fatal: the plugin stays installed and the printed command repeats the step.
+fn compile(r: &Registry, name: &str) {
+    let root = r.root().display();
+    match neil_plugin::install::find_helper() {
+        None => println!(
+            "compile it: {} {root} {name}   (helper not found next to neil)",
+            neil_plugin::install::HELPER
+        ),
+        Some(h) => match neil_plugin::install::run_helper(
+            &h,
+            r.root(),
+            name,
+            neil_plugin::install::COMPILE_TIMEOUT,
+        ) {
+            Ok(l) => println!("{l}"),
+            Err(e) => println!(
+                "compile failed: {e}\n  repeat: {} {root} {name}",
+                h.display()
+            ),
+        },
+    }
+}
+
 fn show(p: &neil_plugin::InstalledPlugin, json: bool) -> Result<()> {
+    print!("{}", show_text(p, json)?);
+    Ok(())
+}
+
+/// `neil plugin show`: what the plugin asks for and has. Secrets by name and presence
+/// only, never a value.
+fn show_text(p: &neil_plugin::InstalledPlugin, json: bool) -> Result<String> {
+    show_with(p, json, &|s| {
+        keychain::get(&secret_account(&p.manifest.name, &s.keychain)).is_some()
+    })
+}
+
+fn show_with(
+    p: &neil_plugin::InstalledPlugin,
+    json: bool,
+    is_set: &dyn Fn(&neil_plugin::SecretDecl) -> bool,
+) -> Result<String> {
+    use std::fmt::Write;
+    let mut o = String::new();
+    macro_rules! w {
+        ($($t:tt)*) => {
+            let _ = writeln!(o, $($t)*);
+        };
+    }
     let m = &p.manifest;
-    let set = |s: &neil_plugin::SecretDecl| {
-        keychain::get(&secret_account(&m.name, &s.keychain)).is_some()
-    };
+    let set = |s: &neil_plugin::SecretDecl| is_set(s);
     if json {
         let v = serde_json::json!({
             "name": m.name, "version": m.version, "api": m.api, "description": m.description,
@@ -210,10 +272,10 @@ fn show(p: &neil_plugin::InstalledPlugin, json: bool) -> Result<()> {
                 "hosts": m.secret_hosts(s), "set": set(s),
             })).collect::<Vec<_>>(),
         });
-        println!("{}", serde_json::to_string_pretty(&v)?);
-        return Ok(());
+        writeln!(o, "{}", serde_json::to_string_pretty(&v)?)?;
+        return Ok(o);
     }
-    println!(
+    w!(
         "{} {} (api {}) {}",
         m.name,
         m.version,
@@ -221,13 +283,13 @@ fn show(p: &neil_plugin::InstalledPlugin, json: bool) -> Result<()> {
         if p.enabled { "enabled" } else { "disabled" }
     );
     if !m.description.is_empty() {
-        println!("  {}", m.description);
+        w!("  {}", m.description);
     }
-    println!(
+    w!(
         "  component  sha256 {}",
         &p.sha256[..12.min(p.sha256.len())]
     );
-    println!("  granted    {}", caps(&p.granted));
+    w!("  granted    {}", caps(&p.granted));
     let missing: Vec<&str> = m
         .capabilities
         .iter()
@@ -235,13 +297,13 @@ fn show(p: &neil_plugin::InstalledPlugin, json: bool) -> Result<()> {
         .map(|c| c.as_str())
         .collect();
     if !missing.is_empty() {
-        println!("  not granted {}", missing.join(","));
+        w!("  not granted {}", missing.join(","));
     }
     for l in m.network_summary() {
-        println!("  {l}");
+        w!("  {l}");
     }
     for s in &m.secrets {
-        println!(
+        w!(
             "  secret `{}`: {}",
             s.name,
             if set(s) {
@@ -254,20 +316,25 @@ fn show(p: &neil_plugin::InstalledPlugin, json: bool) -> Result<()> {
             }
         );
     }
+    if m.poll.is_some() {
+        w!(
+            "  budgets    poll 30 s wall clock, 50 M fuel per call; 3 failures in a row suspend it until restart"
+        );
+    }
     if let Some(po) = &m.poll {
-        println!(
+        w!(
             "  polls every {}s (minimum 60); subscribe with:\n    [[subscription]]\n    id = \"{n}\"\n    kind = \"plugin\"\n    plugin = \"{n}\"",
             po.every_secs,
             n = m.name
         );
     }
     for e in &m.emits {
-        println!("  emits      {} ({})", e.kind, e.label);
+        w!("  emits      {} ({})", e.kind, e.label);
     }
     for a in &m.actions {
-        println!("  action     {} ({})", a.id, a.title);
+        w!("  action     {} ({})", a.id, a.title);
     }
-    Ok(())
+    Ok(o)
 }
 
 fn secret_cmd(r: &Registry, c: PluginSecretCmd) -> Result<ExitCode> {
@@ -485,6 +552,12 @@ mod runtime {
                 "plugin {plugin} is not running (installed, enabled, granted `poll`? see `neil plugin show {plugin}`)"
             ));
         };
+        if h.stats()
+            .iter()
+            .any(|(n, st)| n == plugin && st.suspended.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return Err(super::suspended_text(plugin));
+        }
         let rx = match h.poll(plugin, cursor) {
             Ok(rx) => rx,
             Err(HostError::TooSoon(_)) => return Ok(None),
@@ -809,5 +882,47 @@ mod cwasm_tests {
         assert!(errs.is_empty(), "{errs:?}");
         let rx = host.run_step("echo", "{}").unwrap();
         assert_eq!(rx.await.unwrap().unwrap(), "{\"kind\":\"echo\",\"len\":2}");
+    }
+
+    const LINEAR_LIKE: &str = "name = \"acme-board\"\nversion = \"0.1.0\"\napi = 2\n\
+        capabilities = [\"http\", \"poll\", \"emit-events\"]\n\
+        [http]\nhosts = [\"api.acme.example\"]\n\
+        [[secret]]\nname = \"board\"\nheader = \"Authorization\"\nkeychain = \"board-key\"\nprefix = \"Bearer \"\n\
+        [poll]\nevery_secs = 120\n\
+        [[emits]]\nkind = \"acme-board.card\"\nlabel = \"Card\"\n";
+
+    #[test]
+    fn show_names_secrets_and_never_prints_a_value() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        fs::write(src.join("plugin.toml"), LINEAR_LIKE).unwrap();
+        fs::write(src.join("plugin.wasm"), b"\0asm").unwrap();
+        let p = Registry::open(t.path().join("plugins"))
+            .install(&src)
+            .unwrap();
+        // The value a keychain would hold: the closure answers presence only.
+        let value = "hunter2-0123456789abcdef";
+        for json in [false, true] {
+            for set in [false, true] {
+                let out = show_with(&p, json, &|_| set).unwrap();
+                assert!(!out.contains(value), "{out}");
+                assert!(!out.contains("Bearer hunter"), "{out}");
+                assert!(out.contains("board"), "{out}");
+                assert!(out.contains(&p.sha256[..12]), "{out}");
+                if !json {
+                    assert!(
+                        out.contains(if set {
+                            "set in the keychain"
+                        } else {
+                            "NOT SET"
+                        }),
+                        "{out}"
+                    );
+                }
+            }
+        }
+        let q = neil_plugin::install::ask_text(&p);
+        assert!(q.contains("api.acme.example") && q.contains("`board`") && !q.contains(value));
     }
 }

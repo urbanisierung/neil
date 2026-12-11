@@ -181,7 +181,11 @@ fn lookup_and_toml_examples() {
     let f = spec::lookup(&s, "subscription[gh].kind").unwrap();
     assert_eq!(
         spec::allowed(&s, &f.pointer).unwrap(),
-        vec![Value::from("github"), Value::from("claude")]
+        vec![
+            Value::from("github"),
+            Value::from("claude"),
+            Value::from("plugin")
+        ]
     );
     assert_eq!(
         spec::as_toml(&f.trail, &Value::from("github")).unwrap(),

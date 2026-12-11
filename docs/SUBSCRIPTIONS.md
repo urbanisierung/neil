@@ -174,9 +174,8 @@ inputs = { pr = "${{ event.pr }}" }
 A plugin that can poll (capability `poll`) connects a service Neil does not know. Four steps:
 
 ```sh
-neil plugin install ./examples/plugins/linear   # see the README of the plugin
-neil plugin secret set linear linear            # the API key, read from stdin, kept in the keychain
-neil plugin enable linear --grant-all           # shows what it can reach; read it first
+neil plugin secret set linear linear            # the API key, read from stdin, kept in the keychain (after install)
+neil plugin install ./examples/plugins/linear   # shows sha256, hosts, secret names; asks once; grants, enables, compiles (--yes: no question)
 neil plugin show linear                         # check: hosts, secret set, events
 ```
 
@@ -197,6 +196,9 @@ notify = true
   the next look starts from the same place, so nothing is skipped.
 - Secrets live in the OS keychain only. They are not in `neil.toml`, not in the plugin and not
   in a log. The plugin names a secret; Neil adds the header.
+- A plugin that fails or runs over its time budget 3 times in a row is suspended until Neil restarts;
+  its subscription then shows `sub.failed` "plugin … is suspended".
+- To try it without a service: `examples/plugins/acme-tracker` (demo data, no network).
 - Plugin text is as untrusted as GitHub text: plain, cut, never run.
 - The Integrations view (Plugins card) lists each plugin: on or off, what it polls, which events
   it shows, and whether its secret is set.
