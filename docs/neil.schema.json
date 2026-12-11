@@ -2517,10 +2517,11 @@
           "x-neil-tier": "later"
         },
         "kind": {
-          "description": "What to watch: `github` repositories or a `claude` connector.",
+          "description": "What to watch: `github` repositories, a `claude` connector or a `plugin`.",
           "enum": [
             "github",
-            "claude"
+            "claude",
+            "plugin"
           ],
           "type": "string",
           "x-neil-default": "none",

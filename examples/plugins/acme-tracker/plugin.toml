@@ -1,0 +1,14 @@
+name = "acme-tracker"
+version = "0.1.0"
+description = "Demo connector for acme/widgets: reads a built-in fixture, no network, emits two events per poll."
+api = 2
+component = "plugin.wasm"
+capabilities = ["poll", "emit-events", "kv"]
+
+[poll]
+every_secs = 60
+
+[[emits]]
+kind = "acme-tracker.issue"
+label = "Issue"
+url_field = "url"

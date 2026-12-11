@@ -717,8 +717,13 @@ pub struct AnuPost {
 
 #[derive(Subcommand)]
 pub enum PluginCmd {
-    /// Install from a directory with plugin.toml + the component (installed disabled)
-    Install { path: PathBuf },
+    /// Install from a directory with plugin.toml + the component: shows the sha256 and what it asks for, asks once, then grants, enables and compiles
+    Install {
+        path: PathBuf,
+        /// Grant everything it asks for without asking (needed when stdin is not a terminal)
+        #[arg(long, short = 'y')]
+        yes: bool,
+    },
     /// List installed plugins, their grants and status
     List {
         #[arg(long)]

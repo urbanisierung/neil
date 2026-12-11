@@ -1,0 +1,15 @@
+# acme-tracker - demo connector
+
+Demo data only (acme/widgets). No network, no secret: each poll emits the next two issues
+from `fixture.json` as `acme-tracker.issue` Feed events. Use it to try the install flow
+and as a template; see `docs/PLUGINS.md`.
+
+```sh
+rustup target add wasm32-wasip2
+cargo build --release --target wasm32-wasip2
+cp target/wasm32-wasip2/release/acme_tracker.wasm plugin.wasm
+neil plugin install . --yes     # shows sha256 + capabilities, grants, compiles
+```
+
+Then add a subscription `kind = "plugin"`, `plugin = "acme-tracker"` and watch the Feed.
+The first poll is a baseline: it records the cursor and shows nothing.

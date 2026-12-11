@@ -260,7 +260,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `source.enabled` | `false` turns the source off; for `cloud_api`, also the implicit one. | `true` |
 | `source.status_ref` | `cloud_discovery`: also read the optional status branch a cloud-session hook writes. | `false` |
 | `subscription.id` | Short name of something outside Neil you watch. | none |
-| `subscription.kind` | What to watch: `github` repositories or a `claude` connector. | none |
+| `subscription.kind` | What to watch: `github` repositories, a `claude` connector or a `plugin`. | none |
 | `subscription.enabled` | Turn this subscription on or off. | `true` |
 | `subscription.every_secs` | Seconds between two looks. | `60` github, `900` claude |
 | `subscription.notify` | Also show a desktop notification for each new event. | `false` |

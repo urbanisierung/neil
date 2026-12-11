@@ -12,6 +12,7 @@ use neil_subscribe::{
     Emitted,
     connector::{self, ClaudeRun, ConnectorCursor, RunCost},
     excerpt, github,
+    plugin::PluginCursor,
 };
 use serde_json::{Value, json};
 use std::{
@@ -93,31 +94,16 @@ impl<E: Exec> Poller for Live<E> {
     }
 }
 
-/// A `plugin` subscription's stored cursor: the plugin's own cursor string (opaque, up to
-/// 4 KiB) and whether the first poll has run. That poll is the baseline: it records the
-/// cursor and drops the events (the plugin sees `None` and may return everything it
-/// knows), like the `github` kind. Later polls emit.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
-struct PluginCursor {
-    #[serde(default)]
-    c: Option<String>,
-    #[serde(default)]
-    init: bool,
-}
-
-/// At most this many events of one poll are kept (the rest are dropped, with an error).
-const PLUGIN_MAX_EVENTS: usize = 100;
-
 #[cfg(feature = "plugins")]
 async fn poll_plugin(sub: &Subscription, cursor: &str) -> PollOut {
-    let cur: PluginCursor = serde_json::from_str(cursor).unwrap_or_default();
+    let cur = PluginCursor::parse(cursor);
     let r = crate::plugin::poll_wait(&sub.plugin, cur.c.clone()).await;
     plugin_out(sub, cur, cursor, r)
 }
 
 #[cfg(not(feature = "plugins"))]
 async fn poll_plugin(sub: &Subscription, cursor: &str) -> PollOut {
-    let cur: PluginCursor = serde_json::from_str(cursor).unwrap_or_default();
+    let cur = PluginCursor::parse(cursor);
     plugin_out(
         sub,
         cur,
@@ -146,37 +132,11 @@ fn plugin_out(
         Ok(None) => return keep(vec![]),
         Ok(Some(o)) => o,
     };
-    let mut errors = vec![];
-    let mut events = vec![];
-    if cur.init {
-        for (kind, json) in out.events.into_iter().take(PLUGIN_MAX_EVENTS + 1) {
-            if events.len() == PLUGIN_MAX_EVENTS {
-                errors.push(format!(
-                    "more than {PLUGIN_MAX_EVENTS} events in one poll; the rest dropped"
-                ));
-                break;
-            }
-            let mut data = match serde_json::from_str::<Value>(&json) {
-                Ok(Value::Object(m)) => m,
-                Ok(v) => [("value".to_string(), v)].into_iter().collect(),
-                Err(_) => continue,
-            };
-            data.insert("sub".into(), sub.id.clone().into());
-            data.insert("plugin".into(), sub.plugin.clone().into());
-            events.push(Emitted {
-                kind,
-                data: Value::Object(data),
-            });
-        }
-    }
-    let next = PluginCursor {
-        c: out.cursor.or(cur.c),
-        init: true,
-    };
+    let m = neil_subscribe::plugin::map_events(&sub.id, &sub.plugin, cur, out.cursor, out.events);
     PollOut {
-        events,
-        cursor: serde_json::to_string(&next).unwrap_or_else(|_| raw.into()),
-        errors,
+        events: m.events,
+        cursor: serde_json::to_string(&m.next).unwrap_or_else(|_| raw.into()),
+        errors: m.errors,
         ran: false,
         cost: None,
     }
@@ -819,7 +779,10 @@ mod tests {
             raw,
             Ok(Some(pout(None, &many))),
         );
-        assert_eq!((o.events.len(), o.errors.len()), (PLUGIN_MAX_EVENTS, 1));
+        assert_eq!(
+            (o.events.len(), o.errors.len()),
+            (neil_subscribe::plugin::MAX_EVENTS, 1)
+        );
     }
 
     #[test]
@@ -943,5 +906,75 @@ mod tests {
         let bad = sub("id='q'\nkind='plugin'\nplugin='nope'");
         let e = tick(&db, &hostsess, &bad, &Via, 30).await.unwrap();
         assert_eq!(kinds(&e), ["sub.failed"]);
+    }
+
+    /// The demo plugin `acme-tracker` (no network, no secret): install, enable,
+    /// subscribe, and its issues become Feed events. No network.
+    #[cfg(feature = "plugin-compile")]
+    #[tokio::test]
+    async fn demo_plugin_feeds_the_feed() {
+        use neil_plugin::{
+            Registry,
+            host::{HostConfig, PluginHost},
+        };
+        struct Via;
+        #[async_trait]
+        impl Poller for Via {
+            async fn poll(&self, s: &Subscription, c: &str, _: i64) -> PollOut {
+                poll_plugin(s, c).await
+            }
+        }
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../examples/plugins/acme-tracker/plugin.toml"
+            ),
+            src.join("plugin.toml"),
+        )
+        .unwrap();
+        std::fs::write(
+            src.join("plugin.wasm"),
+            include_bytes!("../../../crates/neil-plugin/tests/fixtures/acme-tracker.wasm"),
+        )
+        .unwrap();
+        let reg = Registry::open(t.path().join("plugins"));
+        reg.install(&src).unwrap();
+        reg.enable(
+            "acme-tracker",
+            &neil_plugin::capability::parse_list("poll,emit-events,kv").unwrap(),
+        )
+        .unwrap();
+        let cfg = HostConfig {
+            min_poll_interval: Duration::ZERO,
+            ..HostConfig::default()
+        };
+        let (host, _fx, errs) = PluginHost::start(reg.loadable().0, cfg);
+        assert!(errs.is_empty(), "{errs:?}");
+        crate::plugin::set_host_for_test(Arc::new(host));
+        let db = Db::open_in_memory().unwrap();
+        let hostsess = db.sub_host(1).unwrap();
+        let s = sub("id='a'\nkind='plugin'\nplugin='acme-tracker'");
+        assert!(
+            tick(&db, &hostsess, &s, &Via, 10).await.unwrap().is_empty(),
+            "baseline"
+        );
+        let evs = tick(&db, &hostsess, &s, &Via, 20).await.unwrap();
+        assert_eq!(kinds(&evs), ["acme-tracker.issue", "acme-tracker.issue"]);
+        assert_eq!(evs[0].data["title"], "widgets: crash on empty input");
+        assert_eq!(evs[1].data["plugin"], "acme-tracker");
+        // Third poll: nothing left in the fixture.
+        assert!(tick(&db, &hostsess, &s, &Via, 30).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_suspended_row_names_the_plugin_and_the_way_out() {
+        let t = crate::plugin::suspended_text("acme-tracker");
+        assert!(
+            t.contains("acme-tracker is suspended") && t.contains("restart neil"),
+            "{t}"
+        );
     }
 }

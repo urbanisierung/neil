@@ -255,7 +255,10 @@ leave the plugin directory and secret-like names are rejected.
 ## CLI
 
 ```sh
-neil plugin install DIR                       # copies plugin.toml + component; installed disabled
+neil plugin install DIR [--yes]               # copies plugin.toml + component, shows sha256 and what it asks for, asks once
+                                              # (y: grant all, enable, compile; no terminal: pass --yes)
+neil plugin show NAME [--json]                # sha256, grants, hosts, secrets (set or not, never a value), poll budgets
+neil plugin secret set NAME SECRET            # value from stdin or a no-echo prompt; `forget` removes it
 neil plugin list [--json]                     # name, version, enabled, granted / requested
 neil plugin enable NAME --grant events,notify # grant a subset of what it asks for
 neil plugin enable NAME --grant-all           # grant everything it asks for
@@ -359,9 +362,15 @@ The runtime is the `plugins` cargo feature of `neil-desktop` (on by default, in 
   compile/runtime split with `neil-plugin-compile`, fixture and tests; host, WIT API v1, manifest, registry with sha256-bound grants, CLI, palette
   commands, event delivery, fleet reads, notices, plugin rules as attention rules,
   `run-step` on the host (`PluginHost::run_step`), example plugin, budgets bench.
-- Not yet: the app side of connectors (subscription `kind = "plugin"`, Feed rows,
-  keychain `SecretStore`, `neil plugin show`), `neil plugin install` calling the compiler
-  helper, a pulley (interpreter) fallback for machines without the helper.
+- App side of connectors, shipped: `kind = "plugin"` subscriptions (the pure mapping is
+  `neil-subscribe::plugin`; first poll is a baseline), `neil plugin install` with the
+  sha256 and capability question and the compile step, `neil plugin show`, keychain
+  secrets (`neil plugin secret set`), a suspended plugin shown in the Feed, and the demo
+  `examples/plugins/acme-tracker` (no network; also the test fixture).
+- Not yet: a "Plugins" group in Settings (config has no plugin keys; enable and disable
+  stay on the CLI and the Integrations card), `last errors` in `neil plugin show` (errors
+  are logged, not stored), install from anything but a local path (no index), and a
+  pulley (interpreter) fallback for machines without the helper.
 - Inbox items show as local notices; a dedicated plugin inbox panel is a follow-up.
 - `request-write` is logged and dropped; routing it to an approval card on the guarded
   write path is a follow-up.

@@ -13,6 +13,7 @@ pub mod broker;
 pub mod capability;
 #[cfg(feature = "runtime")]
 pub mod host;
+pub mod install;
 pub mod kv;
 pub mod manifest;
 pub mod registry;
