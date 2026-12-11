@@ -812,7 +812,7 @@ pub mod act {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 41] = [
+pub const BY_NAME: [&StageAction; 38] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -1768,7 +1768,7 @@ pub struct HelpNote {
     pub text: &'static str,
 }
 
-pub const HELP_NOTES: [HelpNote; 6] = [
+pub const HELP_NOTES: [HelpNote; 4] = [
     HelpNote {
         id: "option_follows_qwerty",
         text: "On macOS an Option chord follows the QWERTY position of the key.",

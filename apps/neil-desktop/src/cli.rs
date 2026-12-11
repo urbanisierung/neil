@@ -68,11 +68,12 @@ pub enum Cmd {
     Demo,
     /// Show a session, pull request or view in the running Neil window: a `neil://` link, a
     /// GitHub pull request URL or a session id. Navigation only; nothing is started or changed.
-    /// When Neil is not running the link waits for it
+    /// When Neil is not running, in a terminal it starts the terminal UI here and shows the
+    /// link; otherwise the link waits for it and the exit code is 1
     Open {
         link: String,
-        /// No effect: `neil open` never starts Neil (kept for scripts)
-        #[arg(long, hide = true)]
+        /// Never start Neil: leave the link for a running one (exit 1 when none is)
+        #[arg(long)]
         no_start: bool,
     },
     /// Write a consistent snapshot of the database (safe while Neil runs)
@@ -152,14 +153,16 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
-        /// Name a session with a cheap model (docs/ORGANIZE.md); a manual name is never replaced
+    #[cfg(feature = "app-handle")]
+    /// Name a session with a cheap model (docs/ORGANIZE.md); a manual name is never replaced
     Name {
         session: String,
         /// Show the gate answer and the prompt; run nothing
         #[arg(long)]
         dry_run: bool,
     },
-        /// Suggest session groups (docs/ORGANIZE.md); groups change only with --apply
+    #[cfg(feature = "app-handle")]
+    /// Suggest session groups (docs/ORGANIZE.md); groups change only with --apply
     Organize {
         /// Print the free suggestions and what the model would be sent; run and write nothing
         #[arg(long, conflicts_with = "apply")]
@@ -171,7 +174,8 @@ pub enum Cmd {
         #[arg(long)]
         apply: bool,
     },
-        /// Give a session a manual name (always wins over an AI name)
+    #[cfg(feature = "app-handle")]
+    /// Give a session a manual name (always wins over an AI name)
     Rename { session: String, title: String },
     /// Send feedback to the Neil project: opens a prefilled GitHub issue to review and submit (docs/FEEDBACK.md)
     #[command(args_conflicts_with_subcommands = true)]

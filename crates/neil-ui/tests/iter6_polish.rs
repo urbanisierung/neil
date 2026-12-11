@@ -163,8 +163,6 @@ fn prefs_follow_the_state_and_are_written_only_on_change() {
     let mut fresh = UiState::default();
     prefs::load(&d).apply(&mut fresh);
     assert!(fresh.light_theme && fresh.stable && fresh.advance);
-    // zoom is not restored: the renderer could not follow it
-    assert_eq!(fresh.zoom, zoom::Zoom::default());
     // a failing disk is reported once, not every tick
     let gone = d.join("gone");
     let mut last = Prefs::default();
@@ -255,7 +253,7 @@ fn help_pages_fit_the_window_and_cover_every_entry_once() {
 #[test]
 fn help_search_filters_by_key_or_label() {
     let (c, km) = (cfg(), Keymap::defaults());
-    let v = help::view(&km, &c, "zoom", 0, 520.0);
+    let v = help::view(&km, &c, "theme", 0, 520.0);
     assert_eq!(v.matches, 1);
     assert!(v.empty.is_none() && v.pages == 1 && v.marker.is_none());
     let v = help::view(&km, &c, "CTRL+", 0, 520.0);

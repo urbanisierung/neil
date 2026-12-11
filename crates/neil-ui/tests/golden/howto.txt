@@ -14,7 +14,6 @@ Alt+C | close a pane
 Tab | move to the next pane
 Esc | go back
 Ctrl+T | switch the theme
-, then | make the text bigger
 ## Sessions
 Ctrl+N | start a session
 , then | resume a session

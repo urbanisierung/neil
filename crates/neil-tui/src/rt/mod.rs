@@ -27,4 +27,6 @@ pub enum RtMsg {
     Resized(u16, u16),
     /// Notices, toasts and the perf overlay (4.8).
     Row(crate::views::toasts::Msg),
+    /// Deep links taken from the data dir's inbox (`neil open`); empty: try the waiting ones again.
+    Links(Vec<neil_core::deeplink::Link>),
 }

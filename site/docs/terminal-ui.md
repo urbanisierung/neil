@@ -74,6 +74,6 @@ Pin, mute, snooze and note a session from the object's keys (`.` lists them). Ma
 
 ## Deep links
 
-`neil open <link>` shows a session, a pull request or a lens in the running Neil. Neil registers no launcher or URL handler. See [Deep links](../../docs/DEEPLINKS.md).
+`neil open <link>` shows a session, a pull request or a lens in the running Neil. When none runs and you are in a terminal, it starts the terminal UI there and shows the link; without a terminal, or with `--no-start`, it leaves the link for 5 minutes and exits 1. Neil registers no launcher or URL handler. See [Deep links](../../docs/DEEPLINKS.md).
 
 See all keys in the [keyboard reference](keyboard.md). The design notes are in [docs/UX.md](../../docs/UX.md).

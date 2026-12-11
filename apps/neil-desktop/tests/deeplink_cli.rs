@@ -1,7 +1,7 @@
 #![cfg(unix)]
 //! `neil open` end to end: the link lands in the inbox of the instance it names, a clash or a
-//! link that is not navigation is refused and leaves nothing behind. `--no-start` so no app
-//! starts.
+//! link that is not navigation is refused and leaves nothing behind. The tests have no
+//! terminal, so no app starts either way (`--no-start` also says so).
 use assert_cmd::Command;
 use std::path::{Path, PathBuf};
 
@@ -106,4 +106,21 @@ fn a_clash_and_a_non_navigation_link_are_refused_and_leave_nothing() {
     }
     assert!(inbox(d.path(), None).is_empty() && inbox(d.path(), Some("work")).is_empty());
     assert!(inbox(d.path(), Some("home")).is_empty());
+}
+
+#[test]
+fn without_a_terminal_nothing_is_started_and_the_link_waits() {
+    // assert_cmd gives the child pipes, never a terminal: `neil open` must not start the TUI.
+    let d = tempfile::tempdir().unwrap();
+    let (code, out) = neil(d.path(), &["open", "neil://view/prs"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(
+        out.contains("not running") && out.contains("not a terminal"),
+        "{out}"
+    );
+    assert_eq!(inbox(d.path(), None), ["neil://view/prs"]);
+
+    let (code, out) = neil(d.path(), &["open", "--no-start", "neil://view/feed"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("--no-start"), "{out}");
 }

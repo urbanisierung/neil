@@ -537,7 +537,7 @@ fn no_outside_effect_field_binds_plain_enter() {
 fn terminal_scope_reserves_exactly_eight_chords() {
     // The eight chords of §12.2 (F1 opens the quick sheet from anywhere) and, for a
     // terminal without the kitty protocol (TUI plan E4), `F10` for the menu and the
-    // `Alt+Shift` twins of `Ctrl+Shift+T` `L` `N` `C` `V`. Zoom is the terminal's (E4).
+    // `Alt+Shift` twins of `Ctrl+Shift+T` `L` `N` `C` `V`.
     let eight = [
         "f1",
         "ctrl+shift+t",
@@ -582,7 +582,7 @@ fn terminal_scope_reserves_exactly_eight_chords() {
     for z in ["ctrl+=", "ctrl+-", "ctrl+0"] {
         assert!(
             !Scope::Terminal.reserves(&k(z)),
-            "{z}: zoom is the terminal's"
+            "{z}: these are the terminal's"
         );
     }
     // Ctrl+Enter is reserved and held back.
@@ -1073,7 +1073,7 @@ fn alt_chords_live_in_the_find_field_only() {
 // --- registry test 15 ---
 
 #[test]
-fn only_movement_editing_and_zoom_repeat() {
+fn only_movement_and_editing_repeat() {
     let mut repeating = 0;
     for a in keys::actions() {
         match a.repeat {
@@ -1090,10 +1090,6 @@ fn only_movement_editing_and_zoom_repeat() {
                 repeating += 1;
                 assert_eq!(a.verb, Verb::Edit, "{}", a.name);
             }
-            Some(Repeat::Zoom) => {
-                repeating += 1;
-                assert_eq!(a.verb, Verb::Zoom, "{}", a.name);
-            }
             None => {}
         }
         if a.repeats() {
@@ -1109,10 +1105,6 @@ fn only_movement_editing_and_zoom_repeat() {
                 a.name
             );
             assert!(a.way.is_none(), "{}", a.name);
-        }
-        // Every zoom action repeats (a held `Ctrl+=` zooms on).
-        if a.verb == Verb::Zoom {
-            assert_eq!(a.repeat, Some(Repeat::Zoom), "{}", a.name);
         }
     }
     assert!(repeating >= 6);

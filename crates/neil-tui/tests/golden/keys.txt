@@ -52,7 +52,6 @@ shift+n => ToggleNotices | legacy: ok | kitty: ok
 shift+u => ToggleUpdates | legacy: ok | kitty: ok
 shift+w => ToggleArtifacts | legacy: ok | kitty: ok
 ctrl+t => ToggleTheme | legacy: ok | kitty: ok
-ctrl+= => ZoomIn | legacy: UNREACHABLE (arrives as =) | kitty: ok
 ? => ToggleHelp | legacy: ok | kitty: ok
 esc => Cancel | legacy: ok | kitty: ok
 pageup => ScrollTerm(20) | legacy: ok | kitty: ok
@@ -65,8 +64,6 @@ ctrl+y => CopyTerm | legacy: ok | kitty: ok
 shift+p => ProfilePicker | legacy: ok | kitty: ok
 ctrl+shift+p => ToggleProfileFilter | legacy: UNREACHABLE (arrives as Ctrl+P) | kitty: ok
 [ => InspScroll(-3) | legacy: ok | kitty: ok
-ctrl+- => ZoomOut | legacy: UNREACHABLE (arrives as Ctrl+7) | kitty: ok
-ctrl+0 => ZoomReset | legacy: UNREACHABLE (arrives as 0) | kitty: ok
 ctrl+shift+y => CopyMatch | legacy: UNREACHABLE (arrives as Ctrl+Y) | kitty: ok
 ctrl+/ => SlashPicker | legacy: UNREACHABLE (arrives as Ctrl+7) | kitty: ok
 ctrl+shift+d => TogglePerf | legacy: UNREACHABLE (arrives as Ctrl+D) | kitty: ok
@@ -140,4 +137,4 @@ c => Settings(AskClaude) | legacy: ok | kitty: ok
 ctrl+e => Settings(OpenFile) | legacy: ok | kitty: ok
 m => Settings(Pause) | legacy: ok | kitty: ok
 t => Settings(Test) | legacy: ok | kitty: ok
--- 142 chords; unreachable: legacy 19, kitty 0
+-- 139 chords; unreachable: legacy 16, kitty 0

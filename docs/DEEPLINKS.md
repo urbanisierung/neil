@@ -44,10 +44,13 @@ error. The link is left in `<data dir>/open-requests` of that instance; the runn
 UI reads that folder about once a second and shows the link when no prompt is open. A file
 older than 5 minutes is dropped. An instance never takes a link for another instance.
 
-**`neil open` never starts Neil.** It asks the data-dir lock (the one the running UI holds).
-Locked: it leaves the link and says the running Neil will show it within a second (exit 0).
-Free: it leaves the link, says that it waits for 5 minutes, and exits 1; start `neil` in a
-terminal and it shows the link at start.
+**Starting Neil.** `neil open` asks the data-dir lock (the one the running UI holds). Locked:
+it leaves the link and says the running Neil will show it within a second (exit 0). Free, and
+stdin and stdout are a terminal: it leaves the link and starts the terminal UI in this
+terminal, as `neil` does; the UI shows the link as soon as its first board read is in. Free,
+and not a terminal (a script, a pipe, a URL handler): nothing is started, it says that the
+link waits for 5 minutes, and exits 1. `--no-start` never starts Neil, also in a terminal (exit
+1 when none runs). A second instance is never started on a data dir that is in use.
 
 **Deep links go through the CLI only.** Neil installs no launcher, `.desktop` entry, app
 bundle or `neil://` URL-scheme handler: a terminal program has no window to hand a link to.

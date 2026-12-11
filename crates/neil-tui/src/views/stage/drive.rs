@@ -407,6 +407,7 @@ pub fn update(app: &mut App, m: &Msg, fx: &mut Fx) -> bool {
         }
         Msg::Read(r) => {
             super::read::apply(app, r);
+            app.loaded = true;
             // The stage starts (puts its first item on stage) on its first event: a read
             // that finds it empty gives it one, so the first frame with data has a pane.
             if app.host.st.stage_vm.panes.is_empty() {

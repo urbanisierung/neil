@@ -497,11 +497,13 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             )?);
             ledger_cmd::run(&w, &a)
         }
+        #[cfg(feature = "app-handle")]
         Some(Cmd::Name { session, dry_run }) => {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             naming::cmd_name(&w, &parse(&session)?, dry_run).await?;
             Ok(ExitCode::SUCCESS)
         }
+        #[cfg(feature = "app-handle")]
         Some(Cmd::Organize {
             dry_run,
             json,
@@ -511,6 +513,7 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             organize::cmd_organize(&w, dry_run, json, apply).await?;
             Ok(ExitCode::SUCCESS)
         }
+        #[cfg(feature = "app-handle")]
         Some(Cmd::Rename { session, title }) => {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
             naming::cmd_rename(&w, &parse(&session)?, &title)?;
@@ -556,9 +559,20 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             cli_cfg!(&paths);
             plugin::cli(&paths, c)
         }
-        Some(Cmd::Open { link, .. }) => {
+        Some(Cmd::Open { link, no_start }) => {
             let cfg = cli_cfg!(&paths);
-            open_cmd::run(&link, &wire::data_dir(&cfg), neil_core::config::instance())
+            match open_cmd::run(
+                &link,
+                &wire::data_dir(&cfg),
+                neil_core::config::instance(),
+                no_start,
+                tui_launch::ui(),
+            )? {
+                open_cmd::Opened::Running => Ok(ExitCode::SUCCESS),
+                open_cmd::Opened::Waiting => Ok(ExitCode::from(1)),
+                // The link is in the inbox: the terminal UI reads it as soon as its board is in.
+                open_cmd::Opened::StartHere => run_app(&paths, cli.profile.as_deref()).await,
+            }
         }
         Some(Cmd::Backup { out }) => backup_cmd(&cli_cfg!(&paths), out),
         Some(Cmd::Restore { path }) => restore_cmd(&cli_cfg!(&paths), &path),

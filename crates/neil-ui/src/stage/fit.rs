@@ -2,8 +2,7 @@
 //! (§4.1 width classes and lens columns, §4.2 measures).
 //!
 //! Next to [`crate::view::fit`]: the input is the same logical window width (CSS px). It is
-//! already divided by the zoom factor, so 200% zoom at a 1440 px window arrives as 720 and
-//! is `Compact`. Pure; computed from the width, never per frame.
+//! the window width (no zoom): 720 px is `Compact`. Pure; computed from the width, never per frame.
 
 /// Window width class of the stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

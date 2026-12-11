@@ -5,22 +5,21 @@
         │[How do I…]  Keys   What can I do                                                                     │
         │────────────────────────────────────────────────────────────────────────────────────────────────────  │
         │Views                                             Sessions (continued)                                │
-        │  Alt+G           see what needs me                 Shift+Down      snooze a row                      │
-        │  Alt+S           see all sessions                  w               see why Neil shows it             │
-        │  Alt+R           see pull requests                 Ctrl+Z          take back my last act             │
-        │  Alt+O           see workflows                   Work locally                                        │
-        │  Alt+F           see the feed                      Alt+Enter       type in it · claude.ai if cloud   │
-        │  Alt+L           see the ledger                    , then          work on it here                   │
-        │  Alt+D           see the diary                     , then          work on this PR here              │
-        │  Alt+,           open settings                     Shift+L         work locally next to a cloud s…   │
-        │  ,               find a command by name            , then          add a cloud session's checkout…   │
-        │  .               see every action here             f               start a session on a pull requ…   │
-        │  Alt+V           split the stage                   Alt+T           open a shell in the checkout      │
-        │  Alt+C           close a pane                      , then          open claude.ai                    │
-        │  Tab             move to the next pane           Pull requests                                       │
-        │  Esc             go back                           d               read the diff                     │
-        │  Ctrl+T          switch the theme                  Shift+A         approve                           │
-        │  , then          make the text bigger              Shift+M         merge when checks pass            │
+        │  Alt+G           see what needs me                 w               see why Neil shows it             │
+        │  Alt+S           see all sessions                  Ctrl+Z          take back my last act             │
+        │  Alt+R           see pull requests               Work locally                                        │
+        │  Alt+O           see workflows                     Alt+Enter       type in it · claude.ai if cloud   │
+        │  Alt+F           see the feed                      , then          work on it here                   │
+        │  Alt+L           see the ledger                    , then          work on this PR here              │
+        │  Alt+D           see the diary                     Shift+L         work locally next to a cloud s…   │
+        │  Alt+,           open settings                     , then          add a cloud session's checkout…   │
+        │  ,               find a command by name            f               start a session on a pull requ…   │
+        │  .               see every action here             Alt+T           open a shell in the checkout      │
+        │  Alt+V           split the stage                   , then          open claude.ai                    │
+        │  Alt+C           close a pane                    Pull requests                                       │
+        │  Tab             move to the next pane             d               read the diff                     │
+        │  Esc             go back                           Shift+A         approve                           │
+        │  Ctrl+T          switch the theme                  Shift+M         merge when checks pass            │
         │Sessions                                            Shift+R         rerun a workflow run              │
         │  Ctrl+N          start a session                   Alt+Shift+A     approve all marked                │
         │  , then          resume a session                  Shift+F         change which pull requests show   │
@@ -31,6 +30,7 @@
         │  r               check for news now                , then          see allow rules                   │
         │  a               archive a session                 [               look back a period                │
         │  Shift+Up        pin a row                         , then          edit my config with Claude        │
+        │  Shift+Down      snooze a row                                                                        │
         │page 1/2  PgDn PgUp next / previous page · Tab next tab · , menu · Esc close                          │
         ╰──────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
@@ -46,7 +46,6 @@
 ........ehhhhhhhhhhhfggggggfgggggggggggggggf...................................................................e........
 ........edddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..e........
 ........ehhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...e........
-........emmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...e........
 ........emmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...e........
 ........emmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...e........
 ........emmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...e........
@@ -72,6 +71,7 @@
 ........emmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...e........
 ........emmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...e........
 ........emmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...e........
+........emmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff...e........
 ........egggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..........................e........
 ........eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee........
 ........................................................................................................................

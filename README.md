@@ -110,7 +110,7 @@ Eight lenses (`1`-`8`, or the `Alt` keys above): Queue, Sessions, PRs, Workflows
 ```
 neil [--config PATH] [--headless]    # the terminal UI; --headless: services only, no UI
 neil demo                            # the UI on scripted in-memory sessions
-neil open <link>                     # show a session, PR or view in the running Neil (neil:// link, PR URL or session id)
+neil open <link>                     # show a session, PR or view in Neil; starts the TUI here if none runs (neil:// link, PR URL or session id)
 neil spawn --repo o/r --task "..." [--env ID] [--parent SID] [--title T]
 neil explain <SESSION_ID> [--json]
 neil init [--step PAGE|--all] [--yes] [--print] [--merge|--force]   # ask only what is missing or broken; saves per page

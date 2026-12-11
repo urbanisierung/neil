@@ -173,6 +173,31 @@ impl Jobs {
         });
     }
 
+    /// Takes the deep links `neil open` leaves in the data dir (`neil_core::deeplink`) once a
+    /// second and hands them to the loop.
+    pub fn watch_links(&self) {
+        let (w, home) = (
+            self.wake.clone(),
+            std::env::var_os("HOME").map(std::path::PathBuf::from),
+        );
+        let dir = neil_core::config::expand_home(&self.h.cfg.global.data_dir, home.as_deref());
+        self.h.rt.spawn(async move {
+            loop {
+                let d = dir.clone();
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |t| t.as_secs());
+                let v = tokio::task::spawn_blocking(move || neil_core::deeplink::take(&d, now))
+                    .await
+                    .unwrap_or_default();
+                if !v.is_empty() {
+                    w.send(Msg::Rt(RtMsg::Links(v)));
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        });
+    }
+
     pub fn wake(&self) -> &Waker<Msg> {
         &self.wake
     }
@@ -324,6 +349,8 @@ pub struct App {
     /// Stage screens built during the current view build ([`views::stage::drive::screen_at`]);
     /// `None` outside a view build (state may change between builds).
     pub view_memo: std::cell::RefCell<Option<Vec<(u32, views::stage::drive::Shared)>>>,
+    /// Deep links taken from the inbox and not shown yet.
+    links: Vec<neil_core::deeplink::Link>,
     sized: bool,
 }
 
@@ -333,6 +360,7 @@ impl App {
         jobs.read_board();
         jobs.watch();
         jobs.watch_notices();
+        jobs.watch_links();
         let h = jobs.handle().clone();
         let mut a = Self::with_fleet(Fleet::default());
         a.host = views::lens::host::Host::new(h.cfg.clone());
@@ -369,6 +397,37 @@ impl App {
     }
 
     /// The reducer's clock now.
+    /// Shows the deep links waiting for the window, one at a time, once the first board read
+    /// is in and no prompt is open; the rest wait and are tried again a second later.
+    fn open_links(&mut self, v: Vec<neil_core::deeplink::Link>, fx: &mut Fx) {
+        self.links.extend(v);
+        while self.loaded && neil_ui::open_link::ready(&self.host.st) && !self.links.is_empty() {
+            let link = self.links.remove(0);
+            let own = neil_core::config::instance();
+            if matches!(link.target, neil_core::deeplink::Target::Session(_)) {
+                match neil_ui::open_link::session(&self.host.st, &link, own) {
+                    Ok(id) => {
+                        let at = self.now_ms();
+                        views::stage::drive::feed(self, views::stage::drive::In::Link(id), at, fx);
+                    }
+                    Err(m) => {
+                        let t = neil_ui::Toast::warn(format!("Link not opened — {m}"));
+                        self.host.st.toast = Some(t);
+                    }
+                }
+            } else {
+                self.host.open_nav_link(&link, own);
+            }
+        }
+        if !self.links.is_empty()
+            && let Some(j) = &self.jobs
+        {
+            j.after(std::time::Duration::from_secs(1), || {
+                Msg::Rt(RtMsg::Links(Vec::new()))
+            });
+        }
+    }
+
     pub fn now_ms(&self) -> i64 {
         (self.clock)()
     }
@@ -405,6 +464,7 @@ impl App {
             watched: Default::default(),
             term: Default::default(),
             view_memo: Default::default(),
+            links: Vec::new(),
             sized: false,
         }
     }
@@ -431,6 +491,7 @@ impl App {
                 self.selected = self.selected.min(self.fleet.rows.len().saturating_sub(1));
             }
             RtMsg::Row(m) => views::toasts::update(self, m, fx),
+            RtMsg::Links(v) => self.open_links(v, fx),
             RtMsg::CloseLayer => {
                 if std::mem::take(&mut self.row.perf) {
                 } else if self.layers.pop().is_none() {

@@ -226,9 +226,6 @@ const ROUTES: &[Route] = &[
     W("copy_match", Hosted, &act::COPY),
     W("CopyTerm", Hosted, &act::COPY),
     S("toggle_theme", Home, "", K("ctrl+t")),
-    S("ZoomIn", Home, "", M("zoom in")),                          // by name: E4, the terminal zooms
-    S("ZoomOut", Home, "", M("zoom out")),
-    S("ZoomReset", Home, "", M("zoom 100%")),
     S("toggle_help", Home, "", K("?")),
     S("OpenHelp", Home, "", K("f1")),
     S("cancel", Ask, "alt+s", K("esc")),
@@ -781,7 +778,7 @@ impl H {
         }
         vm.hold_until = None;
         format!(
-            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{:?}",
+            "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}",
             vm,
             st.mode,
             st.toast,
@@ -797,7 +794,6 @@ impl H {
                 .as_ref()
                 .map(|m| m.find.as_str().to_string()),
             st.stage.queue.items.len(),
-            st.zoom,
         )
     }
 
@@ -989,7 +985,7 @@ fn every_route_does_something_in_stage() {
         match r {
             Route::Plumbing(_) => {}
             Route::Window(id, at, action) => {
-                // The window does theme and zoom: the registry gives the chord to the act.
+                // The window does theme: the registry gives the chord to the act.
                 let chord = Scope::Normal
                     .bindings()
                     .iter()

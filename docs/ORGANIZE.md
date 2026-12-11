@@ -62,7 +62,7 @@ sessions did not change, Neil does not ask again.
 
 ### Accept with one key
 
-Open the palette and run **Organize sessions**.
+Open the menu (`Ctrl+P`) and run **Organize sessions**.
 
 - `Enter` accepts the suggestion under the cursor.
 - `a` accepts all.
@@ -76,7 +76,7 @@ out of it. If you rename or change a group Neil made, Neil stops adding sessions
 ### Commands
 
 - `neil organize` prints the suggestions. It runs the model layer when `organize.suggest`
-  is on and keeps the answer for the window. It does not change any group.
+  is on and keeps the answer for the Organize dialog. It does not change any group.
 - `neil organize --dry-run` prints the free suggestions and the model prompt. It runs and
   writes nothing.
 - `neil organize --apply` accepts every suggestion shown.
@@ -87,5 +87,5 @@ out of it. If you rename or change a group Neil made, Neil stops adding sessions
 - The model sees the same kind of facts as for names: name, repository, branch and the
   redacted first-prompt snippet (cut to 100 characters here). Neil hides secrets first and cuts the text to 12000 characters.
 - Cost shows in the Ledger as `organizer`. A run counts against `max_per_day` before it
-  starts. The cap is shared with naming runs. The Organize window shows how many runs are left today.
+  starts. The cap is shared with naming runs. The Organize dialog shows how many runs are left today.
 - Dismissed suggestions and the model answer are stored in Neil's local database only.

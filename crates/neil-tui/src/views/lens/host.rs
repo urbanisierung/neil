@@ -291,6 +291,13 @@ impl Host {
         self.settle(cmds)
     }
 
+    /// A view or pull request link (a deep link, `neil open`): navigation only, a refusal is
+    /// a toast. Session links go through the stage driver instead.
+    pub fn open_nav_link(&mut self, link: &neil_core::deeplink::Link, own: Option<&str>) {
+        self.ctx(|st, ctx| neil_ui::open_link::open_or_toast(st, link, own, ctx));
+        self.remake();
+    }
+
     /// One Action of the classic reducer (`neil_ui::reduce`); the Cmds it gave.
     pub fn action(&mut self, a: Action) -> Vec<Cmd> {
         let cmds = self.ctx(|st, ctx| neil_ui::reduce(st, a, ctx));

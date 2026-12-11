@@ -7072,7 +7072,6 @@ struct Seen {
     layer: String,
     toast: bool,
     toggles: (bool, bool, bool),
-    zoom: u16,
     hub: neil_ui::views::Hub,
     panes: (usize, usize),
 }
@@ -7088,7 +7087,6 @@ impl H {
             layer: format!("{:?}", st.stage_vm.layer),
             toast: st.toast.is_some(),
             toggles: (st.light_theme, st.notify_muted, st.stage.here_only),
-            zoom: st.zoom.percent(),
             hub: st.hub.clone(),
             panes: (st.stage_vm.panes.len(), st.stage_vm.focus),
         }

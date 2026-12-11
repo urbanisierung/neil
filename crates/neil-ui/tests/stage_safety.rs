@@ -701,15 +701,6 @@ fn classic_route(
     let typed = p.typed();
     let typed = typed.as_deref();
     let (ctrl, shift, alt) = (c.ctrl, c.shift, c.alt);
-    // Zoom is taken on the physical key, before everything.
-    if ctrl {
-        match p.name.as_str() {
-            "=" | "+" => return act(Action::ZoomIn),
-            "-" => return act(Action::ZoomOut),
-            "0" => return act(Action::ZoomReset),
-            _ => {}
-        }
-    }
     let text_open = textfield::is_active(st) || matches!(st.mode, Mode::ViewEdit);
     // Go to a view: before every overlay and terminal focus.
     if (ctrl || alt)
@@ -1975,7 +1966,6 @@ const WORDS: &[(&str, Sends)] = &[
     ("pin⏎", Sends::Nothing),
     ("my⏎", Sends::Nothing),
     ("mute⏎", Sends::Nothing),
-    ("zoom⏎", Sends::Nothing),
     ("z⏎", Sends::Nothing),
     ("run workflow⏎", Sends::Nothing),
     ("notices⏎", Sends::Nothing),
@@ -9666,7 +9656,7 @@ fn ctrl_enter_in_terminal_focus_never_reaches_the_pty() {
     ] {
         assert_eq!(stage_route(&kchord(k)), StageRoute::Neil, "{k}");
     }
-    // E4: zoom is the terminal's.
+    // E4: these belong to the terminal.
     for k in [
         "Ctrl+=",
         "Ctrl+-",

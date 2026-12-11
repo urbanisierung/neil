@@ -1,16 +1,10 @@
-//! Iteration 5 polish: zoom as one scale, contrast.
+//! Iteration 5 polish: contrast.
 mod common;
 use common::*;
 use neil_board::{BoardFilter, SessionView};
 use neil_core::Light;
 use neil_runner::PtyGuard;
-use neil_ui::{
-    Action::*,
-    keymap::INSP_PAGE,
-    view::*,
-    zoom::{self, Zoom},
-    *,
-};
+use neil_ui::{Action::*, keymap::INSP_PAGE, *};
 use std::time::Instant;
 
 fn guard(id: &neil_core::SessionId) -> Option<PtyGuard> {
@@ -39,83 +33,6 @@ fn state() -> UiState {
         selected: Some(sid("a")),
         ..Default::default()
     }
-}
-
-#[test]
-fn zoom_steps_like_the_renderer_and_reset() {
-    let z = Zoom::default();
-    assert_eq!(z.percent(), 100);
-    assert_eq!(z.zoom_in().zoom_in().percent(), 120);
-    assert_eq!(z.zoom_out().zoom_out().percent(), 80);
-    assert_eq!(z.zoom_in().zoom_in().reset(), z);
-    assert!(Zoom(80).in_range() && Zoom(200).in_range());
-    assert!(!Zoom(210).in_range() && !Zoom(70).in_range());
-    assert!(Zoom(70).label().contains("Ctrl+0"));
-    assert_eq!(Zoom(125).label(), "Zoom 125%");
-    // the maths never see a zero or absurd factor, however far the renderer goes
-    assert!(Zoom(0).factor() > 0.0 && Zoom(9000).factor() <= 5.0);
-    assert_eq!(Zoom(500).zoom_in().zoom_in().zoom_in().percent(), 510);
-    assert_eq!(Zoom(20).zoom_out().percent(), 20);
-}
-
-#[test]
-fn zoom_reducer_sets_toast_and_resets_views() {
-    let (c, v) = (cfg(), views());
-    let ctx = ReduceCtx {
-        cfg: &c,
-        guard: &guard,
-        has_decision: &|_| false,
-        view: &|id| v.iter().find(|v| &v.facts.id == id).cloned(),
-        screen: &|_| None,
-        now: 1000,
-    };
-    let mut st = state();
-    st.insp_top = 5;
-    st.fleet_top = Some(3);
-    reduce(&mut st, ZoomIn, &ctx);
-    assert_eq!(st.zoom.percent(), 110);
-    assert_eq!(st.toast.as_ref().unwrap().text, "Zoom 110%");
-    assert_eq!((st.insp_top, st.fleet_top), (0, None));
-    reduce(&mut st, ZoomOut, &ctx);
-    reduce(&mut st, ZoomOut, &ctx);
-    assert_eq!(st.zoom.percent(), 90);
-    reduce(&mut st, ZoomReset, &ctx);
-    assert_eq!(st.zoom, Zoom::default());
-    assert_eq!(st.toast.as_ref().unwrap().text, "Zoom 100%");
-    // bound in the keymap (help / docs are generated from it)
-    let km = Keymap::defaults();
-    assert_eq!(km.key_for(&ZoomIn).as_deref(), Some("Ctrl+="));
-    assert_eq!(km.key_for(&ZoomReset).as_deref(), Some("Ctrl+0"));
-}
-
-#[test]
-fn zoom_drives_fit_grid_paging_and_wheel_x_from_one_scale() {
-    let (w, h) = (1400.0, 900.0);
-    let at = |p: u16| zoom::logical(w, h, Zoom(p));
-    // 100 %: identity
-    assert_eq!(at(100), (w, h));
-    // zoom in: fewer logical px => the inspector drops out at 1400/1.3 < 1100
-    assert!(fit(at(100).0).inspector);
-    assert!(!fit(at(130).0).inspector);
-    assert!(fit(at(130).0).compact == (at(130).0 <= 760.0));
-    // zoom out: more room => bigger grid
-    let g100 = term_grid(at(100).0, at(100).1);
-    let g125 = term_grid(at(125).0, at(125).1);
-    let g80 = term_grid(at(80).0, at(80).1);
-    assert!(g125.0 < g100.0 && g125.1 < g100.1, "{g125:?} < {g100:?}");
-    assert!(g80.0 > g100.0 && g80.1 > g100.1, "{g80:?} > {g100:?}");
-    // rail paging: the same rows need more pages when zoomed in
-    assert!(fleet_px(at(125).1) < fleet_px(at(100).1));
-    assert!(fleet_px(at(80).1) > fleet_px(at(100).1));
-    // wheel routing by x: a pointer at 1000 px on a 125 % window is at 800 logical
-    assert_eq!(zoom::unzoom(1000.0, Zoom(125)), 800.0);
-    let inspector_edge = |z: Zoom| 1400.0 - 300.0 * z.factor();
-    // physical x of the inspector's left edge at 125 %: 1400 - 375
-    assert_eq!(inspector_edge(Zoom(125)), 1025.0);
-    assert_eq!(
-        zoom::unzoom(1025.0, Zoom(125)),
-        zoom::logical(1400.0, 0.0, Zoom(125)).0 - 300.0
-    );
 }
 
 #[test]
