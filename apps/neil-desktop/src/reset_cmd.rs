@@ -126,7 +126,7 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let d = t.path().join("neil");
         std::fs::create_dir(&d).unwrap();
-        go(&d, None, "20260101T000000Z", true, false);
+        let _ = go(&d, None, "20260101T000000Z", true, false);
         assert!(!d.exists());
         assert!(t.path().join("neil.bak-20260101T000000Z").exists());
     }
