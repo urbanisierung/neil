@@ -93,7 +93,7 @@ fn iso_week(days: i64) -> (i64, i64) {
 
 /// Entry indices ordered newest first (ties by id).
 fn sort_newest(idx: &mut [usize], entries: &[Entry]) {
-    idx.sort_by(|&a, &b| {
+    crate::sort::by(&mut *idx, |&a, &b| {
         entries[b]
             .created_at
             .cmp(&entries[a].created_at)
@@ -233,7 +233,7 @@ pub fn topics_tree(topics: &[Topic], entries: &[Entry]) -> Tree {
         .iter()
         .filter(|t| t.parent.is_none() && !t.archived)
         .collect();
-    areas.sort_by(|a, b| by_title(a, b));
+    crate::sort::by(&mut *areas, |a, b| by_title(a, b));
     let areas = areas
         .into_iter()
         .map(|a| {
@@ -241,7 +241,7 @@ pub fn topics_tree(topics: &[Topic], entries: &[Entry]) -> Tree {
                 .iter()
                 .filter(|t| t.parent == Some(a.id) && !t.archived)
                 .collect();
-            kids.sort_by(|a, b| by_title(a, b));
+            crate::sort::by(&mut *kids, |a, b| by_title(a, b));
             Area {
                 topic: a.clone(),
                 entries: by_topic.remove(&a.id).unwrap_or_default(),
@@ -256,7 +256,7 @@ pub fn topics_tree(topics: &[Topic], entries: &[Entry]) -> Tree {
         })
         .collect();
     let mut none: Vec<_> = by_repo.into_iter().collect();
-    none.sort_by_key(|(r, _)| r == "(no repo)"); // stable: "(no repo)" last
+    crate::sort::by_key(&mut *none, |(r, _)| r == "(no repo)"); // stable: "(no repo)" last
     (areas, none)
 }
 

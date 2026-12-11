@@ -156,7 +156,7 @@ pub fn prune_files(dir: &Path, max_age: std::time::Duration, cap: u64) -> usize 
         let t = m.modified().unwrap_or(now);
         files.push((t, m.len(), e.path()));
     }
-    files.sort_by_key(|f| f.0);
+    neil_core::sort::by_key(&mut *files, |f| f.0);
     let mut total: u64 = files.iter().map(|f| f.1).sum();
     let mut removed = 0;
     for (t, len, p) in files {

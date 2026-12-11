@@ -758,7 +758,7 @@ fn suggestions(key: &str) -> Vec<&'static str> {
         })
         .filter(|(shared, dist, _)| *shared >= 2 || *dist <= 4)
         .collect();
-    v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    neil_core::sort::by(&mut *v, |a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     v.into_iter().take(3).map(|(_, _, p)| p).collect()
 }
 

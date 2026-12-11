@@ -116,7 +116,7 @@ pub fn register_secret(v: &str) {
         return;
     }
     set.push(Zeroizing::new(v.to_string()));
-    set.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    neil_core::sort::by_key(&mut *set, |s| std::cmp::Reverse(s.len()));
 }
 
 /// Registers the value of every variable whose name looks secret (`token`, `secret`,
@@ -149,7 +149,7 @@ impl Redactor {
             .filter(|s| !s.is_empty())
             .map(|s| Zeroizing::new(s.to_string()))
             .collect();
-        exact.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        neil_core::sort::by_key(&mut *exact, |s| std::cmp::Reverse(s.len()));
         Self { exact }
     }
 

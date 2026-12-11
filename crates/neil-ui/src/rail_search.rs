@@ -90,7 +90,7 @@ pub fn filter(b: &Board, q: &str, idx: &Index) -> Board {
         let mut kids: Vec<(i32, TreeNode)> =
             n.children.iter().filter_map(|c| keep(c, q, idx)).collect();
         let best = kids.iter().map(|k| k.0).max()?;
-        kids.sort_by_key(|k| std::cmp::Reverse(k.0));
+        neil_core::sort::by_key(&mut *kids, |k| std::cmp::Reverse(k.0));
         Some((
             best,
             TreeNode {
@@ -106,7 +106,7 @@ pub fn filter(b: &Board, q: &str, idx: &Index) -> Board {
             let mut roots: Vec<(i32, TreeNode)> =
                 g.roots.iter().filter_map(|r| keep(r, q, idx)).collect();
             let best = roots.iter().map(|r| r.0).max()?;
-            roots.sort_by_key(|r| std::cmp::Reverse(r.0));
+            neil_core::sort::by_key(&mut *roots, |r| std::cmp::Reverse(r.0));
             let roots: Vec<TreeNode> = roots.into_iter().map(|r| r.1).collect();
             Some((
                 best,
@@ -118,7 +118,7 @@ pub fn filter(b: &Board, q: &str, idx: &Index) -> Board {
             ))
         })
         .collect();
-    groups.sort_by_key(|g| std::cmp::Reverse(g.0));
+    neil_core::sort::by_key(&mut *groups, |g| std::cmp::Reverse(g.0));
     let mut out = Board {
         groups: groups.into_iter().map(|g| g.1).collect(),
         needs_me: vec![],

@@ -134,7 +134,7 @@ pub fn load(ctx: &HubCtx) -> Data {
             problem: e.error,
         });
     }
-    defs.sort_by(|a, b| a.name.cmp(&b.name));
+    neil_core::sort::by(&mut *defs, |a, b| a.name.cmp(&b.name));
     build(&ctx.redactor, &h, defs, dir)
 }
 

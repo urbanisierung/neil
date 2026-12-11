@@ -116,7 +116,7 @@ pub fn search(docs: &[Doc], query: &str, cancelled: &dyn Fn() -> bool) -> Vec<Pa
         hits.select_nth_unstable_by(MAX_HITS, by);
         hits.truncate(MAX_HITS);
     }
-    hits.sort_by(by);
+    neil_core::sort::by(&mut *hits, by);
     hits.into_iter().map(|(_, _, i)| item(&docs[i])).collect()
 }
 

@@ -204,7 +204,7 @@ pub fn extras(
             verb: "open the Feed",
         });
     }
-    v.sort_by(|a, b| {
+    neil_core::sort::by(&mut *v, |a, b| {
         (a.since.is_none(), a.since, &a.key).cmp(&(b.since.is_none(), b.since, &b.key))
     });
     v.truncate(MAX_EXTRAS);

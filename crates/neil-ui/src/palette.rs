@@ -682,7 +682,7 @@ pub fn search(all: &[PaletteItem], query: &str) -> Vec<PaletteItem> {
             Some((s, i, it))
         })
         .collect();
-    hits.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    neil_core::sort::by(&mut *hits, |a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     hits.into_iter().map(|h| h.2).collect()
 }
 

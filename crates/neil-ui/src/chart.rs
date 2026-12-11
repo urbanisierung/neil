@@ -77,7 +77,7 @@ impl Chart {
     /// Sorts by x and drops non-finite points.
     pub fn series(mut self, name: impl Into<String>, mut points: Vec<(f64, f64)>) -> Self {
         points.retain(|p| p.0.is_finite() && p.1.is_finite());
-        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        neil_core::sort::by(&mut *points, |a, b| a.0.total_cmp(&b.0));
         self.series.push(Series {
             name: name.into(),
             points: points.into(),

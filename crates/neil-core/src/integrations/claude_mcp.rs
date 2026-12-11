@@ -183,7 +183,7 @@ pub fn detect_slack(cli: &[McpServer], files: &[(&str, Vec<McpServer>)]) -> Opti
         .filter(|s| s.is_slack())
         .map(|s| (s, "claude mcp list"))
         .collect();
-    hits.sort_by_key(|(s, _)| match s.health {
+    crate::sort::by_key(&mut *hits, |(s, _)| match s.health {
         McpHealth::Connected => 0,
         McpHealth::NeedsAuth | McpHealth::Pending => 1,
         McpHealth::Unknown => 2,

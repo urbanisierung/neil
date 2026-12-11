@@ -34,5 +34,6 @@ fn main() {
         && std::env::var_os("NEIL_NO_ICF").is_none()
     {
         println!("cargo:rustc-link-arg-bins=-Wl,--icf=all");
+        println!("cargo:rustc-link-arg-bins=-Wl,-z,pack-relative-relocs");
     }
 }

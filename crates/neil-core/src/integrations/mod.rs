@@ -320,7 +320,7 @@ mod tests {
             Status::Error,
             Status::NeedsSetup,
         ];
-        v.sort_by_key(|s| s.rank());
+        crate::sort::by_key(&mut *v, |s| s.rank());
         assert_eq!(
             v,
             [

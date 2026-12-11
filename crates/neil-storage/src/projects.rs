@@ -288,7 +288,7 @@ impl Db {
         let mut stats = SyncStats::default();
         // Parents first, so a child in the same batch finds its parent's row.
         let mut order: Vec<&NewActivity> = items.iter().collect();
-        order.sort_by_key(|a| a.parent.is_some());
+        neil_core::sort::by_key(&mut *order, |a| a.parent.is_some());
         for a in order {
             let found: Option<(i64, String, Option<String>)> = tx
                 .query_row(

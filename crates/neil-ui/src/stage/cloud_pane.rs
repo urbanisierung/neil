@@ -1322,7 +1322,7 @@ pub fn order_row(chips: &mut Vec<Chip>) {
             .position(|n| *n == c.action)
             .unwrap_or(order.len())
     };
-    chips.sort_by_key(pos);
+    neil_core::sort::by_key(&mut *chips, pos);
     for c in chips.iter_mut().filter(|c| c.action == "related_beside") {
         c.label = "PR beside".into();
     }

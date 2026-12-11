@@ -548,7 +548,7 @@ fn profiles(st: &UiState, q: &Queue) -> Vec<ProfileSeg> {
         })
         .collect();
     // Stable: the active profile first, the others in display order.
-    v.sort_by_key(|p| !p.active);
+    neil_core::sort::by_key(&mut *v, |p| !p.active);
     v
 }
 

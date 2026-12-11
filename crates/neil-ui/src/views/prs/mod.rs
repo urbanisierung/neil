@@ -480,7 +480,7 @@ fn items(d: &Data) -> Vec<Item> {
 }
 
 fn newest_first(v: &mut [&Item]) {
-    v.sort_by(|a, b| {
+    neil_core::sort::by(&mut *v, |a, b| {
         b.updated
             .cmp(&a.updated)
             .then_with(|| a.repo.cmp(&b.repo))

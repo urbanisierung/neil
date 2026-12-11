@@ -161,7 +161,7 @@ fn pass(ctx: &HubCtx, scope: Scope<'_>) -> bool {
     };
     let vis = (ctx.scope)();
     sessions.retain(|s| vis.visible_at(&s.profile, &s.location, s.repo.as_deref()));
-    sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
+    neil_core::sort::by_key(&mut *sessions, |s| std::cmp::Reverse(s.updated_at));
     let home = home();
     let mut changed = 0;
     let mut n = 0;

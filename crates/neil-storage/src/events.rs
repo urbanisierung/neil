@@ -100,7 +100,7 @@ impl Db {
         }
         // Oldest first, as `last_events`.
         for v in out.values_mut() {
-            v.sort_by_key(|e| e.id);
+            neil_core::sort::by_key(&mut *v, |e| e.id);
         }
         Ok(out)
     }

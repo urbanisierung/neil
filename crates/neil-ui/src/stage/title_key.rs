@@ -206,7 +206,9 @@ impl KeyTable {
         }
         if self.texts.len() != known {
             let mut by_text: Vec<u32> = (0..self.texts.len() as u32).collect();
-            by_text.sort_unstable_by(|a, b| self.texts[*a as usize].cmp(&self.texts[*b as usize]));
+            neil_core::sort::by(&mut *by_text, |a, b| {
+                self.texts[*a as usize].cmp(&self.texts[*b as usize])
+            });
             self.ranks.resize(self.texts.len(), 0);
             for (place, key) in by_text.into_iter().enumerate() {
                 self.ranks[key as usize] = place as u32;

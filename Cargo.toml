@@ -13,16 +13,17 @@ license = "MIT OR Apache-2.0"
 # `catch_unwind` (user rules must not take the app down) and `Drop` impls kill helper
 # processes and join plugin threads. See docs/BENCHMARKS.md.
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
 debug = 0
 
-# Cold code at opt-level "z" (also: naga, cel-parser/antlr, usvg/image decoders, fontconfig, x11-dl, subsecond; hot-path crates left at default, budgets hold): the CLI, the plugin runtime (wasmtime), D-Bus (portal,
-# keychain), the HTTP server and clients, TLS, the updater. Start-up, I/O or once-per-command
-# paths only; everything else (the GUI renderer, tokio, serde, the session pump) stays at "s".
-# Saving and benches: docs/design/size-2026-12.md.
+# Base opt-level "z" (2026-12-11, TUI size gate): code is cold unless listed. Kept at "s": the
+# GUI renderer (per frame, no bench), tokio, serde_json, crossterm and the session pump
+# (per event); at 3: the hot crates further down. The explicit "z" list below predates the
+# base change and stays as the record of what was measured cold first.
+# Savings and benches: docs/design/size-2026-12.md ("TUI headroom").
 [profile.release.package.neil-desktop]
 opt-level = "z"
 # A package override of the bin crate drops the inherited `strip`; restate it.
@@ -157,19 +158,134 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.subsecond]
 opt-level = "z"
+# Per-frame (GUI renderer) and per-event crates: "s", as before the base went to "z".
+[profile.release.package.accesskit]
+opt-level = "s"
+[profile.release.package.accesskit_xplat]
+opt-level = "s"
+[profile.release.package.anyrender]
+opt-level = "s"
+[profile.release.package.anyrender_svg]
+opt-level = "s"
+[profile.release.package.anyrender_vello_gpu]
+opt-level = "s"
+[profile.release.package.blitz-dom]
+opt-level = "s"
+[profile.release.package.blitz-paint]
+opt-level = "s"
+[profile.release.package.blitz-shell]
+opt-level = "s"
+[profile.release.package.blitz-traits]
+opt-level = "s"
+[profile.release.package.color]
+opt-level = "s"
+[profile.release.package.cssparser]
+opt-level = "s"
+[profile.release.package.dioxus-core]
+opt-level = "s"
+[profile.release.package.dioxus-hooks]
+opt-level = "s"
+[profile.release.package.dioxus-html]
+opt-level = "s"
+[profile.release.package.dioxus-native]
+opt-level = "s"
+[profile.release.package.dioxus-native-dom]
+opt-level = "s"
+[profile.release.package.dioxus-signals]
+opt-level = "s"
+[profile.release.package.dioxus-stores]
+opt-level = "s"
+[profile.release.package.dioxus-vdom]
+opt-level = "s"
+[profile.release.package.euclid]
+opt-level = "s"
+[profile.release.package.fontique]
+opt-level = "s"
+[profile.release.package.guillotiere]
+opt-level = "s"
+[profile.release.package.harfrust]
+opt-level = "s"
+[profile.release.package.kurbo]
+opt-level = "s"
+[profile.release.package.parley]
+opt-level = "s"
+[profile.release.package.peniko]
+opt-level = "s"
+[profile.release.package.polycool]
+opt-level = "s"
+[profile.release.package.read-fonts]
+opt-level = "s"
+[profile.release.package.selectors]
+opt-level = "s"
+[profile.release.package.skrifa]
+opt-level = "s"
+[profile.release.package.smallvec]
+opt-level = "s"
+[profile.release.package.stylo]
+opt-level = "s"
+[profile.release.package.stylo_dom]
+opt-level = "s"
+[profile.release.package.stylo_taffy]
+opt-level = "s"
+[profile.release.package.taffy]
+opt-level = "s"
+[profile.release.package.tiny-skia]
+opt-level = "s"
+[profile.release.package.tiny-skia-path]
+opt-level = "s"
+[profile.release.package.vello_common]
+opt-level = "s"
+[profile.release.package.vello_gpu]
+opt-level = "s"
+[profile.release.package.wgpu]
+opt-level = "s"
+[profile.release.package.wgpu-core]
+opt-level = "s"
+[profile.release.package.wgpu-hal]
+opt-level = "s"
+[profile.release.package.wgpu-types]
+opt-level = "s"
+[profile.release.package.winit]
+opt-level = "s"
+[profile.release.package.winit-common]
+opt-level = "s"
+[profile.release.package.winit-core]
+opt-level = "s"
+[profile.release.package.winit-wayland]
+opt-level = "s"
+[profile.release.package.winit-x11]
+opt-level = "s"
+[profile.release.package.tokio]
+opt-level = "s"
+[profile.release.package.serde_json]
+opt-level = "s"
+[profile.release.package.serde_core]
+opt-level = "s"
+[profile.release.package.hashbrown]
+opt-level = "s"
+[profile.release.package.crossterm]
+opt-level = "s"
+[profile.release.package.neil-orchestrator]
+opt-level = "s"
+[profile.release.package.neil-backend]
+opt-level = "s"
+[profile.release.package.neil-runner]
+opt-level = "s"
+[profile.release.package.neil-bridge]
+opt-level = "s"
 # The terminal painter: one scene per changed frame, glyph lookups cached; "s" keeps it
 # small (the binary size gate), the frame cost is vello's encoding, not this code.
 [profile.release.package.neil-termgrid]
 opt-level = "s"
 
-# Hot paths stay at opt-level 3 (frame view-model, terminal feed/probe, rules, SQLite engine).
+# Hot paths stay at opt-level 3 (terminal feed/probe, rules, board).
 [profile.release.package.neil-vt]
 opt-level = 3
 [profile.release.package.neil-rules]
 opt-level = 3
 [profile.release.package.neil-board]
 opt-level = 3
-# neil-storage at "s": SQLite itself (libsqlite3-sys) stays at 3; the wrapper is not the hot part. -128 KB, budgets hold.
+# neil-storage at "s": the wrapper is not the hot part. -128 KB, budgets hold.
 [profile.release.package.neil-storage]
 opt-level = "s"
 # neil-ui at "z": the stage reducer and its view-models run once per event or board read,
@@ -179,6 +295,7 @@ opt-level = "s"
 opt-level = "z"
 [profile.release.package.cel-interpreter]
 opt-level = 3
+# SQLite at -Os, not -O3: -906 KB; storage budgets hold (docs/design/size-2026-12.md).
 [profile.release.package.libsqlite3-sys]
 opt-level = "s"
 [profile.release.package.vt100]
@@ -197,12 +314,13 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.aho-corasick]
 opt-level = 3
+# neil-core at "z": mostly the config tree's serde code (cold); -828 KB against 3.
 [profile.release.package.neil-core]
 opt-level = "z"
 # The TUI frame path (key -> view -> layout -> buffer diff -> bytes): plan E7 budgets.
-# neil-tui at "s" (S4a: the layers are cold code; the size gate); cascivo/ratatui stay at 3.
+# neil-tui at "z" (S4a: the layers are cold code; the size gate); cascivo/ratatui stay at 3.
 [profile.release.package.neil-tui]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.cascivo-tui]
 opt-level = 3
 [profile.release.package.ratatui-core]

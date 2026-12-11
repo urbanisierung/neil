@@ -614,7 +614,7 @@ pub(crate) fn work_dirs(
             found,
         ));
     }
-    hits.sort_by_key(|h| std::cmp::Reverse(h.0.repos));
+    crate::sort::by_key(&mut *hits, |h| std::cmp::Reverse(h.0.repos));
     let mut all: Vec<PathBuf> = Vec::new();
     let mut dirs = Vec::new();
     for (hit, found) in hits {
@@ -661,7 +661,7 @@ pub(crate) fn repos(
         .into_iter()
         .map(|d| (p.modified(&d.join(".git")), d))
         .collect();
-    keyed.sort_by_key(|k| std::cmp::Reverse(k.0));
+    crate::sort::by_key(&mut *keyed, |k| std::cmp::Reverse(k.0));
     let dirs: Vec<PathBuf> = keyed.into_iter().map(|(_, d)| d).collect();
     let recent = dirs.iter().take(RECENT_DIRS).cloned().collect();
     let Some(git) = p.which("git") else {
