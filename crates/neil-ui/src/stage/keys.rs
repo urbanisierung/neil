@@ -1005,6 +1005,7 @@ pub mod lanes {
         ("/", "find"),
         ("g", "next needs you"),
         ("z", "zoom lane"),
+        ("I", "instances"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("Enter", "details"),
@@ -1024,6 +1025,7 @@ pub mod lanes {
         ("g", "next needs you"),
         ("z", "zoom lane"),
         ("G", "grant for the waiting session"),
+        ("I", "instances"),
     ];
     /// The find bar (`/`): text types, `/` too.
     pub const FIND: &[(&str, &str)] = &[
@@ -1105,6 +1107,8 @@ pub mod lanes {
         ("d", "revoke grant"),
         ("Esc", "close"),
     ];
+    /// The instances card (`I`, docs/PROFILES.md).
+    pub const INSTANCES: &[(&str, &str)] = &[("Esc", "close")];
     /// Moving an activity: pick the project in Projects.
     pub const MOVE_ACT: &[(&str, &str)] = &[
         ("j/k", "pick project"),

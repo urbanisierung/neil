@@ -9,6 +9,7 @@ mod grants;
 mod groups;
 mod hub;
 mod ingest;
+pub mod instances;
 mod limits;
 mod links;
 mod migrate;

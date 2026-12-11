@@ -45,6 +45,7 @@ new config section or command without an entry there fails CI.
 | CLI tools | Register command-line tools Claude may use, with allowed arguments and no loose secrets. | - | `tools` | [TOOLS.md](TOOLS.md) |
 | Plugins | Add sandboxed WebAssembly plugins that extend Neil, each with only the access you grant. | - | `plugin` | [PLUGINS.md](PLUGINS.md) |
 | Profiles | Keep several Claude logins apart, each with its own folders, tools and settings. | `profiles`, `open` | `accounts` | [PROFILES.md](PROFILES.md) |
+| Instances that know each other | Instances share one registry: one runs the schedules, others show what is open where. | - | `instances` | [PROFILES.md](PROFILES.md) |
 | Key bindings | Change the keys for any action. | `bind`, `keys` | - | [UX.md](UX.md) |
 | Find across projects | / in the lanes finds any project, activity, branch or PR; g goes to what needs you. | - | - | [FIND.md](FIND.md) |
 | Web surface | A small page on your machine that shows chosen fields of your sessions. | `surface`, `web` | - | [CONFIG.md](CONFIG.md) |

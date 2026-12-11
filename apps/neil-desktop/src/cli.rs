@@ -103,6 +103,12 @@ pub enum Cmd {
     /// Install, grant and manage WebAssembly plugins (see docs/PLUGINS.md)
     #[command(subcommand)]
     Plugin(PluginCmd),
+    /// The Neil instances running on this machine: profile, schedules they lead, sessions
+    /// open (docs/PROFILES.md); read only
+    Instances {
+        #[arg(long)]
+        json: bool,
+    },
     /// Workflows: defined, repeatable tasks (docs/WORKFLOWS.md)
     #[command(subcommand, name = "wf", alias = "workflow")]
     Wf(WfCmd),

@@ -97,6 +97,7 @@ pub fn active(app: &App) -> bool {
         && app.lanes.local.is_none()
         && app.lanes.profiles.is_none()
         && app.lanes.grants.dialog.is_none()
+        && !app.lanes.instances.card
         && app.lanes.menu.is_none()
         && app.layers.is_empty()
         && app.dialogs.open.is_none()
@@ -306,6 +307,7 @@ fn projects(app: &App) -> Vec<Node<Root>> {
                 .into(),
         );
     }
+    out.extend(super::instances::status_line(app));
     out
 }
 
@@ -325,6 +327,7 @@ fn activities(app: &App) -> Vec<Node<Root>> {
     }
     let (mut badges, groups) = super::status::for_rows(app, &r);
     super::grants::mark_rows(app, &r, &mut badges);
+    super::instances::mark_rows(app, &r, &mut badges);
     vec![
         Node::leaf(
             "grow",
@@ -376,7 +379,11 @@ fn details(app: &App) -> Vec<Node<Root>> {
             if let Some(id) = (app.lanes.opened.as_ref())
                 .filter(|o| super::session_of(app, a).as_ref() == Some(*o))
             {
-                return vec![crate::views::stage::session::pane(app, id, false)];
+                let pane = crate::views::stage::session::pane(app, id, false);
+                return match super::instances::banner(app, id) {
+                    Some(b) => vec![col("grow", [b, pane])],
+                    None => vec![pane],
+                };
             }
             let Some(x) = snap.acts.iter().find(|x| x.id == a) else {
                 return vec![muted("Gone")];
@@ -392,6 +399,7 @@ fn details(app: &App) -> Vec<Node<Root>> {
                 gap(),
             ];
             v.extend(status_facts(app, x));
+            v.extend(super::instances::details(app, x));
             v.extend(super::grants::details(app, x));
             v.extend([
                 fact("Repository", x.repo.as_deref().unwrap_or("—")),
@@ -580,6 +588,7 @@ pub fn footer(app: &App) -> Node<Root> {
         || l.subs.is_some()
         || l.profiles.is_some()
         || l.grants.dialog.is_some()
+        || l.instances.card
     {
         // The modal shows its own keys.
         vec![]
@@ -620,6 +629,7 @@ pub fn overlay(app: &App) -> Option<Node<Root>> {
         return None;
     }
     (super::menu::view(app))
+        .or_else(|| super::instances::view(app))
         .or_else(|| super::subs::view(app))
         .or_else(|| super::profiles::view(app))
         .or_else(|| super::grants::view(app))

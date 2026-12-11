@@ -30,6 +30,7 @@ mod home_store;
 #[cfg(feature = "app-handle")]
 mod hub;
 mod init;
+mod instances_cmd;
 mod ledger_cmd;
 mod limits_cmd;
 #[cfg(feature = "app-handle")]
@@ -534,6 +535,10 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             projects_cmd::run_accounts(&w, a)
         }
         Some(Cmd::Prompts(c)) => projects_cmd::run_prompts(c),
+        Some(Cmd::Instances { json }) => {
+            let cfg = cli_cfg!(&paths);
+            Ok(instances_cmd::run(&wire::data_dir(&cfg), json))
+        }
         Some(Cmd::Plan {
             prompt,
             json,
@@ -1190,6 +1195,8 @@ fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: Cancella
                 }
             }));
         }
+        // Instances (docs/PROFILES.md): read the registry once before the schedulers ask it.
+        instances_cmd::start(&w, stop.clone()).await;
         source::spawn_all(&w, stop.clone());
         subscribe::spawn_all(&w, stop.clone());
         watch_cmds::spawn_watch_cmds(&w, stop.clone());

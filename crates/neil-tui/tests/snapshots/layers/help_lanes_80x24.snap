@@ -6,19 +6,19 @@
  ┃──────────────────────────────────────────────────────────────────────────  ┃
  ┃PROJECTS LANE                        PROJECTS LANE (continued)              ┃
  ┃  n               new project          z               zoom lane            ┃
- ┃  a               add activity       LANES                                  ┃
- ┃  .               actions              Ctrl+K          menu                 ┃
- ┃  N               sub-project          ?               help                 ┃
- ┃  r               rename               Tab             lane                 ┃
- ┃  x               archive              Ctrl+Q          quit                 ┃
- ┃  m               move                 F1              help in dialogs      ┃
- ┃  d               delete               Esc             clears typed text,   ┃
- ┃  L               new local session                    else closes the      ┃
- ┃  Q               quick session                        innermost thing,     ┃
- ┃  S               subscriptions                        else a lane left;    ┃
- ┃  h/l             fold                                 it never quits       ┃
- ┃  /               find               HERE                                   ┃
- ┃  g               next needs you       ,               menu                 ┃
+ ┃  a               add activity         I               instances            ┃
+ ┃  .               actions            LANES                                  ┃
+ ┃  N               sub-project          Ctrl+K          menu                 ┃
+ ┃  r               rename               ?               help                 ┃
+ ┃  x               archive              Tab             lane                 ┃
+ ┃  m               move                 Ctrl+Q          quit                 ┃
+ ┃  d               delete               F1              help in dialogs      ┃
+ ┃  L               new local session    Esc             clears typed text,   ┃
+ ┃  Q               quick session                        else closes the      ┃
+ ┃  S               subscriptions                        innermost thing,     ┃
+ ┃  h/l             fold                                 else a lane left;    ┃
+ ┃  /               find                                 it never quits       ┃
+ ┃  g               next needs you                                            ┃
  ┃page 1/3  PgDn PgUp next / previous page · Tab next tab · , menu · Esc cl…  ┃
  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
@@ -31,19 +31,19 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 .hdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..h.
 .hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffffffffffffffffffffffffffff...h.
 .hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..h.
 .hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.
 ................................................................................

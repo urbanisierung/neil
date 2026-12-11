@@ -120,6 +120,7 @@ A Terminal activity gets a shell of its own. Its history, last 5000 lines of scr
 | `.` | Keys of this row |
 | `@` / `Ctrl+V` | Attach a file / a clipboard image |
 | `G` | Grant for the waiting session |
+| `I` | Instances: who runs the schedules, which sessions are open where ([profiles](PROFILES.md)) |
 | `z` | Zoom the lane |
 | `?` / `F1` | Help |
 | `Esc` | Clear, else close, else leave the lane |

@@ -203,7 +203,7 @@ fn quarantine(path: &Path, now: i64) -> io::Result<PathBuf> {
 /// Before SQLite touches `path`: refuse symlinks (db and sidecars), pre-create the db
 /// 0600 so SQLite's `-wal`/`-shm` inherit that mode, and tighten an existing looser db
 /// and sidecars to 0600. Unix only; elsewhere a no-op.
-fn prepare_db_file(path: &Path) -> crate::Result<()> {
+pub(crate) fn prepare_db_file(path: &Path) -> crate::Result<()> {
     for sfx in ["", "-wal", "-shm", "-journal"] {
         let p = sidecar(path, sfx);
         if let Ok(m) = fs::symlink_metadata(&p)

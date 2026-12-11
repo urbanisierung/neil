@@ -167,6 +167,15 @@ impl Scheduler {
             };
             let running = self.history.running(name, now).unwrap_or(true);
             let plan = schedule::decide(&spec, name, &mut st, now, running);
+            // Instances of one profile share the slot: the leader claims it, the others
+            // count it as done, or keep it due (state not saved) until one of them has.
+            let gate = (plan.run.as_ref()).map(|(slot, _)| {
+                let due = spec.fire_at(name, *slot) * 1000;
+                neil_core::instance::slot(&spec.profile, &format!("wf:{name}:{slot}"), due)
+            });
+            if gate == Some(neil_core::instance::Slot::Wait) {
+                continue;
+            }
             if let Err(e) = self.history.save_sched(name, &st) {
                 self.note(name, format!("schedule state not saved: {e}"));
                 continue; // fail closed: never run without a persisted next slot
@@ -174,7 +183,10 @@ impl Scheduler {
             for n in plan.notes {
                 self.note(name, n);
             }
-            let Some((slot, why)) = plan.run else {
+            let Some((slot, why)) = plan
+                .run
+                .filter(|_| gate == Some(neil_core::instance::Slot::Run))
+            else {
                 continue;
             };
             let (trigger, dedupe) = match why {

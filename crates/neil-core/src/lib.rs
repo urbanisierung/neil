@@ -19,6 +19,7 @@ pub mod diary;
 pub mod error;
 pub mod event;
 pub mod ids;
+pub mod instance;
 pub mod integrations;
 pub mod ledger;
 pub mod light;

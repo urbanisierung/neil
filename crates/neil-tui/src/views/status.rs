@@ -296,6 +296,9 @@ pub fn grant(utf8: bool) -> (&'static str, Role) {
     (if utf8 { "⚿" } else { "g" }, Role::Warning)
 }
 
+/// A session open in another Neil instance (`tui9-instances`, docs/PROFILES.md).
+pub const ELSEWHERE: Cell = ("⧉", ro(Role::Info));
+
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {

@@ -4,6 +4,10 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+### Instances that know each other
+
+- Neil instances on one machine share a registry (`<data root>/instances.db`): the oldest live instance of a profile runs its workflow schedules and config subscriptions, the others show `schedules: run by <name>`; a killed leader is taken over within 20 s of its last heartbeat and each slot runs once. A session open in another instance shows `⧉` and "live in <name>"; its Details stay read-only and `i` asks before this window takes the keyboard. `I` in the lanes and `neil instances [--json]` list them. A locked or missing registry never delays a frame: the lanes say `instances: unknown`.
+
 ### Terminal look (lanes)
 
 - Settings never opens empty: all sections show at once with `…` values, "Reading settings…", an error line with `r` to retry. New sections "Bridges" (removed Slack keys, read-only) and "This device" (`ui-prefs.toml`: theme, auto-advance, send delay, sidebar grouping, first-run card; not synced). GitHub-like status colours: merged is purple (magenta at 16 colours), idle is grey, `‼` needs your decision, `▲` stuck, `◆` ready; one table in `views::status`. The PRs lens uses the lanes' state column. Pull request Details start with "Blocked by: …" or "Ready to merge"; `z` zooms the focused lane; lane errors show in red.

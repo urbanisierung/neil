@@ -12,6 +12,7 @@
 
 pub mod find;
 pub mod grants;
+pub mod instances;
 pub mod local;
 pub mod menu;
 pub mod open;
@@ -238,6 +239,8 @@ pub enum Msg {
     Copy(String),
     /// Find across projects (`/`) and the needs-you jump (`g`).
     Find(find::Msg),
+    /// Instances that know each other (`I`, docs/PROFILES.md).
+    Instances(instances::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -292,6 +295,8 @@ pub struct State {
     pub find: Option<find::State>,
     /// Session grants: the live list and the `G` dialog.
     pub grants: grants::State,
+    /// Other instances: the `I` card, `⧉` rows, the ask before taking the keyboard.
+    pub instances: instances::State,
 }
 
 impl State {
@@ -621,7 +626,11 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             focus(app, l, fx);
             // Only a local shell takes the keyboard on focus; a cloud session's Details keep
             // the lane keys (o opens it in the browser, Enter still types).
-            if l == Lane::Details && !selected_is(app, ActivityKind::Cloud) {
+            // A session live in another instance stays read-only until `i` asks.
+            if l == Lane::Details
+                && !selected_is(app, ActivityKind::Cloud)
+                && !instances::elsewhere(app)
+            {
                 enter_term(app, fx);
             }
         }
@@ -805,6 +814,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Subs(m) => subs::update(app, m, fx),
         Msg::Profiles(m) => profiles::update(app, m, fx),
         Msg::Grants(m) => grants::update(app, m, fx),
+        Msg::Instances(m) => instances::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             Lane::Details => {
@@ -817,7 +827,9 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         },
         Msg::EnterTerm => {
             focus(app, Lane::Details, fx);
-            enter_term(app, fx);
+            if !instances::asks(app) {
+                enter_term(app, fx);
+            }
         }
         Msg::TermUp(k, h) => term_up(app, k, h, fx),
         Msg::TermFailed(k, e) => {
@@ -1040,6 +1052,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             "?",
         ]))));
     }
+    if let Some(r) = instances::key(app, k) {
+        return Some(r);
+    }
     if app.lanes.local.is_some() {
         return Some(local::key(app, k));
     }
@@ -1146,6 +1161,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         (KeyCode::Esc, _) if l.zoom && app.term.focus.is_none() => Some(Msg::Zoom),
         (KeyCode::Char('n'), _) => Some(name(None, None, String::new())),
         (KeyCode::Char('Q'), _) => Some(Msg::Profiles(profiles::Msg::Open)),
+        (KeyCode::Char('I'), _) => Some(Msg::Instances(instances::Msg::Open)),
         (KeyCode::Char('G'), Lane::Activities | Lane::Details) => {
             Some(Msg::Grants(grants::Msg::Open))
         }
