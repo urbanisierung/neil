@@ -38,6 +38,8 @@ pub struct PRow {
     pub label: String,
     /// Activities filed directly in it.
     pub count: usize,
+    /// Rows under it (sub-projects too) that need the user ([`rollup`]); 0 until set.
+    pub alert: usize,
 }
 
 /// One Activities row: a sub-project group or an activity (index into `snap.acts`).
@@ -210,6 +212,7 @@ pub fn projects(s: &Snapshot, folded: &BTreeSet<ProjectId>) -> Vec<PRow> {
             fold: fold(!kids.is_empty(), closed),
             label: p.name.clone(),
             count: s.in_project(p.id).count(),
+            alert: 0,
         });
         if closed || depth >= DEPTH {
             return;
@@ -227,6 +230,7 @@ pub fn projects(s: &Snapshot, folded: &BTreeSet<ProjectId>) -> Vec<PRow> {
             fold: Fold::Leaf,
             label: LOOSE_LABEL.into(),
             count: s.loose.len(),
+            alert: 0,
         });
     }
     let mut seen = BTreeSet::new();
@@ -372,6 +376,37 @@ fn project_acts(
     }
 }
 
+/// V1 roll-up: sets each Projects row's `alert` to the activities under it (its own and its
+/// sub-projects', any depth) that need the user; "Loose sessions" counts its own.
+pub fn rollup(s: &Snapshot, rows: &mut [PRow], needs: &dyn Fn(&ActivityRow) -> bool) {
+    let mut n: BTreeMap<ProjectId, usize> = BTreeMap::new();
+    let parent: BTreeMap<ProjectId, Option<ProjectId>> =
+        s.projects.iter().map(|p| (p.id, p.parent_id)).collect();
+    for a in s.acts.iter().filter(|a| needs(a)) {
+        let mut up = match a.project_id {
+            Some(p) => Some(p),
+            None if s.loose.contains(&a.id)
+                || a.parent_id.is_some_and(|q| s.loose.contains(&q)) =>
+            {
+                Some(LOOSE)
+            }
+            None => None,
+        };
+        let mut depth = 0;
+        while let Some(p) = up {
+            *n.entry(p).or_default() += 1;
+            up = parent.get(&p).copied().flatten();
+            depth += 1;
+            if depth > DEPTH {
+                break;
+            }
+        }
+    }
+    for r in rows {
+        r.alert = n.get(&r.id).copied().unwrap_or(0);
+    }
+}
+
 /// The mark of an activity kind.
 pub fn mark(k: ActivityKind) -> (&'static str, Role) {
     match k {
@@ -398,6 +433,7 @@ impl TreeData for PData {
         x.depth = r.depth;
         x.fold = r.fold;
         x.count = Some(r.count);
+        x.alert = r.alert;
         x
     }
 }

@@ -10,6 +10,7 @@
 //! Data is the Home snapshot (`app.home.snap`, read off the loop by `home::Msg::Reload`).
 //! Every write is an [`Op`] run on a blocking job; the answer comes back as [`Msg::Ran`].
 
+pub mod find;
 pub mod local;
 pub mod menu;
 pub mod open;
@@ -228,6 +229,8 @@ pub enum Msg {
     Activate(Lane, usize),
     /// Copy this text to the terminal's clipboard (OSC 52), e.g. a branch name.
     Copy(String),
+    /// Find across projects (`/`) and the needs-you jump (`g`).
+    Find(find::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -274,6 +277,8 @@ pub struct State {
     pub refs: rows::RefMap,
     /// Session activities whose branches are being read off the loop.
     pub refs_busy: BTreeSet<ActivityId>,
+    /// The find bar (`/`), while open.
+    pub find: Option<find::State>,
 }
 
 /// How long read branches stay fresh, in seconds of `Snapshot::now`: a reload or a project
@@ -792,6 +797,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         }
         Msg::OpenMenu { lane, i, at } => open_menu(app, lane, i, at, fx),
         Msg::Menu(m) => menu::update(app, m, fx),
+        Msg::Find(m) => find::update(app, m, fx),
         Msg::GoProject(g) => {
             // Unfold the ancestors so the row is there to select.
             let mut up = Some(g);
@@ -914,6 +920,7 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
             None => Msg::Ran(Err("Create a project first: press n".into())),
         },
         "lanes_add" => Msg::Add,
+        "lanes_find" => Msg::Find(find::Msg::Open),
         "lanes_terminal" => Msg::EnterTerm,
         "lanes_open" => match selected(app) {
             Some(ASel::Act(a)) => Msg::Open(a),
@@ -958,7 +965,8 @@ pub fn typing(app: &App) -> bool {
                 .as_ref()
                 .is_some_and(|p| matches!(p.mode, profiles::Mode::Name { .. }))
             || l.picker.as_ref().is_some_and(picker::typing)
-            || matches!(l.mode, Mode::Name { .. }))
+            || matches!(l.mode, Mode::Name { .. })
+            || l.find.is_some())
 }
 
 /// Keys while the lanes are the screen. `None`: not the lanes' (Ctrl and Alt chords, `?`,
@@ -978,6 +986,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.picker.is_some() {
         return Some(picker::key(app, k));
+    }
+    if app.lanes.find.is_some() {
+        return find::key(app, k);
     }
     if app.lanes.menu.is_some() {
         if !plain(k) {
@@ -1066,6 +1077,10 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             None => Some(Msg::Ran(Err("Create a project first: press n".into()))),
         },
         (KeyCode::Char('a'), _) => Some(Msg::Add),
+        (KeyCode::Char('/'), Lane::Projects | Lane::Activities) => Some(Msg::Find(find::Msg::Open)),
+        (KeyCode::Char('g'), _) if !(l.focus == Lane::Details && shown_watch(app)) => {
+            Some(Msg::Find(find::Msg::Next))
+        }
         (KeyCode::Char('S'), _) => Some(Msg::Subs(subs::Msg::Open(p.filter(|p| *p != LOOSE)))),
         (KeyCode::Char('L'), _) => match p {
             Some(p) => Some(Msg::Local(local::Msg::Open(p))),
@@ -1225,6 +1240,9 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
     if profiles::takes_text(app) {
         return Some(profiles::wrap(profiles::Msg::Paste(t)));
     }
+    if app.lanes.find.is_some() {
+        return Some(find::wrap(find::Msg::Paste(t)));
+    }
     let field = matches!(app.lanes.mode, Mode::Name { .. })
         || app.lanes.picker.as_ref().is_some_and(|p| p.input.is_some());
     field.then(|| root(Msg::Paste(t)))
@@ -1236,6 +1254,9 @@ pub fn mouse(app: &App, ev: &MouseIn) -> Option<Root> {
     let id = t.id.as_ref();
     if id == picker::ID {
         return picker::mouse(app, ev);
+    }
+    if id == find::ID {
+        return find::mouse(app, ev);
     }
     if app.lanes.menu.is_some() {
         return menu::mouse(app, ev);

@@ -27,6 +27,8 @@ neil-orchestrator.workspace = true
 neil-storage.workspace = true
 # Jobs run on the app's runtime (AppHandle::rt); never on the loop thread.
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+# The find bar's scan (already in the binary through regex).
+memchr = "2.8"
 
 [dev-dependencies]
 neil-rules.workspace = true

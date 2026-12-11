@@ -112,19 +112,27 @@ pub fn body(app: &App) -> Node<Root> {
             app.home.snap.in_project(p).count()
         }
     });
-    row(
+    // V1: the Projects title carries how many rows need the user, in all projects.
+    // It comes before the count, which a narrow lane cuts first.
+    let pt = match super::find::needs_total(app) {
+        0 => title(app, Lane::Projects, "Projects", Some(np)),
+        n => title(app, Lane::Projects, &format!("Projects ●{n}"), Some(np)),
+    };
+    let at =
+        super::find::title(app).unwrap_or_else(|| title(app, Lane::Activities, "Activities", na));
+    let lanes = row(
         "grow",
         [
             col(
                 &format!("w-{pw} shrink-0 {}", frame(app, Lane::Projects)),
                 projects(app),
             )
-            .title(&title(app, Lane::Projects, "Projects", Some(np))),
+            .title(&pt),
             col(
                 &format!("w-{aw} shrink-0 {}", frame(app, Lane::Activities)),
                 activities(app),
             )
-            .title(&title(app, Lane::Activities, "Activities", na)),
+            .title(&at),
             col(&format!("grow {}", frame(app, Lane::Details)), details(app)).title(&title(
                 app,
                 Lane::Details,
@@ -132,7 +140,11 @@ pub fn body(app: &App) -> Node<Root> {
                 None,
             )),
         ],
-    )
+    );
+    match super::find::bar(app) {
+        Some(b) => col("grow", [lanes, b]),
+        None => lanes,
+    }
 }
 
 fn tree_act(lane: Lane) -> Rc<dyn Fn(Act) -> Option<Root>> {
@@ -225,7 +237,8 @@ fn projects(app: &App) -> Vec<Node<Root>> {
         }
         Mode::Normal => {}
     }
-    let (r, i) = super::project_rows(app);
+    let (mut r, i) = super::project_rows(app);
+    super::rows::rollup(&app.home.snap, &mut r, &|x| super::status::needs(app, x));
     if r.is_empty() {
         if app.home.loaded || app.home.store.is_none() {
             out.extend(empty(
@@ -261,6 +274,9 @@ fn projects(app: &App) -> Vec<Node<Root>> {
 }
 
 fn activities(app: &App) -> Vec<Node<Root>> {
+    if let Some(v) = super::find::results(app) {
+        return v;
+    }
     if super::project(app).is_none() {
         return empty("Create a project first.", &[("n", "new project")]);
     }
@@ -493,6 +509,8 @@ pub fn footer(app: &App) -> Node<Root> {
         vec![hints::TERMINAL]
     } else if l.menu.is_some() {
         vec![hints::MENU]
+    } else if l.find.is_some() {
+        vec![hints::FIND]
     } else if l.picker.is_some() || l.local.is_some() || l.subs.is_some() || l.profiles.is_some() {
         // The modal shows its own keys.
         vec![]

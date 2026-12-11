@@ -65,6 +65,10 @@ pub struct Snapshot {
     /// (or as a quick session), newest first. The lanes list them under "Loose sessions".
     pub loose: Vec<ActivityId>,
     pub now: i64,
+    /// The find index (`/` in the lanes): one lowercase string per project and activity,
+    /// archived projects included; built on the job that reads the snapshot
+    /// ([`Snapshot::indexed`]), only scanned on the loop.
+    pub find: std::sync::Arc<crate::views::lanes::find::Index>,
 }
 
 /// Log rows per command watch the snapshot carries.
@@ -80,6 +84,18 @@ impl Snapshot {
     /// The live log of command watch `a`.
     pub fn log(&self, a: ActivityId) -> &[ActivityEventRow] {
         (self.logs.iter().find(|(x, _)| *x == a)).map_or(&[], |(_, v)| v.as_slice())
+    }
+    /// Builds the find index over these rows and the archived `projects` (O(rows): call it
+    /// off the loop, where the snapshot is read).
+    pub fn indexed(mut self, archived: &[neil_storage::ProjectRow]) -> Self {
+        let mut all = self.projects.clone();
+        all.extend(archived.iter().filter(|p| p.archived_at.is_some()).cloned());
+        self.find = std::sync::Arc::new(crate::views::lanes::find::Index::build(
+            &all,
+            &self.acts,
+            &self.loose,
+        ));
+        self
     }
     pub fn suggestion(&self, a: ActivityId) -> Option<ProjectId> {
         self.suggest.iter().find(|(x, _)| *x == a).map(|(_, p)| *p)
@@ -383,13 +399,11 @@ impl Store for neil_storage::Db {
             .filter(|a| profiled.contains(&a.key))
             .map(|a| a.id)
             .collect();
-        Ok(Snapshot {
-            projects: self
-                .projects_all()
-                .map_err(e)?
-                .into_iter()
-                .filter(|p| p.archived_at.is_none())
-                .collect(),
+        let (projects, archived): (Vec<_>, Vec<_>) = (self.projects_all().map_err(e)?)
+            .into_iter()
+            .partition(|p| p.archived_at.is_none());
+        let s = Snapshot {
+            projects,
             acts,
             candidates,
             logs,
@@ -399,7 +413,9 @@ impl Store for neil_storage::Db {
                 .filter_map(|(a, p)| Some((a.id, p?)))
                 .collect(),
             now,
-        })
+            find: Default::default(),
+        };
+        Ok(s.indexed(&archived))
     }
     fn file(&self, activity: ActivityId, to: Option<ProjectId>) -> Result<(), String> {
         self.activity_file(activity, to, time_now())

@@ -203,14 +203,18 @@ fn rename_delete_and_move() {
         names(&db)
     );
     // Billing under Auth would be a loop: refused.
-    t.press("g").press("m").press("j").press("j").press("enter");
+    t.press("home")
+        .press("m")
+        .press("j")
+        .press("j")
+        .press("enter");
     assert!(lanes(&t).status.contains("cannot move into itself"));
     assert_eq!(names(&db)[0].1, None);
     // Docs back to top level with t.
     t.press("end").press("m").press("t");
     assert!(names(&db).contains(&("Docs".into(), None)));
     // Delete Payments: confirm with y; its sub-projects go, its activities stay unassigned.
-    t.press("g").press("d");
+    t.press("home").press("d");
     assert!(
         t.render().contains("Delete Payments and 2"),
         "{}",

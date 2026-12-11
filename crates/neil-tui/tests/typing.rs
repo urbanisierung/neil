@@ -1203,7 +1203,18 @@ fn rows() -> Vec<Row> {
             lens_filter(LensId::PullRequests)
         }),
         row("pane reply (i)", || pane_reply("i")),
+        row("lanes find (/)", lane_find),
     ]
+}
+
+fn lane_find() -> Box<dyn Rig> {
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    t.press("/");
+    rig(t, |t| {
+        Got::Exact(
+            (lanes_of(t).find.as_ref()).map_or_else(|| "<no find bar>".into(), |f| f.text.clone()),
+        )
+    })
 }
 
 // ---------------------------------------------------------------- the checks
