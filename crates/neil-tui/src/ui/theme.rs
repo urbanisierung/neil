@@ -40,6 +40,19 @@ pub fn block<'a>(cx: &RenderCx<'_>, base: Style, on: bool) -> Block<'a> {
         .title_style(title)
 }
 
+/// The selected row on `base`: selection background, bold; reverse video too under
+/// `NO_COLOR`, where the background is gone.
+pub fn selected(cx: &RenderCx<'_>, base: Style) -> Style {
+    let st = base
+        .bg(cx.theme.color(Role::Selection))
+        .add_modifier(Modifier::BOLD);
+    if cx.theme.depth() == ColorDepth::None {
+        st.add_modifier(Modifier::REVERSED)
+    } else {
+        st
+    }
+}
+
 /// The palette for this terminal: `light` on a light background (`COLORFGBG` background 7 or
 /// 9-15), else `terminal`; 16 colours on terminals that have no more.
 pub fn pick(no_color: Option<&str>, colorterm: Option<&str>, term: &str, fgbg: &str) -> Theme {

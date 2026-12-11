@@ -201,3 +201,16 @@ a start-up delay risk). Each costs size for little gain.
 
 Budget: items 1 to 5 together are under 1 KB. Items 1 to 10 are about 3 to 5 KB, well inside
 the 40 KB headroom. Measure each with the size script before merge.
+
+## 4. Applied on `stage/tui2-polish`
+
+| # | Decision |
+|---|---|
+| P1 | One theme module, `neil_tui::ui::theme`: `FOCUS`/`IDLE`/`MODAL` frame classes, `frame(on)`, `block()` for hand-drawn frames, `selected()` row style, `pick()`/`from_env()` palette. Views name roles or these, never colours. |
+| P2 | Focus frame: thick accent border + bold accent title (+ `▶` in lane titles); idle: plain muted border + plain muted title. Applied to the three lanes, dialogs (`dlg_kit`, dialog card), popups (Ctrl+K menu, lists), cascivo `modal` (picker, settings pops), help, paste, settings lens (Sections/fields), session pane frame. Lanes go idle while a picker, menu, dialog or layer has the keys. The wizard/setup layers belong to `stage/tui2-setup` and were not touched. |
+| P3 | The kit draws every border title accent-bold, so cascivo-tui 0.2.1 is vendored with one patch (`vendor/cascivo-tui/PATCH.md`): with an explicit `border-<role>` the title follows the border colour, bold only on heavy borders. No class used explicit border colours before: other frames are unchanged. |
+| P4 | No per-lane hue. The semantic roles would be overloaded (in `terminal`, accent = success = info = focus) and a private palette would need its own quantizer. One accent for focus, read the same in every theme and depth. |
+| P5 | NO_COLOR: focus by border weight + bold title; selected rows add reverse video (item 1). 16 colours: `TERM` linux/vt100/vt220/ansi/`*-16color` without `COLORTERM` picks `Ansi16` (item 6). Light terminals: `COLORFGBG` background 7 or 9-15 picks the kit's `light` palette (cheap form of item 7; no OSC 11 query). |
+| P6 | Not done (size/scope): dim selection in idle lanes (item 2), danger-styled lane status (item 3: `lanes.status` mixes results and errors), footer cues, zoom, which-key. |
+
+Tests: `tests/lanes.rs` `focus_frame_follows_the_lane_and_dims_under_an_overlay` (corner glyph, title fg role and bold per lane for each focus, picker open, NO_COLOR, 16 colours; goldens `focus_picker_80x24`, `focus_nocolor_80x24`), `no_color_selection_is_reverse_video`, `ui::theme` unit test; existing style-aware goldens updated. Release binary: 20,930,800 → 20,936,560 B (gate 20,971,520).

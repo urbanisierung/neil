@@ -164,9 +164,7 @@ impl<M> Widget<M> for VTable<M> {
             area.width,
             area.height.saturating_sub(1),
         );
-        let sel = base
-            .bg(cx.theme.color(Role::Selection))
-            .add_modifier(Modifier::BOLD);
+        let sel = crate::ui::theme::selected(cx, base);
         for (y, i) in self
             .state
             .window(self.rows.len(), body.height, self.selected)

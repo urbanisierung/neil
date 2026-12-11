@@ -2,12 +2,11 @@
 //! costs O(viewport) whatever the length. The rows stay in the model (`Arc`/`Rc`, H4); the
 //! leaf holds a row painter and the shared scroll state.
 
-use super::{RenderCx, Role, Widget};
+use super::{RenderCx, Widget};
 use crate::rt::hits::{self, Target};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Direction, Rect};
-use ratatui::style::Modifier;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -117,9 +116,7 @@ impl<M> Widget<M> for VList<M> {
     fn render(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
         hits::push(area, Target::new(self.id.clone()));
         let base = cx.style();
-        let sel = base
-            .bg(cx.theme.color(Role::Selection))
-            .add_modifier(Modifier::BOLD);
+        let sel = crate::ui::theme::selected(cx, base);
         for (y, i) in self
             .state
             .window(self.len, area.height, self.selected)

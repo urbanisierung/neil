@@ -427,3 +427,17 @@ fn focus_frame_follows_the_lane_and_dims_under_an_overlay() {
     ));
     assert_ne!(f[0].1, f[1].1);
 }
+
+#[test]
+fn no_color_selection_is_reverse_video() {
+    use neil_tui::rt::test::snapshot_theme;
+    use neil_tui::ui::ColorDepth;
+    use ratatui::style::Modifier;
+    let (mut t, _) = at(filed(), 80, 24);
+    t.core.theme = snapshot_theme().quantize(ColorDepth::None);
+    t.resize(80, 24);
+    let b = t.buffer();
+    let rev = (0..b.area.height)
+        .any(|y| (1..17).all(|x| b[(x, y)].modifier.contains(Modifier::REVERSED)));
+    assert!(rev, "{}", t.render());
+}
