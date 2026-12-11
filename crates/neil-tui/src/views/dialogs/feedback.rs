@@ -1,6 +1,6 @@
 //! Feedback (4.7): "Send feedback to Neil" as a modal. `neil_ui::feedback` decides; the
 //! dialog shows the exact issue that will open on GitHub. Neil sends nothing and holds no
-//! token: `Ctrl+Enter` (or Enter on the button) hands a prefilled link to the browser. The
+//! token: the commit key `Ctrl+S` (or Enter on the button) hands a prefilled link to the browser. The
 //! hooks block (environment facts, the AI draft, the browser), so they run off the loop (H3).
 
 use super::slack::kit::{self, In, Ln};
@@ -340,10 +340,11 @@ pub fn view(app: &App) -> Node<RootMsg> {
             .sel(v.focus == Field::Env)
             .hit(3),
     );
+    let commit = neil_ui::stage::keys::commit::words();
     let send = if v.can_send {
-        "[ Open on GitHub ]  Enter here, Ctrl+Enter anywhere"
+        format!("[ Open on GitHub ]  Enter here, {commit} anywhere")
     } else {
-        "[ Open on GitHub ]  add a title and details first"
+        "[ Open on GitHub ]  add a title and details first".to_string()
     };
     lines.push(
         Ln::new(send, on(Field::Send))

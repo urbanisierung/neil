@@ -734,6 +734,12 @@ impl Program for App {
         {
             return m;
         }
+        // V3: help opened over a lanes modal (F1) has the keys until it closes.
+        if self.layers.is_empty()
+            && self.host.st.stage_vm.layer == Some(neil_ui::stage::answer::Layer::Help)
+        {
+            return views::stage::key_msg(self, k);
+        }
         // The lanes' picker is a modal: its keys come here, not through `intercept`.
         if self.layers.is_empty()
             && self.dialogs.open.is_none()
@@ -930,6 +936,10 @@ pub fn launch(
             neil_core::config_sync::worker::start(dir);
         }
         app.lu.wizard.cfg = h.cfg.clone();
+        // E1: the commit key (`keys.commit`), read once at start.
+        if let Err(e) = neil_ui::stage::keys::commit::set(&h.cfg.keys.commit) {
+            app.host.st.toast = Some(neil_ui::model::Toast::warn(e));
+        }
         app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(
             h.rt.clone(),
             waker.clone(),

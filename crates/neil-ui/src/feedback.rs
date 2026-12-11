@@ -177,6 +177,7 @@ impl FeedbackUi {
                 return FeedbackEvent::None;
             }
             "enter" if c.ctrl => return self.send(),
+            _ if crate::stage::keys::commit::is(&c.clone().normalized()) => return self.send(),
             "g" if c.ctrl => {
                 if self.busy {
                     return FeedbackEvent::None;
@@ -271,7 +272,7 @@ impl FeedbackUi {
                 },
             },
             Hint {
-                keys: "Ctrl+Enter".into(),
+                keys: crate::stage::keys::commit::words(),
                 label: "open on GitHub".into(),
             },
             Hint {

@@ -129,6 +129,23 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<RootMsg> {
 
 /// The keys of the open dialog, for the action row (one line, as that row shows keys).
 pub fn hints(app: &App) -> Option<std::borrow::Cow<'static, str>> {
+    // E1: the commit key is configurable, so these hints are built.
+    let commit = neil_ui::stage::keys::commit::words();
+    match app.dialogs.open? {
+        Kind::Feedback => {
+            return Some(
+                format!("Tab next field · Ctrl+G draft with AI · {commit} open · Esc cancel")
+                    .into(),
+            );
+        }
+        Kind::Slack => {
+            return Some(
+                format!("Tab next field · Enter/{commit} post · Alt+Enter new line · Esc cancel")
+                    .into(),
+            );
+        }
+        _ => {}
+    }
     if app.dialogs.open? == Kind::Integrations
         && let Some(h) = integrations::hints(app)
     {
@@ -140,14 +157,11 @@ pub fn hints(app: &App) -> Option<std::borrow::Cow<'static, str>> {
             Kind::CloudGuide => {
                 "j/k move · Enter act · r recheck · c copy · n new session · Esc close"
             }
-            Kind::Feedback => {
-                "Tab next field · Ctrl+G draft with AI · Ctrl+Enter open · Esc cancel"
-            }
             Kind::Integrations => "j/k move · Enter open · Tab field · Esc back",
             Kind::Memory => "j/k move · Enter view · e edit · Esc back",
             Kind::Organize => "j/k move · Enter accept · a all · d dismiss · Esc close",
-            Kind::Slack => "Tab next field · Enter post · Alt+Enter new line · Esc cancel",
             Kind::Updates => "j/k move · Enter select · o open · f filter · r read · Esc close",
+            Kind::Feedback | Kind::Slack => "",
         }
         .into(),
     )

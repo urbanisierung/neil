@@ -298,7 +298,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
         (Mode::Name { .. }, KeyCode::Backspace) => Msg::Type(None),
         (Mode::Name { .. }, KeyCode::Char(c)) => Msg::Type(Some(c)),
         (Mode::Name { .. }, _) => return None,
-        (Mode::Delete(_), KeyCode::Char('y')) => Msg::Enter,
+        (Mode::Delete(_), _) if super::confirms(k) => Msg::Enter,
         (Mode::Delete(_), _) => Msg::Back,
         (Mode::List, KeyCode::Up | KeyCode::Char('k')) => Msg::Sel(s.sel.saturating_sub(1)),
         (Mode::List, KeyCode::Down | KeyCode::Char('j')) => {
@@ -358,9 +358,10 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         Mode::Delete(n) => {
             body.push(
                 text(format!(
-                    "Delete profile {n}? Sessions started from it keep running."
+                    "Delete profile {n}? Sessions started from it keep running. {}",
+                    hints::confirm_words("deletes")
                 ))
-                .class("text-danger wrap shrink-0")
+                .class("text-warning bold wrap shrink-0")
                 .into(),
             );
             hints::DELETE

@@ -56,6 +56,15 @@ pub fn help(app: &App) -> Option<Node<RootMsg>> {
     let Some(LayerVm::Help(v)) = vm(app, px) else {
         return None;
     };
+    // V2: over the lanes the focused lane's keys come first.
+    let first = super::help::lanes_sections(app);
+    let v = if first.is_empty() {
+        v
+    } else {
+        with_ctx(&app.src, app.now_ms(), |ctx| {
+            layers::help_with(&app.host.st, ctx, px, first)
+        })
+    };
     let cw = usize::from(w.saturating_sub(1)) / 2;
     let kw = 16.min(cw / 2);
     let mut rows: Vec<Row> = vec![

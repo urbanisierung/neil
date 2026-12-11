@@ -14,6 +14,10 @@
 //! action ([`Binding::action`] is `None`): `Ctrl+Enter` outside a confirm or a field is
 //! held back and does nothing.
 //!
+//! E1 (tui8): the commit key is `Ctrl+S` ([`commit`]), first in every confirm and sending
+//! field, so every hint names it. `Ctrl+J`, `Ctrl+Enter` and `Alt+Enter` stay bound there
+//! as silent aliases. `keys.commit` moves it to another legacy-reachable chord.
+//!
 //! Not in this table yet (the phase that builds the screen adds them): dialogs (new
 //! session…, profile…), the keys of single lenses outside §12.4 (ledger period, settings
 //! discard), `,` closing the menu while its field is empty (a state of the field, not a
@@ -95,7 +99,7 @@ impl KeyClass {
             KeyClass::ShiftOutside => list("shift+", "a m r x d s l"),
             KeyClass::ShiftInside => list("shift+", "o p j k g f n"),
             KeyClass::Alt => list("alt+", "g s r o f l d v c b t x h 1 2 3 4 5 j k enter ,"),
-            KeyClass::Ctrl => list("ctrl+", "k p z t n , r o j enter"),
+            KeyClass::Ctrl => list("ctrl+", "k p z t n , r o j s enter"),
             KeyClass::CtrlShift => list("ctrl+shift+", "t space l n c v p a"),
             KeyClass::AltShift => list("alt+shift+", "t l n c v p a"),
         })
@@ -171,12 +175,110 @@ pub fn key_of(scope: Scope, action: &StageAction) -> Option<String> {
 
 /// [`key_of`] for the accept key of a confirm.
 pub fn accept_key() -> String {
-    key_of(Scope::Confirm, &act::CONFIRM_ACCEPT).unwrap_or_else(|| "Ctrl+Enter".into())
+    key_of(Scope::Confirm, &act::CONFIRM_ACCEPT).unwrap_or_else(commit::words)
 }
 
 /// [`key_of`] for the send key of a dialog's field (the reply field's scope).
 pub fn send_key() -> String {
-    key_of(Scope::Field(FieldKind::Reply), &act::FIELD_SEND).unwrap_or_else(|| "Ctrl+Enter".into())
+    key_of(Scope::Field(FieldKind::Reply), &act::FIELD_SEND).unwrap_or_else(commit::words)
+}
+
+/// E1: the commit key. It accepts a confirm and sends a field; outside those it does
+/// nothing in Neil, and in terminal focus it is the program's. The tables bind
+/// [`commit::CANON`]; a configured other chord (`keys.commit`) is read as it in a confirm
+/// or a field ([`Scope::binding`]) and is the key every hint names ([`key_words`]).
+pub mod commit {
+    use crate::keymap::KeyChord;
+    use std::sync::RwLock;
+
+    /// The chord the tables bind.
+    pub const CANON: &str = "ctrl+s";
+    static KEY: RwLock<Option<KeyChord>> = RwLock::new(None);
+
+    /// Chords a terminal without the kitty protocol sends as themselves and no field or
+    /// confirm uses otherwise: `Ctrl` with `b f l o r s`, `Alt` with a letter, or
+    /// `F2`–`F9`. Not the C0 twins of Enter, Tab and Backspace (`Ctrl+J`, `Ctrl+M`,
+    /// `Ctrl+I`, `Ctrl+H`), the line editor's chords, quit, menu, signals or EOF.
+    pub fn allowed(c: &KeyChord) -> bool {
+        let letter = c.key.len() == 1 && c.key.as_bytes()[0].is_ascii_lowercase();
+        let fkey = matches!(
+            c.key.as_str(),
+            "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f9"
+        );
+        if c.shift || c.meta {
+            return false;
+        }
+        match (c.ctrl, c.alt) {
+            (true, false) => letter && "bflors".contains(c.key.as_str()),
+            (false, true) => letter,
+            (false, false) => fkey,
+            _ => false,
+        }
+    }
+
+    /// Sets the commit key from config (`keys.commit`). An empty or unknown value, or one
+    /// [`allowed`] refuses, keeps `Ctrl+S` and says why.
+    pub fn set(text: &str) -> Result<(), String> {
+        let t = text.trim();
+        let want = if t.is_empty() { CANON } else { t };
+        let c: KeyChord = want
+            .parse()
+            .map_err(|_| format!("keys.commit: {want:?} is no chord"))?;
+        let c = c.normalized();
+        if !allowed(&c) {
+            set_chord(None);
+            return Err(format!(
+                "keys.commit: {want:?} is not sent by every terminal; Ctrl+S is used"
+            ));
+        }
+        set_chord((c != canon()).then_some(c));
+        Ok(())
+    }
+
+    fn set_chord(c: Option<KeyChord>) {
+        if let Ok(mut k) = KEY.write() {
+            *k = c;
+        }
+    }
+
+    /// The chord of [`CANON`].
+    pub fn canon() -> KeyChord {
+        CANON
+            .parse::<KeyChord>()
+            .expect("a fixed chord")
+            .normalized()
+    }
+
+    /// The commit key in use.
+    pub fn chord() -> KeyChord {
+        KEY.read()
+            .ok()
+            .and_then(|k| k.clone())
+            .unwrap_or_else(canon)
+    }
+
+    /// The configured chord when it is not [`CANON`].
+    pub fn moved() -> Option<KeyChord> {
+        KEY.read().ok().and_then(|k| k.clone())
+    }
+
+    /// The commit key as the screen writes it (`Ctrl+S`).
+    pub fn words() -> String {
+        super::key_words(&canon())
+    }
+
+    /// The chord a cap shows for `c`: the configured key for [`CANON`], else `c`.
+    pub fn shown(c: &KeyChord) -> KeyChord {
+        match moved() {
+            Some(m) if *c == canon() => m,
+            _ => c.clone(),
+        }
+    }
+
+    /// Whether a key event is the commit key in use.
+    pub fn is(c: &KeyChord) -> bool {
+        *c == chord()
+    }
 }
 
 /// The chord as the screen writes it (`Ctrl+Shift+Space`, `Alt+Enter`, `Shift+U`,
@@ -184,6 +286,20 @@ pub fn send_key() -> String {
 /// a capital where it is a word. A plain letter stays as it is typed (`y`, not `Y`: a
 /// capital reads as `Shift+Y`, 383).
 pub fn key_words(c: &KeyChord) -> String {
+    // E1: the commit chord of the tables is written as the configured key.
+    if let Some(m) = commit::moved()
+        && c.key == "s"
+        && c.ctrl
+        && !c.alt
+        && !c.shift
+        && !c.meta
+    {
+        return key_words_raw(&m);
+    }
+    key_words_raw(c)
+}
+
+fn key_words_raw(c: &KeyChord) -> String {
     let plain = !(c.ctrl || c.meta || c.shift || c.alt);
     let mods = [
         (c.ctrl, "Ctrl+"),
@@ -895,13 +1011,19 @@ pub mod lanes {
         ("key", "run directly"),
     ];
     /// The add-activity picker: the groups, inside a group, a start field.
-    pub const PICK_TOP: &[(&str, &str)] = &[("Enter/→", "open"), ("↑↓", "move"), ("Esc", "close")];
+    pub const PICK_TOP: &[(&str, &str)] = &[
+        ("Enter/→", "open"),
+        ("↑↓", "move"),
+        ("Esc", "close"),
+        ("F1", "help"),
+    ];
     pub const PICK_GROUP: &[(&str, &str)] = &[
         ("Enter", "add"),
         ("Space", "mark"),
         ("↑↓", "move"),
         ("Esc/←", "back"),
         ("type", "filter"),
+        ("F1", "help"),
     ];
     /// Inside a group whose selected session runs in the cloud.
     pub const PICK_OPEN: &[(&str, &str)] = &[("Ctrl+O", "open in browser")];
@@ -915,6 +1037,7 @@ pub mod lanes {
         ("Enter", "next"),
         ("type", "filter"),
         ("Esc", "close"),
+        ("F1", "help"),
     ];
     pub const LOCAL_CWD: &[(&str, &str)] =
         &[("↑↓", "pick"), ("Enter", "working folder"), ("Esc", "back")];
@@ -937,6 +1060,7 @@ pub mod lanes {
         ("r", "rename"),
         ("d", "delete"),
         ("Esc", "close"),
+        ("F1", "help"),
     ];
     /// Moving an activity: pick the project in Projects.
     pub const MOVE_ACT: &[(&str, &str)] = &[
@@ -973,8 +1097,9 @@ pub mod lanes {
         ("p", "pause/resume"),
         ("d", "delete"),
         ("Esc", "close"),
+        ("F1", "help"),
     ];
-    pub const SUBS_DELETE: &[(&str, &str)] = &[("y", "delete"), ("Esc", "keep")];
+    pub const SUBS_DELETE: &[(&str, &str)] = DELETE;
     pub const SUBS_REPO: &[(&str, &str)] = &[
         ("type", "filter or owner/name"),
         ("↑↓", "move"),
@@ -993,6 +1118,7 @@ pub mod lanes {
         ("←→/Space", "change"),
         ("type", "text"),
         ("Esc", "back"),
+        ("F1", "help"),
     ];
     pub const DETAILS: &[(&str, &str)] = &[
         ("Enter/i", "type"),
@@ -1011,13 +1137,27 @@ pub mod lanes {
         ("Ctrl+g g", "send Ctrl+g"),
     ];
     pub const NAME: &[(&str, &str)] = &[("Enter", "save"), ("Esc", "cancel")];
-    pub const DELETE: &[(&str, &str)] = &[("y", "delete"), ("Esc", "keep")];
-    pub const ARCHIVE: &[(&str, &str)] = &[("y", "archive"), ("Esc", "keep")];
+    /// V4: a lanes confirm. `y` or the commit key answers; any other key cancels.
+    pub const DELETE: &[(&str, &str)] = &[("y", "delete"), ("other key", "cancel")];
+    pub const ARCHIVE: &[(&str, &str)] = &[("y", "archive"), ("other key", "cancel")];
+
+    /// V4: the end of a lanes confirm's question: "y deletes, any other key cancels".
+    pub fn confirm_words(verb: &str) -> String {
+        format!("y {verb}, any other key cancels")
+    }
     pub const MOVE: &[(&str, &str)] = &[
         ("j/k", "pick parent"),
         ("Enter", "move under it"),
         ("t", "top level"),
         ("Esc", "cancel"),
+    ];
+    /// V8: the Esc rule, one sentence in short pieces for a help column.
+    pub const ESC_RULE: &[(&str, &str)] = &[
+        ("Esc", "clears typed text,"),
+        ("", "else closes the"),
+        ("", "innermost thing,"),
+        ("", "else a lane left;"),
+        ("", "it never quits"),
     ];
     pub const ALWAYS: &[(&str, &str)] = &[
         ("Ctrl+K", "menu"),
@@ -1371,10 +1511,11 @@ const VISIT: &[Row] = &[
     b("esc", &VISIT_BACK),
 ];
 
-/// E4: `Ctrl+J` accepts in a legacy terminal (it cannot tell `Ctrl+Enter` from `Enter`;
+/// E1: `Ctrl+S` ([`commit`]) accepts and is the key the hints name. E4: `Ctrl+J` accepts in a legacy terminal (it cannot tell `Ctrl+Enter` from `Enter`;
 /// `Ctrl+J` is the LF byte every terminal sends). Like `Ctrl+Enter` it is bound nowhere
 /// else, so no habitual key accepts a confirm.
 const CONFIRM: &[Row] = &[
+    b("ctrl+s", &CONFIRM_ACCEPT),
     b("ctrl+j", &CONFIRM_ACCEPT),
     b("ctrl+enter", &CONFIRM_ACCEPT),
 ];
@@ -1470,8 +1611,10 @@ const LENS_SESSIONS_ROWS: &[Row] = &[
 /// §12.5, every field: `Ctrl+Z` is the field's own undo.
 const FIELD_COMMON: &[Row] = &[b("ctrl+z", &FIELD_UNDO)];
 
-/// E4: `Alt+Enter` sends in every terminal; `Ctrl+Enter` with the kitty protocol.
+/// E1: `Ctrl+S` sends and is the key the hints name; `Alt+Enter` (every terminal) and
+/// `Ctrl+Enter` (kitty) stay as aliases.
 const FIELD_REPLY: &[Row] = &[
+    b("ctrl+s", &FIELD_SEND),
     b("enter", &FIELD_NEWLINE),
     b("alt+enter", &FIELD_SEND),
     b("ctrl+enter", &FIELD_SEND),
@@ -1949,6 +2092,15 @@ impl Scope {
 
     /// The binding of the chord in this scope, if the scope reserves it.
     pub fn binding(self, c: &KeyChord) -> Option<&'static Binding> {
+        // E1: a configured commit key is the canonical one in a confirm and a field.
+        let canon;
+        let c = match commit::moved() {
+            Some(m) if *c == m && (self.is_confirm() || self.is_field()) => {
+                canon = commit::canon();
+                &canon
+            }
+            _ => c,
+        };
         self.bindings().iter().find(|b| b.chord == *c)
     }
 

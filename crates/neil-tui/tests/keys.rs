@@ -132,3 +132,24 @@ fn every_stage_action_has_a_legacy_chord_in_each_scope() {
         bad.join("\n")
     );
 }
+
+/// E1 (tui8): the commit key `Ctrl+S` reaches every confirm and every sending field as
+/// itself in a legacy terminal (no kitty protocol), and is no key of terminal focus.
+#[test]
+fn ctrl_s_commits_in_a_legacy_terminal() {
+    use neil_ui::stage::keys::{FieldKind, Scope, act};
+    let c: KeyChord = "ctrl+s".parse().unwrap();
+    for (s, a) in [
+        (Scope::Confirm, &act::CONFIRM_ACCEPT),
+        (Scope::Field(FieldKind::Reply), &act::FIELD_SEND),
+    ] {
+        let ev = deliver(&c, Proto::Legacy).expect("a legacy terminal sends Ctrl+S");
+        assert!(
+            matches!(chord_on(&ev, &s, Platform::Linux), ChordOutcome::Chord(got) if got == c),
+            "{}",
+            s.name()
+        );
+        assert_eq!(s.resolve(&c), Some(a), "{}", s.name());
+    }
+    assert!(!Scope::Terminal.reserves(&c));
+}

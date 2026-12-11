@@ -1,0 +1,75 @@
+# 80x24
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
+ n new project · a add activity · . actions     Ctrl+K menu · ? help · Tab lane
+ ┏Help━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+ ┃ How do I…  [Keys]  What can I do                                           ┃
+ ┃──────────────────────────────────────────────────────────────────────────  ┃
+ ┃PROJECTS LANE                        LANES (continued)                      ┃
+ ┃  n               new project          ?               help                 ┃
+ ┃  a               add activity         Tab             lane                 ┃
+ ┃  .               actions              Ctrl+Q          quit                 ┃
+ ┃  N               sub-project          F1              help in dialogs      ┃
+ ┃  r               rename               Esc             clears typed text,   ┃
+ ┃  x               archive                              else closes the      ┃
+ ┃  m               move                                 innermost thing,     ┃
+ ┃  d               delete                               else a lane left;    ┃
+ ┃  L               new local session                    it never quits       ┃
+ ┃  Q               quick session      HERE                                   ┃
+ ┃  S               subscriptions        ,               menu                 ┃
+ ┃  h/l             fold                 Ctrl+,          settings             ┃
+ ┃LANES                                  Shift+Tab       previous pane        ┃
+ ┃  Ctrl+K          menu                 Down            next                 ┃
+ ┃page 1/3  PgDn PgUp next / previous page · Tab next tab · , menu · Esc cl…  ┃
+ ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+
+
+-- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
+gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.
+.hgggggggggggfhhhhhhfgggggggggggggggf.........................................h.
+.hdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..h.
+.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..h.
+.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.
+................................................................................
+................................................................................
+-- bg
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+................................................................................
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+................................................................................
+................................................................................

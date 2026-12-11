@@ -473,7 +473,8 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
         KeyCode::Char(' ') => Some(w(Msg::Mark)),
         KeyCode::Enter => Some(w(Msg::Enter)),
         KeyCode::Right | KeyCode::Char('l') => Some(w(Msg::Drill)),
-        KeyCode::Esc | KeyCode::Char('q') => Some(w(Msg::Back)),
+        // V8: `q` is never "back".
+        KeyCode::Esc => Some(w(Msg::Back)),
         _ => None,
     }
 }

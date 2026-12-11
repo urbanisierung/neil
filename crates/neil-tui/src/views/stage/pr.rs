@@ -1,7 +1,7 @@
 //! Pull-request pane (3.2). Painting only: every word, count and page is
 //! `neil_ui::stage::pr_pane::PrPaneVm` (and the pane's head, confirm and action row,
 //! `stage::pane::PaneVm`). The confirm bar is pinned to the bottom with the head commit it
-//! is bound to; its `Ctrl+Enter` is the reducer's (`Ctrl+J` without the kitty protocol).
+//! is bound to; its commit key (`Ctrl+S`, E1) is the reducer's.
 //! A local confirm bar is drawn here until `views/layers/confirm.rs` (S1) exists.
 
 use crate::ui::{Node, RenderCx, Role, Widget, col, text};
@@ -301,7 +301,10 @@ pub fn view(app: &App) -> Option<Node<RootMsg>> {
         let pin = pinned(app).unwrap_or_default();
         kids.push(line(format!(" {c}"), "truncate"));
         kids.push(line(
-            format!(" {pin} · Ctrl+Enter confirms (Ctrl+J without kitty) · any other key cancels"),
+            format!(
+                " {pin} · {} confirms · any other key cancels",
+                neil_ui::stage::keys::accept_key()
+            ),
             "truncate text-warning",
         ));
     } else if let Some(t) = &app.host.st.toast {

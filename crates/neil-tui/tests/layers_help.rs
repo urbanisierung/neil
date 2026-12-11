@@ -148,3 +148,74 @@ fn snapshots() {
     t.press("f1");
     t.snapshot("layers", "help_do_120x40");
 }
+
+/// A shell with the lanes as the screen (no store: the lanes' keys do not need one).
+fn lanes_shell(cols: u16, rows: u16) -> TestLoop<App> {
+    let mut app = App::with_fleet(Fleet::demo(1));
+    app.lanes.on = true;
+    TestLoop::new(app, cols, rows)
+}
+
+/// V2 (tui8): `?` over the lanes lists the focused lane's keys first, from the same
+/// `keys::lanes` tables the footer reads, then the lanes' global keys and the Esc rule.
+#[test]
+fn help_in_each_lane_lists_that_lanes_keys() {
+    use neil_tui::views::lanes::{Lane, Msg as LM};
+    use neil_ui::stage::keys::lanes as k;
+    for (lane, title, table) in [
+        (Lane::Projects, "PROJECTS LANE", k::PROJECTS),
+        (Lane::Activities, "ACTIVITIES LANE", k::ACTIVITIES),
+        (Lane::Details, "DETAILS LANE", k::DETAILS),
+    ] {
+        let mut t = lanes_shell(200, 60);
+        t.msg(neil_tui::Msg::Lanes(LM::Focus(lane)));
+        t.press("?");
+        assert_eq!(layer(&t), Some(L::Help), "{title}");
+        let s = t.render();
+        assert!(s.contains(title), "{title}:\n{s}");
+        for (key, label) in table {
+            let label: String = label.chars().take(14).collect();
+            assert!(s.contains(&label), "{title}: {key} {label}\n{s}");
+        }
+        // The other lanes' titles are not on it.
+        for other in ["PROJECTS LANE", "ACTIVITIES LANE", "DETAILS LANE"] {
+            assert!(other == title || !s.contains(other), "{title}: {other}");
+        }
+        assert!(
+            s.contains("LANES") && s.contains("clears typed text,"),
+            "{s}"
+        );
+        assert!(s.contains("it never quits"), "V8: the Esc rule\n{s}");
+        t.press("esc");
+        assert_eq!(layer(&t), None);
+    }
+}
+
+/// V3 (tui8): `F1` in a modal of the lanes opens help on its keys; `Esc` closes help and
+/// the modal stays.
+#[test]
+fn f1_in_a_lanes_modal_opens_help_on_its_keys() {
+    use neil_tui::views::lanes::Msg as LM;
+    let mut t = lanes_shell(200, 60);
+    t.msg(neil_tui::Msg::Lanes(LM::Profiles(
+        neil_tui::views::lanes::profiles::Msg::Open,
+    )));
+    assert!(t.core.app.lanes.profiles.is_some());
+    t.press("f1");
+    assert_eq!(layer(&t), Some(L::Help));
+    let s = t.render();
+    assert!(s.contains("SESSION PROFILES"), "{s}");
+    assert!(s.contains("start quick session"), "{s}");
+    t.press("esc");
+    assert_eq!(layer(&t), None);
+    assert!(t.core.app.lanes.profiles.is_some(), "the modal stays");
+}
+
+#[test]
+fn lanes_help_snapshots() {
+    for (c, r) in [(80, 24), (120, 40), (200, 60)] {
+        let mut t = lanes_shell(c, r);
+        t.press("?");
+        t.snapshot("layers", &format!("help_lanes_{c}x{r}"));
+    }
+}

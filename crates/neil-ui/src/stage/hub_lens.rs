@@ -14,7 +14,7 @@
 //!   classic keys of the view (`views::prs`: `approve_one`, `auto_merge`, `approve_all`,
 //!   with their gate: not mine, policy, ready, head known). The classic confirm they open
 //!   is taken over by the stage confirm of the pane ([`Confirm::ApprovePrs`]): the same
-//!   targets, each pinned to the head shown then. It leaves on `Ctrl+Enter` only, never
+//!   targets, each pinned to the head shown then. It leaves on `Ctrl+S` only, never
 //!   on a repeat event, and every other key closes it (T2). At the commit each target is
 //!   checked again against the gate ([`accept`]).
 //! - **Start of the selection (§9.1, S4).** The PR lens lists what is ready to approve
@@ -22,7 +22,7 @@
 //!   approve all, else the first row that is no group head.
 //! - **Settings.** The draft is the view's (`hub.settings.edits`): it stays when the lens
 //!   is left, and the Line shows `settings: unsaved` (`line.rs`). `Shift+X` asks to
-//!   discard it ([`Confirm::DiscardSettings`]); `Ctrl+Enter` does. Saving is not a key
+//!   discard it ([`Confirm::DiscardSettings`]); `Ctrl+S` does. Saving is not a key
 //!   of the lens (it is `Ctrl+S` in the Settings view of the classic layout).
 //! - **Text fields (B53).** An act of the view that opens a field of its own text (a value,
 //!   an id or a name of the Settings form; a topic, a learning or a note of the Diary; a
@@ -236,7 +236,7 @@ fn start_on_selected(st: &mut UiState, ctx: &ReduceCtx) {
 /// ([`run_by_name`]), with the view's own gate. An act that needs a field of its own (a
 /// topic, a learning, a note, a value or an id of the Settings form) opens the text field
 /// over the stage (B53, [`super::text_field`]). An act that writes the config file (save,
-/// undo the last save) only opens its confirm ([`Confirm::WriteSettings`]); `Ctrl+Enter`
+/// undo the last save) only opens its confirm ([`Confirm::WriteSettings`]); `Ctrl+S`
 /// writes. Not here, on purpose: what starts a run (`diary.summarise`) and what needs a
 /// dialog Stage does not have. The act that approves goes through the stage confirm
 /// ([`settle`]). The second word is the label in the menu when the registry's does not name
@@ -423,7 +423,7 @@ fn settle(st: &mut UiState, v: ViewId, before: &Mode) {
     }
 }
 
-/// `Ctrl+Enter` in the confirm of a hub lens: the command the classic confirm gives for
+/// `Ctrl+S` in the confirm of a hub lens: the command the classic confirm gives for
 /// the same act. Each pull request is checked against the gate again (it may have changed
 /// while the confirm was open) and goes at the head shown when the key was pressed; the
 /// app writes only if that is still the head (`PrWrite`).

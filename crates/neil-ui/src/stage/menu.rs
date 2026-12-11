@@ -18,7 +18,7 @@
 //!   goes onto the stage; a command does what its chord does with the panel closed; a key
 //!   of the object in focus is pressed. An act with an outside effect or a destroy only
 //!   opens its dialog, its confirm or its field ([`run`], [`press`]); `Enter` here never
-//!   runs one (I7). The commit is `Ctrl+Enter` there (T1).
+//!   runs one (I7). The commit is `Ctrl+S` there (T1).
 //! - **The closers**: `Esc`, `Ctrl+P`, `Ctrl+Shift+Space`, and `,` in an empty field.
 //!
 //! Readings (the choice that keeps the invariants):

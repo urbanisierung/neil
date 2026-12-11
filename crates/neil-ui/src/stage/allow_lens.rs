@@ -11,7 +11,7 @@
 //!   `Orchestrator::allow_suggestions` on its runtime. Nothing is read per frame or per key.
 //! - **Writes** (§10, the first way): `Shift+A` on a suggestion and `Shift+X` on a rule
 //!   only open a confirm that names the rule and says that it applies to sessions started
-//!   afterwards ([`Confirm::AllowRule`]). `Ctrl+Enter` there is the one key that emits
+//!   afterwards ([`Confirm::AllowRule`]). `Ctrl+S` there is the one key that emits
 //!   `Cmd::Allow(AllowCmd::Set)`; every other key closes it (T2). One write at a time.
 //! - **Results** come back as [`Input::Allow`](super::Input::Allow): the notice says what
 //!   changed, or why nothing did (§17 row 35).
@@ -44,7 +44,7 @@ pub enum AllowCmd {
     /// Read the suggestions (`Orchestrator::allow_suggestions`): on open and on `r` only.
     Fetch,
     /// Put the rule into the user config (`accept`) or take it out
-    /// (`Orchestrator::set_allow_rule`). Only from the confirm, by `Ctrl+Enter`.
+    /// (`Orchestrator::set_allow_rule`). Only from the confirm, by `Ctrl+S`.
     Set { rule: AllowRule, accept: bool },
 }
 
@@ -255,7 +255,7 @@ fn ask(st: &mut UiState, accept: bool) {
     }
 }
 
-/// `Ctrl+Enter` in the confirm (T1): the write, when the row is still there and no other
+/// `Ctrl+S` in the confirm (T1): the write, when the row is still there and no other
 /// write is in flight.
 pub(super) fn accept(st: &mut UiState, c: Confirm) -> Vec<Cmd> {
     let Confirm::AllowRule { rule, accept } = c else {

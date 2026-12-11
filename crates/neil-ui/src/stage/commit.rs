@@ -2,20 +2,20 @@
 //! confirms, the fields whose content leaves Neil, and the four dialogs.
 //!
 //! An act with an outside effect that is no answer leaves here, and only on a new
-//! key-down of `Ctrl+Enter` (T1): in an open confirm ([`accept`]), in an open field
+//! key-down of `Ctrl+S` (T1): in an open confirm ([`accept`]), in an open field
 //! ([`field_key`]) or in an open dialog ([`dialog_key`]). The key that opens a confirm or
 //! a field only asks ([`ask`], [`open_field`]). Every command is the one the classic
 //! layout emits for the same act (`actions.rs`, `view.rs::reduce_local`); no act has a
 //! backend path of its own.
 //!
-//! - **Confirm** (T2): the registry binds `Ctrl+Enter` and nothing else in
+//! - **Confirm** (T2): the registry binds `Ctrl+S` and nothing else in
 //!   `Scope::Confirm`, so every other key is a stray key that closes it
 //!   ([`super::answer::stray`]). A repeat event is no key-down: it neither accepts nor
 //!   closes. What a confirm may do is checked when it opens and again at the commit
 //!   ([`offered`]): the object can change while the confirm is open.
 //! - **Field** (§12.5): text and `Enter` (a new line) edit the draft; `Esc` closes the
 //!   field and keeps the draft in the pane (`PaneInput::drafts`) until the pane shows
-//!   another object; `Ctrl+Enter` sends the draft and closes the field. A commit that
+//!   another object; `Ctrl+S` sends the draft and closes the field. A commit that
 //!   sent nothing (an empty draft, no guard at the press) leaves the field as it is.
 //! - **Dialog** (§9.7): a [`Layer`], so nothing under it answers. Its draft is kept in
 //!   `StageVm::drafts` when it closes.
@@ -41,13 +41,13 @@
 //!   cloud session.
 //! - **Follow up… on a hosted session** (task 6.7) is text into the session: it leaves by
 //!   the guarded send route of the reply (`Cmd::SendLine`, the guard issued at the
-//!   `Ctrl+Enter` press), and like a reply it turns the answer keys of a pending question
+//!   `Ctrl+S` press), and like a reply it turns the answer keys of a pending question
 //!   off. Classic has no one-field follow-up for a session that runs (its "follow-up"
 //!   opens the new-session wizard for a session that ended); the registry gives `f` here
 //!   a send route (`needs: send`), so it is no new session. With no guard nothing leaves.
 //! - **Start a session on it…** (`f` on a pull request, a run, a failed watched session
 //!   with a pull request; §7.5: "a new session, not a send route") has one field: the
-//!   task. `Ctrl+Enter` emits classic's `Cmd::Spawn`, in the shape the spawn wizard gives
+//!   task. `Ctrl+S` emits classic's `Cmd::Spawn`, in the shape the spawn wizard gives
 //!   it: the repository of the object, accepted only when the spawn wizard lists it
 //!   (`next_steps::prefilled_wizard`); for a session the place and the login it ran with
 //!   (as classic's follow-up); every other choice is left to the spawn path's own
@@ -62,7 +62,7 @@
 //! - **A confirm holds no command text** (I10 keeps it off every surface but the card):
 //!   the `Shift+S` confirm says what will happen, the card shows the command.
 //! - **Dialogs**: phase 6 has one draft per dialog and no fields yet (the menu, task 9.2,
-//!   opens three of them). `Ctrl+Enter` commits what the draft names: run workflow… a
+//!   opens three of them). `Ctrl+S` commits what the draft names: run workflow… a
 //!   workflow by its name, resume session… a resumable session by its title or id; edit
 //!   config with Claude… starts the configure session (classic's command carries no
 //!   text). New session… has the fields of the classic form in its one draft
@@ -112,7 +112,7 @@ pub(super) fn confirm_of(a: &StageAction) -> Option<Confirm> {
 }
 
 /// Whether the act of `c` can be done on session `id` now. Read when the key asks and
-/// again at `Ctrl+Enter`; what cannot be read is not offered.
+/// again at `Ctrl+S`; what cannot be read is not offered.
 /// - Archive: the session is not archived yet.
 /// - Terminate: Neil's process for it has not ended, and this window can stop it (as
 ///   `Action::Terminate`).
@@ -321,7 +321,7 @@ fn alongside_why(v: &neil_board::SessionView) -> Option<Blocker> {
     }
 }
 
-/// `Ctrl+Enter` in an open confirm (T1): the confirm closes and its act is done, when it
+/// `Ctrl+S` in an open confirm (T1): the confirm closes and its act is done, when it
 /// is still [`offered`].
 pub(super) fn accept(st: &mut UiState, ctx: &ReduceCtx) -> Vec<Cmd> {
     let Some(p) = st.stage_vm.pane_mut() else {
@@ -608,7 +608,7 @@ fn shell_with_command(st: &mut UiState, id: &SessionId, ctx: &ReduceCtx) -> Vec<
 }
 
 /// The words of the confirm in the pane in focus (§9.7): what will happen and to which
-/// object, by its name. The key caps (`Ctrl+Enter`, `Esc`) are chips, not words. `None`
+/// object, by its name. The key caps (`Ctrl+S`, `Esc`) are chips, not words. `None`
 /// with no confirm open.
 ///
 /// On a watched session no confirm says "live", "tail" or "terminal" (I19), and the
@@ -850,7 +850,7 @@ pub(super) fn open_start(st: &mut UiState, ctx: &ReduceCtx) {
     }
 }
 
-/// `Ctrl+Enter` in the start a session on it… field (T1): classic's new-session command
+/// `Ctrl+S` in the start a session on it… field (T1): classic's new-session command
 /// with the draft as the task. The line the field opened with is no task alone.
 fn start_session(st: &mut UiState, o: &ObjectRef, text: &str, ctx: &ReduceCtx) -> Vec<Cmd> {
     let Some(t) = start_on(st, o, ctx) else {
@@ -960,7 +960,7 @@ pub(super) fn field_key(
         edit(&mut f.buf, k);
         return Some(vec![]);
     };
-    // F5: a held `Ctrl+Enter` or `Esc` is no new key-down.
+    // F5: a held `Ctrl+S` or `Esc` is no new key-down.
     if k.repeat && !action.repeats() {
         return Some(vec![]);
     }
@@ -996,7 +996,7 @@ pub(super) fn field_key(
     Some(out)
 }
 
-/// `Ctrl+Enter` in a field (T1): what leaves is the draft, as typed. Empty: nothing left
+/// `Ctrl+S` in a field (T1): what leaves is the draft, as typed. Empty: nothing left
 /// and the field stays open with its draft.
 fn send(
     st: &mut UiState,
@@ -1094,7 +1094,7 @@ pub struct NewSession {
     pub task: String,
 }
 
-/// `Ctrl+Enter` in new session… (T1): classic's `Cmd::Spawn`, in the shape the spawn
+/// `Ctrl+S` in new session… (T1): classic's `Cmd::Spawn`, in the shape the spawn
 /// wizard gives it when it is done, under the active login.
 fn new_session(st: &mut UiState, text: &str, ctx: &ReduceCtx) -> Vec<Cmd> {
     let Some(f) = new_session_fields(text, ctx) else {
@@ -1115,7 +1115,7 @@ fn new_session(st: &mut UiState, text: &str, ctx: &ReduceCtx) -> Vec<Cmd> {
 /// three that are found by name. Returns whether it opened. While it is open,
 /// `StageVm::layer` is `Layer::Dialog`: text and plain `Enter` stay in the dialog (`Enter`
 /// is the next field, or a new line), `Esc` closes it and keeps the draft, and only
-/// `Ctrl+Enter` starts, resumes, runs or sends (T1; [`dialog_key`]).
+/// `Ctrl+S` starts, resumes, runs or sends (T1; [`dialog_key`]).
 ///
 /// A dialog takes the keyboard from a terminal too: what is typed into it must not reach
 /// a shell.
@@ -1167,7 +1167,7 @@ pub(super) fn dialog_key(
     Some(out)
 }
 
-/// `Ctrl+Enter` in a dialog (T1): the classic command of the act, when the draft names
+/// `Ctrl+S` in a dialog (T1): the classic command of the act, when the draft names
 /// what to act on (module doc, "Dialogs"). Nothing named: nothing starts and the dialog
 /// stays open.
 fn start(st: &mut UiState, d: Dialog, text: &str, ctx: &ReduceCtx) -> Vec<Cmd> {

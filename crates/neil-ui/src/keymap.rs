@@ -712,7 +712,7 @@ pub enum Action {
     WizardDescend,
     /// Alt+P in the new-session form: run as the next profile (not bindable).
     WizardProfile,
-    /// Ctrl+Enter in the new-session form: take the default of every field still open and
+    /// The commit key (Ctrl+S) in the new-session form: take the default of every field still open and
     /// start (not bindable).
     WizardStart,
     /// Move the selection by this many rows (fleet "more" markers; not bindable).

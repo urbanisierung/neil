@@ -612,22 +612,20 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut crate::rt::Fx) {
 
 pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     let s = app.lanes.subs.as_ref()?;
+    // V4: `y` or the commit key answers the confirm; any other key cancels it.
+    if s.confirm.is_some() {
+        return Some(wrap(Msg::Confirm(super::confirms(k))));
+    }
     if k.modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
     {
         return None;
     }
-    if s.confirm.is_some() {
-        return Some(wrap(match k.code {
-            KeyCode::Char('y') | KeyCode::Enter => Msg::Confirm(true),
-            _ => Msg::Confirm(false),
-        }));
-    }
     let m = match &s.form {
         None => {
             let len = s.list_len();
             match k.code {
-                KeyCode::Esc | KeyCode::Char('q') => Msg::Back,
+                KeyCode::Esc => Msg::Back,
                 KeyCode::Enter | KeyCode::Char('e') => Msg::Enter,
                 KeyCode::Char('n') => Msg::New,
                 KeyCode::Char('p') => Msg::Pause,
@@ -784,9 +782,14 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                 }
             }
             if s.confirm.is_some() {
-                body.push(line(
-                    "Delete this subscription? Its activities stay.".into(),
-                ));
+                body.push(
+                    text(format!(
+                        "Delete this subscription? Its activities stay. {}",
+                        hints::confirm_words("deletes")
+                    ))
+                    .class("text-warning bold wrap shrink-0")
+                    .into(),
+                );
             }
             let keys = if s.confirm.is_some() {
                 hints::SUBS_DELETE

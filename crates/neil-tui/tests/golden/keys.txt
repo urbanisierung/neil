@@ -71,7 +71,7 @@ ctrl+shift+h => OpenCapabilities | legacy: UNREACHABLE (arrives as Ctrl+H) | kit
 shift+d => CloudAttach | legacy: ok | kitty: ok
 shift+r => LocalRun | legacy: ok | kitty: ok
 shift+x => LocalSkip | legacy: ok | kitty: ok
-ctrl+enter => LocalResult | legacy: UNREACHABLE (arrives as Enter) | kitty: ok
+alt+u => LocalResult | legacy: ok | kitty: ok
 ctrl+n => GroupNew | legacy: ok | kitty: ok
 shift+g => GroupMoveTo | legacy: ok | kitty: ok
 f2 => GroupRename | legacy: ok | kitty: ok
@@ -137,4 +137,4 @@ c => Settings(AskClaude) | legacy: ok | kitty: ok
 ctrl+e => Settings(OpenFile) | legacy: ok | kitty: ok
 m => Settings(Pause) | legacy: ok | kitty: ok
 t => Settings(Test) | legacy: ok | kitty: ok
--- 139 chords; unreachable: legacy 16, kitty 0
+-- 139 chords; unreachable: legacy 15, kitty 0

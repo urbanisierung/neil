@@ -8,7 +8,7 @@ sends nothing itself and uses no token: it opens a **prefilled new-issue page** 
 
 - **In the app:** palette (`:`) → **Send feedback to Neil…** (also listed in Help).
   Pick the kind, type a title and details, and look at the preview on the right. It shows
-  exactly what the issue will contain. `Ctrl+Enter` opens GitHub. `Tab` moves between fields;
+  exactly what the issue will contain. `Ctrl+S` opens GitHub. `Tab` moves between fields;
   `Esc` cancels.
 - **On the command line:** `neil feedback [bug|feature|idea]`. It asks for a title and
   details (or takes `--title`, `--text`, or a piped file: first line is the title).
@@ -26,7 +26,7 @@ again. A draft counts as one run against the shared daily limit
 template from your own words instead, and says so. Nothing is sent until you open the issue.
 
 
-When you press `Ctrl+Enter`, Neil opens the prefilled issue page and says so. You still press Submit on GitHub.
+When you press `Ctrl+S`, Neil opens the prefilled issue page and says so. You still press Submit on GitHub.
 
 
 ### Agents can leave a draft
@@ -42,7 +42,7 @@ What happened and what would help." | neil feedback draft --kind bug --text -
 directly); `--agent NAME` labels it. Neil scrubs and size-caps the text (3000 characters),
 stores at most **5 drafts per day**, and puts a row "Feedback draft from NAME" in the
 needs-me queue. You open it, edit it (or press `Ctrl+D` to discard it), and open the
-prefilled issue with `Ctrl+Enter`. The command never opens a browser and never submits. The
+prefilled issue with `Ctrl+S`. The command never opens a browser and never submits. The
 text is data: Neil never gives it to a model or runs anything from it.
 
 Paste this into your `CLAUDE.md` so agents know the command:

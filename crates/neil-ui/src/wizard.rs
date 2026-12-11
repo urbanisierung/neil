@@ -894,7 +894,10 @@ pub fn form_view(st: &crate::model::UiState, cfg: &Config) -> Option<FormView> {
             "Enter".into(),
             if last { "start".into() } else { "next".into() },
         ),
-        ("Ctrl+Enter".into(), "start with defaults".into()),
+        (
+            crate::stage::keys::commit::words(),
+            "start with defaults".into(),
+        ),
     ];
     if multiline {
         hints.push(("Shift+Enter".into(), "new line".into()));

@@ -10,6 +10,7 @@ use crate::views::dialogs::capabilities::CapState;
 use crate::{App, Msg as RootMsg};
 use neil_ui::capabilities::CapEvent;
 use neil_ui::help::{HelpTab, TabView, stage_tabs};
+use neil_ui::view::{HelpSection, Hint};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::Rect;
@@ -60,6 +61,68 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             super::update(app, LayerMsg::Chords(vec!["f1"]), fx);
         }
     }
+}
+
+/// V2, V3, V8: the keys of what has the keyboard in the lanes (a lane, or a modal over
+/// them), then the lanes' global keys and the Esc rule. Empty when the lanes are not the
+/// screen. Read from the `keys::lanes` tables, as the footers are.
+pub fn lanes_sections(app: &App) -> Vec<HelpSection> {
+    use crate::views::lanes::{self, Lane};
+    use neil_ui::stage::keys::lanes as k;
+    if !lanes::on(app) {
+        return vec![];
+    }
+    let l = &app.lanes;
+    let (title, tables): (&str, Vec<&[(&str, &str)]>) = if app.term.focus.is_some() {
+        ("TERMINAL", vec![k::TERMINAL])
+    } else if l.local.is_some() {
+        let t: Vec<&[(&str, &str)]> = vec![
+            k::LOCAL_REPOS,
+            k::LOCAL_CWD,
+            k::LOCAL_MODEL,
+            k::LOCAL_PROMPT_SAVED,
+        ];
+        ("NEW LOCAL SESSION", t)
+    } else if l.subs.is_some() {
+        ("SUBSCRIPTIONS", vec![k::SUBS_LIST, k::SUBS_FORM])
+    } else if l.profiles.is_some() {
+        ("SESSION PROFILES", vec![k::PROFILES])
+    } else if l.picker.is_some() {
+        (
+            "ADD ACTIVITY",
+            vec![k::PICK_TOP, k::PICK_GROUP, k::PICK_INPUT],
+        )
+    } else if l.menu.is_some() {
+        ("ACTIONS MENU", vec![k::MENU])
+    } else {
+        match l.focus {
+            Lane::Projects => ("PROJECTS LANE", vec![k::PROJECTS]),
+            Lane::Activities => ("ACTIVITIES LANE", vec![k::ACTIVITIES]),
+            Lane::Details => ("DETAILS LANE", vec![k::DETAILS]),
+        }
+    };
+    let hints = |tables: &[&[(&str, &str)]]| {
+        let mut out: Vec<Hint> = vec![];
+        for (keys, label) in tables.iter().flat_map(|t| t.iter()) {
+            if !out.iter().any(|h| h.keys == *keys && h.label == *label) {
+                out.push(Hint {
+                    keys: (*keys).into(),
+                    label: (*label).into(),
+                });
+            }
+        }
+        out
+    };
+    vec![
+        HelpSection {
+            title: title.into(),
+            hints: hints(&tables),
+        },
+        HelpSection {
+            title: "LANES".into(),
+            hints: hints(&[k::ALWAYS, &[("F1", "help in dialogs")], k::ESC_RULE]),
+        },
+    ]
 }
 
 fn plain(k: &KeyEvent) -> bool {

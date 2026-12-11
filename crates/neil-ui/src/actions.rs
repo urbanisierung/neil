@@ -228,7 +228,7 @@ pub enum Cmd {
     Config(crate::stage::other_pane::ConfigEdit),
     /// The Allow rules lens (improve 12.4): read the suggestions, or write a rule into the
     /// user config / take it out. The shell runs it on its runtime and answers with
-    /// `stage::Input::Allow`. A write only comes from the confirm, by `Ctrl+Enter`.
+    /// `stage::Input::Allow`. A write only comes from the confirm, by `Ctrl+S`.
     Allow(crate::stage::allow_lens::AllowCmd),
     /// Safe mode: apply this fix after the confirm. The shell reads the file, calls
     /// `QuickFix::render`, writes with `write::write` (backup, atomic) and reloads.
@@ -1836,7 +1836,7 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             st.choice = 0;
             toast(st, &format!("Runs as {}", next.label))
         }
-        // Ctrl+Enter: every field still open takes its default (the highlighted choice);
+        // The commit key (Ctrl+S): every field still open takes its default (the highlighted choice);
         // the first that needs typing stops it and says so.
         Action::WizardStart => {
             let mut cmds = vec![];

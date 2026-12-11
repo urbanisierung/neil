@@ -216,8 +216,10 @@ pub fn edit_key(st: &mut UiState, c: &KeyChord, typed: Option<&str>) -> EditResu
     if search && c.ctrl && !c.alt && matches!(c.key.as_str(), "g" | "y") {
         return EditResult::Pass;
     }
-    // Ctrl+Enter starts the wizard, Alt+P switches profile: the form's own chords.
-    if wizard && c.ctrl && !c.alt && c.key == "enter" {
+    // The commit key (E1; `Ctrl+Enter` an alias) starts the wizard, Alt+P switches
+    // profile: the form's own chords.
+    let commit = crate::stage::keys::commit::is(&c.clone().normalized());
+    if wizard && (commit || (c.ctrl && !c.alt && c.key == "enter")) {
         return EditResult::Do(Action::WizardStart);
     }
     // Behind the help overlay only text keys are the search's; the rest is its own.

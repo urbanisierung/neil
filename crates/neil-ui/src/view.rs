@@ -2335,7 +2335,7 @@ pub fn local_card(st: &UiState, v: &SessionView, km: &Keymap) -> Option<LocalCar
             ),
             choice(
                 Action::LocalResult,
-                key(&Action::LocalResult, "Ctrl+Enter"),
+                key(&Action::LocalResult, "Alt+U"),
                 "use its output as the result",
                 true,
             ),

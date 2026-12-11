@@ -415,7 +415,10 @@ fn cap_of(chords: &[KeyChord]) -> String {
     if row {
         format!("{}–{}", first.label(), last.key)
     } else {
-        let v: Vec<String> = chords.iter().map(KeyChord::label).collect();
+        // E1: the commit chord shows as the configured key.
+        let v: Vec<String> = (chords.iter())
+            .map(|c| super::keys::commit::shown(c).label())
+            .collect();
         v.join(" ")
     }
 }
@@ -539,7 +542,7 @@ fn acts_now(
         .then_some(false)
 }
 
-/// B12: the way out of a confirm, named beside `accept`. The confirm binds `Ctrl+Enter`
+/// B12: the way out of a confirm, named beside `accept`. The confirm binds `Ctrl+S`
 /// only; `Esc`, like every other key, closes it and is used up (I8, T2). A click on the
 /// chip sends `Esc`, which does the same.
 fn cancel_chip() -> Chip {
@@ -610,7 +613,7 @@ const HUB_LENS_ACTS: [&StageAction; 12] = [
 ];
 
 /// The key row of the hub lens in focus (B33, B37): its keys from the registry, then `,`;
-/// over a confirm or a lock the row of the pane (`Ctrl+Enter` `Esc`, the three caps).
+/// over a confirm or a lock the row of the pane (`Ctrl+S` `Esc`, the three caps).
 /// Empty with no pane.
 pub fn hub_lens_row(st: &UiState, ctx: &ReduceCtx, width_px: f32) -> ActionRow {
     let Some(p) = st.stage_vm.pane() else {
@@ -695,7 +698,7 @@ fn action_row(
         }
         Scope::Field(_) => {
             let mut v = field_chips(scope);
-            // A dialog names its own `Ctrl+Enter` (start, resume, run): the row says the same.
+            // A dialog names its own `Ctrl+S` (start, resume, run): the row says the same.
             if let Some(super::Layer::Dialog(d)) = st.stage_vm.layer
                 && let Some(c) = v.iter_mut().find(|c| c.action == act::FIELD_SEND.name)
             {
@@ -888,7 +891,7 @@ pub struct FieldVm {
     /// Byte offset of the cursor in `text`.
     pub cursor: usize,
     pub multiline: bool,
-    /// The commit hint: `Ctrl+Enter send`, `Enter new line`, `Esc back`.
+    /// The commit hint: `Ctrl+S send`, `Enter new line`, `Esc back`.
     pub hint: Vec<Chip>,
 }
 
@@ -2648,14 +2651,14 @@ pub(crate) mod tests {
     fn a_chip_reads_key_then_action() {
         let mut c = Chip {
             chords: vec![],
-            cap: "Ctrl+Enter".into(),
+            cap: "Ctrl+S".into(),
             label: "send".into(),
             action: "send",
             role: ChipRole::Act,
             primary: true,
             inert: false,
         };
-        assert_eq!(c.aria(), "Ctrl+Enter, send");
+        assert_eq!(c.aria(), "Ctrl+S, send");
         c.cap.clear();
         assert_eq!(c.aria(), "send");
     }
@@ -2900,7 +2903,7 @@ pub(crate) mod tests {
             ["field_send", "field_newline", "back"],
             "no answer key, no `.`, no `,`"
         );
-        assert_eq!(caps(&vm.actions), ["Alt+Enter", "Enter", "Esc"]);
+        assert_eq!(caps(&vm.actions), ["Ctrl+S", "Enter", "Esc"]);
         let f = vm.field.unwrap();
         assert_eq!((f.title, f.text.as_str()), ("reply", "use the new table"));
         assert_eq!(f.hint, vm.actions.chips);
@@ -2915,7 +2918,7 @@ pub(crate) mod tests {
         w.pane().input.confirm = Some(crate::stage::Confirm::Archive);
         let vm = w.vm();
         assert_eq!(names(&vm.actions), ["confirm_accept", "confirm_cancel"]);
-        assert_eq!(caps(&vm.actions), ["Ctrl+J", "Esc"]);
+        assert_eq!(caps(&vm.actions), ["Ctrl+S", "Esc"]);
         assert!(vm.confirm.unwrap().starts_with("Archive title of a"));
         w.pane().input.confirm = None;
         w.st.stage_vm.layer = Some(Layer::DotList);

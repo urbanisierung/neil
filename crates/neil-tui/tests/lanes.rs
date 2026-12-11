@@ -212,12 +212,13 @@ fn rename_delete_and_move() {
     // Delete Payments: confirm with y; its sub-projects go, its activities stay unassigned.
     t.press("g").press("d");
     assert!(
-        t.render().contains("Delete Payments and 2"),
+        t.render().contains("Delete project Payments"),
         "{}",
         t.render()
     );
     t.press("esc");
     assert_eq!(db.projects_all().unwrap().len(), 4);
+    assert_eq!(lanes(&t).status, lanes::CANCELLED, "V4: a cancel says so");
     t.press("d").press("y");
     assert_eq!(names(&db), [("Docs".into(), None)]);
     assert!(
@@ -822,4 +823,60 @@ fn footer_keys_follow_the_focus_and_fit_80_columns() {
         assert!(l.chars().count() <= 80);
     }
     assert!(last(&t).contains("Ctrl+K menu"));
+}
+
+/// V4 (tui8): a lanes confirm says its effect in words; only `y` or the commit key answers
+/// it; any other key (Enter too) cancels and says "cancelled".
+#[test]
+fn lanes_confirms_in_words_and_commit_key() {
+    let (mut t, db) = at(filed(), 120, 40);
+    let n = db.projects_all().unwrap().len();
+    t.press("d");
+    let s = t.render();
+    assert!(
+        s.contains("Delete project Billing") && s.contains("deletes, any other key"),
+        "{s}"
+    );
+    t.snapshot("lanes", "confirm_delete_120x40");
+    t.press("esc");
+    // A habitual key never answers.
+    for k in ["enter", "n", "space", "ctrl+j"] {
+        t.press("d");
+        assert!(t.render().contains("Delete project"), "{k}: {}", t.render());
+        t.press(k);
+        assert!(
+            !t.render().contains("Delete project"),
+            "{k}: {}",
+            t.render()
+        );
+        assert_eq!(db.projects_all().unwrap().len(), n, "{k} deleted");
+        assert_eq!(lanes(&t).status, lanes::CANCELLED, "{k}");
+    }
+    t.press("x");
+    assert!(
+        t.render().contains("Archive project Billing"),
+        "{}",
+        t.render()
+    );
+    t.press("esc");
+    assert_eq!(lanes(&t).status, lanes::CANCELLED);
+    // E1: the commit key answers like `y`.
+    t.press("d").press("ctrl+s");
+    assert!(
+        db.projects_all().unwrap().len() < n,
+        "Ctrl+S deleted nothing"
+    );
+}
+
+/// V8 (tui8): Esc in Activities with nothing typed moves one lane left; it never quits.
+#[test]
+fn esc_moves_one_lane_left() {
+    let (mut t, _) = at(filed(), 120, 40);
+    t.msg(Msg::Lanes(L::Focus(Lane::Details)));
+    t.press("esc");
+    assert_eq!(lanes(&t).focus, Lane::Activities);
+    t.press("esc");
+    assert_eq!(lanes(&t).focus, Lane::Projects);
+    t.press("esc");
+    assert_eq!(lanes(&t).focus, Lane::Projects);
 }

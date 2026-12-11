@@ -12,7 +12,7 @@
 │         ┃ Details                                                                                          ┃         │
 │         ┃ > Esc twice, then arrows do nothing                                                              ┃         │
 │         ┃ [x] Include environment (version, OS, claude version)                                            ┃         │
-│         ┃ [ Open on GitHub ]  Enter here, Ctrl+Enter anywhere                                              ┃         │
+│         ┃ [ Open on GitHub ]  Enter here, Ctrl+S anywhere                                                  ┃         │
 │         ┃                                                                                                  ┃         │
 │         ┃ Exactly what will be sent                                                                        ┃         │
 │         ┃ Title: Palette loses focus                                                                       ┃         │
@@ -35,10 +35,10 @@
 │         ┃                                                                                                  ┃         │
 │         ┃                                                                                                  ┃         │
 │         ┃                                                                                                  ┃         │
-│         ┃ Ctrl+Enter open on GitHub  Ctrl+G redraft with AI  Tab next field  PgUp/PgDn preview  Esc cancel ┃         │
+│         ┃ Ctrl+S open on GitHub  Ctrl+G redraft with AI  Tab next field  PgUp/PgDn preview  Esc cancel     ┃         │
 │         ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛         │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- Tab next field · Ctrl+G draft with AI · Ctrl+Enter open · Esc cancel                                       Ctrl+Q quit
+ Tab next field · Ctrl+G draft with AI · Ctrl+S open · Esc cancel                                           Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 dddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -53,7 +53,7 @@ d.........h.fffffffffffffffffffff...............................................
 d.........h.hhhhhhh..........................................................................................h.........d
 d.........h.fffffffffffffffffffffffffffffffffff..............................................................h.........d
 d.........h.ggggggggggggggggggggggggggggggggggggggggggggggggggggg............................................h.........d
-d.........h.ggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................h.........d
+d.........h.ggggggggggggggggggggggggggggggggggggggggggggggg..................................................h.........d
 d.........h..................................................................................................h.........d
 d.........h.ggggggggggggggggggggggggg........................................................................h.........d
 d.........h.gggggggggggggggggggggggggg.......................................................................h.........d
@@ -76,10 +76,10 @@ d.........h.....................................................................
 d.........h..................................................................................................h.........d
 d.........h..................................................................................................h.........d
 d.........h..................................................................................................h.........d
-d.........h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.h.........d
+d.........h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.....h.........d
 d.........hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.........d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.......................................ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg...........................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................

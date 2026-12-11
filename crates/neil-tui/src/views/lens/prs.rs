@@ -146,7 +146,8 @@ pub fn remake(h: &mut Host) {
 }
 
 /// Without the kitty protocol `Ctrl+Enter` is `Enter`, which only closes a confirm (T2).
-/// While a confirm is open `Ctrl+J` (a C0 byte every terminal sends) is `Ctrl+Enter`.
+/// While a confirm is open `Ctrl+J` (a C0 byte every terminal sends) is `Ctrl+Enter`, a
+/// silent alias of the commit key `Ctrl+S` (E1), which the confirm scope binds itself.
 pub fn legacy_accept(h: &Host, k: &KeyEvent) -> KeyEvent {
     let plain_ctrl = k.modifiers == KeyModifiers::CONTROL;
     if plain_ctrl && k.code == KeyCode::Char('j') && h.confirm_open() {
@@ -495,7 +496,8 @@ pub fn view(app: &App) -> Node<RootMsg> {
 fn foot(host: &Host) -> String {
     if let Some(c) = &host.prs.confirm {
         return format!(
-            " {c} · Ctrl+Enter confirms (Ctrl+J without kitty) · any other key cancels"
+            " {c} · {} confirms · any other key cancels",
+            neil_ui::stage::keys::accept_key()
         );
     }
     if let Some(t) = &host.st.toast {

@@ -18,7 +18,7 @@ glance, act, leave.
 |---|---|---|
 | W1 | **Triage**: which session needs me? | the Line, the Triage pane, `Down`, `Alt+G` |
 | W2 | **Answer** a yes/no or numbered ask | the decision card: `y` `n` or `1`–`9` select, `Enter` sends |
-| W3 | **Send a line** to a session | `i` (reply), type, `Ctrl+Enter` |
+| W3 | **Send a line** to a session | `i` (reply), type, `Ctrl+S` |
 | W4 | **Type into the session** like a terminal | `Alt+Enter`; `Ctrl+g` `Esc` leaves |
 | W5 | **Start** a session | `Ctrl+K` |
 | W6 | **Read the terminal** of a session | `t` in a session pane |
@@ -279,7 +279,7 @@ diary, settings. Notices, artifacts and allow rules are lenses too; open them by
 - Settings: `Enter` on a text or number value opens a field with the value; `Enter` takes
   it into the draft, `Esc` cancels. Save and the rest are found by name while Settings is
   open: `settings: save the draft…`, `settings: undo the last save…` (each asks first;
-  `Ctrl+Enter` writes the config file), `settings: reset the value`, `settings: show the
+  `Ctrl+S` writes the config file), `settings: reset the value`, `settings: show the
   draft as a diff`, `settings: add an entry…`, `settings: rename the entry…`, `settings:
   make the entry the default`.
 - Diary and Ledger: pick a session with `l`, then by name `diary: assign a topic…`,
@@ -308,7 +308,7 @@ profile's work_dirs whose `origin` is the repository (scanned once per config lo
 thread; repositories outside the profile's scope are never looked for). With none, the key says
 `No checkout of owner/name known: add it under Settings → Repositories (slug + path)` and, when
 a work folder exists, opens a confirm naming `git clone <url> <work_dirs[0]>/<name>` (ssh URL if
-your checkouts use ssh; `<name>-<owner>` if the name is taken); `Ctrl+Enter` clones off the UI
+your checkouts use ssh; `<name>-<owner>` if the name is taken); `Ctrl+S` clones off the UI
 thread with progress in the toast (`cancel the clone` stops it and removes the partial folder),
 then goes on. Neil reads no token: plain `git` with your credential helper. `add its checkout in
 Settings…` opens Settings → Repositories on the slug. `scheduled`, `profile…`, `notices`, `artifacts`, `allow rules`, `what can I do`, `only what I can
@@ -316,14 +316,14 @@ answer here`, `setup`, `integrations`, `charts`, `try cloud discovery`, `open th
 file`, `check the config`, `show Neil's paths`.
 
 **Post to anu.** `post to anu…` opens a dialog that says which identity it posts as. Write
-the post (`Enter` is a new line). `Ctrl+Enter` shows the preview; nothing is posted yet.
-`Ctrl+Enter` again posts exactly what the preview shows. Change the text and the preview
-is gone: `Ctrl+Enter` shows a new one. `anu: use identity …` switches the identity.
+the post (`Enter` is a new line). `Ctrl+S` shows the preview; nothing is posted yet.
+`Ctrl+S` again posts exactly what the preview shows. Change the text and the preview
+is gone: `Ctrl+S` shows a new one. `anu: use identity …` switches the identity.
 
 **Claude slash commands.** With a Claude session of yours in focus, the menu also lists its
 slash commands (`/compact`, `/context`, and the commands and skills of the repository). Type
 `slash` to see them all, or `/` and a name. `Enter` puts the command into the reply field
-(on an ask) or the follow up field, where the cursor is. Nothing is sent until `Ctrl+Enter`.
+(on an ask) or the follow up field, where the cursor is. Nothing is sent until `Ctrl+S`.
 In the field, `Ctrl+P` opens the menu over it.
 
 **Profiles in setup.** "Add a profile" asks for the name, then for the Claude login folder
@@ -343,9 +343,9 @@ words. It never holds an answer key. `Enter` in that list acts only on a row cho
 
 **Layers.** `Esc` goes back one layer: it unlocks, clears a selection, closes a confirm, field,
 visit or dialog, clears marks, then pops `back`. A confirm is a bar over the bottom of the
-pane. `Ctrl+Enter` accepts it. Every other key closes it and does nothing else. A dialog
+pane. `Ctrl+S` accepts it. Every other key closes it and does nothing else. A dialog
 (`Ctrl+K` new session, resume, run workflow, edit config with Claude) uses `Tab` for the next
-field, `Ctrl+Enter` to start and `Esc` to close; the draft is kept.
+field, `Ctrl+S` to start and `Esc` to close; the draft is kept.
 
 ## Keys per view
 
@@ -357,7 +357,7 @@ front of you. Rebind with `[[bind]]`.
 |---|---|
 | Queue item or session | `Down` next · `Shift+Down` snooze · `Shift+Up` pin · `Shift+Right` mute |
 | Any object with a related one | `Shift+O` the related object beside |
-| Hosted ask, yes/no | `y` `n` select · `Enter` send · `i` reply (`Ctrl+Enter` sends) |
+| Hosted ask, yes/no | `y` `n` select · `Enter` send · `i` reply (`Ctrl+S` sends) |
 | Hosted ask, numbered | `1`–`9` select · `Enter` send · `i` reply |
 | Hosted session | `t` terminal view · `Alt+Enter` type in it · `f` follow up… · `a` archive… · `Shift+X` terminate… · `e` note · `w` why · `b` browser check… · `o` open elsewhere · `[` `]` facts page · `Alt+T` new shell · `Alt+X` close shell · `Alt+H` history · `Alt+1`–`5` shell tab · `Shift+PgUp` `Shift+PgDn` scroll the terminal · `End` back to live · `/` find in its history |
 | Watched ask or session | `Enter` or `Alt+Enter` open on claude.ai · `r` check now · `Shift+D` attach here… (when offered) · `a` · `e` · `w` · `[` `]` |
@@ -366,7 +366,7 @@ front of you. Rebind with `[[bind]]`.
 | Workflow run | `Shift+R` rerun… · `l` log · `f` · `o` |
 | Config change | `k` keep · `Shift+X` discard… · `d` diff |
 | Neil item | `o` open the fix |
-| Confirm | `Ctrl+Enter` accept · every other key closes it |
+| Confirm | `Ctrl+S` accept · every other key closes it |
 | Locked pane | `Esc` · `Ctrl+Z` · chords · pointer |
 
 In a lens:
@@ -389,7 +389,7 @@ In a lens:
 **Pull requests.** The PR lens has groups: needs me, waiting, mine, review requested, and
 "watched" for a `pr_watch` source. Each watched row shows `✓` when it is ready or `○` with
 the reasons it is not. Approving is always deliberate: `Shift+A` and `Ctrl+Shift+A` open a
-confirm that names the pull request (or lists them all), and `Ctrl+Enter` writes. Each write
+confirm that names the pull request (or lists them all), and `Ctrl+S` writes. Each write
 is pinned to the head commit you saw. Your own pull request is never approved; `Shift+M`
 offers auto-merge. A repository whose policy does not allow the act says so. Nothing
 approves from a schedule. See [WORKFLOWS.md](WORKFLOWS.md#approve-never-unattended).
@@ -446,8 +446,27 @@ the `Ctrl+Shift` chords do the same without the prefix: `Ctrl+Shift+T` leave,
 `Ctrl+Shift+Space` menu, `Ctrl+Shift+L` look, `Ctrl+Shift+N` not now, `Ctrl+Shift+C`
 `Ctrl+Shift+V` copy and paste. A terminal sends the same byte for `Ctrl+Shift+<key>` as for
 `Ctrl+<key>`, so these chords exist only where the protocol is on; every action also has a
-legacy-safe key (`Alt+Shift+<key>` or the prefix). `Ctrl+Enter` is not sent to the terminal;
-`Ctrl+J` accepts a confirm where `Ctrl+Enter` cannot be told from `Enter`.
+legacy-safe key (`Alt+Shift+<key>` or the prefix). `Ctrl+S`, Neil's commit key, goes to the
+program in terminal focus; Neil commits only outside the terminal. Older commit chords
+(`Ctrl+J`, `Alt+Enter`, and the kitty protocol's `Ctrl+⏎`) still work as aliases and
+are not shown.
+
+**Commit, help and Esc (all layouts).**
+
+- `Ctrl+S` is the commit key: it accepts a confirm and sends a field that leaves Neil
+  (reply, new session, resume, run, Slack, anu post, feedback). Every terminal sends it
+  without the kitty protocol. Outside a confirm or a field it does nothing; in terminal
+  focus it is the program's. `keys.commit` (Settings → Keys) moves it to another chord a
+  terminal sends as itself (`ctrl+` one of `b f l o r s`, `alt+<letter>`, `f2`–`f9`); every hint follows.
+- A lanes confirm says what it does in words ("Delete project acme/widgets and 2
+  sub-projects? y deletes, any other key cancels"). `y` or `Ctrl+S` answers; any other key,
+  `Enter` too, cancels and the status says "cancelled".
+- `?` over the lanes lists the focused lane's keys first, then the lanes' global keys.
+  `F1` does the same inside the lanes dialogs (add activity, new local session,
+  subscriptions, session profiles), where `?` is a typed character.
+- Esc clears typed text, else closes the innermost thing, else moves focus one lane left. It
+  never quits. `q` is never "back".
+- `Alt+U` uses the local terminal's output as the result (it was `Ctrl+⏎`).
 
 Paste is wrapped in `ESC [200~` … `ESC [201~` only when the application enabled bracketed
 paste, with every `ESC` dropped from the text. Otherwise it is sent as is with line ends as
@@ -529,7 +548,7 @@ trigger global shortcuts.
 | `Ctrl+C` `Ctrl+X` `Ctrl+V` | copy, cut, paste (system clipboard) |
 | `Backspace` `Delete`, `Ctrl+Backspace` | delete char / word left |
 | `Ctrl+Z` | undo in the field |
-| `Enter` | new line in a multi-line field; `Ctrl+Enter` sends |
+| `Enter` | new line in a multi-line field; `Ctrl+S` sends |
 | click | place the caret (`Shift`+click selects) |
 
 `Ctrl+K` is "new session…" in every field. It does not delete to the end of the line. On

@@ -730,6 +730,11 @@ cfg!(
         /// on a desktop that takes Super chords) or `super!` (Super, no check).
         #[serde(default)]
         pub go_modifier: GoModifier,
+        /// The commit key: accepts a confirm and sends a field (`ctrl+s` when empty). Only a
+        /// chord every terminal sends without the kitty protocol and no field uses:
+        /// `ctrl+` one of `b f l o r s`, `alt+<letter>` or `f2`–`f9`; another keeps `ctrl+s`.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        pub commit: String,
     }
 );
 cfg!(

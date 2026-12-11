@@ -9,7 +9,7 @@
 //! - **`Enter` on a row only writes text** into the reply field (an ask) or the follow up…
 //!   field (any other hosted session), opened with its kept draft, at the cursor:
 //!   `/name`, and a blank after a command that takes arguments. Nothing leaves before
-//!   `Ctrl+Enter` (T1); a command that cannot be undone says so when it goes in.
+//!   `Ctrl+S` (T1); a command that cannot be undone says so when it goes in.
 use super::{FieldUse, ObjectRef, act, commit, keys::Scope, menu::MenuRow, menu::Target};
 use crate::{ReduceCtx, Toast, UiState, slash::SlashCmd};
 use neil_core::SessionId;
@@ -96,6 +96,9 @@ pub(super) fn insert(st: &mut UiState, text: &str, ctx: &ReduceCtx) {
         .find(|c| c.name == name)
         .and_then(|c| c.danger);
     if let Some(d) = danger {
-        st.toast = Some(Toast::warn(format!("/{name}: {d} Ctrl+Enter sends it.")));
+        st.toast = Some(Toast::warn(format!(
+            "/{name}: {d} {} sends it.",
+            super::keys::send_key()
+        )));
     }
 }

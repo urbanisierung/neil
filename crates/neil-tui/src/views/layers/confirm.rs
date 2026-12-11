@@ -1,11 +1,12 @@
 //! Confirm bar for outward acts (plan 1.2; UX.md "Keys that answer": things that leave
-//! Neil or cannot be undone have a confirm, `Ctrl+Enter` accepts it, any other key closes it
+//! Neil or cannot be undone have a confirm, the commit key `Ctrl+S` accepts it (E1; the old
+//! chords are silent aliases), any other key closes it
 //! and does nothing else).
 //!
 //! Drawn over the bottom of the shell while the stage reducer holds a confirm in the pane
 //! in focus. The words are the reducer's (`neil_ui::stage::confirm_text`); the key cap is
 //! the confirm scope's own (`chip_of`). Keys reach the reducer as every key does
-//! (`App::intercept`): `Ctrl+Enter` accepts there, nowhere here. The bar takes the pointer
+//! (`App::intercept`): the commit key accepts there, nowhere here. The bar takes the pointer
 //! and does nothing with it: accepting is never a click (H7), and the confirm scope binds
 //! no other key a click could press.
 
@@ -42,7 +43,7 @@ pub fn view(app: &App) -> Option<Node<RootMsg>> {
     }
     let words = text(app)?;
     let scope = drive::scope(app, app.now_ms());
-    let accept = chip_of(scope, &"ctrl+enter".parse().expect("chord"));
+    let accept = chip_of(scope, &neil_ui::stage::keys::commit::canon());
     let bar = Bar { words, accept };
     let h = bar.lines(app.cols).0.len() as u16;
     Some(Node::leaf(&format!("w-full h-{h}"), bar).overlay(Placement::BottomRight))

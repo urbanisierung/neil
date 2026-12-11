@@ -59,7 +59,7 @@ F1 | open this sheet
 Alt+Shift+C | copy
 Alt+Shift+V | paste
 ## Text fields
-Alt+Enter | send what I wrote
+Ctrl+S | send what I wrote
 Enter | start a new line · save a note
 Ctrl+Z | undo in the field
 Esc | leave without sending

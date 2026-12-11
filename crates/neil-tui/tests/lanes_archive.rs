@@ -240,7 +240,11 @@ fn archive_a_project_takes_its_sub_projects_and_activities() {
     t.core.app.0.lanes.proj = Some(b);
     // `x` asks first; Esc keeps everything.
     t.press("x");
-    assert!(t.render().contains("Archive Billing"), "{}", t.render());
+    assert!(
+        t.render().contains("Archive project Billing"),
+        "{}",
+        t.render()
+    );
     t.press("esc");
     assert_eq!(
         db.projects_all()

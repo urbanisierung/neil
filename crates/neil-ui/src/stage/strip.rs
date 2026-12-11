@@ -724,7 +724,10 @@ pub fn vm(s: &Src) -> StripVm {
     if st.stage_vm.commit_held && in_terminal {
         return StripVm {
             tone: StripTone::Warn,
-            text: "not sent  Ctrl+Enter is Neil's commit key · you are in a terminal".into(),
+            text: format!(
+                "not sent  {} commits outside the terminal · you are in a terminal",
+                super::keys::commit::words()
+            ),
             chips: one(chip(s, &act::LEAVE_TERMINAL, "leave")),
             ..StripVm::default()
         };
@@ -1259,7 +1262,7 @@ mod tests {
         assert_eq!(s.tone, StripTone::Warn);
         assert!(
             s.text
-                .starts_with("not sent  Ctrl+Enter is Neil's commit key")
+                .starts_with("not sent  Ctrl+S commits outside the terminal")
         );
         assert_eq!(caps(&s), ["Alt+Shift+T leave"]);
         assert_eq!(draw(&st, Scope::Normal, 1440.0).tone, StripTone::Plain);

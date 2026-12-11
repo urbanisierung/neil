@@ -1572,7 +1572,8 @@ fn all_keys() -> &'static [Press] {
         }
         // The commit keys: `Ctrl+Enter`, and `Ctrl+J` for a terminal without the kitty
         // protocol (TUI plan E4).
-        let commit: [KeyChord; 2] = ["ctrl+enter", "ctrl+j"].map(|c| c.parse().unwrap());
+        // E1 (tui8): and `Ctrl+S`, the commit key the hints name.
+        let commit: [KeyChord; 3] = ["ctrl+enter", "ctrl+j", "ctrl+s"].map(|c| c.parse().unwrap());
         v.retain(|p| !commit.contains(&p.chord()));
         let mut seen = BTreeSet::new();
         v.retain(|p| seen.insert(p.label()));
@@ -2730,7 +2731,8 @@ fn no_approve_without_approve_chord_and_confirm() {
         let (mut armed, mut merge, mut fed) = (false, false, vec![]);
         for k in stream {
             let down = matches!(k, Key::Press(p) if !p.repeat);
-            let commit = (pressed(k, "Ctrl+Enter") || pressed(k, "Ctrl+J")) && in_confirm(&h);
+            let commit = (pressed(k, "Ctrl+Enter") || pressed(k, "Ctrl+J") || pressed(k, "Ctrl+S"))
+                && in_confirm(&h);
             if armed && commit {
                 continue;
             }
@@ -7769,6 +7771,22 @@ fn confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key() {
             "{what}: Ctrl+J gave the keyboard away"
         );
 
+        // E1 (tui8): `Ctrl+S` is the commit key every terminal sends: the same commit,
+        // once; a held one is no key-down.
+        let mut h = opened();
+        h.feed(&[repeat("Ctrl+S")]);
+        assert!(
+            h.cmds.is_empty(),
+            "{what}: a repeat Ctrl+S did {:?}",
+            h.cmds
+        );
+        h.press("Ctrl+S");
+        assert!(committed(&h, &want, &id), "{what}: Ctrl+S did {:?}", h.cmds);
+        assert_eq!(confirm(&h), None, "{what}: the confirm closed");
+        let n = h.cmds.len();
+        h.press("Ctrl+S");
+        assert_eq!(h.cmds.len(), n, "{what}: a second Ctrl+S");
+
         for k in CLOSERS {
             let mut h = opened();
             h.press(k);
@@ -7782,6 +7800,15 @@ fn confirm_accepts_ctrl_enter_only_and_closes_on_any_other_key() {
             // The confirm is gone: `Ctrl+Enter` now is held back and does nothing.
             h.press("Ctrl+Enter");
             assert!(h.cmds.is_empty(), "{what} {k} Ctrl+Enter did {:?}", h.cmds);
+            assert_eq!(h.term_focus(), None, "{what} {k}");
+            // E1 (tui8): outside a confirm or a field `Ctrl+S` is inert: nothing leaves,
+            // nothing opens, nothing locks.
+            h.press("Ctrl+S");
+            assert!(h.cmds.is_empty(), "{what} {k} Ctrl+S did {:?}", h.cmds);
+            assert_eq!(confirm(&h), None, "{what} {k}: Ctrl+S opened a confirm");
+            assert!(!locked(&h), "{what} {k}: Ctrl+S locked the pane");
+            assert_eq!(layer(&h), None, "{what} {k}: Ctrl+S opened a layer");
+            assert!(field(&h).is_none(), "{what} {k}: Ctrl+S opened a field");
             assert_eq!(h.term_focus(), None, "{what} {k}");
         }
 
@@ -9665,6 +9692,8 @@ fn ctrl_enter_in_terminal_focus_never_reaches_the_pty() {
         "Enter",
         "Shift+Enter",
         "Alt+Enter",
+        // E1 (tui8): the commit key is the program's in terminal focus.
+        "Ctrl+S",
         "Esc",
         "Tab",
         "Ctrl+C",
@@ -9715,6 +9744,18 @@ fn ctrl_enter_in_terminal_focus_never_reaches_the_pty() {
         assert!(!held(&h), "{what}: the notice outlived the next key");
         assert_eq!(h.pty.len(), 1, "{what}: {:?}", h.pty);
         assert_eq!((h.pty[0].1, &h.pty[0].2), (sink, &kchord("x")), "{what}");
+
+        // E1 (tui8): `Ctrl+S` in terminal focus reaches the PTY; Neil does nothing.
+        let mut h = in_terminal(shell);
+        h.press("Ctrl+S");
+        assert_eq!(h.pty.len(), 1, "{what}: {:?}", h.pty);
+        assert_eq!(
+            (h.pty[0].1, &h.pty[0].2),
+            (sink, &kchord("Ctrl+S")),
+            "{what}"
+        );
+        assert!(h.cmds.is_empty() && !held(&h), "{what}: {:?}", h.cmds);
+        assert_eq!(h.term_focus(), Some(&id), "{what}");
 
         // A line typed into the terminal by mistake, with `Ctrl+Enter` in it (§14.1):
         // the text is on the prompt, `Ctrl+Enter` is not sent, Neil does nothing.
