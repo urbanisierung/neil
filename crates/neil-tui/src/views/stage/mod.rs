@@ -383,13 +383,7 @@ fn because(
 }
 
 fn mark_glyph(m: Mark) -> (&'static str, Role) {
-    match m {
-        Mark::Blocked => ("■", Role::Danger),
-        Mark::Stuck => ("■", Role::Warning),
-        Mark::Ready => ("●", Role::Info),
-        Mark::Flowing => ("●", Role::Success),
-        Mark::Rest => ("○", Role::Muted),
-    }
+    crate::views::status::mark(m)
 }
 
 // ---------------------------------------------------------------------------------------

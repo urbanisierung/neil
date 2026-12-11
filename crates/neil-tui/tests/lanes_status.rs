@@ -217,3 +217,104 @@ fn a_change_after_the_first_read_is_unread_until_looked_at() {
     assert!(t.render().contains('•'), "{}", t.render());
     let _ = Lane::Activities;
 }
+
+fn themed(depth: neil_tui::ui::ColorDepth) -> TestLoop<P> {
+    let mut t = at(80, 24);
+    t.core.theme = t.core.theme.quantize(depth);
+    t.input(neil_tui::rt::Input::Resize(80, 24));
+    t
+}
+
+/// E4: under `NO_COLOR` the glyphs alone tell the states apart (merged `●`, open `○`, draft
+/// `◌`, closed `⊘`), and 16 colours keep the same rows.
+#[test]
+fn status_survives_no_color_and_16_colours() {
+    use neil_tui::ui::ColorDepth;
+    let t = themed(ColorDepth::None);
+    let s = t.render();
+    assert!(s.contains("●"), "merged keeps its glyph: {s}");
+    assert!(s.contains("!○"), "open keeps its glyph: {s}");
+    assert!(s.contains("✗"), "failing keeps its glyph: {s}");
+    t.snapshot("lanes_status", "status_nocolor_80x24");
+    let t = themed(ColorDepth::Ansi16);
+    assert_eq!(t.render(), s, "the same text at 16 colours");
+    t.snapshot("lanes_status", "status_16_80x24");
+}
+
+/// V7: the first line of a pull request's Details says what blocks it, or that it is ready.
+#[test]
+fn a_pr_says_what_blocks_it_first() {
+    let mut t = at(120, 40);
+    let mut seen = vec![];
+    for _ in 0..6 {
+        let s = t.render();
+        for w in [
+            "Blocked by: CI failing, changes requested, conflicts",
+            "Ready to merge",
+        ] {
+            if s.contains(w) && !seen.contains(&w) {
+                seen.push(w);
+            }
+        }
+        t.press("j");
+    }
+    assert_eq!(seen.len(), 2, "{seen:?}\n{}", t.render());
+}
+
+/// V6: `z` gives the focused lane the whole width; `z` or Esc returns.
+#[test]
+fn z_zooms_the_focused_lane() {
+    let mut t = at(120, 40);
+    assert!(t.render().contains("Projects"), "{}", t.render());
+    t.press("z");
+    let s = t.render();
+    assert!(
+        s.contains("Activities") && !s.contains("Projects (1)"),
+        "{s}"
+    );
+    assert!(t.core.app.0.lanes.zoom);
+    t.snapshot("lanes_status", "zoom_120x40");
+    t.press("z");
+    assert!(t.render().contains("Projects (1)"));
+    t.press("z").press("esc");
+    assert!(!t.core.app.0.lanes.zoom);
+}
+
+/// V5: an error in the status row is `danger`, a result is `muted`.
+#[test]
+fn an_error_is_danger_and_a_result_is_muted() {
+    let mut t = at(120, 40);
+    t.core.app.0.lanes.fail("Demo failure");
+    t.input(neil_tui::rt::Input::Resize(120, 40));
+    let snap = t.snapshot_text();
+    let row = snap
+        .lines()
+        .position(|l| l.contains("Demo failure"))
+        .expect("the error shows");
+    let fg = snap
+        .split("-- fg")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .skip(1)
+        .nth(row - 1)
+        .unwrap();
+    let line = snap.lines().nth(row).unwrap();
+    let ix = line[..line.find("Demo failure").unwrap()].chars().count();
+    // `danger` is the letter the legend gives to the Danger role.
+    let legend = snap
+        .split("-- fg (")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .next()
+        .unwrap();
+    let letter = legend
+        .split(' ')
+        .find_map(|w| w.strip_suffix("=danger"))
+        .unwrap();
+    assert!(
+        fg.chars().nth(ix + 1).map(|c| c.to_string()).as_deref() == Some(letter),
+        "{snap}"
+    );
+}

@@ -27,22 +27,22 @@
 │ Updates              ││                                                                                                                                                                              │
 │ Web and remote       ││                                                                                                                                                                              │
 │ Integrations         ││                                           ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
-│ Overlay              ││                                           ┃ id            demo-tab                                       ┃                                                                   │
-│ Light                ││                                           ┃ title                                                        ┃                                                                   │
-│ Groups               ││                                           ┃ queue                                                        ┃                                                                   │
-│ Key bindings         ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
-│ States               ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Bridges              ││                                           ┃ id            demo-tab                                       ┃                                                                   │
+│ Overlay              ││                                           ┃ title                                                        ┃                                                                   │
+│ Light                ││                                           ┃ queue                                                        ┃                                                                   │
+│ Groups               ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
+│ Key bindings         ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ States               ││                                                                                                                                                                              │
 │ Flows                ││                                                                                                                                                                              │
 │ Attention            ││                                                                                                                                                                              │
 │ Queues               ││                                                                                                                                                                              │
 │ Wizards              ││                                                                                                                                                                              │
 │ Writes               ││                                                                                                                                                                              │
 │ Web views            ││                                                                                                                                                                              │
+│ This device          ││                                                                                                                                                                              │
 │ Setup repositories...││                                                                                                                                                                              │
 │ Config sync...       ││                                                                                                                                                                              │
 │ Reset Neil...        ││                                                                                                                                                                              │
-│                      ││                                                                                                                                                                              │
-│                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │

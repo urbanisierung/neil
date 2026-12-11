@@ -26,6 +26,8 @@ const ARRAY_TABLES: &[&str] = &[
 /// Keys absent from both walks: optional fields that are `None` in the example,
 /// everything under `[profiles.*]`, and sections the example leaves out.
 const HAND_LIST: &[&str] = &[
+    "bridges.slack",
+    "bridges.slack_threads",
     "global.browser",
     "open.chrome_profile",
     "open.browser_cmd",

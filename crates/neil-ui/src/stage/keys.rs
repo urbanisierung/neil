@@ -873,6 +873,7 @@ pub mod lanes {
         ("Q", "quick session"),
         ("S", "subscriptions"),
         ("h/l", "fold"),
+        ("z", "zoom lane"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("Enter", "details"),
@@ -886,6 +887,7 @@ pub mod lanes {
         ("Q", "quick session"),
         ("h/l", "fold"),
         ("c", "copy branch"),
+        ("z", "zoom lane"),
     ];
     /// The context menu of a project or an activity (`.`, Shift+F10, right click).
     pub const MENU: &[(&str, &str)] = &[

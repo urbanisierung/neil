@@ -281,6 +281,8 @@ pub static FIELDS: &[FieldDoc] = &[
     f("surface.remote.port", "Port for remote control.", "none", A, None, FieldKind::Int { min: 1, max: 65_535 }),
     f("surface.remote.fields", "What remote control may show; can only be less than the built-in limit.", "none", A, None, FieldKind::Opaque),
     f("surface.remote.verbs", "What remote control may do; can only be less than the built-in limit.", "none", A, None, FieldKind::Opaque),
+    f("bridges.slack", "Removed: Slack comes through Claude's own connector; an old section is ignored.", "none", A, None, FieldKind::Opaque),
+    f("bridges.slack_threads", "Removed with Slack threads; an old section is ignored.", "none", A, None, FieldKind::Opaque),
     f("web.view.id", "Short name of a tab on the web page.", "none", A, None, FieldKind::Opaque),
     f("web.view.title", "Title of that tab.", "none", A, None, FieldKind::Opaque),
     f("web.view.queue", "The saved list that tab shows.", "none", A, None, FieldKind::Opaque),
@@ -381,6 +383,14 @@ pub const OPAQUE: &[(&str, &str)] = &[
     ),
     ("web.view.id", "part of a web view table"),
     ("web.view.title", "part of a web view table"),
+    (
+        "bridges.slack",
+        "removed section, kept so an old file still shows",
+    ),
+    (
+        "bridges.slack_threads",
+        "removed section, kept so an old file still shows",
+    ),
     ("web.view.queue", "part of a web view table"),
 ];
 

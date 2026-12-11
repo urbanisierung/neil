@@ -19,6 +19,7 @@ use crate::{App, Msg as RootMsg};
 use neil_core::config::docs::{self, FieldDoc, FieldKind};
 use neil_core::config::{Config, load_str, schema::NOTIFY_KINDS};
 use neil_core::onboard::write::{self, Edits, Op, Section};
+use neil_ui::prefs::{self, Prefs};
 use neil_ui::views::settings::{Data, draft, form as gform, io};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -133,6 +134,7 @@ pub const DEFS: &[Def] = &[
     d("update", "Updates", "update.", S, None),
     d("surface", "Web and remote", "surface.", S, None),
     d("integrations", "Integrations", "integrations.", S, None),
+    d("bridges", "Bridges", "bridges.", S, None),
     d("overlay", "Overlay", "overlay.", S, None),
     d("light", "Light", "light.", S, None),
     d("group", "Groups", "group.<id>.", M, None),
@@ -180,7 +182,62 @@ pub const DEFS: &[Def] = &[
         Shape::Array("id"),
         Some(Section::WebView),
     ),
+    d("device", "This device", "device.", S, None),
 ];
+
+/// The rows of "This device": the keys of `ui-prefs.toml`, shown and written through
+/// `neil_ui::prefs` (never through the config writer, never synced).
+pub static DEVICE_DOCS: [FieldDoc; 5] = [
+    dev(
+        "device.theme",
+        "Colours for a light or dark terminal. Not synced.",
+        "`dark`",
+        FieldKind::Enum(prefs::DEVICE[0].1),
+    ),
+    dev(
+        "device.auto_advance",
+        "Move to the next item after an answer: `auto`, `key` or `off`. Not synced.",
+        "`auto`",
+        FieldKind::Enum(prefs::DEVICE[1].1),
+    ),
+    dev(
+        "device.send_delay_s",
+        "Seconds you can cancel a send; 0 sends at once. Not synced.",
+        "`0`",
+        FieldKind::Int {
+            min: 0,
+            max: neil_ui::stage::send_delay::MAX_DELAY_S as i64,
+        },
+    ),
+    dev(
+        "device.group_by",
+        "Group the sidebar by `repo` or `status`; `config` follows neil.toml. Not synced.",
+        "`config`",
+        FieldKind::Enum(prefs::DEVICE[3].1),
+    ),
+    dev(
+        "device.intro",
+        "Show the first-run card on Stage. Not synced.",
+        "`on`",
+        FieldKind::Enum(prefs::DEVICE[4].1),
+    ),
+];
+
+const fn dev(
+    path: &'static str,
+    summary: &'static str,
+    default: &'static str,
+    kind: FieldKind,
+) -> FieldDoc {
+    FieldDoc {
+        path,
+        summary,
+        default,
+        tier: neil_core::config::docs::Tier::Later,
+        step: None,
+        kind,
+    }
+}
 
 /// The def a schema path belongs to (the longest `doc` prefix).
 pub fn def_of(path: &str) -> Option<usize> {
@@ -294,6 +351,27 @@ fn stronger(o: &neil_core::config::Origins, key: &str) -> Option<String> {
 
 /// Builds the model from a load (and the unsaved draft, rendered, when there is one).
 pub fn build(d: &Data, draft: Option<&draft::Rendered>) -> Model {
+    build_with(d, draft, &Prefs::default())
+}
+
+/// The "This device" table: the prefs as the rows read them.
+fn device_table(p: &Prefs) -> Value {
+    let mut t = toml::Table::new();
+    for (k, _) in prefs::DEVICE {
+        let v = p.device_get(k).unwrap_or_default();
+        t.insert(
+            (*k).into(),
+            match v.parse::<i64>() {
+                Ok(n) if k == "send_delay_s" => Value::Integer(n),
+                _ => Value::String(v),
+            },
+        );
+    }
+    Value::Table(t)
+}
+
+/// [`build`] with this device's preferences.
+pub fn build_with(d: &Data, draft: Option<&draft::Rendered>, p: &Prefs) -> Model {
     let text = draft.map(|r| r.text.as_str()).or(d.text.as_deref());
     let user = text
         .and_then(|t| t.parse::<toml::Table>().ok())
@@ -302,10 +380,16 @@ pub fn build(d: &Data, draft: Option<&draft::Rendered>) -> Model {
         .map(|r| r.cfg.clone())
         .or_else(|| d.layered.as_deref().cloned())
         .or_else(|| text.and_then(|t| load_str(t).ok()));
-    let eff = cfg
+    let mut user = user;
+    let mut eff = cfg
         .as_ref()
         .and_then(gform::tree)
         .unwrap_or_else(|| user.clone());
+    for v in [&mut user, &mut eff] {
+        if let Value::Table(t) = v {
+            t.insert("device".into(), device_table(p));
+        }
+    }
     let none = Value::Table(toml::Table::new());
     let (dp, de) = cfg.as_ref().map_or((None, None), |c| {
         (
@@ -314,7 +398,7 @@ pub fn build(d: &Data, draft: Option<&draft::Rendered>) -> Model {
         )
     });
     let mut fields: Vec<Vec<&'static FieldDoc>> = vec![vec![]; DEFS.len()];
-    for f in docs::FIELDS {
+    for f in docs::FIELDS.iter().chain(DEVICE_DOCS.iter()) {
         if let Some(i) = def_of(f.path) {
             fields[i].push(f);
         }
@@ -514,6 +598,11 @@ pub struct State {
     /// A problem of a row: (row key, message). Shown under that row.
     pub err: Option<(String, String)>,
     pub msg: Option<String>,
+    /// The last load failed: why (shown in `danger`, `r` retries).
+    pub fail: Option<String>,
+    /// This device's preferences (`ui-prefs.toml`), once read.
+    pub prefs: Prefs,
+    pub prefs_ok: bool,
     /// The request a load must answer.
     pub pending: Option<u64>,
     saving: Option<String>,
@@ -572,6 +661,8 @@ pub enum Msg {
     Close,
     Reload,
     Loaded(Option<Arc<Data>>),
+    /// This device's preferences were read (`None`: not readable here).
+    Device(Option<Box<Prefs>>),
     /// The file changed on disk (its `content_hash`), or the hub says so (`None`).
     Disk(Option<String>),
     /// Time for the next disk check.
@@ -760,11 +851,14 @@ fn rehit(s: &mut State) {
 }
 
 fn rebuild(s: &mut State) {
-    let Some(d) = s.data.clone() else { return };
+    let Some(d) = s.data.clone() else {
+        s.model = Rc::new(build_with(&Data::default(), None, &s.prefs));
+        return;
+    };
     let r = (draft::changes(&s.draft) > 0)
         .then(|| draft::render(d.text.as_deref(), &s.draft).ok())
         .flatten();
-    s.model = Rc::new(build(&d, r.as_ref()));
+    s.model = Rc::new(build_with(&d, r.as_ref(), &s.prefs));
     s.sec = s.sec.min(s.model.secs.len().saturating_sub(1));
     rehit(s);
 }
@@ -777,7 +871,7 @@ fn load(app: &mut App) {
         return;
     }
     let Some(j) = &app.jobs else {
-        app.settings.msg = Some("Settings are not available here (no app).".into());
+        app.settings.fail = Some("Settings are not available here (no app)".into());
         return;
     };
     j.blocking(move |h| {
@@ -793,13 +887,75 @@ fn load(app: &mut App) {
     });
 }
 
+/// Reads this device's preferences on a job (the file is never read on the loop).
+fn load_prefs(app: &mut App) {
+    if app.settings.prefs_ok {
+        return;
+    }
+    if let Some(j) = &app.jobs {
+        j.blocking(|h| {
+            let p = h.prefs_dir.as_deref().map(|d| Box::new(prefs::load(d)));
+            Some(root(Msg::Device(p)))
+        });
+    }
+}
+
+/// Writes one "This device" row: the new value is shown at once, the file is written on a
+/// job. Not synced, not the config writer.
+fn set_device(app: &mut App, key: &str, v: Option<Value>) -> bool {
+    let name = key.strip_prefix("device.").unwrap_or(key);
+    let s = &mut app.settings;
+    let new = match v {
+        Some(v) => s.prefs.device_set(name, &gform::show(&v)),
+        None => s.prefs.device_set(name, device_default(name)),
+    };
+    match new {
+        Ok(p) => {
+            s.prefs = p;
+            s.err = None;
+            say(s, "Saved on this device (not synced).");
+            rebuild(s);
+            if let Some(j) = &app.jobs {
+                j.blocking(move |h| {
+                    let dir = h.prefs_dir.as_deref()?;
+                    // The file also holds the live view state; keep what is there.
+                    let mut now = prefs::load(dir);
+                    for (k, _) in prefs::DEVICE {
+                        if let Some(v) = p.device_get(k) {
+                            now = now.device_set(k, &v).unwrap_or(now);
+                        }
+                    }
+                    let _ = prefs::save(dir, now);
+                    None
+                });
+            }
+            true
+        }
+        Err(m) => {
+            s.err = Some((key.into(), m));
+            false
+        }
+    }
+}
+
+fn device_default(name: &str) -> &'static str {
+    match name {
+        "theme" => "dark",
+        "auto_advance" => "auto",
+        "send_delay_s" => "0",
+        "group_by" => "config",
+        _ => "on",
+    }
+}
+
 fn loaded(app: &mut App, d: Option<Arc<Data>>) {
     let s = &mut app.settings;
     let Some(d) = d else {
-        s.msg = Some("Settings are not available (the app has no settings loader).".into());
+        s.fail = Some("the app gave no settings".into());
         s.pending = None;
         return;
     };
+    s.fail = None;
     if let (Some(_), Some(done)) = (s.pending, d.done.as_deref()) {
         s.pending = None;
         let key = s.saving.take();
@@ -909,6 +1065,9 @@ fn set_value(app: &mut App, si: usize, r: &Row, v: Option<Value>) -> bool {
     let def = &DEFS[app.settings.model.secs[si].def];
     let ent = app.settings.model.secs[si].entries[r.entry].clone();
     let key = r.key().to_string();
+    if def.key == "device" {
+        return set_device(app, &key, v);
+    }
     if ent.template {
         let how = if def.writer.is_some() || def.shape == M {
             "a adds one"
@@ -1862,6 +2021,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             let s = &mut app.settings;
             s.open = true;
             let arm = !std::mem::replace(&mut s.polling, true);
+            if s.data.is_none() {
+                // Never empty (E2): every section and row exists at once, values read `…`.
+                s.model = Rc::new(build_with(&Data::default(), None, &s.prefs));
+                s.sec = s.sec.min(s.model.secs.len().saturating_sub(1));
+            }
+            load_prefs(app);
             load(app);
             if arm {
                 poll(app);
@@ -1876,6 +2041,14 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         }
         Msg::Reload => load(app),
         Msg::Loaded(d) => loaded(app, d),
+        Msg::Device(p) => {
+            let s = &mut app.settings;
+            if let Some(p) = p {
+                s.prefs = *p;
+                s.prefs_ok = true;
+            }
+            rebuild(s);
+        }
         Msg::Key(k) => {
             let s = &app.settings;
             if s.pop.is_some() {
@@ -1956,6 +2129,7 @@ fn show(r: &Row) -> String {
 
 /// Paints a field row: name, value (or the editor), origin; then summary and default, the
 /// lock note or the problem.
+#[allow(clippy::too_many_arguments)]
 fn paint_row(
     r: &Row,
     a: Rect,
@@ -1964,6 +2138,7 @@ fn paint_row(
     full: bool,
     edit: Option<&Line>,
     err: Option<&str>,
+    wait: bool,
 ) {
     let w = a.width.saturating_sub(1);
     let name = if full { r.key() } else { r.name };
@@ -1992,7 +2167,8 @@ fn paint_row(
             } else {
                 cx.style()
             };
-            form::put(b, vx, a.y, vw, &show(r), st);
+            let v = if wait { "…".to_string() } else { show(r) };
+            form::put(b, vx, a.y, vw, &v, st);
         }
     }
     let or = if r.lock.is_some() {
@@ -2176,6 +2352,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
     let model = s.model.clone();
     let compact = compact(app);
     let status = match &s.data {
+        None if s.fail.is_some() => "could not read".to_string(),
         None => "reading…".to_string(),
         Some(_) if s.pending.is_some() => "saving…".into(),
         Some(_) if draft::changes(&s.draft) > 0 => "unsaved new entry".into(),
@@ -2244,6 +2421,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
     let err = s.err.clone();
     let sel = s.sel;
     let m3 = model.clone();
+    let (cfg_wait, dev_wait) = (s.data.is_none(), !s.prefs_ok);
     let items_paint = Rc::new(
         move |i: usize, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, is_sel: bool| {
             let (si, ii) = match &hits {
@@ -2259,7 +2437,12 @@ pub fn view(app: &App) -> Node<RootMsg> {
                         .filter(|(k, _)| k == r.key())
                         .map(|(_, m)| m.as_str());
                     let ed = edit.as_ref().filter(|_| is_sel && i == sel);
-                    paint_row(r, a, b, cx, full, ed, er);
+                    let wait = if r.covers.starts_with("device.") {
+                        dev_wait
+                    } else {
+                        cfg_wait
+                    };
+                    paint_row(r, a, b, cx, full, ed, er, wait);
                 }
             }
         },
@@ -2282,7 +2465,10 @@ pub fn view(app: &App) -> Node<RootMsg> {
         None => model
             .secs
             .get(s.sec)
-            .map_or("Settings".into(), |x| DEFS[x.def].label.to_string()),
+            .map_or("Settings".into(), |x| match DEFS[x.def].key {
+                "device" => "This device (not synced)".to_string(),
+                _ => DEFS[x.def].label.to_string(),
+            }),
     };
     let mut right = vec![];
     if let Some(q) = &s.search {
@@ -2291,10 +2477,17 @@ pub fn view(app: &App) -> Node<RootMsg> {
     if let Some(i) = action_at(s) {
         right.push(line(format!(" {}", ACTIONS[i].1), "text-muted"));
         right.push(line(" Enter opens it.", "text-muted"));
-    } else if s.data.is_some() || list_len(s) > 0 {
-        right.push(items);
     } else {
-        right.push(line(" Reading settings…", "text-muted"));
+        if s.data.is_none() {
+            match &s.fail {
+                Some(why) => right.push(line(
+                    format!(" Could not read settings: {why}. Press r to try again."),
+                    "text-danger",
+                )),
+                None => right.push(line(" Reading settings…", "text-muted")),
+            }
+        }
+        right.push(items);
     }
     let on = s.pop.is_none();
     let fr = crate::ui::theme::frame;

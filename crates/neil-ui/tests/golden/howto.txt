@@ -76,6 +76,7 @@ L | new local session
 Q | quick session
 S | subscriptions
 h/l | fold
+z | zoom lane
 Enter | details · move under it
 o | open in browser
 u | remove

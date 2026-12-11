@@ -57,7 +57,7 @@ pub struct Row<'a> {
     /// Sessions that need you, shown in red before the count.
     pub alert: usize,
     /// A status column, one glyph per cell, right-aligned before the count.
-    pub cells: &'a [(&'static str, Role)],
+    pub cells: &'a [(&'static str, super::theme::Tone)],
     pub count: Option<usize>,
 }
 
@@ -226,9 +226,10 @@ fn paint(r: &Row<'_>, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
     let used = end.saturating_sub(right) + 1 + fixed;
     let room = a.width.saturating_sub(used + 12);
     let cells = &r.cells[..r.cells.len().min(usize::from(room.max(2)))];
-    for (g, role) in cells.iter().rev() {
+    for (g, t) in cells.iter().rev() {
         right = right.saturating_sub(1);
-        b.set_stringn(right, a.y, g, 1, tone(*role));
+        let st = if sel { st } else { st.fg(t.color(cx.theme)) };
+        b.set_stringn(right, a.y, g, 1, st);
     }
     if !cells.is_empty() {
         right = right.saturating_sub(1);

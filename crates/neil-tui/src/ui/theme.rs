@@ -6,7 +6,7 @@
 //! vendor/cascivo-tui/PATCH.md). Under `NO_COLOR` the weight alone shows focus.
 
 use super::{ColorDepth, RenderCx, Role, Theme};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::widgets::{Block, BorderType};
 
 /// Class of a focused frame.
@@ -15,6 +15,43 @@ pub const FOCUS: &str = "border border-thick border-accent";
 pub const IDLE: &str = "border border-muted";
 /// Appended to a modal surface (always focused).
 pub const MODAL: &str = "border-thick border-accent";
+
+/// The colour of one status glyph: a kit role, or [`Tone::Merged`], the one colour the kit
+/// has no role for (a merged pull request is purple, as on GitHub; no other state shares it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Role(Role),
+    Merged,
+}
+
+impl From<Role> for Tone {
+    fn from(r: Role) -> Self {
+        Self::Role(r)
+    }
+}
+
+impl Tone {
+    /// The colour at this theme's depth.
+    pub fn color(self, theme: &Theme) -> Color {
+        match self {
+            Self::Role(r) => theme.color(r),
+            Self::Merged => merged(theme),
+        }
+    }
+}
+
+/// Purple of a merged pull request: `#a371f7` on dark, `#8250df` on light at truecolor;
+/// 256 colours 141 / 98; magenta at 16 colours; none under `NO_COLOR` (the glyph carries it).
+pub fn merged(theme: &Theme) -> Color {
+    let light = theme.name() == "light";
+    match theme.depth() {
+        ColorDepth::TrueColor if light => Color::Rgb(0x82, 0x50, 0xdf),
+        ColorDepth::TrueColor => Color::Rgb(0xa3, 0x71, 0xf7),
+        ColorDepth::Ansi256 => Color::Indexed(if light { 98 } else { 141 }),
+        ColorDepth::Ansi16 => Color::Magenta,
+        ColorDepth::None => Color::Reset,
+    }
+}
 
 /// The frame class for a focus state.
 pub fn frame(on: bool) -> &'static str {
@@ -86,6 +123,19 @@ pub fn from_env() -> Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merged_is_purple_by_depth() {
+        let dark = Theme::by_name("terminal").cloned().unwrap();
+        let light = Theme::by_name("light").cloned().unwrap();
+        let at = |t: &Theme, d| merged(&t.quantize(d));
+        assert_eq!(at(&dark, ColorDepth::TrueColor), Color::Rgb(163, 113, 247));
+        assert_eq!(at(&light, ColorDepth::TrueColor), Color::Rgb(130, 80, 223));
+        assert_eq!(at(&dark, ColorDepth::Ansi256), Color::Indexed(141));
+        assert_eq!(at(&light, ColorDepth::Ansi256), Color::Indexed(98));
+        assert_eq!(at(&dark, ColorDepth::Ansi16), Color::Magenta);
+        assert_eq!(at(&dark, ColorDepth::None), Color::Reset);
+    }
 
     #[test]
     fn pick_follows_the_terminal() {

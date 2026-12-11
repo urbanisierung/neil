@@ -257,6 +257,62 @@ impl Prefs {
     }
 }
 
+/// The rows of "This device" in Settings: the keys of this file, shown and written through
+/// this module (not the config writer, never synced). `(key, words)`: `words` is the fixed
+/// set of values, or empty for a whole number of seconds.
+pub const DEVICE: [(&str, &[&str]); 5] = [
+    ("theme", &["dark", "light"]),
+    ("auto_advance", &["auto", "key", "off"]),
+    ("send_delay_s", &[]),
+    ("group_by", &["config", "repo", "status"]),
+    ("intro", &["on", "off"]),
+];
+
+impl Prefs {
+    /// The value of a [`DEVICE`] key as text.
+    pub fn device_get(&self, key: &str) -> Option<String> {
+        Some(match key {
+            "theme" => if self.light_theme { "light" } else { "dark" }.into(),
+            "auto_advance" => match self.stage_advance {
+                Advance::Auto => "auto",
+                Advance::Key => "key",
+                Advance::Off => "off",
+            }
+            .into(),
+            "send_delay_s" => self.stage_send_delay_s.to_string(),
+            "group_by" => self.group_by.map_or("config", |g| g.word()).into(),
+            "intro" => if self.stage_intro { "on" } else { "off" }.into(),
+            _ => return None,
+        })
+    }
+
+    /// Sets a [`DEVICE`] key from text; an unknown key or value is an error.
+    pub fn device_set(mut self, key: &str, v: &str) -> Result<Self, String> {
+        let v = v.trim();
+        match (key, v) {
+            ("theme", "dark" | "light") => self.light_theme = v == "light",
+            ("auto_advance", "auto") => self.stage_advance = Advance::Auto,
+            ("auto_advance", "key") => self.stage_advance = Advance::Key,
+            ("auto_advance", "off") => self.stage_advance = Advance::Off,
+            ("send_delay_s", n) => {
+                let n: u8 = n
+                    .parse()
+                    .ok()
+                    .filter(|n| *n <= MAX_DELAY_S)
+                    .ok_or_else(|| format!("a whole number of seconds, 0 to {MAX_DELAY_S}"))?;
+                self.stage_send_delay_s = n;
+            }
+            ("group_by", "config") => self.group_by = None,
+            ("group_by", "repo" | "status") => {
+                self.group_by = Some(crate::rail::GroupBy::of(v));
+            }
+            ("intro", "on" | "off") => self.stage_intro = v == "on",
+            _ => return Err(format!("not a value of {key}")),
+        }
+        Ok(self)
+    }
+}
+
 pub fn path(dir: &Path) -> PathBuf {
     dir.join(FILE)
 }

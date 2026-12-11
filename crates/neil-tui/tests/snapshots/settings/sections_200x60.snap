@@ -27,6 +27,7 @@
 ┃ Updates              ┃│                                                                                                                                                                              │
 ┃ Web and remote       ┃│                                                                                                                                                                              │
 ┃ Integrations         ┃│                                                                                                                                                                              │
+┃ Bridges              ┃│                                                                                                                                                                              │
 ┃ Overlay              ┃│                                                                                                                                                                              │
 ┃ Light                ┃│                                                                                                                                                                              │
 ┃ Groups               ┃│                                                                                                                                                                              │
@@ -38,11 +39,10 @@
 ┃ Wizards              ┃│                                                                                                                                                                              │
 ┃ Writes               ┃│                                                                                                                                                                              │
 ┃ Web views            ┃│                                                                                                                                                                              │
+┃ This device          ┃│                                                                                                                                                                              │
 ┃ Setup repositories...┃│                                                                                                                                                                              │
 ┃ Config sync...       ┃│                                                                                                                                                                              │
 ┃ Reset Neil...        ┃│                                                                                                                                                                              │
-┃                      ┃│                                                                                                                                                                              │
-┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
