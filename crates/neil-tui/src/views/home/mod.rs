@@ -169,6 +169,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 app.home.loaded = true;
                 crate::views::lanes::prune_terms(app);
                 crate::views::lanes::status::refresh(app);
+                crate::views::lanes::want_refs(app);
                 projects::update(app, projects::Msg::Snapshot, fx);
                 project::update(app, project::Msg::Snapshot, fx);
             }

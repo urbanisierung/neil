@@ -870,6 +870,7 @@ pub mod lanes {
         ("u", "remove"),
         ("L", "new local session"),
         ("h/l", "fold"),
+        ("c", "copy branch"),
     ];
     /// The context menu of a project or an activity (`.`, Shift+F10, right click).
     pub const MENU: &[(&str, &str)] = &[

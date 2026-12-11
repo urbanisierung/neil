@@ -134,7 +134,7 @@ fn tree_act(lane: Lane) -> Rc<dyn Fn(Act) -> Option<Root>> {
             (Act::Move(i), Lane::Projects) => super::Msg::SelProject(i),
             (Act::Move(i), _) => super::Msg::SelAct(i),
             (Act::Fold(i, o), l) => super::Msg::Fold(l, i, o),
-            (Act::Activate(_), l) => super::Msg::Focus(l.next(1)),
+            (Act::Activate(i), l) => super::Msg::Activate(l, i),
         }))
     })
 }
@@ -334,10 +334,82 @@ fn details(app: &App) -> Vec<Node<Root>> {
                 v.push(muted(
                     "The session is not running here; its pane shows when it does.",
                 ));
+                v.extend(refs_block(app, a));
             }
             v
         }
+        ASel::Branch(..) | ASel::Pr(..) => ref_details(app, sel),
     }
+}
+
+/// A session's branches and their PRs, one line each (what the Activities lane nests).
+fn refs_block(app: &App, a: neil_core::project::ActivityId) -> Vec<Node<Root>> {
+    let Some(r) = app.lanes.refs.get(&a) else {
+        return match app.lanes.refs_busy.contains(&a) {
+            true => vec![gap(), muted("Reading branches…")],
+            false => vec![],
+        };
+    };
+    if r.rows.is_empty() {
+        return vec![gap(), muted("No branches or PRs found.")];
+    }
+    let mut v = vec![gap(), muted("Branches and PRs")];
+    for b in &r.rows {
+        v.push(line(format!("⎇ {}", super::rows::branch_label(b))));
+        for p in &b.prs {
+            v.push(line(format!(
+                "  #{} {} · {}",
+                p.pr.number,
+                p.pr.title,
+                super::rows::pr_state(&p.state)
+            )));
+        }
+    }
+    v
+}
+
+/// A branch or PR row: everything known about it, and its keys.
+fn ref_details(app: &App, sel: ASel) -> Vec<Node<Root>> {
+    let Some((b, pr)) = super::rows::ref_of(&app.lanes.refs, sel) else {
+        return vec![muted("Gone")];
+    };
+    let session = (sel.act())
+        .and_then(|a| app.home.snap.acts.iter().find(|x| x.id == a))
+        .map_or(String::new(), |x| x.title.clone());
+    let sync = if b.sync.is_empty() {
+        "not in a folder here"
+    } else {
+        b.sync.as_str()
+    };
+    let link = super::open::ref_link(app, sel).map(|l| l.url());
+    let mut v = match pr {
+        Some(p) => vec![
+            text(format!("#{} {}", p.pr.number, p.pr.title))
+                .class("text-accent truncate shrink-0")
+                .into(),
+            muted("Pull request"),
+            gap(),
+            fact("State", super::rows::pr_state(&p.state)),
+            fact("Branch", &b.name),
+        ],
+        None => vec![
+            text(b.name.clone())
+                .class("text-accent truncate shrink-0")
+                .into(),
+            muted("Branch"),
+            gap(),
+            fact("Upstream", sync),
+            fact("PRs", b.prs.len().to_string()),
+        ],
+    };
+    v.push(fact("Repository", b.repo.as_deref().unwrap_or("—")));
+    v.push(fact("Session", session));
+    if let Ok(u) = link {
+        v.push(fact("Link", u));
+    }
+    v.push(gap());
+    v.push(muted("o  open on GitHub · c  copy branch name · .  menu"));
+    v
 }
 
 /// A command watch: the command, how its newest run stands, then its live output (stdout,

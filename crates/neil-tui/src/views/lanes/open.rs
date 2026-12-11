@@ -1,4 +1,5 @@
-//! `o`: open a cloud session on claude.ai.
+//! `o`: open a cloud session on claude.ai, or a session's branch or PR row on GitHub (the
+//! PR page, else the branch's compare page; built by `neil_ui` links, never free text).
 //!
 //! The URL is `https://claude.ai/code/<session id>` (`neil_core::claude_ai::session_url`,
 //! the only builder; ids look like `session_01…`). The activity's key is Neil's own session
@@ -8,6 +9,7 @@
 //! the host terminal's clipboard (OSC 52).
 
 use super::Msg;
+use super::rows::ASel;
 use crate::rt::Fx;
 use crate::ui::Kind;
 use crate::views::toasts::toast;
@@ -54,10 +56,36 @@ pub fn start(app: &mut App, a: ActivityId, fx: &mut Fx) {
         Ok(l) => l,
         Err(e) => return toast(app, Kind::Warning, e),
     };
+    launch(app, neil_ui::BrowserLink::Claude(link), fx);
+}
+
+/// The GitHub page of a branch or PR row: the PR, else the branch's compare page.
+pub fn ref_link(app: &App, sel: ASel) -> Result<neil_ui::BrowserLink, &'static str> {
+    let (b, pr) = super::rows::ref_of(&app.lanes.refs, sel).ok_or("That branch is gone")?;
+    let repo = b
+        .repo
+        .as_deref()
+        .ok_or("The repository of this branch is not known")?;
+    let link = match pr {
+        Some(p) => neil_ui::PrLink::new(repo, p.pr.number).map(neil_ui::BrowserLink::Pr),
+        None => neil_ui::model::CompareLink::new(repo, &b.name).map(neil_ui::BrowserLink::Compare),
+    };
+    link.ok_or("No GitHub page for this branch")
+}
+
+/// `o` / Enter on a branch or PR row.
+pub fn start_ref(app: &mut App, sel: ASel, fx: &mut Fx) {
+    match ref_link(app, sel) {
+        Ok(l) => launch(app, l, fx),
+        Err(e) => toast(app, Kind::Warning, e),
+    }
+}
+
+fn launch(app: &mut App, link: neil_ui::BrowserLink, fx: &mut Fx) {
     let f = (app.lanes.opener.as_ref().map(|o| o.0.clone()))
         .or_else(|| app.jobs.as_ref().map(|j| j.handle().open.clone()));
+    let url = link.url();
     let Some(f) = f else {
-        let url = link.url();
         return done(
             app,
             &url,
@@ -65,8 +93,7 @@ pub fn start(app: &mut App, a: ActivityId, fx: &mut Fx) {
             fx,
         );
     };
-    let url = link.url();
-    let work = move || (f)(&neil_ui::BrowserLink::Claude(link), None);
+    let work = move || (f)(&link, None);
     match app.jobs.clone() {
         Some(j) => j.blocking(move |_| Some(Root::Lanes(Msg::Opened(url, work())))),
         None => done(app, &url, work(), fx),

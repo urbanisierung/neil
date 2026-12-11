@@ -3,11 +3,21 @@
 
 use crate::ui::Role;
 use crate::ui::tree::{Fold, Row, TreeData};
-use crate::views::home::store::Snapshot;
+use crate::views::home::store::{BranchLine, Snapshot};
 use crate::views::status::Badge;
 use neil_core::project::{ActivityId, ActivityKind, ProjectId};
 use neil_storage::ActivityRow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The branches and PRs read for one session activity, and when (`Snapshot::now`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Refs {
+    pub at: i64,
+    pub rows: Vec<BranchLine>,
+}
+
+/// The read branches of the session activities, by activity.
+pub type RefMap = BTreeMap<ActivityId, Refs>;
 
 /// Deepest row painted (a deeper tree is cut, never looped).
 const DEPTH: u8 = 16;
@@ -39,6 +49,22 @@ pub enum ARow {
         depth: u8,
         fold: Fold,
     },
+    /// Branch `b` of session activity `act` (an index into its [`Refs`]).
+    Branch {
+        act: ActivityId,
+        b: usize,
+        depth: u8,
+        label: String,
+    },
+    /// PR `p` of branch `b` of session activity `act`.
+    Pr {
+        act: ActivityId,
+        b: usize,
+        p: usize,
+        depth: u8,
+        label: String,
+        state: &'static str,
+    },
 }
 
 /// What the Activities lane has selected (by identity).
@@ -46,6 +72,18 @@ pub enum ARow {
 pub enum ASel {
     Group(ProjectId),
     Act(ActivityId),
+    Branch(ActivityId, usize),
+    Pr(ActivityId, usize, usize),
+}
+
+impl ASel {
+    /// The activity a row is or belongs to (`None`: a group).
+    pub fn act(self) -> Option<ActivityId> {
+        match self {
+            ASel::Group(_) => None,
+            ASel::Act(a) | ASel::Branch(a, _) | ASel::Pr(a, _, _) => Some(a),
+        }
+    }
 }
 
 impl ARow {
@@ -53,6 +91,79 @@ impl ARow {
         match self {
             ARow::Group { id, .. } => ASel::Group(*id),
             ARow::Act { id, .. } => ASel::Act(*id),
+            ARow::Branch { act, b, .. } => ASel::Branch(*act, *b),
+            ARow::Pr { act, b, p, .. } => ASel::Pr(*act, *b, *p),
+        }
+    }
+}
+
+/// The branch and PR of a ref row, from the read refs.
+pub fn ref_of(
+    refs: &RefMap,
+    sel: ASel,
+) -> Option<(&BranchLine, Option<&crate::views::home::store::PrRef>)> {
+    match sel {
+        ASel::Branch(a, b) => Some((refs.get(&a)?.rows.get(b)?, None)),
+        ASel::Pr(a, b, p) => {
+            let br = refs.get(&a)?.rows.get(b)?;
+            Some((br, Some(br.prs.get(p)?)))
+        }
+        _ => None,
+    }
+}
+
+/// A PR state as shown (`open`, `draft`, `merged`, `closed`; else `open`).
+pub fn pr_state(s: &str) -> &'static str {
+    match s {
+        "draft" => "draft",
+        "merged" => "merged",
+        "closed" => "closed",
+        _ => "open",
+    }
+}
+
+/// The colour of a PR state.
+pub fn pr_role(s: &str) -> Role {
+    match s {
+        "draft" => Role::Muted,
+        "merged" => Role::Accent,
+        "closed" => Role::Danger,
+        _ => Role::Success,
+    }
+}
+
+/// A branch row's label: the name, then how it stands against its upstream.
+pub fn branch_label(b: &BranchLine) -> String {
+    if b.sync.is_empty() {
+        b.name.clone()
+    } else {
+        format!("{} {}", b.name, b.sync)
+    }
+}
+
+fn push_refs(refs: &RefMap, a: ActivityId, depth: u8, out: &mut Vec<ARow>) {
+    let Some(r) = refs.get(&a) else { return };
+    for (b, br) in r.rows.iter().enumerate() {
+        out.push(ARow::Branch {
+            act: a,
+            b,
+            depth,
+            label: branch_label(br),
+        });
+        for (p, pr) in br.prs.iter().enumerate() {
+            out.push(ARow::Pr {
+                act: a,
+                b,
+                p,
+                depth: depth.saturating_add(1),
+                label: format!(
+                    "#{} {} · {}",
+                    pr.pr.number,
+                    pr.pr.title,
+                    pr_state(&pr.state)
+                ),
+                state: pr_state(&pr.state),
+            });
         }
     }
 }
@@ -121,12 +232,23 @@ pub fn activities(
     folded_groups: &BTreeSet<ProjectId>,
     folded: &BTreeSet<ActivityId>,
     needs: &dyn Fn(&ActivityRow) -> bool,
+    refs: &RefMap,
 ) -> Vec<ARow> {
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
-    project_acts(s, root, 0, folded, needs, &mut out);
+    project_acts(s, root, 0, folded, needs, refs, &mut out);
     for c in children(s, Some(root)) {
-        group(s, c, 0, folded_groups, folded, needs, &mut seen, &mut out);
+        group(
+            s,
+            c,
+            0,
+            folded_groups,
+            folded,
+            needs,
+            refs,
+            &mut seen,
+            &mut out,
+        );
     }
     out
 }
@@ -139,6 +261,7 @@ fn group(
     fg: &BTreeSet<ProjectId>,
     fa: &BTreeSet<ActivityId>,
     needs: &dyn Fn(&ActivityRow) -> bool,
+    refs: &RefMap,
     seen: &mut BTreeSet<ProjectId>,
     out: &mut Vec<ARow>,
 ) {
@@ -159,9 +282,9 @@ fn group(
     if closed {
         return;
     }
-    project_acts(s, p.id, depth + 1, fa, needs, out);
+    project_acts(s, p.id, depth + 1, fa, needs, refs, out);
     for k in kids {
-        group(s, k, depth + 1, fg, fa, needs, seen, out);
+        group(s, k, depth + 1, fg, fa, needs, refs, seen, out);
     }
 }
 
@@ -171,6 +294,7 @@ fn project_acts(
     depth: u8,
     folded: &BTreeSet<ActivityId>,
     needs: &dyn Fn(&ActivityRow) -> bool,
+    refs: &RefMap,
     out: &mut Vec<ARow>,
 ) {
     let mine: Vec<usize> = (0..s.acts.len())
@@ -183,24 +307,27 @@ fn project_acts(
         at: usize,
         depth: u8,
         folded: &BTreeSet<ActivityId>,
+        refs: &RefMap,
         out: &mut Vec<ARow>,
     ) {
         let a = &s.acts[at];
         let kids: Vec<usize> = (mine.iter().copied())
             .filter(|&c| s.acts[c].parent_id == Some(a.id) && c != at)
             .collect();
+        let branches = refs.get(&a.id).is_some_and(|r| !r.rows.is_empty());
         let closed = folded.contains(&a.id);
         out.push(ARow::Act {
             idx: at,
             id: a.id,
             depth,
-            fold: fold(!kids.is_empty(), closed),
+            fold: fold(!kids.is_empty() || branches, closed),
         });
         if closed || depth >= DEPTH {
             return;
         }
+        push_refs(refs, a.id, depth + 1, out);
         for c in kids {
-            add(s, mine, c, depth + 1, folded, out);
+            add(s, mine, c, depth + 1, folded, refs, out);
         }
     }
     let mut roots: Vec<usize> = (mine.iter().copied())
@@ -214,7 +341,7 @@ fn project_acts(
     };
     roots.sort_by_key(|&i| !wants(i));
     for i in roots {
-        add(s, &mine, i, depth, folded, out);
+        add(s, &mine, i, depth, folded, refs, out);
     }
 }
 
@@ -295,6 +422,25 @@ impl TreeData for AData {
                 }
                 x
             }
+            ARow::Branch { depth, label, .. } => {
+                let mut x = Row::new(label);
+                x.depth = *depth;
+                x.fold = Fold::Leaf;
+                x.lead = Some(("⎇", Role::Muted));
+                x
+            }
+            ARow::Pr {
+                depth,
+                label,
+                state,
+                ..
+            } => {
+                let mut x = Row::new(label);
+                x.depth = *depth;
+                x.fold = Fold::Leaf;
+                x.lead = Some(("#", pr_role(state)));
+                x
+            }
         }
     }
 }
@@ -368,12 +514,20 @@ mod tests {
     #[test]
     fn activities_group_sub_projects_and_nest_children() {
         let s = snap();
-        let r = activities(&s, 1, &BTreeSet::new(), &BTreeSet::new(), &|_| false);
+        let r = activities(
+            &s,
+            1,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &|_| false,
+            &RefMap::new(),
+        );
         let v: Vec<_> = r
             .iter()
             .map(|r| match r {
                 ARow::Group { id, depth, .. } => (format!("g{id}"), *depth),
                 ARow::Act { id, depth, .. } => (format!("a{id}"), *depth),
+                _ => unreachable!(),
             })
             .collect();
         let want = [
@@ -385,10 +539,81 @@ mod tests {
             ("a13", 2),
         ];
         assert_eq!(v, want.map(|(a, b)| (a.to_string(), b as u8)).to_vec());
-        let r = activities(&s, 1, &BTreeSet::from([2]), &BTreeSet::from([10]), &|_| {
-            false
-        });
+        let r = activities(
+            &s,
+            1,
+            &BTreeSet::from([2]),
+            &BTreeSet::from([10]),
+            &|_| false,
+            &RefMap::new(),
+        );
         assert_eq!(r.len(), 2, "child of 10 and the group's rows are folded");
+    }
+
+    fn refs() -> RefMap {
+        use crate::views::home::store::PrRef;
+        let pr = |n, st: &str| PrRef {
+            pr: neil_storage::PrMatch {
+                number: n,
+                title: format!("pr{n}"),
+                ..Default::default()
+            },
+            state: st.into(),
+        };
+        let br = |name: &str, sync: &str, prs| BranchLine {
+            name: name.into(),
+            repo: Some("acme/widgets".into()),
+            sync: sync.into(),
+            prs,
+        };
+        RefMap::from([(
+            12,
+            Refs {
+                at: 0,
+                rows: vec![
+                    br("feat/a", "↑2", vec![pr(7, "merged")]),
+                    br("main", "pushed", vec![]),
+                ],
+            },
+        )])
+    }
+
+    #[test]
+    fn session_branches_and_prs_nest_under_their_activity_and_fold() {
+        let s = snap();
+        let r = activities(
+            &s,
+            1,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &|_| false,
+            &refs(),
+        );
+        let at = r.iter().position(|x| x.sel() == ASel::Act(12)).unwrap();
+        let ARow::Act { fold, depth, .. } = &r[at] else {
+            panic!()
+        };
+        assert_eq!((*fold, *depth), (Fold::Open, 1));
+        assert_eq!(r[at + 1].sel(), ASel::Branch(12, 0));
+        assert_eq!(r[at + 2].sel(), ASel::Pr(12, 0, 0));
+        assert_eq!(r[at + 3].sel(), ASel::Branch(12, 1));
+        let ARow::Pr { label, depth, .. } = &r[at + 2] else {
+            panic!()
+        };
+        assert_eq!((label.as_str(), *depth), ("#7 pr7 · merged", 3));
+        let m = refs();
+        let (b, p) = ref_of(&m, ASel::Pr(12, 0, 0)).unwrap();
+        assert_eq!((b.name.as_str(), p.unwrap().pr.number), ("feat/a", 7));
+        assert_eq!(ASel::Pr(12, 0, 0).act(), Some(12));
+        let r2 = activities(
+            &s,
+            1,
+            &BTreeSet::new(),
+            &BTreeSet::from([12]),
+            &|_| false,
+            &m,
+        );
+        assert_eq!(r2.len(), r.len() - 3, "folding the session hides its refs");
     }
 
     #[test]
@@ -404,12 +629,12 @@ mod tests {
                 .collect()
         };
         let none = BTreeSet::new();
-        let r = activities(&s, 1, &none, &none, &|x| x.id == 14);
+        let r = activities(&s, 1, &none, &none, &|x| x.id == 14, &RefMap::new());
         assert_eq!(&ids(r)[..3], [14, 10, 11]);
         // A child that needs the user lifts its parent.
-        let r = activities(&s, 1, &none, &none, &|x| x.id == 11);
+        let r = activities(&s, 1, &none, &none, &|x| x.id == 11, &RefMap::new());
         assert_eq!(&ids(r)[..3], [10, 11, 14]);
-        let r = activities(&s, 1, &none, &none, &|_| false);
+        let r = activities(&s, 1, &none, &none, &|_| false, &RefMap::new());
         assert_eq!(&ids(r)[..3], [10, 11, 14]);
     }
 

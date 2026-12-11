@@ -47,6 +47,7 @@ mod retention;
 mod routines;
 #[cfg(feature = "app-handle")]
 mod search_corpus;
+mod session_refs;
 mod sessions;
 #[cfg(feature = "app-handle")]
 mod slack_post;
