@@ -121,6 +121,9 @@ pub struct LocalStart {
     /// The repository the session runs in (one of `repos`).
     pub cwd: String,
     pub prompt: String,
+    /// `claude --model` (`None`: claude's own default). Remembered per spawn, so a resume
+    /// repeats it.
+    pub model: Option<String>,
 }
 
 pub trait Store: Send + Sync {
@@ -232,6 +235,10 @@ pub trait Store: Send + Sync {
         Err("adding an account is not available here".into())
     }
     fn prompts(&self) -> Vec<PromptLine> {
+        Vec::new()
+    }
+    /// `--model` values earlier sessions were started with, last used first.
+    fn recent_models(&self) -> Vec<String> {
         Vec::new()
     }
     /// Saves prompt `name` (a file in the prompts folder), replacing one of that name.

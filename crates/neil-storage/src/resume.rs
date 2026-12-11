@@ -63,6 +63,17 @@ impl Db {
             .query_map([state.as_str()], to_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?)
     }
+    /// The `--model` values sessions were spawned with, newest first, distinct (at most `n`).
+    pub fn recent_models(&self, n: usize) -> Result<Vec<String>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT model FROM session_resume WHERE model IS NOT NULL AND model<>'' \
+             GROUP BY model ORDER BY MAX(rowid) DESC LIMIT ?1",
+        )?;
+        Ok(st
+            .query_map([n as i64], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
     pub fn set_resume_claude_id(&self, id: &SessionId, claude_id: &str) -> Result<()> {
         self.conn().execute(
             "INSERT INTO session_resume(session_id,claude_session_id) VALUES(?1,?2)

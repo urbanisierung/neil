@@ -165,6 +165,8 @@ fn one_repo_starts_in_its_checkout() {
     t.press("shift+l");
     t.snapshot("lanes_local", "repos_120x40");
     t.type_text("wid").press("enter");
+    t.snapshot("lanes_local", "model_120x40");
+    t.press("enter");
     t.snapshot("lanes_local", "prompt_120x40");
     t.type_text("fix the build").press("enter");
     let got = s.started.lock().unwrap().clone();
@@ -175,11 +177,33 @@ fn one_repo_starts_in_its_checkout() {
             repos: vec!["acme/widgets".into()],
             cwd: "acme/widgets".into(),
             prompt: "fix the build".into(),
+            model: None,
         }]
     );
     let l = &t.core.app.0.lanes;
     assert!(l.local.is_none(), "closed after the start");
     assert_eq!(l.status, "session started in acme/widgets");
+}
+
+#[test]
+fn a_picked_model_is_passed_and_typing_names_another() {
+    let (mut t, s) = at(gh(), None, 120, 40);
+    t.press("shift+l");
+    t.type_text("wid").press("enter");
+    // rows: default, opus, sonnet, haiku; Down three times = haiku
+    t.press("down").press("down").press("down").press("enter");
+    t.type_text("go").press("enter");
+    assert_eq!(s.started.lock().unwrap()[0].model.as_deref(), Some("haiku"));
+    // A typed name that is not a suggestion is a row of its own.
+    let (mut t, s) = at(gh(), None, 120, 40);
+    t.press("shift+l");
+    t.type_text("wid").press("enter");
+    t.type_text("claude-x-1").press("enter");
+    t.type_text("go").press("enter");
+    assert_eq!(
+        s.started.lock().unwrap()[0].model.as_deref(),
+        Some("claude-x-1")
+    );
 }
 
 #[test]
@@ -190,6 +214,7 @@ fn several_repos_pick_the_working_folder() {
     t.press("space").press("down").press("space").press("enter");
     t.snapshot("lanes_local", "cwd_120x40");
     t.press("down")
+        .press("enter")
         .press("enter")
         .type_text("go")
         .press("enter");
@@ -205,7 +230,10 @@ fn a_failed_start_returns_to_the_prompt_with_the_reason() {
     let r = t.render();
     assert!(r.contains("gh not signed in"), "{r}");
     t.snapshot("lanes_local", "repos_no_gh_80x24");
-    t.press("enter").type_text("x").press("enter");
+    t.press("enter")
+        .press("enter")
+        .type_text("x")
+        .press("enter");
     let l = &t.core.app.0.lanes;
     let st = l.local.as_ref().expect("still open");
     assert_eq!(st.step, local::Step::Prompt);
@@ -254,7 +282,10 @@ fn empty_list_explains_and_takes_a_typed_repo() {
         r.contains("[x] acme/widgets") && r.contains("1 marked"),
         "{r}"
     );
-    t.press("enter").type_text("go").press("enter");
+    t.press("enter")
+        .press("enter")
+        .type_text("go")
+        .press("enter");
     assert_eq!(s.started.lock().unwrap()[0].repos, ["acme/widgets"]);
 }
 
@@ -320,7 +351,7 @@ fn space_marks_and_arrows_move() {
     let st = t.core.app.0.lanes.local.as_ref().unwrap();
     assert_eq!(
         (st.step, st.marked.clone()),
-        (local::Step::Prompt, vec!["acme/docs".into()])
+        (local::Step::Model, vec!["acme/docs".into()])
     );
 }
 

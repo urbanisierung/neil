@@ -336,6 +336,20 @@ fn v3_database_migrates_to_cloud_location() {
 }
 
 #[test]
+fn recent_models_are_newest_first_and_distinct() {
+    let db = Db::open_in_memory().unwrap();
+    let (a, b, c) = (sess(None), sess(None), sess(None));
+    for x in [&a, &b, &c] {
+        db.insert_session(x).unwrap();
+    }
+    db.set_resume_launch(&a.id, Some("opus"), &[]).unwrap();
+    db.set_resume_launch(&b.id, Some("haiku"), &[]).unwrap();
+    db.set_resume_launch(&c.id, Some("opus"), &[]).unwrap();
+    assert_eq!(db.recent_models(5).unwrap(), ["opus", "haiku"]);
+    assert_eq!(db.recent_models(1).unwrap(), ["opus"]);
+}
+
+#[test]
 fn resume_info_roundtrip() {
     let db = Db::open_in_memory().unwrap();
     let s = sess(None);

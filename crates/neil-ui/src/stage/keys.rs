@@ -895,6 +895,13 @@ pub mod lanes {
     ];
     pub const LOCAL_CWD: &[(&str, &str)] =
         &[("↑↓", "pick"), ("Enter", "working folder"), ("Esc", "back")];
+    /// The model step: pick a suggestion or type a model name.
+    pub const LOCAL_MODEL: &[(&str, &str)] = &[
+        ("↑↓", "move"),
+        ("type", "model name"),
+        ("Enter", "next"),
+        ("Esc", "back"),
+    ];
     pub const LOCAL_PROMPT: &[(&str, &str)] = &[("Enter", "start"), ("Esc", "back")];
     /// The prompt step with saved prompts listed under it.
     pub const LOCAL_PROMPT_SAVED: &[(&str, &str)] = &[

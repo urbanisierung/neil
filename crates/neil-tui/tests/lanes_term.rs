@@ -326,6 +326,30 @@ fn a_local_session_activity_takes_keys_in_details() {
     assert!(!r.app().term.live(&k));
 }
 
+/// Regression: after a restart a local session is `failed` (no process). Enter in Details
+/// did nothing (it entered a dead pane); it now asks the orchestrator to resume it.
+#[test]
+fn enter_resumes_a_local_session_left_by_a_restart() {
+    let mut r = Rig::new(false);
+    let mut v = session_view("l1");
+    v.facts.status = "failed".into();
+    r.t.core.app.0.host.views = Arc::new(vec![v]);
+    r.t.msg(Msg::Home(H::Reload));
+    let i = row_of(r.app(), K::Local);
+    r.select(i);
+    r.t.press("enter");
+    let id: SessionId = "l1".parse().unwrap();
+    assert!(
+        r.app()
+            .host
+            .unrun
+            .iter()
+            .any(|c| matches!(c, neil_ui::Cmd::Resume(x) if *x == id)),
+        "Enter resumes: {:?}",
+        r.app().host.unrun
+    );
+}
+
 /// A real shell on a real PTY: the Details lane types into it and shows its answer.
 #[test]
 fn a_real_shell_answers_in_details() {

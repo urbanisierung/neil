@@ -273,6 +273,7 @@ impl Store for DesktopStore {
             location: Some(neil_core::Location::Local),
             dir: Some(dir),
             add_dirs,
+            model: s.model.clone(),
             ..Default::default()
         };
         progress("Starting the session…".into());
@@ -378,6 +379,9 @@ impl Store for DesktopStore {
             argv: vec![a.claude_bin, "auth".into(), "login".into()],
             env: neil_core::accounts::spawn_env(&self.w.cfg, account, h.as_deref()),
         })
+    }
+    fn recent_models(&self) -> Vec<String> {
+        self.w.db.recent_models(8).unwrap_or_default()
     }
     fn prompts(&self) -> Vec<PromptLine> {
         let Ok(d) = crate::projects_cmd::prompts_dir() else {
