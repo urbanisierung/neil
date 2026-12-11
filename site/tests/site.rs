@@ -164,10 +164,86 @@ fn every_page_has_title_and_description() {
 #[test]
 fn landing_keeps_anchors_and_install_commands() {
     let html = fs::read_to_string(out().join("index.html")).unwrap();
-    for id in ["main", "features", "safety", "keyboard", "install"] {
+    for id in [
+        "main",
+        "features",
+        "lanes",
+        "activities",
+        "find",
+        "prs",
+        "sessions",
+        "safety",
+        "keyboard",
+        "install",
+    ] {
         assert!(html.contains(&format!("id=\"{id}\"")), "no #{id}");
     }
     assert!(html.contains("github.com/urbanisierung/neil/releases/latest/download/install.sh"));
     assert!(html.contains("github.com/urbanisierung/neil/releases/latest/download/install.ps1"));
     assert!(out().join("_headers").is_file() && out().join("404.html").is_file());
+}
+
+#[test]
+fn more_group_is_empty() {
+    let index = fs::read_to_string(out().join("docs/index.html")).unwrap();
+    assert!(!index.contains(">More<"), "a doc is missing from nav.json");
+}
+
+/// Pages whose source is owned by the keys lane and still says "Ctrl+Enter" until it merges.
+/// Empty this list when stage/tui8-keys is in.
+const KEYS_LANE_PENDING: &[&str] = &[
+    "docs/ux/",
+    "docs/feedback/",
+    "docs/security/",
+    "docs/cloud-follow/",
+];
+
+#[test]
+fn no_page_says_ctrl_enter() {
+    for (rel, html) in pages() {
+        let url = rel.trim_end_matches("index.html");
+        if KEYS_LANE_PENDING.contains(&url) {
+            continue;
+        }
+        assert!(
+            !html.to_lowercase().contains("ctrl+enter"),
+            "{rel} names the old commit chord"
+        );
+    }
+}
+
+/// Keys of the lanes keymap table (round 2, section 4). Copy from `keys::lanes` when it changes.
+const LANES_KEYS: &[&str] = &[
+    "Tab",
+    "Shift+Tab",
+    "Enter",
+    "`o`",
+    "`O`",
+    "`/`",
+    "`g`",
+    "`a`",
+    "`L`",
+    "`Q`",
+    "`S`",
+    "`.`",
+    "`@`",
+    "`Ctrl+V`",
+    "`G`",
+    "`z`",
+    "`?`",
+    "`F1`",
+    "`Esc`",
+    "`Ctrl+S`",
+    "`Ctrl+g`",
+    "`Ctrl+K`",
+    "`Ctrl+Q`",
+];
+
+#[test]
+fn keyboard_md_names_every_lanes_key() {
+    let md = fs::read_to_string(site().join("docs/keyboard.md")).unwrap();
+    for k in LANES_KEYS {
+        let bare = k.trim_matches('`');
+        assert!(md.contains(k) || md.contains(bare), "keyboard.md lacks {k}");
+    }
 }

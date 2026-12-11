@@ -41,6 +41,8 @@ other value is a full `target=level` list, e.g. `NEIL_LOG=info,hyper=warn`.
 
 ## Features
 
+- Lanes: Projects, Activities, Details. `a` + letter adds any activity (local, opencode, cloud, terminal, PR watch, command watch, subscription, discovered, quick session); `/` finds across all projects, `g` jumps to the next row that needs you ([docs/LANES.md](docs/LANES.md)).
+- Status glyphs per row (PRs, sessions, command watches), attach files and images, session profiles, scoped expiring grants for MCP prompts of local sessions.
 - Spawn sessions via `claude --cloud` in a PTY; FIFO queue past `max_concurrent_sessions`.
 - Zero-token watchdog: stall, decision prompt and context% detected from the terminal screen.
 - Rule-driven state/light/attention/queues (CEL), PR flow tracking, `neil explain <session>`.

@@ -1,0 +1,129 @@
+# Lanes: projects and activities
+
+The main screen of `neil` is three lanes side by side: **Projects**, **Activities** and **Details**. You work by keyboard; the mouse works where your terminal reports it. Everything below uses demo names (`acme/widgets`).
+
+| Lane | Shows |
+|---|---|
+| Projects | Your projects and sub-projects. Loose sessions (started from a profile, in no project) sit at the top. |
+| Activities | What belongs to the selected project, then one group per sub-project. Each row has a status column. |
+| Details | The selected activity in words, or its live terminal. |
+
+`Tab` and `Shift+Tab` move between lanes. `j` `k` and the arrows move in a lane. `h` `l` and the arrows fold, and at the edge move the focus. `z` zooms the focused lane. `?` or `F1` opens help for the focused lane. `Esc` clears, then closes, then leaves the lane.
+
+## Projects
+
+| Key | Action |
+|---|---|
+| `n` / `N` | New project / new sub-project |
+| `r` | Rename |
+| `m` | Move under another parent (the top row is the top level) |
+| `x` | Archive (asks first, takes sub-projects along) |
+| `d` | Delete (asks first) |
+
+A new Neil starts empty. Nothing that Neil finds on its own is listed in a lane until you add it to a project.
+
+## Activities
+
+An activity is one thing you follow. The kinds, with the key that adds each one after `a`:
+
+| Add | Kind |
+|---|---|
+| `a` `l` | Local session (Claude Code) |
+| `a` `o` | opencode session |
+| `a` `c` | Cloud session |
+| `a` `t` | Terminal (a shell of its own, kept between runs) |
+| `a` `p` | Watch a pull request (guided: repository, then one of its open PRs) |
+| `a` `w` | Watch a command (runs every 60 seconds) |
+| `a` `s` | Subscription |
+| `a` `k` | Pick from discovered sessions |
+| `a` `q` | Quick session from a profile |
+
+Shortcuts: `L` local session, `Q` quick session, `S` subscriptions. `a` alone opens the picker with the same letters on its rows.
+
+On a selected activity: `Enter` shows it, `o` opens it (a PR or cloud session in the browser, a local session in the terminal), `O` opens the failing check of a PR, `m` moves it to another project, `u` takes it out of its project, `x` archives it, `.` lists its keys. A session lists its branches, and each branch its PRs, as child rows.
+
+### Status at a glance
+
+The status column says what needs you. Words and glyphs carry the meaning, so `NO_COLOR` loses nothing; colour only repeats it. A row that needs you is bold, starts with `!` and sorts first among its siblings. A sub-project group shows `●N` for the rows under it that need you.
+
+| Kind | Glyphs |
+|---|---|
+| Pull request | `○` open, `◌` draft, `●` merged, `⊘` closed. CI: `✓` pass, `✗` fail, `◔` running. Review: `✔` approved, `↺` changes requested. Merge: `=` mergeable, `≠` conflicts. |
+| Claude session | `?` waiting for you, `‖` stalled, `✗` failed, `▶` working, `◦` idle, `✓` done |
+| Command watch | `◔` running, `✓` exit 0, `✗` failed |
+
+A merged PR is purple (magenta in 16 colours). The glyph always differs per state.
+
+## Details
+
+Details shows a session's terminal, a PR's state in words (`Blocked by …` or `Ready to merge` first), or the facts of any other kind. `Enter` or `i` gives the terminal the keyboard; `Ctrl+g` then `Esc` gives it back. On a failed local session, `Enter` resumes it.
+
+## Find
+
+Press `/` in any lane to search every project at once: activities, branches and PRs by title, repository, branch or number (`#41` and `41` both find the PR). Words match in any order. `Enter` jumps to the row, unfolds what hides it and changes project if needed. `Esc` puts everything back as it was. A toggle widens the search to archived rows. Inside the terminal, `/` finds in the scrollback as before.
+
+Press `g` to jump to the next row that needs you, across all projects. It wraps. A project row shows `●N` for the rows under it that need you, and the Projects title shows the total.
+
+## Attach a file or an image
+
+With a local session selected, `@` stages a file and `Ctrl+V` an image from the clipboard. In the terminal, `Ctrl+g` then `@` or `v` does the same. The row shows a chip with the count. The file reaches the session as one bracketed paste before you press `Enter`. Neil copies it only under its own data folder and writes nothing into your repository. See [Attachments](attachments.md).
+
+## Sessions
+
+- **Profiles.** A profile is a file `~/.config/neil/session-profiles/<name>.md`: optional TOML front matter (`model`, `permission_mode`, `allowed_tools`, `add_dirs`, `work_dir`), then instructions that go to Claude with `--append-system-prompt`. Neil never writes a `CLAUDE.md` into a repository. `Q` lists the profiles, `Enter` starts one in a fresh scratch folder. See [Profiles](profiles.md).
+- **opencode.** With more than one agent installed, a new local session asks which agent to use. An opencode row has its own glyph and says so in Details. Grants, allow rules and context percent stay Claude-only. See [opencode](opencode.md).
+- **Grants.** On a session that waits for an MCP tool prompt, `G` allows exactly that call for a while. See the next section.
+
+## Grants
+
+A grant lets one local Claude session use one MCP tool without a prompt, for a limited time. It is narrow on purpose:
+
+- At least one argument is pinned to an exact value. There is no wildcard tool.
+- The default is 60 minutes and the cap is 8 hours. Config can only lower the cap (`grants.max_minutes`, `grants.enabled`).
+- A grant is for one session and ends with it. A call that differs in one pinned value gets the normal prompt.
+- A rule you set in Claude to deny or ask still wins.
+- It is created only in the terminal UI, never from the web surface.
+- Every use is an event. Details lists live grants; `d` revokes one. Ctrl+K "grants: revoke all" ends them all.
+
+Cloud and opencode sessions explain in a toast why `G` does not apply. See [Security model](security.md).
+
+## Subscriptions: get told when PRs are ready
+
+1. Select the project and press `S` (or the project menu's "Subscriptions…").
+2. Press `n`. Pick the repository (`acme/widgets`), then a label or "(any label)".
+3. Optionally set author, drafts and base branch. Keep the condition "ready to merge" and notify "once per PR". Press `Enter`.
+
+Neil checks in the background, read-only. Each PR that becomes ready shows up as a watched-PR activity and sends one OS notification. The first check is a baseline and sends nothing. Statuses: `● n ready`, `○ none ready`, `‖ paused`, `! error`. `p` pauses, `d` deletes. See [Subscriptions](subscriptions.md).
+
+## Quick investigation session
+
+1. Press `Q`. Profiles are listed, the one used last first. The first time, Neil adds an example `investigate` profile.
+2. Press `Enter`. The session starts in a scratch folder and appears under "Loose sessions".
+3. `e` edits a profile in your editor, `n` makes one. To file the session in a project, select it, press `m`, pick the project.
+
+## Terminal activities
+
+A Terminal activity gets a shell of its own. Its history, last 5000 lines of scrollback and working folder are kept under Neil's data folder, and the next shell starts there. A command watch keeps its output, so the log survives a restart.
+
+## Keys of every lane
+
+| Key | Meaning |
+|---|---|
+| `Tab` / `Shift+Tab`, `h j k l`, arrows | Focus and move |
+| `Enter` | Open, show, or type in the terminal |
+| `o` / `O` | Open in the browser / open the failing check |
+| `/` | Find across projects |
+| `g` | Next row that needs you |
+| `a` + letter | Add an activity |
+| `L` `Q` `S` | Local session, quick session, subscriptions |
+| `n` `N` `r` `d` `m` `x` `u` `c` | Project and activity edits |
+| `.` | Keys of this row |
+| `@` / `Ctrl+V` | Attach a file / a clipboard image |
+| `G` | Grant for the waiting session |
+| `z` | Zoom the lane |
+| `?` / `F1` | Help |
+| `Esc` | Clear, else close, else leave the lane |
+| `Ctrl+S` | Commit: accept a confirm, send a field |
+| `Ctrl+K`, `Ctrl+Q` | Menu, quit |
+
+The full list is in the [keyboard reference](keyboard.md).
