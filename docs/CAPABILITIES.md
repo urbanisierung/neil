@@ -48,7 +48,7 @@ new config section or command without an entry there fails CI.
 | Web surface | A small page on your machine that shows chosen fields of your sessions. | `surface`, `web` | - | [CONFIG.md](CONFIG.md) |
 | Remote surface | Let your phone or another machine see and answer sessions, with only the verbs you list. | - | - | [SECURITY.md](SECURITY.md) |
 | Config commands | Check, explain and edit settings: set, add, rename or remove entries with a diff. | - | `config` | [CONFIG.md](CONFIG.md) |
-| Setup and doctor | Write a first config, and check Claude, git, gh, folders and config with a fix for each. | - | `init`, `doctor` | [ONBOARDING.md](ONBOARDING.md) |
+| Setup and doctor | Write a first config, and check Claude, git, gh, folders and config with a fix for each. | - | `init`, `doctor`, `reset` | [ONBOARDING.md](ONBOARDING.md) |
 | Secrets | Store a token in the OS keychain from stdin; Neil never shows it back. | - | `secret` | [SECURITY.md](SECURITY.md) |
 | Demo | Try the app on a sample fleet; nothing real starts and nothing is written. | - | `demo` | [INSTALL.md](INSTALL.md) |
 | Send feedback | Report a bug or an idea: a prefilled GitHub issue you review; nothing is sent by Neil. | - | `feedback` | [FEEDBACK.md](FEEDBACK.md) |
