@@ -16,6 +16,7 @@ pub mod open;
 pub mod picker;
 pub mod rows;
 pub mod view;
+pub mod watchlog;
 
 use crate::rt::{Fx, MouseAct, MouseIn};
 use crate::term::{self, TermKey};
@@ -71,6 +72,8 @@ pub enum Mode {
     },
     /// `y` deletes this project and its sub-projects.
     Delete(ProjectId),
+    /// `y` archives this project, its sub-projects and their activities.
+    Archive(ProjectId),
     /// Picking a new parent for this project.
     Move(ProjectId),
 }
@@ -87,6 +90,9 @@ pub enum Op {
     Move(ProjectId, Option<ProjectId>),
     Assign(Vec<ActivityId>, ProjectId),
     Unassign(ActivityId),
+    /// Archive an activity of any kind (and what is filed under it).
+    Archive(ActivityId),
+    ArchiveProject(ProjectId),
     Start {
         project: ProjectId,
         prompt: String,
@@ -134,6 +140,8 @@ impl Op {
                     None,
                 ))
             }
+            Op::Archive(a) => Ok(done(s.archive_activity(a)?, None)),
+            Op::ArchiveProject(p) => Ok(done(s.archive_project(p)?, None)),
             Op::Start {
                 project,
                 prompt,
@@ -192,8 +200,6 @@ pub enum Msg {
     Menu(menu::CMsg),
     /// Select project `p` in Projects (a sub-project group's "open").
     GoProject(ProjectId),
-    /// Archive the session of a session activity (the stage's `Cmd::Archive`).
-    Archive(ActivityId),
 }
 
 #[derive(Debug, Default)]
@@ -208,6 +214,10 @@ pub struct State {
     pub folded_acts: BTreeSet<ActivityId>,
     pub plist: Rc<crate::ui::vlist::ListState>,
     pub alist: Rc<crate::ui::vlist::ListState>,
+    /// Scroll of a command watch's log in Details; it follows the newest line until the
+    /// user scrolls up (`log_pinned`), and follows again at the bottom.
+    pub dlist: Rc<crate::ui::vlist::ListState>,
+    pub log_pinned: std::cell::Cell<bool>,
     pub mode: Mode,
     pub picker: Option<picker::State>,
     /// The context menu of a project or an activity.
@@ -321,6 +331,11 @@ fn selected_is(app: &App, kind: ActivityKind) -> bool {
         if app.home.snap.acts.iter().any(|x| x.id == a && x.kind == kind))
 }
 
+/// Whether the Details lane shows a command watch (its log is what a reload refreshes).
+pub fn shown_watch(app: &App) -> bool {
+    app.lanes.on && selected_is(app, ActivityKind::WatchCmd)
+}
+
 pub fn selected(app: &App) -> Option<ASel> {
     let (r, i) = act_rows(app);
     r.get(i).map(ARow::sel)
@@ -426,6 +441,19 @@ fn enter_term(app: &mut App, fx: &mut Fx) {
     if ended.is_some() {
         term::update(app, term::Msg::Enter(k), fx);
     }
+}
+
+/// Closes the shell of terminal activity `a` (its own shell, or the one of a session it was
+/// found in): the pane goes and the program ends. Nothing when `a` has no terminal.
+fn end_term(app: &mut App, a: ActivityId, fx: &mut Fx) {
+    let Some(k) = term_of(app, a) else { return };
+    if app.lanes.term.as_ref() == Some(&k) {
+        app.lanes.term = None;
+    }
+    if app.term.views.contains_key(&k) {
+        term::update(app, term::Msg::Unwatch(k.clone()), fx);
+    }
+    term::stop(app, &k);
 }
 
 fn run(app: &mut App, op: Op) {
@@ -549,6 +577,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 update(app, Msg::Run(op), fx);
             }
             Mode::Delete(id) => update(app, Msg::Run(Op::Delete(id)), fx),
+            Mode::Archive(id) => update(app, Msg::Run(Op::ArchiveProject(id)), fx),
             Mode::Move(id) => {
                 let to = project(app);
                 update(app, move_to(app, id, to), fx);
@@ -561,6 +590,10 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Run(op) => {
             if let Op::Move(..) = op {
                 app.lanes.mode = Mode::Normal;
+            }
+            // The shell of an archived terminal ends with it (off the loop: a `Stop` command).
+            if let Op::Archive(a) = op {
+                end_term(app, a, fx);
             }
             app.lanes.status = "Working…".into();
             run(app, op);
@@ -591,6 +624,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Local(m) => local::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
+            Lane::Details => {
+                app.lanes.dlist.scroll(d);
+                if d < 0 {
+                    app.lanes.log_pinned.set(true);
+                }
+            }
             _ => app.lanes.alist.scroll(d),
         },
         Msg::EnterTerm => {
@@ -619,15 +658,6 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             app.lanes.act = None;
             app.lanes.plist.follow();
             focus(app, Lane::Projects, fx);
-        }
-        Msg::Archive(a) => {
-            let id = (app.home.snap.acts.iter())
-                .find(|x| x.id == a)
-                .and_then(|x| x.key.parse::<SessionId>().ok());
-            if let Some(id) = id {
-                app.lanes.status = "Archiving…".into();
-                crate::views::stage::drive::run(app, vec![neil_ui::Cmd::Archive(id)], fx);
-            }
         }
     }
     sync_details(app, fx);
@@ -794,7 +824,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             _ => None,
         });
     }
-    if let Mode::Delete(_) = l.mode {
+    if let Mode::Delete(_) | Mode::Archive(_) = l.mode {
         return Some(match k.code {
             KeyCode::Char('y') | KeyCode::Enter => Some(root(Msg::Submit)),
             _ => Some(root(Msg::Cancel)),
@@ -849,6 +879,11 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         (KeyCode::Char('d') | KeyCode::Delete, Lane::Projects) => {
             p.map(|p| Msg::Begin(Mode::Delete(p)))
         }
+        (KeyCode::Char('x'), Lane::Projects) => p.map(|p| Msg::Begin(Mode::Archive(p))),
+        (KeyCode::Char('x'), Lane::Activities) => match selected(app) {
+            Some(ASel::Act(a)) => Some(Msg::Run(Op::Archive(a))),
+            _ => None,
+        },
         (KeyCode::Char('m'), Lane::Projects) => p.map(|p| Msg::Begin(Mode::Move(p))),
         (KeyCode::Char('o'), Lane::Activities | Lane::Details) => match selected(app) {
             Some(ASel::Act(a)) => Some(Msg::Open(a)),
@@ -908,6 +943,22 @@ fn tree_key(app: &App, lane: Lane, k: &KeyEvent) -> Option<Option<Msg>> {
 }
 
 fn details_key(app: &App, k: &KeyEvent) -> Option<Root> {
+    // A command watch's log: the keys scroll it.
+    if selected_is(app, ActivityKind::WatchCmd) {
+        let page = i32::from(app.lanes.dlist.rows().max(2) - 1);
+        let d = match k.code {
+            KeyCode::Up | KeyCode::Char('k') => Some(-1),
+            KeyCode::Down | KeyCode::Char('j') => Some(1),
+            KeyCode::PageUp => Some(-page),
+            KeyCode::PageDown | KeyCode::Char(' ') => Some(page),
+            KeyCode::Home | KeyCode::Char('g') => Some(i32::MIN / 2),
+            KeyCode::End | KeyCode::Char('G') => Some(i32::MAX / 2),
+            _ => None,
+        };
+        if let Some(d) = d {
+            return Some(root(Msg::Scroll(Lane::Details, d)));
+        }
+    }
     match k.code {
         KeyCode::Left | KeyCode::Char('h') | KeyCode::Esc => {
             Some(root(Msg::Focus(Lane::Activities)))

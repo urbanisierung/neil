@@ -4,13 +4,14 @@ use neil_storage::{ActivityScope, Db, migrate};
 use rusqlite::Connection;
 
 const DOWN: &str = include_str!("../migrations/0025_projects.down.sql");
+const DOWN28: &str = include_str!("../migrations/0028_activity_archive.down.sql");
 const DOWN27: &str = include_str!("../migrations/0027_resume_add_dirs.down.sql");
 const DOWN26: &str = include_str!("../migrations/0026_project_parent.down.sql");
 
 #[test]
 fn migration_up_down_up() {
     let mut c = Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 27);
+    assert_eq!(migrate(&mut c).unwrap(), 28);
     let has = |c: &Connection, t: &str| -> bool {
         c.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
@@ -28,6 +29,8 @@ fn migration_up_down_up() {
     ] {
         assert!(has(&c, t), "{t}");
     }
+    c.execute_batch(DOWN28).unwrap();
+    c.pragma_update(None, "user_version", 27).unwrap();
     c.execute_batch(DOWN27).unwrap();
     c.pragma_update(None, "user_version", 26).unwrap();
     c.execute_batch(DOWN26).unwrap();
@@ -37,7 +40,7 @@ fn migration_up_down_up() {
     c.pragma_update(None, "user_version", 24).unwrap();
     assert!(!has(&c, "activity"));
     assert!(has(&c, "sessions"));
-    assert_eq!(migrate(&mut c).unwrap(), 27);
+    assert_eq!(migrate(&mut c).unwrap(), 28);
     assert!(has(&c, "activity"));
     c.execute(
         "INSERT INTO project(name,note,ord,created_at,parent_id) VALUES ('x','',0,1,NULL)",
@@ -321,4 +324,63 @@ fn derivation_from_stored_fleet() {
     let t = all.iter().find(|a| a.key == "s1/1").unwrap();
     assert_eq!(t.account.as_deref(), Some("work"));
     assert_eq!(d.activities_refresh(&extra, 11).unwrap().added, 0);
+}
+
+fn child(kind: ActivityKind, key: &str, parent: (ActivityKind, &str)) -> NewActivity {
+    NewActivity {
+        parent: Some((parent.0, parent.1.into())),
+        ..act(kind, key, None)
+    }
+}
+
+#[test]
+fn archived_activity_and_its_children_leave_every_list_and_stay_gone() {
+    let d = db();
+    let items = [
+        act(ActivityKind::Local, "s1", None),
+        child(ActivityKind::Terminal, "s1/0", (ActivityKind::Local, "s1")),
+        child(ActivityKind::Pr, "a/b#1", (ActivityKind::Local, "s1")),
+        act(ActivityKind::WatchCmd, "watch1", None),
+    ];
+    d.activities_sync(&items, 1).unwrap();
+    let all = d.activities(ActivityScope::All).unwrap();
+    let root = all.iter().find(|a| a.key == "s1").unwrap().id;
+    let rows = d.activity_archive(root, 5).unwrap();
+    let mut keys: Vec<_> = rows.iter().map(|r| r.key.as_str()).collect();
+    keys.sort();
+    assert_eq!(keys, ["a/b#1", "s1", "s1/0"]);
+    let left: Vec<_> = d.activities(ActivityScope::All).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].key, "watch1");
+    // Archiving twice does nothing; a refresh does not bring it back.
+    assert!(d.activity_archive(root, 6).unwrap().is_empty());
+    d.activities_sync(&items, 7).unwrap();
+    assert_eq!(d.activities(ActivityScope::All).unwrap().len(), 1);
+    assert!(
+        d.unsorted_with_suggestions()
+            .unwrap()
+            .iter()
+            .all(|(a, _)| a.key == "watch1")
+    );
+    // Restoring one brings that one back.
+    assert!(d.activity_unarchive(root).unwrap());
+    assert_eq!(d.activities(ActivityScope::All).unwrap().len(), 2);
+}
+
+#[test]
+fn log_keeps_the_newest_rows_and_leaves_the_events_alone() {
+    let d = db();
+    d.activities_sync(&[act(ActivityKind::WatchCmd, "w", None)], 1)
+        .unwrap();
+    let id = d.activities(ActivityScope::All).unwrap()[0].id;
+    d.activity_event_add(id, 1, "watch.spec", "{}").unwrap();
+    for i in 0..1100 {
+        d.activity_log_add(id, i, "out", &format!("line {i}\n"))
+            .unwrap();
+    }
+    let log = d.activity_log(id, 5000).unwrap();
+    assert_eq!(log.len(), 1000);
+    assert_eq!(log.last().unwrap().text, "line 1099\n");
+    assert_eq!(d.activity_log(id, 2).unwrap().len(), 2);
+    assert_eq!(d.activity_events(id, 10).unwrap().len(), 1);
 }

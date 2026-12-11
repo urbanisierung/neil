@@ -10,7 +10,7 @@ use crate::rt::{MouseAct, MouseIn};
 use crate::ui::popup::Popup;
 use crate::ui::{Node, RenderCx, Role, Widget};
 use crate::{App, Msg as Root};
-use neil_core::project::{ActivityId, ActivityKind, ProjectId};
+use neil_core::project::ProjectId;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Direction, Rect};
@@ -83,6 +83,7 @@ pub fn for_project(app: &App, p: ProjectId) -> State {
         item("New sub-project…", "N", nm(Some(p), None, String::new())),
         item("Rename…", "r", nm(None, Some(p), title.clone())),
         item("Move…", "m", Msg::Begin(Mode::Move(p))),
+        item("Archive…", "x", Msg::Begin(Mode::Archive(p))),
         danger(item("Delete…", "d", Msg::Begin(Mode::Delete(p)))),
         item("New project…", "n", nm(None, None, String::new())),
     ];
@@ -113,9 +114,7 @@ pub fn for_activity(app: &App, sel: ASel) -> State {
             if super::open::is_cloud(app, a) {
                 items.push(item("Open in browser", "o", Msg::Open(a)));
             }
-            if archivable(app, a) {
-                items.push(item("Archive session", "", Msg::Archive(a)));
-            }
+            items.push(item("Archive", "x", Msg::Run(Op::Archive(a))));
             items.push(item("Remove from project", "u", Msg::Run(Op::Unassign(a))));
             items.push(item("Add activity…", "a", Msg::Add));
             State {
@@ -126,15 +125,6 @@ pub fn for_activity(app: &App, sel: ASel) -> State {
             }
         }
     }
-}
-
-/// A session activity whose key is a session id: the stage's archive applies to it.
-pub fn archivable(app: &App, a: ActivityId) -> bool {
-    (app.home.snap.acts.iter()).any(|x| {
-        x.id == a
-            && matches!(x.kind, ActivityKind::Local | ActivityKind::Cloud)
-            && x.key.parse::<neil_core::SessionId>().is_ok()
-    })
 }
 
 /// The cell a keyboard-opened menu hangs from: under the selected row of `lane`.

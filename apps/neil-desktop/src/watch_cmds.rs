@@ -57,14 +57,77 @@ pub(crate) fn store(db: &Db, bus: &neil_core::EventBus, id: &str, em: &Emitted, 
     }
 }
 
+/// Writes a run's progress to the activity's live log (redacted, split to fit a row) and
+/// tells the views: a `watch.out` bus event on the subscription host wakes the TUI, which
+/// re-reads the log. Runs on a blocking thread (storage); never the UI.
+pub(crate) fn log(db: &Db, bus: &neil_core::EventBus, id: &str, t: &sched::Trace, ts: i64) {
+    use sched::Trace;
+    let Ok(aid) = id.parse::<i64>() else { return };
+    let red = crate::subscribe::redactor();
+    let add = |kind: &str, text: &str| {
+        let _ = db.activity_log_add(aid, ts, kind, text);
+    };
+    match t {
+        Trace::Start => add("start", ""),
+        Trace::Out(c) => {
+            let text = red.redact(&String::from_utf8_lossy(&c.bytes));
+            for piece in split(&text, 3000) {
+                add(if c.stderr { "err" } else { "out" }, piece);
+            }
+        }
+        Trace::Done(r) => {
+            let note = if r.timed_out {
+                "timed out".to_string()
+            } else {
+                match r.exit {
+                    Some(c) => format!("exit {c}"),
+                    None => "ended without an exit code".to_string(),
+                }
+            };
+            let cut = if r.truncated { " (output cut)" } else { "" };
+            add("exit", &format!("{note}{cut}"));
+        }
+    }
+    neil_core::activity::data_changed();
+    let Ok(host) = db.sub_host(ts) else { return };
+    let e = crate::source::redacted(neil_core::NewEvent {
+        session_id: host,
+        kind: "watch.out".into(),
+        data: serde_json::json!({"activity": aid}),
+    });
+    if let Ok(ev) = db.append_event(&e, ts) {
+        bus.publish(ev);
+    }
+}
+
+/// `s` in pieces of at most `max` bytes, cut on a character boundary.
+fn split(s: &str, max: usize) -> Vec<&str> {
+    let mut out = vec![];
+    let mut rest = s;
+    while !rest.is_empty() {
+        let mut k = max.min(rest.len());
+        while !rest.is_char_boundary(k) {
+            k -= 1;
+        }
+        let (a, b) = rest.split_at(k);
+        out.push(a);
+        rest = b;
+    }
+    out
+}
+
 pub fn spawn_watch_cmds(w: &Arc<Wire>, stop: CancellationToken) {
-    let (w1, w2) = (w.clone(), w.clone());
+    let (w1, w2, w3) = (w.clone(), w.clone(), w.clone());
     tokio::spawn(neil_core::task::boxed(async move {
         sched::run(
             move || load(&w1.db),
             move |id, em| {
                 let ts = time::OffsetDateTime::now_utc().unix_timestamp();
                 store(&w2.db, &w2.bus, &id, &em, ts);
+            },
+            move |id, t| {
+                let ts = time::OffsetDateTime::now_utc().unix_timestamp();
+                log(&w3.db, &w3.bus, id, &t, ts);
             },
             stop.cancelled_owned(),
         )
@@ -142,5 +205,79 @@ mod tests {
         assert_eq!(e.kind, "watch.fired");
         assert_eq!(e.data["title"], "w1");
         assert_eq!(e.session_id, db.sub_host(3).unwrap());
+    }
+
+    /// The bug: a watch's output went nowhere (only a rising edge was stored). Now a real
+    /// run is in the live log: start, stdout, stderr, exit status, and the bus woke the views.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_real_run_is_logged_live_with_its_exit_status() {
+        let db = Arc::new(Db::open_in_memory().unwrap());
+        let bus = Arc::new(neil_core::EventBus::new(64));
+        let mut rx = bus.subscribe();
+        let spec = serde_json::json!({
+            "argv": ["sh", "-c", "echo hello; echo oops >&2; exit 3"],
+            "every_secs": 3600
+        });
+        let id = add_watch(&db, "w1", &spec.to_string());
+        let stop = CancellationToken::new();
+        let (d1, d2, b2) = (db.clone(), db.clone(), bus.clone());
+        let (st, done) = (stop.clone(), stop.clone());
+        let run = tokio::spawn(async move {
+            sched::run(
+                move || load(&d1),
+                |_, _| {},
+                move |wid, t| log(&d2, &b2, wid, &t, 5),
+                st.cancelled_owned(),
+            )
+            .await;
+        });
+        // Wait for the exit row (the first tick runs the due watch at once).
+        let mut rows = vec![];
+        for _ in 0..100 {
+            rows = db.activity_log(id, 50).unwrap();
+            if rows.iter().any(|r| r.kind == "exit") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        done.cancel();
+        let _ = run.await;
+        let kinds: Vec<_> = rows.iter().map(|r| r.kind.as_str()).collect();
+        assert_eq!(kinds.first(), Some(&"start"), "{rows:?}");
+        assert_eq!(kinds.last(), Some(&"exit"), "{rows:?}");
+        let text = |k: &str| {
+            rows.iter()
+                .filter(|r| r.kind == k)
+                .map(|r| r.text.clone())
+                .collect::<String>()
+        };
+        assert_eq!(text("out"), "hello\n");
+        assert_eq!(text("err"), "oops\n");
+        assert_eq!(text("exit"), "exit 3");
+        // The views are told: `watch.out` on the bus; the spec event is untouched.
+        assert_eq!(rx.try_recv().unwrap().kind, "watch.out");
+        assert!(
+            db.activity_events(id, 10)
+                .unwrap()
+                .iter()
+                .any(|e| e.kind == "watch.spec")
+        );
+    }
+
+    #[test]
+    fn an_archived_watch_is_not_loaded_so_it_is_never_run() {
+        let db = Db::open_in_memory().unwrap();
+        let id = add_watch(&db, "w1", r#"{"argv":["true"],"every_secs":60}"#);
+        assert_eq!(load(&db).len(), 1);
+        db.activity_archive(id, 9).unwrap();
+        assert!(load(&db).is_empty());
+    }
+
+    #[test]
+    fn long_output_splits_on_character_boundaries() {
+        let s = "é".repeat(10);
+        let parts = split(&s, 3);
+        assert!(parts.iter().all(|p| p.len() <= 3));
+        assert_eq!(parts.concat(), s);
     }
 }

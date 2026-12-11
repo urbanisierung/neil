@@ -1,7 +1,8 @@
 //! Drawing the lanes: the three columns, the footer and the picker on top.
 
 use super::rows::{AData, ASel, PData};
-use super::{Lane, Mode, picker};
+use super::{Lane, Mode, Msg, picker};
+use crate::ui::scroll::ScrollView;
 use crate::ui::tree::{Act, Tree};
 use crate::ui::{Node, col, row, text};
 use crate::{App, Msg as Root};
@@ -171,6 +172,18 @@ fn projects(app: &App) -> Vec<Node<Root>> {
             );
             out.push(gap());
         }
+        Mode::Archive(id) => {
+            out.push(
+                text(format!(
+                    "Archive {} with its sub-projects and activities?",
+                    name_of(*id)
+                ))
+                .class("text-danger wrap shrink-0")
+                .into(),
+            );
+            out.push(muted("Running sessions stop."));
+            out.push(gap());
+        }
         Mode::Normal => {}
     }
     let (r, i) = super::project_rows(app);
@@ -275,6 +288,9 @@ fn details(app: &App) -> Vec<Node<Root>> {
             let Some(x) = snap.acts.iter().find(|x| x.id == a) else {
                 return vec![muted("Gone")];
             };
+            if x.kind == neil_core::project::ActivityKind::WatchCmd {
+                return watch_pane(app, x);
+            }
             let mut v = vec![
                 text(x.title.clone())
                     .class("text-accent truncate shrink-0")
@@ -297,6 +313,43 @@ fn details(app: &App) -> Vec<Node<Root>> {
             v
         }
     }
+}
+
+/// A command watch: the command, how its newest run stands, then its live output (stdout,
+/// `! `-marked stderr, the exit status of each run), scrollable; it follows the newest line
+/// until scrolled up.
+fn watch_pane(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
+    let snap = &app.home.snap;
+    let rows = snap.log(x.id);
+    let all: std::sync::Arc<[String]> = super::watchlog::lines(rows).into();
+    let l = &app.lanes;
+    // Follow the end, unless the user scrolled up and has not come back to it.
+    let (top, h) = (l.dlist.top(), usize::from(l.dlist.rows()));
+    if l.log_pinned.get() && h > 0 && top + h >= all.len() {
+        l.log_pinned.set(false);
+    }
+    if !l.log_pinned.get() {
+        l.dlist.scroll(i32::MAX / 2);
+    }
+    let body: Node<Root> = if all.is_empty() {
+        muted("No output yet.")
+    } else {
+        Node::leaf(
+            "grow",
+            ScrollView {
+                id: super::ID_D.into(),
+                lines: all,
+                state: l.dlist.clone(),
+                moved: Root::Lanes(Msg::Scroll(Lane::Details, 0)),
+            },
+        )
+    };
+    vec![
+        line(format!("$ {}", x.title)),
+        muted(super::watchlog::status(rows, snap.now)),
+        muted("j/k PgUp/PgDn scroll · End follows"),
+        body,
+    ]
 }
 
 /// A terminal activity's shell: the strip, then the terminal (or why there is none yet).
@@ -330,6 +383,7 @@ pub fn footer(app: &App) -> Node<Root> {
         match (&l.mode, l.focus) {
             (Mode::Name { .. }, _) => vec![hints::NAME],
             (Mode::Delete(_), _) => vec![hints::DELETE],
+            (Mode::Archive(_), _) => vec![hints::ARCHIVE],
             (Mode::Move(_), _) => vec![hints::MOVE],
             (_, Lane::Projects) => vec![hints::PROJECTS],
             (_, Lane::Activities) => vec![hints::ACTIVITIES],

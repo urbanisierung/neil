@@ -755,7 +755,7 @@ fn dot_or_shift_f10_opens_the_menu_and_its_keys_run_the_lane_actions() {
     t.press("tab").press("shift+f10");
     let m = lanes(&t).menu.as_ref().expect("menu open");
     assert!(m.items.iter().any(|i| i.label == "Remove from project"));
-    assert!(m.items.iter().any(|i| i.label == "Archive session"));
+    assert!(m.items.iter().any(|i| i.label == "Archive"));
     t.snapshot("lanes", "menu_activity_120x40");
     t.press("enter");
     assert!(lanes(&t).menu.is_none());

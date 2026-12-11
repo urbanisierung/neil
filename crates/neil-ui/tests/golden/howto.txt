@@ -67,6 +67,7 @@ a | add activity
 . | actions
 N | sub-project
 r | rename
+x | archive
 m | move
 d | delete
 L | new local session

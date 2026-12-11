@@ -10,6 +10,9 @@ use std::collections::HashMap;
 
 /// Events kept per activity; the oldest go first.
 pub const MAX_EVENTS: i64 = 500;
+/// Log rows kept per activity ([`Db::activity_log_add`]) and the text of one.
+pub const MAX_LOG: i64 = 1000;
+pub const MAX_LOG_TEXT: usize = 4096;
 /// Bytes kept of an event text.
 pub const MAX_EVENT_TEXT: usize = 2048;
 
@@ -129,6 +132,9 @@ fn check_repos(repos: &[String]) -> Result<Vec<String>> {
     out.dedup();
     Ok(out)
 }
+
+/// Archived activities are in no list ([`Db::activity_archive`]).
+const NOT_ARCHIVED: &str = "id NOT IN (SELECT activity_id FROM activity_archive)";
 
 const ACOLS: &str = "id,kind,key,project_id,parent_id,title,repo,account,ord,created_at,updated_at";
 
@@ -471,7 +477,7 @@ impl Db {
             ActivityScope::Project(id) => ("project_id=?1", Some(id)),
         };
         let sql = format!(
-            "SELECT {ACOLS} FROM activity WHERE {cond} AND {} ORDER BY ord, updated_at DESC, id DESC",
+            "SELECT {ACOLS} FROM activity WHERE {cond} AND {} AND {NOT_ARCHIVED} ORDER BY ord, updated_at DESC, id DESC",
             known_kinds_sql()
         );
         let mut st = c.prepare_cached(&sql)?;
@@ -480,6 +486,75 @@ impl Db {
             None => st.query_map([], activity)?.collect(),
         };
         Ok(rows?)
+    }
+
+    /// `id` and everything below it that is not archived (what [`Self::activity_archive`]
+    /// would archive), parents first. Read only.
+    pub fn activity_subtree(&self, id: ActivityId) -> Result<Vec<ActivityRow>> {
+        let c = self.rconn();
+        let mut out: Vec<ActivityRow> = Vec::new();
+        let mut todo = vec![id];
+        while let Some(i) = todo.pop() {
+            let Some(row) = c
+                .query_row(
+                    &format!("SELECT {ACOLS} FROM activity WHERE id=?1 AND {NOT_ARCHIVED}"),
+                    [i],
+                    activity,
+                )
+                .optional()?
+            else {
+                continue;
+            };
+            let mut st = c.prepare_cached("SELECT id FROM activity WHERE parent_id=?1")?;
+            let kids = st
+                .query_map([i], |r| r.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            todo.extend(kids);
+            out.push(row);
+        }
+        Ok(out)
+    }
+
+    /// Archives an activity and everything below it (children, deeper too); they leave every
+    /// list but stay stored, so a derived activity is not made again. Returns the rows it
+    /// archived (the caller stops what runs behind them), none when `id` is unknown or
+    /// already archived.
+    pub fn activity_archive(&self, id: ActivityId, now: i64) -> Result<Vec<ActivityRow>> {
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        let mut out: Vec<ActivityRow> = Vec::new();
+        let mut todo = vec![id];
+        while let Some(i) = todo.pop() {
+            let row = tx
+                .query_row(
+                    &format!("SELECT {ACOLS} FROM activity WHERE id=?1 AND {NOT_ARCHIVED}"),
+                    [i],
+                    activity,
+                )
+                .optional()?;
+            let Some(row) = row else { continue };
+            tx.execute(
+                "INSERT OR IGNORE INTO activity_archive(activity_id,archived_at) VALUES (?1,?2)",
+                params![i, now],
+            )?;
+            let mut st = tx.prepare("SELECT id FROM activity WHERE parent_id=?1")?;
+            let kids = st
+                .query_map([i], |r| r.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            drop(st);
+            todo.extend(kids);
+            out.push(row);
+        }
+        tx.commit()?;
+        Ok(out)
+    }
+
+    /// Undo [`Self::activity_archive`] for this activity only.
+    pub fn activity_unarchive(&self, id: ActivityId) -> Result<bool> {
+        Ok(self
+            .conn()
+            .execute("DELETE FROM activity_archive WHERE activity_id=?1", [id])?
+            > 0)
     }
 
     pub fn activity_get(&self, id: ActivityId) -> Result<Option<ActivityRow>> {
@@ -593,6 +668,47 @@ impl Db {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Appends a line of an activity's live log (a command watch: kinds `start`, `out`,
+    /// `err`, `exit`); keeps the newest [`MAX_LOG`] rows. Own table, so a chatty run can
+    /// never push the watch's spec out of its events.
+    pub fn activity_log_add(&self, id: ActivityId, ts: i64, kind: &str, text: &str) -> Result<()> {
+        let mut c = self.conn();
+        let tx = c.transaction()?;
+        tx.execute(
+            "INSERT INTO activity_log(activity_id,ts,kind,text) VALUES (?1,?2,?3,?4)",
+            params![id, ts, kind, clip(text, MAX_LOG_TEXT)],
+        )?;
+        tx.execute(
+            "DELETE FROM activity_log WHERE activity_id=?1 AND id NOT IN
+               (SELECT id FROM activity_log WHERE activity_id=?1 ORDER BY id DESC LIMIT ?2)",
+            params![id, MAX_LOG],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The newest `limit` log rows of an activity, oldest first.
+    pub fn activity_log(&self, id: ActivityId, limit: usize) -> Result<Vec<ActivityEventRow>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT id,activity_id,ts,kind,text FROM
+               (SELECT * FROM activity_log WHERE activity_id=?1 ORDER BY id DESC LIMIT ?2)
+             ORDER BY id",
+        )?;
+        let rows = st
+            .query_map(params![id, limit as i64], |r| {
+                Ok(ActivityEventRow {
+                    id: r.get(0)?,
+                    activity_id: r.get(1)?,
+                    ts: r.get(2)?,
+                    kind: r.get(3)?,
+                    text: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// The newest `limit` events of an activity, oldest first.

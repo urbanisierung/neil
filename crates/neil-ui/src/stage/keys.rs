@@ -848,6 +848,7 @@ pub mod lanes {
         (".", "actions"),
         ("N", "sub-project"),
         ("r", "rename"),
+        ("x", "archive"),
         ("m", "move"),
         ("d", "delete"),
         ("L", "new local session"),
@@ -858,6 +859,7 @@ pub mod lanes {
         ("a", "add"),
         (".", "actions"),
         ("o", "open in browser"),
+        ("x", "archive"),
         ("u", "remove"),
         ("L", "new local session"),
         ("h/l", "fold"),
@@ -933,6 +935,7 @@ pub mod lanes {
     ];
     pub const NAME: &[(&str, &str)] = &[("Enter", "save"), ("Esc", "cancel")];
     pub const DELETE: &[(&str, &str)] = &[("y", "delete"), ("Esc", "keep")];
+    pub const ARCHIVE: &[(&str, &str)] = &[("y", "archive"), ("Esc", "keep")];
     pub const MOVE: &[(&str, &str)] = &[
         ("j/k", "pick parent"),
         ("Enter", "move under it"),

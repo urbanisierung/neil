@@ -92,6 +92,14 @@ impl Db {
         )?)
     }
 
+    /// Drop the row of one watched PR (archiving its activity); true when there was one.
+    pub fn watch_pr_remove(&self, repo: &str, number: u64) -> Result<bool> {
+        Ok(self.conn().execute(
+            "DELETE FROM watch_prs WHERE repo=?1 AND number=?2",
+            params![repo, number as i64],
+        )? > 0)
+    }
+
     /// Drop rows of repositories no longer watched.
     pub fn retain_watch_repos(&self, repos: &[String]) -> Result<usize> {
         let all = self.list_watch_prs()?;

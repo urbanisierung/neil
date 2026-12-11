@@ -4,7 +4,7 @@
 │ ▾ Billing            2 ││ ▾ ● Move invoices to the ledger  ││Move invoices to the ledger                             │
 │  ▾ API               1 ││  ┏ Move invoices to the ledger ━━┓│local session                                           │
 │     Auth             0 ││ ▾┃▸ Show details           Enter ┃│                                                        │
-│   Docs               0 ││  ┃  Archive session              ┃│Repository acme/billing                                 │
+│   Docs               0 ││  ┃  Archive                x     ┃│Repository acme/billing                                 │
 │                        ││  ┃  Remove from project    u     ┃│Account    default                                      │
 │                        ││  ┃  Add activity…          a     ┃│Id         l1                                           │
 │                        ││  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛│                                                        │
@@ -45,7 +45,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gg..................................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
 g..g...................g.gg..hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g...g..................g.gg.ghffffffffffffff...........mmmmm.hg........................................................g
-g.g....................g.gg..hfffffffffffffffff..............hg........................................................g
+g.g....................g.gg..hfffffffff................m.....hg........................................................g
 g........................gg..hfffffffffffffffffffff....m.....hg........................................................g
 g........................gg..hfffffffffffffff..........m.....hg........................................................g
 g........................gg..hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg........................................................g

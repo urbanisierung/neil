@@ -84,6 +84,26 @@ fn order_repos(
     out
 }
 
+impl DesktopStore {
+    /// Archives the session through the orchestrator: it stops the process (and the
+    /// session's own children) and records the archive. A session that is archived or gone
+    /// already is fine. Blocks (a job thread); needs the runtime like starting a session.
+    fn stop_session(&self, id: &neil_core::SessionId) -> Result<(), String> {
+        match self.w.db.get_session(id) {
+            Ok(r) if r.archived_at.is_some() => return Ok(()),
+            Err(neil_storage::StorageError::NotFound) => return Ok(()),
+            _ => {}
+        }
+        let h = runtime(self.rt.as_ref())?;
+        h.block_on(
+            self.w
+                .orchestrator
+                .archive_by(id, neil_board::Surface::Local),
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
 impl Store for DesktopStore {
     fn snapshot(&self) -> Result<Snapshot, String> {
         let mut s = self.w.db.snapshot()?;
@@ -115,6 +135,14 @@ impl Store for DesktopStore {
     }
     fn move_project(&self, id: ProjectId, p: Option<ProjectId>) -> Result<(), String> {
         self.w.db.move_project(id, p)
+    }
+    fn archive_activity(&self, a: ActivityId) -> Result<String, String> {
+        neil_tui::views::home::store::archive_rows(&self.w.db, a, &|id| self.stop_session(id))
+    }
+    fn archive_project(&self, p: ProjectId) -> Result<String, String> {
+        neil_tui::views::home::store::archive_project_with(&self.w.db, p, &|a| {
+            self.archive_activity(a).map(|_| ())
+        })
     }
     fn assign(&self, acts: &[ActivityId], p: ProjectId) -> Result<usize, String> {
         self.w.db.assign(acts, p)
