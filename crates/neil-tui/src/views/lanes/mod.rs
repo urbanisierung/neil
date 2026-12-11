@@ -798,7 +798,7 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
         "lanes_terminal" => Msg::EnterTerm,
         "lanes_open" => match selected(app) {
             Some(ASel::Act(a)) => Msg::Open(a),
-            _ => Msg::Ran(Err("Select a cloud session in Activities first".into())),
+            _ => Msg::Ran(Err("Select an activity first".into())),
         },
         "lanes_local" => match project(app) {
             Some(p) => Msg::Local(local::Msg::Open(p)),
@@ -1000,7 +1000,11 @@ fn tree_key(app: &App, lane: Lane, k: &KeyEvent) -> Option<Option<Msg>> {
             _ => Msg::SelAct(i),
         }),
         Act::Fold(i, open) => Some(Msg::Fold(lane, i, open)),
-        Act::Activate(_) => Some(Msg::Focus(lane.next(1))),
+        Act::Activate(_) => Some(match (lane, selected(app)) {
+            // Enter on a page-kind activity opens its page; the others show their pane.
+            (Lane::Activities, Some(ASel::Act(a))) if open::is_link(app, a) => Msg::Open(a),
+            _ => Msg::Focus(lane.next(1)),
+        }),
     })
 }
 

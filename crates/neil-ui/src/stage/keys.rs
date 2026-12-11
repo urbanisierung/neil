@@ -828,7 +828,7 @@ pub mod act {
     );
     pub const LANES_OPEN: A = a(
         "lanes_open",
-        "lanes: open the cloud session in the browser",
+        "lanes: open the activity (page, pane or log)",
         V::Open,
         Harmless,
     );

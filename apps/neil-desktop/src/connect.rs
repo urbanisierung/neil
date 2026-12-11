@@ -1811,7 +1811,7 @@ pub fn open_url_profile(o: &neil_orchestrator::Orchestrator, u: &str) -> Result<
     }
     let cfg = o.cfg();
     let browser = neil_core::browser::browser_for(&cfg, cfg.profiles.get(&o.active_profile()));
-    neil_core::browser::open(u, browser)
+    neil_core::browser::open(u, browser.as_deref())
 }
 
 /// The hub's hooks from [`Hooks`] plus the card data, the opener and the editor.

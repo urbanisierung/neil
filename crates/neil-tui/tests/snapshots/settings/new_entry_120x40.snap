@@ -13,14 +13,15 @@
 │ Thresholds           ││                                                                                              │
 │ Interface            ││                                                                                              │
 │ Rail                 ││                                                                                              │
+│ Browser              ││                                                                                              │
 │ Keys                 ││                                                                                              │
 │ Shell                ││                                                                                              │
-│ Allow rules          ││                                                                                              │
-│ Ledger               ││   ┏ New Queues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
-│ Prices               ││   ┃ name          demo-q                                         ┃                           │
-│ Diary                ││   ┃ filter        session.light == "red"                         ┃                           │
-│ Organize             ││   ┃ The rule choosing which sessions are in that list.           ┃                           │
-│ Config agent         ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Allow rules          ││   ┏ New Queues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
+│ Ledger               ││   ┃ name          demo-q                                         ┃                           │
+│ Prices               ││   ┃ filter        session.light == "red"                         ┃                           │
+│ Diary                ││   ┃ The rule choosing which sessions are in that list.           ┃                           │
+│ Organize             ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Config agent         ││                                                                                              │
 │ Retention            ││                                                                                              │
 │ Backup               ││                                                                                              │
 │ Updates              ││                                                                                              │
@@ -35,7 +36,6 @@
 │ Attention            ││                                                                                              │
 │ Queues               ││                                                                                              │
 │ Wizards              ││                                                                                              │
-│ Writes               ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ↓/↑ field · Enter add · Esc cancel

@@ -13,14 +13,15 @@
 │ Thresholds           ││                                                                                              │
 │ Interface            ││                                                                                              │
 │ Rail                 ││                                                                                              │
+│ Browser              ││                                                                                              │
 │ Keys                 ││                                                                                              │
 │ Shell                ││                                                                                              │
 │ Allow rules          ││                                                                                              │
-│ Ledger               ││                                                                                              │
-│ Prices               ││   ┏ profiles.work.work_dirs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
-│ Diary                ││   ┃  • ~/src/demo                                                ┃                           │
-│ Organize             ││   ┃  • ~/src/other                                               ┃                           │
-│ Config agent         ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Ledger               ││   ┏ profiles.work.work_dirs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
+│ Prices               ││   ┃  • ~/src/demo                                                ┃                           │
+│ Diary                ││   ┃  • ~/src/other                                               ┃                           │
+│ Organize             ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Config agent         ││                                                                                              │
 │ Retention            ││                                                                                              │
 │ Backup               ││                                                                                              │
 │ Updates              ││                                                                                              │
@@ -35,7 +36,6 @@
 │ Attention            ││                                                                                              │
 │ Queues               ││                                                                                              │
 │ Wizards              ││                                                                                              │
-│ Writes               ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  a add · e edit · d delete · J/K move · Enter save · Esc cancel

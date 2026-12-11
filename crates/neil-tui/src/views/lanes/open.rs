@@ -1,4 +1,5 @@
-//! `o`: open a cloud session on claude.ai.
+//! `o` / Enter / the menu: open an activity by its kind: pull requests and cloud sessions in
+//! the browser, a local session or terminal in its pane, a command watch at its log.
 //!
 //! The URL is `https://claude.ai/code/<session id>` (`neil_core::claude_ai::session_url`,
 //! the only builder; ids look like `session_01…`). The activity's key is Neil's own session
@@ -32,32 +33,91 @@ pub fn is_cloud(app: &App, a: ActivityId) -> bool {
     (app.home.snap.acts.iter()).any(|x| x.id == a && x.kind == ActivityKind::Cloud)
 }
 
-/// The page of a cloud session activity, or why there is none.
-pub fn link_of(app: &App, a: ActivityId) -> Result<neil_ui::ClaudeLink, &'static str> {
+/// What "open" does for an activity.
+#[derive(Debug, PartialEq)]
+pub enum Target {
+    /// A page for the browser.
+    Link(neil_ui::BrowserLink),
+    /// Show it in the Details pane: a local session resumes in its terminal pane, a
+    /// terminal takes focus, a command watch shows its log. The words say which.
+    Pane(&'static str),
+    /// Nothing opens: what it can do instead.
+    Nothing(&'static str),
+}
+
+/// What opening activity `a` does, or why not.
+pub fn target(app: &App, a: ActivityId) -> Result<Target, &'static str> {
     let Some(x) = app.home.snap.acts.iter().find(|x| x.id == a) else {
         return Err("That activity is gone");
     };
-    if x.kind != ActivityKind::Cloud {
-        return Err("Only cloud sessions have a claude.ai page");
-    }
-    let csid = (x.key.parse::<SessionId>().ok())
-        .and_then(|id| crate::views::stage::drive::view_of(app, &id))
-        .and_then(|v| v.cloud_session_id.clone());
-    csid.as_deref()
-        .and_then(neil_ui::ClaudeLink::session)
-        .ok_or("This session has no claude.ai id yet")
+    Ok(match x.kind {
+        ActivityKind::Cloud => {
+            let csid = (x.key.parse::<SessionId>().ok())
+                .and_then(|id| crate::views::stage::drive::view_of(app, &id))
+                .and_then(|v| v.cloud_session_id.clone());
+            match csid.as_deref().and_then(neil_ui::ClaudeLink::session) {
+                Some(l) => Target::Link(neil_ui::BrowserLink::Claude(l)),
+                None => {
+                    Target::Nothing("This session has no claude.ai page yet: it shows in Details")
+                }
+            }
+        }
+        ActivityKind::Pr | ActivityKind::WatchPr => {
+            let pr = x
+                .key
+                .rsplit_once('#')
+                .and_then(|(r, n)| neil_ui::PrLink::new(r, n.parse().ok()?));
+            match pr {
+                Some(l) => Target::Link(neil_ui::BrowserLink::Pr(l)),
+                None => Target::Nothing("This pull request has no address Neil can open"),
+            }
+        }
+        ActivityKind::Local => Target::Pane("Resumed in the terminal pane"),
+        ActivityKind::Terminal => Target::Pane("Terminal focused"),
+        ActivityKind::WatchCmd => Target::Pane("Showing the command's log"),
+        ActivityKind::Slack => {
+            Target::Nothing("Slack threads have no link here: Enter shows them in Details")
+        }
+    })
 }
 
-/// Starts the opener off the loop (inline without a job runner, as the tests have none).
+/// True for an activity that opens in the browser (the menu says so).
+pub fn is_link(app: &App, a: ActivityId) -> bool {
+    matches!(target(app, a), Ok(Target::Link(_)))
+}
+
+/// The menu's word for "open" on activity `a`.
+pub fn menu_label(app: &App, a: ActivityId) -> &'static str {
+    match target(app, a) {
+        Ok(Target::Pane(_)) => {
+            match (app.home.snap.acts.iter().find(|x| x.id == a)).map(|x| x.kind) {
+                Some(ActivityKind::WatchCmd) => "Open log",
+                _ => "Open terminal",
+            }
+        }
+        _ => "Open in browser",
+    }
+}
+
+/// Opens activity `a` by its kind. A browser start runs off the loop (inline without a
+/// job runner, as the tests have none).
 pub fn start(app: &mut App, a: ActivityId, fx: &mut Fx) {
-    let link = match link_of(app, a) {
-        Ok(l) => l,
+    let link = match target(app, a) {
         Err(e) => return toast(app, Kind::Warning, e),
+        Ok(Target::Nothing(m)) => {
+            super::update(app, Msg::Focus(super::Lane::Details), fx);
+            return toast(app, Kind::Info, m);
+        }
+        Ok(Target::Pane(m)) => {
+            super::update(app, Msg::Focus(super::Lane::Details), fx);
+            return toast(app, Kind::Info, m);
+        }
+        Ok(Target::Link(l)) => l,
     };
     let f = (app.lanes.opener.as_ref().map(|o| o.0.clone()))
         .or_else(|| app.jobs.as_ref().map(|j| j.handle().open.clone()));
+    let url = link.url();
     let Some(f) = f else {
-        let url = link.url();
         return done(
             app,
             &url,
@@ -65,8 +125,7 @@ pub fn start(app: &mut App, a: ActivityId, fx: &mut Fx) {
             fx,
         );
     };
-    let url = link.url();
-    let work = move || (f)(&neil_ui::BrowserLink::Claude(link), None);
+    let work = move || (f)(&link, None);
     match app.jobs.clone() {
         Some(j) => j.blocking(move |_| Some(Root::Lanes(Msg::Opened(url, work())))),
         None => done(app, &url, work(), fx),
@@ -77,6 +136,10 @@ pub fn start(app: &mut App, a: ActivityId, fx: &mut Fx) {
 pub fn done(app: &mut App, url: &str, r: Result<(), String>, fx: &mut Fx) {
     match r {
         Ok(()) => toast(app, Kind::Success, &format!("Opened {url}")),
+        // The configured browser failed, the system one showed the page.
+        Err(e) if neil_core::browser::fell_back(&e) => {
+            toast(app, Kind::Warning, &format!("Opened {url} · {e}"))
+        }
         Err(e) => {
             fx.emit.extend(crate::term::select::osc52(url));
             toast(

@@ -115,10 +115,17 @@ pub fn for_activity(app: &App, sel: ASel) -> State {
         ASel::Act(a) => {
             let x = app.home.snap.acts.iter().find(|x| x.id == a);
             let title = x.map_or_else(String::new, |x| x.title.clone());
-            let mut items = vec![item("Show details", "Enter", Msg::Focus(Lane::Details))];
-            if super::open::is_cloud(app, a) {
-                items.push(item("Open in browser", "o", Msg::Open(a)));
-            }
+            let web = super::open::is_link(app, a);
+            let mut items = vec![item(
+                "Show details",
+                if web { "→" } else { "Enter" },
+                Msg::Focus(Lane::Details),
+            )];
+            items.push(item(
+                super::open::menu_label(app, a),
+                if web { "Enter" } else { "o" },
+                Msg::Open(a),
+            ));
             items.push(item("Archive", "x", Msg::Run(Op::Archive(a))));
             items.push(item("Remove from project", "u", Msg::Run(Op::Unassign(a))));
             items.push(item("Add activity…", "a", Msg::Add));

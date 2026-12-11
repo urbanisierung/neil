@@ -1404,7 +1404,7 @@ pub fn open_in_browser(
     let cfg = o.cfg();
     let name = profile.map_or_else(|| o.active_profile(), str::to_string);
     let browser = neil_core::browser::browser_for(&cfg, cfg.profiles.get(&name));
-    neil_core::browser::open(&url, browser)
+    neil_core::browser::open(&url, browser.as_deref())
 }
 
 /// Log writer that scrubs secrets before bytes reach stderr.

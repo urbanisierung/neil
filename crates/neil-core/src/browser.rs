@@ -49,11 +49,174 @@ pub fn build_argv(template: &[String], url: &str) -> Result<(String, Vec<String>
     Ok((template[0].clone(), args))
 }
 
-/// The browser argv of `profile` (else the global one); `None` = the OS default.
-pub fn browser_for<'a>(cfg: &'a Config, profile: Option<&'a Profile>) -> Option<&'a [String]> {
+/// The browser argv of `profile`, else `global.browser`, else `[open]` (`browser_cmd`, or
+/// Chrome with `chrome_profile`); `None` = the OS default.
+pub fn browser_for(cfg: &Config, profile: Option<&Profile>) -> Option<Vec<String>> {
     let p = profile.and_then(|p| p.browser.as_deref());
-    p.or(cfg.global.browser.as_deref())
-        .filter(|b| !b.is_empty())
+    let own = p
+        .or(cfg.global.browser.as_deref())
+        .filter(|b| !b.is_empty());
+    own.map(<[String]>::to_vec)
+        .or_else(|| open_argv(&cfg.open, Os::current()))
+}
+
+/// The argv `[open]` stands for on `os`: `browser_cmd`, else Chrome, else `None`.
+pub fn open_argv(o: &crate::config::OpenCfg, os: Os) -> Option<Vec<String>> {
+    if let Some(c) = o.browser_cmd.as_ref().filter(|c| !c.is_empty()) {
+        return Some(c.clone());
+    }
+    (o.browser == "chrome").then(|| chrome_argv(os, o.chrome_profile.as_deref()))
+}
+
+/// A Chrome profile folder: `Default`, `Profile 2`, `Guest Profile`. Plain characters only,
+/// so it is one safe argument.
+pub fn valid_chrome_profile(d: &str) -> bool {
+    !d.is_empty()
+        && d.len() <= 64
+        && !d.starts_with('-')
+        && d.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-' | '.'))
+}
+
+/// The Chrome command (the URL is appended): macOS `open -na "Google Chrome" --args …`,
+/// Linux `google-chrome …`, Windows `chrome.exe …` (the install folder when found).
+pub fn chrome_argv(os: Os, profile: Option<&str>) -> Vec<String> {
+    let mut v: Vec<String> = match os {
+        Os::Mac => ["open", "-na", "Google Chrome", "--args"]
+            .map(String::from)
+            .to_vec(),
+        Os::Windows => vec![windows_chrome()],
+        Os::Unix => vec!["google-chrome".into()],
+    };
+    if let Some(d) = profile.filter(|d| valid_chrome_profile(d)) {
+        v.push(format!("--profile-directory={d}"));
+    }
+    v
+}
+
+fn windows_chrome() -> String {
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Some(b) = std::env::var_os(var) {
+            let p = std::path::Path::new(&b).join(r"Google\Chrome\Application\chrome.exe");
+            if p.is_file() {
+                return p.to_string_lossy().into_owned();
+            }
+        }
+    }
+    "chrome.exe".into()
+}
+
+/// One Chrome profile: its folder and the name shown in Chrome.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChromeProfile {
+    pub dir: String,
+    pub name: String,
+}
+
+/// The profiles in the text of Chrome's `Local State` (`profile.info_cache`), by folder.
+pub fn parse_chrome_profiles(json: &str) -> Vec<ChromeProfile> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return vec![];
+    };
+    let Some(m) = v.pointer("/profile/info_cache").and_then(|c| c.as_object()) else {
+        return vec![];
+    };
+    let mut out: Vec<ChromeProfile> = m
+        .iter()
+        .filter(|(d, _)| valid_chrome_profile(d))
+        .map(|(d, p)| ChromeProfile {
+            dir: d.clone(),
+            name: p
+                .get("name")
+                .and_then(|n| n.as_str())
+                .unwrap_or(d)
+                .chars()
+                .filter(|c| !c.is_control())
+                .collect(),
+        })
+        .collect();
+    out.sort_by(|a, b| (a.dir != "Default", &a.dir).cmp(&(b.dir != "Default", &b.dir)));
+    out
+}
+
+/// Where Chrome keeps `Local State` on `os` (`var` reads an environment variable).
+pub fn local_state_path(
+    os: Os,
+    var: impl Fn(&str) -> Option<String>,
+) -> Option<std::path::PathBuf> {
+    let p = std::path::PathBuf::from;
+    match os {
+        Os::Mac => {
+            Some(p(var("HOME")?).join("Library/Application Support/Google/Chrome/Local State"))
+        }
+        Os::Windows => Some(p(var("LOCALAPPDATA")?).join(r"Google\Chrome\User Data\Local State")),
+        Os::Unix => {
+            let base = var("XDG_CONFIG_HOME")
+                .filter(|x| !x.is_empty())
+                .map(p)
+                .or_else(|| var("HOME").map(|h| p(h).join(".config")))?;
+            Some(base.join("google-chrome/Local State"))
+        }
+    }
+}
+
+/// Read this machine's Chrome profiles (a file read: a job thread, or [`chrome_profiles_cached`]).
+pub fn chrome_profiles() -> Vec<ChromeProfile> {
+    let Some(path) = local_state_path(Os::current(), |k| std::env::var(k).ok()) else {
+        return vec![];
+    };
+    // Local State is a few hundred KB at most; refuse anything absurd.
+    match std::fs::metadata(&path) {
+        Ok(m) if m.len() <= 8 << 20 => std::fs::read_to_string(path)
+            .map(|t| parse_chrome_profiles(&t))
+            .unwrap_or_default(),
+        _ => vec![],
+    }
+}
+
+static PROFILES: std::sync::Mutex<Option<Vec<ChromeProfile>>> = std::sync::Mutex::new(None);
+static PREFETCH: std::sync::Once = std::sync::Once::new();
+
+/// Start reading the Chrome profiles once, on a helper thread (never blocks the caller).
+pub fn chrome_profiles_prefetch() {
+    PREFETCH.call_once(|| {
+        std::thread::spawn(|| {
+            let v = chrome_profiles();
+            if let Ok(mut g) = PROFILES.lock() {
+                *g = Some(v);
+            }
+        });
+    });
+}
+
+/// The profiles read by [`chrome_profiles_prefetch`]; `None` while still reading.
+pub fn chrome_profiles_cached() -> Option<Vec<ChromeProfile>> {
+    chrome_profiles_prefetch();
+    PROFILES.lock().ok()?.clone()
+}
+
+/// Separates a profile's folder from its shown name in a picker option.
+pub const PICK_SEP: &str = " \u{2014} ";
+
+/// The picker options for `list`: `folder — name` (the folder is what gets saved).
+pub fn chrome_pick_options(list: &[ChromeProfile]) -> Vec<String> {
+    (list.iter())
+        .map(|p| format!("{}{PICK_SEP}{}", p.dir, p.name))
+        .collect()
+}
+
+/// The folder of a picker option (`Profile 2 — Work` is `Profile 2`); other text as is.
+pub fn chrome_dir_of(opt: &str) -> &str {
+    opt.split_once(PICK_SEP).map_or(opt, |(d, _)| d)
+}
+
+/// The marker a failed configured browser leaves when the OS opener then worked.
+pub const FELL_BACK: &str = "opened with the system browser instead";
+
+/// True for the error [`open`] returns when the configured browser failed but the OS
+/// opener showed the page.
+pub fn fell_back(e: &str) -> bool {
+    e.ends_with(FELL_BACK)
 }
 
 /// The platforms the default opener differs on.
@@ -101,6 +264,19 @@ const SETTLE: std::time::Duration = std::time::Duration::from_millis(1500);
 /// the child is reaped on a helper thread. Without a display the default opener is not
 /// started. Errors name the program, never the URL (it may carry a session id).
 pub fn open(url: &str, browser: Option<&[String]>) -> Result<(), String> {
+    let Some(b) = browser else {
+        return open_with(url, None);
+    };
+    match open_with(url, Some(b)) {
+        Err(e) if !e.starts_with("refusing") => match open_with(url, None) {
+            Ok(()) => Err(format!("{e} · {FELL_BACK}")),
+            Err(e2) => Err(format!("{e}; the system opener also failed: {e2}")),
+        },
+        r => r,
+    }
+}
+
+fn open_with(url: &str, browser: Option<&[String]>) -> Result<(), String> {
     let (prog, args) = match browser {
         Some(b) => build_argv(b, url)?,
         None => {
@@ -242,5 +418,103 @@ mod tests {
         assert!(!program_found("/nonexistent/neil-browser"));
         #[cfg(unix)]
         assert!(program_found("sh"));
+    }
+    #[test]
+    fn chrome_command_per_os() {
+        assert_eq!(
+            chrome_argv(Os::Mac, Some("Profile 2")),
+            [
+                "open",
+                "-na",
+                "Google Chrome",
+                "--args",
+                "--profile-directory=Profile 2"
+            ]
+        );
+        assert_eq!(
+            chrome_argv(Os::Unix, Some("Default")),
+            ["google-chrome", "--profile-directory=Default"]
+        );
+        assert_eq!(chrome_argv(Os::Unix, None), ["google-chrome"]);
+        assert!(
+            chrome_argv(Os::Windows, Some("Profile 1"))
+                .last()
+                .unwrap()
+                .ends_with("Profile 1")
+        );
+        // A hostile folder name never becomes an argument.
+        assert_eq!(chrome_argv(Os::Unix, Some("--evil")), ["google-chrome"]);
+        let (p, a) = build_argv(&chrome_argv(Os::Mac, Some("Profile 2")), "https://a.b/c").unwrap();
+        assert_eq!(p, "open");
+        assert_eq!(a.last().unwrap(), "https://a.b/c");
+    }
+    #[test]
+    fn open_section_picks_chrome_or_own_command() {
+        let mut o = crate::config::OpenCfg::default();
+        assert!(open_argv(&o, Os::Unix).is_none());
+        o.browser = "chrome".into();
+        o.chrome_profile = Some("Profile 2".into());
+        assert_eq!(
+            open_argv(&o, Os::Unix).unwrap()[1],
+            "--profile-directory=Profile 2"
+        );
+        o.browser_cmd = Some(v(&["mybrowser", "{url}"]));
+        assert_eq!(open_argv(&o, Os::Unix).unwrap(), ["mybrowser", "{url}"]);
+        // `global.browser` still wins over `[open]`.
+        let mut c = Config {
+            open: o,
+            ..Config::default()
+        };
+        c.global.browser = Some(v(&["g"]));
+        assert_eq!(browser_for(&c, None).unwrap(), ["g"]);
+    }
+    #[test]
+    fn chrome_profiles_come_from_local_state() {
+        let j = r#"{"profile":{"info_cache":{"Profile 2":{"name":"Work"},"Default":{"name":"Person 1"},"../x":{"name":"bad"}}}}"#;
+        let l = parse_chrome_profiles(j);
+        assert_eq!(
+            l,
+            [
+                ChromeProfile {
+                    dir: "Default".into(),
+                    name: "Person 1".into()
+                },
+                ChromeProfile {
+                    dir: "Profile 2".into(),
+                    name: "Work".into()
+                },
+            ]
+        );
+        assert!(parse_chrome_profiles("nope").is_empty());
+        let env = |k: &str| Some(format!("/h/{k}"));
+        assert!(
+            local_state_path(Os::Mac, env)
+                .unwrap()
+                .ends_with("Chrome/Local State")
+        );
+        assert!(
+            local_state_path(Os::Unix, |k| (k == "HOME").then(|| "/h".into()))
+                .unwrap()
+                .ends_with(".config/google-chrome/Local State")
+        );
+        assert!(local_state_path(Os::Windows, env).is_some());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_failing_browser_falls_back_and_says_so() {
+        // `false` exits 1; the OS opener may be absent here, so only the message shape is fixed.
+        let e = open("https://a.b/", Some(&v(&["false"]))).unwrap_err();
+        assert!(e.contains("false failed"), "{e}");
+        assert!(fell_back(&e) || e.contains("also failed"), "{e}");
+    }
+    #[test]
+    fn picker_options_map_back_to_the_folder() {
+        let l = vec![ChromeProfile {
+            dir: "Profile 2".into(),
+            name: "Work".into(),
+        }];
+        let o = chrome_pick_options(&l);
+        assert_eq!(chrome_dir_of(&o[0]), "Profile 2");
+        assert_eq!(chrome_dir_of("Default"), "Default");
     }
 }
