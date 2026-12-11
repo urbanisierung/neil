@@ -73,5 +73,13 @@ Keys: `j/k` file, `J/K` hunk, `Space` mark, `c` note, `Ctrl+S` send, `y` copy th
 
 ## Gates
 
-See the commit's final report for the `cargo` gates. `scripts/size-gate.sh` and the size
-delta are filled in below once the release build has run.
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace`: green. Snapshots `lanes_review/` reviewed (80x24 stacks the list
+  over the diff; Details ≥ 70 columns puts them side by side).
+- `scripts/size-gate.sh target/release/neil 20971520` (perf.yml features): **FAIL, already on
+  the base**. Base `d1a7fab` 21,795,056 B (over by 823,536 B); this lane 21,893,616 B, delta
+  **+98,560 B**. Size work is deferred by the owner (H10'); the gate was not raised.
+- `scripts/tui-probe.sh` 200x60 demo, quiet machine: base key p99 1.01 ms, pty p99 1.45 ms;
+  this lane key p99 1.05 ms, pty p99 1.32 ms; first frame, bytes/frame, idle CPU/ctx and RSS
+  within budget. (A first run while a release build ran in parallel showed key p99 4.0 ms:
+  CPU contention, not the lane.)
