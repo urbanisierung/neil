@@ -153,6 +153,14 @@ impl Db {
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?)
     }
+    /// Ids of the sessions that run opencode (`sessions.agent`), for the lanes' row mark.
+    pub fn opencode_sessions(&self) -> Result<Vec<String>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached("SELECT id FROM sessions WHERE agent = 'opencode'")?;
+        Ok(st
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?)
+    }
     pub fn set_resume_proc(&self, id: &SessionId, pid: u32, start: Option<u64>) -> Result<()> {
         self.conn().execute(
             "INSERT INTO session_resume(session_id,pid,pid_start) VALUES(?1,?2,?3)

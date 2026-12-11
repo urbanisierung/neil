@@ -40,6 +40,10 @@ pub enum Act {
     PrevTab,
     /// `Ctrl+g` `s`.
     NewShell,
+    /// `Ctrl+g` `@`: stage a file for this session.
+    Attach,
+    /// `Ctrl+g` `v`: stage the clipboard image for this session.
+    AttachClip,
 }
 
 /// What a key in terminal focus does.
@@ -93,7 +97,8 @@ fn prefixed(code: KeyCode) -> Route {
         KeyCode::Char('l') => Act::Look,
         KeyCode::Char('n') => Act::NotNow,
         KeyCode::Char('c') => Act::Copy,
-        KeyCode::Char('v') => Act::Paste,
+        KeyCode::Char('v') => Act::AttachClip,
+        KeyCode::Char('@') => Act::Attach,
         KeyCode::Char('z') => Act::FullScreen,
         KeyCode::Char('/') => Act::Find,
         KeyCode::PageUp => Act::PageUp,
@@ -392,7 +397,8 @@ mod tests {
             ((K::Char('l'), N), Act::Look),
             ((K::Char('n'), N), Act::NotNow),
             ((K::Char('c'), N), Act::Copy),
-            ((K::Char('v'), N), Act::Paste),
+            ((K::Char('v'), N), Act::AttachClip),
+            ((K::Char('@'), N), Act::Attach),
             ((K::Char('z'), N), Act::FullScreen),
             ((K::Char('/'), N), Act::Find),
             ((K::PageUp, N), Act::PageUp),

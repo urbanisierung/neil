@@ -47,6 +47,8 @@ pub enum Msg {
     Staged(Vec<Staged>, Vec<String>),
     /// A staged copy was deleted.
     Removed,
+    /// The clipboard image was copied in (or why not).
+    Clip(Result<Staged, String>),
 }
 
 fn msg(m: Msg) -> RootMsg {
@@ -87,7 +89,101 @@ pub fn open(app: &mut App, _fx: &mut Fx) {
 /// The text pasted into the terminal prompt before the user's Enter; takes what is staged
 /// for `id` (the copies stay on disk for the CLI to read). Empty when nothing is staged.
 pub fn take_for_send(app: &mut App, id: &SessionId) -> String {
-    at::prompt_text(&app.dialogs.attach.tray.take(id))
+    let oc = is_opencode(app, id);
+    at::prompt_text_for(&app.dialogs.attach.tray.take(id), oc)
+}
+
+/// Whether `id` runs opencode (the activity of that session is in the snapshot's list).
+pub fn is_opencode(app: &App, id: &SessionId) -> bool {
+    let s = &app.home.snap;
+    (s.acts.iter()).any(|a| a.key == id.as_str() && s.opencode.contains(&a.id))
+}
+
+/// Files staged for `id` (the Details line and the row chip count).
+pub fn staged_count(app: &App, id: &SessionId) -> usize {
+    app.dialogs.attach.tray.staged_for(id).len()
+}
+
+/// The Activities lane's `@` (a path field) or `Ctrl+V` (the clipboard image) for `id`, a
+/// running local session titled `label`. The copy runs off the loop.
+pub fn from_lane(app: &mut App, id: SessionId, label: String, clip: bool, fx: &mut Fx) {
+    {
+        let s = &mut app.dialogs.attach;
+        s.id = Some(id);
+        s.label = label.chars().filter(|c| !c.is_control()).take(80).collect();
+    }
+    if clip {
+        if let Some(d) = app.jobs.as_ref().map(|j| j.handle().prefs_dir.clone()) {
+            app.dialogs.attach.data = d;
+        }
+        clip_image(app, fx);
+    } else {
+        super::update(app, DlgMsg::Open(super::Kind::Attach), fx);
+    }
+}
+
+/// Copies the clipboard's image into the session's folder (a job: the helper may block).
+fn clip_image(app: &mut App, fx: &mut Fx) {
+    let first = staged_len(app);
+    let s = &mut app.dialogs.attach;
+    let Some(data) = s.data.clone() else {
+        return toast(
+            app,
+            true,
+            "Nothing attached: Neil has no data folder to keep attachments in",
+        );
+    };
+    if s.busy {
+        return;
+    }
+    if first >= at::MAX_STAGED {
+        return toast(app, true, "At most 10 files per message are staged");
+    }
+    s.busy = true;
+    let id = s.id.get_or_insert_with(SessionId::new).clone();
+    kit::run(
+        app,
+        fx,
+        move || clip_copy(&data, &id, first),
+        |r| msg(Msg::Clip(r)),
+    );
+}
+
+const NO_IMAGE: &str = "The clipboard has no image, or no clipboard helper is installed \
+(wl-clipboard, xclip). Press @ to type a file path instead";
+
+/// Writes the clipboard's PNG owner-only into the session folder (blocking).
+fn clip_copy(data: &Path, id: &SessionId, first: usize) -> Result<Staged, String> {
+    let png = match neil_ui::clip::paste_image(at::MAX_FILE_BYTES) {
+        Ok(Some(b)) => b,
+        Ok(None) => return Err(NO_IMAGE.into()),
+        Err(e) => return Err(e),
+    };
+    let dir = at::session_dir(data, id);
+    private_dirs(&dir).map_err(|_| "the attachment folder could not be created".to_string())?;
+    let dest = dir.join(at::safe_name("clipboard.png", first + 1));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    std::io::Write::write_all(&mut o.open(&dest).map_err(|e| e.kind().to_string())?, &png)
+        .map_err(|e| e.kind().to_string())?;
+    Ok(Staged {
+        bytes: png.len() as u64,
+        path: dest,
+        name: "clipboard.png".into(),
+        image: true,
+        thumb: None,
+    })
+}
+
+fn toast(app: &mut App, warn: bool, t: &str) {
+    let k = if warn {
+        crate::ui::Kind::Warning
+    } else {
+        crate::ui::Kind::Success
+    };
+    crate::views::toasts::toast(app, k, t);
 }
 
 /// A pasted or dropped path, as the terminal wrote it: quotes, `\ ` escapes, `file://`, `~/`.
@@ -148,6 +244,27 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             });
         }
         Msg::Removed => {}
+        Msg::Clip(r) => {
+            app.dialogs.attach.busy = false;
+            match r {
+                Ok(f) => {
+                    let s = &mut app.dialogs.attach;
+                    let id = s.id.get_or_insert_with(SessionId::new).clone();
+                    s.tray.stage(&id, f);
+                    let oc = is_opencode(app, &id);
+                    let n = staged_count(app, &id);
+                    toast(
+                        app,
+                        false,
+                        &format!(
+                            "Attached the clipboard image ({n} staged): sent with your next Enter{}",
+                            if oc { " as an @ mention" } else { "" }
+                        ),
+                    );
+                }
+                Err(e) => toast(app, true, &e),
+            }
+        }
         Msg::Paste(t) => {
             if t.contains('\n') {
                 stage(app, fx, parse_paths(&t));

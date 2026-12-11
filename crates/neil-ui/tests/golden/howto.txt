@@ -79,6 +79,8 @@ h/l | fold
 Enter | details · move under it
 o | open in browser
 u | remove
+@ | attach file
+Ctrl+V | attach image
 c | copy branch
 Enter/i | type
 h | back
@@ -87,6 +89,8 @@ h | back
 Ctrl+g Esc | leave the terminal
 Ctrl+g c | copy
 Ctrl+g / | find
+Ctrl+g @ | attach file
+Ctrl+g v | attach image
 Ctrl+g z | full screen
 Ctrl+g g | send Ctrl+g
 j/k | pick parent

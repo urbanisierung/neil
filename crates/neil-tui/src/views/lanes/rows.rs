@@ -385,6 +385,14 @@ pub fn mark(k: ActivityKind) -> (&'static str, Role) {
     }
 }
 
+/// The mark of activity `a`: an opencode session is `◇`, not the Claude `●`.
+pub fn mark_of(snap: &Snapshot, a: &neil_storage::ActivityRow) -> (&'static str, Role) {
+    if a.kind == ActivityKind::Local && snap.opencode.contains(&a.id) {
+        return ("◇", Role::Accent);
+    }
+    mark(a.kind)
+}
+
 /// [`TreeData`] over Projects rows.
 pub struct PData(pub Vec<PRow>);
 
@@ -440,7 +448,7 @@ impl TreeData for AData {
                 let mut x = Row::new(&a.title);
                 x.depth = *depth;
                 x.fold = *fold;
-                x.lead = Some(mark(a.kind));
+                x.lead = Some(mark_of(&self.1, a));
                 let b = &self.2[i];
                 x.cells = &b.cells;
                 if b.needs {

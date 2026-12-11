@@ -344,6 +344,9 @@ fn details(app: &App) -> Vec<Node<Root>> {
                 fact("Account", x.account.as_deref().unwrap_or("default")),
                 fact("Id", &x.key),
             ]);
+            if x.kind == neil_core::project::ActivityKind::Local {
+                v.extend(agent_facts(app, x));
+            }
             if matches!(
                 x.kind,
                 neil_core::project::ActivityKind::Local | neil_core::project::ActivityKind::Cloud
@@ -358,6 +361,29 @@ fn details(app: &App) -> Vec<Node<Root>> {
         }
         ASel::Branch(..) | ASel::Pr(..) => ref_details(app, sel),
     }
+}
+
+/// A local session's agent and, for opencode, its limits in words; staged attachments.
+fn agent_facts(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
+    let mut v = vec![];
+    let Ok(id) = x.key.parse::<neil_core::SessionId>() else {
+        return v;
+    };
+    if app.home.snap.opencode.contains(&x.id) {
+        v.push(fact("Agent", "opencode"));
+        v.push(muted("no prompt detection (may be waiting)"));
+        v.push(muted("resume not supported"));
+    } else {
+        v.push(fact("Agent", "Claude Code"));
+    }
+    let n = crate::views::dialogs::attach::staged_count(app, &id);
+    if n > 0 {
+        v.push(fact(
+            "Attached",
+            format!("{n} staged, sent with your next Enter"),
+        ));
+    }
+    v
 }
 
 /// A session's branches and their PRs, one line each (what the Activities lane nests).

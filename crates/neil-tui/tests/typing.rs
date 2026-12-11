@@ -951,13 +951,8 @@ fn lane_picker_filter() -> Box<dyn Rig> {
 
 fn lane_picker_command() -> Box<dyn Rig> {
     let mut t = lane_at(true, WIDE.0, WIDE.1);
-    t.press("a");
-    // "Watch a command" is the last item of the picker.
-    let n = neil_tui::views::lanes::picker::items(&t.core.app.0).len();
-    for _ in 0..n {
-        t.press("j");
-    }
-    t.press("enter");
+    // `a w`: the command field (letters of the start rows type inside it).
+    t.press("a").press("w");
     rig(t, |t| {
         Got::Exact(
             lanes_of(t)
@@ -1010,11 +1005,7 @@ fn lane_local_model() -> Box<dyn Rig> {
 
 fn lane_watch_repo() -> Box<dyn Rig> {
     let mut t = lane_at(true, WIDE.0, WIDE.1);
-    t.press("a");
-    for _ in 0..5 {
-        t.press("j");
-    }
-    t.press("enter");
+    t.press("a").press("p");
     rig(t, |t| {
         Got::Exact(local_state(t).map_or_else(|| "<no flow>".into(), |l| l.filter.clone()))
     })

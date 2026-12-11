@@ -8,7 +8,7 @@
 │    ┏ Docs ━━━━━━━━━━━━━━━━━━━━━━┓sion  ││                                    │
 │    ┃▸ Open activities     Enter ┃      ││                                    │
 │    ┃  Add activity…       a     ┃      ││                                    │
-│    ┃  New local session…  L     ┃      ││                                    │
+│    ┃  New local session…  a l   ┃      ││                                    │
 │    ┃  Subscriptions…      S     ┃      ││                                    │
 │    ┃  New sub-project…    N     ┃      ││                                    │
 │    ┃  Rename…             r     ┃      ││                                    │
@@ -33,7 +33,7 @@ g................gggggggggggggggggggggggggg....................................g
 g....hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggg....................................g
 g....hfffffffffffffffff.....mmmmm.h......gg....................................g
 g....hfffffffffffffff.......m.....h......gg....................................g
-g....hffffffffffffffffffff..m.....h......gg....................................g
+g....hffffffffffffffffffff..mmm...h......gg....................................g
 g....hffffffffffffffff......m.....h......gg....................................g
 g....hffffffffffffffffff....m.....h......gg....................................g
 g....hfffffffff.............m.....h......gg....................................g

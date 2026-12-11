@@ -501,6 +501,21 @@ fn key(app: &mut App, k: TermKey, ev: &KeyEvent, fx: &mut Fx) {
                     let full = (t.full.as_ref() != Some(&k)).then_some(k);
                     update(app, Msg::Full(full), fx);
                 }
+                input::Act::Attach | input::Act::AttachClip => {
+                    let clip = a == input::Act::AttachClip;
+                    let id = k.session.clone();
+                    let title = (app.home.snap.acts.iter().find(|x| x.key == id.as_str()))
+                        .map(|x| x.title.clone())
+                        .unwrap_or_default();
+                    if k.tab != Tab::Agent {
+                        app.term.note = Some("Attach works in the session's own tab".into());
+                    } else {
+                        if !clip {
+                            update(app, Msg::Leave, fx);
+                        }
+                        crate::views::dialogs::attach::from_lane(app, id, title, clip, fx);
+                    }
+                }
                 input::Act::Paste => {
                     t.note = Some("Paste with your terminal's paste key".into());
                 }

@@ -19,6 +19,7 @@ use crate::ui::{Node, Role, col, modal, text};
 use crate::views::home::store::{LocalStart, PrLine, PromptLine, RepoCand, RepoKind, Store};
 use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
+use neil_core::Agent;
 use neil_core::onboard::pick::fuzzy_score;
 use neil_core::project::ProjectId;
 use neil_ui::stage::keys::lanes as hints;
@@ -58,6 +59,8 @@ pub enum Step {
     Repos,
     /// Which picked repository is the working folder (only with two or more).
     Cwd,
+    /// Which coding agent (only with more than one installed, and none preset).
+    Agent,
     /// Which model (`claude --model`): last used first, then the aliases; typing filters or
     /// names another.
     Model,
@@ -78,6 +81,7 @@ pub enum Job {
     Prompts,
     Models,
     Profiles,
+    Agents,
     Prs(String),
     Start(LocalStart),
 }
@@ -116,6 +120,12 @@ pub struct State {
     pub profiles: Vec<String>,
     /// The profile picked (`None`: none).
     pub profile: Option<String>,
+    /// Agents installed, and the default (job `Agents`); empty until it answers.
+    pub agents: Vec<Agent>,
+    pub default_agent: Agent,
+    /// The agent picked, or preset by `a o` (`None`: the default).
+    pub agent: Option<Agent>,
+    pub agent_preset: bool,
     /// Watch: what was picked; [`update`] adds the watch and closes.
     pub done: Option<(String, u64)>,
     pub progress: String,
@@ -140,6 +150,10 @@ pub enum Msg {
     Models(Vec<String>),
     /// Session profile names, most recently used first.
     Profiles(Vec<String>),
+    /// The installed agents and the default one.
+    Agents(Vec<Agent>, Agent),
+    /// A new session of this agent (`a o`): no Agent step.
+    OpenAgent(ProjectId, Agent),
     Sel(usize),
     Mark,
     Enter,
@@ -203,8 +217,65 @@ impl State {
                 Job::Prompts,
                 Job::Models,
                 Job::Profiles,
+                Job::Agents,
             ],
             ..Default::default()
+        }
+    }
+
+    /// The agent the session runs: the pick, else the default.
+    pub fn effective_agent(&self) -> Agent {
+        self.agent.unwrap_or(self.default_agent)
+    }
+
+    /// Whether the Agent step shows: more than one agent installed, none preset.
+    pub fn shows_agent(&self) -> bool {
+        !self.agent_preset && self.agents.len() > 1
+    }
+
+    /// The Agent rows: the installed agents, the default first.
+    pub fn agent_rows(&self) -> Vec<Agent> {
+        (std::iter::once(self.default_agent))
+            .chain(
+                self.agents
+                    .iter()
+                    .copied()
+                    .filter(|a| *a != self.default_agent),
+            )
+            .collect()
+    }
+
+    /// The step after the repositories (and the working folder).
+    fn after_repos(&self) -> Step {
+        if self.shows_agent() {
+            Step::Agent
+        } else {
+            self.after_agent()
+        }
+    }
+
+    /// The step after the agent: Model (claude only; opencode has no `--model` here).
+    fn after_agent(&self) -> Step {
+        if self.effective_agent() == Agent::Opencode {
+            self.after_cwd()
+        } else {
+            Step::Model
+        }
+    }
+
+    /// Where Back from the first step after the agent goes.
+    fn back_to_agent(&mut self) {
+        self.sel = 0;
+        if self.shows_agent() {
+            self.step = Step::Agent;
+            self.sel = (self.agent_rows().iter())
+                .position(|a| *a == self.effective_agent())
+                .unwrap_or(0);
+        } else if self.marked.len() > 1 {
+            self.step = Step::Cwd;
+        } else {
+            self.step = Step::Repos;
+            self.marked.clear();
         }
     }
 
@@ -327,12 +398,14 @@ impl State {
         if prompt.is_empty() {
             return Err("Type a prompt first".into());
         }
+        let opencode = self.effective_agent() == Agent::Opencode;
         Ok(LocalStart {
             project: self.project,
+            agent: (self.agent.is_some() || self.agent_preset).then(|| self.effective_agent()),
             repos: self.marked.clone(),
             cwd,
             prompt: prompt.into(),
-            model: (!self.model.is_empty()).then(|| self.model.clone()),
+            model: (!opencode && !self.model.is_empty()).then(|| self.model.clone()),
             profile: self.profile.clone(),
         })
     }
@@ -342,6 +415,23 @@ impl State {
         (self.profiles.iter().cloned().map(Some))
             .chain([None])
             .collect()
+    }
+
+    /// The agent row to preselect: the one in use.
+    fn agent_sel(&self) -> usize {
+        (self.agent_rows().iter())
+            .position(|a| *a == self.effective_agent())
+            .unwrap_or(0)
+    }
+
+    /// Back from Profile (or Prompt without profiles): Model for claude, else further.
+    fn back_from_prompt_flow(&mut self) {
+        if self.effective_agent() == Agent::Opencode {
+            self.back_to_agent();
+        } else {
+            self.sel = 0;
+            self.step = Step::Model;
+        }
     }
 
     /// The step after the working folder: Profile when there are profiles.
@@ -357,6 +447,7 @@ impl State {
         match self.step {
             Step::Repos => self.rows().len(),
             Step::Cwd => self.marked.len(),
+            Step::Agent => self.agent_rows().len(),
             Step::Model => self.model_rows().len(),
             Step::Profile => self.profile_rows().len(),
             Step::Pr => self.pr_rows().len(),
@@ -370,7 +461,7 @@ impl State {
         let len = self.rows_len();
         let watch = self.purpose == Purpose::WatchPr;
         match m {
-            Msg::Open(_) | Msg::OpenWatch(_) | Msg::Done(_) => {}
+            Msg::Open(_) | Msg::OpenWatch(_) | Msg::OpenAgent(..) | Msg::Done(_) => {}
             Msg::Loaded(v) => {
                 self.loading_local = false;
                 self.add(v);
@@ -392,6 +483,10 @@ impl State {
             Msg::Prompts(v) => self.prompts = v,
             Msg::Models(v) => self.recent = v,
             Msg::Profiles(v) => self.profiles = v,
+            Msg::Agents(v, d) => {
+                self.agents = v;
+                self.default_agent = d;
+            }
             Msg::Sel(i) => {
                 let i = i.min(len.saturating_sub(1));
                 match self.step {
@@ -447,15 +542,21 @@ impl State {
                     self.error = None;
                     self.cwd = 0;
                     self.sel = 0;
-                    self.step = if self.marked.len() > 1 {
-                        Step::Cwd
+                    if self.marked.len() > 1 {
+                        self.step = Step::Cwd;
                     } else {
-                        Step::Model
-                    };
+                        self.step = self.after_repos();
+                        self.sel = self.agent_sel();
+                    }
                 }
                 Step::Cwd => {
+                    self.step = self.after_repos();
+                    self.sel = self.agent_sel();
+                }
+                Step::Agent => {
+                    self.agent = self.agent_rows().get(self.sel).copied();
                     self.sel = 0;
-                    self.step = Step::Model;
+                    self.step = self.after_agent();
                 }
                 Step::Profile => {
                     self.profile = self.profile_rows().get(self.sel).cloned().flatten();
@@ -498,26 +599,16 @@ impl State {
                     Step::Repos => self.filter.clear(),
                     Step::Cwd => self.step = Step::Repos,
                     Step::Model if !self.model_filter.is_empty() => self.model_filter.clear(),
-                    Step::Model if self.marked.len() > 1 => self.step = Step::Cwd,
-                    Step::Model => {
-                        self.step = Step::Repos;
-                        // A single repository taken from the selection is not kept marked.
-                        self.marked.clear();
-                    }
-                    Step::Profile => {
-                        self.sel = 0;
-                        self.step = Step::Model;
-                    }
+                    // A single repository taken from the selection is not kept marked.
+                    Step::Model | Step::Agent => self.back_to_agent(),
+                    Step::Profile => self.back_from_prompt_flow(),
                     Step::Prompt if !self.profiles.is_empty() => {
                         self.step = Step::Profile;
                         self.sel = (self.profile_rows().iter())
                             .position(|p| *p == self.profile)
                             .unwrap_or(0);
                     }
-                    Step::Prompt => {
-                        self.sel = 0;
-                        self.step = Step::Model;
-                    }
+                    Step::Prompt => self.back_from_prompt_flow(),
                     Step::Pr if !self.filter.is_empty() => self.filter.clear(),
                     Step::Pr => {
                         self.step = Step::Repos;
@@ -615,6 +706,10 @@ pub fn run(job: Job, s: &dyn Store, send: &dyn Fn(Msg)) {
         Job::Gh => send(Msg::Gh(s.gh_repos())),
         Job::Prompts => send(Msg::Prompts(s.prompts())),
         Job::Models => send(Msg::Models(s.recent_models())),
+        Job::Agents => {
+            let (v, d) = s.agents();
+            send(Msg::Agents(v, d));
+        }
         Job::Profiles => send(Msg::Profiles(
             (s.session_profiles().unwrap_or_default().into_iter())
                 .map(|p| p.name)
@@ -656,6 +751,15 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
         Msg::OpenWatch(p) => {
             app.lanes.picker = None;
             open_watch(app, p);
+            return;
+        }
+        Msg::OpenAgent(p, a) => {
+            app.lanes.picker = None;
+            open(app, p);
+            if let Some(s) = app.lanes.local.as_mut() {
+                s.agent = Some(a);
+                s.agent_preset = true;
+            }
             return;
         }
         Msg::Back
@@ -718,7 +822,13 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     let cur = if s.step == Step::Cwd { s.cwd } else { s.sel };
     let lists = matches!(
         s.step,
-        Step::Repos | Step::Cwd | Step::Model | Step::Profile | Step::Pr | Step::Prompt
+        Step::Repos
+            | Step::Cwd
+            | Step::Agent
+            | Step::Model
+            | Step::Profile
+            | Step::Pr
+            | Step::Prompt
     );
     let m = match (k.code, s.step) {
         (KeyCode::Esc, _) => Msg::Back,
@@ -731,10 +841,12 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
         }
         (KeyCode::Right, Step::Prompt) => Msg::Fill,
         (KeyCode::Char(' '), Step::Repos) => Msg::Mark,
-        (KeyCode::Char('j'), Step::Cwd | Step::Profile) => {
+        (KeyCode::Char('j'), Step::Cwd | Step::Agent | Step::Profile) => {
             Msg::Sel((cur + 1).min(len.saturating_sub(1)))
         }
-        (KeyCode::Char('k'), Step::Cwd | Step::Profile) => Msg::Sel(cur.saturating_sub(1)),
+        (KeyCode::Char('k'), Step::Cwd | Step::Agent | Step::Profile) => {
+            Msg::Sel(cur.saturating_sub(1))
+        }
         (KeyCode::Backspace, Step::Repos | Step::Model | Step::Prompt | Step::Pr) => {
             Msg::Type(None)
         }
@@ -916,6 +1028,27 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             }
             hints::LOCAL_MODEL
         }
+        Step::Agent => {
+            body.push(muted(
+                "Which coding agent runs this session? opencode has limits (see Details).".into(),
+            ));
+            let rows = (s.agent_rows().into_iter())
+                .map(|a| match a {
+                    Agent::Claude => (
+                        "Claude Code".to_string(),
+                        ("●", Role::Accent),
+                        String::new(),
+                    ),
+                    Agent::Opencode => (
+                        "opencode".to_string(),
+                        ("◇", Role::Accent),
+                        "no prompt detection".to_string(),
+                    ),
+                })
+                .collect();
+            body.push(list(rows, s.sel));
+            hints::LOCAL_AGENT
+        }
         Step::Profile => {
             body.push(muted(
                 "Start from a session profile? Its instructions are added for Claude.".into(),
@@ -951,7 +1084,11 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             } else {
                 &s.model
             };
-            body.push(line(format!("Model: {model}")));
+            if s.effective_agent() == Agent::Opencode {
+                body.push(line("Agent: opencode".into()));
+            } else {
+                body.push(line(format!("Model: {model}")));
+            }
             let saved = s.prompt_rows();
             if s.step == Step::Prompt {
                 body.push(line(format!("Prompt: {}▏", s.prompt)));
@@ -997,6 +1134,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         Step::Repos if s.marked.is_empty() => format!("Choose repositories · {name}"),
         Step::Repos => format!("Choose repositories · {name} · {} marked", s.marked.len()),
         Step::Cwd => format!("Choose the working folder · {name}"),
+        Step::Agent => format!("Choose the coding agent · {name}"),
         Step::Model => format!("Choose the model · {name}"),
         Step::Profile => format!("Choose a session profile · {name}"),
         Step::Prompt | Step::Starting => format!("New local session in {name}"),
@@ -1072,6 +1210,7 @@ mod tests {
                 prompt: "fix it".into(),
                 model: None,
                 profile: None,
+                agent: None,
             })]
         );
     }

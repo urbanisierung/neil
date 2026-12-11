@@ -33,32 +33,61 @@ pub const WATCH_SECS: u64 = 60;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
     Local,
+    Opencode,
     Cloud,
     Terminal,
     WatchPr,
     WatchCmd,
+    Subs,
+    Slack,
+    Quick,
 }
 
 impl Start {
-    pub const ALL: [Start; 5] = [
+    pub const ALL: [Start; 9] = [
         Start::Local,
+        Start::Opencode,
         Start::Cloud,
         Start::Terminal,
         Start::WatchPr,
         Start::WatchCmd,
+        Start::Subs,
+        Start::Slack,
+        Start::Quick,
     ];
     pub fn label(self) -> &'static str {
         match self {
             Start::Local => "New local Claude session",
+            Start::Opencode => "New opencode session",
             Start::Cloud => "New cloud Claude session",
             Start::Terminal => "New terminal",
             Start::WatchPr => "Watch a pull request",
             Start::WatchCmd => "Watch a command",
+            Start::Subs => "Subscribe to pull requests",
+            Start::Slack => "Start a Slack thread",
+            Start::Quick => "Quick session from a profile",
         }
+    }
+    /// The key that starts it at the top level of the picker (`a` then this).
+    pub fn letter(self) -> char {
+        match self {
+            Start::Local => 'l',
+            Start::Opencode => 'o',
+            Start::Cloud => 'c',
+            Start::Terminal => 't',
+            Start::WatchPr => 'p',
+            Start::WatchCmd => 'w',
+            Start::Subs => 's',
+            Start::Slack => 'k',
+            Start::Quick => 'q',
+        }
+    }
+    pub fn of_letter(c: char) -> Option<Start> {
+        Self::ALL.into_iter().find(|s| s.letter() == c)
     }
     fn field(self) -> &'static str {
         match self {
-            Start::Local | Start::Cloud => "Prompt",
+            Start::Local | Start::Cloud | Start::Opencode => "Prompt",
             Start::WatchPr => "Pull request (owner/name#12)",
             Start::WatchCmd => "Command (e.g. cargo test)",
             _ => "Command",
@@ -133,6 +162,8 @@ pub enum Msg {
     /// `Space`: mark or unmark the selected session.
     Mark,
     Enter,
+    /// A start row's letter at the top level.
+    Letter(char),
     /// `Esc`: leave the field, else clear the filter, else go up a level, else close.
     Back,
     /// `Left`: up a level (closes at the top).
@@ -231,6 +262,9 @@ pub fn op_of(project: ProjectId, s: Start, t: &str, repo: Option<String>) -> Res
     let t = t.trim();
     match s {
         Start::Local | Start::Cloud if t.is_empty() => Err("Type a prompt first".into()),
+        Start::Opencode | Start::Subs | Start::Slack | Start::Quick => {
+            Err("This start has its own flow".into())
+        }
         Start::Local | Start::Cloud => Ok(Op::Start {
             project,
             prompt: t.into(),
@@ -363,6 +397,15 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 p.sel = 0;
             }
         }
+        Msg::Letter(c) => {
+            if let (None, Some(st)) = (p.level, Start::of_letter(c))
+                && let Some(i) = all.iter().position(|x| *x == Item::Start(st))
+            {
+                p.sel = i;
+                p.list.follow();
+                update(app, Msg::Enter, fx);
+            }
+        }
         Msg::Enter => {
             let project = p.project;
             let op = if let Some((s, t)) = p.input.clone() {
@@ -392,6 +435,35 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                     }
                     Some(Item::Start(Start::Local)) => {
                         super::local::update(app, super::local::Msg::Open(project), fx);
+                        return;
+                    }
+                    Some(Item::Start(Start::Opencode)) => {
+                        super::local::update(
+                            app,
+                            super::local::Msg::OpenAgent(project, neil_core::Agent::Opencode),
+                            fx,
+                        );
+                        return;
+                    }
+                    Some(Item::Start(Start::Subs)) => {
+                        app.lanes.picker = None;
+                        super::update(app, Lanes::Subs(super::subs::Msg::Open(Some(project))), fx);
+                        return;
+                    }
+                    Some(Item::Start(Start::Quick)) => {
+                        app.lanes.picker = None;
+                        super::update(app, Lanes::Profiles(super::profiles::Msg::Open), fx);
+                        return;
+                    }
+                    Some(Item::Start(Start::Slack)) => {
+                        app.lanes.picker = None;
+                        crate::views::update(
+                            app,
+                            Root::Dialog(crate::views::dialogs::Msg::Open(
+                                crate::views::dialogs::Kind::Slack,
+                            )),
+                            fx,
+                        );
                         return;
                     }
                     Some(Item::Start(Start::WatchPr)) => {
@@ -466,14 +538,20 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
             _ => crate::ui::vlist::nav(k, p.sel, n, p.list.rows()).map(|i| w(Msg::Sel(i))),
         };
     }
+    // A start row's letter wins over the list's vim keys (`k` is the Slack thread).
+    if let KeyCode::Char(c) = k.code
+        && Start::of_letter(c).is_some()
+    {
+        return Some(w(Msg::Letter(c)));
+    }
     if let Some(i) = crate::ui::vlist::nav(k, p.sel, n, p.list.rows()) {
         return Some(w(Msg::Sel(i)));
     }
     match k.code {
         KeyCode::Char(' ') => Some(w(Msg::Mark)),
         KeyCode::Enter => Some(w(Msg::Enter)),
-        KeyCode::Right | KeyCode::Char('l') => Some(w(Msg::Drill)),
-        KeyCode::Esc | KeyCode::Char('q') => Some(w(Msg::Back)),
+        KeyCode::Right => Some(w(Msg::Drill)),
+        KeyCode::Esc => Some(w(Msg::Back)),
         _ => None,
     }
 }
@@ -547,7 +625,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                     let m = if marked.contains(&id) {
                         ("✓", Role::Success)
                     } else {
-                        super::rows::mark(x.kind)
+                        super::rows::mark_of(&s2, x)
                     };
                     let d = format!(
                         "{} {}",
@@ -556,10 +634,18 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                     );
                     paint(a, b, cx, sel, m, &x.title, d.trim());
                 }
-                Item::Start(s) => paint(a, b, cx, sel, ("+", Role::Accent), s.label(), ""),
+                Item::Start(s) => {
+                    let mark = if s == Start::Opencode {
+                        ("◇", Role::Accent)
+                    } else {
+                        ("+", Role::Accent)
+                    };
+                    paint(a, b, cx, sel, mark, s.label(), &s.letter().to_string());
+                }
             }),
             Rc::new(|i| w(Msg::Sel(i))),
-        ),
+        )
+        .arrows_only(),
     )
     .id(ID);
     let wd = app.cols.saturating_sub(6).clamp(30, 64);

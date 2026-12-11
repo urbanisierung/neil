@@ -6,6 +6,15 @@ working directory. There is no cloud mode for opencode.
 
 ## Start one
 
+- Terminal UI: select a project, press `a`, then `o` ("New opencode session"). The flow is
+  the local one (repositories, working folder, prompt); the agent is preset and there is no
+  model step. With `l` ("New local Claude session") an **Agent** step appears only when
+  both agents are installed; it preselects the profile's `default_agent`.
+- In the lanes an opencode session has the mark `◇` (Claude: `●`). Its Details name the
+  agent and the limits in words: "no prompt detection (may be waiting)" and "resume not
+  supported". Neil found no verified resume flag for `opencode`, so `Enter` on a failed
+  opencode session does not resume it.
+
 - New session wizard: pick `opencode` at the **agent** step (the profile's default is first).
 - CLI: `neil spawn --local --agent opencode --task "…"`.
 - Default for a profile:

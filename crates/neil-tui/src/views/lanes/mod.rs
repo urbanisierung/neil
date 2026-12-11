@@ -185,6 +185,8 @@ pub enum Msg {
     Ran(Result<Outcome, String>),
     /// Open the add-activity picker for the selected project.
     Add,
+    /// `@` / `Ctrl+V` on a local session: stage a file (`false`) or the clipboard image.
+    Attach(bool),
     Picker(picker::Msg),
     /// `o`: the cloud session of this activity on claude.ai (a process spawn, off the loop).
     Open(ActivityId),
@@ -742,6 +744,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 app.lanes.status = "Create a project first: press n".into();
             }
         }
+        Msg::Attach(clip) => attach(app, clip, fx),
         Msg::Picker(m) => picker::update(app, m, fx),
         Msg::Open(a) => open::start(app, a, fx),
         Msg::Activate(l, i) => {
@@ -934,6 +937,33 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
     true
 }
 
+/// Why `a` takes no attachment, or its session and title.
+pub fn attach_target(app: &App, a: ActivityId) -> Result<(SessionId, String), String> {
+    let x = (app.home.snap.acts.iter().find(|x| x.id == a)).ok_or("Gone")?;
+    match x.kind {
+        ActivityKind::Local => {}
+        ActivityKind::Cloud => {
+            return Err("Cloud sessions take no attachments here: o opens it on claude.ai".into());
+        }
+        _ => return Err("Attach works on a local session".into()),
+    }
+    let id = session_of(app, a)
+        .ok_or("The session is not running here: start or resume it, then attach")?;
+    Ok((id, x.title.clone()))
+}
+
+/// `@` / `Ctrl+V` in the Activities lane.
+fn attach(app: &mut App, clip: bool, fx: &mut Fx) {
+    let Some(ASel::Act(a)) = selected(app) else {
+        app.lanes.status = "Select a local session to attach to".into();
+        return;
+    };
+    match attach_target(app, a) {
+        Ok((id, title)) => crate::views::dialogs::attach::from_lane(app, id, title, clip, fx),
+        Err(e) => app.lanes.status = e,
+    }
+}
+
 fn plain(k: &KeyEvent) -> bool {
     !k.modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
@@ -1012,6 +1042,13 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             _ => Some(root(Msg::Cancel)),
         });
     }
+    if l.mode == Mode::Normal
+        && l.focus == Lane::Activities
+        && k.modifiers == KeyModifiers::CONTROL
+        && k.code == KeyCode::Char('v')
+    {
+        return Some(Some(root(Msg::Attach(true))));
+    }
     if !plain(k) || matches!(k.code, KeyCode::F(_) | KeyCode::Char('?')) {
         return None;
     }
@@ -1066,6 +1103,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             None => Some(Msg::Ran(Err("Create a project first: press n".into()))),
         },
         (KeyCode::Char('a'), _) => Some(Msg::Add),
+        (KeyCode::Char('@'), Lane::Activities) => Some(Msg::Attach(false)),
         (KeyCode::Char('S'), _) => Some(Msg::Subs(subs::Msg::Open(p.filter(|p| *p != LOOSE)))),
         (KeyCode::Char('L'), _) => match p {
             Some(p) => Some(Msg::Local(local::Msg::Open(p))),

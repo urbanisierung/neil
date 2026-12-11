@@ -387,12 +387,8 @@ fn picker_starts_a_terminal_and_a_watch() {
     let (mut t, db) = at(discovered(), 120, 40);
     t.press("n").type_text("Billing").press("enter");
     let p = db.projects_all().unwrap()[0].id;
-    // Down past the two groups to "New terminal" (groups, local, cloud, terminal).
-    t.press("a");
-    for _ in 0..4 {
-        t.press("j");
-    }
-    t.press("enter");
+    // `a t`: the terminal's letter on the picker's start row.
+    t.press("a").press("t");
     // The plain Db store cannot add activities: the error is shown, nothing written.
     assert!(
         lanes(&t).status.contains("not available"),
@@ -400,11 +396,7 @@ fn picker_starts_a_terminal_and_a_watch() {
         lanes(&t).status
     );
     // Watch a PR is guided: a repository (a typed owner/name is offered), then a number.
-    t.press("a");
-    for _ in 0..5 {
-        t.press("j");
-    }
-    t.press("enter");
+    t.press("a").press("p");
     assert!(
         t.render().contains("choose the repository"),
         "{}",
@@ -730,13 +722,8 @@ fn watch_command_suggests_the_commands_watched_before() {
     )
     .unwrap();
     let (mut t, _) = at(db, 120, 40);
-    t.press("a");
-    let n = lanes::picker::items(&t.core.app.0).len();
-    // "Watch a command" is the last item.
-    for _ in 0..n {
-        t.press("j");
-    }
-    t.press("enter");
+    // `a w`: watch a command.
+    t.press("a").press("w");
     let r = t.render();
     assert!(r.contains("cargo test --workspace"), "{r}");
     // Fuzzy filter as you type; → takes the suggestion.

@@ -100,7 +100,7 @@ pub fn for_project(app: &App, p: ProjectId) -> State {
     let items = vec![
         item("Open activities", "Enter", Msg::Focus(Lane::Activities)),
         item("Add activity…", "a", Msg::Add),
-        item("New local session…", "L", Msg::Local(local::Msg::Open(p))),
+        item("New local session…", "a l", Msg::Local(local::Msg::Open(p))),
         item(
             "Subscriptions…",
             "S",

@@ -185,6 +185,7 @@ fn one_repo_starts_in_its_checkout() {
             prompt: "fix the build".into(),
             model: None,
             profile: None,
+            agent: None,
         }]
     );
     let l = &t.core.app.0.lanes;
@@ -365,12 +366,8 @@ fn space_marks_and_arrows_move() {
 #[test]
 fn watch_pr_picks_a_repository_then_an_open_pull_request() {
     let (mut t, _) = at(gh(), None, 120, 40);
-    // the picker: "Watch a pull request" is the fourth start item
-    t.press("a");
-    for _ in 0..3 {
-        t.press("down");
-    }
-    t.press("enter");
+    // the picker: `a p`
+    t.press("a").press("p");
     t.snapshot("lanes_local", "watch_repos_120x40");
     t.press("enter");
     t.snapshot("lanes_local", "watch_prs_120x40");

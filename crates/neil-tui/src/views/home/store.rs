@@ -64,6 +64,8 @@ pub struct Snapshot {
     /// Loose sessions: unassigned top-level Local activities started from a session profile
     /// (or as a quick session), newest first. The lanes list them under "Loose sessions".
     pub loose: Vec<ActivityId>,
+    /// Local activities whose session runs opencode (the row mark and Details say so).
+    pub opencode: Vec<ActivityId>,
     pub now: i64,
 }
 
@@ -166,10 +168,17 @@ pub struct LocalStart {
     pub model: Option<String>,
     /// The session profile it starts from (`None`: none).
     pub profile: Option<String>,
+    /// The coding agent (`None`: the profile's default).
+    pub agent: Option<neil_core::Agent>,
 }
 
 pub trait Store: Send + Sync {
     fn snapshot(&self) -> Result<Snapshot, String>;
+    /// The coding agents installed on this machine and the default one (a probe: runs on
+    /// a job). The default impl knows only Claude.
+    fn agents(&self) -> (Vec<neil_core::Agent>, neil_core::Agent) {
+        (vec![neil_core::Agent::Claude], neil_core::Agent::Claude)
+    }
     /// Every PR subscription with its cached poll result (`pr_subs`).
     fn pr_subs(&self) -> Result<Vec<neil_storage::PrSubRow>, String> {
         Ok(vec![])
@@ -383,6 +392,12 @@ impl Store for neil_storage::Db {
             .filter(|a| profiled.contains(&a.key))
             .map(|a| a.id)
             .collect();
+        let oc: std::collections::HashSet<String> =
+            self.opencode_sessions().map_err(e)?.into_iter().collect();
+        let opencode = (acts.iter())
+            .filter(|a| a.kind == neil_core::project::ActivityKind::Local && oc.contains(&a.key))
+            .map(|a| a.id)
+            .collect();
         Ok(Snapshot {
             projects: self
                 .projects_all()
@@ -394,6 +409,7 @@ impl Store for neil_storage::Db {
             candidates,
             logs,
             loose,
+            opencode,
             suggest: un
                 .into_iter()
                 .filter_map(|(a, p)| Some((a.id, p?)))

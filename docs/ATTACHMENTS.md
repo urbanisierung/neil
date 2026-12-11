@@ -16,6 +16,23 @@ There are three ways to attach a file:
 | Paste an image | Copy an image (for example, a screenshot), click the terminal and press `Ctrl+Shift+V` (`Cmd+V` on macOS). If the clipboard holds no image, Neil pastes the text as usual. |
 | File picker | Open the palette (`Ctrl+K`) and choose **Attach files to the next message…**. **Attach the clipboard image** is in the palette too. |
 
+### In the terminal UI (lanes)
+
+In the **Activities** lane, select a running local session:
+
+| Key | What it does |
+|---|---|
+| `@` | Opens "Attach file…": type or paste a path (several paths, one per line). |
+| `Ctrl+V` | Attaches the clipboard image. |
+| `Ctrl+g @` / `Ctrl+g v` | The same two, while the session's terminal has the keys. |
+
+The Details lane shows how many files are staged. They go out with your next `Enter` in that
+session, as described below. If the clipboard has no image, or no clipboard helper is
+installed (`wl-clipboard`, `xclip`), Neil says so and you can press `@` and type a path.
+Neil does not read the clipboard through the terminal (OSC 52). A cloud session takes no
+attachment here; `o` opens it on claude.ai. An opencode session gets every file as an
+`@path` mention (images too); this is not verified against a real opencode yet.
+
 After you attach a file, Neil confirms it with a message at the bottom of the window:
 
 

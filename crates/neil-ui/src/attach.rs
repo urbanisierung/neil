@@ -210,6 +210,12 @@ fn safe_part(s: &str) -> String {
 /// One path as the CLI's prompt line should get it: whitespace and backslashes escaped with
 /// a backslash (as a terminal's drag and drop does); a non-image as an `@` mention.
 pub fn prompt_token(p: &Path, image: bool) -> String {
+    prompt_token_for(p, image, false)
+}
+
+/// [`prompt_token`] for an agent: Claude reads a plain image path and `@path` for a file;
+/// opencode takes `@path` for both (its file mention).
+pub fn prompt_token_for(p: &Path, image: bool, opencode: bool) -> String {
     let mut s = String::new();
     for c in p.to_string_lossy().chars() {
         if c.is_whitespace() || c == '\\' {
@@ -220,18 +226,27 @@ pub fn prompt_token(p: &Path, image: bool) -> String {
             s.push(c);
         }
     }
-    if image { s } else { format!("@{s}") }
+    if image && !opencode {
+        s
+    } else {
+        format!("@{s}")
+    }
 }
 
 /// The text pasted into the prompt line before the user's Enter: a leading space, then one
 /// token per file, then a trailing space. Empty when nothing is staged.
 pub fn prompt_text(staged: &[Staged]) -> String {
+    prompt_text_for(staged, false)
+}
+
+/// [`prompt_text`] with the tokens of the session's agent.
+pub fn prompt_text_for(staged: &[Staged], opencode: bool) -> String {
     if staged.is_empty() {
         return String::new();
     }
     let toks: Vec<String> = staged
         .iter()
-        .map(|s| prompt_token(&s.path, s.image))
+        .map(|s| prompt_token_for(&s.path, s.image, opencode))
         .collect();
     format!(" {} ", toks.join(" "))
 }

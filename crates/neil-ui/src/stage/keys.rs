@@ -884,6 +884,8 @@ pub mod lanes {
         ("m", "move to project"),
         ("L", "new local session"),
         ("Q", "quick session"),
+        ("@", "attach file"),
+        ("Ctrl+V", "attach image"),
         ("h/l", "fold"),
         ("c", "copy branch"),
     ];
@@ -895,7 +897,12 @@ pub mod lanes {
         ("key", "run directly"),
     ];
     /// The add-activity picker: the groups, inside a group, a start field.
-    pub const PICK_TOP: &[(&str, &str)] = &[("Enter/→", "open"), ("↑↓", "move"), ("Esc", "close")];
+    pub const PICK_TOP: &[(&str, &str)] = &[
+        ("l o c t p w s k q", "start that kind"),
+        ("Enter/→", "open"),
+        ("↑↓", "move"),
+        ("Esc", "close"),
+    ];
     pub const PICK_GROUP: &[(&str, &str)] = &[
         ("Enter", "add"),
         ("Space", "mark"),
@@ -927,6 +934,8 @@ pub mod lanes {
     ];
     pub const LOCAL_PROMPT: &[(&str, &str)] = &[("Enter", "start"), ("Esc", "back")];
     /// The session profile step (only when there are profiles).
+    pub const LOCAL_AGENT: &[(&str, &str)] =
+        &[("↑↓", "pick"), ("Enter", "use agent"), ("Esc", "back")];
     pub const LOCAL_PROFILE: &[(&str, &str)] =
         &[("↑↓", "pick"), ("Enter", "use profile"), ("Esc", "back")];
     /// The session profiles view (`Q`, Ctrl+K "lanes: session profiles").
@@ -1007,6 +1016,8 @@ pub mod lanes {
         ("Ctrl+g Esc", "leave the terminal"),
         ("Ctrl+g c", "copy"),
         ("Ctrl+g /", "find"),
+        ("Ctrl+g @", "attach file"),
+        ("Ctrl+g v", "attach image"),
         ("Ctrl+g z", "full screen"),
         ("Ctrl+g g", "send Ctrl+g"),
     ];

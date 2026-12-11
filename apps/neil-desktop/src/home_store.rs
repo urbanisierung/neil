@@ -305,6 +305,22 @@ impl Store for DesktopStore {
             v.into_iter().map(|s| s.to_string()),
         ))
     }
+    fn agents(&self) -> (Vec<neil_core::Agent>, neil_core::Agent) {
+        let cfg = self.w.orchestrator.cfg();
+        let name = self.w.orchestrator.active_profile();
+        let p = neil_core::config::profile::profile(&cfg, &name).unwrap_or_default();
+        let ok = |a: neil_core::Agent| {
+            a == neil_core::Agent::Claude
+                || neil_core::local::program_installed(p.agent_bin(&cfg, a))
+        };
+        (
+            neil_core::Agent::ALL
+                .into_iter()
+                .filter(|a| ok(*a))
+                .collect(),
+            p.default_agent(),
+        )
+    }
     fn start_local(
         &self,
         s: &LocalStart,
@@ -341,6 +357,7 @@ impl Store for DesktopStore {
             dir: Some(dir),
             add_dirs,
             model: s.model.clone(),
+            agent: s.agent,
             ..Default::default()
         };
         if let Some(name) = &s.profile {
