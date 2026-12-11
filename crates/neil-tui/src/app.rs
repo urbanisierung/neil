@@ -685,6 +685,13 @@ impl Program for App {
         {
             return m;
         }
+        // The lanes' picker is a modal: its keys come here, not through `intercept`.
+        if self.layers.is_empty()
+            && self.dialogs.open.is_none()
+            && let Some(m) = views::lanes::key(self, k)
+        {
+            return m;
+        }
         if k.code == KeyCode::F(12) {
             return Some(Msg::Rt(RtMsg::Row(views::toasts::Msg::Perf)));
         }

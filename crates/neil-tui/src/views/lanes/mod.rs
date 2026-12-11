@@ -186,6 +186,8 @@ pub struct State {
     pub picker: Option<picker::State>,
     /// The last result or error.
     pub status: String,
+    /// Ops waiting for a runner: only without `Jobs` (the test driver runs them).
+    pub pending: Vec<Op>,
     /// The session whose pane the Details lane opened (closed again when it changes).
     pub opened: Option<SessionId>,
 }
@@ -261,6 +263,11 @@ fn focus(app: &mut App, l: Lane, fx: &mut Fx) {
 }
 
 fn run(app: &mut App, op: Op) {
+    if app.home.store.is_some() && app.jobs.is_none() {
+        // No job runner (tests): the op waits in `pending` for the driver.
+        app.lanes.pending.push(op);
+        return;
+    }
     let (Some(j), Some(s)) = (app.jobs.as_ref(), app.home.store.clone()) else {
         app.lanes.status = "Projects are not available in this session".into();
         return;

@@ -331,7 +331,7 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     if !app.lanes.status.is_empty() && p.input.is_some() {
         body.push(muted(app.lanes.status.clone()));
     }
-    let wd = app.cols.saturating_sub(6).clamp(30, 72);
+    let wd = app.cols.saturating_sub(6).clamp(30, 64);
     let h = app.rows.saturating_sub(6).clamp(8, 20);
     Some(modal(
         &format!("Add to {name}"),
