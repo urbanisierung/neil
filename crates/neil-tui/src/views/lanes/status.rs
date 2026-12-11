@@ -67,7 +67,9 @@ pub fn for_rows(app: &App, rows: &[super::rows::ARow]) -> (Vec<Badge>, BTreeMap<
         .iter()
         .map(|r| match r {
             ARow::Act { idx, .. } => badge(app, &snap.acts[*idx]),
-            ARow::Group { .. } | ARow::Branch { .. } | ARow::Pr { .. } => Badge::default(),
+            ARow::Group { .. } | ARow::Title { .. } | ARow::Branch { .. } | ARow::Pr { .. } => {
+                Badge::default()
+            }
         })
         .collect();
     let mut groups = BTreeMap::new();

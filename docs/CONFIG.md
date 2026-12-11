@@ -9,7 +9,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[light]` | `rank` — permutation of `red blue yellow unknown pending green grey`, worst → best |
 | `[thresholds]` | `watchdog_secs` (no VT change ⇒ `vt.stall`), `context_warn_pct`, `poll_secs`, `auto_archive_after_secs` |
 | `[retention]` | `enabled` (off by default: nothing is deleted unless set to `true`), `archived_events_keep` (newest events kept per archived session; default 200, 20 to 100000), `learnings_max` (decided learnings kept; default 2000), `summaries_max` (machine summaries of archived sessions kept; default 5000). Live sessions, questions and your own text are never deleted |
-| `[ui]` | `stale_days` (stage layout: age in days from which a session is in the stale fold; default 14, 1 to 3650), `stuck_after_h` (stage layout: hours without an event after which a running cloud session is stuck; default 2, 1 to 720), `reduce_motion` (no animation, transitions or smooth scrolling; default true) |
+| `[ui]` | `stale_days` (stage layout: age in days from which a session is in the stale fold; default 14, 1 to 3650), `stuck_after_h` (stage layout: hours without an event after which a running cloud session is stuck; default 2, 1 to 720), `reduce_motion` (no animation, transitions or smooth scrolling; default true), `catch_up` (the lanes' catch-up card opens by itself after 10 minutes without focus; default true) |
 | `[overlay]` | `allow` ⊆ `pin mute note snooze` |
 | `[prompts]` | `base`, `layers` (`base < environment < repo < task`) |
 | `[[environments]]` | `id`, `cloud_env_id`, `prompt` |
@@ -240,6 +240,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `ui.stale_days` | A session this many days old is in the stale fold of the Sessions lens (stage layout). | `14` |
 | `ui.stuck_after_h` | A running cloud session with no event for this many hours is stuck (stage layout). | `2` |
 | `ui.reduce_motion` | Keep the UI free of animation, transitions and smooth scrolling (stage layout). | `true` |
+| `ui.catch_up` | The lanes' catch-up card (`w`) opens by itself after 10 minutes without focus. | `true` |
 | `grants.enabled` | Offer session grants (G): a scoped, expiring auto-allow for one MCP tool of one session. | `true` |
 | `grants.max_minutes` | Longest life of a session grant in minutes; only lowers the 8 h cap. | `480` |
 | `retention.enabled` | Turn on the history cleanup below; off by default, nothing is deleted unless set. | `false` |

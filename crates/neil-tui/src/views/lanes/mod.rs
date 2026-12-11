@@ -10,6 +10,7 @@
 //! Data is the Home snapshot (`app.home.snap`, read off the loop by `home::Msg::Reload`).
 //! Every write is an [`Op`] run on a blocking job; the answer comes back as [`Msg::Ran`].
 
+pub mod catchup;
 pub mod find;
 pub mod grants;
 pub mod local;
@@ -238,6 +239,8 @@ pub enum Msg {
     Copy(String),
     /// Find across projects (`/`) and the needs-you jump (`g`).
     Find(find::Msg),
+    /// The catch-up card (`w`).
+    CatchUp(catchup::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -292,6 +295,10 @@ pub struct State {
     pub find: Option<find::State>,
     /// Session grants: the live list and the `G` dialog.
     pub grants: grants::State,
+    /// Title groups the user opened (S2; closed until opened), kept per project by key.
+    pub open_titles: BTreeSet<u64>,
+    /// The catch-up card (`w`) and what it compares against.
+    pub catchup: catchup::State,
 }
 
 impl State {
@@ -315,6 +322,7 @@ pub fn want_refs(app: &mut App) {
         return;
     }
     grants::want(app);
+    catchup::baseline(app);
     let live: BTreeSet<ActivityId> = app.home.snap.acts.iter().map(|a| a.id).collect();
     app.lanes.refs.retain(|a, _| live.contains(a));
     let now = app.home.snap.now;
@@ -389,6 +397,7 @@ pub fn shown_term(app: &App) -> Option<TermKey> {
 /// Turns the lanes on as the main screen and reads the snapshot (`app::launch`).
 pub fn start(app: &mut App) {
     app.lanes.on = true;
+    catchup::load(app);
     let mut fx = Fx::default();
     home::update(app, home::Msg::Reload, &mut fx);
 }
@@ -438,6 +447,7 @@ pub fn act_rows(app: &App) -> (Vec<ARow>, usize) {
         p,
         &l.folded_groups,
         &l.folded_acts,
+        &l.open_titles,
         &|x| status::needs(app, x),
         &l.refs,
     );
@@ -669,6 +679,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                     match r.get(i).map(ARow::sel) {
                         Some(ASel::Group(g)) => set(&mut app.lanes.folded_groups, g),
                         Some(ASel::Act(a)) => set(&mut app.lanes.folded_acts, a),
+                        Some(ASel::Title(k)) => catchup::fold_title(app, k, open),
                         _ => {}
                     }
                 }
@@ -827,6 +838,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::OpenMenu { lane, i, at } => open_menu(app, lane, i, at, fx),
         Msg::Menu(m) => menu::update(app, m, fx),
         Msg::Find(m) => find::update(app, m, fx),
+        Msg::CatchUp(m) => catchup::update(app, m, fx),
         Msg::GoProject(g) => {
             // Unfold the ancestors so the row is there to select.
             let mut up = Some(g);
@@ -1058,6 +1070,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     if app.lanes.find.is_some() {
         return find::key(app, k);
     }
+    if let Some(r) = catchup::key(app, k) {
+        return Some(r);
+    }
     if app.lanes.menu.is_some() {
         if !plain(k) {
             return None;
@@ -1272,6 +1287,11 @@ fn tree_key(app: &App, lane: Lane, k: &KeyEvent) -> Option<Option<Msg>> {
 
 /// Enter (or a click) on row `i`: a PR row opens the PR, any other row the next lane.
 fn activate(app: &App, lane: Lane, i: usize) -> Msg {
+    if lane == Lane::Activities
+        && let Some(ARow::Title { fold, .. }) = act_rows(app).0.get(i)
+    {
+        return Msg::Fold(lane, i, *fold == crate::ui::tree::Fold::Closed);
+    }
     if lane == Lane::Activities
         && let Some(r @ ASel::Pr(..)) = act_rows(app).0.get(i).map(ARow::sel)
     {

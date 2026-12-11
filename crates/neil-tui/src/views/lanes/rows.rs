@@ -2,9 +2,10 @@
 //! no `App`. The lanes keep their selection by identity, so a reload keeps it.
 
 use crate::ui::Role;
+use crate::ui::theme::Tone;
 use crate::ui::tree::{Fold, Row, TreeData};
 use crate::views::home::store::{BranchLine, Snapshot};
-use crate::views::status::Badge;
+use crate::views::status::{Badge, Cell};
 use neil_core::project::{ActivityId, ActivityKind, ProjectId};
 use neil_storage::ActivityRow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -57,6 +58,21 @@ pub enum ARow {
         id: ActivityId,
         depth: u8,
         fold: Fold,
+        /// Byte offset of the label in the title: a member of an open title group shows
+        /// only its rest (0: the whole title).
+        skip: usize,
+    },
+    /// Sibling activities of one kind whose titles share their first words (S2):
+    /// `fix flaky test … (4)`, closed until opened (`l`).
+    Title {
+        key: u64,
+        depth: u8,
+        fold: Fold,
+        label: String,
+        /// Its activities (indices into `snap.acts`), in row order.
+        members: Vec<usize>,
+        /// One of them needs the user: the row starts with `!`.
+        needs: bool,
     },
     /// Branch `b` of session activity `act` (an index into its [`Refs`]).
     Branch {
@@ -80,6 +96,8 @@ pub enum ARow {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ASel {
     Group(ProjectId),
+    /// A title group by its key ([`title_key`]).
+    Title(u64),
     Act(ActivityId),
     Branch(ActivityId, usize),
     Pr(ActivityId, usize, usize),
@@ -89,7 +107,7 @@ impl ASel {
     /// The activity a row is or belongs to (`None`: a group).
     pub fn act(self) -> Option<ActivityId> {
         match self {
-            ASel::Group(_) => None,
+            ASel::Group(_) | ASel::Title(_) => None,
             ASel::Act(a) | ASel::Branch(a, _) | ASel::Pr(a, _, _) => Some(a),
         }
     }
@@ -100,6 +118,7 @@ impl ARow {
         match self {
             ARow::Group { id, .. } => ASel::Group(*id),
             ARow::Act { id, .. } => ASel::Act(*id),
+            ARow::Title { key, .. } => ASel::Title(*key),
             ARow::Branch { act, b, .. } => ASel::Branch(*act, *b),
             ARow::Pr { act, b, p, .. } => ASel::Pr(*act, *b, *p),
         }
@@ -157,7 +176,7 @@ fn push_refs(refs: &RefMap, a: ActivityId, depth: u8, out: &mut Vec<ARow>) {
             act: a,
             b,
             depth,
-            label: branch_label(br),
+            label: br.name.clone(),
         });
         for (p, pr) in br.prs.iter().enumerate() {
             out.push(ARow::Pr {
@@ -165,12 +184,7 @@ fn push_refs(refs: &RefMap, a: ActivityId, depth: u8, out: &mut Vec<ARow>) {
                 b,
                 p,
                 depth: depth.saturating_add(1),
-                label: format!(
-                    "#{} {} · {}",
-                    pr.pr.number,
-                    pr.pr.title,
-                    pr_state(&pr.state)
-                ),
+                label: format!("#{} {}", pr.pr.number, pr.pr.title),
                 state: pr_state(&pr.state),
             });
         }
@@ -244,33 +258,59 @@ pub fn projects(s: &Snapshot, folded: &BTreeSet<ProjectId>) -> Vec<PRow> {
     out
 }
 
+/// The folds of the Activities lane: sub-project groups and activities folded, title
+/// groups opened (a title group is closed until opened).
+#[derive(Clone, Copy)]
+pub struct Folds<'a> {
+    pub groups: &'a BTreeSet<ProjectId>,
+    pub acts: &'a BTreeSet<ActivityId>,
+    pub titles: &'a BTreeSet<u64>,
+}
+
 /// The activities of `root`, children under their parents; then each sub-project as a
-/// group row with its own activities and sub-projects under it.
+/// group row with its own activities and sub-projects under it. Opened title groups are
+/// `open_titles`; the others are closed.
 pub fn activities(
     s: &Snapshot,
     root: ProjectId,
     folded_groups: &BTreeSet<ProjectId>,
     folded: &BTreeSet<ActivityId>,
+    open_titles: &BTreeSet<u64>,
     needs: &dyn Fn(&ActivityRow) -> bool,
     refs: &RefMap,
 ) -> Vec<ARow> {
+    let f = Folds {
+        groups: folded_groups,
+        acts: folded,
+        titles: open_titles,
+    };
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
-    project_acts(s, root, 0, folded, needs, refs, &mut out);
+    project_acts(s, root, 0, f, needs, refs, &mut out);
     for c in children(s, Some(root)) {
-        group(
-            s,
-            c,
-            0,
-            folded_groups,
-            folded,
-            needs,
-            refs,
-            &mut seen,
-            &mut out,
-        );
+        group(s, c, 0, f, needs, refs, &mut seen, &mut out);
     }
     out
+}
+
+/// The class of an activity for title groups: its kind (only one kind groups together).
+fn class(k: ActivityKind) -> u64 {
+    k as u64
+}
+
+/// The key of the title group of activity `a` filed in project `p` (`None`: its title has
+/// too few words). Stable across runs: the fold state is kept by it.
+pub fn title_key(p: ProjectId, a: &ActivityRow) -> Option<u64> {
+    let k = neil_ui::title_group::key(class(a.kind), &a.title)?;
+    Some(neil_ui::title_group::mix(&[p as u64, k]))
+}
+
+/// Opens the title group activity `a` is in, in project `p` (Find and `g` reach a member of a
+/// closed group). A key with no group is harmless.
+pub fn reveal(p: ProjectId, a: &ActivityRow, open: &mut BTreeSet<u64>) {
+    if let Some(k) = title_key(p, a) {
+        open.insert(k);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -278,8 +318,7 @@ fn group(
     s: &Snapshot,
     i: usize,
     depth: u8,
-    fg: &BTreeSet<ProjectId>,
-    fa: &BTreeSet<ActivityId>,
+    f: Folds<'_>,
     needs: &dyn Fn(&ActivityRow) -> bool,
     refs: &RefMap,
     seen: &mut BTreeSet<ProjectId>,
@@ -291,7 +330,7 @@ fn group(
     }
     let count = s.in_project(p.id).count();
     let kids: Vec<usize> = children(s, Some(p.id)).collect();
-    let closed = fg.contains(&p.id);
+    let closed = f.groups.contains(&p.id);
     out.push(ARow::Group {
         id: p.id,
         depth,
@@ -302,9 +341,9 @@ fn group(
     if closed {
         return;
     }
-    project_acts(s, p.id, depth + 1, fa, needs, refs, out);
+    project_acts(s, p.id, depth + 1, f, needs, refs, out);
     for k in kids {
-        group(s, k, depth + 1, fg, fa, needs, refs, seen, out);
+        group(s, k, depth + 1, f, needs, refs, seen, out);
     }
 }
 
@@ -312,7 +351,7 @@ fn project_acts(
     s: &Snapshot,
     p: ProjectId,
     depth: u8,
-    folded: &BTreeSet<ActivityId>,
+    f: Folds<'_>,
     needs: &dyn Fn(&ActivityRow) -> bool,
     refs: &RefMap,
     out: &mut Vec<ARow>,
@@ -331,20 +370,30 @@ fn project_acts(
             }
         })
         .collect();
-    let has = |id| mine.iter().any(|&i| s.acts[i].id == id);
+    let ids: BTreeSet<ActivityId> = mine.iter().map(|&i| s.acts[i].id).collect();
+    // Children by parent, in their order (one pass, not one scan per row).
+    let mut kids_of: BTreeMap<ActivityId, Vec<usize>> = BTreeMap::new();
+    for &i in &mine {
+        if let Some(q) = s.acts[i]
+            .parent_id
+            .filter(|q| ids.contains(q) && *q != s.acts[i].id)
+        {
+            kids_of.entry(q).or_default().push(i);
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
     fn add(
         s: &Snapshot,
-        mine: &[usize],
+        kids_of: &BTreeMap<ActivityId, Vec<usize>>,
         at: usize,
         depth: u8,
+        skip: usize,
         folded: &BTreeSet<ActivityId>,
         refs: &RefMap,
         out: &mut Vec<ARow>,
     ) {
         let a = &s.acts[at];
-        let kids: Vec<usize> = (mine.iter().copied())
-            .filter(|&c| s.acts[c].parent_id == Some(a.id) && c != at)
-            .collect();
+        let kids = kids_of.get(&a.id).map_or(&[][..], Vec::as_slice);
         let branches = refs.get(&a.id).is_some_and(|r| !r.rows.is_empty());
         let closed = folded.contains(&a.id);
         out.push(ARow::Act {
@@ -352,27 +401,67 @@ fn project_acts(
             id: a.id,
             depth,
             fold: fold(!kids.is_empty() || branches, closed),
+            skip,
         });
         if closed || depth >= DEPTH {
             return;
         }
         push_refs(refs, a.id, depth + 1, out);
-        for c in kids {
-            add(s, mine, c, depth + 1, folded, refs, out);
+        for &c in kids {
+            add(s, kids_of, c, depth + 1, 0, folded, refs, out);
         }
     }
     let mut roots: Vec<usize> = (mine.iter().copied())
-        .filter(|&i| s.acts[i].parent_id.is_none_or(|q| !has(q)))
+        .filter(|&i| s.acts[i].parent_id.is_none_or(|q| !ids.contains(&q)))
         .collect();
     // What needs the user first (itself or a child), the rest in their order (stable).
     let wants = |i: usize| {
         needs(&s.acts[i])
-            || (mine.iter())
-                .any(|&c| s.acts[c].parent_id == Some(s.acts[i].id) && needs(&s.acts[c]))
+            || kids_of
+                .get(&s.acts[i].id)
+                .is_some_and(|k| k.iter().any(|&c| needs(&s.acts[c])))
     };
-    roots.sort_by_key(|&i| !wants(i));
-    for i in roots {
-        add(s, &mine, i, depth, folded, refs, out);
+    let want: BTreeSet<usize> = roots.iter().copied().filter(|&i| wants(i)).collect();
+    roots.sort_by_key(|&i| !want.contains(&i));
+    // Title groups among the roots (S2): one row for the group, its members under it.
+    let items: Vec<(u64, &str)> = (roots.iter())
+        .map(|&i| (class(s.acts[i].kind), s.acts[i].title.as_str()))
+        .collect();
+    let groups = neil_ui::title_group::group_classed(&items);
+    let mut first: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut member: BTreeSet<usize> = BTreeSet::new();
+    for (g, x) in groups.iter().enumerate() {
+        first.insert(x.members[0], g);
+        member.extend(x.members.iter().copied());
+    }
+    for (j, &i) in roots.iter().enumerate() {
+        if let Some(&g) = first.get(&j) {
+            let x = &groups[g];
+            let key = neil_ui::title_group::mix(&[p as u64, x.key]);
+            let open = f.titles.contains(&key);
+            let members: Vec<usize> = x.members.iter().map(|&m| roots[m]).collect();
+            let needs_any = members.iter().any(|&m| want.contains(&m));
+            out.push(ARow::Title {
+                key,
+                depth,
+                fold: if open { Fold::Open } else { Fold::Closed },
+                label: neil_ui::title_group::label(&s.acts[i].title, x.words, members.len()),
+                members: members.clone(),
+                needs: needs_any,
+            });
+            for m in members {
+                // A closed group still shows the members that need the user.
+                if open || want.contains(&m) {
+                    let skip = neil_ui::title_group::rest_at(&s.acts[m].title, x.words);
+                    add(s, &kids_of, m, depth + 1, skip, f.acts, refs, out);
+                }
+            }
+            continue;
+        }
+        if member.contains(&j) {
+            continue;
+        }
+        add(s, &kids_of, i, depth, 0, f.acts, refs, out);
     }
 }
 
@@ -428,6 +517,105 @@ pub fn mark_of(snap: &Snapshot, a: &neil_storage::ActivityRow) -> (&'static str,
     mark(a.kind)
 }
 
+/// Digits as glyph cells (the status column draws one glyph per cell).
+const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+
+fn number(n: usize, tone: Tone, out: &mut Vec<Cell>) {
+    for c in n.to_string().bytes() {
+        out.push((DIGITS[usize::from(c - b'0')], tone));
+    }
+}
+
+/// A branch row's status column (two columns, H17): how it stands against its upstream,
+/// `↑2↓1`, `✓` pushed, `○` not pushed, `⊘` upstream gone (the words are in Details).
+pub fn branch_cells(sync: &str) -> Vec<Cell> {
+    let m = Tone::Role(Role::Muted);
+    let mut out = vec![];
+    for part in sync.split_whitespace() {
+        let (g, n) = if let Some(n) = part.strip_prefix('↑') {
+            ("↑", n)
+        } else if let Some(n) = part.strip_prefix('↓') {
+            ("↓", n)
+        } else {
+            continue;
+        };
+        out.push((g, Tone::Role(Role::Warning)));
+        if let Ok(n) = n.parse() {
+            number(n, Tone::Role(Role::Warning), &mut out);
+        }
+    }
+    if out.is_empty() {
+        match sync {
+            "pushed" => out.push(("✓", Tone::Role(Role::Success))),
+            "not pushed" => out.push(("○", m)),
+            "upstream gone" => out.push(("⊘", Tone::Role(Role::Danger))),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A PR row's status column: its state glyph (`○` open, `◌` draft, `●` merged, `⊘` closed).
+pub fn pr_cells(state: &str) -> Vec<Cell> {
+    vec![match state {
+        "draft" => ("◌", Tone::Role(Role::Muted)),
+        "merged" => ("●", Tone::Merged),
+        "closed" => ("⊘", Tone::Role(Role::Danger)),
+        _ => ("○", Tone::Role(Role::Success)),
+    }]
+}
+
+/// A title group's status column: how many members stand in each state, `?1 ▶2 ✓1`, by
+/// the state glyph of their badges (cell 1), in the order the members come.
+pub fn tally(badges: &[Badge]) -> Vec<Cell> {
+    let mut seen: Vec<(Cell, usize)> = vec![];
+    for b in badges {
+        let Some(c) = b.cells.get(1).filter(|c| c.0.trim() != "") else {
+            continue;
+        };
+        match seen.iter_mut().find(|(x, _)| x.0 == c.0) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((*c, 1)),
+        }
+    }
+    let mut out = vec![];
+    for (i, (c, n)) in seen.into_iter().enumerate() {
+        if i > 0 {
+            out.push((" ", Tone::Role(Role::Muted)));
+        }
+        out.push(c);
+        number(n, c.1, &mut out);
+    }
+    out
+}
+
+/// Fills the status column of the rows that have no badge of their own: title groups (the
+/// tally of their members' `badge`s), branches and PRs. `badges` is parallel to `rows`.
+pub fn fill(rows: &[ARow], refs: &RefMap, badges: &mut [Badge], badge: &dyn Fn(usize) -> Badge) {
+    for (r, b) in rows.iter().zip(badges.iter_mut()) {
+        match r {
+            ARow::Title { members, needs, .. } => {
+                let m: Vec<Badge> = members.iter().map(|&i| badge(i)).collect();
+                b.cells = tally(&m);
+                b.needs = *needs;
+            }
+            ARow::Branch { act, b: i, .. } => {
+                if let Some(x) = refs.get(act).and_then(|r| r.rows.get(*i)) {
+                    b.cells = branch_cells(&x.sync);
+                }
+            }
+            ARow::Pr { state, .. } => b.cells = pr_cells(state),
+            _ => {}
+        }
+    }
+}
+
+/// The number of columns of a painted lane row (H17: at most two, title and status). A run
+/// of two or more blanks ends a column; the fold mark and the lead are part of the title.
+pub fn columns(line: &str) -> usize {
+    line.split("  ").filter(|c| !c.trim().is_empty()).count()
+}
+
 /// [`TreeData`] over Projects rows.
 pub struct PData(pub Vec<PRow>);
 
@@ -477,11 +665,39 @@ impl TreeData for AData {
                 x.alert = self.3.get(id).copied().unwrap_or(0);
                 x
             }
+            ARow::Title {
+                depth,
+                fold,
+                label,
+                needs,
+                ..
+            } => {
+                let mut x = Row::new(label);
+                x.depth = *depth;
+                x.fold = *fold;
+                x.head = true;
+                x.lead = Some(if *needs {
+                    ("!", Role::Warning)
+                } else {
+                    ("≡", Role::Muted)
+                });
+                if let Some(b) = self.2.get(i) {
+                    x.cells = &b.cells;
+                }
+                if *needs {
+                    x.tone = Some(Role::Warning);
+                }
+                x
+            }
             ARow::Act {
-                idx, depth, fold, ..
+                idx,
+                depth,
+                fold,
+                skip,
+                ..
             } => {
                 let a = &self.1.acts[*idx];
-                let mut x = Row::new(&a.title);
+                let mut x = Row::new(a.title.get(*skip..).unwrap_or(&a.title));
                 x.depth = *depth;
                 x.fold = *fold;
                 x.lead = Some(mark_of(&self.1, a));
@@ -498,6 +714,9 @@ impl TreeData for AData {
                 x.depth = *depth;
                 x.fold = Fold::Leaf;
                 x.lead = Some(("⎇", Role::Muted));
+                if let Some(b) = self.2.get(i) {
+                    x.cells = &b.cells;
+                }
                 x
             }
             ARow::Pr {
@@ -510,6 +729,9 @@ impl TreeData for AData {
                 x.depth = *depth;
                 x.fold = Fold::Leaf;
                 x.lead = Some(("#", pr_role(state)));
+                if let Some(b) = self.2.get(i) {
+                    x.cells = &b.cells;
+                }
                 x
             }
         }
@@ -590,6 +812,7 @@ mod tests {
             1,
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             &|_| false,
             &RefMap::new(),
         );
@@ -615,6 +838,7 @@ mod tests {
             1,
             &BTreeSet::from([2]),
             &BTreeSet::from([10]),
+            &BTreeSet::new(),
             &|_| false,
             &RefMap::new(),
         );
@@ -657,6 +881,7 @@ mod tests {
             1,
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             &|_| false,
             &refs(),
         );
@@ -671,7 +896,7 @@ mod tests {
         let ARow::Pr { label, depth, .. } = &r[at + 2] else {
             panic!()
         };
-        assert_eq!((label.as_str(), *depth), ("#7 pr7 · merged", 3));
+        assert_eq!((label.as_str(), *depth), ("#7 pr7", 3));
         let m = refs();
         let (b, p) = ref_of(&m, ASel::Pr(12, 0, 0)).unwrap();
         assert_eq!((b.name.as_str(), p.unwrap().pr.number), ("feat/a", 7));
@@ -681,6 +906,7 @@ mod tests {
             1,
             &BTreeSet::new(),
             &BTreeSet::from([12]),
+            &BTreeSet::new(),
             &|_| false,
             &m,
         );
@@ -700,12 +926,36 @@ mod tests {
                 .collect()
         };
         let none = BTreeSet::new();
-        let r = activities(&s, 1, &none, &none, &|x| x.id == 14, &RefMap::new());
+        let r = activities(
+            &s,
+            1,
+            &none,
+            &none,
+            &BTreeSet::new(),
+            &|x| x.id == 14,
+            &RefMap::new(),
+        );
         assert_eq!(&ids(r)[..3], [14, 10, 11]);
         // A child that needs the user lifts its parent.
-        let r = activities(&s, 1, &none, &none, &|x| x.id == 11, &RefMap::new());
+        let r = activities(
+            &s,
+            1,
+            &none,
+            &none,
+            &BTreeSet::new(),
+            &|x| x.id == 11,
+            &RefMap::new(),
+        );
         assert_eq!(&ids(r)[..3], [10, 11, 14]);
-        let r = activities(&s, 1, &none, &none, &|_| false, &RefMap::new());
+        let r = activities(
+            &s,
+            1,
+            &none,
+            &none,
+            &BTreeSet::new(),
+            &|_| false,
+            &RefMap::new(),
+        );
         assert_eq!(&ids(r)[..3], [10, 11, 14]);
     }
 
@@ -729,6 +979,7 @@ mod tests {
             LOOSE,
             &BTreeSet::new(),
             &BTreeSet::new(),
+            &BTreeSet::new(),
             &|_| false,
             &RefMap::new(),
         );
@@ -738,6 +989,104 @@ mod tests {
             [ASel::Act(20), ASel::Act(21)],
             "unprofiled 22 stays out"
         );
+    }
+
+    fn flaky(s: &mut Snapshot, n: i64) {
+        for i in 0..n {
+            let mut x = a(100 + i, 4, None);
+            x.title = format!("Fix flaky test in module {i}");
+            s.acts.push(x);
+        }
+        let mut x = a(200, 4, None);
+        x.title = "Add retries".into();
+        s.acts.push(x);
+    }
+
+    #[test]
+    fn similar_titles_fold_into_one_closed_group_row() {
+        let mut s = snap();
+        flaky(&mut s, 12);
+        let none = BTreeSet::new();
+        let r = activities(
+            &s,
+            4,
+            &none,
+            &none,
+            &BTreeSet::new(),
+            &|_| false,
+            &RefMap::new(),
+        );
+        assert_eq!(r.len(), 2, "{r:?}");
+        let ARow::Title {
+            key,
+            label,
+            fold,
+            members,
+            needs,
+            depth,
+        } = &r[0]
+        else {
+            panic!("{r:?}")
+        };
+        assert_eq!(label, "Fix flaky test in module … (12)");
+        assert_eq!(
+            (*fold, members.len(), *needs, *depth),
+            (Fold::Closed, 12, false, 0)
+        );
+        assert_eq!(r[1].sel(), ASel::Act(200));
+        assert_eq!(title_key(4, &s.acts[members[0]]), Some(*key));
+        // Opened: each member shows only its rest, one level deeper.
+        let open = BTreeSet::from([*key]);
+        let r = activities(&s, 4, &none, &none, &open, &|_| false, &RefMap::new());
+        assert_eq!(r.len(), 14);
+        let ARow::Act {
+            idx, skip, depth, ..
+        } = &r[1]
+        else {
+            panic!()
+        };
+        assert_eq!((&s.acts[*idx].title[*skip..], *depth), ("0", 1));
+        assert_eq!(r[0].sel(), ASel::Title(*key));
+        assert_eq!(ASel::Title(*key).act(), None);
+    }
+
+    #[test]
+    fn a_member_that_needs_you_shows_under_its_closed_group() {
+        let mut s = snap();
+        flaky(&mut s, 4);
+        let none = BTreeSet::new();
+        let r = activities(
+            &s,
+            4,
+            &none,
+            &none,
+            &BTreeSet::new(),
+            &|x| x.id == 102,
+            &RefMap::new(),
+        );
+        let v: Vec<ASel> = r.iter().map(ARow::sel).collect();
+        assert!(matches!(r[0], ARow::Title { needs: true, .. }), "{r:?}");
+        assert_eq!(v[1], ASel::Act(102));
+        assert_eq!(v[2], ASel::Act(200));
+        assert_eq!(v.len(), 3);
+    }
+
+    #[test]
+    fn two_column_cells_for_refs_and_groups() {
+        let t = |c: Vec<Cell>| c.iter().map(|c| c.0).collect::<String>();
+        assert_eq!(t(branch_cells("↑2 ↓10")), "↑2↓10");
+        assert_eq!(t(branch_cells("pushed")), "✓");
+        assert_eq!(t(branch_cells("upstream gone")), "⊘");
+        assert_eq!(t(branch_cells("")), "");
+        assert_eq!(t(pr_cells("merged")), "●");
+        let b = |g: &'static str| Badge {
+            cells: vec![(" ", Tone::Role(Role::Muted)), (g, Tone::Role(Role::Muted))],
+            ..Badge::default()
+        };
+        let v = [b("?"), b("▶"), b("▶"), b("✓"), Badge::default()];
+        assert_eq!(t(tally(&v)), "?1 ▶2 ✓1");
+        assert_eq!(columns(" ▸ ≡ fix flaky … (4)        ?1 ▶2 ✓1 "), 2);
+        assert_eq!(columns(" ● a  b  c"), 3);
     }
 
     #[test]

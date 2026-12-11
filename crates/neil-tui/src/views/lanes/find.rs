@@ -510,6 +510,8 @@ pub fn jump(app: &mut App, t: Target, fx: &mut Fx) {
             break;
         }
     }
+    // A member of a closed title group: the group opens.
+    super::catchup::reveal(app, proj, a);
     app.lanes.proj = Some(proj);
     app.lanes.act = Some(match t {
         Target::Branch(a, b) => ASel::Branch(a, b),
@@ -535,6 +537,7 @@ pub fn needs_order(app: &App) -> Vec<(ProjectId, ActivityId)> {
             p.id,
             &none,
             &none,
+            &BTreeSet::new(),
             &|x| super::status::needs(app, x),
             &Default::default(),
         );

@@ -50,6 +50,7 @@ pub mod stage;
 pub mod table;
 pub mod termkeys;
 pub mod textfield;
+pub mod title_group;
 pub mod updates;
 pub mod view;
 pub mod views;

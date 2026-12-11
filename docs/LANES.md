@@ -54,6 +54,16 @@ The status column says what needs you. Words and glyphs carry the meaning, so `N
 
 A merged PR is purple (magenta in 16 colours). The glyph always differs per state.
 
+Every row has two columns: the title, then the status glyphs. Anything else (repository, branch, account, how a branch stands against its upstream in words) is in Details. A branch row shows `↑2↓1` ahead and behind, `✓` pushed, `○` not pushed, `⊘` upstream gone; a PR row under it shows its state glyph.
+
+### Title groups
+
+Three or more sibling activities of one kind whose titles start with the same two or more words fold into one group row: `≡ fix flaky test in … (12)  ✗1 ✓11`. Case and punctuation do not count. The status column counts the members by state. The group is closed until you open it with `l` (or `Enter`); `h` closes it. In an open group each member shows only the rest of its title. A member that needs you stays visible under a closed group, and the group row starts with `!`. Neil remembers which groups you opened, per project, in `ui-lanes.toml` in its data folder (numbers only, no titles). Find (`/`) and `g` open the group of the row they jump to.
+
+### Catch-up
+
+Press `w` to see what changed since the lanes last lost focus: `✓ done 1 · ✗ failed 1 · ? waiting 2 · ● merged 1`, then one line per activity. `j` `k` move, `Enter` jumps to the activity, `Esc` closes. When you come back after 10 minutes or more away, the card opens by itself once, but only when something changed. `ui.catch_up = false` stops the automatic opening; `w` still works. Neil compares states it already has in memory: no extra request, no model call.
+
 ## Details
 
 Details shows a session's terminal, a PR's state in words (`Blocked by …` or `Ready to merge` first), or the facts of any other kind. `Enter` or `i` gives the terminal the keyboard; `Ctrl+g` then `Esc` gives it back. On a failed local session, `Enter` resumes it.
@@ -114,6 +124,7 @@ A Terminal activity gets a shell of its own. Its history, last 5000 lines of scr
 | `o` / `O` | Open in the browser / open the failing check |
 | `/` | Find across projects |
 | `g` | Next row that needs you |
+| `w` | Catch-up: what changed while you were away |
 | `a` + letter | Add an activity |
 | `L` `Q` `S` | Local session, quick session, subscriptions |
 | `n` `N` `r` `d` `m` `x` `u` `c` | Project and activity edits |

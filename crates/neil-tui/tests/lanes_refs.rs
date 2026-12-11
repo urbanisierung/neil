@@ -136,15 +136,22 @@ fn sel(t: &TestLoop<P>) -> Option<ASel> {
 fn session_branches_and_prs_are_rows_under_the_session() {
     let (mut t, log, c1, l1) = rig();
     let s = t.render();
-    for x in [
-        "claude/speed-parser",
-        "#41 Speed up the parser · open",
-        "fix/layout ↑2 ↓1",
-        "#38 Fix the widget layout · draft",
-        "#35 Layout tweaks · merged",
-        "main pushed",
+    // Two columns (H17): the title, then the status glyphs; the words are in Details.
+    let row = |a: &str| {
+        s.lines()
+            .find(|l| l.contains(a))
+            .unwrap_or_else(|| panic!("{a}:\n{s}"))
+            .to_string()
+    };
+    for (title, status) in [
+        ("claude/speed-parser", ""),
+        ("#41 Speed up the parser", "○"),
+        ("fix/layout", "↑2↓1"),
+        ("#38 Fix the widget layout", "◌"),
+        ("#35 Layout tweaks", "●"),
+        ("⎇ main", "✓"),
     ] {
-        assert!(s.contains(x), "{x}:\n{s}");
+        assert!(row(title).contains(status), "{title}: {status}\n{s}");
     }
     t.press("tab");
     t.snapshot("lanes", "refs_activities_160x30");

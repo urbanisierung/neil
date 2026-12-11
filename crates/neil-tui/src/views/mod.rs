@@ -51,7 +51,12 @@ pub fn update(app: &mut App, msg: Msg, fx: &mut Fx) {
     match msg {
         Msg::Rt(m) => app.rt(m, fx),
         Msg::Line(m) => line::update(app, m, fx),
-        Msg::Stage(m) => stage::update(app, m, fx),
+        Msg::Stage(m) => {
+            if let stage::Msg::In(stage::drive::In::Focus(g), at) = &m {
+                lanes::catchup::focus(app, *g, *at / 1000);
+            }
+            stage::update(app, m, fx)
+        }
         Msg::Term(m) => crate::term::update(app, m, fx),
         Msg::Lens(m) => lens::update(app, m, fx),
         Msg::Layer(m) => layers::update(app, m, fx),

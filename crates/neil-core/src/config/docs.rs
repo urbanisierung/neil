@@ -211,6 +211,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("ui.stale_days", "A session this many days old is in the stale fold of the Sessions lens (stage layout).", "`14`", A, None, FieldKind::Int { min: 1, max: 3_650 }),
     f("ui.stuck_after_h", "A running cloud session with no event for this many hours is stuck (stage layout).", "`2`", A, None, FieldKind::Int { min: 1, max: 720 }),
     f("ui.reduce_motion", "Keep the UI free of animation, transitions and smooth scrolling (stage layout).", "`true`", A, None, FieldKind::Bool),
+    f("ui.catch_up", "The lanes' catch-up card (`w`) opens by itself after 10 minutes without focus.", "`true`", A, None, FieldKind::Bool),
     f("grants.enabled", "Offer session grants (G): a scoped, expiring auto-allow for one MCP tool of one session.", "`true`", A, None, FieldKind::Bool),
     f("grants.max_minutes", "Longest life of a session grant in minutes; only lowers the 8 h cap.", "`480`", A, None, FieldKind::Int { min: 1, max: 480 }),
     f("retention.enabled", "Turn on the history cleanup below; off by default, nothing is deleted unless set.", "`false`", A, None, FieldKind::Bool),

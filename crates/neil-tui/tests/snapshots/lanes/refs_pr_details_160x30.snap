@@ -2,13 +2,13 @@
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects (1) ───────────────────┐┏ ▶ Activities (2) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ Details ──────────────────────────────────────────────────────────────────┐
 │   Widgets                     2 │┃ ▾ ● Fix the widget layout                    ┃│#41 Speed up the parser                                                    │
-│                                 │┃    ⎇ fix/layout ↑2 ↓1                        ┃│Pull request                                                               │
-│                                 │┃     # #38 Fix the widget layout · draft      ┃│                                                                           │
-│                                 │┃     # #35 Layout tweaks · merged             ┃│State      open                                                            │
-│                                 │┃    ⎇ main pushed                             ┃│Branch     claude/speed-parser                                             │
+│                                 │┃    ⎇ fix/layout                         ↑2↓1 ┃│Pull request                                                               │
+│                                 │┃     # #38 Fix the widget layout            ◌ ┃│                                                                           │
+│                                 │┃     # #35 Layout tweaks                    ● ┃│State      open                                                            │
+│                                 │┃    ⎇ main                                  ✓ ┃│Branch     claude/speed-parser                                             │
 │                                 │┃ ▾ ◆ Speed up the parser                      ┃│Repository acme/widgets                                                    │
 │                                 │┃    ⎇ claude/speed-parser                     ┃│Session    Speed up the parser                                             │
-│                                 │┃     # #41 Speed up the parser · open         ┃│Link       https://github.com/acme/widgets/pull/41                         │
+│                                 │┃     # #41 Speed up the parser              ○ ┃│Link       https://github.com/acme/widgets/pull/41                         │
 │                                 │┃                                              ┃│                                                                           │
 │                                 │┃                                              ┃│o  open on GitHub · c  copy branch name · .  menu                          │
 │                                 │┃                                              ┃│                                                                           │
@@ -33,10 +33,10 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg........................................................
 ggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.................................gh.g.h..........................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g.................................gh..g.g.........................................hggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g.................................gh...g.g........................................hg...........................................................................g
-g.................................gh...g.h........................................hg...........................................................................g
-g.................................gh..g.g.........................................hg...........................................................................g
+g.................................gh..g.g....................................kkkk.hggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g.................................gh...g.g......................................g.hg...........................................................................g
+g.................................gh...g.h......................................?.hg...........................................................................g
+g.................................gh..g.g.......................................j.hg...........................................................................g
 g.................................gh.g.m..........................................hg...........................................................................g
 g.................................gh..g.g.........................................hg...........................................................................g
 g.................................gh..............................................hg...........................................................................g

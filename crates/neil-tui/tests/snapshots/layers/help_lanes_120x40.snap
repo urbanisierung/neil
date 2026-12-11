@@ -4,33 +4,33 @@
         ┏Help━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
         ┃ How do I…  [Keys]  What can I do                                                                     ┃
         ┃────────────────────────────────────────────────────────────────────────────────────────────────────  ┃
-        ┃PROJECTS LANE                                     HERE                                                ┃
-        ┃  n               new project                       ,               menu                              ┃
-        ┃  a               add activity                      Ctrl+,          settings                          ┃
-        ┃  .               actions                           Shift+Tab       previous pane                     ┃
-        ┃  N               sub-project                       Down            next                              ┃
-        ┃  r               rename                            PgUp            page up                           ┃
-        ┃  x               archive                           PgDn            page down                         ┃
-        ┃  m               move                              /               find inside the pane              ┃
-        ┃  d               delete                            .               all actions                       ┃
-        ┃  L               new local session                 ?               help                              ┃
-        ┃  Q               quick session                     Esc             back                              ┃
-        ┃  S               subscriptions                     Ctrl+Z          take back my last act             ┃
-        ┃  h/l             fold                              Shift+P         profile…                          ┃
-        ┃  /               find                              Ctrl+Shift+P    filters off                       ┃
-        ┃  g               next needs you                    Alt+Shift+L     look                              ┃
-        ┃  z               zoom lane                         Alt+Shift+N     not now                           ┃
-        ┃LANES                                               Alt+Shift+C     copy                              ┃
-        ┃  Ctrl+K          menu                              Alt+Shift+V     paste                             ┃
-        ┃  ?               help                              1               queue                             ┃
-        ┃  Tab             lane                              2               sessions                          ┃
-        ┃  Ctrl+Q          quit                              3               pull requests                     ┃
-        ┃  F1              help in dialogs                   4               workflows                         ┃
-        ┃  Esc             clears typed text,                5               feed                              ┃
-        ┃                  else closes the                   6               ledger                            ┃
-        ┃                  innermost thing,                  7               diary                             ┃
-        ┃                  else a lane left;               GO                                                  ┃
-        ┃                  it never quits                    Alt+G           queue                             ┃
+        ┃PROJECTS LANE                                     LANES (continued)                                   ┃
+        ┃  n               new project                                       it never quits                    ┃
+        ┃  a               add activity                    HERE                                                ┃
+        ┃  .               actions                           ,               menu                              ┃
+        ┃  N               sub-project                       Ctrl+,          settings                          ┃
+        ┃  r               rename                            Shift+Tab       previous pane                     ┃
+        ┃  x               archive                           Down            next                              ┃
+        ┃  m               move                              PgUp            page up                           ┃
+        ┃  d               delete                            PgDn            page down                         ┃
+        ┃  L               new local session                 /               find inside the pane              ┃
+        ┃  Q               quick session                     .               all actions                       ┃
+        ┃  S               subscriptions                     ?               help                              ┃
+        ┃  h/l             fold                              Esc             back                              ┃
+        ┃  /               find                              Ctrl+Z          take back my last act             ┃
+        ┃  g               next needs you                    Shift+P         profile…                          ┃
+        ┃  z               zoom lane                         Ctrl+Shift+P    filters off                       ┃
+        ┃  w               catch-up                          Alt+Shift+L     look                              ┃
+        ┃LANES                                               Alt+Shift+N     not now                           ┃
+        ┃  Ctrl+K          menu                              Alt+Shift+C     copy                              ┃
+        ┃  ?               help                              Alt+Shift+V     paste                             ┃
+        ┃  Tab             lane                              1               queue                             ┃
+        ┃  Ctrl+Q          quit                              2               sessions                          ┃
+        ┃  F1              help in dialogs                   3               pull requests                     ┃
+        ┃  Esc             clears typed text,                4               workflows                         ┃
+        ┃                  else closes the                   5               feed                              ┃
+        ┃                  innermost thing,                  6               ledger                            ┃
+        ┃                  else a lane left;                 7               diary                             ┃
         ┃page 1/2  PgDn PgUp next / previous page · Tab next tab · , menu · Esc close                          ┃
         ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
@@ -47,6 +47,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 ........hdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd..h........
 ........hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h........
 ........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h........
+........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h........
 ........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h........
 ........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h........
 ........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h........
@@ -70,7 +71,6 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 ........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h........
 ........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h........
 ........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h........
-........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h........
 ........hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h........
 ........hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..........................h........
 ........hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh........

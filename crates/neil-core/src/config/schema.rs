@@ -226,6 +226,10 @@ cfg!(
         /// no motion anywhere). On unless set to `false`.
         #[serde(default = "d_reduce_motion")]
         pub reduce_motion: bool,
+        /// The lanes' catch-up card opens by itself after 10 minutes without focus. On
+        /// unless set to `false`; `w` opens it either way.
+        #[serde(default = "d_catch_up")]
+        pub catch_up: bool,
     }
 );
 /// `ui.stale_days` unless set.
@@ -241,12 +245,16 @@ fn d_stuck_after_h() -> u32 {
 fn d_reduce_motion() -> bool {
     true
 }
+fn d_catch_up() -> bool {
+    true
+}
 impl Default for UiCfg {
     fn default() -> Self {
         Self {
             stale_days: DEFAULT_STALE_DAYS,
             stuck_after_h: DEFAULT_STUCK_AFTER_H,
             reduce_motion: true,
+            catch_up: true,
         }
     }
 }

@@ -133,6 +133,15 @@ pub fn for_activity(app: &App, sel: ASel) -> State {
             sel: 0,
             at: (0, 0),
         },
+        ASel::Title(_) => State {
+            title: "Title group".into(),
+            items: vec![
+                item("Show details", "→", Msg::Focus(Lane::Details)),
+                item("Add activity…", "a", Msg::Add),
+            ],
+            sel: 0,
+            at: (0, 0),
+        },
         ASel::Act(a) => {
             let x = app.home.snap.acts.iter().find(|x| x.id == a);
             let title = x.map_or_else(String::new, |x| x.title.clone());

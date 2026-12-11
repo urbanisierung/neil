@@ -148,6 +148,16 @@ fn bench(cr: &mut Criterion) {
             b.iter(|| std::hint::black_box(scan(ix.rows.iter(), &w, &f)))
         });
     }
+    {
+        // S2: title groups over 5,000 sibling rows (budget 300 us).
+        let (_, acts) = find_rows(5_000);
+        let items: Vec<(u64, &str)> = (acts.iter())
+            .map(|a| (a.kind as u64, a.title.as_str()))
+            .collect();
+        g.bench_function("title_group_5000", |b| {
+            b.iter(|| std::hint::black_box(neil_ui::title_group::group_classed(&items)))
+        });
+    }
     g.finish();
 }
 

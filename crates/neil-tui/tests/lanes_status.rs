@@ -315,3 +315,19 @@ fn an_error_is_danger_and_a_result_is_muted() {
         "{snap}"
     );
 }
+
+/// H17: every Activities row is title and status, two columns at most, at all three sizes
+/// (PR rows have the most status cells).
+#[test]
+fn every_status_row_has_two_columns_at_most() {
+    use neil_tui::views::lanes::rows::columns;
+    for (c, r) in [(80, 24), (120, 40), (200, 60)] {
+        let s = at(c, r).render();
+        for l in s.lines() {
+            let Some(a) = l.find('┃') else { continue };
+            let rest = &l[a + '┃'.len_utf8()..];
+            let Some(b) = rest.find('┃') else { continue };
+            assert!(columns(&rest[..b]) <= 2, "{c}x{r}: {:?}", &rest[..b]);
+        }
+    }
+}

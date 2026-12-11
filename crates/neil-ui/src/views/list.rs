@@ -241,3 +241,102 @@ pub fn edit_key(st: &mut ListState, c: &crate::keymap::KeyChord, typed: Option<&
         O::Moved | O::Ignored | O::Copied | O::Paste | O::External => false,
     }
 }
+
+/// The prefix of a title group header's key ([`group_titles`]).
+pub const TITLE_GROUP: &str = "title:";
+
+/// Title groups of the sessions lens (S2, [`crate::title_group`]): top-level rows whose texts
+/// share their first words (3 or more of them) get a header `fix flaky test … (4)` at the
+/// place of the first one, and follow it in their order with only their own rest as text.
+/// Headers, rows in a group already and the other rows stay as they are.
+pub fn group_titles(rows: Vec<Row>) -> Vec<Row> {
+    use crate::title_group as tg;
+    let top: Vec<usize> = (0..rows.len())
+        .filter(|&i| !rows[i].header && rows[i].group.is_none())
+        .collect();
+    let texts: Vec<&str> = top.iter().map(|&i| rows[i].text.as_str()).collect();
+    let groups = tg::group(&texts);
+    if groups.is_empty() {
+        return rows;
+    }
+    // Row index -> (group, is first member).
+    let mut of: Vec<Option<(usize, bool)>> = vec![None; rows.len()];
+    for (g, x) in groups.iter().enumerate() {
+        for (j, &m) in x.members.iter().enumerate() {
+            of[top[m]] = Some((g, j == 0));
+        }
+    }
+    let mut out = Vec::with_capacity(rows.len() + groups.len());
+    let mut taken = vec![false; rows.len()];
+    for i in 0..rows.len() {
+        if taken[i] {
+            continue;
+        }
+        let Some((g, true)) = of[i] else {
+            out.push(rows[i].clone());
+            continue;
+        };
+        let x = &groups[g];
+        let key = format!("{TITLE_GROUP}{:016x}", x.key);
+        out.push(Row {
+            key: key.clone(),
+            text: tg::label(&rows[i].text, x.words, x.members.len()),
+            header: true,
+            ..Row::default()
+        });
+        for &m in &x.members {
+            let r = &rows[top[m]];
+            taken[top[m]] = true;
+            out.push(Row {
+                text: tg::rest(&r.text, x.words).to_string(),
+                group: Some(key.clone()),
+                ..r.clone()
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn similar_session_titles_fold_under_one_header() {
+        let rows: Vec<Row> = [
+            "fix flaky test in parser",
+            "Add retries",
+            "fix flaky test in cache",
+            "fix flaky test in lexer",
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, t)| Row::new(format!("s{i}"), *t))
+        .collect();
+        let out = group_titles(rows);
+        let v: Vec<(&str, &str, bool)> = out
+            .iter()
+            .map(|r| (r.key.as_str(), r.text.as_str(), r.header))
+            .collect();
+        assert_eq!(v[0].1, "fix flaky test in … (3)");
+        assert!(v[0].2 && v[0].0.starts_with(TITLE_GROUP));
+        assert_eq!(
+            v[1..].iter().map(|x| (x.0, x.1)).collect::<Vec<_>>(),
+            [
+                ("s0", "parser"),
+                ("s2", "cache"),
+                ("s3", "lexer"),
+                ("s1", "Add retries")
+            ]
+        );
+        assert!(
+            out[1..4]
+                .iter()
+                .all(|r| r.group.as_ref() == Some(&out[0].key))
+        );
+        // Folding the header hides the members.
+        let mut st = ListState::default();
+        st.folded.insert(out[0].key.clone());
+        assert_eq!(visible(&out, &st).len(), 2);
+    }
+}

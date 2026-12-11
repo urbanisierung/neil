@@ -2814,6 +2814,13 @@
       "additionalProperties": false,
       "description": "What the stage layout reads (`[ui]`, stage-spec §2.2).",
       "properties": {
+        "catch_up": {
+          "default": true,
+          "description": "The lanes' catch-up card (`w`) opens by itself after 10 minutes without focus.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "advanced"
+        },
         "reduce_motion": {
           "default": true,
           "description": "Keep the UI free of animation, transitions and smooth scrolling (stage layout).",
@@ -3578,6 +3585,7 @@
     "ui": {
       "$ref": "#/$defs/UiCfg",
       "default": {
+        "catch_up": true,
         "reduce_motion": true,
         "stale_days": 14,
         "stuck_after_h": 2

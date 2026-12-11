@@ -325,6 +325,9 @@ fn activities(app: &App) -> Vec<Node<Root>> {
     }
     let (mut badges, groups) = super::status::for_rows(app, &r);
     super::grants::mark_rows(app, &r, &mut badges);
+    super::rows::fill(&r, &app.lanes.refs, &mut badges, &|i| {
+        super::status::badge(app, &app.home.snap.acts[i])
+    });
     vec![
         Node::leaf(
             "grow",
@@ -341,6 +344,9 @@ fn activities(app: &App) -> Vec<Node<Root>> {
 }
 
 fn details(app: &App) -> Vec<Node<Root>> {
+    if let Some(v) = super::catchup::card(app) {
+        return v;
+    }
     let snap = &app.home.snap;
     let Some(sel) = super::selected(app) else {
         return match super::project(app) {
@@ -414,7 +420,37 @@ fn details(app: &App) -> Vec<Node<Root>> {
             v
         }
         ASel::Branch(..) | ASel::Pr(..) => ref_details(app, sel),
+        ASel::Title(k) => title_details(app, k),
     }
+}
+
+/// A title group (S2): its members, each with its state glyph.
+fn title_details(app: &App, k: u64) -> Vec<Node<Root>> {
+    let (r, _) = super::act_rows(app);
+    let Some(super::rows::ARow::Title { label, members, .. }) =
+        r.iter().find(|x| x.sel() == ASel::Title(k))
+    else {
+        return vec![muted("Gone")];
+    };
+    let mut v = vec![
+        text(label.clone())
+            .class("text-accent truncate shrink-0")
+            .into(),
+        muted(format!(
+            "Title group: {} activities whose titles start alike",
+            members.len()
+        )),
+        gap(),
+    ];
+    for &i in members {
+        let x = &app.home.snap.acts[i];
+        let b = super::status::badge(app, x);
+        let g = b.cells.get(1).map_or(" ", |c| c.0);
+        v.push(line(format!("{g} {}", x.title)));
+    }
+    v.push(gap());
+    v.push(muted("l  open · h  close · Enter  open or close"));
+    v
 }
 
 /// A local session's agent and, for opencode, its limits in words; staged attachments.
