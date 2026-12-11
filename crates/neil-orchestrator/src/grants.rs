@@ -919,25 +919,38 @@ pub fn hook_client(
     let hook: Value = serde_json::from_slice(&raw).ok()?;
     let pre = hook.get("hook_event_name")?.as_str()? == "PreToolUse";
     let line = request_line(session, nonce, &hook)?;
-    let mut s = std::os::unix::net::UnixStream::connect(sock).ok()?;
-    s.set_write_timeout(Some(left()?)).ok()?;
-    s.write_all(line.as_bytes()).ok()?;
-    s.write_all(b"\n").ok()?;
-    let mut reply = [0u8; 16];
-    let mut got = 0;
-    while got < reply.len() {
-        s.set_read_timeout(Some(left()?)).ok()?;
-        match s.read(&mut reply[got..]) {
-            Ok(0) => break,
-            Ok(n) => got += n,
-            Err(_) => return None,
-        }
-        if reply[..got].ends_with(b"\n") {
-            break;
-        }
-    }
+    let sock = sock.to_path_buf();
+    // On its own thread: `connect` has no timeout and can block on a full backlog. The
+    // helper gives up when the budget is spent; the process then exits with the thread.
+    let (tx, rx) = std::sync::mpsc::channel();
+    let deadline = start + budget;
+    std::thread::spawn(move || {
+        let left = || deadline.checked_duration_since(std::time::Instant::now());
+        let ask = || -> Option<bool> {
+            let mut s = std::os::unix::net::UnixStream::connect(&sock).ok()?;
+            s.set_write_timeout(Some(left()?)).ok()?;
+            s.write_all(line.as_bytes()).ok()?;
+            s.write_all(b"\n").ok()?;
+            let mut reply = [0u8; 16];
+            let mut got = 0;
+            while got < reply.len() {
+                s.set_read_timeout(Some(left()?)).ok()?;
+                match s.read(&mut reply[got..]) {
+                    Ok(0) => break,
+                    Ok(n) => got += n,
+                    Err(_) => return None,
+                }
+                if reply[..got].ends_with(b"\n") {
+                    break;
+                }
+            }
+            Some(&reply[..got] == REPLY_ALLOW)
+        };
+        let _ = tx.send(ask().unwrap_or(false));
+    });
+    let allowed = rx.recv_timeout(left()?).ok()?;
     left()?;
-    (pre && &reply[..got] == REPLY_ALLOW).then_some(PRE_ALLOW)
+    (pre && allowed).then_some(PRE_ALLOW)
 }
 
 #[cfg(test)]
