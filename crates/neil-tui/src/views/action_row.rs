@@ -171,7 +171,7 @@ pub fn view(app: &App) -> Node<Msg> {
             Bar {
                 chips,
                 n_acts: s.n_acts,
-                quiet: s.quiet,
+                quiet: s.quiet.map(Into::into),
                 layer: false,
             },
         )],
@@ -181,7 +181,7 @@ pub fn view(app: &App) -> Node<Msg> {
 struct Bar {
     chips: Vec<(Chip, bool)>,
     n_acts: usize,
-    quiet: Option<&'static str>,
+    quiet: Option<std::borrow::Cow<'static, str>>,
     layer: bool,
 }
 
@@ -223,8 +223,14 @@ impl<M> Widget<M> for Bar {
             );
             return;
         }
-        if let Some(q) = self.quiet {
-            buf.set_stringn(x, area.y, q, usize::from(stop.saturating_sub(x)), muted);
+        if let Some(q) = &self.quiet {
+            buf.set_stringn(
+                x,
+                area.y,
+                q.as_ref(),
+                usize::from(stop.saturating_sub(x)),
+                muted,
+            );
         }
         for (i, (c, click)) in self.chips.iter().enumerate() {
             if x >= stop {

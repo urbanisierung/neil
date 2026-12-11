@@ -128,17 +128,29 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<RootMsg> {
 }
 
 /// The keys of the open dialog, for the action row (one line, as that row shows keys).
-pub fn hints(app: &App) -> Option<&'static str> {
-    Some(match app.dialogs.open? {
-        Kind::Attach => "Enter attach · Tab staged · Esc close",
-        Kind::CloudGuide => "j/k move · Enter act · r recheck · c copy · n new session · Esc close",
-        Kind::Feedback => "Tab next field · Ctrl+G draft with AI · Ctrl+Enter open · Esc cancel",
-        Kind::Integrations => "j/k move · Enter open · Tab field · Esc back",
-        Kind::Memory => "j/k move · Enter view · e edit · Esc back",
-        Kind::Organize => "j/k move · Enter accept · a all · d dismiss · Esc close",
-        Kind::Slack => "Tab next field · Enter post · Alt+Enter new line · Esc cancel",
-        Kind::Updates => "j/k move · Enter select · o open · f filter · r read · Esc close",
-    })
+pub fn hints(app: &App) -> Option<std::borrow::Cow<'static, str>> {
+    if app.dialogs.open? == Kind::Integrations
+        && let Some(h) = integrations::hints(app)
+    {
+        return Some(h.into());
+    }
+    Some(
+        match app.dialogs.open? {
+            Kind::Attach => "Enter attach · Tab staged · Esc close",
+            Kind::CloudGuide => {
+                "j/k move · Enter act · r recheck · c copy · n new session · Esc close"
+            }
+            Kind::Feedback => {
+                "Tab next field · Ctrl+G draft with AI · Ctrl+Enter open · Esc cancel"
+            }
+            Kind::Integrations => "j/k move · Enter open · Tab field · Esc back",
+            Kind::Memory => "j/k move · Enter view · e edit · Esc back",
+            Kind::Organize => "j/k move · Enter accept · a all · d dismiss · Esc close",
+            Kind::Slack => "Tab next field · Enter post · Alt+Enter new line · Esc cancel",
+            Kind::Updates => "j/k move · Enter select · o open · f filter · r read · Esc close",
+        }
+        .into(),
+    )
 }
 
 /// A pointer event on a dialog (`dlg.*`): a click on a row picks it (a double click acts),
@@ -174,6 +186,11 @@ fn pick(app: &mut App, i: usize, act: bool, fx: &mut Fx) {
             Some(u) if u.viewing.is_none() => u.cursor = i.min(u.lines().len().saturating_sub(1)),
             _ => return,
         },
+        Some(Kind::Slack) => return slack::click(app, i, fx),
+        Some(Kind::Feedback) => return feedback::click(app, i, fx),
+        Some(Kind::Attach) => return attach::click(app, i),
+        Some(Kind::Organize) => return organize::click(app, i, act, fx),
+        Some(Kind::Integrations) => return integrations::pick(app, i, act, fx),
         Some(Kind::CloudGuide) => match app.dialogs.cloud_guide.guide.as_mut() {
             Some(g) => g.cursor = i.min(5),
             None => return,
