@@ -1195,6 +1195,7 @@ fn rows() -> Vec<Row> {
         }),
         row("pane reply (i)", || pane_reply("i")),
         row("lanes find (/)", lane_find),
+        row("review note (R, c)", review_note),
     ]
 }
 
@@ -1204,6 +1205,25 @@ fn lane_find() -> Box<dyn Rig> {
     rig(t, |t| {
         Got::Exact(
             (lanes_of(t).find.as_ref()).map_or_else(|| "<no find bar>".into(), |f| f.text.clone()),
+        )
+    })
+}
+
+fn review_note() -> Box<dyn Rig> {
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    t.core.app.0.lanes.review = Some(neil_tui::views::lanes::review::State {
+        session: "demo-s1".parse().unwrap(),
+        activity: 1,
+        dir: String::new(),
+        r: neil_ui::stage::review_pane::demo(),
+        asked: Default::default(),
+    });
+    t.press("c");
+    rig(t, |t| {
+        Got::Exact(
+            (lanes_of(t).review.as_ref())
+                .and_then(|s| s.r.field.clone())
+                .unwrap_or_else(|| "<no note field>".into()),
         )
     })
 }

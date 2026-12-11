@@ -325,6 +325,7 @@ fn activities(app: &App) -> Vec<Node<Root>> {
     }
     let (mut badges, groups) = super::status::for_rows(app, &r);
     super::grants::mark_rows(app, &r, &mut badges);
+    super::review::mark_rows(app, &r, &mut badges);
     super::rows::fill(&r, &app.lanes.refs, &mut badges, &|i| {
         super::status::badge(app, &app.home.snap.acts[i])
     });
@@ -345,6 +346,9 @@ fn activities(app: &App) -> Vec<Node<Root>> {
 
 fn details(app: &App) -> Vec<Node<Root>> {
     if let Some(v) = super::catchup::card(app) {
+        return v;
+    }
+    if let Some(v) = super::review::view(app) {
         return v;
     }
     let snap = &app.home.snap;
@@ -621,6 +625,9 @@ pub fn footer(app: &App) -> Node<Root> {
         vec![]
     } else {
         match (&l.mode, l.focus) {
+            _ if super::review::hints(app).is_some() => {
+                super::review::hints(app).into_iter().collect()
+            }
             (Mode::Name { .. }, _) => vec![hints::NAME],
             (Mode::Delete(_), _) => vec![hints::DELETE],
             (Mode::Archive(_), _) => vec![hints::ARCHIVE],

@@ -4,6 +4,8 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+- Review (`R`, docs/REVIEW.md): a local session's changes against the merge base, file by file, in Details; hunk marks, notes sent to the session as one prompt (`Ctrl+S`); `Δn` on the row for files not seen; on a cloud session, its PR diff. Read-only `git` only.
+
 ### Scannable rows (lanes)
 
 - Title groups: 3 or more sibling activities whose titles start alike fold into one row `fix flaky test in … (12)` with a state tally; `l`/`h` open and close it, a member that needs you stays visible, Find and `g` open it. Every lane row has two columns (title, status); branch and PR rows show glyphs, the words are in Details. Catch-up card `w`: what changed since the lanes lost focus; opens by itself after 10 minutes away when something changed (`ui.catch_up`).

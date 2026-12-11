@@ -158,6 +158,61 @@ fn bench(cr: &mut Criterion) {
             b.iter(|| std::hint::black_box(neil_ui::title_group::group_classed(&items)))
         });
     }
+    {
+        // S3 (tui9-review): the review view with 400 files and a 2 MiB diff, key (next
+        // hunk / previous hunk) -> buffer at 200x60. Budget 1.5 ms.
+        use neil_orchestrator::review::{FileDiff, FileStat, ReviewSet};
+        use neil_ui::stage::review_pane::{Loaded, Review};
+        let mut c = core(1);
+        c.app.lanes.on = true;
+        let files: Vec<FileStat> = (0..400)
+            .map(|i| FileStat {
+                path: format!("src/widgets/mod_{i:03}.rs"),
+                add: 40,
+                del: 2,
+                binary: false,
+                untracked: false,
+            })
+            .collect();
+        let mut r = Review::new("demo review of acme/widgets");
+        r.set_loaded(ReviewSet {
+            base: "0".repeat(40),
+            base_name: "origin/main".into(),
+            total: files.len(),
+            files,
+        });
+        let mut lines = vec!["diff --git a/x b/x".to_string()];
+        while lines.iter().map(|l| l.len() + 1).sum::<usize>() < 2 * 1024 * 1024 {
+            let n = lines.len();
+            lines.push(format!("@@ -{n},3 +{n},4 @@ fn widget_{n}()"));
+            lines.extend((0..12).map(|i| format!("+    let w{i} = acme::widget({n}, {i});")));
+        }
+        r.diffs.insert(
+            "src/widgets/mod_000.rs".into(),
+            Ok(Loaded::new(FileDiff::Text(lines))),
+        );
+        c.app.lanes.review = Some(neil_tui::views::lanes::review::State {
+            session: "demo-s1".parse().expect("id"),
+            activity: 1,
+            dir: String::new(),
+            r,
+            asked: Default::default(),
+        });
+        let mut buf = Buffer::empty(Rect::new(0, 0, 200, 60));
+        c.draw(&mut buf);
+        let mut down = true;
+        g.bench_function("review_key_400_2mib", |b| {
+            b.iter(|| {
+                let k = KeyEvent::new(
+                    KeyCode::Char(if down { 'J' } else { 'K' }),
+                    KeyModifiers::SHIFT,
+                );
+                c.input(Input::Key(k), Instant::now());
+                down = !down;
+                c.draw(&mut buf);
+            })
+        });
+    }
     g.finish();
 }
 

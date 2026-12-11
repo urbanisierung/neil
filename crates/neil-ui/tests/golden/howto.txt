@@ -87,6 +87,7 @@ u | remove
 Ctrl+V | attach image
 c | copy branch
 G | grant for the waiting session
+R | review changes
 Enter/i | type
 h | back
 [ ] | tabs

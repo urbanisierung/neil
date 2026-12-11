@@ -89,8 +89,24 @@ fn evidence_rows(out: &mut Vec<Ln>, r: &EvRow) {
 }
 
 fn main_lines(pr: &PrPaneVm) -> Vec<Ln> {
+    lines_of(&pr.main)
+}
+
+/// The main column `m` painted as the pull-request pane paints it: the review view (S3)
+/// draws its diff through this, so both diffs look the same.
+pub(crate) fn main_node(m: &PrMain) -> Node<RootMsg> {
+    Node::leaf(
+        "grow",
+        Body {
+            left: lines_of(m),
+            right: vec![],
+        },
+    )
+}
+
+fn lines_of(main: &PrMain) -> Vec<Ln> {
     let mut out = Vec::new();
-    match &pr.main {
+    match main {
         PrMain::State { text, warn } => out.push(if *warn {
             tone(text.clone(), Role::Warning)
         } else {

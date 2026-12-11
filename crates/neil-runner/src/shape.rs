@@ -55,6 +55,7 @@ str_newtype!(Body);
 str_newtype!(CommitSha);
 str_newtype!(Etag);
 str_newtype!(Label);
+str_newtype!(RelPath);
 
 static LABEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9 ._:/+-]{1,50}$").expect("static regex"));
@@ -228,6 +229,24 @@ impl Body {
     }
 }
 
+impl RelPath {
+    /// A repository-relative path as `git diff --numstat -z` prints it: 1..=4096 bytes, no NUL,
+    /// CR or LF, never leading `-`, `/` or `\\`, no `..` or empty component, not a drive (`X:`).
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        let b = s.as_bytes();
+        let bad = s.is_empty()
+            || s.len() > 4096
+            || s.contains(['\0', '\n', '\r'])
+            || s.starts_with(['-', '/', '\\'])
+            || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+            || s.split('/').any(|c| c.is_empty() || c == "..");
+        if bad {
+            return Err(arg_err("path", "not a plain repository-relative path"));
+        }
+        Ok(Self(s.into()))
+    }
+}
+
 impl CommitSha {
     /// A full commit id as GitHub reports it: 40 (SHA-1) or 64 (SHA-256) lowercase hex.
     pub fn new(s: &str) -> Result<Self, ArgError> {
@@ -390,6 +409,29 @@ pub enum Shape {
         number: u64,
         head: CommitSha,
     },
+    /// Read-only: `git merge-base HEAD <base>`. `--no-optional-locks` keeps git from taking
+    /// the index lock. Exits 1 when there is no common ancestor (an Exit error, by design).
+    GitMergeBase {
+        dir: SafeDir,
+        base: BranchName,
+    },
+    /// Read-only: `git diff --numstat -z <base>`, working tree vs `base` (uncommitted edits
+    /// count). `--no-ext-diff`/`--no-textconv` never run configured helper programs,
+    /// `--no-color`/`--no-renames` keep the output plain. `git diff` against a commit
+    /// refreshes and rewrites the index when stat info is stale, and `--no-optional-locks`
+    /// does not stop that (verified, git 2.43): `-c diff.autoRefreshIndex=false` does.
+    GitDiffStat {
+        dir: SafeDir,
+        base: CommitSha,
+    },
+    /// Read-only: the patch of one file, working tree vs `base`. Same hardening as
+    /// [`Shape::GitDiffStat`] (including `diff.autoRefreshIndex=false`); `--literal-pathspecs` takes the path verbatim (no globs or
+    /// magic), and `--` ends options before it.
+    GitDiffFile {
+        dir: SafeDir,
+        base: CommitSha,
+        path: RelPath,
+    },
 }
 
 /// Which side of `gh search prs` a [`Shape::GhSearchPrs`] reads.
@@ -464,6 +506,9 @@ impl Shape {
         "gh_pr_approve",
         "gh_pr_detail",
         "gh_pr_diff",
+        "git_merge_base",
+        "git_diff_stat",
+        "git_diff_file",
     ];
     pub const WRITE_NAMES: &'static [&'static str] = &[
         "gh_pr_comment",
@@ -500,6 +545,9 @@ impl Shape {
             Shape::GhPrApprove { .. } => "gh_pr_approve",
             Shape::GhPrDetail { .. } => "gh_pr_detail",
             Shape::GhPrDiff { .. } => "gh_pr_diff",
+            Shape::GitMergeBase { .. } => "git_merge_base",
+            Shape::GitDiffStat { .. } => "git_diff_stat",
+            Shape::GitDiffFile { .. } => "git_diff_file",
         }
     }
 
@@ -831,6 +879,55 @@ impl Shape {
                 "git",
                 // read-only: no index refresh write (another tool may hold the lock)
                 git(dir, &["--no-optional-locks", "status", "--porcelain=v1"]),
+                None,
+            ),
+            Shape::GitMergeBase { dir, base } => (
+                "git",
+                git(
+                    dir,
+                    &["--no-optional-locks", "merge-base", "HEAD", base.as_str()],
+                ),
+                None,
+            ),
+            Shape::GitDiffStat { dir, base } => (
+                "git",
+                git(
+                    dir,
+                    &[
+                        "-c",
+                        "diff.autoRefreshIndex=false",
+                        "--no-optional-locks",
+                        "diff",
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        "--no-color",
+                        "--no-renames",
+                        "--numstat",
+                        "-z",
+                        base.as_str(),
+                    ],
+                ),
+                None,
+            ),
+            Shape::GitDiffFile { dir, base, path } => (
+                "git",
+                git(
+                    dir,
+                    &[
+                        "-c",
+                        "diff.autoRefreshIndex=false",
+                        "--no-optional-locks",
+                        "--literal-pathspecs",
+                        "diff",
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        "--no-color",
+                        "--no-renames",
+                        base.as_str(),
+                        "--",
+                        path.as_str(),
+                    ],
+                ),
                 None,
             ),
             Shape::GhApiDeleteStatus { repo, session } => (

@@ -113,6 +113,19 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             number: 7,
             head: sha(),
         },
+        Shape::GitMergeBase {
+            dir: d.clone(),
+            base: BranchName::new("main").unwrap(),
+        },
+        Shape::GitDiffStat {
+            dir: d.clone(),
+            base: sha(),
+        },
+        Shape::GitDiffFile {
+            dir: d.clone(),
+            base: sha(),
+            path: RelPath::new("src/lib.rs").unwrap(),
+        },
     ]
 }
 
@@ -143,7 +156,10 @@ fn _exhaustive(x: &Shape) {
         | Shape::GhApiUser
         | Shape::GhPrDetail { .. }
         | Shape::GhPrDiff { .. }
-        | Shape::GhPrApprove { .. } => {}
+        | Shape::GhPrApprove { .. }
+        | Shape::GitMergeBase { .. }
+        | Shape::GitDiffStat { .. }
+        | Shape::GitDiffFile { .. } => {}
     }
 }
 
@@ -153,7 +169,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 25);
+    assert_eq!(Shape::NAMES.len(), 28);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -1031,5 +1047,115 @@ fn pr_pane_shapes_are_read_only() {
         assert!(!sh.is_write(), "{}", sh.name());
         deny_scan(&sh.render()).unwrap();
         assert_eq!(sh.pr().map(|p| p.number), Some(7));
+    }
+}
+
+#[test]
+fn golden_argv_read_only_git_shapes() {
+    let (_t, d) = dir();
+    let p = d.as_str().to_string();
+    let git = |rest: &[&str]| {
+        let mut v = s(&[
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-C",
+            &p,
+        ]);
+        v.extend(s(rest));
+        v
+    };
+    let want = [
+        git(&["--no-optional-locks", "merge-base", "HEAD", "main"]),
+        git(&[
+            "-c",
+            "diff.autoRefreshIndex=false",
+            "--no-optional-locks",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            "--numstat",
+            "-z",
+            SHA,
+        ]),
+        git(&[
+            "-c",
+            "diff.autoRefreshIndex=false",
+            "--no-optional-locks",
+            "--literal-pathspecs",
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--no-renames",
+            SHA,
+            "--",
+            "src/lib.rs",
+        ]),
+    ];
+    let got: Vec<Shape> = all(&d).into_iter().rev().take(3).rev().collect();
+    for (sh, argv) in got.iter().zip(want) {
+        let r = sh.render();
+        assert_eq!(r.program(), "git", "{}", sh.name());
+        assert_eq!(r.argv(), argv.as_slice(), "{}", sh.name());
+        assert!(!sh.is_write(), "{}", sh.name());
+        assert_eq!(sh.ok_codes(), &[0], "{}", sh.name());
+        assert!(sh.validate().is_ok());
+        deny_scan(&r).unwrap();
+    }
+    assert_eq!(got[0].name(), "git_merge_base");
+    assert_eq!(got[1].name(), "git_diff_stat");
+    assert_eq!(got[2].name(), "git_diff_file");
+}
+
+#[test]
+fn rel_path_accepts_numstat_paths() {
+    for ok in [
+        "a",
+        "src/lib.rs",
+        "dir with space/f g.txt",
+        "a/.hidden/b",
+        "a..b/c",
+        "..a",
+        "a..",
+        "uni/\u{e9}.txt",
+        "ab/c:d",
+        "x\\y",
+    ] {
+        assert!(RelPath::new(ok).is_ok(), "{ok:?}");
+    }
+    let long = "a".repeat(4096);
+    assert_eq!(RelPath::new(&long).unwrap().as_str(), long);
+    assert_eq!(RelPath::new("a/b").unwrap().to_string(), "a/b");
+}
+
+#[test]
+fn rel_path_rejects_the_rest() {
+    let too_long = "a".repeat(4097);
+    for bad in [
+        "",
+        "-x",
+        "--help",
+        "/etc/passwd",
+        "\\server\\share",
+        "..",
+        "../x",
+        "a/../b",
+        "a/..",
+        "./..",
+        "a//b",
+        "a/",
+        "a\0b",
+        "a\nb",
+        "a\rb",
+        "C:",
+        "c:/x",
+        "Z:foo",
+        too_long.as_str(),
+    ] {
+        assert!(RelPath::new(bad).is_err(), "{bad:?}");
     }
 }
