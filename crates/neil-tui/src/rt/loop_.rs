@@ -12,10 +12,13 @@ use crate::rt::wake::Wake;
 use crate::rt::{cursor, suspend};
 use crate::ui::{Dispatch, Focus, Keymap, Node, Theme, dispatch, render};
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::KeyEvent;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Position, Rect};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
+
+/// The most characters a paste types into a field that has no paste of its own.
+const PASTE_TYPED: usize = 512;
 
 /// The shortest time between two frames (draw coalescing; ~120 frames/s at most).
 pub const FRAME_MIN: Duration = Duration::from_millis(8);
@@ -48,6 +51,12 @@ pub trait Program {
     fn intercept(&self, _key: &KeyEvent, _kitty: bool, _focus: Option<&str>) -> Option<Self::Msg> {
         None
     }
+    /// The input rule: a typed key (a character, with or without `Shift`) while a text field
+    /// of the program's own state has the keyboard. `Some` goes to that field before any
+    /// widget, modal, keymap or shortcut sees the key, so no list or menu eats text.
+    fn text_key(&self, _key: &KeyEvent) -> Option<Self::Msg> {
+        None
+    }
     fn mouse(&self, _ev: &MouseIn) -> Option<Self::Msg> {
         None
     }
@@ -63,6 +72,11 @@ pub trait Program {
     }
     fn paste(&self, _text: String) -> Option<Self::Msg> {
         None
+    }
+    /// Whether a text field has the keyboard: a paste [`paste`](Self::paste) does not take
+    /// is then typed into it, character by character.
+    fn typing(&self) -> bool {
+        false
     }
     /// Whether keys are recorded for the key-latency probe (not while they go to a
     /// terminal: its echo comes from the PTY, not from Neil).
@@ -237,8 +251,21 @@ impl<P: Program> Core<P> {
                 }
             }
             Input::Paste(s) => {
-                if let Some(m) = self.app.paste(s) {
-                    self.msg(m);
+                let typing = self.app.typing();
+                match self.app.paste(s.clone()) {
+                    Some(m) => self.msg(m),
+                    // The input rule: a paste no field handler takes goes to the field with
+                    // the keyboard as typed characters (one line; bounded, the loop stays
+                    // responsive).
+                    None if typing => {
+                        for c in s.chars().take(PASTE_TYPED).map(|c| match c {
+                            '\n' | '\t' => ' ',
+                            c => c,
+                        }) {
+                            self.key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+                        }
+                    }
+                    None => {}
                 }
             }
             Input::Focus(g) => {
@@ -259,6 +286,10 @@ impl<P: Program> Core<P> {
     fn key(&mut self, k: &KeyEvent) {
         let focused = self.focus.current().map(str::to_owned);
         self.view();
+        if let Some(m) = self.app.text_key(k) {
+            self.msg(m);
+            return;
+        }
         let view = self.view.as_ref().expect("built above");
         if view.active_modal().is_none()
             && let Some(m) = self.app.intercept(k, self.kitty, focused.as_deref())

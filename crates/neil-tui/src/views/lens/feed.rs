@@ -190,6 +190,11 @@ impl ChordScope for Scope<'_> {
 }
 
 impl Hub {
+    /// Whether the filter field has the keyboard (typing, not acting).
+    pub fn editing(&self) -> bool {
+        matches!(self.ui.mode, Mode::ViewEdit)
+    }
+
     pub fn new(view: ViewId, ops: Ops) -> Self {
         let mut ui = Box::<UiState>::default();
         ui.view = view;

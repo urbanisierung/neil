@@ -792,6 +792,25 @@ fn plain(k: &KeyEvent) -> bool {
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
 }
 
+/// A typed key while a text field of the lanes has the keyboard (the picker's filter or
+/// start input, a name, the local-session flow): the field's, before the list widgets.
+pub fn text_key(app: &App, k: &KeyEvent) -> Option<Root> {
+    if typing(app) {
+        key(app, k).flatten()
+    } else {
+        None
+    }
+}
+
+/// Whether a text field of the lanes has the keyboard.
+pub fn typing(app: &App) -> bool {
+    let l = &app.lanes;
+    on(app)
+        && (l.local.is_some()
+            || l.picker.as_ref().is_some_and(picker::typing)
+            || matches!(l.mode, Mode::Name { .. }))
+}
+
 /// Keys while the lanes are the screen. `None`: not the lanes' (Ctrl and Alt chords, `?`,
 /// F-keys go on to the shell: Ctrl+K, help). `Some(None)`: taken, nothing to do.
 pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {

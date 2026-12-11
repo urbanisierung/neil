@@ -274,19 +274,24 @@ fn exec(app: &mut App, h: &Hooks, c: HubCmd, fx: &mut Fx) {
     }
 }
 
-/// What a key means to the hub: a focused box takes typed text and `Ctrl+V` pastes into it;
-/// while the box is empty the card's letters (`o t m d y e ?`) act instead (not on the "Add
-/// a tool" form), so the hints work before typing starts; `x` always types.
+/// What a key means to the hub: a focused box takes every typed character (the input rule:
+/// no letter is a shortcut while a box has the keyboard) and `Ctrl+V` pastes into it.
 pub fn key(app: &App, k: &KeyEvent) -> Option<RootMsg> {
     let ui = app.dialogs.integrations.ui.as_ref()?;
     let card = ui.card.as_ref();
-    let empty = card.and_then(|c| c.focused_empty());
+    let boxed = card.and_then(|c| c.focused_empty()).is_some();
+    if boxed
+        && crate::views::types(k)
+        && let KeyCode::Char(c) = k.code
+    {
+        return Some(ev(HubEvent::Type(c.to_string())));
+    }
     let chord = dialogs::chord(k)?;
     let (ctrl, alt) = (
         k.modifiers.contains(KeyModifiers::CONTROL),
         k.modifiers.contains(KeyModifiers::ALT),
     );
-    if let Some(empty) = empty {
+    if boxed {
         if ctrl && !alt && chord.key == "v" {
             return Some(RootMsg::Dialog(dialogs::Msg::Integrations(
                 Msg::PasteClipboard,
@@ -304,19 +309,8 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<RootMsg> {
         {
             return Some(ev(HubEvent::Edit(chord)));
         }
-        if !ctrl && !alt {
-            if k.code == KeyCode::Backspace {
-                return Some(ev(HubEvent::Backspace));
-            }
-            if let KeyCode::Char(c) = k.code
-                && !c.is_control()
-            {
-                let adding = card.is_some_and(|c| c.adding);
-                let acts = empty && !adding && matches!(c, 'o' | 't' | 'm' | 'd' | 'y' | 'e' | '?');
-                if !acts {
-                    return Some(ev(HubEvent::Type(c.to_string())));
-                }
-            }
+        if !ctrl && !alt && k.code == KeyCode::Backspace {
+            return Some(ev(HubEvent::Backspace));
         }
     }
     Some(ev(HubEvent::Key(chord)))

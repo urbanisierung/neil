@@ -602,6 +602,26 @@ impl Program for App {
         })
     }
 
+    fn typing(&self) -> bool {
+        let h = &self.home;
+        let lanes = views::lanes::typing(self);
+        let home = h.page.is_some() && (h.prompts.form.is_some() || h.accounts.naming.is_some());
+        self.layers.is_empty()
+            && self.dialogs.open.is_none()
+            && (views::typing(self)
+                || crate::term::finding(self)
+                || lanes
+                || home
+                || h.paste.picker.is_some())
+    }
+
+    fn text_key(&self, k: &KeyEvent) -> Option<Msg> {
+        if !views::types(k) || !self.layers.is_empty() || self.dialogs.open.is_some() {
+            return None;
+        }
+        views::lanes::text_key(self, k)
+    }
+
     /// Every key goes to the stage reducer while the stage has the keyboard: no layer of the
     /// shell and no overlay column is open (those are modal and take keys themselves).
     /// `Ctrl+Q` always quits.
@@ -669,7 +689,7 @@ impl Program for App {
             return None;
         }
         // Shell toggles the registry does not have yet (1.7 moves them there).
-        if k.code == KeyCode::Char('0') && plain(k) {
+        if k.code == KeyCode::Char('0') && plain(k) && !views::typing(self) {
             return Some(Msg::Stage(views::stage::Msg::ToggleLeft));
         }
         if k.code == KeyCode::Char('b') && k.modifiers == KeyModifiers::ALT {

@@ -17,6 +17,34 @@ use crate::rt::Fx;
 use crate::ui::{Node, Text, col, row, text};
 use crate::{App, Msg};
 
+/// A key that types into a text field: a character with no `Ctrl`, `Alt` or meta (`Shift`
+/// types too). The input rule (docs/design/tui/07-best-practices.md §5): while a text field
+/// has the keyboard, every such key is text, never a shortcut.
+pub fn types(k: &ratatui::crossterm::event::KeyEvent) -> bool {
+    use ratatui::crossterm::event::{KeyCode, KeyModifiers};
+    matches!(k.code, KeyCode::Char(_))
+        && !k
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+}
+
+/// Whether a text field of the stage or of a hub lens has the keyboard (the fields of the
+/// modal layers, dialogs, settings, home and lanes own every key already).
+pub fn typing(app: &App) -> bool {
+    let l = &app.lenses;
+    !matches!(
+        stage::drive::scope(app, app.now_ms()).focus(),
+        neil_ui::ChordFocus::Object
+    ) || (lens::open_hub(app).is_some()
+        && (l.feed.0.editing()
+            || l.ledger.0.editing()
+            || l.diary.0.editing()
+            || l.artifacts.editing
+            || l.notices.editing
+            || l.allow.editing))
+        || app.watched.reply.is_some()
+}
+
 /// Routes a message to its area.
 pub fn update(app: &mut App, msg: Msg, fx: &mut Fx) {
     match msg {

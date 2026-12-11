@@ -815,7 +815,26 @@ pub fn local(app: &mut App, c: neil_ui::view::LocalCmd, fx: &mut Fx) {
 /// A paste while a terminal has the keyboard.
 pub fn paste(app: &App, s: String) -> Option<RootMsg> {
     app.term.focus.as_ref()?;
+    // A find being typed takes the paste as typed text (the shell's input rule), never
+    // the shell.
+    if finding(app) {
+        return None;
+    }
     Some(RootMsg::Term(Msg::Paste(s)))
+}
+
+/// Whether a terminal pane's find field has the keyboard: the focused pane's, the lanes'
+/// Details pane's or the open session's.
+pub fn finding(app: &App) -> bool {
+    let t = &app.term;
+    let k = match t.focus.clone() {
+        Some(k) => Some(k),
+        None if crate::views::lanes::on(app) => crate::views::lanes::shown_term(app),
+        None => crate::views::stage::session::shown(app),
+    };
+    (k.and_then(|k| t.views.get(&k)))
+        .and_then(|v| v.find.as_ref())
+        .is_some_and(|f| f.editing)
 }
 
 /// The cell highlights of a view: the selection and the find matches on its rows.

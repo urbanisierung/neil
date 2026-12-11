@@ -417,6 +417,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     }
 }
 
+/// Whether a text field of the picker has the keyboard: the start input, or the filter of
+/// a group's sessions.
+pub fn typing(p: &State) -> bool {
+    p.input.is_some() || p.level.is_some()
+}
+
 pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     let p = app.lanes.picker.as_ref()?;
     let ctrl = k
@@ -450,7 +456,8 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     if p.level.is_some() {
         // Printable keys are the filter; arrows move.
         return match k.code {
-            KeyCode::Char(' ') => Some(w(Msg::Mark)),
+            // Space marks while nothing is typed; after text it separates filter words.
+            KeyCode::Char(' ') if p.filter.is_empty() => Some(w(Msg::Mark)),
             KeyCode::Char(c) => Some(w(Msg::Type(Some(c)))),
             KeyCode::Backspace => Some(w(Msg::Type(None))),
             KeyCode::Enter => Some(w(Msg::Enter)),

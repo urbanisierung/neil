@@ -36,6 +36,12 @@ impl Program for P {
     fn intercept(&self, k: &KeyEvent, kitty: bool, f: Option<&str>) -> Option<Msg> {
         self.0.intercept(k, kitty, f)
     }
+    fn text_key(&self, k: &KeyEvent) -> Option<Msg> {
+        self.0.text_key(k)
+    }
+    fn typing(&self) -> bool {
+        self.0.typing()
+    }
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
         self.0.mouse(ev)
     }

@@ -56,6 +56,13 @@ pub struct Picker {
     vars: Option<Vars>,
 }
 
+impl Picker {
+    /// The filter typed into the prompt list.
+    pub fn filter(&self) -> &str {
+        self.sel.filter()
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct State {
     pub pane: Option<PaneTarget>,

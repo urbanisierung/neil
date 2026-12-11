@@ -210,7 +210,10 @@ pub fn mouse(_app: &App, ev: &MouseIn) -> Option<Root> {
 
 /// A paste goes into the new prompt's body.
 pub fn paste(app: &App, t: String) -> Option<Root> {
-    app.home.prompts.form.as_ref().map(|_| w(Msg::FormPaste(t)))
+    // The name is one line: a paste there is typed (the shell's input rule).
+    (app.home.prompts.form.as_ref())
+        .filter(|f| f.in_body)
+        .map(|_| w(Msg::FormPaste(t)))
 }
 
 fn first_line(body: &str) -> String {
