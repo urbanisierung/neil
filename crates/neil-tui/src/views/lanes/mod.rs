@@ -352,12 +352,19 @@ fn spawn(app: &mut App, k: TermKey, fx: &mut Fx) {
     app.lanes.starting.push(k.clone());
     let (h, w) = (j.handle().clone(), j.wake().clone());
     let rt = h.rt.clone();
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let data = neil_core::config::expand_home(&h.cfg.global.data_dir, home.as_deref());
     h.rt.spawn_blocking(neil_core::task::blocking(move || {
-        let dir = std::env::var_os("HOME")
-            .map(std::path::PathBuf::from)
-            .filter(|d| d.is_dir())
-            .unwrap_or_else(|| "/".into());
-        let m = match term::host::Engine::shell(&rt, &k.session, &dir, size.0, size.1, None) {
+        let dir = home.filter(|d| d.is_dir()).unwrap_or_else(|| "/".into());
+        // A terminal activity's own shell keeps its history, scrollback and folder.
+        let r = match term::persist::activity_of(k.session.as_str()) {
+            Some(id) => {
+                let keep = term::persist::dir(&data, id);
+                term::host::Engine::activity_shell(&rt, &k.session, keep, id, &dir, size)
+            }
+            None => term::host::Engine::shell(&rt, &k.session, &dir, size.0, size.1, None),
+        };
+        let m = match r {
             Ok(e) => Msg::TermUp(k, term::HostRef(e)),
             Err(e) => Msg::TermFailed(k, e),
         };
