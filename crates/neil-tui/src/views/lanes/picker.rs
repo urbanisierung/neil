@@ -659,6 +659,11 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                     .class("truncate shrink-0")
                     .into(),
             );
+            if matches!(s, Start::Cloud | Start::Quick | Start::Opencode)
+                && let Some(t) = super::usage::preflight_line(app)
+            {
+                body.push(muted(t));
+            }
             let sugs = suggestions(app, *s, t);
             for (i, x) in sugs.iter().enumerate() {
                 let m = if i == p.sug { "›" } else { " " };

@@ -18,6 +18,7 @@
 │ Shell                ││                                                                                                                                                                              │
 │ Allow rules          ││                                                                                                                                                                              │
 │ Ledger               ││                                                                                                                                                                              │
+│ Plan limits          ││                                                                                                                                                                              │
 │ Prices               ││                                                                                                                                                                              │
 │ Diary                ││                                                                                                                                                                              │
 │ Organize             ││                                                                                                                                                                              │
@@ -25,13 +26,13 @@
 │ Session grants       ││                                                                                                                                                                              │
 │ Retention            ││                                                                                                                                                                              │
 │ Backup               ││                                                                                                                                                                              │
-│ Updates              ││                                                                                                                                                                              │
-│ Web and remote       ││                                           ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
-│ Integrations         ││                                           ┃ id            demo-tab                                       ┃                                                                   │
-│ Bridges              ││                                           ┃ title                                                        ┃                                                                   │
-│ Overlay              ││                                           ┃ queue                                                        ┃                                                                   │
-│ Light                ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
-│ Groups               ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Updates              ││                                           ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
+│ Web and remote       ││                                           ┃ id            demo-tab                                       ┃                                                                   │
+│ Integrations         ││                                           ┃ title                                                        ┃                                                                   │
+│ Bridges              ││                                           ┃ queue                                                        ┃                                                                   │
+│ Overlay              ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
+│ Light                ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Groups               ││                                                                                                                                                                              │
 │ Key bindings         ││                                                                                                                                                                              │
 │ States               ││                                                                                                                                                                              │
 │ Flows                ││                                                                                                                                                                              │
@@ -44,7 +45,6 @@
 │ Setup repositories...││                                                                                                                                                                              │
 │ Config sync...       ││                                                                                                                                                                              │
 │ Reset Neil...        ││                                                                                                                                                                              │
-│                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │

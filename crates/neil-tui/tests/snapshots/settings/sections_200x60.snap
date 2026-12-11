@@ -18,9 +18,10 @@
 ┃ Shell                ┃│ keep_sessions                     off                                                                                                                               default  │
 ┃ Allow rules          ┃│   Keep local sessions running while Neil is closed or updated (macOS, Linux). · default false                                                                                │
 ┃ Ledger               ┃│ default_profile                   —                                                                                                                                 default  │
-┃ Prices               ┃│   The Claude login used when you name none; needed with several profiles. · default the only profile                                                                         │
-┃ Diary                ┃│ browser                           —                                                                                                                                 default  │
-┃ Organize             ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the system default browser                                                                │
+┃ Plan limits          ┃│   The Claude login used when you name none; needed with several profiles. · default the only profile                                                                         │
+┃ Prices               ┃│ browser                           —                                                                                                                                 default  │
+┃ Diary                ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the system default browser                                                                │
+┃ Organize             ┃│                                                                                                                                                                              │
 ┃ Config agent         ┃│                                                                                                                                                                              │
 ┃ Session grants       ┃│                                                                                                                                                                              │
 ┃ Retention            ┃│                                                                                                                                                                              │
@@ -44,7 +45,6 @@
 ┃ Setup repositories...┃│                                                                                                                                                                              │
 ┃ Config sync...       ┃│                                                                                                                                                                              │
 ┃ Reset Neil...        ┃│                                                                                                                                                                              │
-┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │

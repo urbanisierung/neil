@@ -296,6 +296,18 @@ pub fn grant(utf8: bool) -> (&'static str, Role) {
     (if utf8 { "⚿" } else { "g" }, Role::Warning)
 }
 
+/// A session that waits in Neil's queue (`word`: `queued`, `queued: limit forecast`, …). The
+/// hourglass is the lane's own glyph: it never shows `!`, because waiting for a slot is not
+/// waiting for you.
+pub fn queued(word: &str) -> Badge {
+    Badge {
+        cells: vec![NONE, ("◷", ro(Role::Muted)), NONE],
+        needs: false,
+        facts: vec![("State", word.to_string()), ("Needs you", "no".into())],
+        headline: None,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {

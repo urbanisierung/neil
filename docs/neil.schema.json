@@ -609,6 +609,20 @@
       },
       "type": "object"
     },
+    "LimitsCfg": {
+      "additionalProperties": false,
+      "description": "`[limits]`: plan limits. User layer only; applied without restart.",
+      "properties": {
+        "hold_queue_on_forecast": {
+          "default": true,
+          "description": "Hold queued workflow starts while the forecast reaches the plan limit before its reset.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "Location": {
       "description": "Where a session's agent runs.\n\n* `Cloud`: `claude --cloud` — the agent works in a claude.ai cloud environment; the local\n  process is only a client.\n* `Local`: `claude` itself in a chosen working directory on this machine — the agent's\n  tools (Bash, edits) act on this machine and can run local CLIs.",
       "enum": [
@@ -3333,6 +3347,12 @@
         ]
       },
       "description": "Status colours (`[light]`)."
+    },
+    "limits": {
+      "$ref": "#/$defs/LimitsCfg",
+      "default": {
+        "hold_queue_on_forecast": true
+      }
     },
     "notify": {
       "$ref": "#/$defs/NotifyCfg",

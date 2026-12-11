@@ -198,6 +198,10 @@ pub struct SpawnRequest {
     pub add_dirs: Vec<std::path::PathBuf>,
     /// The session profile it starts from (local claude only; boxed: rarely set).
     pub session_profile: Option<Box<ProfileLaunch>>,
+    /// Started by a schedule, a workflow or a subscription, not typed by the user. Only
+    /// such a start may be held by the limit *forecast* (`limits.hold_queue_on_forecast`);
+    /// a start by hand is never held by one (a reached limit still holds every start).
+    pub unattended: bool,
 }
 
 /// What a session profile adds to one local session (`neil_core::session_profile`).
@@ -1342,7 +1346,8 @@ impl Orchestrator {
         if location == neil_core::Location::Local {
             extra.keep = self.keep_layer();
         }
-        lock(&self.queue).push(
+        let unattended = r.unattended;
+        let spec = (
             id.clone(),
             SpawnSpec {
                 session_id: id.clone(),
@@ -1372,6 +1377,11 @@ impl Orchestrator {
                 granted_env: profile.local_env.clone(),
             },
         );
+        if unattended {
+            lock(&self.queue).push_unattended(spec.0, spec.1);
+        } else {
+            lock(&self.queue).push(spec.0, spec.1);
+        }
         self.start_ready().await;
         Ok(id)
     }
@@ -1387,46 +1397,50 @@ impl Orchestrator {
         *lock(&self.queue_gate) = Some(g);
     }
 
-    /// Profiles whose queued work may not start now.
-    fn blocked_profiles(&self) -> Vec<String> {
+    /// Profiles whose queued work may not start now: `(hard, soft)`. Hard: a limit is
+    /// reached, nothing of the profile starts. Soft: the forecast holds (`why` is
+    /// [`crate::queue::WHY_FORECAST`]); it holds only starts nobody typed.
+    fn blocked_profiles(&self) -> (Vec<String>, Vec<String>) {
         let Some(g) = lock(&self.queue_gate).clone() else {
-            return vec![];
+            return (vec![], vec![]);
         };
         let (cfg, now) = (self.cfg(), self.d.clock.now());
         let profiles = lock(&self.queue).profiles();
-        profiles
-            .into_iter()
-            .filter(|p| {
-                let key = format!("queue.hold.{p}");
-                match g(&cfg, p, now) {
-                    QueueGate::Go => {
-                        // clear a stored hold once (empty value = none)
-                        if self
-                            .d
-                            .db
-                            .ui_kv_get(&key)
-                            .ok()
-                            .flatten()
-                            .is_some_and(|v| !v.is_empty())
-                        {
-                            self.d.db.track(self.d.db.ui_kv_set(&key, "")).ok();
-                        }
-                        false
-                    }
-                    QueueGate::Wait { until, why } => {
-                        tracing::debug!(profile = %p, ?until, %why, "queued work waits");
-                        // persist `until` (epoch s) so a restart and the UI can show it
-                        if let Some(u) = until {
-                            let v = u.to_string();
-                            if self.d.db.ui_kv_get(&key).ok().flatten().as_deref() != Some(&v) {
-                                self.d.db.track(self.d.db.ui_kv_set(&key, &v)).ok();
-                            }
-                        }
-                        true
+        let (mut hard, mut soft) = (vec![], vec![]);
+        for p in profiles {
+            let key = format!("queue.hold.{p}");
+            match g(&cfg, &p, now) {
+                QueueGate::Go => {
+                    // clear a stored hold once (empty value = none)
+                    if self
+                        .d
+                        .db
+                        .ui_kv_get(&key)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|v| !v.is_empty())
+                    {
+                        self.d.db.track(self.d.db.ui_kv_set(&key, "")).ok();
                     }
                 }
-            })
-            .collect()
+                QueueGate::Wait { until, why } => {
+                    tracing::debug!(profile = %p, ?until, %why, "queued work waits");
+                    // persist `until` (epoch s) so a restart and the UI can show it
+                    if let Some(u) = until {
+                        let v = u.to_string();
+                        if self.d.db.ui_kv_get(&key).ok().flatten().as_deref() != Some(&v) {
+                            self.d.db.track(self.d.db.ui_kv_set(&key, &v)).ok();
+                        }
+                    }
+                    if why == crate::queue::WHY_FORECAST {
+                        soft.push(p);
+                    } else {
+                        hard.push(p);
+                    }
+                }
+            }
+        }
+        (hard, soft)
     }
 
     async fn start_ready(&self) {
@@ -1434,12 +1448,12 @@ impl Orchestrator {
         if admit(lock(&self.live).len(), max) == 0 || lock(&self.queue).is_empty() {
             return;
         }
-        let blocked = self.blocked_profiles();
+        let (hard, soft) = self.blocked_profiles();
         loop {
             if admit(lock(&self.live).len(), max) == 0 {
                 break;
             }
-            let Some((id, spec)) = lock(&self.queue).pop_unblocked(&blocked) else {
+            let Some((id, spec)) = lock(&self.queue).pop_startable(&hard, &soft) else {
                 break;
             };
             self.start_one(id, spec).await;

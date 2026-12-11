@@ -51,6 +51,16 @@ pub struct LimitLine {
     pub forecast: String,
     /// Epoch seconds of the reset, for the queue hook and notifications.
     pub resets_at: Option<i64>,
+    /// When the forecast says the limit is hit before the reset (epoch s): the window is
+    /// "rising". `None` for no forecast, a safe one, or a limit already reached.
+    pub reach_at: Option<i64>,
+    /// Tokens burned in the current hour (the forecast's burn rate); `None` for no history
+    /// and for the spend line.
+    pub burn: Option<f64>,
+    /// [`Self::reach_at`] as if one more session started now (`forecast_after`), and whether
+    /// the history behind it is thick enough to act on. Filled by the app.
+    pub reach_after: Option<i64>,
+    pub reliable: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -59,6 +69,9 @@ pub struct LimitsView {
     /// `as of 3 min ago`, empty when nothing is known.
     pub as_of: String,
     pub stale: bool,
+    /// Local sessions that used most this hour: `(session id, tokens)`, biggest first, at
+    /// most five. Cloud sessions have no local usage and are not listed.
+    pub burners: Vec<(String, u64)>,
 }
 
 /// What one profile knows. `tokens` / `spend` are hourly burn for the forecasts (may be empty).
@@ -201,6 +214,20 @@ pub fn build(inputs: &[Input<'_>], now: i64, offset: i32) -> LimitsView {
                     offset,
                 ),
                 resets_at: w.resets_at,
+                burn: i
+                    .tokens
+                    .iter()
+                    .find(|b| b.hour == now.div_euclid(3600))
+                    .map(|b| b.amount),
+                reach_at: match forecast_window(w, i.tokens, now) {
+                    Forecast::ReachedAt {
+                        at,
+                        before_reset_s: Some(b),
+                    } if b > 0 => Some(at),
+                    _ => None,
+                },
+                reach_after: None,
+                reliable: false,
             });
         }
         if let Some(s) = &i.usage.spend {
@@ -224,6 +251,10 @@ pub fn build(inputs: &[Input<'_>], now: i64, offset: i32) -> LimitsView {
                     offset,
                 ),
                 resets_at: None,
+                reach_at: None,
+                burn: None,
+                reach_after: None,
+                reliable: false,
             });
         }
         // A live signal with no gauge behind it still tells the user something.
@@ -247,6 +278,10 @@ pub fn build(inputs: &[Input<'_>], now: i64, offset: i32) -> LimitsView {
                 info: l.status_raw.replace('_', " "),
                 forecast: String::new(),
                 resets_at: l.resets_at,
+                reach_at: None,
+                burn: None,
+                reach_after: None,
+                reliable: false,
             });
         }
         if lines.len() > before {
@@ -260,6 +295,7 @@ pub fn build(inputs: &[Input<'_>], now: i64, offset: i32) -> LimitsView {
             .unwrap_or_default(),
         stale,
         lines,
+        burners: vec![],
     }
 }
 
@@ -346,6 +382,87 @@ impl LimitsView {
     }
 }
 
+/// The usage strip on the right of the lanes status line (docs/design/tui/11-strategy-r2.md
+/// S1): words and glyphs carry the state, the colour repeats it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Strip {
+    pub text: String,
+    pub level: Level,
+}
+
+/// Columns below which the strip is not drawn at all.
+pub const STRIP_MIN_COLS: u16 = 60;
+
+fn strip_part(l: &LimitLine, offset: i32, wide: bool) -> String {
+    let p = l.pct.map_or(0.0, |p| p);
+    let bang = if p >= HOT_PCT || l.level == Level::Hot {
+        "!"
+    } else {
+        ""
+    };
+    let mut s = format!("{} {}{:.0}%", l.label, bang, p);
+    match (l.reach_at, l.resets_at, wide) {
+        (Some(at), _, true) => s.push_str(&format!(" ▲ limit {}", clock(at, offset))),
+        (Some(_), Some(r), false) => s.push_str(&format!("▲ →{}", clock(r, offset))),
+        (Some(at), None, false) => s.push_str(&format!("▲ →{}", clock(at, offset))),
+        (None, Some(r), false) if l.label == "5h" => s.push_str(&format!(" →{}", clock(r, offset))),
+        _ => {}
+    }
+    s
+}
+
+/// The strip for `v` in at most `width` cells; empty when nothing fits. Unknown data reads
+/// `usage: unknown` (never `0 %`); old data (`v.stale`) ends in the grey word `old`.
+/// Wide: `5h 62% ▲ limit 13:05 · 7d 31%`. Narrow: `5h 62% →13:05`.
+pub fn strip_text(v: &LimitsView, offset: i32, width: usize) -> Strip {
+    let fit = |s: String, level| {
+        let n = s.chars().count();
+        if n <= width {
+            Strip { text: s, level }
+        } else {
+            Strip::default()
+        }
+    };
+    let lines: Vec<&LimitLine> = ["5h", "7d"]
+        .into_iter()
+        .filter_map(|w| v.lines.iter().find(|l| l.label == w && l.pct.is_some()))
+        .collect();
+    if lines.is_empty() {
+        return fit("usage: unknown".into(), Level::Grey);
+    }
+    let level = if v.stale {
+        Level::Grey
+    } else {
+        lines
+            .iter()
+            .map(|l| l.level)
+            .max_by_key(|l| match l {
+                Level::Hot => 3,
+                Level::Warn => 2,
+                Level::Quiet => 1,
+                Level::Grey => 0,
+            })
+            .unwrap_or_default()
+    };
+    let old = if v.stale { " old" } else { "" };
+    for wide in [true, false] {
+        let s = lines
+            .iter()
+            .map(|l| strip_part(l, offset, wide))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let r = fit(format!("{s}{old}"), level);
+        if !r.text.is_empty() {
+            return r;
+        }
+    }
+    // Last resort: the first window only.
+    fit(
+        format!("{}{old}", strip_part(lines[0], offset, false)),
+        level,
+    )
+}
+
 /// `[######----]`, ten cells.
 pub fn bar(pct: Option<f64>) -> String {
     let Some(p) = pct else {
@@ -353,6 +470,91 @@ pub fn bar(pct: Option<f64>) -> String {
     };
     let n = ((p.clamp(0.0, 100.0) / 10.0).round() as usize).min(10);
     format!("[{}{}]", "#".repeat(n), "-".repeat(10 - n))
+}
+
+#[cfg(test)]
+mod strip_tests {
+    use super::*;
+
+    fn line(label: &str, pct: f64, reset: i64, reach: Option<i64>) -> LimitLine {
+        LimitLine {
+            profile: "default".into(),
+            label: label.into(),
+            pct: Some(pct),
+            level: Level::of(Some(pct), false, false),
+            resets_at: Some(reset),
+            reach_at: reach,
+            ..Default::default()
+        }
+    }
+    // 13:05 and 15:00 UTC on some day.
+    const T1305: i64 = 13 * 3600 + 5 * 60;
+    const T1500: i64 = 15 * 3600;
+
+    fn view(lines: Vec<LimitLine>, stale: bool) -> LimitsView {
+        LimitsView {
+            lines,
+            as_of: String::new(),
+            stale,
+            burners: vec![],
+        }
+    }
+
+    #[test]
+    fn wide_normal_rising_and_hot() {
+        let n = view(
+            vec![line("5h", 62.0, T1500, None), line("7d", 31.0, 9, None)],
+            false,
+        );
+        assert_eq!(strip_text(&n, 0, 80).text, "5h 62% · 7d 31%");
+        let r = view(
+            vec![
+                line("5h", 62.0, T1500, Some(T1305)),
+                line("7d", 31.0, 9, None),
+            ],
+            false,
+        );
+        let s = strip_text(&r, 0, 80);
+        assert_eq!(s.text, "5h 62% ▲ limit 13:05 · 7d 31%");
+        assert_eq!(s.level, Level::Quiet);
+        let h = view(vec![line("5h", 92.0, T1500, None)], false);
+        let s = strip_text(&h, 0, 80);
+        assert_eq!(s.text, "5h !92%");
+        assert_eq!(s.level, Level::Hot);
+    }
+
+    #[test]
+    fn narrow_shows_the_reset() {
+        let r = view(vec![line("5h", 62.0, T1500, Some(T1305))], false);
+        assert_eq!(strip_text(&r, 0, 15).text, "5h 62%▲ →15:00");
+        let n = view(
+            vec![line("5h", 62.0, T1500, None), line("7d", 31.0, 9, None)],
+            false,
+        );
+        assert_eq!(strip_text(&n, 0, 20).text, "5h 62% · 7d 31%");
+        assert_eq!(strip_text(&n, 0, 14).text, "5h 62% →15:00");
+        assert_eq!(strip_text(&n, 0, 3).text, "");
+    }
+
+    #[test]
+    fn unknown_is_a_word_and_stale_is_old() {
+        let u = strip_text(&LimitsView::default(), 0, 40);
+        assert_eq!(u.text, "usage: unknown");
+        assert!(!u.text.contains('%'));
+        let st = view(vec![line("5h", 62.0, T1500, None)], true);
+        let s = strip_text(&st, 0, 40);
+        assert_eq!(s.text, "5h 62% old");
+        assert_eq!(s.level, Level::Grey);
+        // A limit with no percent is not a measurement.
+        let none = view(
+            vec![LimitLine {
+                label: "5h".into(),
+                ..Default::default()
+            }],
+            false,
+        );
+        assert_eq!(strip_text(&none, 0, 40).text, "usage: unknown");
+    }
 }
 
 #[cfg(test)]

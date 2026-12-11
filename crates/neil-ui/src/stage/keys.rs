@@ -1005,6 +1005,7 @@ pub mod lanes {
         ("/", "find"),
         ("g", "next needs you"),
         ("z", "zoom lane"),
+        ("%", "usage"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("Enter", "details"),
@@ -1024,6 +1025,7 @@ pub mod lanes {
         ("g", "next needs you"),
         ("z", "zoom lane"),
         ("G", "grant for the waiting session"),
+        ("%", "usage"),
     ];
     /// The find bar (`/`): text types, `/` too.
     pub const FIND: &[(&str, &str)] = &[
@@ -1170,6 +1172,7 @@ pub mod lanes {
         ("o", "open in browser"),
         ("/", "find"),
         ("[ ]", "tabs"),
+        ("%", "usage"),
     ];
     /// While the Details terminal has the keyboard (every other key is the program's).
     pub const TERMINAL: &[(&str, &str)] = &[
