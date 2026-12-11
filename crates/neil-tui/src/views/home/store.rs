@@ -214,6 +214,36 @@ pub trait Store: Send + Sync {
     fn grant_revoke(&self, _id: Option<&str>) -> Result<usize, String> {
         Err("grants are not available here".into())
     }
+    /// Handoff links Neil recorded (S4, its own database only).
+    fn handoff_links(&self) -> Result<Vec<neil_orchestrator::handoff::Link>, String> {
+        Ok(vec![])
+    }
+    /// The read-only local-to-cloud checks of local session `s` and its brief (no model).
+    fn handoff_checks(
+        &self,
+        _s: &neil_core::SessionId,
+    ) -> Result<(Vec<neil_orchestrator::handoff::Check>, String), String> {
+        Err("handoff is not available here".into())
+    }
+    /// Sends the "commit and push" request to local session `s` (a line in its pane).
+    fn handoff_ask_push(&self, _s: &neil_core::SessionId) -> Result<String, String> {
+        Err("handoff is not available here".into())
+    }
+    /// Starts the cloud session that continues local session `s` with `brief`; links both.
+    fn handoff_cloud(&self, _s: &neil_core::SessionId, _brief: &str) -> Result<String, String> {
+        Err("handoff is not available here".into())
+    }
+    /// Where cloud session `s` would land on this machine (read-only).
+    fn handoff_route(
+        &self,
+        _s: &neil_core::SessionId,
+    ) -> Result<neil_orchestrator::branch_here::LocalRoute, String> {
+        Err("handoff is not available here".into())
+    }
+    /// Continues cloud session `s` here: teleport (`true`) or a new session alongside.
+    fn handoff_local(&self, _s: &neil_core::SessionId, _teleport: bool) -> Result<String, String> {
+        Err("handoff is not available here".into())
+    }
     /// Every PR subscription with its cached poll result (`pr_subs`).
     fn pr_subs(&self) -> Result<Vec<neil_storage::PrSubRow>, String> {
         Ok(vec![])

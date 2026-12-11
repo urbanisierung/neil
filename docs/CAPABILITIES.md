@@ -19,6 +19,7 @@ new config section or command without an entry there fails CI.
 | Session rail relevance | Shows sessions that need you, run, or changed lately on top; the rest in collapsed groups. | `rail` | - | [CONFIG.md](CONFIG.md) |
 | Session grants | Let one MCP tool with pinned arguments run without a prompt, in one session, for a while. | `grants` | - | [GRANTS.md](GRANTS.md) |
 | Review changes | Read what a local session changed, file by file, and send it notes as one prompt (R). | - | - | [REVIEW.md](REVIEW.md) |
+| Handoff | Continue a local session in the cloud, or a cloud session here: read-only checks, one key. | - | - | [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md) |
 | New-session wizard | The questions Neil asks when you start a new session; add or reorder your own. | `wizard` | - | [CONFIG.md](CONFIG.md) |
 | Cloud environments | Name your Claude cloud environments and give each a starting prompt. | `environments` | - | [CONFIG.md](CONFIG.md) |
 | Repositories | Tell Neil which repos you work on, their environment and per-repo prompt. | `repos` | - | [CONFIG.md](CONFIG.md) |

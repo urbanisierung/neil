@@ -138,6 +138,13 @@ uses `ps` + signals on Unix and `taskkill /T /F` on Windows. Tested here on Linu
 `claude` script (`crates/neil-backend/tests/local_claude.rs`); macOS and Windows are built
 by CI but the local backend has not been exercised against a real `claude` there.
 
+## Continue in the cloud
+
+`H` on a local session row checks, read-only, that the repository may go to the cloud, the
+tree is clean and the branch is pushed and not behind, then starts a cloud session with a
+brief you can edit. Neil never pushes: the fix asks the session to. See
+[CLOUD_FOLLOW.md](CLOUD_FOLLOW.md#handoff-both-ways-h).
+
 ## After a restart
 
 By default a local session's process ends with Neil. Local Claude Code sessions run with `--session-id <neil id>` so they can be resumed (`neil sessions resume`, or the palette) after Neil restarted; see [UX.md](UX.md#sessions-left-after-a-restart). Nothing is configured for this.

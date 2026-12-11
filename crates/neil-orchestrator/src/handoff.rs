@@ -353,6 +353,550 @@ pub fn record(
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Handoff both ways (docs/design/tui/11-strategy-r2.md S4).
+//
+// Local to cloud: read-only checks ([`to_cloud_checks`]), a brief assembled without a model
+// ([`brief`]), then a cloud session on the pushed branch. Neil never pushes, commits, stashes
+// or fetches here: when the branch is not pushed the session is asked to ([`ASK_PUSH`]).
+// Cloud to local: [`crate::branch_here::local_route`] says in words where the work will land
+// before the user presses one key.
+// ---------------------------------------------------------------------------------------------
+
+/// The read-only git argv shapes the checks run, in order (`<b>` is the branch). Every one runs
+/// with `GIT_OPTIONAL_LOCKS=0` and `--no-optional-locks`: nothing in the repository or its
+/// `.git` changes (H14; `tests/handoff.rs` hashes the tree before and after).
+pub const READ_SHAPES: &[&[&str]] = &[
+    &["symbolic-ref", "--quiet", "--short", "HEAD"],
+    &["config", "--get", "remote.origin.url"],
+    &["status", "--porcelain=v1", "--untracked-files=normal"],
+    &[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        "refs/remotes/origin/<b>",
+    ],
+    &[
+        "rev-list",
+        "--left-right",
+        "--count",
+        "HEAD...refs/remotes/origin/<b>",
+    ],
+];
+
+/// The prompt "ask the session to commit and push" sends to the local session. The user sees
+/// it in the session's pane; the session does the write with its own tools and login.
+pub const ASK_PUSH: &str = "Please commit your current work on this branch and push the \
+     branch to origin, so a cloud session can continue from it. Do not force-push.";
+
+/// Most characters of the last prompt quoted in a brief.
+pub const MAX_BRIEF_PROMPT: usize = 600;
+
+/// How a check stands. `Unknown`: git could not say (no git, timeout); the start is refused
+/// like a failure, with a line that says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckState {
+    Pass,
+    Fail,
+    Unknown,
+}
+
+/// What one check is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckKind {
+    /// The repository is a GitHub one the session's profile may use in the cloud.
+    Repo,
+    /// No uncommitted change (tracked or untracked).
+    Clean,
+    /// The branch exists on origin and holds every local commit.
+    Pushed,
+    /// The local branch is not behind origin (as of the last fetch; Neil does not fetch).
+    NotBehind,
+}
+
+/// The fix a failing check offers on the card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FixAction {
+    /// Send [`ASK_PUSH`] to the local session.
+    AskPush,
+    /// Copy the brief (the user starts the cloud session by hand).
+    CopyBrief,
+    /// Nothing Neil can do: the line says what the user does.
+    None,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Check {
+    pub kind: CheckKind,
+    pub state: CheckState,
+    /// What was checked, in words ("Tree clean", "2 changed files").
+    pub line: String,
+    /// What to do when it fails (empty when it passes).
+    pub fix: String,
+    pub action: FixAction,
+}
+
+impl Check {
+    pub fn ok(&self) -> bool {
+        self.state == CheckState::Pass
+    }
+    /// `✓`, `✗` or `?` (never colour alone).
+    pub fn glyph(&self) -> &'static str {
+        match self.state {
+            CheckState::Pass => "✓",
+            CheckState::Fail => "✗",
+            CheckState::Unknown => "?",
+        }
+    }
+}
+
+/// What the read-only git reads found in a folder. `None`: git could not say.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GitFacts {
+    pub branch: Option<String>,
+    /// `owner/name` of origin when it is a GitHub remote.
+    pub repo: Option<String>,
+    /// Changed or untracked files.
+    pub changed: Option<usize>,
+    /// `refs/remotes/origin/<branch>` exists (as of the last fetch).
+    pub on_origin: Option<bool>,
+    /// Commits only here / only on origin.
+    pub ahead: Option<u32>,
+    pub behind: Option<u32>,
+}
+
+/// Deadline of one read.
+const READ_T: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `git -C dir <args>` read-only: optional locks off, no prompt, a deadline. BLOCKS.
+fn read_git(dir: &std::path::Path, args: &[&str]) -> Result<String, String> {
+    let mut child = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .arg("--no-optional-locks")
+        .args(args)
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("git: {e}"))?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(st) => {
+                let mut s = String::new();
+                if let Some(o) = child.stdout.as_mut() {
+                    let _ = std::io::Read::read_to_string(o, &mut s);
+                }
+                return if st.success() { Ok(s) } else { Err(s) };
+            }
+            None if start.elapsed() > READ_T => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("git took too long".into());
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(10)),
+        }
+    }
+}
+
+/// Fills `<b>` of a [`READ_SHAPES`] entry.
+fn shape(i: usize, branch: &str) -> Vec<String> {
+    READ_SHAPES[i]
+        .iter()
+        .map(|a| a.replace("<b>", branch))
+        .collect()
+}
+
+fn run_shape(dir: &std::path::Path, i: usize, branch: &str) -> Result<String, String> {
+    let argv = shape(i, branch);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    read_git(dir, &refs)
+}
+
+/// Reads [`GitFacts`] of `dir` with [`READ_SHAPES`] only. BLOCKS: a job thread.
+pub fn read_facts(dir: &std::path::Path) -> GitFacts {
+    let mut f = GitFacts::default();
+    let Ok(b) = run_shape(dir, 0, "") else {
+        // Detached or not a repository: still say whether the tree is clean.
+        f.changed = run_shape(dir, 2, "").ok().map(|s| s.lines().count());
+        return f;
+    };
+    let b = b.trim().to_string();
+    if !crate::cloud_follow::branch_ok(&b) {
+        return f;
+    }
+    f.repo = run_shape(dir, 1, "")
+        .ok()
+        .and_then(|u| neil_core::checkout::parse_remote(&u))
+        .map(|(_, o, n)| format!("{o}/{n}"));
+    f.changed = run_shape(dir, 2, &b).ok().map(|s| s.lines().count());
+    // `rev-parse --verify --quiet` exits 1 (no output) for a missing ref: that is an answer.
+    f.on_origin = match run_shape(dir, 3, &b) {
+        Ok(_) => Some(true),
+        Err(out) if out.trim().is_empty() => Some(false),
+        Err(_) => None,
+    };
+    if f.on_origin == Some(true)
+        && let Ok(c) = run_shape(dir, 4, &b)
+    {
+        let mut it = c.split_whitespace().map(|n| n.parse::<u32>().ok());
+        f.ahead = it.next().flatten();
+        f.behind = it.next().flatten();
+    }
+    f.branch = Some(b);
+    f
+}
+
+/// The checks of [`GitFacts`]. `allowed`: may the session's profile use `repo` in the cloud.
+/// Pure.
+pub fn checks_of(f: &GitFacts, allowed: &dyn Fn(&str) -> bool) -> Vec<Check> {
+    use CheckState::*;
+    let c = |kind, state, line: String, fix: &str, action| Check {
+        kind,
+        state,
+        line,
+        fix: if state == Pass {
+            String::new()
+        } else {
+            fix.to_string()
+        },
+        action: if state == Pass {
+            FixAction::None
+        } else {
+            action
+        },
+    };
+    let mut v = vec![];
+    v.push(match &f.repo {
+        Some(r) if allowed(r) => c(
+            CheckKind::Repo,
+            Pass,
+            format!("Repository {r} allowed in the cloud"),
+            "",
+            FixAction::None,
+        ),
+        Some(r) => c(
+            CheckKind::Repo,
+            Fail,
+            format!("Repository {r} is not in this profile's cloud scope"),
+            "Add it to the profile's cloud_scope in Settings, or copy the brief",
+            FixAction::CopyBrief,
+        ),
+        None => c(
+            CheckKind::Repo,
+            Unknown,
+            "No GitHub remote named origin".into(),
+            "A cloud session needs the repository on GitHub; copy the brief",
+            FixAction::CopyBrief,
+        ),
+    });
+    v.push(match f.changed {
+        Some(0) => c(
+            CheckKind::Clean,
+            Pass,
+            "Tree clean".into(),
+            "",
+            FixAction::None,
+        ),
+        Some(n) => c(
+            CheckKind::Clean,
+            Fail,
+            format!(
+                "{n} changed file{} not committed",
+                if n == 1 { "" } else { "s" }
+            ),
+            "Ask the session to commit and push",
+            FixAction::AskPush,
+        ),
+        None => c(
+            CheckKind::Clean,
+            Unknown,
+            "Git could not read the tree".into(),
+            "Check the folder in a terminal",
+            FixAction::None,
+        ),
+    });
+    let branch = f.branch.as_deref().unwrap_or("");
+    v.push(match (f.branch.is_some(), f.on_origin, f.ahead) {
+        (false, ..) => c(
+            CheckKind::Pushed,
+            Unknown,
+            "Not on a branch (detached HEAD)".into(),
+            "Ask the session to create a branch, commit and push",
+            FixAction::AskPush,
+        ),
+        (true, Some(true), Some(0)) => c(
+            CheckKind::Pushed,
+            Pass,
+            format!("Branch {branch} pushed"),
+            "",
+            FixAction::None,
+        ),
+        (true, Some(true), Some(n)) => c(
+            CheckKind::Pushed,
+            Fail,
+            format!("Branch {branch}: {n} commit{} not pushed", plural(n)),
+            "Ask the session to push",
+            FixAction::AskPush,
+        ),
+        (true, Some(false), _) => c(
+            CheckKind::Pushed,
+            Fail,
+            format!("Branch {branch} is not on origin"),
+            "Ask the session to push the branch",
+            FixAction::AskPush,
+        ),
+        _ => c(
+            CheckKind::Pushed,
+            Unknown,
+            format!("Git could not compare {branch} with origin"),
+            "Check the branch in a terminal",
+            FixAction::None,
+        ),
+    });
+    v.push(match (f.on_origin, f.behind) {
+        (Some(true), Some(0)) => c(
+            CheckKind::NotBehind,
+            Pass,
+            "Not behind origin (as of the last fetch)".into(),
+            "",
+            FixAction::None,
+        ),
+        (Some(true), Some(n)) => c(
+            CheckKind::NotBehind,
+            Fail,
+            format!("{n} commit{} on origin not here", plural(n)),
+            "Ask the session to pull and push, or copy the brief",
+            FixAction::AskPush,
+        ),
+        _ => c(
+            CheckKind::NotBehind,
+            Unknown,
+            "Behind origin: not known until the branch is on origin".into(),
+            "Ask the session to push the branch",
+            FixAction::AskPush,
+        ),
+    });
+    v
+}
+
+fn plural(n: u32) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+/// The local-to-cloud checks of `dir` (read-only, BLOCKS: a job thread).
+pub fn to_cloud_checks(dir: &std::path::Path, allowed: &dyn Fn(&str) -> bool) -> Vec<Check> {
+    checks_of(&read_facts(dir), allowed)
+}
+
+/// All checks pass: the brief form opens.
+pub fn all_pass(checks: &[Check]) -> bool {
+    !checks.is_empty() && checks.iter().all(Check::ok)
+}
+
+/// What a brief is made of. No model is called (H15).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BriefInput {
+    pub title: String,
+    pub repo: Option<String>,
+    pub branch: Option<String>,
+    /// The last prompt the user typed in the session (redacted by [`brief`]).
+    pub last_prompt: Option<String>,
+    /// One line per check (`✓ Tree clean`).
+    pub status: Vec<String>,
+}
+
+/// The brief of a local session for its cloud continuation: title, branch, last prompt and the
+/// check lines. Secrets are masked. The user edits it before the start.
+pub fn brief(b: &BriefInput) -> String {
+    let r = Redactor::default();
+    let mut s = format!("Continue the work of the local session \"{}\".\n", b.title);
+    if let Some(repo) = &b.repo {
+        s.push_str(&format!("Repository: {repo}\n"));
+    }
+    if let Some(br) = &b.branch {
+        s.push_str(&format!(
+            "Branch: {br} (check it out and continue there; it holds the pushed work)\n"
+        ));
+    }
+    if let Some(p) = b.last_prompt.as_deref().filter(|p| !p.trim().is_empty()) {
+        let p = neil_core::cloud_api::clean_text(&r.redact(p), MAX_BRIEF_PROMPT);
+        s.push_str(&format!("Last request: {p}\n"));
+    }
+    if !b.status.is_empty() {
+        s.push_str("State at handoff:\n");
+        for l in &b.status {
+            s.push_str(&format!("- {l}\n"));
+        }
+    }
+    s
+}
+
+/// The text of the last real user prompt of a claude transcript (JSONL), unredacted, cut to
+/// [`MAX_BRIEF_PROMPT`] characters. Tool results, meta, sub-agent and wrapper lines are skipped.
+pub fn last_prompt(r: impl std::io::BufRead) -> Option<String> {
+    let mut last = None;
+    for line in r.split(b'\n').map_while(Result::ok) {
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&line) else {
+            continue;
+        };
+        if v.get("type").and_then(|t| t.as_str()) != Some("user")
+            || v.get("isMeta").and_then(|t| t.as_bool()) == Some(true)
+            || v.get("isSidechain").and_then(|t| t.as_bool()) == Some(true)
+        {
+            continue;
+        }
+        let text = match v.pointer("/message/content") {
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(serde_json::Value::Array(a)) => a
+                .iter()
+                .find_map(|p| {
+                    (p.get("type")?.as_str()? == "text")
+                        .then(|| p.get("text")?.as_str().map(String::from))?
+                })
+                .unwrap_or_default(),
+            _ => continue,
+        };
+        let t = text.trim();
+        if t.is_empty() || t.starts_with('<') || t.starts_with("Caveat:") {
+            continue;
+        }
+        last = Some(t.chars().take(MAX_BRIEF_PROMPT).collect());
+    }
+    last
+}
+
+/// The link kind of a handoff (`links` row: the cloud session is the child of the local one).
+pub const LINK_KIND: &str = "handoff";
+
+/// One handoff link as the lanes show it: the local and the cloud session (Neil ids).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub local: SessionId,
+    pub cloud: SessionId,
+}
+
+/// The handoff links among `rows` (`links` rows: child first).
+pub fn links_of(rows: &[neil_storage::LinkRow]) -> Vec<Link> {
+    rows.iter()
+        .filter(|l| l.kind == LINK_KIND)
+        .filter_map(|l| {
+            Some(Link {
+                cloud: l.local_session_id.parse().ok()?,
+                local: l.other_id.parse().ok()?,
+            })
+        })
+        .collect()
+}
+
+impl crate::Orchestrator {
+    /// Starts a cloud session that continues local session `local` on its pushed branch with
+    /// `brief` as the task, and links both rows. The checks run again first (read-only): a
+    /// branch that is not pushed is refused, Neil never pushes. Returns the new session.
+    pub async fn handoff_to_cloud(
+        &self,
+        local: &SessionId,
+        brief: &str,
+        allowed: Box<dyn Fn(&str) -> bool + Send>,
+    ) -> Result<SessionId, crate::OrchError> {
+        use crate::OrchError;
+        let row = self.d.db.get_session(local)?;
+        if row.location != neil_core::Location::Local.as_str() {
+            return Err(OrchError::NotResumable(
+                "only a local session continues in the cloud".into(),
+            ));
+        }
+        let dir = row
+            .work_dir
+            .clone()
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| OrchError::NotResumable("the session has no folder".into()))?;
+        let d2 = dir.clone();
+        let facts = tokio::task::spawn_blocking(move || read_facts(&d2))
+            .await
+            .map_err(|e| OrchError::NotResumable(e.to_string()))?;
+        if let Some(c) = checks_of(&facts, &*allowed).into_iter().find(|c| !c.ok()) {
+            return Err(OrchError::NotResumable(format!("{}: {}", c.line, c.fix)));
+        }
+        let repo = facts.repo.as_deref().and_then(|r| r.parse().ok());
+        let req = crate::SpawnRequest {
+            repo,
+            task: brief.trim().to_string(),
+            title: Some(format!("{} (cloud)", row.title)),
+            profile: Some(row.profile.clone()),
+            location: Some(neil_core::Location::Cloud),
+            dir: Some(dir),
+            ..Default::default()
+        };
+        let new = self.spawn(req).await?;
+        let now = self.d.clock.now();
+        let _ = self
+            .d
+            .db
+            .add_link(new.as_str(), local.as_str(), LINK_KIND, now);
+        self.emit(
+            local,
+            "session.handoff_cloud",
+            json!({"cloud": new.as_str(), "brief_len": brief.len()}),
+        )
+        .await;
+        Ok(new)
+    }
+
+    /// Sends [`ASK_PUSH`] to local session `id` as a line the user sees in its pane.
+    pub async fn handoff_ask_push(&self, id: &SessionId) -> Result<(), crate::OrchError> {
+        let g = self.issue_guard(id).ok_or(crate::OrchError::NotRunning)?;
+        self.send_line(g, ASK_PUSH, neil_board::Surface::Local)
+            .await
+    }
+
+    /// The handoff links Neil recorded (its own database only).
+    pub fn handoff_links(&self) -> Vec<Link> {
+        links_of(&self.d.db.links_all().unwrap_or_default())
+    }
+
+    /// Continues cloud session `id` on this machine: `teleport` (the conversation comes here;
+    /// [`crate::branch_here`] picks this folder or a worktree), else a new local session
+    /// alongside on its own branch. Returns the session that now runs here.
+    pub async fn handoff_to_local(
+        &self,
+        id: &SessionId,
+        teleport: bool,
+    ) -> Result<SessionId, crate::OrchError> {
+        if teleport {
+            self.follow_cloud(id, crate::CloudFollow::Teleport).await?;
+            return Ok(id.clone());
+        }
+        let branch = self.session_branch(id).ok_or_else(|| {
+            crate::OrchError::NotResumable(
+                "Neil has not seen the branch of this cloud session yet".into(),
+            )
+        })?;
+        self.alongside(id, &branch).await
+    }
+
+    /// Where cloud session `id` would land on this machine, read-only (`None`: no checkout or
+    /// no branch known; the line says why). BLOCKS: a job thread.
+    pub fn handoff_local_route(
+        &self,
+        id: &SessionId,
+    ) -> Result<crate::branch_here::LocalRoute, String> {
+        let row = self.d.db.get_session(id).map_err(|e| e.to_string())?;
+        crate::cloud_follow::followable_id(&row)?;
+        let branch = self
+            .session_branch(id)
+            .ok_or("Neil has not seen the branch of this cloud session yet")?;
+        let dir = self
+            .checkout_ctx()
+            .row(&row)
+            .ok_or_else(|| crate::cloud_follow::no_checkout_why(&row))?;
+        Ok(crate::branch_here::local_route(&dir, &branch))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

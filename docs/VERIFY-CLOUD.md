@@ -154,3 +154,16 @@ seconds per start or attach (default 12), `--profile-dir DIR` (another account).
 
 Send back: paste the contents of the results file (`cat probe-cloud-return-results.txt`) into
 the Neil session. It holds no secret. Then delete it.
+
+## (d) Handoff to the cloud (`H` on a local session)
+
+Tested with the fake backend only. On a machine with a logged-in claude:
+
+1. Start a local session on a branch of a repository in your cloud scope, let it commit and
+   push (or press `p` on the card to ask it), then press `H`: every check shows `✓`.
+2. Press `Ctrl+S` with the brief as it is. Open the new cloud session on claude.ai (`o`).
+3. Check: does the session check out the branch the brief names, and does it see the pushed
+   commits? Note `PASS` or `FAIL` and the claude version (`claude --version`).
+4. Back in Neil: the local row shows `→`, the cloud row `←`, and `o` jumps between them.
+
+Send back only `PASS`/`FAIL`, the version, and (on `FAIL`) which branch the session was on.

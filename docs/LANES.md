@@ -132,6 +132,7 @@ A Terminal activity gets a shell of its own. Its history, last 5000 lines of scr
 | `@` / `Ctrl+V` | Attach a file / a clipboard image |
 | `G` | Grant for the waiting session |
 | `R` | Review a local session's changes, or a cloud session's PR diff ([REVIEW.md](REVIEW.md)) |
+| `H` | Handoff: a local session to the cloud, a cloud session here ([CLOUD_FOLLOW.md](CLOUD_FOLLOW.md#handoff-both-ways-h)) |
 | `z` | Zoom the lane |
 | `?` / `F1` | Help |
 | `Esc` | Clear, else close, else leave the lane |

@@ -105,7 +105,112 @@ impl DesktopStore {
     }
 }
 
+/// Files the activity of session `new` into the project of session `next_to` (a handoff
+/// start: the new row shows next to the old one). Best effort. Blocks.
+fn file_next_to(db: &neil_storage::Db, new: &neil_core::SessionId, next_to: &neil_core::SessionId) {
+    let now = neil_tui::views::home::store::time_now();
+    let _ = db.activities_refresh(&[], now);
+    let Ok(acts) = db.activities(neil_storage::ActivityScope::All) else {
+        return;
+    };
+    let find = |k: &str| acts.iter().find(|a| a.key == k);
+    if let (Some(n), Some(p)) = (
+        find(new.as_str()),
+        find(next_to.as_str()).and_then(|a| a.project_id),
+    ) && n.project_id.is_none()
+    {
+        let _ = db.assign(&[n.id], p);
+    }
+}
+
+impl DesktopStore {
+    /// Whether profile `profile` may use `repo` in the cloud (the config's scopes).
+    fn cloud_allowed(&self, profile: &str) -> impl Fn(&str) -> bool + Send + 'static {
+        let f = neil_core::scope_filter::ScopeFilter::new(&self.w.cfg);
+        let profile = profile.to_string();
+        move |r: &str| f.visible(&profile, true, Some(r))
+    }
+
+    /// The last prompt of local session `row` from its claude transcript (the newest 2 MiB).
+    fn last_prompt(&self, row: &neil_storage::SessionRow) -> Option<String> {
+        use std::io::{Read, Seek};
+        let cwd = row.work_dir.as_deref()?;
+        let dir = crate::ledger_cmd::config_dir_of(&self.w.cfg, &row.profile, home().as_deref())?;
+        let file = neil_core::ledger::paths::main_path(&dir, cwd, row.id.as_str());
+        let mut f = std::fs::File::open(file).ok()?;
+        let len = f.metadata().ok()?.len();
+        f.seek(std::io::SeekFrom::Start(len.saturating_sub(2 << 20)))
+            .ok()?;
+        let mut buf = vec![];
+        f.read_to_end(&mut buf).ok()?;
+        neil_orchestrator::handoff::last_prompt(&buf[..])
+    }
+}
+
 impl Store for DesktopStore {
+    fn handoff_links(&self) -> Result<Vec<neil_orchestrator::handoff::Link>, String> {
+        Ok(self.w.orchestrator.handoff_links())
+    }
+    fn handoff_checks(
+        &self,
+        s: &neil_core::SessionId,
+    ) -> Result<(Vec<neil_orchestrator::handoff::Check>, String), String> {
+        use neil_orchestrator::handoff as h;
+        let row = self.w.db.get_session(s).map_err(|e| e.to_string())?;
+        if row.location != "local" {
+            return Err("only a local session continues in the cloud".into());
+        }
+        let dir = row.work_dir.clone().ok_or("the session has no folder")?;
+        let facts = h::read_facts(std::path::Path::new(&dir));
+        let checks = h::checks_of(&facts, &self.cloud_allowed(&row.profile));
+        let brief = h::brief(&h::BriefInput {
+            title: row.title.clone(),
+            repo: facts.repo.clone(),
+            branch: facts.branch.clone(),
+            last_prompt: self.last_prompt(&row),
+            status: checks
+                .iter()
+                .map(|c| format!("{} {}", c.glyph(), c.line))
+                .collect(),
+        });
+        Ok((checks, brief))
+    }
+    fn handoff_ask_push(&self, s: &neil_core::SessionId) -> Result<String, String> {
+        let o = self.w.orchestrator.clone();
+        let id = s.clone();
+        runtime(self.rt.as_ref())?
+            .block_on(async move { o.handoff_ask_push(&id).await })
+            .map(|()| "Asked the session to commit and push; r checks again".into())
+            .map_err(|e| e.to_string())
+    }
+    fn handoff_cloud(&self, s: &neil_core::SessionId, brief: &str) -> Result<String, String> {
+        let row = self.w.db.get_session(s).map_err(|e| e.to_string())?;
+        let allowed = Box::new(self.cloud_allowed(&row.profile));
+        let (o, id, brief) = (self.w.orchestrator.clone(), s.clone(), brief.to_string());
+        let new = runtime(self.rt.as_ref())?
+            .block_on(async move { o.handoff_to_cloud(&id, &brief, allowed).await })
+            .map_err(|e| e.to_string())?;
+        file_next_to(&self.w.db, &new, s);
+        Ok("Started in the cloud: the rows are linked (→ / ←)".into())
+    }
+    fn handoff_route(
+        &self,
+        s: &neil_core::SessionId,
+    ) -> Result<neil_orchestrator::branch_here::LocalRoute, String> {
+        self.w.orchestrator.handoff_local_route(s)
+    }
+    fn handoff_local(&self, s: &neil_core::SessionId, teleport: bool) -> Result<String, String> {
+        let (o, id) = (self.w.orchestrator.clone(), s.clone());
+        let new = runtime(self.rt.as_ref())?
+            .block_on(async move { o.handoff_to_local(&id, teleport).await })
+            .map_err(|e| e.to_string())?;
+        file_next_to(&self.w.db, &new, s);
+        Ok(if teleport {
+            "Teleported: the session continues here".into()
+        } else {
+            "Started alongside: a local session on its own branch".into()
+        })
+    }
     fn grants(&self) -> Result<Vec<neil_orchestrator::grants::Grant>, String> {
         Ok(self.w.orchestrator.live_grants())
     }

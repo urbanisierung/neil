@@ -1196,7 +1196,31 @@ fn rows() -> Vec<Row> {
         row("pane reply (i)", || pane_reply("i")),
         row("lanes find (/)", lane_find),
         row("review note (R, c)", review_note),
+        row("lanes handoff brief (H)", lane_handoff_brief),
     ]
+}
+
+fn lane_handoff_brief() -> Box<dyn Rig> {
+    use neil_tui::views::lanes::handoff::{Card, Side};
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    // The card as it stands once every check passed: the brief field has the keys.
+    t.core.app.0.lanes.handoff.card = Some(Card {
+        session: "l1".parse().unwrap(),
+        title: "Move invoices to the ledger".into(),
+        side: Side::ToCloud {
+            checks: Some(Ok((vec![], String::new()))),
+            brief: Some(Default::default()),
+        },
+        error: None,
+        busy: false,
+    });
+    rig(t, |t| {
+        Got::Exact(
+            (lanes_of(t).handoff.card.as_ref())
+                .and_then(|c| c.brief())
+                .unwrap_or_else(|| "<no card>".into()),
+        )
+    })
 }
 
 fn lane_find() -> Box<dyn Rig> {
