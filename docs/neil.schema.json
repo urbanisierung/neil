@@ -171,12 +171,16 @@
       "additionalProperties": false,
       "properties": {
         "slack": {
-          "description": "Removed: Slack now comes through Claude's own Slack connector. A leftover section\nis accepted and ignored so an older `neil.toml` still loads.",
-          "writeOnly": true
+          "description": "Removed: Slack comes through Claude's own connector; an old section is ignored.",
+          "writeOnly": true,
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
         },
         "slack_threads": {
-          "description": "Removed with Slack threads; accepted and ignored, like `slack`.",
-          "writeOnly": true
+          "description": "Removed with Slack threads; an old section is ignored.",
+          "writeOnly": true,
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
         }
       },
       "type": "object"
