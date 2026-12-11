@@ -269,8 +269,8 @@ pub(crate) fn launch_args(model: Option<&str>, allowed_tools: &[String]) -> Vec<
 pub type ProcProbe = dyn Fn(u32) -> Option<u64> + Send + Sync;
 
 pub(crate) struct Live {
-    agent: neil_core::Agent,
-    vt: Arc<Mutex<Box<dyn VtEngine>>>,
+    pub(crate) agent: neil_core::Agent,
+    pub(crate) vt: Arc<Mutex<Box<dyn VtEngine>>>,
     /// Shared with [`Pump`]: drained outside the global `live` lock.
     out: Arc<Mutex<Out>>,
     /// Shared with [`Pump`]: see [`Shown`].
@@ -748,6 +748,8 @@ pub struct Orchestrator {
     pub(crate) out_seen: Arc<tokio::sync::Notify>,
     /// Hook layer and its counters (`crate::hooks`).
     pub(crate) hooks: crate::hooks::HookState,
+    /// Session grants (`crate::grants`).
+    pub(crate) grants: crate::grants::GrantState,
     /// Where kept sessions' holders live ([`Orchestrator::enable_keep`]).
     keep: std::sync::OnceLock<keep::Cfg>,
     /// One probe pass at a time (the tick and the quiet-edge prober read and write the same
@@ -757,7 +759,7 @@ pub struct Orchestrator {
     epoch: Instant,
     /// `false` between [`Self::hold_spawns_until_recovered`] and the end of
     /// [`Self::recover`]: nothing is stored or queued meanwhile.
-    recovered: tokio::sync::watch::Sender<bool>,
+    pub(crate) recovered: tokio::sync::watch::Sender<bool>,
 }
 
 /// Facts folded from a session's event log, up to event id `after`.
@@ -947,6 +949,7 @@ impl Orchestrator {
             pump_thread: std::sync::OnceLock::new(),
             out_seen: Arc::default(),
             hooks: Default::default(),
+            grants: Default::default(),
             keep: Default::default(),
             probing: tokio::sync::Mutex::new(()),
             epoch: deps.clock.instant(),
@@ -1824,7 +1827,7 @@ impl Orchestrator {
         self.d.redactor.redact(&q)
     }
 
-    fn allow(&self, via: Surface, v: Verb) -> Result<(), OrchError> {
+    pub(crate) fn allow(&self, via: Surface, v: Verb) -> Result<(), OrchError> {
         if self.settings().gate.allow(via, v) {
             Ok(())
         } else {
@@ -2772,6 +2775,7 @@ impl Orchestrator {
         };
         lock(&self.live).remove(id);
         self.drop_hook_settings(id);
+        self.end_grants(id, "session ended").await;
         self.dbw(id, self.d.db.update_status(id, Running, st));
         self.dbw(id, self.d.db.set_pid(id, None));
         let mut data = json!({"code": code});
@@ -2905,7 +2909,12 @@ impl Orchestrator {
         };
         // Side by side, not in turn: a tick held up by a bridge that does not answer must
         // not keep another session's ask from being seen.
-        tokio::join!(ticks, self.quiet_loop(&shutdown), self.hook_loop(&shutdown));
+        tokio::join!(
+            ticks,
+            self.quiet_loop(&shutdown),
+            self.hook_loop(&shutdown),
+            self.grant_loop(&shutdown)
+        );
     }
 }
 

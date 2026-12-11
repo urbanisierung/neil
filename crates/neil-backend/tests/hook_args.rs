@@ -94,12 +94,31 @@ fn files(root: &Path) -> Vec<String> {
 }
 
 #[test]
-fn hooks_are_async_and_only_stop_notification_prompt() {
+fn wake_hooks_are_async_and_grant_hooks_mcp_only() {
     let v = hook_settings(Path::new("/opt/demo app/it's/neil"));
     let h = v["hooks"].as_object().unwrap();
     let mut names: Vec<_> = h.keys().map(String::as_str).collect();
     names.sort();
-    assert_eq!(names, ["Notification", "Stop", "UserPromptSubmit"]);
+    assert_eq!(
+        names,
+        [
+            "Notification",
+            "PermissionRequest",
+            "PreToolUse",
+            "Stop",
+            "UserPromptSubmit"
+        ]
+    );
+    // Session grants: synchronous, MCP tools only, one helper, never a broader matcher.
+    for name in ["PreToolUse", "PermissionRequest"] {
+        let e = &h[name];
+        assert_eq!(e.as_array().unwrap().len(), 1);
+        assert_eq!(e[0]["matcher"], "mcp__.*", "{name}: MCP tools only");
+        let hook = &e[0]["hooks"][0];
+        assert_eq!(hook["command"], "'/opt/demo app/it'\\''s/neil' hook-grant");
+        assert_eq!(hook["async"], serde_json::Value::Null);
+        assert_eq!(hook["timeout"], 2);
+    }
     for (name, ev) in [
         ("Stop", "stop"),
         ("Notification", "permission"),
@@ -139,7 +158,11 @@ fn user_hooks_are_kept() {
     assert_eq!(stop.len(), 2);
     assert_eq!(stop[0]["hooks"][0]["command"], "say done", "theirs first");
     assert_eq!(stop[1]["hooks"][0]["command"], "'/n' hook-event stop");
-    assert_eq!(v["hooks"]["PreToolUse"][0]["matcher"], "Bash");
+    assert_eq!(
+        v["hooks"]["PreToolUse"][0]["matcher"], "Bash",
+        "theirs first"
+    );
+    assert_eq!(v["hooks"]["PreToolUse"][1]["matcher"], "mcp__.*");
     assert!(v["hooks"]["Notification"].is_array());
     // No `--settings` of theirs: ours is added.
     let (out, v) = layered_settings(&["--verbose".to_string()], file, Path::new("/n")).unwrap();

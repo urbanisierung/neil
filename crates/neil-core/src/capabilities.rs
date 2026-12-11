@@ -457,6 +457,25 @@ pub static ALL: &[Capability] = &[
         },
     },
     Capability {
+        id: "sessions.grants",
+        title: "Session grants",
+        summary: "Let one MCP tool with pinned arguments run without a prompt, in one session, for a while.",
+        category: Category::Sessions,
+        sections: &["grants"],
+        files: &[ConfigFile::NeilToml],
+        commands: &[],
+        docs: "docs/GRANTS.md",
+        setup: None,
+        primary: Act::EditFile(ConfigFile::NeilToml),
+        check: |c| {
+            if c.cfg.grants.enabled {
+                (Status::Default, None)
+            } else {
+                (Status::Off, None)
+            }
+        },
+    },
+    Capability {
         id: "sessions.wizard",
         title: "New-session wizard",
         summary: "The questions Neil asks when you start a new session; add or reorder your own.",

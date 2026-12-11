@@ -2,8 +2,11 @@
 //! Neil's data dir whose hooks run `neil hook-event <event>`, a wake hint for the
 //! orchestrator. Nothing is written to `~/.claude` or the working directory.
 //!
-//! * The hooks are `"async": true`: claude never waits for them.
-//! * Stop, Notification (`permission_prompt` only) and UserPromptSubmit; no per-tool hook.
+//! * The wake hints are `"async": true`: claude never waits for them. Stop, Notification
+//!   (`permission_prompt` only) and UserPromptSubmit.
+//! * Session grants (`docs/GRANTS.md`): `PreToolUse` and `PermissionRequest` for MCP tools
+//!   only (`mcp__.*`), synchronous, running `neil hook-grant`; it prints nothing unless a live
+//!   grant matches, and then only a `PreToolUse` allow.
 //! * The user's own inline `--settings` JSON is merged in (their hooks first); when theirs
 //!   is a file, or anything that cannot be merged, the layer is skipped and the spawn is
 //!   what it would have been: never a second `--settings`, never a failed start.
@@ -26,11 +29,23 @@ pub struct HookLayer {
     pub nonce: zeroize::Zeroizing<String>,
 }
 
-/// (claude hook event, its matcher, the helper's event name).
-const HOOKS: [(&str, Option<&str>, &str); 3] = [
-    ("Stop", None, "stop"),
-    ("Notification", Some("permission_prompt"), "permission"),
-    ("UserPromptSubmit", None, "prompt"),
+/// (claude hook event, its matcher, the helper's arguments, runs async).
+///
+/// The two `hook-grant` entries are the session grants (`docs/GRANTS.md`): synchronous, MCP
+/// tools only. `PreToolUse` carries the allow (Claude Code still applies the user's `deny`
+/// and `ask` rules after it); `PermissionRequest` only reports the waiting call and never
+/// prints. The helper gives up silently after 300 ms; `timeout` is claude's own backstop.
+const HOOKS: [(&str, Option<&str>, &str, bool); 5] = [
+    ("Stop", None, "hook-event stop", true),
+    (
+        "Notification",
+        Some("permission_prompt"),
+        "hook-event permission",
+        true,
+    ),
+    ("UserPromptSubmit", None, "hook-event prompt", true),
+    ("PreToolUse", Some("mcp__.*"), "hook-grant", false),
+    ("PermissionRequest", Some("mcp__.*"), "hook-grant", false),
 ];
 
 /// `s` as one word of a POSIX shell command (claude runs hook commands through `sh`).
@@ -40,15 +55,20 @@ fn sh_quote(s: &str) -> String {
 
 fn entries(exe: &Path) -> impl Iterator<Item = (&'static str, Value)> {
     let exe = sh_quote(&exe.to_string_lossy());
-    HOOKS.into_iter().map(move |(name, matcher, ev)| {
-        let mut e = json!({"hooks": [
-            {"type": "command", "command": format!("{exe} hook-event {ev}"), "async": true}
-        ]});
-        if let Some(m) = matcher {
-            e["matcher"] = m.into();
-        }
-        (name, e)
-    })
+    HOOKS
+        .into_iter()
+        .map(move |(name, matcher, args, run_async)| {
+            let hook = if run_async {
+                json!({"type": "command", "command": format!("{exe} {args}"), "async": true})
+            } else {
+                json!({"type": "command", "command": format!("{exe} {args}"), "timeout": 2})
+            };
+            let mut e = json!({ "hooks": [hook] });
+            if let Some(m) = matcher {
+                e["matcher"] = m.into();
+            }
+            (name, e)
+        })
 }
 
 /// Pure. Neil's hooks alone, as a claude settings object.

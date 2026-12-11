@@ -824,6 +824,9 @@ pub fn hook_event() -> Option<std::process::ExitCode> {
         let code = neil_backend::holder::run_holder();
         return Some(std::process::ExitCode::from(code as u8));
     }
+    if first == "hook-grant" {
+        return Some(hook_grant(args.next().is_none()));
+    }
     if first != "hook-event" {
         return None;
     }
@@ -845,4 +848,40 @@ pub fn hook_event() -> Option<std::process::ExitCode> {
         }
     }
     Some(std::process::ExitCode::SUCCESS)
+}
+
+/// `neil hook-grant`: the session-grant hook of a session's `claude` (`docs/GRANTS.md`),
+/// for `PreToolUse` and `PermissionRequest` of MCP tools. Same rules as `hook-event`: nothing
+/// else of Neil runs in it. Reads the hook JSON on stdin and `NEIL_SESSION_ID`,
+/// `NEIL_HOOK_NONCE`, `NEIL_HOOK_SOCK` (the grant socket sits next to it), asks Neil once
+/// within 300 ms, and prints the `PreToolUse` allow only when Neil says a live grant
+/// matches. Neil down, no socket, a wrong nonce, a slow or odd reply, extra arguments: it
+/// prints nothing. It never prints a deny and never changes the tool input. Always exits 0.
+fn hook_grant(no_extra_args: bool) -> std::process::ExitCode {
+    #[cfg(unix)]
+    {
+        let var = |k: &str| std::env::var(k).ok();
+        if no_extra_args
+            && let (Some(id), Some(nonce), Some(sock)) = (
+                var("NEIL_SESSION_ID"),
+                var("NEIL_HOOK_NONCE"),
+                std::env::var_os("NEIL_HOOK_SOCK"),
+            )
+        {
+            let sock =
+                std::path::Path::new(&sock).with_file_name(neil_orchestrator::grants::SOCK_NAME);
+            let mut stdin = std::io::stdin().lock();
+            if let Some(out) =
+                neil_orchestrator::grants::hook_client(&id, &nonce, &sock, &mut stdin)
+            {
+                use std::io::Write;
+                let mut o = std::io::stdout().lock();
+                let _ = writeln!(o, "{out}");
+                let _ = o.flush();
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = no_extra_args;
+    std::process::ExitCode::SUCCESS
 }

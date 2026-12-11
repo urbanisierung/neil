@@ -283,6 +283,32 @@ fn d_learnings_max() -> u32 {
 fn d_summaries_max() -> u32 {
     DEFAULT_SUMMARIES_MAX
 }
+cfg!(
+    /// Session grants (`[grants]`, `docs/GRANTS.md`): a scoped, expiring auto-allow for one
+    /// MCP tool of one local claude session, made in the terminal UI only.
+    pub struct GrantsCfg {
+        /// Offer grants (`G`). Off: no new grant, and live ones stop matching.
+        #[serde(default = "d_true")]
+        pub enabled: bool,
+        /// Longest life of a grant, in minutes. Can only lower the built-in 8 h cap.
+        #[serde(default = "d_grant_minutes")]
+        pub max_minutes: u32,
+    }
+);
+/// `grants.max_minutes` unless set (the hard cap: config can only lower it).
+pub const GRANT_CAP_MINUTES: u32 = 480;
+fn d_grant_minutes() -> u32 {
+    GRANT_CAP_MINUTES
+}
+impl Default for GrantsCfg {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_minutes: GRANT_CAP_MINUTES,
+        }
+    }
+}
+
 impl Default for RetentionCfg {
     fn default() -> Self {
         Self {
@@ -998,6 +1024,8 @@ pub struct Config {
     pub ui: UiCfg,
     /// How much history is kept (`[retention]`).
     pub retention: RetentionCfg,
+    /// Session grants (`[grants]`).
+    pub grants: GrantsCfg,
     /// Personal marks on sessions (`[overlay]`).
     pub overlay: OverlayCfg,
     /// Instructions added to sessions (`[prompts]`).
