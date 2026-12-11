@@ -394,7 +394,7 @@ pub struct Strip {
 pub const STRIP_MIN_COLS: u16 = 60;
 
 fn strip_part(l: &LimitLine, offset: i32, wide: bool) -> String {
-    let p = l.pct.map_or(0.0, |p| p);
+    let p = l.pct.unwrap_or(0.0);
     let bang = if p >= HOT_PCT || l.level == Level::Hot {
         "!"
     } else {
