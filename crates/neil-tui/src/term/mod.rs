@@ -696,6 +696,10 @@ pub fn intercept(app: &App, ev: &KeyEvent) -> Option<RootMsg> {
 /// (`Mode::Terminal`, e.g. `Alt+T`).
 pub fn sync(app: &mut App, fx: &mut Fx) {
     use neil_ui::stage::ObjectRef;
+    let want = match &app.host.st.mode {
+        neil_ui::Mode::Terminal { id } => Some(id.clone()),
+        _ => None,
+    };
     let shown: Vec<SessionId> = app
         .host
         .st
@@ -707,6 +711,8 @@ pub fn sync(app: &mut App, fx: &mut Fx) {
             _ => None,
         })
         .chain(app.term.sessions.open.clone())
+        .chain(want.clone())
+        .chain(app.term.focus.as_ref().map(|k| k.session.clone()))
         .collect();
     let gone: Vec<TermKey> = app
         .term
@@ -732,10 +738,6 @@ pub fn sync(app: &mut App, fx: &mut Fx) {
         }
     }
     // The reducer's terminal focus, on a change only.
-    let want = match &app.host.st.mode {
-        neil_ui::Mode::Terminal { id } => Some(id.clone()),
-        _ => None,
-    };
     if want != app.term.reducer_focus {
         app.term.reducer_focus = want.clone();
         match want {
@@ -751,6 +753,40 @@ pub fn sync(app: &mut App, fx: &mut Fx) {
                 }
             }
         }
+    }
+}
+
+/// The reducer's local-shell commands (`ShellNew`, the hand-off, close). Capture and the
+/// history list wait for the hub's history hook (4.4).
+pub fn local(app: &mut App, c: neil_ui::view::LocalCmd, fx: &mut Fx) {
+    use crate::views::stage::session::{self as s, SMsg};
+    use neil_ui::view::LocalCmd as L;
+    match c {
+        L::Open {
+            for_id,
+            n,
+            work_dir,
+            command,
+            ..
+        } => s::start_shell(app, for_id, n, work_dir, &command, fx),
+        L::Close { for_id, n } => {
+            let k = TermKey {
+                session: for_id,
+                tab: Tab::Shell(n),
+            };
+            update(app, Msg::Session(SMsg::CloseShell(k)), fx);
+        }
+        L::CloseAll(id) => {
+            let ns = app.term.sessions.tabs.get(&id).map(|t| t.shells.clone());
+            for n in ns.unwrap_or_default() {
+                let k = TermKey {
+                    session: id.clone(),
+                    tab: Tab::Shell(n),
+                };
+                update(app, Msg::Session(SMsg::CloseShell(k)), fx);
+            }
+        }
+        _ => app.term.note = Some("The shell history arrives with the hub (4.4)".into()),
     }
 }
 

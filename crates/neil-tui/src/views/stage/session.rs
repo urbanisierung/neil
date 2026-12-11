@@ -38,6 +38,12 @@ pub struct Sessions {
     pub tabs: term::Map<SessionId, Tabs>,
 }
 
+/// The session tab acts are for: the one whose terminal has the keyboard, else the open
+/// one.
+fn current(app: &App) -> Option<SessionId> {
+    (app.term.focus.as_ref().map(|k| k.session.clone())).or_else(|| app.term.sessions.open.clone())
+}
+
 /// The terminal the open session's pane shows.
 pub fn shown(app: &App) -> Option<TermKey> {
     let s = app.term.sessions.open.as_ref()?;
@@ -46,7 +52,10 @@ pub fn shown(app: &App) -> Option<TermKey> {
 
 /// The terminal a pane of session `s` shows (its selected tab).
 pub fn shown_of(app: &App, s: &SessionId) -> TermKey {
-    let tab = app.term.sessions.tabs.get(s).map_or(Tab::Agent, |t| t.tab);
+    let tab = match app.host.st.shells.selected(s) {
+        neil_ui::shells::TermTab::Shell(n) => Tab::Shell(n),
+        _ => app.term.sessions.tabs.get(s).map_or(Tab::Agent, |t| t.tab),
+    };
     TermKey {
         session: s.clone(),
         tab,
@@ -108,7 +117,7 @@ pub fn update(app: &mut App, m: SMsg, fx: &mut crate::rt::Fx) {
             fx.focus = Some(super::ID.into());
         }
         SMsg::Tab(t) => {
-            let Some(s) = app.term.sessions.open.clone() else {
+            let Some(s) = current(app) else {
                 return;
             };
             let live = app.term.focus.is_some();
@@ -131,7 +140,7 @@ pub fn update(app: &mut App, m: SMsg, fx: &mut crate::rt::Fx) {
             }
         }
         SMsg::Cycle(d) => {
-            let Some(s) = app.term.sessions.open.clone() else {
+            let Some(s) = current(app) else {
                 return;
             };
             let Some(t) = app.term.sessions.tabs.get(&s) else {
@@ -144,47 +153,24 @@ pub fn update(app: &mut App, m: SMsg, fx: &mut crate::rt::Fx) {
             update(app, SMsg::Tab(next), fx);
         }
         SMsg::NewShell => {
-            let Some(s) = app.term.sessions.open.clone() else {
+            let Some(s) = current(app) else {
                 return;
             };
+            if let Some(v) = super::drive::view_of(app, &s).cloned() {
+                // A session the reducer knows: its shells model numbers the tab (and keeps
+                // its limits); `Cmd::Local` comes back to [`start_shell`].
+                let out = neil_ui::shells::open(&mut app.host.st, &v, String::new());
+                super::drive::run(app, out, fx);
+                return;
+            }
             let tabs = app.term.sessions.tabs.entry_or_default(s.clone());
             if tabs.shells.len() >= MAX_SHELLS {
                 app.term.note = Some(format!("{MAX_SHELLS} shells are open already"));
                 return;
             }
             tabs.next += 1;
-            let key = TermKey {
-                session: s.clone(),
-                tab: Tab::Shell(tabs.next),
-            };
-            let size = app
-                .term
-                .views
-                .values()
-                .map(|v| v.pane.area.get())
-                .find(|a| a.width > 0)
-                .map_or((24, 80), |a| (a.height, a.width));
-            match app.jobs.as_ref() {
-                Some(j) => {
-                    let (h, w) = (j.handle().clone(), j.wake().clone());
-                    let rt = h.rt.clone();
-                    h.rt.spawn_blocking(move || {
-                        let dir = std::env::var_os("HOME")
-                            .map(std::path::PathBuf::from)
-                            .filter(|d| d.is_dir())
-                            .unwrap_or_else(|| "/".into());
-                        let m = match term::host::Engine::shell(&rt, &s, &dir, size.0, size.1) {
-                            Ok(e) => SMsg::ShellUp(key, HostRef(e)),
-                            Err(e) => SMsg::ShellFailed(e),
-                        };
-                        w.send(RootMsg::Term(Msg::Session(m)));
-                    });
-                }
-                None => {
-                    let e = term::host::Engine::test(size.0, size.1);
-                    update(app, SMsg::ShellUp(key, HostRef(e)), fx);
-                }
-            }
+            let n = tabs.next;
+            start_shell(app, s, n, None, "", fx);
         }
         SMsg::ShellUp(k, h) => {
             let Tab::Shell(n) = k.tab else { return };
@@ -192,7 +178,9 @@ pub fn update(app: &mut App, m: SMsg, fx: &mut crate::rt::Fx) {
             tabs.shells.push(n);
             app.term.shells.push(h.clone());
             term::update(app, Msg::Watch(k.clone(), h), fx);
-            if app.term.sessions.open.as_ref() == Some(&k.session) {
+            let reducer = matches!(&app.host.st.mode,
+                neil_ui::Mode::Terminal { id } if *id == k.session);
+            if reducer || current(app).as_ref() == Some(&k.session) {
                 update(app, SMsg::Tab(k.tab), fx);
                 term::update(app, Msg::Enter(k), fx);
             }
@@ -210,6 +198,71 @@ pub fn update(app: &mut App, m: SMsg, fx: &mut crate::rt::Fx) {
             term::update(app, Msg::Unwatch(k), fx);
         }
     }
+}
+
+/// Starts local shell `n` of session `s` off the loop (in `work_dir` when it is a folder,
+/// else home), with `command` pre-filled on its prompt line (bracketed: never run).
+pub fn start_shell(
+    app: &mut App,
+    s: SessionId,
+    n: u8,
+    work_dir: Option<String>,
+    command: &str,
+    fx: &mut crate::rt::Fx,
+) {
+    let key = TermKey {
+        session: s.clone(),
+        tab: Tab::Shell(n),
+    };
+    let size = app
+        .term
+        .views
+        .values()
+        .map(|v| v.pane.area.get())
+        .find(|a| a.width > 0)
+        .map_or((24, 80), |a| (a.height, a.width));
+    let paste = prefill(command);
+    match app.jobs.as_ref() {
+        Some(j) => {
+            let (h, w) = (j.handle().clone(), j.wake().clone());
+            let rt = h.rt.clone();
+            h.rt.spawn_blocking(move || {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                let dir = work_dir
+                    .map(std::path::PathBuf::from)
+                    .filter(|d| d.is_dir())
+                    .or(home)
+                    .filter(|d| d.is_dir())
+                    .unwrap_or_else(|| "/".into());
+                let m = match term::host::Engine::shell(&rt, &s, &dir, size.0, size.1, paste) {
+                    Ok(e) => SMsg::ShellUp(key, HostRef(e)),
+                    Err(e) => SMsg::ShellFailed(e),
+                };
+                w.send(RootMsg::Term(Msg::Session(m)));
+            });
+        }
+        None => {
+            let e = term::host::Engine::test(size.0, size.1);
+            update(app, SMsg::ShellUp(key, HostRef(e)), fx);
+        }
+    }
+}
+
+/// The bytes that put `command` on a prompt line without running it: a bracketed paste of
+/// its plain text (controls removed, so nothing ends the paste early), no newline.
+fn prefill(command: &str) -> Option<Vec<u8>> {
+    let c: String = command
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .collect();
+    let c = c.trim_end();
+    if c.is_empty() {
+        return None;
+    }
+    let mut v = b"\x1b[200~".to_vec();
+    v.extend(c.replace('\n', "\r").bytes());
+    v.extend_from_slice(b"\x1b[201~");
+    Some(v)
 }
 
 /// A Neil act from terminal focus that the session pane handles (tabs, shells).
@@ -377,7 +430,7 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<RootMsg> {
     if t.id != TABS || !matches!(ev.act, crate::rt::MouseAct::Click { .. }) {
         return None;
     }
-    let s = app.term.sessions.open.as_ref()?;
-    let tab = *app.term.sessions.tabs.get(s)?.all().get(t.item?)?;
+    let s = current(app)?;
+    let tab = *app.term.sessions.tabs.get(&s)?.all().get(t.item?)?;
     Some(RootMsg::Term(Msg::Session(SMsg::Tab(tab))))
 }

@@ -401,19 +401,22 @@ fn body(app: &App, i: usize) -> Node<RootMsg> {
     let Some(p) = vm.panes.get(i) else {
         return col("grow", []);
     };
+    // The session's terminal, shown (`t`) or with the keyboard: the terminal pane (2.5).
+    if let ObjectRef::Session(id) = &p.object {
+        let typing = matches!(&app.host.st.mode, neil_ui::Mode::Terminal { id: t } if t == id);
+        if (p.term || typing || vm.kind != StageKind::Triage)
+            && !(drive::view_of(app, id))
+                .is_some_and(|v| neil_ui::stage::reach::reach(v, false).watched())
+        {
+            return session::pane(app, id, false);
+        }
+    }
     if vm.kind == StageKind::Triage {
         return triage::view(app, i);
     }
     let what = match &p.object {
         // The watch pane: `watched::view(app, i)`.
-        ObjectRef::Session(id) => {
-            let watched = (drive::view_of(app, id))
-                .is_some_and(|v| neil_ui::stage::reach::reach(v, false).watched());
-            if !watched {
-                return session::pane(app, id, false);
-            }
-            "watched session"
-        }
+        ObjectRef::Session(_) => "watched session",
         // Lens lanes: `lens::view(app, i)`.
         ObjectRef::Lens(_) => "lens",
         // `pr::view(app, i)`.

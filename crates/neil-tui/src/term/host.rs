@@ -154,6 +154,7 @@ impl Engine {
         dir: &std::path::Path,
         rows: u16,
         cols: u16,
+        paste: Option<Vec<u8>>,
     ) -> Result<Arc<Self>, String> {
         let sh = std::env::var("SHELL").ok();
         let ms = neil_backend::manual_shell(
@@ -172,7 +173,7 @@ impl Engine {
                 &pty,
                 neil_backend::shell_builder(&ms.line, dir),
                 neil_backend::PtySize { rows, cols },
-                None,
+                paste,
             )
             .map_err(|e| format!("the shell did not start: {e}"))?;
         let me = Arc::new(Self {

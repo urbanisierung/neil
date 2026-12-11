@@ -211,6 +211,11 @@ pub fn run(app: &mut App, out: Vec<Cmd>, fx: &mut Fx) {
             crate::views::layers::run_action(app, a, fx);
             continue;
         }
+        // Local shells are the terminal pane's (phase 2).
+        if let Cmd::Local(l) = c {
+            crate::term::local(app, l, fx);
+            continue;
+        }
         if matches!(c, Cmd::Refresh | Cmd::ItemOverlay { .. }) {
             if let Some(j) = app.jobs.as_ref() {
                 j.read_board();

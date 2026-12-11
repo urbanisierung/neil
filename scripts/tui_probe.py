@@ -154,6 +154,29 @@ def run(args):
         res["first_frame_ms"] = first_ms
         p.drain(0.3, 5.0)                                   # settle
 
+        # terminal pane (plan 2.6), first (the key phase moves the stage's item): the session's
+        # terminal (Alt+Enter), a shell tab in it, then
+        # typing echo and an output flood. The binary records frame and output-to-frame times.
+        if args.flood_lines > 0:
+            p.send(b"\x1b\r"); p.drain(0.3, 3.0)            # Alt+Enter: the session's terminal
+            p.send(b"\x07s"); p.drain(0.8, 8.0)              # Ctrl+g s: a shell tab, typed into
+            echo = []
+            for i in range(args.echo_keys):
+                t0 = time.perf_counter()
+                p.send(b"a")
+                _, first = p.drain(0.03, 2.0)
+                if first is not None:
+                    echo.append((first - t0) * 1000)
+            p.send(b"\x15"); p.drain(0.1, 2.0)               # Ctrl+U: clear the line
+            if echo:
+                es = sorted(echo)
+                res.update(echo_p50_ms=pct(es, 50), echo_p99_ms=pct(es, 99))
+            else:
+                fails.append("echo: no output for keys typed into the shell tab")
+            p.send(f"seq 1 {args.flood_lines}\r".encode())
+            p.drain(1.0, 60.0)
+            p.send(b"\x07\x1b"); p.drain(0.5, 5.0)          # Ctrl+g Esc: leave the terminal
+
         # keys: alternate j/k, one at a time, wait for quiet
         for i in range(args.warmup):
             p.send(b"j" if i % 2 == 0 else b"k")
@@ -189,30 +212,6 @@ def run(args):
         hz = os.sysconf("SC_CLK_TCK")
         res.update(idle_cpu_pct=(c1 - c0) / hz / wall * 100, idle_ctx_per_s=(x1 - x0) / wall,
                    idle_bytes=idle_bytes, rss_mb=read_rss_kb(pid) / 1024.0)
-
-        # terminal pane (plan 2.6): open the selected session's pane, a shell tab in it, then
-        # typing echo and an output flood. The binary records frame and output-to-frame times.
-        if args.flood_lines > 0:
-            p.send(b"\r"); p.drain(0.2, 3.0)                 # open the pane
-            p.send(b"\r"); p.drain(0.1, 2.0)                 # terminal focus
-            p.send(b"\x07s"); p.drain(0.8, 8.0)              # Ctrl+g s: a shell tab
-            echo = []
-            for i in range(args.echo_keys):
-                t0 = time.perf_counter()
-                p.send(b"a")
-                _, first = p.drain(0.03, 2.0)
-                if first is not None:
-                    echo.append((first - t0) * 1000)
-            p.send(b"\x15"); p.drain(0.1, 2.0)               # Ctrl+U: clear the line
-            if echo:
-                es = sorted(echo)
-                res.update(echo_p50_ms=pct(es, 50), echo_p99_ms=pct(es, 99))
-            else:
-                fails.append("echo: no output for keys typed into the shell tab")
-            p.send(f"seq 1 {args.flood_lines}\r".encode())
-            p.drain(1.0, 60.0)
-            p.send(b"\x07\x1b"); p.drain(0.1, 2.0)          # Ctrl+g Esc: leave the terminal
-            p.send(b"\x1b"); p.drain(0.1, 2.0)               # Esc: close the pane
 
         # quit
         mark = len(p.log)

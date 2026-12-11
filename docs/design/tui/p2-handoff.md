@@ -8,9 +8,10 @@ Read [`p0-handoff.md`](p0-handoff.md) first.
 | Need | Use |
 |---|---|
 | Show a terminal | `term::view(app, &TermKey) -> Option<Node>`: a growing leaf. `TermKey { session, tab: Tab::Agent \| Tab::Shell(n) }` |
-| Show a session (tabs, strip, terminal) | `views::stage::session::view(app) -> Option<Node>` for the open session; `SMsg::Open(id)` / `SMsg::Close` (inside `term::Msg::Session`) |
+| Show a session (tabs, strip, terminal) | `views::stage::session::pane(app, &id, border)`; the Stage's session panes use it (Focus always; Triage when `t` shows the terminal or it has the keyboard). `SMsg::Open(id)` shows a session as a pane of its own (tests, bench) |
 | Start reading a terminal | `term::Msg::Watch(key, HostRef)`; hosts: `term::host::Session` (orchestrator PTY), `term::host::Engine::shell` (local `$SHELL`), `Engine::test` (tests) |
-| Terminal focus | `term::Msg::Enter(key)` / `Leave`; `app.term.live(&key)`. In focus every key goes to the PTY except `Ctrl+q` and the `Ctrl+g` prefix |
+| Terminal focus | follows the reducer's `Mode::Terminal` (`Alt+Enter`, `Alt+T` = new shell), or a click; `term::Msg::Enter(key)` / `Leave` (which also leaves the reducer's mode). In focus `term::intercept` takes every key before the reducer except `Ctrl+q` |
+| Shells | the reducer's `Cmd::Local` (`shells::open`, close, close all) reach `term::local` from `drive::run`; the pane shows the reducer's selected tab |
 | Acts the Stage owns | `Ctrl+g l` (look), `Ctrl+g n` (not now) and the kitty `Ctrl+Shift+L/N` land in `app.term.act` as `(TermKey, input::Act)`; 1.2/1.4 read and clear it |
 | Full screen | `term::Msg::Full(Some(key))` (`Ctrl+g z`); `views::view` then shows only the terminal |
 | Copy | `Fx::emit` carries OSC 52 bytes; the loop writes them before the next frame (`Core::emitted` in tests) |
@@ -35,12 +36,14 @@ scrolls history.
 
 ## Shared files touched
 
-- `app.rs`: `App.term`, `FleetRow.id`, `Jobs::{handle, wake}`, the feed start in `App::live`,
-  `Enter`/`Esc` on the Stage open/close the session pane (1.4 replaces), `raw_mouse`, `paste`,
-  tab clicks in `mouse`, shells stopped after the loop, probe stats.
+- `app.rs`: `App.term`, `Jobs::wake`, the feed start in `App::live`, `term::sync` after each
+  update, `term::intercept` in `intercept`, `raw_mouse`, `paste`, `key_latency`, shells
+  stopped after the loop, `Deferred` writer and probe stats.
 - `rt/loop_.rs`: `Fx::emit`, `Core::emitted`, `Program::raw_mouse`, `Core::term_frames` (probe).
-- `views/mod.rs`: one line (full screen); `views/stage/mod.rs`: one line (session pane while
-  open; 1.4 embeds `session::view` in its panes instead).
+- `views/mod.rs`: one line (full screen); `views/stage/mod.rs`: the 2.5 slot in `body` and one
+  line in `view` (`SMsg::Open`); `views/stage/drive.rs`: `Cmd::Local` to `term::local`.
+- `apps/neil-desktop/src/hub/shell_history.rs`: a test asserted the wrong row count (it ran
+  once p4b built `hub/` without `gui`).
 - `Cargo.toml` of `neil-tui`: workspace crates `neil-vt`, `neil-backend`, `neil-orchestrator`;
   tokio `macros`; dev: proptest, tokio `rt-multi-thread`. No new third-party crate.
 - `scripts/tui_probe.py`: terminal phase (shell tab, typing echo, `seq` flood).
@@ -56,8 +59,18 @@ scrolls history.
 
 ## G2 manual checklist (Linux and macOS, demo repo)
 
-For each of `claude`, `opencode`, `vim`, `htop`, `less` in a shell tab (`Enter`, `Enter`,
-`Ctrl+g s`, run it): screen correct; arrows, `Esc`, `Ctrl+C`, `Tab` reach it; resize the host
+For each of `claude`, `opencode`, `vim`, `htop`, `less` in a shell tab (`Alt+Enter` on a
+session, `Ctrl+g s`, run it): screen correct; arrows, `Esc`, `Ctrl+C`, `Tab` reach it; resize the host
 terminal and it redraws; wheel scrolls it when it uses the mouse (`htop`, `vim` with
 `mouse=a`) and Neil's history otherwise; `Shift`+drag selects, `Ctrl+g c` copies; `Ctrl+g z`
 full screen and back; `Ctrl+g Esc` leaves; `Ctrl+Q` quits and the shell ends.
+
+Done here (Linux, PTY script): `vim`, `less`, `top`, `claude --version` open, take keys and
+quit; the shell works after them; `Ctrl+Q` exits with the shell ended. `htop` and `opencode`
+are not installed in this container; interactive `claude` needs a login. macOS: not run.
+
+## Numbers (200x60, PTY probe, this container)
+
+flood frame p99 1.2-1.5 ms (budget 2), output-to-frame p50 9.6 ms (10; it is the loop's 8 ms
+draw pacing), echo p50 1.2 ms vs the PTY's 1.7 ms (budget: +8 ms), bench `term_flood_frame`
+0.36 ms. Size: the lane adds ~170 KB (20,917,640 B before the stage/tui merge).

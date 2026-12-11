@@ -19,6 +19,7 @@ use tokio::sync::{Notify, mpsc};
 
 /// The shortest time between two reads of one terminal: half the loop's frame budget, so
 /// a read is ready when the loop may draw again (the ack already bounds it to one in flight).
+/// Shorter buys nothing: under a flood the loop's own 8 ms draw pacing sets the latency.
 pub const FRAME_MIN: Duration = Duration::from_millis(4);
 /// How long a pane's size must stay put before the PTY follows.
 pub const RESIZE_DEBOUNCE: Duration = Duration::from_millis(50);
