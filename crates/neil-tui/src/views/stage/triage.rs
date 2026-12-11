@@ -54,6 +54,13 @@ pub const KEY: &str = "pane.triage.key:";
 /// reducer's reads are in-memory (`drive::Src`), no I/O (H3).
 pub fn pane_vm(app: &App, pane: usize) -> Option<PaneVm> {
     let p = app.host.st.stage_vm.panes.get(pane)?;
+    // One pane: the stage screen of the view build (shared with the action row and facts).
+    if app.host.st.stage_vm.panes.len() < 2 {
+        return match &*drive::screen_at(app, app.host.st.win_w) {
+            Some(StageScreen::Pane(v)) if v.object == p.object => Some((**v).clone()),
+            _ => None,
+        };
+    }
     drive::with_ctx(&drive::src_of(app), app.now_ms(), |ctx| {
         let src = PaneSrc::default();
         let screens = stage::pane::screens_with(
