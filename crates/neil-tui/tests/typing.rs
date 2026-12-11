@@ -967,9 +967,23 @@ fn lane_local_prompt() -> Box<dyn Rig> {
     let mut t = lane_at(true, WIDE.0, WIDE.1);
     t.press("shift+l");
     t.type_text("acme/widgets").press("space").press("enter");
+    t.press("enter"); // model step: keep the first row
     rig(t, |t| {
         Got::Exact(match local_state(t) {
             Some(l) if format!("{:?}", l.step) == "Prompt" => l.prompt.clone(),
+            Some(l) => format!("<step {:?}>", l.step),
+            None => "<no flow>".into(),
+        })
+    })
+}
+
+fn lane_local_model() -> Box<dyn Rig> {
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    t.press("shift+l");
+    t.type_text("acme/widgets").press("space").press("enter");
+    rig(t, |t| {
+        Got::Exact(match local_state(t) {
+            Some(l) if format!("{:?}", l.step) == "Model" => l.model_filter.clone(),
             Some(l) => format!("<step {:?}>", l.step),
             None => "<no flow>".into(),
         })
@@ -1119,6 +1133,7 @@ fn rows() -> Vec<Row> {
         row("lanes picker filter", lane_picker_filter).lead_marks(),
         row("lanes picker: watch a command", lane_picker_command),
         row("lanes local flow: repos filter", lane_local_repos).drop(" "),
+        row("lanes local flow: model filter", lane_local_model),
         row("lanes local flow: prompt", lane_local_prompt),
         row("lanes watch a PR: repository", lane_watch_repo).drop(" "),
         row("home plan prompt", home_plan),

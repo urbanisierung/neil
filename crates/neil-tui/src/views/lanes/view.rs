@@ -27,6 +27,27 @@ fn fact(label: &str, value: impl AsRef<str>) -> Node<Root> {
     line(format!("{label:<11}{}", value.as_ref()))
 }
 
+/// The status facts of `x` (state, CI, review, … or the command's last run), then a gap;
+/// empty for a kind with no status.
+fn status_facts(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
+    let b = super::status::badge(app, x);
+    if b.facts.is_empty() {
+        return vec![];
+    }
+    let mut v: Vec<Node<Root>> = vec![
+        text(b.glyphs())
+            .class(if b.needs {
+                "text-warning truncate shrink-0"
+            } else {
+                "text-muted truncate shrink-0"
+            })
+            .into(),
+    ];
+    v.extend(b.facts.iter().map(|(k, w)| fact(k, w)));
+    v.push(gap());
+    v
+}
+
 /// An empty state: what is (not) here, then what to press.
 fn empty(what: &str, keys: &[(&str, &str)]) -> Vec<Node<Root>> {
     let mut v = vec![muted(what)];
@@ -232,12 +253,13 @@ fn activities(app: &App) -> Vec<Node<Root>> {
             &[("a", "add activity"), ("L", "new local session")],
         );
     }
+    let (badges, groups) = super::status::for_rows(app, &r);
     vec![
         Node::leaf(
             "grow",
             Tree::new(
                 super::ID_A,
-                Rc::new(AData(r, app.home.snap.clone())),
+                Rc::new(AData(r, app.home.snap.clone(), badges, groups)),
                 i,
                 app.lanes.alist.clone(),
                 tree_act(Lane::Activities),
@@ -297,10 +319,13 @@ fn details(app: &App) -> Vec<Node<Root>> {
                     .into(),
                 muted(x.kind.label()),
                 gap(),
+            ];
+            v.extend(status_facts(app, x));
+            v.extend([
                 fact("Repository", x.repo.as_deref().unwrap_or("—")),
                 fact("Account", x.account.as_deref().unwrap_or("default")),
                 fact("Id", &x.key),
-            ];
+            ]);
             if matches!(
                 x.kind,
                 neil_core::project::ActivityKind::Local | neil_core::project::ActivityKind::Cloud
@@ -344,12 +369,14 @@ fn watch_pane(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
             },
         )
     };
-    vec![
-        line(format!("$ {}", x.title)),
+    let mut v = vec![line(format!("$ {}", x.title))];
+    v.extend(status_facts(app, x));
+    v.extend([
         muted(super::watchlog::status(rows, snap.now)),
         muted("j/k PgUp/PgDn scroll · End follows"),
         body,
-    ]
+    ]);
+    v
 }
 
 /// A terminal activity's shell: the strip, then the terminal (or why there is none yet).

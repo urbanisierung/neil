@@ -223,6 +223,25 @@ pub fn gh_labels(p: &dyn Probe, gh: &Path, repo: &RepoSlug) -> Vec<String> {
     v
 }
 
+/// The status of PR `number` of `repo` (`gh pr view`, read-only). `None`: gh failed or
+/// answered something else. One call, [`GH_TIMEOUT`] at most.
+pub fn gh_pr_status(
+    p: &dyn Probe,
+    gh: &Path,
+    repo: &RepoSlug,
+    number: u64,
+) -> Option<crate::pr_status::PrStatus> {
+    use crate::pr_status::{GH_FIELDS, GH_JQ, parse};
+    let (n, r) = (number.to_string(), repo.to_string());
+    let args = [
+        "pr", "view", &n, "--repo", &r, "--json", GH_FIELDS, "--jq", GH_JQ,
+    ];
+    match p.run(gh, &args, GH_TIMEOUT) {
+        Some((0, out)) => parse(&out),
+        _ => None,
+    }
+}
+
 fn pr_lines(out: &str) -> Vec<(u64, String)> {
     let cut = out.len() >= OUTPUT_CAP && !out.ends_with('\n');
     let mut lines: Vec<&str> = out.lines().collect();

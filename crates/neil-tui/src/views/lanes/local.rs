@@ -505,7 +505,7 @@ impl State {
                     Step::Prompt => &mut self.prompt,
                     _ => return,
                 };
-                let one_word = self.step != Step::Prompt;
+                let one_word = matches!(self.step, Step::Repos | Step::Pr);
                 t.extend(
                     (p.chars())
                         .filter(|c| !c.is_control() && !(one_word && c.is_whitespace()))
