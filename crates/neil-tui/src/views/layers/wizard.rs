@@ -61,16 +61,16 @@ impl Hooks {
     }
     fn after(&self, m: Msg) {
         let (w, d) = (self.wake.clone(), self.debounce);
-        self.rt.spawn(async move {
+        self.rt.spawn(neil_core::task::boxed(async move {
             tokio::time::sleep(d).await;
             w.send(wrap(m));
-        });
+        }));
     }
     fn blocking(&self, f: impl FnOnce() -> Msg + Send + 'static) {
         let w = self.wake.clone();
-        self.rt.spawn_blocking(move || {
+        self.rt.spawn_blocking(neil_core::task::blocking(move || {
             w.send(wrap(f()));
-        });
+        }));
     }
 }
 

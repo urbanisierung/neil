@@ -240,9 +240,10 @@ pub fn restrict_cwd(
     };
     let mut ignored = Vec::new();
     overlay_cwd(&mut out, t, "", &mut ignored);
-    let c = toml::Value::Table(out)
-        .try_into()
-        .map_err(|e: toml::de::Error| bad(e.message()))?;
+    // Through text, not `Value::try_into`: one deserializer of the whole `Config` tree in
+    // the binary (the one `load_str` uses) instead of two, -405 KB (docs/design/size-2026-12.md).
+    let text = toml::to_string(&out).map_err(|e| bad(&e.to_string()))?;
+    let c = toml::from_str(&text).map_err(|e: toml::de::Error| bad(e.message()))?;
     Ok((c, ignored))
 }
 

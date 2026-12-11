@@ -112,21 +112,21 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
     let Ok(rt) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    rt.spawn(async move {
+    rt.spawn(neil_core::task::boxed(async move {
         let mut bus = ctx.bus.subscribe();
         let mut nap = Box::pin(sleep(TICK));
         let mut next: Option<(Option<String>, bool)> = Some((None, true)); // (one session, cloud?)
         loop {
             if let Some((one, start)) = next.take() {
                 let c = ctx.clone();
-                let changed = tokio::task::spawn_blocking(move || {
+                let changed = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
                     let scope = match (&one, start) {
                         (Some(id), _) => Scope::One(id),
                         (None, true) => Scope::Start,
                         (None, false) => Scope::Running,
                     };
                     pass(&c, scope)
-                })
+                }))
                 .await
                 .unwrap_or(false);
                 if changed {
@@ -147,7 +147,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
                 }
             }
         }
-    });
+    }));
 }
 
 /// One pass. Returns whether rows changed. Blocking.
@@ -161,7 +161,7 @@ fn pass(ctx: &HubCtx, scope: Scope<'_>) -> bool {
     };
     let vis = (ctx.scope)();
     sessions.retain(|s| vis.visible_at(&s.profile, &s.location, s.repo.as_deref()));
-    sessions.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
+    neil_core::sort::by_key(&mut sessions, |s| std::cmp::Reverse(s.updated_at));
     let home = home();
     let mut changed = 0;
     let mut n = 0;

@@ -226,12 +226,12 @@ impl Engine {
         }
         let hb = self.history.clone().map(|h| {
             let (id, clock) = (run_id.clone(), self.clock.clone());
-            tokio::spawn(async move {
+            tokio::spawn(neil_core::task::boxed(async move {
                 loop {
                     tokio::time::sleep(Duration::from_secs(30)).await;
                     let _ = h.heartbeat(&id, clock());
                 }
-            })
+            }))
         });
         let log = Logger {
             run_id: run_id.clone(),

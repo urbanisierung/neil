@@ -2567,7 +2567,7 @@ pub async fn run() -> Result<ExitCode> {
     // `NEIL_DEMO_ALL_DOWN=1` (stage shot 310, §17 row 4): both sources fail with a reason; the
     // cloud's last good read is 6 minutes old and GitHub never answered.
     let all_down = std::env::var_os("NEIL_DEMO_ALL_DOWN").is_some();
-    tokio::spawn(async move {
+    tokio::spawn(neil_core::task::boxed(async move {
         let start = time::OffsetDateTime::now_utc().unix_timestamp();
         loop {
             let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -2586,7 +2586,7 @@ pub async fn run() -> Result<ExitCode> {
             }
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
         }
-    });
+    }));
     #[cfg(feature = "web")]
     if web_port.is_some() {
         tokio::spawn(crate::web::serve(w.clone(), stop.clone()));
@@ -2599,7 +2599,7 @@ pub async fn run() -> Result<ExitCode> {
             .map(|id| (id.clone(), fake.inputs(id).len()))
             .collect();
         let input = fake.input_notify();
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             // Woken by input, not polled (it slept 120 ms steps: ~8 idle wakeups/s).
             loop {
                 tokio::select! {
@@ -2619,7 +2619,7 @@ pub async fn run() -> Result<ExitCode> {
                     orch.tick().await;
                 }
             }
-        });
+        }));
     }
 
     // Probe switches (scripts/stage-probe.sh, PLAN 13.6), demo data only. `NEIL_DEMO_TICKER=1`:
@@ -2631,7 +2631,7 @@ pub async fn run() -> Result<ExitCode> {
     {
         let fake = fake.clone();
         let color = std::env::var("NEIL_DEMO_TICKER").as_deref() == Ok("color");
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             let mut n = 0u64;
             loop {
                 n += 1;
@@ -2647,7 +2647,7 @@ pub async fn run() -> Result<ExitCode> {
                 };
                 let _ = fake.push_output(&id, format!("{line}\r\n").as_bytes());
             }
-        });
+        }));
     }
     if let Some(secs) = std::env::var("NEIL_DEMO_ARRIVAL")
         .ok()
@@ -2655,11 +2655,11 @@ pub async fn run() -> Result<ExitCode> {
         && let Some(id) = ids.get("auth-tests").cloned()
     {
         let (fake, orch) = (fake.clone(), w.orchestrator.clone());
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
             let _ = fake.push_output(&id, PROMPT_ASK.as_bytes());
             orch.tick().await;
-        });
+        }));
     }
     // Stage shots 374-378 (demo data only). `NEIL_DEMO_TOLD=1`: 2 s after the start the bus
     // carries `storage.degraded` and `detect.untested_version` (two Neil items).
@@ -2668,7 +2668,7 @@ pub async fn run() -> Result<ExitCode> {
     // Allow rules lens has a suggestion.
     if std::env::var_os("NEIL_DEMO_TOLD").is_some() {
         let bus = w.bus.clone();
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             for (kind, data) in [
                 ("storage.degraded", json!({"reason": "full"})),
@@ -2684,7 +2684,7 @@ pub async fn run() -> Result<ExitCode> {
                 // The window loop takes one bus event per wake-up.
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
             }
-        });
+        }));
     }
     // The window cannot lose its focus under the screenshot display (no window manager), so the
     // demo reports the absence itself: away for 2 s, then back.
@@ -2692,7 +2692,7 @@ pub async fn run() -> Result<ExitCode> {
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
     {
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             let nap = |s| tokio::time::sleep(std::time::Duration::from_secs(s));
             nap(2).await;
             neil_core::notify_rt::set_focused(false);
@@ -2701,7 +2701,7 @@ pub async fn run() -> Result<ExitCode> {
             nap(2).await;
             neil_core::notify_rt::set_focused(true);
             neil_core::activity::data_changed();
-        });
+        }));
     }
     if std::env::var_os("NEIL_DEMO_ALLOW").is_some() {
         let ask = json!({"cwd": "/home/demo/acme-api", "command": "git status"});
@@ -2727,7 +2727,7 @@ pub async fn run() -> Result<ExitCode> {
         ids.get("dark").cloned(),
     ) {
         let (fake, orch) = (fake.clone(), w.orchestrator.clone());
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             while !file.exists() {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             }
@@ -2738,7 +2738,7 @@ pub async fn run() -> Result<ExitCode> {
             };
             let _ = fake.push_output(&id, screen.as_bytes());
             orch.tick().await;
-        });
+        }));
     }
     // `NEIL_DEMO_HANDOFFS=1` (stage shots of an opened item that came back, §7.4): the window's
     // first state has two hand-offs of the past: "Rotate auth tokens" was opened 10 min ago and
@@ -2951,10 +2951,10 @@ pub async fn run() -> Result<ExitCode> {
         crate::tui_launch::Ui::Tui => {
             let quit = CancellationToken::new();
             let q = quit.clone();
-            tokio::spawn(async move {
+            tokio::spawn(neil_core::task::boxed(async move {
                 let _ = tokio::signal::ctrl_c().await;
                 q.cancel();
-            });
+            }));
             let store: std::sync::Arc<dyn neil_tui::views::home::store::Store> =
                 std::sync::Arc::new(w.db.clone());
             if let Err(e) =

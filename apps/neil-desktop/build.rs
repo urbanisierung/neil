@@ -25,4 +25,15 @@ fn main() {
         })
         .unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=NEIL_BUILD_ID={id}");
+    // Identical code folding: -174 KB on the TUI binary (docs/design/size-2026-12.md, "TUI
+    // headroom"). Only where rustc links with its bundled lld by default (x86_64 Linux GNU);
+    // Rust makes no promise that two functions have distinct addresses. NEIL_NO_ICF=1 opts out
+    // (e.g. a packager who sets another linker that has no --icf).
+    println!("cargo:rerun-if-env-changed=NEIL_NO_ICF");
+    if std::env::var("TARGET").as_deref() == Ok("x86_64-unknown-linux-gnu")
+        && std::env::var_os("NEIL_NO_ICF").is_none()
+    {
+        println!("cargo:rustc-link-arg-bins=-Wl,--icf=all");
+        println!("cargo:rustc-link-arg-bins=-Wl,-z,pack-relative-relocs");
+    }
 }

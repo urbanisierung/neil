@@ -135,7 +135,9 @@ pub fn set_aside(st: &UiState) -> Vec<AsideRow> {
             said,
         })
         .collect();
-    rows.sort_by(|a, b| (a.opened_at, &a.id).cmp(&(b.opened_at, &b.id)));
+    neil_core::sort::by(&mut rows, |a, b| {
+        (a.opened_at, &a.id).cmp(&(b.opened_at, &b.id))
+    });
     rows
 }
 

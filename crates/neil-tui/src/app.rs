@@ -116,6 +116,10 @@ pub struct Jobs {
     notices: Arc<std::sync::Mutex<Vec<neil_ui::Notice>>>,
 }
 
+/// Boxed job closures: one task type per helper, not per call site (binary size).
+type RunFn = Box<dyn FnOnce(&dyn Fn(Msg)) + Send>;
+type BlockingFn = Box<dyn FnOnce(&AppHandle) -> Option<Msg> + Send>;
+
 impl Jobs {
     pub fn new(h: Arc<AppHandle>, wake: Waker<Msg>) -> Self {
         Self {
@@ -132,45 +136,48 @@ impl Jobs {
 
     /// Runs `f` on a blocking thread; it sends any number of messages to the loop.
     pub fn run(&self, f: impl FnOnce(&dyn Fn(Msg)) + Send + 'static) {
+        // Boxed: one tokio task per helper, not one per call site (binary size).
+        let f: RunFn = Box::new(f);
         let w = self.wake.clone();
-        self.h.rt.spawn_blocking(move || {
+        self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             f(&|m| {
                 w.send(m);
             })
-        });
+        }));
     }
 
     /// Sends `f()` to the loop after `d` (a timer; the loop itself never polls).
     pub fn after(&self, d: std::time::Duration, f: impl FnOnce() -> Msg + Send + 'static) {
+        let f: Box<dyn FnOnce() -> Msg + Send> = Box::new(f);
         let w = self.wake.clone();
-        self.h.rt.spawn(async move {
+        self.h.rt.spawn(neil_core::task::boxed(async move {
             tokio::time::sleep(d).await;
             w.send(f());
-        });
+        }));
     }
 
     /// Reads the notices off the loop; the loop hears of it only when they changed.
     pub fn read_notices(&self) {
         let (h, w, seen) = (self.h.clone(), self.wake.clone(), self.notices.clone());
-        self.h.rt.spawn_blocking(move || {
+        self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             let v = (h.notices)();
             let mut last = seen.lock().unwrap_or_else(|e| e.into_inner());
             if *last != v {
                 last.clone_from(&v);
                 w.send(Msg::Rt(RtMsg::Row(views::toasts::Msg::Notices(v))));
             }
-        });
+        }));
     }
 
     /// Notices once a second (and on every bus burst, see [`Jobs::watch`]).
     pub fn watch_notices(&self) {
         let j = self.clone();
-        self.h.rt.spawn(async move {
+        self.h.rt.spawn(neil_core::task::boxed(async move {
             loop {
                 j.read_notices();
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             }
-        });
+        }));
     }
 
     /// Takes the deep links `neil open` leaves in the data dir (`neil_core::deeplink`) once a
@@ -205,27 +212,31 @@ impl Jobs {
     /// Runs `f` on the app runtime's blocking pool (never on the loop thread) and sends the
     /// message it returns to the loop.
     pub fn spawn_blocking<F: FnOnce(&AppHandle) -> Msg + Send + 'static>(&self, f: F) {
+        let f: Box<dyn FnOnce(&AppHandle) -> Msg + Send> = Box::new(f);
         let (h, w) = (self.h.clone(), self.wake.clone());
-        self.h.rt.spawn_blocking(move || w.send(f(&h)));
+        self.h
+            .rt
+            .spawn_blocking(neil_core::task::blocking(move || w.send(f(&h))));
     }
 
     /// Reads the board on a blocking thread and sends it to the loop.
     pub fn read_board(&self) {
         let (h, w) = (self.h.clone(), self.wake.clone());
-        self.h.rt.spawn_blocking(move || {
+        self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             let r = views::stage::read::read(&h);
             w.send(Msg::Stage(views::stage::Msg::Read(Arc::new(r))));
-        });
+        }));
     }
 
     /// Runs `f` with the handle on a blocking thread; its message (if any) goes to the loop.
     pub fn blocking(&self, f: impl FnOnce(&AppHandle) -> Option<Msg> + Send + 'static) {
+        let f: BlockingFn = Box::new(f);
         let (h, w) = (self.h.clone(), self.wake.clone());
-        self.h.rt.spawn_blocking(move || {
+        self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             if let Some(m) = f(&h) {
                 w.send(m);
             }
-        });
+        }));
     }
 
     /// Runs one stage command on the orchestrator; the report comes back as a message.
@@ -241,7 +252,7 @@ impl Jobs {
             &c,
             neil_ui::Cmd::FollowCloud(_, neil_orchestrator::CloudFollow::Attach)
         );
-        self.h.rt.spawn(async move {
+        self.h.rt.spawn(neil_core::task::boxed(async move {
             let res = exec(h, c).await;
             let at = (views::stage::drive::wall())();
             let d = Done {
@@ -252,27 +263,27 @@ impl Jobs {
                 res,
             };
             w.send(Msg::Stage(views::stage::Msg::Done(d, at)));
-        });
+        }));
     }
 
     /// Sends one stage tick at `at_ms` (unix ms). A later tick replaces nothing: the loop
     /// drops a tick that is no longer armed.
     pub fn tick_at(&self, at_ms: i64) {
         let w = self.wake.clone();
-        self.h.rt.spawn(async move {
+        self.h.rt.spawn(neil_core::task::boxed(async move {
             let now = (views::stage::drive::wall())();
             let wait = u64::try_from(at_ms - now).unwrap_or(0);
             tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
             let at = (views::stage::drive::wall())().max(at_ms);
             w.send(Msg::Stage(views::stage::Msg::Tick(at)));
-        });
+        }));
     }
 
     /// Re-reads the board when the bus reports changes (debounced, so a burst is one read).
     pub fn watch(&self) {
         let j = self.clone();
         let mut rx = self.h.bus.subscribe();
-        self.h.rt.spawn(async move {
+        self.h.rt.spawn(neil_core::task::boxed(async move {
             loop {
                 // A fired command watch (`watch.fired` on the bus) is a toast line.
                 let mut fired: Vec<String> = vec![];
@@ -291,7 +302,7 @@ impl Jobs {
                 j.read_board();
                 j.read_notices();
             }
-        });
+        }));
     }
 }
 

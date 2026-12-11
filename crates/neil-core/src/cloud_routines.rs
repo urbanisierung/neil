@@ -133,7 +133,9 @@ pub struct Routine {
 pub fn group(runs: &[Run]) -> Vec<Routine> {
     let mut out: Vec<Routine> = vec![];
     let mut sorted: Vec<&Run> = runs.iter().collect();
-    sorted.sort_by(|a, b| b.at().cmp(&a.at()).then(b.session_id.cmp(&a.session_id)));
+    crate::sort::by(&mut sorted, |a, b| {
+        b.at().cmp(&a.at()).then(b.session_id.cmp(&a.session_id))
+    });
     for r in sorted {
         if let Some(g) = out.iter_mut().find(|g| g.trigger_id == r.trigger_id) {
             g.runs += 1;

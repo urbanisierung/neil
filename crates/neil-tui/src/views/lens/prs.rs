@@ -283,11 +283,11 @@ impl Jobs {
             return;
         };
         let w = self.wake.clone();
-        self.h.rt.spawn_blocking(move || {
+        self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             if let Some(ViewData::Prs(d)) = (hub.load)(ViewId::Prs) {
                 w.send(RootMsg::Lens(LensMsg::Prs(Msg::Loaded(Box::new(d)))));
             }
-        });
+        }));
     }
 
     fn read_pr(&self, id: String, poll: i64) {
@@ -297,7 +297,7 @@ impl Jobs {
         let Some((repo, n)) = pr_pane::split_id(&id).map(|(r, n)| (r.to_string(), n)) else {
             return;
         };
-        rt.spawn(async move {
+        rt.spawn(neil_core::task::boxed(async move {
             let read = match hook {
                 Some(f) => f(repo, n).await,
                 None => Err("no GitHub read here".into()),
@@ -307,7 +307,7 @@ impl Jobs {
                 read: Box::new(read),
                 poll,
             })));
-        });
+        }));
     }
 
     /// The Cmds of the PRs view: the confirmed write (`HubHooks::pr_write`, after the confirm
@@ -327,7 +327,7 @@ impl Jobs {
         };
         let (w, j) = (self.wake.clone(), self.clone());
         let task = self.h.rt.spawn((hub.pr_write)(write));
-        self.h.rt.spawn(async move {
+        self.h.rt.spawn(neil_core::task::boxed(async move {
             let t = match task.await {
                 Ok(Ok(m)) => Toast::ok(m),
                 Ok(Err(e)) => Toast::warn(e),
@@ -335,7 +335,7 @@ impl Jobs {
             };
             w.send(RootMsg::Lens(LensMsg::Done(Some(t))));
             j.load_prs();
-        });
+        }));
         None
     }
 }

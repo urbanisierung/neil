@@ -126,7 +126,7 @@ impl Scheduler {
 
     fn launch_with(&self, eng: Arc<Engine>, l: Loaded, o: RunOpts) {
         let sink = self.sink.clone();
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             let name = l.wf.name.clone();
             let r = eng
                 .run(
@@ -146,7 +146,7 @@ impl Scheduler {
                     ts: crate::engine::now_unix(),
                 });
             }
-        });
+        }));
     }
 
     fn launch(&self, l: Loaded, o: RunOpts) {

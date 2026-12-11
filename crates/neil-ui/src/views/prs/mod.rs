@@ -9,6 +9,7 @@ use crate::keymap::{Action, KeyChord, Keymap};
 use crate::model::{Confirm, ConfirmKind, Mode, PrLink, Toast, UiState, fmt_age};
 use crate::registry::{ActionSpec, Scope, ViewId};
 use crate::view::{EmptyState, Hint};
+use neil_core::sort::Gather;
 use neil_core::{Light, SessionId};
 use std::collections::BTreeSet;
 
@@ -421,7 +422,7 @@ fn items(d: &Data) -> Vec<Item> {
             watch: None,
         })
         .collect();
-    let neil: BTreeSet<(String, u64)> = d.neil.iter().map(|p| (p.repo.clone(), p.number)).collect();
+    let neil: BTreeSet<(String, u64)> = d.neil.iter().map(|p| (p.repo.clone(), p.number)).gather();
     let mut seen = BTreeSet::new();
     // Watched PRs next to Neil's: a PR of Neil's is listed once, under Neil. The filter
     // (`m`) applies to the watched rows only.
@@ -447,7 +448,7 @@ fn items(d: &Data) -> Vec<Item> {
         .watched
         .iter()
         .map(|w| (w.repo.clone(), w.number))
-        .collect();
+        .gather();
     for e in &d.ext {
         let id = (e.repo.clone(), e.number);
         if neil.contains(&id) || watched_ids.contains(&id) || !seen.insert(id) {
@@ -480,7 +481,7 @@ fn items(d: &Data) -> Vec<Item> {
 }
 
 fn newest_first(v: &mut [&Item]) {
-    v.sort_by(|a, b| {
+    neil_core::sort::by(&mut *v, |a, b| {
         b.updated
             .cmp(&a.updated)
             .then_with(|| a.repo.cmp(&b.repo))
@@ -495,7 +496,7 @@ fn watched_title(d: &Data) -> String {
         .iter()
         .map(|w| w.label.as_str())
         .filter(|l| !l.is_empty())
-        .collect();
+        .gather();
     if labels.is_empty() {
         "WATCHED".into()
     } else {
@@ -607,7 +608,7 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
             }
         }
         1 => {
-            let repos: BTreeSet<&str> = all.iter().map(|i| i.repo.as_str()).collect();
+            let repos: BTreeSet<&str> = all.iter().map(|i| i.repo.as_str()).gather();
             for r in repos {
                 let mut v: Vec<&Item> = all.iter().filter(|i| i.repo == r).collect();
                 newest_first(&mut v);
@@ -618,7 +619,7 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
         }
         2 => {
             const ORDER: [&str; 4] = ["draft", "open", "review", "approved"];
-            let stages: BTreeSet<&str> = all.iter().map(|i| i.stage.as_str()).collect();
+            let stages: BTreeSet<&str> = all.iter().map(|i| i.stage.as_str()).gather();
             let mut order: Vec<&str> = ORDER.into_iter().filter(|s| stages.contains(s)).collect();
             order.extend(stages.iter().filter(|s| !ORDER.contains(s)));
             for s in order {

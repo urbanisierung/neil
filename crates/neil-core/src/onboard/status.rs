@@ -331,7 +331,7 @@ pub fn evaluate(i: &Inputs) -> Checklist {
         Need::Feature(_) => 1,
         Need::Optional => 2,
     };
-    v.sort_by_key(|it| (it.page, rank(it.need)));
+    crate::sort::by_key(&mut v, |it| (it.page, rank(it.need)));
     Checklist { items: v }
 }
 

@@ -780,9 +780,10 @@ impl Source for CloudApiSource {
             return Ok(vec![]);
         }
         let (lister, age) = (self.lister.clone(), self.adopt_max_age_secs);
-        let listed = tokio::task::spawn_blocking(move || lister(now, age))
-            .await
-            .unwrap_or(Err(CloudHostError::NoAnswer));
+        let listed =
+            tokio::task::spawn_blocking(neil_core::task::blocking(move || lister(now, age)))
+                .await
+                .unwrap_or(Err(CloudHostError::NoAnswer));
         let list = match listed {
             Ok(l) => l,
             Err(e) => return self.failed(&e, now),

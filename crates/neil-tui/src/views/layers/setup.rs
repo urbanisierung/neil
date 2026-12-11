@@ -91,26 +91,26 @@ impl Env {
             let (rt, w) = (rt.clone(), wk.clone());
             move |job: Job| {
                 let w = w.clone();
-                rt.spawn_blocking(move || {
+                rt.spawn_blocking(neil_core::task::blocking(move || {
                     if let Some(m) = job() {
                         w.send(wrap(m));
                     }
-                });
+                }));
             }
         };
         let later = {
             let (rt, w) = (rt.clone(), wk.clone());
             move |ms: u64, m: Msg| {
                 let w = w.clone();
-                rt.spawn(async move {
+                rt.spawn(neil_core::task::boxed(async move {
                     tokio::time::sleep(Duration::from_millis(ms)).await;
                     w.send(wrap(m));
-                });
+                }));
             }
         };
         let watch = move |f: Arc<StatusFn>| {
             let w = wk.clone();
-            rt.spawn(async move {
+            rt.spawn(neil_core::task::boxed(async move {
                 let mut last: Option<ConfigStatus> = None;
                 loop {
                     let s = f();
@@ -122,7 +122,7 @@ impl Env {
                     }
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
-            });
+            }));
         };
         Some(Self::new(hooks, run, later, watch))
     }

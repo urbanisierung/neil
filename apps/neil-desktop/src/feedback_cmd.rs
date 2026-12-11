@@ -185,7 +185,7 @@ pub fn list_agent(db: &Db) -> Vec<AgentDraft> {
         .iter()
         .filter_map(|(_, s)| AgentDraft::from_json(s))
         .collect();
-    v.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+    neil_core::sort::by(&mut v, |a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
     v
 }
 

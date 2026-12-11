@@ -23,6 +23,7 @@ use crate::{
     keymap::{self, KeyChord},
     view::{Hint, Tone},
 };
+use neil_core::sort::Gather;
 use neil_core::{
     Agent, ConfigError, Located, Location,
     config::{Config, Profile, docs, valid_profile_name},
@@ -931,7 +932,7 @@ impl SetupUi {
                 .local_repos
                 .iter()
                 .map(|l| (l.slug.to_string(), tilde(&l.path, home)))
-                .collect();
+                .gather();
             let mut paths = found.clone();
             for (slug, p) in &cfg_repos {
                 match p {

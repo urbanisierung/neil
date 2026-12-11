@@ -39,7 +39,7 @@ impl Jobs {
                     h.rt.spawn((hub.pr_task)(kind, repo.clone(), number)),
                     self.wake.clone(),
                 );
-                h.rt.spawn(async move {
+                h.rt.spawn(neil_core::task::boxed(async move {
                     let m = match task.await {
                         Ok(Ok(text)) => LensMsg::PrTask { repo, text },
                         Ok(Err(e)) => LensMsg::Done(Some(Toast::warn(e))),
@@ -48,7 +48,7 @@ impl Jobs {
                         }
                     };
                     w.send(RootMsg::Lens(m));
-                });
+                }));
             }
             Cmd::CloudCheck => {
                 let Some(check) = h.hub.as_ref().and_then(|x| x.cloud_check.clone()) else {
@@ -57,10 +57,10 @@ impl Jobs {
                 };
                 let j = self.clone();
                 // The source's own task checks; the board read shows what it found.
-                h.rt.spawn_blocking(move || {
+                h.rt.spawn_blocking(neil_core::task::blocking(move || {
                     check();
                     j.read_board();
-                });
+                }));
             }
             Cmd::ReloadView(v) => self.load_view(v),
             Cmd::Spawn(r) => {
@@ -117,11 +117,11 @@ impl Jobs {
             Cmd::Group(e) => {
                 // A store write: a blocking thread, not the loop.
                 let (w, rt) = (self.wake.clone(), h.rt.clone());
-                rt.spawn_blocking(move || {
+                rt.spawn_blocking(neil_core::task::blocking(move || {
                     let r = h.orch.edit_group(e, Surface::Local).map(|_| ());
                     let r = r.map_err(|e| chain(&e));
                     w.send(RootMsg::Lens(LensMsg::Done(Some(one("Done", r)))));
-                });
+                }));
             }
             Cmd::Allow(a) => self.allow(a),
             other => return Some(other),
@@ -140,22 +140,22 @@ impl Jobs {
         f: impl Future<Output = Result<(), String>> + Send + 'static,
     ) {
         let (w, j) = (self.wake.clone(), self.clone());
-        self.h.rt.spawn(async move {
+        self.h.rt.spawn(neil_core::task::boxed(async move {
             let r = f.await;
             w.send(RootMsg::Lens(LensMsg::Done(Some(one(verb, r)))));
             j.read_board();
-        });
+        }));
     }
 
     /// Hands a link to the browser (a process spawn: blocking thread); only a failure is told.
     fn open(&self, link: BrowserLink, profile: Option<String>) {
         let (h, w) = (self.h.clone(), self.wake.clone());
-        self.h.rt.spawn_blocking(move || {
+        self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             let t = (h.open)(&link, profile.as_deref())
                 .err()
                 .map(|e| Toast::error(format!("Not opened: {e}")));
             w.send(RootMsg::Lens(LensMsg::Done(t)));
-        });
+        }));
     }
 
     /// One view's data off the loop (`hub.load`), answered as [`LensMsg::View`].
@@ -164,11 +164,11 @@ impl Jobs {
             return;
         };
         let w = self.wake.clone();
-        self.h.rt.spawn_blocking(move || {
+        self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             if let Some(d) = (hub.load)(v) {
                 w.send(RootMsg::Lens(LensMsg::View(Box::new(d))));
             }
-        });
+        }));
     }
 
     /// `Cmd::Allow`: the read of the suggestions or the write of a rule (the answer is
@@ -177,7 +177,7 @@ impl Jobs {
         let (h, w) = (self.h.clone(), self.wake.clone());
         let path = (h.setup.as_ref().and_then(|s| s.target.clone()))
             .or_else(|| neil_core::config::user_config_path(&|k| std::env::var_os(k)));
-        self.h.rt.spawn(async move {
+        self.h.rt.spawn(neil_core::task::boxed(async move {
             let i = match c {
                 AllowCmd::Fetch => AllowIn::Suggestions(h.orch.allow_suggestions().await),
                 AllowCmd::Set { rule, accept } => {
@@ -196,7 +196,7 @@ impl Jobs {
                 }
             };
             w.send(RootMsg::Lens(LensMsg::Allow(i)));
-        });
+        }));
     }
 }
 

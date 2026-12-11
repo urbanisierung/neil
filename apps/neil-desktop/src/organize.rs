@@ -403,7 +403,9 @@ pub struct ModelInput<'a> {
 
 pub fn model_input(snap: &Snap) -> ModelInput<'_> {
     let mut sessions = snap.ungrouped();
-    sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.id.cmp(&b.id)));
+    neil_core::sort::by(&mut sessions, |a, b| {
+        b.updated_at.cmp(&a.updated_at).then(a.id.cmp(&b.id))
+    });
     sessions.truncate(MAX_SESSIONS);
     // Two groups with one title cannot be named in an answer: leave both out.
     let groups: Vec<&GroupRow> = snap

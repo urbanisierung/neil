@@ -53,7 +53,7 @@ pub fn complete_dir(p: &dyn Probe, typed: &str, home: &Path, max: usize) -> Vec<
         .filter(|n| p.is_dir(&parent.join(n)))
         .collect();
     // Exact-case matches first, then alphabetical without case.
-    names.sort_by_key(|n| (!n.starts_with(prefix), n.to_lowercase()));
+    crate::sort::by_key(&mut names, |n| (!n.starts_with(prefix), n.to_lowercase()));
     names
         .into_iter()
         .take(max)
@@ -134,7 +134,7 @@ pub fn fuzzy_filter<S: AsRef<str>>(needle: &str, items: impl IntoIterator<Item =
         .enumerate()
         .filter_map(|(i, s)| fuzzy_score(needle, s.as_ref()).map(|sc| (sc, i, s)))
         .collect();
-    scored.sort_by_key(|(sc, i, _)| (std::cmp::Reverse(*sc), *i));
+    crate::sort::by_key(&mut scored, |(sc, i, _)| (std::cmp::Reverse(*sc), *i));
     scored.into_iter().map(|(_, _, s)| s).collect()
 }
 
@@ -454,7 +454,7 @@ pub fn find_checkout(
         }
     }
     // Likely matches first: the folder is named like the repository.
-    repos.sort_by_key(|r| {
+    crate::sort::by_key(&mut repos, |r| {
         !r.file_name()
             .is_some_and(|f| f.to_string_lossy().eq_ignore_ascii_case(name))
     });

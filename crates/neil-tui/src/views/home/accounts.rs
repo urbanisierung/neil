@@ -221,7 +221,7 @@ fn host(app: &mut App, login: Login, fx: &mut Fx) {
     };
     let (h, wk) = (j.handle().clone(), j.wake().clone());
     let rt = h.rt.clone();
-    h.rt.spawn_blocking(move || {
+    h.rt.spawn_blocking(neil_core::task::blocking(move || {
         let w2 = wk.clone();
         let end = Box::new(move || {
             w2.send(w(Msg::Ended));
@@ -231,7 +231,7 @@ fn host(app: &mut App, login: Login, fx: &mut Fx) {
             Err(e) => Msg::Failed(e),
         };
         wk.send(w(m));
-    });
+    }));
 }
 
 /// Ends the login program and drops its pane.

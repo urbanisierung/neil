@@ -384,7 +384,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) -> Queue {
     };
     let ctx = ctx.clone();
     let own = tx.clone();
-    rt.spawn(async move {
+    rt.spawn(neil_core::task::boxed(async move {
         let mut bus = ctx.bus.subscribe();
         loop {
             let id = tokio::select! {
@@ -421,7 +421,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) -> Queue {
                 Done::Failed(e) => tracing::warn!(error = %e, "session summary failed"),
             }
         }
-    });
+    }));
     tx
 }
 

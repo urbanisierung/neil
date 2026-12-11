@@ -574,7 +574,9 @@ mod runtime {
     async fn refresh_fleet(host: Arc<PluginHost>, w: Arc<Wire>, stop: CancellationToken) {
         loop {
             let w2 = w.clone();
-            if let Ok(views) = tokio::task::spawn_blocking(move || w2.views()).await {
+            if let Ok(views) =
+                tokio::task::spawn_blocking(neil_core::task::blocking(move || w2.views())).await
+            {
                 host.set_fleet(
                     views
                         .into_iter()

@@ -218,38 +218,38 @@ impl Jobs {
     /// Reads the detail of one session on a blocking thread ([`Msg::Detail`]).
     pub fn read_detail(&self, id: SessionId) {
         let (h, w) = (self.h.clone(), self.wake.clone());
-        self.h.rt.spawn_blocking(move || {
+        self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             let d = (h.detail)(&id);
             w.send(RootMsg::Stage(super::Msg::Watched(Msg::Detail(
                 id,
                 Arc::new(d),
             ))));
-        });
+        }));
     }
 
     /// One message to a cloud session (`claude -p … --cloud <id>`); the reply comes as
     /// [`Msg::Sent`].
     pub fn send_cloud(&self, id: SessionId, message: String) {
         let (h, w) = (self.h.clone(), self.wake.clone());
-        self.h.rt.spawn(async move {
+        self.h.rt.spawn(neil_core::task::boxed(async move {
             let r = h.orch.send_cloud(&id, &message).await;
             let r = r.map_err(|e| neil_orchestrator_chain(&e));
             w.send(RootMsg::Stage(super::Msg::Watched(Msg::Sent(id, r))));
-        });
+        }));
     }
 
     /// Opens a claude.ai page in the profile's browser (a process spawn: off the loop);
     /// only a page that did not open is told. A board read follows (the item is set aside).
     pub fn open_claude(&self, link: neil_ui::model::ClaudeLink, profile: String, by: String) {
         let (h, w, j) = (self.h.clone(), self.wake.clone(), self.clone());
-        self.h.rt.spawn_blocking(move || {
+        self.h.rt.spawn_blocking(neil_core::task::blocking(move || {
             let res = (h.open)(&neil_ui::BrowserLink::Claude(link.clone()), Some(&by));
             let toast = res
                 .is_err()
                 .then(|| neil_ui::profiles::opened(&link, &profile, res));
             w.send(RootMsg::Lens(crate::views::lens::Msg::Done(toast)));
             j.read_board();
-        });
+        }));
     }
 }
 

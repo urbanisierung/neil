@@ -334,7 +334,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) -> Queue {
         return tx;
     };
     let ctx = ctx.clone();
-    rt.spawn(async move {
+    rt.spawn(neil_core::task::boxed(async move {
         use tokio::time::Instant;
         let mut bus = ctx.bus.subscribe();
         let mut ready: HashMap<SessionId, Instant> = HashMap::new();
@@ -373,7 +373,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) -> Queue {
                 ready.entry(id).or_insert(at);
             }
         }
-    });
+    }));
     tx
 }
 

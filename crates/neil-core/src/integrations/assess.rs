@@ -80,7 +80,7 @@ pub fn assess_all(f: &Facts) -> Vec<Report> {
 /// Worst first (error, needs setup, connected, off, unavailable); display order within a
 /// status.
 pub fn sort_worst_first(v: &mut [Report]) {
-    v.sort_by_key(|r| {
+    crate::sort::by_key(&mut *v, |r| {
         (
             r.status.rank(),
             Id::ALL

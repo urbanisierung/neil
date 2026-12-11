@@ -47,16 +47,16 @@ fn spawn_limits(ctx: &Arc<HubCtx>) {
     let Ok(rt) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    rt.spawn(async move {
+    rt.spawn(neil_core::task::boxed(async move {
         let mut last = None;
         loop {
             let c = ctx.clone();
-            let v = tokio::task::spawn_blocking(move || {
+            let v = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
                 let (offset, now) = (local_offset(), now_unix());
                 let v = limits_cmd::view(&c.db, &c.cfg, now, offset);
                 limits_cmd::notify_pass(&c.db, &v, now, offset, &send_limit);
                 v
-            })
+            }))
             .await;
             if let Ok(v) = v {
                 // The countdown text changes every minute; only a changed line set redraws.
@@ -68,7 +68,7 @@ fn spawn_limits(ctx: &Arc<HubCtx>) {
             }
             neil_core::activity::sleep(LIMITS_TICK).await;
         }
-    });
+    }));
 }
 
 /// The view's background task: ingest at start, then on every tick and session end.
@@ -78,7 +78,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
     let Ok(rt) = tokio::runtime::Handle::try_current() else {
         return;
     };
-    rt.spawn(async move {
+    rt.spawn(neil_core::task::boxed(async move {
         let mut bus = ctx.bus.subscribe();
         // Backs off while the window is not in front; the timer survives bus events.
         let mut nap = Box::pin(neil_core::activity::sleep(TICK));
@@ -86,7 +86,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
         loop {
             if let Some(one) = scope.take() {
                 let c = ctx.clone();
-                let ok = tokio::task::spawn_blocking(move || {
+                let ok = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
                     let (offset, now) = (local_offset(), now_unix());
                     let home = home();
                     let sc = match &one {
@@ -96,7 +96,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
                     let changed = ingest_pass(&c.db, &c.cfg, sc, offset, now, home.as_deref());
                     budget_check(&c.db, &c.cfg, offset, now, &send_budget);
                     changed
-                })
+                }))
                 .await
                 .unwrap_or(false);
                 if ok {
@@ -107,13 +107,13 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
                 () = &mut nap => {
                     nap = Box::pin(neil_core::activity::sleep(TICK));
                     let c = ctx.clone();
-                    let changed = tokio::task::spawn_blocking(move || {
+                    let changed = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
                         let (offset, now) = (local_offset(), now_unix());
                         let home = home();
                         let ch = ingest_pass(&c.db, &c.cfg, Scope::Running, offset, now, home.as_deref());
                         budget_check(&c.db, &c.cfg, offset, now, &send_budget);
                         ch
-                    }).await.unwrap_or(false);
+                    })).await.unwrap_or(false);
                     if changed { let _ = ctx.changed.send(ViewId::Ledger); }
                 }
                 ev = bus.recv() => {
@@ -127,7 +127,7 @@ pub fn spawn(ctx: &Arc<HubCtx>) {
                 }
             }
         }
-    });
+    }));
 }
 
 /// The view's data now. Called on a blocking thread.

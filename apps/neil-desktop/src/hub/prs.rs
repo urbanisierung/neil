@@ -5,6 +5,7 @@
 //! the stored external rows, the config's repositories and the state of the reads.
 use super::HubCtx;
 use neil_core::Light;
+use neil_core::sort::Gather;
 use neil_github::ext_prs::{self, KV_SIGNED_OUT};
 use neil_github::{GhAction, permits_repo, pr_watch};
 use neil_storage::SessionFilter;
@@ -186,7 +187,7 @@ pub fn load(ctx: &HubCtx) -> Data {
     let labels: BTreeMap<String, String> = pr_watch::watches(&ctx.cfg)
         .into_iter()
         .map(|w| (w.id, w.label.as_str().to_string()))
-        .collect();
+        .gather();
     let watched: Vec<Watched> = ctx
         .db
         .list_watch_prs()

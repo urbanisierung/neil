@@ -13,16 +13,15 @@ license = "MIT OR Apache-2.0"
 # `catch_unwind` (user rules must not take the app down) and `Drop` impls kill helper
 # processes and join plugin threads. See docs/BENCHMARKS.md.
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
 debug = 0
 
-# Cold code at opt-level "z" (also: cel-parser/antlr; hot-path crates left at default, budgets hold): the CLI, the plugin runtime (wasmtime), D-Bus (portal,
-# keychain), the HTTP server and clients, TLS, the updater. Start-up, I/O or once-per-command
-# paths only; everything else (tokio, serde, the session pump) stays at "s".
-# Saving and benches: docs/design/size-2026-12.md.
+# Base opt-level "z" (2026-12-11, TUI size gate): code is cold unless listed. Kept at "s": crossterm and the session pump (per event); at 3: the hot crates further down. The explicit "z" list below predates the
+# base change and stays as the record of what was measured cold first.
+# Savings and benches: docs/design/size-2026-12.md ("TUI headroom").
 [profile.release.package.neil-desktop]
 opt-level = "z"
 # A package override of the bin crate drops the inherited `strip`; restate it.
@@ -127,15 +126,19 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.antlr4rust]
 opt-level = "z"
+[profile.release.package.crossterm]
+opt-level = "s"
+[profile.release.package.neil-orchestrator]
+opt-level = "s"
 
-# Hot paths stay at opt-level 3 (frame view-model, terminal feed/probe, rules, SQLite engine).
+# Hot paths stay at opt-level 3 (terminal feed/probe, rules, board).
 [profile.release.package.neil-vt]
 opt-level = 3
 [profile.release.package.neil-rules]
 opt-level = 3
 [profile.release.package.neil-board]
 opt-level = 3
-# neil-storage at "s": SQLite itself (libsqlite3-sys) stays at 3; the wrapper is not the hot part. -128 KB, budgets hold.
+# neil-storage at "s": the wrapper is not the hot part. -128 KB, budgets hold.
 [profile.release.package.neil-storage]
 opt-level = "s"
 # neil-ui at "z": the stage reducer and its view-models run once per event or board read,
@@ -145,8 +148,9 @@ opt-level = "s"
 opt-level = "z"
 [profile.release.package.cel-interpreter]
 opt-level = 3
+# SQLite at -Os, not -O3: -906 KB; storage budgets hold (docs/design/size-2026-12.md).
 [profile.release.package.libsqlite3-sys]
-opt-level = 3
+opt-level = "s"
 [profile.release.package.vt100]
 opt-level = 3
 [profile.release.package.vte]
@@ -157,18 +161,21 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.regex-automata]
 opt-level = 3
+# regex-syntax at "z": pattern parsing, once per config load (rules compile +4%); matching
+# (regex-automata) stays at 3. -59 KB.
 [profile.release.package.regex-syntax]
-opt-level = 3
+opt-level = "z"
 [profile.release.package.memchr]
 opt-level = 3
 [profile.release.package.aho-corasick]
 opt-level = 3
+# neil-core at "z": mostly the config tree's serde code (cold); -828 KB against 3.
 [profile.release.package.neil-core]
-opt-level = 3
+opt-level = "z"
 # The TUI frame path (key -> view -> layout -> buffer diff -> bytes): plan E7 budgets.
-# neil-tui at "s" (S4a: the layers are cold code; the size gate); cascivo/ratatui stay at 3.
+# neil-tui at "z" (S4a: the layers are cold code; the size gate); cascivo/ratatui stay at 3.
 [profile.release.package.neil-tui]
-opt-level = "s"
+opt-level = "z"
 [profile.release.package.cascivo-tui]
 opt-level = 3
 [profile.release.package.ratatui-core]

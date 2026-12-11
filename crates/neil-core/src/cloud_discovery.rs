@@ -275,7 +275,7 @@ pub fn parse_owner_repos(json: &str, since: i64) -> Vec<String> {
             (at >= since).then(|| (at, name.to_string()))
         })
         .collect();
-    v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    crate::sort::by(&mut v, |a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     v.into_iter().map(|(_, n)| n).collect()
 }
 
@@ -511,7 +511,9 @@ fn summarize(commits: &[Value], repo: &str, branch: &str) -> Vec<SessionSummary>
         }
     }
     let mut v: Vec<_> = by.into_values().collect();
-    v.sort_by(|a, b| (a.first_commit_at, &a.key).cmp(&(b.first_commit_at, &b.key)));
+    crate::sort::by(&mut v, |a, b| {
+        (a.first_commit_at, &a.key).cmp(&(b.first_commit_at, &b.key))
+    });
     v
 }
 

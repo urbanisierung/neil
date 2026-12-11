@@ -331,11 +331,11 @@ pub fn sorted(items: &[QueueItem], by: QueueSort) -> Vec<usize> {
     match by {
         QueueSort::Rank => {}
         // An unknown start (`since <= 0`) is last.
-        QueueSort::Age => at.sort_by_key(|i| {
+        QueueSort::Age => neil_core::sort::by_key(&mut at, |i| {
             let s = items[*i].since;
             (s <= 0, s)
         }),
-        QueueSort::Kind => at.sort_by_key(|i| items[*i].kind),
+        QueueSort::Kind => neil_core::sort::by_key(&mut at, |i| items[*i].kind),
     }
     at
 }
@@ -922,7 +922,7 @@ fn scan(input: &QueueInput, collect: bool) -> (Vec<QueueItem>, Counts, Counts, T
 /// The order of §3: skipped items last; Neil items first, by age; pinned before unpinned;
 /// then `wait × weight` descending; ties older first, then id.
 fn order(items: &mut [QueueItem], now: i64) {
-    items.sort_unstable_by(|a, b| {
+    neil_core::sort::by(&mut *items, |a, b| {
         let neil = |i: &QueueItem| i.kind != ItemKind::Neil;
         (a.skipped.cmp(&b.skipped))
             .then(neil(a).cmp(&neil(b)))
@@ -938,7 +938,7 @@ fn order(items: &mut [QueueItem], now: i64) {
 /// the larger fleet, then by name.
 fn fleet_of(by_repo: BTreeMap<String, Counts>) -> Vec<(String, Counts)> {
     let mut v: Vec<(String, Counts)> = by_repo.into_iter().collect();
-    v.sort_by(|a, b| {
+    neil_core::sort::by(&mut v, |a, b| {
         let need = |c: &Counts| c.asks + c.stuck;
         (need(&b.1).cmp(&need(&a.1)))
             .then(b.1.sessions.cmp(&a.1.sessions))

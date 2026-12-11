@@ -8,6 +8,7 @@
 use super::period::Range;
 use neil_core::SessionId;
 use neil_core::ledger::{Tokens, estimate::estimate_usd, prices};
+use neil_core::sort::Gather;
 use std::collections::BTreeMap;
 
 /// One stored `usage_day` row.
@@ -293,7 +294,7 @@ fn owner_label(d: &Data, o: &Owner) -> String {
 
 fn line_of(key: String, label: String, a: &Acc, d: &Data, o: Option<&Owner>) -> Line {
     let mut models = a.models.clone();
-    models.sort_by_key(|(_, t)| std::cmp::Reverse(total(t)));
+    neil_core::sort::by_key(&mut models, |(_, t)| std::cmp::Reverse(total(t)));
     let sub = (a.side_messages > 0 || !a.side.is_empty()).then(|| Sub {
         tokens: sum_models(&a.side),
         messages: a.side_messages,
@@ -320,7 +321,7 @@ fn line_of(key: String, label: String, a: &Acc, d: &Data, o: Option<&Owner>) -> 
 
 /// Cost order: known estimate (largest first), then tokens; lines without data last.
 fn order(lines: &mut [Line]) {
-    lines.sort_by(|a, b| {
+    neil_core::sort::by(&mut *lines, |a, b| {
         a.no_data
             .cmp(&b.no_data)
             .then_with(|| {
@@ -337,7 +338,7 @@ fn order(lines: &mut [Line]) {
 /// Group the rows of `range` by `by`.
 pub fn report(d: &Data, range: &Range, by: By) -> Report {
     let metas: BTreeMap<&str, &SessionMeta> =
-        d.sessions.iter().map(|s| (s.id.as_str(), s)).collect();
+        d.sessions.iter().map(|s| (s.id.as_str(), s)).gather();
     let inr = |day: &str| day >= range.0.as_str() && day <= range.1.as_str();
     // Per (owner) accumulators, then per grouping key.
     let mut per_owner: BTreeMap<(String, String), Acc> = BTreeMap::new();
@@ -508,7 +509,7 @@ pub fn report(d: &Data, range: &Range, by: By) -> Report {
         }
     };
     if by == By::Day {
-        lines.sort_by(|a, b| a.key.cmp(&b.key));
+        neil_core::sort::by(&mut lines, |a, b| a.key.cmp(&b.key));
     }
 
     // Totals and efficiency come from the owners, whatever the grouping.
@@ -518,7 +519,7 @@ pub fn report(d: &Data, range: &Range, by: By) -> Report {
         .iter()
         .map(|(m, t)| (m.clone(), *t, price(&[(m.clone(), *t)], &d.prices)))
         .collect();
-    by_model.sort_by(|a, b| {
+    neil_core::sort::by(&mut by_model, |a, b| {
         b.2.value()
             .partial_cmp(&a.2.value())
             .unwrap_or(std::cmp::Ordering::Equal)

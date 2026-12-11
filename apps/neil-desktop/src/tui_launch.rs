@@ -48,14 +48,14 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     let _redirect = StderrTo::file(log);
     let h = std::sync::Arc::new(h);
-    let stats = tokio::task::spawn_blocking(move || {
+    let stats = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
         neil_tui::app::launch(h, store, move |w| {
-            tokio::spawn(async move {
+            tokio::spawn(neil_core::task::boxed(async move {
                 quit.cancelled().await;
                 w.quit();
-            });
+            }));
         })
-    })
+    }))
     .await??;
     drop(_redirect);
     tracing::debug!(?stats, "tui closed");

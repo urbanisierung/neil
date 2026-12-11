@@ -93,9 +93,9 @@ fn spawn_orchestrator(
     stop: &CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
     match o.clone().run_isolated(stop.clone()) {
-        Ok(done) => tokio::spawn(async move {
+        Ok(done) => tokio::spawn(neil_core::task::boxed(async move {
             let _ = done.await;
-        }),
+        })),
         Err(e) => {
             tracing::warn!("orchestrator thread not started ({e}); using the shared runtime");
             tokio::spawn(o.clone().run(stop.clone()))
@@ -699,7 +699,7 @@ fn spawn_auto_backup(w: &wire::Wire, stop: CancellationToken) {
     let dir = backup_dir(&w.cfg);
     // Own read-only connection: the app's connection (one mutex) is never held for a backup.
     let db = wire::data_dir(&w.cfg).join("neil.db");
-    tokio::spawn(async move {
+    tokio::spawn(neil_core::task::boxed(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(b.interval_secs));
         tick.tick().await;
         loop {
@@ -709,14 +709,14 @@ fn spawn_auto_backup(w: &wire::Wire, stop: CancellationToken) {
             }
             let (db, dir) = (db.clone(), dir.clone());
             let keep = b.keep.max(1) as usize;
-            let r = tokio::task::spawn_blocking(move || {
+            let r = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
                 let now = time::OffsetDateTime::now_utc().unix_timestamp();
                 let dest = dir.join(neil_storage::backup_name(now));
                 if !dest.exists() {
                     neil_storage::backup_file(&db, &dest)?;
                 }
                 neil_storage::rotate(&dir, keep).map(|_| ())
-            })
+            }))
             .await;
             match r {
                 Ok(Ok(())) => tracing::info!("database backup written"),
@@ -724,7 +724,7 @@ fn spawn_auto_backup(w: &wire::Wire, stop: CancellationToken) {
                 Err(e) => tracing::error!("database backup task failed: {e}"),
             }
         }
-    });
+    }));
 }
 
 async fn self_update(check: bool) -> Result<ExitCode> {
@@ -822,7 +822,7 @@ fn spawn_config_watch(
     // watcher that did not start or misses events (network file systems).
     let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
     let watcher = start_config_watcher(&paths, ev_tx);
-    tokio::spawn(async move {
+    tokio::spawn(neil_core::task::boxed(async move {
         let _watcher = watcher; // dropped with the task
         // The first pass polls at once: an edit made before the watcher started has no event.
         let mut first = true;
@@ -856,7 +856,7 @@ fn spawn_config_watch(
                 return;
             }
         }
-    });
+    }));
     rx
 }
 
@@ -872,10 +872,10 @@ async fn run_app(paths: &[std::path::PathBuf], profile: Option<&str>) -> Result<
     let quit = CancellationToken::new();
     {
         let quit = quit.clone();
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             let _ = tokio::signal::ctrl_c().await;
             quit.cancel();
-        });
+        }));
     }
     loop {
         match wire::startup(paths) {
@@ -969,7 +969,7 @@ async fn run_safe_tui(
     let tui_quit = CancellationToken::new();
     let watcher = {
         let (tq, quit) = (tui_quit.clone(), quit.clone());
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             loop {
                 tokio::select! {
                     () = quit.cancelled() => {
@@ -986,7 +986,7 @@ async fn run_safe_tui(
                     }
                 }
             }
-        })
+        }))
     };
     let r = tui_launch::run(h, None, log, tui_quit).await;
     let fixed = if watcher.is_finished() {
@@ -1137,7 +1137,7 @@ async fn start_ready(
     };
     // Hot changes apply in place.
     let w = r.w.clone();
-    tokio::spawn(async move {
+    tokio::spawn(neil_core::task::boxed(async move {
         let mut changes = changes;
         while let Some(c) = changes.recv().await {
             let wire::Change::Applied(cfg) = c else {
@@ -1150,7 +1150,7 @@ async fn start_ready(
             }
             eprintln!("neil: config applied");
         }
-    });
+    }));
     Ok(r)
 }
 
@@ -1160,7 +1160,7 @@ async fn start_ready(
 fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: CancellationToken) {
     startup::first_read();
     let (w, wf) = (w.clone(), wf.clone());
-    tokio::spawn(async move {
+    tokio::spawn(neil_core::task::boxed(async move {
         tokio::select! {
             _ = stop.cancelled() => return,
             _ = startup::after_first_frame() => {}
@@ -1171,11 +1171,11 @@ fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: Cancella
         #[cfg(feature = "web")]
         {
             let (w, stop) = (w.clone(), stop.clone());
-            tokio::spawn(async move {
+            tokio::spawn(neil_core::task::boxed(async move {
                 if let Err(e) = web::serve(w, stop).await {
                     eprintln!("neil: web surface stopped: {e:#}");
                 }
-            });
+            }));
         }
         source::spawn_all(&w, stop.clone());
         subscribe::spawn_all(&w, stop.clone());
@@ -1184,7 +1184,7 @@ fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: Cancella
         // PATH from the cache this start (6.4): ask the login shell later, for the next one.
         neil_core::local::spawn_login_path_refresh(Duration::from_secs(10));
         startup::span("deferred");
-    });
+    }));
 }
 
 /// Start-up recovery off the frame path (PLAN 6.3): spawns wait on the orchestrator's gate
@@ -1193,7 +1193,7 @@ fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: Cancella
 fn spawn_recover(w: &Arc<wire::Wire>, stop: CancellationToken) {
     w.orchestrator.hold_spawns_until_recovered();
     let w = w.clone();
-    tokio::spawn(async move {
+    tokio::spawn(neil_core::task::boxed(async move {
         let mut wait = Duration::from_secs(1);
         while let Err(e) = w.orchestrator.recover().await {
             eprintln!("neil: start-up check failed ({e}); new sessions wait, trying again");
@@ -1205,7 +1205,7 @@ fn spawn_recover(w: &Arc<wire::Wire>, stop: CancellationToken) {
         }
         startup::span("recover");
         sessions::announce(&w);
-    });
+    }));
 }
 
 async fn run_ready(

@@ -451,7 +451,10 @@ pub async fn record(w: &Wire, sub: &Subscription, evs: Vec<NewEvent>) {
                 format!("Neil: {}", sub.id),
                 summary(&e.kind, &e.data),
             );
-            let _ = tokio::task::spawn_blocking(move || neil_bridge::send_notification(&r)).await;
+            let _ = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+                neil_bridge::send_notification(&r)
+            }))
+            .await;
         }
         if let Ok(ev) = w.db.append_event(&e, at) {
             w.bus.publish(ev);
@@ -480,7 +483,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
     let poller: Arc<dyn Poller> = Arc::new(live(w));
     for sub in subs {
         let (w, stop, host, poller) = (w.clone(), stop.clone(), host.clone(), poller.clone());
-        tokio::spawn(async move {
+        tokio::spawn(neil_core::task::boxed(async move {
             loop {
                 let every = Duration::from_secs(interval_secs(&sub));
                 match tick(&w.db, &host, &sub, poller.as_ref(), now()).await {
@@ -489,7 +492,7 @@ pub fn spawn_all(w: &Arc<Wire>, stop: CancellationToken) {
                 }
                 tokio::select! { _ = stop.cancelled() => return, _ = tokio::time::sleep(every) => {} }
             }
-        });
+        }));
     }
 }
 

@@ -226,7 +226,7 @@ pub fn start_shell(
         Some(j) => {
             let (h, w) = (j.handle().clone(), j.wake().clone());
             let rt = h.rt.clone();
-            h.rt.spawn_blocking(move || {
+            h.rt.spawn_blocking(neil_core::task::blocking(move || {
                 let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
                 let dir = work_dir
                     .map(std::path::PathBuf::from)
@@ -239,7 +239,7 @@ pub fn start_shell(
                     Err(e) => SMsg::ShellFailed(e),
                 };
                 w.send(RootMsg::Term(Msg::Session(m)));
-            });
+            }));
         }
         None => {
             let e = term::host::Engine::test(size.0, size.1);

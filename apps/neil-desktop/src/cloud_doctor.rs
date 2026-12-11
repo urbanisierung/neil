@@ -160,16 +160,17 @@ async fn api_checks(cfg: &Config, now: i64) -> (Vec<Check>, HashSet<String>) {
             .chain(login.serves.iter().cloned())
             .collect();
         let program = login.spec.program.clone();
-        let version = tokio::task::spawn_blocking(move || {
+        let version = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
             neil_core::local::agent_version(std::path::Path::new(&program))
-        })
+        }))
         .await
         .ok()
         .flatten();
         out.push(version_check(&profile, version.as_deref()));
-        let listed = tokio::task::spawn_blocking(move || login.list(now, age))
-            .await
-            .unwrap_or(Err(neil_backend::CloudHostError::NoAnswer));
+        let listed =
+            tokio::task::spawn_blocking(neil_core::task::blocking(move || login.list(now, age)))
+                .await
+                .unwrap_or(Err(neil_backend::CloudHostError::NoAnswer));
         if listed.is_ok() {
             served.extend(names);
         }
@@ -1055,7 +1056,7 @@ impl<E: Exec + 'static> Doctor<'_, E> {
                         && self.s.serves(&r.profile)
                 })
                 .collect();
-            live.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
+            neil_core::sort::by_key(&mut live, |r| std::cmp::Reverse(r.updated_at));
             live.iter()
                 .filter_map(|r| r.repo.as_deref())
                 .for_each(&mut add);
@@ -1138,7 +1139,7 @@ impl<E: Exec + 'static> Doctor<'_, E> {
                     .into_iter()
                     .filter(|(b, _)| !b.starts_with(cd::BRANCH_PREFIX))
                     .collect();
-                own.sort_by_key(|(b, t)| (std::cmp::Reverse(*t), b.clone()));
+                neil_core::sort::by_key(&mut own, |(b, t)| (std::cmp::Reverse(*t), b.clone()));
                 match own.first() {
                     Some((_, t)) => {
                         sh.newest_push = sh.newest_push.max(Some(*t));

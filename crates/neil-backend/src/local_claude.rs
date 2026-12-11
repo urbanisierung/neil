@@ -190,9 +190,11 @@ pub(crate) async fn spawn_local_blocking(
     + 'static,
 ) -> Result<SpawnedSession, BackendError> {
     let host = host.clone();
-    tokio::task::spawn_blocking(move || spawn_local(&host, spec, at, command))
-        .await
-        .map_err(|e| BackendError::Spawn(format!("could not start the session: {e}")))?
+    tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+        spawn_local(&host, spec, at, command)
+    }))
+    .await
+    .map_err(|e| BackendError::Spawn(format!("could not start the session: {e}")))?
 }
 
 /// [`PtyHost::attach`] off the async thread (it waits for the holder, bounded).
@@ -204,7 +206,7 @@ pub(crate) async fn reattach_blocking(
     #[cfg(unix)]
     {
         let (host, id, dir) = (host.clone(), id.clone(), keep.dir.clone());
-        tokio::task::spawn_blocking(move || host.attach(&id, &dir))
+        tokio::task::spawn_blocking(neil_core::task::blocking(move || host.attach(&id, &dir)))
             .await
             .map_err(|e| BackendError::Io(format!("could not attach: {e}")))?
     }

@@ -6,6 +6,7 @@ use crate::{
     schedule::Spec,
     template,
 };
+use neil_core::sort::Gather;
 use neil_rules::Expr;
 use regex::Regex;
 use std::{collections::BTreeSet, sync::LazyLock};
@@ -40,7 +41,7 @@ pub fn validate(wf: &Workflow, reg: &Registry) -> Vec<String> {
     if !NAME.is_match(&wf.name) {
         e(format!("name {:?} must match [a-z0-9][a-z0-9-]*", wf.name));
     }
-    let inputs: BTreeSet<&str> = wf.inputs.keys().map(String::as_str).collect();
+    let inputs: BTreeSet<&str> = wf.inputs.keys().map(String::as_str).gather();
     for k in &inputs {
         if !IDENT.is_match(k) {
             e(format!("input name {k:?} is not an identifier"));

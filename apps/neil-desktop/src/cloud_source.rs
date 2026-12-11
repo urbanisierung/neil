@@ -6,6 +6,7 @@
 //! (busy / idle / done, children, subagents); see the "status ref" section of the design doc.
 use crate::source::{Source, SourceError};
 use async_trait::async_trait;
+use neil_core::sort::Gather;
 use neil_core::{
     Light, NewEvent, RepoSlug, SessionId,
     cloud_discovery::{self as cd, PushedRef, SessionSummary},
@@ -342,7 +343,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                     && now - r.updated_at < ACCOUNT_REPO_TTL
             })
             .collect();
-        rows.sort_by_key(|r| std::cmp::Reverse(r.updated_at));
+        neil_core::sort::by_key(&mut rows, |r| std::cmp::Reverse(r.updated_at));
         rows.into_iter().filter_map(|r| r.repo).collect()
     }
 
@@ -381,7 +382,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
             }
         }
         let mut acc: Vec<_> = st.account.iter().collect();
-        acc.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(b.0)));
+        neil_core::sort::by(&mut acc, |a, b| b.1.1.cmp(&a.1.1).then(a.0.cmp(b.0)));
         for (lc, (name, _)) in acc {
             if !out.iter().any(|(l, _)| l == lc) && self.route_of(name).is_some() {
                 out.push((lc.clone(), name.clone()));
@@ -545,7 +546,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         let Fetched::Fresh(etag, body) = fetched else {
             return Ok(vec![]);
         };
-        let new: BTreeMap<String, String> = cd::parse_refs(&body).into_iter().collect();
+        let new: BTreeMap<String, String> = cd::parse_refs(&body).into_iter().gather();
         let mut st = self.st();
         let r = st.repos.entry(lc.to_string()).or_default();
         r.etag = etag;
@@ -1041,7 +1042,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
                 Some((lc.clone(), id.clone(), s.status.clone()?, s.sha.clone()))
             })
             .collect();
-        items.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        neil_core::sort::by(&mut items, |a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         for (lc, id, status, sha) in items {
             let Some(row) = self.row_of_id(&id) else {
                 continue;
@@ -1401,7 +1402,7 @@ impl<E: Exec + 'static> Source for CloudDiscoverySource<E> {
                 })
                 .collect()
         };
-        work.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+        neil_core::sort::by(&mut work, |a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
         // Database work: off the async worker (plan 5.7).
         crate::source::off_worker(|| {
             for (repo, branch, group, owned) in work {

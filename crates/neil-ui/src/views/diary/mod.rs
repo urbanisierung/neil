@@ -193,7 +193,7 @@ fn build(ui: &UiState) -> Built {
         let mut idx: Vec<usize> = (0..d.entries.len())
             .filter(|&i| diary::matches_entry(&d.entries[i], &d.topics, &q))
             .collect();
-        idx.sort_by_key(|&i| std::cmp::Reverse(d.entries[i].created_at));
+        neil_core::sort::by_key(&mut idx, |&i| std::cmp::Reverse(d.entries[i].created_at));
         for i in idx {
             let e = &d.entries[i];
             let mut r = Row::new(format!("e:{}", e.id), e.title.clone());

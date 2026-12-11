@@ -12,6 +12,7 @@ use super::HubCtx;
 use crate::ledger_cmd::{collect_scoped, local_offset, now_unix};
 use neil_core::diary::{self, Data, Entry, Learning, Topic};
 use neil_core::ledger::parse::day_string;
+use neil_core::sort::Gather;
 use neil_runner::Redactor;
 use neil_storage::{Db, SessionFilter, SessionRow, SessionStatus};
 use neil_ui::views::diary::DiaryCmd;
@@ -107,13 +108,13 @@ pub(crate) fn build(
         .unwrap_or_default()
         .into_iter()
         .map(|(s, t, o)| (s, (t, o)))
-        .collect();
+        .gather();
     let sums: BTreeMap<String, _> = db
         .list_session_summaries()
         .unwrap_or_default()
         .into_iter()
         .map(|s| (s.session_id.clone(), s))
-        .collect();
+        .gather();
     let led = collect_scoped(db, cfg, offset, now, Some(&*scope));
     let rep = report(
         &led,

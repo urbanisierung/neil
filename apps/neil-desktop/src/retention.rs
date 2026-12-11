@@ -11,7 +11,7 @@ const BATCH: usize = 2_000;
 
 pub fn spawn(w: &Arc<Wire>, stop: CancellationToken) {
     let w = w.clone();
-    tokio::spawn(async move {
+    tokio::spawn(neil_core::task::boxed(async move {
         let mut wait = FIRST_AFTER;
         loop {
             tokio::select! {
@@ -31,8 +31,10 @@ pub fn spawn(w: &Arc<Wire>, stop: CancellationToken) {
                     summaries_max: r.summaries_max,
                 };
                 let db = w.db.clone();
-                let done =
-                    tokio::task::spawn_blocking(move || db.retention_pass(&lim, BATCH)).await;
+                let done = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+                    db.retention_pass(&lim, BATCH)
+                }))
+                .await;
                 match done {
                     Ok(Ok(s)) if s.events + s.learnings + s.summaries > 0 => {
                         tracing::info!(?s, "retention pass");
@@ -54,5 +56,5 @@ pub fn spawn(w: &Arc<Wire>, stop: CancellationToken) {
                 }
             }
         }
-    });
+    }));
 }

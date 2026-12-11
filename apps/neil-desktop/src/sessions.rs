@@ -116,7 +116,10 @@ pub async fn run(w: Arc<wire::Wire>, cmd: SessionsCmd) -> Result<ExitCode> {
     if let SessionsCmd::Holders { stop, json } = cmd {
         // Only the holders dir is read: no lock, no database change.
         let dir = neil_backend::HolderLayer::dir_in(&wire::data_dir(&w.cfg));
-        return tokio::task::spawn_blocking(move || holders(&dir, stop, json)).await?;
+        return tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+            holders(&dir, stop, json)
+        }))
+        .await?;
     }
     // With no Neil running this process owns the data folder, so unfinished rows are stale:
     // classify them first. With Neil running, rows are read as stored (the app did it).

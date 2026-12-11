@@ -187,7 +187,7 @@ impl Web {
             return f;
         }
         let (probe, bin) = (self.claude_probe, self.w.cfg.global.claude_bin.clone());
-        let f = tokio::task::spawn_blocking(move || probe(&bin))
+        let f = tokio::task::spawn_blocking(neil_core::task::blocking(move || probe(&bin)))
             .await
             .unwrap_or(false);
         *self.claude_cache.lock().unwrap_or_else(|p| p.into_inner()) = Some((Instant::now(), f));
