@@ -482,7 +482,7 @@ mod tests {
         );
         assert_eq!(
             hint(&e, Some("subscription[a].kind")),
-            "Use one of: github, claude. See: neil config explain subscription.kind"
+            "Use one of: github, claude, plugin. See: neil config explain subscription.kind"
         );
         let e = ConfigError::invalid("global.token", "secrets must never appear in config");
         assert!(hint(&e, Some("global.token")).contains("neil secret set"));
