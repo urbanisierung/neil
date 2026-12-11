@@ -1,0 +1,300 @@
+//! The Home views' store in the real app (6.8-6.10): local metadata is the database's; the
+//! planner, running a plan, accounts and login are added by the view lane (V2).
+use crate::wire::Wire;
+use neil_core::project::{ActivityId, ProjectId};
+use neil_tui::views::home::store::{AccountLine, Login, PromptLine, Snapshot, Store};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub struct DesktopStore {
+    pub w: Arc<Wire>,
+    /// Set by `plan_cancel`: the running planner child is killed.
+    cancel: Arc<AtomicBool>,
+}
+
+impl DesktopStore {
+    pub fn new(w: Arc<Wire>) -> Self {
+        Self {
+            w,
+            cancel: Arc::default(),
+        }
+    }
+}
+
+impl Store for DesktopStore {
+    fn snapshot(&self) -> Result<Snapshot, String> {
+        self.w.db.snapshot()
+    }
+    fn file(&self, a: ActivityId, to: Option<ProjectId>) -> Result<(), String> {
+        self.w.db.file(a, to)
+    }
+    fn create_project(&self, n: &str, note: &str, repos: &[String]) -> Result<ProjectId, String> {
+        self.w.db.create_project(n, note, repos)
+    }
+    fn plan(&self, prompt: &str) -> Result<neil_core::plan::Plan, String> {
+        use neil_core::plan::{parse_plan, validate};
+        let args = plan_argv(prompt)?;
+        let exe = std::env::current_exe().map_err(|e| format!("cannot find neil: {e}"))?;
+        let account = self.w.orchestrator.active_profile();
+        let env = neil_core::config::profile::process_env(
+            std::env::vars(),
+            &neil_core::accounts::spawn_env(&self.w.cfg, &account, home().as_deref()),
+            &[],
+        );
+        self.cancel.store(false, Ordering::Relaxed);
+        let mut run = crate::plan::claude_planner_cancel(
+            &exe.to_string_lossy(),
+            &env,
+            std::time::Duration::from_secs(180),
+            self.cancel.clone(),
+        );
+        let out = run(&args, "")?;
+        let plan = parse_plan(&out).map_err(|e| e.to_string())?;
+        let ctx = crate::projects_cmd::plan_context(&self.w).map_err(|e| e.to_string())?;
+        validate(&plan, &ctx).map_err(|e| e.to_string())?;
+        Ok(plan)
+    }
+    fn plan_cancel(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+    fn apply(&self, plan: &neil_core::plan::Plan) -> Result<Vec<String>, String> {
+        crate::projects_cmd::apply_plan(&self.w, plan).map_err(|e| format!("{e:#}"))
+    }
+    fn add_activity(&self, p: ProjectId, step: &neil_core::plan::Step) -> Result<String, String> {
+        use crate::plan::PlanExecutor;
+        use neil_core::plan::Step;
+        if !matches!(
+            step,
+            Step::OpenTerminal { .. } | Step::WatchPr { .. } | Step::WatchCommand { .. }
+        ) {
+            return Err("only a terminal or a watch can be added here".into());
+        }
+        let one = neil_core::plan::Plan {
+            title: "activity".into(),
+            summary: String::new(),
+            steps: vec![step.clone()],
+        };
+        neil_core::plan::validate(&one, &Default::default()).map_err(|e| e.to_string())?;
+        let mut x = crate::projects_cmd::DbExecutor::new(&self.w.db, vec![]);
+        x.project = Some(p);
+        x.exec(step).map_err(|e| format!("{e:#}"))
+    }
+    fn accounts(&self) -> Vec<AccountLine> {
+        neil_core::accounts::list(&self.w.cfg, home().as_deref())
+            .into_iter()
+            .map(|a| AccountLine {
+                name: a.name,
+                label: a.label,
+                login: None,
+                dir: a.claude_config_dir.map(|d| d.display().to_string()),
+                repos: a.repos.unwrap_or_default(),
+            })
+            .collect()
+    }
+    fn auth_status(&self, account: &str) -> String {
+        use neil_core::onboard::detect::Login as L;
+        // `claude auth status` of that account (a child process; no file is read).
+        match neil_core::accounts::auth_status(
+            &neil_core::onboard::probe::SystemProbe,
+            &self.w.cfg,
+            account,
+            home().as_deref(),
+            std::env::vars(),
+            neil_core::onboard::detect::AUTH_TIMEOUT,
+        ) {
+            L::Present => "signed in",
+            L::Absent => "not signed in",
+            L::Unknown => "unknown",
+        }
+        .into()
+    }
+    fn login(&self, account: &str) -> Option<Login> {
+        let h = home();
+        let a = neil_core::accounts::list(&self.w.cfg, h.as_deref())
+            .into_iter()
+            .find(|a| a.name == account)?;
+        Some(Login {
+            argv: vec![a.claude_bin, "auth".into(), "login".into()],
+            env: neil_core::accounts::spawn_env(&self.w.cfg, account, h.as_deref()),
+        })
+    }
+    fn prompts(&self) -> Vec<PromptLine> {
+        let Ok(d) = crate::projects_cmd::prompts_dir() else {
+            return vec![];
+        };
+        neil_core::snippets::load_dir(&d)
+            .0
+            .into_iter()
+            .map(|s| PromptLine {
+                vars: s.vars(),
+                name: s.name,
+                body: s.body,
+            })
+            .collect()
+    }
+    fn prompt_save(&self, name: &str, body: &str) -> Result<(), String> {
+        let d = crate::projects_cmd::prompts_dir().map_err(|e| e.to_string())?;
+        neil_core::snippets::save(&d, name, body)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    fn add_account(&self, name: &str) -> Result<String, String> {
+        let env = |k: &str| std::env::var_os(k);
+        let target = std::env::var_os("NEIL_CONFIG")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| neil_core::config::user_config_path(&env))
+            .ok_or("there is no place for the config file (HOME is not set)")?;
+        add_profile(&target, name)
+    }
+    fn prompt_remove(&self, name: &str) -> Result<(), String> {
+        let d = crate::projects_cmd::prompts_dir().map_err(|e| e.to_string())?;
+        neil_core::snippets::remove(&d, name).map_err(|e| e.to_string())
+    }
+}
+
+/// Adds `[profiles.<name>]` with `claude_config_dir = "~/.claude-<name>"` to the config file
+/// at `target` (the writer keeps comments, backs up, validates). Never overwrites a profile.
+fn add_profile(target: &std::path::Path, name: &str) -> Result<String, String> {
+    use neil_core::onboard::write::{Edits, Mode, Op, Section, render, write};
+    if !neil_core::config::profile::valid_profile_name(name) {
+        return Err("A name is lower-case letters, digits, - and _ (up to 32)".into());
+    }
+    let existing = std::fs::read_to_string(target).ok();
+    if let Some(t) = &existing {
+        let cfg = neil_core::config::load_str(t)
+            .map_err(|e| format!("{} does not load: {e}", target.display()))?;
+        if name == "default" || cfg.profiles.contains_key(name) {
+            return Err(format!("{name} exists: l signs in to it"));
+        }
+    }
+    let dir = format!("~/.claude-{name}");
+    let edits = Edits {
+        ops: vec![Op::Add {
+            section: Section::Profiles,
+            id: name.into(),
+            fields: vec![("claude_config_dir".into(), dir.clone().into())],
+        }],
+        ..Default::default()
+    };
+    let mode = if existing.is_some() {
+        Mode::Edit
+    } else {
+        Mode::New
+    };
+    let text = render(
+        existing.as_deref(),
+        &edits,
+        mode,
+        &crate::connect::validator,
+    )
+    .map_err(|e| e.to_string())?;
+    write(target, &text).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "added [profiles.{name}] claude_config_dir = \"{dir}\" to {}",
+        target.display()
+    ))
+}
+
+fn home() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(std::path::PathBuf::from)
+}
+
+/// The argv of the planning child: `plan --json -- <words>` (a word that starts with `-` is
+/// text). The prompt travels in argv, so a long one is refused; it is never logged.
+fn plan_argv(prompt: &str) -> Result<Vec<String>, String> {
+    if prompt.len() > 4096 {
+        return Err("the prompt is too long for the planner (4 KB at most)".into());
+    }
+    let mut args = vec!["plan".to_string(), "--json".into(), "--".into()];
+    args.extend(prompt.split_whitespace().map(str::to_string));
+    if args.len() == 3 {
+        return Err("say what you want to plan".into());
+    }
+    Ok(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{add_profile, plan_argv};
+
+    #[test]
+    fn add_profile_writes_once_and_keeps_the_file() {
+        let d = std::env::temp_dir().join(format!("neil-addprof-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("neil.toml");
+        std::fs::write(
+            &f,
+            "# mine\n[profiles.work]\nclaude_config_dir = \"~/.claude-work\"\n",
+        )
+        .unwrap();
+        let line = add_profile(&f, "side").unwrap();
+        assert!(
+            line.contains("[profiles.side]") && line.contains("~/.claude-side"),
+            "{line}"
+        );
+        let t = std::fs::read_to_string(&f).unwrap();
+        assert!(t.contains("# mine") && t.contains("[profiles.work]"), "{t}");
+        assert!(
+            t.contains("[profiles.side]") && t.contains("claude_config_dir = \"~/.claude-side\""),
+            "{t}"
+        );
+        // An existing profile is never overwritten; a bad name is refused; the file is as it was.
+        let before = t.clone();
+        assert!(add_profile(&f, "side").unwrap_err().contains("exists"));
+        assert!(add_profile(&f, "work").is_err());
+        assert!(add_profile(&f, "Bad Name").is_err());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), before);
+        // No file yet: it is created.
+        let g = d.join("new/neil.toml");
+        add_profile(&g, "solo").unwrap();
+        assert!(
+            std::fs::read_to_string(&g)
+                .unwrap()
+                .contains("[profiles.solo]")
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn cancel_ends_a_slow_planner_child_quickly() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut run = crate::plan::claude_planner_cancel(
+            "sleep",
+            &[("PATH".into(), std::env::var("PATH").unwrap_or_default())],
+            std::time::Duration::from_secs(60),
+            cancel.clone(),
+        );
+        let c = cancel.clone();
+        let t = std::time::Instant::now();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            c.store(true, Ordering::Relaxed);
+        });
+        let r = run(&["30".to_string()], "");
+        assert!(r.unwrap_err().contains("cancelled"));
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(3),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    fn argv_is_closed_and_long_prompts_are_refused() {
+        let a = plan_argv(
+            "add  invoices
+-x now",
+        )
+        .unwrap();
+        assert_eq!(a, ["plan", "--json", "--", "add", "invoices", "-x", "now"]);
+        assert!(plan_argv("   ").is_err());
+        assert!(plan_argv(&"a ".repeat(2100)).is_err());
+        assert!(plan_argv(&"a ".repeat(2000)).is_ok());
+    }
+}

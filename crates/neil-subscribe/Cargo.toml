@@ -13,7 +13,7 @@ neil-runner.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 async-trait.workspace = true
-tokio = { workspace = true, features = ["process", "time", "io-util"] }
+tokio = { workspace = true, features = ["process", "time", "io-util", "rt", "macros", "sync"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }

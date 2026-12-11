@@ -2075,6 +2075,7 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         | Cmd::OpenFeedback
         | Cmd::OpenFeedbackDraft(_)
         | Cmd::OpenCharts
+        | Cmd::OpenHome(_)
         | Cmd::OpenOrganize
         | Cmd::OpenSlackThread(_)
         | Cmd::OpenCloudGuide

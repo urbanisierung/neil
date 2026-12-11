@@ -252,6 +252,7 @@ pub fn run(app: &mut App, out: Vec<Cmd>, fx: &mut Fx) {
         // The layers the shell owns (capabilities, setup): the reducer asks, the layer opens.
         let open = match &c {
             Cmd::OpenCapabilities => Some(Action::OpenCapabilities),
+            Cmd::OpenHome(p) => crate::views::home::action_of(p),
             Cmd::OpenSetup(s) => Some(Action::OpenSetup(*s)),
             Cmd::OpenSetupPage(p) => Some(Action::OpenSetupPage(*p)),
             _ => None,

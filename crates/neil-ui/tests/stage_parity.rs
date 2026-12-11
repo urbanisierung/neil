@@ -207,6 +207,10 @@ const ROUTES: &[Route] = &[
     S("CheckConfig", Home, "", M("check the config")),
     S("ShowPaths", Home, "", M("show Neil's paths")),
     S("open_charts", Home, "", M("charts")),
+    S("open_home", Home, "", M("home: projects")),
+    S("new_project", Home, "", M("home: new project")),
+    S("open_accounts", Home, "", M("home: accounts")),
+    S("open_prompts", Home, "", M("home: prompts")),
     // B42 (r4): the rest of the screens a person would look for, by name.
     S("open_organize", Home, "", M("organize sessions")),
     S("open_slack_thread", Hosted, "", M("slack thread")),

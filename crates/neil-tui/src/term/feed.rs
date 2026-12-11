@@ -356,10 +356,31 @@ mod tests {
         for i in 0..30 {
             e.feed(format!("l{i}\r\n").as_bytes());
         }
-        let _ = frames(&rx, Duration::from_millis(50));
+        // Wait on conditions with a generous timeout, never a fixed window (compile load).
+        let limit = Instant::now() + Duration::from_secs(20);
+        while e.written.lock().unwrap().len() < 3 {
+            assert!(Instant::now() < limit, "writes were not delivered");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // The first frame is in flight; ack it, then ask for history.
+        let first = rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("a first frame");
+        assert!(matches!(first, Out::Frame(..)));
         feed.acked(&k);
         feed.send(Cmd::Back(k.clone(), 10));
-        let f = frames(&rx, Duration::from_millis(100));
+        let mut f = vec![];
+        while f.last().is_none_or(|l: &Frame| l.back != 10) {
+            if let Out::Frame(_, fr) = rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("the history frame")
+            {
+                f.push(fr);
+            }
+            if f.len() > 50 {
+                break;
+            }
+        }
         assert_eq!(*e.written.lock().unwrap(), b"ab\x03");
         let last = f.last().expect("a frame");
         assert_eq!(last.back, 10);

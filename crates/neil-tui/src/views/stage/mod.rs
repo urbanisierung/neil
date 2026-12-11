@@ -636,6 +636,9 @@ fn focusable(n: Node<RootMsg>) -> Node<RootMsg> {
 }
 
 pub fn view(app: &App) -> Node<RootMsg> {
+    if let Some(page) = crate::views::home::view(app) {
+        return page;
+    }
     if let Some(lens) = crate::views::lens::view(app) {
         return lens;
     }

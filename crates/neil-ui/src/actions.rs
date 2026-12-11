@@ -200,6 +200,8 @@ pub enum Cmd {
     OpenFeedback,
     /// Open the feedback dialog on the agent draft with this id.
     OpenFeedbackDraft(String),
+    /// Open a Home page of the Stage by name (`projects`, `plan`, `accounts`, `prompts`).
+    OpenHome(&'static str),
     /// Open the charts overlay (the shell fills it).
     OpenCharts,
     /// Open the "Organize sessions" overlay (the shell fills it).
@@ -789,6 +791,10 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
         Action::OpenSetupPage(p) => vec![Cmd::OpenSetupPage(p)],
         Action::OpenIntegrations(id) => vec![Cmd::OpenIntegrations(id)],
         Action::OpenCharts => vec![Cmd::OpenCharts],
+        Action::OpenHome => vec![Cmd::OpenHome("projects")],
+        Action::NewProject => vec![Cmd::OpenHome("plan")],
+        Action::OpenAccounts => vec![Cmd::OpenHome("accounts")],
+        Action::OpenPrompts => vec![Cmd::OpenHome("prompts")],
         Action::OpenOrganize => vec![Cmd::OpenOrganize],
         Action::OpenSlackThread => {
             let v = st.selected.as_ref().and_then(|id| (ctx.view)(id));

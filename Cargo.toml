@@ -73,14 +73,6 @@ opt-level = "z"
 opt-level = "z"
 [profile.release.package.zbus]
 opt-level = "z"
-[profile.release.package.zvariant]
-opt-level = "z"
-[profile.release.package.zbus_names]
-opt-level = "z"
-[profile.release.package.ashpd]
-opt-level = "z"
-[profile.release.package.rfd]
-opt-level = "z"
 [profile.release.package.keyring]
 opt-level = "z"
 [profile.release.package.clap]
@@ -118,8 +110,6 @@ opt-level = "z"
 [profile.release.package.url]
 opt-level = "z"
 [profile.release.package.idna]
-opt-level = "z"
-[profile.release.package.serde_urlencoded]
 opt-level = "z"
 [profile.release.package.tracing-subscriber]
 opt-level = "z"

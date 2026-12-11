@@ -5,6 +5,7 @@
 //! subscription only sets that cursor, so existing history never floods rules and triggers.
 pub mod connector;
 pub mod github;
+pub mod sched;
 pub mod watch_cmd;
 
 use serde_json::Value;
