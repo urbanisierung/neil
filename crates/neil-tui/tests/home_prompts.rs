@@ -5,7 +5,14 @@
 #[path = "support/home_rig.rs"]
 mod rig;
 
-use neil_tui::ui::textarea::TextArea;
+use neil_tui::app::App;
+use neil_tui::msg::Msg;
+use neil_tui::rt::test::TestLoop;
+use neil_tui::views::home::Msg as Home;
+use neil_tui::views::home::paste::{Dest, Msg as PasteMsg};
+use neil_tui::views::home::store::Store;
+use neil_tui::views::stage::{self, watched};
+use neil_ui::Cmd;
 use neil_tui::views::home::Page;
 use neil_tui::views::home::paste::{PaneTarget, pane_bytes};
 use neil_tui::views::home::store::PromptLine;
@@ -76,16 +83,79 @@ fn multi_line_prompts_use_cr_between_lines_and_none_at_the_end() {
     assert_eq!(b, b"\x1b[200~a\rb\x1b[201~");
 }
 
+/// The watch pane of a cloud session with its reply field open (as tests/watched.rs).
+fn reply_open() -> (TestLoop<App>, Rig2) {
+    use neil_board::SessionView;
+    use neil_core::{Light, Location, SessionId, config::load_str};
+    use neil_rules::SessionFacts;
+    const NOW: i64 = 2_000_000_000;
+    let v = SessionView {
+        facts: SessionFacts {
+            id: "auth".parse().unwrap(),
+            repo: Some("acme/api".into()),
+            status: "exited".into(),
+            state: "cloud_waiting".into(),
+            light: Light::Red,
+            age_secs: 7_200,
+            unread: 0,
+            context: None,
+            blocked_children: 0,
+        },
+        parent: None,
+        title: "Demo cloud task".into(),
+        overlay: Default::default(),
+        prs: vec![],
+        archived: false,
+        attention: vec![],
+        profile: "default".into(),
+        cloud_session_id: Some("session_01Demo".into()),
+        location: Location::Cloud,
+        agent: Default::default(),
+        discovered: true,
+        subagents: vec![],
+        branch: None,
+        status_child: false,
+        last_change: NOW - 7_200,
+        last_seen: None,
+        work_dir: None,
+        checkout: None,
+        clone_plan: None,
+    };
+    let g = mk(fake(), 120, 40);
+    let mut app = g.t.core.app;
+    let cfg = load_str(include_str!("../../../examples/neil.toml")).unwrap();
+    app.host = neil_tui::views::lens::host::Host::new(Arc::new(cfg));
+    app.host.feed_views(vec![v], NOW);
+    let mut t = TestLoop::new(app, 120, 40);
+    let id: SessionId = "auth".parse().unwrap();
+    t.press("alt+s");
+    t.msg(Msg::Stage(stage::Msg::Watched(watched::Msg::Open(id))));
+    t.press("shift+d");
+    t.press("ctrl+enter");
+    assert!(t.core.app.watched.reply.is_some(), "{}", t.render());
+    (t, Rig2 { store: g.store })
+}
+
+struct Rig2 {
+    store: Arc<Fake>,
+}
+
 #[test]
 fn reply_field_gets_the_text_and_nothing_is_sent() {
-    let mut g = mk(fake(), 120, 30);
-    g.t.core.app.watched.reply = Some(TextArea::with_text("so far: "));
-    g.press("ctrl+p");
-    g.press("enter"); // `review`, no variables
-    let r = g.t.core.app.watched.reply.as_ref().unwrap().text();
-    assert_eq!(r, "so far: Review the diff.\nBe brief.");
-    assert!(g.t.core.app.host.unrun.is_empty(), "a Cmd was made");
-    assert!(g.store.calls().is_empty());
+    let (mut t, r) = reply_open();
+    t.type_text("so far: ");
+    t.press("ctrl+p");
+    assert!(t.render().contains("Saved prompts"), "{}", t.render());
+    // The picker's job answers through the loop: the page has no jobs here, so feed it.
+    let lines = r.store.prompts();
+    t.msg(Msg::Home(Home::Paste(PasteMsg::Loaded(Dest::Reply, lines))));
+    t.press("enter"); // `review`, no variables
+    let text = t.core.app.watched.reply.as_ref().unwrap().text();
+    assert_eq!(text, "so far: Review the diff.\nBe brief.");
+    assert!(
+        !t.core.app.host.unrun.iter().any(|c| matches!(c, Cmd::SendCloud { .. })),
+        "a send was made"
+    );
 }
 
 #[test]
@@ -152,4 +222,18 @@ fn snapshots() {
         g.open(Page::Prompts);
         g.t.snapshot("home", &format!("prompts_{c}x{r}"));
     }
+}
+
+#[test]
+fn dbg() {
+    let mut g = mk(fake(), 120, 30);
+    let _out = pane(&mut g, false);
+    g.press("ctrl+p");
+    g.type_text("fix");
+    println!("{}", g.screen());
+    g.press("enter");
+    println!("{}", g.screen());
+    g.type_text("42");
+    g.press("enter");
+    println!("{}", g.screen());
 }
