@@ -222,15 +222,3 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         Page::Prompts => prompts::view(app),
     })
 }
-
-/// Placeholder body of a page the lane has not drawn yet.
-pub fn stub(title: &str) -> Node<Root> {
-    col(
-        "p-1",
-        [
-            Node::from(heading(title)),
-            Node::from(text("Not drawn yet.")),
-        ],
-    )
-    .id(ID)
-}
