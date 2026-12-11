@@ -77,6 +77,7 @@ h/l | fold
 Enter | details · move under it
 o | open in browser
 u | remove
+c | copy branch
 Enter/i | type
 h | back
 / | find

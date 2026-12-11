@@ -129,6 +129,33 @@ pub fn for_activity(app: &App, sel: ASel) -> State {
                 at: (0, 0),
             }
         }
+        ASel::Branch(..) | ASel::Pr(..) => {
+            let r = super::rows::ref_of(&app.lanes.refs, sel);
+            let (title, branch, pr) = match r {
+                Some((b, Some(p))) => (
+                    format!("#{} {}", p.pr.number, p.pr.title),
+                    b.name.clone(),
+                    true,
+                ),
+                Some((b, None)) => (b.name.clone(), b.name.clone(), false),
+                None => (String::new(), String::new(), false),
+            };
+            let open = if pr {
+                "Open PR in browser"
+            } else {
+                "Open on GitHub"
+            };
+            State {
+                title,
+                items: vec![
+                    item(open, "o", Msg::OpenRef(sel)),
+                    item("Copy branch name", "c", Msg::Copy(branch)),
+                    item("Show details", "→", Msg::Focus(Lane::Details)),
+                ],
+                sel: 0,
+                at: (0, 0),
+            }
+        }
     }
 }
 

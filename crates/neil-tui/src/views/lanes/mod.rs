@@ -203,6 +203,18 @@ pub enum Msg {
     Menu(menu::CMsg),
     /// Select project `p` in Projects (a sub-project group's "open").
     GoProject(ProjectId),
+    /// The branches and PRs of a session activity were read (at `Snapshot::now`).
+    Refs(
+        ActivityId,
+        i64,
+        Result<Vec<home::store::BranchLine>, String>,
+    ),
+    /// Open a branch or PR row on GitHub (the PR, else the branch's compare page).
+    OpenRef(ASel),
+    /// Enter or a click on row `i` of `lane` (a PR row opens; others go to the next lane).
+    Activate(Lane, usize),
+    /// Copy this text to the terminal's clipboard (OSC 52), e.g. a branch name.
+    Copy(String),
 }
 
 #[derive(Debug, Default)]
@@ -241,6 +253,50 @@ pub struct State {
     pub starting: Vec<TermKey>,
     /// Replaces the shell's browser opener (tests).
     pub opener: Option<open::Opener>,
+    /// The read branches and PRs of session activities (shown under each).
+    pub refs: rows::RefMap,
+    /// Session activities whose branches are being read off the loop.
+    pub refs_busy: BTreeSet<ActivityId>,
+}
+
+/// How long read branches stay fresh, in seconds of `Snapshot::now`: a reload or a project
+/// change reads them again only after this (no polling of its own).
+pub const REFS_TTL: i64 = 120;
+
+/// Reads, off the loop, the branches and PRs of the shown session activities (Local and
+/// Cloud) that are not fresh: one job for all of them. Asked on a reload and on a project
+/// change; nothing when a read is under way or there is no job runner (tests send `Refs`).
+pub fn want_refs(app: &mut App) {
+    if !app.lanes.on {
+        return;
+    }
+    let live: BTreeSet<ActivityId> = app.home.snap.acts.iter().map(|a| a.id).collect();
+    app.lanes.refs.retain(|a, _| live.contains(a));
+    let now = app.home.snap.now;
+    let (r, _) = act_rows(app);
+    let l = &app.lanes;
+    let want: Vec<neil_storage::ActivityRow> = (r.iter())
+        .filter_map(|x| match x {
+            ARow::Act { idx, .. } => app.home.snap.acts.get(*idx),
+            _ => None,
+        })
+        .filter(|a| matches!(a.kind, ActivityKind::Local | ActivityKind::Cloud))
+        .filter(|a| !l.refs_busy.contains(&a.id))
+        .filter(|a| l.refs.get(&a.id).is_none_or(|x| now - x.at >= REFS_TTL))
+        .cloned()
+        .collect();
+    let (Some(j), Some(s)) = (app.jobs.as_ref(), app.home.store.clone()) else {
+        return;
+    };
+    if want.is_empty() {
+        return;
+    }
+    app.lanes.refs_busy.extend(want.iter().map(|a| a.id));
+    j.run(move |send| {
+        for a in want {
+            send(root(Msg::Refs(a.id, now, s.session_refs(&a))));
+        }
+    });
 }
 
 /// The session-id prefix of a terminal activity's own shell (`term:<activity id>`).
@@ -323,7 +379,7 @@ pub fn act_rows(app: &App) -> (Vec<ARow>, usize) {
         return (Vec::new(), 0);
     };
     let l = &app.lanes;
-    let r = rows::activities(&app.home.snap, p, &l.folded_groups, &l.folded_acts);
+    let r = rows::activities(&app.home.snap, p, &l.folded_groups, &l.folded_acts, &l.refs);
     let i = (l.act)
         .and_then(|a| r.iter().position(|x| x.sel() == a))
         .unwrap_or(0);
@@ -480,6 +536,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             app.lanes.on = on;
             if on {
                 home::update(app, home::Msg::Reload, fx);
+                want_refs(app);
                 focus(app, app.lanes.focus, fx);
             } else {
                 fx.focus = Some(crate::views::stage::ID.into());
@@ -501,6 +558,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 }
                 app.lanes.proj = Some(x.id);
                 app.lanes.plist.follow();
+                want_refs(app);
             }
             focus(app, Lane::Projects, fx);
         }
@@ -532,7 +590,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                     match r.get(i).map(ARow::sel) {
                         Some(ASel::Group(g)) => set(&mut app.lanes.folded_groups, g),
                         Some(ASel::Act(a)) => set(&mut app.lanes.folded_acts, a),
-                        None => {}
+                        _ => {}
                     }
                 }
             }
@@ -625,6 +683,29 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         }
         Msg::Picker(m) => picker::update(app, m, fx),
         Msg::Open(a) => open::start(app, a, fx),
+        Msg::Activate(l, i) => {
+            let m = activate(app, l, i);
+            return update(app, m, fx);
+        }
+        Msg::OpenRef(sel) => open::start_ref(app, sel, fx),
+        Msg::Copy(t) => {
+            fx.emit.extend(crate::term::select::osc52(&t));
+            crate::views::toasts::toast(app, crate::ui::Kind::Success, &format!("Copied {t}"));
+        }
+        Msg::Refs(a, at, r) => {
+            app.lanes.refs_busy.remove(&a);
+            // A failed read keeps what was shown and waits its time like a good one.
+            let rows = match r {
+                Ok(v) => v,
+                Err(_) => app
+                    .lanes
+                    .refs
+                    .remove(&a)
+                    .map(|x| x.rows)
+                    .unwrap_or_default(),
+            };
+            app.lanes.refs.insert(a, rows::Refs { at, rows });
+        }
         Msg::Opened(url, r) => open::done(app, &url, r, fx),
         Msg::Local(m) => local::update(app, m, fx),
         Msg::Subs(m) => subs::update(app, m, fx),
@@ -898,8 +979,12 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         (KeyCode::Char('m'), Lane::Projects) => p.map(|p| Msg::Begin(Mode::Move(p))),
         (KeyCode::Char('o'), Lane::Activities | Lane::Details) => match selected(app) {
             Some(ASel::Act(a)) => Some(Msg::Open(a)),
+            Some(r @ (ASel::Branch(..) | ASel::Pr(..))) => Some(Msg::OpenRef(r)),
             _ => None,
         },
+        (KeyCode::Char('c'), Lane::Activities | Lane::Details) => selected(app)
+            .and_then(|r| rows::ref_of(&l.refs, r))
+            .map(|(b, _)| Msg::Copy(b.name.clone())),
         (KeyCode::Char('u'), Lane::Activities) => match selected(app) {
             Some(ASel::Act(a)) => Some(Msg::Run(Op::Unassign(a))),
             _ => None,
@@ -949,8 +1034,18 @@ fn tree_key(app: &App, lane: Lane, k: &KeyEvent) -> Option<Option<Msg>> {
             _ => Msg::SelAct(i),
         }),
         Act::Fold(i, open) => Some(Msg::Fold(lane, i, open)),
-        Act::Activate(_) => Some(Msg::Focus(lane.next(1))),
+        Act::Activate(i) => Some(Msg::Activate(lane, i)),
     })
+}
+
+/// Enter (or a click) on row `i`: a PR row opens the PR, any other row the next lane.
+fn activate(app: &App, lane: Lane, i: usize) -> Msg {
+    if lane == Lane::Activities
+        && let Some(r @ ASel::Pr(..)) = act_rows(app).0.get(i).map(ARow::sel)
+    {
+        return Msg::OpenRef(r);
+    }
+    Msg::Focus(lane.next(1))
 }
 
 fn details_key(app: &App, k: &KeyEvent) -> Option<Root> {

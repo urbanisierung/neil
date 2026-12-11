@@ -58,7 +58,7 @@
 │                                  │┃                                                      ┃│                                                                                                          │
 │                                  │┃                                                      ┃│                                                                                                          │
 └──────────────────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────────────────────────────────┘
- Enter details · a add · . actions · o open in browser · x archive · u remove · L new local session · h/l fold                                            Ctrl+K menu · ? help · Tab lane · Ctrl+Q quit
+ Enter details · a add · . actions · o open in browser · x archive · u remove · L new local session · h/l fold · c copy branch                            Ctrl+K menu · ? help · Tab lane · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 gggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg

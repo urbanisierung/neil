@@ -124,6 +124,12 @@ impl Store for DesktopStore {
         s.candidates.retain(|id| keep.contains(id));
         Ok(s)
     }
+    fn session_refs(
+        &self,
+        a: &neil_storage::ActivityRow,
+    ) -> Result<Vec<neil_tui::views::home::store::BranchLine>, String> {
+        crate::session_refs::read(&self.w.db, &neil_core::onboard::SystemProbe, a)
+    }
     fn create_project_under(&self, n: &str, p: Option<ProjectId>) -> Result<ProjectId, String> {
         self.w.db.create_project_under(n, p)
     }

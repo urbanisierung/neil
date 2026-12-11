@@ -123,6 +123,28 @@ pub struct PrLine {
     pub title: String,
 }
 
+/// One branch of a session (docs/design/tui/05-lanes.md L14): the branch its folder is on,
+/// or one the session record names (a cloud session's outcome branch), with its PRs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BranchLine {
+    pub name: String,
+    /// `owner/name` it lives in, when known.
+    pub repo: Option<String>,
+    /// Against its upstream: `↑2 ↓1`, `pushed`, `not pushed`, `upstream gone`; empty when
+    /// the branch is not in a folder here (a cloud session's).
+    pub sync: String,
+    pub prs: Vec<PrRef>,
+}
+
+/// A pull request whose head is a session's branch (`gh pr list --head`). The number and
+/// title are the subscriptions' [`neil_storage::PrMatch`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrRef {
+    pub pr: neil_storage::PrMatch,
+    /// `open`, `draft`, `merged` or `closed`.
+    pub state: String,
+}
+
 /// A new local session over picked repositories (docs/design/tui/08-local-repos.md): each is
 /// checked out (reused or cloned), the session runs in `cwd`'s, the others are added.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,6 +182,11 @@ pub trait Store: Send + Sync {
         Err("gh is not available here: type the label".into())
     }
     /// `to == None`: back to Unsorted.
+    /// The branches and PRs of session activity `a` (a Local or Cloud one), sorted by name.
+    /// BLOCKS (git, `gh`): a job thread only. Read-only: never fetches, pushes or writes.
+    fn session_refs(&self, _a: &ActivityRow) -> Result<Vec<BranchLine>, String> {
+        Ok(vec![])
+    }
     fn file(&self, activity: ActivityId, to: Option<ProjectId>) -> Result<(), String>;
     fn create_project(&self, name: &str, note: &str, repos: &[String])
     -> Result<ProjectId, String>;
