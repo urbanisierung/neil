@@ -819,6 +819,8 @@ pub enum Action {
     OpenSetupPage(neil_core::onboard::Page),
     /// The repository scope wizard: which repositories Neil may touch (palette only).
     OpenScopeSetup,
+    /// Config sync: keep the config folder in a git repository (palette only).
+    OpenConfigSync,
     /// Open the config file in the editor (palette only; not bindable).
     OpenConfigFile,
     /// Ask which setting to explain (palette only).

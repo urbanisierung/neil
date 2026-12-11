@@ -287,7 +287,18 @@ fn fit(mut vm: LineVm, cols: u16) -> LineVm {
 
 /// The layout of the Line for this state: one `line_of`, fitted.
 fn layout(app: &App) -> (Vec<Seg>, Option<Seg>) {
-    segs(&fit(line_of(&app.host.st), app.cols))
+    let (mut v, usage) = segs(&fit(line_of(&app.host.st), app.cols));
+    // Config sync (09-config-sync): only while it is on; after the mode, so it is not cut.
+    if let Some((text, role)) = crate::views::layers::sync::chip(app) {
+        v.insert(
+            v.len().min(2),
+            Seg {
+                parts: vec![part(text, role)],
+                target: None,
+            },
+        );
+    }
+    (v, usage)
 }
 
 /// The leaf that paints the segments and records their hit regions.

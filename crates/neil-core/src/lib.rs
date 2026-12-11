@@ -12,6 +12,7 @@ pub mod cloud_discovery;
 pub mod cloud_hook;
 pub mod cloud_routines;
 pub mod config;
+pub mod config_sync;
 pub mod deeplink;
 pub mod detail;
 pub mod diary;

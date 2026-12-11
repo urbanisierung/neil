@@ -382,6 +382,10 @@ const GAPS: &[(&str, &str)] = &[
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
     (
+        "OpenConfigSync",
+        "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
+    ),
+    (
         "OpenSetupPage(Config)",
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
@@ -961,8 +965,9 @@ fn no_action_is_classic_only_without_a_listed_reason() {
 /// scrollback and the history search of a session's terminal), 38 after part 2 (the
 /// slash commands in the menu), 31 after part 3 (the Settings form by name and its
 /// text field), 23 after part 4 (the diary and ledger prompts and the session's topic and
-/// learning in that field), 21 after part 5 (the anu composer and its identities).
-const MAX_GAPS: usize = 21;
+/// learning in that field), 21 after part 5 (the anu composer and its identities), 22 with
+/// config sync (a new screen of the terminal shell, palette only like the scope wizard).
+const MAX_GAPS: usize = 22;
 
 /// Plumbing is no command: nothing binds it, it has no config name and the palette does not
 /// offer it.

@@ -89,6 +89,12 @@ a missing Claude program or login, several profiles without a default, a folder 
 exist. Gaps in optional features (repositories, GitHub, Narro, notifications) only show the
 `!` on the Settings tab; open setup from Settings → Get started or the palette when you want them.
 
+## Config sync (optional)
+
+On the first run, after the repository wizard, Neil offers once to keep `neil.toml`,
+`prompts/` and `profiles/` in a private git repository of yours (`s` skips; nothing is
+written). Later: Settings → "Config sync..." or the palette. See docs/CONFIG.md.
+
 ## Resuming
 
 Setup reads the file and the machine every time; it does not trust remembered answers. A

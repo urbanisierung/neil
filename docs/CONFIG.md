@@ -68,6 +68,17 @@ discard with `x`, keep editing); leaving the view keeps the draft (`●` on the 
   re-applies the draft, `x` discards it.
 - In safe mode (the config does not load) Settings opens first; a save is accepted when it
   adds no new problem.
+
+## Sync the config with git
+
+Settings → "Config sync..." (or Ctrl+K "config sync") keeps `neil.toml`, `prompts/*.md` and
+`profiles/*.md` of the user config folder in a private git repository of yours: type
+`owner/name` or a git URL, pick one of your GitHub repositories, or let Neil create a private
+one with `gh` (after you confirm). Neil commits and pushes each change by itself and pulls
+on start and every 5 minutes, with your own git credentials. Nothing else in the folder is
+shared (a `.gitignore` allows only those files). When two machines change the same file,
+sync pauses and asks which version wins; the other one is kept next to the file. Details:
+docs/design/tui/09-config-sync.md.
 - A saved change to a restart-only section (see above) shows "Restart to apply" and `!` on
   the tab.
 - Get started and Integrations open the setup checklist and the integrations hub.

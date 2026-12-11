@@ -132,8 +132,13 @@ pub fn hold_plan(app: &App) -> bool {
 }
 
 fn release(app: &mut App, fx: &mut Fx) {
-    if std::mem::take(&mut app.lu.scope.phase) != Phase::Idle {
+    let was = std::mem::take(&mut app.lu.scope.phase);
+    if was != Phase::Idle {
         setup::open_held(app, fx);
+    }
+    // The wizard opened by itself (first run): offer config sync next, once.
+    if was == Phase::Open {
+        super::sync::offer(app, fx);
     }
 }
 
