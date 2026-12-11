@@ -191,12 +191,7 @@ fn more_group_is_empty() {
 
 /// Pages whose source is owned by the keys lane and still says "Ctrl+Enter" until it merges.
 /// Empty this list when stage/tui8-keys is in.
-const KEYS_LANE_PENDING: &[&str] = &[
-    "docs/ux/",
-    "docs/feedback/",
-    "docs/security/",
-    "docs/cloud-follow/",
-];
+const KEYS_LANE_PENDING: &[&str] = &[];
 
 #[test]
 fn no_page_says_ctrl_enter() {
