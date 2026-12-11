@@ -1,6 +1,6 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
-┌╭Try cloud discovery─────────────────────────────────────────────────────────╮┐
+┌╭Try cloud discovery─────────────────────────────────────────────────────[x]─╮┐
 ││ Six short steps. Each one checks itself.                                   ││
 ││   1. gh is logged in with repo scope  ● pass                               ││
 ││      signed in as octo-demo, repo scope ok                                 ││
@@ -22,10 +22,10 @@
 ││                                                                            ││
 ││ j k move  Enter act  r recheck  c copy  Esc close                          ││
 └╰────────────────────────────────────────────────────────────────────────────╯┘
- r check now                                                        Ctrl+Q quit
+ j/k move · Enter act · r recheck · c copy · n new session · Esc cl Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
-deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
+deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggeed
 de.gggggggggggggggggggggggggggggggggggggggg...................................ed
 de.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj...............................ed
 de.gggggggggggggggggggggggggggggggggggggggggg.................................ed
@@ -47,7 +47,7 @@ de............................................................................ed
 de............................................................................ed
 de.ggggggggggggggggggggggggggggggggggggggggggggggggg..........................ed
 deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
-.hffffffffff........................................................ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.

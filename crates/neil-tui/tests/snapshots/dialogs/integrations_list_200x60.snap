@@ -20,7 +20,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
-│                            ││                    ╭ Integrations: what Neil is connected to ───────────────────────────────────────────────────────╮      ││                                          │
+│                            ││                    ╭ Integrations: what Neil is connected to ───────────────────────────[x]─────────────────────────╮      ││                                          │
 │                            ││                    │ 3 need you · 7 connected · 2 off                                                               │      ││                                          │
 │                            ││                    │ > Browser checks (Narro)   error       narro not found                                         │      ││                                          │
 │                            ││                    │     Let a session check a web page in a real browser.                                          │      ││                                          │
@@ -58,7 +58,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────┘
- r check now                                                                                                                                                                                Ctrl+Q quit
+ j/k move · Enter open · Tab field · Esc back                                                                                                                                               Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 ddddddddddddddddddddddddddddddehhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeedddddddddddddddddddddddddddddddddddddddddddd
@@ -81,7 +81,7 @@ d............................de.................................................
 d............................de............................................................................................................................ed..........................................d
 d............................de............................................................................................................................ed..........................................d
 d............................de............................................................................................................................ed..........................................d
-d............................de....................dhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddd......ed..........................................d
+d............................de....................dhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhdddddddddddddddddddddddddddgggdddddddddddddddddddddddddd......ed..........................................d
 d............................de....................d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d......ed..........................................d
 d............................de....................d.kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk.........................d......ed..........................................d
 d............................de....................d.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........................d......ed..........................................d
@@ -119,7 +119,7 @@ d............................de.................................................
 d............................de............................................................................................................................ed..........................................d
 d............................de............................................................................................................................ed..........................................d
 ddddddddddddddddddddddddddddddeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeedddddddddddddddddddddddddddddddddddddddddddd
-.hffffffffff................................................................................................................................................................................ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggg...............................................................................................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................

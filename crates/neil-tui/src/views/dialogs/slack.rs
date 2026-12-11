@@ -24,6 +24,9 @@ pub struct State {
     pub ui: Option<SlackThreadUi>,
     /// Cloned out of the app handle when the dialog opens (tests put fakes here).
     pub hooks: Option<SlackHooks>,
+    /// The form the command that opens the dialog carries (`Cmd::OpenSlackThread`); the next
+    /// open takes it instead of the selected row's title.
+    pub prefill: Option<Prefill>,
 }
 
 /// Messages of this dialog.
@@ -64,6 +67,7 @@ pub fn open(app: &mut App, _fx: &mut Fx) {
     if app.dialogs.slack.hooks.is_none() {
         return;
     }
+    let given = app.dialogs.slack.prefill.take();
     let title: String = app
         .fleet
         .rows
@@ -76,7 +80,9 @@ pub fn open(app: &mut App, _fx: &mut Fx) {
                 .collect()
         })
         .unwrap_or_default();
-    let p = if title.is_empty() {
+    let p = if let Some(p) = given {
+        p
+    } else if title.is_empty() {
         Prefill::default()
     } else {
         Prefill {

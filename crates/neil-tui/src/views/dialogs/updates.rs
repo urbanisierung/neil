@@ -4,12 +4,13 @@
 //! from outside and is redacted there); what `neil-update` offers is the Update card of the
 //! Integrations hub.
 
-use super::{frame, line, room};
+use super::slack::kit;
+use super::{frame_hits, line, room};
 use crate::app::App;
 use crate::rt::Fx;
-use crate::ui::Node;
+use crate::ui::{Kind as Tk, Node};
 use crate::{Msg as RootMsg, views::dialogs};
-use neil_ui::handle::{HubLoadFn, SetKvFn};
+use neil_ui::handle::{HubLoadFn, OpenFn, SetKvFn};
 use neil_ui::registry::ViewId;
 use neil_ui::updates as up;
 use neil_ui::views::{ViewData, feed};
@@ -31,6 +32,15 @@ pub struct State {
     now: i64,
     loading: bool,
     pub hooks: Option<Hooks>,
+    /// Hands a link to the browser (a test puts a fake; else the handle's).
+    pub open: Option<Arc<OpenFn>>,
+}
+
+impl State {
+    /// The row that has the cursor.
+    pub fn choice(&self) -> usize {
+        self.st.as_ref().map_or(0, |s| s.updates.choice)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -40,6 +50,12 @@ pub enum Msg {
     Move(i32),
     Filter,
     MarkRead,
+    /// `Enter`: the session of the row on the Stage.
+    Enter,
+    /// `o`: the row's routine or run on claude.ai.
+    Open,
+    /// The browser was asked (off the loop): how it ended.
+    Opened(Result<(), String>),
     Close,
 }
 
@@ -81,7 +97,74 @@ pub fn opened(app: &mut App, k: dialogs::Kind) {
     }
 }
 
-pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
+/// A click on entry `i`.
+pub fn pick(app: &mut App, i: usize) {
+    let s = &mut app.dialogs.updates;
+    if let Some(st) = s.st.as_mut() {
+        let n = up::entries(st, s.now).len();
+        st.updates.choice = i.min(n.saturating_sub(1));
+    }
+}
+
+fn entry(app: &App) -> Option<up::Entry> {
+    let s = &app.dialogs.updates;
+    let st = s.st.as_ref()?;
+    up::entries(st, s.now).into_iter().nth(st.updates.choice)
+}
+
+fn toast(app: &mut App, kind: Tk, t: &str) {
+    crate::views::toasts::toast(app, kind, t);
+}
+
+/// `Enter`: a run that started a session of the board puts it on the Stage; else it says why.
+fn enter(app: &mut App, fx: &mut Fx) {
+    let Some(e) = entry(app) else { return };
+    let sid = (e.session.as_deref())
+        .and_then(|x| x.parse::<neil_core::SessionId>().ok())
+        .filter(|x| app.host.st.all.find(x).is_some());
+    if let Some(sid) = sid {
+        update(app, Msg::Close, fx);
+        let c = crate::views::stage::drive::In::Click(neil_ui::stage::Click::Row(sid));
+        let m = RootMsg::Stage(crate::views::stage::Msg::In(c, app.now_ms()));
+        return crate::views::update(app, m, fx);
+    }
+    let why = match e.source {
+        up::Source::Subscription => "A subscription event has no session to open",
+        _ => "This run started no session on the board",
+    };
+    toast(app, Tk::Warning, why);
+}
+
+/// `o`: the page of the row's routine, else of its cloud session, as a claude.ai link (D4:
+/// the browser is the user's; Neil only hands it the link), asked off the loop.
+fn open_link(app: &mut App, fx: &mut Fx) {
+    let Some(e) = entry(app) else { return };
+    let link = (e.trigger.as_deref().and_then(neil_ui::ClaudeLink::routine))
+        .or_else(|| e.cloud.as_deref().and_then(neil_ui::ClaudeLink::session));
+    let Some(link) = link else {
+        return toast(
+            app,
+            Tk::Warning,
+            "Nothing to open on claude.ai for this row",
+        );
+    };
+    let f = (app.dialogs.updates.open.clone())
+        .or_else(|| app.jobs.as_ref().map(|j| j.handle().open.clone()));
+    let Some(f) = f else {
+        return toast(app, Tk::Warning, "Opening links is not available here");
+    };
+    let work = move || f(&neil_ui::BrowserLink::Claude(link), None);
+    kit::run(app, fx, work, |r| msg(Msg::Opened(r)));
+}
+
+pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
+    match m {
+        Msg::Enter => return enter(app, fx),
+        Msg::Open => return open_link(app, fx),
+        Msg::Opened(Ok(())) => return toast(app, Tk::Success, "Opened on claude.ai"),
+        Msg::Opened(Err(e)) => return toast(app, Tk::Warning, &format!("Not opened: {e}")),
+        _ => {}
+    }
     let s = &mut app.dialogs.updates;
     let Some(st) = s.st.as_mut() else { return };
     match m {
@@ -115,6 +198,7 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut Fx) {
             s.st = None;
             app.dialogs.open = None;
         }
+        Msg::Enter | Msg::Open | Msg::Opened(_) => {}
     }
 }
 
@@ -134,6 +218,8 @@ pub fn key(_app: &App, k: &KeyEvent) -> Option<RootMsg> {
         KeyCode::PageUp => Msg::Move(-5),
         KeyCode::Char('f') => Msg::Filter,
         KeyCode::Char('r') => Msg::MarkRead,
+        KeyCode::Enter => Msg::Enter,
+        KeyCode::Char('o') => Msg::Open,
         _ => return None,
     }))
 }
@@ -151,9 +237,9 @@ fn tone(t: neil_ui::view::Tone) -> &'static str {
 
 pub fn view(app: &App) -> Node<RootMsg> {
     let s = &app.dialogs.updates;
-    let hints = "j/k move · f filter · r mark all read · Esc close";
+    let hints = "j/k move · Enter select · o open · f filter · Esc close";
     let Some(st) = s.st.as_ref() else {
-        return frame(app, "Updates", vec![], hints);
+        return frame_hits(app, "Updates", vec![], hints, vec![]);
     };
     let all = up::entries(st, s.now);
     let at = st.updates.choice.min(all.len().saturating_sub(1));
@@ -184,12 +270,15 @@ pub fn view(app: &App) -> Node<RootMsg> {
     let n = room(app).saturating_sub(rows.len());
     let start = at.saturating_sub(n.saturating_sub(7));
     let mut left = n;
+    let mut hit: Vec<Option<usize>> = vec![];
     for (i, e) in all.iter().enumerate().skip(start) {
         if left == 0 {
             break;
         }
         let mark = if i == at { ">" } else { " " };
         let dot = if e.unread { "*" } else { " " };
+        hit.resize(rows.len(), None);
+        hit.push(Some(i));
         rows.push(line(
             tone(e.tone),
             format!("{mark}{dot} {:<44} {:<10} {}", e.title, e.verdict, e.ago),
@@ -221,5 +310,5 @@ pub fn view(app: &App) -> Node<RootMsg> {
             ),
         ));
     }
-    frame(app, "Updates", rows, hints)
+    frame_hits(app, "Updates", rows, hints, hit)
 }

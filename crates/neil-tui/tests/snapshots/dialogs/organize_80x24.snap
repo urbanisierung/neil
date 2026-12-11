@@ -1,6 +1,6 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
-┌╭Organize sessions───────────────────────────────────────────────────────────╮┐
+┌╭Organize sessions───────────────────────────────────────────────────────[x]─╮┐
 ││ 3 suggestions                                                              ││
 ││                                                                            ││
 ││   New group "payments"  same repo, 3 sessions                              ││
@@ -22,10 +22,10 @@
 ││                                                                            ││
 ││ ↑/↓ move  Enter accept  a accept all  d dismiss  Esc close                 ││
 └╰────────────────────────────────────────────────────────────────────────────╯┘
- r check now                                                        Ctrl+Q quit
+ j/k move · Enter accept · a all · d dismiss · Esc close            Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
-deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
+deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggeed
 de.ggggggggggggg..............................................................ed
 de............................................................................ed
 de.fffffffffffffffffffffffffffffffffffffffffffff..............................ed
@@ -47,7 +47,7 @@ de............................................................................ed
 de............................................................................ed
 de.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.................ed
 deeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeed
-.hffffffffff........................................................ggggggggggg.
+.ggggggggggggggggggggggggggggggggggggggggggggggggggggggg............ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.

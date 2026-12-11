@@ -11,7 +11,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
-│                            ││                   ╭Send feedback to Neil─────────────────────────────────────────────────────────────────────────────╮     ││                                          │
+│                            ││                   ╭Send feedback to Neil─────────────────────────────────────────────────────────────────────────[x]─╮     ││                                          │
 │                            ││                   │ Opens a prefilled issue on GitHub. You review it and press Submit there; Neil sends nothing and  │     ││                                          │
 │                            ││                   │ uses no token.                                                                                   │     ││                                          │
 │                            ││                   │                                                                                                  │     ││                                          │
@@ -58,7 +58,7 @@
 │                            ││                                                                                                                            ││                                          │
 │                            ││                                                                                                                            ││                                          │
 └────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────┘
- r check now                                                                                                                                                                                Ctrl+Q quit
+ Tab next field · Ctrl+G draft with AI · Ctrl+Enter open · Esc cancel                                                                                                                       Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 dddddddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -72,7 +72,7 @@ d............................dd.................................................
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
-d............................dd...................eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.....dd..........................................d
+d............................dd...................eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeegggee.....dd..........................................d
 d............................dd...................e.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..e.....dd..........................................d
 d............................dd...................e.gggggggggggggg...................................................................................e.....dd..........................................d
 d............................dd...................e..................................................................................................e.....dd..........................................d
@@ -119,7 +119,7 @@ d............................dd.................................................
 d............................dd............................................................................................................................dd..........................................d
 d............................dd............................................................................................................................dd..........................................d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-.hffffffffff................................................................................................................................................................................ggggggggggg.
+.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.......................................................................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................................................................................................

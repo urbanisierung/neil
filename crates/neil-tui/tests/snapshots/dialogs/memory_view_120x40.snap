@@ -15,7 +15,7 @@
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
-│                        │╭ Memory: acme/demo ──────────────────────────────────────────────╮                          │
+│                        │╭ Memory: acme/demo ──────────────────────────[x]─────────────────╮                          │
 │                        ││ Read-only (edit: CLAUDE.md only). Nothing is s…                 │                          │
 │                        ││ MEMORY.md                                                       │                          │
 │                        ││ # Memory index                                                  │                          │
@@ -38,7 +38,7 @@
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- r check now                                                                                                Ctrl+Q quit
+ j/k move · Enter view · e edit · Esc back                                                                  Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 dddddddddddddddddddddddddddhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
@@ -56,7 +56,7 @@ d........................dd.....................................................
 d........................dd............................................................................................d
 d........................dd............................................................................................d
 d........................dd............................................................................................d
-d........................ddhhhhhhhhhhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddd..........................d
+d........................ddhhhhhhhhhhhhhhhhhhhddddddddddddddddddddddddddgggdddddddddddddddddd..........................d
 d........................dd.ggggggggggggggggggggggggggggggggggggggggggggggg.................d..........................d
 d........................dd.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.................d..........................d
 d........................dd.................................................................d..........................d
@@ -79,7 +79,7 @@ d........................dd.....................................................
 d........................dd............................................................................................d
 d........................dd............................................................................................d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-.hffffffffff................................................................................................ggggggggggg.
+.ggggggggggggggggggggggggggggggggggggggggg..................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
