@@ -18,7 +18,7 @@ use crate::ui::{Node, Text, col, row, text};
 use crate::{App, Msg};
 
 /// A key that types into a text field: a character with no `Ctrl`, `Alt` or meta (`Shift`
-/// types too). The input rule (docs/design/tui/07-best-practices.md §7): while a text field
+/// types too). The input rule (docs/design/tui/07-best-practices.md §5): while a text field
 /// has the keyboard, every such key is text, never a shortcut.
 pub fn types(k: &ratatui::crossterm::event::KeyEvent) -> bool {
     use ratatui::crossterm::event::{KeyCode, KeyModifiers};
