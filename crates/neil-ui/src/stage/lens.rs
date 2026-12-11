@@ -1540,13 +1540,13 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
     // The groups: the own ones in the person's order, then the repositories by name.
     let mut place = vec![0u32; names.len()];
     let mut repos: Vec<u32> = (owned as u32..names.len() as u32).collect();
-    neil_core::sort::by_key(&mut *repos, |g| names[*g as usize]);
+    neil_core::sort::by_key(&mut repos, |g| names[*g as usize]);
     for (i, g) in (0..owned as u32).chain(repos).enumerate() {
         place[g as usize] = i as u32;
     }
     // Stable order: the group, then the sort, then title and id.
     let sort = b.sort;
-    neil_core::sort::by(&mut *sorted, |x, y| {
+    neil_core::sort::by(&mut sorted, |x, y| {
         let (x, y) = (&all[*x as usize], &all[*y as usize]);
         let by = match sort {
             Sort::Name => x.rank.cmp(&y.rank),
@@ -1560,7 +1560,7 @@ fn session_rows(st: &UiState, q: &Query, b: &mut Built) {
             .then_with(|| x.f.title.cmp(&y.f.title))
             .then_with(|| x.id.cmp(y.id))
     });
-    neil_core::sort::by(&mut *old, |x, y| {
+    neil_core::sort::by(&mut old, |x, y| {
         x.f.title.cmp(&y.f.title).then_with(|| x.id.cmp(y.id))
     });
 
@@ -2213,7 +2213,7 @@ pub fn fit_page(st: &mut UiState, win_w: f32, win_h: f32) {
         _ => None,
     });
     // The lens in focus is last: with the same lens twice, the pane in focus wins.
-    neil_core::sort::by_key(&mut *lenses, |(l, _)| Some(*l) == focused);
+    neil_core::sort::by_key(&mut lenses, |(l, _)| Some(*l) == focused);
     // B2/Z: the strip of a refused or missing cloud list takes one line of the lens.
     let strip = sessions_head::degraded(st) as u32 as f32 * LENS_LINE_PX as f32;
     for (l, w) in lenses {

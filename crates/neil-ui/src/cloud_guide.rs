@@ -157,7 +157,7 @@ pub fn verdict(lines: &[DoctorLine], s: StepId) -> Option<Verdict> {
         .cloned()
         .collect();
     let worst = mine.iter().map(|l| l.sev).max()?;
-    neil_core::sort::by_key(&mut *mine, |l| std::cmp::Reverse(l.sev));
+    neil_core::sort::by_key(&mut mine, |l| std::cmp::Reverse(l.sev));
     let chip = if worst >= Sev::Warn {
         Chip::Fail
     } else {

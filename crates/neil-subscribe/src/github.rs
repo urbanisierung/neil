@@ -205,7 +205,7 @@ pub fn map_repo_events(
         .filter(|e| event_key(e).is_some_and(|k| is_new(&k)))
         .filter_map(|e| Some((id_of(e)?, map_event(sub, repo, e)?)))
         .collect();
-    neil_core::sort::by_key(&mut *v, |(i, _)| *i);
+    neil_core::sort::by_key(&mut v, |(i, _)| *i);
     v.into_iter().map(|(_, e)| e).collect()
 }
 
@@ -248,7 +248,7 @@ pub fn map_failed_runs(
             Some((id, Emitted { kind: "gh.ci_failed".into(), data: d }))
         })
         .collect();
-    neil_core::sort::by_key(&mut *v, |(i, _)| *i);
+    neil_core::sort::by_key(&mut v, |(i, _)| *i);
     v.into_iter().map(|(_, e)| e).collect()
 }
 

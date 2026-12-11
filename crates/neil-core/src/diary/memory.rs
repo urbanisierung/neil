@@ -31,7 +31,7 @@ pub fn list_memory(dir: &Path) -> Vec<MemFile> {
             })
         })
         .collect();
-    crate::sort::by(&mut *out, |a, b| a.name.cmp(&b.name));
+    crate::sort::by(&mut out, |a, b| a.name.cmp(&b.name));
     out
 }
 

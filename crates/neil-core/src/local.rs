@@ -227,7 +227,7 @@ pub fn fallback_bin_dirs(
                 .map(|p| p.parse().unwrap_or(0))
                 .collect()
         };
-        crate::sort::by_key(&mut *versions, |n| std::cmp::Reverse(key(n)));
+        crate::sort::by_key(&mut versions, |n| std::cmp::Reverse(key(n)));
         v.extend(versions.iter().map(|n| nvm.join(n).join("bin")));
     }
     if let Some(appdata) = env("APPDATA") {

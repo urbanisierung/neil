@@ -1055,7 +1055,7 @@ impl<E: Exec + 'static> Doctor<'_, E> {
                         && self.s.serves(&r.profile)
                 })
                 .collect();
-            neil_core::sort::by_key(&mut *live, |r| std::cmp::Reverse(r.updated_at));
+            neil_core::sort::by_key(&mut live, |r| std::cmp::Reverse(r.updated_at));
             live.iter()
                 .filter_map(|r| r.repo.as_deref())
                 .for_each(&mut add);
@@ -1138,7 +1138,7 @@ impl<E: Exec + 'static> Doctor<'_, E> {
                     .into_iter()
                     .filter(|(b, _)| !b.starts_with(cd::BRANCH_PREFIX))
                     .collect();
-                neil_core::sort::by_key(&mut *own, |(b, t)| (std::cmp::Reverse(*t), b.clone()));
+                neil_core::sort::by_key(&mut own, |(b, t)| (std::cmp::Reverse(*t), b.clone()));
                 match own.first() {
                     Some((_, t)) => {
                         sh.newest_push = sh.newest_push.max(Some(*t));

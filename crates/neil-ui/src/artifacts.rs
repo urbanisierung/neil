@@ -260,7 +260,7 @@ pub fn rows_of(st: &UiState) -> &[Artifact] {
 pub fn listed(st: &UiState) -> Vec<&Artifact> {
     let f = st.artifacts.filter;
     let mut v: Vec<&Artifact> = rows_of(st).iter().filter(|a| f.keeps(a)).collect();
-    neil_core::sort::by(&mut *v, |a, b| {
+    neil_core::sort::by(&mut v, |a, b| {
         b.updated_at
             .cmp(&a.updated_at)
             .then_with(|| a.id.cmp(&b.id))
@@ -550,7 +550,7 @@ pub fn session_rows(st: &UiState, id: &str, now: i64) -> Vec<SessionRow> {
         .iter()
         .filter(|a| a.session_id.as_deref() == Some(id))
         .collect();
-    neil_core::sort::by(&mut *v, |a, b| {
+    neil_core::sort::by(&mut v, |a, b| {
         b.updated_at
             .cmp(&a.updated_at)
             .then_with(|| a.id.cmp(&b.id))

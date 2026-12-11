@@ -723,7 +723,7 @@ pub fn cloud_api_logins(cfg: &neil_core::config::Config) -> Vec<ApiLogin> {
     let default_profile = neil_core::config::active_profile_name(cfg, None, None)
         .unwrap_or_else(|_| "default".into());
     let mut names: Vec<&String> = cfg.profiles.keys().collect();
-    neil_core::sort::by_key(&mut *names, |n| (**n != default_profile, (*n).clone()));
+    neil_core::sort::by_key(&mut names, |n| (**n != default_profile, (*n).clone()));
     let scratch = crate::wire::data_dir(cfg).join("cloud-host");
     let mut out: Vec<ApiLogin> = vec![];
     for name in names {

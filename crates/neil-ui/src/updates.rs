@@ -242,7 +242,7 @@ pub fn all(st: &UiState, now: i64) -> Vec<Entry> {
         )
         .chain(crate::routines::run_entries(st, now))
         .collect();
-    neil_core::sort::by(&mut *v, |a, b| {
+    neil_core::sort::by(&mut v, |a, b| {
         b.ts.cmp(&a.ts).then_with(|| b.key.cmp(&a.key))
     });
     v.truncate(MAX_ENTRIES);

@@ -124,7 +124,7 @@ pub fn browse(typed: &str) -> Vec<String> {
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|n| n.starts_with(prefix) && (prefix.starts_with('.') || !n.starts_with('.')))
         .collect();
-    neil_core::sort::by_key(&mut *names, |n| n.to_lowercase());
+    neil_core::sort::by_key(&mut names, |n| n.to_lowercase());
     names.truncate(DIR_ROWS);
     names
         .into_iter()

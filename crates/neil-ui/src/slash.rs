@@ -238,7 +238,7 @@ fn entry(name: String, text: &str, source: Source, fallback_name: bool) -> Optio
 fn scan_commands(dir: &Path, prefix: &str, depth: usize, src: Source, out: &mut Vec<SlashCmd>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     let mut items: Vec<_> = rd.flatten().collect();
-    neil_core::sort::by_key(&mut *items, |e| e.file_name());
+    neil_core::sort::by_key(&mut items, |e| e.file_name());
     for e in items {
         if out.len() >= MAX_ENTRIES {
             return;
@@ -262,7 +262,7 @@ fn scan_commands(dir: &Path, prefix: &str, depth: usize, src: Source, out: &mut 
 fn scan_skills(dir: &Path, src: Source, out: &mut Vec<SlashCmd>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     let mut items: Vec<_> = rd.flatten().collect();
-    neil_core::sort::by_key(&mut *items, |e| e.file_name());
+    neil_core::sort::by_key(&mut items, |e| e.file_name());
     for e in items {
         if out.len() >= MAX_ENTRIES {
             return;

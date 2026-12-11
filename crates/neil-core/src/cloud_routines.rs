@@ -133,7 +133,7 @@ pub struct Routine {
 pub fn group(runs: &[Run]) -> Vec<Routine> {
     let mut out: Vec<Routine> = vec![];
     let mut sorted: Vec<&Run> = runs.iter().collect();
-    crate::sort::by(&mut *sorted, |a, b| {
+    crate::sort::by(&mut sorted, |a, b| {
         b.at().cmp(&a.at()).then(b.session_id.cmp(&a.session_id))
     });
     for r in sorted {

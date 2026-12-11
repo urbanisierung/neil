@@ -331,11 +331,11 @@ pub fn sorted(items: &[QueueItem], by: QueueSort) -> Vec<usize> {
     match by {
         QueueSort::Rank => {}
         // An unknown start (`since <= 0`) is last.
-        QueueSort::Age => neil_core::sort::by_key(&mut *at, |i| {
+        QueueSort::Age => neil_core::sort::by_key(&mut at, |i| {
             let s = items[*i].since;
             (s <= 0, s)
         }),
-        QueueSort::Kind => neil_core::sort::by_key(&mut *at, |i| items[*i].kind),
+        QueueSort::Kind => neil_core::sort::by_key(&mut at, |i| items[*i].kind),
     }
     at
 }
@@ -938,7 +938,7 @@ fn order(items: &mut [QueueItem], now: i64) {
 /// the larger fleet, then by name.
 fn fleet_of(by_repo: BTreeMap<String, Counts>) -> Vec<(String, Counts)> {
     let mut v: Vec<(String, Counts)> = by_repo.into_iter().collect();
-    neil_core::sort::by(&mut *v, |a, b| {
+    neil_core::sort::by(&mut v, |a, b| {
         let need = |c: &Counts| c.asks + c.stuck;
         (need(&b.1).cmp(&need(&a.1)))
             .then(b.1.sessions.cmp(&a.1.sessions))

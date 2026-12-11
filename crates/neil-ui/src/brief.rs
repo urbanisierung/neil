@@ -110,9 +110,9 @@ impl Lists {
     /// The detail loader's lists (WP6), newest commit first, largest file change first.
     pub fn from_detail(l: &neil_core::detail::Lists, now: i64) -> Self {
         let mut commits = l.commits.clone();
-        neil_core::sort::by_key(&mut *commits, |c| std::cmp::Reverse(c.at));
+        neil_core::sort::by_key(&mut commits, |c| std::cmp::Reverse(c.at));
         let mut files = l.files.clone();
-        neil_core::sort::by_key(&mut *files, |f| {
+        neil_core::sort::by_key(&mut files, |f| {
             std::cmp::Reverse(f.additions as u64 + f.deletions as u64)
         });
         let cap = |n: u64| n.min(u32::MAX as u64) as u32;

@@ -350,7 +350,7 @@ pub fn rows(src: &ActivitySrc) -> Vec<ActivityRow> {
         push(at, format!("{CHECK_STILL}{w}"));
     }
     // Newest first; of two rows of one second the later event first.
-    neil_core::sort::by_key(&mut *out, |r| r.at);
+    neil_core::sort::by_key(&mut out, |r| r.at);
     out.reverse();
     collapse(out)
 }

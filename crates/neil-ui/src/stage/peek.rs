@@ -645,7 +645,7 @@ fn checks(src: &PeekSrc) -> Option<PeekBlock<ChecksVm>> {
             (rank, name.clone(), word)
         })
         .collect();
-    neil_core::sort::by_key(&mut *rows, |r| r.0);
+    neil_core::sort::by_key(&mut rows, |r| r.0);
     let passed = rows.iter().filter(|r| r.2 == "passed").count();
     Some(PeekBlock::Ready(ChecksVm {
         age: String::new(),

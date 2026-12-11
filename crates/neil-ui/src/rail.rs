@@ -885,8 +885,8 @@ pub fn shape_full(tree: Vec<FleetRow>, cx: &Cx) -> Shape {
         }
     }
     let by_wait = |a: &FleetRow, b: &FleetRow| a.since.cmp(&b.since).then_with(|| a.id.cmp(&b.id));
-    neil_core::sort::by(&mut *needs, by_wait);
-    neil_core::sort::by(&mut *stuck, by_wait);
+    neil_core::sort::by(&mut needs, by_wait);
+    neil_core::sort::by(&mut stuck, by_wait);
     let bud = budget(cx.avail, needs.len(), stuck.len());
     let mut out: Vec<FleetRow> = vec![];
     let sel_stop = |s: &Stop| cx.stop == Some(s);
@@ -1218,7 +1218,7 @@ pub fn members(tree: &[FleetRow], cx: &Cx, stop: &Stop) -> Vec<SessionId> {
     }
     // Attention and ready tables: oldest first.
     if matches!(stop, Stop::Head(_) | Stop::More(_) | Stop::Ready) {
-        neil_core::sort::by(&mut *out, |a, b| {
+        neil_core::sort::by(&mut out, |a, b| {
             let s = |i: &SessionId| cx.facts.get(i).map_or(0, |f| f.since);
             s(a).cmp(&s(b)).then_with(|| a.cmp(b))
         });
@@ -1266,7 +1266,7 @@ pub fn next_attention(
         .filter(|(id, f)| f.bucket == Bucket::Stuck && !f.archived && !needs_me.contains(id))
         .map(|(id, f)| (id, f.since))
         .collect();
-    neil_core::sort::by(&mut *stuck, |a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+    neil_core::sort::by(&mut stuck, |a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
     let all: Vec<&SessionId> = needs_me
         .iter()
         .chain(stuck.into_iter().map(|s| s.0))

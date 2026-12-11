@@ -244,7 +244,7 @@ fn sessions(st: &UiState) -> Vec<MenuRow> {
     };
     if !st.rail.is_empty() {
         let mut all: Vec<_> = st.rail.iter().filter(|(_, f)| !f.archived).collect();
-        neil_core::sort::by(&mut *all, |a, b| {
+        neil_core::sort::by(&mut all, |a, b| {
             (b.1.last_change, a.0).cmp(&(a.1.last_change, b.0))
         });
         return (all.into_iter())
@@ -349,7 +349,7 @@ fn search(entries: &[MenuRow], query: &str) -> Vec<usize> {
             Some((s, i))
         })
         .collect();
-    neil_core::sort::by(&mut *hits, |a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    neil_core::sort::by(&mut hits, |a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     hits.into_iter().map(|h| h.1).collect()
 }
 
