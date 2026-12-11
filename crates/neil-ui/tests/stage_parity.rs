@@ -378,6 +378,10 @@ const GAPS: &[(&str, &str)] = &[
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
     (
+        "OpenScopeSetup",
+        "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
+    ),
+    (
         "OpenSetupPage(Config)",
         "The setup, integrations and configuration screens (§9.5 lists no lens for them): Stage has Settings and `edit config with Claude…`, not this screen.",
     ),
