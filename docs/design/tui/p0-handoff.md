@@ -60,15 +60,21 @@ clicks to `neil_ui::stage::event` and paints `LensVm` (no lens logic of its own)
 - Run an Action: `Host::action(Action)` (`neil_ui::reduce`); a stage input: `Host::event(Input)`;
   keys/clicks: `Host::key`, `Host::click`. They return `Vec<Cmd>`.
 - Run Cmds: `host::run(app, cmds)` -> `Jobs::run_cmd(cmd) -> Option<Cmd>` (off the loop; the answer is
-  `lens::Msg::Done(toast)`). Wired: Refresh, ItemOverlay, Archive, Unarchive, Overlay, Batch. The rest is
-  returned and kept in `Host::unrun` (tests read it).
+  `lens::Msg::Done(toast)`). Wired: Refresh, ItemOverlay, Archive, Unarchive, Overlay, Batch, and in
+  `lens/cmds.rs` (`Jobs::run_more`): OpenPr/OpenCompare/OpenArtifact/OpenClaude (`h.open`), PrTask (`hub.pr_task` ->
+  `lens::Msg::PrTask` -> `pr_task_ready`: the wizard state is set), CloudCheck (`hub.cloud_check`, then a board read),
+  ReloadView (`hub.load` -> `lens::Msg::View`; Prs -> `set_prs`, others -> `st.hub`), Spawn, Resume, FollowCloud,
+  Alongside, CloneCheckout, CancelClone, Terminate, Group (blocking thread), Allow (`lens::Msg::Allow` -> stage
+  `Input::Allow`). The rest is returned and kept in `Host::unrun` (tests read it). Tests: `tests/cmds.rs` (a minimal
+  `AppHandle` with an in-memory orchestrator and stub hooks; also the live path `App::live` -> lens, Alt+S/G/R).
 - Feeding: `Jobs::read_board` sends `lens::Msg::Views` before `RtMsg::Board`; `App::rt` calls `Host::feed_now`.
   Tests: `Host::feed_views(views, now)`.
 - Layers: `Layer::DotList` (the `.` list of marked rows) and `Find` (filter) are drawn in the lens; any other
   stage layer is closed again with a toast until 4.x draw it; Menu/Help keys stay the shell's.
 
-TODO (not done): Cmds not run (answers/sends need a terminal guard: phase 2; Spawn, Resume, Follow/Clone,
-Group edits, OpenPr/OpenClaude, ApprovePrs, Narro, Config, Allow, CloudCheck, ReloadView and the rest);
+TODO (not done): Cmds not run: Answer, SendLine, Compact, SendKeys, Narro and Local terminal Cmds need a
+terminal guard/screen (phase 2); Config (the Settings lens keeps its own edit state, 4b); setup/Open* dialogs,
+Plugin, Anu, copy Cmds (4.x); the wizard that `PrTask` fills and the Allow lens are state only until 4.x draws them;
 `ReduceCtx` has `guard`/`screen` = none; the peek/foot of the lens vm is not drawn; the head's state counts
 are text, not click targets (`Click::FilterWord`); needs rows are one line; mouse `Shift` range needs a
 terminal that reports it.
@@ -88,7 +94,7 @@ terminal that reports it.
 - Confirm: local bar in `stage/pr.rs` (the S1 `layers/confirm.rs` is still a stub); text/gate are the reducer's. Without
   kitty `Ctrl+Enter` arrives as `Enter` (which only closes): while a confirm is open `Ctrl+J` is `Ctrl+Enter`
   (`prs::legacy_accept`, named on the bar). A click only moves the cursor; it never approves.
-- TODO: `Cmd::OpenPr`, `PrTask`, `Spawn` (f) stay in `Host::unrun`; the lens `.` list and menu by-name acts (4.1);
+- TODO: (`OpenPr`, `PrTask`, `Spawn` are wired in 3.x `cmds.rs`; `PrTask` sets the wizard, not drawn yet); the lens `.` list and menu by-name acts (4.1);
   mouse in the pane (paging by wheel); the 250 ms settle of `lens_wants` is not applied (the read starts at once);
   `Shift+A` on a pane when the pr_write is refused by GitHub shows a toast only (not the moved-head card).
 
@@ -111,8 +117,7 @@ into it, Set aside). Keys go to `Host::key`; a click only places the caret in th
   `host::run`.
 - `Host::resize` sets `UiState::win_h` (rows x 18 px); the pane width is `cols x 9` px.
 
-TODO (not done): `Cmd::CloudCheck` (`r`) stays in `Host::unrun` (the GUI's hub check is not on
-`AppHandle`); Changed and Commits need `brief::Lists` (no loader yet, so those blocks are
+TODO (not done): `Cmd::CloudCheck` (`r`) is wired (`hub.cloud_check`); Changed and Commits need `brief::Lists` (no loader yet, so those blocks are
 absent); the confirm of attach is `Ctrl+Enter` only (legacy-unreachable until 1.7 maps it);
 `send_delay` has no window for cloud messages in the model (answers only); chips and card
 buttons are not click targets (their keys work); Triage panes of watched items stay with 1.2.

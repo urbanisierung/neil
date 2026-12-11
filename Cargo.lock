@@ -4550,6 +4550,7 @@ dependencies = [
  "neil-orchestrator",
  "neil-rules",
  "neil-runner",
+ "neil-storage",
  "neil-ui",
  "neil-vt",
  "proptest",

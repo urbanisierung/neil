@@ -1,5 +1,5 @@
 # 80x24
-Neil  │ 5 sessions · 1 need you
+ Neil ▾  Triage  3 waiting  ● 0 asks  ▲ 0 stuck  PR 3  run 0  config 0
 ┌ Pull request ────────────────────────────────────────────────────────────────┐
 │ PULL REQUEST Demo change 301 · acme/api · 1 of 3                             │
 │ here because: oldest pull request                                            │
@@ -22,32 +22,32 @@ Neil  │ 5 sessions · 1 need you
 │  ○ tests/sessions_list.rs  +11 −1                                            │
 │ Shift+A approve… · f start a session on it… · d diff · . all actions (+5) · …│
 └──────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ Shift+A approve…    . all actions (+7)  , menu                     Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................
-dhhhhhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-d..............................................................................d
-dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
-djjjjjjjjjjjjjjjj..............................................................d
-d..............................................................................d
-d..............................................................................d
-dggggggggggggggggggggggggg.....................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+.hhhhhh..ffffff..fffffffff..kkgggggg..llggggggg..ffff..ggggg..gggggggg..........
+ehhhhhhhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+e..............................................................................e
+egggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggge
+ejjjjjjjjjjjjjjjj..............................................................e
+e..............................................................................e
+e..............................................................................e
+eggggggggggggggggggggggggg.....................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+egggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggge
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+.hhhhhhhfffffffff....hfffffffffffffffff..hfffff.....................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................

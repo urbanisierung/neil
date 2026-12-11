@@ -3,7 +3,7 @@
 //! back through it. Snapshots: `tests/snapshots/session/`.
 
 use neil_core::SessionId;
-use neil_tui::app::{App, Fleet, FleetRow};
+use neil_tui::app::{App, Fleet};
 use neil_tui::rt::test::TestLoop;
 use neil_tui::term::feed::{Cmd, Feed, Out};
 use neil_tui::term::host::Engine;
@@ -26,19 +26,8 @@ struct Rig {
 
 impl Rig {
     fn new(cols: u16, rows: u16) -> Self {
-        let id = SessionId::new();
-        let fleet = Fleet {
-            rows: vec![FleetRow {
-                id: Some(id.clone()),
-                title: "Bump dependencies".into(),
-                repo: Some("acme/web".into()),
-                state: "running".into(),
-                light: neil_core::Light::Green,
-                group: 0,
-            }],
-            ..Default::default()
-        };
-        let mut app = App::with_fleet(fleet);
+        let id: SessionId = "demo-session-1".parse().unwrap();
+        let mut app = App::with_fleet(Fleet::demo(1));
         let (tx, rx) = channel();
         static RT: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
         let rt = RT.get_or_init(|| {
@@ -52,7 +41,7 @@ impl Rig {
             let _ = tx.send(o);
         }));
         let mut t = TestLoop::new(app, cols, rows);
-        t.press("enter");
+        t.msg(neil_tui::Msg::Term(Msg::Session(SMsg::Open(id.clone()))));
         let key = TermKey {
             session: id,
             tab: Tab::Agent,
@@ -94,7 +83,7 @@ fn session_pane_snapshots() {
     for (c, r) in [(80, 24), (120, 40), (200, 60)] {
         let rig = Rig::new(c, r);
         let s = rig.t.render();
-        assert!(s.contains("Bump dependencies"), "{s}");
+        assert!(s.contains("demo-session-1"), "{s}");
         assert!(s.contains("README.md"), "{s}");
         assert!(s.contains(" agent "), "{s}");
         rig.t.snapshot("session", &format!("pane_{c}x{r}"));

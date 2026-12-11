@@ -5,13 +5,16 @@
 
 use crate::msg::Msg;
 use crate::rt::wake::Waker;
-use crate::rt::{Fx, MouseAct, MouseIn, Program, RtMsg};
+use crate::rt::{Fx, MouseIn, Program, RtMsg};
 use crate::ui::Node;
 use crate::ui::vlist::ListState;
+use crate::views::stage::drive::{Clock, Src};
 use crate::views::{self, layers::Layer};
-use neil_board::{Board, BoardFilter};
+use neil_board::Board;
 use neil_core::Light;
+use neil_ui::UiState;
 use neil_ui::handle::AppHandle;
+use neil_ui::stage::LensId;
 use neil_ui::stage::fit::{Fit, fit_cols};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::rc::Rc;
@@ -20,8 +23,6 @@ use std::sync::Arc;
 /// One session row of the shell's list.
 #[derive(Clone, Debug)]
 pub struct FleetRow {
-    /// `None` for rows that are no session (none today; demo rows of benches).
-    pub id: Option<neil_core::SessionId>,
     pub title: String,
     pub repo: Option<String>,
     pub state: String,
@@ -61,7 +62,6 @@ impl Fleet {
             let mut stack: Vec<&neil_board::TreeNode> = g.roots.iter().rev().collect();
             while let Some(n) = stack.pop() {
                 f.rows.push(FleetRow {
-                    id: Some(n.id.clone()),
                     title: n.title.clone(),
                     repo: n.repo.clone(),
                     state: n.state.clone(),
@@ -91,7 +91,6 @@ impl Fleet {
             .collect();
         let rows: Vec<FleetRow> = (0..n)
             .map(|i| FleetRow {
-                id: None,
                 title: format!("demo session {i:05}: refactor module {}", i % 97),
                 repo: Some(format!("acme/demo-{}", i % 5)),
                 state: STATES[i % 4].0.into(),
@@ -120,23 +119,69 @@ impl Jobs {
         Self { h, wake }
     }
 
-    pub fn handle(&self) -> &Arc<AppHandle> {
-        &self.h
-    }
-
     pub fn wake(&self) -> &Waker<Msg> {
         &self.wake
+    }
+
+    /// Runs `f` on the app runtime's blocking pool (never on the loop thread) and sends the
+    /// message it returns to the loop.
+    pub fn spawn_blocking<F: FnOnce(&AppHandle) -> Msg + Send + 'static>(&self, f: F) {
+        let (h, w) = (self.h.clone(), self.wake.clone());
+        self.h.rt.spawn_blocking(move || w.send(f(&h)));
     }
 
     /// Reads the board on a blocking thread and sends it to the loop.
     pub fn read_board(&self) {
         let (h, w) = (self.h.clone(), self.wake.clone());
         self.h.rt.spawn_blocking(move || {
-            let views = (h.views)();
-            let b = (h.build)(&views, BoardFilter::default());
-            w.send(Msg::Lens(views::lens::Msg::Views(Arc::new(views))));
-            w.send(Msg::Rt(RtMsg::Board(Arc::new(b))));
+            let r = views::stage::read::read(&h);
+            w.send(Msg::Stage(views::stage::Msg::Read(Arc::new(r))));
         });
+    }
+
+    /// Runs one stage command on the orchestrator; the report comes back as a message.
+    pub fn exec(&self, c: neil_ui::Cmd, label: Option<String>) {
+        use views::stage::drive::{Done, exec};
+        let (h, w) = (self.h.clone(), self.wake.clone());
+        let types = neil_ui::view::cmd_types(&c);
+        let answered = match &c {
+            neil_ui::Cmd::Answer { guard, .. } => Some(guard.session_id.clone()),
+            _ => None,
+        };
+        let attached = matches!(
+            &c,
+            neil_ui::Cmd::FollowCloud(_, neil_orchestrator::CloudFollow::Attach)
+        );
+        self.h.rt.spawn(async move {
+            let res = exec(h, c).await;
+            let at = (views::stage::drive::wall())();
+            let d = Done {
+                label,
+                types,
+                answered,
+                attached,
+                res,
+            };
+            w.send(Msg::Stage(views::stage::Msg::Done(d, at)));
+        });
+    }
+
+    /// Sends one stage tick at `at_ms` (unix ms). A later tick replaces nothing: the loop
+    /// drops a tick that is no longer armed.
+    pub fn tick_at(&self, at_ms: i64) {
+        let w = self.wake.clone();
+        self.h.rt.spawn(async move {
+            let now = (views::stage::drive::wall())();
+            let wait = u64::try_from(at_ms - now).unwrap_or(0);
+            tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+            let at = (views::stage::drive::wall())().max(at_ms);
+            w.send(Msg::Stage(views::stage::Msg::Tick(at)));
+        });
+    }
+
+    /// The live handle.
+    pub fn handle(&self) -> &Arc<AppHandle> {
+        &self.h
     }
 
     /// Re-reads the board when the bus reports changes (debounced, so a burst is one read).
@@ -170,16 +215,19 @@ pub struct App {
     pub groups: Rc<ListState>,
     /// Open layers, bottom first; `Esc` closes the last.
     pub layers: Vec<Layer>,
+    /// State of the layers (menu, help, wizard, setup).
+    pub lu: views::layers::LayerUi,
     /// Compact: the Left column as an overlay.
     pub left_open: bool,
     /// Compact and narrow: the Facts column as an overlay.
     pub facts_open: bool,
     /// The first board has arrived (or there is no handle).
     pub loaded: bool,
+    /// State of the hub lenses (phase 3b); each lens owns its part.
+    pub lenses: views::lens::Lenses,
     pub jobs: Option<Jobs>,
-    /// The terminal panes (phase 2).
-    pub term: crate::term::Terms,
-    /// The reducer behind the lenses (3.1).
+    /// The reducer behind the lenses (3.1) and the one stage state (`host.st`: queue,
+    /// panes, layers, holds), shared with the stage driver (`views::stage::drive`).
     pub host: views::lens::host::Host,
     /// The Settings lens (4.5).
     pub settings: views::lens::settings::State,
@@ -187,6 +235,20 @@ pub struct App {
     pub dialogs: views::dialogs::State,
     /// The watch pane (3.3).
     pub watched: views::stage::watched::State,
+    /// What the stage reducer reads besides its state.
+    pub src: Src,
+    /// The reducer's clock (unix ms).
+    pub clock: Clock,
+    /// The tick asked for last (`stage::next_clock`).
+    pub armed: Option<i64>,
+    /// The demo's first stage state, applied with the first board read.
+    pub seed: Option<Arc<neil_ui::handle::StageSeedFn>>,
+    /// The stage's own view state (pane widths after a drag; 1.4).
+    pub stage_local: views::stage::Local,
+    /// The Left column's own view state (cursor, folds, row cache; 1.3).
+    pub left_local: Rc<views::left::Local>,
+    /// The terminal panes (phase 2).
+    pub term: crate::term::Terms,
     sized: bool,
 }
 
@@ -195,18 +257,44 @@ impl App {
     pub fn live(jobs: Jobs) -> Self {
         jobs.read_board();
         jobs.watch();
+        let h = jobs.handle().clone();
         let mut a = Self::with_fleet(Fleet::default());
+        a.host = views::lens::host::Host::new(h.cfg.clone());
+        a.host.st = initial_ui(&h);
+        let (o, t) = (h.orch.clone(), h.term.clone());
+        a.src = Src {
+            cfg: h.cfg.clone(),
+            views: Arc::new(Vec::new()),
+            guard: Arc::new(move |id| o.issue_guard(id)),
+            screen: Arc::new(move |id| t(id, 0).map(|s| s.text)),
+        };
+        a.clock = views::stage::drive::wall();
+        a.seed = h.stage_seed.clone();
         let w = jobs.wake().clone();
-        a.term.feed = Some(crate::term::feed::Feed::start(
-            &jobs.handle().rt,
-            move |o| {
-                w.send(Msg::Term(crate::term::Msg::Out(o)));
-            },
-        ));
+        a.term.feed = Some(crate::term::feed::Feed::start(&h.rt, move |o| {
+            w.send(Msg::Term(crate::term::Msg::Out(o)));
+        }));
         a.loaded = false;
-        a.host = views::lens::host::Host::new(jobs.h.cfg.clone());
         a.jobs = Some(jobs);
         a
+    }
+
+    /// An app over a fixed stage state (tests, benches): `ui` as a fixture built it,
+    /// `src` with its views, and a clock.
+    pub fn with_stage(ui: UiState, src: Src, clock: Clock) -> Self {
+        let mut a = Self::with_fleet(Fleet::from_board(&ui.all));
+        a.host = views::lens::host::Host::new(src.cfg.clone());
+        a.host.st = ui;
+        a.host.set_views(src.views.clone());
+        a.host.now = clock() / 1000;
+        a.src = src;
+        a.clock = clock;
+        a
+    }
+
+    /// The reducer's clock now.
+    pub fn now_ms(&self) -> i64 {
+        (self.clock)()
     }
 
     /// An app over fixed data (tests, benches).
@@ -221,15 +309,23 @@ impl App {
             group_sel: 0,
             groups: ListState::new(),
             layers: Vec::new(),
+            lu: Default::default(),
             left_open: false,
             facts_open: false,
             loaded: true,
+            lenses: Default::default(),
             jobs: None,
-            term: Default::default(),
+            src: Src::default(),
+            clock: views::stage::drive::wall(),
+            armed: None,
+            seed: None,
+            stage_local: views::stage::Local::default(),
+            left_local: Rc::default(),
             host: Default::default(),
             settings: Default::default(),
             dialogs: Default::default(),
             watched: Default::default(),
+            term: Default::default(),
             sized: false,
         }
     }
@@ -245,18 +341,23 @@ impl App {
             }
             RtMsg::CloseLayer => {
                 if self.layers.pop().is_none() {
-                    self.left_open = false;
-                    self.facts_open = false;
+                    if self.left_open || self.facts_open {
+                        (self.left_open, self.facts_open) = (false, false);
+                    } else if views::lens::open_hub(self).is_some() {
+                        views::lens::close(self, fx);
+                    }
                 }
             }
             RtMsg::OpenLayer(l) => {
                 if self.layers.last() != Some(&l) {
                     self.layers.push(l);
+                    views::layers::opened(self, l, fx);
                 }
             }
             RtMsg::Resized(c, r) => {
                 (self.cols, self.rows) = (c, r);
                 self.fit = fit_cols(c);
+                views::stage::drive::set_size(&mut self.host.st, c, r);
                 self.host.resize(c, r);
                 if !self.sized {
                     self.sized = true;
@@ -265,6 +366,29 @@ impl App {
             }
         }
     }
+}
+
+/// The stage state at start, as the GUI's window makes it: profiles, limits, the saved
+/// preferences and stage state (`prefs.rs`; small files, read once before the first frame).
+fn initial_ui(h: &AppHandle) -> UiState {
+    let mut st = UiState {
+        profiles: neil_ui::profiles::tags(&h.cfg),
+        profile: h.orch.active_profile(),
+        profile_pinned: neil_core::config::instance().is_some(),
+        plugin_commands: h.plugins.commands.clone(),
+        relevance: neil_ui::rail::Relevance::of(&h.cfg.rail),
+        group_by: neil_ui::rail::GroupBy::of(&h.cfg.rail.group_by),
+        ..UiState::default()
+    };
+    st.stage.set_limits(&h.cfg.ui);
+    if let Some(dir) = h.prefs_dir.as_deref() {
+        let earlier = neil_ui::prefs::path(dir).exists();
+        neil_ui::prefs::load(dir).apply(&mut st);
+        st.stage_vm.intro &= earlier;
+        neil_ui::prefs::load_stage(dir).apply(&mut st);
+        st.recent_repos = neil_ui::recents::load(dir);
+    }
+    st
 }
 
 fn plain(k: &KeyEvent) -> bool {
@@ -277,61 +401,101 @@ impl Program for App {
 
     fn update(&mut self, msg: Msg, fx: &mut Fx) {
         views::update(self, msg, fx);
+        views::lens::sync(self, fx);
+        crate::term::sync(self, fx);
+        // `Enter` on a notice asks for its session; the shell takes the request. The Stage
+        // focus (S1) will show that session; until then the lens closes.
+        // TODO(S1): `Msg::Stage(Select)` of the session (`FleetRow` has no id to match yet).
+        if self.lenses.notices.goto.take().is_some() && views::lens::open_hub(self).is_some() {
+            views::lens::close(self, fx);
+        }
     }
 
     fn view(&self) -> Node<Msg> {
         views::view(self)
     }
 
-    /// Shell keys of phase 0 (the registry wiring and E4 defaults land in 1.6/1.7).
+    /// Every key goes to the stage reducer while the stage has the keyboard: no layer of the
+    /// shell and no overlay column is open (those are modal and take keys themselves).
+    /// `Ctrl+Q` always quits.
+    fn intercept(&self, k: &KeyEvent, _kitty: bool, focus: Option<&str>) -> Option<Msg> {
+        if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
+            return Some(Msg::Rt(RtMsg::Quit));
+        }
+        if !self.layers.is_empty() || self.left_open || self.facts_open {
+            return None;
+        }
+        // Terminal focus (phase 2): every key is the terminal's, except `Ctrl+Q` and the
+        // `Ctrl+g` prefix's acts.
+        if let Some(m) = crate::term::intercept(self, k) {
+            return Some(m);
+        }
+        // The Left column with the focus takes its own keys (Tab and Esc go back to the
+        // stage: Tab through the reducer's pane order, Esc as the stage's back).
+        if focus == Some(views::left::ID)
+            && !matches!(k.code, KeyCode::Tab | KeyCode::BackTab | KeyCode::Esc)
+            && !k
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return None;
+        }
+        // Shell toggles the registry does not have yet (1.7 moves them there).
+        if k.code == KeyCode::Char('0') && plain(k) {
+            return Some(Msg::Stage(views::stage::Msg::ToggleLeft));
+        }
+        if k.code == KeyCode::Char('b') && k.modifiers == KeyModifiers::ALT {
+            return Some(Msg::Stage(views::stage::Msg::ToggleFacts));
+        }
+        // An open lens, pull-request pane or watch pane (3.1-3.3): its widgets and its
+        // host take the keys first (the normal path: widget, then `key`); the same stage
+        // state.
+        if self.host.lens().is_some()
+            || self.host.pr_id().is_some()
+            || views::stage::watched::shown(self).is_some()
+        {
+            return None;
+        }
+        views::stage::key_msg(self, k)
+    }
+
+    /// Keys no widget took: the watch pane and the lens host first, then the stage reducer;
+    /// with a layer of the shell open, `Esc` closes it.
     fn key(&self, k: &KeyEvent, _kitty: bool) -> Option<Msg> {
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let alt = k.modifiers.contains(KeyModifiers::ALT);
-        let rt = |m| Some(Msg::Rt(m));
-        if self.layers.is_empty()
-            && let Some(m) = views::stage::watched::key(self, k)
+        if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
+            return Some(Msg::Rt(RtMsg::Quit));
+        }
+        if let Some(l) = self.layers.last()
+            && let Some(m) = views::layers::key(self, *l, k)
         {
             return Some(m);
         }
-        if self.layers.is_empty()
-            && let Some(m) = views::lens::host::key(self, k)
-        {
+        if !self.layers.is_empty() || self.left_open || self.facts_open {
+            return match k.code {
+                KeyCode::Esc if plain(k) => Some(Msg::Rt(RtMsg::CloseLayer)),
+                _ => None,
+            };
+        }
+        if let Some(m) = views::stage::watched::key(self, k) {
+            return Some(m);
+        }
+        if let Some(m) = views::lens::host::key(self, k) {
             return Some(Msg::Lens(m));
         }
-        let lens = |l| Some(Msg::Lens(views::lens::Msg::Open(l)));
-        let session = |m| Some(Msg::Term(crate::term::Msg::Session(m)));
-        use crate::views::stage::session::SMsg;
-        let pane_open = self.term.sessions.open.is_some() && self.layers.is_empty();
-        match k.code {
-            KeyCode::Char('q') if ctrl => rt(RtMsg::Quit),
-            KeyCode::Esc if plain(k) && self.term.full.is_some() => {
-                Some(Msg::Term(crate::term::Msg::Full(None)))
+        if views::lens::open_hub(self).is_some() {
+            if self.host.lens() == Some(LensId::Workflows)
+                && let Some(m) = views::lens::workflows::key(k)
+            {
+                return Some(m);
             }
-            KeyCode::Esc if plain(k) && pane_open => session(SMsg::Close),
-            KeyCode::Enter if plain(k) && self.layers.is_empty() && !pane_open => self
-                .fleet
-                .rows
-                .get(self.selected)
-                .and_then(|r| r.id.clone())
-                .and_then(|id| session(SMsg::Open(id))),
-            KeyCode::Esc if plain(k) => rt(RtMsg::CloseLayer),
-            KeyCode::Char('q') if plain(k) && self.layers.is_empty() => rt(RtMsg::Quit),
-            KeyCode::Char('k') if ctrl => rt(RtMsg::OpenLayer(Layer::Menu)),
-            KeyCode::Char(',') if plain(k) => rt(RtMsg::OpenLayer(Layer::Menu)),
-            KeyCode::Char('?') if !ctrl && !alt => rt(RtMsg::OpenLayer(Layer::Help)),
-            KeyCode::Char('b') if alt => Some(Msg::Stage(views::stage::Msg::ToggleFacts)),
-            KeyCode::Char('s') if alt && self.layers.is_empty() => {
-                lens(neil_ui::stage::LensId::Sessions)
-            }
-            KeyCode::Char('g') if alt && self.layers.is_empty() => {
-                lens(neil_ui::stage::LensId::Queue)
-            }
-            KeyCode::Char('r') if alt && self.layers.is_empty() => {
-                lens(neil_ui::stage::LensId::PullRequests)
-            }
-            KeyCode::Char('0') if plain(k) => Some(Msg::Stage(views::stage::Msg::ToggleLeft)),
-            _ => None,
+            // A hub lens has its own keys (its widgets); the reducer's stage keys are not
+            // for it. `Esc` leaves it.
+            return match k.code {
+                KeyCode::Esc if plain(k) => Some(Msg::Rt(RtMsg::CloseLayer)),
+                _ => None,
+            };
         }
+        views::stage::key_msg(self, k)
     }
 
     fn raw_mouse(
@@ -350,6 +514,24 @@ impl Program for App {
         self.term.focus.is_none()
     }
 
+    fn paste(&self, text: String) -> Option<Msg> {
+        if self.layers.is_empty()
+            && let Some(m) = crate::term::paste(self, text.clone())
+        {
+            return Some(m);
+        }
+        match self.layers.last() {
+            Some(l) => views::layers::paste(self, *l, text),
+            None => match views::stage::watched::paste(self, text.clone()) {
+                Some(m) => Some(m),
+                None if views::layers::takes_paste(self) => {
+                    Some(Msg::Layer(views::layers::Msg::Paste(text)))
+                }
+                None => None,
+            },
+        }
+    }
+
     fn mouse(&self, ev: &MouseIn) -> Option<Msg> {
         if self.layers.is_empty()
             && let Some(m) = views::stage::watched::mouse(self, ev)
@@ -361,35 +543,19 @@ impl Program for App {
         {
             return Some(Msg::Lens(m));
         }
-        if let Some(m) = crate::views::stage::session::mouse(self, ev) {
-            return Some(m);
-        }
         let t = ev.target.as_ref()?;
         if !self.layers.is_empty() && !t.id.starts_with("layer.") {
             return None;
         }
-        match (t.id.as_ref(), &ev.act, t.item) {
-            (views::stage::ID, MouseAct::Click { .. }, Some(i)) => {
-                Some(Msg::Stage(views::stage::Msg::Select(i)))
-            }
-            (views::stage::ID, MouseAct::Wheel(n), _) => {
-                Some(Msg::Stage(views::stage::Msg::Scroll(i32::from(*n) * 3)))
-            }
-            (views::left::ID, MouseAct::Click { .. }, Some(i)) => {
-                Some(Msg::Stage(views::stage::Msg::Group(i)))
-            }
-            (views::left::ID, MouseAct::Wheel(n), _) => Some(Msg::Stage(
-                views::stage::Msg::ScrollGroups(i32::from(*n) * 3),
-            )),
-            _ => None,
+        if let Some(m) = views::lens::open_hub(self).and_then(|w| views::lens::mouse(w, ev)) {
+            return Some(m);
         }
+        views::mouse(self, ev)
     }
 
-    fn paste(&self, s: String) -> Option<Msg> {
-        if self.term.focus.is_some() {
-            return crate::term::paste(self, s);
-        }
-        views::stage::watched::paste(self, s)
+    fn focus(&self, gained: bool) -> Option<Msg> {
+        let ev = views::stage::drive::In::Focus(gained);
+        Some(Msg::Stage(views::stage::Msg::In(ev, self.now_ms())))
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Option<Msg> {
@@ -423,7 +589,17 @@ pub fn launch(
         let _reader = wake::spawn_reader(waker.clone(), gate.clone())?;
         started(waker.clone());
         let theme = Theme::default().quantize(ColorDepth::from_env());
-        let mut core = loop_::Core::new(App::live(Jobs::new(h, waker.clone())), theme);
+        let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
+        views::layers::setup::attach(&mut app, &h, &waker);
+        app.lu.wizard.cfg = h.cfg.clone();
+        app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(
+            h.rt.clone(),
+            waker.clone(),
+        ));
+        if let (Some(f), Some(hk)) = (&h.find_repos, app.lu.wizard.hooks.as_mut()) {
+            hk.find = Some(f.clone());
+        }
+        let mut core = loop_::Core::new(app, theme);
         core.kitty = modes.kitty;
         // `NEIL_TUI_STATS=<file>`: the probe's in-process key -> flushed-bytes times.
         let stats_file = std::env::var_os("NEIL_TUI_STATS");

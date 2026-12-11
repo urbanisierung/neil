@@ -24,6 +24,7 @@ use crate::ui::{Node, RenderCx, Role, Widget, col, text};
 use neil_board::{Board, BoardFilter, SessionView, Surface};
 use neil_core::{SessionId, config::Config};
 use neil_ui::keymap::{ChordOutcome, GoMod};
+use neil_ui::registry::ViewId;
 use neil_ui::stage::{
     self, Click, Input, Layer, LensId, ObjectRef, StageKind,
     lens::{self, LensRowVm, LensVm, Pointer, RowKind},
@@ -230,6 +231,12 @@ impl Host {
         self.remake();
     }
 
+    /// Back to the stage before the lens (`Esc` of a hub lens, which has its own keys).
+    pub fn back(&mut self) {
+        self.ctx(stage::back);
+        self.remake();
+    }
+
     /// The size the page is made for, from the screen: the lines of the list.
     pub fn resize(&mut self, cols: u16, rows: u16) {
         self.lines = rows.saturating_sub(8).max(3);
@@ -265,15 +272,10 @@ impl Host {
     }
 
     fn settle(&mut self, cmds: Vec<Cmd>) -> Vec<Cmd> {
-        // Layers the TUI has no view for yet (menu, help, profile, dialogs, group picker):
-        // closed again, with a word, until their lanes (4.x) draw them.
-        // 3.3: the field of a message to a cloud session is drawn by the watch pane.
-        let cloud = matches!(
-            (self.st.stage_vm.text.as_ref()).map(|t| &t.what),
-            Some(stage::text_field::TextUse::CloudSend(_))
-        );
-        let drawn =
-            |l: &Layer| matches!(l, Layer::DotList | Layer::Find) || (*l == Layer::Text && cloud);
+        // Layers the TUI has no view for yet (the dialogs, 4.7): closed again, with a word,
+        // until their lane draws them. Menu, help, profile, groups and text fields are drawn
+        // by `views::layers::stage_layer` (4.1-4.2).
+        let drawn = |l: &Layer| !matches!(l, Layer::Dialog(_));
         if self.st.stage_vm.layer.as_ref().is_some_and(|l| !drawn(l)) {
             self.st.stage_vm.layer = None;
             self.st.toast = Some(Toast::warn("Not in the terminal UI yet"));
@@ -383,6 +385,13 @@ impl Host {
         }
     }
 
+    /// Keeps a command that was not run (at most [`UNRUN_CAP`]).
+    pub fn keep(&mut self, c: Cmd) {
+        if self.unrun.len() < UNRUN_CAP {
+            self.unrun.push(c);
+        }
+    }
+
     /// The index in [`Host::rows`] of the selected row.
     pub fn selected(&self) -> usize {
         self.rows.iter().position(|r| r.selected).unwrap_or(0)
@@ -426,16 +435,16 @@ pub fn run(app: &mut App, cmds: Vec<Cmd>) {
 impl Jobs {
     /// Runs one Cmd of the reducer on the app's runtime and answers with a
     /// [`LensMsg::Done`] (a toast, and one board read). Returns the Cmd when it is not
-    /// wired yet (TODO in `p0-handoff.md`): archive, unarchive, overlay (pin, mute,
-    /// snooze), batches and the board refresh run; answers, spawns, panes and the rest
-    /// wait for the terminal and the dialogs (phase 2, 4).
+    /// wired yet (TODO in `p0-handoff.md`): archive, overlay, batches, refresh run here;
+    /// opens, PR tasks, cloud check, reloads, spawn/resume/follow/clone, groups, terminate and
+    /// Allow run in `cmds.rs`; answers/sends wait for the terminal guard (phase 2).
     pub fn run_cmd(&self, cmd: Cmd) -> Option<Cmd> {
         use neil_ui::bulk;
         let (h, w) = (self.h.clone(), self.wake.clone());
         let done = move |t: Option<Toast>| w.send(RootMsg::Lens(LensMsg::Done(t)));
         match cmd {
             Cmd::Refresh | Cmd::ItemOverlay { .. } => self.read_board(),
-            c @ (Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_) | Cmd::ReloadView(_)) => {
+            c @ (Cmd::ApprovePrs(..) | Cmd::AutoMergePr(_) | Cmd::ReloadView(ViewId::Prs)) => {
                 return self.run_pr(c);
             }
             Cmd::Archive(id) => {
@@ -467,13 +476,13 @@ impl Jobs {
                     done(Some(bulk::toast(verb, archive, Some("Ctrl+Z"), &r)));
                 });
             }
-            other => return Some(other),
+            other => return self.run_more(other),
         }
         None
     }
 }
 
-fn one(verb: &str, r: Result<(), impl std::fmt::Display>) -> Toast {
+pub(super) fn one(verb: &str, r: Result<(), impl std::fmt::Display>) -> Toast {
     match r {
         Ok(()) => Toast::ok(verb.to_string()),
         Err(e) => Toast::error(format!("Not done: {e}")),
@@ -775,7 +784,7 @@ fn dot_lines(host: &Host, marked: usize, chosen: Option<usize>) -> Vec<String> {
 /// A pointer event on the list, as the lens's message. `None`: not for the lens.
 pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<LensMsg> {
     use crate::rt::MouseAct;
-    app.host.lens()?;
+    app.host.lens().filter(|l| !super::is_hub(*l))?;
     let t = ev.target.as_ref()?;
     if t.id != ID {
         return None;
@@ -801,6 +810,9 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<LensMsg> {
 /// The key of the app for an open lens: the keys the lens's scope has go to it.
 pub fn key(app: &App, k: &KeyEvent) -> Option<LensMsg> {
     let lens = app.host.lens();
+    if lens.is_some_and(super::is_hub) {
+        return None;
+    }
     if lens.is_none() && app.host.pr_id().is_none() {
         return None;
     }

@@ -224,6 +224,8 @@ pub struct Terms {
     /// A short line for the pane's strip ("copied 12 characters").
     pub note: Option<String>,
     pub sessions: crate::views::stage::session::Sessions,
+    /// The session of the reducer's `Mode::Terminal` at the last sync.
+    reducer_focus: Option<SessionId>,
     /// Local shells started here: ended when Neil quits (as the GUI, D3).
     pub shells: Vec<HostRef>,
     press: Option<Press>,
@@ -363,6 +365,11 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Leave => {
             t.focus = None;
             t.prefix = input::Prefix::default();
+            // The reducer leaves its terminal mode too (it would hold keys otherwise).
+            if matches!(app.host.st.mode, neil_ui::Mode::Terminal { .. }) {
+                app.host.st.mode = neil_ui::Mode::Normal;
+            }
+            app.term.reducer_focus = None;
         }
         Msg::Key(k, ev) => key(app, k, &ev, fx),
         Msg::Paste(s) => {
@@ -486,10 +493,19 @@ fn key(app: &mut App, k: TermKey, ev: &KeyEvent, fx: &mut Fx) {
                 input::Act::Paste => {
                     t.note = Some("Paste with your terminal's paste key".into());
                 }
-                input::Act::Menu => app.rt(
-                    crate::rt::RtMsg::OpenLayer(crate::views::layers::Layer::Menu),
-                    fx,
-                ),
+                input::Act::Menu => {
+                    // The menu is the reducer's (`Ctrl+K`); the terminal gives up the keys.
+                    update(app, Msg::Leave, fx);
+                    if let Ok(chord) = "ctrl+k".parse() {
+                        let at = app.now_ms();
+                        let ev = crate::views::stage::drive::In::Key {
+                            chord,
+                            typed: None,
+                            repeat: false,
+                        };
+                        crate::views::stage::drive::feed(app, ev, at, fx);
+                    }
+                }
                 a => {
                     if !crate::views::stage::session::act(app, k.clone(), a, fx) {
                         app.term.act = Some((k, a));
@@ -645,6 +661,97 @@ pub fn raw_mouse(
         _ => t.by_hit(&under?.id)?.clone(),
     };
     Some(RootMsg::Term(Msg::Mouse(k, *ev, now)))
+}
+
+/// Keys before the stage reducer (`Program::intercept`): in terminal focus every key is the
+/// terminal's (routed by [`input::route`]); a full-screen terminal leaves with `Esc`.
+pub fn intercept(app: &App, ev: &KeyEvent) -> Option<RootMsg> {
+    let t = &app.term;
+    let Some(k) = t.focus.as_ref() else {
+        let esc = ev.modifiers.is_empty() && ev.code == KeyCode::Esc;
+        if esc && t.full.is_some() {
+            return Some(RootMsg::Term(Msg::Full(None)));
+        }
+        // The pane of an open session (`SMsg::Open`) takes its own keys and `Esc`.
+        let k = crate::views::stage::session::shown(app)?;
+        let editing = (t.views.get(&k))
+            .and_then(|v| v.find.as_ref())
+            .is_some_and(|f| f.editing);
+        if esc && !editing {
+            let m = crate::views::stage::session::SMsg::Close;
+            return Some(RootMsg::Term(Msg::Session(m)));
+        }
+        return (editing || pane_key(ev)).then_some(RootMsg::Term(Msg::Key(k, *ev)));
+    };
+    let v = t.views.get(k)?;
+    let editing = v.find.as_ref().is_some_and(|f| f.editing);
+    if !editing && input::route(&mut t.prefix.clone(), ev, v.frame.modes) == input::Route::Neil {
+        return None;
+    }
+    Some(RootMsg::Term(Msg::Key(k.clone(), *ev)))
+}
+
+/// After every update: the session panes of the Stage show their agent terminals (read while
+/// shown, dropped when no pane shows them), and terminal focus follows the reducer's
+/// (`Mode::Terminal`, e.g. `Alt+T`).
+pub fn sync(app: &mut App, fx: &mut Fx) {
+    use neil_ui::stage::ObjectRef;
+    let shown: Vec<SessionId> = app
+        .host
+        .st
+        .stage_vm
+        .panes
+        .iter()
+        .filter_map(|p| match &p.object {
+            ObjectRef::Session(id) => Some(id.clone()),
+            _ => None,
+        })
+        .chain(app.term.sessions.open.clone())
+        .collect();
+    let gone: Vec<TermKey> = app
+        .term
+        .views
+        .iter()
+        .filter(|(k, _)| k.tab == Tab::Agent && !shown.contains(&k.session))
+        .map(|(k, _)| k.clone())
+        .collect();
+    for k in gone {
+        update(app, Msg::Unwatch(k), fx);
+    }
+    for id in shown {
+        let k = TermKey {
+            session: id.clone(),
+            tab: Tab::Agent,
+        };
+        if !app.term.views.contains_key(&k)
+            && let Some(j) = app.jobs.as_ref()
+        {
+            let h = j.handle();
+            let host = host::Session::new(h.orch.clone(), id, h.rt.clone());
+            update(app, Msg::Watch(k, HostRef(host)), fx);
+        }
+    }
+    // The reducer's terminal focus, on a change only.
+    let want = match &app.host.st.mode {
+        neil_ui::Mode::Terminal { id } => Some(id.clone()),
+        _ => None,
+    };
+    if want != app.term.reducer_focus {
+        app.term.reducer_focus = want.clone();
+        match want {
+            Some(id) => {
+                let k = crate::views::stage::session::shown_of(app, &id);
+                if app.term.views.contains_key(&k) {
+                    update(app, Msg::Enter(k), fx);
+                }
+            }
+            None => {
+                if app.term.focus.is_some() {
+                    update(app, Msg::Leave, fx);
+                }
+            }
+        }
+    }
 }
 
 /// A paste while a terminal has the keyboard.

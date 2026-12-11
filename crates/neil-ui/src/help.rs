@@ -15,7 +15,7 @@ const LABEL_CHARS: usize = 36;
 /// Height of one line (`.help-line`), and of everything else in the modal plus the margin
 /// that keeps it clear of the window edges: title, search line, page marker, paddings.
 pub const LINE_PX: f32 = 24.0;
-const CHROME_PX: f32 = 190.0;
+pub const CHROME_PX: f32 = 190.0;
 pub const COLS: usize = 2;
 
 /// The two tabs of the overlay: the shortcuts, and the "What can I do" overview

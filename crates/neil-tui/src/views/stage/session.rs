@@ -40,9 +40,17 @@ pub struct Sessions {
 
 /// The terminal the open session's pane shows.
 pub fn shown(app: &App) -> Option<TermKey> {
-    let s = app.term.sessions.open.clone()?;
-    let tab = app.term.sessions.tabs.get(&s).map_or(Tab::Agent, |t| t.tab);
-    Some(TermKey { session: s, tab })
+    let s = app.term.sessions.open.as_ref()?;
+    Some(shown_of(app, s))
+}
+
+/// The terminal a pane of session `s` shows (its selected tab).
+pub fn shown_of(app: &App, s: &SessionId) -> TermKey {
+    let tab = app.term.sessions.tabs.get(s).map_or(Tab::Agent, |t| t.tab);
+    TermKey {
+        session: s.clone(),
+        tab,
+    }
 }
 
 /// Session messages (part of [`term::Msg`]).
@@ -245,7 +253,10 @@ fn strip(app: &App, k: &TermKey) -> (String, &'static str) {
         return (n.clone(), "text-muted");
     }
     let Some(v) = v else {
-        return ("reading…".into(), "text-muted");
+        return (
+            "Alt+T or a click types into the terminal".into(),
+            "text-muted",
+        );
     };
     if v.frame.ended && v.frame.grid.rows.is_empty() {
         return ("Not running here".into(), "text-muted");
@@ -272,7 +283,7 @@ fn strip(app: &App, k: &TermKey) -> (String, &'static str) {
         )
     } else {
         (
-            "Enter types into the terminal · / find · Shift+PgUp history".into(),
+            "Alt+T or a click types into the terminal · wheel: history".into(),
             "text-muted",
         )
     }
@@ -280,14 +291,17 @@ fn strip(app: &App, k: &TermKey) -> (String, &'static str) {
 
 /// The pane of the open session, or `None` when no session is open.
 pub fn view(app: &App) -> Option<Node<RootMsg>> {
-    let k = shown(app)?;
+    let s = app.term.sessions.open.as_ref()?;
+    Some(pane(app, s, true))
+}
+
+/// The body of a session pane (S1's pane kinds embed it): tabs, strip, terminal. `border`:
+/// a frame of its own with the session's title (the Stage draws its own heads).
+pub fn pane(app: &App, s: &SessionId, border: bool) -> Node<RootMsg> {
+    let k = shown_of(app, s);
     let tabs = app.term.sessions.tabs.get(&k.session);
-    let title = app
-        .fleet
-        .rows
-        .iter()
-        .find(|r| r.id.as_ref() == Some(&k.session))
-        .map_or_else(|| k.session.to_string(), |r| r.title.clone());
+    let title = super::drive::view_of(app, &k.session)
+        .map_or_else(|| k.session.to_string(), |v| v.title.clone());
     let mut tab_nodes: Vec<Node<RootMsg>> = Vec::new();
     for (i, t) in tabs
         .map(Tabs::all)
@@ -308,17 +322,16 @@ pub fn view(app: &App) -> Option<Node<RootMsg>> {
         Some(n) => n,
         None => Node::from(text("reading…").class("grow text-muted") as Text),
     };
-    Some(
-        col(
-            "grow border",
-            [
-                row("h-1", tab_nodes),
-                Node::from(strip.class("h-1 truncate")),
-                body,
-            ],
-        )
-        .title(&title),
-    )
+    let rows = [
+        row("h-1", tab_nodes),
+        Node::from(strip.class("h-1 truncate")),
+        body,
+    ];
+    if border {
+        col("grow border", rows).title(&title)
+    } else {
+        col("grow", rows)
+    }
 }
 
 /// The full-screen terminal (`Ctrl+g z`): the whole screen, nothing else.

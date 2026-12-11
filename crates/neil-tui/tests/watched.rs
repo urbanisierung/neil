@@ -273,7 +273,9 @@ fn enter_and_paste_never_send() {
 #[test]
 fn a_click_never_answers_or_sends() {
     let mut t = open("cloud_waiting", true, 120, 40);
-    for y in 0..40 {
+    // The pane: under the Line (row 0), above the action row (the last row), whose chips
+    // are buttons by design (E4: a click on a chip is its action; none answers or sends).
+    for y in 1..39 {
         for x in (0..120).step_by(7) {
             t.click(x, y);
         }
@@ -283,7 +285,7 @@ fn a_click_never_answers_or_sends() {
     reply(&mut t);
     t.type_text("abc");
     let unrun = t.core.app.host.unrun.len();
-    for y in 0..40 {
+    for y in 1..39 {
         for x in (0..120).step_by(5) {
             t.click(x, y);
         }

@@ -1,5 +1,5 @@
 # 80x24
-Neil  │ 3 sessions · 1 need you
+ Neil ▾  Focus  2 waiting · oldest ≥ 2h 0m  ● 2 asks (0 here)  ▲ 0 stuck
 ┌ Watched ─────────────────────────────────────────────────────────────────────┐
 │ ■ CLOUD Demo cloud task auth · acme/api · default · runs on claude.ai        │
 │ [ask] Demo cloud task auth · answer on claude.ai   [Enter] open  [Shift+Down…│
@@ -22,32 +22,32 @@ Neil  │ 3 sessions · 1 need you
 │                                                                              │
 │ [Alt+Enter] open on claude.ai  [r] check now  [Down] next  [.] all actions (…│
 └──────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ Alt+Enter open on claude.ai    . all actions (+9)  , menu          Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..........................................................................
-dhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-d..............................................................................d
-dlllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllld
-dlllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllld
-d.ffffffffffffffffffffffffffffffff.............................................d
-d.fffffffffffffffffffffffffffffffffffffffff....................................d
-d.fffffffffffffffffffffffffffffffffffff........................................d
-d.gggggggggggggggggggggggggggg.................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-d..............................................................................d
-dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
-dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg......................
+.hhhhhh..fffff..ffffffffffffffffffffffffff..kkfffffffffffffff..llggggggg........
+ehhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+e..............................................................................e
+elllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllle
+elllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllle
+e.ffffffffffffffffffffffffffffffff.............................................e
+e.fffffffffffffffffffffffffffffffffffffffff....................................e
+e.fffffffffffffffffffffffffffffffffffff........................................e
+e.gggggggggggggggggggggggggggg.................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+e..............................................................................e
+egggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggge
+eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+.hhhhhhhhhffffffffffffffffff....hfffffffffffffffff..hfffff..........ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................

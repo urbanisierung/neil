@@ -1,12 +1,12 @@
 # 120x40
-Neil  │ 1 sessions · 0 need you
-┌────────────────────────┐┌ Bump dependencies ─────────────────────────────────────────────────────────────────────────┐
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
+┌────────────────────────┐┌ demo-session-1 ────────────────────────────────────────────────────────────────────────────┐
 │Groups                  ││ agent  + shell (Ctrl+g s)                                                                  │
-│                        ││Enter types into the terminal · / find · Shift+PgUp history                                 │
-│                        ││demo@neil:~/acme/web$ ls                                                                    │
-│                        ││src  tests  Cargo.toml  README.md  漢字.txt                                                 │
-│                        ││demo@neil:~/acme/web$                                                                       │
-│                        ││                                                                                            │
+│ acme/demo-0          1 ││Alt+T or a click types into the terminal · wheel: history                                   │
+│ acme/demo-1          0 ││demo@neil:~/acme/web$ ls                                                                    │
+│ acme/demo-2          0 ││src  tests  Cargo.toml  README.md  漢字.txt                                                 │
+│ acme/demo-3          0 ││demo@neil:~/acme/web$                                                                       │
+│ acme/demo-4          0 ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 │                        ││                                                                                            │
@@ -38,16 +38,16 @@ Neil  │ 1 sessions · 0 need you
 │                        ││                                                                                            │
 │                        ││                                                                                            │
 └────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────┘
- j/k move · Tab focus · Ctrl+K menu · ? help · Ctrl+Q quit
+ r check now                                                                                                Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
-hhhhhh..................................................................................................................
-dddddddddddddddddddddddddddhhhhhhhhhhhhhhhhhhhdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
+dddddddddddddddddddddddddddhhhhhhhhhhhhhhhhddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 dhhhhhhhhhhhhhhhhhhhhhhhhddhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 d........................ddggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
-d........................dd?????????.??????????........................................................................d
-d........................dd???..?????..................................................................................d
-d........................dd?????????.??????????........................................................................d
-d........................dd............................................................................................d
+d......................g.dd?????????.??????????........................................................................d
+d......................g.dd???..?????..................................................................................d
+d......................g.dd?????????.??????????........................................................................d
+d......................g.dd............................................................................................d
 d........................dd............................................................................................d
 d........................dd............................................................................................d
 d........................dd............................................................................................d
@@ -79,12 +79,12 @@ d........................dd.....................................................
 d........................dd............................................................................................d
 d........................dd............................................................................................d
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-gggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............................................................
+.hffffffffff................................................................................................ggggggggggg.
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ........................................................................................................................
 ........................................................................................................................
-........................................................................................................................
+.oooooooooooooooooooooooo...............................................................................................
 ........................................................................................................................
 ........................................................................................................................
 ........................................................................................................................
