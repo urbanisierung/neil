@@ -27,15 +27,7 @@ impl Store for DesktopStore {
     }
     fn plan(&self, prompt: &str) -> Result<neil_core::plan::Plan, String> {
         use neil_core::plan::{parse_plan, validate};
-        // The prompt goes in argv (a child process of this exe, as `neil plan` takes it);
-        // an over-long one is refused here and never logged.
-        if prompt.len() > 4096 {
-            return Err("the prompt is too long for the planner (4 KB at most)".into());
-        }
-        let words: Vec<String> = prompt.split_whitespace().map(str::to_string).collect();
-        if words.is_empty() {
-            return Err("say what you want to plan".into());
-        }
+        let args = plan_argv(prompt)?;
         let exe = std::env::current_exe().map_err(|e| format!("cannot find neil: {e}"))?;
         let account = self.w.orchestrator.active_profile();
         let env = neil_core::config::profile::process_env(
@@ -43,9 +35,6 @@ impl Store for DesktopStore {
             &neil_core::accounts::spawn_env(&self.w.cfg, &account, home().as_deref()),
             &[],
         );
-        // `--json` and `--` first: a word that starts with `-` is text, not a flag.
-        let mut args = vec!["plan".to_string(), "--json".into(), "--".into()];
-        args.extend(words);
         let mut run = crate::plan::claude_planner(
             &exe.to_string_lossy(),
             &env,
@@ -140,4 +129,36 @@ impl Store for DesktopStore {
 
 fn home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME").map(std::path::PathBuf::from)
+}
+
+/// The argv of the planning child: `plan --json -- <words>` (a word that starts with `-` is
+/// text). The prompt travels in argv, so a long one is refused; it is never logged.
+fn plan_argv(prompt: &str) -> Result<Vec<String>, String> {
+    if prompt.len() > 4096 {
+        return Err("the prompt is too long for the planner (4 KB at most)".into());
+    }
+    let mut args = vec!["plan".to_string(), "--json".into(), "--".into()];
+    args.extend(prompt.split_whitespace().map(str::to_string));
+    if args.len() == 3 {
+        return Err("say what you want to plan".into());
+    }
+    Ok(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plan_argv;
+
+    #[test]
+    fn argv_is_closed_and_long_prompts_are_refused() {
+        let a = plan_argv(
+            "add  invoices
+-x now",
+        )
+        .unwrap();
+        assert_eq!(a, ["plan", "--json", "--", "add", "invoices", "-x", "now"]);
+        assert!(plan_argv("   ").is_err());
+        assert!(plan_argv(&"a ".repeat(2100)).is_err());
+        assert!(plan_argv(&"a ".repeat(2000)).is_ok());
+    }
 }

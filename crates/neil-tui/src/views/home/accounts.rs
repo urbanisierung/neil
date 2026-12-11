@@ -176,7 +176,7 @@ fn naming_key(app: &mut App, k: &KeyEvent) {
 pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     let s = &app.home.accounts;
     if s.naming.is_some() {
-        return Some(w(Msg::Key(k.clone())));
+        return Some(w(Msg::Key(*k)));
     }
     if let Some(i) = nav(k, s.sel, s.lines.len(), s.list.rows()) {
         return Some(w(Msg::Select(i)));
@@ -240,11 +240,16 @@ pub fn view(app: &App) -> Node<Root> {
     }
     if let Some(n) = &s.new {
         let (block, dir) = toml_block(n);
-        detail.push(format!("Add to neil.toml, then run `claude auth login` with CLAUDE_CONFIG_DIR={dir}:"));
+        detail.push(format!(
+            "Add to neil.toml, then run `claude auth login` with CLAUDE_CONFIG_DIR={dir}:"
+        ));
         detail.extend(block.lines().map(str::to_string));
     }
     if let Some(r) = &s.request {
-        detail.push(format!("Sign in {} (a terminal on the Stage; or run):", r.account));
+        detail.push(format!(
+            "Sign in {} (a terminal on the Stage; or run):",
+            r.account
+        ));
         detail.push(command_line(r));
     }
     if !s.note.is_empty() {

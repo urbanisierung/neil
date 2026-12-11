@@ -57,13 +57,21 @@ impl Store for Fake {
     }
     fn auth_status(&self, a: &str) -> String {
         self.rec(format!("auth_status:{a}"));
-        if a == "work" { "signed in" } else { "not signed in" }.into()
+        if a == "work" {
+            "signed in"
+        } else {
+            "not signed in"
+        }
+        .into()
     }
     fn login(&self, a: &str) -> Option<Login> {
         self.rec(format!("login:{a}"));
         Some(Login {
             argv: vec!["claude".into(), "auth".into(), "login".into()],
-            env: vec![("CLAUDE_CONFIG_DIR".into(), format!("/home/demo/.claude-{a}"))],
+            env: vec![(
+                "CLAUDE_CONFIG_DIR".into(),
+                format!("/home/demo/.claude-{a}"),
+            )],
         })
     }
     fn prompts(&self) -> Vec<PromptLine> {

@@ -114,9 +114,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             let Phase::Review(p) = &s.phase else { return };
             let p = p.clone();
             s.phase = Phase::Creating;
-            super::job(app, move |st| {
-                Home::Plan(Msg::Created(st.apply(&p)))
-            });
+            super::job(app, move |st| Home::Plan(Msg::Created(st.apply(&p))));
         }
         Msg::CreateEmpty => {
             let name = name_of(&s.field.text());
@@ -171,7 +169,9 @@ fn submit(app: &mut App) {
     s.phase = Phase::Planning;
     let seq = s.seq;
     // The prompt is the planner's input only; it is not logged.
-    super::job(app, move |st| Home::Plan(Msg::Planned(seq, st.plan(&prompt))));
+    super::job(app, move |st| {
+        Home::Plan(Msg::Planned(seq, st.plan(&prompt)))
+    });
 }
 
 fn key_in(app: &mut App, k: &KeyEvent, fx: &mut Fx) {
@@ -199,7 +199,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
             if k.code == KeyCode::Char('e') && k.modifiers == KeyModifiers::ALT {
                 return msg(Msg::CreateEmpty);
             }
-            msg(Msg::Key(k.clone()))
+            msg(Msg::Key(*k))
         }
         Phase::Planning => (k.code == KeyCode::Esc).then(|| w(Msg::Abort)),
         Phase::Review(_) if plain(k) => match k.code {
@@ -276,9 +276,9 @@ fn line(s: impl Into<String>, class: &str) -> Node<Root> {
     Node::from(text(s.into()).class(class))
 }
 
-pub fn spinner(app: &App) -> char {
-    const F: [char; 8] = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧'];
-    F[(app.now_ms().max(0) / 120) as usize % F.len()]
+/// The busy mark (the page is drawn on change, not on a clock, so it does not turn).
+pub fn spinner(_app: &App) -> char {
+    '⠶'
 }
 
 pub fn view(app: &App) -> Node<Root> {
@@ -316,10 +316,7 @@ pub fn view(app: &App) -> Node<Root> {
             kids.push(bar(&["Alt+Enter Plan", "Alt+E Create empty", "Esc Back"]));
         }
         Phase::Planning => {
-            kids.push(line(
-                format!("{} Planning…", spinner(app)),
-                "bold shrink-0",
-            ));
+            kids.push(line(format!("{} Planning…", spinner(app)), "bold shrink-0"));
             let p = s.field.text();
             for l in p.lines().take(6) {
                 kids.push(line(format!("  {l}"), "text-muted truncate shrink-0"));
@@ -336,10 +333,7 @@ pub fn view(app: &App) -> Node<Root> {
                 kids.push(line(l, "truncate shrink-0"));
             }
             kids.push(line("", "grow"));
-            kids.push(line(
-                "Nothing has been created yet.",
-                "text-muted shrink-0",
-            ));
+            kids.push(line("Nothing has been created yet.", "text-muted shrink-0"));
             kids.push(bar(&[
                 "Enter Create",
                 "e Edit prompt",
@@ -347,10 +341,7 @@ pub fn view(app: &App) -> Node<Root> {
                 "x Cancel",
             ]));
         }
-        Phase::Creating => kids.push(line(
-            format!("{} Creating…", spinner(app)),
-            "bold shrink-0",
-        )),
+        Phase::Creating => kids.push(line(format!("{} Creating…", spinner(app)), "bold shrink-0")),
         Phase::Done(lines) => {
             kids.push(line("Done", "bold shrink-0"));
             for l in lines {

@@ -26,10 +26,10 @@ mod doctor;
 #[cfg(feature = "app-handle")]
 mod feedback_ai;
 mod feedback_cmd;
-#[cfg(feature = "app-handle")]
-mod hub;
 #[cfg(feature = "tui")]
 mod home_store;
+#[cfg(feature = "app-handle")]
+mod hub;
 mod init;
 mod keyprobe;
 mod ledger_cmd;

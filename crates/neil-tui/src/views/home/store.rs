@@ -6,8 +6,8 @@
 //! a confirmed plan and the login need the app's wiring and default to "not available".
 //!
 //! Neil never reads a token or a credential file here (the `rg` gate in `tests/credentials.rs`).
-use neil_core::project::{ActivityId, ProjectId};
 use neil_core::plan::Plan;
+use neil_core::project::{ActivityId, ProjectId};
 use neil_storage::{ActivityRow, ProjectRow};
 use std::sync::Arc;
 
@@ -78,8 +78,11 @@ pub trait Store: Send + Sync {
     }
     /// Adds one activity (terminal, watched PR, command watch) to `project`: the same steps
     /// as a plan, one at a time.
-    fn add_activity(&self, _project: ProjectId, _step: &neil_core::plan::Step)
-    -> Result<String, String> {
+    fn add_activity(
+        &self,
+        _project: ProjectId,
+        _step: &neil_core::plan::Step,
+    ) -> Result<String, String> {
         Err("adding an activity is not available here".into())
     }
     fn accounts(&self) -> Vec<AccountLine> {
@@ -133,7 +136,12 @@ impl Store for neil_storage::Db {
             .map(|_| ())
             .map_err(e)
     }
-    fn create_project(&self, name: &str, note: &str, repos: &[String]) -> Result<ProjectId, String> {
+    fn create_project(
+        &self,
+        name: &str,
+        note: &str,
+        repos: &[String],
+    ) -> Result<ProjectId, String> {
         self.project_create(name, note, None, repos, time_now())
             .map_err(e)
     }

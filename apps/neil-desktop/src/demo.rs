@@ -2977,7 +2977,9 @@ pub async fn run() -> Result<ExitCode> {
             });
             let store: std::sync::Arc<dyn neil_tui::views::home::store::Store> =
                 std::sync::Arc::new(w.db.clone());
-            if let Err(e) = crate::tui_launch::run(h, Some(store), &dir.join("neil.log"), quit).await {
+            if let Err(e) =
+                crate::tui_launch::run(h, Some(store), &dir.join("neil.log"), quit).await
+            {
                 eprintln!("neil demo: {e:#}");
             }
         }
@@ -3065,22 +3067,56 @@ fn seed_projects(db: &neil_storage::Db, now: i64) -> Result<()> {
         parent: parent.map(|(k, p)| (k, p.into())),
     };
     let own = [
-        a(K::Local, "demo-proj-local", "Move invoices to the ledger", None),
-        a(K::Terminal, "demo-proj-local/1", "Shell: cargo test", Some((K::Local, "demo-proj-local"))),
-        a(K::Pr, "acme/billing#412", "Ledger writes behind a flag", Some((K::Local, "demo-proj-local"))),
-        a(K::Slack, "demo-proj-slack", "Thread: invoice rounding", Some((K::Local, "demo-proj-local"))),
+        a(
+            K::Local,
+            "demo-proj-local",
+            "Move invoices to the ledger",
+            None,
+        ),
+        a(
+            K::Terminal,
+            "demo-proj-local/1",
+            "Shell: cargo test",
+            Some((K::Local, "demo-proj-local")),
+        ),
+        a(
+            K::Pr,
+            "acme/billing#412",
+            "Ledger writes behind a flag",
+            Some((K::Local, "demo-proj-local")),
+        ),
+        a(
+            K::Slack,
+            "demo-proj-slack",
+            "Thread: invoice rounding",
+            Some((K::Local, "demo-proj-local")),
+        ),
         a(K::Cloud, "demo-proj-cloud", "Replay webhook failures", None),
         a(K::WatchPr, "acme/billing#398", "Watch: retry policy", None),
-        a(K::WatchCmd, "demo-proj-cmd", "Watch: cargo test -p billing", None),
+        a(
+            K::WatchCmd,
+            "demo-proj-cmd",
+            "Watch: cargo test -p billing",
+            None,
+        ),
     ];
     let un = [
         a(K::Local, "demo-un-1", "Fix tax rounding", None),
         a(K::Cloud, "demo-un-2", "Draft the migration notes", None),
-        NewActivity { repo: Some("acme/docs".into()), ..a(K::Local, "demo-un-3", "Tidy the docs index", None) },
+        NewActivity {
+            repo: Some("acme/docs".into()),
+            ..a(K::Local, "demo-un-3", "Tidy the docs index", None)
+        },
     ];
     let all: Vec<_> = own.iter().chain(un.iter()).cloned().collect();
     db.activities_sync(&all, now)?;
-    let p = db.project_create("Billing rewrite", "Move billing to the new ledger.", None, &["acme/billing".to_string()], now)?;
+    let p = db.project_create(
+        "Billing rewrite",
+        "Move billing to the new ledger.",
+        None,
+        &["acme/billing".to_string()],
+        now,
+    )?;
     for x in own.iter().filter(|x| x.parent.is_none()) {
         if let Some(r) = db.activity_by_key(x.kind, &x.key)? {
             db.activity_file(r.id, Some(p), now)?;

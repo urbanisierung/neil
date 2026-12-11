@@ -9,13 +9,13 @@ use neil_tui::app::App;
 use neil_tui::msg::Msg;
 use neil_tui::rt::test::TestLoop;
 use neil_tui::views::home::Msg as Home;
+use neil_tui::views::home::Page;
 use neil_tui::views::home::paste::{Dest, Msg as PasteMsg};
+use neil_tui::views::home::paste::{PaneTarget, pane_bytes};
+use neil_tui::views::home::store::PromptLine;
 use neil_tui::views::home::store::Store;
 use neil_tui::views::stage::{self, watched};
 use neil_ui::Cmd;
-use neil_tui::views::home::Page;
-use neil_tui::views::home::paste::{PaneTarget, pane_bytes};
-use neil_tui::views::home::store::PromptLine;
 use rig::{Fake, Rig, rig as mk};
 use std::sync::{Arc, Mutex};
 
@@ -64,7 +64,10 @@ fn pane_paste_ends_without_newline_and_is_bracketed_only_when_enabled() {
         let b = out.lock().unwrap().clone();
         let s = String::from_utf8(b.clone()).unwrap();
         if bracketed {
-            assert!(s.starts_with("\x1b[200~") && s.ends_with("\x1b[201~"), "{s:?}");
+            assert!(
+                s.starts_with("\x1b[200~") && s.ends_with("\x1b[201~"),
+                "{s:?}"
+            );
             let inner = &s["\x1b[200~".len()..s.len() - "\x1b[201~".len()];
             assert_eq!(inner, "Fix issue 42 in acme/api.");
         } else {
@@ -145,15 +148,20 @@ fn reply_field_gets_the_text_and_nothing_is_sent() {
     let (mut t, r) = reply_open();
     t.type_text("so far: ");
     t.press("ctrl+p");
-    assert!(t.render().contains("Saved prompts"), "{}", t.render());
-    // The picker's job answers through the loop: the page has no jobs here, so feed it.
+    // The picker's job answers through the loop: feed its answer by hand.
     let lines = r.store.prompts();
     t.msg(Msg::Home(Home::Paste(PasteMsg::Loaded(Dest::Reply, lines))));
+    assert!(t.render().contains("Saved prompts"), "{}", t.render());
     t.press("enter"); // `review`, no variables
     let text = t.core.app.watched.reply.as_ref().unwrap().text();
     assert_eq!(text, "so far: Review the diff.\nBe brief.");
     assert!(
-        !t.core.app.host.unrun.iter().any(|c| matches!(c, Cmd::SendCloud { .. })),
+        !t.core
+            .app
+            .host
+            .unrun
+            .iter()
+            .any(|c| matches!(c, Cmd::SendCloud { .. })),
         "a send was made"
     );
 }
@@ -192,14 +200,20 @@ fn page_enter_pastes_into_the_plan_prompt() {
     g.open(Page::Prompts);
     g.press("enter");
     assert_eq!(g.t.core.app.home.page, Some(Page::Plan));
-    assert_eq!(g.t.core.app.home.plan.field.text(), "Review the diff.\nBe brief.");
+    assert_eq!(
+        g.t.core.app.home.plan.field.text(),
+        "Review the diff.\nBe brief."
+    );
     // Into a terminal pane: the page closes, the pane gets bytes.
     let mut g = mk(fake(), 120, 30);
     let out = pane(&mut g, true);
     g.open(Page::Prompts);
     g.press("enter");
     assert!(g.t.core.app.home.page.is_none());
-    assert_eq!(out.lock().unwrap().as_slice(), b"\x1b[200~Review the diff.\rBe brief.\x1b[201~");
+    assert_eq!(
+        out.lock().unwrap().as_slice(),
+        b"\x1b[200~Review the diff.\rBe brief.\x1b[201~"
+    );
 }
 
 #[test]
@@ -222,18 +236,4 @@ fn snapshots() {
         g.open(Page::Prompts);
         g.t.snapshot("home", &format!("prompts_{c}x{r}"));
     }
-}
-
-#[test]
-fn dbg() {
-    let mut g = mk(fake(), 120, 30);
-    let _out = pane(&mut g, false);
-    g.press("ctrl+p");
-    g.type_text("fix");
-    println!("{}", g.screen());
-    g.press("enter");
-    println!("{}", g.screen());
-    g.type_text("42");
-    g.press("enter");
-    println!("{}", g.screen());
 }

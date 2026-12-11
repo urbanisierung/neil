@@ -19,8 +19,8 @@ use crate::app::Fleet;
 use crate::ui::tree::{Act, Fold, Row, Tree, TreeData};
 use crate::ui::vlist::ListState;
 use crate::ui::{Node, Role, col, heading, modal};
-use crate::views::stage::drive::{Clock, In};
 use crate::views::home::{self, Page, store::Snapshot};
+use crate::views::stage::drive::{Clock, In};
 use crate::{App, Msg, rt::RtMsg, views::stage};
 use neil_core::{Light, SessionId};
 use neil_ui::stage::Click;
@@ -98,13 +98,31 @@ fn projects(app: &App) -> Vec<Entry> {
         open,
         head,
     };
-    let mut v = vec![e(0, p("\0projects", "Projects", s.projects.len(), Some(Page::Projects), true))];
+    let mut v = vec![e(
+        0,
+        p(
+            "\0projects",
+            "Projects",
+            s.projects.len(),
+            Some(Page::Projects),
+            true,
+        ),
+    )];
     for x in &s.projects {
-        let k = p(&format!("\0p{}", x.id), &x.name, s.in_project(x.id).count(), Some(Page::Project(x.id)), false);
+        let k = p(
+            &format!("\0p{}", x.id),
+            &x.name,
+            s.in_project(x.id).count(),
+            Some(Page::Project(x.id)),
+            false,
+        );
         v.push(e(1, k));
     }
     if un > 0 {
-        v.push(e(1, p("\0unsorted", "Unsorted", un, Some(Page::Projects), false)));
+        v.push(e(
+            1,
+            p("\0unsorted", "Unsorted", un, Some(Page::Projects), false),
+        ));
     }
     v[0].end = v.len() as u32;
     v[0].has_kids = v.len() > 1;
@@ -405,7 +423,11 @@ impl TreeData for Ctx {
         let e = &self.model.entries[v.entry as usize];
         let mut r = match &e.kind {
             Kind::Proj {
-                title, n, head, key, ..
+                title,
+                n,
+                head,
+                key,
+                ..
             } => {
                 let mut r = Row::new(title);
                 r.head = *head;

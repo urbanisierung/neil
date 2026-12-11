@@ -44,7 +44,10 @@ fn status_is_filled_lazily_per_account() {
     assert!(g.screen().contains("Accounts"));
     g.pump();
     let s = g.screen();
-    assert!(s.contains("signed in") && s.contains("not signed in"), "{s}");
+    assert!(
+        s.contains("signed in") && s.contains("not signed in"),
+        "{s}"
+    );
     let c = g.store.calls();
     assert!(c.contains(&"auth_status:work".into()) && c.contains(&"auth_status:personal".into()));
 }
@@ -70,7 +73,10 @@ fn login_hands_the_stage_a_command_and_logs_nothing() {
         },
     };
     let c = command_line(&r);
-    assert!(c.contains("CLAUDE_CONFIG_DIR=") && !c.contains("demo-secret"), "{c}");
+    assert!(
+        c.contains("CLAUDE_CONFIG_DIR=") && !c.contains("demo-secret"),
+        "{c}"
+    );
     // Nothing of the page writes to a log or a history: the request is data only; the
     // pane host (S2) attaches no history sink to it (see the module doc).
     assert!(g.screen().contains("claude auth login"), "{}", g.screen());
@@ -87,7 +93,10 @@ fn a_new_account_shows_the_block_and_writes_nothing() {
     g.type_text("side");
     g.press("enter");
     let s = g.screen();
-    assert!(s.contains("[profiles.side]") && s.contains(".claude-side"), "{s}");
+    assert!(
+        s.contains("[profiles.side]") && s.contains(".claude-side"),
+        "{s}"
+    );
     assert!(g.store.calls().iter().all(|c| c.starts_with("auth_status")));
     // An existing name selects it instead.
     g.press("a");

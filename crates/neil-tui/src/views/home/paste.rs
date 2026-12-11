@@ -9,7 +9,7 @@
 use super::{Msg as Home, Page};
 use crate::rt::Fx;
 use crate::ui::select::{Item, Pick, Select};
-use crate::ui::{Node, col, modal, text};
+use crate::ui::{Node, Placement, col, text};
 use crate::{App, Msg as Root};
 use neil_core::snippets::{Snippet, paste_bytes, paste_text};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -95,7 +95,7 @@ fn dest(app: &App) -> Option<Dest> {
 pub fn intercept(app: &App, k: &KeyEvent) -> Option<Root> {
     let w = |m| Some(Root::Home(Home::Paste(m)));
     if app.home.paste.picker.is_some() {
-        return w(Msg::Key(k.clone()));
+        return w(Msg::Key(*k));
     }
     if k.code == KeyCode::Char('p') && k.modifiers == KeyModifiers::CONTROL {
         return w(Msg::Open(dest(app)?));
@@ -105,15 +105,16 @@ pub fn intercept(app: &App, k: &KeyEvent) -> Option<Root> {
 
 pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     match m {
-        Msg::Open(d) => super::job(app, move |s| {
-            Home::Paste(Msg::Loaded(d, s.prompts()))
-        }),
+        Msg::Open(d) => super::job(app, move |s| Home::Paste(Msg::Loaded(d, s.prompts()))),
         Msg::Loaded(d, p) => {
             if p.is_empty() {
                 app.home.status = "No saved prompts (see `neil prompts path`)".into();
                 return;
             }
-            let items = p.iter().map(|l| Item::new(l.name.clone(), preview(&l.body))).collect();
+            let items = p
+                .iter()
+                .map(|l| Item::new(l.name.clone(), preview(&l.body)))
+                .collect();
             app.home.paste.picker = Some(Picker {
                 dest: d,
                 prompts: p,
@@ -204,8 +205,8 @@ fn choose(app: &mut App, l: PromptLine, fx: &mut Fx) {
 /// Renders the prompt and delivers it: a pane gets bytes, a field gets text. Never sends.
 fn finish(app: &mut App, l: &PromptLine, values: &BTreeMap<String, String>, fx: &mut Fx) {
     let d = app.home.paste.picker.take().map_or(Dest::Plan, |p| p.dest);
-    let rendered = Snippet::parse(&l.name, &l.body)
-        .and_then(|s| s.render(values).map_err(|e| e.to_string()));
+    let rendered =
+        Snippet::parse(&l.name, &l.body).and_then(|s| s.render(values).map_err(|e| e.to_string()));
     let t = match rendered {
         Ok(t) => t,
         Err(e) => {
@@ -239,10 +240,6 @@ fn finish(app: &mut App, l: &PromptLine, values: &BTreeMap<String, String>, fx: 
 /// The picker (or its variable field) over the page; `None` while closed.
 pub fn view(app: &App) -> Option<Node<Root>> {
     let p = app.home.paste.picker.as_ref()?;
-    let close = Root::Home(Home::Paste(Msg::Key(KeyEvent::new(
-        KeyCode::Esc,
-        KeyModifiers::NONE,
-    ))));
     let body = match &p.vars {
         Some(v) => col(
             "w-50",
@@ -260,5 +257,10 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             ],
         ),
     };
-    Some(modal("Saved prompts", body, close))
+    // Not a cascivo `modal`: that would take the keys before the shell's hook (`intercept`).
+    Some(
+        col("border rounded bg-surface2 px-1", [body])
+            .title("Saved prompts")
+            .overlay(Placement::Center),
+    )
 }

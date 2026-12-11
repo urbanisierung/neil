@@ -567,6 +567,10 @@ impl Program for App {
         if k.code == KeyCode::Char('q') && k.modifiers == KeyModifiers::CONTROL {
             return Some(Msg::Rt(RtMsg::Quit));
         }
+        // 6.7: also here, for a field the shell treats as modal (the reply field).
+        if let Some(m) = views::home::paste::intercept(self, k) {
+            return Some(m);
+        }
         if let Some(m) = views::lens::settings::key(self, k) {
             return m;
         }

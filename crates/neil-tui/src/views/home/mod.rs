@@ -176,9 +176,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
 
 /// The key that opens Home from the shell (no registry default yet; 1.7 moves it there).
 pub fn open_key(app: &App, k: &KeyEvent) -> Option<Root> {
-    (app.layers.is_empty()
-        && k.code == KeyCode::Char('h')
-        && k.modifiers == KeyModifiers::ALT)
+    (app.layers.is_empty() && k.code == KeyCode::Char('h') && k.modifiers == KeyModifiers::ALT)
         .then_some(Root::Home(Msg::Open(Page::Projects)))
 }
 
