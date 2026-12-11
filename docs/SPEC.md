@@ -6,10 +6,10 @@
 
 ## 1. Product Vision & Core Tenets
 
-**Neil** is an opinionated, lightweight native desktop mission control for orchestrating **Claude Code cloud sessions**.
+**Neil** is an opinionated, lightweight terminal mission control (a TUI) for orchestrating **Claude Code cloud sessions**.
 
 * **Cloud-Only Execution (Zero Local Checkouts):** All repository cloning, branching, testing, and PR creation happen inside Claude Code cloud environments. The local machine runs only the pure-Rust supervisor and UI—no local git worktrees, no `node_modules`, no local Docker containers.
-* **Pure Rust Stack:** Native cross-platform UI via `dioxus-native` / `blitz` styled with `cascivo` (`--target blitz`), embedded terminal emulation via `libghostty-vt`, async runtime via `tokio`, local persistence via `rusqlite` (WAL mode), and rule evaluation via `cel-interpreter`.
+* **Pure Rust Stack:** Terminal UI on `ratatui` / `cascivo-tui` (`neil-tui`), in-process terminal emulation (`neil-vt`, optionally `libghostty-vt`), async runtime via `tokio`, local persistence via `rusqlite` (WAL mode), and rule evaluation via `cel-interpreter`.
 * **Token-Efficient Orchestration:** A root orchestrator session decomposes large goals into dedicated child sessions with right-sized models (`opus`/`sonnet`/`haiku`), folds completed work into a single shared branch, archives finished child sessions immediately, and converges everything into **one cohesive PR**.
 * **Zero-Token Supervision:** Health checks, 15-minute child session sweeps, stall detection, context-window `/compact` warnings, and child auto-archiving are driven by deterministic Rust timers and VT screen-buffer inspection—never by polling loops inside an LLM.
 * **Declarative, Data-Driven Pipeline:** Sources, state machines, PR/review stages, attention queues, grouping, user overlays, keybindings, and multi-surface projections are configured in `neil.toml` rather than hardcoded.
@@ -29,7 +29,7 @@ flowchart LR
   R --> A["Attention\n(needs-me queue)"]
   A --> G["Stage 3: Group + Roll-up\n(worst light wins)"]
   G --> B["Board\n(single JSON model)"]
-  B --> V["Surfaces\n(Desktop, Web, Mobile, Explain)"]
+  B --> V["Surfaces\n(Terminal UI, Web, Mobile, Explain)"]
   V --> K["Stage 4: Bindings & Wizards\n(key to verb)"]
   K --> GD["CAS Guards & Runner\n(re-read, compare, one write)"]
   GD --> O["Outside World\n(Cloud PTY, GitHub, Slack)"]
@@ -65,7 +65,7 @@ Parent groups roll up the **worst light** of their active children according to 
 7. **Declarative Placement (`[group.*]`):** Places items into groups via an ordered key list (e.g., `pinned_move` → `parent_session` → `repo` → `branch`). Unmatched items go to virtual groups (e.g., `"Other PRs"`, `"Slack Threads"`). Finished child sessions fold/archive automatically.
 8. **Persistent User Overlay (`[overlay]`):** Stores personal state (`sleep`, `pin`, `hide`, `fold`, `seen`, `follow`) on disk separately from live lights, with configurable retention windows and wake triggers (e.g., wake snoozed items on `red` or `new_mention`).
 9. **One Model, Many Surfaces (`[surface.*]` & `[[web.view]]`):** The single `Board` model is projected through one unified security `Gate` (transport, Host, auth, method, CSRF, verb allow-list, field redaction) to:
-   * **Desktop (`blitz` + `cascivo` + `libghostty-vt`):** Full interactive mission control.
+   * **Terminal UI (`neil-tui`, `neil-vt`):** Full interactive mission control in the terminal `neil` runs in.
    * **Local Web (`127.0.0.1`):** Named, filterable tabs (`[[web.view]]` such as *Your Turn*, *Ship Log*, *Control Room*) with narrow verbs (e.g., `dismiss`).
    * **Remote / Mobile:** Passkey-authenticated HTTPS surface with field redaction (e.g., hiding raw plan/question text) and narrow verbs (`permission.allow`, `permission.deny`, `line.send`, `bosun.approve`).
    * **CLI Explain (`neil explain`):** Deterministic rule debugger.
@@ -130,7 +130,7 @@ neil/
 ├── crates/
 │   ├── neil-core/              # Domain types, neil.toml loader, Layered Prompt Compiler, event bus
 │   ├── neil-storage/           # SQLite (WAL) schema, migrations, sessions, events, overlay repos
-│   ├── neil-vt/                # Safe wrapper over libghostty-vt (RenderState, HTML fmt, Vello paint)
+│   ├── neil-vt/                # Safe wrapper over libghostty-vt (VT grid, RenderState, HTML fmt for the web surface)
 │   ├── neil-backend/           # SessionBackend trait: CloudCliBackend (v0.1), DirectApiBackend (v0.4)
 │   ├── neil-rules/             # CEL evaluator, [flow.*] classifiers, [[attention]], neil explain
 │   ├── neil-board/             # Pure Board builder, [group.*] placement, [overlay], [surface.*] Gate
@@ -138,9 +138,9 @@ neil/
 │   ├── neil-orchestrator/      # Parent-child tree, 15-min watchdog, auto-archiver, concurrency queue
 │   ├── neil-github/            # Repo routing, review flow rules, optional keelstack/bosun policy
 │   ├── neil-bridge/            # CommBridge trait: SlackBridge (Webhook + Socket Mode), OS notify
-│   └── neil-ui/                # Dioxus Native + Blitz views, Cascivo styles, [[bind]]/[[wizard]]
+│   └── neil-ui/                # View-models, key registry, [[bind]]/[[wizard]] (shared by the TUI and the web surface)
 └── apps/
-    └── neil-desktop/           # Binary entry point (GUI + CLI subcommands: spawn, explain, config check)
+    └── neil-desktop/           # Binary entry point (terminal UI + CLI subcommands: spawn, explain, open, config check)
 ```
 
 ### Core Trait Boundaries
@@ -395,19 +395,14 @@ notify_on = ["decision_needed", "compact_suggested", "watchdog_stalled", "pr_rea
 
 ## 9. UX Layout & Rendering Pipeline
 
-Built with `dioxus-native` / `blitz` and styled with `cascivo` (`--target blitz`). No file tree, no code editor—pure mission control.
+A cell-based terminal UI (`crates/neil-tui`) over the view-models of `neil-ui`. No file tree, no code editor: pure mission control. The GUI window of v0.1 to v0.4 (dioxus-native / blitz) was removed in TUI plan phase 5. What `neil` shows today, its panes, layout classes and keys: [UX.md](UX.md). The decisions: [design/tui/](design/tui/).
 
-### Three-Pane Window Layout
+### Layout
 
-| Pane | Width | Purpose & Contents |
-| :--- | :--- | :--- |
-| **Left Rail (Fleet Board)** | 240px | Hierarchical tree of **Root Sessions → Active Children** + virtual groups (`Other PRs`, `Slack Threads`), with traffic-light status dots and worst-light roll-up. Toggle at bottom for **Archived Children**. |
-| **Center Stage (Live VT)** | Flexible | Embedded `libghostty-vt` viewport rendering **only** Claude Code's cloud stream, topped by a slim header bar (Repo, Cloud Env, Model badge, Context % pill (canonical from `/context`; `~N%` estimate from the status line until one exists), one-click `/compact`, and `Open PR`). |
-| **Right Drawer (Collapsible)** | 280px | **PR & Review Inspector:** Single-PR progress, CI & `bosun` check badges, `keelstack` mode indicator, 15-min watchdog timeline, and Slack thread status. |
+The Stage: a one-row Line (what waits, fleet counts), one pane for the oldest item that needs you (Triage) or one to three panes (Focus), full-screen lists (lenses), a left column with the fleet tree and a facts column with the PR and review inspector. Columns that do not fit become overlays (under 100 columns one pane).
 
-### `libghostty-vt` Rendering Strategy
-* **v0.1–v0.3:** Use `libghostty-vt`'s built-in `fmt` HTML serializer on dirty-frame ticks (~20–30fps) injected into a Cascivo terminal frame inside Blitz.
-* **v0.4:** Direct Vello canvas painting from `libghostty_vt::RenderState` for 60fps scrolling, crisp glyph atlasing, and full Kitty keyboard protocol forwarding.
+### Terminal Pane Rendering
+A session's terminal is a `neil-vt` grid painted into a pane as cells; Neil owns the loop and no tmux or external terminal is involved. Keys go to the session as xterm bytes in terminal focus, except the `Ctrl+g` prefix and `Ctrl+Q`.
 
 ### Default Keyboard Flows
 * `Cmd/Ctrl + K` or `o`: Launch Wizard (Repo → Model → Cloud Env → Goal).
@@ -416,8 +411,8 @@ Built with `dioxus-native` / `blitz` and styled with `cascivo` (`--target blitz`
 * `y` / `n` / `Enter`: Guarded answer to an active permission/decision prompt.
 * `i`: Guarded free-text line send (requires matching `session_id`, `pid`, and idle state).
 * `t` (or a click on the terminal): terminal focus, every key goes to the session's PTY as
-  xterm bytes (local GUI only, `Orchestrator::send_keys`); `Ctrl+Shift+T` leaves it.
-* `Alt+T` / `Alt+W` / `Alt+1..5` / `Alt+H`: plain shells of the selected session as tabs
+  xterm bytes (local sessions only, `Orchestrator::send_keys`); `Ctrl+g` `Esc` leaves it.
+* `Alt+T` / `Alt+X` / `Alt+1..5` / `Alt+H`: plain shells of the selected session as tabs
   beside the agent terminal, and their command history (docs/SHELLS.md). 4 shells per
   session, 16 in all; commands only, redacted, local db (`shell_commands`).
 * `Cmd/Ctrl + Shift + C`: Send `/compact` to focused session.
@@ -428,6 +423,8 @@ Built with `dioxus-native` / `blitz` and styled with `cascivo` (`--target blitz`
 ## 10. Phased Implementation Roadmap
 
 Build incrementally—prove the core loop before generalizing the ingest engine.
+
+> Historical roadmap: the rows that name Blitz, Cascivo or Vello describe the removed GUI. The UI is now the terminal UI.
 
 | Phase | Scope | Concrete Deliverables |
 | :--- | :--- | :--- |

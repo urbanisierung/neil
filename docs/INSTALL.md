@@ -10,9 +10,10 @@ Prebuilt binaries are published on every release for:
 | macOS Intel (best effort) | `x86_64-apple-darwin` | `.tar.gz` |
 | Windows x64 | `x86_64-pc-windows-msvc` | `.zip` |
 
-Release builds have the `gui`, `web` and `keychain` features. Linux builds are made on
-Ubuntu 24.04 and need glibc 2.39 or newer, plus the GTK 3 / X11 / Wayland runtime
-libraries that a desktop already has.
+Release builds have the `tui`, `web`, `keychain`, `plugins` and `os-notify` features. Neil is
+a terminal program: it needs a terminal at least 80x24 cells (a modern one is best, see
+[SHELLS.md](SHELLS.md)) and no window system or GPU libraries. Linux builds are made on
+Ubuntu 24.04 and need glibc 2.39 or newer.
 
 ## Install
 
@@ -65,11 +66,11 @@ tests can relax this: `NEIL_INSTALL_ALLOW_FILE_URLS=1` lets `install.sh` read `f
 URLs, and `NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK=1` lets `install.ps1` use `http://` to
 `127.0.0.1` or `localhost`. The scripts take only the `neil` binary from the archive.
 
-From source: `cargo install --git https://github.com/urbanisierung/neil neil-desktop --features gui,web,keychain,plugins,os-notify`.
+From source: `cargo install --git https://github.com/urbanisierung/neil neil-desktop --features tui,web,keychain,plugins,os-notify`.
 
 ## First run
 
-Run `neil`. You do not need a config file: Neil opens on built-in defaults and, in the GUI, shows a setup plan once. On the command line it prints `neil: no config file, using defaults. Set up: neil init`.
+Run `neil`. You do not need a config file: Neil opens on built-in defaults and shows a setup plan once. It also prints `neil: no config file, using defaults. Set up: neil init`.
 
 ```sh
 neil init            # detect Claude, git, gh; show the file; ask before writing

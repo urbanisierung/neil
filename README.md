@@ -1,6 +1,6 @@
 # Neil
 
-Desktop mission control for Claude Code cloud sessions: a fleet tree with traffic lights, a live terminal per session, and a keyboard-first "needs me" queue. Pure Rust.
+Mission control for Claude Code cloud sessions, in your terminal: a fleet of sessions with state marks, a live terminal pane per session, and a keyboard-first "needs me" queue. Pure Rust.
 
 Website and docs: built from [`site/`](site/README.md), deployed to Cloudflare Pages.
 
@@ -17,32 +17,27 @@ No config file is needed. Without one, `neil` prints `neil: no config file, usin
 ## Build & run
 
 ```sh
-cargo build --workspace            # headless, no GPU/Zig needed
+cargo build --workspace            # the terminal UI is a default feature; no GPU or Zig
 cargo test --workspace
 cargo run -p neil-desktop -- config check examples/neil.toml
-cargo run -p neil-desktop --features gui   # dioxus-native GUI (heavy, pre-release deps)
+cargo run -p neil-desktop          # the terminal UI
 ```
 
-Binary: `neil`.
+Binary: `neil`. It runs in the terminal you start it from and needs at least 80x24 cells.
 
-### Build locally (release binary with the GUI)
-
-Fedora:
+### Build locally (release binary)
 
 ```sh
-sudo dnf install -y gcc pkgconf-pkg-config wayland-devel libxkbcommon-devel \
-  libxkbcommon-x11 libX11-devel gtk3-devel
 cargo build --release --locked -p neil-desktop --no-default-features \
-  --features "gui,web,keychain,plugins,os-notify"
-./target/release/neil              # starts the GUI in the background, logs: <data dir>/neil.log
-./target/release/neil --foreground # stay attached to the terminal (also: NEIL_FOREGROUND=1)
+  --features "tui,web,keychain,plugins,os-notify"
+./target/release/neil              # the terminal UI; logs: <data dir>/neil.log
+./target/release/neil --headless   # every service without a UI (always-on host)
 ```
 
-Debian/Ubuntu: `sudo apt-get install -y libwayland-dev libxkbcommon-dev libx11-dev libgtk-3-dev`.
-These are the features the release builds use. Log level: `NEIL_LOG=debug` raises Neil's own
+No window system, GPU or GUI libraries are needed. These are the features the release builds use. Log level: `NEIL_LOG=debug` raises Neil's own
 crates to `debug` and keeps libraries at `warn` (default: Neil at `info`, libraries only on
 errors). `NEIL_LOG=trace-all` (or `debug-all`, `all`) sets every crate to that level; any
-other value is a full `target=level` list, e.g. `NEIL_LOG=info,wgpu=warn`.
+other value is a full `target=level` list, e.g. `NEIL_LOG=info,hyper=warn`.
 
 ## Features
 
@@ -54,31 +49,26 @@ other value is a full `target=level` list, e.g. `NEIL_LOG=info,wgpu=warn`.
 - OS notifications, optional loopback-only web surface (per-launch token; open the `/auth/<token>` URL Neil prints at start), per-surface field/verb allowlists.
 - WebAssembly plugins (any language → component): sandboxed, capability-granted, off the hot path. See [docs/PLUGINS.md](docs/PLUGINS.md).
 
-Cargo features: `gui`, `ghostty` (needs Zig), `web` (default), `plugins` (default), `keychain`, `full`.
+Cargo features: `tui` (default), `ghostty` (needs Zig), `web` (default), `plugins` (default), `keychain`, `full`.
 
-## Desktop app
+## Terminal UI
 
-`cargo run -p neil-desktop --features gui` — three panes: fleet, terminal, inspector.
-Design, interaction model and safety invariants: [docs/UX.md](docs/UX.md).
+`neil` shows the Stage: a one-row Line (what waits for you, fleet counts), one pane for the oldest item that needs you (Triage) or up to three panes (Focus), and full-screen lists called lenses. The layout follows the terminal width: under 100 columns one pane, 200 and more three. Layout, keys and safety invariants: [docs/UX.md](docs/UX.md).
 
-Feedback (a bug, a feature, an idea): palette **Send feedback to Neil…** or `neil feedback`. It opens a prefilled GitHub issue for you to review; nothing is sent by Neil. See [docs/FEEDBACK.md](docs/FEEDBACK.md).
+Feedback (a bug, a feature, an idea): menu entry **Send feedback to Neil…** or `neil feedback`. It opens a prefilled GitHub issue for you to review; nothing is sent by Neil. See [docs/FEEDBACK.md](docs/FEEDBACK.md).
 Integrations (GitHub, Slack through Claude's connector, Narro, tools, workflows, …) are set up and tested in one
 place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
 
 
-- **Triage**: red means "needs you" and nothing else is loud. `g` jumps to the next one;
-  the inbox (`Shift+I`) lists them longest waiting first with the question, its terminal
-  context and the answer keys, then moves on after each answer.
-- **Answer safely**: `y` / `n` / `Enter` / `1`–`9` are only sent to a prompt that is pending
-  on the live screen, through a fresh guard; a toast says "sent ✓" or why not.
-- **Everything by keyboard, everything by pointer**: footer hints for the current mode,
-  searchable help (`?`), command palette (`Ctrl+P`).
+- **Triage**: red means "needs you" and nothing else is loud. `Down` goes to the next item; `Alt+G` opens the queue, longest waiting first.
+- **Answer safely**: `y` / `n` / `Enter` / `1`-`9` are only sent to a prompt that is pending on the live screen, through a fresh guard; a toast says "sent" or why not.
+- **Everything by keyboard, mouse where the terminal reports it**: an action row for the object in front of you, `.` lists its keys, `?` is help, `Ctrl+K` the menu.
 - **Housekeeping**: pin, mute, snooze, notes, marks for bulk actions, archive with undo.
 - **Read**: scrollback, history search, copy; rule trace (`w`), PR flow and policy tags.
-- **Profiles** (several Claude logins): a top-bar chip names who new sessions run as
-  (`Shift+P` picks another; running sessions keep theirs), `Ctrl+Shift+P` narrows the fleet
-  to that profile, rows carry a quiet profile tag. `Shift+O` opens the selected session on
-  claude.ai once it printed its link; the palette also opens claude.ai itself. Setup's
+- **Profiles** (several Claude logins): a chip in the Line names who new sessions run as
+  (`Shift+P` picks another; running sessions keep theirs), the profile filter narrows the fleet
+  to that profile (`Alt+Shift+P` turns it off), rows carry a quiet profile tag. `Shift+O` opens the selected session on
+  claude.ai once it printed its link; the menu also opens claude.ai itself. Setup's
   "Add a profile" also asks for the profile's own Claude login folder (default
   `~/.claude-<name>`, saved as `claude_config_dir`; two profiles never share one) and shows the
   line to sign in once: `CLAUDE_CONFIG_DIR=~/.claude-<name> claude`, then `/login`. Neil never
@@ -90,46 +80,37 @@ place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INT
   PRs already stored for a repository outside it are hidden in every lens, count, search, the
   web view and `neil sessions list` (never deleted, and no longer polled), and show again when
   the scope changes back — no restart. Sessions whose repository is unknown always show. The
-  Sessions lens says "N hidden by profile scope"; click it to open the setting.
-- Light / dark theme, zoom, responsive layout; theme, order and auto-advance are remembered.
+  Sessions lens says "N hidden by profile scope"; open it to see the setting.
+- Light / dark theme (`Ctrl+T`), responsive layout; theme and order are remembered.
 
-| | |
+| Key | Action |
 |---|---|
+| `Ctrl+K` · `,` · `Ctrl+P` | menu (every action, find by name) |
+| `Down` | next item that needs you |
+| `y` `n` `Enter` `1`-`9` | answer the prompt; `i` sends a line |
+| `Alt+Enter` · `t` | type straight into the session's terminal · view it |
+| `Ctrl+g` then `Esc` | leave the terminal (`Ctrl+g` is the prefix there) |
+| `Alt+G` `Alt+S` `Alt+R` `Alt+O` `Alt+F` `Alt+L` `Alt+D` · `Ctrl+,` | queue, sessions, pull requests, workflows, feed, ledger, diary, settings (also `1`-`8`) |
+| `Ctrl+N` | new session |
+| `Alt+V` · `Alt+C` · `Tab` | split pane · close pane · next pane |
+| `.` · `?` · `F1` | keys of this object · help · how do I... |
+| `Ctrl+Z` | take back the last act |
+| `Ctrl+Q` | quit |
 
-| Key | Action | Key | Action |
-|---|---|---|---|
-| `j` / `k` | move | `g` | next session that needs you |
-| `y` `n` `Enter` `1`–`9` | answer the prompt | `i` | send a line |
-| `t` or click the terminal | type straight into the session (every key, paste, wheel) | `Ctrl+Shift+T` | leave the terminal |
-| `Shift+I` | inbox (`s` skip, `z` snooze, `Ctrl+Y` copy question) | `Shift+A` | answer-and-next everywhere |
-| `Ctrl+K` | new session | `f` | follow-up on an ended session |
-| `Ctrl+P` | command palette | `/` · `u` | filter · unread only |
-| `p` `m` `z` `e` | pin · mute · snooze · note | `Space` | mark (bulk `p` `m` `z` `a`) |
-| `a` · `x` | archive (`Ctrl+Z` undo) · terminate | `Ctrl+Shift+A` | archived drawer |
-| `PgUp` / `PgDn` / `End` | terminal history / live | `Ctrl+F` · `Ctrl+G` | search history · next match |
-| `Ctrl+Y` · `Ctrl+Shift+Y` | copy page · matched line | `w` · `o` | why this state · open PR |
-| `s` · `c` · `h` / `l` | order by name · fold group · fold children | `Shift+N` | notification trace |
-| `Ctrl+T` · `Ctrl+=` / `-` / `0` | theme · zoom | `?` | help (type to search) |
-| `Shift+P` · `Ctrl+Shift+P` | switch profile · this profile only | `Shift+O` | open session on claude.ai |
-| `b` · `Shift+B` | browser UI test · screenshot (Narro, if enabled) | | |
+Every key is listed by `.` and `?` and rebindable with `[[bind]]`; the full tables are in [docs/UX.md](docs/UX.md).
 
-Try it without any setup: `neil demo` (feature `gui`) runs scripted in-memory sessions
-through the real orchestrator in a fresh, randomly named, owner-only temp directory; `neil demo --inbox` starts in the
-inbox. 
-### Six views
+Try it without any setup: `neil demo` runs scripted in-memory sessions through the real orchestrator in a fresh, randomly named, owner-only temp directory.
 
-One window, six views: Sessions, PRs, Feed, Ledger, Diary and Settings (`Ctrl+1` … `Ctrl+6`, or `Tab` /
-`Shift+Tab`). PRs lists yours, Neil's and those waiting for your review; Feed shows what your subscriptions
-saw; Ledger what the sessions cost; Diary what they did, by week or by topic, with learnings; Settings edits
-the config file in place (`Ctrl+S` saves, `Ctrl+Z` undoes). Keys per view: [docs/UX.md](docs/UX.md#keys-per-view).
-`neil demo` shows every view with invented data.
+### Lenses
 
+Eight lenses (`1`-`8`, or the `Alt` keys above): Queue, Sessions, PRs, Workflows, Feed, Ledger, Diary and Settings. PRs lists yours, Neil's and those waiting for your review; Feed shows what your subscriptions saw; Ledger what the sessions cost; Diary what they did, by week or by topic, with learnings; Settings edits the config file in place. Keys per view: [docs/UX.md](docs/UX.md#keys-per-view). `neil demo` shows every lens with invented data.
 
 ## CLI
 
 ```
-neil [--config PATH] [--inbox]       # GUI (or headless host without `gui`); --inbox opens the inbox
-neil demo [--inbox]                  # GUI on scripted in-memory sessions (feature `gui`)
+neil [--config PATH] [--headless]    # the terminal UI; --headless: services only, no UI
+neil demo                            # the UI on scripted in-memory sessions
+neil open <link>                     # show a session, PR or view in the running Neil (neil:// link, PR URL or session id)
 neil spawn --repo o/r --task "..." [--env ID] [--parent SID] [--title T]
 neil explain <SESSION_ID> [--json]
 neil init [--step PAGE|--all] [--yes] [--print] [--merge|--force]   # ask only what is missing or broken; saves per page

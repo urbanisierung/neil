@@ -1,3 +1,5 @@
+> **Superseded (phase 5, GUI removed):** see docs/design/tui/.
+
 # Session terminals: evaluation
 
 Status: phase 1 + phase 2 built (plan: docs/plans/session-terminals-plan.md; user doc:

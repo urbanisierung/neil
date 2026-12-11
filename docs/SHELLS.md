@@ -3,8 +3,8 @@
 Open plain shells beside a session's agent terminal. Neil keeps a list of the commands you
 typed there, per session, so you can see later what was done by hand.
 
-This is a "lite" terminal: an HTML render of a VT grid. It does not replace tmux, iTerm or
-WezTerm. There are no splits and no reattach.
+This is a "lite" terminal: a VT grid (`neil-vt`) painted as cells in a pane of Neil's own
+terminal UI. It does not replace tmux, iTerm or WezTerm. There are no splits and no reattach.
 
 ## Use
 
@@ -13,13 +13,13 @@ WezTerm. There are no splits and no reattach.
 | `Alt+T` | Open a new shell for the selected session (4 per session, 16 in all). |
 | `Alt+1` | Show the agent's terminal. |
 | `Alt+2` … `Alt+5` | Show shell 1 … 4. |
-| `Alt+W` | Close the selected shell. |
+| `Alt+X` | Close the selected shell. |
 | `Alt+H` | Show the command history of the session. |
-| `t` | Type into the selected shell (`Ctrl+Shift+T` leaves). |
+| `t` | View the selected shell; `Alt+Enter` types into it (`Ctrl+g` `Esc` leaves). |
 
 All keys can be changed with `[[bind]]` (`shell_new`, `shell_close`, `shell_history`,
 `shell_tab:N`). In terminal focus every key goes to the shell, so leave it first
-(`Ctrl+Shift+T`), then use the keys above. The palette also has "New shell for this
+(`Ctrl+g` `Esc`), then use the keys above. The menu also has "New shell for this
 session" and "Shell command history".
 
 The shell is your `$SHELL` (bash, zsh, fish and other known shells; `cmd.exe` on Windows).

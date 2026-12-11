@@ -53,7 +53,6 @@ mod subscribe;
 mod summarise;
 mod tools;
 mod tui_launch;
-mod watch_gap;
 #[cfg(feature = "web")]
 mod web;
 mod wire;
@@ -743,7 +742,6 @@ fn lock_data_dir(dir: &std::path::Path) -> Result<neil_storage::AppLock> {
 }
 
 /// How a safe-mode run ended.
-#[cfg_attr(feature = "gui", allow(dead_code))]
 enum SafeEnd {
     /// Ctrl-C or the window closed.
     Quit,
@@ -770,92 +768,6 @@ fn start_config_watcher(
         any |= w.watch(d, notify::RecursiveMode::NonRecursive).is_ok();
     }
     any.then_some(w)
-}
-
-/// Watch what the board is read from outside the bus (P5): the data directory (the database
-/// and its WAL, written by this or another `neil` process, and deep links), the tool
-/// registry and the workflow folders. A change pings `activity::data_changed` once the
-/// writes settle (50 ms), and the window re-reads its board then instead of every second.
-/// Only file metadata events are seen; nothing is read here. When no watch starts the
-/// window keeps its 1 Hz read (`activity::data_watch` stays false); logged once.
-#[cfg(feature = "gui")]
-fn spawn_data_watch(w: &Arc<wire::Wire>, data: std::path::PathBuf, stop: CancellationToken) {
-    let mut dirs = vec![
-        data.clone(),
-        neil_core::deeplink::inbox_dir(&data),
-        wire::prefs_dir(&w.cfg, &w.orchestrator.active_profile()),
-    ];
-    dirs.extend(
-        neil_tools::Registry::default_path()
-            .parent()
-            .map(std::path::Path::to_path_buf),
-    );
-    dirs.extend(neil_workflow::user_dirs());
-    if !start_data_watch(dirs, &data, stop) {
-        eprintln!("neil: data folder not watched; the window re-reads its board every second");
-    }
-}
-
-/// [`spawn_data_watch`] for given folders; `false` when `data` could not be watched.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
-fn start_data_watch(
-    mut dirs: Vec<std::path::PathBuf>,
-    data: &std::path::Path,
-    stop: CancellationToken,
-) -> bool {
-    use notify::{EventKind, RecursiveMode, Watcher};
-    dirs.sort();
-    dirs.dedup();
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-    let watcher = notify::recommended_watcher(move |ev: notify::Result<notify::Event>| {
-        // Writes only: SQLite reads (and opens) must not wake the board read that does them.
-        if let Ok(e) = ev
-            && matches!(
-                e.kind,
-                EventKind::Create(_) | EventKind::Modify(_) | EventKind::Remove(_)
-            )
-        {
-            let _ = tx.send(());
-        }
-    });
-    let Ok(mut watcher) = watcher else {
-        return false;
-    };
-    let mut data_ok = false;
-    for d in &dirs {
-        let ok = watcher.watch(d, RecursiveMode::NonRecursive).is_ok();
-        data_ok |= ok && d == data;
-    }
-    // The data directory is the one that matters (the database); without it, poll.
-    if !data_ok {
-        return false;
-    }
-    neil_core::activity::set_data_watch(true);
-    tokio::spawn(async move {
-        let _watcher = watcher; // dropped with the task
-        // Leading edge: the first write after a quiet spell wakes the board at once; a
-        // storm (one commit is several writes) wakes it at most every `MIN_GAP`.
-        let mut gap = watch_gap::Gap::new(watch_gap::MIN_GAP);
-        loop {
-            tokio::select! {
-                _ = stop.cancelled() => break,
-                e = rx.recv() => {
-                    if e.is_none() {
-                        break;
-                    }
-                    let wait = gap.wait(std::time::Instant::now());
-                    if !wait.is_zero() {
-                        tokio::time::sleep(wait).await;
-                    }
-                    while rx.try_recv().is_ok() {}
-                    gap.fired(std::time::Instant::now());
-                    neil_core::activity::data_changed();
-                }
-            }
-        }
-        neil_core::activity::set_data_watch(false);
-    });
-    true
 }
 
 /// Watch the config layers (D12): file events, with a slow poll as fallback; each change
@@ -1002,32 +914,6 @@ async fn run_safe(
         drop(app_lock);
         return end;
     }
-    #[cfg(feature = "gui")]
-    let end = if tui_launch::ui() != tui_launch::Ui::Gui {
-        headless_safe(quit, &mut changes, status_rx).await
-    } else {
-        // On a fix the safe wiring stops and the full app starts; the open window swaps to
-        // it (AC5, no restart). Changes are reported on stderr meanwhile.
-        let full = Arc::new(tokio::sync::Mutex::new(None::<Ready>));
-        tokio::spawn(rewire_on_fix(
-            changes,
-            (stop.clone(), orch, app_lock),
-            paths.to_vec(),
-            full.clone(),
-        ));
-        let wf = workflows::Live::new(
-            &w,
-            w.orchestrator.active_profile(),
-            neil_workflow::Registry::builtin(),
-        )?;
-        launch_gui(&w, wf, None, Default::default(), status_rx, paths);
-        stop.cancel();
-        if let Some(r) = full.lock().await.take() {
-            r.shutdown().await;
-        }
-        return Ok(SafeEnd::Quit);
-    };
-    #[cfg(not(feature = "gui"))]
     let end = headless_safe(quit, &mut changes, status_rx).await;
     stop.cancel();
     let _ = orch.await;
@@ -1077,97 +963,7 @@ async fn run_safe_tui(
     Ok(if fixed { SafeEnd::Fixed } else { SafeEnd::Quit })
 }
 
-/// Safe mode in an open window: wait for the config to become valid, stop the safe wiring
-/// (releasing its data-dir lock), start the full app and swap the window over to it.
-#[cfg(feature = "gui")]
-async fn rewire_on_fix(
-    mut changes: tokio::sync::mpsc::UnboundedReceiver<wire::Change>,
-    safe: (
-        CancellationToken,
-        tokio::task::JoinHandle<()>,
-        neil_storage::AppLock,
-    ),
-    paths: Vec<std::path::PathBuf>,
-    full: Arc<tokio::sync::Mutex<Option<Ready>>>,
-) {
-    let (cfg, source) = loop {
-        match changes.recv().await {
-            Some(wire::Change::LeaveSafe(cfg, source)) => break (cfg, source),
-            Some(c) => report_change(&c),
-            None => return,
-        }
-    };
-    let (stop, orch, lock) = safe;
-    stop.cancel();
-    let _ = orch.await;
-    drop(lock);
-    match start_ready(&paths, cfg, source, None).await {
-        Ok(r) => {
-            eprintln!("neil: config ok, leaving safe mode");
-            neil_ui::gui::set_hub(wire::start_hub(&r.w).hooks());
-            neil_ui::gui::reload(gui_handle(
-                &r.w,
-                r.wf.clone(),
-                None,
-                r.plugin_hooks(),
-                r.status_rx.clone(),
-                &paths,
-            ));
-            *full.lock().await = Some(r);
-        }
-        Err(e) => eprintln!("neil: config ok, but the app could not start ({e:#}); restart Neil"),
-    }
-}
-
-/// Whether a window can be opened. On Linux and the BSDs a display server must be
-/// reachable; without one the GUI build runs headless instead of failing.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
-/// The process about to open the window starts only the GPU backend it will use
-/// (docs/design/gui-memory.md): with a hardware Vulkan adapter, re-exec with
-/// `WGPU_BACKEND=vulkan` so wgpu skips the GL driver (about 20 MB RSS; the answer is cached in
-/// `~/.cache/neil/gpu-backend`, so only the first start probes). Setting the variable
-/// in-process needs `unsafe`; the re-exec mirrors the login-PATH one. Returns when it does not
-/// re-exec (no window, the user chose a backend, no hardware Vulkan, or exec failed).
-#[cfg(all(feature = "gui", unix))]
-fn prefer_gpu_backend() {
-    use std::os::unix::process::CommandExt;
-    if !gui_available() {
-        return;
-    }
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|v| !v.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".cache")))
-        .map(|d| d.join("neil").join("gpu-backend"));
-    let Some(backend) = neil_ui::gui::gpu::preferred_backend(cache.as_deref()) else {
-        return;
-    };
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let mut args = std::env::args_os();
-    let arg0 = args.next().unwrap_or_else(|| exe.clone().into_os_string());
-    let e = std::process::Command::new(&exe)
-        .arg0(arg0)
-        .args(args)
-        .env(neil_ui::gui::gpu::BACKEND_ENV, backend)
-        .exec();
-    tracing::debug!("gpu backend: re-exec failed ({e}); keeping the default backends");
-}
-
-#[cfg(not(all(feature = "gui", unix)))]
-fn prefer_gpu_backend() {}
-
-fn gui_available() -> bool {
-    if cfg!(any(target_os = "macos", windows)) {
-        return true;
-    }
-    ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-        .iter()
-        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
-}
-
-/// Safe mode without a window: report config changes until fixed or Ctrl-C.
+/// Safe mode without a UI: report config changes until fixed or Ctrl-C.
 async fn headless_safe(
     quit: &CancellationToken,
     changes: &mut tokio::sync::mpsc::UnboundedReceiver<wire::Change>,
@@ -1211,7 +1007,6 @@ fn report_change(c: &wire::Change) {
 
 /// The full app on a valid config: data-dir lock, wire, services and the config watch.
 /// Everything runs until [`Ready::shutdown`].
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 struct Ready {
     _lock: neil_storage::AppLock,
     w: Arc<wire::Wire>,
@@ -1234,9 +1029,6 @@ impl Ready {
     }
 
     async fn shutdown(self) {
-        // Manual shells die with the app (session terminals, decision D3).
-        #[cfg(feature = "gui")]
-        neil_ui::gui::stop_every_shell();
         self.stop.cancel();
         let _ = self.orch.await;
         // Stops the plugin workers (each finishes its current call, bounded by its budget).
@@ -1281,8 +1073,6 @@ async fn start_ready(
     );
     spawn_auto_backup(&w, stop.clone());
     retention::spawn(&w, stop.clone());
-    #[cfg(feature = "gui")]
-    spawn_data_watch(&w, wire::data_dir(&w.cfg), stop.clone());
     startup::span("watchers");
     let orch = spawn_orchestrator(&w.orchestrator, &stop);
     // Plugins run on their own threads; the orchestrator only ever try_sends to them.
@@ -1309,28 +1099,7 @@ async fn start_ready(
         plugins,
         status_rx,
     };
-    // Hot changes apply in place; the open window (if any) gets a handle on the new config
-    // and keeps its state.
-    #[cfg(feature = "gui")]
-    let window = (tui_launch::ui() == tui_launch::Ui::Gui).then(|| {
-        let (w, wf, hooks, st) = (
-            r.w.clone(),
-            r.wf.clone(),
-            r.plugin_hooks(),
-            r.status_rx.clone(),
-        );
-        let (profile, paths) = (profile.map(str::to_string), paths.to_vec());
-        Box::new(move || {
-            gui_handle(
-                &w,
-                wf.clone(),
-                profile.as_deref(),
-                hooks.clone(),
-                st.clone(),
-                &paths,
-            )
-        }) as Box<dyn Fn() -> neil_ui::handle::AppHandle + Send>
-    });
+    // Hot changes apply in place.
     let w = r.w.clone();
     tokio::spawn(async move {
         let mut changes = changes;
@@ -1344,10 +1113,6 @@ async fn start_ready(
                 continue;
             }
             eprintln!("neil: config applied");
-            #[cfg(feature = "gui")]
-            if let Some(h) = &window {
-                neil_ui::gui::apply_config(h());
-            }
         }
     });
     Ok(r)
@@ -1357,9 +1122,7 @@ async fn start_ready(
 /// web surface, sources, subscriptions, the workflow scheduler and the login
 /// `PATH` refresh. Without a window it starts at once.
 fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: CancellationToken) {
-    if tui_launch::ui() != tui_launch::Ui::Gui {
-        startup::first_read();
-    }
+    startup::first_read();
     let (w, wf) = (w.clone(), wf.clone());
     tokio::spawn(async move {
         tokio::select! {
@@ -1413,11 +1176,17 @@ async fn run_ready(
     cfg: neil_core::config::Config,
     source: neil_core::config::Source,
     profile: Option<&str>,
-    #[allow(unused_variables)] quit: CancellationToken,
+    quit: CancellationToken,
 ) -> Result<ExitCode> {
     let r = start_ready(paths, cfg, source, profile).await?;
     #[cfg(feature = "tui")]
     if tui_launch::ui() == tui_launch::Ui::Tui {
+        // Enterprise track B1: the local sessions of `claude agents --json`, off the UI thread.
+        agents_source::spawn(
+            &tokio::runtime::Handle::current(),
+            r.w.db.clone(),
+            "claude".into(),
+        );
         let mut h = app_handle(&r.w, r.wf.clone(), r.plugin_hooks());
         h.hub = Some(Arc::new(wire::start_hub(&r.w).hooks()));
         h.integrations = Some(integration_hooks(profile, paths, r.w.orchestrator.clone()));
@@ -1427,72 +1196,14 @@ async fn run_ready(
         r.shutdown().await;
         return end.map(|()| ExitCode::SUCCESS);
     }
-    #[cfg(feature = "gui")]
-    if tui_launch::ui() != tui_launch::Ui::Gui {
-        eprintln!("neil: no display found; running headless (Ctrl-C to stop)");
-        quit.cancelled().await;
-    } else {
-        launch_gui(
-            &r.w,
-            r.wf.clone(),
-            profile,
-            r.plugin_hooks(),
-            r.status_rx.clone(),
-            paths,
-        );
-    }
-    #[cfg(not(feature = "gui"))]
-    {
-        eprintln!("neil: built without the `gui` feature; running headless (Ctrl-C to stop)");
-        quit.cancelled().await;
-    }
+    eprintln!("neil: running headless (Ctrl-C to stop)");
+    quit.cancelled().await;
     r.shutdown().await;
     Ok(ExitCode::SUCCESS)
 }
 
-/// Open the window (blocks until it closes). `status` is the startup outcome kept current
-/// by the config watch; T12 puts it on the handle for the safe-mode and setup screens.
-#[cfg(feature = "gui")]
-fn launch_gui(
-    w: &Arc<wire::Wire>,
-    wf: Arc<workflows::Live>,
-    profile: Option<&str>,
-    plugins: neil_ui::handle::PluginHooks,
-    status: tokio::sync::watch::Receiver<wire::StartupStatus>,
-    paths: &[std::path::PathBuf],
-) {
-    neil_ui::gui::set_hub(wire::start_hub(w).hooks());
-    // Enterprise track B1: the local sessions of `claude agents --json`, off the UI thread.
-    agents_source::spawn(
-        &tokio::runtime::Handle::current(),
-        w.db.clone(),
-        "claude".into(),
-    );
-    let h = gui_handle(w, wf, profile, plugins, status, paths);
-    startup::span("hub");
-    neil_ui::gui::launch(h);
-}
-
-/// Everything the window draws from, for one wiring (safe or full): the shared handle plus
-/// the hooks whose code is still GUI-only (setup, integrations).
-#[cfg(feature = "gui")]
-fn gui_handle(
-    w: &Arc<wire::Wire>,
-    wf: Arc<workflows::Live>,
-    profile: Option<&str>,
-    plugins: neil_ui::handle::PluginHooks,
-    status: tokio::sync::watch::Receiver<wire::StartupStatus>,
-    paths: &[std::path::PathBuf],
-) -> neil_ui::handle::AppHandle {
-    neil_ui::handle::AppHandle {
-        setup: Some(setup_hooks(w, status, paths)),
-        integrations: Some(integration_hooks(profile, paths, w.orchestrator.clone())),
-        ..app_handle(w, wf, plugins)
-    }
-}
-
-/// The handle every front end draws from, for one wiring (safe or full). `setup` and
-/// `integrations` are still GUI-only and `None` here.
+/// The handle the front end draws from, for one wiring (safe or full). `setup` and
+/// `integrations` are set by the callers.
 #[cfg(feature = "app-handle")]
 fn app_handle(
     w: &Arc<wire::Wire>,
@@ -1629,9 +1340,6 @@ fn integration_hooks(
 /// to `$EDITOR` where it edits), so the card says where to go.
 #[cfg(feature = "app-handle")]
 fn open_file_hook() -> Arc<neil_ui::handle::OpenFileFn> {
-    #[cfg(feature = "gui")]
-    return Arc::new(neil_ui::gui::open_file_os);
-    #[cfg(not(feature = "gui"))]
     Arc::new(|_, _| Err("open it in your editor".into()))
 }
 
@@ -1687,9 +1395,6 @@ fn repo_finder(
 /// terminal-only build uses the OS opener (no line).
 #[cfg(feature = "app-handle")]
 fn open_file_os(path: &std::path::Path, line: Option<usize>) -> Result<(), String> {
-    #[cfg(feature = "gui")]
-    return neil_ui::gui::open_file_os(path, line);
-    #[cfg(not(feature = "gui"))]
     {
         use std::process::{Command, Stdio};
         let _ = line;
@@ -1717,9 +1422,6 @@ fn open_file_os(path: &std::path::Path, line: Option<usize>) -> Result<(), Strin
 /// The OS folder picker (window build only; a terminal asks for a typed path).
 #[cfg(feature = "app-handle")]
 fn pick_folder_os() -> Result<Option<std::path::PathBuf>, String> {
-    #[cfg(feature = "gui")]
-    return neil_ui::gui::pick_folder_os();
-    #[cfg(not(feature = "gui"))]
     Err("no folder picker in a terminal".into())
 }
 
@@ -1777,7 +1479,6 @@ fn setup_hooks(
                 features: neil_core::onboard::BuildFeatures {
                     keychain: cfg!(feature = "keychain"),
                     os_notify: cfg!(feature = "os-notify"),
-                    gui: cfg!(feature = "gui"),
                 },
                 ..Default::default()
             };

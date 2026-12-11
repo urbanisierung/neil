@@ -141,7 +141,7 @@ pub fn gui_hooks(w: &std::sync::Arc<crate::wire::Wire>) -> neil_ui::handle::Feed
     let (a, b, c) = (w.clone(), w.clone(), w.clone());
     let bin = w.orchestrator.cfg().global.claude_bin.clone();
     neil_ui::handle::FeedbackHooks {
-        env: std::sync::Arc::new(move || crate::feedback_cmd::env_facts(&bin, true)),
+        env: std::sync::Arc::new(move || crate::feedback_cmd::env_facts(&bin)),
         open: {
             let o = w.orchestrator.clone();
             std::sync::Arc::new(move |u: &str| crate::connect::open_url_profile(&o, u))

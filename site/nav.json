@@ -1,13 +1,14 @@
 {
   "groups": [
     { "title": "Start", "items": ["getting-started", "install"] },
-    { "title": "Use", "items": ["desktop-app", "keyboard", "profiles", "local", "backup", "slack-threads", "anu"] },
+    { "title": "Use", "items": ["terminal-ui", "keyboard", "profiles", "local", "backup", "slack-threads", "anu"] },
     { "title": "Configure", "items": ["capabilities", "config", "security"] },
     { "title": "Project", "items": ["faq", "spec", "ux", "plan"] }
   ],
   "other": "More",
   "titles": {
     "capabilities": "What Neil can do",
+    "terminal-ui": "Terminal UI",
     "config": "Configuration",
     "security": "Security model",
     "profiles": "Profiles",

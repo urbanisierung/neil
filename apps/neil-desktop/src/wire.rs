@@ -50,7 +50,6 @@ pub struct Wire {
     pub bus: EventBus,
     pub orchestrator: Arc<Orchestrator>,
     pub rules: Arc<Rules>,
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub gate: Gate,
     /// The desktop notifier (`None` in safe mode), swapped on [`Wire::apply`].
     pub notifier: Option<Arc<neil_bridge::Notifier>>,
@@ -1015,7 +1014,6 @@ impl Wire {
     }
 
     /// Unarchived sessions the last [`Self::views`] hid by profile scope.
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
     pub fn scope_hidden(&self) -> usize {
         self.scope_hidden.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -1482,7 +1480,7 @@ mod log_tests {
     #[test]
     fn default_filter_quiets_libraries() {
         let f = super::log_filter(|_| None);
-        assert!(f.would_enable("neil_ui::gui", &Level::INFO));
+        assert!(f.would_enable("neil_ui::stage", &Level::INFO));
         assert!(f.would_enable("neil", &Level::WARN));
         assert!(!f.would_enable("wgpu_core::device", &Level::WARN));
         assert!(!f.would_enable("winit::platform", &Level::WARN));
@@ -1535,7 +1533,6 @@ mod tests {
 
     /// Profile scope is applied at view time, from the config in effect: hidden rows stay in
     /// the database and come back when the config does (hot reload, no restart).
-    #[cfg(feature = "gui")]
     #[test]
     fn scope_filters_every_view_live_and_hides_never_deletes() {
         use neil_core::Light;
@@ -2014,7 +2011,7 @@ mod startup_tests {
         assert!(!r.restart_needed && r.problems.is_empty());
     }
 
-    #[cfg(all(unix, feature = "gui"))]
+    #[cfg(unix)]
     #[test]
     fn profile_data_dir_for_prefs_is_private() {
         use std::os::unix::fs::PermissionsExt;

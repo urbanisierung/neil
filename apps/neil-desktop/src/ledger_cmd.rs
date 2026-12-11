@@ -15,7 +15,6 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// The `ui_kv` key holding the local day the budget warning was last sent.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub const WARNED_KEY: &str = "ledger.warned_day";
 
 /// Seconds east of UTC now (0 when the platform cannot tell).
@@ -130,7 +129,6 @@ fn ingest_one(
 }
 
 /// Which sessions a pass reads.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub enum Scope<'a> {
     All,
     /// Sessions that are running now.
@@ -172,7 +170,6 @@ pub fn ingest_pass(
 /// cost runs reported passes it, `send` is called once per local day (`ui_kv`
 /// `ledger.warned_day`). The text holds numbers only. `send` returns whether the user was
 /// shown the notification; only then is the day marked.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn budget_check(
     db: &Db,
     cfg: &Config,

@@ -1,3 +1,5 @@
+> **Superseded (phase 5, GUI removed):** see docs/design/tui/.
+
 # GUI idle memory (perf backlog, session S58)
 
 **Question:** the desktop GUI idles at ~116 MB RSS with 0 sessions on real hardware (Fedora 44,

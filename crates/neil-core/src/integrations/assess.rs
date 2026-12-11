@@ -611,7 +611,6 @@ mod tests {
             features: Features {
                 keychain: true,
                 os_notify: true,
-                gui: false,
                 web: true,
                 plugins: true,
             },

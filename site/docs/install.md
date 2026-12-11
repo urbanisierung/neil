@@ -33,21 +33,19 @@ Run the install command again, unless the install script says otherwise.
 You need a Rust toolchain. The binary is called `neil`.
 
 ```sh
-cargo build --workspace                    # headless, no GPU or Zig needed
-cargo run -p neil-desktop --features gui   # desktop GUI
+cargo build --workspace            # builds the terminal UI; no GPU or Zig needed
+cargo run -p neil-desktop          # run it
 ```
 
 Cargo features:
 
 | Feature | What it adds |
 |---|---|
-| `gui` | The desktop GUI (dioxus-native). Heavy build. |
+| `tui` | The terminal UI. On by default. |
 | `ghostty` | The ghostty terminal engine. Needs Zig. |
 | `web` | The loopback-only web surface. On by default. |
 | `keychain` | Secret storage in the OS keychain (`neil secret set`). |
 | `full` | All of the above. |
-
-The `gui` build uses pre-release dependencies. Treat it as experimental.
 
 ## Verify
 

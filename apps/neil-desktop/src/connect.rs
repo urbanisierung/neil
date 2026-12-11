@@ -335,7 +335,6 @@ fn features() -> Features {
     Features {
         keychain: cfg!(feature = "keychain"),
         os_notify: cfg!(feature = "os-notify"),
-        gui: cfg!(feature = "gui"),
         web: cfg!(feature = "web"),
         plugins: cfg!(feature = "plugins"),
     }
@@ -1628,7 +1627,6 @@ type Res = Result<String, String>;
 /// The hub's view of this module, as closures so a demo can swap in [`Hooks::fixture`].
 /// Every hook blocks: call it off the UI thread and off the async runtime's workers (a
 /// plain thread or `spawn_blocking`).
-// The hub uses it with the `gui` feature; without it only tests do.
 #[derive(Clone)]
 pub struct Hooks {
     pub reports: Arc<ReportsFn>,

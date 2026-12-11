@@ -1,6 +1,8 @@
 # Neil — Implementation Plan
 
-Pure-Rust desktop mission control orchestrating Claude Code cloud sessions.
+Pure-Rust mission control orchestrating Claude Code cloud sessions.
+
+> Historical build plan. It was written for a GUI window (dioxus/blitz), which was removed in TUI plan phase 5: the UI is now a terminal UI, see `docs/design/tui/` and `docs/UX.md`. GUI statements below describe the history, not the current product.
 Branch: `claude/adoring-franklin-auyz4s`. Work packages (WP) run **sequentially**, one child session each.
 
 ## 0. Rules for every WP executor

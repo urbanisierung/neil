@@ -29,7 +29,6 @@ impl SecretSource {
 pub struct Features {
     pub keychain: bool,
     pub os_notify: bool,
-    pub gui: bool,
     pub web: bool,
     pub plugins: bool,
 }
@@ -233,7 +232,6 @@ impl Facts {
             features: Features {
                 keychain: true,
                 os_notify: true,
-                gui: true,
                 web: false,
                 plugins: false,
             },

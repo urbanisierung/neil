@@ -1,3 +1,5 @@
+> **Superseded (phase 5, GUI removed):** see docs/design/tui/.
+
 # Right sidebar (inspector): analysis, prior art, design
 
 Scope: the right pane of the Sessions view (`crates/neil-ui/src/gui/inspector.rs`, blocks and

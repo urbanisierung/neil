@@ -1,3 +1,5 @@
+> **Superseded (phase 5, GUI removed):** see docs/design/tui/.
+
 # Native stack, round 3 of 3: analysis and plan (2026-12-10)
 
 Question: would a fully native Rust UI with no frontend library, or a much lighter one, give a

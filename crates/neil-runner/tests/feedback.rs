@@ -1,7 +1,7 @@
 use neil_runner::feedback::*;
 
 fn env() -> EnvFacts {
-    EnvFacts::new(&["web", "gui"], true, Some("2.1.4 (Claude Code)"))
+    EnvFacts::new(&["web", "tui"], Some("2.1.4 (Claude Code)"))
 }
 
 fn draft(text: &str) -> Draft {
@@ -46,10 +46,9 @@ fn environment_is_exactly_the_allowlist() {
         lines,
         vec![
             format!("Neil: {}", env!("CARGO_PKG_VERSION")),
-            "Build features: web, gui".to_string(),
+            "Build features: web, tui".to_string(),
             format!("OS: {} ({})", std::env::consts::OS, std::env::consts::ARCH),
             "claude CLI: 2.1.4".to_string(),
-            "GUI: on".to_string(),
         ]
     );
 }
@@ -58,13 +57,12 @@ fn environment_is_exactly_the_allowlist() {
 fn claude_output_keeps_only_the_version() {
     let e = EnvFacts::new(
         &[],
-        false,
         Some("/home/alice/bin/claude 2.0.9 (Claude Code) alice@x.io"),
     );
     let t = e.text();
     assert!(t.contains("claude CLI: 2.0.9"));
     assert!(!t.contains("alice"));
-    let e = EnvFacts::new(&[], false, Some("garbage"));
+    let e = EnvFacts::new(&[], Some("garbage"));
     assert!(e.text().contains("claude CLI: not found"));
     assert!(e.text().contains("Build features: none"));
 }

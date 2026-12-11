@@ -2556,21 +2556,9 @@ pub async fn run() -> Result<ExitCode> {
         Some(Arc::new(demo_local_request)),
         Some(Arc::new(demo_detail)),
     );
-    // The TUI reads it from the handle; the window from its global slot.
-    #[cfg_attr(not(feature = "gui"), allow(unused_mut))]
-    let mut hub_slot = Some(hub_hooks);
-    #[cfg(feature = "gui")]
-    if crate::tui_launch::ui() == crate::tui_launch::Ui::Gui
-        && let Some(h) = hub_slot.take()
-    {
-        neil_ui::gui::set_hub(h);
-    }
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
-    // Like a real start: the window re-reads its board when the demo's database changes.
-    #[cfg(feature = "gui")]
-    crate::spawn_data_watch(&w, dir.clone(), stop.clone());
     // The footer's source ages (WP8): the demo's cloud source reads fine every 20 s.
     // `NEIL_DEMO_CLOUD_DOWN=1` (stage shots of §17 rows 5 and 6): its last good read was 6
     // minutes ago and it reads nothing more; GitHub is not touched.
@@ -2895,8 +2883,7 @@ pub async fn run() -> Result<ExitCode> {
         feedback: Some(neil_ui::handle::FeedbackHooks {
             env: Arc::new(|| {
                 neil_runner::feedback::EnvFacts::new(
-                    &["web", "os-notify", "gui"],
-                    true,
+                    &["web", "os-notify", "tui"],
                     Some("2.1.4"),
                 )
             }),
@@ -2956,15 +2943,11 @@ pub async fn run() -> Result<ExitCode> {
         hub: None,
     };
     h.integrations = demo_integrations();
-    #[cfg(feature = "gui")]
-    {
-        h.setup = setup_kind
-            .as_deref()
-            .map(|k| demo_setup(k, &dir))
-            .transpose()?;
-        h.integrations = demo_integrations();
-    }
-    h.hub = hub_slot.map(Arc::new);
+    h.setup = setup_kind
+        .as_deref()
+        .map(|k| demo_setup(k, &dir))
+        .transpose()?;
+    h.hub = Some(Arc::new(hub_hooks));
     match crate::tui_launch::ui() {
         #[cfg(feature = "tui")]
         crate::tui_launch::Ui::Tui => {
@@ -2978,11 +2961,9 @@ pub async fn run() -> Result<ExitCode> {
                 eprintln!("neil demo: {e:#}");
             }
         }
-        #[cfg(feature = "gui")]
-        crate::tui_launch::Ui::Gui => neil_ui::gui::launch(h),
         _ => {
             drop(h);
-            eprintln!("neil demo: needs a terminal (or --gui with a display)");
+            eprintln!("neil demo: needs a terminal");
         }
     }
     stop.cancel();
@@ -3929,7 +3910,6 @@ const DEMO_CONFIG_DIFF: &str = "--- ~/.config/neil/neil.toml\n+++ ~/.config/neil
 /// usual names. `partial` starts on a valid file with a local profile without work folders
 /// and a repository whose clone is found; `broken` on a file with an unknown key and a
 /// removed notification bridge (safe mode until setup repairs it).
-#[cfg(feature = "gui")]
 fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::handle::SetupHooks> {
     use neil_core::onboard::{Answers, Detected, State, SystemProbe, write};
     use neil_ui::handle::ConfigStatus;
@@ -4098,10 +4078,8 @@ fn demo_setup(kind: &str, dir: &std::path::Path) -> Result<neil_ui::handle::Setu
 }
 
 /// The demo's machine: every folder a config names exists, except ones named `gone`.
-#[cfg(feature = "gui")]
 struct DemoProbe;
 
-#[cfg(feature = "gui")]
 impl neil_core::onboard::Probe for DemoProbe {
     fn env(&self, _: &str) -> Option<String> {
         None
@@ -4243,8 +4221,7 @@ mod tests {
 
     /// Every watched seed is a cloud row found by a cloud source, with its events oldest
     /// first, and the head of its last push is the newest commit of its branch.
-    #[cfg(feature = "gui")]
-    #[test]
+        #[test]
     fn watched_seeds_are_whole() {
         let now = 1_800_000_000;
         for s in WATCHED_SEEDS {
@@ -4335,8 +4312,7 @@ mod tests {
     }
 
     /// Every hub view has something to show on the seeded demo database.
-    #[cfg(feature = "gui")]
-    #[test]
+        #[test]
     fn seeded_demo_fills_every_hub_view() {
         let db = neil_storage::Db::open_in_memory().unwrap();
         let now = 1_800_000_000;

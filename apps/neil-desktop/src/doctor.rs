@@ -299,7 +299,6 @@ pub fn build_limits() -> Limits {
         features: BuildFeatures {
             keychain: cfg!(feature = "keychain"),
             os_notify: cfg!(feature = "os-notify"),
-            gui: cfg!(feature = "gui"),
         },
         ..Limits::default()
     }

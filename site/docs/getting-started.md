@@ -17,11 +17,9 @@ curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/instal
 
 ## Try the demo
 
-You can look around before you configure anything. The demo needs a build with the `gui` feature.
-
+You can look around before you configure anything. 
 ```sh
 neil demo
-neil demo --inbox   # start in the inbox
 ```
 
 The demo runs scripted, in-memory sessions through the real orchestrator. Nothing leaves a throwaway temp directory. No process is spawned.
@@ -40,7 +38,7 @@ The command exits 0 when the file is fine. It exits 2 and lists every error othe
 
 ## Your first session
 
-Open the new-session dialog with `Ctrl+K`, pick a repo, then type the prompt (`Enter` moves on, `Ctrl+Enter` starts with the defaults, `Esc` closes). Or use the CLI:
+Open the new-session dialog with `Ctrl+N`, pick a repo, then type the prompt (`Enter` moves on, `Ctrl+Enter` starts with the defaults, `Esc` closes). Or use the CLI:
 
 ```sh
 neil spawn --repo owner/repo --task "Fix the flaky login test"
@@ -54,8 +52,8 @@ Neil opens on Triage: the oldest item that waits for you is on the stage, with i
 
 
 1. Red means a session needs you. Nothing else is loud.
-2. Press `g` to jump to the next session that needs you.
-3. Press `Shift+I` to open the inbox. It lists everything that needs you, longest waiting first.
+2. Press `Down` to go to the next item that needs you.
+3. Press `Alt+G` to open the queue. It lists everything that needs you, longest waiting first.
 4. Answer with `y`, `n`, `Enter`, or `1` to `9` for a numbered menu.
 5. Neil moves on to the next waiting session.
 
@@ -63,7 +61,7 @@ Answer keys only reach a prompt that is pending on the live screen. A toast tell
 
 ## Where next
 
-- [Desktop app](desktop-app.md): the panes, lights, inbox and housekeeping.
+- [Terminal UI](terminal-ui.md): the panes, lenses, marks and housekeeping.
 - [Keyboard reference](keyboard.md): every key.
 - [Config reference](../../docs/CONFIG.md): all `neil.toml` keys.
 - [Security model](../../docs/SECURITY.md): what Neil can and cannot do.

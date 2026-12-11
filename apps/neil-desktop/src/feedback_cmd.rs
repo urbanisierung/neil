@@ -16,7 +16,7 @@ pub fn build_features() -> Vec<&'static str> {
     [
         ("web", cfg!(feature = "web")),
         ("os-notify", cfg!(feature = "os-notify")),
-        ("gui", cfg!(feature = "gui")),
+        ("tui", cfg!(feature = "tui")),
         ("ghostty", cfg!(feature = "ghostty")),
         ("keychain", cfg!(feature = "keychain")),
         ("plugins", cfg!(feature = "plugins")),
@@ -28,7 +28,7 @@ pub fn build_features() -> Vec<&'static str> {
 
 /// The only environment facts that may go into an issue. Runs `claude --version` (blocking,
 /// at most a few seconds): call it off the UI thread. Only the version number survives.
-pub fn env_facts(claude_bin: &str, gui: bool) -> EnvFacts {
+pub fn env_facts(claude_bin: &str) -> EnvFacts {
     let out = connect::run_capture(
         Path::new(claude_bin),
         &["--version"],
@@ -36,7 +36,7 @@ pub fn env_facts(claude_bin: &str, gui: bool) -> EnvFacts {
     )
     .filter(|(code, _)| *code == 0)
     .map(|(_, o)| o);
-    EnvFacts::new(&build_features(), gui, out.as_deref())
+    EnvFacts::new(&build_features(), out.as_deref())
 }
 
 fn home() -> Option<String> {
@@ -109,7 +109,7 @@ pub fn run(a: Args, paths: &[PathBuf]) -> ExitCode {
         wire::Startup::Ready(c, _) => c,
         wire::Startup::Safe(_) => neil_core::config::Config::default(),
     };
-    let env = env_facts(&cfg.global.claude_bin, cfg!(feature = "gui"));
+    let env = env_facts(&cfg.global.claude_bin);
     let built = build(
         &Draft {
             kind,

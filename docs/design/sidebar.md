@@ -1,3 +1,5 @@
+> **Superseded (phase 5, GUI removed):** see docs/design/tui/.
+
 # Left sidebar (session rail)
 
 Scope: the left rail that lists sessions. The right sidebar (inspector) is out of scope.

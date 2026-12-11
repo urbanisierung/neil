@@ -76,7 +76,7 @@ Root `Cargo.toml` `[profile.release]`: `lto = "fat"`, `codegen-units = 1`, `stri
 | fat LTO, cgu 1, strip, opt "s" everywhere | 24.3 MB | 9 min |
 | fat, cgu 1, strip, opt "s" + opt 3 on hot crates, with `plugin-compile` | 26.5 MB | ~9 min |
 | **chosen**: same, default features (no cranelift, D4) | **19.1 MB** | ~6 min |
-| December 2026 size pass (one TLS library, one reqwest, GUI dev features off, opt "z" for cold crates): docs/design/size-2026-12.md | **18.86 MB** (GUI release binary 40.67 MB) | |
+| December 2026 size pass (one TLS library, one reqwest, GUI dev features off, opt "z" for cold crates): docs/design/size-2026-12.md | **18.86 MB** (the GUI release binary was 40.67 MB) | |
 
 (Rows 3 to 5 were built before the plugin session removed cranelift from the default build, so they include it; compare them with the 26.5 MB row. The `strip`-only row is from the roadmap baseline.)
 
@@ -117,15 +117,14 @@ without the compiler (default), **26.5 MB** with `--features plugin-compile`: cr
 | Check | Where | Limit | Why this number |
 |---|---|---|---|
 | Binary size, head vs base (headless release, same runner) | `bench.yml` job `size` (PRs) | fails above **+3%** | Size is deterministic for a fixed toolchain; typical PRs move it by under 1%. 3% of 19 MB is 0.6 MB: a new dependency has to be justified. |
-| Binary size, absolute (every release target, GUI features) | `release-build.yml` step `Size budget` | fails above **47 MB** | Shipped set `gui,web,keychain,plugins,os-notify`. x86_64 Linux measured 44.30 MB locally, ~45.6 MB on CI runners est. (+3%, see the perf row), budget +3% on that. Other targets not measured yet: set from the first release log if one is over. |
-| Binary size, absolute (default + GUI features) | `perf.yml` | fails above **44 MiB** | CI measured 45.29 MB (local 43.97 MB), so 1.9% headroom. |
 | Key bench, head vs base | `bench.yml` job `criterion`, step `Key bench gate` | fails above **+40%** twice in a row | Same-runner base and head cancel machine speed; run-to-run noise of the quick profile is 6% median, up to 55% on small benches. 40% with one automatic re-run keeps flakes rare. Slow benches (frame, probe, feed, `list_sessions`, `append_event`, rules attention) only. |
 | Per-op budgets | `budgets` job | see Budgets above | unchanged |
-| Desktop probe: first frame, idle CPU, switches/s, RSS (empty, demo 2000; Stage only since PLAN 17) | `perf.yml` job `desktop-probe` (main, nightly, PRs labelled `perf` or touching `apps/` / `crates/neil-ui/`) | measured x 1.5; first frame 1000 / 2000 ms; floors for idle CPU and switches of near-zero runs | A 1.5x regression fails (PLAN 11.2). Numbers in [Desktop probe](#desktop-probe). |
+| Terminal UI probe: key latency, first frame, idle CPU, RSS, bytes per frame | `perf.yml` job `tui-probe` | budgets in [PERFORMANCE.md](PERFORMANCE.md#terminal-ui-budgets) | measured x 1.5 where lower (PLAN 11.2). |
+| Binary size, absolute (`tui,web,keychain,plugins,os-notify`) | `perf.yml`, `scripts/size-gate.sh` | fails above **20,971,520 B** (20 MiB) | Replaced the GUI's 48,758,784 B gate in phase 5. |
 
 `scripts/perf-baseline.sh` prints the same numbers locally (sizes, `--version` and
 `sessions list` start time, idle RSS and threads of the host with an empty data dir and with
-the demo fleet; `--bench` adds the quick criterion profile; `--gui` adds the GUI binary).
+the demo fleet; `--bench` adds the quick criterion profile).
 Measured on the container above with the chosen profile: `--version` 5.2 ms, `sessions list` 11.4 ms, idle RSS of the host with no sessions 17.4 MB on 4 threads (before: 4.5 ms, 10.3 ms, 23.1 MB, 5 threads; the first two are within noise).
 
 ## Regression reporting (CI)
@@ -155,14 +154,9 @@ comparing.
 | ui `fleet_window_at` 2000 | 81 µs |
 | ui frame (rows+window+annotate) 20 / 200 / 2000 | 7.6 / 36 / 322 µs |
 | ui stage Triage frame view-model (line + pane) 2000, budget 2 ms | 53 µs |
-| stage Triage renderer probe (`NEIL_LAYOUT=stage neil demo`, 2000 sessions: first frame, idle CPU, RSS) | 1160-1229 ms, 0.85-0.95 %, 239-242 MB (see [Desktop probe](#desktop-probe)) |
-| stage over a running terminal (PLAN 13.6, `scripts/stage-probe.sh`, `NEIL_PERF=probe`; demo with `NEIL_DEMO_TICKER=1`, `NEIL_DEMO_ARRIVAL`; 1920x1080, Xvfb + llvmpipe, container, `ci-opt` build): PTY resizes added by an ask arriving / Ctrl+Shift+N / a visit opening / a send (`y`, Enter) / Esc, budget exactly 0 each (I14); a person's own act, Alt+Enter, added 1 | 0 / 0 / 0 / 0 / 0 (Alt+Enter: 1) |
-| same probe, window render (`perf::frame_end`) with one / two / three panes while the terminal prints every 100 ms, p50 and worst per-second p95, budget p95 2 ms | 0.66 ms, 1.0 ms / 0.68 ms, 0.76 ms / 0.83 ms, 0.86 ms (the terminal text paints outside this render; about 1 render a second) |
-| ui three panes at 1920, headless `blitz-dom` (`gui::views` test `three_panes_stay_under_the_node_budget`, budget 1,000) | 100 nodes |
 | ui Sessions lens (`budgets`, 2000 sessions): `lens_rows` / `lens_rows` no fold / `title_key` x2000 / `lens_window` | 0.47 ms / 0.47 ms / 166 µs / 0.25 µs (budgets 1 ms / 1 ms / 200 µs / 300 µs) |
 | ui lens frame view-model (2 columns + peek / with the loaded detail / 1 column + peek), budget 2 ms | 30 / 32 / 24 µs |
-| ui strip (`budgets`, 2000 sessions, a queue of 1,197): `strip::sync` + the strip view-model at 1440 and 420 px + the menu band, budget 50 µs | 15 µs |
-| lens renderer probe, headless `blitz-dom` (`gui::lens` tests, `ci-opt`): nodes at 2 columns x 40 lines, a peek of two inner columns with every block (budget 1,500) | 1,195 nodes; first build 2.6 ms, redraw after a key 0.4 ms (1 column: 1.3 ms / 0.2 ms) |
+| ui strip (`budgets`, 2000 sessions, a queue of 1,197): `strip::sync` + the strip view-model + the menu band, budget 50 µs | 15 µs |
 | ui top bar 2000 / `visible_ids` 2000 | 236 / 251 µs |
 | ui `filter_board` 2000 / `fleet_html` full 2000 | 118 / 630 µs |
 | palette `score` | 261 ns |
@@ -205,9 +199,24 @@ A key press in the rail filter scores prepared strings only, so it stays well un
   (`fleet_rows_for`, 232 µs at 2000): under budget, but it grows with the fleet.
 - [Allocator study](design/alloc-study.md): system allocator kept; container numbers, local repro script.
 
-## Desktop probe
+## Terminal UI frame (`cargo bench -p neil-tui --bench frame`)
 
-`scripts/perf-probe.sh` on the release window (`cargo build --release -p neil-desktop
+TUI plan 0.12 / 0.13. Shell at 200x60 on demo data; one key (`j`/`k`) per iteration.
+Release profile; `neil-tui`, `cascivo-tui`, `ratatui-core` and `ratatui-crossterm` at
+opt-level 3 (hot path, as `neil-vt`); binary cost of that: +52 KB.
+
+| Bench | Median | Budget (`bench.yml`) |
+|---|---|---|
+| `tui/key_to_buffer_10k` | 278 us | 1.0 ms |
+| `tui/key_to_buffer_100k` | 278 us | 1.5 ms |
+| `tui/key_to_bytes_10k` (ratatui diff + crossterm encoding) | 436 us | 1.5 ms |
+| `tui/view_build` (2000 sessions) | 0.76 us | 0.2 ms |
+
+The PTY numbers (`scripts/tui-probe.sh`) are in [PERFORMANCE.md](PERFORMANCE.md#terminal-ui-budgets).
+
+## Historical (GUI, removed in phase 5): desktop probe
+
+The probe `scripts/perf-probe.sh` (removed) ran on the release window (`cargo build --release -p neil-desktop
 --features gui`), Xvfb + llvmpipe, `IDLE_SECS=20 RUNS=3` as in `perf.yml`; the range of two
 medians of 3 runs, Linux container, 4 cores. Re-baselined for PLAN 17.4 (Stage the only
 layout) on 2026-12-09 in a second container; the earlier rows are kept below for reference. First frame is process start to
@@ -229,18 +238,4 @@ about 550-960 ms in the same runs (demo: 900-960 ms; the read follows 40-200 ms 
 Release binary: 47,758,600 B then; 47,922,568 B after the classic removal (rustc 1.100.1; 48,968,072 B before it on the same toolchain). GitHub runners have not been measured with these budgets yet:
 if the first CI runs sit near a budget, re-measure there and set x 1.5 of the runner.
 
-
-## Terminal UI frame (`cargo bench -p neil-tui --bench frame`)
-
-TUI plan 0.12 / 0.13. Shell at 200x60 on demo data; one key (`j`/`k`) per iteration.
-Release profile; `neil-tui`, `cascivo-tui`, `ratatui-core` and `ratatui-crossterm` at
-opt-level 3 (hot path, as `neil-vt`); binary cost of that: +52 KB.
-
-| Bench | Median | Budget (`bench.yml`) |
-|---|---|---|
-| `tui/key_to_buffer_10k` | 278 us | 1.0 ms |
-| `tui/key_to_buffer_100k` | 278 us | 1.5 ms |
-| `tui/key_to_bytes_10k` (ratatui diff + crossterm encoding) | 436 us | 1.5 ms |
-| `tui/view_build` (2000 sessions) | 0.76 us | 0.2 ms |
-
-The PTY numbers (`scripts/tui-probe.sh`) are in [PERFORMANCE.md](PERFORMANCE.md#terminal-ui-budgets).
+Kept for the record only: the GUI, its probe, the `desktop-probe` job and its 48,758,784 B size gate no longer exist. The same-named rows are not measured any more.

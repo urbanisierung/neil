@@ -288,7 +288,6 @@ pub fn summary(t: &ToolDef) -> String {
 }
 
 /// Registry as UI lines (empty when the file is missing or invalid; the CLI reports why).
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn lines() -> Vec<neil_ui::ToolLine> {
     Registry::load(&Registry::default_path())
         .map(|r| {

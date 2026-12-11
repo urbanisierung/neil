@@ -523,7 +523,6 @@ pub fn load_with(
 }
 
 /// Workflows the palette offers: runnable and without required inputs.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn palette_names(h: &History, reg: &Registry, cfg: &neil_core::config::Config) -> Vec<String> {
     load_with(h, reg, cfg)
         .0
@@ -885,7 +884,6 @@ fn toggle(h: &History, ls: &[Loaded], name: &str, on: Option<bool>, now: i64) ->
 }
 
 /// Workflows inside the app: palette runs, the live log buffer and the trigger scheduler.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct Live {
     engine: Arc<Engine>,
     /// Built-ins plus the running plugins' `workflow-steps` kinds.
@@ -901,7 +899,6 @@ pub struct Live {
 
 const LOG_LINES: usize = 500;
 
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 impl Live {
     /// Must be called inside the runtime. The app's orchestrator loop drives sessions.
     /// `kinds`: the step kinds workflows may use (built-ins plus plugin steps).

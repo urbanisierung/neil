@@ -88,7 +88,7 @@ impl Kind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvFacts {
     pub neil_version: String,
-    /// Cargo features this binary was built with (`web`, `gui`, ...).
+    /// Cargo features this binary was built with (`web`, `tui`, ...).
     pub features: Vec<String>,
     /// `linux`, `macos`, `windows` (the OS family).
     pub os: String,
@@ -96,20 +96,18 @@ pub struct EnvFacts {
     pub arch: String,
     /// Output of `claude --version`, reduced to the version number; `None` when not found.
     pub claude_version: Option<String>,
-    pub gui: bool,
 }
 
 impl EnvFacts {
     /// Facts of this build. `features` are the caller's `cfg!(feature = ...)` names;
     /// `claude_output` is the raw text of `claude --version` (only a version number survives).
-    pub fn new(features: &[&str], gui: bool, claude_output: Option<&str>) -> Self {
+    pub fn new(features: &[&str], claude_output: Option<&str>) -> Self {
         Self {
             neil_version: env!("CARGO_PKG_VERSION").to_string(),
             features: features.iter().map(|f| (*f).to_string()).collect(),
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
             claude_version: claude_output.and_then(parse_version),
-            gui,
         }
     }
 
@@ -128,7 +126,6 @@ impl EnvFacts {
                 "claude CLI: {}",
                 self.claude_version.as_deref().unwrap_or("not found")
             ),
-            format!("GUI: {}", if self.gui { "on" } else { "off" }),
         ]
     }
 

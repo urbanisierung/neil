@@ -52,7 +52,6 @@ static CHECK_NOW: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// only wakes the sources' own tasks. A source that is polling at this moment is not
 /// woken (its poll is the check), and a source that backs off after a failure keeps
 /// its wait ([`CloudApiSource::poll`]).
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn check_now() {
     // Track B: `r` also retries a refused list at once (its back-off is 30 min) and asks
     // the local sessions again.
@@ -549,13 +548,11 @@ pub type Transcriber =
     Arc<dyn Fn(&str) -> Result<cloud_api::TranscriptPage, CloudHostError> + Send + Sync>;
 
 // Used by the window's request card (`local_request_hook`); the headless build has no card.
-#[cfg_attr(not(any(test, feature = "gui")), allow(dead_code))]
 type Cached = (Option<i64>, Option<LocalRequest>);
 
 /// Most sessions whose answer is kept.
 const MAX_CACHED: usize = 128;
 
-#[cfg_attr(not(any(test, feature = "gui")), allow(dead_code))]
 /// Steps 1-2 of the hand-off: the local request of a `cloud_waiting` session, read when its row
 /// is opened or shown in the inbox. One transcript read per session and `last_event_at`; a
 /// failed read is kept too, so a card drawn many times a second never polls the service.
@@ -565,7 +562,6 @@ pub struct LocalRequests {
     cache: Mutex<HashMap<String, Cached>>,
 }
 
-#[cfg_attr(not(any(test, feature = "gui")), allow(dead_code))]
 impl LocalRequests {
     pub fn new(transcriber: Transcriber) -> Self {
         Self {

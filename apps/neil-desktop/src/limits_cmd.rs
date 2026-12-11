@@ -184,7 +184,6 @@ pub fn run(w: &crate::wire::Wire, as_json: bool) -> anyhow::Result<std::process:
 // ---- notifications ----
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub enum Event {
     Warn,
     Hit,
@@ -193,7 +192,6 @@ pub enum Event {
 
 /// State machine behind the notifications. `prev` is the stored state (`""`, `ok`, `warn`,
 /// `hit`); returns the new state and the event to announce, if any. Stale data never fires.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn transition(
     prev: &str,
     level: Level,
@@ -221,7 +219,6 @@ pub fn transition(
     }
 }
 
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 fn message(l: &limits::LimitLine, e: Event, offset: i32) -> (String, String) {
     let who = format!("{} {}", l.profile, l.label);
     match e {
@@ -249,7 +246,6 @@ fn message(l: &limits::LimitLine, e: Event, offset: i32) -> (String, String) {
 /// One poller step: compare each line with the stored state and send what changed. `send`
 /// returns whether the user was shown it; the state only moves then (so a missed
 /// notification is tried again). Returns the number sent.
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn notify_pass(
     db: &Db,
     v: &LimitsView,

@@ -4,7 +4,6 @@
 //! Sessions lens. Read-only; off the UI thread. Neil reads only the transcript of a listed
 //! session for its last line: never `<config>/sessions/` and never a credentials file.
 
-#![cfg_attr(not(feature = "gui"), allow(dead_code))]
 
 use neil_core::SessionId;
 use neil_storage::ResumeState;

@@ -1,3 +1,5 @@
+> **Superseded (phase 5, GUI removed):** see docs/design/tui/.
+
 # Allocator and renderer study (roadmap P4, session M)
 
 **Result: no change.** Neil keeps the system allocator. No allocator won, so none is merged.

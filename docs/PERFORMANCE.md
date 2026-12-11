@@ -1,6 +1,6 @@
 # Performance
 
-Neil is a native app: it must start fast, cost nothing when idle and stay small with many
+Neil is a terminal program: it must start fast, cost nothing when idle and stay small with many
 sessions. This page gives the budgets, how to measure them, and the latest results.
 Per-operation criterion benches and their budgets are in [BENCHMARKS.md](BENCHMARKS.md).
 
@@ -8,31 +8,19 @@ Per-operation criterion benches and their budgets are in [BENCHMARKS.md](BENCHMA
 
 | What | Budget | Gate |
 |---|---|---|
-| Start to the first frame with data (Xvfb, software Vulkan) | 1000 ms empty, 2000 ms with 2000 sessions on CI; target < 300 ms on a desktop GPU | `perf.yml` desktop probe |
-| Idle CPU, window open, nothing happening | 0.5 % on CI (llvmpipe; a floor, see below) | desktop probe |
-| Context switches per second, idle | 5 (a floor) | desktop probe |
-| Idle, demo fleet of 2000 sessions (CPU / switches/s / RSS) | 1.8 % / 40 / 387 MB (empty: 0.75 % / 14 / 321 MB) | desktop probe (demo steps) |
 | Board read change test at 2000 sessions (1 Hz) | 500 µs | `neil-ui` budgets bench |
-| RSS, idle | 300 MB | desktop probe |
-| Release binary | 60 MiB | desktop probe |
 | Frame view-model at 2000 sessions | 2 ms | `neil-ui` budgets bench |
 | `probe` of one 50x200 terminal (per tick) | 3 ms | `neil-vt` budgets |
-| `render_html` 50x200 / feed 4 KiB + generation | 10 / 4 ms | `neil-vt` budgets |
+| `render_html` 50x200 (web surface) / feed 4 KiB + generation | 10 / 4 ms | `neil-vt` budgets |
 | `history_lines` (2000 lines) / `scrollback_view(500)` | 10 / 3 ms | `neil-vt` budgets |
 | Board read (`unread_count` x2000) | 150 ms | `neil-storage` budgets |
 | Watchdog tick, 50 live sessions | 100 ms | `neil-orchestrator` tick bench |
 | Last PTY byte → `notify.sent`, p95 (fake backend) | 500 ms | `neil-orchestrator` tick bench |
 | Heartbeat delay on the shared runtime while the write lock is held, p99 | 5 ms | `neil-orchestrator` heartbeat bench |
 
-The desktop probe takes ~15 min, so it runs on pushes to `main`, nightly, on demand, on
-PRs labelled `perf` and on PRs that change `apps/` or `crates/neil-ui/` (not on every PR).
-Its budgets are the measured baseline x 1.5 (PLAN 11.2; numbers in
-[BENCHMARKS.md](BENCHMARKS.md#desktop-probe)), so a 1.5x regression fails. Where 1.5x of a
-near-zero baseline is below what a shared runner reaches by noise alone (idle CPU and
-switches of the empty window), a floor stands instead, with its reason in `perf.yml`. The
-first-frame budgets are the agreed 1000 ms / 2000 ms. `perf-probe.sh` prints each median
-with its budget and ratio. The criterion diff on each PR (`critcmp`, >10 %) reports the
-small ones.
+The TUI probe and the criterion diff on each PR (`critcmp`, >10 %) report regressions; the
+terminal UI budgets are in the next section. The GUI's desktop probe was removed in phase 5
+(see [Historical](#historical-gui-removed-in-phase-5)).
 
 ## Terminal UI budgets
 
@@ -65,26 +53,25 @@ Notes:
 - The probe's self-tests: a 5 ms sleep in every view build fails it
   (`NEIL_TUI_INJECT_VIEW_SLEEP_MS`), and the size gate fails on a padded binary.
 - These budgets are the E7 values. Task 0.13 re-bases each to the CI runner's measurement
-  x 1.5 where that is lower, once, and they are never raised. The GUI's desktop probe and
-  its 48,758,784 B gate stay until the cutover (phase 5).
+  x 1.5 where that is lower, once, and they are never raised. The 20 MiB size gate replaced
+  the GUI's 48,758,784 B gate.
 
 ## Rules
 
 - **Zero work when idle.** No fixed-period timers. Wait on an event (bus, PTY output,
   input, a job finishing) or sleep until the next real deadline.
-- **Write a signal only when its value changed.** Any `.write()` / `.set()` marks the
-  window dirty, and Blitz then repaints all of it. A clock or countdown that nobody sees is
-  kept outside signals (or reduced on a copy and written only when the shown part moved).
+- **Write state only when its value changed.** Every message that changes the model makes
+  the loop build and draw a frame; a clock or countdown that nobody sees is reduced on a copy
+  and applied only when the shown part moved.
 - **Back off when nobody looks.** Background pollers wait with `neil_core::activity::sleep`:
-  base period while the window is focused, 4x unfocused, 20x hidden; they run at once when
-  the window comes back.
-- **Nothing blocks the UI thread.** Database and registry reads run on blocking threads
-  (`Bg` jobs in `gui/app.rs`); the UI takes the result when it is ready.
+  base period while the terminal is focused, 4x unfocused, 20x hidden; they run at once when
+  it comes back.
+- **Nothing blocks the loop thread.** Database and registry reads run as `AppHandle` jobs;
+  the loop takes the result as a message when it is ready.
 - **No allocation per cell or per row in hot paths.** `Cell.ch` is an inline `SmolStr`;
   row text is read in one pass; history views never clone the scrollback.
-- **Re-render only on change.** Terminal HTML is cached by (engine, generation, size).
-  Blitz repaints the whole window on every redraw (it has no paint damage tracking), so
-  each needless signal write costs a full frame.
+- **Re-render only on change.** The view tree is rebuilt per draw from shared data (no
+  collection is copied) and only changed cells are written to the terminal.
 
 ## How to measure
 
@@ -93,32 +80,16 @@ Notes:
 cargo bench -p neil-vt --bench budgets
 cargo bench -p neil-vt --bench vt -- 50x200 --save-baseline before   # then --baseline before
 
-# The real window: start, idle CPU, context switches, RSS (needs xvfb-run)
-cargo build --release -p neil-desktop --features gui
-IDLE_SECS=30 RUNS=3 scripts/perf-probe.sh target/release/neil
+# The terminal UI: key latency, first frame, idle CPU, RSS (the `tui-probe` job of perf.yml)
+scripts/tui_probe.py target/release/neil
 ```
 
-`NEIL_PERF=1` makes the app print `neil-perf first-frame <ms>` once: the time from process
-start (`/proc/self/stat`) to the first committed render that shows the window's first board
-read (an empty data dir reads nothing, and that
-read counts too). The hook is `perf::FirstFrame` in `neil-ui`: the first applied read flips
-it and forces one render, the effect after that render reports; without `NEIL_PERF` it is
-one atomic load per board read and nothing per frame. The window's very first render, often
-before any read, prints `neil-perf first-paint <ms>` (the old meaning of `first-frame`).
-`NEIL_PERF_EXIT=1` exits right after `first-frame`. The probe runs each
-start in a fresh, isolated `HOME`/XDG tree, so it reads no real config, database or token.
-
-With `NEIL_PERF=1` every start step also prints `neil-perf span <name> <ms> at <ms>`: the
-time the step took and the time since process start (`exec`, `login-path`, `runtime`,
-`config`, `gpu-backend`, `preflight`, `wire`, `watchers`, `plugins`, `workflows`, `hub`,
-then the window's `first-paint` and `first-frame`; `recover`, `first-read` and `deferred`
-come from background tasks). Measured 2026-12-09 (4 cores, Xvfb + llvmpipe): everything before `hub` takes
-55-80 ms on an empty home and 50-70 ms on a 2,000-session database; the window toolkit
-takes the rest of the 600-720 ms to the first frame. What the first frame does not need
-(update check, web surface, sources, subscriptions, workflow scheduler) starts 250 ms after
-the window's first board read (`first-read`), and start-up recovery runs beside the window.
-`neil demo` prints `demo-seed` and `demo-ready` instead: building its fleet is part of that
-run's number, not of a real start.
+`NEIL_PERF=1` makes the app print `neil-perf span <name> <ms> at <ms>` for each start step
+(`exec`, `login-path`, `runtime`, `config`, `preflight`, `wire`, `watchers`, `plugins`,
+`workflows`, `hub`; `recover`, `first-read` and `deferred` come from background tasks). The
+probe runs each start in a fresh, isolated `HOME`/XDG tree, so it reads no real config,
+database or token. `neil demo` prints `demo-seed` and `demo-ready`: building its fleet is
+part of that run's number, not of a real start.
 
 Per-thread idle cost (which thread wakes):
 
@@ -131,7 +102,8 @@ Syscalls while idle: `strace -f -c -p $(pgrep -nx neil)` for 10 s.
 
 ## Results
 
-Linux container, 4 cores, Xvfb with llvmpipe (software rendering), release build. Medians.
+Linux container, 4 cores, release build. Medians. Sections about the GUI window are
+in [Historical](#historical-gui-removed-in-phase-5).
 
 ### Terminal engine (criterion, quick profile)
 
@@ -184,7 +156,7 @@ build, 2026-12-09.
 ### Session shells (`crates/neil-backend/tests/idle_shells_probe.rs`)
 
 Gate for session terminals (docs/SHELLS.md): 4 sessions x 4 idle bash shells with the
-history hooks, each drained by a task as in the GUI, against the same window with no
+history hooks, each drained by a task, against the same process with no
 shells. 10 s each, this container:
 
 | Metric | No shells | 16 shells |
@@ -196,7 +168,27 @@ The OSC 633 scanner runs only on manual shells: 1 MiB of output in ~0.5 ms
 (`vt/shellmarks/scan_1MiB`, budget 5 ms). Scrollback stays at 2000 lines (D6): no
 measurable idle cost.
 
-### Desktop window (`scripts/perf-probe.sh`)
+### Terminal HTML (vt100 row access)
+
+`vt100`'s `Screen::cell(row, col)` walked the row iterator from the top for every cell, so
+`render_html` was O(rows² x cols). Neil now uses a vendored copy of vt100 0.18.1
+(`vendor/vt100`, MIT, attribution kept) with one small upstreamable change: `Grid::visible_row`
+indexes the row directly (`vendor/vt100/PATCH.md`). `VtEngine::for_row_cells` gives a borrowed
+view of each cell of a row, so `render_html` no longer allocates per cell or looks a cell up
+twice for wide characters.
+
+| Bench (criterion, `--measurement-time 3`) | Before | After | Change |
+|---|---|---|---|
+| `vt/read_50x200_with_scrollback/render_html` | 592 µs | 171 µs | -71 % (3.5x) |
+| `vt/render_html_120x400` | 2.70 ms | 0.71 ms | -74 % (3.8x) |
+
+## Historical (GUI, removed in phase 5)
+
+The numbers below were measured on the dioxus/blitz window (Xvfb, llvmpipe) before it was
+removed. They are kept for the record and are no longer measured or gated. Scripts
+(`perf-probe.sh`, `gui-mem.sh`) and the `desktop-probe` job are gone.
+
+#### Desktop window (`scripts/perf-probe.sh`)
 
 Event-driven redraw (this round). `IDLE_SECS=20 RUNS=3`, fresh HOME, window unfocused
 (Xvfb has no window manager). Same container, same build flags.
@@ -220,7 +212,7 @@ What changed:
   whole window repainted once per second (and the UI loop polled every 40 ms while
   focused). The tick is now reduced on a copy and written only when the toast, the undo
   window or a re-check changed.
-- **The UI loop** (`gui/app.rs`) has no fixed period. It sleeps until a bus event, terminal
+- **The UI loop** (the GUI's `gui/app.rs`) has no fixed period. It sleeps until a bus event, terminal
   output for the shown pane (`neil_core::activity::output`), a UI state change (an effect),
   a finished background read, a window event (focus, occlusion, size) or the next real
   deadline (toast, moved-row and jump countdowns, debounces), with a 1 Hz fallback (4 Hz
@@ -238,20 +230,6 @@ Earlier round (allocation and storage work), for reference:
 | Binary size | 42.7 MiB | 42.9 MiB |
 | First frame, cold (after drop_caches) | 1080 ms | not re-measured |
 | RSS idle / 50 / 500 sessions | 191.6 / 193.9 / 200.3 MB (~16 KB/session) | 189.8 MB idle |
-
-### Terminal HTML (vt100 row access)
-
-`vt100`'s `Screen::cell(row, col)` walked the row iterator from the top for every cell, so
-`render_html` was O(rows² x cols). Neil now uses a vendored copy of vt100 0.18.1
-(`vendor/vt100`, MIT, attribution kept) with one small upstreamable change: `Grid::visible_row`
-indexes the row directly (`vendor/vt100/PATCH.md`). `VtEngine::for_row_cells` gives a borrowed
-view of each cell of a row, so `render_html` no longer allocates per cell or looks a cell up
-twice for wide characters.
-
-| Bench (criterion, `--measurement-time 3`) | Before | After | Change |
-|---|---|---|---|
-| `vt/read_50x200_with_scrollback/render_html` | 592 µs | 171 µs | -71 % (3.5x) |
-| `vt/render_html_120x400` | 2.70 ms | 0.71 ms | -74 % (3.8x) |
 
 ## Open items, ranked by impact / effort
 
@@ -271,31 +249,17 @@ read) and its open items: [design/perf-2026-12.md](design/perf-2026-12.md).
 
 ## Prior art that applies
 
-- Idle discipline: winit `ControlFlow::Wait`, redraw only on request; Alacritty bounds the
-  cursor blink with a timeout ([scheduler.rs](https://raw.githubusercontent.com/alacritty/alacritty/master/alacritty/src/scheduler.rs)).
+- Idle discipline: no fixed-period timers; Alacritty bounds the cursor blink with a timeout
+  ([scheduler.rs](https://raw.githubusercontent.com/alacritty/alacritty/master/alacritty/src/scheduler.rs)).
 - Damage tracking: Alacritty tracks damaged lines
-  ([damage.rs](https://docs.rs/crate/alacritty/0.17.0/source/src/display/damage.rs)).
-  Blitz has none at paint level
-  ([window.rs](https://raw.githubusercontent.com/DioxusLabs/blitz/main/packages/blitz-shell/src/window.rs)),
-  so the lever in Neil is a small DOM and no needless re-renders.
-- Shaping and glyph caches: Zed caches shaped lines across frames and uses a GPU atlas
-  ([zed.dev/blog/videogame](https://zed.dev/blog/videogame)); Stylo and Taffy already cache
-  styles and layout per node, so keep unchanged nodes unchanged.
+  ([damage.rs](https://docs.rs/crate/alacritty/0.17.0/source/src/display/damage.rs)); the TUI
+  writes only changed cells.
 - Floods: Ghostty and others honour synchronized output
   ([ghostty docs](https://ghostty.org/docs/help/synchronized-output)).
-- Startup: shader compilation dominated Vello start in one measurement
-  ([vello#485](https://github.com/linebender/vello/issues/485)); bundling fonts avoids
-  system font enumeration.
 
 ## Not verified here
 
-- The focused-window case: Xvfb has no window manager, so the probe window is never
-  focused. The loop code is the same either way now (no 40 ms period while focused), but
-  this was not measured with focus.
 - The `notify` config watcher on macOS (FSEvents) and Windows; the 30 s fallback covers a
   watcher that does not start.
-- Frame time and keypress-to-paint latency: no input injector in the container
-  (no `xdotool`). Under llvmpipe these numbers would not represent a GPU desktop anyway.
-- Allocations per frame: not measured with dhat/heaptrack (heaptrack is not installed);
-  the per-cell allocation in `render_html` was removed by construction (`SmolStr`).
+- Allocations per frame: not measured with dhat/heaptrack (heaptrack is not installed).
 - macOS and Windows: not measured.

@@ -602,7 +602,6 @@ pub struct IdentityLine {
 }
 
 /// Identities of `profile` (empty when `anu.toml` is missing or invalid).
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn identity_lines(file: &Path, profile: &str) -> Vec<IdentityLine> {
     let Ok(f) = AnuFile::load(file) else {
         return vec![];
@@ -619,7 +618,6 @@ pub fn identity_lines(file: &Path, profile: &str) -> Vec<IdentityLine> {
 }
 
 /// Palette "anu: use identity …".
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn use_identity(file: &Path, profile: &str, name: &str) -> Result<(), String> {
     let mut f = AnuFile::load(file).map_err(|e| e.to_string())?;
     f.set_active(profile, name).map_err(|e| e.to_string())?;
@@ -638,7 +636,6 @@ fn compose_draft(f: &AnuFile, profile: &str, text: &str) -> Result<Draft, String
 
 /// The compose box's preview: rendered text and its confirm code. No network, no key
 /// needed (the key, when available, is masked too).
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub fn compose_preview(file: &Path, profile: &str, text: &str) -> Result<(String, String), String> {
     let f = AnuFile::load(file).map_err(|e| e.to_string())?;
     let d = compose_draft(&f, profile, text)?;
@@ -650,7 +647,6 @@ pub fn compose_preview(file: &Path, profile: &str, text: &str) -> Result<(String
 /// Posts the compose text the user confirmed in the preview showing `code`. Refused when
 /// the text (or identity, profile, settings) no longer yields that exact preview.
 /// `Ok` = the line for a toast (with the record link when anu returned one).
-#[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub async fn compose_post(
     file: &Path,
     profile: &str,

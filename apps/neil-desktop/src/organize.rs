@@ -641,31 +641,6 @@ pub fn check(cfg: &Config, db: &Db, now: i64, offset: i32, need_on: bool) -> Res
     Ok(())
 }
 
-#[cfg(any(feature = "gui", test))]
-/// What `neil organize --dry-run` shows for the model layer: the gate answer and the exact
-/// prompt. Nothing is spawned.
-pub fn model_dry_run(
-    cfg: &Config,
-    db: &Db,
-    red: &Redactor,
-    snap: &Snap,
-    now: i64,
-    offset: i32,
-) -> (Result<(), Skip>, String) {
-    let input = model_input(snap);
-    let d = data(red, &input);
-    let gate = check(cfg, db, now, offset, true).and_then(|()| {
-        if input.sessions.len() < 2 {
-            Err(Skip::NothingToDo)
-        } else if db.ui_kv_get(KV_DIGEST).ok().flatten().as_deref() == Some(&digest(&d)) {
-            Err(Skip::Unchanged)
-        } else {
-            Ok(())
-        }
-    });
-    (gate, prompt(&d))
-}
-
 fn usage_row(model: &str, day: &str, messages: u64, c: &RunCost) -> UsageDayRow {
     let t = c.tokens.unwrap_or_default();
     UsageDayRow {
@@ -940,83 +915,6 @@ fn describe(snap: &Snap, s: &Suggestion) -> String {
         .map(|i| cap(snap.name_of(i), 40))
         .collect::<Vec<_>>()
         .join(", ")
-}
-
-#[cfg(feature = "gui")]
-fn print_list(snap: &Snap, list: &[Suggestion]) {
-    if list.is_empty() {
-        println!("No suggestions.");
-    }
-    for s in list {
-        println!("{}  {}", s.id(), s.headline());
-        println!("    {}", s.reason());
-        println!("    {}", cap(&describe(snap, s), 200));
-    }
-}
-
-#[cfg(feature = "gui")]
-/// `neil organize [--dry-run] [--json] [--apply]`.
-///
-/// `--dry-run`: print the free suggestions and what the model layer would send; nothing is
-/// run or written. Without it, the model layer runs when `organize.suggest` is on (cost in
-/// the Ledger) and its suggestions are stored for the window; groups change only with
-/// `--apply`.
-pub async fn cmd_organize(
-    w: &crate::wire::Wire,
-    dry: bool,
-    json: bool,
-    apply_all_now: bool,
-) -> anyhow::Result<()> {
-    let cfg = w.orchestrator.cfg();
-    let (offset, now) = (
-        crate::ledger_cmd::local_offset(),
-        crate::ledger_cmd::now_unix(),
-    );
-    let red = Redactor::default();
-    let snap = gather(&w.db);
-    let mut note = None;
-    let mut preview = None;
-    if dry {
-        let (gate, p) = model_dry_run(&cfg, &w.db, &red, &snap, now, offset);
-        note = Some(match &gate {
-            Ok(()) => format!(
-                "Would ask {} to group sessions (nothing was sent).",
-                cfg.organize.model
-            ),
-            Err(e) => format!("Model layer would not run: {e}."),
-        });
-        preview = gate.is_ok().then_some(p);
-    } else {
-        let profile = w.orchestrator.active_profile();
-        let (bin, claude) = claude_for(&cfg, &profile);
-        match run_model(&cfg, &w.db, &red, &claude, &bin, &snap, now, offset, true).await {
-            Done::Suggested(n) => note = Some(format!("The model suggested {n}.")),
-            Done::Skipped(Skip::Off) => {}
-            Done::Skipped(e) => note = Some(format!("{e}.")),
-            Done::Failed(e) => anyhow::bail!("grouping failed: {e}"),
-        }
-    }
-    let list = current(&w.db, &snap);
-    if json {
-        println!("{}", serde_json::to_string_pretty(&list)?);
-    } else {
-        print_list(&snap, &list);
-        if let Some(n) = &note {
-            println!("{n}");
-        }
-        if let Some(p) = &preview {
-            println!("{p}");
-        }
-    }
-    if apply_all_now && !dry {
-        for (s, r) in apply_all(&w.db, &w.orchestrator) {
-            match r {
-                Ok(a) => eprintln!("{}", a.text),
-                Err(e) => eprintln!("Skipped {}: {e}", s.headline()),
-            }
-        }
-    }
-    Ok(())
 }
 
 // ---------- window ----------

@@ -9,7 +9,7 @@ section "Overview" gap=6
     badge "2 working" variant=success
     badge "7 sessions" variant=outline
   h1 "Run a fleet of Claude Code sessions. Look up only when one needs you."
-  p size=lg muted "Neil runs Claude Code sessions in the cloud and on your machine side by side, in one fleet. Each session gets a light and a live terminal. Everything that waits for your answer lands in one keyboard-first queue. Pure Rust."
+  p size=lg muted "Neil runs in your terminal. It supervises Claude Code sessions in the cloud and on your machine side by side, in one fleet. Each session gets a state mark and a live terminal pane. Everything that waits for your answer lands in one keyboard-first queue. Pure Rust."
   tabs
     section "Linux / macOS"
       code-snippet "curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh" language=bash showCopyButton
@@ -21,7 +21,7 @@ section "Overview" gap=6
     text as=span size=sm muted "then try neil demo: scripted sessions, no account needed"
 
 section "Lights" gap=4
-  h2 "Seven lights, one meaning each"
+  h2 "Seven states, one meaning each"
   row gap=6 wrap
     row gap=2 align=center
       svg "<svg viewBox='0 0 10 10' class='dot'><circle cx='5' cy='5' r='4.5' fill='var(--red)'/></svg>"
@@ -107,49 +107,47 @@ section "Features" gap=10
     col gap=3
       p size=sm muted "Housekeeping. Pin, mute, snooze, note, bulk marks, archive with undo."
     col gap=3
-      p size=sm muted "Type in the terminal. Alt+Enter gives it the keys, Ctrl+Shift+T takes them back."
-  data-list orientation=vertical Profiles.,Several Claude logins in one window. Each has its own environments\, repos and folders. | CLI tools.,Register gh\, kubectl or your scripts once. Sessions call them through MCP\, only with the arguments you allow. | Slack threads.,Follow threads where Claude is mentioned\, see new replies as unread\, post a follow-up. | Narro checks.,Take a screenshot or run a smoke UI test against the app a session builds. Off by default. | Plugins.,Sandboxed WebAssembly components add palette commands\, rules and notices. They never write to a session. | Notifications and web view.,OS notifications when something needs you. An optional web view on 127.0.0.1 with named queues.
+      p size=sm muted "Type in the terminal. Alt+Enter gives it the keys, Ctrl+g then Esc takes them back."
+  data-list orientation=vertical Profiles.,Several Claude logins in one terminal. Each has its own environments\, repos and folders. | CLI tools.,Register gh\, kubectl or your scripts once. Sessions call them through MCP\, only with the arguments you allow. | Slack threads.,Follow threads where Claude is mentioned\, see new replies as unread\, post a follow-up. | Narro checks.,Take a screenshot or run a smoke UI test against the app a session builds. Off by default. | Plugins.,Sandboxed WebAssembly components add palette commands\, rules and notices. They never write to a session. | Notifications and web view.,OS notifications when something needs you. An optional web view on 127.0.0.1 with named queues.
 
 section "Hub" gap=10
   col gap=2
     text size=sm weight=semibold muted "Hub"
-    h2 "Six views, one window."
-  p size=lg muted "Sessions, PRs, Feed, Ledger, Diary and Settings share one layout: list, detail, inspector. Ctrl+1 to Ctrl+6 switch from anywhere, and each view keeps its place."
+    h2 "Eight lenses, one screen."
+  p size=lg muted "Queue, Sessions, PRs, Workflows, Feed, Ledger, Diary and Settings are full-screen lists. Keys 1 to 8 (or Alt+G, Alt+S and so on) switch from anywhere, and each lens keeps its place."
   columns 2 gap=8
     col gap=3
       h3 "PRs and Feed"
-      p "PRs groups every pull request in your repos by what it needs: needs me, waiting, mine not from Neil, review requested. Feed lists the events of your subscriptions with unread state. s starts a session from either one."
+      p "PRs groups every pull request in your repos by what it needs: needs me, waiting, mine not from Neil, review requested. Feed lists the events of your subscriptions with unread state. f starts a session on a pull request."
       row gap=2 wrap align=center
-        kbd "Ctrl+2"
+        kbd "Alt+R"
         text as=span size=sm muted "PRs"
-        kbd "Ctrl+3"
+        kbd "Alt+F"
         text as=span size=sm muted "Feed"
-        kbd "s"
-        text as=span size=sm muted "start a session"
+        kbd "f"
+        text as=span size=sm muted "start a session on a PR"
   columns 2 gap=8
     col gap=3
       h3 "A ledger of tokens and cost"
       p "Tokens, cache and an API-equivalent cost estimate per session, sub-agents included, by day, session or model. Read from local session transcripts: nothing is sent anywhere. See cost per merged PR and how much work ended without one."
       row gap=2 wrap align=center
-        kbd "Ctrl+4"
+        kbd "Alt+L"
         text as=span size=sm muted "Ledger"
-        kbd ","
-        kbd "."
+        kbd "["
+        kbd "]"
         text as=span size=sm muted "earlier, later"
   columns 2 gap=8
     col gap=3
       h3 "A diary that writes itself"
       p "Every session lands in a timeline by week and day, with its topic, repo, duration, PR and a one-line summary. Group by area and topic, add a learning, or open the CLAUDE.md and memory files of a repo. Summaries come from a separate, opt-in summariser."
       row gap=2 wrap align=center
-        kbd "Ctrl+5"
+        kbd "Alt+D"
         text as=span size=sm muted "Diary"
-        kbd "Shift+L"
-        text as=span size=sm muted "learning"
-        kbd "Shift+M"
-        text as=span size=sm muted "memory"
+        kbd ","
+        text as=span size=sm muted "menu: add a learning, memory files"
   columns 2 gap=8
     col gap=3
-      h3 "Every setting in the app"
+      h3 "Every setting in one lens"
       p "Profiles, environments, repositories, subscriptions, notifications, keys and integrations are in one Settings lens. Each entry says whether it is valid and whether a change applies now or after a restart. The menu's edit config with Claude changes the file for you; you keep or discard the change."
       row gap=2 wrap align=center
         kbd "Ctrl+,"
@@ -168,17 +166,13 @@ section "Safety" gap=6
 
 section "Keyboard" gap=6
   col gap=2
-    text size=sm weight=semibold muted "Keyboard first, pointer complete"
+    text size=sm weight=semibold muted "Keyboard first, mouse where available"
     h2 "Every action has a key. Every key is on screen."
-  p size=lg muted "The footer shows what works right now, ? opens searchable help, and everything is also clickable."
+  p size=lg muted "The action row shows what works right now, . lists the keys of the object in front of you, ? opens help, and the mouse works where your terminal reports it."
   auto-grid min=15rem gap=3
     row gap=2 align=center wrap
-      kbd "j"
-      kbd "k"
-      text as=span muted "move through the fleet"
-    row gap=2 align=center wrap
-      kbd "g"
-      text as=span muted "next session that needs you"
+      kbd "Down"
+      text as=span muted "next item that needs you"
     row gap=2 align=center wrap
       kbd "y"
       kbd "n"
@@ -189,24 +183,22 @@ section "Keyboard" gap=6
       kbd "i"
       text as=span muted "send a line to the session"
     row gap=2 align=center wrap
-      kbd "Shift+I"
-      text as=span muted "inbox, longest waiting first"
+      kbd "Alt+G"
+      text as=span muted "queue, longest waiting first"
     row gap=2 align=center wrap
       kbd "Ctrl+K"
       text as=span muted "new session"
     row gap=2 align=center wrap
+      kbd ","
       kbd "Ctrl+P"
-      text as=span muted "command palette"
+      text as=span muted "menu: every action by name"
     row gap=2 align=center wrap
       kbd "/"
       kbd "u"
       text as=span muted "filter, unread only"
     row gap=2 align=center wrap
-      kbd "p"
-      kbd "m"
-      kbd "z"
-      kbd "e"
-      text as=span muted "pin, mute, snooze, note"
+      kbd "."
+      text as=span muted "keys of this object: pin, mute, snooze, note"
     row gap=2 align=center wrap
       kbd "a"
       kbd "Ctrl+Z"
@@ -215,9 +207,9 @@ section "Keyboard" gap=6
       kbd "w"
       text as=span muted "why is it in this state"
     row gap=2 align=center wrap
-      kbd "Ctrl+1–6"
+      kbd "1–8"
       kbd "Tab"
-      text as=span muted "switch view"
+      text as=span muted "switch lens, next pane"
     row gap=2 align=center wrap
       kbd "Ctrl+,"
       text as=span muted "settings"
@@ -235,7 +227,7 @@ section "Install" gap=6
       code-snippet "curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh" language=bash showCopyButton
     section "Windows (PowerShell)"
       code-snippet "irm https://github.com/urbanisierung/neil/releases/latest/download/install.ps1 | iex" showCopyButton
-  data-list orientation=vertical Binaries.,Every release is on GitHub Releases. The install commands work from the first release on. Run one again\, or neil update\, to update. | From source.,cargo build --workspace builds the headless host; add --features gui to neil-desktop for the desktop app. | Try it first.,neil demo runs scripted in-memory sessions through the real orchestrator in a throwaway directory.
+  data-list orientation=vertical Binaries.,Every release is on GitHub Releases. The install commands work from the first release on. Run one again\, or neil update\, to update. | From source.,cargo build --workspace builds the terminal UI; no GPU or window system is needed. | Try it first.,neil demo runs scripted in-memory sessions through the real orchestrator in a throwaway directory.
   row gap=3 wrap align=center
     button "Install and update guide" href=/docs/install/
     button "Getting started" variant=secondary href=/docs/getting-started/

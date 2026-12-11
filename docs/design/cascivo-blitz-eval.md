@@ -1,3 +1,5 @@
+> **Superseded (phase 5, GUI removed):** see docs/design/tui/.
+
 # cascivo `lower_css` / `cascivo-blitz` instead of hand-written tokens: not adopted
 
 Date: 2026-12-06. Owner condition: adopt only if quality does not go down. Source read:

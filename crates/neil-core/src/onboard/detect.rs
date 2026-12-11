@@ -33,7 +33,6 @@ const GIT_WORKERS: usize = 8;
 pub struct BuildFeatures {
     pub keychain: bool,
     pub os_notify: bool,
-    pub gui: bool,
 }
 
 /// Time and size budgets.
@@ -369,10 +368,9 @@ pub fn detect_profile(
             notify: avail(l.features.os_notify),
             narro,
             opencode,
-            display: l.features.gui
-                && (!cfg!(target_os = "linux")
-                    || p.env("DISPLAY").is_some()
-                    || p.env("WAYLAND_DISPLAY").is_some()),
+            display: !cfg!(target_os = "linux")
+                || p.env("DISPLAY").is_some()
+                || p.env("WAYLAND_DISPLAY").is_some(),
             tty: p.is_tty(),
             existing_layers: layers(p, home, cwd),
         }

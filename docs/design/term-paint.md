@@ -1,3 +1,5 @@
+> **Superseded (phase 5, GUI removed):** see docs/design/tui/.
+
 # Stage terminal: painted grid and latency (round "term-paint")
 
 Goal: output and typing echo on the stage terminal feel close to a native terminal

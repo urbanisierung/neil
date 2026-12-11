@@ -6,7 +6,7 @@ use neil_ui::{Action, Cmd, KeyChord, ReduceCtx, UiState};
 fn ui() -> FeedbackUi {
     FeedbackUi::new(
         Kind::Bug,
-        EnvFacts::new(&["gui"], true, Some("2.1.4")),
+        EnvFacts::new(&["tui"], Some("2.1.4")),
         Some("/home/me".into()),
     )
 }
@@ -203,7 +203,7 @@ fn an_agent_draft_opens_prefilled_and_can_be_discarded() {
         None,
     )
     .unwrap();
-    let mut f = FeedbackUi::from_agent(&d, EnvFacts::new(&["gui"], true, None), None);
+    let mut f = FeedbackUi::from_agent(&d, EnvFacts::new(&["tui"], None), None);
     assert_eq!(
         (f.kind, f.title.as_str()),
         (Kind::Improvement, "Faster rail")
