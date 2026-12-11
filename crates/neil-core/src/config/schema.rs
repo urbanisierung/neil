@@ -622,6 +622,23 @@ impl Default for LedgerCfg {
     }
 }
 
+cfg!(
+    /// `[limits]`: plan limits. User layer only; applied without restart.
+    pub struct LimitsCfg {
+        /// Hold queued and workflow starts while the forecast says the plan limit is hit
+        /// before it resets. A start by hand is never held; a thin history never holds.
+        #[serde(default = "d_true")]
+        pub hold_queue_on_forecast: bool,
+    }
+);
+impl Default for LimitsCfg {
+    fn default() -> Self {
+        Self {
+            hold_queue_on_forecast: true,
+        }
+    }
+}
+
 fn d_haiku() -> String {
     "haiku".into()
 }
@@ -1085,6 +1102,7 @@ pub struct Config {
     pub update: UpdateCfg,
     pub notify: NotifyCfg,
     pub ledger: LedgerCfg,
+    pub limits: LimitsCfg,
     pub diary: DiaryCfg,
     pub organize: OrganizeCfg,
     pub rail: RailCfg,

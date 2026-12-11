@@ -298,6 +298,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("backup.keep", "How many database copies are kept.", "`7`", L, Some(S::Backup), FieldKind::Int { min: 0, max: 1_000 }),
     f("backup.interval_secs", "How often a database copy is made, in seconds; 0 is off.", "off", L, Some(S::Backup), FieldKind::Duration),
     f("update.auto", "Check for a new Neil version at start.", "`true`", L, None, FieldKind::Bool),
+    f("limits.hold_queue_on_forecast", "Hold queued workflow starts while the forecast reaches the plan limit before its reset.", "`true`", L, None, FieldKind::Bool),
     f("ledger.show_usd", "Show an estimated US dollar cost next to usage counts.", "`true`", L, None, FieldKind::Bool),
     f("ledger.daily_warn_usd", "Notify once a day when the day's estimated cost passes this.", "off", L, None, FieldKind::Float),
     f("ledger.prices.<model>.input", "US dollars per million input units for this model.", "built-in", A, None, FieldKind::Float),

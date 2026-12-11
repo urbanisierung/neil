@@ -324,6 +324,12 @@ fn project(
 /// (`resets_at - kind.hours()` .. now), then applies the burn of the last `BURN_HOURS`.
 /// Needs a known `used_pct`, a reset time and some history in the window.
 pub fn forecast_window(w: &Window, history: &[HourBucket], now: i64) -> Forecast {
+    forecast_after(w, history, 0.0, now)
+}
+
+/// [`forecast_window`] as if `extra` more units per hour (same unit as `history`: tokens)
+/// were burned from now on, for example one more session. `extra <= 0` changes nothing.
+pub fn forecast_after(w: &Window, history: &[HourBucket], extra: f64, now: i64) -> Forecast {
     let (Some(pct), Some(reset)) = (w.used_pct, w.resets_at) else {
         return Forecast::NoData;
     };
@@ -337,8 +343,45 @@ pub fn forecast_window(w: &Window, history: &[HourBucket], now: i64) -> Forecast
         return Forecast::NoData;
     }
     let per_pct = in_window / pct;
-    let rate = sum_range(history, now_h + 1 - BURN_HOURS, now_h + 1) / BURN_HOURS as f64 / per_pct;
+    let burn = sum_range(history, now_h + 1 - BURN_HOURS, now_h + 1) / BURN_HOURS as f64;
+    let rate = (burn + extra.max(0.0)) / per_pct;
     project(now, 100.0 - pct, rate, Some(reset), pct, 100.0)
+}
+
+/// Hours with some use that a forecast needs before it may hold work back.
+pub const RELIABLE_HOURS: usize = 3;
+
+/// Whether the history inside `w` is thick enough to act on (a forecast may still be
+/// shown when it is not; it just never holds the queue).
+pub fn reliable(w: &Window, history: &[HourBucket], now: i64) -> bool {
+    let Some(reset) = w.resets_at else {
+        return false;
+    };
+    let from = (reset - w.kind.hours() * 3600).div_euclid(3600);
+    let to = now.div_euclid(3600) + 1;
+    history
+        .iter()
+        .filter(|b| b.hour >= from && b.hour < to && b.amount > 0.0)
+        .count()
+        >= RELIABLE_HOURS
+}
+
+/// The `n` sessions that used most: input is `(session id, tokens)` rows of one hour (a
+/// session may appear more than once); output is summed per session, biggest first, ties
+/// by id; sessions with no use are left out.
+pub fn top_burners(usage_hour: &[(String, u64)], n: usize) -> Vec<(String, u64)> {
+    let mut sum: std::collections::BTreeMap<&str, u64> = Default::default();
+    for (id, t) in usage_hour {
+        *sum.entry(id).or_default() += t;
+    }
+    let mut v: Vec<(String, u64)> = sum
+        .into_iter()
+        .filter(|(_, t)| *t > 0)
+        .map(|(i, t)| (i.to_string(), t))
+        .collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    v.truncate(n);
+    v
 }
 
 /// Reset time (epoch s) while the window is spent (`Forecast::Reached`) and the reset is still
@@ -532,6 +575,65 @@ mod tests {
             ),
             Forecast::Reached
         );
+    }
+
+    #[test]
+    fn forecast_after_adds_a_session() {
+        let now = 1_000_000 * 3600 + 600;
+        let h = hist(now / 3600, &[100.0, 100.0, 100.0, 100.0]);
+        let w = Window {
+            kind: WindowKind::FiveHour,
+            used_pct: Some(50.0),
+            resets_at: Some(now + 3600),
+        };
+        // 100/h is 12.5 pct/h: safe. Another 300/h makes it 50 pct/h: reached in an hour.
+        assert_eq!(
+            forecast_after(&w, &h, 0.0, now),
+            forecast_window(&w, &h, now)
+        );
+        assert!(matches!(
+            forecast_window(&w, &h, now),
+            Forecast::Safe { .. }
+        ));
+        assert!(matches!(
+            forecast_after(&w, &h, 800.0, now),
+            Forecast::ReachedAt { .. }
+        ));
+        assert_eq!(forecast_after(&w, &[], 500.0, now), Forecast::NoData);
+        assert_eq!(
+            forecast_after(&w, &h, -5.0, now),
+            forecast_after(&w, &h, 0.0, now)
+        );
+    }
+
+    #[test]
+    fn thin_history_is_not_reliable() {
+        let now = 1_000_000 * 3600 + 600;
+        let w = Window {
+            kind: WindowKind::FiveHour,
+            used_pct: Some(50.0),
+            resets_at: Some(now + 3600),
+        };
+        assert!(!reliable(&w, &hist(now / 3600, &[100.0, 100.0]), now));
+        assert!(reliable(&w, &hist(now / 3600, &[100.0, 100.0, 5.0]), now));
+        assert!(!reliable(&w, &hist(now / 3600, &[0.0, 0.0, 0.0, 9.0]), now));
+        let no_reset = Window {
+            resets_at: None,
+            ..w
+        };
+        assert!(!reliable(&no_reset, &hist(now / 3600, &[1.0; 5]), now));
+    }
+
+    #[test]
+    fn burners_sum_sort_and_cut() {
+        let rows: Vec<(String, u64)> = [("b", 5), ("a", 5), ("c", 9), ("a", 1), ("z", 0), ("d", 2)]
+            .iter()
+            .map(|(i, t)| (i.to_string(), *t))
+            .collect();
+        let top = top_burners(&rows, 3);
+        assert_eq!(top, vec![("c".into(), 9), ("a".into(), 6), ("b".into(), 5)]);
+        assert_eq!(top_burners(&rows, 99).len(), 4, "zero use is left out");
+        assert!(top_burners(&[], 5).is_empty());
     }
 
     #[test]

@@ -15,6 +15,10 @@ All notable changes to this project are documented here.
 
 - `neil plugin install DIR [--yes]` shows the component sha256 and every capability, host and secret name it asks for, asks once, then grants, enables and runs `neil-plugin-compile` (a missing helper prints the command). A plugin that is suspended for failures or for running over its budget says so in the Feed (`sub.failed`). New demo connector `examples/plugins/acme-tracker` (no network); `neil plugin show` lists the poll budgets. Settings: `subscription.kind` offers `plugin`. The Settings "Plugins" group and the plugin inbox are not done yet (docs/PLUGINS.md).
 
+### Usage in the lanes
+
+- A usage strip on the right of the lanes footer (`5h 62% ▲ limit 13:05 · 7d 31%`; `!` from 90 %; `old` when stale; `usage: unknown` with no data), a `%` usage card with the burn of this hour and the five sessions that used most, and one preflight line under the start forms (`after start: 5h limit about 12:40`). New `limits.hold_queue_on_forecast` (default on): queued workflow and schedule starts wait, shown as `queued: limit forecast`, while a reliable forecast reaches the limit before the reset; a start by hand is never held by it. `neil usage --json` gains `forecast_after` and `top_burners`.
+
 ### Terminal look (lanes)
 
 - Settings never opens empty: all sections show at once with `…` values, "Reading settings…", an error line with `r` to retry. New sections "Bridges" (removed Slack keys, read-only) and "This device" (`ui-prefs.toml`: theme, auto-advance, send delay, sidebar grouping, first-run card; not synced). GitHub-like status colours: merged is purple (magenta at 16 colours), idle is grey, `‼` needs your decision, `▲` stuck, `◆` ready; one table in `views::status`. The PRs lens uses the lanes' state column. Pull request Details start with "Blocked by: …" or "Ready to merge"; `z` zooms the focused lane; lane errors show in red.

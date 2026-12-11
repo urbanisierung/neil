@@ -51,6 +51,7 @@ The status column says what needs you. Words and glyphs carry the meaning, so `N
 | Pull request | `○` open, `◌` draft, `●` merged, `⊘` closed. CI: `✓` pass, `✗` fail, `◔` running. Review: `✔` approved, `↺` changes requested. Merge: `=` mergeable, `≠` conflicts. |
 | Claude session | `?` waiting for you, `‖` stalled, `✗` failed, `▶` working, `◦` idle, `✓` done |
 | Command watch | `◔` running, `✓` exit 0, `✗` failed |
+| Queued session | `◷` waits for a slot or the plan limit; Details say why (`queued: limit forecast`) |
 
 A merged PR is purple (magenta in 16 colours). The glyph always differs per state.
 
@@ -133,6 +134,7 @@ A Terminal activity gets a shell of its own. Its history, last 5000 lines of scr
 | `G` | Grant for the waiting session |
 | `R` | Review a local session's changes, or a cloud session's PR diff ([REVIEW.md](REVIEW.md)) |
 | `H` | Handoff: a local session to the cloud, a cloud session here ([CLOUD_FOLLOW.md](CLOUD_FOLLOW.md#handoff-both-ways-h)) |
+| `%` | Usage card (plan limits, forecast, top sessions); `%` or `Esc` closes |
 | `z` | Zoom the lane |
 | `?` / `F1` | Help |
 | `Esc` | Clear, else close, else leave the lane |

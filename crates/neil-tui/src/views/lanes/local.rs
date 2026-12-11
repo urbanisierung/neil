@@ -1092,6 +1092,9 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             let saved = s.prompt_rows();
             if s.step == Step::Prompt {
                 body.push(line(format!("Prompt: {}▏", s.prompt)));
+                if let Some(t) = super::usage::preflight_line(app) {
+                    body.push(muted(t));
+                }
             } else {
                 body.push(line(format!("Prompt: {}", s.prompt)));
                 body.push(muted(s.progress.clone()));

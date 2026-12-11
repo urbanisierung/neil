@@ -23,6 +23,7 @@ pub mod review;
 pub mod rows;
 pub mod status;
 pub mod subs;
+pub mod usage;
 pub mod view;
 pub mod watchlog;
 
@@ -247,6 +248,10 @@ pub enum Msg {
     Review(review::Msg),
     /// The handoff card (`H`, S4).
     Handoff(handoff::Msg),
+    /// `%`: the usage card in Details, open or closed.
+    UsageCard,
+    /// The plan limits were read (`None`: the app has no hub).
+    UsageRead(Option<std::sync::Arc<neil_ui::views::ledger::limits::LimitsView>>),
 }
 
 #[derive(Debug, Default)]
@@ -311,6 +316,8 @@ pub struct State {
     pub reviews: review::Memory,
     /// The handoff card and the handoff links (`H`).
     pub handoff: handoff::State,
+    /// The plan limits and the `%` card.
+    pub usage: usage::State,
 }
 
 impl State {
@@ -855,6 +862,8 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Find(m) => find::update(app, m, fx),
         Msg::CatchUp(m) => catchup::update(app, m, fx),
         Msg::Review(m) => review::update(app, m, fx),
+        Msg::UsageCard => usage::toggle(app),
+        Msg::UsageRead(v) => usage::got(app, v),
         Msg::GoProject(g) => {
             // Unfold the ancestors so the row is there to select.
             let mut up = Some(g);
@@ -1183,6 +1192,8 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             Some(Msg::Zoom)
         }
         (KeyCode::Esc, _) if l.zoom && app.term.focus.is_none() => Some(Msg::Zoom),
+        (KeyCode::Char('%'), _) => Some(Msg::UsageCard),
+        (KeyCode::Esc, _) if l.usage.card && app.term.focus.is_none() => Some(Msg::UsageCard),
         (KeyCode::Char('n'), _) => Some(name(None, None, String::new())),
         (KeyCode::Char('Q'), _) => Some(Msg::Profiles(profiles::Msg::Open)),
         (KeyCode::Char('G'), Lane::Activities | Lane::Details) => {

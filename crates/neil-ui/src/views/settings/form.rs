@@ -451,7 +451,10 @@ pub fn groups(sec: Sec, c: &Config) -> Vec<Group> {
             v
         }
         Sec::Ledger => {
-            let mut v = vec![g("general", "ledger", "ledger.", &["prices."])];
+            let mut v = vec![
+                g("general", "ledger", "ledger.", &["prices."]),
+                g("plan limits", "limits", "limits.", &[]),
+            ];
             v.extend(c.ledger.prices.keys().map(|m| Group {
                 removable: true,
                 ..g(

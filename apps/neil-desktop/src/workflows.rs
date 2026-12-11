@@ -141,6 +141,8 @@ impl Host for WfHost {
                 allowed_tools: Vec::new(),
                 model: None,
                 add_dirs: Vec::new(),
+                // A workflow step: the limit forecast may hold it.
+                unattended: true,
                 ..Default::default()
             })
             .await

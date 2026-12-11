@@ -42,6 +42,9 @@ pub fn badge(app: &App, x: &ActivityRow) -> Badge {
                 return Badge::default();
             };
             match crate::views::stage::drive::view_of(app, &id) {
+                Some(v) if v.facts.status == "queued" => {
+                    status::queued(&super::usage::queued_word(app))
+                }
                 Some(v) => status::session(&v.facts.state, v.facts.light, v.facts.unread),
                 None => Badge::default(),
             }
@@ -124,6 +127,7 @@ pub fn mark_seen(app: &mut App) {
 /// Reads the PRs whose status is missing or older than [`TTL`], one batch at a time, off the
 /// loop. Called when the snapshot loads and when a PR is selected: no timer of its own.
 pub fn refresh(app: &mut App) {
+    super::usage::refresh(app);
     let c = &app.lanes.status_cache;
     if !app.lanes.on || c.busy {
         return;

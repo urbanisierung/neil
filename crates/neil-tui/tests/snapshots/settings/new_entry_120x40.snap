@@ -18,9 +18,10 @@
 │ Shell                ││                                                                                              │
 │ Allow rules          ││   ┏ New Queues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
 │ Ledger               ││   ┃ name          demo-q                                         ┃                           │
-│ Prices               ││   ┃ filter        session.light == "red"                         ┃                           │
-│ Diary                ││   ┃ The rule choosing which sessions are in that list.           ┃                           │
-│ Organize             ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Plan limits          ││   ┃ filter        session.light == "red"                         ┃                           │
+│ Prices               ││   ┃ The rule choosing which sessions are in that list.           ┃                           │
+│ Diary                ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Organize             ││                                                                                              │
 │ Config agent         ││                                                                                              │
 │ Session grants       ││                                                                                              │
 │ Retention            ││                                                                                              │
@@ -35,7 +36,6 @@
 │ Key bindings         ││                                                                                              │
 │ States               ││                                                                                              │
 │ Flows                ││                                                                                              │
-│ Attention            ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ↓/↑ field · Enter add · Esc cancel

@@ -144,7 +144,66 @@ pub fn view_of(owned: &[Owned], now: i64, offset: i32) -> LimitsView {
 
 /// The Ledger header's data.
 pub fn view(db: &Db, cfg: &Config, now: i64, offset: i32) -> LimitsView {
-    view_of(&gather(db, cfg, now), now, offset)
+    let owned = gather(db, cfg, now);
+    let mut v = view_of(&owned, now, offset);
+    v.burners = burners(db, now);
+    fill_after(&mut v, &owned, now);
+    v
+}
+
+/// Sessions that used most tokens in the current hour (local only): one read of the
+/// per-session hours, cut to five.
+fn burners(db: &Db, now: i64) -> Vec<(String, u64)> {
+    let hour = now.div_euclid(3600) * 3600;
+    let rows: Vec<(String, u64)> = db
+        .session_tokens_since(hour)
+        .unwrap_or_default()
+        .into_iter()
+        .flat_map(|(id, hours)| {
+            let id = id.as_str().to_string();
+            hours
+                .into_iter()
+                .filter(move |(h, _)| *h >= hour)
+                .map(move |(_, t)| (id.clone(), t))
+        })
+        .collect();
+    neil_core::limits::top_burners(&rows, 5)
+}
+
+/// What one more session would add per hour: the mean of this hour's top burners (none:
+/// no estimate).
+fn typical_session(v: &LimitsView) -> Option<f64> {
+    (!v.burners.is_empty())
+        .then(|| v.burners.iter().map(|(_, t)| *t as f64).sum::<f64>() / v.burners.len() as f64)
+}
+
+/// Sets `reach_after` and `reliable` on every window line (`forecast_after` with one more
+/// typical session; `reliable` says the history is thick enough to act on).
+fn fill_after(v: &mut LimitsView, owned: &[Owned], now: i64) {
+    let extra = typical_session(v);
+    for o in owned {
+        for w in &o.usage.windows {
+            let label = limits::window_label(w.kind);
+            let Some(l) = v
+                .lines
+                .iter_mut()
+                .find(|l| l.profile == o.profile && l.label == label)
+            else {
+                continue;
+            };
+            l.reliable = neil_core::limits::reliable(w, &o.tokens, now);
+            l.reach_after =
+                extra.and_then(
+                    |x| match neil_core::limits::forecast_after(w, &o.tokens, x, now) {
+                        neil_core::limits::Forecast::ReachedAt {
+                            at,
+                            before_reset_s: Some(b),
+                        } if b > 0 => Some(at),
+                        _ => None,
+                    },
+                );
+        }
+    }
 }
 
 // ---- `neil usage` ----
@@ -156,6 +215,9 @@ fn line_json(l: &limits::LimitLine) -> serde_json::Value {
         "resets_at": l.resets_at, "info": l.info,
         // Estimates are marked as such; null when there is too little data.
         "forecast_estimate": (!l.forecast.is_empty()).then_some(&l.forecast),
+        // When one more typical session would bring the limit before the reset (epoch s);
+        // null when the forecast is not reliable or the limit is not reached before the reset.
+        "forecast_after": l.reliable.then_some(l.reach_after).flatten(),
     })
 }
 
@@ -164,6 +226,7 @@ pub fn render(v: &LimitsView, as_json: bool) -> String {
         let o = json!({
             "known": !v.is_unknown(), "as_of": v.as_of, "stale": v.stale,
             "lines": v.lines.iter().map(line_json).collect::<Vec<_>>(),
+            "top_burners": v.burners.iter().map(|(s, t)| json!({"session": s, "tokens": t})).collect::<Vec<_>>(),
         });
         return format!("{}\n", serde_json::to_string_pretty(&o).unwrap_or_default());
     }
@@ -305,9 +368,48 @@ pub fn gate_of(v: &LimitsView, profile: &str, now: i64) -> Gate {
     }
 }
 
-/// For the queue: read-only and cheap, call it from a blocking context.
+/// The reason a held row shows (`queued: limit forecast`).
+pub const FORECAST_WHY: &str = neil_orchestrator::queue::WHY_FORECAST;
+
+/// Pure: hold while a *fresh* window's reliable forecast says the limit is reached before
+/// its reset. A thin history, old data, no reset time or a safe forecast never hold.
+pub fn forecast_gate(owned: &[Owned], profile: &str, now: i64) -> Gate {
+    use neil_core::limits::{Forecast, forecast_window, reliable};
+    let Some(o) = owned.iter().find(|o| o.profile == profile) else {
+        return Gate::Go;
+    };
+    if now - o.seen_at > limits::STALE_SECS {
+        return Gate::Go;
+    }
+    let hit = o.usage.windows.iter().find_map(|w| {
+        if !reliable(w, &o.tokens, now) {
+            return None;
+        }
+        match forecast_window(w, &o.tokens, now) {
+            Forecast::ReachedAt {
+                before_reset_s: Some(b),
+                ..
+            } if b > 0 => Some(w.resets_at),
+            _ => None,
+        }
+    });
+    match hit {
+        Some(until) => Gate::Wait {
+            until,
+            why: FORECAST_WHY.into(),
+        },
+        None => Gate::Go,
+    }
+}
+
+/// For the queue: read-only and cheap, call it from a blocking context. A reached limit
+/// holds as before; so does a reliable forecast when `limits.hold_queue_on_forecast`.
 pub fn queue_gate(db: &Db, cfg: &Config, profile: &str, now: i64) -> Gate {
-    gate_of(&view(db, cfg, now, 0), profile, now)
+    let owned = gather(db, cfg, now);
+    match gate_of(&view_of(&owned, now, 0), profile, now) {
+        Gate::Go if cfg.limits.hold_queue_on_forecast => forecast_gate(&owned, profile, now),
+        g => g,
+    }
 }
 
 #[cfg(test)]
@@ -421,6 +523,125 @@ mod tests {
         );
         assert_eq!(gate_of(&v, "other", NOW), Gate::Go);
         assert_eq!(gate_of(&v, "default", NOW + 7200), Gate::Go);
+    }
+
+    /// A 5 h window at 90 % with `hours` of use behind it, the last hour heavy.
+    fn forecast_db(hours: &[u64]) -> Db {
+        let db = Db::open_in_memory().unwrap();
+        // Window resets 1 h after NOW: the five hours before it are the window.
+        db.put_limit(&LimitRow {
+            profile: "default".into(),
+            window: "five_hour".into(),
+            used_pct: Some(90.0),
+            status: "allowed".into(),
+            resets_at: Some(NOW + 3600),
+            source: "statusline".into(),
+            seen_at: NOW - 10,
+            raw: "{}".into(),
+        })
+        .unwrap();
+        for (i, n) in hours.iter().rev().enumerate() {
+            db.add_usage_hour(&neil_storage::UsageHourRow {
+                profile: "default".into(),
+                hour: (NOW / 3600 - i as i64) * 3600,
+                model: "claude-sonnet-5-5".into(),
+                input: *n,
+                output: 0,
+                cache_read: 0,
+                cache_write_5m: 0,
+                cache_write_1h: 0,
+                messages: 1,
+            })
+            .unwrap();
+        }
+        db
+    }
+
+    #[test]
+    fn a_reliable_forecast_holds_the_queue_and_clears_by_itself() {
+        // 4 h of use, the last hour 6x the rest: 90 % is reached long before the reset.
+        let db = forecast_db(&[100, 100, 100, 600]);
+        db.put_limit(&LimitRow {
+            profile: "default".into(),
+            window: "five_hour".into(),
+            used_pct: Some(90.0),
+            status: "allowed".into(),
+            resets_at: Some(NOW + 7200),
+            source: "statusline".into(),
+            seen_at: NOW - 10,
+            raw: "{}".into(),
+        })
+        .unwrap();
+        let cfg = Config::default();
+        let g = queue_gate(&db, &cfg, "default", NOW);
+        assert!(
+            matches!(&g, Gate::Wait { why, until: Some(u) } if why == "limit forecast" && *u == NOW + 7200),
+            "{g:?}"
+        );
+        // The virtual clock moves one hour on; the work stopped (a quiet hour) and the
+        // percent was read again: the same call lets the row start.
+        let later = NOW + 3600;
+        db.add_usage_hour(&neil_storage::UsageHourRow {
+            profile: "default".into(),
+            hour: later / 3600 * 3600,
+            model: "claude-sonnet-5-5".into(),
+            input: 1,
+            output: 0,
+            cache_read: 0,
+            cache_write_5m: 0,
+            cache_write_1h: 0,
+            messages: 1,
+        })
+        .unwrap();
+        db.put_limit(&LimitRow {
+            profile: "default".into(),
+            window: "five_hour".into(),
+            used_pct: Some(90.0),
+            status: "allowed".into(),
+            resets_at: Some(NOW + 7200),
+            source: "statusline".into(),
+            seen_at: later - 10,
+            raw: "{}".into(),
+        })
+        .unwrap();
+        assert_eq!(queue_gate(&db, &cfg, "default", later), Gate::Go);
+    }
+
+    #[test]
+    fn a_thin_history_never_holds() {
+        let db = forecast_db(&[100, 900]);
+        assert_eq!(
+            queue_gate(&db, &Config::default(), "default", NOW),
+            Gate::Go
+        );
+    }
+
+    #[test]
+    fn the_switch_turns_the_forecast_hold_off() {
+        let db = forecast_db(&[100, 100, 100, 600]);
+        let mut cfg = Config::default();
+        cfg.limits.hold_queue_on_forecast = false;
+        assert_eq!(queue_gate(&db, &cfg, "default", NOW), Gate::Go);
+    }
+
+    #[test]
+    fn old_data_never_holds_by_forecast() {
+        let db = forecast_db(&[100, 100, 100, 600]);
+        let o = gather(&db, &Config::default(), NOW);
+        assert_eq!(
+            forecast_gate(&o, "default", NOW + 3600),
+            Gate::Go,
+            "not fresh"
+        );
+    }
+
+    #[test]
+    fn json_carries_forecast_after_and_top_burners() {
+        let db = forecast_db(&[100, 100, 100, 600]);
+        let v = view(&db, &Config::default(), NOW, 0);
+        let j: serde_json::Value = serde_json::from_str(&render(&v, true)).unwrap();
+        assert!(j["lines"][0].get("forecast_after").is_some());
+        assert!(j["top_burners"].is_array());
     }
 
     #[test]

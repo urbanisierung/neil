@@ -18,24 +18,24 @@
 │ Shell                │┃ sound_file                     —                                                    default  ┃
 │ Allow rules          │┃   A sound file of your own to play instead. · default none                                   ┃
 │ Ledger               │┃ quiet.start                    —                                                    default  ┃
-│ Prices               │┃   Time of day when quiet hours begin, as HH:MM. · default none                               ┃
-│ Diary                │┃ quiet.end                      —                                                    default  ┃
-│ Organize             │┃   Time of day when quiet hours end, as HH:MM. · default none                                 ┃
-│ Config agent         │┃ quiet.utc_offset_minutes       —                                                    default  ┃
-│ Session grants       │┃   Time zone of quiet hours, as minutes from UTC. · default local                             ┃
-│ Retention            │┃ quiet.allow_critical           off                                                  default  ┃
-│ Backup               │┃   Whether critical notifications still come through in quiet hours. · default false          ┃
-│ Updates              │┃ rules                          {}                                                   default  ┃
-│ Web and remote       │┃   Which rule name raises which kind of notification. · default built-in                      ┃
-│ Integrations         │┃ mute_repos                     —                                                    default  ┃
-│ Bridges              │┃   Repositories (owner/name) whose sessions never raise a desktop notification. · default non ┃
-│ Overlay              │┃ mute_sessions                  —                                                    default  ┃
-│ Light                │┃   Session ids that never raise a desktop notification. · default none                        ┃
+│ Plan limits          │┃   Time of day when quiet hours begin, as HH:MM. · default none                               ┃
+│ Prices               │┃ quiet.end                      —                                                    default  ┃
+│ Diary                │┃   Time of day when quiet hours end, as HH:MM. · default none                                 ┃
+│ Organize             │┃ quiet.utc_offset_minutes       —                                                    default  ┃
+│ Config agent         │┃   Time zone of quiet hours, as minutes from UTC. · default local                             ┃
+│ Session grants       │┃ quiet.allow_critical           off                                                  default  ┃
+│ Retention            │┃   Whether critical notifications still come through in quiet hours. · default false          ┃
+│ Backup               │┃ rules                          {}                                                   default  ┃
+│ Updates              │┃   Which rule name raises which kind of notification. · default built-in                      ┃
+│ Web and remote       │┃ mute_repos                     —                                                    default  ┃
+│ Integrations         │┃   Repositories (owner/name) whose sessions never raise a desktop notification. · default non ┃
+│ Bridges              │┃ mute_sessions                  —                                                    default  ┃
+│ Overlay              │┃   Session ids that never raise a desktop notification. · default none                        ┃
+│ Light                │┃                                                                                              ┃
 │ Groups               │┃                                                                                              ┃
 │ Key bindings         │┃                                                                                              ┃
 │ States               │┃                                                                                              ┃
 │ Flows                │┃                                                                                              ┃
-│ Attention            │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  Space toggle · x reset · / search · u undo · h sections · Shift+E edit file · Esc back

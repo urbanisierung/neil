@@ -1006,6 +1006,7 @@ pub mod lanes {
         ("g", "next needs you"),
         ("z", "zoom lane"),
         ("w", "catch-up"),
+        ("%", "usage"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
         ("Enter", "details"),
@@ -1028,6 +1029,7 @@ pub mod lanes {
         ("w", "catch-up"),
         ("R", "review changes"),
         ("H", "handoff: cloud / here"),
+        ("%", "usage"),
     ];
     /// The find bar (`/`): text types, `/` too.
     pub const FIND: &[(&str, &str)] = &[
@@ -1194,6 +1196,7 @@ pub mod lanes {
         ("/", "find"),
         ("[ ]", "tabs"),
         ("R", "review changes"),
+        ("%", "usage"),
     ];
     /// The review view (`R`, `docs/REVIEW.md`): no key writes to the repository.
     pub const REVIEW: &[(&str, &str)] = &[

@@ -312,6 +312,17 @@ pub fn review(unseen: usize) -> Vec<(&'static str, Role)> {
 /// cloud, and a cloud row that came from a local session.
 pub const HANDOFF_OUT: Cell = ("→", ro(Role::Info));
 pub const HANDOFF_IN: Cell = ("←", ro(Role::Info));
+/// A session that waits in Neil's queue (`word`: `queued`, `queued: limit forecast`, …). The
+/// hourglass is the lane's own glyph: it never shows `!`, because waiting for a slot is not
+/// waiting for you.
+pub fn queued(word: &str) -> Badge {
+    Badge {
+        cells: vec![NONE, ("◷", ro(Role::Muted)), NONE],
+        needs: false,
+        facts: vec![("State", word.to_string()), ("Needs you", "no".into())],
+        headline: None,
+    }
+}
 
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]

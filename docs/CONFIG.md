@@ -28,6 +28,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | `[profiles.<name>]` | `label`, `claude_bin`, `claude_config_dir`, `home`, `data_dir`, `default_environment`, `environments`, `repos`, `work_dirs`, `notify` (`os`), `default_location` (`cloud\|local`), `permission_mode`, `local_env`, `summarise` (diary summaries; default off) — see [PROFILES.md](PROFILES.md) and [LOCAL.md](LOCAL.md). Names: `[a-z0-9][a-z0-9_-]{0,31}`, no consecutive `-`/`_`, unique after `-` → `_` (env overrides are `<VAR>__<PROFILE>`). A session inherits only an allowlist of Neil's environment (PROFILES.md, "What a session inherits") |
 | `[integrations.narro]` | `enabled` (default off), `bin` (the `narro` CLI; fixed by the first layer), `allowed_hosts` (exact or `*.domain.tld`; empty ⇒ none), `viewport` (`WxH`), `timeout_secs` (5–900, per command). Later layers can only disable, intersect hosts, shorten the timeout; they cannot introduce it. See [NARRO.md](NARRO.md) |
 | `[bridges.slack]`, `[bridges.slack_threads]` | Removed. Slack now comes through Claude's own Slack connector (see [INTEGRATIONS.md](INTEGRATIONS.md)). An old section still loads and is ignored. |
+| `[limits]` | `hold_queue_on_forecast` (default true): queued workflow and schedule starts wait while a reliable forecast says the plan limit is reached before its reset. A start by hand is never held by a forecast. User config only |
 | `[ledger]` | `show_usd` (default true), `daily_warn_usd` (unset = off; when set, more than 0; notification kind `budget_warn` once a day), `[ledger.prices.<model>]` `input output cache_read cache_write_5m cache_write_1h` (US dollars per million, ≥ 0). User config only |
 | `[diary]` | `summary_model` (default `haiku`), `summary_budget_usd` (default 0.02, more than 0), `summary_max_per_day` (default 50). Only profiles with `summarise = true` are summarised. User config only |
 | `[config_agent]` | `model` (default `haiku`): the Claude model "Configure with agent" starts with (`--model`, this one session only). `neil config agent --model <m>` overrides it once. User config only |
@@ -327,6 +328,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `backup.keep` | How many database copies are kept. | `7` |
 | `backup.interval_secs` | How often a database copy is made, in seconds; 0 is off. | off |
 | `update.auto` | Check for a new Neil version at start. | `true` |
+| `limits.hold_queue_on_forecast` | Hold queued workflow starts while the forecast reaches the plan limit before its reset. | `true` |
 | `ledger.show_usd` | Show an estimated US dollar cost next to usage counts. | `true` |
 | `ledger.daily_warn_usd` | Notify once a day when the day's estimated cost passes this. | off |
 | `ledger.prices.<model>.input` | US dollars per million input units for this model. | built-in |

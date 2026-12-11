@@ -81,3 +81,26 @@ line at the top of the list.
   (`limits_snapshot`, source `get_usage`) and `rate_limit_event` rows (`limits`, source
   `rate_limit_event`). The status line fallback writes `limits` rows with another source. This
   code only reads them; a 20 s poller recomputes the view and never spawns a process.
+
+### Usage in the lanes
+
+The lanes show the same limits without opening the Ledger.
+
+* **Strip.** On the right of the footer, hidden under 60 columns. Wide: `5h 62% ▲ limit 13:05 · 7d 31%`.
+  Narrow: `5h 62%▲ →15:00`. `▲` means the forecast reaches the limit before the reset, `!` means 90 % or more.
+  Old data ends in the word `old` (grey). No data reads `usage: unknown`, never `0 %`.
+* **`%` card.** `%` opens a usage card in Details (and `%` or `Esc` closes it): each window with percent,
+  reset, the estimate, the burn of this hour, and the five local sessions that used most this hour.
+  Cloud sessions have no local usage and are not listed. `neil usage --json` has the same list as
+  `top_burners`, and each line has `forecast_after`.
+* **Start preflight.** The start forms (`a l`, `a c`, `a q`) show one line: `after start: 5h limit
+  about 12:40 (now 13:05)`. It is the estimate if one more typical session (the mean of this
+  hour's top burners) started now. It shows only when the history is thick enough (three hours of use in the
+  window) and the limit would be reached before the reset. Otherwise there is no line.
+* **Forecast hold.** With `[limits] hold_queue_on_forecast = true` (default) the queue also waits when a
+  reliable forecast says the limit is reached before the reset. The row reads `queued: limit forecast` and starts
+  by itself when the forecast clears. This hold applies only to starts nobody typed (a workflow step,
+  a schedule); a start by hand is never held by a forecast. A thin history never holds. A reached limit
+  still holds every start, as before.
+* **One reader.** The lanes read the hub's Ledger data on a job at most every 20 s, and only when the
+  snapshot loads. There is no timer, thread or process of its own; the 20 s poller stays the only reader.

@@ -353,6 +353,9 @@ fn details(app: &App) -> Vec<Node<Root>> {
     if let Some(v) = super::review::view(app) {
         return v;
     }
+    if app.lanes.usage.card {
+        return usage_card(app);
+    }
     let snap = &app.home.snap;
     let Some(sel) = super::selected(app) else {
         return match super::project(app) {
@@ -457,6 +460,36 @@ fn title_details(app: &App, k: u64) -> Vec<Node<Root>> {
     }
     v.push(gap());
     v.push(muted("l  open · h  close · Enter  open or close"));
+    v
+}
+
+/// The `%` card, drawn from [`super::usage::card_lines`].
+fn usage_card(app: &App) -> Vec<Node<Root>> {
+    use super::usage::CardLine;
+    let snap = &app.home.snap;
+    let title = |id: &str| {
+        snap.acts
+            .iter()
+            .find(|a| a.key == id)
+            .map(|a| a.title.clone())
+    };
+    let lines = super::usage::card_lines(
+        app.lanes.usage.view.as_deref(),
+        &app.host.st.profile,
+        0,
+        &title,
+    );
+    let mut v: Vec<Node<Root>> = lines
+        .into_iter()
+        .map(|l| match l {
+            CardLine::Title(t) => text(t).class("text-accent truncate shrink-0").into(),
+            CardLine::Muted(t) => muted(t),
+            CardLine::Fact(a, b) => fact(&a, b),
+            CardLine::Gap => gap(),
+        })
+        .collect();
+    v.push(gap());
+    v.push(muted("%  or Esc closes this card"));
     v
 }
 
@@ -646,18 +679,28 @@ pub fn footer(app: &App) -> Node<Root> {
     // The shell's keys take at most two fifths; the focused keys get the rest.
     let always = hints::fit(&[hints::ALWAYS], cols * 2 / 5);
     let w = always.chars().count() + 1;
-    let left = hints::fit(&keys, cols.saturating_sub(w + 2));
-    row(
-        "h-1",
-        [
-            text(format!(" {left}"))
-                .class("text-muted truncate grow")
+    // The usage strip sits between the keys and the shell's keys (hidden under 60 columns).
+    let strip = super::usage::strip(app, app.cols);
+    let sw = strip.as_ref().map_or(0, |s| s.text.chars().count() + 2);
+    let left = hints::fit(&keys, cols.saturating_sub(w + 2 + sw));
+    let mut cells: Vec<Node<Root>> = vec![
+        text(format!(" {left}"))
+            .class("text-muted truncate grow")
+            .into(),
+    ];
+    if let Some(s) = strip {
+        cells.push(
+            text(format!("{} ", s.text))
+                .class(&format!("{} w-{sw}", super::usage::class(s.level)))
                 .into(),
-            text(always)
-                .class(&format!("text-muted w-{w} shrink-0"))
-                .into(),
-        ],
-    )
+        );
+    }
+    cells.push(
+        text(always)
+            .class(&format!("text-muted w-{w} shrink-0"))
+            .into(),
+    );
+    row("h-1", cells)
 }
 
 /// What draws over the lanes: the new-local-session flow or the add-activity picker.

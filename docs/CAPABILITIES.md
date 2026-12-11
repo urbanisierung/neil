@@ -61,6 +61,7 @@ new config section or command without an entry there fails CI.
 | Backup and restore | Save the session database safely, by hand or on a timer, and restore it. | `backup` | `backup`, `restore` | [BACKUP.md](BACKUP.md) |
 | Updates | Check GitHub for a newer Neil at startup and replace it after checking its hash. | `update` | `update` | [INSTALL.md](INSTALL.md) |
 | Ledger | Tokens and an estimated cost per session and day, with an optional daily warning. | `ledger` | `ledger`, `usage` | [LEDGER.md](LEDGER.md) |
+| Plan limits | A usage strip and card in the lanes, and an optional queue hold on the limit forecast. | `limits` | `usage` | [LEDGER.md](LEDGER.md) |
 | Diary | Optional short summaries of finished sessions, per profile, with a spending cap. | `diary` | - | [CONFIG.md](CONFIG.md) |
 | Session names and groups | Optional AI names and group suggestions for sessions. Nothing is grouped without you. | `organize` | `name`, `rename`, `organize` | [ORGANIZE.md](ORGANIZE.md) |
 | Shell history | Records commands typed in a session's shell terminals (redacted, kept locally). | `shell` | - | [SHELLS.md](SHELLS.md) |

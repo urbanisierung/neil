@@ -116,3 +116,60 @@ async fn no_start_inside_exhausted_window() {
     assert_eq!(h.db.get_session(&a).unwrap().status, Running);
     assert_eq!(h.db.ui_kv_get(&key).unwrap(), Some(String::new()));
 }
+
+/// S1: the forecast holds only starts nobody typed. A start by hand goes at once; a workflow
+/// start waits (`queued`) and starts when the forecast clears (virtual clock, no sleep).
+#[tokio::test]
+async fn the_forecast_holds_unattended_starts_only_and_lets_go_when_it_clears() {
+    use neil_orchestrator::queue::{QueueGate, WHY_FORECAST};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let h = harness(cfg(), vec![]);
+    let held = Arc::new(AtomicBool::new(true));
+    let h2 = held.clone();
+    h.o.set_queue_gate(Arc::new(move |_c, _p, _now| {
+        if h2.load(SeqCst) {
+            QueueGate::Wait {
+                until: Some(i64::MAX),
+                why: WHY_FORECAST.into(),
+            }
+        } else {
+            QueueGate::Go
+        }
+    }));
+    let mut r = req("by hand");
+    let hand = h.o.spawn(r.clone()).await.unwrap();
+    assert_eq!(
+        h.db.get_session(&hand).unwrap().status,
+        Running,
+        "never held"
+    );
+    r.task = "nightly".into();
+    r.unattended = true;
+    let wf = h.o.spawn(r).await.unwrap();
+    assert_eq!(h.db.get_session(&wf).unwrap().status, Queued);
+    h.o.tick().await;
+    assert_eq!(h.db.get_session(&wf).unwrap().status, Queued, "still held");
+    held.store(false, SeqCst);
+    h.clock.advance(60);
+    h.o.tick().await;
+    assert_eq!(
+        h.db.get_session(&wf).unwrap().status,
+        Running,
+        "the forecast cleared"
+    );
+}
+
+/// A reached limit holds every start, by hand or not (as before).
+#[tokio::test]
+async fn a_reached_limit_still_holds_a_start_by_hand() {
+    use neil_orchestrator::queue::QueueGate;
+    use std::sync::Arc;
+    let h = harness(cfg(), vec![]);
+    h.o.set_queue_gate(Arc::new(|_c, _p, _now| QueueGate::Wait {
+        until: Some(i64::MAX),
+        why: "5h limit reached".into(),
+    }));
+    let a = h.o.spawn(req("a")).await.unwrap();
+    assert_eq!(h.db.get_session(&a).unwrap().status, Queued);
+}
