@@ -288,3 +288,34 @@ impl Host for Engine {
         }
     }
 }
+
+/// See [`screen_memo`].
+pub type ScreenFn = dyn Fn(&SessionId) -> Option<String> + Send + Sync;
+
+/// The live screen text of a session for the stage reducer, read again only when the
+/// screen changed (its generation moved). The reducer asks for it while it builds every
+/// view (stage, facts, action row): a fresh read each time copied the whole screen several
+/// times per key on the loop thread.
+pub fn screen_memo(orch: Arc<neil_orchestrator::Orchestrator>) -> Arc<ScreenFn> {
+    type Memo = Mutex<Vec<(SessionId, u64, Option<String>)>>;
+    let memo: Memo = Mutex::default();
+    Arc::new(move |id| {
+        let g = orch.screen_generation(id);
+        if let Some(g) = g
+            && let Some(e) = lock(&memo).iter().find(|e| &e.0 == id && e.1 == g)
+        {
+            return e.2.clone();
+        }
+        let text = orch.screen_text(id);
+        if let Some(g) = g {
+            let mut m = lock(&memo);
+            m.retain(|e| &e.0 != id);
+            // A handful of sessions are on the stage at once; keep the cache that small.
+            if m.len() >= 8 {
+                m.remove(0);
+            }
+            m.push((id.clone(), g, text.clone()));
+        }
+        text
+    })
+}

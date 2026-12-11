@@ -229,3 +229,26 @@ fn outside_terminal_focus_neils_keys_pass_the_pane() {
     r.t.press("ctrl+q");
     assert!(r.t.core.quit);
 }
+
+#[test]
+fn staged_attachments_go_before_the_users_enter() {
+    let mut r = Rig::new(120, 40);
+    let staged = neil_ui::attach::Staged {
+        path: "/tmp/demo/shot.png".into(),
+        name: "shot.png".into(),
+        image: true,
+        bytes: 10,
+        thumb: None,
+    };
+    let id = r.key.session.clone();
+    assert!(r.t.core.app.dialogs.attach.tray.stage(&id, staged));
+    r.t.press("enter");
+    r.t.type_text("look").press("enter").press("enter");
+    let w = String::from_utf8(r.written()).unwrap();
+    // The staged path, then the user's Enter, once; the next Enter sends nothing more.
+    assert!(w.starts_with("look"), "{w:?}");
+    assert!(w.contains("shot.png"), "{w:?}");
+    assert_eq!(w.matches("shot.png").count(), 1, "{w:?}");
+    assert!(w.ends_with("\r\r"), "{w:?}");
+    assert!(r.t.core.app.dialogs.attach.tray.staged_for(&id).is_empty());
+}

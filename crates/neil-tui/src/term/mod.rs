@@ -475,7 +475,17 @@ fn key(app: &mut App, k: TermKey, ev: &KeyEvent, fx: &mut Fx) {
         return;
     }
     match input::route(&mut t.prefix, ev, modes) {
-        input::Route::Bytes(b) => t.write(&k, b),
+        input::Route::Bytes(b) => {
+            // Attachments staged for the session (`dialogs::attach`) go onto the prompt
+            // line just before the user's own Enter: the user's key sends them.
+            if b == b"\r" && k.tab == Tab::Agent {
+                let staged = crate::views::dialogs::attach::take_for_send(app, &k.session);
+                if !staged.is_empty() {
+                    app.term.write(&k, input::paste(&staged, modes));
+                }
+            }
+            app.term.write(&k, b);
+        }
         input::Route::Armed => t.note = Some(PREFIX_HINT.into()),
         input::Route::Neil | input::Route::Drop => {}
         input::Route::Act(a) => {

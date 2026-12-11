@@ -98,6 +98,51 @@ pub fn with_ctx<R>(src: &Src, now_ms: i64, f: impl FnOnce(&ReduceCtx) -> R) -> R
 
 /// What the reducer reads: the config and views of `app.host` (one source with the
 /// lenses), the guard and screen of `app.src`.
+/// The stage screen at `width_px` (`stage::pane::screen_with`, [`PaneSrc::default`], the
+/// stage clock), built once per view: the pane body, the action row and the facts column
+/// of one view all ask for it (each build costs tens of microseconds).
+pub fn screen_at(app: &App, width_px: f32) -> Shared {
+    let key = width_px.to_bits();
+    if let Some(m) = app.view_memo.borrow().as_ref()
+        && let Some(s) = m.iter().find(|e| e.0 == key)
+    {
+        return s.1.clone();
+    }
+    let ui = &app.host.st;
+    let s = Rc::new(with_ctx(&src_of(app), app.now_ms(), |ctx| {
+        stage::pane::screen_with(
+            ui,
+            ctx,
+            &stage::pane::PaneSrc::default(),
+            width_px,
+            ui.stage_clock,
+        )
+    }));
+    if let Some(m) = app.view_memo.borrow_mut().as_mut() {
+        m.push((key, s.clone()));
+    }
+    s
+}
+
+/// A stage screen shared within one view build.
+pub type Shared = Rc<Option<stage::pane::StageScreen>>;
+
+/// Turns the memo of [`screen_at`] on for one view build (off again when dropped).
+pub struct ViewBuild<'a>(&'a App);
+
+impl<'a> ViewBuild<'a> {
+    pub fn start(app: &'a App) -> Self {
+        *app.view_memo.borrow_mut() = Some(Vec::new());
+        Self(app)
+    }
+}
+
+impl Drop for ViewBuild<'_> {
+    fn drop(&mut self) {
+        *self.0.view_memo.borrow_mut() = None;
+    }
+}
+
 pub fn src_of(app: &App) -> Src {
     Src {
         cfg: app.host.cfg.clone(),

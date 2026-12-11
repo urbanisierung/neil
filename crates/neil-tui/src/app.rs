@@ -321,6 +321,9 @@ pub struct App {
     pub home: views::home::State,
     /// The terminal panes (phase 2).
     pub term: crate::term::Terms,
+    /// Stage screens built during the current view build ([`views::stage::drive::screen_at`]);
+    /// `None` outside a view build (state may change between builds).
+    pub view_memo: std::cell::RefCell<Option<Vec<(u32, views::stage::drive::Shared)>>>,
     sized: bool,
 }
 
@@ -334,12 +337,12 @@ impl App {
         let mut a = Self::with_fleet(Fleet::default());
         a.host = views::lens::host::Host::new(h.cfg.clone());
         a.host.st = initial_ui(&h);
-        let (o, t) = (h.orch.clone(), h.term.clone());
+        let o = h.orch.clone();
         a.src = Src {
             cfg: h.cfg.clone(),
             views: Arc::new(Vec::new()),
             guard: Arc::new(move |id| o.issue_guard(id)),
-            screen: Arc::new(move |id| t(id, 0).map(|s| s.text)),
+            screen: crate::term::host::screen_memo(h.orch.clone()),
         };
         a.clock = views::stage::drive::wall();
         a.seed = h.stage_seed.clone();
@@ -401,6 +404,7 @@ impl App {
             dialogs: Default::default(),
             watched: Default::default(),
             term: Default::default(),
+            view_memo: Default::default(),
             sized: false,
         }
     }

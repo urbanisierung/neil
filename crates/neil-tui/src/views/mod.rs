@@ -54,6 +54,7 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
 /// The shell: Line, then Left · Stage · Facts by width class, then the action row; layers
 /// on top.
 pub fn view(app: &App) -> Node<Msg> {
+    let _memo = stage::drive::ViewBuild::start(app);
     if app.fit.too_small || app.rows < neil_ui::stage::fit::MIN_ROWS {
         let t: Text = text(format!(
             "Neil needs at least {}x{} cells (now {}x{}). Ctrl+Q quits.",
