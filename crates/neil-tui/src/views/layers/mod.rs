@@ -8,6 +8,7 @@
 
 pub mod confirm;
 pub mod help;
+pub mod scope;
 pub mod setup;
 pub mod stage_vm;
 pub mod wizard;
@@ -25,6 +26,7 @@ pub enum Layer {
     Capabilities,
     Wizard,
     Setup,
+    Scope,
 }
 
 /// The state of every layer, one field per module (a layer's state lives while open).
@@ -33,6 +35,7 @@ pub struct LayerUi {
     pub help: help::State,
     pub wizard: wizard::State,
     pub setup: setup::State,
+    pub scope: scope::State,
     /// The actions the dispatcher ran through the reducer, newest last (at most
     /// [`PENDING_CAP`]; tests read what a layer chose).
     pub pending: Vec<Action>,
@@ -78,6 +81,7 @@ pub fn run_action(app: &mut App, a: Action, fx: &mut Fx) {
             Some(Layer::Setup)
         }
         Action::OpenSetup(_) => Some(Layer::Setup),
+        Action::OpenScopeSetup => Some(Layer::Scope),
         _ => None,
     };
     if let Some(l) = open {
@@ -165,6 +169,7 @@ pub fn key(app: &App, l: Layer, k: &KeyEvent) -> Option<RootMsg> {
         Layer::Capabilities => crate::views::dialogs::capabilities::key(app, k),
         Layer::Wizard => wizard::key(app, k),
         Layer::Setup => setup::key(app, k),
+        Layer::Scope => scope::key(app, k),
     }
 }
 
@@ -174,6 +179,7 @@ pub fn paste(app: &App, l: Layer, s: String) -> Option<RootMsg> {
         Layer::Capabilities => crate::views::dialogs::capabilities::paste(app, s),
         Layer::Wizard => wizard::paste(app, s),
         Layer::Setup => setup::paste(app, s),
+        Layer::Scope => scope::paste(app, s),
     }
 }
 
@@ -182,6 +188,7 @@ pub fn view(app: &App, l: Layer) -> Node<RootMsg> {
         Layer::Capabilities => crate::views::dialogs::capabilities::view(app),
         Layer::Wizard => wizard::view(app),
         Layer::Setup => setup::view(app),
+        Layer::Scope => scope::view(app),
     }
 }
 
@@ -191,6 +198,7 @@ pub fn opened(app: &mut App, l: Layer, fx: &mut Fx) {
         Layer::Capabilities => crate::views::dialogs::capabilities::opened(app, fx),
         Layer::Wizard => wizard::opened(app, fx),
         Layer::Setup => setup::opened(app, fx),
+        Layer::Scope => scope::opened(app, fx),
     }
 }
 

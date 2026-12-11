@@ -47,6 +47,18 @@ pub struct Env {
 }
 
 impl Env {
+    /// The hooks (the scope layer reads and writes through the same ones).
+    pub(super) fn hooks(&self) -> &SetupHooks {
+        &self.hooks
+    }
+    pub(super) fn hooks_arc(&self) -> Arc<SetupHooks> {
+        self.hooks.clone()
+    }
+    /// Runs a job off the loop thread; its answer is routed as a setup message.
+    pub(super) fn spawn(&self, job: Job) {
+        (self.run)(job);
+    }
+
     pub fn new(
         hooks: SetupHooks,
         run: impl Fn(Job) + Send + Sync + 'static,
@@ -207,6 +219,8 @@ pub enum Msg {
     Scroll(i32),
     /// Wheel notches over the page (positive down): three lines each.
     Wheel(i32),
+    /// A message of the scope wizard (its jobs run through this layer's runner).
+    Scope(Box<super::scope::Msg>),
 }
 
 /// A layer message as the app routes it.
@@ -226,6 +240,18 @@ pub fn attach(app: &mut App, h: &Arc<AppHandle>, w: &Waker<RootMsg>) {
 /// Gives the layer its environment (tests, and [`attach`]).
 pub fn install(app: &mut App, env: Env) {
     app.lu.setup.env = Some(env);
+}
+
+/// The environment the scope wizard runs its jobs in.
+pub(super) fn env_of(app: &App) -> Option<Env> {
+    app.lu.setup.env.clone()
+}
+
+/// Opens the first-start plan that waited behind the scope wizard (it was loaded, not shown).
+pub(super) fn open_held(app: &mut App, fx: &mut Fx) {
+    if app.lu.setup.preloaded.is_some() && !app.layers.contains(&Layer::Setup) {
+        app.rt(RtMsg::OpenLayer(Layer::Setup), fx);
+    }
 }
 
 /// Opens at `page` the next time the layer opens (the menu's "Setup: ..." entries).
@@ -311,6 +337,7 @@ fn build(st: &mut State, env: &Env, l: Loaded) {
 pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
     match m {
         Msg::Boot => boot(app, fx),
+        Msg::Scope(m) => super::scope::update(app, *m, fx),
         Msg::Status(s) => app.lu.setup.status = *s,
         Msg::Loaded(l) => loaded(app, *l, fx),
         Msg::Ev(ev) => feed(app, ev, fx),
@@ -372,7 +399,10 @@ fn loaded(app: &mut App, l: Loaded, fx: &mut Fx) {
     let auto = !env.hooks.no_setup && !l.status.safe && l.status.defaults && !l.state.seen_plan;
     if auto {
         app.lu.setup.preloaded = Some(l);
-        app.rt(RtMsg::OpenLayer(Layer::Setup), fx);
+        // The scope wizard goes first; the plan opens when it closes.
+        if !super::scope::hold_plan(app) {
+            app.rt(RtMsg::OpenLayer(Layer::Setup), fx);
+        }
     }
 }
 

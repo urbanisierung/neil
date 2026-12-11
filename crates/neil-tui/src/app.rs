@@ -837,6 +837,7 @@ pub fn launch(
         let mut app = App::live(Jobs::new(h.clone(), waker.clone()));
         app.home.store = store;
         views::layers::setup::attach(&mut app, &h, &waker);
+        views::layers::scope::attach(&mut app, &h);
         app.lu.wizard.cfg = h.cfg.clone();
         app.lu.wizard.hooks = Some(views::layers::wizard::Hooks::new(
             h.rt.clone(),
