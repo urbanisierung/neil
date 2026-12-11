@@ -90,6 +90,7 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             repo: r.clone(),
             label: neil_runner::Label::new("ready to merge").unwrap(),
         },
+        Shape::GhPrListOpen { repo: r.clone() },
         Shape::GhPrChecksRequired {
             repo: r.clone(),
             number: 7,
@@ -136,6 +137,7 @@ fn _exhaustive(x: &Shape) {
         | Shape::GhRunLogFailed { .. }
         | Shape::GhPrThreads { .. }
         | Shape::GhPrListLabeled { .. }
+        | Shape::GhPrListOpen { .. }
         | Shape::GhPrChecksRequired { .. }
         | Shape::GhPrReviews { .. }
         | Shape::GhApiUser
@@ -151,7 +153,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 24);
+    assert_eq!(Shape::NAMES.len(), 25);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }

@@ -5,6 +5,7 @@ pub mod ext_prs;
 pub mod gh;
 pub mod policy;
 pub mod pr_detail;
+pub mod pr_subs;
 pub mod pr_task;
 pub mod pr_watch;
 pub mod review_flow;

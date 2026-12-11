@@ -80,6 +80,11 @@ pub fn for_project(app: &App, p: ProjectId) -> State {
         item("Open activities", "Enter", Msg::Focus(Lane::Activities)),
         item("Add activity…", "a", Msg::Add),
         item("New local session…", "L", Msg::Local(local::Msg::Open(p))),
+        item(
+            "Subscriptions…",
+            "S",
+            Msg::Subs(super::subs::Msg::Open(Some(p))),
+        ),
         item("New sub-project…", "N", nm(Some(p), None, String::new())),
         item("Rename…", "r", nm(None, Some(p), title.clone())),
         item("Move…", "m", Msg::Begin(Mode::Move(p))),

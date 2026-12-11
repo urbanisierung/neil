@@ -27,6 +27,7 @@ lane does not touch palette key routing, onboarding or the wizard.
 | L10 | The old Home pages (projects/project with Unsorted) stay reachable from Ctrl+K "home: projects"; nothing became dead code. |
 | L11 | Command watch output. Root cause of "the output is not visible": a run's output was only kept as the payload of a `watch.fired` event (a rising edge; most runs fire nothing), and Details showed facts only. Now `neil_subscribe::sched::run` also reports `Trace::{Start, Out(chunk), Done(result)}` per run (`run_live`: pieces of stdout/stderr as they are read, the same capped bytes as `RunResult`). The desktop writes them redacted to the `activity_log` table (migration 0028; newest 1000 rows per activity, so a chatty run never pushes `watch.spec` out of `activity_event`) and puts `watch.out` on the bus; the TUI reloads the snapshot (`Snapshot.logs`, newest 400 rows per watch) when a watch is on screen. Details of a command watch: `$ argv`, one status line (`running since 4 s ago…` / `last run: exit 0 · 2 min ago` / `timed out`), then the log in a scroll view: stdout as is, stderr marked `! `, `── run at HH:MM:SS UTC ──` and `── exit N ──` per run, ANSI/control characters stripped. It follows the newest line; `j k PgUp PgDn Home End` and the wheel scroll, scrolling up pins it, reaching the bottom follows again. The log survives restarts; storing happens on the scheduler's runtime, never on the loop. |
 | L12 | Archive (`x`, Activities lane: the selected activity, any kind; Projects lane: asks `y`, takes sub-projects and their activities). Root cause of "archive does not work": the lanes had no archive at all and activities had no archived state (derived rows come back on every refresh; deleting is not enough). Migration 0028 adds `activity_archive`; `Db::activities`, the picker and the scheduler read only unarchived rows, `activities_sync` leaves archived rows alone. `Store::archive_activity` per kind: Local/Cloud: the orchestrator's archive stops the process first (an archive that fails archives nothing), then the stored session is archived; Terminal: the shell is closed in the TUI (`Cmd::Stop`) and its kept folder is pruned by the next reload; watched PR: its `watch_prs` row goes (no more polling); command watch: unlisted, so the scheduler drops it on the next tick (a run in flight ends within 60 s and is not logged); Pr/Slack children go with their session. Children of an archived activity are archived with it. Projects: `project_archive` for the subtree, deepest first. |
+| L13 | Subscriptions (tui6, `views/lanes/subs.rs`). Open with `S` in any lane, Ctrl+K "lanes: subscriptions", or the project context menu ("Subscriptions…"). The view lists the PR subscriptions (status: `● n ready`, `○ none ready`, `‖ paused`, `! error`, `not checked yet`; the selected one shows its filters and first matches) and the config's `[[subscription]]` entries (read-only: Settings edits them). Keys: `n` new, `Enter`/`e` edit, `p` pause/resume, `d` delete (`y`), `Esc` close. `n` is a guided form: repository (the local-session suggestions: checked out, then preferences, then `gh`; type `owner/name`), label (`gh label list`, or "(any label)", or type one), then fields: author, drafts (no drafts / drafts too / drafts only), base branch, condition (ready to merge / every open PR), check every (1–60 min, default 5), notify (once per PR). Stored in `pr_subs` (migration 0029), not in config. The desktop polls each one off the loop (`apps/neil-desktop/src/pr_subs.rs`, read-only `gh pr list` + the PR watch's ready verdict, which also needs an approval). Each PR that counts becomes a watched-PR activity (`owner/name#n`) in the project (an archived one stays archived), and with notify on an OS notification + `gh.pr_ready` event, once per PR. The first poll is a baseline: it files activities but sends no notification. The cached matches live in the row, so the view never waits on GitHub. |
 
 ## Tests
 
@@ -35,3 +36,23 @@ lane does not touch palette key routing, onboarding or the wizard.
 sub-project, rename, delete with confirm, move under another parent (cycle refused), fold,
 focus by Tab/arrows/click, picker assigns two sessions, picker hides out-of-scope and
 assigned ones, start terminal. Storage: migration, parent, cycle, subtree delete.
+
+## How to: get told when PRs are ready to merge (subscriptions)
+
+Question: "How do I open a view with general subscriptions? For example, I want a PR
+subscription for a repo, watch the PRs and get notified when there are PRs ready to merge
+with a given label."
+
+1. In the lanes, select the project the PRs belong to and press `S`. Ctrl+K
+   "subscriptions" and the project's `.` menu ("Subscriptions…") open the same view.
+2. Press `n`. Pick the repository: checked-out ones come first, or type `owner/name`. Press `Enter`.
+3. Pick the label from the repository's labels (type to filter), or "(any label)". Press `Enter`.
+4. If you want, set the author, drafts or base branch. Keep the condition "ready to merge"
+   (approved, required checks green, mergeable, not a draft) and notify "once per PR".
+   Use `←→` to change "check every". Press `Enter` to save.
+5. Neil checks the repository in the background. Each PR that becomes ready shows up as a
+   watched-PR activity in the project, and you get one OS notification for it. The list
+   shows `● n ready` and the matching PRs. Use `p` to pause, `d` to delete, `Enter` to edit.
+
+The config's `[[subscription]]` entries (GitHub events, Slack via Claude, plugins) are listed
+in the same view. Settings → Subscriptions edits them. See docs/SUBSCRIPTIONS.md.

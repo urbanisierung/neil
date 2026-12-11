@@ -169,6 +169,7 @@ lanes_add | lanes: add activity | Open | Harmless | - |
 lanes_terminal | lanes: type in the terminal | Open | Harmless | - | 
 lanes_open | lanes: open the cloud session in the browser | Open | Harmless | - | 
 lanes_local | lanes: new local session | Open | Harmless | - | 
+lanes_subs | lanes: subscriptions (PRs ready to merge…) | Open | Harmless | - | 
 lanes_classic | lanes: classic stage | Open | Harmless | - | 
 ## menu map
 GO: alt+g lens_queue · alt+s lens_sessions · alt+r lens_prs · alt+o lens_workflows · alt+f lens_feed · alt+l lens_ledger · alt+d lens_diary · alt+, settings

@@ -223,6 +223,60 @@ impl Store for DesktopStore {
             .map(|(number, title)| PrLine { number, title })
             .collect())
     }
+    fn pr_subs(&self) -> Result<Vec<neil_storage::PrSubRow>, String> {
+        self.w.db.pr_subs().map_err(|e| e.to_string())
+    }
+    fn config_subs(&self) -> Vec<neil_tui::views::home::store::ConfigSubLine> {
+        (self.w.orchestrator.cfg().subscription.iter())
+            .map(|s| neil_tui::views::home::store::ConfigSubLine {
+                id: s.id.clone(),
+                kind: s.kind.clone(),
+                what: match s.kind.as_str() {
+                    "github" => s.repos.join(", "),
+                    "claude" => format!("{} {}", s.connector, s.target).trim().to_string(),
+                    _ => s.plugin.clone(),
+                },
+                enabled: s.enabled,
+            })
+            .collect()
+    }
+    fn pr_sub_save(&self, s: &neil_storage::PrSubRow) -> Result<i64, String> {
+        s.validate()?;
+        let known = (self.w.db.project_get(s.project_id)).map_err(|e| e.to_string())?;
+        if known.is_none() {
+            return Err("that project does not exist".into());
+        }
+        let at = time::OffsetDateTime::now_utc().unix_timestamp();
+        let id = self.w.db.pr_sub_put(s, at).map_err(|e| e.to_string())?;
+        neil_core::activity::data_changed();
+        Ok(id)
+    }
+    fn pr_sub_remove(&self, id: i64) -> Result<(), String> {
+        self.w.db.pr_sub_remove(id).map_err(|e| e.to_string())?;
+        neil_core::activity::data_changed();
+        Ok(())
+    }
+    fn pr_sub_pause(&self, id: i64, paused: bool) -> Result<(), String> {
+        self.w
+            .db
+            .pr_sub_set_paused(id, paused)
+            .map_err(|e| e.to_string())?;
+        neil_core::activity::data_changed();
+        Ok(())
+    }
+    fn repo_labels(&self, repo: &str) -> Result<Vec<String>, String> {
+        use neil_core::onboard::{Probe, SystemProbe};
+        let slug: neil_core::ids::RepoSlug =
+            (repo.trim().parse()).map_err(|_| format!("{repo} is not an owner/name repository"))?;
+        let gh = SystemProbe
+            .which("gh")
+            .ok_or("gh is not installed: type the label")?;
+        let v = neil_core::onboard::pick::gh_labels(&SystemProbe, &gh, &slug);
+        if v.is_empty() {
+            return Err("no labels found (or gh is signed out): type the label".into());
+        }
+        Ok(v)
+    }
     fn gh_repos(&self) -> Option<Vec<String>> {
         use neil_core::onboard::{Probe, SystemProbe};
         let gh = SystemProbe.which("gh")?;

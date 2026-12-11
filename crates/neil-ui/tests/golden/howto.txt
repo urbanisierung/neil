@@ -44,6 +44,7 @@ Shift+R | rerun a workflow run
 Alt+Shift+A | approve all marked
 Shift+F | change which pull requests show
 / | search inside the diff
+, then | get told when PRs are ready to merge
 ## Routines & workflows
 , then | run a workflow
 , then | see scheduled workflows
@@ -71,6 +72,7 @@ x | archive
 m | move
 d | delete
 L | new local session
+S | subscriptions
 h/l | fold
 Enter | details · move under it
 o | open in browser

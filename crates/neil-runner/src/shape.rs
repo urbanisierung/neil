@@ -356,6 +356,10 @@ pub enum Shape {
         repo: RepoSlug,
         label: Label,
     },
+    /// Every open PR of a repository with labels and base (PR subscriptions). Read-only.
+    GhPrListOpen {
+        repo: RepoSlug,
+    },
     /// Only the required checks of a PR (`gh pr checks --required`). Read-only.
     GhPrChecksRequired {
         repo: RepoSlug,
@@ -405,6 +409,9 @@ pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,review
 pub const PR_DETAIL_FIELDS: &str = "headRefOid,body,files,comments,commits,latestReviews";
 
 /// Fields requested by `GhPrListLabeled`. Fixed; never config-driven.
+/// Fields requested by `GhPrListOpen`: the watch fields plus base branch and labels.
+pub const PR_SUB_LIST_FIELDS: &str = "number,title,url,author,assignees,isDraft,headRefOid,updatedAt,mergeable,mergeStateStatus,reviewDecision,state,baseRefName,labels";
+
 pub const WATCH_LIST_FIELDS: &str = "number,title,url,author,assignees,isDraft,headRefOid,updatedAt,mergeable,mergeStateStatus,reviewDecision,state";
 
 /// Rendered command. Only constructible via `Shape::render`.
@@ -450,6 +457,7 @@ impl Shape {
         "gh_run_log_failed",
         "gh_pr_threads",
         "gh_pr_list_labeled",
+        "gh_pr_list_open",
         "gh_pr_checks_required",
         "gh_pr_reviews",
         "gh_api_user",
@@ -485,6 +493,7 @@ impl Shape {
             Shape::GhRunLogFailed { .. } => "gh_run_log_failed",
             Shape::GhPrThreads { .. } => "gh_pr_threads",
             Shape::GhPrListLabeled { .. } => "gh_pr_list_labeled",
+            Shape::GhPrListOpen { .. } => "gh_pr_list_open",
             Shape::GhPrChecksRequired { .. } => "gh_pr_checks_required",
             Shape::GhPrReviews { .. } => "gh_pr_reviews",
             Shape::GhApiUser => "gh_api_user",
@@ -539,7 +548,8 @@ impl Shape {
             Shape::GhApiGet { path, .. } => path.repo(),
             Shape::GhApiDeleteStatus { repo, .. }
             | Shape::GhRunLogFailed { repo, .. }
-            | Shape::GhPrListLabeled { repo, .. } => Some(repo),
+            | Shape::GhPrListLabeled { repo, .. }
+            | Shape::GhPrListOpen { repo } => Some(repo),
             _ => None,
         };
         if let Some(pr) = self.pr()
@@ -723,6 +733,22 @@ impl Shape {
                     "100".into(),
                     "--json".into(),
                     WATCH_LIST_FIELDS.into(),
+                ],
+                None,
+            ),
+            Shape::GhPrListOpen { repo } => (
+                "gh",
+                vec![
+                    "pr".into(),
+                    "list".into(),
+                    "-R".into(),
+                    repo.to_string(),
+                    "--state".into(),
+                    "open".into(),
+                    "--limit".into(),
+                    "100".into(),
+                    "--json".into(),
+                    PR_SUB_LIST_FIELDS.into(),
                 ],
                 None,
             ),

@@ -82,7 +82,7 @@ fn list_facts(v: &Value) -> Facts {
     ready::facts_from_view(v)
 }
 
-fn clean_title(t: &str, red: &Redactor) -> String {
+pub(crate) fn clean_title(t: &str, red: &Redactor) -> String {
     let c: String = t
         .chars()
         .filter(|c| !c.is_control() && !neil_core::text::is_invisible(*c))
@@ -93,7 +93,7 @@ fn clean_title(t: &str, red: &Redactor) -> String {
 
 /// The ready verdict of one PR: the list row's facts, plus required checks and review
 /// threads, read only when nothing else already rules the PR out (fewer API calls).
-async fn assess<E: Exec>(
+pub(crate) async fn assess<E: Exec>(
     runner: &Runner<E>,
     repo: &RepoSlug,
     number: u64,

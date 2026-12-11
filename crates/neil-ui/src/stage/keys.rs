@@ -833,6 +833,12 @@ pub mod act {
         Harmless,
     );
     pub const LANES_LOCAL: A = a("lanes_local", "lanes: new local session", V::Open, Harmless);
+    pub const LANES_SUBS: A = a(
+        "lanes_subs",
+        "lanes: subscriptions (PRs ready to merge…)",
+        V::Open,
+        Harmless,
+    );
     pub const LANES_CLASSIC: A = a("lanes_classic", "lanes: classic stage", V::Open, Harmless);
 }
 
@@ -852,6 +858,7 @@ pub mod lanes {
         ("m", "move"),
         ("d", "delete"),
         ("L", "new local session"),
+        ("S", "subscriptions"),
         ("h/l", "fold"),
     ];
     pub const ACTIVITIES: &[(&str, &str)] = &[
@@ -917,6 +924,35 @@ pub mod lanes {
         ("Esc", "back"),
     ];
     pub const LOCAL_STARTING: &[(&str, &str)] = &[("Esc", "hide (keeps going)")];
+    /// The Subscriptions view (`S`, Ctrl+K "lanes: subscriptions"): the list, the confirm,
+    /// then the new/edit form: repository, label, filters.
+    pub const SUBS_LIST: &[(&str, &str)] = &[
+        ("n", "new PR subscription"),
+        ("Enter", "edit"),
+        ("p", "pause/resume"),
+        ("d", "delete"),
+        ("Esc", "close"),
+    ];
+    pub const SUBS_DELETE: &[(&str, &str)] = &[("y", "delete"), ("Esc", "keep")];
+    pub const SUBS_REPO: &[(&str, &str)] = &[
+        ("type", "filter or owner/name"),
+        ("↑↓", "move"),
+        ("Enter", "pick"),
+        ("Esc", "back"),
+    ];
+    pub const SUBS_LABEL: &[(&str, &str)] = &[
+        ("type", "filter or label"),
+        ("↑↓", "move"),
+        ("Enter", "pick"),
+        ("Esc", "back"),
+    ];
+    pub const SUBS_FORM: &[(&str, &str)] = &[
+        ("Enter", "save"),
+        ("↑↓", "field"),
+        ("←→/Space", "change"),
+        ("type", "text"),
+        ("Esc", "back"),
+    ];
     pub const DETAILS: &[(&str, &str)] = &[
         ("Enter/i", "type"),
         ("h", "back"),
@@ -1020,7 +1056,7 @@ pub mod lanes {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 46] = [
+pub const BY_NAME: [&StageAction; 47] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -1066,6 +1102,7 @@ pub const BY_NAME: [&StageAction; 46] = [
     &act::LANES_TERMINAL,
     &act::LANES_OPEN,
     &act::LANES_LOCAL,
+    &act::LANES_SUBS,
     &act::LANES_CLASSIC,
 ];
 

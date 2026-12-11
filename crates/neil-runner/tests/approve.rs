@@ -98,6 +98,7 @@ fn read_shapes_of_the_watch_are_read_only() {
     }
     // Default policy: read-only shapes allowed, approve refused.
     assert!(RunnerPolicy::read_only().allows("gh_pr_list_labeled"));
+    assert!(RunnerPolicy::read_only().allows("gh_pr_list_open"));
     assert!(!RunnerPolicy::read_only().allows("gh_pr_approve"));
 }
 

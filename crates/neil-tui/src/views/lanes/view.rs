@@ -376,7 +376,7 @@ pub fn footer(app: &App) -> Node<Root> {
         vec![hints::TERMINAL]
     } else if l.menu.is_some() {
         vec![hints::MENU]
-    } else if l.picker.is_some() || l.local.is_some() {
+    } else if l.picker.is_some() || l.local.is_some() || l.subs.is_some() {
         // The modal shows its own keys.
         vec![]
     } else {
@@ -411,6 +411,7 @@ pub fn footer(app: &App) -> Node<Root> {
 /// What draws over the lanes: the new-local-session flow or the add-activity picker.
 pub fn overlay(app: &App) -> Option<Node<Root>> {
     (super::menu::view(app))
+        .or_else(|| super::subs::view(app))
         .or_else(|| super::local::view(app))
         .or_else(|| picker::view(app))
 }

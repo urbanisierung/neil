@@ -15,6 +15,7 @@ pub mod menu;
 pub mod open;
 pub mod picker;
 pub mod rows;
+pub mod subs;
 pub mod view;
 pub mod watchlog;
 
@@ -183,6 +184,8 @@ pub enum Msg {
     /// The opener finished: the URL it was given, and whether the page opened.
     Opened(String, Result<(), String>),
     Local(local::Msg),
+    /// The Subscriptions view.
+    Subs(subs::Msg),
     Scroll(Lane, i32),
     /// Give the Details lane's terminal the keyboard (a terminal activity's shell starts,
     /// or starts again once ended).
@@ -224,6 +227,8 @@ pub struct State {
     pub menu: Option<menu::State>,
     /// The new-local-session flow (docs/design/tui/08-local-repos.md).
     pub local: Option<local::State>,
+    /// The Subscriptions view (`S`).
+    pub subs: Option<subs::State>,
     /// The last result or error.
     pub status: String,
     /// Ops waiting for a runner: only without `Jobs` (the test driver runs them).
@@ -622,6 +627,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Open(a) => open::start(app, a, fx),
         Msg::Opened(url, r) => open::done(app, &url, r, fx),
         Msg::Local(m) => local::update(app, m, fx),
+        Msg::Subs(m) => subs::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             Lane::Details => {
@@ -771,6 +777,7 @@ pub fn open_cmd(app: &mut App, page: &str, fx: &mut Fx) -> bool {
             Some(p) => Msg::Local(local::Msg::Open(p)),
             None => Msg::Ran(Err("Create a project first: press n".into())),
         },
+        "lanes_subs" => Msg::Subs(subs::Msg::Open(project(app))),
         _ => return false,
     };
     if !matches!(m, Msg::Show(_)) && !app.lanes.on {
@@ -793,6 +800,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.local.is_some() {
         return Some(local::key(app, k));
+    }
+    if app.lanes.subs.is_some() {
+        return Some(subs::key(app, k));
     }
     if app.lanes.picker.is_some() {
         return Some(picker::key(app, k));
@@ -865,6 +875,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
             None => Some(Msg::Ran(Err("Create a project first: press n".into()))),
         },
         (KeyCode::Char('a'), _) => Some(Msg::Add),
+        (KeyCode::Char('S'), _) => Some(Msg::Subs(subs::Msg::Open(p))),
         (KeyCode::Char('L'), _) => match p {
             Some(p) => Some(Msg::Local(local::Msg::Open(p))),
             None => Some(Msg::Ran(Err("Create a project first: press n".into()))),
@@ -987,6 +998,9 @@ fn details_key(app: &App, k: &KeyEvent) -> Option<Root> {
 pub fn paste(app: &App, t: String) -> Option<Root> {
     if !on(app) {
         return None;
+    }
+    if subs::takes_text(app) {
+        return Some(subs::wrap(subs::Msg::Paste(t)));
     }
     if local::takes_text(app) {
         return Some(local::wrap(local::Msg::Paste(t)));

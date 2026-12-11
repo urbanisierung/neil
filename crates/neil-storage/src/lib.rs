@@ -13,6 +13,7 @@ mod links;
 mod migrate;
 mod names;
 mod overlay;
+mod pr_subs;
 mod projects;
 mod prs;
 pub mod reset;
@@ -39,6 +40,9 @@ pub use links::{LINK_KINDS, LinkRow};
 pub use migrate::migrate;
 pub use names::SessionNameRow;
 pub use overlay::OverlayRow;
+pub use pr_subs::{
+    CONDITIONS, DRAFT_MODES, PR_SUB_DEFAULT_SECS, PR_SUB_MIN_SECS, PrMatch, PrSubRow,
+};
 pub use projects::{
     ActivityEventRow, ActivityRow, ActivityScope, MAX_EVENTS as ACTIVITY_MAX_EVENTS, ProjectRow,
     SyncStats,

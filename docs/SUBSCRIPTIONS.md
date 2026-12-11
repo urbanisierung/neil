@@ -201,6 +201,29 @@ notify = true
 - The Integrations view (Plugins card) lists each plugin: on or off, what it polls, which events
   it shows, and whether its secret is set.
 
+## PR subscriptions (lanes)
+
+A PR subscription follows the open pull requests of one repository and files the ones you
+care about into a project. Unlike the `[[subscription]]` entries above it is stored in the
+database (the Subscriptions view creates, pauses and removes it), not in the config.
+
+- Filters, each empty = any: label, author login, base branch; drafts are `exclude`
+  (default), `any` or `only`.
+- Condition `ready`: the PR is ready to merge, the same verdict the PR watch computes
+  (approved, not a draft, mergeable, required checks green, no unresolved
+  conversations). Condition `open`: every PR that passes the filters counts.
+- Every `every_secs` (default 300, minimum 60) Neil lists the repository's open PRs with
+  `gh` and judges them. It is read-only: nothing is written to GitHub, and Neil never reads
+  a token (`gh` holds the sign-in). Rate limits and a signed-out `gh` show as the
+  subscription's last error; the previous matches are kept.
+- A PR that counts becomes a `WatchPr` activity (`owner/name#n`) in the subscription's
+  project. If you archive it, it stays archived.
+- With `notify` on, a PR is announced once, when it first counts (an OS notification and a
+  `gh.pr_ready` event). A PR that closes leaves the announced list, so one that comes back
+  is announced again.
+- The first poll of a new subscription is a baseline: it files activities but does not
+  notify, so adding a subscription does not flood you with the PRs already open.
+
 ## Use
 
 ```sh

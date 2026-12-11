@@ -11,6 +11,18 @@ use neil_core::project::{ActivityId, ProjectId};
 use neil_storage::{ActivityEventRow, ActivityRow, ProjectRow};
 use std::sync::Arc;
 
+/// One `[[subscription]]` of the config, as the Subscriptions view lists it (edited in
+/// Settings, not there).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigSubLine {
+    pub id: String,
+    /// `github` | `claude` | `plugin`.
+    pub kind: String,
+    /// What it watches, one line (repositories, connector and target, plugin).
+    pub what: String,
+    pub enabled: bool,
+}
+
 /// One account (`[profiles.<name>]`) as the Accounts view shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccountLine {
@@ -125,6 +137,28 @@ pub struct LocalStart {
 
 pub trait Store: Send + Sync {
     fn snapshot(&self) -> Result<Snapshot, String>;
+    /// Every PR subscription with its cached poll result (`pr_subs`).
+    fn pr_subs(&self) -> Result<Vec<neil_storage::PrSubRow>, String> {
+        Ok(vec![])
+    }
+    /// The config's `[[subscription]]` entries (read-only here).
+    fn config_subs(&self) -> Vec<ConfigSubLine> {
+        vec![]
+    }
+    /// Creates (`id == 0`) or changes a PR subscription; returns its id. Validates first.
+    fn pr_sub_save(&self, _s: &neil_storage::PrSubRow) -> Result<i64, String> {
+        Err("subscriptions are not available here".into())
+    }
+    fn pr_sub_remove(&self, _id: i64) -> Result<(), String> {
+        Err("subscriptions are not available here".into())
+    }
+    fn pr_sub_pause(&self, _id: i64, _paused: bool) -> Result<(), String> {
+        Err("subscriptions are not available here".into())
+    }
+    /// The labels of `repo` (`gh label list`, read-only), sorted.
+    fn repo_labels(&self, _repo: &str) -> Result<Vec<String>, String> {
+        Err("gh is not available here: type the label".into())
+    }
     /// `to == None`: back to Unsorted.
     fn file(&self, activity: ActivityId, to: Option<ProjectId>) -> Result<(), String>;
     fn create_project(&self, name: &str, note: &str, repos: &[String])
@@ -249,6 +283,21 @@ fn e(x: impl std::fmt::Display) -> String {
 }
 
 impl Store for neil_storage::Db {
+    fn pr_subs(&self) -> Result<Vec<neil_storage::PrSubRow>, String> {
+        neil_storage::Db::pr_subs(self).map_err(e)
+    }
+    fn pr_sub_save(&self, s: &neil_storage::PrSubRow) -> Result<i64, String> {
+        s.validate()?;
+        self.pr_sub_put(s, time_now()).map_err(e)
+    }
+    fn pr_sub_remove(&self, id: i64) -> Result<(), String> {
+        neil_storage::Db::pr_sub_remove(self, id)
+            .map(|_| ())
+            .map_err(e)
+    }
+    fn pr_sub_pause(&self, id: i64, paused: bool) -> Result<(), String> {
+        self.pr_sub_set_paused(id, paused).map_err(e)
+    }
     fn snapshot(&self) -> Result<Snapshot, String> {
         use neil_storage::ActivityScope;
         let now = time_now();

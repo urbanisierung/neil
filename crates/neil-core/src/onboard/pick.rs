@@ -202,6 +202,27 @@ pub fn gh_open_prs(p: &dyn Probe, gh: &Path, repo: &RepoSlug, limit: usize) -> V
     }
 }
 
+/// The labels of `repo`, sorted case-insensitively and deduplicated. Empty when `gh` fails.
+pub fn gh_labels(p: &dyn Probe, gh: &Path, repo: &RepoSlug) -> Vec<String> {
+    let r = repo.to_string();
+    let args = [
+        "label", "list", "--repo", &r, "--limit", "200", "--json", "name", "--jq", ".[].name",
+    ];
+    let Some((0, out)) = p.run(gh, &args, GH_TIMEOUT) else {
+        return vec![];
+    };
+    let mut v: Vec<String> = (out.lines())
+        .map(|l| {
+            let t: String = l.chars().filter(|c| !c.is_control()).collect();
+            t.trim().to_string()
+        })
+        .filter(|l| !l.is_empty())
+        .collect();
+    v.sort_by_key(|l| l.to_lowercase());
+    v.dedup();
+    v
+}
+
 fn pr_lines(out: &str) -> Vec<(u64, String)> {
     let cut = out.len() >= OUTPUT_CAP && !out.ends_with('\n');
     let mut lines: Vec<&str> = out.lines().collect();

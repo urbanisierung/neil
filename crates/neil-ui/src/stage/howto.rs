@@ -132,6 +132,12 @@ pub const HOWTO: &[HowTo] = &[
         &act::PR_SCOPE,
     ),
     r(PULLS, "search inside the diff", PR, &act::FIND_IN_PANE),
+    r(
+        PULLS,
+        "get told when PRs are ready to merge",
+        NORMAL,
+        &act::LANES_SUBS,
+    ),
     r(ROUT, "run a workflow", NORMAL, &act::RUN_WORKFLOW),
     r(ROUT, "see scheduled workflows", NORMAL, &act::SCHEDULED),
     r(ROUT, "see allow rules", NORMAL, &act::ALLOW_RULES),
