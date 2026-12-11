@@ -26,6 +26,19 @@ pub fn by_key<T, K: Ord>(v: &mut [T], mut key: impl FnMut(&T) -> K) {
     by(v, |a, b| key(a).cmp(&key(b)));
 }
 
+/// `collect()` without the sort: `BTreeMap`/`BTreeSet` `FromIterator` sorts the items before
+/// it builds the tree (one more driftsort per item type); `gather` inserts them (`Extend`).
+/// Same result, duplicate keys included (the last value wins).
+pub trait Gather: Iterator + Sized {
+    fn gather<C: Default + Extend<Self::Item>>(self) -> C {
+        let mut c = C::default();
+        c.extend(self);
+        c
+    }
+}
+
+impl<I: Iterator> Gather for I {}
+
 /// The one compiled sort: indices by a comparator of indices.
 #[inline(never)]
 fn sort_idx(idx: &mut [usize], cmp: &mut dyn FnMut(usize, usize) -> Ordering) {
@@ -61,6 +74,18 @@ mod tests {
         let mut s = vec!["b".to_string(), "a".into(), "c".into()];
         by(&mut s, |a, b| b.cmp(a));
         assert_eq!(s, ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn gather_is_collect() {
+        use std::collections::{BTreeMap, BTreeSet};
+        let v = [(3, 'a'), (1, 'b'), (3, 'c'), (2, 'd')];
+        let a: BTreeMap<_, _> = v.iter().copied().collect();
+        let b: BTreeMap<_, _> = v.iter().copied().gather();
+        assert_eq!(a, b);
+        let a: BTreeSet<_> = v.iter().map(|x| x.0).collect();
+        let b: BTreeSet<_> = v.iter().map(|x| x.0).gather();
+        assert_eq!(a, b);
     }
 
     #[test]

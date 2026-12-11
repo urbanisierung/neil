@@ -6,6 +6,7 @@
 //! The requests are `@internal` in the CLI, so every field is optional, an unknown word maps to
 //! "unknown", and a line that does not parse is "no answer", never a panic.
 
+use crate::sort::Gather;
 use serde_json::{Value, json};
 
 /// Most characters of a title Neil keeps.
@@ -626,7 +627,7 @@ pub fn parent_links(sessions: &[CloudSession]) -> Vec<(String, String)> {
         .iter()
         .filter_map(|s| Some((s.id.as_str(), s.parent.as_deref()?)))
         .filter(|(_, p)| sessions.iter().any(|s| s.id == *p))
-        .collect();
+        .gather();
     parent
         .iter()
         .filter(|(child, _)| {

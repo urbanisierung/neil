@@ -132,6 +132,8 @@ impl Jobs {
 
     /// Runs `f` on a blocking thread; it sends any number of messages to the loop.
     pub fn run(&self, f: impl FnOnce(&dyn Fn(Msg)) + Send + 'static) {
+        // Boxed: one tokio task per helper, not one per call site (binary size).
+        let f: Box<dyn FnOnce(&dyn Fn(Msg)) + Send> = Box::new(f);
         let w = self.wake.clone();
         self.h.rt.spawn_blocking(move || {
             f(&|m| {
@@ -142,6 +144,7 @@ impl Jobs {
 
     /// Sends `f()` to the loop after `d` (a timer; the loop itself never polls).
     pub fn after(&self, d: std::time::Duration, f: impl FnOnce() -> Msg + Send + 'static) {
+        let f: Box<dyn FnOnce() -> Msg + Send> = Box::new(f);
         let w = self.wake.clone();
         self.h.rt.spawn(async move {
             tokio::time::sleep(d).await;
@@ -180,6 +183,7 @@ impl Jobs {
     /// Runs `f` on the app runtime's blocking pool (never on the loop thread) and sends the
     /// message it returns to the loop.
     pub fn spawn_blocking<F: FnOnce(&AppHandle) -> Msg + Send + 'static>(&self, f: F) {
+        let f: Box<dyn FnOnce(&AppHandle) -> Msg + Send> = Box::new(f);
         let (h, w) = (self.h.clone(), self.wake.clone());
         self.h.rt.spawn_blocking(move || w.send(f(&h)));
     }
@@ -195,6 +199,7 @@ impl Jobs {
 
     /// Runs `f` with the handle on a blocking thread; its message (if any) goes to the loop.
     pub fn blocking(&self, f: impl FnOnce(&AppHandle) -> Option<Msg> + Send + 'static) {
+        let f: Box<dyn FnOnce(&AppHandle) -> Option<Msg> + Send> = Box::new(f);
         let (h, w) = (self.h.clone(), self.wake.clone());
         self.h.rt.spawn_blocking(move || {
             if let Some(m) = f(&h) {

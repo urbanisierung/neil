@@ -291,8 +291,10 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.regex-automata]
 opt-level = 3
+# regex-syntax at "z": pattern parsing, once per config load (rules compile +4%); matching
+# (regex-automata) stays at 3. -59 KB.
 [profile.release.package.regex-syntax]
-opt-level = 3
+opt-level = "z"
 [profile.release.package.memchr]
 opt-level = 3
 [profile.release.package.aho-corasick]

@@ -37,6 +37,7 @@
 //! - **Classic** has no queue: [`fed`] gives nothing there and `extra` stays empty.
 use super::queue::{ExtItem, ItemKind};
 use crate::{UiState, views::prs};
+use neil_core::sort::Gather;
 use std::collections::BTreeSet;
 
 /// Why a pull request is a queue item (§3).
@@ -72,7 +73,7 @@ pub fn id(repo: &str, number: u64) -> String {
 pub fn items(d: &prs::Data, profile: &str, prev: &[ExtItem]) -> Vec<ExtItem> {
     let approve: BTreeSet<(String, u64)> = (prs::approvable(d).into_iter())
         .map(|t| (t.repo, t.number))
-        .collect();
+        .gather();
     let changed = |repo: &str, n: u64| {
         (d.ext.iter())
             .find(|e| e.repo == repo && e.number == n)

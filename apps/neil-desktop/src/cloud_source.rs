@@ -6,6 +6,7 @@
 //! (busy / idle / done, children, subagents); see the "status ref" section of the design doc.
 use crate::source::{Source, SourceError};
 use async_trait::async_trait;
+use neil_core::sort::Gather;
 use neil_core::{
     Light, NewEvent, RepoSlug, SessionId,
     cloud_discovery::{self as cd, PushedRef, SessionSummary},
@@ -545,7 +546,7 @@ impl<E: Exec + 'static> CloudDiscoverySource<E> {
         let Fetched::Fresh(etag, body) = fetched else {
             return Ok(vec![]);
         };
-        let new: BTreeMap<String, String> = cd::parse_refs(&body).into_iter().collect();
+        let new: BTreeMap<String, String> = cd::parse_refs(&body).into_iter().gather();
         let mut st = self.st();
         let r = st.repos.entry(lc.to_string()).or_default();
         r.etag = etag;

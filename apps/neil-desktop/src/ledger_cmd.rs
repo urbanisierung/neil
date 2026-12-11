@@ -7,6 +7,7 @@
 use neil_core::SessionId;
 use neil_core::config::Config;
 use neil_core::ledger::{parse::day_string, paths};
+use neil_core::sort::Gather;
 use neil_runner::Redactor;
 use neil_storage::{Db, Ingest, SessionFilter, SessionRow, SessionStatus};
 use neil_ui::views::ledger::Data;
@@ -281,7 +282,7 @@ pub fn collect_scoped(
         .subscription
         .iter()
         .map(|s| (s.id.clone(), s.id.clone()))
-        .collect();
+        .gather();
     let prices = cfg
         .ledger
         .prices

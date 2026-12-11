@@ -8,6 +8,7 @@
 use super::period::Range;
 use neil_core::SessionId;
 use neil_core::ledger::{Tokens, estimate::estimate_usd, prices};
+use neil_core::sort::Gather;
 use std::collections::BTreeMap;
 
 /// One stored `usage_day` row.
@@ -337,7 +338,7 @@ fn order(lines: &mut [Line]) {
 /// Group the rows of `range` by `by`.
 pub fn report(d: &Data, range: &Range, by: By) -> Report {
     let metas: BTreeMap<&str, &SessionMeta> =
-        d.sessions.iter().map(|s| (s.id.as_str(), s)).collect();
+        d.sessions.iter().map(|s| (s.id.as_str(), s)).gather();
     let inr = |day: &str| day >= range.0.as_str() && day <= range.1.as_str();
     // Per (owner) accumulators, then per grouping key.
     let mut per_owner: BTreeMap<(String, String), Acc> = BTreeMap::new();
