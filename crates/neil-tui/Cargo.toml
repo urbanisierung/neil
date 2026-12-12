@@ -29,6 +29,8 @@ neil-storage.workspace = true
 tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 # The find bar's scan (already in the binary through regex).
 memchr = "2.8"
+# A plugin item's work spec (`Step::AddItem.spec`; already in the binary).
+serde_json.workspace = true
 
 [dev-dependencies]
 neil-rules.workspace = true

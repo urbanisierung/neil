@@ -257,6 +257,33 @@ pub enum BrowserLink {
     Compare(CompareLink),
     /// A claude.ai artifact page (`artifacts::ArtifactLink`, rebuilt from the id).
     Artifact(crate::artifacts::ArtifactLink),
+    /// A plugin item's page (an external activity row).
+    Item(ItemLink),
+}
+
+/// The page of a plugin item: `https://` only, no user or password, no whitespace, nothing
+/// that looks like a secret, at most 2 KiB. The host was checked against the plugin's
+/// manifest when the item was read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemLink(String);
+
+impl ItemLink {
+    pub fn new(url: &str) -> Option<Self> {
+        Self::is_valid(url).then(|| Self(url.to_string()))
+    }
+    pub fn url(&self) -> String {
+        self.0.clone()
+    }
+    pub fn is_valid(u: &str) -> bool {
+        let host = (u.strip_prefix("https://"))
+            .and_then(|r| r.split(['/', '?', '#']).next())
+            .unwrap_or("");
+        !host.is_empty()
+            && !host.contains('@')
+            && u.len() <= 2048
+            && !u.chars().any(|c| c.is_whitespace() || c.is_control())
+            && !neil_core::plan::looks_secret(u)
+    }
 }
 
 /// GitHub's "open a pull request" form for a branch (`/compare/<branch>?expand=1`): the
@@ -298,6 +325,7 @@ impl BrowserLink {
             Self::Claude(l) => l.url(),
             Self::Compare(l) => l.url(),
             Self::Artifact(l) => l.url(),
+            Self::Item(l) => l.url(),
         }
     }
     /// The last check before a URL leaves the app: a github pull URL of a valid slug and
@@ -309,6 +337,7 @@ impl BrowserLink {
             Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
             Self::Compare(l) => CompareLink::new(&l.repo.to_string(), &l.branch).is_some(),
             Self::Artifact(_) => crate::artifacts::ArtifactLink::is_valid(&u),
+            Self::Item(_) => ItemLink::is_valid(&u),
         };
         ok.then_some(u)
     }

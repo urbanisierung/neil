@@ -178,6 +178,7 @@ fn handle(rt: tokio::runtime::Handle, calls: Arc<Calls>, cloud: bool) -> AppHand
                 BrowserLink::Compare(_) => "compare",
                 BrowserLink::Claude(_) => "claude",
                 BrowserLink::Artifact(_) => "artifact",
+                BrowserLink::Item(_) => "item",
             };
             open_calls
                 .open

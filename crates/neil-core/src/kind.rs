@@ -27,6 +27,8 @@ pub enum ActivityKind {
     WatchPr,
     /// A command run on an interval, fired on a rising edge.
     WatchCmd,
+    /// An item a plugin lists (capability `activities`: a ticket, an incident).
+    Ext,
 }
 
 /// Where rows of a kind come from.
@@ -117,6 +119,14 @@ pub const KINDS: &[KindSpec] = &[
         origin: Origin::Direct,
         can_need: true,
         ..row(ActivityKind::WatchCmd, "watch_cmd", "command watcher", '⟳')
+    },
+    KindSpec {
+        add: Some('e'),
+        origin: Origin::Direct,
+        can_need: true,
+        parent_of_sessions: true,
+        item: true,
+        ..row(ActivityKind::Ext, "ext", "external item", '⊞')
     },
 ];
 

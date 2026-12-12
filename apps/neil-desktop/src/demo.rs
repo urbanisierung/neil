@@ -2525,6 +2525,7 @@ pub async fn run() -> Result<ExitCode> {
     }
     seed_artifacts(&w.db, &ids, now, &dir)?;
     seed_projects(&w.db, now)?;
+    seed_ext_items(&w.db, now)?;
     // Enterprise tracks B, C, D (docs/design/enterprise/PLAN.md): their demo rows.
     crate::demo_agents::seed(&w.db, &ids, now)?;
     // Not in the edge-state and setup fleets: its stuck cloud session would be on the stage
@@ -3099,6 +3100,73 @@ fn seed_projects(db: &neil_storage::Db, now: i64) -> Result<()> {
         if let Some(r) = db.activity_by_key(x.kind, &x.key)? {
             db.activity_file(r.id, Some(p), now)?;
         }
+    }
+    Ok(())
+}
+
+/// External items (`a e`, lane `tui10-ext`): three tickets of the demo plugin
+/// `acme-tracker` in a project of their own, each with the state its poll would report
+/// (open, waiting, done). acme/widgets only; no plugin runs in the demo.
+fn seed_ext_items(db: &neil_storage::Db, now: i64) -> Result<()> {
+    use neil_core::kind::{ItemState, State};
+    use neil_core::project::{ActivityKind as K, NewActivity};
+    let t = [
+        (
+            "T-1",
+            "Flaky export test",
+            State::Open,
+            false,
+            "open in acme/widgets",
+        ),
+        (
+            "T-2",
+            "Docs for v2",
+            State::Waiting,
+            true,
+            "waiting for your answer",
+        ),
+        (
+            "T-4",
+            "Dark theme",
+            State::Done,
+            false,
+            "closed by acme/widgets",
+        ),
+    ];
+    let rows: Vec<NewActivity> = (t.iter())
+        .map(|(id, title, ..)| NewActivity {
+            kind: K::Ext,
+            key: format!("acme-tracker.ticket#{id}"),
+            title: (*title).into(),
+            repo: Some("acme/widgets".into()),
+            account: None,
+            parent: None,
+        })
+        .collect();
+    db.activities_sync(&rows, now)?;
+    let p = db.project_create(
+        "Widgets tickets",
+        "Tickets of the acme-tracker demo plugin.",
+        None,
+        &["acme/widgets".to_string()],
+        now,
+    )?;
+    for ((id, _, state, needs, text), r) in t.iter().zip(&rows) {
+        let Some(a) = db.activity_by_key(K::Ext, &r.key)? else {
+            continue;
+        };
+        db.activity_file(a.id, Some(p), now)?;
+        db.activity_state_put(
+            a.id,
+            &ItemState {
+                state: *state,
+                needs: *needs,
+                text: (*text).into(),
+                url: Some(format!("https://tracker.example/acme/widgets/{id}")),
+                facts: vec![],
+                read_at: now,
+            },
+        )?;
     }
     Ok(())
 }

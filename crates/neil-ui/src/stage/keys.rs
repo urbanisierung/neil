@@ -1051,7 +1051,7 @@ pub mod lanes {
     ];
     /// The add-activity picker: the groups, inside a group, a start field.
     pub const PICK_TOP: &[(&str, &str)] = &[
-        ("l o c t p w s k q", "start that kind"),
+        ("l o c t p w e s k q", "start that kind"),
         ("Enter/→", "open"),
         ("↑↓", "move"),
         ("Esc", "close"),
@@ -1068,6 +1068,17 @@ pub mod lanes {
     /// Inside a group whose selected session runs in the cloud.
     pub const PICK_OPEN: &[(&str, &str)] = &[("Ctrl+O", "open in browser")];
     pub const PICK_INPUT: &[(&str, &str)] = &[("Enter", "start"), ("Esc", "back")];
+    /// Add a plugin item (`a e`): the item kinds, the search, no plugin.
+    pub const EXT_KINDS: &[(&str, &str)] = &[("Enter", "pick"), ("↑↓", "move"), ("Esc", "close")];
+    pub const EXT_SEARCH: &[(&str, &str)] = &[
+        ("type", "search"),
+        ("Enter", "search/add"),
+        ("↑↓", "move"),
+        ("Esc", "clear/back"),
+    ];
+    pub const EXT_EMPTY: &[(&str, &str)] = &[("Esc", "close")];
+    /// A plugin item row in the Activities lane.
+    pub const EXT_ROW: &[(&str, &str)] = &[("o", "open link"), ("s", "session from it")];
     pub const PICK_SUGGEST: &[(&str, &str)] = &[("↑↓", "suggestion"), ("→", "use it")];
     /// Any lane: the new-local-session flow (docs/design/tui/08-local-repos.md).
     pub const LOCAL: &[(&str, &str)] = &[("L", "new local session")];

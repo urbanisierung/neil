@@ -747,6 +747,145 @@ mod runtime {
 #[cfg(all(test, feature = "plugin-compile"))]
 pub use runtime::set_host_for_test;
 
+/// Plugin items (capability `activities`, `a e`): the kinds the running plugins declare,
+/// their `list-items` (bounded wait, a job thread only) and why a plugin cannot answer.
+/// Neil never reads a token here: the plugin's own requests go through the broker.
+#[cfg(all(feature = "plugins", feature = "tui"))]
+pub mod items {
+    use neil_core::kind::{ItemState, State};
+    use neil_subscribe::plugin::{ItemKind, url_on_hosts};
+    use neil_tui::views::home::store::{ItemKindLine, ListedItem};
+    use std::time::Duration;
+
+    /// How long `a e` waits for a plugin's `list-items`.
+    pub const LIST_WAIT: Duration = Duration::from_secs(10);
+
+    /// The item kinds of the running plugins granted `activities`, with their labels.
+    pub fn kinds() -> Vec<(ItemKind, String)> {
+        let Some(h) = super::runtime::host() else {
+            return vec![];
+        };
+        (h.activity_kinds().into_iter())
+            .map(|(plugin, d, hosts)| {
+                (
+                    ItemKind {
+                        plugin,
+                        kind: d.kind,
+                        hosts,
+                    },
+                    d.label,
+                )
+            })
+            .collect()
+    }
+
+    pub fn lines() -> Vec<ItemKindLine> {
+        (kinds().into_iter())
+            .map(|(k, label)| ItemKindLine {
+                plugin: k.plugin,
+                kind: k.kind,
+                label,
+            })
+            .collect()
+    }
+
+    /// One `list-items` call. BLOCKS (at most [`LIST_WAIT`]): a job thread only.
+    pub fn list(
+        rt: &tokio::runtime::Handle,
+        plugin: &str,
+        kind: &str,
+        query: &str,
+    ) -> Result<Vec<ListedItem>, String> {
+        if let Some(why) = down(plugin) {
+            return Err(why);
+        }
+        let h = super::runtime::host().ok_or("no plugin is running")?;
+        let hosts = (kinds().into_iter())
+            .find(|(k, _)| k.plugin == plugin && k.kind == kind)
+            .map(|(k, _)| k.hosts)
+            .unwrap_or_default();
+        let rx = h
+            .list_items(plugin, kind, query)
+            .map_err(|e| e.to_string())?;
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        match rt.block_on(async { tokio::time::timeout(LIST_WAIT, rx).await }) {
+            Err(_) | Ok(Err(_)) => Err(neil_tui::views::lanes::kinds::ext::NO_ANSWER.into()),
+            Ok(Ok(r)) => r.map(|v| {
+                (v.into_iter())
+                    .map(|i| ListedItem {
+                        id: i.id,
+                        title: i.title,
+                        state: ItemState {
+                            state: State::parse(&i.state),
+                            needs: i.needs,
+                            text: i.text,
+                            url: i.url.filter(|u| url_on_hosts(u, &hosts)),
+                            facts: vec![],
+                            read_at: now,
+                        }
+                        .clean(),
+                    })
+                    .collect()
+            }),
+        }
+    }
+
+    /// Why `plugin` cannot answer now (not running, suspended, changed or not granted
+    /// `activities`), `None` while it runs.
+    pub fn down(plugin: &str) -> Option<String> {
+        let Some(h) = super::runtime::host() else {
+            return Some(format!(
+                "plugin {plugin} is not running (see `neil plugin show {plugin}`)"
+            ));
+        };
+        let st = h.stats().into_iter().find(|(n, _)| n == plugin);
+        match st {
+            None => Some(format!(
+                "plugin {plugin} is not loaded: changed since it was granted, or disabled (see `neil plugin show {plugin}`)"
+            )),
+            Some((_, s)) if s.suspended.load(std::sync::atomic::Ordering::Relaxed) => {
+                Some(super::suspended_text(plugin))
+            }
+            Some(_) if !kinds().iter().any(|(k, _)| k.plugin == plugin) => Some(format!(
+                "plugin {plugin} is not granted `activities` (see `neil plugin show {plugin}`)"
+            )),
+            Some(_) => None,
+        }
+    }
+
+    /// Marks the rows of plugins that cannot answer: state unknown (`…`) and the reason as
+    /// a fact Details shows. Only the in-memory snapshot changes; the stored state stays.
+    pub fn mark_down(s: &mut neil_tui::views::home::store::Snapshot) {
+        use neil_core::project::ActivityKind;
+        let mut why: Vec<(String, Option<String>)> = vec![];
+        for a in s.acts.iter().filter(|a| a.kind == ActivityKind::Ext) {
+            let Some((plugin, _, _)) = neil_tui::views::lanes::kinds::ext::parts(&a.key) else {
+                continue;
+            };
+            let d = match why.iter().find(|(p, _)| p == plugin) {
+                Some((_, d)) => d.clone(),
+                None => {
+                    let d = down(plugin);
+                    why.push((plugin.to_string(), d.clone()));
+                    d
+                }
+            };
+            let Some(d) = d else { continue };
+            let i = match s.states.iter().position(|(id, _)| *id == a.id) {
+                Some(i) => i,
+                None => {
+                    s.states.push((a.id, ItemState::default()));
+                    s.states.len() - 1
+                }
+            };
+            let st = &mut s.states[i].1;
+            st.state = State::Unknown;
+            st.needs = false;
+            st.facts.push(("Plugin".into(), d));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

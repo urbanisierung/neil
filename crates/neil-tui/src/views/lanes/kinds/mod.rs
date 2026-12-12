@@ -5,6 +5,7 @@
 //! What every kind shares lives outside: rows, Find, the menu, the picker and the poll ask
 //! the kind's view or its `KindSpec`. Steps to add a kind: `docs/design/tui/12-kind-handoff.md`.
 
+pub mod ext;
 pub mod poll;
 pub mod pr;
 pub mod session;
@@ -163,6 +164,7 @@ pub fn view_of(kind: ActivityKind) -> &'static dyn KindView {
         ActivityKind::Slack => &SLACK,
         ActivityKind::WatchPr => &watch_pr::VIEW,
         ActivityKind::WatchCmd => &watch_cmd::VIEW,
+        ActivityKind::Ext => &ext::VIEW,
     }
 }
 
@@ -250,7 +252,7 @@ mod tests {
     fn picker_letters_are_unique_and_keep_the_order() {
         let rows = add_rows();
         let letters: String = rows.iter().map(|(_, r)| r.letter).collect();
-        assert_eq!(letters, "loctpw");
+        assert_eq!(letters, "loctpwe");
         let mut all: Vec<char> = letters.chars().collect();
         all.extend(super::super::picker::Start::OWN.iter().map(|s| s.letter()));
         let set: std::collections::BTreeSet<char> = all.iter().copied().collect();
