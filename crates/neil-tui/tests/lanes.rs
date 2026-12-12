@@ -515,7 +515,8 @@ fn focus_frame_follows_the_lane_and_dims_under_an_overlay() {
     assert!(f.iter().all(|x| x.1 == ratatui::style::Color::Reset));
     t.snapshot("lanes", "focus_nocolor_80x24");
     // 16 colours: the accent is a basic colour, distinct from the muted one.
-    t.core.theme = snapshot_theme().quantize(ColorDepth::Ansi16);
+    t.core.theme = neil_tui::ui::theme::app_colors(snapshot_theme(), ColorDepth::Ansi16)
+        .quantize(ColorDepth::Ansi16);
     t.resize(80, 24);
     let f = frames(&t);
     assert!(!matches!(

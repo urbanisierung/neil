@@ -295,14 +295,15 @@ fn opaque_values_show_structured_and_edit_as_toml() {
 #[test]
 fn mouse_selects_and_toggles_and_esc_closes() {
     let (mut t, disk) = open(120, 40, None);
-    // section list: header row 0, border row 1; "Notifications" is the 7th section
-    t.click(3, 8);
+    // section rail: two columns, header row 0, border row 1; "Notifications" is the 7th
+    // section: row 3, left cell
+    t.click(3, 5);
     assert_eq!(t.core.app.settings.sec, 6);
     t.press("l");
     let i = t.core.app.settings.sel;
     assert_eq!(i, 0);
     // fields pane: first item at y=2; two rows per item; `sound` is the 6th field
-    t.click(40, 2 + 5 * 2).click(40, 2 + 5 * 2);
+    t.click(60, 2 + 5 * 2).click(60, 2 + 5 * 2);
     assert!(text(&disk).contains("sound = false"), "{}", text(&disk));
     t.press("esc").press("esc");
     assert!(!t.core.app.settings.open);
@@ -692,4 +693,15 @@ fn plugins_group_lists_installed_plugins_read_only() {
     let none = settings::build(&Data::default(), None);
     let sec = none.secs.iter().find(|s| s.def == di).expect("section");
     assert!(sec.entries[0].template);
+}
+
+#[test]
+fn the_rail_shows_every_section_when_wide_and_cues_the_rest_when_small() {
+    let (t, _) = open(120, 40, None);
+    let wide = t.render();
+    assert!(!wide.contains('↓'), "{wide}");
+    assert!(wide.contains("Light") && wide.contains("Overlay"), "{wide}");
+    let (t, _) = open(80, 24, None);
+    let small = t.render();
+    assert!(small.contains('↓'), "{small}");
 }

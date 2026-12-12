@@ -1,83 +1,83 @@
 # 120x40
  Settings · /demo/neil.toml · saved on each edit
-┏ Sections ━━━━━━━━━━━━┓┌ General ─────────────────────────────────────────────────────────────────────────────────────┐
-┃ General              ┃│ claude_bin                     claude                                               default  │
-┃ Profiles             ┃│   The Claude Code program Neil runs for every session. · default claude (on PATH)            │
-┃ Environments         ┃│ layout                         stage                                                default  │
-┃ Repositories         ┃│   Window layout: stage only; classic opens Stage with one notice. · default stage            │
-┃ Subscriptions        ┃│ opencode_bin                   opencode                                             default  │
-┃ Sources              ┃│   The opencode program Neil runs for opencode sessions. · default opencode (on PATH)         │
-┃ Notifications        ┃│ data_dir                       ~/.local/share/neil                                  default  │
-┃ Notification kinds   ┃│   Folder for Neil's database, logs and backups (--instance NAME: its instances/NAME). · defa │
-┃ Prompts              ┃│ max_concurrent_sessions        4                                                    user     │
-┃ Thresholds           ┃│   How many sessions run at once; more wait in line. · default 4                              │
-┃ Interface            ┃│ default_environment            —                                                    default  │
-┃ Rail                 ┃│   The environment a new session uses when you name none. · default default                   │
-┃ Browser              ┃│ perf_overlay                   off                                                  default  │
-┃ Keys                 ┃│   Start with the performance overlay on; the key ctrl+shift+d toggles it. · default false    │
-┃ Shell                ┃│ keep_sessions                  off                                                  default  │
-┃ Allow rules          ┃│   Keep local sessions running while Neil is closed or updated (macOS, Linux). · default fals │
-┃ Agents               ┃│ default_profile                —                                                    default  │
-┃ Saved commands       ┃│   The Claude login used when you name none; needed with several profiles. · default the only │
-┃ Ledger               ┃│ browser                        —                                                    default  │
-┃ Plan limits          ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the syste │
-┃ Prices               ┃│                                                                                              │
-┃ Diary                ┃│                                                                                              │
-┃ Organize             ┃│                                                                                              │
-┃ Notes                ┃│                                                                                              │
-┃ Config agent         ┃│                                                                                              │
-┃ Session grants       ┃│                                                                                              │
-┃ Retention            ┃│                                                                                              │
-┃ Backup               ┃│                                                                                              │
-┃ Updates              ┃│                                                                                              │
-┃ Web and remote       ┃│                                                                                              │
-┃ Integrations         ┃│                                                                                              │
-┃ Plugins              ┃│                                                                                              │
-┃ Bridges              ┃│                                                                                              │
-┃ Overlay              ┃│                                                                                              │
-┃ Light            ↓13 ┃│                                                                                              │
-┗━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────────────────────┘
+┏ Sections ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ General ───────────────────────────────────────────────────────────────┐
+┃ General               Profiles             ┃│ claude_bin             claude                                 default  │
+┃ Environments          Repositories         ┃│   The Claude Code program Neil runs for every session. · default claud │
+┃ Subscriptions         Sources              ┃│ layout                 stage                                  default  │
+┃ Notifications         Notification kinds   ┃│   Window layout: stage only; classic opens Stage with one notice. · de │
+┃ Prompts               Thresholds           ┃│ opencode_bin           opencode                               default  │
+┃ Interface             Rail                 ┃│   The opencode program Neil runs for opencode sessions. · default open │
+┃ Browser               Keys                 ┃│ data_dir               ~/.local/share/neil                    default  │
+┃ Shell                 Allow rules          ┃│   Folder for Neil's database, logs and backups (--instance NAME: its i │
+┃ Agents                Saved commands       ┃│ max_concurrent_session 4                                      user     │
+┃ Ledger                Plan limits          ┃│   How many sessions run at once; more wait in line. · default 4        │
+┃ Prices                Diary                ┃│ default_environment    —                                      default  │
+┃ Organize              Notes                ┃│   The environment a new session uses when you name none. · default def │
+┃ Config agent          Session grants       ┃│ perf_overlay           off                                    default  │
+┃ Retention             Backup               ┃│   Start with the performance overlay on; the key ctrl+shift+d toggles  │
+┃ Updates               Web and remote       ┃│ keep_sessions          off                                    default  │
+┃ Integrations          Plugins              ┃│   Keep local sessions running while Neil is closed or updated (macOS,  │
+┃ Bridges               Overlay              ┃│ default_profile        —                                      default  │
+┃ Light                 Groups               ┃│   The Claude login used when you name none; needed with several profil │
+┃ Key bindings          States               ┃│ browser                —                                      default  │
+┃ Flows                 Attention            ┃│   Browser command for links Neil opens; {url} marks where the link goe │
+┃ Queues                Wizards              ┃│                                                                        │
+┃ Writes                Web views            ┃│                                                                        │
+┃ This device           Setup repositories...┃│                                                                        │
+┃ Config sync...        Reset Neil...        ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┃                                            ┃│                                                                        │
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────────────────────────────────────────┘
 
  j/k move · Enter/l fields · / search · u undo · D last save · Esc close · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 gggggggggggggggggggggggggggggggggggggggggggggggg........................................................................
-hhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-h......................hg.....................................................................................ggggggg..g
-h......................hg...ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg............g
-h......................hg.....................................................................................ggggggg..g
-h......................hg...ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg............g
-h......................hg.....................................................................................ggggggg..g
-h......................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.........g
-h......................hg.....................................................................................ggggggg..g
-h......................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
-h......................hg................................h....................................................gggg.....g
-h......................hg...ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..............................g
-h......................hg................................g....................................................ggggggg..g
-h......................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg...................g
-h......................hg.....................................................................................ggggggg..g
-h......................hg...ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg....g
-h......................hg.....................................................................................ggggggg..g
-h......................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
-h......................hg.....................................................................................ggggggg..g
-h......................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
-h......................hg................................g....................................................ggggggg..g
-h......................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h......................hg..............................................................................................g
-h..................kkkkhg..............................................................................................g
-hhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+h............................................hg...............................................................ggggggg..g
+h............................................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
+h............................................hg...............................................................ggggggg..g
+h............................................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
+h............................................hg...............................................................ggggggg..g
+h............................................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
+h............................................hg...............................................................ggggggg..g
+h............................................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
+h............................................hg........................h......................................gggg.....g
+h............................................hg...ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg........g
+h............................................hg........................g......................................ggggggg..g
+h............................................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
+h............................................hg...............................................................ggggggg..g
+h............................................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
+h............................................hg...............................................................ggggggg..g
+h............................................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
+h............................................hg...............................................................ggggggg..g
+h............................................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
+h............................................hg........................g......................................ggggggg..g
+h............................................hg...gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+h............................................hg........................................................................g
+hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 ........................................................................................................................
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg..................................
 -- bg

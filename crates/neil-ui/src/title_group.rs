@@ -254,15 +254,28 @@ pub const MAX_KEPT: usize = 256;
 /// A valid file is ~16 + 22 per key; anything larger is not ours.
 const MAX_BYTES: u64 = 8 * 1024;
 
+/// The file that keeps which title groups of the Left column are folded (same rules).
+pub const LEFT_FILE: &str = "ui-left.toml";
+
 /// The file's text: `open_titles = [1, 2, …]`.
 pub fn to_text(open: &std::collections::BTreeSet<u64>) -> String {
-    let v: Vec<String> = open.iter().take(MAX_KEPT).map(u64::to_string).collect();
-    format!("open_titles = [{}]\n", v.join(", "))
+    to_text_as("open_titles", open)
+}
+
+/// The text of a file of numbers under `name`.
+pub fn to_text_as(name: &str, set: &std::collections::BTreeSet<u64>) -> String {
+    let v: Vec<String> = set.iter().take(MAX_KEPT).map(u64::to_string).collect();
+    format!("{name} = [{}]\n", v.join(", "))
 }
 
 /// Strict: one `open_titles` line of numbers (blank lines and `#` comments aside); anything
 /// else is `None`.
 pub fn parse(s: &str) -> Option<std::collections::BTreeSet<u64>> {
+    parse_as("open_titles", s)
+}
+
+/// [`parse`] for a file whose one line is `name = [numbers]`.
+pub fn parse_as(name: &str, s: &str) -> Option<std::collections::BTreeSet<u64>> {
     if s.len() as u64 > MAX_BYTES {
         return None;
     }
@@ -272,7 +285,7 @@ pub fn parse(s: &str) -> Option<std::collections::BTreeSet<u64>> {
             continue;
         }
         let (k, v) = line.split_once('=')?;
-        if k.trim() != "open_titles" || out.is_some() {
+        if k.trim() != name || out.is_some() {
             return None;
         }
         let v = v.trim().strip_prefix('[')?.strip_suffix(']')?;
@@ -290,9 +303,18 @@ pub fn parse(s: &str) -> Option<std::collections::BTreeSet<u64>> {
 /// The kept open groups; empty when the file is missing, too large, not a regular file or
 /// malformed. Blocking: call it on a job.
 pub fn load(dir: &std::path::Path) -> std::collections::BTreeSet<u64> {
+    load_as(dir, FILE, "open_titles")
+}
+
+/// Writes the kept open groups (a temp file renamed into place). Blocking: call it on a job.
+pub fn save(dir: &std::path::Path, open: &std::collections::BTreeSet<u64>) -> std::io::Result<()> {
+    save_as(dir, FILE, "open_titles", open)
+}
+
+/// [`load`] of file `file` holding `name`.
+pub fn load_as(dir: &std::path::Path, file: &str, name: &str) -> std::collections::BTreeSet<u64> {
     use std::io::Read;
-    let p = dir.join(FILE);
-    let Ok(f) = std::fs::File::open(&p) else {
+    let Ok(f) = std::fs::File::open(dir.join(file)) else {
         return Default::default();
     };
     if !f
@@ -305,15 +327,38 @@ pub fn load(dir: &std::path::Path) -> std::collections::BTreeSet<u64> {
     if f.take(MAX_BYTES).read_to_string(&mut s).is_err() {
         return Default::default();
     }
-    parse(&s).unwrap_or_default()
+    parse_as(name, &s).unwrap_or_default()
 }
 
-/// Writes the kept open groups (a temp file renamed into place). Blocking: call it on a job.
-pub fn save(dir: &std::path::Path, open: &std::collections::BTreeSet<u64>) -> std::io::Result<()> {
+/// [`save`] to file `file` under `name`.
+pub fn save_as(
+    dir: &std::path::Path,
+    file: &str,
+    name: &str,
+    set: &std::collections::BTreeSet<u64>,
+) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!("{FILE}.tmp"));
-    std::fs::write(&tmp, to_text(open))?;
-    std::fs::rename(tmp, dir.join(FILE))
+    let tmp = dir.join(format!("{file}.tmp"));
+    std::fs::write(&tmp, to_text_as(name, set))?;
+    std::fs::rename(tmp, dir.join(file))
+}
+
+/// The number a Left-column title key (a string) is kept under.
+pub fn key_hash(key: &str) -> u64 {
+    fnv(FNV_OFF, key.as_bytes())
+}
+
+/// The folded title groups of the Left column (a job's work).
+pub fn load_left(dir: &std::path::Path) -> std::collections::BTreeSet<u64> {
+    load_as(dir, LEFT_FILE, "folded_titles")
+}
+
+/// Writes the folded title groups of the Left column (a job's work).
+pub fn save_left(
+    dir: &std::path::Path,
+    set: &std::collections::BTreeSet<u64>,
+) -> std::io::Result<()> {
+    save_as(dir, LEFT_FILE, "folded_titles", set)
 }
 
 #[cfg(test)]

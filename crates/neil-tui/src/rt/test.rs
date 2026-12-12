@@ -44,7 +44,7 @@ pub fn snapshot_theme() -> Theme {
             p.len()
         })
         .cloned()
-        .map(crate::ui::theme::app_colors)
+        .map(|t| crate::ui::theme::app_colors(t, ColorDepth::TrueColor))
         .unwrap_or_default()
 }
 
@@ -450,7 +450,7 @@ mod tests {
                 24,
                 5,
             );
-            t.core.theme = snapshot_theme().quantize(depth);
+            t.core.theme = crate::ui::theme::app_colors(snapshot_theme(), depth).quantize(depth);
             t.core.msg(0);
             let mut b = Buffer::empty(Rect::new(0, 0, 24, 5));
             t.core.draw(&mut b);

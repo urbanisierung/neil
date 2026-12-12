@@ -220,7 +220,7 @@ fn a_change_after_the_first_read_is_unread_until_looked_at() {
 
 fn themed(depth: neil_tui::ui::ColorDepth) -> TestLoop<P> {
     let mut t = at(80, 24);
-    t.core.theme = t.core.theme.quantize(depth);
+    t.core.theme = neil_tui::ui::theme::app_colors(t.core.theme.clone(), depth).quantize(depth);
     t.input(neil_tui::rt::Input::Resize(80, 24));
     t
 }
