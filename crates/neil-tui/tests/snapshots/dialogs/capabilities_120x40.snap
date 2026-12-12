@@ -6,7 +6,7 @@
 │ acme/demo-1          4 ││                                                                                            │
 │ acme/demo-2          4 │┏ Capabilities ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                         │
 │ acme/demo-3          4 │┃  How do I…   Keys  [What can I do]                               ┃                         │
-│ acme/demo-4          4 │┃ Filter: / to filter   57 things                                  ┃                         │
+│ acme/demo-4          4 │┃ Filter: / to filter   58 things                                  ┃                         │
 │                        │┃ Sessions                                                         ┃                         │
 │                        │┃ > ○ Cloud sessions            built-in                           ┃                         │
 │                        │┃   ○ Cloud discovery           built-in · not enabled             ┃                         │
