@@ -17,7 +17,7 @@ can need you, parent of sessions). The kinds:
 - a cloud session
 - a terminal
 - a pull request
-- a Slack thread
+- a Slack thread (hidden: kept so stored rows still parse; not in the picker)
 - a watched PR
 - a command watcher
 - a note (text with an optional checklist, kept in `activity_spec`, local only)

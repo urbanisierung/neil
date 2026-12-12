@@ -35,7 +35,7 @@ An activity is one thing you follow. The kinds, with the key that adds each one 
 | `a` `p` | Watch a pull request (guided: repository, then one of its open PRs) |
 | `a` `w` | Watch a command (runs every 60 seconds) |
 | `a` `i` | Issue (guided: repository, skipped when the project has one, then its open issues, yours first; `owner/name#12` typed in full works too) |
-| `a` `r` | Watch a workflow run (CI, nightly, deploy; [Workflow runs](runs.md)) |
+| `a` `r` | Watch a workflow run (CI, nightly, deploy; [Workflow runs](RUNS.md)) |
 | `a` `e` | External item: a ticket or incident a plugin lists (search, then pick; [PLUGINS.md](PLUGINS.md#items-as-activities)) |
 | `a` `s` | Subscription |
 | `a` `n` | Note: free text with an optional checklist (see Notes below) |
