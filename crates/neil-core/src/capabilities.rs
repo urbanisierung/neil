@@ -544,6 +544,25 @@ pub static ALL: &[Capability] = &[
         check: |_| ready(),
     },
     Capability {
+        id: "sessions.claude_projects",
+        title: "Claude Code projects",
+        summary: "Link a claude.ai/code project: its sessions group under it, one key opens its page.",
+        category: Category::Sessions,
+        sections: &["project"],
+        files: &[ConfigFile::NeilToml],
+        commands: &[],
+        docs: "docs/PROJECTS.md",
+        setup: None,
+        primary: Act::Docs,
+        check: |c| {
+            if c.cfg.project.is_empty() {
+                (Status::Default, Some("no project declared".into()))
+            } else {
+                ready()
+            }
+        },
+    },
+    Capability {
         id: "sessions.services",
         title: "Services",
         summary: "a d runs a dev server, a watcher or a test run from the lanes; it stops with Neil.",

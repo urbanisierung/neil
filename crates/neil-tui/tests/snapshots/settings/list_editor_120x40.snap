@@ -10,22 +10,22 @@
 │ Browser               Keys                 ││                                                                        │
 │ Shell                 Allow rules          ││                                                                        │
 │ Agents                Saved commands       ││                                                                        │
-│ Ledger                Plan limits          ││                                                                        │
-│ Prices                Diary                ││                                                                        │
-│ Organize              Notes                ││                                                                        │
-│ Config agent          Session grants       ││                                                                        │
-│ Retention             Backup               ││                                                                        │
-│ Updates               Web and remote       ││                                                                        │
-│ Integrations          Plugins              ││                                                                        │
-│ Bridges               Over┏ profiles.work.work_dirs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
-│ Light                 Grou┃  • ~/src/demo                                                ┃                           │
-│ Key bindings          Stat┃  • ~/src/other                                               ┃                           │
-│ Flows                 Atte┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
-│ Queues                Wizards              ││                                                                        │
-│ Writes                Web views            ││                                                                        │
-│ This device           Setup repositories...││                                                                        │
-│ Config sync...        Reset Neil...        ││                                                                        │
-│                                            ││                                                                        │
+│ Claude projects       Ledger               ││                                                                        │
+│ Plan limits           Prices               ││                                                                        │
+│ Diary                 Organize             ││                                                                        │
+│ Notes                 Config agent         ││                                                                        │
+│ Session grants        Retention            ││                                                                        │
+│ Backup                Updates              ││                                                                        │
+│ Web and remote        Integrations         ││                                                                        │
+│ Plugins               Brid┏ profiles.work.work_dirs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
+│ Overlay               Ligh┃  • ~/src/demo                                                ┃                           │
+│ Groups                Key ┃  • ~/src/other                                               ┃                           │
+│ States                Flow┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Attention             Queues               ││                                                                        │
+│ Wizards               Writes               ││                                                                        │
+│ Web views             This device          ││                                                                        │
+│ Setup repositories... Config sync...       ││                                                                        │
+│ Reset Neil...                              ││                                                                        │
 │                                            ││                                                                        │
 │                                            ││                                                                        │
 │                                            ││                                                                        │

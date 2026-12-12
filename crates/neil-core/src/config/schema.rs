@@ -1126,6 +1126,27 @@ cfg!(
     }
 );
 
+cfg!(
+    /// One Claude Code project you declare (`[[project]]`, docs/PROJECTS.md): a name, the link
+    /// of its page on claude.ai/code, and the repositories and folders that belong to it.
+    /// Sessions of those repositories or folders group under it in the Left column. Neil
+    /// cannot list or read Claude Code projects and never reads a token, so this is a link
+    /// you wrote yourself. Your own config only.
+    #[derive(Default)]
+    pub struct ProjectEntry {
+        /// Shown in the Left column and the palette; unique (ignoring case).
+        pub name: String,
+        /// The project's page: `https://claude.ai/code/<id>` (https and host claude.ai only).
+        pub url: String,
+        /// Repositories of the project: `owner/name`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub repos: Vec<String>,
+        /// Folders of the project (`~/` allowed): a session working inside one belongs to it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub dirs: Vec<String>,
+    }
+);
+
 /// The `notify` setting of a saved command: `true`, `false` or `"fail"`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -1213,6 +1234,9 @@ pub struct Config {
     /// Saved commands for the `!` palette (`[[command]]`, docs/WATCHES.md). Your own config
     /// only.
     pub command: Vec<CommandEntry>,
+    /// Claude Code projects you declared (`[[project]]`, docs/PROJECTS.md). Your own config
+    /// only.
+    pub project: Vec<ProjectEntry>,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).

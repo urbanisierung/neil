@@ -233,6 +233,11 @@ impl ClaudeLink {
     pub fn routine(trigger_id: &str) -> Option<Self> {
         neil_core::claude_ai::routine_url(trigger_id).map(|url| Self { url })
     }
+    /// A Claude Code project page you declared (`[[project]] url`): `None` unless it is an
+    /// `https://claude.ai/code/…` link ([`neil_core::claude_ai::check_project_url`]).
+    pub fn project(url: &str) -> Option<Self> {
+        neil_core::claude_ai::project_url(url).map(|url| Self { url })
+    }
     /// The session list of whoever is signed in to the browser.
     pub fn home() -> Self {
         Self {
@@ -426,7 +431,10 @@ impl BrowserLink {
         let u = self.url();
         let ok = match self {
             Self::Pr(_) => is_github_pull_url(&u),
-            Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
+            Self::Claude(_) => {
+                neil_core::claude_ai::is_claude_ai_url(&u)
+                    || neil_core::claude_ai::check_project_url(&u).is_ok()
+            }
             Self::Compare(l) => CompareLink::new(&l.repo.to_string(), &l.branch).is_some(),
             Self::Artifact(_) => crate::artifacts::ArtifactLink::is_valid(&u),
             Self::Web(_) => WebLink::is_valid(&u),
@@ -751,6 +759,9 @@ pub struct UiState {
     pub profile: String,
     /// Fleet narrowed to sessions of the active profile.
     pub profile_only: bool,
+    /// The Left column and the session list narrowed to one declared Claude Code project
+    /// (`[[project]]` name); `None`: all. Set from the palette, not kept across runs.
+    pub project_filter: Option<String>,
     /// Running as `--instance NAME`: pinned to one profile, so switching is off.
     pub profile_pinned: bool,
     /// The performance overlay's latest sample (`None` while it is off).

@@ -235,6 +235,37 @@ fn agent_checks(cfg: &Config) -> Vec<Check> {
         .collect()
 }
 
+/// One line per declared Claude Code project (`[[project]]`): name, link and repositories.
+/// Nothing is fetched and no token exists; the link is only listed. No project: no line.
+fn project_checks(cfg: &Config) -> Vec<Check> {
+    cfg.project
+        .iter()
+        .map(|p| match neil_core::claude_ai::check_project_url(&p.url) {
+            Ok(()) => check(
+                "project",
+                Status::Ok,
+                format!(
+                    "project {}: {} (repos: {})",
+                    p.name,
+                    p.url,
+                    if p.repos.is_empty() {
+                        "-".to_string()
+                    } else {
+                        p.repos.join(", ")
+                    }
+                ),
+                None,
+            ),
+            Err(m) => check(
+                "project",
+                Status::Warn,
+                format!("project {}: link {m}", p.name),
+                Some("Fix `url` in its [[project]] entry (neil config path)"),
+            ),
+        })
+        .collect()
+}
+
 /// One warning per configured browser whose program cannot be found.
 fn browser_checks(cfg: &Config) -> Vec<Check> {
     let named = cfg
@@ -409,6 +440,7 @@ pub fn report(paths: &[PathBuf]) -> Report {
     v.extend(local_checks(paths));
     v.extend(browser_checks(&snap.merged));
     v.extend(agent_checks(&snap.merged));
+    v.extend(project_checks(&snap.merged));
     v.extend(detected_checks(&det, &data));
     v.extend(
         crate::connect::doctor_lines(paths)
@@ -1225,6 +1257,38 @@ mod detection_tests {
             "{}",
             c.detail
         );
+    }
+
+    #[test]
+    fn declared_projects_are_listed_with_name_link_and_repos_only() {
+        let mut cfg = Config::default();
+        assert!(project_checks(&cfg).is_empty(), "no project, no line");
+        cfg.project = vec![
+            neil_core::config::ProjectEntry {
+                name: "Widgets".into(),
+                url: "https://claude.ai/code/proj_acme_widgets".into(),
+                repos: vec!["acme/widgets".into(), "acme/api".into()],
+                dirs: vec!["~/src/secret-folder".into()],
+            },
+            neil_core::config::ProjectEntry {
+                name: "Bad".into(),
+                url: "http://example.com/x".into(),
+                repos: vec!["acme/x".into()],
+                dirs: vec![],
+            },
+        ];
+        let c = project_checks(&cfg);
+        assert_eq!(c[0].status, Status::Ok);
+        assert_eq!(
+            c[0].detail,
+            "project Widgets: https://claude.ai/code/proj_acme_widgets (repos: acme/widgets, acme/api)"
+        );
+        assert!(
+            !c[0].detail.contains("secret-folder"),
+            "folders are not listed"
+        );
+        assert_eq!(c[1].status, Status::Warn);
+        assert!(c[1].fix.is_some());
     }
 
     #[test]

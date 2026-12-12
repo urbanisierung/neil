@@ -553,3 +553,65 @@ fn edit_form_snapshot() {
     t.press("ctrl+e");
     t.snapshot("lanes_watch", "edit_80x24");
 }
+
+/// `project:<name>` in the `!` palette limits the saved commands to a declared Claude Code
+/// project: the commands that name it or one of its repositories (none other, no recent
+/// rows), and the rest of the query filters as always.
+#[test]
+fn project_filter_limits_the_saved_commands_to_a_declared_project() {
+    use views::lanes::commands::{Entry, State, entries, split_project};
+    let (mut t, _, _, _) = at(120, 40);
+    t.core.app.0.host.cfg = Arc::new(neil_core::config::Config {
+        project: vec![neil_core::config::ProjectEntry {
+            name: "Widgets".into(),
+            url: "https://claude.ai/code/proj_acme_widgets".into(),
+            repos: vec!["acme/widgets".into()],
+            dirs: vec![],
+        }],
+        ..Default::default()
+    });
+    let mut by_repo = cmd("pods-api", "kubectl get pods", CmdMode::Watch, Source::User);
+    by_repo.project = Some("acme/widgets".into());
+    let mut by_name = cmd("logs-api", "kubectl logs", CmdMode::Watch, Source::User);
+    by_name.project = Some("widgets".into());
+    let mut other = cmd("other", "ls", CmdMode::Once, Source::User);
+    other.project = Some("acme/other".into());
+    let global = cmd("global", "uptime", CmdMode::Once, Source::User);
+    let st = |q: &str| State {
+        query: q.into(),
+        saved: Some(vec![
+            by_repo.clone(),
+            by_name.clone(),
+            other.clone(),
+            global.clone(),
+        ]),
+        ..Default::default()
+    };
+    let names = |q: &str| -> Vec<String> {
+        entries(&t.core.app.0, &st(q))
+            .into_iter()
+            .filter_map(|e| match e {
+                Entry::Saved(c) => Some(c.name),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(names("project:Widgets"), ["pods-api", "logs-api"]);
+    assert_eq!(names("project:widgets logs"), ["logs-api"]);
+    assert_eq!(names("project:\"Widgets\" pods"), ["pods-api"]);
+    // An unknown project shows no saved command; no prefix shows all of them.
+    assert!(names("project:Nope").is_empty());
+    assert_eq!(names("").len(), 4);
+    // No recent rows under a project filter (they belong to the selected project).
+    assert!(
+        !entries(&t.core.app.0, &st("project:Widgets"))
+            .iter()
+            .any(|e| matches!(e, Entry::Recent(..)))
+    );
+    assert_eq!(
+        split_project("project:\"My App\" x y"),
+        (Some("My App"), "x y")
+    );
+    assert_eq!(split_project("pods"), (None, "pods"));
+    assert_eq!(split_project("project:"), (None, ""));
+}

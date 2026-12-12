@@ -135,6 +135,9 @@ pub struct TreeNode {
     pub id: SessionId,
     pub title: String,
     pub repo: Option<String>,
+    /// Name of the declared Claude Code project (`[[project]]`) whose repository or folder
+    /// this session belongs to. The name only: never the folder.
+    pub project: Option<String>,
     pub own_light: Light,
     /// worst(own, non-silenced children)
     pub light: Light,
@@ -205,6 +208,8 @@ struct Ctx<'a> {
     i: &'a BoardInput<'a>,
     by_id: BTreeMap<&'a SessionId, &'a SessionView>,
     kids: BTreeMap<&'a SessionId, Vec<&'a SessionView>>,
+    /// The user's home, to read `~/` in `[[project]] dirs` (one read per board build).
+    home: Option<std::path::PathBuf>,
 }
 
 impl Ctx<'_> {
@@ -226,6 +231,13 @@ impl Ctx<'_> {
             id: s.facts.id.clone(),
             title: s.title.clone(),
             repo: s.facts.repo.clone(),
+            project: neil_core::claude_projects::of_session(
+                self.i.cfg,
+                s.facts.repo.as_deref(),
+                s.checkout_dir(),
+                self.home.as_deref(),
+            )
+            .map(|p| p.name.clone()),
             own_light: s.facts.light,
             light,
             state: s.facts.state.clone(),
@@ -294,7 +306,15 @@ pub fn build(i: &BoardInput) -> Board {
             _ => roots.push(s),
         }
     }
-    let cx = Ctx { i, by_id, kids };
+    let home = (!i.cfg.project.is_empty())
+        .then(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+        .flatten();
+    let cx = Ctx {
+        i,
+        by_id,
+        kids,
+        home,
+    };
     let mut seen = BTreeSet::new();
     let mut trees: Vec<(&SessionView, TreeNode)> =
         roots.iter().map(|r| (*r, cx.node(r, &mut seen))).collect();

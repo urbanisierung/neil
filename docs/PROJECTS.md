@@ -49,6 +49,44 @@ keeps the last value. `activity_spec` holds what an item kind needs for its work
 **Discovery.** When `neil.toml` lists repositories (in `[[repos]]` or in the `repos` of a
 `[[source]]`), cloud discovery adopts no session outside them.
 
+## Claude Code projects you declare
+
+Claude Code Projects (claude.ai/code) have **no public API or CLI**: Neil cannot list or read
+them, never reads a token for them and uses no compliance interface. So a Claude Code project
+is a **link you declare yourself** in your own config, next to the local projects above (those
+are Neil's own filing; these are a bookmark with a repository list).
+
+```toml
+[[project]]
+name  = "Widgets"                                  # unique, shown in the Left column
+url   = "https://claude.ai/code/proj_acme_widgets" # your project's page on claude.ai/code
+repos = ["acme/widgets"]                           # owner/name
+dirs  = ["~/src/widgets"]                          # optional folders
+```
+
+- **Check.** `url` must be `https://claude.ai/code/<id>` (https, host `claude.ai`, one to three
+  names after `/code/`, no user, port, query or fragment). Names are unique (case ignored).
+  Unknown keys, a bad link or a bad repository are errors that name the entry
+  (`project[0].url`). `neil config explain project.url` shows the rule.
+- **Your config only**, like `[[agent]]` and `[[command]]`. A `./neil.toml` in a repository
+  cannot add or change one (it is listed as ignored, `neil doctor` shows the line), and a later
+  layer cannot change the links of the first.
+- **Left column.** Root sessions whose repository is listed in `repos`, or whose working folder
+  is in or under a folder of `dirs`, sit under a `◈ Widgets` row (count and a red needs-you
+  count like a group). Sessions of an own group stay there. The first matching project in file
+  order wins. Similar titles fold under it as everywhere. The row folds with `Enter` or a
+  click. The board only carries the project name, never a folder.
+- **Palette (`Ctrl+K`).** `Open project in browser: <name>` hands the link to the same
+  browser path as other claude.ai links (a command, run on a blocking thread, never on the UI
+  thread). `Filter sessions: project <name>` narrows the Left column to that project;
+  `Filter sessions: all projects` clears it (not kept across runs).
+- **`!` palette.** Start the query with `project:<name>` (`project:"My App" pods` for a name
+  with spaces) to list only the saved commands that name that project or one of its repos.
+- **`neil doctor`** lists each project: name, link and repositories (folders are not shown).
+
+Neil does not know which Claude Code sessions belong to the project on claude.ai; the grouping
+is by the repository or folder you wrote.
+
 ## Accounts
 
 An account is a profile (`[profiles.<name>]`, see `PROFILES.md`). It has a name, the Claude

@@ -2751,6 +2751,7 @@ mod sort_tests {
             id: id.parse().unwrap(),
             title: title.into(),
             repo: None,
+            project: None,
             own_light: Light::Grey,
             light: Light::Grey,
             state: String::new(),

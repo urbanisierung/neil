@@ -91,6 +91,10 @@ pub enum Target {
     Slash(String),
     /// An anu identity (B53, [`super::anu`]): posts go out as it (a local switch).
     AnuUse(String),
+    /// Open a declared Claude Code project's page in the browser (`[[project]]`, by name).
+    ProjectOpen(String),
+    /// Narrow the sessions to one declared project, or all (`None`).
+    ProjectFilter(Option<String>),
 }
 
 /// One row of the name list.
@@ -266,6 +270,58 @@ fn sessions(st: &UiState) -> Vec<MenuRow> {
     out.iter().map(|(id, t, r)| row(id, t, r)).collect()
 }
 
+/// The rows of the declared Claude Code projects (`[[project]]`): open its page, and narrow
+/// the sessions to it (or back to all). Nothing without a project.
+fn project_rows(st: &UiState, ctx: &ReduceCtx) -> Vec<MenuRow> {
+    let mut out = vec![];
+    for p in neil_core::claude_projects::all(ctx.cfg) {
+        out.push(MenuRow {
+            label: format!("Open project in browser: {}", p.name),
+            detail: "Claude Code project".into(),
+            chord: None,
+            target: Target::ProjectOpen(p.name.clone()),
+        });
+        if st.project_filter.as_deref() != Some(p.name.as_str()) {
+            out.push(MenuRow {
+                label: format!("Filter sessions: project {}", p.name),
+                detail: "Claude Code project".into(),
+                chord: None,
+                target: Target::ProjectFilter(Some(p.name.clone())),
+            });
+        }
+    }
+    if st.project_filter.is_some() {
+        out.push(MenuRow {
+            label: "Filter sessions: all projects".into(),
+            detail: "Claude Code project".into(),
+            chord: None,
+            target: Target::ProjectFilter(None),
+        });
+    }
+    out
+}
+
+/// `Enter` on "Open project in browser": the page as a command; the app opens it on a
+/// blocking thread, never on the loop. A name that is gone, or a link that fails its check,
+/// opens nothing and says so.
+fn open_project(st: &mut UiState, name: &str, ctx: &ReduceCtx) -> Vec<Cmd> {
+    let link = neil_core::claude_projects::by_name(ctx.cfg, name)
+        .and_then(|p| crate::ClaudeLink::project(&p.url));
+    match link {
+        Some(link) => vec![Cmd::OpenClaude {
+            link,
+            profile: crate::profiles::active_label(st),
+            by: st.profile.clone(),
+        }],
+        None => {
+            st.toast = Some(crate::Toast::warn(format!(
+                "Project {name:?} has no valid link in your config"
+            )));
+            vec![]
+        }
+    }
+}
+
 /// Everything the list can show now, in the order a tie keeps: the keys of the object in
 /// focus, the commands with a chord, the commands found by name, pull requests, sessions.
 /// Taken once, when the panel opens.
@@ -315,6 +371,7 @@ fn snapshot(st: &UiState, ctx: &ReduceCtx) -> Vec<MenuRow> {
     );
     out.extend(super::slash_pick::rows(st, ctx));
     out.extend(super::anu::rows(st));
+    out.extend(project_rows(st, ctx));
     let prs = st
         .stage
         .queue
@@ -554,6 +611,11 @@ fn enter(st: &mut UiState, how: Enter, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
             vec![]
         }
         Target::AnuUse(name) => vec![Cmd::Anu(crate::AnuAct::Use(name))],
+        Target::ProjectOpen(name) => open_project(st, &name, ctx),
+        Target::ProjectFilter(name) => {
+            st.project_filter = name;
+            vec![Cmd::Refresh]
+        }
         Target::Key(a) => match &row.chord {
             Some(c) => press(st, a, c, k, ctx),
             None => vec![],

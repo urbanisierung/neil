@@ -1614,6 +1614,47 @@
       },
       "type": "object"
     },
+    "ProjectEntry": {
+      "additionalProperties": false,
+      "description": "One Claude Code project you declare (`[[project]]`, docs/PROJECTS.md): a name, the link\nof its page on claude.ai/code, and the repositories and folders that belong to it.\nSessions of those repositories or folders group under it in the Left column. Neil\ncannot list or read Claude Code projects and never reads a token, so this is a link\nyou wrote yourself. Your own config only.",
+      "properties": {
+        "dirs": {
+          "description": "Folders (`~/` allowed) whose sessions group under it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "name": {
+          "description": "A declared Claude Code project: its name in the Left column and palette (PROJECTS.md).",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "repos": {
+          "description": "Repositories (`owner/name`) whose sessions group under it.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "url": {
+          "description": "Its page, `https://claude.ai/code/<id>` (https, claude.ai only); Neil only opens it.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ],
+      "type": "object"
+    },
     "Prompts": {
       "additionalProperties": false,
       "properties": {
@@ -3687,6 +3728,14 @@
         }
       ],
       "type": "object"
+    },
+    "project": {
+      "default": [],
+      "description": "Claude Code projects you declared (`[[project]]`, docs/PROJECTS.md). Your own config\nonly.",
+      "items": {
+        "$ref": "#/$defs/ProjectEntry"
+      },
+      "type": "array"
     },
     "prompts": {
       "$ref": "#/$defs/Prompts",

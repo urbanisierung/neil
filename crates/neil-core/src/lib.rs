@@ -8,6 +8,7 @@ pub mod bus;
 pub mod capabilities;
 pub mod checkout;
 pub mod claude_ai;
+pub mod claude_projects;
 pub mod cloud_api;
 pub mod cloud_discovery;
 pub mod cloud_hook;

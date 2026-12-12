@@ -60,6 +60,14 @@ enum Kind {
         /// Activities that need the person ([`home::projects::needs`]).
         needs: usize,
     },
+    /// A declared Claude Code project (`[[project]]`): its sessions, whatever group they
+    /// would be in. Folds like a group; the palette opens its page.
+    Claude {
+        key: String,
+        title: String,
+        sessions: usize,
+        needs: usize,
+    },
     /// Sessions of one group whose titles share their first words (3 or more, S2): a fold
     /// row `fix flaky test in … (4)` over its members, which show only their own rest.
     Title { key: String, label: String },
@@ -170,28 +178,36 @@ impl Model {
             m.entries = head;
             return m;
         }
-        fn node(n: &neil_board::TreeNode, depth: u8, out: &mut Vec<Entry>) {
-            let at = out.len();
-            out.push(Entry {
-                depth,
-                kind: Kind::Session {
-                    id: n.id.clone(),
-                    title: n.title.clone(),
-                    light: n.own_light,
-                    pinned: n.pinned,
-                    silenced: n.silenced,
+        let mut entries = head;
+        let cfg = &app.host.cfg;
+        let filter = app.host.st.project_filter.as_deref();
+        let split = split_projects(cfg, &board.groups, filter);
+        let groups: &[neil_board::GroupNode] = split.as_ref().map_or(&board.groups, |s| &s.rest);
+        entries.reserve(groups.iter().map(|g| 1 + g.stats.sessions).sum());
+        // The declared Claude Code projects first: their sessions, whatever group they were in.
+        for (name, roots) in split.iter().flat_map(|s| &s.projects) {
+            let at = entries.len();
+            let stats = neil_board::board::GroupStats::of(roots);
+            entries.push(Entry {
+                depth: 0,
+                kind: Kind::Claude {
+                    key: format!("\0cp:{name}"),
+                    title: name.clone(),
+                    sessions: stats.sessions,
+                    needs: stats.needs,
                 },
                 end: 0,
-                has_kids: !n.children.is_empty(),
+                has_kids: true,
             });
-            for c in &n.children {
-                node(c, depth.saturating_add(1), out);
-            }
-            out[at].end = out.len() as u32;
+            titled_roots(
+                &format!("cp:{name}"),
+                roots,
+                &mut entries,
+                &mut |r, d, out| push_node(r, d, out),
+            );
+            entries[at].end = entries.len() as u32;
         }
-        let mut entries = head;
-        entries.reserve(board.groups.iter().map(|g| 1 + g.stats.sessions).sum());
-        for g in &board.groups {
+        for g in groups {
             let at = entries.len();
             entries.push(Entry {
                 depth: 0,
@@ -206,7 +222,7 @@ impl Model {
                 has_kids: !g.roots.is_empty(),
             });
             titled_roots(&g.key, &g.roots, &mut entries, &mut |r, depth, out| {
-                node(r, depth, out)
+                push_node(r, depth, out)
             });
             entries[at].end = entries.len() as u32;
         }
@@ -239,6 +255,65 @@ impl Model {
             lead: 0,
         }
     }
+}
+
+/// The board's groups with the declared Claude Code projects taken out of them.
+struct Split {
+    /// Per project with sessions, in config order: its root sessions.
+    projects: Vec<(String, Vec<neil_board::TreeNode>)>,
+    /// The groups without those sessions (and without the other projects' under a filter).
+    rest: Vec<neil_board::GroupNode>,
+}
+
+/// Which sessions group under which declared project (`TreeNode::project`, set by the board
+/// from the session's repository or folder), and the project filter. `None`: no project is
+/// declared and no filter is on, so the board's groups are shown as they are (no copy). A
+/// session of an own group (one you made) stays there; the filter still applies to it.
+/// With a filter only that project's sessions remain, and the groups left empty go.
+fn split_projects(
+    cfg: &neil_core::config::Config,
+    groups: &[neil_board::GroupNode],
+    filter: Option<&str>,
+) -> Option<Split> {
+    if cfg.project.is_empty() && filter.is_none() {
+        return None;
+    }
+    let keep = |n: &neil_board::TreeNode| match filter {
+        Some(f) => n
+            .project
+            .as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case(f)),
+        None => true,
+    };
+    let mut by: Vec<(String, Vec<neil_board::TreeNode>)> = neil_core::claude_projects::all(cfg)
+        .map(|p| (p.name.clone(), vec![]))
+        .collect();
+    let mut rest = Vec::with_capacity(groups.len());
+    for g in groups {
+        let mut g = g.clone();
+        g.roots.retain(|r| keep(r));
+        if g.user.is_none() {
+            let mut stay = Vec::with_capacity(g.roots.len());
+            for r in std::mem::take(&mut g.roots) {
+                match r
+                    .project
+                    .as_deref()
+                    .and_then(|p| by.iter_mut().find(|(n, _)| n == p))
+                {
+                    Some((_, v)) => v.push(r),
+                    None => stay.push(r),
+                }
+            }
+            g.roots = stay;
+        }
+        if g.roots.is_empty() && (filter.is_some() || g.user.is_none()) {
+            continue;
+        }
+        g.stats = neil_board::board::GroupStats::of(&g.roots);
+        rest.push(g);
+    }
+    by.retain(|(_, v)| !v.is_empty());
+    Some(Split { projects: by, rest })
 }
 
 /// The roots of one group in order; sessions without children whose titles share their first
@@ -296,12 +371,34 @@ fn titled_roots(
     }
 }
 
+/// One session (and its subtree) as entries at `depth`.
+fn push_node(n: &neil_board::TreeNode, depth: u8, out: &mut Vec<Entry>) {
+    let at = out.len();
+    out.push(Entry {
+        depth,
+        kind: Kind::Session {
+            id: n.id.clone(),
+            title: n.title.clone(),
+            light: n.own_light,
+            pinned: n.pinned,
+            silenced: n.silenced,
+        },
+        end: 0,
+        has_kids: !n.children.is_empty(),
+    });
+    for c in &n.children {
+        push_node(c, depth.saturating_add(1), out);
+    }
+    out[at].end = out.len() as u32;
+}
+
 /// The key a fold is kept under: a group's key, `s:<id>` for a session.
 fn fold_key(e: &Entry) -> String {
     match &e.kind {
         Kind::Group { key, .. } => key.clone(),
         Kind::Session { id, .. } => format!("s:{}", id.as_str()),
         Kind::Proj { key, .. } => key.clone(),
+        Kind::Claude { key, .. } => key.clone(),
         Kind::Title { key, .. } => key.clone(),
     }
 }
@@ -318,6 +415,7 @@ fn ident(e: &Entry) -> Cursor {
         Kind::Group { key, .. } => Cursor::Group(key.clone()),
         Kind::Session { id, .. } => Cursor::Session(id.clone()),
         Kind::Proj { key, .. } => Cursor::Group(key.clone()),
+        Kind::Claude { key, .. } => Cursor::Group(key.clone()),
         Kind::Title { key, .. } => Cursor::Group(key.clone()),
     }
 }
@@ -339,6 +437,8 @@ struct Sig {
 }
 
 struct Cache {
+    /// The project filter the model was made with.
+    filter: Option<String>,
     fleet: ArcWeak<Fleet>,
     snap: ArcWeak<Snapshot>,
     model: Rc<Model>,
@@ -397,6 +497,7 @@ fn closed_by(
         Kind::Group { key, .. } => (collapsed.contains(key), key.clone()),
         Kind::Session { id, .. } => (folded.contains(id), fold_key(e)),
         Kind::Proj { key, .. } => (false, key.clone()),
+        Kind::Claude { key, .. } => (false, key.clone()),
         Kind::Title { key, .. } => (false, key.clone()),
     };
     base != toggled.contains(&key)
@@ -423,11 +524,14 @@ fn ctx(app: &App) -> Ctx {
     let titles = local.titles.borrow().clone();
     let mut cache = local.cache.borrow_mut();
     let fresh = match cache.as_ref() {
-        Some(c) => c.fleet.ptr_eq(&now) && c.snap.ptr_eq(&snap),
+        Some(c) => {
+            c.fleet.ptr_eq(&now) && c.snap.ptr_eq(&snap) && c.filter == app.host.st.project_filter
+        }
         None => false,
     };
     if !fresh {
         *cache = Some(Cache {
+            filter: app.host.st.project_filter.clone(),
             fleet: now,
             snap,
             model: {
@@ -562,6 +666,19 @@ impl TreeData for Ctx {
                 }
                 r
             }
+            Kind::Claude {
+                title,
+                sessions,
+                needs,
+                ..
+            } => {
+                let mut r = Row::new(title);
+                r.head = true;
+                r.count = Some(*sessions);
+                r.alert = *needs;
+                r.lead = Some(("◈", Role::Info));
+                r
+            }
             Kind::Title { label, .. } => {
                 let mut r = Row::new(label);
                 r.tone = Some(Role::Muted);
@@ -664,7 +781,9 @@ fn apply(c: &Ctx, a: Act) -> Option<Msg> {
                     *c.local.cursor.borrow_mut() = Some(ident(e));
                     Some(Msg::Home(home::Msg::Open((*open)?)))
                 }
-                Kind::Title { .. } => apply(c, Act::Fold(i, v.fold == Fold::Closed)),
+                Kind::Title { .. } | Kind::Claude { .. } => {
+                    apply(c, Act::Fold(i, v.fold == Fold::Closed))
+                }
                 Kind::Group { .. } if v.fold.foldable() => {
                     apply(c, Act::Fold(i, v.fold == Fold::Closed))
                 }
@@ -693,10 +812,18 @@ fn list(app: &App) -> Node<Msg> {
     .id(ID)
 }
 
+/// `Groups`, or `Groups · <project>` while the palette's project filter is on.
+fn heading_text(app: &App) -> String {
+    match app.host.st.project_filter.as_deref() {
+        Some(p) => format!("Groups · {p}"),
+        None => "Groups".into(),
+    }
+}
+
 pub fn view(app: &App, width: u16) -> Node<Msg> {
     col(
         &format!("w-{width} border shrink-0"),
-        [heading("Groups"), list(app)],
+        [heading(heading_text(app)), list(app)],
     )
 }
 
@@ -730,6 +857,7 @@ mod tests {
             id: SessionId::new(),
             title: title.into(),
             repo: None,
+            project: None,
             own_light: Light::Pending,
             light: Light::Pending,
             state: String::new(),
@@ -839,5 +967,118 @@ mod tests {
         assert!(text.starts_with("folded_titles = ["), "{text}");
         assert!(!text.contains("acme"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn with_project(mut n: neil_board::TreeNode, p: Option<&str>) -> neil_board::TreeNode {
+        n.project = p.map(str::to_string);
+        n
+    }
+
+    fn group(
+        key: &str,
+        user: Option<i64>,
+        roots: Vec<neil_board::TreeNode>,
+    ) -> neil_board::GroupNode {
+        neil_board::GroupNode {
+            by: String::new(),
+            key: key.into(),
+            title: key.into(),
+            light: Light::Pending,
+            stats: neil_board::board::GroupStats::of(&roots),
+            roots,
+            user,
+            collapsed: false,
+        }
+    }
+
+    fn cfg_with(names: &[&str]) -> neil_core::config::Config {
+        neil_core::config::Config {
+            project: names
+                .iter()
+                .map(|n| neil_core::config::ProjectEntry {
+                    name: (*n).into(),
+                    url: "https://claude.ai/code/proj_acme".into(),
+                    repos: vec!["acme/widgets".into()],
+                    dirs: vec![],
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    fn titles(v: &[neil_board::TreeNode]) -> Vec<&str> {
+        v.iter().map(|n| n.title.as_str()).collect()
+    }
+
+    /// Sessions of a declared project leave their group and sit under the project, in
+    /// config order; the others stay, with their group's count made right again.
+    #[test]
+    fn sessions_of_a_declared_project_group_under_it() {
+        let w = |t| with_project(node(t, vec![]), Some("Widgets"));
+        let g = |t| with_project(node(t, vec![]), Some("Gadgets"));
+        let groups = vec![group(
+            "all",
+            None,
+            vec![w("one"), node("loose", vec![]), g("two"), w("three")],
+        )];
+        let cfg = cfg_with(&["Gadgets", "Widgets"]);
+        let s = split_projects(&cfg, &groups, None).expect("split");
+        let names: Vec<&str> = s.projects.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["Gadgets", "Widgets"]);
+        assert_eq!(titles(&s.projects[1].1), ["one", "three"]);
+        assert_eq!(titles(&s.rest[0].roots), ["loose"]);
+        assert_eq!(s.rest[0].stats.sessions, 1);
+        // The input is untouched (the board is shared).
+        assert_eq!(groups[0].roots.len(), 4);
+    }
+
+    /// A project with no session shows no row; a group left empty goes; an own group keeps
+    /// its sessions and stays even when empty.
+    #[test]
+    fn empty_projects_and_groups_are_not_shown_but_own_groups_stay() {
+        let w = with_project(node("one", vec![]), Some("Widgets"));
+        let groups = vec![
+            group("all", None, vec![w.clone()]),
+            group("u:1", Some(1), vec![w]),
+            group("u:2", Some(2), vec![]),
+        ];
+        let s = split_projects(&cfg_with(&["Widgets", "Gadgets"]), &groups, None).unwrap();
+        assert_eq!(s.projects.len(), 1, "only the project that has sessions");
+        let keys: Vec<&str> = s.rest.iter().map(|g| g.key.as_str()).collect();
+        assert_eq!(keys, ["u:1", "u:2"]);
+        assert_eq!(s.rest[0].roots.len(), 1, "own group keeps its session");
+    }
+
+    /// The filter keeps only that project's sessions, in own groups too; empty groups go.
+    #[test]
+    fn project_filter_keeps_only_that_project() {
+        let w = with_project(node("one", vec![]), Some("Widgets"));
+        let g = with_project(node("two", vec![]), Some("Gadgets"));
+        let groups = vec![
+            group(
+                "all",
+                None,
+                vec![w.clone(), g.clone(), node("loose", vec![])],
+            ),
+            group("u:1", Some(1), vec![g.clone()]),
+            group("u:2", Some(2), vec![]),
+        ];
+        let cfg = cfg_with(&["Widgets", "Gadgets"]);
+        let s = split_projects(&cfg, &groups, Some("gadgets")).unwrap();
+        assert_eq!(s.projects.len(), 1);
+        assert_eq!(s.projects[0].0, "Gadgets");
+        assert_eq!(titles(&s.projects[0].1), ["two"]);
+        let keys: Vec<&str> = s.rest.iter().map(|g| g.key.as_str()).collect();
+        assert_eq!(keys, ["u:1"], "empty groups are dropped under a filter");
+    }
+
+    /// No project and no filter: the board's groups are used as they are.
+    #[test]
+    fn nothing_declared_means_no_split() {
+        let groups = vec![group("all", None, vec![node("a", vec![])])];
+        assert!(split_projects(&cfg_with(&[]), &groups, None).is_none());
+        // A filter without projects empties the list (nothing matches), never panics.
+        let s = split_projects(&cfg_with(&[]), &groups, Some("x")).unwrap();
+        assert!(s.rest.is_empty() && s.projects.is_empty());
     }
 }

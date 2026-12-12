@@ -298,6 +298,10 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     for (i, f, m) in crate::commands::problems(cfg) {
         e.push(ConfigError::invalid(format!("command[{i}].{f}"), m));
     }
+    // declared Claude Code projects (`[[project]]`, crate::claude_projects)
+    for (i, f, m) in crate::claude_projects::problems(cfg) {
+        e.push(ConfigError::invalid(format!("project[{i}].{f}"), m));
+    }
 
     // guard ceiling: config may only narrow
     let c = ctx.ceiling;

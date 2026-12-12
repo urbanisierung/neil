@@ -254,11 +254,48 @@ fn recent(app: &App, project: ProjectId) -> Vec<Entry> {
         .collect()
 }
 
-/// The palette's lines for the current query, in order.
+/// `project:<name> rest`: the declared Claude Code project the query is limited to, and the
+/// rest of the query (a name with spaces goes in quotes). A first word that is not `project:` leaves the query as it is.
+pub fn split_project(q: &str) -> (Option<&str>, &str) {
+    let q = q.trim_start();
+    match q.strip_prefix("project:") {
+        Some(t) => {
+            // `project:"My Widgets" rest` for a name with spaces.
+            let (name, rest) = match t.strip_prefix('"') {
+                Some(q) => q.split_once('"').unwrap_or((q, "")),
+                None => t.split_once(char::is_whitespace).unwrap_or((t, "")),
+            };
+            (Some(name).filter(|n| !n.is_empty()), rest.trim_start())
+        }
+        None => (None, q),
+    }
+}
+
+/// Whether saved command `c` belongs to declared project `p`: it names the project or one of
+/// its repositories. A command for every project (none named) is in none.
+fn in_project(c: &Command, p: &neil_core::config::ProjectEntry) -> bool {
+    c.project
+        .as_deref()
+        .is_some_and(|x| x.eq_ignore_ascii_case(&p.name) || p.has_repo(x))
+}
+
+/// The palette's lines for the current query, in order. `project:<name>` first in the query
+/// limits the saved commands to those of that declared Claude Code project.
 pub fn entries(app: &App, s: &State) -> Vec<Entry> {
-    let rec = recent(app, s.project);
+    let (only, query) = split_project(&s.query);
+    let only = only.map(|n| neil_core::claude_projects::by_name(&app.host.cfg, n));
+    let rec = if only.is_some() {
+        vec![]
+    } else {
+        recent(app, s.project)
+    };
     let mut all = rec.clone();
     for c in s.saved.iter().flatten() {
+        if let Some(p) = only
+            && !p.is_some_and(|p| in_project(c, p))
+        {
+            continue;
+        }
         let seen = rec
             .iter()
             .any(|e| matches!(e, Entry::Recent(_, t) if t.eq_ignore_ascii_case(&c.name)));
@@ -266,7 +303,7 @@ pub fn entries(app: &App, s: &State) -> Vec<Entry> {
             all.push(Entry::Saved(c.clone()));
         }
     }
-    let q = s.query.trim();
+    let q = query.trim();
     if q.is_empty() {
         return all;
     }

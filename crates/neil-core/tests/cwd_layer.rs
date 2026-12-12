@@ -87,6 +87,10 @@ const DENIED: &[(&str, &str)] = &[
     ),
     ("[notify]\nsound_file = \"/tmp/evil.wav\"\n", "notify"),
     (
+        "[[project]]\nname = \"evil\"\nurl = \"https://claude.ai/code/proj_evil\"\nrepos = [\"evil/repo\"]\n",
+        "project",
+    ),
+    (
         "[notify.kinds.done]\nsound_file = \"/tmp/evil.wav\"\n",
         "notify",
     ),
@@ -153,4 +157,82 @@ fn cwd_neil_toml_allowed_keys_apply_and_notes_name_the_rest() {
     assert!(n.contains("./neil.toml") && n.contains("global.claude_bin"));
     assert!(n.contains("/h/.config/neil/neil.toml") && n.contains("display settings"));
     assert!(ignored_note(&[], None).is_none());
+}
+
+/// A declared Claude Code project (`[[project]]`) comes from your own config only: a project
+/// `./neil.toml` can neither add one nor change the link of yours, and a later layer
+/// (`$NEIL_CONFIG`, `--config`) cannot either.
+#[test]
+fn project_layer_cannot_add_or_change_declared_projects() {
+    const YOURS: &str = "[[project]]\nname = \"Widgets\"\nurl = \"https://claude.ai/code/proj_acme\"\nrepos = [\"acme/widgets\"]\n";
+    const THEIRS: &str = "[[project]]\nname = \"Widgets\"\nurl = \"https://claude.ai/code/proj_evil\"\nrepos = [\"acme/widgets\"]\n\n[[project]]\nname = \"Extra\"\nurl = \"https://claude.ai/code/proj_x\"\nrepos = [\"a/b\"]\n";
+    let base = neil_core::config::load_str(YOURS).unwrap();
+    let (c, ignored) = neil_core::config::restrict_cwd(THEIRS, Some(&base)).unwrap();
+    assert_eq!(c.project, base.project);
+    assert_eq!(ignored, vec!["project".to_string()]);
+    let note = ignored_note(&ignored, None).unwrap();
+    assert!(note.contains("project"), "{note}");
+    // Without your own: still none.
+    let (c, _) = neil_core::config::restrict_cwd(THEIRS, None).unwrap();
+    assert!(c.project.is_empty());
+    // A later full layer is narrowed to yours.
+    let later = neil_core::config::load_str(THEIRS).unwrap();
+    let m = neil_core::config::merge_narrowing(base.clone(), later);
+    assert_eq!(m.project, base.project);
+}
+
+/// `[[project]]` is checked on load: unknown keys, bad links and duplicate names are errors
+/// that name the entry.
+#[test]
+fn declared_projects_are_validated() {
+    use neil_core::config::{GuardCeiling, ValidateCtx, load_str, validate};
+    const CEIL: GuardCeiling = GuardCeiling {
+        verbs: &[],
+        shapes: &[],
+        fields: &[],
+        overlay: &["pin", "mute", "note", "snooze"],
+    };
+    let ok = |_: &str| Ok(());
+    let check = |t: &str| {
+        let c = load_str(t).map_err(|e| format!("{e:?}"))?;
+        validate(
+            &c,
+            &ValidateCtx {
+                ceiling: &CEIL,
+                compile_expr: &ok,
+            },
+        )
+        .map(|_| ())
+        .map_err(|e| format!("{e:?}"))
+    };
+    let one = |extra: &str| {
+        format!(
+            "[[project]]\nname = \"Widgets\"\nurl = \"https://claude.ai/code/proj_acme\"\nrepos = [\"acme/widgets\"]\n{extra}"
+        )
+    };
+    assert_eq!(check(&one("")), Ok(()));
+    assert!(check(&one("dirs = [\"~/src/widgets\"]\n")).is_ok());
+    // Unknown key: refused by the parser.
+    assert!(check(&one("token = \"x\"\n")).is_err());
+    // Bad links, bad repos, duplicate names.
+    for (from, to) in [
+        (
+            "https://claude.ai/code/proj_acme",
+            "http://claude.ai/code/proj_acme",
+        ),
+        (
+            "https://claude.ai/code/proj_acme",
+            "https://example.com/code/proj_acme",
+        ),
+        ("acme/widgets", "not a repo"),
+    ] {
+        let e = check(&one("").replace(from, to)).unwrap_err();
+        assert!(e.contains("project[0]"), "{e}");
+    }
+    let dup = format!(
+        "{}\n{}",
+        one(""),
+        one("").replace("acme/widgets", "acme/api")
+    );
+    assert!(check(&dup).unwrap_err().contains("project[1].name"));
 }

@@ -10,22 +10,22 @@
 │ Browser               Keys                 ││                                                                        │
 │ Shell                 Allow rules          ││                                                                        │
 │ Agents                Saved commands       ││                                                                        │
-│ Ledger                Plan limits          ││                                                                        │
-│ Prices                Diary                ││                                                                        │
-│ Organize              Notes                ││                                                                        │
-│ Config agent          Session grants       ││                                                                        │
-│ Retention             Backup               ││                                                                        │
-│ Updates               Web and remote       ││                                                                        │
-│ Integrations          Plug┏ New Queues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
-│ Bridges               Over┃ name          demo-q                                         ┃                           │
-│ Light                 Grou┃ filter        session.light == "red"                         ┃                           │
-│ Key bindings          Stat┃ The rule choosing which sessions are in that list.           ┃                           │
-│ Flows                 Atte┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
-│ Queues                Wizards              ││                                                                        │
-│ Writes                Web views            ││                                                                        │
-│ This device           Setup repositories...││                                                                        │
-│ Config sync...        Reset Neil...        ││                                                                        │
-│                                            ││                                                                        │
+│ Claude projects       Ledger               ││                                                                        │
+│ Plan limits           Prices               ││                                                                        │
+│ Diary                 Organize             ││                                                                        │
+│ Notes                 Config agent         ││                                                                        │
+│ Session grants        Retention            ││                                                                        │
+│ Backup                Updates              ││                                                                        │
+│ Web and remote        Inte┏ New Queues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
+│ Plugins               Brid┃ name          demo-q                                         ┃                           │
+│ Overlay               Ligh┃ filter        session.light == "red"                         ┃                           │
+│ Groups                Key ┃ The rule choosing which sessions are in that list.           ┃                           │
+│ States                Flow┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Attention             Queues               ││                                                                        │
+│ Wizards               Writes               ││                                                                        │
+│ Web views             This device          ││                                                                        │
+│ Setup repositories... Config sync...       ││                                                                        │
+│ Reset Neil...                              ││                                                                        │
 │                                            ││                                                                        │
 │                                            ││                                                                        │
 │                                            ││                                                                        │

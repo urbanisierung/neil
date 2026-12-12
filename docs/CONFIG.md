@@ -378,6 +378,10 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `command.fail` | Regular expressions: a matching line means it failed and needs you. | none |
 | `command.every` | `once` only: run again this long after the last run ended (`"10s"`, `"1h"`; min 5s). | run once |
 | `command.notify` | Notify when it needs you (`true`), never (`false`) or only when it failed (`"fail"`). | `true` |
+| `project.name` | A declared Claude Code project: its name in the Left column and palette (PROJECTS.md). | none |
+| `project.url` | Its page, `https://claude.ai/code/<id>` (https, claude.ai only); Neil only opens it. | none |
+| `project.repos` | Repositories (`owner/name`) whose sessions group under it. | none |
+| `project.dirs` | Folders (`~/` allowed) whose sessions group under it. | none |
 | `config_agent.model` | The Claude model for Configure with agent (`--model` overrides once). | `haiku` |
 <!-- config-docs:end -->
 

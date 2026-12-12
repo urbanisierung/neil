@@ -10,22 +10,22 @@
 │ Browser               Keys                 │┃ max_per_minute         6                                      default  ┃
 │ Shell                 Allow rules          │┃   Upper limit of notifications per minute. · default 6                 ┃
 │ Agents                Saved commands       │┃ urgency                normal                                 default  ┃
-│ Ledger                Plan limits          │┃   How insistent notifications are: low, normal, critical. · default no ┃
-│ Prices                Diary                │┃ sound                  on                                     user     ┃
-│ Organize              Notes                │┃   Play a sound with each notification. · default true                  ┃
-│ Config agent          Session grants       │┃ sound_name             —                                      default  ┃
-│ Retention             Backup               │┃   Which system sound to play. · default system                         ┃
-│ Updates               Web and remote       │┃ sound_file             —                                      default  ┃
-│ Integrations          Plugins              │┃   A sound file of your own to play instead. · default none             ┃
-│ Bridges               Overlay              │┃ quiet.start            —                                      default  ┃
-│ Light                 Groups               │┃   Time of day when quiet hours begin, as HH:MM. · default none         ┃
-│ Key bindings          States               │┃ quiet.end              —                                      default  ┃
-│ Flows                 Attention            │┃   Time of day when quiet hours end, as HH:MM. · default none           ┃
-│ Queues                Wizards              │┃ quiet.utc_offset_minut —                                      default  ┃
-│ Writes                Web views            │┃   Time zone of quiet hours, as minutes from UTC. · default local       ┃
-│ This device           Setup repositories...│┃ quiet.allow_critical   off                                    default  ┃
-│ Config sync...        Reset Neil...        │┃   Whether critical notifications still come through in quiet hours. ·  ┃
-│                                            │┃ rules                  {}                                     default  ┃
+│ Claude projects       Ledger               │┃   How insistent notifications are: low, normal, critical. · default no ┃
+│ Plan limits           Prices               │┃ sound                  on                                     user     ┃
+│ Diary                 Organize             │┃   Play a sound with each notification. · default true                  ┃
+│ Notes                 Config agent         │┃ sound_name             —                                      default  ┃
+│ Session grants        Retention            │┃   Which system sound to play. · default system                         ┃
+│ Backup                Updates              │┃ sound_file             —                                      default  ┃
+│ Web and remote        Integrations         │┃   A sound file of your own to play instead. · default none             ┃
+│ Plugins               Bridges              │┃ quiet.start            —                                      default  ┃
+│ Overlay               Light                │┃   Time of day when quiet hours begin, as HH:MM. · default none         ┃
+│ Groups                Key bindings         │┃ quiet.end              —                                      default  ┃
+│ States                Flows                │┃   Time of day when quiet hours end, as HH:MM. · default none           ┃
+│ Attention             Queues               │┃ quiet.utc_offset_minut —                                      default  ┃
+│ Wizards               Writes               │┃   Time zone of quiet hours, as minutes from UTC. · default local       ┃
+│ Web views             This device          │┃ quiet.allow_critical   off                                    default  ┃
+│ Setup repositories... Config sync...       │┃   Whether critical notifications still come through in quiet hours. ·  ┃
+│ Reset Neil...                              │┃ rules                  {}                                     default  ┃
 │                                            │┃   Which rule name raises which kind of notification. · default built-i ┃
 │                                            │┃ mute_repos             —                                      default  ┃
 │                                            │┃   Repositories (owner/name) whose sessions never raise a desktop notif ┃

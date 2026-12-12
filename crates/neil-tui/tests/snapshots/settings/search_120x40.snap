@@ -10,22 +10,22 @@
 │ Browser               Keys                 │┃   Time zone of quiet hours, as minutes from UTC. · default local       ┃
 │ Shell                 Allow rules          │┃ notify.quiet.allow_cri off                                    default  ┃
 │ Agents                Saved commands       │┃   Whether critical notifications still come through in quiet hours. ·  ┃
-│ Ledger                Plan limits          │┃                                                                        ┃
-│ Prices                Diary                │┃                                                                        ┃
-│ Organize              Notes                │┃                                                                        ┃
-│ Config agent          Session grants       │┃                                                                        ┃
-│ Retention             Backup               │┃                                                                        ┃
-│ Updates               Web and remote       │┃                                                                        ┃
-│ Integrations          Plugins              │┃                                                                        ┃
-│ Bridges               Overlay              │┃                                                                        ┃
-│ Light                 Groups               │┃                                                                        ┃
-│ Key bindings          States               │┃                                                                        ┃
-│ Flows                 Attention            │┃                                                                        ┃
-│ Queues                Wizards              │┃                                                                        ┃
-│ Writes                Web views            │┃                                                                        ┃
-│ This device           Setup repositories...│┃                                                                        ┃
-│ Config sync...        Reset Neil...        │┃                                                                        ┃
-│                                            │┃                                                                        ┃
+│ Claude projects       Ledger               │┃                                                                        ┃
+│ Plan limits           Prices               │┃                                                                        ┃
+│ Diary                 Organize             │┃                                                                        ┃
+│ Notes                 Config agent         │┃                                                                        ┃
+│ Session grants        Retention            │┃                                                                        ┃
+│ Backup                Updates              │┃                                                                        ┃
+│ Web and remote        Integrations         │┃                                                                        ┃
+│ Plugins               Bridges              │┃                                                                        ┃
+│ Overlay               Light                │┃                                                                        ┃
+│ Groups                Key bindings         │┃                                                                        ┃
+│ States                Flows                │┃                                                                        ┃
+│ Attention             Queues               │┃                                                                        ┃
+│ Wizards               Writes               │┃                                                                        ┃
+│ Web views             This device          │┃                                                                        ┃
+│ Setup repositories... Config sync...       │┃                                                                        ┃
+│ Reset Neil...                              │┃                                                                        ┃
 │                                            │┃                                                                        ┃
 │                                            │┃                                                                        ┃
 │                                            │┃                                                                        ┃

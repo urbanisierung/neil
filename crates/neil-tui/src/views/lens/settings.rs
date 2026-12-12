@@ -132,6 +132,13 @@ pub const DEFS: &[Def] = &[
         Shape::Array("name"),
         None,
     ),
+    d(
+        "project",
+        "Claude projects",
+        "project.",
+        Shape::Array("name"),
+        None,
+    ),
     d("ledger", "Ledger", "ledger.", S, None),
     d("limits", "Plan limits", "limits.", S, None),
     d("ledger.prices", "Prices", "ledger.prices.<model>.", M, None),

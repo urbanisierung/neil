@@ -39,8 +39,49 @@ pub fn routine_url(trigger_id: &str) -> Option<String> {
         .then(|| format!("https://{HOST}/code/routines/{trigger_id}"))
 }
 
+/// Longest project link accepted.
+const PROJECT_URL_MAX: usize = 200;
+
+/// A Claude Code project link the user declared (`[[project]] url`): exactly
+/// `https://claude.ai/code/<segment>[/<segment>[/<segment>]]` with segments of
+/// `[A-Za-z0-9_.-]` (never `.` or `..`). No user, port, query or fragment. Neil never reads
+/// the page; the link is only handed to the browser. Returns the reason when it is not one.
+pub fn check_project_url(u: &str) -> Result<(), String> {
+    let prefix = format!("https://{HOST}/code/");
+    let Some(path) = u.strip_prefix(&prefix) else {
+        return Err(format!(
+            "must be a https://{HOST}/code/... link (https and host {HOST} only)"
+        ));
+    };
+    if u.len() > PROJECT_URL_MAX {
+        return Err(format!("must be at most {PROJECT_URL_MAX} characters"));
+    }
+    let segs: Vec<&str> = path.split('/').collect();
+    let seg_ok = |s: &&str| {
+        !s.is_empty()
+            && *s != "."
+            && *s != ".."
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    };
+    if segs.len() > 3 || !segs.iter().all(seg_ok) {
+        return Err(
+            "the part after /code/ must be 1-3 names of letters, digits, `_ - .` (no query, fragment, port or user)"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// The declared project link as it may be opened, `None` when [`check_project_url`] fails.
+pub fn project_url(u: &str) -> Option<String> {
+    let u = u.trim();
+    check_project_url(u).ok().map(|()| u.to_string())
+}
+
 /// True only for URLs this module builds (exact scheme + host, `/code`, `/code/<id>` or
-/// `/code/routines/<trigger id>`).
+/// `/code/routines/<trigger id>`). A declared project link is checked by
+/// [`check_project_url`] instead.
 pub fn is_claude_ai_url(u: &str) -> bool {
     u == home_url()
         || u.strip_prefix(&format!("https://{HOST}/code/routines/"))

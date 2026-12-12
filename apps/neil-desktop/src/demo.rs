@@ -1975,6 +1975,13 @@ pub async fn run() -> Result<ExitCode> {
         }
     }
     profiles(&mut cfg, &dir);
+    // One declared Claude Code project (a made-up link; the demo opens nothing).
+    cfg.project = vec![neil_core::config::ProjectEntry {
+        name: "Widgets".into(),
+        url: "https://claude.ai/code/proj_acme_widgets".into(),
+        repos: vec!["acme/widgets".into()],
+        dirs: vec![],
+    }];
     seed_memory(&dir)?;
     // The demo dir is the one work folder (see the checkout finder below).
     for p in cfg.profiles.values_mut() {
