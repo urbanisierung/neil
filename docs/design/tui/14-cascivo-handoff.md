@@ -83,11 +83,9 @@ debug binary draws, moves on `j` and restores the terminal on `Ctrl+Q`.)
 
 No migration in this lane.
 
-## Upstream issue (not filed)
+## Upstream issue: filed as https://github.com/cascivo/cascivo/issues/357
 
-`gh api repos/cascivo/cascivo/issues` is refused for this session (the repository is not
-enabled, and attaching it was denied). The text below is ready to post as a new issue in
-cascivo/cascivo. It has no project details.
+The lane session could not post it; the parent session posted the text below as #357.
 
 ---
 
