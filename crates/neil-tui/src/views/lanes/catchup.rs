@@ -129,6 +129,15 @@ pub enum Msg {
     Loaded(BTreeSet<u64>),
     /// What the last run kept (`None`: nothing).
     Kept(Option<neil_ui::catchup_keep::Kept>),
+    /// The folded title groups of the Left column were read.
+    LeftLoaded(BTreeSet<u64>),
+    /// The Left column folded or opened a title group: keep the folds (off the loop).
+    LeftSave,
+}
+
+/// The message the Left column sends when a title group folds or opens.
+pub fn left_save() -> Root {
+    wrap(Msg::LeftSave)
 }
 
 fn wrap(m: Msg) -> Root {
@@ -292,6 +301,8 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Loaded(set) => {
             app.lanes.open_titles.extend(set);
         }
+        Msg::LeftLoaded(set) => crate::views::left::set_folded_titles(app, set),
+        Msg::LeftSave => save_left(app),
         Msg::Kept(k) => {
             // A first run, or an unreadable file: nothing to compare with.
             app.lanes.catchup.restored = k.is_none();
@@ -425,6 +436,7 @@ pub fn load(app: &App) {
     };
     j.run(move |send| {
         send(wrap(Msg::Loaded(neil_ui::title_group::load(&d))));
+        send(wrap(Msg::LeftLoaded(neil_ui::title_group::load_left(&d))));
         send(wrap(Msg::Kept(neil_ui::catchup_keep::load(&d))));
     });
 }
@@ -437,6 +449,17 @@ pub fn save(app: &App) {
     let set = app.lanes.open_titles.clone();
     j.run(move |_| {
         let _ = neil_ui::title_group::save(&d, &set);
+    });
+}
+
+/// Writes the folded title groups of the Left column (a job; nothing without a job runner).
+fn save_left(app: &App) {
+    let (Some(j), Some(d)) = (app.jobs.as_ref(), dir(app)) else {
+        return;
+    };
+    let set = crate::views::left::folded_titles(app);
+    j.run(move |_| {
+        let _ = neil_ui::title_group::save_left(&d, &set);
     });
 }
 

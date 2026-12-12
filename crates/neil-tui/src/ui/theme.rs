@@ -20,13 +20,18 @@ pub const MODAL: &str = "border-thick border-accent";
 /// in the kit's custom slot 0. Set by [`app_colors`]; quantized with the rest of the palette.
 pub const MERGED: Role = Role::Custom(0);
 
-/// `theme` with Neil's app colours: [`MERGED`] is `#a371f7` on dark, `#8250df` on light.
+/// `theme` with Neil's app colours for `depth`: [`MERGED`] is `#a371f7` on dark, `#8250df` on
+/// light. The kit's 16-colour step picks by hue and renders those violets as light blue, so at
+/// [`ColorDepth::Ansi16`] it gets a magenta-hued twin (`#e071f7` / `#c050df`) that maps to
+/// magenta; 256 and truecolor keep the violets.
 #[must_use]
-pub fn app_colors(theme: Theme) -> Theme {
-    let rgb = if theme.name() == "light" {
-        (0x82, 0x50, 0xdf)
-    } else {
-        (0xa3, 0x71, 0xf7)
+pub fn app_colors(theme: Theme, depth: ColorDepth) -> Theme {
+    let light = theme.name() == "light";
+    let rgb = match (light, depth == ColorDepth::Ansi16) {
+        (true, false) => (0x82, 0x50, 0xdf),
+        (true, true) => (0xc0, 0x50, 0xdf),
+        (false, false) => (0xa3, 0x71, 0xf7),
+        (false, true) => (0xe0, 0x71, 0xf7),
     };
     theme.with_custom(0, rgb)
 }
@@ -81,7 +86,7 @@ pub fn pick(no_color: Option<&str>, colorterm: Option<&str>, term: &str, fgbg: &
     if depth == ColorDepth::Ansi256 && colorterm.is_none() && basic {
         depth = ColorDepth::Ansi16;
     }
-    app_colors(Theme::by_name(name).cloned().unwrap_or_default()).quantize(depth)
+    app_colors(Theme::by_name(name).cloned().unwrap_or_default(), depth).quantize(depth)
 }
 
 /// [`pick`] from the environment.
@@ -104,13 +109,16 @@ mod tests {
     fn merged_is_purple_by_depth() {
         let dark = Theme::by_name("terminal").cloned().unwrap();
         let light = Theme::by_name("light").cloned().unwrap();
-        let at = |t: &Theme, d| app_colors(t.clone()).quantize(d).color(MERGED);
+        let at = |t: &Theme, d| app_colors(t.clone(), d).quantize(d).color(MERGED);
         assert_eq!(at(&dark, ColorDepth::TrueColor), Color::Rgb(163, 113, 247));
         assert_eq!(at(&light, ColorDepth::TrueColor), Color::Rgb(130, 80, 223));
         assert_eq!(at(&dark, ColorDepth::Ansi256), Color::Indexed(135));
         assert_eq!(at(&light, ColorDepth::Ansi256), Color::Indexed(98));
-        // The kit quantizes by hue: this violet is light blue at 16 colours (glyph `●` carries it).
-        assert_eq!(at(&dark, ColorDepth::Ansi16), Color::LightBlue);
+        // The kit quantizes by hue (the violets would be light blue): 16 colours get a twin.
+        for t in [&dark, &light] {
+            let c = at(t, ColorDepth::Ansi16);
+            assert!(matches!(c, Color::Magenta | Color::LightMagenta), "{c:?}");
+        }
         assert_eq!(at(&dark, ColorDepth::None), Color::Reset);
     }
 

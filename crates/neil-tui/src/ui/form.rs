@@ -217,6 +217,9 @@ pub struct Items {
     pub id: &'static str,
     pub len: usize,
     pub h: u16,
+    /// Cells per row (1 = a plain list); items fill a row left to right, so a dense rail
+    /// shows `cols` times as many items per screen. `len`/`selected` stay item counts.
+    pub cols: u16,
     pub selected: usize,
     /// Highlight the selection (the pane has the keys).
     pub active: bool,
@@ -233,18 +236,33 @@ impl<M> Widget<M> for Items {
         } else {
             cx.style().add_modifier(Modifier::REVERSED)
         };
-        for (n, i) in self
+        let cols = usize::from(self.cols.max(1));
+        let cw = area.width / cols as u16;
+        let rows = self.len.div_ceil(cols);
+        for (n, r) in self
             .state
-            .window(self.len, area.height / h, self.selected)
+            .window(rows, area.height / h, self.selected / cols)
             .enumerate()
         {
-            let r = Rect::new(area.x, area.y + n as u16 * h, area.width, h);
-            let is_sel = i == self.selected;
-            if is_sel {
-                buf.set_style(Rect::new(r.x, r.y, r.width, 1), sel);
+            for c in 0..cols {
+                let i = r * cols + c;
+                if i >= self.len {
+                    break;
+                }
+                // The last cell takes the remainder of the width.
+                let w = if c + 1 == cols {
+                    area.width - cw * c as u16
+                } else {
+                    cw
+                };
+                let rect = Rect::new(area.x + cw * c as u16, area.y + n as u16 * h, w, h);
+                let is_sel = i == self.selected;
+                if is_sel {
+                    buf.set_style(Rect::new(rect.x, rect.y, rect.width, 1), sel);
+                }
+                (self.paint)(i, rect, buf, cx, is_sel);
+                hits::push(rect, Target::new(self.id).item(i));
             }
-            (self.paint)(i, r, buf, cx, is_sel);
-            hits::push(r, Target::new(self.id).item(i));
         }
     }
     fn intrinsic(&self, _: Direction) -> u16 {

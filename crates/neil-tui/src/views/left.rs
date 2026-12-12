@@ -335,6 +335,7 @@ struct Sig {
     collapsed: BTreeSet<String>,
     folded: BTreeSet<SessionId>,
     toggled: BTreeSet<String>,
+    titles: BTreeSet<u64>,
 }
 
 struct Cache {
@@ -352,6 +353,9 @@ pub struct Local {
     cursor: RefCell<Option<Cursor>>,
     /// Keys whose fold is the opposite of the reducer's.
     toggled: RefCell<BTreeSet<String>>,
+    /// Folded title groups, by [`neil_ui::title_group::key_hash`] of their key: kept across
+    /// runs (`ui-left.toml` in the prefs dir, read and written on a job).
+    titles: RefCell<BTreeSet<u64>>,
     cache: RefCell<Option<Cache>>,
 }
 
@@ -365,12 +369,34 @@ fn local(app: &App) -> Rc<Local> {
     app.left_local.clone()
 }
 
-fn closed(e: &Entry, app: &App, toggled: &BTreeSet<String>) -> bool {
+/// The kept folded title groups (what the job writes).
+pub fn folded_titles(app: &App) -> BTreeSet<u64> {
+    app.left_local.titles.borrow().clone()
+}
+
+/// The folded title groups read at start (the cache is rebuilt on the next frame).
+pub fn set_folded_titles(app: &App, set: BTreeSet<u64>) {
+    *app.left_local.titles.borrow_mut() = set;
+}
+
+fn closed(e: &Entry, app: &App, toggled: &BTreeSet<String>, titles: &BTreeSet<u64>) -> bool {
+    if let Kind::Title { key, .. } = &e.kind {
+        // Open until the person folds it; the fold is kept.
+        return titles.contains(&neil_ui::title_group::key_hash(key));
+    }
+    closed_by(e, &app.host.st.collapsed, &app.host.st.folded, toggled)
+}
+
+fn closed_by(
+    e: &Entry,
+    collapsed: &BTreeSet<String>,
+    folded: &BTreeSet<SessionId>,
+    toggled: &BTreeSet<String>,
+) -> bool {
     let (base, key) = match &e.kind {
-        Kind::Group { key, .. } => (app.host.st.collapsed.contains(key), key.clone()),
-        Kind::Session { id, .. } => (app.host.st.folded.contains(id), fold_key(e)),
+        Kind::Group { key, .. } => (collapsed.contains(key), key.clone()),
+        Kind::Session { id, .. } => (folded.contains(id), fold_key(e)),
         Kind::Proj { key, .. } => (false, key.clone()),
-        // Open until the person folds it.
         Kind::Title { key, .. } => (false, key.clone()),
     };
     base != toggled.contains(&key)
@@ -394,6 +420,7 @@ fn ctx(app: &App) -> Ctx {
     let now = std::sync::Arc::downgrade(&app.fleet);
     let snap = std::sync::Arc::downgrade(&app.home.snap);
     let toggled = local.toggled.borrow().clone();
+    let titles = local.titles.borrow().clone();
     let mut cache = local.cache.borrow_mut();
     let fresh = match cache.as_ref() {
         Some(c) => c.fleet.ptr_eq(&now) && c.snap.ptr_eq(&snap),
@@ -416,13 +443,15 @@ fn ctx(app: &App) -> Ctx {
         s.collapsed == app.host.st.collapsed
             && s.folded == app.host.st.folded
             && s.toggled == toggled
+            && s.titles == titles
     });
     if !same {
-        c.vis = Rc::new(visible(&c.model, app, &toggled));
+        c.vis = Rc::new(visible(&c.model, app, &toggled, &titles));
         c.sig = Some(Sig {
             collapsed: app.host.st.collapsed.clone(),
             folded: app.host.st.folded.clone(),
             toggled,
+            titles,
         });
     }
     Ctx {
@@ -436,14 +465,14 @@ fn ctx(app: &App) -> Ctx {
     }
 }
 
-fn visible(m: &Model, app: &App, toggled: &BTreeSet<String>) -> Vec<Vis> {
+fn visible(m: &Model, app: &App, toggled: &BTreeSet<String>, titles: &BTreeSet<u64>) -> Vec<Vis> {
     let mut out = Vec::with_capacity(m.entries.len());
     let mut i = 0;
     while i < m.entries.len() {
         let e = &m.entries[i];
         let fold = if m.flat || !e.has_kids {
             if m.flat { Fold::None } else { Fold::Leaf }
-        } else if closed(e, app, toggled) {
+        } else if closed(e, app, toggled, titles) {
             Fold::Closed
         } else {
             Fold::Open
@@ -603,12 +632,20 @@ fn apply(c: &Ctx, a: Act) -> Option<Msg> {
             }
             let e = &c.model.entries[v.entry as usize];
             let key = fold_key(e);
+            *c.local.cursor.borrow_mut() = Some(ident(e));
+            c.scroll.follow();
+            if matches!(e.kind, Kind::Title { .. }) {
+                let h = neil_ui::title_group::key_hash(&key);
+                let mut t = c.local.titles.borrow_mut();
+                if !t.remove(&h) {
+                    t.insert(h);
+                }
+                return Some(crate::views::lanes::catchup::left_save());
+            }
             let mut t = c.local.toggled.borrow_mut();
             if !t.remove(&key) {
                 t.insert(key);
             }
-            *c.local.cursor.borrow_mut() = Some(ident(e));
-            c.scroll.follow();
             Some(fold_msg())
         }
         Act::Activate(i) => {
@@ -757,5 +794,50 @@ mod tests {
         );
         assert_eq!(out[0].end, 4);
         assert!(out[0].has_kids);
+    }
+
+    /// A folded title group is kept across runs (a new `Local` that reads the file); a group
+    /// that was never folded stays open.
+    #[test]
+    fn folded_title_group_is_kept_across_restarts() {
+        use neil_ui::title_group as tg;
+        let roots = vec![
+            node("fix flaky test in parser", vec![]),
+            node("fix flaky test in cache", vec![]),
+            node("fix flaky test in lexer", vec![]),
+            node("update widgets docs now", vec![]),
+            node("update widgets docs later", vec![]),
+            node("update widgets docs again", vec![]),
+        ];
+        let mut out = vec![];
+        titled_roots("acme/widgets", &roots, &mut out, &mut |r, d, o| {
+            put(r, d, o)
+        });
+        let keys: Vec<String> = out
+            .iter()
+            .filter_map(|e| match &e.kind {
+                Kind::Title { key, .. } => Some(key.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(keys.len(), 2);
+        let dir = std::env::temp_dir().join(format!("neil-left-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Fold the first group, as `apply` does, and write it as the job does.
+        let run1 = Local::default();
+        run1.titles.borrow_mut().insert(tg::key_hash(&keys[0]));
+        tg::save_left(&dir, &run1.titles.borrow()).unwrap();
+        // A new run: nothing folded until the file is read.
+        let run2 = Local::default();
+        assert!(run2.titles.borrow().is_empty());
+        *run2.titles.borrow_mut() = tg::load_left(&dir);
+        let t = run2.titles.borrow();
+        assert!(t.contains(&tg::key_hash(&keys[0])), "kept fold");
+        assert!(!t.contains(&tg::key_hash(&keys[1])), "unfolded stays open");
+        // The file holds numbers only.
+        let text = std::fs::read_to_string(dir.join(tg::LEFT_FILE)).unwrap();
+        assert!(text.starts_with("folded_titles = ["), "{text}");
+        assert!(!text.contains("acme"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

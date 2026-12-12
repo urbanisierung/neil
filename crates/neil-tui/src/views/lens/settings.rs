@@ -1927,6 +1927,7 @@ fn search_key(s: &mut State, k: &KeyEvent) {
 }
 
 fn main_key(app: &mut App, k: &KeyEvent, fx: &mut Fx) {
+    let rail_cols: u16 = if compact(app) { 1 } else { 2 };
     let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
     let s = &mut app.settings;
     let page = s.items_list.rows();
@@ -1945,7 +1946,7 @@ fn main_key(app: &mut App, k: &KeyEvent, fx: &mut Fx) {
             k,
             s.sec,
             s.model.secs.len() + ACTIONS.len(),
-            s.secs_list.rows(),
+            s.secs_list.rows() * rail_cols,
         )
     {
         s.sec = n;
@@ -2449,6 +2450,8 @@ pub fn view(app: &App) -> Node<RootMsg> {
     let s = &app.settings;
     let model = s.model.clone();
     let compact = compact(app);
+    // Wide screens lay the rail out in two columns so every section shows at once.
+    let cols: u16 = if compact { 1 } else { 2 };
     let status = match &s.data {
         None if s.fail.is_some() => "could not read".to_string(),
         None => "reading…".to_string(),
@@ -2486,7 +2489,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
                     label,
                     cx.style(),
                 );
-                rail_cue(&rail, rail_len, i, a, b, cue);
+                rail_cue(&rail, rail_len, cols, i, a, b, cue);
                 return;
             }
             let def = &DEFS[m2.secs[i].def];
@@ -2502,7 +2505,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
             if restart.iter().any(|r| r == key) {
                 form::put(b, a.x + 2 + n, a.y, 2, "↻", role(cx, Role::Warning));
             }
-            rail_cue(&rail, rail_len, i, a, b, cue);
+            rail_cue(&rail, rail_len, cols, i, a, b, cue);
         },
     );
     let secs = Node::leaf(
@@ -2511,6 +2514,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
             id: SECS,
             len: model.secs.len() + ACTIONS.len(),
             h: 1,
+            cols,
             selected: s.sec,
             active: !s.fields,
             state: s.secs_list.clone(),
@@ -2556,6 +2560,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
             id: ITEMS,
             len: list_len(s),
             h: 2,
+            cols: 1,
             selected: s.sel,
             active: s.fields,
             state: s.items_list.clone(),
@@ -2584,7 +2589,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
         if s.data.is_none() {
             match &s.fail {
                 Some(why) => right.push(line(
-                    format!(" Could not read settings: {why}. Press r to try again."),
+                    format!(" Could not read settings. Press r to try again. ({why})"),
                     "text-danger",
                 )),
                 None => right.push(line(" Reading settings…", "text-muted")),
@@ -2597,7 +2602,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
     let left = col(
         &format!(
             "{} {}",
-            if compact { "grow" } else { "w-24 shrink-0" },
+            if compact { "grow" } else { "w-46 shrink-0" },
             fr(on && !s.fields)
         ),
         [secs],
@@ -2627,21 +2632,25 @@ pub fn view(app: &App) -> Node<RootMsg> {
     col("", root)
 }
 
-/// Scroll cue of the section rail: the first visible row shows `↑ n` when sections are above
-/// it and the last shows `↓ n` when sections are below, right-aligned over the row.
+/// Scroll cue of the section rail: the first visible cell shows `↑ n` when sections are above
+/// it and the last shows `↓ n` when sections are below, right-aligned over the cell. `cols` is
+/// the rail's cells per row (the list scrolls by rows).
 fn rail_cue(
     list: &ListState,
     len: usize,
+    cols: u16,
     i: usize,
     a: Rect,
     b: &mut Buffer,
     style: ratatui::style::Style,
 ) {
+    let cols = usize::from(cols.max(1));
     let (top, rows) = (list.top(), usize::from(list.rows()));
-    let text = if i == top && top > 0 {
-        format!("↑{top}")
-    } else if rows > 0 && i + 1 == top + rows && top + rows < len {
-        format!("↓{}", len - top - rows)
+    let (first, end) = (top * cols, ((top + rows) * cols).min(len));
+    let text = if i == first && top > 0 {
+        format!("↑{first}")
+    } else if rows > 0 && i + 1 == end && end < len {
+        format!("↓{}", len - end)
     } else {
         return;
     };
@@ -2679,6 +2688,7 @@ fn popup(p: &Pop, name: &str) -> Node<RootMsg> {
                         id: POP,
                         len: rows.len(),
                         h: 1,
+                        cols: 1,
                         selected: sel,
                         active: true,
                         state: ListState::new(),
