@@ -155,6 +155,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("profiles.<p>.gh_config_dir", "Folder of another GitHub login (`gh`) used to find this login's cloud sessions.", "the default `gh` login", L, None, FieldKind::Path),
     f("profiles.<p>.cloud_scope", "Repos whose cloud sessions it shows: `owner/*`, `owner/name`; `!` excludes (empty: all).", "none", L, None, FieldKind::List(&FieldKind::Text)),
     f("profiles.<p>.opencode_bin", "A different opencode program for this login.", "`global.opencode_bin`", A, None, FieldKind::Path),
+    f("profiles.<p>.agent_bin", "Per-agent programs for this login (`{ codex = \"/opt/codex\" }`); beat `[[agent]] bin`.", "`[[agent]] bin`", A, None, FieldKind::Opaque),
     f("profiles.<p>.default_agent", "Agent a new session runs when you do not say: `claude`, `codex` or another (AGENTS.md).", "`claude`", L, None, FieldKind::Text),
     f("profiles.<p>.home", "Home folder sessions of this login see.", "your home", A, None, FieldKind::Path),
     f("profiles.<p>.data_dir", "Separate Neil data folder for this login.", "`global.data_dir`", A, None, FieldKind::Path),
@@ -334,7 +335,8 @@ pub static FIELDS: &[FieldDoc] = &[
     f("agent.args", "Arguments on every start, before the prompt.", "none", A, None, FieldKind::Opaque),
     f("agent.prompt", "Where the first prompt goes: `arg`, `flag:<flag>`, `type` or `none`.", "built-in, else `none`", A, None, FieldKind::Opaque),
     f("agent.resume", "Arguments that resume the folder's last session; `[]`: no resume.", "built-in, else none", A, None, FieldKind::Opaque),
-    f("agent.usage", "Where usage numbers come from: only `none` (shown as —).", "`none`", A, None, FieldKind::Opaque),
+    f("agent.resume_id", "Arguments that resume one known session; `{id}` marks its id.", "built-in (codex, gemini), else none", A, None, FieldKind::Opaque),
+    f("agent.usage", "Where usage numbers come from: `codex`, `gemini` (session files) or `none` (—).", "built-in, else `none`", A, None, FieldKind::Opaque),
     f("command.name", "A saved command's name in the `!` palette (WATCHES.md).", "none", L, None, FieldKind::Opaque),
     f("command.argv", "The program and its arguments; no shell unless you write `sh -c`.", "none", L, None, FieldKind::Opaque),
     f("command.project", "A project name or `owner/name` it is for; without it, every project.", "none", L, None, FieldKind::Opaque),
@@ -349,6 +351,7 @@ pub static FIELDS: &[FieldDoc] = &[
 /// Keys with no form editor, each with the reason (checked against `FIELDS` by tests).
 pub const OPAQUE: &[(&str, &str)] = &[
     ("profiles.<p>.local_env", "map of variable name to value"),
+    ("profiles.<p>.agent_bin", "map of agent name to program"),
     (
         "repos.review_flow.steps",
         "ordered list of structured steps",
@@ -384,6 +387,7 @@ pub const OPAQUE: &[(&str, &str)] = &[
     ("agent.args", "ordered list of arguments"),
     ("agent.prompt", "part of an agent table entry"),
     ("agent.resume", "ordered list of arguments"),
+    ("agent.resume_id", "ordered list of arguments"),
     ("agent.usage", "part of an agent table entry"),
     (
         "command.name",

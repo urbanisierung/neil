@@ -22,7 +22,8 @@ each agent; adding an agent adds a row, not code.
 | `args` | Arguments before the prompt, every start | `args` |
 | `prompt` | Where the first prompt goes: `arg` (last argument), `flag:<f>` (`<f> "<prompt>"`), `type` (typed into the terminal once it is ready), `none` | `prompt` |
 | `resume` | Arguments of a resume start (in the old working folder); empty = no resume | `resume` |
-| `usage` | Token source: `claude` (Neil's own reader) or `none` (Details show `—`) | `usage` |
+| `resume_id` | Arguments of a resume start of one known session; `{id}` (once) is the agent's own session id; empty = none | `resume_id` |
+| `usage` | Source of token usage and of the agent's session id: `claude` (Neil's own reader, claude only), `codex`, `gemini` (session files), or `none` (Details show `—`) | `usage` (`codex`, `gemini`, `none`) |
 | `idle` | Status source: `screen` (claude only) or `soft` ("maybe waiting" after a quiet screen) | fixed, not configurable |
 | `mark` | Row glyph | fixed per built-in; `◇` for added agents |
 
@@ -38,6 +39,9 @@ First read on 2026-12-12 through a summarising fetcher. Then checked on 2026-12-
 real installs in a container: `codex-cli 0.177.3`, `gemini 0.73.0`, `aider 0.86.2` (aider
 needs Python 3.12; 3.13 fails to build). Only `--help`, version output and file layout; no
 login, no key, no prompt sent. "verified (vX)" = seen in that version's `--help`.
+"verified from source vX (file)" = read in the agent's open-source tree at that tag (session
+files, token fields); the agents were not run against a login, so no real session file was
+seen.
 
 ### Codex CLI (`codex`, 0.177.3)
 
@@ -45,10 +49,12 @@ login, no key, no prompt sent. "verified (vX)" = seen in that version's `--help`
 |---|---|---|
 | TUI with first prompt | `codex [OPTIONS] [PROMPT]` | verified (0.177.3) |
 | Resume latest in this folder | `codex resume --last` (`resume [SESSION_ID] [PROMPT]`; `--all` turns the folder filter off) | verified (0.177.3) |
-| Resume by id | `codex resume <SESSION_ID>` (UUID or name) | verified (0.177.3); not used (Neil cannot read the id) |
+| Resume by id | `codex resume <SESSION_ID>` (UUID or name) | verified (0.177.3); used when Neil read the id from the rollout file (F3, §4) |
 | Approvals / sandbox | `-a/--ask-for-approval`, `-s/--sandbox`, `--dangerously-bypass-approvals-and-sandbox`. **There is no `--yolo` in 0.177.3** (the earlier doc said so; Neil never passed it) | verified (0.177.3); Neil passes none |
 | Home | `CODEX_HOME` (default `~/.codex`) | seen in `--help` ("`$CODEX_HOME/<name>.config.toml`") |
-| Token usage | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, `token_count` events | **assumed**: a session file exists only after a model call (needs a login). Also `codex migrate-rollouts` moves "legacy local sessions to paginated thread history", so the layout is changing. → usage `none` |
+| Session files | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-YYYY-MM-DDTHH-MM-SS-<thread-uuid>.jsonl` (a revert writes `…-<thread-uuid>_<rollout-uuid>.jsonl`; a compressed `.jsonl.zst` sibling is not read) | verified from source `rust-v0.177.3` (`codex-rs/rollout`, `codex-rs/history`); not run against a login |
+| Rollout lines | `{timestamp, type, payload}`; `session_meta` (`id`, `cwd`, `timestamp`, `parent_thread_id` for a sub-agent), `turn_context` (`model`), `event_msg` `token_count` (`info` null or `{total_token_usage, last_token_usage}`), `token_usage_record` (`model`, `thread_token_usage`), `compacted` (`latest_token_usage_record`) | verified from source `rust-v0.177.3` (`codex-rs/history/src/rollout_payload.rs`, `codex-rs/protocol/src/protocol.rs`). Old files: a bare first line `{id, timestamp, instructions}` with no `cwd` (id yes, folder no) |
+| Token usage | latest cumulative total (`total_token_usage` or `thread_token_usage`), not a sum; `TokenUsage` = `{input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens, reasoning_output_tokens, total_tokens}` | verified from source `rust-v0.177.3` (`protocol.rs`) → usage `codex`. `codex migrate-rollouts` ("paginated" history) keeps the file name and place per the source; whether the pages keep token lines in the same file is **not verified** (such a file reads as no usage) |
 
 ### Gemini CLI (`gemini`, 0.73.0)
 
@@ -58,8 +64,10 @@ login, no key, no prompt sent. "verified (vX)" = seen in that version's `--help`
 | Non-interactive (not used) | `-p` | verified (0.73.0) |
 | Resume latest (per project) | `gemini --resume latest` (`-r`; also an index number) | verified (0.73.0) |
 | Approvals | `--approval-mode default\|auto_edit\|yolo\|plan`, `-y/--yolo` | verified (0.73.0); Neil passes none |
-| Sessions | `~/.gemini/tmp/<project>/...` (`--list-sessions`, `--session-id`, `--session-file` exist) | start-up creates `~/.gemini/tmp/<project>/.project_root`; the `chats/` folder is made at the first model call, so **assumed** |
-| Token usage | `/stats` in the TUI; no file schema | **assumed** (needs a login) → usage `none` |
+| Resume by id | `gemini --resume <sessionId>` (also `latest`, an index) | verified from source `v0.73.0` (`packages/cli/src/utils/sessionUtils.ts`); used when Neil read the id (F3, §4) |
+| Sessions | `<gemini dir>/tmp/<projectId>/chats/session-<YYYY-MM-DDTHH-MM>-<first 8 of the id>.jsonl` (older versions `.json`; sub-agents in `chats/<parentSessionId>/`, not read). `<gemini dir>` = `$GEMINI_CLI_HOME` or the home, plus `/.gemini` | verified from source `v0.73.0` (`chatRecordingService.ts`, `config/storage.ts`, `utils/paths.ts`); not run against a login |
+| Project id | `<gemini dir>/projects.json` = `{"projects": {"<absolute path>": "<short id>"}}`; fallback `tmp/<id>/.project_root` holds the path; legacy folder = SHA-256 hex of the path | verified from source `v0.73.0` (`config/projectRegistry.ts`, `config/storage.ts`) |
+| Session JSONL | first line `{sessionId, projectHash, startTime, lastUpdated, kind}`; message records `{id, type, timestamp, tokens?: {input, output, cached, thoughts?, tool?, total}}`; updates `{"$set":…}`, `{"$patch":…}`, `{"$rewindTo": id}` | verified from source `v0.73.0` (`chatRecordingTypes.ts`, `chatRecordingService.ts`) → usage `gemini`: the sum over the kept `gemini` messages. `input` repeats the context each call, so this is **billed** tokens (as Claude's reader sums), not the conversation size |
 
 ### aider (`aider`, 0.86.2)
 
@@ -74,8 +82,11 @@ login, no key, no prompt sent. "verified (vX)" = seen in that version's `--help`
 
 Typing the prompt (`type`) reuses the bracketed-paste path that already serves Windows
 `.cmd` shims: the text is pasted once the program switches bracketed paste on, then Enter.
-That aider's prompt_toolkit input accepts it this way is still **assumed**: aider checks its
-model and key at start and stops without a key, so the input line cannot be reached here.
+That aider's input accepts a bracketed paste is **verified from source** `v0.86.2`
+(`aider/io.py`, a `prompt_toolkit` `PromptSession`, which handles bracketed paste by
+default). It was **not run live**: aider checks its model and key at start and stops without
+a key. aider writes no session id and no usage file, so it has no `usage` reader and no
+`resume_id`: it resumes with `--restore-chat-history` in the folder.
 
 ## 4. Decisions
 
@@ -85,12 +96,32 @@ model and key at start and stops without a key, so the input line cannot be reac
   claude and opencode; opencode keeps its own backend (no behaviour change). Same
   environment isolation as opencode: allowlist + granted `local_env`, `CLAUDE_*` dropped,
   claude tool argv refused, `permission_mode` not applied.
-- **Resume = the agent's resume argv in the old working folder**, no prompt. Codex and Gemini
-  pick "the latest session of this folder"; if another session ran in the same folder later,
-  that one resumes (said in Details and docs). Aider restores the folder's chat history.
+- **Resume = the agent's resume argv in the old working folder**, no prompt. When Neil
+  stored the agent's own session id (F3), `resume_id` is used (`codex resume <id>`,
+  `gemini --resume <id>`): that session resumes. Else Codex and Gemini pick "the latest
+  session of this folder"; if another session ran in the same folder later, that one resumes
+  (said in Details and docs). Aider restores the folder's chat history.
+- **The agent's session id** (F3) is read from the session file, never the screen. After a
+  codex or gemini session starts, each tick (on the blocking pool) looks for the files of
+  its working folder created since the spawn (Codex: `session_meta.cwd`; Gemini:
+  `projects.json` to the `chats` folder). Exactly one file: its id is stored in
+  `session_resume.claude_session_id`, which then holds the agent's own id for non-claude
+  agents (no migration). Two or more files (two sessions of one folder started in the
+  window), or none: the id stays unset and the resume falls back to the "latest" argv; a
+  file whose id another Neil session already took is skipped. The id must be `[A-Za-z0-9._-]`,
+  at most 128, not starting with `-`, or it is never stored or passed.
+- **File reads never run on the UI thread.** The id lookup runs in the orchestrator's tick on
+  `spawn_blocking`. The Details "Tokens" fact is read by a lanes job (`Store::agent_usage`, a
+  job thread), cached per file by `(size, mtime)` and per session by the located path; the
+  view only paints the cached result (`—` until it arrives or when no file is found). Only
+  counters, ids, the folder and the model are read; message text is never parsed into a type.
 - **Status**: every non-claude agent uses the soft "maybe waiting" signal; no decision cards.
-- **Usage**: `none` for all three; the row's Details show `Tokens —`. The table field is ready
-  for a reader (F2).
+- **Usage**: `codex` and `gemini` read the agent's own session files (`neil_core::ledger::
+  agents`): Codex = the last cumulative total, Gemini = the sum of the kept model messages
+  (`$rewindTo` and `removeIds` honoured, other `$patch` fields ignored). The Details show
+  `Tokens 1.5k (in 1.2k, out 300)`. aider and added agents: `none` (`—`); an `[[agent]]` may
+  set `usage = "codex"` or `"gemini"` for a fork that writes the same files. Not in the ledger
+  or the limit forecasts (those stay Claude's): these numbers are shown only.
 - **Last agent per project**: derived, not stored. The picker preselects the agent of the
   newest local session row in the project, else the profile's `default_agent`. No migration;
   every instance sees the same answer.
@@ -103,6 +134,6 @@ model and key at start and stops without a key, so the input line cannot be reac
 
 | # | Item |
 |---|---|
-| F1 | Done (see §3), except: aider pasted first message, Codex/Gemini session files and usage (all need a login). |
-| F2 | Codex usage reader from `$CODEX_HOME/sessions` once the format is documented. |
-| F3 | Resume by session id (codex, gemini) once Neil can learn the id without reading the screen. |
+| F1 | Done (see §3). Source-verified: Codex session layout and `token_count`, Gemini sessions and token fields, aider's pasted first message. Not run live: any of them (all need a login or a key). |
+| F2 | Done: readers for Codex and Gemini session files, wired into the Details "Tokens" fact. Open: paginated Codex pages (token lines may not be in the rollout file); a Gemini file over 64 MiB is read from its tail. |
+| F3 | Done: the agent's id read from the session file, stored in `session_resume.claude_session_id`, used by `resume_id`. Open: a session started by `resume --last` gets no id (its file is older than the spawn). |

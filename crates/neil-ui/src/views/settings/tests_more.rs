@@ -97,6 +97,7 @@ fn every_section_is_listed_in_the_order_of_the_mockup() {
             "workflows",
             "notifications",
             "integrations",
+            "plugins",
             "keys",
             "ledger",
             "web",
@@ -412,6 +413,26 @@ fn workflows_list_their_files_and_open_the_log_or_the_file() {
             path: "/home/x/.config/neil/workflows/nightly.toml".into()
         })
     );
+    assert_eq!(changes(&u), 0);
+}
+
+#[test]
+fn plugins_list_installed_plugins_read_only() {
+    let mut u = ui(None);
+    run(&mut u, s(Act::Go(Sec::Plugins)));
+    assert!(Sec::ALL.contains(&Sec::Plugins) && Sec::parse("plugins") == Some(Sec::Plugins));
+    assert!(entries(&u, Sec::Plugins).is_empty());
+    u.hub.data.settings.plugins = vec![PluginRow {
+        name: "acme-feed".into(),
+        version: "1.2.0".into(),
+        description: "Acme widgets feed".into(),
+        enabled: true,
+        granted: "events".into(),
+    }];
+    let d = detail(&u).join("\n");
+    assert!(d.contains("acme-feed") && d.contains("1.2.0"), "{d}");
+    assert!(d.contains("granted") && d.contains("neil plugin"), "{d}");
+    run(&mut u, Action::AnswerEnter);
     assert_eq!(changes(&u), 0);
 }
 

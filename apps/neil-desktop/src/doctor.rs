@@ -179,15 +179,38 @@ fn local_checks(paths: &[PathBuf]) -> Vec<Check> {
 /// warning when it cannot be found. Agents without an entry add no line (they are optional).
 fn agent_checks(cfg: &Config) -> Vec<Check> {
     use neil_core::onboard::Probe;
-    neil_core::agents::all(cfg)
-        .into_iter()
-        .filter(|a| {
-            !matches!(a, neil_core::Agent::Claude | neil_core::Agent::Opencode)
-                && cfg.agent.iter().any(|e| e.name == a.as_str())
+    let base = neil_core::config::Profile::default();
+    // The default program, then one line per profile whose program differs.
+    let profiles = neil_core::config::profile::profile_names(cfg);
+    let mut rows: Vec<(
+        neil_core::Agent,
+        Option<String>,
+        &neil_core::config::Profile,
+    )> = vec![];
+    let named: Vec<(String, neil_core::config::Profile)> = profiles
+        .iter()
+        .filter_map(|n| {
+            neil_core::config::profile::profile(cfg, n).map(|p| (n.clone(), p.into_owned()))
         })
-        .map(|a| {
-            let bin = neil_core::agents::bin(cfg, a);
-            let name = format!("agent {}", a.as_str());
+        .collect();
+    for a in neil_core::agents::all(cfg).into_iter().filter(|a| {
+        !matches!(a, neil_core::Agent::Claude | neil_core::Agent::Opencode)
+            && cfg.agent.iter().any(|e| e.name == a.as_str())
+    }) {
+        rows.push((a, None, &base));
+        for (n, p) in &named {
+            if p.agent_bin.contains_key(a.as_str()) {
+                rows.push((a, Some(n.clone()), p));
+            }
+        }
+    }
+    rows.into_iter()
+        .map(|(a, who, prof)| {
+            let bin = prof.agent_bin(cfg, a);
+            let name = match &who {
+                Some(n) => format!("agent {} (profile {n})", a.as_str()),
+                None => format!("agent {}", a.as_str()),
+            };
             let p = std::path::Path::new(bin);
             let found = if p.is_absolute() {
                 p.is_file().then(|| p.to_path_buf())

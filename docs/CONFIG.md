@@ -186,6 +186,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.gh_config_dir` | Folder of another GitHub login (`gh`) used to find this login's cloud sessions. | the default `gh` login |
 | `profiles.<p>.cloud_scope` | Repos whose cloud sessions it shows: `owner/*`, `owner/name`; `!` excludes (empty: all). | none |
 | `profiles.<p>.opencode_bin` | A different opencode program for this login. | `global.opencode_bin` |
+| `profiles.<p>.agent_bin` | Per-agent programs for this login (`{ codex = "/opt/codex" }`); beat `[[agent]] bin`. | `[[agent]] bin` |
 | `profiles.<p>.default_agent` | Agent a new session runs when you do not say: `claude`, `codex` or another (AGENTS.md). | `claude` |
 | `profiles.<p>.home` | Home folder sessions of this login see. | your home |
 | `profiles.<p>.data_dir` | Separate Neil data folder for this login. | `global.data_dir` |
@@ -365,7 +366,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `agent.args` | Arguments on every start, before the prompt. | none |
 | `agent.prompt` | Where the first prompt goes: `arg`, `flag:<flag>`, `type` or `none`. | built-in, else `none` |
 | `agent.resume` | Arguments that resume the folder's last session; `[]`: no resume. | built-in, else none |
-| `agent.usage` | Where usage numbers come from: only `none` (shown as —). | `none` |
+| `agent.resume_id` | Arguments that resume one known session; `{id}` marks its id. | built-in (codex, gemini), else none |
+| `agent.usage` | Where usage numbers come from: `codex`, `gemini` (session files) or `none` (—). | built-in, else `none` |
 | `command.name` | A saved command's name in the `!` palette (WATCHES.md). | none |
 | `command.argv` | The program and its arguments; no shell unless you write `sh -c`. | none |
 | `command.project` | A project name or `owner/name` it is for; without it, every project. | none |

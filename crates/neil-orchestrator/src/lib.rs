@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 //! Session lifecycle, FIFO spawn queue, zero-token watchdog, auto-archive.
+mod agent_ids;
 pub mod allow;
 pub mod archive;
 pub mod branch_here;
@@ -21,6 +22,7 @@ pub mod service;
 pub mod tree;
 pub mod watchdog;
 
+pub use agent_ids::agent_home_for;
 pub use allow::AllowSuggestion;
 pub use clone_flow::{CheckoutHow, CheckoutReader, CloneJob};
 pub use cloud_follow::{ATTACH_UNAVAILABLE, CloudFollow};

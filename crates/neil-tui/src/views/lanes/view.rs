@@ -512,6 +512,20 @@ fn usage_card(app: &App) -> Vec<Node<Root>> {
     v
 }
 
+/// The Tokens fact of a codex or gemini session: `1.2k (in 900, out 300)`, `—` when the
+/// agent has no reader or its file is not found (yet).
+fn agent_tokens(reads: bool, u: Option<&neil_core::ledger::agents::AgentUsage>) -> String {
+    match u {
+        Some(u) if reads && u.records > 0 => format!(
+            "{} (in {}, out {})",
+            super::usage::tokens(u.io()),
+            super::usage::tokens(u.input),
+            super::usage::tokens(u.output)
+        ),
+        _ => "—".into(),
+    }
+}
+
 /// A local session's agent and, for opencode, its limits in words; staged attachments.
 fn agent_facts(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
     let mut v = vec![];
@@ -529,13 +543,19 @@ fn agent_facts(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
                 .map_or(ag.as_str().to_string(), |r| r.label.clone()),
         ));
         v.push(muted("no prompt detection (may be waiting)"));
-        v.push(muted(if row.as_ref().is_some_and(|r| r.can_resume()) {
-            "resume: the latest session of its folder"
-        } else {
-            "resume not supported"
-        }));
+        v.push(muted(
+            if row.as_ref().is_some_and(|r| !r.resume_id.is_empty()) {
+                "resume: its session, else the latest of its folder"
+            } else if row.as_ref().is_some_and(|r| r.can_resume()) {
+                "resume: the latest session of its folder"
+            } else {
+                "resume not supported"
+            },
+        ));
         if ag != neil_core::Agent::Opencode {
-            v.push(fact("Tokens", "—"));
+            let reads = row.as_ref().is_some_and(|r| r.usage.reads_files());
+            let u = app.lanes.agent_use.get(&x.id).and_then(|u| u.1.as_ref());
+            v.push(fact("Tokens", agent_tokens(reads, u)));
         }
     }
     let n = crate::views::dialogs::attach::staged_count(app, &id);
@@ -792,5 +812,25 @@ mod tests {
             "Ctrl+K menu · ? help · Tab lane · Ctrl+Q quit"
         );
         assert_eq!(always_keys(32), "Ctrl+K menu · Ctrl+Q quit");
+    }
+
+    #[test]
+    fn agent_tokens_show_in_and_out_or_a_dash() {
+        use neil_core::ledger::agents::AgentUsage;
+        let u = AgentUsage {
+            input: 1200,
+            output: 300,
+            records: 1,
+            ..Default::default()
+        };
+        let s = agent_tokens(true, Some(&u));
+        assert!(
+            s.starts_with("1.5k") && s.contains("in 1.2k") && s.contains("out 300"),
+            "{s}"
+        );
+        assert_eq!(agent_tokens(true, None), "—");
+        assert_eq!(agent_tokens(false, Some(&u)), "—");
+        let none = AgentUsage::default();
+        assert_eq!(agent_tokens(true, Some(&none)), "—");
     }
 }

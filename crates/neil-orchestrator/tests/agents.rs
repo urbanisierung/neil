@@ -54,6 +54,27 @@ resume = ["session", "resume"]
 "#;
 
 #[tokio::test]
+async fn a_profiles_agent_bin_beats_the_tables_bin() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = cfg_with(
+        root.path(),
+        &format!("{TABLE}\n[profiles.work.agent_bin]\ncodex = \"/opt/work/codex\"\n"),
+    );
+    let h = harness(cfg, vec![]);
+    let id = h.o.spawn(req(Agent::Codex, root.path())).await.unwrap();
+    let sp = (h.fake.spawned().into_iter())
+        .find(|s| s.session_id == id)
+        .unwrap();
+    assert_eq!(sp.agent_bin, "/opt/work/codex");
+    // another agent keeps the table's / built-in program
+    let id = h.o.spawn(req(Agent::Gemini, root.path())).await.unwrap();
+    let sp = (h.fake.spawned().into_iter())
+        .find(|s| s.session_id == id)
+        .unwrap();
+    assert_eq!(sp.agent_bin, "gemini");
+}
+
+#[tokio::test]
 async fn a_table_agent_starts_with_the_tables_program_and_argv() {
     let root = tempfile::tempdir().unwrap();
     let h = harness(cfg_with(root.path(), TABLE), vec![]);

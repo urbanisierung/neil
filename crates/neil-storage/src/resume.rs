@@ -30,7 +30,8 @@ impl ResumeState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResumeRow {
     pub session_id: SessionId,
-    /// Id passed to `claude --session-id` / `--resume` ('' = unknown).
+    /// Id passed to `claude --session-id` / `--resume` ('' = unknown). For a codex or gemini
+    /// session: that agent's own session id, read from its session file (`resume_id` argv).
     pub claude_session_id: String,
     /// Process of the last run and its start time (never signalled; only checked for liveness).
     pub pid: Option<u32>,

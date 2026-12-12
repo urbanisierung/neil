@@ -66,13 +66,25 @@
           "x-neil-default": "built-in, else none",
           "x-neil-tier": "advanced"
         },
+        "resume_id": {
+          "description": "Arguments that resume one known session; `{id}` marks its id.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "built-in (codex, gemini), else none",
+          "x-neil-tier": "advanced"
+        },
         "usage": {
-          "description": "Where usage numbers come from: only `none` (shown as —).",
+          "description": "Where usage numbers come from: `codex`, `gemini` (session files) or `none` (—).",
           "type": [
             "string",
             "null"
           ],
-          "x-neil-default": "`none`",
+          "x-neil-default": "built-in, else `none`",
           "x-neil-tier": "advanced"
         }
       },
@@ -1328,6 +1340,15 @@
       "additionalProperties": false,
       "description": "One Claude login. Everything a spawned `claude` process of this profile sees that\ndiffers from another profile lives here. Identity fields (`claude_bin`,\n`claude_config_dir`, `home`, `data_dir`) are fixed by the layer that introduces the\nprofile; allowlists only narrow in later layers (see `narrow.rs`).",
       "properties": {
+        "agent_bin": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Per-agent programs for this login (`{ codex = \"/opt/codex\" }`); beat `[[agent]] bin`.",
+          "type": "object",
+          "x-neil-default": "`[[agent]] bin`",
+          "x-neil-tier": "advanced"
+        },
         "browser": {
           "description": "Browser command for this login's links, such as one Chrome profile.",
           "items": {

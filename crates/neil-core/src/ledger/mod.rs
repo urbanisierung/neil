@@ -3,6 +3,7 @@
 //!
 //! Only counters and ids are read from a transcript: the text of a message is never parsed
 //! into any type here.
+pub mod agents;
 pub mod estimate;
 pub mod parse;
 pub mod paths;

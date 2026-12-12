@@ -173,3 +173,27 @@ fn db_size_after_30_days_within_budget() {
     assert_eq!(rows, 30 * 200);
     assert!(rows < total as i64 / 4);
 }
+
+#[test]
+fn prune_kind_keeps_the_newest_of_one_kind_only() {
+    let db = Db::open_in_memory().unwrap();
+    let (a, b) = (sess(1, false), sess(2, false));
+    db.insert_session(&a).unwrap();
+    db.insert_session(&b).unwrap();
+    for i in 0..30 {
+        db.append_event(&ev(&a.id, "ext.state", i), i).unwrap();
+        db.append_event(&ev(&a.id, "sub.failed", i), i).unwrap();
+        db.append_event(&ev(&b.id, "ext.state", i), i).unwrap();
+    }
+    assert_eq!(db.prune_kind(&a.id, "ext.state", 10).unwrap(), 20);
+    assert_eq!(count(&db, &a.id, "ext.state"), 10);
+    assert_eq!(count(&db, &a.id, "sub.failed"), 30);
+    assert_eq!(count(&db, &b.id, "ext.state"), 30);
+    // the newest ten stay
+    let evs = db.events_since(&a.id, 0).unwrap();
+    let n: Vec<i64> = (evs.iter().filter(|e| e.kind == "ext.state"))
+        .map(|e| e.data["n"].as_i64().unwrap())
+        .collect();
+    assert_eq!(n, (20..30).collect::<Vec<_>>());
+    assert_eq!(db.prune_kind(&a.id, "ext.state", 10).unwrap(), 0);
+}

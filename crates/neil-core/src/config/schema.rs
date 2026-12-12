@@ -962,6 +962,11 @@ cfg!(
         /// opencode program for this profile (default: `global.opencode_bin`).
         #[serde(default)]
         pub opencode_bin: Option<String>,
+        /// Programs of `[[agent]]` table agents for this profile (`agent_bin = { codex =
+        /// "/opt/codex" }`): beats the entry's `bin`. Not for claude or opencode (their own
+        /// `*_bin`). Fixed by the introducing layer.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        pub agent_bin: BTreeMap<String, String>,
         /// Agent of a new session unless the spawn says otherwise (`claude` | `opencode`;
         /// default `claude`). Fixed by the introducing layer.
         #[serde(default)]
@@ -1071,7 +1076,12 @@ cfg!(
         /// Arguments of a resume start (in the old folder); `[]` = cannot resume.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub resume: Option<Vec<String>>,
-        /// Token usage source: `none` (Details show `—`).
+        /// Arguments of a resume start of one known session, with `{id}` (once) for the
+        /// agent's own session id; used instead of `resume` when Neil learned the id.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub resume_id: Option<Vec<String>>,
+        /// Token usage source: `codex`, `gemini` (the agent writes that format's session
+        /// files) or `none` (Details show `—`).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub usage: Option<String>,
     }

@@ -745,6 +745,44 @@ const SEEDS: &[Seed] = &[
             ],
         },
     },
+    // Other agents (`sessions.agent`): a codex and a gemini session on this machine.
+    Seed {
+        key: "codex-widgets",
+        profile: "work",
+        cloud: None,
+        parent: None,
+        repo: "acme/widgets",
+        title: "Port widget loader to async",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "working",
+            light: Light::Green,
+            status: SessionStatus::Running,
+            age: 1_800,
+            events: &[(1_790, "session.spawned", none), (60, "vt.activity", none)],
+        },
+    },
+    Seed {
+        key: "gemini-widgets",
+        profile: "work",
+        cloud: None,
+        parent: None,
+        repo: "acme/widgets",
+        title: "Summarize widget changelog",
+        unread: 0,
+        pr: None,
+        kind: Kind::Row {
+            state: "done",
+            light: Light::Grey,
+            status: SessionStatus::Exited,
+            age: 3_600,
+            events: &[
+                (3_590, "session.spawned", none),
+                (3_000, "session.exited", || jv(stringify!({"code": 0}))),
+            ],
+        },
+    },
 ];
 
 /// `NEIL_DEMO_BRIEF=1`: "Fix the import paths" also carries the claude.ai recap (RECAP block).
@@ -1736,6 +1774,25 @@ const API_SEEDS: &[Seed] = &[
 /// shows the local / cloud badge and the inspector its Where / Directory rows.
 const LOCAL: (&str, &str) = ("flaky", "~/code/acme-api");
 
+/// Local sessions of other agents: (key, agent name as stored in `sessions.agent`, directory).
+const LOCAL_AGENTS: [(&str, &str, &str); 2] = [
+    ("codex-widgets", "codex", "~/code/acme-widgets"),
+    ("gemini-widgets", "gemini", "~/code/acme-widgets"),
+];
+
+/// The stored agent of a demo seed (`claude` unless [`LOCAL_AGENTS`] names it).
+fn seed_agent(key: &str) -> &'static str {
+    (LOCAL_AGENTS.iter().find(|a| a.0 == key)).map_or("claude", |a| a.1)
+}
+
+/// The directory of a local demo seed (`None`: a cloud row).
+fn seed_dir(key: &str) -> Option<&'static str> {
+    if key == LOCAL.0 {
+        return Some(LOCAL.1);
+    }
+    (LOCAL_AGENTS.iter().find(|a| a.0 == key)).map(|a| a.2)
+}
+
 /// anu identities of the demo's "Work" profile (display only: no key, nothing is posted).
 const ANU_TOML: &str = r#"
 [[identity]]
@@ -2069,9 +2126,14 @@ pub async fn run() -> Result<ExitCode> {
                     updated_at: now,
                     archived_at: None,
                     profile: s.profile.into(),
-                    location: if s.key == LOCAL.0 { "local" } else { "cloud" }.into(),
-                    work_dir: (s.key == LOCAL.0).then(|| LOCAL.1.into()),
-                    agent: "claude".into(),
+                    location: if seed_dir(s.key).is_some() {
+                        "local"
+                    } else {
+                        "cloud"
+                    }
+                    .into(),
+                    work_dir: seed_dir(s.key).map(Into::into),
+                    agent: seed_agent(s.key).into(),
                 })?;
                 for (ago, kind, data) in *events {
                     w.db.append_event(
@@ -4520,6 +4582,19 @@ fn demo_findings() -> Vec<neil_narro::Finding> {
 
 #[cfg(test)]
 mod tests {
+    /// The demo has a local codex and a local gemini session (`sessions.agent`).
+    #[test]
+    fn demo_has_codex_and_gemini_local_sessions() {
+        let agents: Vec<&str> = SEEDS.iter().map(|s| seed_agent(s.key)).collect();
+        for a in ["claude", "codex", "gemini"] {
+            assert!(agents.contains(&a), "{a}");
+        }
+        for (k, ..) in LOCAL_AGENTS {
+            let s = SEEDS.iter().find(|s| s.key == k).unwrap();
+            assert!(seed_dir(s.key).is_some() && s.cloud.is_none());
+        }
+    }
+
     use super::*;
 
     /// The run rows are acme/widgets rows: they sit under Widgets, never under Billing.

@@ -525,6 +525,7 @@ pub fn rows(ui: &UiState) -> Vec<Row> {
                     })
                     .unwrap_or_else(|| "open neil.toml in the editor".into()),
                 Sec::Workflows => data(ui).workflows.len().to_string(),
+                Sec::Plugins => data(ui).plugins.len().to_string(),
                 Sec::Notifications => cfg
                     .as_ref()
                     .map(|c| if c.notify.enabled { "on" } else { "off" }.to_string())
@@ -663,6 +664,7 @@ fn list_entries(ui: &UiState, sec: Sec) -> Vec<String> {
                 .collect()
         }
         Sec::Workflows => data(ui).workflows.iter().map(|w| w.name.clone()).collect(),
+        Sec::Plugins => data(ui).plugins.iter().map(|p| p.name.clone()).collect(),
         _ => vec![],
     }
 }
@@ -1549,6 +1551,10 @@ fn open_entry(ui: &mut UiState, sec: Sec) {
             ui,
             "Your own keys go in [[bind]] (ctrl+e or ask Claude with c).",
         ),
+        Sec::Plugins => say(
+            ui,
+            "Managed with `neil plugin` (install, enable, remove); docs/PLUGINS.md.",
+        ),
         _ if entry_fields(ui, sec, &e.id).is_empty() => say(
             ui,
             "Read-only here: edit it in the file (ctrl+e) or ask Claude (c).",
@@ -1630,6 +1636,17 @@ fn summary(ui: &UiState, sec: Sec, id: &str) -> String {
             .map(|v| form::show(&v))
             .unwrap_or_default();
         return format!("{kind:<7} {state}");
+    }
+    if sec == Sec::Plugins {
+        return data(ui)
+            .plugins
+            .iter()
+            .find(|p| p.name == id)
+            .map(|p| {
+                let on = if p.enabled { "on" } else { "off" };
+                format!("{on:<4} {}", p.version)
+            })
+            .unwrap_or_default();
     }
     if sec == Sec::Workflows {
         return data(ui)
@@ -1873,6 +1890,7 @@ pub fn detail(ui: &UiState) -> Vec<String> {
             Sec::Profiles => "  default (built in) · your own Claude login · a adds a profile".into(),
             Sec::Subscriptions => "  No subscriptions yet: a adds one (GitHub first; kind switches to a Claude connector).".into(),
             Sec::Workflows => "  No workflow files in your workflows folder (docs/WORKFLOWS.md).".into(),
+            Sec::Plugins => "  No plugins installed: `neil plugin install` (docs/PLUGINS.md).".into(),
             _ => "  No repositories yet: a adds one (owner/name).".into(),
         });
         return v;
@@ -1903,6 +1921,24 @@ pub fn detail(ui: &UiState) -> Vec<String> {
                 v.push(format!("    ! {er}"));
             }
             v.push("    enter: run log · ctrl+e: open the file".into());
+        }
+        return v;
+    }
+    if sec == Sec::Plugins {
+        if let Some(p) = d.plugins.iter().find(|p| p.name == e.id) {
+            v.push(format!("── {} ──", p.name));
+            v.push(format!(
+                "    {}  {}",
+                if p.enabled { "on " } else { "off" },
+                p.version
+            ));
+            if !p.granted.is_empty() {
+                v.push(format!("    granted    {}", p.granted));
+            }
+            if !p.description.is_empty() {
+                v.push(format!("    {}", p.description));
+            }
+            v.push("    managed with `neil plugin` (install, enable, remove)".into());
         }
         return v;
     }

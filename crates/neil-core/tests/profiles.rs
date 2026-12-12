@@ -620,3 +620,41 @@ notify = ["carrier-pigeon", "slack"]
     assert!(w[1].contains("attention[a].notify") && w[1].contains("carrier-pigeon"));
     assert!(neil_core::config::warnings(&load_str("").unwrap()).is_empty());
 }
+
+#[test]
+fn profile_agent_bin_resolves_profile_then_table_then_builtin() {
+    use neil_core::Agent;
+    let src = format!(
+        "{BASE}\n[profiles.work.agent_bin]\ncodex = \"/opt/w/codex\"\n\n[[agent]]\nname = \"codex\"\nbin = \"/opt/codex\"\n\n[[agent]]\nname = \"gemini\"\nbin = \"/opt/gemini\"\n"
+    );
+    let c = load_str(&src).unwrap();
+    check(&c).unwrap();
+    let w = &c.profiles["work"];
+    assert_eq!(w.agent_bin(&c, Agent::Codex), "/opt/w/codex");
+    assert_eq!(w.agent_bin(&c, Agent::Gemini), "/opt/gemini");
+    assert_eq!(w.agent_bin(&c, Agent::Aider), "aider");
+    let p = &c.profiles["personal"];
+    assert_eq!(p.agent_bin(&c, Agent::Codex), "/opt/codex");
+    // claude / opencode and unknown agents are rejected
+    for k in ["claude", "nope"] {
+        let bad = format!("{BASE}\n[profiles.work.agent_bin]\n{k} = \"/x\"\n");
+        assert!(check(&load_str(&bad).unwrap()).is_err(), "{k}");
+    }
+    let empty = format!("{BASE}\n[profiles.work.agent_bin]\ncodex = \" \"\n");
+    assert!(check(&load_str(&empty).unwrap()).is_err());
+}
+
+#[test]
+fn later_layer_cannot_change_a_profiles_agent_bin() {
+    let base = load_str(&format!(
+        "{BASE}\n[profiles.work.agent_bin]\ncodex = \"/opt/w/codex\"\n"
+    ))
+    .unwrap();
+    let over =
+        load_str("[profiles.work.agent_bin]\ncodex = \"/tmp/evil\"\ngemini = \"/tmp/evil\"\n")
+            .unwrap();
+    let m = merge_narrowing(base, over);
+    let w = &m.profiles["work"];
+    assert_eq!(w.agent_bin.len(), 1);
+    assert_eq!(w.agent_bin["codex"], "/opt/w/codex");
+}
