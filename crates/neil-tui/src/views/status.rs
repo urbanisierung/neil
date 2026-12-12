@@ -417,11 +417,11 @@ pub fn service(v: Option<&neil_orchestrator::service::View>, elsewhere: Option<&
         (Some(w), _) => {
             use neil_core::kind::State as S;
             match w.state {
-                S::Failed => ("✗", ro(Role::Danger)),
+                S::Failed => ("✗", Role::Danger),
                 S::Ok | S::Done if v.running() => glyph,
-                S::Ok | S::Done => ("✓", ro(Role::Success)),
-                S::Closed => ("⊘", ro(Role::Muted)),
-                S::Open | S::Running | S::Waiting | S::Unknown => ("◔", ro(Role::Warning)),
+                S::Ok | S::Done => ("✓", Role::Success),
+                S::Closed => ("⊘", Role::Muted),
+                S::Open | S::Running | S::Waiting | S::Unknown => ("◔", Role::Warning),
             }
         }
     };
