@@ -31,6 +31,8 @@ pub enum ActivityKind {
     Note,
     /// A GitHub issue (`owner/name#12`), read through `gh`; sessions file under it.
     Issue,
+    /// The latest workflow run of a repository (CI, nightly, deploy), read-only.
+    Run,
 }
 
 /// Where rows of a kind come from.
@@ -135,6 +137,14 @@ pub const KINDS: &[KindSpec] = &[
         parent_of_sessions: true,
         item: true,
         ..row(ActivityKind::Issue, "issue", "issue", '⊙')
+    },
+    KindSpec {
+        add: Some('r'),
+        origin: Origin::Direct,
+        polled: true,
+        can_need: true,
+        item: true,
+        ..row(ActivityKind::Run, "run", "workflow run", '≫')
     },
 ];
 

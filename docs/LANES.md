@@ -35,6 +35,7 @@ An activity is one thing you follow. The kinds, with the key that adds each one 
 | `a` `p` | Watch a pull request (guided: repository, then one of its open PRs) |
 | `a` `w` | Watch a command (runs every 60 seconds) |
 | `a` `i` | Issue (guided: repository, skipped when the project has one, then its open issues, yours first; `owner/name#12` typed in full works too) |
+| `a` `r` | Watch a workflow run (CI, nightly, deploy; [Workflow runs](runs.md)) |
 | `a` `s` | Subscription |
 | `a` `n` | Note: free text with an optional checklist (see Notes below) |
 | `a` `k` | Start a Slack thread (a message to a channel; it is no row) |
@@ -64,6 +65,7 @@ The status column says what needs you. Words and glyphs carry the meaning, so `N
 | Claude session | `?` waiting for you, `‖` stalled, `✗` failed, `▶` working, `◦` idle, `✓` done |
 | Command watch | `◔` running, `✓` exit 0, `✗` failed |
 | Note | `2/5` boxes ticked, `✓` when all are; nothing for plain text |
+| Workflow run | `○` queued, `◔` running, `✓` success, `✗` failed (needs you until seen or a newer run is green), `⊘` cancelled or skipped |
 | Queued session | `◷` waits for a slot or the plan limit; Details say why (`queued: limit forecast`) |
 
 A merged PR is purple (magenta in 16 colours). The glyph always differs per state.

@@ -3109,6 +3109,7 @@ fn seed_projects(db: &neil_storage::Db, now: i64) -> Result<()> {
         let text = "Release checklist\n- [x] bump the version\n- [ ] write the changelog https://acme.example/billing/changelog\n- [ ] tag and publish\nAsk finance about the rounding rule.";
         db.activity_spec_put(r.id, &serde_json::json!({ "text": text }).to_string())?;
     }
+    seed_run_rows(db, p, now)?;
     seed_issues(db, now)?;
     Ok(())
 }
@@ -3190,6 +3191,77 @@ fn seed_issues(db: &neil_storage::Db, now: i64) -> Result<()> {
                     read_at: now,
                 },
             )?;
+        }
+    }
+    Ok(())
+}
+
+/// Run rows (acme/widgets only): `CI · main` green, `deploy · main` running, `nightly · main`
+/// failed, each with the state a read would have stored.
+fn seed_run_rows(db: &neil_storage::Db, project: i64, now: i64) -> Result<()> {
+    use neil_core::project::{ActivityKind as K, NewActivity};
+    use neil_core::run::{RunLine, RunSpec, item_state};
+    let run = |id: u64, status: &str, conclusion: &str, ago: i64, event: &str| RunLine {
+        id,
+        status: status.into(),
+        conclusion: conclusion.into(),
+        branch: "main".into(),
+        sha: format!("{id:07x}{:033}", 0),
+        event: event.into(),
+        created_at: time::OffsetDateTime::from_unix_timestamp(now - ago)
+            .ok()
+            .and_then(|t| {
+                t.format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            })
+            .unwrap_or_default(),
+        url: format!("https://github.com/acme/widgets/actions/runs/{id}"),
+        ..Default::default()
+    };
+    let rows = [
+        (
+            "CI",
+            vec![
+                run(9012, "completed", "success", 600, "push"),
+                run(9008, "completed", "success", 7_200, "pull_request"),
+            ],
+            None,
+        ),
+        (
+            "deploy",
+            vec![
+                run(9013, "in_progress", "", 120, "workflow_dispatch"),
+                run(9001, "completed", "success", 86_400, "workflow_dispatch"),
+            ],
+            None,
+        ),
+        (
+            "nightly",
+            vec![
+                run(9010, "completed", "failure", 14_400, "schedule"),
+                run(9002, "completed", "success", 100_800, "schedule"),
+            ],
+            Some("test · cargo test"),
+        ),
+    ];
+    for (name, runs, step) in rows {
+        let spec = RunSpec {
+            workflow: Some(name.into()),
+            branch: "main".into(),
+        };
+        let a = NewActivity {
+            kind: K::Run,
+            key: spec.key("acme/widgets"),
+            title: spec.title(),
+            repo: Some("acme/widgets".into()),
+            account: None,
+            parent: None,
+        };
+        db.activities_sync(std::slice::from_ref(&a), now)?;
+        if let Some(r) = db.activity_by_key(a.kind, &a.key)? {
+            db.activity_file(r.id, Some(project), now)?;
+            db.activity_spec_put(r.id, &spec.to_json().to_string())?;
+            db.activity_state_put(r.id, &item_state(&runs, step, None, now))?;
         }
     }
     Ok(())

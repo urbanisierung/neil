@@ -89,6 +89,14 @@ pub fn mark_seen(app: &mut App) {
         let (k, u) = (x.key.clone(), s.updated.clone());
         app.lanes.status_cache.seen.insert(k, u);
     }
+    // A polled row that marks its state with a `rev` fact is seen at that `rev`.
+    if x.kind.spec().can_need
+        && let Some(st) = super::kinds::state(app, x)
+        && let Some((_, rev)) = st.facts.iter().find(|(k, _)| k == "rev")
+    {
+        let (k, r) = (x.key.clone(), rev.clone());
+        app.lanes.status_cache.seen.insert(k, r);
+    }
 }
 
 /// Reads what is stale: the usage strip, then the rows of polled kinds through the generic

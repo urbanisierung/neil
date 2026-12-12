@@ -248,6 +248,8 @@ pub enum Msg {
     Polled(ActivityId, String, kinds::poll::Polled),
     /// The batch of polled reads ended.
     PollDone,
+    /// A Run row's failed log or brief (`kinds/run.rs`).
+    RunKind(kinds::run::Msg),
     /// The branches and PRs of a session activity were read (at `Snapshot::now`).
     Refs(
         ActivityId,
@@ -328,6 +330,8 @@ pub struct State {
     pub status_cache: status::Cache,
     /// The generic poll of polled kinds (`kinds/poll.rs`).
     pub poll: kinds::poll::Cache,
+    /// The failed logs of Run rows (`kinds/run.rs`).
+    pub run: kinds::run::Logs,
     /// The read branches and PRs of session activities (shown under each).
     pub refs: rows::RefMap,
     /// Session activities whose branches are being read off the loop.
@@ -719,6 +723,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::PrStatus(k, st) => status::got(app, k, st, fx),
         Msg::Polled(a, k, v) => kinds::poll::got(app, a, k, v, fx),
         Msg::PollDone => app.lanes.poll.busy = false,
+        Msg::RunKind(m) => kinds::run::update(app, m, fx),
         Msg::Fold(l, i, open) => {
             let set = |s: &mut BTreeSet<i64>, id: i64| {
                 if open {

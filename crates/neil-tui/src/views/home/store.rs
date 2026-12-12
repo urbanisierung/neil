@@ -369,6 +369,27 @@ pub trait Store: Send + Sync {
     fn pr_status(&self, _repo: &str, _number: u64) -> Option<neil_core::pr_status::PrStatus> {
         None
     }
+    /// The latest runs of Run row `a` in `repo` (gh CLI through the read-only runner; its
+    /// spec is read from `activity_spec`), or why there is none. Blocks (network).
+    fn runs(&self, _a: ActivityId, _repo: &str) -> Result<neil_core::run::RunRead, String> {
+        Err("reading runs is not available here".into())
+    }
+    /// The failed log of run `id` of `repo`, cleaned and capped (64 KiB). Blocks (network).
+    fn run_log(&self, _repo: &str, _id: u64) -> Result<String, String> {
+        Err("reading logs is not available here".into())
+    }
+    /// The `job · step` of the first failed step of run `id` (a bonus: `None` when the log
+    /// does not say). Blocks (network).
+    fn run_failed_step(&self, _repo: &str, _id: u64) -> Option<String> {
+        None
+    }
+    /// The state stored for a polled row (`activity_state`), when there is one.
+    fn activity_state_get(&self, _a: ActivityId) -> Option<neil_core::kind::ItemState> {
+        None
+    }
+    /// One OS notification (title, one line); the desktop sends it through the notify path
+    /// (its quiet hours and mute apply). A failed send costs nothing.
+    fn notify_failure(&self, _title: &str, _body: &str) {}
     /// Stores the last known state of a polled row (`activity_state`; the poll's job, the
     /// leader instance only). Blocks.
     fn activity_state_put(
@@ -508,6 +529,9 @@ impl Store for neil_storage::Db {
     }
     fn nest(&self, child: ActivityId, parent: ActivityId) -> Result<(), String> {
         self.activity_nest(child, parent, time_now()).map_err(e)
+    }
+    fn activity_state_get(&self, a: ActivityId) -> Option<neil_core::kind::ItemState> {
+        neil_storage::Db::activity_state(self, a).ok().flatten()
     }
     fn pr_subs(&self) -> Result<Vec<neil_storage::PrSubRow>, String> {
         neil_storage::Db::pr_subs(self).map_err(e)

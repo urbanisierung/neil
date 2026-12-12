@@ -52,6 +52,7 @@ new config section or command without an entry there fails CI.
 | Find across projects | / in the lanes finds any project, activity, branch or PR; g goes to what needs you. | - | - | [FIND.md](FIND.md) |
 | Notes in the lanes | a n writes a note with a checklist; Space ticks a box, o opens a link. | - | - | [LANES.md](LANES.md) |
 | Issues in the lanes | a i adds a GitHub issue to a project; s starts a session from it after you edit the brief. | - | - | [LANES.md](LANES.md) |
+| Workflow runs in the lanes | a r in the lanes follows the latest run of a workflow on a branch, read-only. | - | - | [RUNS.md](RUNS.md) |
 | Web surface | A small page on your machine that shows chosen fields of your sessions. | `surface`, `web` | - | [CONFIG.md](CONFIG.md) |
 | Remote surface | Let your phone or another machine see and answer sessions, with only the verbs you list. | - | - | [SECURITY.md](SECURITY.md) |
 | Config commands | Check, explain and edit settings: set, add, rename or remove entries with a diff. | - | `config` | [CONFIG.md](CONFIG.md) |

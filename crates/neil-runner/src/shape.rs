@@ -56,6 +56,24 @@ str_newtype!(CommitSha);
 str_newtype!(Etag);
 str_newtype!(Label);
 str_newtype!(RelPath);
+str_newtype!(WorkflowRef);
+
+static WORKFLOW: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9 ._:/+-]{1,100}$").expect("static regex"));
+
+impl WorkflowRef {
+    /// A workflow as `gh run list --workflow` takes it (name, file name or id): letters,
+    /// digits, space and `._:/+-`, 1–100 chars, never a flag.
+    pub fn new(s: &str) -> Result<Self, ArgError> {
+        if !WORKFLOW.is_match(s) || s.starts_with('-') || s.trim() != s {
+            return Err(arg_err(
+                "workflow",
+                "must match [A-Za-z0-9 ._:/+-]{1,100}, no leading '-', no outer space",
+            ));
+        }
+        Ok(Self(s.into()))
+    }
+}
 
 static LABEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9 ._:/+-]{1,50}$").expect("static regex"));
@@ -443,7 +461,27 @@ pub enum Shape {
         repo: RepoSlug,
         number: u64,
     },
+    /// The workflows of a repository (`gh workflow list --json`, fixed fields). Read-only.
+    GhWorkflowList {
+        repo: RepoSlug,
+    },
+    /// The latest runs of a repository, optionally of one workflow and one branch
+    /// (`gh run list --json`, fixed fields, 5 runs). Read-only: there is no re-run, cancel
+    /// or dispatch shape. The values go as `--flag=value`, so a workflow or branch named
+    /// like a denied word (`release`) is still one argument.
+    GhRunList {
+        repo: RepoSlug,
+        workflow: Option<WorkflowRef>,
+        branch: Option<BranchName>,
+    },
 }
+
+/// Fields requested by `GhRunList`. Fixed; never config-driven.
+pub const RUN_LIST_FIELDS: &str =
+    "databaseId,name,status,conclusion,headBranch,headSha,event,createdAt,url";
+
+/// Fields requested by `GhWorkflowList`. Fixed; never config-driven.
+pub const WORKFLOW_LIST_FIELDS: &str = "id,name,path,state";
 
 /// Which side of `gh search prs` a [`Shape::GhSearchPrs`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -528,6 +566,8 @@ impl Shape {
         "git_diff_file",
         "gh_issue_list",
         "gh_issue_view",
+        "gh_workflow_list",
+        "gh_run_list",
     ];
     pub const WRITE_NAMES: &'static [&'static str] = &[
         "gh_pr_comment",
@@ -569,6 +609,8 @@ impl Shape {
             Shape::GitDiffFile { .. } => "git_diff_file",
             Shape::GhIssueList { .. } => "gh_issue_list",
             Shape::GhIssueView { .. } => "gh_issue_view",
+            Shape::GhWorkflowList { .. } => "gh_workflow_list",
+            Shape::GhRunList { .. } => "gh_run_list",
         }
     }
 
@@ -621,6 +663,7 @@ impl Shape {
             | Shape::GhPrListOpen { repo }
             | Shape::GhIssueList { repo, .. }
             | Shape::GhIssueView { repo, .. } => Some(repo),
+            Shape::GhWorkflowList { repo } | Shape::GhRunList { repo, .. } => Some(repo),
             _ => None,
         };
         if let Some(pr) = self.pr()
@@ -991,6 +1034,40 @@ impl Shape {
                 ),
                 None,
             ),
+            Shape::GhWorkflowList { repo } => (
+                "gh",
+                vec![
+                    "workflow".into(),
+                    "list".into(),
+                    "-R".into(),
+                    repo.to_string(),
+                    "--limit".into(),
+                    "100".into(),
+                    "--json".into(),
+                    WORKFLOW_LIST_FIELDS.into(),
+                ],
+                None,
+            ),
+            Shape::GhRunList {
+                repo,
+                workflow,
+                branch,
+            } => {
+                let mut v: Vec<String> = vec!["run".into(), "list".into(), "-R".into()];
+                v.push(repo.to_string());
+                if let Some(w) = workflow {
+                    v.push(format!("--workflow={w}"));
+                }
+                if let Some(b) = branch {
+                    v.push(format!("--branch={b}"));
+                }
+                v.extend(
+                    ["--limit", "5", "--json", RUN_LIST_FIELDS]
+                        .iter()
+                        .map(|s| s.to_string()),
+                );
+                ("gh", v, None)
+            }
             Shape::GhApiDeleteStatus { repo, session } => (
                 "gh",
                 vec![

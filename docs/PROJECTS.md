@@ -23,6 +23,7 @@ can need you, parent of sessions). The kinds:
 - a note (text with an optional checklist, kept in `activity_spec`, local only)
 - an issue (`owner/name#12`, added with `a i` or by an "assigned to me" subscription;
   sessions started from it with `s` file under it)
+- a workflow run (`a r`, [Workflow runs](RUNS.md))
 
 Activities come from what Neil already stores. A new activity lands in **Unsorted**. If exactly
 one project covers its repository, Neil suggests that project. An exact `owner/name` match wins

@@ -68,8 +68,9 @@ pub use keymap::{
 };
 pub use model::{
     AnuAct, AnuLine, BrowserLink, ClaudeLink, Confirm, ConfirmKind, Drag, DropTarget, GroupTarget,
-    HeaderBar, IssueLink, Layout, Mode, Notice, PluginCommand, PrInfo, PrLink, ScheduleLine,
-    ScheduleOp, SessionDetail, SubLine, TermSnap, Toast, ToastKind, ToolLine, UiState, Why, header,
+    HeaderBar, IssueLink, Layout, Mode, Notice, PluginCommand, PrInfo, PrLink, RunLink,
+    ScheduleLine, ScheduleOp, SessionDetail, SubLine, TermSnap, Toast, ToastKind, ToolLine,
+    UiState, Why, header,
 };
 pub use palette::PaletteItem;
 pub use render::{fleet_html, light_class, light_glyph};
