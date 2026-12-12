@@ -195,7 +195,12 @@ fn agent_checks(cfg: &Config) -> Vec<Check> {
                 SystemProbe.which(bin)
             };
             match found {
-                Some(f) => check("agent", Status::Ok, format!("{name}: {}", f.display()), None),
+                Some(f) => check(
+                    "agent",
+                    Status::Ok,
+                    format!("{name}: {}", f.display()),
+                    None,
+                ),
                 None => check(
                     "agent",
                     Status::Warn,

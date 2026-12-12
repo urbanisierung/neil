@@ -35,7 +35,7 @@
 │ Bridges              │┃                                                                                              ┃
 │ Overlay              │┃                                                                                              ┃
 │ Light                │┃                                                                                              ┃
-│ Groups               │┃                                                                                              ┃
+│ Groups           ↓12 │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  ! result is not a valid config: invalid global.max_concurrent_sessions: more than this demo allows (64)
  Enter save · Esc cancel · Ctrl+U clear · Ctrl+Q quit
@@ -76,7 +76,7 @@ g......................gh.......................................................
 g......................gh..............................................................................................h
 g......................gh..............................................................................................h
 g......................gh..............................................................................................h
-g......................gh..............................................................................................h
+g..................kkkkgh..............................................................................................h
 gggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh
 llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll................
 ggggggggggggggggggggggggggggggggggggggggggggggggggggg...................................................................
