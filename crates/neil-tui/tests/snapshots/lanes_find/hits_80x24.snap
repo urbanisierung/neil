@@ -22,7 +22,7 @@
 │                │┃                      ┃│                                    │
 └────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────┘
  / fix▏  (all projects)
- Enter jump · ↑↓ move · Esc clear, close        Ctrl+K menu · ? help · Tab lane
+ Enter jump · ↑↓ move · Esc clear, close              Ctrl+K menu · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggg
