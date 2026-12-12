@@ -458,8 +458,10 @@ The runtime is the `plugins` cargo feature of `neil-desktop` (on by default, in 
   sha256 and capability question and the compile step, `neil plugin show`, keychain
   secrets (`neil plugin secret set`), a suspended plugin shown in the Feed, and the demo
   `examples/plugins/acme-tracker` (no network; also the test fixture).
-- Not yet: a "Plugins" group in Settings (config has no plugin keys; enable and disable
-  stay on the CLI and the Integrations card), `last errors` in `neil plugin show` (errors
+- Settings has a "Plugins" group: each installed plugin with its version, whether it is on,
+  the capabilities you granted and a link to this guide (press `Enter` on `docs`). It is
+  read-only: install, enable and remove stay on `neil plugin`.
+- Not yet: `last errors` in `neil plugin show` (errors
   are logged, not stored), install from anything but a local path (no index), and a
   pulley (interpreter) fallback for machines without the helper.
 - Inbox items show as local notices; a dedicated plugin inbox panel is a follow-up.

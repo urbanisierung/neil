@@ -30,6 +30,7 @@
 ┃ Updates              ┃│                                                                                                                                                                              │
 ┃ Web and remote       ┃│                                                                                                                                                                              │
 ┃ Integrations         ┃│                                                                                                                                                                              │
+┃ Plugins              ┃│                                                                                                                                                                              │
 ┃ Bridges              ┃│                                                                                                                                                                              │
 ┃ Overlay              ┃│                                                                                                                                                                              │
 ┃ Light                ┃│                                                                                                                                                                              │
@@ -46,7 +47,6 @@
 ┃ Setup repositories...┃│                                                                                                                                                                              │
 ┃ Config sync...       ┃│                                                                                                                                                                              │
 ┃ Reset Neil...        ┃│                                                                                                                                                                              │
-┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │

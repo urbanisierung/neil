@@ -51,6 +51,24 @@ fn drain<R: Read + Send + 'static>(s: Option<R>) -> std::thread::JoinHandle<Stri
     })
 }
 
+/// Run `spawn`, trying again a few times when the kernel says "text file busy"
+/// (ETXTBSY). That happens when another thread of this process has the helper file
+/// open for writing, or forked while it did, and the exec comes just before the close.
+/// It passes in milliseconds. Any other error is final.
+pub(crate) fn retry_busy<T>(mut spawn: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    const ETXTBSY: i32 = 26;
+    let mut tries = 0;
+    loop {
+        match spawn() {
+            Err(e) if e.raw_os_error() == Some(ETXTBSY) && tries < 40 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            r => return r,
+        }
+    }
+}
+
 /// Runs `helper <plugins dir> <name>` and waits at most `timeout`. `Ok` carries the
 /// helper's first output line; an error carries what it said on stderr (cut).
 pub fn run_helper(
@@ -59,14 +77,16 @@ pub fn run_helper(
     name: &str,
     timeout: Duration,
 ) -> Result<String, String> {
-    let mut child = Command::new(helper)
-        .arg(root)
-        .arg(name)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("cannot run {}: {e}", helper.display()))?;
+    let mut child = retry_busy(|| {
+        Command::new(helper)
+            .arg(root)
+            .arg(name)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+    })
+    .map_err(|e| format!("cannot run {}: {e}", helper.display()))?;
     let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
     let end = Instant::now() + timeout;
     let status = loop {
@@ -95,5 +115,30 @@ pub fn run_helper(
             .chars()
             .take(300)
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::retry_busy;
+
+    #[test]
+    fn text_file_busy_is_tried_again_and_other_errors_are_not() {
+        let mut n = 0;
+        let r = retry_busy(|| {
+            n += 1;
+            if n < 3 {
+                Err(std::io::Error::from_raw_os_error(26))
+            } else {
+                Ok(n)
+            }
+        });
+        assert_eq!(r.unwrap(), 3);
+        let mut m = 0;
+        let r: std::io::Result<()> = retry_busy(|| {
+            m += 1;
+            Err(std::io::Error::from_raw_os_error(2))
+        });
+        assert!(r.is_err() && m == 1);
     }
 }

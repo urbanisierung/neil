@@ -352,3 +352,26 @@ fn ui_catch_up_false_keeps_it_from_opening_by_itself() {
     x.t.press("w");
     assert!(x.t.core.app.0.lanes.catchup.card.is_some());
 }
+
+/// What the last run kept comes back after a restart: the card says what changed while
+/// Neil was closed, and opens by itself when that was long ago.
+#[test]
+fn catch_up_state_kept_by_the_last_run_is_used_after_a_restart() {
+    use neil_ui::catchup_keep::Kept;
+    use views::lanes::{Msg as L, catchup};
+    let mut x = rig(120, 40);
+    ran(&mut x, "build", 120, "exit 2");
+    x.clock.set((T0 + 1200) * 1000);
+    // The last run saw every activity with nothing to catch up on, 20 minutes ago.
+    let before = (x.t.core.app.0.home.snap.acts.iter())
+        .map(|a| (a.id, None))
+        .collect();
+    let kept = Kept { since: T0, before };
+    let c = &mut x.t.core.app.0.lanes.catchup;
+    c.restored = false;
+    c.card = None;
+    x.t.msg(Msg::Lanes(L::CatchUp(catchup::Msg::Kept(Some(kept)))));
+    let s = x.t.render();
+    assert!(s.contains("Catch-up") && s.contains("✗ build green"), "{s}");
+    assert!(x.t.core.app.0.lanes.catchup.restored);
+}

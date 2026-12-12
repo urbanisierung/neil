@@ -137,6 +137,7 @@ pub const DEFS: &[Def] = &[
     d("update", "Updates", "update.", S, None),
     d("surface", "Web and remote", "surface.", S, None),
     d("integrations", "Integrations", "integrations.", S, None),
+    d("plugins", "Plugins", "plugins.", Shape::Array("name"), None),
     d("bridges", "Bridges", "bridges.", S, None),
     d("overlay", "Overlay", "overlay.", S, None),
     d("light", "Light", "light.", S, None),
@@ -187,6 +188,65 @@ pub const DEFS: &[Def] = &[
     ),
     d("device", "This device", "device.", S, None),
 ];
+
+/// The page the Plugins rows open (`Enter` on `docs`).
+pub const PLUGINS_DOCS_URL: &str =
+    "https://github.com/urbanisierung/neil/blob/main/docs/PLUGINS.md";
+/// Why a plugin row cannot be edited here.
+const PLUGINS_LOCK: &str = "managed with `neil plugin` (install, enable, remove)";
+
+/// The rows of "Plugins": one entry per installed plugin, read-only (`neil plugin` changes
+/// them, never this lens). `docs` opens [`PLUGINS_DOCS_URL`].
+pub static PLUGIN_DOCS: [FieldDoc; 5] = [
+    dev(
+        "plugins.enabled",
+        "Whether the plugin runs. Turn it on with `neil plugin enable <name>`.",
+        "`false`",
+        FieldKind::Bool,
+    ),
+    dev(
+        "plugins.version",
+        "The installed version.",
+        "—",
+        FieldKind::Text,
+    ),
+    dev(
+        "plugins.granted",
+        "The capabilities you granted it; it can use nothing else.",
+        "—",
+        FieldKind::Text,
+    ),
+    dev(
+        "plugins.description",
+        "What the plugin says it does.",
+        "—",
+        FieldKind::Text,
+    ),
+    dev(
+        "plugins.docs",
+        "Press Enter to open the plugin guide in your browser.",
+        "—",
+        FieldKind::Text,
+    ),
+];
+
+/// The "Plugins" table: the installed plugins as the rows read them.
+fn plugins_table(d: &Data) -> Value {
+    Value::Array(
+        (d.plugins.iter())
+            .map(|p| {
+                let mut t = toml::Table::new();
+                t.insert("name".into(), Value::String(p.name.clone()));
+                t.insert("enabled".into(), Value::Boolean(p.enabled));
+                t.insert("version".into(), Value::String(p.version.clone()));
+                t.insert("granted".into(), Value::String(p.granted.clone()));
+                t.insert("description".into(), Value::String(p.description.clone()));
+                t.insert("docs".into(), Value::String(PLUGINS_DOCS_URL.into()));
+                Value::Table(t)
+            })
+            .collect(),
+    )
+}
 
 /// The rows of "This device": the keys of `ui-prefs.toml`, shown and written through
 /// `neil_ui::prefs` (never through the config writer, never synced).
@@ -393,6 +453,9 @@ pub fn build_with(d: &Data, draft: Option<&draft::Rendered>, p: &Prefs) -> Model
             t.insert("device".into(), device_table(p));
         }
     }
+    if let Value::Table(t) = &mut eff {
+        t.insert("plugins".into(), plugins_table(d));
+    }
     let none = Value::Table(toml::Table::new());
     let (dp, de) = cfg.as_ref().map_or((None, None), |c| {
         (
@@ -401,7 +464,10 @@ pub fn build_with(d: &Data, draft: Option<&draft::Rendered>, p: &Prefs) -> Model
         )
     });
     let mut fields: Vec<Vec<&'static FieldDoc>> = vec![vec![]; DEFS.len()];
-    for f in docs::FIELDS.iter().chain(DEVICE_DOCS.iter()) {
+    for f in (docs::FIELDS.iter())
+        .chain(DEVICE_DOCS.iter())
+        .chain(PLUGIN_DOCS.iter())
+    {
         if let Some(i) = def_of(f.path) {
             fields[i].push(f);
         }
@@ -457,6 +523,7 @@ pub fn build_with(d: &Data, draft: Option<&draft::Rendered>, p: &Prefs) -> Model
                     });
                     let item = format!("{}:{id}", def.key);
                     let lock = match ix {
+                        _ if def.key == "plugins" => Some(PLUGINS_LOCK.to_string()),
                         Some(_) => stronger(&d.origins, &item),
                         None => Some(d.origins.of(&item).describe()),
                     };
@@ -674,6 +741,8 @@ pub enum Msg {
     Key(KeyEvent),
     Click(String, Option<usize>),
     Wheel(String, i32),
+    /// A line for the status row (a job's answer).
+    Say(String),
 }
 
 fn root(m: Msg) -> RootMsg {
@@ -1153,6 +1222,10 @@ fn activate(app: &mut App) {
         }
         Item::Row(r) => (**r).clone(),
     };
+    if r.doc.path == "plugins.docs" {
+        open_plugin_docs(app);
+        return;
+    }
     if r.lock.is_some() || r.path.is_none() {
         set_value(app, si, &r, None);
         return;
@@ -1210,6 +1283,19 @@ fn activate(app: &mut App) {
         }
         _ => s.edit = Some(Line::new(edit_text(&r))),
     }
+}
+
+/// Opens the plugin guide in the browser (a job; the hook is the integrations hub's).
+fn open_plugin_docs(app: &mut App) {
+    let Some(j) = &app.jobs else {
+        say(&mut app.settings, "Open it yourself: docs/PLUGINS.md");
+        return;
+    };
+    say(&mut app.settings, format!("Opening {PLUGINS_DOCS_URL}"));
+    j.blocking(|h| {
+        let f = h.integrations.as_ref()?.open_url.clone();
+        f(PLUGINS_DOCS_URL).err().map(|e| root(Msg::Say(e)))
+    });
 }
 
 /// The field whose Enter lists the Chrome profiles (name and folder) to choose from.
@@ -2036,6 +2122,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             }
         }
         Msg::Poll => poll(app),
+        Msg::Say(m) => say(&mut app.settings, m),
         Msg::Disk(h) => disk(app, h),
         Msg::Paste(t) => paste_into(&mut app.settings, &t),
         Msg::Close => {

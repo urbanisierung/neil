@@ -3111,14 +3111,15 @@ fn seed_projects(db: &neil_storage::Db, now: i64) -> Result<()> {
         let text = "Release checklist\n- [x] bump the version\n- [ ] write the changelog https://acme.example/billing/changelog\n- [ ] tag and publish\nAsk finance about the rounding rule.";
         db.activity_spec_put(r.id, &serde_json::json!({ "text": text }).to_string())?;
     }
-    seed_run_rows(db, p, now)?;
-    seed_issues(db, now)?;
+    // The run rows belong to the Widgets project (acme/widgets), not to Billing.
+    let widgets = seed_issues(db, now)?;
+    seed_run_rows(db, widgets, now)?;
     Ok(())
 }
 
 /// Lane `tui10-issue` (H22): a project on `acme/widgets` with three issue rows (open with a
 /// session filed under it, done, not planned) and their stored states.
-fn seed_issues(db: &neil_storage::Db, now: i64) -> Result<()> {
+fn seed_issues(db: &neil_storage::Db, now: i64) -> Result<i64> {
     use neil_core::kind::{ItemState, State};
     use neil_core::project::{ActivityKind as K, NewActivity};
     let a = |kind, key: &str, title: &str, parent: Option<(K, &str)>| NewActivity {
@@ -3141,13 +3142,7 @@ fn seed_issues(db: &neil_storage::Db, now: i64) -> Result<()> {
         a(K::Issue, "acme/widgets#7", "#7 Port to the old API", None),
     ];
     db.activities_sync(&rows, now)?;
-    let p = db.project_create(
-        "Widgets",
-        "Issues of the widgets app.",
-        None,
-        &["acme/widgets".to_string()],
-        now,
-    )?;
+    let p = widgets_project(db, now)?;
     let fact = |k: &str, v: &str| (k.to_string(), v.to_string());
     let states = [
         (
@@ -3195,7 +3190,22 @@ fn seed_issues(db: &neil_storage::Db, now: i64) -> Result<()> {
             )?;
         }
     }
-    Ok(())
+    Ok(p)
+}
+
+/// The demo's one "Widgets" project (acme/widgets): made by the first seed that needs it,
+/// found again by the others.
+fn widgets_project(db: &neil_storage::Db, now: i64) -> Result<i64> {
+    if let Some(p) = db.projects_all()?.into_iter().find(|p| p.name == "Widgets") {
+        return Ok(p.id);
+    }
+    Ok(db.project_create(
+        "Widgets",
+        "The widgets app: issues, runs and its dev server.",
+        None,
+        &["acme/widgets".to_string()],
+        now,
+    )?)
 }
 
 /// Run rows (acme/widgets only): `CI · main` green, `deploy · main` running, `nightly · main`
@@ -3278,13 +3288,7 @@ fn seed_services(db: &neil_storage::Db, now: i64) -> Result<()> {
         ("npm run dev", "npm run dev"),
         ("once: cargo test -p widgets", "cargo test -p widgets"),
     ];
-    let p = db.project_create(
-        "Widgets",
-        "The widgets app and its dev server.",
-        None,
-        &["acme/widgets".to_string()],
-        now,
-    )?;
+    let p = widgets_project(db, now)?;
     for (text, title) in rows {
         let spec =
             Spec::from_text(text, Some("acme/widgets".into())).map_err(anyhow::Error::msg)?;
@@ -4487,6 +4491,39 @@ fn demo_findings() -> Vec<neil_narro::Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The run rows are acme/widgets rows: they sit under Widgets, never under Billing.
+    #[test]
+    fn run_rows_sit_under_widgets() {
+        use neil_core::project::ActivityKind as K;
+        let db = neil_storage::Db::open_in_memory().unwrap();
+        seed_projects(&db, 1_000).unwrap();
+        let name_of = |id| {
+            db.projects_all()
+                .unwrap()
+                .into_iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name)
+        };
+        let key = "acme/widgets";
+        let runs: Vec<_> = db
+            .activities(neil_storage::ActivityScope::All)
+            .unwrap()
+            .into_iter()
+            .filter(|a| a.kind == K::Run && a.repo.as_deref() == Some(key))
+            .collect();
+        assert_eq!(runs.len(), 3);
+        for r in runs {
+            assert_eq!(r.project_id.and_then(name_of).as_deref(), Some("Widgets"));
+        }
+        let n = db
+            .projects_all()
+            .unwrap()
+            .iter()
+            .filter(|p| p.name == "Widgets")
+            .count();
+        assert_eq!(n, 1);
+    }
 
     /// Every seed's literal JSON (parsed at use by `jv`) is valid, and an object.
     #[test]

@@ -30,7 +30,8 @@
 │ Updates              │┃ mute_repos                        —                                                                                                                                 default  ┃
 │ Web and remote       │┃   Repositories (owner/name) whose sessions never raise a desktop notification. · default none                                                                                ┃
 │ Integrations         │┃ mute_sessions                     —                                                                                                                                 default  ┃
-│ Bridges              │┃   Session ids that never raise a desktop notification. · default none                                                                                                        ┃
+│ Plugins              │┃   Session ids that never raise a desktop notification. · default none                                                                                                        ┃
+│ Bridges              │┃                                                                                                                                                                              ┃
 │ Overlay              │┃                                                                                                                                                                              ┃
 │ Light                │┃                                                                                                                                                                              ┃
 │ Groups               │┃                                                                                                                                                                              ┃
@@ -46,7 +47,6 @@
 │ Setup repositories...│┃                                                                                                                                                                              ┃
 │ Config sync...       │┃                                                                                                                                                                              ┃
 │ Reset Neil...        │┃                                                                                                                                                                              ┃
-│                      │┃                                                                                                                                                                              ┃
 │                      │┃                                                                                                                                                                              ┃
 │                      │┃                                                                                                                                                                              ┃
 │                      │┃                                                                                                                                                                              ┃

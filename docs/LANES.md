@@ -104,7 +104,7 @@ Three or more sibling activities of one kind whose titles start with the same tw
 
 ### Catch-up
 
-Press `w` to see what changed since the lanes last lost focus: `✓ done 1 · ✗ failed 1 · ? waiting 2 · ● merged 1`, then one line per activity. `j` `k` move, `Enter` jumps to the activity, `Esc` closes. When you come back after 10 minutes or more away, the card opens by itself once, but only when something changed. `ui.catch_up = false` stops the automatic opening; `w` still works. Neil compares states it already has in memory: no extra request, no model call.
+Press `w` to see what changed since the lanes last lost focus: `✓ done 1 · ✗ failed 1 · ? waiting 2 · ● merged 1`, then one line per activity. `j` `k` move, `Enter` jumps to the activity, `Esc` closes. When you come back after 10 minutes or more away, the card opens by itself once, but only when something changed. `ui.catch_up = false` stops the automatic opening; `w` still works. Neil compares states it already has: no extra request, no model call. It also keeps the states in a small file (`ui-catchup.txt`, next to your other view settings). After you restart Neil, the card shows what changed while it was closed, and it opens by itself when that was 10 minutes or more ago. When there is no file, or it cannot be read, Neil starts from the states it sees at start.
 
 ## Details
 

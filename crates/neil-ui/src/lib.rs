@@ -6,6 +6,7 @@ pub mod attach;
 pub mod brief;
 pub mod bulk;
 pub mod capabilities;
+pub mod catchup_keep;
 pub mod chart;
 pub mod chart_src;
 pub mod checklist;

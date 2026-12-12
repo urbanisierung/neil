@@ -22,7 +22,7 @@
 ┃                ┃│                      ││                                    │
 ┃                ┃│                      ││                                    │
 ┗━━━━━━━━━━━━━━━━┛└──────────────────────┘└────────────────────────────────────┘
- n new project · a add activity        5h !92%  Ctrl+K menu · ? help · Tab lane
+ n new project · a add activity · . actions  5h !92%  Ctrl+K menu · Ctrl+Q quit
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 hhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
@@ -47,7 +47,7 @@ h................hg......................gg....................................g
 h................hg......................gg....................................g
 h................hg......................gg....................................g
 hhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-ggggggggggggggggggggggggggggggggggggggglllllllllgggggggggggggggggggggggggggggggg
+ggggggggggggggggggggggggggggggggggggggggggggglllllllllgggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................

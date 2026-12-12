@@ -152,6 +152,9 @@ fn plugin_out(
     }
 }
 
+/// The bus event after an external row got a new state (the lanes reload on it).
+pub const EXT_STATE: &str = "ext.state";
+
 /// The item kinds of the running plugins (none without plugin support).
 fn item_kinds() -> Vec<neil_subscribe::plugin::ItemKind> {
     #[cfg(all(feature = "plugins", feature = "tui"))]
@@ -163,24 +166,30 @@ fn item_kinds() -> Vec<neil_subscribe::plugin::ItemKind> {
 }
 
 /// Stores each reported item state on the external rows of that item (`activity_state`),
-/// for every instance and the next start. Rows of other kinds are never touched.
-fn apply_items(db: &Db, items: &[neil_subscribe::plugin::ItemEvent]) -> Result<(), String> {
+/// for every instance and the next start. Rows of other kinds are never touched. Returns how
+/// many rows got a state that differs from the one they had.
+fn apply_items(db: &Db, items: &[neil_subscribe::plugin::ItemEvent]) -> Result<usize, String> {
     if items.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let acts = db
         .activities(neil_storage::ActivityScope::All)
         .map_err(|e| e.to_string())?;
+    let mut changed = 0;
     for it in items {
         for a in acts
             .iter()
             .filter(|a| a.kind == neil_core::project::ActivityKind::Ext && a.key == it.key)
         {
+            let old = db.activity_state(a.id).map_err(|e| e.to_string())?;
+            if old.as_ref() != Some(&it.state) {
+                changed += 1;
+            }
             db.activity_state_put(a.id, &it.state)
                 .map_err(|e| e.to_string())?;
         }
     }
-    Ok(())
+    Ok(changed)
 }
 
 /// Seconds between polls: the config's `every_secs`, else (for a plugin) the manifest's
@@ -259,8 +268,12 @@ pub async fn tick(
         record_cost(db, sub, &c, now).map_err(e)?;
     }
     // A failed write only costs this poll's item states (the next poll reports them again).
-    if let Err(e) = apply_items(db, &r.items) {
-        tracing::warn!(sub = %sub.id, "item states not stored: {e}");
+    match apply_items(db, &r.items) {
+        // Like `service.state`: the bus event makes the lane read the rows again. It is not a
+        // Feed kind and sends no notification.
+        Ok(n) if n > 0 => out.push(status_event(sub, EXT_STATE, json!({"rows": n}))),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(sub = %sub.id, "item states not stored: {e}"),
     }
     row.cursor = r.cursor;
     row.last_run = Some(now);
@@ -450,7 +463,7 @@ pub async fn record(w: &Wire, sub: &Subscription, evs: Vec<NewEvent>) {
     let at = now();
     for e in evs {
         let e = crate::source::redacted(e);
-        if sub.notify && !e.kind.starts_with("sub.recovered") {
+        if sub.notify && !e.kind.starts_with("sub.recovered") && e.kind != EXT_STATE {
             let r = neil_bridge::NotifyRequest::new(
                 neil_bridge::NotifyKind::Subscription,
                 format!("Neil: {}", sub.id),
@@ -940,7 +953,7 @@ mod tests {
         };
         let (host, _fx, errs) = PluginHost::start(reg.loadable().0, cfg);
         assert!(errs.is_empty(), "{errs:?}");
-        crate::plugin::set_host_for_test(Arc::new(host));
+        let _host_guard = crate::plugin::set_host_for_test(Arc::new(host));
 
         let db = Db::open_in_memory().unwrap();
         let hostsess = db.sub_host(1).unwrap();
@@ -1002,7 +1015,7 @@ mod tests {
         };
         let (host, _fx, errs) = PluginHost::start(reg.loadable().0, cfg);
         assert!(errs.is_empty(), "{errs:?}");
-        crate::plugin::set_host_for_test(Arc::new(host));
+        let _host_guard = crate::plugin::set_host_for_test(Arc::new(host));
         let db = Db::open_in_memory().unwrap();
         let hostsess = db.sub_host(1).unwrap();
         // An external row of ticket T-2, added as `a e` does.
@@ -1021,10 +1034,9 @@ mod tests {
         })
         .unwrap();
         let s = sub("id='a'\nkind='plugin'\nplugin='acme-tracker'");
-        assert!(
-            tick(&db, &hostsess, &s, &Via, 10).await.unwrap().is_empty(),
-            "baseline"
-        );
+        // A new item state says so on the bus (the lane reloads on it), and nothing else.
+        let first = tick(&db, &hostsess, &s, &Via, 10).await.unwrap();
+        assert_eq!(kinds(&first), [EXT_STATE], "baseline");
         // Item states count from the baseline on, stored on the row, never in the Feed.
         let row = (db.activity_by_key(
             neil_core::project::ActivityKind::Ext,
@@ -1040,6 +1052,7 @@ mod tests {
             Some("https://tracker.example/acme/widgets/2")
         );
         let evs = tick(&db, &hostsess, &s, &Via, 20).await.unwrap();
+        // The states did not change since the first poll: no bus event.
         assert_eq!(kinds(&evs), ["acme-tracker.issue", "acme-tracker.issue"]);
         assert_eq!(evs[0].data["title"], "widgets: crash on empty input");
         assert_eq!(evs[1].data["plugin"], "acme-tracker");

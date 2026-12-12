@@ -659,6 +659,20 @@ fn term_pane(app: &App, k: &crate::term::TermKey) -> Node<Root> {
     )
 }
 
+/// The shell's keys that fit in `width` cells. `Ctrl+Q quit` is never the one cut (the first
+/// frame probe and every person look for it): the keys before it go first, from the end.
+pub fn always_keys(width: usize) -> String {
+    let mut keys: Vec<(&str, &str)> = hints::ALWAYS.to_vec();
+    loop {
+        let s = hints::fit(&[&keys], width);
+        let quit = keys.last().is_some_and(|k| k.1 == "quit");
+        if s.chars().count() <= width && (!quit || s.ends_with("quit")) || keys.len() <= 1 {
+            return s;
+        }
+        keys.remove(keys.len().saturating_sub(2));
+    }
+}
+
 /// The footer: the keys of what has the focus (the Details terminal, the menu, an edit, a
 /// lane), most useful first and cut whole from the end; the shell's keys on the right.
 pub fn footer(app: &App) -> Node<Root> {
@@ -699,7 +713,7 @@ pub fn footer(app: &App) -> Node<Root> {
     };
     let cols = usize::from(app.cols);
     // The shell's keys take at most two fifths; the focused keys get the rest.
-    let always = hints::fit(&[hints::ALWAYS], cols * 2 / 5);
+    let always = always_keys(cols * 2 / 5);
     let w = always.chars().count() + 1;
     // The usage strip sits between the keys and the shell's keys (hidden under 60 columns).
     let strip = super::usage::strip(app, app.cols);
@@ -742,4 +756,27 @@ pub fn overlay(app: &App) -> Option<Node<Root>> {
         .or_else(|| super::local::view(app))
         .or_else(|| super::kinds::ext::view(app))
         .or_else(|| picker::view(app))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shell's keys keep `Ctrl+Q quit` however narrow the terminal is (80 columns give
+    /// them 32 cells; the probe waits for the words).
+    #[test]
+    fn the_shell_keys_keep_quit_at_every_width() {
+        for w in [80 * 2 / 5, 100 * 2 / 5, 120 * 2 / 5, 200 * 2 / 5] {
+            let s = always_keys(w);
+            assert!(
+                s.ends_with("Ctrl+Q quit") && s.chars().count() <= w,
+                "{w}: {s}"
+            );
+        }
+        assert_eq!(
+            always_keys(200),
+            "Ctrl+K menu · ? help · Tab lane · Ctrl+Q quit"
+        );
+        assert_eq!(always_keys(32), "Ctrl+K menu · Ctrl+Q quit");
+    }
 }

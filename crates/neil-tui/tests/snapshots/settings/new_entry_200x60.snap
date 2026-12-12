@@ -30,8 +30,9 @@
 │ Updates              ││                                           ┃ id            demo-tab                                       ┃                                                                   │
 │ Web and remote       ││                                           ┃ title                                                        ┃                                                                   │
 │ Integrations         ││                                           ┃ queue                                                        ┃                                                                   │
-│ Bridges              ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
-│ Overlay              ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Plugins              ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
+│ Bridges              ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Overlay              ││                                                                                                                                                                              │
 │ Light                ││                                                                                                                                                                              │
 │ Groups               ││                                                                                                                                                                              │
 │ Key bindings         ││                                                                                                                                                                              │
@@ -46,7 +47,6 @@
 │ Setup repositories...││                                                                                                                                                                              │
 │ Config sync...       ││                                                                                                                                                                              │
 │ Reset Neil...        ││                                                                                                                                                                              │
-│                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │

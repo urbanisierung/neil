@@ -10,7 +10,7 @@ use neil_core::onboard::write::{self, Edits, Undo, WriteError, content_hash};
 use neil_storage::Db;
 use neil_ui::views::settings::draft::Validator;
 use neil_ui::views::settings::io::{self, Done, Outcome, Request};
-use neil_ui::views::settings::{Data, WorkflowRow, restart_sections};
+use neil_ui::views::settings::{Data, PluginRow, WorkflowRow, restart_sections};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -53,7 +53,27 @@ pub fn load(ctx: &HubCtx) -> Data {
     let mut d = read(&env);
     d.done = done.map(Box::new);
     d.workflows = workflows(ctx);
+    d.plugins = plugins(ctx);
     d
+}
+
+/// The installed plugins and whether each is on (read-only; no plugin code runs here).
+fn plugins(ctx: &HubCtx) -> Vec<PluginRow> {
+    let reg = neil_plugin::Registry::open(crate::wire::data_dir(&ctx.cfg).join("plugins"));
+    let mut v: Vec<PluginRow> = (reg.list().unwrap_or_default().into_iter())
+        .map(|p| PluginRow {
+            name: p.manifest.name.clone(),
+            version: p.manifest.version.clone(),
+            description: p.manifest.description.clone(),
+            enabled: p.enabled,
+            granted: (p.granted.iter())
+                .map(|c| c.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+        })
+        .collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v
 }
 
 /// The workflow files of your workflow dirs, with their schedule and newest run (read-only).

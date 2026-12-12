@@ -51,6 +51,20 @@ impl Class {
             Class::Merged => "merged",
         }
     }
+    /// The letter the kept file uses ([`neil_ui::catchup_keep`]).
+    pub fn letter(self) -> char {
+        match self {
+            Class::Done => 'd',
+            Class::Failed => 'f',
+            Class::Waiting => 'w',
+            Class::Merged => 'm',
+        }
+    }
+    fn of_letter(c: char) -> Option<Class> {
+        [Class::Done, Class::Failed, Class::Waiting, Class::Merged]
+            .into_iter()
+            .find(|x| x.letter() == c)
+    }
     fn class(self) -> &'static str {
         match self {
             Class::Done => "text-success truncate shrink-0",
@@ -97,6 +111,10 @@ pub struct State {
     pub card: Option<Card>,
     /// `ui.catch_up = false` (tests; the app reads the config).
     pub off: bool,
+    /// What the last run kept, read off the loop and not applied yet.
+    pub kept: Option<neil_ui::catchup_keep::Kept>,
+    /// The kept state was applied (or there was none): later reloads only baseline.
+    pub restored: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +127,8 @@ pub enum Msg {
     Go,
     /// The kept open title groups were read.
     Loaded(BTreeSet<u64>),
+    /// What the last run kept (`None`: nothing).
+    Kept(Option<neil_ui::catchup_keep::Kept>),
 }
 
 fn wrap(m: Msg) -> Root {
@@ -158,12 +178,54 @@ pub fn summary(items: &[(Class, ActivityId)]) -> String {
 
 /// The first comparison point: the states when the lanes first loaded (a reload calls it).
 pub fn baseline(app: &mut App) {
+    restore(app);
     if app.lanes.catchup.since.is_none() && app.home.loaded {
         let (b, now) = (states(app), now_s(app));
         let c = &mut app.lanes.catchup;
         c.before = b;
         c.since = Some(now);
     }
+}
+
+/// Takes what the last run kept as the comparison point, once the lanes have loaded: what
+/// changed while Neil was closed shows in the card, which opens by itself when the time
+/// away was long (as after a focus loss). Then the current states are kept, so the next
+/// start compares with this one.
+fn restore(app: &mut App) {
+    if app.lanes.catchup.restored || !app.home.loaded {
+        return;
+    }
+    let Some(k) = app.lanes.catchup.kept.take() else {
+        return;
+    };
+    let now = now_s(app);
+    let c = &mut app.lanes.catchup;
+    c.restored = true;
+    c.before = (k.before.iter())
+        .map(|(id, l)| (*id, l.and_then(Class::of_letter)))
+        .collect();
+    c.since = Some(k.since);
+    if now - k.since >= AWAY_S && c.card.is_none() && enabled(app) {
+        open(app, true);
+    }
+    keep(app, now, &states(app));
+}
+
+/// Keeps `before`, stamped `since` (a job; nothing without a job runner).
+fn keep(app: &App, since: i64, before: &BTreeMap<ActivityId, Option<Class>>) {
+    let (Some(j), Some(d)) = (app.jobs.as_ref(), dir(app)) else {
+        return;
+    };
+    let k = neil_ui::catchup_keep::Kept {
+        since,
+        before: before
+            .iter()
+            .map(|(id, c)| (*id, c.map(Class::letter)))
+            .collect(),
+    };
+    j.run(move |_| {
+        let _ = neil_ui::catchup_keep::save(&d, &k);
+    });
 }
 
 /// The terminal lost (`false`) or got back (`true`) focus at `now` (unix seconds).
@@ -177,6 +239,7 @@ pub fn focus(app: &mut App, gained: bool, now: i64) {
         c.before = b;
         c.since = Some(now);
         c.away = true;
+        keep(app, now, &app.lanes.catchup.before);
         return;
     }
     let c = &app.lanes.catchup;
@@ -228,6 +291,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         }
         Msg::Loaded(set) => {
             app.lanes.open_titles.extend(set);
+        }
+        Msg::Kept(k) => {
+            // A first run, or an unreadable file: nothing to compare with.
+            app.lanes.catchup.restored = k.is_none();
+            app.lanes.catchup.kept = k;
+            restore(app);
         }
     }
 }
@@ -354,7 +423,10 @@ pub fn load(app: &App) {
     let (Some(j), Some(d)) = (app.jobs.as_ref(), dir(app)) else {
         return;
     };
-    j.run(move |send| send(wrap(Msg::Loaded(neil_ui::title_group::load(&d)))));
+    j.run(move |send| {
+        send(wrap(Msg::Loaded(neil_ui::title_group::load(&d))));
+        send(wrap(Msg::Kept(neil_ui::catchup_keep::load(&d))));
+    });
 }
 
 /// Writes the open title groups (a job; nothing without a job runner).
