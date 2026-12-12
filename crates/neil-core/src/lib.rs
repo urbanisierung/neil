@@ -45,6 +45,8 @@ pub mod sync_status;
 pub mod task;
 pub mod text;
 pub mod ui_thread;
+pub mod watch;
+pub mod commands;
 
 pub use bus::EventBus;
 pub use error::{ConfigError, Located};

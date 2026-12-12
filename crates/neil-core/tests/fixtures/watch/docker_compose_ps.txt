@@ -1,0 +1,4 @@
+NAME               IMAGE                  COMMAND                  SERVICE   CREATED       STATUS                         PORTS
+widgets-api-1      acme/widgets-api:dev   "node server.js"         api       2 hours ago   Up 2 hours (healthy)           0.0.0.0:8080->8080/tcp
+widgets-db-1       postgres:16            "docker-entrypoint.s…"   db        2 hours ago   Up 2 hours (unhealthy)         5432/tcp
+widgets-worker-1   acme/widgets-worker    "python worker.py"       worker    2 hours ago   Restarting (1) 5 seconds ago   

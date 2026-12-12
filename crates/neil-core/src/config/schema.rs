@@ -1077,6 +1077,37 @@ cfg!(
     }
 );
 
+cfg!(
+    /// One saved command (`[[command]]`, docs/WATCHES.md): started from the `!` palette as a
+    /// service row, its output read by a parser. Your own config only; Neil never writes it
+    /// into a repository.
+    #[derive(Default)]
+    pub struct CommandEntry {
+        /// Shown in the palette; unique per project (and among the global ones).
+        pub name: String,
+        /// The program and its arguments. No shell runs unless you write `sh -c`.
+        pub argv: Vec<String>,
+        /// A project name, or an `owner/name` repository; none: every project.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub project: Option<String>,
+        /// The folder it runs in (`~/` allowed); none: the project's first repository checkout.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cwd: Option<String>,
+        /// `watch` (runs until stopped) or `once` (one run; a non-zero exit needs you).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub kind: Option<String>,
+        /// `auto`, `kubectl-pods`, `kubectl-rollout`, `docker-ps`, `rules` or `none`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub parser: Option<String>,
+        /// Regular expressions: a matching line means all is well.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub ok: Vec<String>,
+        /// Regular expressions: a matching line means it failed (needs you).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub fail: Vec<String>,
+    }
+);
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
@@ -1152,6 +1183,9 @@ pub struct Config {
     /// Coding agents: overrides of the built-ins and new ones (`[[agent]]`, docs/AGENTS.md).
     /// Your own config only.
     pub agent: Vec<AgentEntry>,
+    /// Saved commands for the `!` palette (`[[command]]`, docs/WATCHES.md). Your own config
+    /// only.
+    pub command: Vec<CommandEntry>,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).

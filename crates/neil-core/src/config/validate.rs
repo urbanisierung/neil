@@ -294,6 +294,11 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         e.push(ConfigError::invalid(format!("agent[{i}].{f}"), m));
     }
 
+    // saved commands (`[[command]]`, crate::commands)
+    for (i, f, m) in crate::commands::problems(cfg) {
+        e.push(ConfigError::invalid(format!("command[{i}].{f}"), m));
+    }
+
     // guard ceiling: config may only narrow
     let c = ctx.ceiling;
     let mut widen = |path: String, items: &[String], ceil: &[&str]| {

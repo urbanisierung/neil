@@ -17,6 +17,7 @@ time.workspace = true
 tokio = { workspace = true, features = ["time", "macros"] }
 toml.workspace = true
 toml_edit = "0.25.21"
+regex.workspace = true
 schemars = { workspace = true, optional = true }
 uuid.workspace = true
 

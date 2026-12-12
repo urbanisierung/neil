@@ -249,6 +249,8 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.open = base.open.clone();
     // Which programs run as agents: user layer only.
     c.agent = base.agent.clone();
+    // Which commands the `!` palette runs: user layer only.
+    c.command = base.command.clone();
     // Processes that outlive Neil: only the first (user) layer can ask for them.
     c.global.keep_sessions = base.global.keep_sessions;
     // The database (and the default backup dir, app lock) location: fixed like claude_bin.

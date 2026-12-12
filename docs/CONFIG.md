@@ -366,6 +366,14 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `agent.prompt` | Where the first prompt goes: `arg`, `flag:<flag>`, `type` or `none`. | built-in, else `none` |
 | `agent.resume` | Arguments that resume the folder's last session; `[]`: no resume. | built-in, else none |
 | `agent.usage` | Where usage numbers come from: only `none` (shown as —). | `none` |
+| `command.name` | A saved command's name in the `!` palette (WATCHES.md). | none |
+| `command.argv` | The program and its arguments; no shell unless you write `sh -c`. | none |
+| `command.project` | A project name or `owner/name` it is for; without it, every project. | none |
+| `command.cwd` | Folder it runs in (`~/` allowed). | the project's first repository checkout |
+| `command.kind` | `watch` (runs until stopped) or `once` (a non-zero exit needs you). | `watch` |
+| `command.parser` | How output becomes state: `auto`, `kubectl-pods`, `docker-ps`, `rules` … (WATCHES.md). | `auto` |
+| `command.ok` | Regular expressions: a matching line means all is well. | none |
+| `command.fail` | Regular expressions: a matching line means it failed and needs you. | none |
 | `config_agent.model` | The Claude model for Configure with agent (`--model` overrides once). | `haiku` |
 <!-- config-docs:end -->
 
