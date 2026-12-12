@@ -71,6 +71,16 @@ All diffs were read; all are intended.
 - 16-colour role layer (gap 5): `lanes_status/status_16_80x24` shows `?` (light blue is no kit
   role at 16 colours) where it showed `d` (magenta).
 
+## Checks
+
+`cargo fmt`, `clippy -D warnings`, `cargo test -p neil-tui` (snapshots), `-p neil-ui`
+(golden), `--workspace` and the site tests: all green. No schema change.
+
+Headless probe, `scripts/tui-probe.sh target/release/neil --cols 80 --rows 24`: ok. First
+frame 52 ms, key p99 0.69 ms, PTY p99 1.12 ms, 1,744 B/frame, idle CPU 0.33 %, 13.3 ctx/s,
+RSS 32 MB. (On a debug build the probe misses its budgets as it always does; by hand the
+debug binary draws, moves on `j` and restores the terminal on `Ctrl+Q`.)
+
 No migration in this lane.
 
 ## Upstream issue (not filed)
