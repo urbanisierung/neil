@@ -13,13 +13,13 @@
 │     ┃ ✎ Write a note                                                 n ┃     │
 │     ┃ + Add an issue                                                 i ┃     │
 │     ┃ + Watch a workflow run                                         r ┃     │
+│     ┃ + Add a plugin item                                            e ┃     │
 │     ┃ + Run a service                                                d ┃     │
 │     ┃ + Subscribe to pull requests                                   s ┃     │
 │     ┃ + Start a Slack thread                                         k ┃     │
 │     ┃ + Quick session from a profile                                 q ┃     │
 │     ┃                                                                  ┃     │
-│     ┃                                                                  ┃     │
-│     ┃ l o c t p w n i r d s k q start that kind · Esc close            ┃     │
+│     ┃ l o c t p w n i r e d s k q start that kind · Esc close          ┃     │
 │     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛     │
 └────────────────┘└──────────────────────┘└────────────────────────────────────┘
                                                 Ctrl+K menu · ? help · Tab lane
@@ -42,7 +42,7 @@ g.....h.h..............................................................g.h.....g
 g.....h.h..............................................................g.h.....g
 g.....h.h..............................................................g.h.....g
 g.....h.h..............................................................g.h.....g
-g.....h..................................................................h.....g
+g.....h.h..............................................................g.h.....g
 g.....h..................................................................h.....g
 g.....h.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.h.....g
 g.....hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh.....g

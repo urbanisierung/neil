@@ -6,6 +6,7 @@
 //! the kind's view or its `KindSpec`. Steps to add a kind: `docs/design/tui/12-kind-handoff.md`.
 
 pub mod brief;
+pub mod ext;
 pub mod issue;
 pub mod note;
 pub mod poll;
@@ -172,6 +173,7 @@ pub fn view_of(kind: ActivityKind) -> &'static dyn KindView {
         ActivityKind::Issue => &issue::VIEW,
         ActivityKind::Run => &run::VIEW,
         ActivityKind::Service => &service::VIEW,
+        ActivityKind::Ext => &ext::VIEW,
     }
 }
 
@@ -267,7 +269,7 @@ mod tests {
     fn picker_letters_are_unique_and_keep_the_order() {
         let rows = add_rows();
         let letters: String = rows.iter().map(|(_, r)| r.letter).collect();
-        assert_eq!(letters, "loctpwnird");
+        assert_eq!(letters, "loctpwnired");
         let mut all: Vec<char> = letters.chars().collect();
         all.extend(super::super::picker::Start::OWN.iter().map(|s| s.letter()));
         let set: std::collections::BTreeSet<char> = all.iter().copied().collect();

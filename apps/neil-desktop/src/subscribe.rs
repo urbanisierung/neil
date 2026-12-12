@@ -35,6 +35,8 @@ pub struct PollOut {
     pub ran: bool,
     /// What the run cost (kept in the ledger).
     pub cost: Option<RunCost>,
+    /// Item states a plugin reported (its `[[activity]]` kinds), every poll.
+    pub items: Vec<neil_subscribe::plugin::ItemEvent>,
 }
 
 #[async_trait]
@@ -63,6 +65,7 @@ impl<E: Exec> Poller for Live<E> {
                     errors,
                     ran: false,
                     cost: None,
+                    items: vec![],
                 }
             }
             "claude" => {
@@ -80,6 +83,7 @@ impl<E: Exec> Poller for Live<E> {
                     errors,
                     ran,
                     cost,
+                    items: vec![],
                 }
             }
             "plugin" => poll_plugin(sub, cursor).await,
@@ -89,6 +93,7 @@ impl<E: Exec> Poller for Live<E> {
                 errors: vec![format!("unknown kind {k:?}")],
                 ran: false,
                 cost: None,
+                items: vec![],
             },
         }
     }
@@ -126,20 +131,56 @@ fn plugin_out(
         errors,
         ran: false,
         cost: None,
+        items: vec![],
     };
     let out = match r {
         Err(e) => return keep(vec![e]),
         Ok(None) => return keep(vec![]),
         Ok(Some(o)) => o,
     };
-    let m = neil_subscribe::plugin::map_events(&sub.id, &sub.plugin, cur, out.cursor, out.events);
+    // Item events carry state, not news: they bypass the baseline and the Feed.
+    let (items, rest) =
+        neil_subscribe::plugin::split_items(&sub.plugin, &item_kinds(), out.events, now());
+    let m = neil_subscribe::plugin::map_events(&sub.id, &sub.plugin, cur, out.cursor, rest);
     PollOut {
         events: m.events,
         cursor: serde_json::to_string(&m.next).unwrap_or_else(|_| raw.into()),
         errors: m.errors,
         ran: false,
         cost: None,
+        items,
     }
+}
+
+/// The item kinds of the running plugins (none without plugin support).
+fn item_kinds() -> Vec<neil_subscribe::plugin::ItemKind> {
+    #[cfg(all(feature = "plugins", feature = "tui"))]
+    return (crate::plugin::items::kinds().into_iter())
+        .map(|(k, _)| k)
+        .collect();
+    #[cfg(not(all(feature = "plugins", feature = "tui")))]
+    Vec::new()
+}
+
+/// Stores each reported item state on the external rows of that item (`activity_state`),
+/// for every instance and the next start. Rows of other kinds are never touched.
+fn apply_items(db: &Db, items: &[neil_subscribe::plugin::ItemEvent]) -> Result<(), String> {
+    if items.is_empty() {
+        return Ok(());
+    }
+    let acts = db
+        .activities(neil_storage::ActivityScope::All)
+        .map_err(|e| e.to_string())?;
+    for it in items {
+        for a in acts
+            .iter()
+            .filter(|a| a.kind == neil_core::project::ActivityKind::Ext && a.key == it.key)
+        {
+            db.activity_state_put(a.id, &it.state)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// Seconds between polls: the config's `every_secs`, else (for a plugin) the manifest's
@@ -216,6 +257,10 @@ pub async fn tick(
     }
     if let Some(c) = r.cost.filter(|c| c.usd.is_some() || c.tokens.is_some()) {
         record_cost(db, sub, &c, now).map_err(e)?;
+    }
+    // A failed write only costs this poll's item states (the next poll reports them again).
+    if let Err(e) = apply_items(db, &r.items) {
+        tracing::warn!(sub = %sub.id, "item states not stored: {e}");
     }
     row.cursor = r.cursor;
     row.last_run = Some(now);
@@ -608,6 +653,7 @@ mod tests {
             errors: err.iter().map(|s| s.to_string()).collect(),
             ran,
             cost: None,
+            items: vec![],
         }
     }
     fn sub(toml: &str) -> Subscription {
@@ -947,7 +993,7 @@ mod tests {
         reg.install(&src).unwrap();
         reg.enable(
             "acme-tracker",
-            &neil_plugin::capability::parse_list("poll,emit-events,kv").unwrap(),
+            &neil_plugin::capability::parse_list("poll,emit-events,kv,activities").unwrap(),
         )
         .unwrap();
         let cfg = HostConfig {
@@ -959,10 +1005,39 @@ mod tests {
         crate::plugin::set_host_for_test(Arc::new(host));
         let db = Db::open_in_memory().unwrap();
         let hostsess = db.sub_host(1).unwrap();
+        // An external row of ticket T-2, added as `a e` does.
+        use crate::plan::PlanExecutor;
+        let p = db.project_create("widgets", "", None, &[], 1).unwrap();
+        let mut x = crate::projects_cmd::DbExecutor::new(&db, vec![]);
+        x.project = Some(p);
+        x.exec(&neil_core::plan::Step::AddItem {
+            item: "ext".into(),
+            key: "acme-tracker.ticket#T-2".into(),
+            title: "widgets: update docs for v2".into(),
+            repo: None,
+            spec: Some(
+                json!({"plugin": "acme-tracker", "kind": "acme-tracker.ticket", "id": "T-2"}),
+            ),
+        })
+        .unwrap();
         let s = sub("id='a'\nkind='plugin'\nplugin='acme-tracker'");
         assert!(
             tick(&db, &hostsess, &s, &Via, 10).await.unwrap().is_empty(),
             "baseline"
+        );
+        // Item states count from the baseline on, stored on the row, never in the Feed.
+        let row = (db.activity_by_key(
+            neil_core::project::ActivityKind::Ext,
+            "acme-tracker.ticket#T-2",
+        ))
+        .unwrap()
+        .unwrap();
+        let st = db.activity_state(row.id).unwrap().unwrap();
+        assert_eq!(st.state, neil_core::kind::State::Waiting);
+        assert!(st.needs);
+        assert_eq!(
+            st.url.as_deref(),
+            Some("https://tracker.example/acme/widgets/2")
         );
         let evs = tick(&db, &hostsess, &s, &Via, 20).await.unwrap();
         assert_eq!(kinds(&evs), ["acme-tracker.issue", "acme-tracker.issue"]);

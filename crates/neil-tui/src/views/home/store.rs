@@ -160,6 +160,23 @@ impl RepoCand {
     }
 }
 
+/// An item kind a plugin offers (`[[activity]]`, capability `activities`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ItemKindLine {
+    pub plugin: String,
+    /// `<plugin>.<name>`.
+    pub kind: String,
+    pub label: String,
+}
+
+/// One item a plugin listed (`list-items`), cleaned by the host.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ListedItem {
+    pub id: String,
+    pub title: String,
+    pub state: neil_core::kind::ItemState,
+}
+
 /// One open pull request (`gh pr list`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PrLine {
@@ -427,6 +444,21 @@ pub trait Store: Send + Sync {
         _cloud: bool,
     ) -> Result<String, String> {
         Err("starting a session is not available here".into())
+    }
+    /// The item kinds of the running plugins granted `activities` (no plugin call). Blocks
+    /// briefly (a lock).
+    fn item_kinds(&self) -> Vec<ItemKindLine> {
+        Vec::new()
+    }
+    /// The items of `kind` that match `query`: one plugin call, bounded by a timeout
+    /// (`Err("plugin did not answer")`). Blocks: a job thread only.
+    fn list_items(
+        &self,
+        _plugin: &str,
+        _kind: &str,
+        _query: &str,
+    ) -> Result<Vec<ListedItem>, String> {
+        Err("no plugin lists items here".into())
     }
     /// Files session row `child` under row `parent` (a kind with `parent_of_sessions`;
     /// `views::lanes::kinds::can_nest` checks first). Blocks.

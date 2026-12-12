@@ -96,6 +96,7 @@ pub fn active(app: &App) -> bool {
     app.lanes.picker.is_none()
         && app.lanes.local.is_none()
         && app.lanes.profiles.is_none()
+        && app.lanes.ext.is_none()
         && app.lanes.grants.dialog.is_none()
         && app.lanes.handoff.card.is_none()
         && !app.lanes.instances.card
@@ -673,6 +674,7 @@ pub fn footer(app: &App) -> Node<Root> {
         || l.local.is_some()
         || l.subs.is_some()
         || l.profiles.is_some()
+        || l.ext.is_some()
         || l.grants.dialog.is_some()
         || l.handoff.card.is_some()
         || l.brief.is_some()
@@ -738,5 +740,6 @@ pub fn overlay(app: &App) -> Option<Node<Root>> {
         .or_else(|| super::kinds::note::view(app))
         .or_else(|| super::kinds::brief::view(app))
         .or_else(|| super::local::view(app))
+        .or_else(|| super::kinds::ext::view(app))
         .or_else(|| picker::view(app))
 }

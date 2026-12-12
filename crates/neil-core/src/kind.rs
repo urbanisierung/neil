@@ -33,6 +33,8 @@ pub enum ActivityKind {
     Issue,
     /// The latest workflow run of a repository (CI, nightly, deploy), read-only.
     Run,
+    /// An item a plugin lists (capability `activities`: a ticket, an incident).
+    Ext,
     /// A local process Neil runs and keeps up: a dev server, a watcher, a test run
     /// (docs/SERVICES.md). Its work spec (argv, folder, mode) is in `activity_spec`.
     Service,
@@ -148,6 +150,14 @@ pub const KINDS: &[KindSpec] = &[
         can_need: true,
         item: true,
         ..row(ActivityKind::Run, "run", "workflow run", '≫')
+    },
+    KindSpec {
+        add: Some('e'),
+        origin: Origin::Direct,
+        can_need: true,
+        parent_of_sessions: true,
+        item: true,
+        ..row(ActivityKind::Ext, "ext", "external item", '⊞')
     },
     KindSpec {
         add: Some('d'),

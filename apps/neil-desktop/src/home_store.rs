@@ -250,6 +250,9 @@ impl Store for DesktopStore {
     }
     fn snapshot(&self) -> Result<Snapshot, String> {
         let mut s = self.w.db.snapshot()?;
+        // Rows of a plugin that cannot answer show `…` and say why (in memory only).
+        #[cfg(feature = "plugins")]
+        crate::plugin::items::mark_down(&mut s);
         // The picker lists only what the config's scopes let through.
         let f = neil_core::scope_filter::ScopeFilter::new(&self.w.cfg);
         let keep: std::collections::HashSet<_> = s
@@ -689,6 +692,26 @@ impl Store for DesktopStore {
     }
     fn apply(&self, plan: &neil_core::plan::Plan) -> Result<Vec<String>, String> {
         crate::projects_cmd::apply_plan(&self.w, plan).map_err(|e| format!("{e:#}"))
+    }
+    fn item_kinds(&self) -> Vec<neil_tui::views::home::store::ItemKindLine> {
+        #[cfg(feature = "plugins")]
+        return crate::plugin::items::lines();
+        #[cfg(not(feature = "plugins"))]
+        Vec::new()
+    }
+    fn list_items(
+        &self,
+        plugin: &str,
+        kind: &str,
+        query: &str,
+    ) -> Result<Vec<neil_tui::views::home::store::ListedItem>, String> {
+        #[cfg(feature = "plugins")]
+        return crate::plugin::items::list(&runtime(self.rt.as_ref())?, plugin, kind, query);
+        #[cfg(not(feature = "plugins"))]
+        {
+            let _ = (plugin, kind, query);
+            Err("this build has no plugin support (feature `plugins`)".into())
+        }
     }
     fn add_activity(&self, p: ProjectId, step: &neil_core::plan::Step) -> Result<String, String> {
         use crate::plan::PlanExecutor;

@@ -30,6 +30,7 @@ tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
 # The find bar's scan (already in the binary through regex).
 memchr = "2.8"
 # A note's text is stored as a JSON spec (`kinds/note.rs`).
+# A plugin item's work spec (`Step::AddItem.spec`; already in the binary).
 serde_json.workspace = true
 
 [dev-dependencies]

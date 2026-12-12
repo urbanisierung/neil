@@ -263,6 +263,8 @@ pub enum BrowserLink {
     Issue(IssueLink),
     /// A GitHub Actions run page (`/actions/runs/<id>`), built from a slug and a run id.
     Run(RunLink),
+    /// A plugin item's page (an external activity row).
+    Item(ItemLink),
 }
 
 /// An `https://` address from text the user wrote, checked once: a host, no user or password,
@@ -348,6 +350,31 @@ pub fn is_github_run_url(u: &str) -> bool {
             && id.parse::<u64>().is_ok_and(|n| n > 0))
 }
 
+/// The page of a plugin item: `https://` only, no user or password, no whitespace, nothing
+/// that looks like a secret, at most 2 KiB. The host was checked against the plugin's
+/// manifest when the item was read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemLink(String);
+
+impl ItemLink {
+    pub fn new(url: &str) -> Option<Self> {
+        Self::is_valid(url).then(|| Self(url.to_string()))
+    }
+    pub fn url(&self) -> String {
+        self.0.clone()
+    }
+    pub fn is_valid(u: &str) -> bool {
+        let host = (u.strip_prefix("https://"))
+            .and_then(|r| r.split(['/', '?', '#']).next())
+            .unwrap_or("");
+        !host.is_empty()
+            && !host.contains('@')
+            && u.len() <= 2048
+            && !u.chars().any(|c| c.is_whitespace() || c.is_control())
+            && !neil_core::plan::looks_secret(u)
+    }
+}
+
 /// GitHub's "open a pull request" form for a branch (`/compare/<branch>?expand=1`): the
 /// person fills and submits it there; Neil writes nothing. Built from a valid slug and a
 /// branch of plain git ref characters only.
@@ -390,6 +417,7 @@ impl BrowserLink {
             Self::Web(l) => l.url(),
             Self::Issue(l) => l.url(),
             Self::Run(l) => l.url(),
+            Self::Item(l) => l.url(),
         }
     }
     /// The last check before a URL leaves the app: a github pull URL of a valid slug and
@@ -404,6 +432,7 @@ impl BrowserLink {
             Self::Web(_) => WebLink::is_valid(&u),
             Self::Issue(l) => IssueLink::new(&l.repo.to_string(), l.number).is_some(),
             Self::Run(_) => is_github_run_url(&u),
+            Self::Item(_) => ItemLink::is_valid(&u),
         };
         ok.then_some(u)
     }

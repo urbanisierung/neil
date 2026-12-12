@@ -283,6 +283,8 @@ pub enum Msg {
     Note(kinds::note::Msg),
     /// The brief form of a session started from a row (`kinds/brief.rs`).
     Brief(kinds::brief::Msg),
+    /// Add a plugin item (`a e`) and its row's keys.
+    Ext(kinds::ext::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -313,6 +315,8 @@ pub struct State {
     pub profiles: Option<profiles::State>,
     /// The brief form of a session started from a row (`kinds/brief.rs`).
     pub brief: Option<kinds::brief::State>,
+    /// Add a plugin item (`a e`).
+    pub ext: Option<kinds::ext::Pick>,
     /// The last result or error.
     pub status: String,
     /// `z`: the focused lane has the whole width.
@@ -889,6 +893,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Note(m) => kinds::note::update(app, m, fx),
         Msg::Instances(m) => instances::update(app, m, fx),
         Msg::Brief(m) => kinds::brief::update(app, m, fx),
+        Msg::Ext(m) => kinds::ext::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             Lane::Details => {
@@ -1115,7 +1120,8 @@ pub fn typing(app: &App) -> bool {
             || l.find.is_some()
             || review::typing(app)
             || handoff::typing(app)
-            || kinds::note::typing(app))
+            || kinds::note::typing(app)
+            || kinds::ext::typing(app))
 }
 
 /// Keys while the lanes are the screen. `None`: not the lanes' (Ctrl and Alt chords, `?`,
@@ -1130,7 +1136,8 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         || l.subs.is_some()
         || l.profiles.is_some()
         || l.picker.is_some()
-        || l.brief.is_some();
+        || l.brief.is_some()
+        || l.ext.is_some();
     if modal && k.code == KeyCode::F(1) {
         return Some(Some(Root::Layer(crate::views::layers::Msg::Chords(vec![
             "?",
@@ -1144,6 +1151,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.local.is_some() {
         return Some(local::key(app, k));
+    }
+    if app.lanes.ext.is_some() {
+        return Some(kinds::ext::key(app, k));
     }
     if app.lanes.subs.is_some() {
         return Some(subs::key(app, k));
@@ -1485,6 +1495,9 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
     }
     if profiles::takes_text(app) {
         return Some(profiles::wrap(profiles::Msg::Paste(t)));
+    }
+    if kinds::ext::typing(app) {
+        return Some(kinds::ext::wrap(kinds::ext::Msg::Paste(t)));
     }
     if app.lanes.find.is_some() {
         return Some(find::wrap(find::Msg::Paste(t)));

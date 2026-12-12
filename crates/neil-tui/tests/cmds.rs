@@ -181,6 +181,7 @@ fn handle(rt: tokio::runtime::Handle, calls: Arc<Calls>, cloud: bool) -> AppHand
                 BrowserLink::Web(_) => "web",
                 BrowserLink::Issue(_) => "issue",
                 BrowserLink::Run(_) => "run",
+                BrowserLink::Item(_) => "item",
             };
             open_calls
                 .open
