@@ -979,6 +979,21 @@ fn lane_note_field() -> Box<dyn Rig> {
     })
 }
 
+/// `a d`: the service command field (tui10-service).
+fn lane_service_command() -> Box<dyn Rig> {
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    t.press("a").press("d");
+    rig(t, |t| {
+        Got::Exact(
+            lanes_of(t)
+                .picker
+                .as_ref()
+                .and_then(|p| p.input.as_ref())
+                .map_or_else(|| "<no input field>".into(), |(_, s)| s.clone()),
+        )
+    })
+}
+
 fn local_state(t: &TestLoop<P>) -> Option<&neil_tui::views::lanes::local::State> {
     lanes_of(t).local.as_ref()
 }
@@ -1215,6 +1230,7 @@ fn rows() -> Vec<Row> {
         row("lanes note field (a n)", lane_note_field),
         row("lanes add an issue: filter (a i)", lane_issue_filter).drop(" "),
         row("lanes session brief (s on an issue)", lane_session_brief),
+        row("lanes picker: run a service (a d)", lane_service_command),
     ]
 }
 

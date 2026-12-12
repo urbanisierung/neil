@@ -33,6 +33,9 @@ pub enum ActivityKind {
     Issue,
     /// The latest workflow run of a repository (CI, nightly, deploy), read-only.
     Run,
+    /// A local process Neil runs and keeps up: a dev server, a watcher, a test run
+    /// (docs/SERVICES.md). Its work spec (argv, folder, mode) is in `activity_spec`.
+    Service,
 }
 
 /// Where rows of a kind come from.
@@ -145,6 +148,13 @@ pub const KINDS: &[KindSpec] = &[
         can_need: true,
         item: true,
         ..row(ActivityKind::Run, "run", "workflow run", '≫')
+    },
+    KindSpec {
+        add: Some('d'),
+        origin: Origin::Direct,
+        can_need: true,
+        item: true,
+        ..row(ActivityKind::Service, "service", "service", '⇄')
     },
 ];
 

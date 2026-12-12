@@ -130,7 +130,10 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             repo: r.clone(),
             assigned_to_me: false,
         },
-        Shape::GhIssueView { repo: r.clone(), number: 7 },
+        Shape::GhIssueView {
+            repo: r.clone(),
+            number: 7,
+        },
         Shape::GhWorkflowList { repo: r.clone() },
         Shape::GhRunList {
             repo: r.clone(),

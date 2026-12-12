@@ -11,6 +11,7 @@ pub mod note;
 pub mod poll;
 pub mod pr;
 pub mod run;
+pub mod service;
 pub mod session;
 pub mod terminal;
 pub mod watch_cmd;
@@ -170,6 +171,7 @@ pub fn view_of(kind: ActivityKind) -> &'static dyn KindView {
         ActivityKind::Note => &note::VIEW,
         ActivityKind::Issue => &issue::VIEW,
         ActivityKind::Run => &run::VIEW,
+        ActivityKind::Service => &service::VIEW,
     }
 }
 
@@ -265,7 +267,7 @@ mod tests {
     fn picker_letters_are_unique_and_keep_the_order() {
         let rows = add_rows();
         let letters: String = rows.iter().map(|(_, r)| r.letter).collect();
-        assert_eq!(letters, "loctpwnir");
+        assert_eq!(letters, "loctpwnird");
         let mut all: Vec<char> = letters.chars().collect();
         all.extend(super::super::picker::Start::OWN.iter().map(|s| s.letter()));
         let set: std::collections::BTreeSet<char> = all.iter().copied().collect();

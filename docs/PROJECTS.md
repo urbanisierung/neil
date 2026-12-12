@@ -24,6 +24,7 @@ can need you, parent of sessions). The kinds:
 - an issue (`owner/name#12`, added with `a i` or by an "assigned to me" subscription;
   sessions started from it with `s` file under it)
 - a workflow run (`a r`, [Workflow runs](RUNS.md))
+- a service (`⇄`, `a d`): a local process Neil runs, see [SERVICES.md](SERVICES.md)
 
 Activities come from what Neil already stores. A new activity lands in **Unsorted**. If exactly
 one project covers its repository, Neil suggests that project. An exact `owner/name` match wins

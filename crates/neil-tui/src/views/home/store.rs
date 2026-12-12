@@ -78,6 +78,9 @@ pub struct Snapshot {
     /// the matches of the "review requested" subscriptions. They need the user until the
     /// review is on them (the next poll drops them).
     pub review: Vec<String>,
+    /// The services this Neil started, as their host sees them (the desktop store fills
+    /// it; `views::lanes::kinds::service`).
+    pub services: Vec<(ActivityId, neil_orchestrator::service::View)>,
     pub now: i64,
     /// The find index (`/` in the lanes): one lowercase string per project and activity,
     /// archived projects included; built on the job that reads the snapshot
@@ -427,6 +430,15 @@ pub trait Store: Send + Sync {
     }
     /// Files session row `child` under row `parent` (a kind with `parent_of_sessions`;
     /// `views::lanes::kinds::can_nest` checks first). Blocks.
+    /// An action on a service row: start or stop, restart, open its port, "start with
+    /// Neil" (`views::lanes::kinds::service`). The status line.
+    fn service(
+        &self,
+        _a: ActivityId,
+        _act: neil_orchestrator::service::Act,
+    ) -> Result<String, String> {
+        Err("Services run only in the app".into())
+    }
     fn nest(&self, _child: ActivityId, _parent: ActivityId) -> Result<(), String> {
         Err("filing under a row is not available here".into())
     }
@@ -596,6 +608,7 @@ impl Store for neil_storage::Db {
         let review = review_wanted(&neil_storage::Db::pr_subs(self).map_err(e)?);
         let s = Snapshot {
             states,
+            services: Vec::new(),
             tokens,
             notes,
             review,

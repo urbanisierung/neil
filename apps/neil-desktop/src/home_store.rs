@@ -265,6 +265,7 @@ impl Store for DesktopStore {
             .map(|a| a.id)
             .collect();
         s.candidates.retain(|id| keep.contains(id));
+        s.services = crate::services::views();
         Ok(s)
     }
     fn session_refs(
@@ -285,7 +286,16 @@ impl Store for DesktopStore {
     fn move_project(&self, id: ProjectId, p: Option<ProjectId>) -> Result<(), String> {
         self.w.db.move_project(id, p)
     }
+    fn service(
+        &self,
+        a: ActivityId,
+        act: neil_orchestrator::service::Act,
+    ) -> Result<String, String> {
+        crate::services::act(&self.w, a, act)
+    }
     fn archive_activity(&self, a: ActivityId) -> Result<String, String> {
+        // A service stops before its row is archived (a no-op for other rows).
+        crate::services::forget(a);
         neil_tui::views::home::store::archive_rows(&self.w.db, a, &|id| self.stop_session(id))
     }
     fn archive_project(&self, p: ProjectId) -> Result<String, String> {

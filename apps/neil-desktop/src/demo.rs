@@ -2525,6 +2525,7 @@ pub async fn run() -> Result<ExitCode> {
     }
     seed_artifacts(&w.db, &ids, now, &dir)?;
     seed_projects(&w.db, now)?;
+    seed_services(&w.db, now)?;
     // Enterprise tracks B, C, D (docs/design/enterprise/PLAN.md): their demo rows.
     crate::demo_agents::seed(&w.db, &ids, now)?;
     // Not in the edge-state and setup fleets: its stuck cloud session would be on the stage
@@ -3262,6 +3263,45 @@ fn seed_run_rows(db: &neil_storage::Db, project: i64, now: i64) -> Result<()> {
             db.activity_file(r.id, Some(project), now)?;
             db.activity_spec_put(r.id, &spec.to_json().to_string())?;
             db.activity_state_put(r.id, &item_state(&runs, step, None, now))?;
+        }
+    }
+    Ok(())
+}
+
+/// Services (lane `tui10-service`, H22): a "Widgets" project of acme/widgets with a dev
+/// server and a one-shot test run, stopped (the demo starts nothing). Demo names only.
+fn seed_services(db: &neil_storage::Db, now: i64) -> Result<()> {
+    use neil_core::project::{ActivityKind as K, NewActivity};
+    use neil_orchestrator::service::Spec;
+    let rows = [
+        ("npm run dev", "npm run dev"),
+        ("once: cargo test -p widgets", "cargo test -p widgets"),
+    ];
+    let p = db.project_create(
+        "Widgets",
+        "The widgets app and its dev server.",
+        None,
+        &["acme/widgets".to_string()],
+        now,
+    )?;
+    for (text, title) in rows {
+        let spec =
+            Spec::from_text(text, Some("acme/widgets".into())).map_err(anyhow::Error::msg)?;
+        let key = format!("demo-service {title}");
+        db.activities_sync(
+            &[NewActivity {
+                kind: K::Service,
+                key: key.clone(),
+                title: title.into(),
+                repo: Some("acme/widgets".into()),
+                account: None,
+                parent: None,
+            }],
+            now,
+        )?;
+        if let Some(r) = db.activity_by_key(K::Service, &key)? {
+            db.activity_spec_put(r.id, &spec.to_json().to_string())?;
+            db.activity_file(r.id, Some(p), now)?;
         }
     }
     Ok(())

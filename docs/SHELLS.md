@@ -29,6 +29,8 @@ the hand-off folder. A cloud session's "run this locally" terminal is one of the
 Shells stay open when the agent ends. They stop when you close them, terminate or archive
 the session, or quit Neil. After a restart, the history is still there; the shells are not.
 
+A service is not a shell. A service (activity kind `service`, `a d`) runs from its argv with no shell. It gets the same scrubbed environment as a shell, but it has no history and is not tied to a session. See [SERVICES.md](SERVICES.md).
+
 ## Environment
 
 A shell gets only Neil's environment allowlist (`PATH`, `HOME`, locale, proxy settings and

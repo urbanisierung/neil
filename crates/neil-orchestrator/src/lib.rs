@@ -17,6 +17,7 @@ pub mod queue;
 mod quiet;
 pub mod resume;
 pub mod review;
+pub mod service;
 pub mod tree;
 pub mod watchdog;
 
