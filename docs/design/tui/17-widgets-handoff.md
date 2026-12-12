@@ -35,7 +35,7 @@ tree → loop.
 
 None.
 
-## Upstream issue (generic text, for the parallel session to file)
+## Upstream issue: filed as https://github.com/cascivo/cascivo/issues/362 (with the look lane's gaps)
 
 **Title:** cascivo-tui 0.4.0: embedding the list/tree widgets in an app's own loop, and the
 runtime gaps that keep such an app on its own loop

@@ -33,7 +33,7 @@ The widgets lane owns list, tree, hits and loop (E, I, J, L, M).
 - **Fixed in our editor:** `neil_ui::lineedit` `prev_boundary` split ZWJ emoji (Backspace on a
   family emoji left half). Test `zwj_sequence_is_one_grapheme_both_ways`.
 
-## Upstream issue text (generic)
+## Upstream issue: filed as https://github.com/cascivo/cascivo/issues/362 (with the widgets lane's gaps)
 
 **Title:** cascivo-tui 0.4.0: remaining gaps for apps with their own event loop and editor
 
