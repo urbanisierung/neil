@@ -123,6 +123,7 @@ fn up(port: Option<u16>, restarts: u32, out: Arc<[String]>) -> View {
         started_at: Some(NOW - 125),
         dir: "~/src/widgets".into(),
         lines: out,
+        ..Default::default()
     }
 }
 

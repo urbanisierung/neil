@@ -352,6 +352,8 @@ pub struct View {
     pub watch: Option<neil_core::watch::Summary>,
     /// The saved command's name, if it came from one.
     pub name: Option<String>,
+    /// The command as one line (`Spec::line`).
+    pub line: String,
 }
 
 impl View {
@@ -626,8 +628,12 @@ fn view_of(s: &Svc) -> View {
         started_at: s.started.map(|(t, _)| t),
         dir: s.dir.display().to_string(),
         lines: s.lines.iter().cloned().collect::<Vec<_>>().into(),
-        watch: s.watcher.as_ref().and_then(neil_core::watch::Watcher::summary),
+        watch: s
+            .watcher
+            .as_ref()
+            .and_then(neil_core::watch::Watcher::summary),
         name: s.spec.name.clone(),
+        line: s.spec.line(),
     }
 }
 
@@ -770,7 +776,8 @@ fn newly_needs(s: &mut Svc) -> bool {
 }
 
 fn view_needs(s: &Svc) -> bool {
-    let failed = matches!(&s.phase, Phase::Exited(c) if *c != 0) || matches!(s.phase, Phase::Failed(_));
+    let failed =
+        matches!(&s.phase, Phase::Exited(c) if *c != 0) || matches!(s.phase, Phase::Failed(_));
     failed
         || (s.phase != Phase::Stopped
             && (s.watcher.as_ref())
@@ -1015,6 +1022,7 @@ mod tests {
             mode: Mode::Once,
             restart: Restart::No,
             autostart: true,
+            ..Default::default()
         };
         let v = s.to_json();
         assert_eq!(Spec::parse(&v).unwrap(), s);

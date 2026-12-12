@@ -18,9 +18,10 @@
 │ Shell                ││                                                                                              │
 │ Allow rules          ││                                                                                              │
 │ Agents               ││   ┏ profiles.work.work_dirs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
-│ Ledger               ││   ┃  • ~/src/demo                                                ┃                           │
-│ Plan limits          ││   ┃  • ~/src/other                                               ┃                           │
-│ Prices               ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Saved commands       ││   ┃  • ~/src/demo                                                ┃                           │
+│ Ledger               ││   ┃  • ~/src/other                                               ┃                           │
+│ Plan limits          ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Prices               ││                                                                                              │
 │ Diary                ││                                                                                              │
 │ Organize             ││                                                                                              │
 │ Notes                ││                                                                                              │
@@ -35,7 +36,6 @@
 │ Bridges              ││                                                                                              │
 │ Overlay              ││                                                                                              │
 │ Light                ││                                                                                              │
-│ Groups               ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  a add · e edit · d delete · J/K move · Enter save · Esc cancel

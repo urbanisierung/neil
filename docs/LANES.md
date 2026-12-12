@@ -169,6 +169,7 @@ A Terminal activity gets a shell of its own. Its history, last 5000 lines of scr
 | `w` | Catch-up: what changed while you were away |
 | `a` + letter | Add an activity |
 | `L` `Q` `S` | Local session, quick session, subscriptions |
+| `!` | Run a command: saved, typed, or the last one again ([WATCHES.md](WATCHES.md)) |
 | `n` `N` `r` `d` `m` `x` `u` `c` | Project and activity edits |
 | `.` | Keys of this row |
 | `@` / `Ctrl+V` | Attach a file / a clipboard image |

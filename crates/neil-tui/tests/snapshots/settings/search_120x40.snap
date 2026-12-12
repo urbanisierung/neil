@@ -18,6 +18,7 @@
 │ Shell                │┃                                                                                              ┃
 │ Allow rules          │┃                                                                                              ┃
 │ Agents               │┃                                                                                              ┃
+│ Saved commands       │┃                                                                                              ┃
 │ Ledger               │┃                                                                                              ┃
 │ Plan limits          │┃                                                                                              ┃
 │ Prices               │┃                                                                                              ┃
@@ -35,7 +36,6 @@
 │ Bridges              │┃                                                                                              ┃
 │ Overlay              │┃                                                                                              ┃
 │ Light                │┃                                                                                              ┃
-│ Groups               │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  type to narrow · Enter results · Esc clear

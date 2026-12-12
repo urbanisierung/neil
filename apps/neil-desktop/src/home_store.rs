@@ -328,9 +328,12 @@ impl Store for DesktopStore {
                 spec: Some(spec.to_json()),
             },
         )?;
-        let row = (self.w.db.activity_by_key(neil_core::project::ActivityKind::Service, &key))
-            .map_err(|e| e.to_string())?
-            .ok_or("the command's row was not stored")?;
+        let row = (self
+            .w
+            .db
+            .activity_by_key(neil_core::project::ActivityKind::Service, &key))
+        .map_err(|e| e.to_string())?
+        .ok_or("the command's row was not stored")?;
         crate::services::act(&self.w, row.id, neil_orchestrator::service::Act::Restart)?;
         Ok(format!("Running {}", c.name))
     }

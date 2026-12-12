@@ -18,6 +18,7 @@
 │ Shell                │┃                                                                                              ┃
 │ Allow rules          │┃                                                                                              ┃
 │ Agents               │┃                                                                                              ┃
+│ Saved commands       │┃                                                                                              ┃
 │ Ledger               │┃                                                                                              ┃
 │ Plan limits          │┃                                                                                              ┃
 │ Prices               │┃                                                                                              ┃
@@ -35,7 +36,6 @@
 │ Bridges              │┃                                                                                              ┃
 │ Overlay              │┃                                                                                              ┃
 │ Light                │┃                                                                                              ┃
-│ Groups               │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  ! result is not a valid config: invalid global.max_concurrent_sessions: more than this demo allows (64)
  Enter save · Esc cancel · Ctrl+U clear · Ctrl+Q quit

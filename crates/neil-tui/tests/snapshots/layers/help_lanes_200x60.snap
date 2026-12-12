@@ -5,16 +5,17 @@
                                                 ┃ How do I…  [Keys]  What can I do                                                                     ┃
                                                 ┃────────────────────────────────────────────────────────────────────────────────────────────────────  ┃
                                                 ┃PROJECTS LANE                                     LANES (continued)                                   ┃
-                                                ┃  n               new project                                       innermost thing,                  ┃
-                                                ┃  a               add activity                                      else a lane left;                 ┃
-                                                ┃  .               actions                                           it never quits                    ┃
-                                                ┃  N               sub-project                     HERE                                                ┃
-                                                ┃  r               rename                            ,               menu                              ┃
-                                                ┃  x               archive                           Ctrl+,          settings                          ┃
-                                                ┃  m               move                              Shift+Tab       previous pane                     ┃
-                                                ┃  d               delete                            Down            next                              ┃
-                                                ┃  L               new local session                 PgUp            page up                           ┃
-                                                ┃  Q               quick session                     PgDn            page down                         ┃
+                                                ┃  n               new project                                       else closes the                   ┃
+                                                ┃  a               add activity                                      innermost thing,                  ┃
+                                                ┃  .               actions                                           else a lane left;                 ┃
+                                                ┃  N               sub-project                                       it never quits                    ┃
+                                                ┃  r               rename                          HERE                                                ┃
+                                                ┃  x               archive                           ,               menu                              ┃
+                                                ┃  m               move                              Ctrl+,          settings                          ┃
+                                                ┃  d               delete                            Shift+Tab       previous pane                     ┃
+                                                ┃  L               new local session                 Down            next                              ┃
+                                                ┃  Q               quick session                     PgUp            page up                           ┃
+                                                ┃  !               run a command                     PgDn            page down                         ┃
                                                 ┃  S               subscriptions                     /               find inside the pane              ┃
                                                 ┃  h/l             fold                              .               all actions                       ┃
                                                 ┃  /               find                              ?               help                              ┃
@@ -30,7 +31,6 @@
                                                 ┃  Ctrl+Q          quit                              2               sessions                          ┃
                                                 ┃  F1              help in dialogs                   3               pull requests                     ┃
                                                 ┃  Esc             clears typed text,                4               workflows                         ┃
-                                                ┃                  else closes the                   5               feed                              ┃
                                                 ┃page 1/2  PgDn PgUp next / previous page · Tab next tab · , menu · Esc close                          ┃
                                                 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
@@ -69,6 +69,7 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
+................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h................................................
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
@@ -85,7 +86,6 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
 ................................................hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
-................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................
 ................................................hmmmmmmmmmmmmmmmmmmffffffffffffffffffffffffffffffffmmmmmmmmmmmmmmmmmmfffffffffffffffffffffffffffffff...h................................................

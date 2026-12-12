@@ -88,7 +88,12 @@ impl KindView for Service {
         let v = view(app, x);
         let b = self.badge(app, x);
         let l = &app.lanes;
-        let mut out = vec![line(format!("$ {}", x.title))];
+        // A saved command's row is titled by its name: Details show the command itself.
+        let cmd = match v {
+            Some(v) if v.name.is_some() && !v.line.is_empty() => v.line.clone(),
+            _ => x.title.clone(),
+        };
+        let mut out = vec![line(format!("$ {cmd}"))];
         out.push(
             text(b.glyphs())
                 .class(if b.needs {
@@ -245,10 +250,12 @@ fn table(head: &[String], rows: &[Vec<String>]) -> Vec<Node<Root>> {
     let shown = &rows[..rows.len().min(TABLE_ROWS)];
     let w: Vec<usize> = (0..head.len())
         .map(|i| {
-            (shown.iter().map(|r| r.get(i).map_or(0, |c| c.chars().count())))
-                .chain([head[i].chars().count()])
-                .max()
-                .unwrap_or(0)
+            (shown
+                .iter()
+                .map(|r| r.get(i).map_or(0, |c| c.chars().count())))
+            .chain([head[i].chars().count()])
+            .max()
+            .unwrap_or(0)
         })
         .collect();
     let fmt = |cells: &[String]| {
@@ -264,7 +271,8 @@ fn table(head: &[String], rows: &[Vec<String>]) -> Vec<Node<Root>> {
             .collect::<Vec<_>>()
             .join("  ")
     };
-    let mut out: Vec<Node<Root>> = vec![text(fmt(head)).class("text-muted truncate shrink-0").into()];
+    let mut out: Vec<Node<Root>> =
+        vec![text(fmt(head)).class("text-muted truncate shrink-0").into()];
     out.extend(shown.iter().map(|r| line(fmt(r))));
     if rows.len() > TABLE_ROWS {
         out.push(muted(format!("… {} more", rows.len() - TABLE_ROWS)));

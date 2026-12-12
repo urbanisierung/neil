@@ -80,6 +80,8 @@ On a service row, in the Activities and Details lanes:
 - Services stop with their Neil instance. On quit, and on SIGTERM, SIGHUP or SIGQUIT, the whole process tree (children and grandchildren) gets SIGTERM, then SIGKILL after 2 s. Neil waits up to 2.5 s for this.
 - A SIGKILL of Neil cannot be caught. The PTY then hangs up, which ends most programs. A program that ignores hangups may survive.
 
+A service whose output Neil can read is a watch: see [Quick commands and watches](WATCHES.md).
+
 See also the [security model](SECURITY.md).
 
 ## Not in this version

@@ -11,6 +11,7 @@
 //! Every write is an [`Op`] run on a blocking job; the answer comes back as [`Msg::Ran`].
 
 pub mod catchup;
+pub mod commands;
 pub mod find;
 pub mod grants;
 pub mod handoff;
@@ -21,7 +22,6 @@ pub mod menu;
 pub mod open;
 pub mod picker;
 pub mod profiles;
-pub mod commands;
 pub mod review;
 pub mod rows;
 pub mod status;

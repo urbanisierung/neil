@@ -58,8 +58,10 @@ fn checkout(w: &Wire, repo: &str) -> Option<PathBuf> {
 fn folder(w: &Wire, spec: &Spec) -> Result<PathBuf, String> {
     let home = neil_core::local::home_dir();
     let co = || {
-        let r = (spec.repo.as_deref()).ok_or("no folder: add one to the command as `@ <folder>`")?;
-        checkout(w, r).ok_or_else(|| format!("no checkout of {r} here: add a folder as `@ <folder>`"))
+        let r =
+            (spec.repo.as_deref()).ok_or("no folder: add one to the command as `@ <folder>`")?;
+        checkout(w, r)
+            .ok_or_else(|| format!("no checkout of {r} here: add a folder as `@ <folder>`"))
     };
     match &spec.dir {
         Some(d) if d.starts_with('~') || std::path::Path::new(d).is_absolute() => {

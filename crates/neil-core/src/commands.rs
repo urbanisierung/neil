@@ -132,7 +132,10 @@ fn entry_problems(e: &CommandEntry) -> Vec<(&'static str, String)> {
     }
     for (f, ps) in [("ok", &e.ok), ("fail", &e.fail)] {
         if ps.len() > crate::watch::MAX_PATTERNS {
-            out.push((f, format!("at most {} patterns", crate::watch::MAX_PATTERNS)));
+            out.push((
+                f,
+                format!("at most {} patterns", crate::watch::MAX_PATTERNS),
+            ));
         }
         for p in ps {
             if let Err(m) = crate::watch::compile(p) {
@@ -233,7 +236,11 @@ pub fn parse_repo(text: &str) -> (Vec<Command>, Option<String>) {
             Some(_) => {}
             None => {
                 let m = (entry_problems(e).into_iter().next()).map(|(f, m)| format!("{f}: {m}"));
-                err.get_or_insert(format!("{REPO_FILE}: {:?}: {}", e.name, m.unwrap_or_default()));
+                err.get_or_insert(format!(
+                    "{REPO_FILE}: {:?}: {}",
+                    e.name,
+                    m.unwrap_or_default()
+                ));
             }
         }
     }
@@ -283,8 +290,12 @@ pub fn for_project(
             out.push(c.clone());
         }
     };
-    user.iter().filter(|c| names(c, project, repos)).for_each(&mut add);
-    user.iter().filter(|c| c.project.is_none()).for_each(&mut add);
+    user.iter()
+        .filter(|c| names(c, project, repos))
+        .for_each(&mut add);
+    user.iter()
+        .filter(|c| c.project.is_none())
+        .for_each(&mut add);
     repo.iter().for_each(&mut add);
     out
 }
@@ -330,23 +341,32 @@ fail = ["(?i)panic|error"]
         assert_eq!(u[0].project.as_deref(), Some("Widgets"));
         assert_eq!(u[0].key(7), "cmd:7:pods");
 
-        let mut bad = Config::default();
-        bad.command = vec![
-            entry("", &["x"]),
-            entry("ok", &[]),
-            CommandEntry {
-                kind: Some("daily".into()),
-                parser: Some("magic".into()),
-                fail: vec!["(".into()],
-                ..entry("odd", &["x"])
-            },
-            entry("dup", &["x"]),
-            entry("DUP", &["x"]),
-        ];
+        let bad = Config {
+            command: vec![
+                entry("", &["x"]),
+                entry("ok", &[]),
+                CommandEntry {
+                    kind: Some("daily".into()),
+                    parser: Some("magic".into()),
+                    fail: vec!["(".into()],
+                    ..entry("odd", &["x"])
+                },
+                entry("dup", &["x"]),
+                entry("DUP", &["x"]),
+            ],
+            ..Default::default()
+        };
         let p: Vec<(usize, &str)> = problems(&bad).iter().map(|(i, f, _)| (*i, *f)).collect();
         assert_eq!(
             p,
-            [(0, "name"), (1, "argv"), (2, "kind"), (2, "parser"), (2, "fail"), (4, "name")]
+            [
+                (0, "name"),
+                (1, "argv"),
+                (2, "kind"),
+                (2, "parser"),
+                (2, "fail"),
+                (4, "name")
+            ]
         );
         assert_eq!(user(&bad).len(), 2);
     }
@@ -380,12 +400,19 @@ cwd = "../.."
         assert_eq!(read_repo(d.path()), (vec![], None));
         std::fs::create_dir(d.path().join(".neil")).unwrap();
         let f = d.path().join(REPO_FILE);
-        std::fs::write(&f, "[[command]]\nname = \"ps\"\nargv = [\"docker\", \"ps\"]\n").unwrap();
+        std::fs::write(
+            &f,
+            "[[command]]\nname = \"ps\"\nargv = [\"docker\", \"ps\"]\n",
+        )
+        .unwrap();
         let before = std::fs::metadata(&f).unwrap().modified().unwrap();
         let (c, e) = read_repo(d.path());
         assert_eq!((c.len(), e), (1, None));
         assert_eq!(std::fs::metadata(&f).unwrap().modified().unwrap(), before);
-        assert_eq!(std::fs::read_dir(d.path().join(".neil")).unwrap().count(), 1);
+        assert_eq!(
+            std::fs::read_dir(d.path().join(".neil")).unwrap().count(),
+            1
+        );
         std::fs::write(&f, "#".repeat(MAX_REPO_FILE as usize + 1)).unwrap();
         assert!(read_repo(d.path()).1.unwrap().contains("larger"));
     }
@@ -408,7 +435,10 @@ cwd = "../.."
             mk("pods", Some("acme/widgets"), Source::User),
             mk("other", Some("Elsewhere"), Source::User),
         ];
-        let repo = [mk("pods", None, Source::Repo), mk("compose", None, Source::Repo)];
+        let repo = [
+            mk("pods", None, Source::Repo),
+            mk("compose", None, Source::Repo),
+        ];
         let v = for_project(&user, &repo, "Widgets", &["acme/widgets".into()]);
         let n: Vec<(&str, Source)> = v.iter().map(|c| (c.name.as_str(), c.source)).collect();
         assert_eq!(

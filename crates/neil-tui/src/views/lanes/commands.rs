@@ -75,9 +75,13 @@ pub enum Entry {
 impl Entry {
     fn label(&self) -> (String, String) {
         match self {
-            Entry::Recent(_, t) => (format!("↺ {t}"), "started before · Enter runs it again".into()),
+            Entry::Recent(_, t) => (format!("↺ {t}"), "ran here before".into()),
             Entry::Saved(c) => {
-                let mode = if c.mode == CmdMode::Once { "once · " } else { "" };
+                let mode = if c.mode == CmdMode::Once {
+                    "once · "
+                } else {
+                    ""
+                };
                 (
                     c.name.clone(),
                     format!("{mode}$ {} · {}", c.line(), c.source.word()),
@@ -122,7 +126,9 @@ pub fn entries(app: &App, s: &State) -> Vec<Entry> {
         return all;
     }
     let mut scored: Vec<(i64, usize, Entry)> = (all.into_iter().enumerate())
-        .filter_map(|(i, e)| neil_core::onboard::pick::fuzzy_score(q, &e.hay()).map(|sc| (sc, i, e)))
+        .filter_map(|(i, e)| {
+            neil_core::onboard::pick::fuzzy_score(q, &e.hay()).map(|sc| (sc, i, e))
+        })
         .collect();
     scored.sort_by_key(|(sc, i, _)| (std::cmp::Reverse(*sc), *i));
     let mut out: Vec<Entry> = scored.into_iter().map(|(_, _, e)| e).collect();
@@ -274,11 +280,14 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
             let (p, sel) = (st.project, st.sel);
             let all = entries(app, st);
             let Some(e) = all.get(sel.min(all.len().saturating_sub(1))).cloned() else {
-                app.lanes.status = "No command yet: type one, or add [[command]] (docs/WATCHES.md)".into();
+                app.lanes.status =
+                    "No command yet: type one, or add [[command]] (docs/WATCHES.md)".into();
                 return;
             };
             let op = match e {
-                Entry::Recent(id, _) => super::Op::Service(id, neil_orchestrator::service::Act::Restart),
+                Entry::Recent(id, _) => {
+                    super::Op::Service(id, neil_orchestrator::service::Act::Restart)
+                }
                 Entry::Saved(c) => super::Op::Command(p, Box::new(c), repo_of(app, p)),
                 Entry::Typed(t) => match typed(&t) {
                     Ok(c) => super::Op::Command(p, Box::new(c), repo_of(app, p)),
@@ -333,7 +342,11 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     ];
     let all = entries(app, s);
     if s.saved.is_none() && all.is_empty() {
-        body.push(text("Reading saved commands…").class("text-muted grow").into());
+        body.push(
+            text("Reading saved commands…")
+                .class("text-muted grow")
+                .into(),
+        );
     } else if all.is_empty() {
         body.push(
             text("No command yet — type one (kubectl get pods -w), or add [[command]] to your config")
@@ -357,9 +370,13 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         body.push(Node::leaf("grow", list).id(ID));
     }
     if let Some(e) = &s.warn {
-        body.push(text(e.clone()).class("text-warning truncate shrink-0").into());
+        body.push(
+            text(e.clone())
+                .class("text-warning truncate shrink-0")
+                .into(),
+        );
     }
-    let wd = app.cols.saturating_sub(6).clamp(30, 72);
+    let wd = app.cols.saturating_sub(6).clamp(30, 64);
     body.push(muted(hints::fit(
         &[hints::COMMANDS],
         usize::from(wd.saturating_sub(4)),

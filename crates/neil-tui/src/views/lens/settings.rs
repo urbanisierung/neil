@@ -125,6 +125,13 @@ pub const DEFS: &[Def] = &[
     d("shell", "Shell", "shell.", S, None),
     d("allow_rules", "Allow rules", "allow_rules.", S, None),
     d("agent", "Agents", "agent.", Shape::Array("name"), None),
+    d(
+        "command",
+        "Saved commands",
+        "command.",
+        Shape::Array("name"),
+        None,
+    ),
     d("ledger", "Ledger", "ledger.", S, None),
     d("limits", "Plan limits", "limits.", S, None),
     d("ledger.prices", "Prices", "ledger.prices.<model>.", M, None),

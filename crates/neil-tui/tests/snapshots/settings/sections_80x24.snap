@@ -18,8 +18,8 @@
 ┃ Shell                                                                        ┃
 ┃ Allow rules                                                                  ┃
 ┃ Agents                                                                       ┃
+┃ Saved commands                                                               ┃
 ┃ Ledger                                                                       ┃
-┃ Plan limits                                                                  ┃
 ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  j/k move · Enter/l fields · / search · u undo · D last save · Esc close

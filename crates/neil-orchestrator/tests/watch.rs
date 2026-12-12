@@ -9,7 +9,10 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-const FIX: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../neil-core/tests/fixtures/watch");
+const FIX: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../neil-core/tests/fixtures/watch"
+);
 
 fn until(max: Duration, mut f: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + max;
@@ -40,10 +43,7 @@ fn fake(bin: &Path, name: &str, file: &str, pause: &str, hold: u32, code: i32) -
 fn host(bin: &Path) -> Host {
     Host::with_env(
         None,
-        vec![(
-            "PATH".into(),
-            format!("{}:/usr/bin:/bin", bin.display()),
-        )],
+        vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))],
     )
 }
 
@@ -65,7 +65,9 @@ fn kubectl_watch_goes_bad_and_needs_you() {
         until(Duration::from_secs(10), || h
             .view(1)
             .and_then(|v| v.watch)
-            .is_some_and(|w| w.state == State::Failed && w.text.contains("CrashLoop"))),
+            .is_some_and(
+                |w| w.state == State::Failed && w.text.contains("CrashLoop")
+            )),
         "{:?}",
         h.view(1).and_then(|v| v.watch)
     );
@@ -123,9 +125,16 @@ fn once_rollout_ok_and_compose_bad() {
     fake(bin.path(), "docker", "docker_compose_ps.txt", "0", 0, 0);
     let h = host(bin.path());
     let roll = Spec {
-        argv: ["kubectl", "rollout", "status", "deploy/widgets-api", "-n", "demo"]
-            .map(String::from)
-            .to_vec(),
+        argv: [
+            "kubectl",
+            "rollout",
+            "status",
+            "deploy/widgets-api",
+            "-n",
+            "demo",
+        ]
+        .map(String::from)
+        .to_vec(),
         mode: Mode::Once,
         ..Default::default()
     };
@@ -137,7 +146,9 @@ fn once_rollout_ok_and_compose_bad() {
     };
     h.start(2, compose, dir.path()).unwrap();
     assert!(until(Duration::from_secs(10), || {
-        [1, 2].iter().all(|i| h.view(*i).is_some_and(|v| !v.running()))
+        [1, 2]
+            .iter()
+            .all(|i| h.view(*i).is_some_and(|v| !v.running()))
     }));
     let r = h.view(1).unwrap();
     assert_eq!(r.watch.as_ref().unwrap().state, State::Ok);

@@ -91,8 +91,15 @@ pub fn detect(argv: &[String]) -> Option<Parser> {
     while let Some(w) = it.next() {
         if matches!(
             w.as_str(),
-            "-n" | "--namespace" | "--context" | "--kubeconfig" | "-l" | "--selector" | "-f"
-                | "--file" | "-p" | "--project-name"
+            "-n" | "--namespace"
+                | "--context"
+                | "--kubeconfig"
+                | "-l"
+                | "--selector"
+                | "-f"
+                | "--file"
+                | "-p"
+                | "--project-name"
         ) {
             it.next();
         } else if !w.starts_with('-') {
@@ -275,7 +282,11 @@ fn header_cols(line: &str) -> Vec<(String, usize)> {
 fn cell(line: &[char], cols: &[(String, usize)], k: usize) -> String {
     let start = cols[k].1.min(line.len());
     let end = cols.get(k + 1).map_or(line.len(), |c| c.1.min(line.len()));
-    line[start..end].iter().collect::<String>().trim().to_string()
+    line[start..end]
+        .iter()
+        .collect::<String>()
+        .trim()
+        .to_string()
 }
 
 /// Compiled `ok` / `fail` patterns.
@@ -439,7 +450,11 @@ impl Watcher {
             }
             None => (0, String::new(), 0),
         };
-        let age = c.age.map(|a| get(a + after)).unwrap_or_default().to_string();
+        let age = c
+            .age
+            .map(|a| get(a + after))
+            .unwrap_or_default()
+            .to_string();
         if self.pods.len() >= MAX_ROWS * 4 && !self.pods.contains_key(&key) {
             return;
         }
@@ -823,7 +838,10 @@ mod tests {
         let d = |s: &str| detect(&argv(s));
         assert_eq!(d("kubectl get pods -n demo -w"), Some(Parser::KubectlPods));
         assert_eq!(d("kubectl -n demo get po"), Some(Parser::KubectlPods));
-        assert_eq!(d("/usr/local/bin/kubectl get pod -o json"), Some(Parser::KubectlPods));
+        assert_eq!(
+            d("/usr/local/bin/kubectl get pod -o json"),
+            Some(Parser::KubectlPods)
+        );
         assert_eq!(
             d("kubectl rollout status deploy/widgets-api -n demo"),
             Some(Parser::KubectlRollout)
@@ -853,7 +871,13 @@ mod tests {
         // Worst first.
         assert_eq!(
             s.rows[0],
-            ["widgets-worker-6b7c8d9f-p4r5s", "0/1", "CrashLoopBackOff", "1 (3s ago)", "15s"]
+            [
+                "widgets-worker-6b7c8d9f-p4r5s",
+                "0/1",
+                "CrashLoopBackOff",
+                "1 (3s ago)",
+                "15s"
+            ]
         );
     }
 
@@ -876,7 +900,11 @@ mod tests {
         assert_eq!(s.state, State::Waiting);
         assert_eq!(s.text, "4 pods · 2 ready · 1 Pending · 2 restarts");
         assert_eq!(s.rows[0][0], "demo/widgets-db-0");
-        let web = s.rows.iter().find(|r| r[0].ends_with("web-5c8d7f9b4-m8n2q")).unwrap();
+        let web = s
+            .rows
+            .iter()
+            .find(|r| r[0].ends_with("web-5c8d7f9b4-m8n2q"))
+            .unwrap();
         assert_eq!(web[3], "2 (40m ago)");
         assert_eq!(web[4], "3h");
     }
@@ -892,7 +920,12 @@ mod tests {
         );
         assert_eq!(
             s.rows[0],
-            ["widgets-worker-6b7c8d9f-p4r5s", "0/1", "CrashLoopBackOff", "4"]
+            [
+                "widgets-worker-6b7c8d9f-p4r5s",
+                "0/1",
+                "CrashLoopBackOff",
+                "4"
+            ]
         );
     }
 
@@ -907,7 +940,10 @@ mod tests {
         assert_eq!((s.state, s.needs), (State::Ok, false));
         let s = run(Parser::KubectlRollout, ROLL_FAIL, Some(1));
         assert_eq!((s.state, s.needs), (State::Failed, true));
-        assert_eq!(s.text, "deployment \"widgets-api\" exceeded its progress deadline");
+        assert_eq!(
+            s.text,
+            "deployment \"widgets-api\" exceeded its progress deadline"
+        );
     }
 
     #[test]
@@ -917,7 +953,10 @@ mod tests {
         assert!(s.needs);
         assert_eq!(s.text, "3 containers · 1 up · 2 bad (unhealthy)");
         assert_eq!(s.rows[0], ["widgets-db-1", "Up 2 hours (unhealthy)"]);
-        assert_eq!(s.rows[1], ["widgets-worker-1", "Restarting (1) 5 seconds ago"]);
+        assert_eq!(
+            s.rows[1],
+            ["widgets-worker-1", "Restarting (1) 5 seconds ago"]
+        );
         assert_eq!(s.rows[2], ["widgets-api-1", "Up 2 hours (healthy)"]);
     }
 
@@ -982,7 +1021,10 @@ mod tests {
         assert_eq!(w.summary().unwrap().text, "2 containers · 2 up");
         w.feed(COMPOSE.lines().next().unwrap());
         w.feed(COMPOSE.lines().nth(2).unwrap());
-        assert_eq!(w.summary().unwrap().text, "1 container · 0 up · 1 bad (unhealthy)");
+        assert_eq!(
+            w.summary().unwrap().text,
+            "1 container · 0 up · 1 bad (unhealthy)"
+        );
     }
 
     #[test]
