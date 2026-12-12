@@ -589,17 +589,22 @@ fn spawn(inner: &Arc<Inner>, id: i64) -> Result<(), String> {
         mut output, exit, ..
     } = spawned;
     let w = Arc::downgrade(inner);
+    // The reader says when it has drained the output, so the last lines land before the
+    // exit is recorded (bounded: a grandchild holding the pty open cannot hold the exit back).
+    let (drained_tx, drained) = std::sync::mpsc::channel::<()>();
     std::thread::spawn(move || {
         while let Some(b) = output.blocking_recv() {
             let Some(inner) = w.upgrade() else { break };
             take_output(&inner, id, run, &b);
         }
+        let _ = drained_tx.send(());
     });
     let w = Arc::downgrade(inner);
     let alive = inner.clone();
     let ended_sid = sid;
     std::thread::spawn(move || {
         let code = exit.blocking_recv().ok().and_then(|e| e.code).unwrap_or(-1);
+        let _ = drained.recv_timeout(DRAIN_WAIT);
         lock(&alive.alive).remove(&ended_sid);
         alive.ended.notify_all();
         drop(alive);
@@ -642,6 +647,9 @@ fn ended(inner: &Arc<Inner>, id: i64, run: u64, code: i32) {
         }
     }
 }
+
+/// How long the exit waits for the output reader to drain after the process ended.
+const DRAIN_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 fn push_line(s: &mut Svc, line: String) {
     if s.port.is_none() {
