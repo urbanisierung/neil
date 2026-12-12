@@ -13,13 +13,23 @@ All notable changes to this project are documented here.
 - Handoff card `H` in the lanes: a local session continues in the cloud after read-only checks (repository allowed, tree clean, branch pushed, not behind; Neil never pushes, `p` asks the session to), with a brief assembled without a model; a cloud session continues here by teleport or alongside, with the reason in words. Linked rows show `→` / `←`; `o` jumps between them.
 - Review (`R`, docs/REVIEW.md): a local session's changes against the merge base, file by file, in Details; hunk marks, notes sent to the session as one prompt (`Ctrl+S`); `Δn` on the row for files not seen; on a cloud session, its PR diff. Read-only `git` only.
 
+### Follow-ups of the activity kinds
+
+- Catch-up (`w`) now survives a restart: Neil keeps the states in `ui-catchup.txt` and shows what changed while it was closed (it opens by itself after 10 minutes or more).
+- The Sessions column folds sessions of one group whose titles start alike (3 or more) into one row `fix flaky test in … (4)`; `l`/`h` or `Enter` fold it. Rows keep two columns.
+- Settings has a "Plugins" group: installed plugins, whether each is on, granted capabilities, and `Enter` on `docs` opens the guide. Read-only.
+- The lane reloads when a plugin changes the state of an external item (bus event `ext.state`), like the other kinds.
+- The 80-column footer keeps `Ctrl+Q quit`; the shell keys that come before it are cut first. This also fixes the 80x24 first-frame probe.
+- `neil demo`: the workflow-run rows sit under the Widgets project, and there is one Widgets project, not two.
+- Tests: the two desktop plugin tests no longer share one host, and `neil plugin install` retries the compile helper when the system says "text file busy".
+
 ### Scannable rows (lanes)
 
 - Title groups: 3 or more sibling activities whose titles start alike fold into one row `fix flaky test in … (12)` with a state tally; `l`/`h` open and close it, a member that needs you stays visible, Find and `g` open it. Every lane row has two columns (title, status); branch and PR rows show glyphs, the words are in Details. Catch-up card `w`: what changed since the lanes lost focus; opens by itself after 10 minutes away when something changed (`ui.catch_up`).
 
 ### Plugins
 
-- `neil plugin install DIR [--yes]` shows the component sha256 and every capability, host and secret name it asks for, asks once, then grants, enables and runs `neil-plugin-compile` (a missing helper prints the command). A plugin that is suspended for failures or for running over its budget says so in the Feed (`sub.failed`). New demo connector `examples/plugins/acme-tracker` (no network); `neil plugin show` lists the poll budgets. Settings: `subscription.kind` offers `plugin`. The Settings "Plugins" group and the plugin inbox are not done yet (docs/PLUGINS.md).
+- `neil plugin install DIR [--yes]` shows the component sha256 and every capability, host and secret name it asks for, asks once, then grants, enables and runs `neil-plugin-compile` (a missing helper prints the command). A plugin that is suspended for failures or for running over its budget says so in the Feed (`sub.failed`). New demo connector `examples/plugins/acme-tracker` (no network); `neil plugin show` lists the poll budgets. Settings: `subscription.kind` offers `plugin`. The plugin inbox is not done yet (docs/PLUGINS.md).
 
 ### Usage in the lanes
 
