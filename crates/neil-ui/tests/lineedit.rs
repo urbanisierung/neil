@@ -62,6 +62,21 @@ fn combining_mark_is_one_grapheme() {
 }
 
 #[test]
+fn zwj_sequence_is_one_grapheme_both_ways() {
+    let fam = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+    let s = format!("a{fam}b");
+    let mut b = le(&s, 1 + fam.len());
+    b.handle(&k("backspace"));
+    assert_eq!(b.text, "ab", "backspace removes the whole family");
+    let mut l = le(&s, 1 + fam.len());
+    l.handle(&k("left"));
+    assert_eq!(l.cursor, 1);
+    let mut d = le(&s, 1);
+    d.handle(&k("delete"));
+    assert_eq!(d.text, "ab");
+}
+
+#[test]
 fn ctrl_left_right_by_word_over_punctuation() {
     let t = "foo.bar baz";
     let mut e = le(t, 0);

@@ -14,7 +14,7 @@ pub fn prev_boundary(s: &str, at: usize) -> usize {
     };
     let mut cur = s[start..].chars().next().unwrap_or(' ');
     for (i, c) in chars {
-        if is_extend(cur) || c == '\u{200D}' {
+        if is_extend(cur) || c == '\u{200D}' || cur == '\u{200D}' {
             start = i;
             cur = c;
         } else {
