@@ -82,6 +82,11 @@ pub fn service_state(e: &neil_core::Event) -> bool {
     e.kind == "service.state"
 }
 
+/// Whether bus event `e` says external (plugin item) rows got a new state (the rows reload).
+pub fn ext_state(e: &neil_core::Event) -> bool {
+    e.kind == "ext.state"
+}
+
 /// The title of a fired command watch, from the bus event the scheduler appends
 /// (`watch.fired` with `data.title`).
 pub fn fired(e: &neil_core::Event) -> Option<String> {

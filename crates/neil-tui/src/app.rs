@@ -292,7 +292,7 @@ impl Jobs {
                 match rx.recv().await {
                     Ok(e) => {
                         out |= views::home::watch_out(&e);
-                        services |= views::home::service_state(&e);
+                        services |= views::home::service_state(&e) || views::home::ext_state(&e);
                         fired.extend(views::home::fired(&e));
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
@@ -301,7 +301,7 @@ impl Jobs {
                 tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 while let Ok(e) = rx.try_recv() {
                     out |= views::home::watch_out(&e);
-                    services |= views::home::service_state(&e);
+                    services |= views::home::service_state(&e) || views::home::ext_state(&e);
                     fired.extend(views::home::fired(&e));
                 }
                 if services {
