@@ -964,6 +964,21 @@ fn lane_picker_command() -> Box<dyn Rig> {
     })
 }
 
+fn lane_note_field() -> Box<dyn Rig> {
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    // `a n`: the note editor (a multi-line field: every printable key types).
+    t.press("a").press("n");
+    rig(t, |t| {
+        Got::Exact(
+            lanes_of(t)
+                .note
+                .editor
+                .as_ref()
+                .map_or_else(|| "<no editor>".into(), |e| e.area.text()),
+        )
+    })
+}
+
 fn local_state(t: &TestLoop<P>) -> Option<&neil_tui::views::lanes::local::State> {
     lanes_of(t).local.as_ref()
 }
@@ -1197,6 +1212,7 @@ fn rows() -> Vec<Row> {
         row("lanes find (/)", lane_find),
         row("review note (R, c)", review_note),
         row("lanes handoff brief (H)", lane_handoff_brief),
+        row("lanes note field (a n)", lane_note_field),
     ]
 }
 

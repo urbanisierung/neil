@@ -72,6 +72,8 @@ pub struct Snapshot {
     /// Rows of a kind with `parent_of_sessions`: (row, tokens of the sessions filed under
     /// it from the ledger, how many sessions).
     pub tokens: Vec<(ActivityId, u64, usize)>,
+    /// The text of note rows (`activity_spec`), for Details and Find; local, never synced.
+    pub notes: Vec<(ActivityId, String)>,
     pub now: i64,
     /// The find index (`/` in the lanes): one lowercase string per project and activity,
     /// archived projects included; built on the job that reads the snapshot
@@ -90,6 +92,10 @@ impl Snapshot {
         self.acts.iter().filter(move |a| a.project_id == Some(p))
     }
     /// The live log of command watch `a`.
+    /// The text of note `a` (empty without one).
+    pub fn note(&self, a: ActivityId) -> &str {
+        (self.notes.iter().find(|(x, _)| *x == a)).map_or("", |(_, t)| t.as_str())
+    }
     pub fn log(&self, a: ActivityId) -> &[ActivityEventRow] {
         (self.logs.iter().find(|(x, _)| *x == a)).map_or(&[], |(_, v)| v.as_slice())
     }
@@ -98,10 +104,11 @@ impl Snapshot {
     pub fn indexed(mut self, archived: &[neil_storage::ProjectRow]) -> Self {
         let mut all = self.projects.clone();
         all.extend(archived.iter().filter(|p| p.archived_at.is_some()).cloned());
-        self.find = std::sync::Arc::new(crate::views::lanes::find::Index::build(
+        self.find = std::sync::Arc::new(crate::views::lanes::find::Index::build_with(
             &all,
             &self.acts,
             &self.loose,
+            &self.notes,
         ));
         self
     }
@@ -497,6 +504,15 @@ impl Store for neil_storage::Db {
             .into_iter()
             .partition(|p| p.archived_at.is_none());
         let states = self.activity_states().map_err(e)?;
+        let mut notes = vec![];
+        for a in acts
+            .iter()
+            .filter(|a| a.kind == neil_core::project::ActivityKind::Note)
+        {
+            if let Some(t) = self.activity_spec(a.id).map_err(e)? {
+                notes.push((a.id, crate::views::lanes::kinds::note::text_of(&t)));
+            }
+        }
         let mut tokens = vec![];
         for p in acts.iter().filter(|a| a.kind.spec().parent_of_sessions) {
             let ids: Vec<String> = (acts.iter())
@@ -509,6 +525,7 @@ impl Store for neil_storage::Db {
         let s = Snapshot {
             states,
             tokens,
+            notes,
             projects,
             acts,
             candidates,

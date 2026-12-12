@@ -1051,7 +1051,7 @@ pub mod lanes {
     ];
     /// The add-activity picker: the groups, inside a group, a start field.
     pub const PICK_TOP: &[(&str, &str)] = &[
-        ("l o c t p w s k q", "start that kind"),
+        ("l o c t p w n s k q", "start that kind"),
         ("Enter/→", "open"),
         ("↑↓", "move"),
         ("Esc", "close"),
@@ -1132,6 +1132,16 @@ pub mod lanes {
         ("←/→", "teleport / alongside"),
         ("Esc", "close"),
     ];
+    /// A note in Details (`kinds/note.rs`).
+    pub const NOTE_DETAILS: &[(&str, &str)] = &[
+        ("j/k", "line"),
+        ("Space", "tick"),
+        ("o", "open link"),
+        ("e", "edit"),
+    ];
+    /// The note editor.
+    pub const NOTE_EDIT: &[(&str, &str)] =
+        &[("Ctrl+S", "save"), ("Enter", "new line"), ("Esc", "cancel")];
     /// The instances card (`I`, docs/PROFILES.md).
     pub const INSTANCES: &[(&str, &str)] = &[("Esc", "close")];
     /// Moving an activity: pick the project in Projects.

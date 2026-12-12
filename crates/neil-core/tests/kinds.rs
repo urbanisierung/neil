@@ -22,6 +22,7 @@ fn stored_strings_are_todays() {
         "slack",
         "watch_pr",
         "watch_cmd",
+        "note",
     ];
     for (k, s) in ActivityKind::ALL.iter().zip(want) {
         assert_eq!(k.as_str(), s);
@@ -62,8 +63,14 @@ fn hidden_kinds_have_no_letter_and_only_need_kinds_can_need() {
 
 #[test]
 fn add_item_refuses_derived_hidden_and_own_step_kinds() {
+    // Only item kinds a user adds directly (today: the note).
     for k in KINDS {
-        assert!(!add_item_allowed(k), "{}", k.stored);
+        assert_eq!(
+            add_item_allowed(k),
+            k.kind == ActivityKind::Note,
+            "{}",
+            k.stored
+        );
     }
     let item = neil_core::kind::KindSpec {
         item: true,
@@ -116,4 +123,21 @@ fn item_state_is_capped_and_keeps_only_https() {
         .clean();
         assert_eq!(s.url, None, "{bad}");
     }
+}
+
+#[test]
+fn the_note_is_a_direct_item_kind_that_never_needs_you() {
+    let n = ActivityKind::Note.spec();
+    assert_eq!((n.stored, n.mark, n.add), ("note", '✎', Some('n')));
+    assert!(n.item && !n.polled && !n.can_need && !n.parent_of_sessions);
+    assert_eq!(n.origin, Origin::Direct);
+}
+
+#[test]
+fn slack_is_hidden_and_has_no_letter() {
+    let s = ActivityKind::Slack.spec();
+    assert_eq!(s.origin, Origin::Hidden);
+    assert_eq!(s.add, None);
+    assert!(!s.item);
+    assert_eq!(ActivityKind::parse("slack"), Some(ActivityKind::Slack));
 }

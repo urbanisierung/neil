@@ -35,12 +35,21 @@ An activity is one thing you follow. The kinds, with the key that adds each one 
 | `a` `p` | Watch a pull request (guided: repository, then one of its open PRs) |
 | `a` `w` | Watch a command (runs every 60 seconds) |
 | `a` `s` | Subscription |
-| `a` `k` | Pick from discovered sessions |
+| `a` `n` | Note: free text with an optional checklist (see Notes below) |
+| `a` `k` | Start a Slack thread (a message to a channel; it is no row) |
 | `a` `q` | Quick session from a profile |
 
 Shortcuts: `L` local session, `Q` quick session, `S` subscriptions. `a` alone opens the picker with the same letters on its rows.
 
-On a selected activity: `Enter` shows it, `o` opens it (a PR or cloud session in the browser, a local session in the terminal), `O` opens the failing check of a PR, `m` moves it to another project, `u` takes it out of its project, `x` archives it, `.` lists its keys. A session lists its branches, and each branch its PRs, as child rows.
+On a selected activity: `Enter` shows it, `o` opens it (a PR or cloud session in the browser, a local session in the terminal), `m` moves it to another project, `u` takes it out of its project, `x` archives it, `.` lists its keys. A session lists its branches, and each branch its PRs, as child rows.
+
+### Notes
+
+`a` `n` opens a multi-line field: the first line is the title, `Ctrl+S` saves, `Esc` cancels, `Enter` starts a new line. The text lives in this installation only (it is never synced) and holds at most 4 KiB; text that looks like a password or token is refused. A line that starts with `- [ ]` or `- [x]` is a box. The row shows the tally: `2/5`, and `✓` when all boxes are ticked; plain text shows nothing. A note never needs you.
+
+In Details (`Enter`, or `Tab` to the lane): `j` `k` move by line, `Space` ticks or unticks the box of the line, `o` opens the first `https://` address of the line (else the first of the note) in the browser, `e` edits. `o` and `Enter` in the Activities lane never open a link. Find (`/`) matches the text.
+
+The `Slack` kind is kept only so that old rows load. It has no key, no row appears for it and nothing derives it.
 
 ### Status at a glance
 
@@ -51,6 +60,7 @@ The status column says what needs you. Words and glyphs carry the meaning, so `N
 | Pull request | `○` open, `◌` draft, `●` merged, `⊘` closed. CI: `✓` pass, `✗` fail, `◔` running. Review: `✔` approved, `↺` changes requested. Merge: `=` mergeable, `≠` conflicts. |
 | Claude session | `?` waiting for you, `‖` stalled, `✗` failed, `▶` working, `◦` idle, `✓` done |
 | Command watch | `◔` running, `✓` exit 0, `✗` failed |
+| Note | `2/5` boxes ticked, `✓` when all are; nothing for plain text |
 | Queued session | `◷` waits for a slot or the plan limit; Details say why (`queued: limit forecast`) |
 
 A merged PR is purple (magenta in 16 colours). The glyph always differs per state.
@@ -122,7 +132,7 @@ A Terminal activity gets a shell of its own. Its history, last 5000 lines of scr
 |---|---|
 | `Tab` / `Shift+Tab`, `h j k l`, arrows | Focus and move |
 | `Enter` | Open, show, or type in the terminal |
-| `o` / `O` | Open in the browser / open the failing check |
+| `o` | Open in the browser |
 | `/` | Find across projects |
 | `g` | Next row that needs you |
 | `w` | Catch-up: what changed while you were away |

@@ -66,6 +66,7 @@ pub struct Index {
 
 const P_FIELDS: &[&str] = &["name", "note", "repo"];
 const A_FIELDS: &[&str] = &["title", "id", "repo", "account", "kind"];
+const NOTE_FIELDS: &[&str] = &["title", "id", "repo", "account", "kind", "text"];
 const APR_FIELDS: &[&str] = &["title", "PR", "repo", "account", "kind"];
 const B_FIELDS: &[&str] = &["branch", "repo"];
 const PR_FIELDS: &[&str] = &["PR", "title", "branch", "repo"];
@@ -85,6 +86,16 @@ impl Index {
     /// BLOCKS nothing, but costs O(rows): built on the job that reads the snapshot.
     /// `projects` are all of them (archived ones too); `loose` as `Snapshot::loose`.
     pub fn build(projects: &[ProjectRow], acts: &[ActivityRow], loose: &[ActivityId]) -> Self {
+        Self::build_with(projects, acts, loose, &[])
+    }
+
+    /// [`Index::build`] with the text of note rows (`Snapshot::notes`).
+    pub fn build_with(
+        projects: &[ProjectRow],
+        acts: &[ActivityRow],
+        loose: &[ActivityId],
+        notes: &[(ActivityId, String)],
+    ) -> Self {
         let mut rows = Vec::with_capacity(projects.len() + acts.len());
         let archived = |p: ProjectId| {
             projects
@@ -129,6 +140,19 @@ impl Index {
                     a.kind.label(),
                 ]),
             });
+            if let Some((_, t)) = notes.iter().find(|(x, _)| *x == a.id)
+                && let Some(e) = rows.last_mut()
+            {
+                e.fields = NOTE_FIELDS;
+                e.hay = hay(&[
+                    &a.title,
+                    &a.key,
+                    a.repo.as_deref().unwrap_or(""),
+                    a.account.as_deref().unwrap_or(""),
+                    a.kind.label(),
+                    t,
+                ]);
+            }
         }
         Index { rows }
     }

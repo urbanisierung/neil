@@ -3031,8 +3031,8 @@ fn demo_organize() -> neil_ui::handle::OrganizeHooks {
 
 /// Claude's memory files and the repository's `CLAUDE.md` for the memory overlay: the demo
 /// profiles' config dir is `<dir>/claude`, and the checkout of every demo repo is `dir`.
-/// One project, "Billing rewrite", holding all seven activity kinds (a session with its
-/// terminal, PR and Slack thread, a cloud session, a watched PR, a command watcher), and a few
+/// One project, "Billing rewrite", holding every activity kind a person adds (a session with its
+/// terminal, PR and Slack thread, a cloud session, a watched PR, a command watcher, a note), and a few
 /// Unsorted activities whose repository suggests it. Demo names only.
 fn seed_projects(db: &neil_storage::Db, now: i64) -> Result<()> {
     use neil_core::project::{ActivityKind as K, NewActivity};
@@ -3077,6 +3077,10 @@ fn seed_projects(db: &neil_storage::Db, now: i64) -> Result<()> {
             "Watch: cargo test -p billing",
             None,
         ),
+        NewActivity {
+            repo: None,
+            ..a(K::Note, "demo-proj-note", "Release checklist", None)
+        },
     ];
     let un = [
         a(K::Local, "demo-un-1", "Fix tax rounding", None),
@@ -3099,6 +3103,11 @@ fn seed_projects(db: &neil_storage::Db, now: i64) -> Result<()> {
         if let Some(r) = db.activity_by_key(x.kind, &x.key)? {
             db.activity_file(r.id, Some(p), now)?;
         }
+    }
+    // The note's text is its work spec (local, at most 4 KiB): a checklist with a link.
+    if let Some(r) = db.activity_by_key(K::Note, "demo-proj-note")? {
+        let text = "Release checklist\n- [x] bump the version\n- [ ] write the changelog https://acme.example/billing/changelog\n- [ ] tag and publish\nAsk finance about the rounding rule.";
+        db.activity_spec_put(r.id, &serde_json::json!({ "text": text }).to_string())?;
     }
     Ok(())
 }

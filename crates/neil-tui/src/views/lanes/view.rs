@@ -734,6 +734,7 @@ pub fn overlay(app: &App) -> Option<Node<Root>> {
         .or_else(|| super::profiles::view(app))
         .or_else(|| super::grants::view(app))
         .or_else(|| super::handoff::view(app))
+        .or_else(|| super::kinds::note::view(app))
         .or_else(|| super::local::view(app))
         .or_else(|| picker::view(app))
 }

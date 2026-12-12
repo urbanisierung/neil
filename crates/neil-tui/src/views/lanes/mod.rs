@@ -258,6 +258,8 @@ pub enum Msg {
     UsageRead(Option<std::sync::Arc<neil_ui::views::ledger::limits::LimitsView>>),
     /// Instances that know each other (`I`, docs/PROFILES.md).
     Instances(instances::Msg),
+    /// The note kind: its editor, line cursor and ticks (`kinds/note.rs`).
+    Note(kinds::note::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -328,6 +330,8 @@ pub struct State {
     pub usage: usage::State,
     /// Other instances: the `I` card, `⧉` rows, the ask before taking the keyboard.
     pub instances: instances::State,
+    /// The note editor and the note cursor (`kinds/note.rs`).
+    pub note: kinds::note::State,
 }
 
 impl State {
@@ -853,6 +857,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Profiles(m) => profiles::update(app, m, fx),
         Msg::Grants(m) => grants::update(app, m, fx),
         Msg::Handoff(m) => handoff::update(app, m, fx),
+        Msg::Note(m) => kinds::note::update(app, m, fx),
         Msg::Instances(m) => instances::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
@@ -1079,7 +1084,8 @@ pub fn typing(app: &App) -> bool {
             || matches!(l.mode, Mode::Name { .. })
             || l.find.is_some()
             || review::typing(app)
-            || handoff::typing(app))
+            || handoff::typing(app)
+            || kinds::note::typing(app))
 }
 
 /// Keys while the lanes are the screen. `None`: not the lanes' (Ctrl and Alt chords, `?`,
@@ -1113,6 +1119,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.handoff.card.is_some() {
         return Some(handoff::key(app, k));
+    }
+    if kinds::note::typing(app) {
+        return Some(kinds::note::key(app, k));
     }
     if app.lanes.picker.is_some() {
         return Some(picker::key(app, k));
@@ -1444,6 +1453,9 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
         return Some(review::wrap(review::Msg::Paste(t)));
     }
     if let Some(m) = handoff::paste(app, t.clone()) {
+        return Some(m);
+    }
+    if let Some(m) = kinds::note::paste(app, t.clone()) {
         return Some(m);
     }
     let field = matches!(app.lanes.mode, Mode::Name { .. })

@@ -27,6 +27,8 @@ pub enum ActivityKind {
     WatchPr,
     /// A command run on an interval, fired on a rising edge.
     WatchCmd,
+    /// A note with an optional checklist (text in `activity_spec`, local only).
+    Note,
 }
 
 /// Where rows of a kind come from.
@@ -117,6 +119,12 @@ pub const KINDS: &[KindSpec] = &[
         origin: Origin::Direct,
         can_need: true,
         ..row(ActivityKind::WatchCmd, "watch_cmd", "command watcher", '⟳')
+    },
+    KindSpec {
+        add: Some('n'),
+        origin: Origin::Direct,
+        item: true,
+        ..row(ActivityKind::Note, "note", "note", '✎')
     },
 ];
 

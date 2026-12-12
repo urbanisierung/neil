@@ -11,7 +11,7 @@ anywhere, and Neil never reads a token.
 A *project* has a name, the repositories it covers (`owner/name` or `owner/*`) and a default
 account. An *activity* is one thing that runs inside a project. Each kind is one row of the
 kind table (`neil_core::kind::KINDS`: stored name, mark, `a` letter, origin, polled,
-can need you, parent of sessions). Today there are seven kinds:
+can need you, parent of sessions). Today there are eight kinds:
 
 - a local session
 - a cloud session
@@ -20,6 +20,7 @@ can need you, parent of sessions). Today there are seven kinds:
 - a Slack thread
 - a watched PR
 - a command watcher
+- a note (text with an optional checklist, kept in `activity_spec`, local only)
 
 Activities come from what Neil already stores. A new activity lands in **Unsorted**. If exactly
 one project covers its repository, Neil suggests that project. An exact `owner/name` match wins

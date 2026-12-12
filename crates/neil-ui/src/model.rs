@@ -257,6 +257,39 @@ pub enum BrowserLink {
     Compare(CompareLink),
     /// A claude.ai artifact page (`artifacts::ArtifactLink`, rebuilt from the id).
     Artifact(crate::artifacts::ArtifactLink),
+    /// An address from the user's own text (a note's line): `https` only ([`WebLink`]).
+    Web(WebLink),
+}
+
+/// An `https://` address from text the user wrote, checked once: a host, no user or password,
+/// no space or control character, at most 2048 bytes, nothing that looks like a secret.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebLink {
+    url: String,
+}
+
+impl WebLink {
+    pub fn new(u: &str) -> Option<Self> {
+        Self::is_valid(u).then(|| Self { url: u.to_string() })
+    }
+    pub fn is_valid(u: &str) -> bool {
+        let Some(rest) = u.strip_prefix("https://") else {
+            return false;
+        };
+        let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+        u.len() <= 2048
+            && !auth.is_empty()
+            && !auth.contains('@')
+            && !auth.starts_with(['.', ':'])
+            && auth
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'))
+            && !u.chars().any(|c| c.is_whitespace() || c.is_control())
+            && !neil_core::plan::looks_secret(u)
+    }
+    pub fn url(&self) -> String {
+        self.url.clone()
+    }
 }
 
 /// GitHub's "open a pull request" form for a branch (`/compare/<branch>?expand=1`): the
@@ -298,6 +331,7 @@ impl BrowserLink {
             Self::Claude(l) => l.url(),
             Self::Compare(l) => l.url(),
             Self::Artifact(l) => l.url(),
+            Self::Web(l) => l.url(),
         }
     }
     /// The last check before a URL leaves the app: a github pull URL of a valid slug and
@@ -309,6 +343,7 @@ impl BrowserLink {
             Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
             Self::Compare(l) => CompareLink::new(&l.repo.to_string(), &l.branch).is_some(),
             Self::Artifact(_) => crate::artifacts::ArtifactLink::is_valid(&u),
+            Self::Web(_) => WebLink::is_valid(&u),
         };
         ok.then_some(u)
     }
@@ -1369,5 +1404,36 @@ impl SafeMode {
         self.problems
             .first()
             .map_or_else(|| "the config did not load".into(), ToString::to_string)
+    }
+}
+
+#[cfg(test)]
+mod web_link_tests {
+    use super::WebLink;
+
+    #[test]
+    fn only_plain_https_with_a_host() {
+        for ok in [
+            "https://acme.example/w?a=1#x",
+            "https://localhost:8080/p",
+            "https://[::1]/",
+        ] {
+            assert!(WebLink::new(ok).is_some(), "{ok}");
+        }
+        for bad in [
+            "http://acme.example",
+            "javascript:alert(1)",
+            "https://",
+            "https:///x",
+            "https://u:p@acme.example/",
+            "https://acme.example/a b",
+            "https://acme.example/\u{7}",
+            "https://ac me.example",
+            "file:///etc/passwd",
+            "https://.example",
+        ] {
+            assert!(WebLink::new(bad).is_none(), "{bad}");
+        }
+        assert!(WebLink::new(&format!("https://a.example/{}", "x".repeat(2100))).is_none());
     }
 }
