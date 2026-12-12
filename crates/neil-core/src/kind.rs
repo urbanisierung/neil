@@ -29,6 +29,8 @@ pub enum ActivityKind {
     WatchCmd,
     /// A note with an optional checklist (text in `activity_spec`, local only).
     Note,
+    /// A GitHub issue (`owner/name#12`), read through `gh`; sessions file under it.
+    Issue,
 }
 
 /// Where rows of a kind come from.
@@ -125,6 +127,14 @@ pub const KINDS: &[KindSpec] = &[
         origin: Origin::Direct,
         item: true,
         ..row(ActivityKind::Note, "note", "note", '✎')
+    },
+    KindSpec {
+        add: Some('i'),
+        origin: Origin::Direct,
+        polled: true,
+        parent_of_sessions: true,
+        item: true,
+        ..row(ActivityKind::Issue, "issue", "issue", '⊙')
     },
 ];
 

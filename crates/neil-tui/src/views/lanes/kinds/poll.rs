@@ -67,6 +67,9 @@ pub struct Cache {
     pub items: BTreeMap<ActivityId, ItemState>,
     /// A batch is being read.
     pub busy: bool,
+    /// A value per row the user has seen (a kind's unread mark compares with it). Set while
+    /// drawing (the row's Details, or the first read as the baseline), hence a cell.
+    pub seen: std::cell::RefCell<BTreeMap<ActivityId, String>>,
 }
 
 /// Whether this instance polls: the leader of its profile, or alone (no registry).

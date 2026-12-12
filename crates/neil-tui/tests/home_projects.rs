@@ -207,8 +207,8 @@ fn all_seven_kinds_appear_under_the_project() {
     t.press("enter");
     assert_eq!(t.core.app.0.home.page, Some(Page::Project(project(&db))));
     let s = t.render();
-    // The fixture seeds the seven session-side kinds; notes have their own tests.
-    for k in K::ALL.into_iter().filter(|k| *k != K::Note) {
+    // Item kinds (issue, run, …) have their own tests (`lanes_<kind>.rs`).
+    for k in K::ALL.into_iter().filter(|k| !k.spec().item) {
         assert!(s.contains(k.label()), "{} missing:\n{s}", k.as_str());
     }
     // children sit under their session, indented

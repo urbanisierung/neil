@@ -424,6 +424,76 @@ impl Store for DesktopStore {
         let gh = SystemProbe.which("gh")?;
         neil_core::onboard::pick::gh_pr_status(&SystemProbe, &gh, &slug, number)
     }
+    fn open_issues(&self, repo: &str) -> Result<Vec<neil_tui::views::home::store::PrLine>, String> {
+        let slug: neil_core::RepoSlug =
+            (repo.trim().parse()).map_err(|_| format!("{repo} is not an owner/name repository"))?;
+        let (w, red) = (&self.w, crate::subscribe::redactor());
+        let v = runtime(self.rt.as_ref())?.block_on(async {
+            let me = neil_github::pr_watch::login(&w.runner).await;
+            neil_github::issue::list(&w.runner, red, &slug, me.as_deref()).await
+        })?;
+        Ok(v.into_iter()
+            .map(|l| neil_tui::views::home::store::PrLine {
+                number: l.number,
+                title: if l.mine {
+                    format!("{} (yours)", l.title)
+                } else {
+                    l.title
+                },
+            })
+            .collect())
+    }
+    fn issue_state(&self, repo: &str, number: u64) -> Option<neil_core::kind::ItemState> {
+        let slug: neil_core::RepoSlug = repo.trim().parse().ok()?;
+        let red = crate::subscribe::redactor();
+        let v = runtime(self.rt.as_ref())
+            .ok()?
+            .block_on(neil_github::issue::view(&self.w.runner, red, &slug, number))
+            .ok()?;
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        Some(neil_github::issue::as_item(&v, now))
+    }
+    fn issue_brief(&self, repo: &str, number: u64) -> Result<String, String> {
+        let slug: neil_core::RepoSlug =
+            (repo.trim().parse()).map_err(|_| format!("{repo} is not an owner/name repository"))?;
+        let red = crate::subscribe::redactor();
+        let v = runtime(self.rt.as_ref())?.block_on(neil_github::issue::view(
+            &self.w.runner,
+            red,
+            &slug,
+            number,
+        ))?;
+        Ok(neil_github::issue::brief(&v))
+    }
+    fn start_under(
+        &self,
+        parent: neil_core::project::ActivityId,
+        p: ProjectId,
+        prompt: &str,
+        cloud: bool,
+    ) -> Result<String, String> {
+        use neil_core::project::ActivityKind;
+        let row = (self.w.db.activity_get(parent))
+            .map_err(|e| e.to_string())?
+            .ok_or("the row is gone")?;
+        if !row.kind.spec().parent_of_sessions {
+            return Err("sessions do not file under this row".into());
+        }
+        let line = self.start_session(p, prompt, cloud)?;
+        // `start_session` says "session <id> started"; its row files under the parent.
+        let id = line.split_whitespace().nth(1).unwrap_or_default();
+        let at = time::OffsetDateTime::now_utc().unix_timestamp();
+        for k in [ActivityKind::Local, ActivityKind::Cloud] {
+            if let Ok(Some(a)) = self.w.db.activity_by_key(k, id)
+                && a.parent_id.is_none()
+            {
+                (self.w.db.activity_nest(a.id, parent, at)).map_err(|e| e.to_string())?;
+                neil_core::activity::data_changed();
+                return Ok(format!("{line}, filed under {}", row.title));
+            }
+        }
+        Ok(line)
+    }
     fn gh_repos(&self) -> Option<Vec<String>> {
         use neil_core::onboard::{Probe, SystemProbe};
         let gh = SystemProbe.which("gh")?;

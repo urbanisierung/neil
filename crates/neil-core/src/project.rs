@@ -353,9 +353,9 @@ mod tests {
         ];
         let a = derive(&src);
         let kinds: Vec<_> = a.iter().map(|a| a.kind).collect();
-        // Every kind a source derives; a note is only ever added by the user.
+        // Item kinds are added by the user (`add_item`), never derived.
         let derived: Vec<_> = (ActivityKind::ALL.into_iter())
-            .filter(|k| *k != ActivityKind::Note)
+            .filter(|k| !k.spec().item)
             .collect();
         assert_eq!(kinds, derived);
         assert_eq!(a[0].repo.as_deref(), Some("acme/api"));

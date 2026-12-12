@@ -3,6 +3,7 @@
 pub mod detail;
 pub mod ext_prs;
 pub mod gh;
+pub mod issue;
 pub mod policy;
 pub mod pr_detail;
 pub mod pr_subs;

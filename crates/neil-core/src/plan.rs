@@ -747,6 +747,8 @@ mod tests {
                 assert!(e.to_string().contains("not added by add_item"), "{e}");
             }
         }
+        // An item kind (the issue lane's) is accepted.
+        validate(&plan(vec![item("issue", None)]), &ctx()).unwrap();
         let e = validate(&plan(vec![item("rocket", None)]), &ctx()).unwrap_err();
         assert!(e.to_string().contains("no kind"), "{e}");
     }
@@ -954,9 +956,10 @@ mod tests {
     #[test]
     fn prompt_lists_kinds_and_context_names() {
         let p = planner_prompt("x", &ctx());
-        // `add_item` lists the kinds it may add (today the note).
-        assert!(p.contains("\"item\":\"note\""), "{p}");
-        for k in STEP_KINDS.iter().filter(|k| **k != "add_item") {
+        // `add_item` shows once an item kind exists.
+        let items = crate::kind::KINDS.iter().any(crate::kind::add_item_allowed);
+        assert_eq!(p.contains("add_item"), items);
+        for k in STEP_KINDS.iter().filter(|k| items || **k != "add_item") {
             assert!(p.contains(&format!("\"{k}\"")), "{k}");
         }
         for n in ["acme/api", "acme/web", "work", "personal", "review"] {

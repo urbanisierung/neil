@@ -1213,7 +1213,36 @@ fn rows() -> Vec<Row> {
         row("review note (R, c)", review_note),
         row("lanes handoff brief (H)", lane_handoff_brief),
         row("lanes note field (a n)", lane_note_field),
+        row("lanes add an issue: filter (a i)", lane_issue_filter).drop(" "),
+        row("lanes session brief (s on an issue)", lane_session_brief),
     ]
+}
+
+fn lane_issue_filter() -> Box<dyn Rig> {
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    t.press("a").press("i");
+    rig(t, |t| {
+        Got::Exact(local_state(t).map_or_else(|| "<no flow>".into(), |l| l.filter.clone()))
+    })
+}
+
+fn lane_session_brief() -> Box<dyn Rig> {
+    use neil_tui::views::lanes::kinds::brief;
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    t.msg(brief::wrap(brief::Msg::Open(brief::Req {
+        parent: 1,
+        project: 1,
+        title: "#12 Login times out".into(),
+        key: "acme/widgets#12".into(),
+        load: None,
+    })));
+    rig(t, |t| {
+        Got::Exact(
+            (lanes_of(t).brief.as_ref())
+                .and_then(brief::State::text)
+                .unwrap_or_else(|| "<no form>".into()),
+        )
+    })
 }
 
 fn lane_handoff_brief() -> Box<dyn Rig> {

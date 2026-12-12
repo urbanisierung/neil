@@ -259,6 +259,8 @@ pub enum BrowserLink {
     Artifact(crate::artifacts::ArtifactLink),
     /// An address from the user's own text (a note's line): `https` only ([`WebLink`]).
     Web(WebLink),
+    /// A GitHub issue (`IssueLink`).
+    Issue(IssueLink),
 }
 
 /// An `https://` address from text the user wrote, checked once: a host, no user or password,
@@ -289,6 +291,26 @@ impl WebLink {
     }
     pub fn url(&self) -> String {
         self.url.clone()
+    }
+}
+
+/// An issue address that may be handed to the system browser: built from a valid slug and
+/// a positive number only, so the URL is always `https://github.com/<owner>/<name>/issues/<n>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssueLink {
+    repo: RepoSlug,
+    number: u64,
+}
+
+impl IssueLink {
+    pub fn new(repo: &str, number: u64) -> Option<Self> {
+        Some(Self {
+            repo: repo.parse().ok()?,
+            number: (number > 0).then_some(number)?,
+        })
+    }
+    pub fn url(&self) -> String {
+        format!("https://github.com/{}/issues/{}", self.repo, self.number)
     }
 }
 
@@ -332,6 +354,7 @@ impl BrowserLink {
             Self::Compare(l) => l.url(),
             Self::Artifact(l) => l.url(),
             Self::Web(l) => l.url(),
+            Self::Issue(l) => l.url(),
         }
     }
     /// The last check before a URL leaves the app: a github pull URL of a valid slug and
@@ -344,6 +367,7 @@ impl BrowserLink {
             Self::Compare(l) => CompareLink::new(&l.repo.to_string(), &l.branch).is_some(),
             Self::Artifact(_) => crate::artifacts::ArtifactLink::is_valid(&u),
             Self::Web(_) => WebLink::is_valid(&u),
+            Self::Issue(l) => IssueLink::new(&l.repo.to_string(), l.number).is_some(),
         };
         ok.then_some(u)
     }

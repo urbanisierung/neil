@@ -1051,7 +1051,7 @@ pub mod lanes {
     ];
     /// The add-activity picker: the groups, inside a group, a start field.
     pub const PICK_TOP: &[(&str, &str)] = &[
-        ("l o c t p w n s k q", "start that kind"),
+        ("l o c t p w n i s k q", "start that kind"),
         ("Enter/→", "open"),
         ("↑↓", "move"),
         ("Esc", "close"),
@@ -1171,6 +1171,28 @@ pub mod lanes {
         ("Esc", "back"),
     ];
     pub const LOCAL_STARTING: &[(&str, &str)] = &[("Esc", "hide (keeps going)")];
+    /// Add an issue (`a i`): the repository (skipped for one), then one of its open issues.
+    pub const ISSUE_REPO: &[(&str, &str)] = &[
+        ("type", "filter, owner/name or owner/name#12"),
+        ("↑↓", "move"),
+        ("Enter", "pick"),
+        ("Esc", "clear/close"),
+    ];
+    pub const ISSUE_LIST: &[(&str, &str)] = &[
+        ("type", "filter or number"),
+        ("↑↓", "move"),
+        ("Enter", "add"),
+        ("Esc", "back"),
+    ];
+    /// An issue row's own keys (Activities lane).
+    pub const ISSUE: &[(&str, &str)] = &[("s", "session from the issue"), ("o", "open on GitHub")];
+    /// The brief form of a session started from a row.
+    pub const BRIEF: &[(&str, &str)] = &[
+        ("Ctrl+S", "start"),
+        ("Ctrl+T", "this machine/cloud"),
+        ("Enter", "new line"),
+        ("Esc", "close"),
+    ];
     /// The Subscriptions view (`S`, Ctrl+K "lanes: subscriptions"): the list, the confirm,
     /// then the new/edit form: repository, label, filters.
     pub const SUBS_LIST: &[(&str, &str)] = &[

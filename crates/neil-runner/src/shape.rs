@@ -432,6 +432,17 @@ pub enum Shape {
         base: CommitSha,
         path: RelPath,
     },
+    /// Open issues of a repository, optionally only those assigned to the signed-in user
+    /// (`gh issue list`, fixed fields). Read-only.
+    GhIssueList {
+        repo: RepoSlug,
+        assigned_to_me: bool,
+    },
+    /// One issue (`gh issue view --json`, fixed fields). Read-only.
+    GhIssueView {
+        repo: RepoSlug,
+        number: u64,
+    },
 }
 
 /// Which side of `gh search prs` a [`Shape::GhSearchPrs`] reads.
@@ -443,6 +454,12 @@ pub enum PrSearchRole {
 
 /// Fields requested by `GhSearchPrs`. Fixed; never config-driven.
 pub const SEARCH_PRS_FIELDS: &str = "number,repository,title,url,author,state,isDraft,updatedAt";
+
+/// Fields requested by `GhIssueList`. Fixed; never config-driven.
+pub const ISSUE_LIST_FIELDS: &str = "number,title,url,state,assignees,labels,updatedAt";
+
+/// Fields requested by `GhIssueView`. Fixed; never config-driven.
+pub const ISSUE_VIEW_FIELDS: &str = "number,title,url,state,stateReason,assignees,labels,updatedAt,comments,body,closedByPullRequestsReferences";
 
 /// Fields requested by `GhPrView`. Fixed; never config-driven.
 pub const PR_VIEW_FIELDS: &str = "number,url,state,isDraft,reviewDecision,reviewRequests,autoMergeRequest,mergeable,mergeStateStatus,author,assignees,headRefOid,comments,title,additions,deletions,headRefName";
@@ -509,6 +526,8 @@ impl Shape {
         "git_merge_base",
         "git_diff_stat",
         "git_diff_file",
+        "gh_issue_list",
+        "gh_issue_view",
     ];
     pub const WRITE_NAMES: &'static [&'static str] = &[
         "gh_pr_comment",
@@ -548,6 +567,8 @@ impl Shape {
             Shape::GitMergeBase { .. } => "git_merge_base",
             Shape::GitDiffStat { .. } => "git_diff_stat",
             Shape::GitDiffFile { .. } => "git_diff_file",
+            Shape::GhIssueList { .. } => "gh_issue_list",
+            Shape::GhIssueView { .. } => "gh_issue_view",
         }
     }
 
@@ -597,7 +618,9 @@ impl Shape {
             Shape::GhApiDeleteStatus { repo, .. }
             | Shape::GhRunLogFailed { repo, .. }
             | Shape::GhPrListLabeled { repo, .. }
-            | Shape::GhPrListOpen { repo } => Some(repo),
+            | Shape::GhPrListOpen { repo }
+            | Shape::GhIssueList { repo, .. }
+            | Shape::GhIssueView { repo, .. } => Some(repo),
             _ => None,
         };
         if let Some(pr) = self.pr()
@@ -613,6 +636,9 @@ impl Shape {
             && r.as_str().split('/').any(|p| p.starts_with(['-', '.']))
         {
             return Err(arg_err("repo", "owner/name must not start with '-' or '.'"));
+        }
+        if let Shape::GhIssueView { number: 0, .. } = self {
+            return Err(arg_err("number", "issue number must be > 0"));
         }
         if let Shape::GhRunLogFailed { run: 0, .. } = self {
             return Err(arg_err("run", "run id must be > 0"));
@@ -828,6 +854,41 @@ impl Shape {
             Shape::GhPrDiff { repo, number } => {
                 ("gh", gh_pr("diff", repo, *number, &["--color=never"]), None)
             }
+            Shape::GhIssueList {
+                repo,
+                assigned_to_me,
+            } => {
+                let mut a: Vec<String> = vec![
+                    "issue".into(),
+                    "list".into(),
+                    "-R".into(),
+                    repo.to_string(),
+                    "--state".into(),
+                    "open".into(),
+                    "--limit".into(),
+                    "50".into(),
+                    "--json".into(),
+                    ISSUE_LIST_FIELDS.into(),
+                ];
+                if *assigned_to_me {
+                    a.push("--assignee".into());
+                    a.push("@me".into());
+                }
+                ("gh", a, None)
+            }
+            Shape::GhIssueView { repo, number } => (
+                "gh",
+                vec![
+                    "issue".into(),
+                    "view".into(),
+                    number.to_string(),
+                    "-R".into(),
+                    repo.to_string(),
+                    "--json".into(),
+                    ISSUE_VIEW_FIELDS.into(),
+                ],
+                None,
+            ),
             Shape::GhApiUser => ("gh", vec!["api".into(), "user".into()], None),
             Shape::GhPrApprove { repo, number, head } => (
                 "gh",

@@ -34,6 +34,7 @@ An activity is one thing you follow. The kinds, with the key that adds each one 
 | `a` `t` | Terminal (a shell of its own, kept between runs) |
 | `a` `p` | Watch a pull request (guided: repository, then one of its open PRs) |
 | `a` `w` | Watch a command (runs every 60 seconds) |
+| `a` `i` | Issue (guided: repository, skipped when the project has one, then its open issues, yours first; `owner/name#12` typed in full works too) |
 | `a` `s` | Subscription |
 | `a` `n` | Note: free text with an optional checklist (see Notes below) |
 | `a` `k` | Start a Slack thread (a message to a channel; it is no row) |
@@ -50,6 +51,8 @@ On a selected activity: `Enter` shows it, `o` opens it (a PR or cloud session in
 In Details (`Enter`, or `Tab` to the lane): `j` `k` move by line, `Space` ticks or unticks the box of the line, `o` opens the first `https://` address of the line (else the first of the note) in the browser, `e` edits. `o` and `Enter` in the Activities lane never open a link. Find (`/`) matches the text.
 
 The `Slack` kind is kept only so that old rows load. It has no key, no row appears for it and nothing derives it.
+
+An issue row (mark `⊙`) shows `○` open, `●` closed as done, `⊘` closed as not planned, `…` until `gh` answered (Details then say to run `gh auth login`), and `•` when a comment arrived since you last looked at its Details. It never needs you. After the state comes the tally of the sessions filed under it. Details list labels, assignees, linked PRs, the comment count, the first lines of the body and the tokens of its sessions. `s` opens the brief form: `Ctrl+T` picks this machine or the cloud, the usage line shows, and the brief (title, address, at most 4,000 characters of the body, redacted) is yours to edit. Nothing is sent before `Ctrl+S`; the session then files under the issue, so issue → session → branch → PR is one tree. The issue is read with `gh` (read-only) by the shared poll, every 2 minutes at most.
 
 ### Status at a glance
 

@@ -126,6 +126,11 @@ fn all(d: &SafeDir) -> Vec<Shape> {
             base: sha(),
             path: RelPath::new("src/lib.rs").unwrap(),
         },
+        Shape::GhIssueList {
+            repo: r.clone(),
+            assigned_to_me: false,
+        },
+        Shape::GhIssueView { repo: r, number: 7 },
     ]
 }
 
@@ -159,7 +164,9 @@ fn _exhaustive(x: &Shape) {
         | Shape::GhPrApprove { .. }
         | Shape::GitMergeBase { .. }
         | Shape::GitDiffStat { .. }
-        | Shape::GitDiffFile { .. } => {}
+        | Shape::GitDiffFile { .. }
+        | Shape::GhIssueList { .. }
+        | Shape::GhIssueView { .. } => {}
     }
 }
 
@@ -169,7 +176,7 @@ fn names_cover_all_variants() {
     let got: BTreeSet<_> = all(&d).iter().map(Shape::name).collect();
     let want: BTreeSet<_> = Shape::NAMES.iter().copied().collect();
     assert_eq!(got, want);
-    assert_eq!(Shape::NAMES.len(), 28);
+    assert_eq!(Shape::NAMES.len(), 30);
     for w in Shape::WRITE_NAMES {
         assert!(Shape::NAMES.contains(w));
     }
@@ -1096,7 +1103,7 @@ fn golden_argv_read_only_git_shapes() {
             "src/lib.rs",
         ]),
     ];
-    let got: Vec<Shape> = all(&d).into_iter().rev().take(3).rev().collect();
+    let got: Vec<Shape> = all(&d).into_iter().rev().skip(2).take(3).rev().collect();
     for (sh, argv) in got.iter().zip(want) {
         let r = sh.render();
         assert_eq!(r.program(), "git", "{}", sh.name());

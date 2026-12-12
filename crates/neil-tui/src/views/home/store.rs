@@ -74,6 +74,10 @@ pub struct Snapshot {
     pub tokens: Vec<(ActivityId, u64, usize)>,
     /// The text of note rows (`activity_spec`), for Details and Find; local, never synced.
     pub notes: Vec<(ActivityId, String)>,
+    /// Watched PRs (`owner/name#12`, lower case) whose review is requested from the user:
+    /// the matches of the "review requested" subscriptions. They need the user until the
+    /// review is on them (the next poll drops them).
+    pub review: Vec<String>,
     pub now: i64,
     /// The find index (`/` in the lanes): one lowercase string per project and activity,
     /// archived projects included; built on the job that reads the snapshot
@@ -374,6 +378,32 @@ pub trait Store: Send + Sync {
     ) -> Result<(), String> {
         Ok(())
     }
+    /// The open issues of `repo` (`owner/name`), the user's own first (gh CLI, read-only;
+    /// titles redacted). `Err`: why none can be listed. Blocks (network).
+    fn open_issues(&self, _repo: &str) -> Result<Vec<PrLine>, String> {
+        Err("listing issues is not available here".into())
+    }
+    /// How issue `repo`#`number` stands (gh CLI, read-only). `None`: not known (gh missing,
+    /// signed out, offline). Blocks (network).
+    fn issue_state(&self, _repo: &str, _number: u64) -> Option<neil_core::kind::ItemState> {
+        None
+    }
+    /// The brief of issue `repo`#`number` for a session: title, address and at most 4,000
+    /// characters of its body, redacted (gh CLI, read-only). Blocks (network).
+    fn issue_brief(&self, _repo: &str, _number: u64) -> Result<String, String> {
+        Err("reading an issue is not available here".into())
+    }
+    /// Starts a local or cloud session in `project` with `prompt` and files it under row
+    /// `parent` (a kind with `parent_of_sessions`). Returns one line. Blocks.
+    fn start_under(
+        &self,
+        _parent: ActivityId,
+        _project: ProjectId,
+        _prompt: &str,
+        _cloud: bool,
+    ) -> Result<String, String> {
+        Err("starting a session is not available here".into())
+    }
     /// Files session row `child` under row `parent` (a kind with `parent_of_sessions`;
     /// `views::lanes::kinds::can_nest` checks first). Blocks.
     fn nest(&self, _child: ActivityId, _parent: ActivityId) -> Result<(), String> {
@@ -445,6 +475,23 @@ pub trait Store: Send + Sync {
     fn start_quick(&self, _name: &str) -> Result<String, String> {
         Err("starting a session is not available here".into())
     }
+}
+
+/// The PRs whose review is requested from the user: the matches of the active "review
+/// requested" subscriptions, as `owner/name#12` in lower case.
+pub fn review_wanted(subs: &[neil_storage::PrSubRow]) -> Vec<String> {
+    let mut v: Vec<String> = (subs.iter())
+        .filter(|s| s.condition == "review" && !s.paused)
+        .flat_map(|s| {
+            let repo = s.repo.to_ascii_lowercase();
+            s.matches
+                .iter()
+                .map(move |m| format!("{repo}#{}", m.number))
+        })
+        .collect();
+    v.sort();
+    v.dedup();
+    v
 }
 
 fn e(x: impl std::fmt::Display) -> String {
@@ -522,10 +569,12 @@ impl Store for neil_storage::Db {
             let t = self.session_tokens(&ids).map_err(e)?;
             tokens.push((p.id, t, ids.len()));
         }
+        let review = review_wanted(&neil_storage::Db::pr_subs(self).map_err(e)?);
         let s = Snapshot {
             states,
             tokens,
             notes,
+            review,
             projects,
             acts,
             candidates,
