@@ -47,6 +47,7 @@
         "narro",
         "plugins",
         "opencode",
+        "agents",
         "integrations",
         "agents-config"
       ]
@@ -92,6 +93,7 @@
     "security": "Security model",
     "profiles": "Profiles",
     "local": "Local sessions",
+    "agents": "Other coding agents",
     "backup": "Backup",
     "spec": "Architecture",
     "ux": "UX design",

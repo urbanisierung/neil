@@ -1049,6 +1049,34 @@ impl Default for BackupCfg {
     }
 }
 
+cfg!(
+    /// One coding agent (`[[agent]]`, docs/AGENTS.md): overrides a built-in agent (`opencode`,
+    /// `codex`, `gemini`, `aider`) field by field, or adds a new one. Your own config only.
+    #[derive(Default)]
+    pub struct AgentEntry {
+        /// The agent's name: a built-in to override, or a new one (`[a-z][a-z0-9_-]*`).
+        pub name: String,
+        /// Shown in the picker and Details.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub label: Option<String>,
+        /// The program (a path, or a name on `PATH`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub bin: Option<String>,
+        /// Arguments before the prompt, on every start.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub args: Option<Vec<String>>,
+        /// Where the first prompt goes: `arg`, `flag:<flag>`, `type` or `none`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub prompt: Option<String>,
+        /// Arguments of a resume start (in the old folder); `[]` = cannot resume.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub resume: Option<Vec<String>>,
+        /// Token usage source: `none` (Details show `—`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub usage: Option<String>,
+    }
+);
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
@@ -1121,6 +1149,9 @@ pub struct Config {
     /// Exact read-only commands new local sessions may run without asking
     /// (`[allow_rules]`, docs/CONFIG.md). Your own config only.
     pub allow_rules: AllowRulesCfg,
+    /// Coding agents: overrides of the built-ins and new ones (`[[agent]]`, docs/AGENTS.md).
+    /// Your own config only.
+    pub agent: Vec<AgentEntry>,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).

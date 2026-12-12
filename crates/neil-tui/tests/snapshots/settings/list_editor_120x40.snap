@@ -17,10 +17,11 @@
 │ Keys                 ││                                                                                              │
 │ Shell                ││                                                                                              │
 │ Allow rules          ││                                                                                              │
-│ Ledger               ││   ┏ profiles.work.work_dirs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
-│ Plan limits          ││   ┃  • ~/src/demo                                                ┃                           │
-│ Prices               ││   ┃  • ~/src/other                                               ┃                           │
-│ Diary                ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Agents               ││   ┏ profiles.work.work_dirs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
+│ Ledger               ││   ┃  • ~/src/demo                                                ┃                           │
+│ Plan limits          ││   ┃  • ~/src/other                                               ┃                           │
+│ Prices               ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Diary                ││                                                                                              │
 │ Organize             ││                                                                                              │
 │ Notes                ││                                                                                              │
 │ Config agent         ││                                                                                              │
@@ -35,7 +36,6 @@
 │ Overlay              ││                                                                                              │
 │ Light                ││                                                                                              │
 │ Groups               ││                                                                                              │
-│ Key bindings         ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  a add · e edit · d delete · J/K move · Enter save · Esc cancel

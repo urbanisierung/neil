@@ -1491,6 +1491,18 @@ impl Orchestrator {
         if local && agent == neil_core::Agent::Claude {
             self.queue_version_check(&id, &spec.agent_bin);
         }
+        let mut spec = spec;
+        // A table agent (codex, gemini, aider, `[[agent]]`) starts with the table's argv,
+        // unless a resume already set its own.
+        if !matches!(agent, neil_core::Agent::Claude | neil_core::Agent::Opencode)
+            && spec.extra.agent.is_none()
+        {
+            spec.extra.agent =
+                neil_core::agents::spec(&self.cfg(), agent).map(|a| neil_backend::AgentLaunch {
+                    args: a.args,
+                    prompt: a.prompt,
+                });
+        }
         match self.d.backend.spawn(spec).await {
             Ok(sp) => {
                 self.dbw(&id, self.d.db.set_pid(&id, Some(sp.pid)));

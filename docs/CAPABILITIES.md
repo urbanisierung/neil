@@ -14,6 +14,7 @@ new config section or command without an entry there fails CI.
 | Cloud discovery | Find cloud sessions you started on the phone or the web. Try it step by step. | `source` | - | [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md) |
 | Local sessions | Run Claude on this machine, in folders you allow, so it can use your local tools. | `allow_rules` | - | [LOCAL.md](LOCAL.md) |
 | opencode sessions | Use opencode instead of Claude for local sessions, per profile or per session. | - | - | [OPENCODE.md](OPENCODE.md) |
+| Other coding agents | Run Codex CLI, Gemini CLI, aider or your own agent as local sessions. | `agent` | - | [AGENTS.md](AGENTS.md) |
 | Resume after a restart | Pick up sessions a restart of Neil left behind with claude --resume. | - | `sessions` | [LOCAL.md](LOCAL.md) |
 | Attachments and images | Drop, paste or pick files for a local session; images in its output show as previews. | - | - | [ATTACHMENTS.md](ATTACHMENTS.md) |
 | Session rail relevance | Shows sessions that need you, run, or changed lately on top; the rest in collapsed groups. | `rail` | - | [CONFIG.md](CONFIG.md) |

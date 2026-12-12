@@ -44,26 +44,84 @@ impl std::str::FromStr for Location {
     }
 }
 
-/// The coding agent a session runs.
+/// The coding agent a session runs. Built-ins plus agents added in the user config
+/// (`[[agent]]`, see [`crate::agents`] and docs/AGENTS.md).
 ///
 /// * `Claude`: Claude Code (`claude`, cloud or local).
 /// * `Opencode`: the opencode TUI (`opencode`), local only. Neil cannot read its permission
 ///   prompts or context usage off the screen; see docs/OPENCODE.md.
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// * `Codex`, `Gemini`, `Aider`: OpenAI Codex CLI, Gemini CLI, aider; local only, same limits
+///   as opencode (docs/AGENTS.md).
+/// * `Custom`: an agent named in the user config's `[[agent]]` table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Agent {
     #[default]
     Claude,
     Opencode,
+    Codex,
+    Gemini,
+    Aider,
+    Custom(AgentName),
+}
+
+/// The name of an agent from the user config. Interned (each distinct name is stored once
+/// for the life of the process, at most [`AgentName::MAX`] names), so [`Agent`] stays `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AgentName(&'static str);
+
+impl AgentName {
+    /// Most distinct custom names one process keeps (config and stored rows together).
+    pub const MAX: usize = 64;
+    /// Whether `s` is a valid agent name: `[a-z][a-z0-9_-]{0,23}`.
+    pub fn valid(s: &str) -> bool {
+        let b = s.as_bytes();
+        !b.is_empty()
+            && b.len() <= 24
+            && b[0].is_ascii_lowercase()
+            && b.iter()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-' || *c == b'_')
+    }
+    /// The interned name, or why not.
+    pub fn intern(s: &str) -> Result<Self, String> {
+        if !Self::valid(s) {
+            return Err(format!(
+                "agent name {s:?} must be lower-case letters, digits, '-' or '_' (at most 24, a letter first)"
+            ));
+        }
+        static NAMES: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+        let mut v = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = v.iter().find(|n| **n == s) {
+            return Ok(Self(n));
+        }
+        if v.len() >= Self::MAX {
+            return Err(format!("too many agent names (at most {})", Self::MAX));
+        }
+        let n: &'static str = Box::leak(s.to_string().into_boxed_str());
+        v.push(n);
+        Ok(Self(n))
+    }
+    pub fn as_str(self) -> &'static str {
+        self.0
+    }
 }
 
 impl Agent {
-    pub const ALL: [Agent; 2] = [Agent::Claude, Agent::Opencode];
+    /// The built-in agents, in picker order.
+    pub const ALL: [Agent; 5] = [
+        Agent::Claude,
+        Agent::Opencode,
+        Agent::Codex,
+        Agent::Gemini,
+        Agent::Aider,
+    ];
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Opencode => "opencode",
+            Self::Codex => "codex",
+            Self::Gemini => "gemini",
+            Self::Aider => "aider",
+            Self::Custom(n) => n.as_str(),
         }
     }
     /// Whether the agent can run as `--cloud` (only Claude Code can).
@@ -77,9 +135,9 @@ impl Agent {
     }
     /// Whether a quiet screen with the cursor showing is reported as "maybe waiting"
     /// (`vt.maybe_waiting`): the low-confidence stand-in for agents whose prompts Neil
-    /// cannot read. Never for an agent with [`Self::screen_signals`].
+    /// cannot read. Every agent but Claude Code.
     pub fn soft_wait_signal(self) -> bool {
-        self == Self::Opencode
+        !self.screen_signals()
     }
 }
 
@@ -91,12 +149,44 @@ impl std::fmt::Display for Agent {
 
 impl std::str::FromStr for Agent {
     type Err = String;
+    /// A built-in name, else any valid name (a config `[[agent]]`; whether it is defined is
+    /// checked where it runs, see [`crate::agents::spec`]).
     fn from_str(s: &str) -> Result<Self, String> {
-        match s {
-            "claude" => Ok(Self::Claude),
-            "opencode" => Ok(Self::Opencode),
-            o => Err(format!("unknown agent {o:?} (claude|opencode)")),
-        }
+        Ok(match s {
+            "claude" => Self::Claude,
+            "opencode" => Self::Opencode,
+            "codex" => Self::Codex,
+            "gemini" => Self::Gemini,
+            "aider" => Self::Aider,
+            o => Self::Custom(AgentName::intern(o).map_err(|e| format!("unknown agent: {e}"))?),
+        })
+    }
+}
+
+impl Serialize for Agent {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Agent {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        s.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for Agent {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Agent".into()
+    }
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "description": "A coding agent: claude, opencode, codex, gemini, aider, or a name from `[[agent]]`.",
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,23}$"
+        })
     }
 }
 

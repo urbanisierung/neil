@@ -63,14 +63,33 @@ impl LocalClaudeBackend {
     }
 }
 
-/// Where an agent takes its first prompt on the command line.
-#[derive(Clone, Copy, Debug)]
+/// Where an agent takes its first prompt.
+#[derive(Clone, Debug)]
 pub(crate) enum PromptArg {
     /// The first argument (`claude "<prompt>" …`): before any tool argv, which may take
     /// several values and would swallow a trailing prompt.
     First,
+    /// The last argument (`codex … "<prompt>"`).
+    Last,
     /// After a flag (`opencode --prompt "<prompt>"`).
-    Flag(&'static str),
+    Flag(String),
+    /// Pasted into the terminal once the program is ready, then Enter (aider).
+    Type,
+    /// Not passed at all.
+    None,
+}
+
+impl From<&neil_core::agents::PromptAt> for PromptArg {
+    fn from(p: &neil_core::agents::PromptAt) -> Self {
+        use neil_core::agents::PromptAt as P;
+        match p {
+            P::First => Self::First,
+            P::Last => Self::Last,
+            P::Flag(f) => Self::Flag(f.clone()),
+            P::Type => Self::Type,
+            P::None => Self::None,
+        }
+    }
 }
 
 /// On Windows a `.cmd` / `.bat` shim (npm's `claude.cmd`) only runs through `cmd.exe /c`.
@@ -102,7 +121,7 @@ pub(crate) fn spawn_local(
     command: impl FnOnce(&SpawnSpec, Vec<(String, String)>) -> Result<CommandLine, BackendError>,
 ) -> Result<SpawnedSession, BackendError> {
     // Checked (fail closed) before anything is started.
-    let prompt = if spec.prompt.is_empty() {
+    let prompt = if spec.prompt.is_empty() || matches!(at, PromptArg::None) {
         None
     } else {
         Some(prompt_arg(&spec.prompt)?)
@@ -144,20 +163,27 @@ pub(crate) fn spawn_local(
     };
     let cl = command(&spec, inherited).map_err(unhook)?;
     let shim = is_batch_shim(&program);
-    let paste = match (&prompt, shim) {
+    let typed = shim || matches!(at, PromptArg::Type);
+    let paste = match (&prompt, typed) {
         (Some(_), true) => Some(prompt_bytes(&spec.prompt).map_err(unhook)?),
         _ => None,
     };
-    let arg = prompt.filter(|_| !shim);
+    let arg = prompt.filter(|_| !typed);
     let mut cmd = builder_for(&program, &cl.env);
     cmd.env_clear();
-    if let (Some(p), PromptArg::First) = (&arg, at) {
+    if let (Some(p), PromptArg::First) = (&arg, &at) {
         cmd.arg(p);
     }
     cmd.args(&cl.args);
-    if let (Some(p), PromptArg::Flag(f)) = (&arg, at) {
-        cmd.arg(f);
-        cmd.arg(p);
+    match (&arg, &at) {
+        (Some(p), PromptArg::Flag(f)) => {
+            cmd.arg(f);
+            cmd.arg(p);
+        }
+        (Some(p), PromptArg::Last) => {
+            cmd.arg(p);
+        }
+        _ => {}
     }
     for (k, v) in &cl.env {
         cmd.env(k, v);

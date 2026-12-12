@@ -289,6 +289,11 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         }
     }
 
+    // agent table (`[[agent]]`, crate::agents)
+    for (i, f, m) in crate::agents::problems(cfg) {
+        e.push(ConfigError::invalid(format!("agent[{i}].{f}"), m));
+    }
+
     // guard ceiling: config may only narrow
     let c = ctx.ceiling;
     let mut widen = |path: String, items: &[String], ceil: &[&str]| {
@@ -479,6 +484,15 @@ fn validate_profiles(cfg: &Config, env_names: &[String], e: &mut Vec<ConfigError
             e.push(ConfigError::invalid(
                 at("opencode_bin"),
                 "must not be empty",
+            ));
+        }
+        if crate::agents::spec(cfg, p.default_agent()).is_none() {
+            e.push(ConfigError::invalid(
+                at("default_agent"),
+                format!(
+                    "unknown agent {}: add it with [[agent]] (docs/AGENTS.md)",
+                    p.default_agent()
+                ),
             ));
         }
         if !p.default_agent().supports_cloud()

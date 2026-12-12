@@ -38,8 +38,22 @@ impl Orchestrator {
         if r.status == SessionStatus::Queued {
             return no("it never started");
         }
-        if r.agent != "claude" {
-            return no("only Claude Code sessions can be resumed");
+        let agent: neil_core::Agent = r.agent.parse().unwrap_or_default();
+        if agent != neil_core::Agent::Claude {
+            // A table agent resumes with its own argv in the old folder (docs/AGENTS.md).
+            let can = neil_core::agents::spec(&self.cfg(), agent).is_some_and(|s| s.can_resume());
+            if !can {
+                return no(&format!("{agent} has no resume command"));
+            }
+            if r.location != "local" {
+                return no("unknown session location");
+            }
+            return match &r.work_dir {
+                Some(d) if std::path::Path::new(d).is_dir() => {
+                    (ResumeState::Resumable, String::new())
+                }
+                _ => no("its working directory is gone"),
+            };
         }
         if r.location == "cloud" {
             // re-attached with `claude --cloud <id>` (crate::cloud_follow)
@@ -185,6 +199,18 @@ impl Orchestrator {
         let agent: neil_core::Agent = row.agent.parse().unwrap_or_default();
         let cfg_arc = self.cfg();
         let cfg = &*cfg_arc;
+        let table = if agent == neil_core::Agent::Claude {
+            None
+        } else {
+            match neil_core::agents::spec(cfg, agent).filter(|s| s.can_resume()) {
+                Some(s) => Some(s),
+                None => {
+                    return Err(OrchError::NotResumable(format!(
+                        "{agent} has no resume command"
+                    )));
+                }
+            }
+        };
         let profile = neil_core::config::profile(cfg, &row.profile)
             .ok_or_else(|| ConfigError::invalid("profile", format!("unknown {:?}", row.profile)))?;
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
@@ -238,25 +264,36 @@ impl Orchestrator {
                 agent,
                 profile_env: profile.launch_env(home.as_deref()),
                 profile: row.profile.clone(),
-                extra: LaunchExtras {
-                    args: ["--resume".to_string(), info.claude_session_id.clone()]
-                        .into_iter()
-                        .chain(crate::orchestrator::append_args(
-                            info.append_prompt.as_deref(),
-                        ))
-                        .chain(crate::orchestrator::launch_args(
-                            info.model.as_deref(),
-                            &info.allowed_tools,
-                        ))
-                        .chain(crate::orchestrator::add_dir_args(&info.add_dirs))
-                        .collect(),
-                    hooks: (agent == neil_core::Agent::Claude)
-                        .then(|| self.hook_layer())
-                        .flatten(),
-                    // Allow rules go to new sessions only (improve PLAN 12.3).
-                    allow: vec![],
-                    keep: self.keep_layer(),
-                    ..Default::default()
+                extra: if agent != neil_core::Agent::Claude {
+                    LaunchExtras {
+                        agent: table.map(|t| neil_backend::AgentLaunch {
+                            args: t.resume,
+                            prompt: neil_core::agents::PromptAt::None,
+                        }),
+                        keep: self.keep_layer(),
+                        ..Default::default()
+                    }
+                } else {
+                    LaunchExtras {
+                        args: ["--resume".to_string(), info.claude_session_id.clone()]
+                            .into_iter()
+                            .chain(crate::orchestrator::append_args(
+                                info.append_prompt.as_deref(),
+                            ))
+                            .chain(crate::orchestrator::launch_args(
+                                info.model.as_deref(),
+                                &info.allowed_tools,
+                            ))
+                            .chain(crate::orchestrator::add_dir_args(&info.add_dirs))
+                            .collect(),
+                        hooks: (agent == neil_core::Agent::Claude)
+                            .then(|| self.hook_layer())
+                            .flatten(),
+                        // Allow rules go to new sessions only (improve PLAN 12.3).
+                        allow: vec![],
+                        keep: self.keep_layer(),
+                        ..Default::default()
+                    }
                 },
                 location: neil_core::Location::Local,
                 permission_mode: (info.permission_mode.as_deref())

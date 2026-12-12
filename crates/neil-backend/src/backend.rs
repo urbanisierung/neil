@@ -53,6 +53,17 @@ pub struct LaunchExtras {
     /// Keep the session's process across a restart of Neil (`global.keep_sessions`; unix,
     /// local sessions): it runs under a holder process (see `crate::holder`).
     pub keep: Option<HolderLayer>,
+    /// How a table agent starts (codex, gemini, aider, `[[agent]]`; see
+    /// [`crate::LocalAgentBackend`]). Set by the orchestrator from `neil_core::agents::spec`.
+    pub agent: Option<AgentLaunch>,
+}
+
+/// The agent table's part of a start: arguments (the agent's `args`, or its `resume` argv)
+/// and where the prompt goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentLaunch {
+    pub args: Vec<String>,
+    pub prompt: neil_core::agents::PromptAt,
 }
 
 /// Where a kept session's holder lives. Set by the orchestrator; `None` = no holder.
@@ -84,6 +95,7 @@ impl std::fmt::Debug for LaunchExtras {
             .field("hooks", &self.hooks.is_some())
             .field("allow", &self.allow.len())
             .field("keep", &self.keep.is_some())
+            .field("agent", &self.agent)
             .finish()
     }
 }

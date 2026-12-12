@@ -1,12 +1,85 @@
 {
   "$defs": {
     "Agent": {
-      "description": "The coding agent a session runs.\n\n* `Claude`: Claude Code (`claude`, cloud or local).\n* `Opencode`: the opencode TUI (`opencode`), local only. Neil cannot read its permission\n  prompts or context usage off the screen; see docs/OPENCODE.md.",
-      "enum": [
-        "claude",
-        "opencode"
-      ],
+      "description": "A coding agent: claude, opencode, codex, gemini, aider, or a name from `[[agent]]`.",
+      "pattern": "^[a-z][a-z0-9_-]{0,23}$",
       "type": "string"
+    },
+    "AgentEntry": {
+      "additionalProperties": false,
+      "description": "One coding agent (`[[agent]]`, docs/AGENTS.md): overrides a built-in agent (`opencode`,\n`codex`, `gemini`, `aider`) field by field, or adds a new one. Your own config only.",
+      "properties": {
+        "args": {
+          "description": "Arguments on every start, before the prompt.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "bin": {
+          "description": "The agent's program: a path or a name on PATH.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "the built-in name, else the name",
+          "x-neil-tier": "advanced"
+        },
+        "label": {
+          "description": "Name of that agent in the picker and Details.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "the built-in label, else the name",
+          "x-neil-tier": "advanced"
+        },
+        "name": {
+          "description": "A coding agent to change (`opencode`, `codex`, `gemini`, `aider`) or add.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "prompt": {
+          "description": "Where the first prompt goes: `arg`, `flag:<flag>`, `type` or `none`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "built-in, else `none`",
+          "x-neil-tier": "advanced"
+        },
+        "resume": {
+          "description": "Arguments that resume the folder's last session; `[]`: no resume.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "built-in, else none",
+          "x-neil-tier": "advanced"
+        },
+        "usage": {
+          "description": "Where usage numbers come from: only `none` (shown as —).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`none`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
     },
     "AllowRule": {
       "additionalProperties": false,
@@ -1240,7 +1313,7 @@
             }
           ],
           "default": null,
-          "description": "Agent a new session runs when you do not say: `claude` or `opencode`.",
+          "description": "Agent a new session runs when you do not say: `claude`, `codex` or another (AGENTS.md).",
           "x-neil-default": "`claude`",
           "x-neil-tier": "later"
         },
@@ -3228,6 +3301,14 @@
     }
   ],
   "properties": {
+    "agent": {
+      "default": [],
+      "description": "Coding agents: overrides of the built-ins and new ones (`[[agent]]`, docs/AGENTS.md).\nYour own config only.",
+      "items": {
+        "$ref": "#/$defs/AgentEntry"
+      },
+      "type": "array"
+    },
     "allow_rules": {
       "$ref": "#/$defs/AllowRulesCfg",
       "default": {

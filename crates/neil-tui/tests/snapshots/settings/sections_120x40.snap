@@ -17,10 +17,11 @@
 ┃ Keys                 ┃│   Start with the performance overlay on; the key ctrl+shift+d toggles it. · default false    │
 ┃ Shell                ┃│ keep_sessions                  off                                                  default  │
 ┃ Allow rules          ┃│   Keep local sessions running while Neil is closed or updated (macOS, Linux). · default fals │
-┃ Ledger               ┃│ default_profile                —                                                    default  │
-┃ Plan limits          ┃│   The Claude login used when you name none; needed with several profiles. · default the only │
-┃ Prices               ┃│ browser                        —                                                    default  │
-┃ Diary                ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the syste │
+┃ Agents               ┃│ default_profile                —                                                    default  │
+┃ Ledger               ┃│   The Claude login used when you name none; needed with several profiles. · default the only │
+┃ Plan limits          ┃│ browser                        —                                                    default  │
+┃ Prices               ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the syste │
+┃ Diary                ┃│                                                                                              │
 ┃ Organize             ┃│                                                                                              │
 ┃ Notes                ┃│                                                                                              │
 ┃ Config agent         ┃│                                                                                              │
@@ -35,7 +36,6 @@
 ┃ Overlay              ┃│                                                                                              │
 ┃ Light                ┃│                                                                                              │
 ┃ Groups               ┃│                                                                                              │
-┃ Key bindings         ┃│                                                                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  j/k move · Enter/l fields · / search · u undo · D last save · Esc close · Ctrl+Q quit

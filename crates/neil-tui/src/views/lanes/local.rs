@@ -16,7 +16,9 @@
 use super::Msg as Lanes;
 use crate::ui::vlist::{ListState, VList};
 use crate::ui::{Node, Role, col, modal, text};
-use crate::views::home::store::{LocalStart, PrLine, PromptLine, RepoCand, RepoKind, Store};
+use crate::views::home::store::{
+    AgentChoice, LocalStart, PrLine, PromptLine, RepoCand, RepoKind, Store,
+};
 use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
 use neil_core::Agent;
@@ -125,8 +127,11 @@ pub struct State {
     pub profiles: Vec<String>,
     /// The profile picked (`None`: none).
     pub profile: Option<String>,
-    /// Agents installed, and the default (job `Agents`); empty until it answers.
-    pub agents: Vec<Agent>,
+    /// Agents installed or configured, and the default (job `Agents`); empty until it
+    /// answers. The default is the project's last agent when it is installed.
+    pub agents: Vec<AgentChoice>,
+    /// The agent of the project's newest local session (set when the flow opens).
+    pub last_agent: Option<Agent>,
     pub default_agent: Agent,
     /// The agent picked, or preset by `a o` (`None`: the default).
     pub agent: Option<Agent>,
@@ -160,8 +165,8 @@ pub enum Msg {
     Models(Vec<String>),
     /// Session profile names, most recently used first.
     Profiles(Vec<String>),
-    /// The installed agents and the default one.
-    Agents(Vec<Agent>, Agent),
+    /// The installed (or configured) agents and the default one.
+    Agents(Vec<AgentChoice>, Agent),
     /// A new session of this agent (`a o`): no Agent step.
     OpenAgent(ProjectId, Agent),
     Sel(usize),
@@ -238,21 +243,26 @@ impl State {
         self.agent.unwrap_or(self.default_agent)
     }
 
-    /// Whether the Agent step shows: more than one agent installed, none preset.
+    /// Whether the Agent step shows: more than one agent installed or configured, none
+    /// preset.
     pub fn shows_agent(&self) -> bool {
         !self.agent_preset && self.agents.len() > 1
     }
 
-    /// The Agent rows: the installed agents, the default first.
+    /// The Agent rows: the agents, the default first.
     pub fn agent_rows(&self) -> Vec<Agent> {
         (std::iter::once(self.default_agent))
             .chain(
-                self.agents
-                    .iter()
-                    .copied()
+                (self.agents.iter())
+                    .map(|c| c.agent)
                     .filter(|a| *a != self.default_agent),
             )
             .collect()
+    }
+
+    /// The picker row of agent `a`, if listed.
+    pub fn choice(&self, a: Agent) -> Option<&AgentChoice> {
+        self.agents.iter().find(|c| c.agent == a)
     }
 
     /// The step after the repositories (and the working folder).
@@ -264,9 +274,9 @@ impl State {
         }
     }
 
-    /// The step after the agent: Model (claude only; opencode has no `--model` here).
+    /// The step after the agent: Model (claude only; other agents have no `--model` here).
     fn after_agent(&self) -> Step {
-        if self.effective_agent() == Agent::Opencode {
+        if self.effective_agent() != Agent::Claude {
             self.after_cwd()
         } else {
             Step::Model
@@ -451,7 +461,7 @@ impl State {
         if prompt.is_empty() {
             return Err("Type a prompt first".into());
         }
-        let opencode = self.effective_agent() == Agent::Opencode;
+        let opencode = self.effective_agent() != Agent::Claude;
         Ok(LocalStart {
             project: self.project,
             agent: (self.agent.is_some() || self.agent_preset).then(|| self.effective_agent()),
@@ -479,7 +489,7 @@ impl State {
 
     /// Back from Profile (or Prompt without profiles): Model for claude, else further.
     fn back_from_prompt_flow(&mut self) {
-        if self.effective_agent() == Agent::Opencode {
+        if self.effective_agent() != Agent::Claude {
             self.back_to_agent();
         } else {
             self.sel = 0;
@@ -541,8 +551,12 @@ impl State {
             Msg::Models(v) => self.recent = v,
             Msg::Profiles(v) => self.profiles = v,
             Msg::Agents(v, d) => {
+                let ok = |a: Agent| v.iter().any(|c| c.agent == a && c.installed);
+                self.default_agent = match self.last_agent {
+                    Some(l) if ok(l) => l,
+                    _ => d,
+                };
                 self.agents = v;
-                self.default_agent = d;
             }
             Msg::Sel(i) => {
                 let i = i.min(len.saturating_sub(1));
@@ -605,7 +619,13 @@ impl State {
                     self.sel = self.agent_sel();
                 }
                 Step::Agent => {
-                    self.agent = self.agent_rows().get(self.sel).copied();
+                    let a = self.agent_rows().get(self.sel).copied();
+                    if let Some(c) = a.and_then(|a| self.choice(a)).filter(|c| !c.installed) {
+                        self.error = Some(c.hint.clone());
+                        return;
+                    }
+                    self.error = None;
+                    self.agent = a;
                     self.sel = 0;
                     self.step = self.after_agent();
                 }
@@ -715,7 +735,9 @@ impl State {
 
 /// Opens the flow for `project` and starts the reads.
 pub fn open(app: &mut App, project: ProjectId) {
-    app.lanes.local = Some(State::new(project));
+    let mut s = State::new(project);
+    s.last_agent = app.home.snap.last_agent(project);
+    app.lanes.local = Some(s);
     run_pending(app);
 }
 
@@ -1126,20 +1148,24 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         }
         Step::Agent => {
             body.push(muted(
-                "Which coding agent runs this session? opencode has limits (see Details).".into(),
+                "Which coding agent runs this session? See Details for limits.".into(),
             ));
             let rows = (s.agent_rows().into_iter())
-                .map(|a| match a {
-                    Agent::Claude => (
-                        "Claude Code".to_string(),
-                        ("●", Role::Accent),
-                        String::new(),
-                    ),
-                    Agent::Opencode => (
-                        "opencode".to_string(),
-                        ("◇", Role::Accent),
-                        "no prompt detection".to_string(),
-                    ),
+                .map(|a| {
+                    let c = (s.choice(a).cloned()).unwrap_or_else(|| AgentChoice::installed(a));
+                    let note = if !c.installed {
+                        "not installed"
+                    } else if a == Agent::Claude {
+                        ""
+                    } else {
+                        "no prompt detection"
+                    };
+                    let role = if c.installed {
+                        Role::Accent
+                    } else {
+                        Role::Muted
+                    };
+                    (c.label, (c.mark, role), note.to_string())
                 })
                 .collect();
             body.push(list(rows, s.sel));
@@ -1180,8 +1206,12 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             } else {
                 &s.model
             };
-            if s.effective_agent() == Agent::Opencode {
-                body.push(line("Agent: opencode".into()));
+            let ag = s.effective_agent();
+            if ag != Agent::Claude {
+                let label = s
+                    .choice(ag)
+                    .map_or(ag.as_str().to_string(), |c| c.label.clone());
+                body.push(line(format!("Agent: {label}")));
             } else {
                 body.push(line(format!("Model: {model}")));
             }

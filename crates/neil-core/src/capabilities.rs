@@ -244,6 +244,22 @@ fn check_opencode(c: &Ctx) -> (Status, Option<String>) {
     }
 }
 
+fn check_agents(c: &Ctx) -> (Status, Option<String>) {
+    use crate::local::Agent;
+    let other = |a: Agent| !matches!(a, Agent::Claude | Agent::Opencode);
+    if c.cfg
+        .profiles
+        .values()
+        .any(|p| p.default_agent.is_some_and(other))
+    {
+        (Status::Ready, Some("default agent of a profile".into()))
+    } else if !c.cfg.agent.is_empty() {
+        (Status::Ready, Some("[[agent]] in your config".into()))
+    } else {
+        (Status::Default, None)
+    }
+}
+
 fn check_notify(c: &Ctx) -> (Status, Option<String>) {
     if !c.cfg.notify.enabled {
         return (Status::Off, None);
@@ -410,6 +426,19 @@ pub static ALL: &[Capability] = &[
         setup: Some(Page::Agents),
         primary: Act::OpenSetup(Page::Agents),
         check: check_opencode,
+    },
+    Capability {
+        id: "sessions.agents",
+        title: "Other coding agents",
+        summary: "Run Codex CLI, Gemini CLI, aider or your own agent as local sessions.",
+        category: Category::Sessions,
+        sections: &["agent"],
+        files: &[ConfigFile::NeilToml],
+        commands: &[],
+        docs: "docs/AGENTS.md",
+        setup: None,
+        primary: Act::Docs,
+        check: check_agents,
     },
     Capability {
         id: "sessions.resume",

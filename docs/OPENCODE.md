@@ -4,6 +4,9 @@ Neil can run [opencode](https://opencode.ai) next to Claude Code. An opencode se
 **local** session: the `opencode` TUI runs in a terminal on this machine, in the session's
 working directory. There is no cloud mode for opencode.
 
+Codex CLI, Gemini CLI, aider and your own agents work the same way: see
+[AGENTS.md](AGENTS.md).
+
 ## Start one
 
 - Terminal UI: select a project, press `a`, then `o` ("New opencode session"). The flow is

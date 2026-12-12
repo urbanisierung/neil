@@ -518,12 +518,25 @@ fn agent_facts(app: &App, x: &neil_storage::ActivityRow) -> Vec<Node<Root>> {
     let Ok(id) = x.key.parse::<neil_core::SessionId>() else {
         return v;
     };
-    if app.home.snap.opencode.contains(&x.id) {
-        v.push(fact("Agent", "opencode"));
-        v.push(muted("no prompt detection (may be waiting)"));
-        v.push(muted("resume not supported"));
-    } else {
+    let ag = app.home.snap.agent_of(x.id);
+    if ag == neil_core::Agent::Claude {
         v.push(fact("Agent", "Claude Code"));
+    } else {
+        let row = neil_core::agents::spec(&app.host.cfg, ag);
+        v.push(fact(
+            "Agent",
+            row.as_ref()
+                .map_or(ag.as_str().to_string(), |r| r.label.clone()),
+        ));
+        v.push(muted("no prompt detection (may be waiting)"));
+        v.push(muted(if row.as_ref().is_some_and(|r| r.can_resume()) {
+            "resume: the latest session of its folder"
+        } else {
+            "resume not supported"
+        }));
+        if ag != neil_core::Agent::Opencode {
+            v.push(fact("Tokens", "—"));
+        }
     }
     let n = crate::views::dialogs::attach::staged_count(app, &id);
     if n > 0 {
