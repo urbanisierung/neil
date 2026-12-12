@@ -350,6 +350,56 @@ pub fn item(st: &neil_core::kind::ItemState, needs: bool) -> Badge {
     }
 }
 
+/// A service (`kinds::service`): `◦` stopped, `◔` starting, `▶` up, `✓` exited 0, `✗`
+/// exited non-zero or did not start (needs you), `↻` when it runs after a restart, `⧉` when
+/// it runs in another instance (`elsewhere`, its name) and not here.
+pub fn service(v: Option<&neil_orchestrator::service::View>, elsewhere: Option<&str>) -> Badge {
+    use neil_orchestrator::service::Phase as P;
+    if let (Some(n), false) = (elsewhere, v.is_some_and(|v| v.running())) {
+        return Badge {
+            cells: vec![NONE, ("⧉", ro(Role::Info))],
+            needs: false,
+            facts: vec![("State", format!("runs in instance {n}"))],
+            headline: None,
+        };
+    }
+    let Some(v) = v else {
+        return Badge {
+            cells: vec![NONE, ("◦", ro(Role::Muted))],
+            needs: false,
+            facts: vec![("State", "stopped".into())],
+            headline: None,
+        };
+    };
+    let glyph = match &v.phase {
+        P::Stopped => ("◦", ro(Role::Muted)),
+        P::Starting => ("◔", ro(Role::Warning)),
+        P::Up => ("▶", ro(Role::Success)),
+        P::Exited(0) => ("✓", ro(Role::Success)),
+        P::Exited(_) | P::Failed(_) => ("✗", ro(Role::Danger)),
+    };
+    // A running service that restarted shows `↻` instead of `▶` (the status column has one
+    // cell for the state at 80 columns); State says how often.
+    let glyph = if v.restarts > 0 && v.running() {
+        ("↻", ro(Role::Warning))
+    } else {
+        glyph
+    };
+    let needs = v.needs();
+    let cells = vec![attn(needs), glyph];
+    let mut word = v.word();
+    if v.restarts > 0 {
+        let s = if v.restarts == 1 { "" } else { "s" };
+        word = format!("{word} · restarted {} time{s}", v.restarts);
+    }
+    Badge {
+        cells,
+        needs,
+        facts: vec![("State", word)],
+        headline: None,
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::field_reassign_with_default)]
 mod tests {

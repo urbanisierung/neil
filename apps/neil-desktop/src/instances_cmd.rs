@@ -60,6 +60,9 @@ impl Live {
                     .collect()
             })
             .unwrap_or_default();
+        // Services running here, so other instances show them as `⧉`.
+        let mut sessions = sessions;
+        sessions.extend(crate::services::keys());
         let me = {
             let Ok(mut m) = self.me.lock() else { return };
             m.beat_ms = now;

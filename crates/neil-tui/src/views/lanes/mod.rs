@@ -114,6 +114,8 @@ pub enum Op {
     Add(ProjectId, neil_core::plan::Step),
     /// A loose local session (no project) from a session profile.
     Quick(String),
+    /// An action on a service row (`kinds::service`).
+    Service(ActivityId, neil_orchestrator::service::Act),
 }
 
 /// What an [`Op`] did: the status line, and the project to select after the reload.
@@ -167,6 +169,7 @@ impl Op {
             )),
             Op::Add(p, step) => Ok(done(s.add_activity(p, &step)?, Some(p))),
             Op::Quick(name) => Ok(done(s.start_quick(&name)?, Some(LOOSE))),
+            Op::Service(a, act) => Ok(done(s.service(a, act)?, None)),
         }
     }
 }
@@ -496,7 +499,8 @@ fn selected_is(app: &App, kind: ActivityKind) -> bool {
 
 /// Whether the Details lane shows a command watch (its log is what a reload refreshes).
 pub fn shown_watch(app: &App) -> bool {
-    app.lanes.on && selected_is(app, ActivityKind::WatchCmd)
+    app.lanes.on
+        && (selected_is(app, ActivityKind::WatchCmd) || selected_is(app, ActivityKind::Service))
 }
 
 pub fn selected(app: &App) -> Option<ASel> {

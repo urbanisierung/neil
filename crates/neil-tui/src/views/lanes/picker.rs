@@ -680,7 +680,7 @@ mod tests {
     #[test]
     fn rows_keep_todays_order_and_letters() {
         let l: String = Start::all().iter().map(|s| s.letter()).collect();
-        assert_eq!(l, "loctpwskq");
+        assert_eq!(l, "loctpwdskq");
         assert_eq!(Start::of_letter('c'), Some(CLOUD));
         assert_eq!(CLOUD.field(), "Prompt");
         assert!(CLOUD.preflight());

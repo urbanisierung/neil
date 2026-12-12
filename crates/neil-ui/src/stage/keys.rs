@@ -1051,7 +1051,7 @@ pub mod lanes {
     ];
     /// The add-activity picker: the groups, inside a group, a start field.
     pub const PICK_TOP: &[(&str, &str)] = &[
-        ("l o c t p w s k q", "start that kind"),
+        ("l o c t p w d s k q", "start that kind"),
         ("Enter/→", "open"),
         ("↑↓", "move"),
         ("Esc", "close"),
@@ -1064,6 +1064,13 @@ pub mod lanes {
         ("Esc/←", "back"),
         ("type", "filter"),
         ("F1", "help"),
+    ];
+    /// A selected service row (Activities and Details lanes; docs/SERVICES.md).
+    pub const SERVICE: &[(&str, &str)] = &[
+        ("s", "start / stop"),
+        ("r", "restart"),
+        ("b", "open its port"),
+        ("t", "start with Neil"),
     ];
     /// Inside a group whose selected session runs in the cloud.
     pub const PICK_OPEN: &[(&str, &str)] = &[("Ctrl+O", "open in browser")];

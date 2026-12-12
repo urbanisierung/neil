@@ -27,6 +27,9 @@ pub enum ActivityKind {
     WatchPr,
     /// A command run on an interval, fired on a rising edge.
     WatchCmd,
+    /// A local process Neil runs and keeps up: a dev server, a watcher, a test run
+    /// (docs/SERVICES.md). Its work spec (argv, folder, mode) is in `activity_spec`.
+    Service,
 }
 
 /// Where rows of a kind come from.
@@ -117,6 +120,13 @@ pub const KINDS: &[KindSpec] = &[
         origin: Origin::Direct,
         can_need: true,
         ..row(ActivityKind::WatchCmd, "watch_cmd", "command watcher", '⟳')
+    },
+    KindSpec {
+        add: Some('d'),
+        origin: Origin::Direct,
+        can_need: true,
+        item: true,
+        ..row(ActivityKind::Service, "service", "service", '⇄')
     },
 ];
 

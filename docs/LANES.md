@@ -35,6 +35,7 @@ An activity is one thing you follow. The kinds, with the key that adds each one 
 | `a` `p` | Watch a pull request (guided: repository, then one of its open PRs) |
 | `a` `w` | Watch a command (runs every 60 seconds) |
 | `a` `s` | Subscription |
+| `a` `d` | Service (`⇄`): a local process Neil runs, see [SERVICES.md](SERVICES.md) |
 | `a` `k` | Pick from discovered sessions |
 | `a` `q` | Quick session from a profile |
 
@@ -51,6 +52,7 @@ The status column says what needs you. Words and glyphs carry the meaning, so `N
 | Pull request | `○` open, `◌` draft, `●` merged, `⊘` closed. CI: `✓` pass, `✗` fail, `◔` running. Review: `✔` approved, `↺` changes requested. Merge: `=` mergeable, `≠` conflicts. |
 | Claude session | `?` waiting for you, `‖` stalled, `✗` failed, `▶` working, `◦` idle, `✓` done |
 | Command watch | `◔` running, `✓` exit 0, `✗` failed |
+| Service | `◦` stopped, `◔` starting, `▶` up, `✓` exit 0, `✗` failed, `↻` restarted, `⧉` runs in another instance |
 | Queued session | `◷` waits for a slot or the plan limit; Details say why (`queued: limit forecast`) |
 
 A merged PR is purple (magenta in 16 colours). The glyph always differs per state.
@@ -131,6 +133,7 @@ A Terminal activity gets a shell of its own. Its history, last 5000 lines of scr
 | `n` `N` `r` `d` `m` `x` `u` `c` | Project and activity edits |
 | `.` | Keys of this row |
 | `@` / `Ctrl+V` | Attach a file / a clipboard image |
+| `s` `r` `b` `t` | On a service row: start/stop, restart, open in browser, start with Neil ([SERVICES.md](SERVICES.md)) |
 | `G` | Grant for the waiting session |
 | `R` | Review a local session's changes, or a cloud session's PR diff ([REVIEW.md](REVIEW.md)) |
 | `H` | Handoff: a local session to the cloud, a cloud session here ([CLOUD_FOLLOW.md](CLOUD_FOLLOW.md#handoff-both-ways-h)) |

@@ -48,6 +48,7 @@ mod retention;
 mod routines;
 #[cfg(feature = "app-handle")]
 mod search_corpus;
+mod services;
 #[cfg(feature = "tui")]
 mod session_refs;
 mod sessions;
@@ -1083,6 +1084,8 @@ impl Ready {
     }
 
     async fn shutdown(self) {
+        // Services stop with Neil (H21): their whole process trees, before anything else.
+        services::shutdown().await;
         self.stop.cancel();
         let _ = self.orch.await;
         // Stops the plugin workers (each finishes its current call, bounded by its budget).
@@ -1200,6 +1203,7 @@ fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: Cancella
         source::spawn_all(&w, stop.clone());
         subscribe::spawn_all(&w, stop.clone());
         watch_cmds::spawn_watch_cmds(&w, stop.clone());
+        services::spawn(&w, stop.clone());
         pr_subs::spawn_pr_subs(&w, stop.clone());
         wf.spawn_scheduler(stop);
         // PATH from the cache this start (6.4): ask the login shell later, for the next one.

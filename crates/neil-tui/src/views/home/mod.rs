@@ -71,9 +71,15 @@ pub enum Msg {
     WatchOut,
 }
 
-/// Whether bus event `e` is a command watch's output (the Details log reloads).
+/// Whether bus event `e` is a command watch's or a service's output (the Details log
+/// reloads when one is shown).
 pub fn watch_out(e: &neil_core::Event) -> bool {
-    e.kind == "watch.out"
+    e.kind == "watch.out" || e.kind == "service.out"
+}
+
+/// Whether bus event `e` is a service that started, stopped or ended (the rows reload).
+pub fn service_state(e: &neil_core::Event) -> bool {
+    e.kind == "service.state"
 }
 
 /// The title of a fired command watch, from the bus event the scheduler appends
