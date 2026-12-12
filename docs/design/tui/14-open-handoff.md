@@ -31,7 +31,7 @@ and `13-fixes-handoff.md`.
 | 13-fixes | Title groups in the Left column: keep fold state across runs | Needs a stored key. |
 | 13-fixes | Old GUI Settings `Sec` list has no Plugins entry | Old GUI. |
 | 13-fixes | `ext.state` events are not pruned except by normal retention | Not needed yet. |
-| env | `neil-tui` `layers_wizard::folders_complete_with_tab_and_open_with_right` and three `neil-ui` wizard directory tests fail in this container (also on the branch before this lane's changes). Probably the root user or folder permissions here. Not looked into. |
+| env | Tests that open the new-session wizard (`neil-tui` `layers_wizard`, `neil-ui` `new_session_form`, `wizard`) read the real `PATH`: with `codex` installed (as the flag check here did) the agent step is no longer hidden and 7 tests fail. They pass with no agent CLI on `PATH`. Make them hermetic (fake `PATH`). |
 
 ## Migrations
 
