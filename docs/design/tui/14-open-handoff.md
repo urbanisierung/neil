@@ -36,3 +36,6 @@ and `13-fixes-handoff.md`.
 ## Migrations
 
 None. Next free number: 0033 (unchanged).
+
+**Update (tui13):** F2, F3, F5, F6, the title-group fold state, the old GUI Plugins entry and
+`ext.state` pruning are done; see `15-agents-handoff.md` and `15-ui-handoff.md`.
