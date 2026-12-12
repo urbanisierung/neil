@@ -27,6 +27,8 @@ pub enum ActivityKind {
     WatchPr,
     /// A command run on an interval, fired on a rising edge.
     WatchCmd,
+    /// The latest workflow run of a repository (CI, nightly, deploy), read-only.
+    Run,
 }
 
 /// Where rows of a kind come from.
@@ -117,6 +119,14 @@ pub const KINDS: &[KindSpec] = &[
         origin: Origin::Direct,
         can_need: true,
         ..row(ActivityKind::WatchCmd, "watch_cmd", "command watcher", '⟳')
+    },
+    KindSpec {
+        add: Some('r'),
+        origin: Origin::Direct,
+        polled: true,
+        can_need: true,
+        item: true,
+        ..row(ActivityKind::Run, "run", "workflow run", '≫')
     },
 ];
 

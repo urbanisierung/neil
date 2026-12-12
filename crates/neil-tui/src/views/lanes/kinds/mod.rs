@@ -7,6 +7,7 @@
 
 pub mod poll;
 pub mod pr;
+pub mod run;
 pub mod session;
 pub mod terminal;
 pub mod watch_cmd;
@@ -163,6 +164,7 @@ pub fn view_of(kind: ActivityKind) -> &'static dyn KindView {
         ActivityKind::Slack => &SLACK,
         ActivityKind::WatchPr => &watch_pr::VIEW,
         ActivityKind::WatchCmd => &watch_cmd::VIEW,
+        ActivityKind::Run => &run::VIEW,
     }
 }
 
@@ -196,9 +198,17 @@ pub fn state<'a>(app: &'a App, x: &ActivityRow) -> Option<&'a ItemState> {
 /// The generic badge of an item row: its state, "needs you" only for kinds that can need.
 pub fn item_badge(app: &App, x: &ActivityRow) -> Badge {
     match state(app, x) {
-        Some(s) => status::item(s, s.needs && x.kind.spec().can_need),
+        Some(s) => status::item(s, s.needs && x.kind.spec().can_need && !seen(app, x, s)),
         None => Badge::default(),
     }
+}
+
+/// Whether the user has seen what the row shows: a source that marks its state with a
+/// `rev` fact (a run's id) is seen once the row was selected while it showed that `rev`.
+/// "Needs you" ends then, until the `rev` changes. Rows without a `rev` are never seen.
+pub fn seen(app: &App, x: &ActivityRow, s: &ItemState) -> bool {
+    let rev = s.facts.iter().find(|(k, _)| k == "rev").map(|(_, v)| v);
+    rev.is_some_and(|r| app.lanes.status_cache.seen.get(&x.key) == Some(r))
 }
 
 /// Every picker row the kinds offer, in table order, with its kind.
@@ -250,7 +260,7 @@ mod tests {
     fn picker_letters_are_unique_and_keep_the_order() {
         let rows = add_rows();
         let letters: String = rows.iter().map(|(_, r)| r.letter).collect();
-        assert_eq!(letters, "loctpw");
+        assert_eq!(letters, "loctpwr");
         let mut all: Vec<char> = letters.chars().collect();
         all.extend(super::super::picker::Start::OWN.iter().map(|s| s.letter()));
         let set: std::collections::BTreeSet<char> = all.iter().copied().collect();

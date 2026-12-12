@@ -10,6 +10,7 @@ pub mod pr_task;
 pub mod pr_watch;
 pub mod review_flow;
 pub mod routing;
+pub mod run;
 pub mod tracker;
 
 pub use gh::{

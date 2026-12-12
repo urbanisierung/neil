@@ -207,7 +207,9 @@ fn all_seven_kinds_appear_under_the_project() {
     t.press("enter");
     assert_eq!(t.core.app.0.home.page, Some(Page::Project(project(&db))));
     let s = t.render();
-    for k in K::ALL {
+    // The seven kinds this project holds; the kinds added since have rows of their own in
+    // their lanes' tests (`lanes_run.rs`, …), so this project and its snapshots stay as they are.
+    for k in K::ALL.into_iter().filter(|k| !k.spec().item) {
         assert!(s.contains(k.label()), "{} missing:\n{s}", k.as_str());
     }
     // children sit under their session, indented

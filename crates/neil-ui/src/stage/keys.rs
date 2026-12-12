@@ -1051,7 +1051,7 @@ pub mod lanes {
     ];
     /// The add-activity picker: the groups, inside a group, a start field.
     pub const PICK_TOP: &[(&str, &str)] = &[
-        ("l o c t p w s k q", "start that kind"),
+        ("l o c t p w r s k q", "start that kind"),
         ("Enter/→", "open"),
         ("↑↓", "move"),
         ("Esc", "close"),

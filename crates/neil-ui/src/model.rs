@@ -257,6 +257,40 @@ pub enum BrowserLink {
     Compare(CompareLink),
     /// A claude.ai artifact page (`artifacts::ArtifactLink`, rebuilt from the id).
     Artifact(crate::artifacts::ArtifactLink),
+    /// A GitHub Actions run page (`/actions/runs/<id>`), built from a slug and a run id.
+    Run(RunLink),
+}
+
+/// A workflow run page: `https://github.com/<owner>/<name>/actions/runs/<id>`, only from a
+/// valid slug and a positive id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunLink {
+    repo: RepoSlug,
+    run: u64,
+}
+
+impl RunLink {
+    pub fn new(repo: &str, run: u64) -> Option<Self> {
+        Some(Self {
+            repo: repo.parse().ok()?,
+            run: (run > 0).then_some(run)?,
+        })
+    }
+    pub fn url(&self) -> String {
+        format!("https://github.com/{}/actions/runs/{}", self.repo, self.run)
+    }
+}
+
+/// `https://github.com/<owner>/<name>/actions/runs/<id>` with a valid slug and a positive id.
+pub fn is_github_run_url(u: &str) -> bool {
+    let Some(rest) = u.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let p: Vec<&str> = rest.split('/').collect();
+    matches!(p.as_slice(), [o, n, "actions", "runs", id]
+        if format!("{o}/{n}").parse::<RepoSlug>().is_ok()
+            && id.bytes().all(|b| b.is_ascii_digit())
+            && id.parse::<u64>().is_ok_and(|n| n > 0))
 }
 
 /// GitHub's "open a pull request" form for a branch (`/compare/<branch>?expand=1`): the
@@ -298,6 +332,7 @@ impl BrowserLink {
             Self::Claude(l) => l.url(),
             Self::Compare(l) => l.url(),
             Self::Artifact(l) => l.url(),
+            Self::Run(l) => l.url(),
         }
     }
     /// The last check before a URL leaves the app: a github pull URL of a valid slug and
@@ -309,6 +344,7 @@ impl BrowserLink {
             Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
             Self::Compare(l) => CompareLink::new(&l.repo.to_string(), &l.branch).is_some(),
             Self::Artifact(_) => crate::artifacts::ArtifactLink::is_valid(&u),
+            Self::Run(_) => is_github_run_url(&u),
         };
         ok.then_some(u)
     }
@@ -1369,5 +1405,27 @@ impl SafeMode {
         self.problems
             .first()
             .map_or_else(|| "the config did not load".into(), ToString::to_string)
+    }
+}
+
+#[cfg(test)]
+mod run_link_tests {
+    use super::*;
+
+    #[test]
+    fn a_run_link_is_a_github_actions_url_and_nothing_else() {
+        let l = RunLink::new("acme/widgets", 42).unwrap();
+        assert_eq!(l.url(), "https://github.com/acme/widgets/actions/runs/42");
+        assert!(BrowserLink::Run(l).checked_url().is_some());
+        assert!(RunLink::new("acme/widgets", 0).is_none());
+        assert!(RunLink::new("not a slug", 1).is_none());
+        for bad in [
+            "https://evil.example/acme/widgets/actions/runs/1",
+            "https://github.com/acme/widgets/actions/runs/",
+            "https://github.com/acme/widgets/actions/runs/1/x",
+            "https://github.com/acme/widgets/pull/1",
+        ] {
+            assert!(!is_github_run_url(bad), "{bad}");
+        }
     }
 }

@@ -50,6 +50,7 @@ new config section or command without an entry there fails CI.
 | Instances that know each other | Instances share one registry: one runs the schedules, others show what is open where. | - | `instances` | [PROFILES.md](PROFILES.md) |
 | Key bindings | Change the keys for any action. | `bind`, `keys` | - | [UX.md](UX.md) |
 | Find across projects | / in the lanes finds any project, activity, branch or PR; g goes to what needs you. | - | - | [FIND.md](FIND.md) |
+| Workflow runs in the lanes | a r in the lanes follows the latest run of a workflow on a branch (CI, nightly, deploy), read-only. | - | - | [RUNS.md](RUNS.md) |
 | Web surface | A small page on your machine that shows chosen fields of your sessions. | `surface`, `web` | - | [CONFIG.md](CONFIG.md) |
 | Remote surface | Let your phone or another machine see and answer sessions, with only the verbs you list. | - | - | [SECURITY.md](SECURITY.md) |
 | Config commands | Check, explain and edit settings: set, add, rename or remove entries with a diff. | - | `config` | [CONFIG.md](CONFIG.md) |

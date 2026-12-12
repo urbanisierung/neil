@@ -34,6 +34,7 @@ An activity is one thing you follow. The kinds, with the key that adds each one 
 | `a` `t` | Terminal (a shell of its own, kept between runs) |
 | `a` `p` | Watch a pull request (guided: repository, then one of its open PRs) |
 | `a` `w` | Watch a command (runs every 60 seconds) |
+| `a` `r` | Watch a workflow run (CI, nightly, deploy; [Workflow runs](runs.md)) |
 | `a` `s` | Subscription |
 | `a` `k` | Pick from discovered sessions |
 | `a` `q` | Quick session from a profile |
@@ -51,6 +52,7 @@ The status column says what needs you. Words and glyphs carry the meaning, so `N
 | Pull request | `○` open, `◌` draft, `●` merged, `⊘` closed. CI: `✓` pass, `✗` fail, `◔` running. Review: `✔` approved, `↺` changes requested. Merge: `=` mergeable, `≠` conflicts. |
 | Claude session | `?` waiting for you, `‖` stalled, `✗` failed, `▶` working, `◦` idle, `✓` done |
 | Command watch | `◔` running, `✓` exit 0, `✗` failed |
+| Workflow run | `○` queued, `◔` running, `✓` success, `✗` failed (needs you until seen or a newer run is green), `⊘` cancelled or skipped |
 | Queued session | `◷` waits for a slot or the plan limit; Details say why (`queued: limit forecast`) |
 
 A merged PR is purple (magenta in 16 colours). The glyph always differs per state.

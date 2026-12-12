@@ -38,6 +38,14 @@ fn runtime(captured: Option<&tokio::runtime::Handle>) -> Result<tokio::runtime::
         .ok_or_else(|| "no runtime to start sessions".into())
 }
 
+/// What a failed `gh` read says, for a status line (no secret: the runner redacted it).
+fn gh_why(e: neil_github::gh::GhError) -> String {
+    match e.unavailable() {
+        Some(why) => why.to_string(),
+        None => e.to_string().chars().take(160).collect(),
+    }
+}
+
 /// Whether `slug` matches a scope entry (`owner/name`, `owner/*` or `*`; any case).
 fn matches_entry(pat: &str, slug: &str) -> bool {
     let (p, s) = (
@@ -417,6 +425,64 @@ impl Store for DesktopStore {
             return Err("no labels found (or gh is signed out): type the label".into());
         }
         Ok(v)
+    }
+    fn activity_state_put(
+        &self,
+        a: ActivityId,
+        st: &neil_core::kind::ItemState,
+    ) -> Result<(), String> {
+        self.w
+            .db
+            .activity_state_put(a, st)
+            .map_err(|e| e.to_string())
+    }
+    fn activity_state_get(&self, a: ActivityId) -> Option<neil_core::kind::ItemState> {
+        self.w.db.activity_state(a).ok().flatten()
+    }
+    fn nest(&self, child: ActivityId, parent: ActivityId) -> Result<(), String> {
+        self.w
+            .db
+            .activity_nest(child, parent, neil_tui::views::home::store::time_now())
+            .map_err(|e| e.to_string())
+    }
+    fn runs(&self, a: ActivityId, repo: &str) -> Result<neil_core::run::RunRead, String> {
+        let slug: neil_core::ids::RepoSlug = repo
+            .trim()
+            .parse()
+            .map_err(|_| format!("{repo} is not owner/name"))?;
+        let spec = self
+            .w
+            .db
+            .activity_spec(a)
+            .map_err(|e| e.to_string())?
+            .map(|j| neil_core::run::RunSpec::from_json(&j))
+            .unwrap_or_default();
+        let r = self.w.runner.clone();
+        runtime(self.rt.as_ref())?
+            .block_on(async move { neil_github::run::read(&r, &slug, &spec).await })
+            .map_err(gh_why)
+    }
+    fn run_log(&self, repo: &str, id: u64) -> Result<String, String> {
+        let slug: neil_core::ids::RepoSlug = repo
+            .trim()
+            .parse()
+            .map_err(|_| format!("{repo} is not owner/name"))?;
+        let r = self.w.runner.clone();
+        runtime(self.rt.as_ref())?
+            .block_on(async move { neil_github::run::failed_log(&r, &slug, id).await })
+            .map_err(gh_why)
+    }
+    fn run_failed_step(&self, repo: &str, id: u64) -> Option<String> {
+        let slug: neil_core::ids::RepoSlug = repo.trim().parse().ok()?;
+        let r = self.w.runner.clone();
+        runtime(self.rt.as_ref())
+            .ok()?
+            .block_on(async move { neil_github::run::failed_step(&r, &slug, id).await })
+    }
+    fn notify_failure(&self, title: &str, body: &str) {
+        use neil_bridge::{NotifyKind, NotifyRequest};
+        let _ =
+            neil_bridge::send_notification(&NotifyRequest::new(NotifyKind::CiFailed, title, body));
     }
     fn pr_status(&self, repo: &str, number: u64) -> Option<neil_core::pr_status::PrStatus> {
         use neil_core::onboard::{Probe, SystemProbe};

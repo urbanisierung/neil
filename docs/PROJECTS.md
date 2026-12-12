@@ -20,6 +20,7 @@ can need you, parent of sessions). Today there are seven kinds:
 - a Slack thread
 - a watched PR
 - a command watcher
+- a workflow run (`a r`, [Workflow runs](RUNS.md))
 
 Activities come from what Neil already stores. A new activity lands in **Unsorted**. If exactly
 one project covers its repository, Neil suggests that project. An exact `owner/name` match wins
