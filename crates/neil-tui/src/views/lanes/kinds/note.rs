@@ -169,7 +169,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 return;
             };
             match ed.area.key(&k) {
-                Edit::Send => return update(app, Msg::Save, fx),
+                Edit::Send => update(app, Msg::Save, fx),
                 Edit::Cancel => app.lanes.note.editor = None,
                 Edit::Edited => ed.error = None,
                 Edit::Moved | Edit::Ignored => {}

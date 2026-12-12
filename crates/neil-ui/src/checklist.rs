@@ -87,7 +87,7 @@ pub fn title_of(text: &str) -> String {
         .unwrap_or("");
     let t = t
         .trim_start_matches(['#', ' '])
-        .trim_start_matches(|c| matches!(c, '-' | '*' | '+'))
+        .trim_start_matches(['-', '*', '+'])
         .trim_start();
     let t = t
         .strip_prefix("[ ] ")
