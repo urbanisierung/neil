@@ -214,12 +214,19 @@ database (the Subscriptions view creates, pauses and removes it), not in the con
 - Condition `ready`: the PR is ready to merge, the same verdict the PR watch computes
   (approved, not a draft, mergeable, required checks green, no unresolved
   conversations). Condition `open`: every PR that passes the filters counts.
+- Condition `review` (review requested from me): the open PRs of the repository whose review
+  is requested from you (`gh search prs --review-requested=@me`). Each becomes a watched PR
+  that needs you (`!`, Details: "Review requested from you") until your review is on it: the
+  next poll no longer finds it, and the row stops needing you. It is announced once.
+- Condition `assigned` (issues assigned to me): the open issues of the repository assigned
+  to you (`gh issue list --assignee @me`; the label filter applies). Each becomes an issue
+  row (see [LANES.md](LANES.md)). Issues never need you.
 - Every `every_secs` (default 300, minimum 60) Neil lists the repository's open PRs with
   `gh` and judges them. It is read-only: nothing is written to GitHub, and Neil never reads
   a token (`gh` holds the sign-in). Rate limits and a signed-out `gh` show as the
   subscription's last error; the previous matches are kept.
 - A PR that counts becomes a `WatchPr` activity (`owner/name#n`) in the subscription's
-  project. If you archive it, it stays archived.
+  project (an assigned issue becomes an `issue` activity). If you archive it, it stays archived.
 - With `notify` on, a PR is announced once, when it first counts (an OS notification and a
   `gh.pr_ready` event). A PR that closes leaves the announced list, so one that comes back
   is announced again.

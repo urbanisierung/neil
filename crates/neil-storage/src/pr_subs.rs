@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 /// Drafts: `any`, `exclude` (default) or `only`.
 pub const DRAFT_MODES: [&str; 3] = ["exclude", "any", "only"];
 /// `ready`: approved, required checks green, mergeable, not a draft. `open`: every match.
-pub const CONDITIONS: [&str; 2] = ["ready", "open"];
+/// `review`: PRs whose review is requested from me. `assigned`: open issues assigned to me.
+pub const CONDITIONS: [&str; 4] = ["ready", "open", "review", "assigned"];
 /// Shortest and default poll interval.
 pub const PR_SUB_MIN_SECS: u64 = 60;
 pub const PR_SUB_DEFAULT_SECS: u64 = 300;

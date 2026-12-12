@@ -326,6 +326,29 @@ pub fn queued(word: &str) -> Badge {
 /// A session open in another Neil instance (`tui9-instances`, docs/PROFILES.md).
 pub const ELSEWHERE: Cell = ("⧉", ro(Role::Info));
 
+/// A PR whose review is requested from the user: it needs them (`!`), and Details say why.
+pub fn wants_review(b: &mut Badge) {
+    b.needs = true;
+    match b.cells.first_mut() {
+        Some(c) => *c = NEEDS,
+        None => b.cells.push(NEEDS),
+    }
+    b.facts.push(("Review", "requested from you".into()));
+}
+
+/// An item row not read yet: `…`, and Details say what to run when it never reads.
+pub fn item_unknown(why: &str) -> Badge {
+    Badge {
+        cells: vec![NONE, ("…", ro(Role::Muted))],
+        needs: false,
+        facts: vec![("State", why.into())],
+        headline: None,
+    }
+}
+
+/// The unread mark of an item row (a new comment since the user last looked).
+pub const UNREAD: Cell = ("•", ro(Role::Info));
+
 /// A row of an item kind (`neil_core::kind::State`): the "needs you" cell and the state's
 /// glyph, the same eight glyphs for every kind. `needs` is already gated by the kind's
 /// `can_need`.

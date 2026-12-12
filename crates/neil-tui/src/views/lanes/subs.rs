@@ -9,6 +9,9 @@
 //! suggestions as the local-session flow: checked out first, then preferences, then
 //! GitHub), then one of its labels (`gh label list`), then the filters.
 //!
+//! Two more conditions file other rows: "review requested from me" (watched PRs that need
+//! the user until the review is on them) and "issues assigned to me" (issue rows).
+//!
 //! The config's `[[subscription]]` entries are listed too (read-only: Settings edits them).
 //! Every read and write runs off the loop ([`Job`]); polling is the desktop's, never here.
 use super::Msg as Lanes;
@@ -186,6 +189,8 @@ fn draft_words(d: &str) -> &'static str {
 fn condition_words(c: &str) -> &'static str {
     match c {
         "open" => "every open PR",
+        "review" => "review requested from me",
+        "assigned" => "issues assigned to me",
         _ => "ready to merge",
     }
 }
@@ -689,10 +694,11 @@ fn status_of(r: &PrSubRow) -> (String, (&'static str, Role)) {
     if r.last_run.is_none() {
         return ("not checked yet".into(), ("○", Role::Muted));
     }
-    let word = if r.condition == "open" {
-        "open"
-    } else {
-        "ready"
+    let word = match r.condition.as_str() {
+        "open" => "open",
+        "review" => "to review",
+        "assigned" => "assigned",
+        _ => "ready",
     };
     match ready {
         0 => (format!("none {word}"), ("○", Role::Muted)),

@@ -257,6 +257,28 @@ pub enum BrowserLink {
     Compare(CompareLink),
     /// A claude.ai artifact page (`artifacts::ArtifactLink`, rebuilt from the id).
     Artifact(crate::artifacts::ArtifactLink),
+    /// A GitHub issue (`IssueLink`).
+    Issue(IssueLink),
+}
+
+/// An issue address that may be handed to the system browser: built from a valid slug and
+/// a positive number only, so the URL is always `https://github.com/<owner>/<name>/issues/<n>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssueLink {
+    repo: RepoSlug,
+    number: u64,
+}
+
+impl IssueLink {
+    pub fn new(repo: &str, number: u64) -> Option<Self> {
+        Some(Self {
+            repo: repo.parse().ok()?,
+            number: (number > 0).then_some(number)?,
+        })
+    }
+    pub fn url(&self) -> String {
+        format!("https://github.com/{}/issues/{}", self.repo, self.number)
+    }
 }
 
 /// GitHub's "open a pull request" form for a branch (`/compare/<branch>?expand=1`): the
@@ -298,6 +320,7 @@ impl BrowserLink {
             Self::Claude(l) => l.url(),
             Self::Compare(l) => l.url(),
             Self::Artifact(l) => l.url(),
+            Self::Issue(l) => l.url(),
         }
     }
     /// The last check before a URL leaves the app: a github pull URL of a valid slug and
@@ -309,6 +332,7 @@ impl BrowserLink {
             Self::Claude(_) => neil_core::claude_ai::is_claude_ai_url(&u),
             Self::Compare(l) => CompareLink::new(&l.repo.to_string(), &l.branch).is_some(),
             Self::Artifact(_) => crate::artifacts::ArtifactLink::is_valid(&u),
+            Self::Issue(l) => IssueLink::new(&l.repo.to_string(), l.number).is_some(),
         };
         ok.then_some(u)
     }

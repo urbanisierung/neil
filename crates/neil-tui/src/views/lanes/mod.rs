@@ -112,6 +112,13 @@ pub enum Op {
         cloud: bool,
     },
     Add(ProjectId, neil_core::plan::Step),
+    /// A session started from row `parent` (the brief form), filed under it.
+    StartUnder {
+        parent: ActivityId,
+        project: ProjectId,
+        prompt: String,
+        cloud: bool,
+    },
     /// A loose local session (no project) from a session profile.
     Quick(String),
 }
@@ -166,6 +173,15 @@ impl Op {
                 Some(project),
             )),
             Op::Add(p, step) => Ok(done(s.add_activity(p, &step)?, Some(p))),
+            Op::StartUnder {
+                parent,
+                project,
+                prompt,
+                cloud,
+            } => Ok(done(
+                s.start_under(parent, project, &prompt, cloud)?,
+                Some(project),
+            )),
             Op::Quick(name) => Ok(done(s.start_quick(&name)?, Some(LOOSE))),
         }
     }
@@ -258,6 +274,8 @@ pub enum Msg {
     UsageRead(Option<std::sync::Arc<neil_ui::views::ledger::limits::LimitsView>>),
     /// Instances that know each other (`I`, docs/PROFILES.md).
     Instances(instances::Msg),
+    /// The brief form of a session started from a row (`kinds/brief.rs`).
+    Brief(kinds::brief::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -286,6 +304,8 @@ pub struct State {
     pub subs: Option<subs::State>,
     /// The session profiles view (`Q`).
     pub profiles: Option<profiles::State>,
+    /// The brief form of a session started from a row (`kinds/brief.rs`).
+    pub brief: Option<kinds::brief::State>,
     /// The last result or error.
     pub status: String,
     /// `z`: the focused lane has the whole width.
@@ -854,6 +874,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Grants(m) => grants::update(app, m, fx),
         Msg::Handoff(m) => handoff::update(app, m, fx),
         Msg::Instances(m) => instances::update(app, m, fx),
+        Msg::Brief(m) => kinds::brief::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             Lane::Details => {
@@ -1090,7 +1111,11 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     // V3: F1 in a modal of the lanes opens help on its keys tab (the modal's keys first).
     let l = &app.lanes;
-    let modal = l.local.is_some() || l.subs.is_some() || l.profiles.is_some() || l.picker.is_some();
+    let modal = l.local.is_some()
+        || l.subs.is_some()
+        || l.profiles.is_some()
+        || l.picker.is_some()
+        || l.brief.is_some();
     if modal && k.code == KeyCode::F(1) {
         return Some(Some(Root::Layer(crate::views::layers::Msg::Chords(vec![
             "?",
@@ -1098,6 +1123,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if let Some(r) = instances::key(app, k) {
         return Some(r);
+    }
+    if app.lanes.brief.is_some() {
+        return Some(kinds::brief::key(app, k));
     }
     if app.lanes.local.is_some() {
         return Some(local::key(app, k));
@@ -1427,6 +1455,9 @@ fn details_key(app: &App, k: &KeyEvent) -> Option<Root> {
 pub fn paste(app: &App, t: String) -> Option<Root> {
     if !on(app) {
         return None;
+    }
+    if kinds::brief::typing(app) {
+        return kinds::brief::paste(app, t);
     }
     if subs::takes_text(app) {
         return Some(subs::wrap(subs::Msg::Paste(t)));

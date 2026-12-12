@@ -736,11 +736,15 @@ mod tests {
             p.steps[0].describe(),
             "Add watched PR \"Fix the cache\" in acme/widgets"
         );
-        // Every kind today is derived, hidden or has its own step.
-        for k in crate::kind::ActivityKind::ALL {
+        // Derived and hidden kinds, and kinds with a step of their own, are refused.
+        for k in (crate::kind::ActivityKind::ALL.into_iter())
+            .filter(|k| !crate::kind::add_item_allowed(k.spec()))
+        {
             let e = validate(&plan(vec![item(k.as_str(), None)]), &ctx()).unwrap_err();
             assert!(e.to_string().contains("not added by add_item"), "{e}");
         }
+        // An item kind (the issue lane's) is accepted.
+        validate(&plan(vec![item("issue", None)]), &ctx()).unwrap();
         let e = validate(&plan(vec![item("rocket", None)]), &ctx()).unwrap_err();
         assert!(e.to_string().contains("no kind"), "{e}");
     }
@@ -948,9 +952,10 @@ mod tests {
     #[test]
     fn prompt_lists_kinds_and_context_names() {
         let p = planner_prompt("x", &ctx());
-        // `add_item` shows once an item kind exists (none yet).
-        assert!(!p.contains("add_item"));
-        for k in STEP_KINDS.iter().filter(|k| **k != "add_item") {
+        // `add_item` shows once an item kind exists.
+        let items = crate::kind::KINDS.iter().any(crate::kind::add_item_allowed);
+        assert_eq!(p.contains("add_item"), items);
+        for k in STEP_KINDS.iter().filter(|k| items || **k != "add_item") {
             assert!(p.contains(&format!("\"{k}\"")), "{k}");
         }
         for n in ["acme/api", "acme/web", "work", "personal", "review"] {

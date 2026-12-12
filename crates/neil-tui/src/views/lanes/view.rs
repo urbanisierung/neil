@@ -675,6 +675,7 @@ pub fn footer(app: &App) -> Node<Root> {
         || l.profiles.is_some()
         || l.grants.dialog.is_some()
         || l.handoff.card.is_some()
+        || l.brief.is_some()
         || l.instances.card
     {
         // The modal shows its own keys.
@@ -734,6 +735,7 @@ pub fn overlay(app: &App) -> Option<Node<Root>> {
         .or_else(|| super::profiles::view(app))
         .or_else(|| super::grants::view(app))
         .or_else(|| super::handoff::view(app))
+        .or_else(|| super::kinds::brief::view(app))
         .or_else(|| super::local::view(app))
         .or_else(|| picker::view(app))
 }

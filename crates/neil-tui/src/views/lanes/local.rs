@@ -51,6 +51,9 @@ pub enum Purpose {
     Local,
     /// Watch a pull request: one repository, then one of its open pull requests.
     WatchPr,
+    /// Add an issue: one repository (skipped when the project has one), then one of its
+    /// open issues, the user's own first; `owner/name#12` typed in full works too.
+    Issue,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -83,6 +86,8 @@ pub enum Job {
     Profiles,
     Agents,
     Prs(String),
+    /// The open issues of a repository (in the `prs` list: number and title).
+    Issues(String),
     Start(LocalStart),
 }
 
@@ -128,6 +133,8 @@ pub struct State {
     pub agent_preset: bool,
     /// Watch: what was picked; [`update`] adds the watch and closes.
     pub done: Option<(String, u64)>,
+    /// Issue: the title of the one picked (empty when typed).
+    pub done_title: String,
     pub progress: String,
     pub error: Option<String>,
     /// Jobs not yet handed to a runner (tests drain them).
@@ -140,6 +147,9 @@ pub enum Msg {
     Open(ProjectId),
     /// Watch a pull request of the project.
     OpenWatch(ProjectId),
+    /// Add an issue to the project; `Some`: its only repository (the repository step is
+    /// skipped).
+    OpenIssue(ProjectId),
     /// Candidates from this machine and config.
     Loaded(Vec<RepoCand>),
     /// GitHub's; `None`: gh missing or signed out.
@@ -285,6 +295,49 @@ impl State {
             purpose: Purpose::WatchPr,
             pending: vec![Job::Load(project), Job::Gh],
             ..Self::new(project)
+        }
+    }
+
+    /// The add-an-issue flow; with `repo` (the project's only one) it starts at the list.
+    pub fn issue(project: ProjectId, repo: Option<String>) -> Self {
+        let mut s = Self {
+            purpose: Purpose::Issue,
+            pending: vec![Job::Load(project), Job::Gh],
+            ..Self::new(project)
+        };
+        if let Some(r) = repo {
+            s.pick_repo(r);
+        }
+        s
+    }
+
+    /// One repository picked (watch, issue): its list loads.
+    fn pick_repo(&mut self, r: String) {
+        self.error = None;
+        self.repo = r.clone();
+        self.prs = None;
+        self.filter.clear();
+        self.sel = 0;
+        self.step = Step::Pr;
+        self.pending.push(if self.purpose == Purpose::Issue {
+            Job::Issues(r)
+        } else {
+            Job::Prs(r)
+        });
+    }
+
+    /// Issue: `owner/name#12` typed in full is picked as is.
+    fn typed_issue(&mut self) -> bool {
+        if self.purpose != Purpose::Issue {
+            return false;
+        }
+        match super::kinds::issue::typed(&self.filter) {
+            Some((r, n)) => {
+                self.done = Some((r, n));
+                self.done_title.clear();
+                true
+            }
+            None => false,
         }
     }
 
@@ -459,9 +512,13 @@ impl State {
     /// One reduction step of the model (no I/O): what [`update`] does to the state.
     pub fn apply(&mut self, m: Msg) {
         let len = self.rows_len();
-        let watch = self.purpose == Purpose::WatchPr;
+        let watch = self.purpose != Purpose::Local;
         match m {
-            Msg::Open(_) | Msg::OpenWatch(_) | Msg::OpenAgent(..) | Msg::Done(_) => {}
+            Msg::Open(_)
+            | Msg::OpenWatch(_)
+            | Msg::OpenIssue(_)
+            | Msg::OpenAgent(..)
+            | Msg::Done(_) => {}
             Msg::Loaded(v) => {
                 self.loading_local = false;
                 self.add(v);
@@ -516,17 +573,11 @@ impl State {
                     self.sel = 0;
                 }
             }
+            // Issue: `owner/name#12` typed in full is picked at once.
+            Msg::Enter if matches!(self.step, Step::Repos | Step::Pr) && self.typed_issue() => {}
             Msg::Enter => match self.step {
                 Step::Repos if watch => match self.rows().get(self.sel) {
-                    Some(r) => {
-                        self.error = None;
-                        self.repo = r.clone();
-                        self.prs = None;
-                        self.filter.clear();
-                        self.sel = 0;
-                        self.step = Step::Pr;
-                        self.pending.push(Job::Prs(r.clone()));
-                    }
+                    Some(r) => self.pick_repo(r.clone()),
                     None => self.error = Some("No repository matches".into()),
                 },
                 Step::Repos => {
@@ -588,7 +639,10 @@ impl State {
                     }
                 }
                 Step::Pr => match self.pr_rows().get(self.sel) {
-                    Some(p) => self.done = Some((self.repo.clone(), p.number)),
+                    Some(p) => {
+                        self.done_title = p.title.clone();
+                        self.done = Some((self.repo.clone(), p.number));
+                    }
                     None => self.error = Some("Type a pull request number".into()),
                 },
                 Step::Starting => {}
@@ -671,6 +725,22 @@ pub fn open_watch(app: &mut App, project: ProjectId) {
     run_pending(app);
 }
 
+/// Opens the add-an-issue flow for `project` (at the list when it has one repository).
+pub fn open_issue(app: &mut App, project: ProjectId) {
+    let one = (app.home.snap.projects.iter())
+        .find(|x| x.id == project)
+        .map(|p| {
+            (p.repos.iter())
+                .filter(|r| !r.contains('*'))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| v.len() == 1)
+        .and_then(|mut v| v.pop());
+    app.lanes.local = Some(State::issue(project, one));
+    run_pending(app);
+}
+
 /// Hands the pending jobs to the job runner (none in tests: they stay for the driver).
 fn run_pending(app: &mut App) {
     let Some(st) = app.lanes.local.as_mut() else {
@@ -679,7 +749,7 @@ fn run_pending(app: &mut App) {
     let Some(s) = app.home.store.clone() else {
         // Nothing to ask: say so instead of loading for ever.
         let prs = st.pending.iter().find_map(|j| match j {
-            Job::Prs(r) => Some(r.clone()),
+            Job::Prs(r) | Job::Issues(r) => Some(r.clone()),
             _ => None,
         });
         st.pending.clear();
@@ -719,6 +789,10 @@ pub fn run(job: Job, s: &dyn Store, send: &dyn Fn(Msg)) {
             let v = s.open_prs(&r);
             send(Msg::Prs(r, v));
         }
+        Job::Issues(r) => {
+            let v = s.open_issues(&r);
+            send(Msg::Prs(r, v));
+        }
         Job::Start(req) => {
             // The clone reports from its own threads: lines go through a channel.
             let (tx, rx) = std::sync::mpsc::channel::<String>();
@@ -751,6 +825,11 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
         Msg::OpenWatch(p) => {
             app.lanes.picker = None;
             open_watch(app, p);
+            return;
+        }
+        Msg::OpenIssue(p) => {
+            app.lanes.picker = None;
+            open_issue(app, p);
             return;
         }
         Msg::OpenAgent(p, a) => {
@@ -798,7 +877,13 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
     if let Some(s) = app.lanes.local.as_mut()
         && let Some((repo, n)) = s.done.take()
     {
-        match super::kinds::watch_pr::op(s.project, &format!("{repo}#{n}")) {
+        let key = format!("{repo}#{n}");
+        let op = if s.purpose == Purpose::Issue {
+            super::kinds::issue::op(s.project, &key, &std::mem::take(&mut s.done_title))
+        } else {
+            super::kinds::watch_pr::op(s.project, &key)
+        };
+        match op {
             Ok(op) => {
                 app.lanes.local = None;
                 super::update(app, Lanes::Run(op), fx);
@@ -890,7 +975,8 @@ pub fn view(app: &App) -> Option<Node<Root>> {
         // The filter types every letter: the list keeps only arrows and pages.
         Node::leaf("grow", if typing { v.arrows_only() } else { v }).id(ID)
     };
-    let watch = s.purpose == Purpose::WatchPr;
+    let watch = s.purpose != Purpose::Local;
+    let issue = s.purpose == Purpose::Issue;
     let keys = match s.step {
         Step::Repos => {
             body.push(line(format!("Filter or owner/name: {}▏", s.filter)));
@@ -936,7 +1022,9 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             if !st.is_empty() {
                 body.push(muted(st.join(" · ")));
             }
-            if watch {
+            if issue {
+                hints::ISSUE_REPO
+            } else if watch {
                 hints::WATCH_REPO
             } else {
                 hints::LOCAL_REPOS
@@ -957,8 +1045,13 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                 .collect();
             if rows.is_empty() {
                 let say = match &s.prs {
+                    None if issue => "Loading open issues…".to_string(),
                     None => "Loading open pull requests…".to_string(),
+                    Some(Err(e)) if issue => format!("{e} — type an issue number"),
                     Some(Err(e)) => format!("{e} — type a pull request number"),
+                    Some(Ok(v)) if v.is_empty() && issue => {
+                        "No open issues — type a number".to_string()
+                    }
                     Some(Ok(v)) if v.is_empty() => {
                         "No open pull requests — type a number".to_string()
                     }
@@ -971,7 +1064,11 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             if s.prs.is_none() {
                 body.push(muted("loading…".into()));
             }
-            hints::WATCH_PR
+            if issue {
+                hints::ISSUE_LIST
+            } else {
+                hints::WATCH_PR
+            }
         }
         Step::Cwd => {
             body.push(muted(
@@ -1131,6 +1228,8 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     )));
     let h = app.rows.saturating_sub(6).clamp(8, 20);
     let title = match s.step {
+        Step::Repos if issue => format!("Add an issue · {name} · choose the repository"),
+        Step::Pr if issue => format!("Add an issue · {name} · {}", s.repo),
         Step::Repos if watch => format!("Watch a pull request · {name} · choose the repository"),
         Step::Pr => format!("Watch a pull request · {name} · {}", s.repo),
         Step::Repos if s.marked.is_empty() => format!("Choose repositories · {name}"),

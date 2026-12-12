@@ -3100,6 +3100,89 @@ fn seed_projects(db: &neil_storage::Db, now: i64) -> Result<()> {
             db.activity_file(r.id, Some(p), now)?;
         }
     }
+    seed_issues(db, now)?;
+    Ok(())
+}
+
+/// Lane `tui10-issue` (H22): a project on `acme/widgets` with three issue rows (open with a
+/// session filed under it, done, not planned) and their stored states.
+fn seed_issues(db: &neil_storage::Db, now: i64) -> Result<()> {
+    use neil_core::kind::{ItemState, State};
+    use neil_core::project::{ActivityKind as K, NewActivity};
+    let a = |kind, key: &str, title: &str, parent: Option<(K, &str)>| NewActivity {
+        kind,
+        key: key.into(),
+        title: title.into(),
+        repo: Some("acme/widgets".into()),
+        account: None,
+        parent: parent.map(|(k, p)| (k, p.into())),
+    };
+    let rows = [
+        a(K::Issue, "acme/widgets#12", "#12 Login times out", None),
+        a(
+            K::Local,
+            "demo-issue-local",
+            "Fix the login timeout",
+            Some((K::Issue, "acme/widgets#12")),
+        ),
+        a(K::Issue, "acme/widgets#9", "#9 Dark mode toggle", None),
+        a(K::Issue, "acme/widgets#7", "#7 Port to the old API", None),
+    ];
+    db.activities_sync(&rows, now)?;
+    let p = db.project_create(
+        "Widgets",
+        "Issues of the widgets app.",
+        None,
+        &["acme/widgets".to_string()],
+        now,
+    )?;
+    let fact = |k: &str, v: &str| (k.to_string(), v.to_string());
+    let states = [
+        (
+            "acme/widgets#12",
+            State::Open,
+            "3 comments",
+            vec![
+                fact("labels", "bug"),
+                fact("assignees", "alice"),
+                fact("comments", "3"),
+                fact("body", "Login waits 30 s, then fails."),
+            ],
+        ),
+        (
+            "acme/widgets#9",
+            State::Done,
+            "1 linked PR",
+            vec![fact("linked PRs", "#10"), fact("comments", "0")],
+        ),
+        (
+            "acme/widgets#7",
+            State::Closed,
+            "no comments",
+            vec![fact("comments", "0")],
+        ),
+    ];
+    for x in rows.iter().filter(|x| x.parent.is_none()) {
+        if let Some(r) = db.activity_by_key(x.kind, &x.key)? {
+            db.activity_file(r.id, Some(p), now)?;
+        }
+    }
+    for (key, state, text, facts) in states {
+        if let Some(r) = db.activity_by_key(K::Issue, key)? {
+            let n = key.rsplit_once('#').map_or("", |(_, n)| n);
+            db.activity_state_put(
+                r.id,
+                &ItemState {
+                    state,
+                    needs: false,
+                    text: text.into(),
+                    url: Some(format!("https://github.com/acme/widgets/issues/{n}")),
+                    facts,
+                    read_at: now,
+                },
+            )?;
+        }
+    }
     Ok(())
 }
 

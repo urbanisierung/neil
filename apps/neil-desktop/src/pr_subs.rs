@@ -38,23 +38,44 @@ fn due(sub: &PrSubRow, at: i64) -> bool {
             .is_none_or(|t| at - t >= sub.interval_secs() as i64)
 }
 
-/// Files `<repo>#<n>` as a WatchPr activity in the subscription's project unless an
-/// activity with that key exists (archived ones too: an archive sticks).
-fn file_pr(db: &neil_storage::Db, sub: &PrSubRow, number: u64, at: i64) {
-    use neil_core::project::{ActivityKind, NewActivity};
+/// The kind a subscription files: issues for "assigned to me", watched PRs otherwise.
+pub(crate) fn kind_of(sub: &PrSubRow) -> neil_core::project::ActivityKind {
+    use neil_core::project::ActivityKind;
+    if sub.condition == "assigned" {
+        ActivityKind::Issue
+    } else {
+        ActivityKind::WatchPr
+    }
+}
+
+/// The OS notification's heading for a newly matched item of `sub`.
+pub(crate) fn heading(sub: &PrSubRow) -> &'static str {
+    match sub.condition.as_str() {
+        "open" => "Neil: new PR",
+        "review" => "Neil: review requested",
+        "assigned" => "Neil: issue assigned to you",
+        _ => "Neil: PR ready to merge",
+    }
+}
+
+/// Files `<repo>#<n>` as a WatchPr (or Issue) activity in the subscription's project unless
+/// an activity with that key exists (archived ones too: an archive sticks).
+fn file_pr(db: &neil_storage::Db, sub: &PrSubRow, number: u64, title: &str, at: i64) {
+    use neil_core::project::NewActivity;
+    let kind = kind_of(sub);
     let key = format!("{}#{number}", sub.repo.to_ascii_lowercase());
-    if db
-        .activity_by_key(ActivityKind::WatchPr, &key)
-        .ok()
-        .flatten()
-        .is_some()
-    {
+    if db.activity_by_key(kind, &key).ok().flatten().is_some() {
         return;
     }
+    let title = if kind == neil_core::project::ActivityKind::Issue && !title.is_empty() {
+        format!("#{number} {title}")
+    } else {
+        key.clone()
+    };
     let a = NewActivity {
-        kind: ActivityKind::WatchPr,
+        kind,
         key: key.clone(),
-        title: key.clone(),
+        title,
         repo: Some(sub.repo.clone()),
         account: None,
         parent: None,
@@ -62,7 +83,7 @@ fn file_pr(db: &neil_storage::Db, sub: &PrSubRow, number: u64, at: i64) {
     if db.activities_sync(std::slice::from_ref(&a), at).is_err() {
         return;
     }
-    if let Ok(Some(row)) = db.activity_by_key(ActivityKind::WatchPr, &key) {
+    if let Ok(Some(row)) = db.activity_by_key(kind, &key) {
         let _ = db.activity_file(row.id, Some(sub.project_id), at);
     }
 }
@@ -84,18 +105,11 @@ fn apply(w: &Wire, sub: &PrSubRow, res: Result<Vec<PrMatch>, String>, at: i64) {
     };
     let (newly, notified, announce) = plan(sub, &matches);
     for n in &newly {
-        file_pr(&w.db, sub, *n, at);
+        file_pr(&w.db, sub, *n, &title_of(&matches, *n), at);
     }
     let _ = w.db.pr_sub_polled(sub.id, at, "", &matches, &notified);
     if announce {
-        let (head, redactor) = (
-            if sub.condition == "open" {
-                "Neil: new PR"
-            } else {
-                "Neil: PR ready to merge"
-            },
-            crate::subscribe::redactor(),
-        );
+        let (head, redactor) = (heading(sub), crate::subscribe::redactor());
         for n in &newly {
             let title = title_of(&matches, *n);
             let r = neil_bridge::NotifyRequest::new(
@@ -201,6 +215,32 @@ mod tests {
         assert_eq!(notified, [1]);
         s.notify = false;
         assert!(!plan(&s, &[m(2, true)]).2);
+    }
+
+    #[test]
+    fn assigned_files_issues_and_review_says_so() {
+        let mut s = sub(None, &[]);
+        assert_eq!(kind_of(&s), neil_core::project::ActivityKind::WatchPr);
+        s.condition = "assigned".into();
+        assert_eq!(kind_of(&s), neil_core::project::ActivityKind::Issue);
+        assert_eq!(heading(&s), "Neil: issue assigned to you");
+        s.condition = "review".into();
+        assert_eq!(kind_of(&s), neil_core::project::ActivityKind::WatchPr);
+        assert_eq!(heading(&s), "Neil: review requested");
+    }
+
+    #[test]
+    fn a_review_request_notifies_once_and_clears_after_the_review() {
+        let mut s = sub(Some(10), &[]);
+        s.condition = "review".into();
+        let (newly, notified, announce) = plan(&s, &[m(7, true)]);
+        assert_eq!((newly.as_slice(), announce), (&[7][..], true));
+        s.notified = notified;
+        // Still requested: no second notification.
+        assert!(plan(&s, &[m(7, true)]).0.is_empty());
+        // Reviewed: the search drops it, and it is forgotten.
+        let (_, notified, _) = plan(&s, &[]);
+        assert!(notified.is_empty());
     }
 
     #[test]

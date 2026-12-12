@@ -62,9 +62,19 @@ fn hidden_kinds_have_no_letter_and_only_need_kinds_can_need() {
 
 #[test]
 fn add_item_refuses_derived_hidden_and_own_step_kinds() {
+    // Only item kinds a user adds directly (`item: true`, `Direct`).
     for k in KINDS {
-        assert!(!add_item_allowed(k), "{}", k.stored);
+        assert_eq!(
+            add_item_allowed(k),
+            k.item && k.origin == Origin::Direct,
+            "{}",
+            k.stored
+        );
+        if k.origin != Origin::Direct || k.kind == ActivityKind::WatchPr {
+            assert!(!add_item_allowed(k), "{}", k.stored);
+        }
     }
+    assert!(add_item_allowed(ActivityKind::Issue.spec()));
     let item = neil_core::kind::KindSpec {
         item: true,
         origin: Origin::Direct,

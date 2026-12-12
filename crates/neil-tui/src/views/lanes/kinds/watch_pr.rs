@@ -134,13 +134,18 @@ impl KindView for WatchPr {
 
     fn badge(&self, app: &App, x: &ActivityRow) -> Badge {
         let c = &app.lanes.status_cache;
-        match c.pr.get(&x.key) {
+        let mut b = match c.pr.get(&x.key) {
             Some((Some(s), _)) => {
                 let unread = c.seen.get(&x.key).is_some_and(|u| *u != s.updated);
                 status::pr(s, unread)
             }
             _ => status::pr_unknown(),
+        };
+        // A "review requested" subscription: it needs the user until the review is on it.
+        if app.home.snap.review.iter().any(|k| k == &x.key) {
+            status::wants_review(&mut b);
         }
+        b
     }
 
     fn target(&self, _app: &App, x: &ActivityRow) -> Result<Target, &'static str> {

@@ -27,6 +27,8 @@ pub enum ActivityKind {
     WatchPr,
     /// A command run on an interval, fired on a rising edge.
     WatchCmd,
+    /// A GitHub issue (`owner/name#12`), read through `gh`; sessions file under it.
+    Issue,
 }
 
 /// Where rows of a kind come from.
@@ -117,6 +119,14 @@ pub const KINDS: &[KindSpec] = &[
         origin: Origin::Direct,
         can_need: true,
         ..row(ActivityKind::WatchCmd, "watch_cmd", "command watcher", '⟳')
+    },
+    KindSpec {
+        add: Some('i'),
+        origin: Origin::Direct,
+        polled: true,
+        parent_of_sessions: true,
+        item: true,
+        ..row(ActivityKind::Issue, "issue", "issue", '⊙')
     },
 ];
 
