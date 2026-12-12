@@ -175,6 +175,38 @@ fn local_checks(paths: &[PathBuf]) -> Vec<Check> {
         .collect()
 }
 
+/// One line per `[[agent]]` entry (codex, gemini, aider or an added one): its program, or a
+/// warning when it cannot be found. Agents without an entry add no line (they are optional).
+fn agent_checks(cfg: &Config) -> Vec<Check> {
+    use neil_core::onboard::Probe;
+    neil_core::agents::all(cfg)
+        .into_iter()
+        .filter(|a| {
+            !matches!(a, neil_core::Agent::Claude | neil_core::Agent::Opencode)
+                && cfg.agent.iter().any(|e| e.name == a.as_str())
+        })
+        .map(|a| {
+            let bin = neil_core::agents::bin(cfg, a);
+            let name = format!("agent {}", a.as_str());
+            let p = std::path::Path::new(bin);
+            let found = if p.is_absolute() {
+                p.is_file().then(|| p.to_path_buf())
+            } else {
+                SystemProbe.which(bin)
+            };
+            match found {
+                Some(f) => check("agent", Status::Ok, format!("{name}: {}", f.display()), None),
+                None => check(
+                    "agent",
+                    Status::Warn,
+                    format!("{name}: {bin} not found; its sessions cannot start"),
+                    Some("Install it, or set `bin` in its [[agent]] entry (neil config path)"),
+                ),
+            }
+        })
+        .collect()
+}
+
 /// One warning per configured browser whose program cannot be found.
 fn browser_checks(cfg: &Config) -> Vec<Check> {
     let named = cfg
@@ -348,6 +380,7 @@ pub fn report(paths: &[PathBuf]) -> Report {
     let mut v = vec![config, files];
     v.extend(local_checks(paths));
     v.extend(browser_checks(&snap.merged));
+    v.extend(agent_checks(&snap.merged));
     v.extend(detected_checks(&det, &data));
     v.extend(
         crate::connect::doctor_lines(paths)
