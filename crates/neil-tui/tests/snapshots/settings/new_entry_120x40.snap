@@ -17,10 +17,11 @@
 │ Keys                 ││                                                                                              │
 │ Shell                ││                                                                                              │
 │ Allow rules          ││   ┏ New Queues ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
-│ Ledger               ││   ┃ name          demo-q                                         ┃                           │
-│ Plan limits          ││   ┃ filter        session.light == "red"                         ┃                           │
-│ Prices               ││   ┃ The rule choosing which sessions are in that list.           ┃                           │
-│ Diary                ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Agents               ││   ┃ name          demo-q                                         ┃                           │
+│ Ledger               ││   ┃ filter        session.light == "red"                         ┃                           │
+│ Plan limits          ││   ┃ The rule choosing which sessions are in that list.           ┃                           │
+│ Prices               ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Diary                ││                                                                                              │
 │ Organize             ││                                                                                              │
 │ Config agent         ││                                                                                              │
 │ Session grants       ││                                                                                              │
@@ -35,7 +36,6 @@
 │ Groups               ││                                                                                              │
 │ Key bindings         ││                                                                                              │
 │ States               ││                                                                                              │
-│ Flows                ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  ↓/↑ field · Enter add · Esc cancel

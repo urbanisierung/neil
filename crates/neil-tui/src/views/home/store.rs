@@ -66,6 +66,9 @@ pub struct Snapshot {
     pub loose: Vec<ActivityId>,
     /// Local activities whose session runs opencode (the row mark and Details say so).
     pub opencode: Vec<ActivityId>,
+    /// Local activities whose session runs an agent other than Claude Code, with the agent
+    /// (opencode included). See [`Snapshot::agent_of`].
+    pub agents: Vec<(ActivityId, neil_core::Agent)>,
     /// The last known state of polled rows (`activity_state`): what another instance, or an
     /// earlier run, read. This run's reads win (`views::lanes::kinds::state`).
     pub states: Vec<(ActivityId, neil_core::kind::ItemState)>,
@@ -92,6 +95,26 @@ pub struct Snapshot {
 pub const LOG_ROWS: usize = 400;
 
 impl Snapshot {
+    /// The agent activity `a`'s session runs (Claude Code unless listed in `agents`).
+    pub fn agent_of(&self, a: ActivityId) -> neil_core::Agent {
+        (self.agents.iter())
+            .find(|(id, _)| *id == a)
+            .map(|(_, ag)| *ag)
+            .or_else(|| {
+                self.opencode
+                    .contains(&a)
+                    .then_some(neil_core::Agent::Opencode)
+            })
+            .unwrap_or_default()
+    }
+    /// The agent of the newest local session in project `p` (the picker remembers it);
+    /// `None` when the project has no local session.
+    pub fn last_agent(&self, p: ProjectId) -> Option<neil_core::Agent> {
+        (self.in_project(p))
+            .filter(|a| a.kind == neil_core::project::ActivityKind::Local)
+            .max_by_key(|a| (a.created_at, a.id))
+            .map(|a| self.agent_of(a.id))
+    }
     pub fn unsorted(&self) -> impl Iterator<Item = &ActivityRow> {
         self.acts.iter().filter(|a| a.project_id.is_none())
     }
@@ -225,12 +248,51 @@ pub struct LocalStart {
     pub agent: Option<neil_core::Agent>,
 }
 
+/// One row of the agent picker: an agent that is installed or named in the config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AgentChoice {
+    pub agent: neil_core::Agent,
+    pub label: String,
+    pub mark: &'static str,
+    /// The program was found; a missing one cannot be picked.
+    pub installed: bool,
+    /// Why it cannot be picked and how to fix it (empty when installed).
+    pub hint: String,
+}
+
+impl AgentChoice {
+    /// An installed agent with its built-in label and mark.
+    pub fn installed(a: neil_core::Agent) -> Self {
+        let b = neil_core::agents::builtin(a);
+        Self {
+            agent: a,
+            label: b
+                .as_ref()
+                .map_or(a.as_str().to_string(), |b| b.label.clone()),
+            mark: b.map_or("◇", |b| b.mark),
+            installed: true,
+            hint: String::new(),
+        }
+    }
+    /// An agent whose program `bin` is missing.
+    pub fn missing(a: neil_core::Agent, bin: &str) -> Self {
+        Self {
+            installed: false,
+            hint: format!("{bin} not found: install it or set bin in [[agent]]"),
+            ..Self::installed(a)
+        }
+    }
+}
+
 pub trait Store: Send + Sync {
     fn snapshot(&self) -> Result<Snapshot, String>;
     /// The coding agents installed on this machine and the default one (a probe: runs on
     /// a job). The default impl knows only Claude.
-    fn agents(&self) -> (Vec<neil_core::Agent>, neil_core::Agent) {
-        (vec![neil_core::Agent::Claude], neil_core::Agent::Claude)
+    fn agents(&self) -> (Vec<AgentChoice>, neil_core::Agent) {
+        (
+            vec![AgentChoice::installed(neil_core::Agent::Claude)],
+            neil_core::Agent::Claude,
+        )
     }
     /// Live session grants (`docs/GRANTS.md`), oldest first.
     fn grants(&self) -> Result<Vec<neil_orchestrator::grants::Grant>, String> {
@@ -609,11 +671,17 @@ impl Store for neil_storage::Db {
             .filter(|a| profiled.contains(&a.key))
             .map(|a| a.id)
             .collect();
-        let oc: std::collections::HashSet<String> =
-            self.opencode_sessions().map_err(e)?.into_iter().collect();
-        let opencode = (acts.iter())
-            .filter(|a| a.kind == neil_core::project::ActivityKind::Local && oc.contains(&a.key))
-            .map(|a| a.id)
+        let by_agent: std::collections::HashMap<String, neil_core::Agent> =
+            (self.agent_sessions().map_err(e)?.into_iter())
+                .filter_map(|(id, a)| Some((id, a.parse().ok()?)))
+                .collect();
+        let agents: Vec<(ActivityId, neil_core::Agent)> = (acts.iter())
+            .filter(|a| a.kind == neil_core::project::ActivityKind::Local)
+            .filter_map(|a| Some((a.id, *by_agent.get(&a.key)?)))
+            .collect();
+        let opencode = (agents.iter())
+            .filter(|(_, a)| *a == neil_core::Agent::Opencode)
+            .map(|(id, _)| *id)
             .collect();
         let (projects, archived): (Vec<_>, Vec<_>) = (self.projects_all().map_err(e)?)
             .into_iter()
@@ -650,6 +718,7 @@ impl Store for neil_storage::Db {
             logs,
             loose,
             opencode,
+            agents,
             suggest: un
                 .into_iter()
                 .filter_map(|(a, p)| Some((a.id, p?)))

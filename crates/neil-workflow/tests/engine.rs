@@ -589,8 +589,14 @@ fn step_agent_is_validated_at_load() {
             "{e:?}"
         );
     }
+    assert!(errs(&agent_flow("agent = \"codex\"\nwhere = \"local\"")).is_empty());
     let e = errs(&agent_flow("agent = \"codex\""));
-    assert!(!e.is_empty(), "unknown agent must be refused");
+    assert!(
+        e.iter().any(|m| m.contains("codex") && m.contains("local")),
+        "{e:?}"
+    );
+    let e = errs(&agent_flow("agent = \"Not An Agent\"\nwhere = \"local\""));
+    assert!(!e.is_empty(), "an invalid agent name must be refused");
 }
 
 #[tokio::test]

@@ -6,16 +6,16 @@
 │ acme/demo-1          4 ││                                                                                            │
 │ acme/demo-2          4 │┏ Capabilities ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                         │
 │ acme/demo-3          4 │┃  How do I…   Keys  [What can I do]                               ┃                         │
-│ acme/demo-4          4 │┃ Filter: / to filter   62 things                                  ┃                         │
+│ acme/demo-4          4 │┃ Filter: / to filter   63 things                                  ┃                         │
 │                        │┃ Sessions                                                         ┃                         │
 │                        │┃ > ○ Cloud sessions            built-in                           ┃                         │
 │                        │┃   ○ Cloud discovery           built-in · not enabled             ┃                         │
 │                        │┃   ○ Local sessions            built-in                           ┃                         │
 │                        │┃   ○ opencode sessions         built-in                           ┃                         │
+│                        │┃   ○ Other coding agents       built-in                           ┃                         │
 │                        │┃   ● Resume after a restart    ready                              ┃                         │
 │                        │┃   ● Attachments and images    ready                              ┃                         │
 │                        │┃   ○ Session rail relevance    built-in                           ┃                         │
-│                        │┃   ○ Session grants            built-in                           ┃                         │
 │                        │┃                                                                  ┃                         │
 │                        │┃                                                                  ┃                         │
 │                        │┃                                                                  ┃                         │
@@ -53,9 +53,9 @@ d........................dh.ffggffffffffffffffffffffffffffgggggggg..............
 d........................dh.ffggffffffffffffffffffffffffffgggggggggggggggggggggg.............h.........................e
 d........................dh.ffggffffffffffffffffffffffffffgggggggg...........................h.........................e
 d........................dh.ffggffffffffffffffffffffffffffgggggggg...........................h.........................e
-d........................dh.ffjjffffffffffffffffffffffffffggggg..............................h.........................e
-d........................dh.ffjjffffffffffffffffffffffffffggggg..............................h.........................e
 d........................dh.ffggffffffffffffffffffffffffffgggggggg...........................h.........................e
+d........................dh.ffjjffffffffffffffffffffffffffggggg..............................h.........................e
+d........................dh.ffjjffffffffffffffffffffffffffggggg..............................h.........................e
 d........................dh.ffggffffffffffffffffffffffffffgggggggg...........................h.........................e
 d........................dh..................................................................h.........................e
 d........................dh..................................................................h.........................e

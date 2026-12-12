@@ -4,16 +4,16 @@
 │ Cannot check anything. Nothing was checked yet.                              │
 │ r   ┏ Capabilities ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓     │
 │     ┃  How do I…   Keys  [What can I do]                               ┃     │
-│     ┃ Filter: / to filter   62 things                                  ┃     │
+│     ┃ Filter: / to filter   63 things                                  ┃     │
 │     ┃ Sessions                                                         ┃     │
 │     ┃ > ○ Cloud sessions            built-in                           ┃     │
 │     ┃   ○ Cloud discovery           built-in · not enabled             ┃     │
 │     ┃   ○ Local sessions            built-in                           ┃     │
 │     ┃   ○ opencode sessions         built-in                           ┃     │
+│     ┃   ○ Other coding agents       built-in                           ┃     │
 │     ┃   ● Resume after a restart    ready                              ┃     │
 │     ┃   ● Attachments and images    ready                              ┃     │
 │     ┃   ○ Session rail relevance    built-in                           ┃     │
-│     ┃   ○ Session grants            built-in                           ┃     │
 │     ┃                                                                  ┃     │
 │     ┃                                                                  ┃     │
 │     ┃                                                                  ┃     │
@@ -35,9 +35,9 @@ e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
 e.....h.ffggffffffffffffffffffffffffffgggggggggggggggggggggg.............h.....e
 e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
 e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
-e.....h.ffjjffffffffffffffffffffffffffggggg..............................h.....e
-e.....h.ffjjffffffffffffffffffffffffffggggg..............................h.....e
 e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
+e.....h.ffjjffffffffffffffffffffffffffggggg..............................h.....e
+e.....h.ffjjffffffffffffffffffffffffffggggg..............................h.....e
 e.....h.ffggffffffffffffffffffffffffffgggggggg...........................h.....e
 e.....h..................................................................h.....e
 e.....h..................................................................h.....e

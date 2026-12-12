@@ -10,6 +10,8 @@ enum Route {
     Cloud,
     Local,
     Opencode,
+    /// A table agent (codex, gemini, aider, `[[agent]]`).
+    Table,
 }
 
 /// Mixed fleet: routes each session by `SpawnSpec::{location, agent}` (cloud claude, local
@@ -19,6 +21,7 @@ pub struct FleetBackend {
     cloud: Arc<dyn SessionBackend>,
     local: Arc<dyn SessionBackend>,
     opencode: Option<Arc<dyn SessionBackend>>,
+    table: Option<Arc<dyn SessionBackend>>,
     routes: Mutex<HashMap<SessionId, Route>>,
 }
 
@@ -28,12 +31,18 @@ impl FleetBackend {
             cloud,
             local,
             opencode: None,
+            table: None,
             routes: Mutex::default(),
         }
     }
     /// Adds the backend for local opencode sessions.
     pub fn with_opencode(mut self, b: Arc<dyn SessionBackend>) -> Self {
         self.opencode = Some(b);
+        self
+    }
+    /// Adds the backend for the other table agents (codex, gemini, aider, `[[agent]]`).
+    pub fn with_agents(mut self, b: Arc<dyn SessionBackend>) -> Self {
+        self.table = Some(b);
         self
     }
     fn pick(l: Location, a: Agent) -> Result<Route, BackendError> {
@@ -43,6 +52,10 @@ impl FleetBackend {
             (Agent::Opencode, Location::Local) => Ok(Route::Opencode),
             (Agent::Opencode, Location::Cloud) => Err(BackendError::NotSupported(
                 "opencode runs local sessions only",
+            )),
+            (_, Location::Local) => Ok(Route::Table),
+            (_, Location::Cloud) => Err(BackendError::NotSupported(
+                "only Claude Code runs cloud sessions",
             )),
         }
     }
@@ -54,6 +67,10 @@ impl FleetBackend {
                 .opencode
                 .as_ref()
                 .ok_or(BackendError::NotSupported("no opencode backend")),
+            Route::Table => self
+                .table
+                .as_ref()
+                .ok_or(BackendError::NotSupported("no backend for this agent")),
         }
     }
     fn route(&self, id: &SessionId) -> Result<&Arc<dyn SessionBackend>, BackendError> {

@@ -68,7 +68,7 @@ impl SessionBackend for LocalOpencodeBackend {
         spawn_local_blocking(
             &self.host,
             spec,
-            PromptArg::Flag("--prompt"),
+            PromptArg::Flag("--prompt".into()),
             Self::command_with_env,
         )
         .await

@@ -160,12 +160,15 @@ impl StepKind for Claude {
             return Err("profile must be a literal name (templating refused)".into());
         }
         // Where the agent runs (and on which directory of this machine) is reviewed too.
-        // opencode runs local sessions only: say `where = "local"`, so a profile whose
-        // default location is the cloud cannot turn the step into a run-time failure.
-        if c.agent == Some(neil_core::Agent::Opencode)
+        // Only Claude Code has a cloud mode: any other agent says `where = "local"`, so a
+        // profile whose default location is the cloud cannot turn the step into a run-time
+        // failure.
+        if let Some(a) = c.agent.filter(|a| !a.supports_cloud())
             && c.location != Some(neil_core::Location::Local)
         {
-            return Err("agent = \"opencode\" needs where = \"local\" (no cloud mode)".into());
+            return Err(format!(
+                "agent = \"{a}\" needs where = \"local\" (no cloud mode)"
+            ));
         }
         if let Some(d) = &c.dir {
             if d.contains("${{") {

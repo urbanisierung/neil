@@ -17,6 +17,7 @@
 │ Keys                 │┃                                                                                              ┃
 │ Shell                │┃                                                                                              ┃
 │ Allow rules          │┃                                                                                              ┃
+│ Agents               │┃                                                                                              ┃
 │ Ledger               │┃                                                                                              ┃
 │ Plan limits          │┃                                                                                              ┃
 │ Prices               │┃                                                                                              ┃
@@ -35,7 +36,6 @@
 │ Groups               │┃                                                                                              ┃
 │ Key bindings         │┃                                                                                              ┃
 │ States               │┃                                                                                              ┃
-│ Flows                │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  type to narrow · Enter results · Esc clear

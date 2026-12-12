@@ -3,8 +3,8 @@
 use crate::wire::Wire;
 use neil_core::project::{ActivityId, ProjectId};
 use neil_tui::views::home::store::{
-    AccountLine, LocalStart, Login, PrLine, PromptLine, RepoCand, RepoKind, SessionProfile,
-    Snapshot, Store,
+    AccountLine, AgentChoice, LocalStart, Login, PrLine, PromptLine, RepoCand, RepoKind,
+    SessionProfile, Snapshot, Store,
 };
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -588,19 +588,16 @@ impl Store for DesktopStore {
             v.into_iter().map(|s| s.to_string()),
         ))
     }
-    fn agents(&self) -> (Vec<neil_core::Agent>, neil_core::Agent) {
+    fn agents(&self) -> (Vec<AgentChoice>, neil_core::Agent) {
         let cfg = self.w.orchestrator.cfg();
         let name = self.w.orchestrator.active_profile();
         let p = neil_core::config::profile::profile(&cfg, &name).unwrap_or_default();
-        let ok = |a: neil_core::Agent| {
-            a == neil_core::Agent::Claude
-                || neil_core::local::program_installed(p.agent_bin(&cfg, a))
-        };
         (
-            neil_core::Agent::ALL
-                .into_iter()
-                .filter(|a| ok(*a))
-                .collect(),
+            agent_choices(
+                &cfg,
+                |a| p.agent_bin(&cfg, a).to_string(),
+                neil_core::local::program_installed,
+            ),
             p.default_agent(),
         )
     }
@@ -1011,8 +1008,60 @@ fn in_scope_ordered(
     out
 }
 
+/// The agent picker's rows: Claude Code, then every other agent that is installed or named
+/// in `[[agent]]` (a missing one carries the hint that says how to fix it). Pure given
+/// `bin_of` and `installed` (a `PATH` probe; this runs on a job).
+pub fn agent_choices(
+    cfg: &neil_core::config::Config,
+    bin_of: impl Fn(neil_core::Agent) -> String,
+    installed: impl Fn(&str) -> bool,
+) -> Vec<AgentChoice> {
+    let mut v = vec![];
+    for a in neil_core::agents::all(cfg) {
+        let bin = bin_of(a);
+        let configured = cfg.agent.iter().any(|e| e.name == a.as_str());
+        let mut c = if a == neil_core::Agent::Claude || installed(&bin) {
+            AgentChoice::installed(a)
+        } else if configured {
+            AgentChoice::missing(a, &bin)
+        } else {
+            continue;
+        };
+        if let Some(s) = neil_core::agents::spec(cfg, a) {
+            c.label = s.label;
+            c.mark = s.mark;
+        }
+        v.push(c);
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn agent_choices_list_installed_and_configured_agents() {
+        use neil_core::Agent;
+        let cfg = neil_core::config::Config {
+            agent: vec![neil_core::config::schema::AgentEntry {
+                name: "aider".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let v = super::agent_choices(&cfg, |a| a.as_str().to_string(), |b| b == "codex");
+        let got: Vec<(Agent, bool)> = v.iter().map(|c| (c.agent, c.installed)).collect();
+        assert_eq!(
+            got,
+            vec![
+                (Agent::Claude, true),
+                (Agent::Codex, true),
+                (Agent::Aider, false)
+            ]
+        );
+        assert!(v[2].hint.contains("aider not found"), "{}", v[2].hint);
+        assert_eq!(v[1].mark, "⬢");
+    }
+
     use super::{add_profile, in_scope, order_repos, plan_argv, runtime};
     use neil_tui::views::home::store::{RepoCand, RepoKind};
 

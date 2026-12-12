@@ -185,7 +185,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `profiles.<p>.gh_config_dir` | Folder of another GitHub login (`gh`) used to find this login's cloud sessions. | the default `gh` login |
 | `profiles.<p>.cloud_scope` | Repos whose cloud sessions it shows: `owner/*`, `owner/name`; `!` excludes (empty: all). | none |
 | `profiles.<p>.opencode_bin` | A different opencode program for this login. | `global.opencode_bin` |
-| `profiles.<p>.default_agent` | Agent a new session runs when you do not say: `claude` or `opencode`. | `claude` |
+| `profiles.<p>.default_agent` | Agent a new session runs when you do not say: `claude`, `codex` or another (AGENTS.md). | `claude` |
 | `profiles.<p>.home` | Home folder sessions of this login see. | your home |
 | `profiles.<p>.data_dir` | Separate Neil data folder for this login. | `global.data_dir` |
 | `profiles.<p>.default_environment` | Environment new sessions of this login use. | `global.default_environment` |
@@ -357,6 +357,13 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `shell.history` | Record commands typed in session shells (bash, zsh, fish; redacted, local only). | `true` |
 | `allow_rules.suggest` | Suggest an exact read-only command after you answered yes to it in 3 sessions on 2 days. | `true` |
 | `allow_rules.rule` | Exact read-only commands new local sessions in that folder run without asking. | none |
+| `agent.name` | A coding agent to change (`opencode`, `codex`, `gemini`, `aider`) or add. | none |
+| `agent.label` | Name of that agent in the picker and Details. | the built-in label, else the name |
+| `agent.bin` | The agent's program: a path or a name on PATH. | the built-in name, else the name |
+| `agent.args` | Arguments on every start, before the prompt. | none |
+| `agent.prompt` | Where the first prompt goes: `arg`, `flag:<flag>`, `type` or `none`. | built-in, else `none` |
+| `agent.resume` | Arguments that resume the folder's last session; `[]`: no resume. | built-in, else none |
+| `agent.usage` | Where usage numbers come from: only `none` (shown as —). | `none` |
 | `config_agent.model` | The Claude model for Configure with agent (`--model` overrides once). | `haiku` |
 <!-- config-docs:end -->
 

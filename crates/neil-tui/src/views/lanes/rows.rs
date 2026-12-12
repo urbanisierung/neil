@@ -501,10 +501,15 @@ pub fn mark(k: ActivityKind) -> (&'static str, Role) {
     super::kinds::mark(k)
 }
 
-/// The mark of activity `a`: an opencode session is `◇`, not the Claude `●`.
+/// The mark of activity `a`: a local session of another agent shows that agent's mark
+/// (opencode `◇`, codex `⬢`, …), not the Claude `●`.
 pub fn mark_of(snap: &Snapshot, a: &neil_storage::ActivityRow) -> (&'static str, Role) {
-    if a.kind == ActivityKind::Local && snap.opencode.contains(&a.id) {
-        return ("◇", Role::Accent);
+    if a.kind == ActivityKind::Local {
+        let ag = snap.agent_of(a.id);
+        if ag != neil_core::Agent::Claude {
+            let m = neil_core::agents::builtin(ag).map_or("◇", |s| s.mark);
+            return (m, Role::Accent);
+        }
     }
     mark(a.kind)
 }

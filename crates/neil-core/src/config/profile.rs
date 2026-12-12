@@ -264,6 +264,7 @@ impl Profile {
         match agent {
             crate::local::Agent::Claude => self.claude_bin(cfg),
             crate::local::Agent::Opencode => self.opencode_bin(cfg),
+            a => crate::agents::bin(cfg, a),
         }
     }
     pub fn default_agent(&self) -> crate::local::Agent {

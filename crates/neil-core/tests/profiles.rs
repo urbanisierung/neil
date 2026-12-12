@@ -537,13 +537,29 @@ fn agent_parses_and_defaults_to_claude() {
     use neil_core::Agent;
     assert_eq!("opencode".parse::<Agent>().unwrap(), Agent::Opencode);
     assert_eq!("claude".parse::<Agent>().unwrap(), Agent::Claude);
-    assert!("codex".parse::<Agent>().is_err());
+    assert_eq!("codex".parse::<Agent>().unwrap(), Agent::Codex);
+    assert!("Bad Name".parse::<Agent>().is_err());
+    assert!("-x".parse::<Agent>().is_err());
+    // an unknown but valid name parses; config validation says whether it is defined
+    let es = check(
+        &load_str(&format!(
+            "{BASE}default_agent = \"nope\"\ndefault_location = \"local\"\n"
+        ))
+        .unwrap(),
+    )
+    .unwrap_err();
+    assert!(
+        es.iter()
+            .any(|e| e.to_string().contains("unknown agent nope")),
+        "{es:?}"
+    );
     assert!(!Agent::Opencode.supports_cloud() && !Agent::Opencode.screen_signals());
     let c = load_str(BASE).unwrap();
     let w = &c.profiles["work"];
     assert_eq!(w.default_agent(), Agent::Claude);
     assert_eq!(w.agent_bin(&c, Agent::Claude), "claude");
     assert_eq!(w.agent_bin(&c, Agent::Opencode), "opencode");
+    assert_eq!(w.agent_bin(&c, Agent::Gemini), "gemini");
 }
 
 #[test]

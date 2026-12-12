@@ -161,6 +161,15 @@ impl Db {
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?)
     }
+    /// `(session id, agent)` of every session that does not run Claude Code
+    /// (`sessions.agent`), for the lanes' row mark, Details and the agent picker.
+    pub fn agent_sessions(&self) -> Result<Vec<(String, String)>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached("SELECT id, agent FROM sessions WHERE agent <> 'claude'")?;
+        Ok(st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()?)
+    }
     pub fn set_resume_proc(&self, id: &SessionId, pid: u32, start: Option<u64>) -> Result<()> {
         self.conn().execute(
             "INSERT INTO session_resume(session_id,pid,pid_start) VALUES(?1,?2,?3)

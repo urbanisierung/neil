@@ -8,7 +8,9 @@ use neil_tui::rt::test::TestLoop;
 use neil_tui::rt::{Fx, MouseIn, Program};
 use neil_tui::ui::Node;
 use neil_tui::views::home::Msg as H;
-use neil_tui::views::home::store::{LocalStart, PrLine, RepoCand, RepoKind, Snapshot, Store};
+use neil_tui::views::home::store::{
+    AgentChoice, LocalStart, PrLine, RepoCand, RepoKind, Snapshot, Store,
+};
 use neil_tui::views::lanes::{Msg as L, local};
 use neil_tui::{Msg, views};
 use ratatui::crossterm::event::KeyEvent;
@@ -24,6 +26,10 @@ struct Demo {
     agents: Vec<Agent>,
     default_agent: Agent,
     opencode_keys: Vec<String>,
+    /// Agents listed whose program is missing.
+    missing: Vec<Agent>,
+    /// Sessions (by key) that run another agent.
+    agent_keys: Vec<(String, Agent)>,
 }
 
 impl Store for Demo {
@@ -33,10 +39,22 @@ impl Store for Demo {
             .filter(|a| self.opencode_keys.contains(&a.key))
             .map(|a| a.id)
             .collect();
+        s.agents = (s.acts.iter())
+            .filter_map(|a| {
+                let (_, ag) = self.agent_keys.iter().find(|(k, _)| *k == a.key)?;
+                Some((a.id, *ag))
+            })
+            .collect();
         Ok(s)
     }
-    fn agents(&self) -> (Vec<Agent>, Agent) {
-        (self.agents.clone(), self.default_agent)
+    fn agents(&self) -> (Vec<AgentChoice>, Agent) {
+        let v = (self.agents.iter())
+            .map(|a| match self.missing.contains(a) {
+                true => AgentChoice::missing(*a, a.as_str()),
+                false => AgentChoice::installed(*a),
+            })
+            .collect();
+        (v, self.default_agent)
     }
     fn file(&self, a: ActivityId, to: Option<ProjectId>) -> Result<(), String> {
         self.db.file(a, to)
@@ -129,17 +147,20 @@ impl Program for P {
     }
 }
 
+#[derive(Default)]
 struct Setup {
     agents: Vec<Agent>,
     default_agent: Agent,
     opencode_keys: Vec<String>,
+    missing: Vec<Agent>,
+    agent_keys: Vec<(String, Agent)>,
 }
 
 fn at(agents: &[Agent], default_agent: Agent) -> (TestLoop<P>, Arc<Demo>) {
     at_with(Setup {
         agents: agents.to_vec(),
         default_agent,
-        opencode_keys: vec![],
+        ..Default::default()
     })
 }
 
@@ -155,6 +176,8 @@ fn at_with(c: Setup) -> (TestLoop<P>, Arc<Demo>) {
         agents: c.agents,
         default_agent: c.default_agent,
         opencode_keys: c.opencode_keys,
+        missing: c.missing,
+        agent_keys: c.agent_keys,
     });
     let mut app = App::with_fleet(Fleet::demo(1));
     app.home.store = Some(s.clone());
@@ -312,6 +335,7 @@ fn an_opencode_row_differs_from_a_claude_row() {
         agents: BOTH.to_vec(),
         default_agent: Agent::Claude,
         opencode_keys: vec!["o1".into()],
+        ..Default::default()
     });
     let p = s.db.projects_all().unwrap()[0].id;
     let new = |key: &str, title: &str| NewActivity {
@@ -402,6 +426,7 @@ fn the_staged_token_follows_the_agent_and_goes_out_once() {
         agents: BOTH.to_vec(),
         default_agent: Agent::Claude,
         opencode_keys: vec!["77777777-0000-4000-8000-000000000001".into()],
+        ..Default::default()
     });
     let new = |key: &str| neil_core::project::NewActivity {
         kind: neil_core::project::ActivityKind::Local,
@@ -438,4 +463,115 @@ fn the_staged_token_follows_the_agent_and_goes_out_once() {
     assert_eq!(d(app, &cc), " /data/attachments/s/01-shot.png ");
     // taken: nothing goes out twice
     assert_eq!(d(app, &oc), "");
+}
+
+const FOUR: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Aider];
+
+/// Two local sessions filed in the project: `c1` (Claude, older) and `x1` (newer, `agent`).
+fn with_rows(agent: Agent, missing: Vec<Agent>) -> (TestLoop<P>, Arc<Demo>) {
+    use neil_core::project::ActivityKind as K;
+    use neil_core::project::NewActivity;
+    let (mut t, s) = at_with(Setup {
+        agents: FOUR.to_vec(),
+        default_agent: Agent::Claude,
+        missing,
+        agent_keys: vec![("x1".into(), agent)],
+        ..Default::default()
+    });
+    let p = s.db.projects_all().unwrap()[0].id;
+    let new = |key: &str, title: &str| NewActivity {
+        kind: K::Local,
+        key: key.into(),
+        title: title.into(),
+        repo: Some("acme/widgets".into()),
+        account: None,
+        parent: None,
+    };
+    s.db.activities_sync(&[new("c1", "Claude one")], 2_000)
+        .unwrap();
+    s.db.activities_sync(&[new("x1", "Other one")], 3_000)
+        .unwrap();
+    for a in
+        s.db.activities(neil_storage::ActivityScope::Unsorted)
+            .unwrap()
+    {
+        s.db.activity_file(a.id, Some(p), 3_001).unwrap();
+    }
+    t.msg(Msg::Home(H::Reload));
+    (t, s)
+}
+
+#[test]
+fn a_codex_row_has_its_mark_and_no_usage() {
+    let (mut t, _) = with_rows(Agent::Codex, vec![]);
+    t.press("tab");
+    let r = t.render();
+    let line = |name: &str| {
+        r.lines()
+            .find(|l| l.contains(name))
+            .unwrap_or("")
+            .to_string()
+    };
+    assert!(line("Other one").contains('⬢'), "{r}");
+    assert!(line("Claude one").contains('●'), "{r}");
+    let mut hit = false;
+    for _ in 0..2 {
+        let r = t.render();
+        if r.contains("Agent      Codex CLI") {
+            assert!(r.contains("Tokens     —"), "{r}");
+            assert!(
+                r.contains("resume: the latest session of its folder"),
+                "{r}"
+            );
+            hit = true;
+            t.snapshot("lanes_add", "codex_row_120x40");
+            break;
+        }
+        t.press("down");
+    }
+    assert!(hit, "no Details for the codex row");
+}
+
+#[test]
+fn the_picker_remembers_the_projects_last_agent() {
+    let (mut t, _) = with_rows(Agent::Gemini, vec![]);
+    t.press("a").press("l");
+    to_repo_done(&mut t);
+    let s = lanes(&t).local.as_ref().unwrap();
+    assert_eq!(s.step, local::Step::Agent);
+    assert_eq!(s.agent_rows()[0], Agent::Gemini, "last agent first");
+    t.press("enter");
+    let s = lanes(&t).local.as_ref().unwrap();
+    assert_eq!(s.step, local::Step::Prompt, "no model step for gemini");
+}
+
+#[test]
+fn a_missing_agent_shows_a_hint_and_cannot_be_picked() {
+    // the project's last agent (aider) is missing: claude stays the default
+    let (mut t, s) = with_rows(Agent::Aider, vec![Agent::Aider]);
+    t.press("a").press("l");
+    to_repo_done(&mut t);
+    let st = lanes(&t).local.as_ref().unwrap();
+    assert_eq!(st.agent_rows()[0], Agent::Claude);
+    let i = st
+        .agent_rows()
+        .iter()
+        .position(|a| *a == Agent::Aider)
+        .unwrap();
+    for _ in 0..i {
+        t.press("down");
+    }
+    t.press("enter");
+    let st = lanes(&t).local.as_ref().unwrap();
+    assert_eq!(st.step, local::Step::Agent, "a missing agent is not picked");
+    let r = t.render();
+    assert!(r.contains("not installed"), "{r}");
+    assert!(r.contains("aider not found"), "{r}");
+    t.snapshot("lanes_add", "agent_missing_120x40");
+    // a working one still starts
+    t.press("up").press("enter");
+    t.type_text("fix the build").press("enter");
+    let v = s.started.lock().unwrap().clone();
+    assert_eq!(v[0].agent, Some(Agent::Gemini), "{v:?}");
+    assert_eq!(v[0].model, None);
 }

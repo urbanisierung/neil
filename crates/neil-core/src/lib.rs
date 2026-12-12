@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 pub mod accounts;
 pub mod activity;
+pub mod agents;
 pub mod artifacts;
 pub mod browser;
 pub mod bus;

@@ -17,20 +17,21 @@
 │ Keys                 │┃   Which system sound to play. · default system                                                                                                                               ┃
 │ Shell                │┃ sound_file                        —                                                                                                                                 default  ┃
 │ Allow rules          │┃   A sound file of your own to play instead. · default none                                                                                                                   ┃
-│ Ledger               │┃ quiet.start                       —                                                                                                                                 default  ┃
-│ Plan limits          │┃   Time of day when quiet hours begin, as HH:MM. · default none                                                                                                               ┃
-│ Prices               │┃ quiet.end                         —                                                                                                                                 default  ┃
-│ Diary                │┃   Time of day when quiet hours end, as HH:MM. · default none                                                                                                                 ┃
-│ Organize             │┃ quiet.utc_offset_minutes          —                                                                                                                                 default  ┃
-│ Config agent         │┃   Time zone of quiet hours, as minutes from UTC. · default local                                                                                                             ┃
-│ Session grants       │┃ quiet.allow_critical              off                                                                                                                               default  ┃
-│ Retention            │┃   Whether critical notifications still come through in quiet hours. · default false                                                                                          ┃
-│ Backup               │┃ rules                             {}                                                                                                                                default  ┃
-│ Updates              │┃   Which rule name raises which kind of notification. · default built-in                                                                                                      ┃
-│ Web and remote       │┃ mute_repos                        —                                                                                                                                 default  ┃
-│ Integrations         │┃   Repositories (owner/name) whose sessions never raise a desktop notification. · default none                                                                                ┃
-│ Bridges              │┃ mute_sessions                     —                                                                                                                                 default  ┃
-│ Overlay              │┃   Session ids that never raise a desktop notification. · default none                                                                                                        ┃
+│ Agents               │┃ quiet.start                       —                                                                                                                                 default  ┃
+│ Ledger               │┃   Time of day when quiet hours begin, as HH:MM. · default none                                                                                                               ┃
+│ Plan limits          │┃ quiet.end                         —                                                                                                                                 default  ┃
+│ Prices               │┃   Time of day when quiet hours end, as HH:MM. · default none                                                                                                                 ┃
+│ Diary                │┃ quiet.utc_offset_minutes          —                                                                                                                                 default  ┃
+│ Organize             │┃   Time zone of quiet hours, as minutes from UTC. · default local                                                                                                             ┃
+│ Config agent         │┃ quiet.allow_critical              off                                                                                                                               default  ┃
+│ Session grants       │┃   Whether critical notifications still come through in quiet hours. · default false                                                                                          ┃
+│ Retention            │┃ rules                             {}                                                                                                                                default  ┃
+│ Backup               │┃   Which rule name raises which kind of notification. · default built-in                                                                                                      ┃
+│ Updates              │┃ mute_repos                        —                                                                                                                                 default  ┃
+│ Web and remote       │┃   Repositories (owner/name) whose sessions never raise a desktop notification. · default none                                                                                ┃
+│ Integrations         │┃ mute_sessions                     —                                                                                                                                 default  ┃
+│ Bridges              │┃   Session ids that never raise a desktop notification. · default none                                                                                                        ┃
+│ Overlay              │┃                                                                                                                                                                              ┃
 │ Light                │┃                                                                                                                                                                              ┃
 │ Groups               │┃                                                                                                                                                                              ┃
 │ Key bindings         │┃                                                                                                                                                                              ┃
@@ -45,7 +46,6 @@
 │ Setup repositories...│┃                                                                                                                                                                              ┃
 │ Config sync...       │┃                                                                                                                                                                              ┃
 │ Reset Neil...        │┃                                                                                                                                                                              ┃
-│                      │┃                                                                                                                                                                              ┃
 │                      │┃                                                                                                                                                                              ┃
 │                      │┃                                                                                                                                                                              ┃
 │                      │┃                                                                                                                                                                              ┃

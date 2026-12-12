@@ -17,10 +17,11 @@
 │ Keys                 ││                                                                                              │
 │ Shell                ││                                                                                              │
 │ Allow rules          ││                                                                                              │
-│ Ledger               ││   ┏ profiles.work.work_dirs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
-│ Plan limits          ││   ┃  • ~/src/demo                                                ┃                           │
-│ Prices               ││   ┃  • ~/src/other                                               ┃                           │
-│ Diary                ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Agents               ││   ┏ profiles.work.work_dirs ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                           │
+│ Ledger               ││   ┃  • ~/src/demo                                                ┃                           │
+│ Plan limits          ││   ┃  • ~/src/other                                               ┃                           │
+│ Prices               ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
+│ Diary                ││                                                                                              │
 │ Organize             ││                                                                                              │
 │ Config agent         ││                                                                                              │
 │ Session grants       ││                                                                                              │
@@ -35,7 +36,6 @@
 │ Groups               ││                                                                                              │
 │ Key bindings         ││                                                                                              │
 │ States               ││                                                                                              │
-│ Flows                ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  a add · e edit · d delete · J/K move · Enter save · Esc cancel

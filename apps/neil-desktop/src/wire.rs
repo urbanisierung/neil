@@ -1,7 +1,8 @@
 //! Composition root: config → validated → everything wired.
 use anyhow::{Context, Result, anyhow};
 use neil_backend::{
-    CloudCliBackend, FleetBackend, LocalClaudeBackend, LocalOpencodeBackend, SessionBackend,
+    CloudCliBackend, FleetBackend, LocalAgentBackend, LocalClaudeBackend, LocalOpencodeBackend,
+    SessionBackend,
 };
 use neil_board::{Board, BoardFilter, BoardInput, Gate, Overlay, PrView, SessionView, build};
 use neil_bridge::{CommBridge, OsNotifyBridge};
@@ -629,7 +630,8 @@ fn fleet_backend() -> Arc<dyn SessionBackend> {
                 Arc::new(CloudCliBackend::new()),
                 Arc::new(LocalClaudeBackend::new()),
             )
-            .with_opencode(Arc::new(LocalOpencodeBackend::new())),
+            .with_opencode(Arc::new(LocalOpencodeBackend::new()))
+            .with_agents(Arc::new(LocalAgentBackend::new())),
         ),
         file: neil_tools::Registry::default_path(),
         anu_file: neil_anu::AnuFile::default_path(),

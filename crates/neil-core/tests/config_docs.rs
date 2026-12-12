@@ -21,6 +21,7 @@ const ARRAY_TABLES: &[&str] = &[
     "bind",
     "wizard",
     "web.view",
+    "agent",
 ];
 
 /// Keys absent from both walks: optional fields that are `None` in the example,
@@ -71,6 +72,13 @@ const HAND_LIST: &[&str] = &[
     "backup.dir",
     "backup.keep",
     "backup.interval_secs",
+    "agent.name",
+    "agent.label",
+    "agent.bin",
+    "agent.args",
+    "agent.prompt",
+    "agent.resume",
+    "agent.usage",
 ];
 
 fn walk(v: &toml::Value, path: &str, out: &mut BTreeSet<String>) {

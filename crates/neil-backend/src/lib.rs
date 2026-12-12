@@ -12,6 +12,7 @@ mod fake;
 mod fleet;
 #[cfg(unix)]
 pub mod holder;
+mod local_agent;
 mod local_claude;
 mod local_opencode;
 mod pty;
@@ -43,6 +44,7 @@ pub use cloud_send::{
 pub use direct_api::DirectApiBackend;
 pub use fake::FakeBackend;
 pub use fleet::FleetBackend;
+pub use local_agent::LocalAgentBackend;
 pub use local_claude::{LOCAL_FORBIDDEN_ARGS, LocalClaudeBackend};
 pub use local_opencode::LocalOpencodeBackend;
 pub use pty::PtyHost;

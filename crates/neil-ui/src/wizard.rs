@@ -186,15 +186,19 @@ fn choices_of(cfg: &Config, from: &str, profile: Option<&str>) -> Vec<String> {
                 .as_ref()
                 .and_then(|p| p.as_ref().map(|p| p.default_agent()))
                 .unwrap_or_default();
-            // opencode is offered only when its program is installed.
-            let oc_bin = match &p {
-                Some(Some(p)) => p.opencode_bin(cfg),
-                _ => &cfg.global.opencode_bin,
+            // Another agent is offered only when its program is installed.
+            let def = neil_core::config::Profile::default();
+            let prof = match &p {
+                Some(Some(p)) => &**p,
+                _ => &def,
             };
-            let oc = neil_core::local::program_installed(oc_bin);
+            let ok = |a: &neil_core::Agent| {
+                *a == neil_core::Agent::Claude
+                    || neil_core::local::program_installed(prof.agent_bin(cfg, *a))
+            };
             std::iter::once(d)
-                .chain(neil_core::Agent::ALL.into_iter().filter(|a| *a != d))
-                .filter(|a| oc || *a == neil_core::Agent::Claude)
+                .chain(neil_core::agents::all(cfg).into_iter().filter(|a| *a != d))
+                .filter(ok)
                 .map(|a| a.to_string())
                 .collect()
         }

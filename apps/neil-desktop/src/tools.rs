@@ -630,6 +630,7 @@ mod tooling_tests {
                 nonce: Zeroizing::new("n0nce".into()),
             }),
             allow: vec!["Bash(make test)".into()],
+            agent: None,
             keep: Some(HolderLayer {
                 dir: d.path().join("holders"),
                 exe: "/opt/neil".into(),
