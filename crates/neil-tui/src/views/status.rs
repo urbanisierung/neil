@@ -141,11 +141,7 @@ pub fn pr(s: &PrStatus, unread: bool) -> Badge {
             if live { ci } else { DOT },
             if live { review } else { DOT },
             if live { merge } else { DOT },
-            if unread {
-                ("•", Role::Info)
-            } else {
-                NONE
-            },
+            if unread { ("•", Role::Info) } else { NONE },
         ]
         .into_iter()
         .enumerate()
@@ -458,7 +454,10 @@ mod tests {
         assert_eq!(b.cells[1], ("●", crate::ui::theme::MERGED));
         let others = [PrState::Open, PrState::Draft, PrState::Closed];
         for o in others {
-            assert_ne!(pr(&st(|s| s.state = o), false).cells[1].1, crate::ui::theme::MERGED);
+            assert_ne!(
+                pr(&st(|s| s.state = o), false).cells[1].1,
+                crate::ui::theme::MERGED
+            );
         }
     }
 

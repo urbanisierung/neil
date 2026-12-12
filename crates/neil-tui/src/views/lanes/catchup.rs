@@ -444,13 +444,10 @@ pub fn save(app: &App) {
 mod tests {
     use super::*;
     use crate::ui::Role;
-    
+
     fn b(cells: &[&'static str], needs: bool) -> Badge {
         Badge {
-            cells: cells
-                .iter()
-                .map(|c| (*c, Role::Muted))
-                .collect(),
+            cells: cells.iter().map(|c| (*c, Role::Muted)).collect(),
             needs,
             ..Badge::default()
         }

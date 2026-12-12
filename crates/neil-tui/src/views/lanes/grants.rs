@@ -400,8 +400,7 @@ pub fn mark_rows(app: &App, rows: &[ARow], badges: &mut [Badge]) {
             continue;
         };
         if of_session(app, &id).next().is_some() {
-            b.cells
-                .push((GLYPH, Role::Warning));
+            b.cells.push((GLYPH, Role::Warning));
         }
     }
 }
