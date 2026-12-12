@@ -261,10 +261,11 @@ def run(args):
         if res.get("key_p99_ms") is not None:
             # The tail jitters with the machine (a shared container showed 1.2-2.2 ms for a 0.75 ms
             # median), so the budget grows with this run's own median: at least 4x p50. A hard cap
-            # of 4x the budget keeps a real regression visible whatever the median.
+            # of 3x the budget keeps a real regression visible whatever the median: a 5 ms view
+            # stall (perf.yml self-test) must stay above it, so the cap is below 5 ms at 1.5 ms.
             kb = args.budget_key_p99_ms
             if kb and kb > 0:
-                kb = min(max(kb, 4.0 * res["key_p50_ms"]), 4.0 * kb)
+                kb = min(max(kb, 4.0 * res["key_p50_ms"]), 3.0 * kb)
             chk("key-p99", res["key_p99_ms"], kb, "ms")
         pb = args.budget_pty_p99_ms
         if pb and pb > 0:
