@@ -36,9 +36,9 @@ text field (C, D, K) → loop (L, M).
 
 None. (Lane number reserved for runtime: 0036, unused.)
 
-## Upstream issue: filed as https://github.com/cascivo/cascivo/issues/358
+## Upstream issue: added to https://github.com/cascivo/cascivo/issues/357#issuecomment-7653072160
 
-The lane session could not post it; the parent session posted the text below as #358.
+The lane session could not post it; the parent session added the text below to the running issue #357.
 
 ---
 
