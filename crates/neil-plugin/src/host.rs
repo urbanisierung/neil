@@ -57,6 +57,26 @@ use bindings2::{
     neil::plugin::{host as wit2_host, types as wit2},
 };
 
+/// API v2 with capability `activities` (`wit-v2/`, world `plugin-activities`): the same
+/// imports (shared with [`bindings2`]) plus the `list-items` export. A component built for
+/// it is also a `plugin` component, so the other calls go through [`PluginV2`].
+mod bindings3 {
+    wasmtime::component::bindgen!({
+        path: "wit-v2",
+        world: "plugin-activities",
+        with: {
+            "neil:plugin/types": super::bindings2::neil::plugin::types,
+            "neil:plugin/host": super::bindings2::neil::plugin::host,
+        },
+    });
+}
+use bindings3::PluginActivities;
+
+/// Items one `list-items` keeps.
+pub const LIST_MAX: usize = 50;
+/// An item's id (chars).
+const ITEM_ID_MAX: usize = 128;
+
 /// One epoch tick; budgets are counted in these.
 const TICK: Duration = Duration::from_millis(1);
 const TITLE_MAX: usize = 140;
@@ -208,13 +228,22 @@ pub enum HostError {
     TooSoon(String),
     #[error("plugin {0:?} has no such poll or action")]
     NotV2(String),
+    #[error("plugin {0:?} lists no items of that kind (capability `activities`)")]
+    NoItems(String),
 }
 
 pub use crate::PollOut;
 
 type StepReply = oneshot::Sender<Result<String, String>>;
 
+type ListReply = oneshot::Sender<Result<Vec<crate::PluginItem>, String>>;
+
 enum Job {
+    List {
+        kind: String,
+        query: String,
+        reply: ListReply,
+    },
     Poll {
         cursor: Option<String>,
         reply: oneshot::Sender<Result<PollOut, String>>,
@@ -597,8 +626,11 @@ struct State {
     kv: Arc<Mutex<KvStore>>,
     /// What the current call has left to spend on HTTP (reset per job).
     call: CallBudget,
-    /// Event kinds declared in `[[emits]]`.
+    /// Event kinds declared in `[[emits]]`, and with capability `activities` the
+    /// `[[activity]]` kinds (item events).
     emit_kinds: Vec<String>,
+    /// The `[[activity]]` kinds among `emit_kinds`.
+    item_kinds: Vec<String>,
     /// Events emitted by the current `poll`; delivered only if it succeeds.
     emitted: Vec<(String, String)>,
     /// Whether the current call is a `poll` (the only call that may emit events).
@@ -891,8 +923,13 @@ impl wit2_host::Host for State {
         {
             return Err(wit2::HostError::Invalid);
         }
-        self.gate(Capability::EmitEvents, "emit", 600)
-            .map_err(conv)?;
+        // An item event (an `[[activity]]` kind) needs `activities`, any other `emit-events`.
+        let cap = if self.item_kinds.contains(&kind) {
+            Capability::Activities
+        } else {
+            Capability::EmitEvents
+        };
+        self.gate(cap, "emit", 600).map_err(conv)?;
         if self.emitted.len() >= EMIT_PER_CALL {
             return Err(wit2::HostError::RateLimited);
         }
@@ -908,7 +945,9 @@ impl wit2_host::Host for State {
 
 enum Guest {
     V1(Plugin),
-    V2(PluginV2),
+    /// The `list-items` export is there only for a plugin granted `activities` whose
+    /// component has it.
+    V2(PluginV2, Option<Box<PluginActivities>>),
 }
 
 struct Worker {
@@ -951,7 +990,17 @@ impl Worker {
             broker: self.broker.clone(),
             kv: self.kv.clone(),
             call: CallBudget::new(&self.cfg.broker, self.cfg.call_budget),
-            emit_kinds: self.manifest.emits.iter().map(|e| e.kind.clone()).collect(),
+            emit_kinds: (self.manifest.emits.iter().map(|e| e.kind.clone()))
+                .chain(
+                    (self.manifest.activities.iter())
+                        .filter(|_| self.granted.contains(&Capability::Activities))
+                        .map(|a| a.kind.clone()),
+                )
+                .collect(),
+            item_kinds: (self.manifest.activities.iter())
+                .filter(|_| self.granted.contains(&Capability::Activities))
+                .map(|a| a.kind.clone())
+                .collect(),
             emitted: vec![],
             in_poll: false,
             secret_hint: None,
@@ -961,11 +1010,13 @@ impl Worker {
         store.set_fuel(self.cfg.call_fuel)?;
         store.set_epoch_deadline(ticks(self.cfg.call_budget));
         let g = if self.manifest.api >= 2 {
-            Guest::V2(PluginV2::instantiate(
-                &mut store,
-                &self.component,
-                &self.linker,
-            )?)
+            let inst = self.linker.instantiate(&mut store, &self.component)?;
+            let p = PluginV2::new(&mut store, &inst)?;
+            let items = (self.granted.contains(&Capability::Activities))
+                .then(|| PluginActivities::new(&mut store, &inst).ok())
+                .flatten()
+                .map(Box::new);
+            Guest::V2(p, items)
         } else {
             Guest::V1(Plugin::instantiate(
                 &mut store,
@@ -991,7 +1042,9 @@ impl Worker {
         };
         let (fuel, budget) = match job {
             Job::Event(_) => (self.cfg.event_fuel, self.cfg.event_budget),
-            Job::Poll { .. } | Job::Action { .. } => (self.cfg.call_fuel, self.cfg.poll_budget),
+            Job::Poll { .. } | Job::Action { .. } | Job::List { .. } => {
+                (self.cfg.call_fuel, self.cfg.poll_budget)
+            }
             _ => (self.cfg.call_fuel, self.cfg.call_budget),
         };
         if store.set_fuel(fuel).is_err() {
@@ -1017,7 +1070,7 @@ impl Worker {
                             ts_unix: ev.ts_unix,
                         },
                     ),
-                    Guest::V2(p) => p.call_on_event(
+                    Guest::V2(p, _) => p.call_on_event(
                         &mut *store,
                         &wit2::Event {
                             session_id: ev.session_id.clone(),
@@ -1038,7 +1091,7 @@ impl Worker {
                             session_id: session,
                         },
                     ),
-                    Guest::V2(p) => p.call_on_command(
+                    Guest::V2(p, _) => p.call_on_command(
                         &mut *store,
                         &wit2::CommandContext {
                             command,
@@ -1050,7 +1103,7 @@ impl Worker {
             Job::Step { kind, input, reply } => {
                 let r = match g {
                     Guest::V1(p) => p.call_run_step(&mut *store, &kind, &input),
-                    Guest::V2(p) => p.call_run_step(&mut *store, &kind, &input),
+                    Guest::V2(p, _) => p.call_run_step(&mut *store, &kind, &input),
                 };
                 ("run-step", answer(&*redact, r, STEP_MAX, reply))
             }
@@ -1060,7 +1113,7 @@ impl Worker {
                 reply,
             } => {
                 let r = match g {
-                    Guest::V2(p) => p.call_on_action(
+                    Guest::V2(p, _) => p.call_on_action(
                         &mut *store,
                         &wit2::ActionContext {
                             action,
@@ -1071,9 +1124,34 @@ impl Worker {
                 };
                 ("on-action", answer(&*redact, r, STEP_MAX, reply))
             }
+            Job::List { kind, query, reply } => {
+                let r = match g {
+                    Guest::V2(_, Some(p)) => p.call_list_items(&mut *store, &kind, &query),
+                    _ => Ok(Err("this plugin lists no items".into())),
+                };
+                let r = match r {
+                    Ok(Ok(v)) => {
+                        let _ = reply.send(Ok(v
+                            .into_iter()
+                            .filter_map(|i| clean_item(&*redact, i))
+                            .take(LIST_MAX)
+                            .collect()));
+                        Ok(Ok(()))
+                    }
+                    Ok(Err(e)) => {
+                        let _ = reply.send(Err(clean_text(&*redact, &e, LOG_MAX)));
+                        Ok(Err(e))
+                    }
+                    Err(e) => {
+                        let _ = reply.send(Err("plugin failed".into()));
+                        Err(e)
+                    }
+                };
+                ("list-items", r)
+            }
             Job::Poll { cursor, reply } => {
                 let r = match g {
-                    Guest::V2(p) => p.call_poll(&mut *store, cursor.as_deref()),
+                    Guest::V2(p, _) => p.call_poll(&mut *store, cursor.as_deref()),
                     Guest::V1(_) => Ok(Err("not an api 2 plugin".into())),
                 };
                 // The reply waits for the events, so it is sent below.
@@ -1147,6 +1225,26 @@ impl Worker {
         }
         true
     }
+}
+
+/// An item as the app may keep it: every string cleaned (controls dropped, redacted, cut),
+/// the text one line. The URL is checked later against the manifest's hosts. An item whose
+/// id would change on the way (too long, control characters, redacted) is dropped: its row
+/// key must match the item events of the same item.
+fn clean_item(redact: &RedactFn, i: wit2::Item) -> Option<crate::PluginItem> {
+    let line = |s: &str, max| clean_text(redact, &s.replace(['\n', '\t'], " "), max);
+    let id = i.id.trim();
+    if id.is_empty() || id.chars().count() > ITEM_ID_MAX || line(id, ITEM_ID_MAX) != id {
+        return None;
+    }
+    Some(crate::PluginItem {
+        id: id.to_string(),
+        title: line(&i.title, TITLE_MAX),
+        state: line(&i.state, 16),
+        needs: i.needs,
+        text: line(&i.text, 200),
+        url: i.url.map(|u| line(&u, 2048)),
+    })
 }
 
 /// Sends a text answer (step / action) back, cleaned, and returns the call's outcome.
@@ -1554,6 +1652,57 @@ impl PluginHost {
         } else {
             Err(HostError::Busy(plugin.into()))
         }
+    }
+
+    /// Asks a plugin granted `activities` for the items of `kind` matching `query` (its
+    /// `list-items`). The answer arrives on the returned channel (cleaned, at most
+    /// [`LIST_MAX`]); never blocks the caller. A plugin without the capability, or a kind
+    /// it does not declare, is refused.
+    pub fn list_items(
+        &self,
+        plugin: &str,
+        kind: &str,
+        query: &str,
+    ) -> Result<oneshot::Receiver<Result<Vec<crate::PluginItem>, String>>, HostError> {
+        let h = self
+            .plugins
+            .iter()
+            .find(|h| {
+                h.manifest.name == plugin
+                    && h.manifest.api >= 2
+                    && h.has(Capability::Activities)
+                    && h.manifest.activities.iter().any(|a| a.kind == kind)
+            })
+            .ok_or_else(|| HostError::NoItems(format!("{plugin}/{kind}")))?;
+        let (tx, rx) = oneshot::channel();
+        let query: String = query
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect();
+        if h.send(Job::List {
+            kind: kind.into(),
+            query,
+            reply: tx,
+        }) {
+            Ok(rx)
+        } else {
+            Err(HostError::Busy(plugin.into()))
+        }
+    }
+
+    /// Item kinds of plugins granted `activities`: (plugin, declaration, the hosts its
+    /// item URLs may point to).
+    pub fn activity_kinds(&self) -> Vec<(String, crate::ActivityDecl, Vec<String>)> {
+        self.plugins
+            .iter()
+            .filter(|h| h.has(Capability::Activities) && h.manifest.api >= 2)
+            .flat_map(|h| {
+                let hosts = h.manifest.item_hosts();
+                (h.manifest.activities.iter())
+                    .map(move |a| (h.manifest.name.clone(), a.clone(), hosts.clone()))
+            })
+            .collect()
     }
 
     /// Plugins that can be polled: (plugin, `every_secs` from the manifest, never below

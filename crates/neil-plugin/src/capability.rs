@@ -30,10 +30,12 @@ pub enum Capability {
     EmitEvents,
     /// API v2: a small private key-value store.
     Kv,
+    /// API v2: provide activity items (`[[activity]]`, `list-items`, item events).
+    Activities,
 }
 
 impl Capability {
-    pub const ALL: [Capability; 12] = [
+    pub const ALL: [Capability; 13] = [
         Self::ReadFleet,
         Self::Events,
         Self::Palette,
@@ -46,11 +48,15 @@ impl Capability {
         Self::Poll,
         Self::EmitEvents,
         Self::Kv,
+        Self::Activities,
     ];
 
     /// Capabilities that need `api = 2`.
     pub fn needs_v2(self) -> bool {
-        matches!(self, Self::Http | Self::Poll | Self::EmitEvents | Self::Kv)
+        matches!(
+            self,
+            Self::Http | Self::Poll | Self::EmitEvents | Self::Kv | Self::Activities
+        )
     }
 
     pub fn as_str(self) -> &'static str {
@@ -67,6 +73,7 @@ impl Capability {
             Self::Poll => "poll",
             Self::EmitEvents => "emit-events",
             Self::Kv => "kv",
+            Self::Activities => "activities",
         }
     }
 
@@ -85,6 +92,7 @@ impl Capability {
             Self::Poll => "be polled on a schedule by a plugin subscription",
             Self::EmitEvents => "add its own events (declared kinds) to your Feed",
             Self::Kv => "keep a small private key-value store",
+            Self::Activities => "list its items (tickets, incidents) as activity rows",
         }
     }
 }
