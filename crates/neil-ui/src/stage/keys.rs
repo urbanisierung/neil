@@ -1118,9 +1118,25 @@ pub mod lanes {
     /// The command palette (`!`, docs/WATCHES.md).
     pub const COMMANDS: &[(&str, &str)] = &[
         ("Enter", "run"),
+        ("^E", "edit"),
+        ("^N", "add"),
         ("↑↓", "move"),
-        ("type", "filter or a new command"),
+        ("type", "filter or new"),
         ("Esc", "close"),
+    ];
+    /// The command edit form (`Ctrl+E` / `Ctrl+N` in the palette).
+    pub const COMMAND_FORM: &[(&str, &str)] = &[
+        ("Enter", "save"),
+        ("↑↓", "field"),
+        ("Space", "change"),
+        ("Esc", "back"),
+    ];
+    pub const COMMAND_FORM_EDIT: &[(&str, &str)] = &[
+        ("Enter", "save"),
+        ("↑↓", "field"),
+        ("Space", "change"),
+        ("^D", "delete"),
+        ("Esc", "back"),
     ];
     pub const PROFILES: &[(&str, &str)] = &[
         ("Enter", "start quick session"),

@@ -343,6 +343,8 @@ pub static FIELDS: &[FieldDoc] = &[
     f("command.parser", "How output becomes state: `auto`, `kubectl-pods`, `docker-ps`, `rules` … (WATCHES.md).", "`auto`", L, None, FieldKind::Opaque),
     f("command.ok", "Regular expressions: a matching line means all is well.", "none", L, None, FieldKind::Opaque),
     f("command.fail", "Regular expressions: a matching line means it failed and needs you.", "none", L, None, FieldKind::Opaque),
+    f("command.every", "`once` only: run again this long after the last run ended (`\"10s\"`, `\"1h\"`; min 5s).", "run once", L, None, FieldKind::Opaque),
+    f("command.notify", "Notify when it needs you (`true`), never (`false`) or only when it failed (`\"fail\"`).", "`true`", L, None, FieldKind::Opaque),
     f("config_agent.model", "The Claude model for Configure with agent (`--model` overrides once).", "`haiku`", L, None, FieldKind::Text),
 ];
 
@@ -396,6 +398,8 @@ pub const OPAQUE: &[(&str, &str)] = &[
     ("command.parser", "part of a saved command entry"),
     ("command.ok", "list of regular expressions"),
     ("command.fail", "list of regular expressions"),
+    ("command.every", "part of a saved command entry"),
+    ("command.notify", "part of a saved command entry"),
     ("queue.name", "part of a queue rule table"),
     ("queue.filter", "rule expression"),
     ("queue.order", "part of a queue rule table"),

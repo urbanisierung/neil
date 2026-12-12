@@ -22,12 +22,30 @@ const NOW: i64 = 1_797_000_000;
 const PODS_W: &str = include_str!("../../neil-core/tests/fixtures/watch/kubectl_pods_w.txt");
 const ROLL_OK: &str = include_str!("../../neil-core/tests/fixtures/watch/kubectl_rollout_ok.txt");
 
+/// Your config: comments the editor must keep.
+const CONFIG: &str = r#"# Widgets commands
+[global]
+x = 1
+
+# pods in the demo namespace
+[[command]]
+name = "pods"
+argv = ["kubectl", "get", "pods", "-n", "demo", "-w"]
+
+[[command]]
+name = "logs"  # follow the api
+argv = ["kubectl", "logs", "-f", "deploy/widgets-api", "-n", "demo"]
+"#;
+
 struct Demo {
     db: Db,
     services: Mutex<Vec<(ActivityId, View)>>,
     acts: Mutex<Vec<(ActivityId, Act)>>,
     ran: Mutex<Vec<(ProjectId, Command, Option<String>)>>,
-    saved: Vec<Command>,
+    /// Your config file (a temp one) and the repo's commands.
+    cfg: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+    repo: Vec<Command>,
 }
 
 impl Store for Demo {
@@ -53,7 +71,14 @@ impl Store for Demo {
         _project: &str,
         _repos: &[String],
     ) -> Result<(Vec<Command>, Option<String>), String> {
-        Ok((self.saved.clone(), None))
+        let mut v = neil_core::commands::parse_user(&std::fs::read_to_string(&self.cfg).unwrap())?;
+        v.extend(self.repo.clone());
+        Ok((v, None))
+    }
+    fn edit_command(&self, e: &neil_core::commands::Edit) -> Result<String, String> {
+        let out = e.apply(&std::fs::read_to_string(&self.cfg).unwrap())?;
+        neil_core::onboard::write::write(&self.cfg, &out).map_err(|e| e.to_string())?;
+        Ok(e.done())
     }
     fn run_command(
         &self,
@@ -77,12 +102,17 @@ impl Program for P {
             m => views::update(&mut self.0, m, fx),
         }
         // The palette's job (the test loop has no job runner).
-        let jobs = (self.0.lanes.commands.as_mut()).map(|s| std::mem::take(&mut s.pending));
-        for j in jobs.unwrap_or_default() {
-            let out = std::cell::RefCell::new(vec![]);
-            views::lanes::commands::run(j, self.1.as_ref(), &|m| out.borrow_mut().push(m));
-            for m in out.into_inner() {
-                views::update(&mut self.0, views::lanes::commands::wrap(m), fx);
+        // (An edit queues a reload: take jobs until none is left.)
+        while let Some(jobs) = (self.0.lanes.commands.as_mut())
+            .map(|s| std::mem::take(&mut s.pending))
+            .filter(|j| !j.is_empty())
+        {
+            for j in jobs {
+                let out = std::cell::RefCell::new(vec![]);
+                views::lanes::commands::run(j, self.1.as_ref(), &|m| out.borrow_mut().push(m));
+                for m in out.into_inner() {
+                    views::update(&mut self.0, views::lanes::commands::wrap(m), fx);
+                }
             }
         }
         for op in std::mem::take(&mut self.0.lanes.pending) {
@@ -146,6 +176,8 @@ fn cmd(name: &str, argv: &str, mode: CmdMode, source: Source) -> Command {
         parser: None,
         ok: vec![],
         fail: vec![],
+        every: None,
+        notify: neil_core::commands::Notify::On,
         source,
     }
 }
@@ -205,27 +237,23 @@ fn demo() -> (Arc<Demo>, ProjectId, Vec<ActivityId>) {
             ),
         ),
     ];
-    let saved = vec![
-        cmd(
-            "pods",
-            "kubectl get pods -n demo -w",
-            CmdMode::Watch,
-            Source::User,
-        ),
-        cmd(
-            "logs",
-            "kubectl logs -f deploy/widgets-api -n demo",
-            CmdMode::Watch,
-            Source::User,
-        ),
-        cmd("compose", "docker compose ps", CmdMode::Once, Source::Repo),
-    ];
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = dir.path().join("neil.toml");
+    std::fs::write(&cfg, CONFIG).unwrap();
+    let repo = vec![cmd(
+        "compose",
+        "docker compose ps",
+        CmdMode::Once,
+        Source::Repo,
+    )];
     let d = Arc::new(Demo {
         db,
         services: Mutex::new(services),
         acts: Mutex::default(),
         ran: Mutex::default(),
-        saved,
+        cfg,
+        _dir: dir,
+        repo,
     });
     (d, p, ids)
 }
@@ -379,4 +407,149 @@ fn snapshots() {
         t.press("!");
         t.snapshot("lanes_watch", &format!("palette_{c}x{r}"));
     }
+}
+
+fn cfg_text(d: &Demo) -> String {
+    std::fs::read_to_string(&d.cfg).unwrap()
+}
+
+#[test]
+fn palette_rows_show_the_live_state_of_a_running_command() {
+    let (mut t, _, _, _) = at(120, 40);
+    t.press("!");
+    let s = t.render();
+    // `pods` has a bad pod, `rollout` is done; `logs` has no row: its command line shows.
+    let line = |w: &str| {
+        s.lines()
+            .find(|l| l.contains(w))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let pods = line("↺ pods");
+    assert!(
+        pods.contains("✗") && pods.contains("3 pods · 2 ready"),
+        "{s}"
+    );
+    let roll = line("↺ rollout");
+    assert!(roll.contains("✓") && roll.contains("deployment"), "{s}");
+    let logs = line("logs");
+    assert!(
+        logs.contains("$ kubectl logs") && !logs.contains('✗'),
+        "{s}"
+    );
+}
+
+#[test]
+fn ctrl_e_edits_a_saved_command_in_your_config_only() {
+    let (mut t, d, _, _) = at(120, 40);
+    t.press("!");
+    t.type_text("logs");
+    t.press("ctrl+e");
+    let s = t.render();
+    assert!(
+        s.contains("Edit command") && s.contains("kubectl logs -f"),
+        "{s}"
+    );
+    // Name, then the command: add a flag; kind once; every 30s.
+    t.press("down");
+    t.type_text(" --tail=20");
+    t.press("down");
+    t.press("space");
+    t.press("down");
+    t.type_text("30s");
+    t.press("enter");
+    let text = cfg_text(&d);
+    let err = (t.core.app.0.lanes.commands.as_ref()).and_then(|s| s.form.as_ref()?.err.clone());
+    assert!(err.is_none(), "{err:?}");
+    assert!(text.contains("# Widgets commands") && text.contains("# pods in the demo namespace"));
+    assert!(text.contains("name = \"logs\"  # follow the api"), "{text}");
+    assert!(
+        text.contains("\"--tail=20\"") && text.contains("kind = \"once\""),
+        "{text}"
+    );
+    assert!(text.contains("every = \"30s\""), "{text}");
+    assert!(text.contains("x = 1"));
+    // The form closed and the list was read again.
+    let st = t.core.app.0.lanes.commands.as_ref().unwrap();
+    assert!(st.form.is_none());
+    let logs = (st.saved.iter().flatten())
+        .find(|c| c.name == "logs")
+        .unwrap();
+    assert_eq!(logs.every, Some(30));
+    assert_eq!(logs.argv.last().map(String::as_str), Some("--tail=20"));
+}
+
+#[test]
+fn a_bad_edit_stays_in_the_form_and_writes_nothing() {
+    let (mut t, d, _, _) = at(120, 40);
+    let before = cfg_text(&d);
+    t.press("!");
+    t.type_text("logs");
+    t.press("ctrl+e");
+    t.type_text("!");
+    t.press("enter");
+    let st = t.core.app.0.lanes.commands.as_ref().unwrap();
+    assert!(st.form.as_ref().is_some_and(|f| f.err.is_some() && !f.busy));
+    assert_eq!(cfg_text(&d), before);
+    t.press("esc");
+    assert!(t.core.app.0.lanes.commands.as_ref().unwrap().form.is_none());
+}
+
+#[test]
+fn ctrl_n_adds_and_ctrl_d_twice_deletes() {
+    let (mut t, d, _, _) = at(120, 40);
+    t.press("!");
+    t.press("ctrl+n");
+    t.type_text("top");
+    t.press("down");
+    t.type_text("top -b -n1");
+    t.press("enter");
+    assert!(
+        cfg_text(&d).contains("name = \"top\"\nargv = [\"top\", \"-b\", \"-n1\"]"),
+        "{}",
+        cfg_text(&d)
+    );
+    t.type_text("top");
+    t.press("ctrl+e");
+    t.press("ctrl+d");
+    assert!(cfg_text(&d).contains("name = \"top\""), "asks first");
+    t.press("ctrl+d");
+    let text = cfg_text(&d);
+    assert!(
+        !text.contains("top") && text.contains("# pods in the demo namespace"),
+        "{text}"
+    );
+    assert!(t.core.app.0.lanes.commands.as_ref().unwrap().form.is_none());
+}
+
+#[test]
+fn repo_commands_are_read_only_here_and_copy_to_your_config() {
+    let (mut t, d, _, _) = at(120, 40);
+    t.press("!");
+    t.type_text("compose");
+    t.press("ctrl+e");
+    let s = t.render();
+    assert!(
+        s.contains("Copy to your config") && s.contains("repo command: read only"),
+        "{s}"
+    );
+    assert!(!cfg_text(&d).contains("compose"));
+    t.press("enter");
+    let text = cfg_text(&d);
+    assert!(
+        text.contains("name = \"compose\"") && text.contains("kind = \"once\""),
+        "{text}"
+    );
+    assert!(!d.cfg.with_file_name("commands.toml").exists());
+}
+
+#[test]
+fn edit_form_snapshot() {
+    use neil_tui::ui::ColorDepth;
+    let (mut t, _, _, _) = at(80, 24);
+    t.core.theme = t.core.theme.quantize(ColorDepth::None);
+    t.press("!");
+    t.type_text("logs");
+    t.press("ctrl+e");
+    t.snapshot("lanes_watch", "edit_80x24");
 }

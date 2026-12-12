@@ -118,6 +118,71 @@ pub fn detect(argv: &[String]) -> Option<Parser> {
     }
 }
 
+/// The argv of the one-shot `kubectl get pods` that lists what a `kubectl get pods -w` watch
+/// shows, to reconcile deleted pods (a `-w` table never says a pod went away). It is the same
+/// argv without `-w`/`--watch`/`--watch-only`, with the same `-n`/`-A`/`-l`/`--field-selector`
+/// and context flags. `None` (derived by words only, no shell): not a pods watch, one
+/// `--output-watch-events` (it says deletions itself), `-o` other than `wide`, or any flag
+/// not on the short list of known ones.
+pub fn reconcile_argv(argv: &[String]) -> Option<Vec<String>> {
+    // Flags that take one value; flags without one.
+    const VALUE: &[&str] = &[
+        "-n",
+        "--namespace",
+        "-l",
+        "--selector",
+        "--field-selector",
+        "--context",
+        "--kubeconfig",
+        "-s",
+        "--server",
+        "--cluster",
+        "--user",
+    ];
+    const PLAIN: &[&str] = &["-A", "--all-namespaces", "--ignore-not-found"];
+    const WATCH: &[&str] = &["-w", "--watch", "--watch-only"];
+    let prog = argv.first()?;
+    if prog.rsplit('/').next() != Some("kubectl") {
+        return None;
+    }
+    let mut out = vec![prog.clone()];
+    let (mut watching, mut pos) = (false, 0);
+    let mut it = argv[1..].iter();
+    while let Some(a) = it.next() {
+        if WATCH.contains(&a.as_str()) {
+            watching = true;
+        } else if PLAIN.contains(&a.as_str()) {
+            out.push(a.clone());
+        } else if VALUE.contains(&a.as_str()) {
+            out.push(a.clone());
+            out.push(it.next()?.clone());
+        } else if a == "-o" || a == "--output" {
+            if it.next()? != "wide" {
+                return None;
+            }
+            out.extend([a.clone(), "wide".into()]);
+        } else if let Some((f, v)) = a.split_once('=')
+            && ((VALUE.contains(&f) && f.starts_with("--")) || (f == "--output" && v == "wide"))
+        {
+            out.push(a.clone());
+        } else if a == "-owide" {
+            out.push(a.clone());
+        } else if a.starts_with('-') {
+            return None;
+        } else {
+            pos += 1;
+            match (pos, a.as_str()) {
+                (1, "get") | (2, "pods" | "pod" | "po") => {}
+                (1 | 2, _) => return None,
+                // Pod names.
+                _ => {}
+            }
+            out.push(a.clone());
+        }
+    }
+    (watching && pos >= 2).then_some(out)
+}
+
 /// What a watch's output says now.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -197,6 +262,9 @@ struct Pod {
     restarts: u64,
     restarts_text: String,
     age: String,
+    /// The [`Watcher::mark`] of the line that last set this row (a snapshot never overrides
+    /// a newer line).
+    at: u64,
 }
 
 /// Column positions of a `kubectl get pods` table.
@@ -330,6 +398,8 @@ pub struct Watcher {
     exit: Option<i32>,
     /// The summary of the run before (shown until this run says something).
     prev: Option<Summary>,
+    /// Counts the rows set by lines (see [`Watcher::mark`]).
+    seq: u64,
 }
 
 impl Watcher {
@@ -351,6 +421,7 @@ impl Watcher {
             hit: None,
             exit: None,
             prev: None,
+            seq: 0,
         })
     }
 
@@ -370,6 +441,51 @@ impl Watcher {
         self.hit = None;
         self.exit = None;
         self.prev = prev;
+    }
+
+    /// A point in the line stream. Take it before a one-shot `kubectl get pods` starts and pass
+    /// it to [`Watcher::reconcile`]: rows a watch line set after it are newer than the snapshot.
+    pub fn mark(&self) -> u64 {
+        self.seq
+    }
+
+    /// Replaces the pod rows by a snapshot (`lines` of a one-shot `kubectl get pods` with the
+    /// same selectors): rows the snapshot does not hold are dropped (a `-w` table never says
+    /// a pod was deleted); rows a watch line set after `since` stay. `false`: not a pods
+    /// watch, or the snapshot is not a pod table (nothing changes).
+    pub fn reconcile(&mut self, lines: &[&str], since: u64) -> bool {
+        if self.parser != Parser::KubectlPods {
+            return false;
+        }
+        let mut t = self.clone();
+        t.pod_cols = None;
+        t.pods.clear();
+        t.json.clear();
+        for l in lines {
+            t.feed_pods(l);
+        }
+        if !t.json.is_empty() {
+            return false;
+        }
+        if t.pod_cols.is_none() {
+            // No header: an empty namespace says so; anything else is not a table.
+            if !lines.iter().any(|l| l.starts_with("No resources found")) || self.pod_cols.is_none()
+            {
+                return false;
+            }
+        }
+        self.pods
+            .retain(|k, p| t.pods.contains_key(k) || p.at > since);
+        for (k, p) in t.pods {
+            match self.pods.get(&k) {
+                Some(o) if o.at > since => {}
+                _ => {
+                    self.pods.insert(k, Pod { at: 0, ..p });
+                }
+            }
+        }
+        self.pod_cols = self.pod_cols.or(t.pod_cols);
+        true
     }
 
     /// One output line (no newline).
@@ -427,6 +543,7 @@ impl Watcher {
             Some(n) => format!("{n}/{name}"),
             None => name.to_string(),
         };
+        self.seq += 1;
         if deleted {
             self.pods.remove(&key);
             return;
@@ -466,6 +583,7 @@ impl Watcher {
                 restarts,
                 restarts_text,
                 age,
+                at: self.seq,
             },
         );
     }
@@ -540,6 +658,7 @@ impl Watcher {
                 restarts,
                 restarts_text: restarts.to_string(),
                 age: String::new(),
+                at: self.seq,
             },
         );
     }
@@ -879,6 +998,92 @@ mod tests {
                 "15s"
             ]
         );
+    }
+
+    const PODS_SNAP: &str = include_str!("../tests/fixtures/watch/kubectl_pods_snapshot.txt");
+
+    fn lines(s: &str) -> Vec<&str> {
+        s.lines().collect()
+    }
+
+    #[test]
+    fn a_snapshot_drops_pods_the_watch_never_said_were_deleted() {
+        let mut w = Watcher::new(Parser::KubectlPods, &[], &[], false).unwrap();
+        for l in PODS_W.lines() {
+            w.feed(l);
+        }
+        assert_eq!(w.summary().unwrap().rows.len(), 3);
+        let m = w.mark();
+        assert!(w.reconcile(&lines(PODS_SNAP), m));
+        let s = w.summary().unwrap();
+        assert_eq!(s.text, "2 pods · 2 ready");
+        assert!(!s.needs);
+        assert_eq!(s.state, State::Ok);
+    }
+
+    #[test]
+    fn a_snapshot_never_overrides_a_newer_line_and_adds_missing_rows() {
+        let mut w = Watcher::new(Parser::KubectlPods, &[], &[], false).unwrap();
+        w.feed("NAME   READY   STATUS    RESTARTS   AGE");
+        w.feed("widgets-api-7d9f8b6c5-x2k4p   1/1   Running   0   3h");
+        let m = w.mark();
+        // A pod created after the snapshot was taken stays.
+        w.feed("widgets-web-5c8d7f9b4-m8n2q   0/1   Pending   0   1s");
+        assert!(w.reconcile(&lines(PODS_SNAP), m));
+        let s = w.summary().unwrap();
+        assert_eq!(s.rows.len(), 2);
+        assert!(
+            s.rows
+                .iter()
+                .any(|r| r[0].starts_with("widgets-web") && r[2] == "Pending")
+        );
+        assert!(!s.rows.iter().any(|r| r[0].starts_with("widgets-worker")));
+    }
+
+    #[test]
+    fn an_empty_snapshot_clears_and_junk_changes_nothing() {
+        let mut w = Watcher::new(Parser::KubectlPods, &[], &[], false).unwrap();
+        for l in PODS_W.lines() {
+            w.feed(l);
+        }
+        let m = w.mark();
+        assert!(!w.reconcile(&["error: the server is down"], m));
+        assert_eq!(w.summary().unwrap().rows.len(), 3);
+        assert!(w.reconcile(&["No resources found in demo namespace."], m));
+        assert_eq!(w.summary().unwrap().text, "no pods");
+        let mut n = Watcher::new(Parser::DockerPs, &[], &[], false).unwrap();
+        assert!(!n.reconcile(&lines(PODS_SNAP), 0));
+    }
+
+    #[test]
+    fn reconcile_argv_is_derived_by_words_or_not_at_all() {
+        let d = |s: &str| reconcile_argv(&argv(s));
+        assert_eq!(
+            d("kubectl get pods -n demo -w -l app=widgets"),
+            Some(argv("kubectl get pods -n demo -l app=widgets"))
+        );
+        assert_eq!(
+            d("kubectl -n demo get po --watch -o wide"),
+            Some(argv("kubectl -n demo get po -o wide"))
+        );
+        assert_eq!(
+            d("/usr/bin/kubectl get pods -A -w --context=demo"),
+            Some(argv("/usr/bin/kubectl get pods -A --context=demo"))
+        );
+        // Not a watch, not pods, events carry deletions, other outputs, unknown flags.
+        assert_eq!(d("kubectl get pods -n demo"), None);
+        assert_eq!(d("kubectl get deploy -w"), None);
+        assert_eq!(d("kubectl get pods -w --output-watch-events"), None);
+        assert_eq!(d("kubectl get pods -w -o json"), None);
+        assert_eq!(d("kubectl get pods -w --token abc"), None);
+        assert_eq!(d("kubectl get pods -w --no-headers"), None);
+        assert_eq!(d("kubectl get pods -w -n"), None);
+        // Words stay words: nothing is expanded, no shell runs.
+        assert_eq!(
+            d("kubectl get pods -w $HOME;x"),
+            Some(argv("kubectl get pods $HOME;x"))
+        );
+        assert_eq!(d("sh -c kubectl"), None);
     }
 
     #[test]

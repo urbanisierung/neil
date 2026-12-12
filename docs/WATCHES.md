@@ -53,8 +53,14 @@ cwd = "~/src/widgets"
 | `parser` | How Neil reads the output (see below). | `auto` |
 | `ok` | Regular expressions. A matching line means all is well. | none |
 | `fail` | Regular expressions. A matching line means the command failed. | none |
+| `every` | Only with `kind = "once"`: run it again this long after the last run ended, such as `"10s"`, `"2m"` or `"1h"` (at least 5 seconds). | run once |
+| `notify` | `true`: notify when it needs you. `false`: never. `"fail"`: only when it failed, not while it waits. | `true` |
 
 Only your own config file can hold `[[command]]`. A project's `neil.toml` cannot add commands. `neil config check` names each problem, for example a pattern that is not a valid regular expression. At most 16 patterns per list, each at most 200 characters.
+
+### Run again: `every`
+
+`every = "10s"` on a `kind = "once"` command runs it again `every` after the last run ended. A run never starts while the one before still runs. Between runs the row keeps the last reading (and still needs you if the last run failed), so it does not flash. You get one notification when it turns bad, not one per run. Stopping the row, closing it or quitting Neil stops the reruns. `every` on a `watch` command is a config error (it runs all the time already).
 
 ## Commands from the repository
 
@@ -91,7 +97,11 @@ Your `fail` patterns apply with every parser. A match always makes the state bad
 
 The row shows the name and one line, for example `pods · 3 pods · 2 ready · 1 CrashLoopBackOff · 1 restart`. Details show `Watch` with the same line, then a table of the 10 worst rows, then the live output.
 
-When a running watch changes from good to bad, Neil sends one notification: `Watch needs you: <name>` and the line. It uses the notification kind `session_failed`, so `[notify]` settings and quiet hours apply. Neil sends the next notification only after the watch was good again, or after you start it again. A stopped watch does not need you; Details keep its last reading.
+When a running watch changes from good to bad, Neil sends one notification: `Watch needs you: <name>` and the line. It uses the notification kind `session_failed`, so `[notify]` settings and quiet hours apply. Neil sends the next notification only after the watch was good again, or after you start it again. A stopped watch does not need you; Details keep its last reading. `notify = false` sends nothing for that command. `notify = "fail"` sends only when the state is failed (a bad status, a `fail` match, a non-zero exit), not for pods that only wait.
+
+### Deleted pods
+
+`kubectl get pods -w` never says that a pod was deleted: the row would stay `Terminating`. So for a pods watch that has `-w`, `--watch` or `--watch-only`, Neil runs the same command once without the watch flag every 30 seconds (same `-n`, `-A`, `-l`, `--field-selector`, `--context` and `-o wide`) and drops the pods the list no longer holds. It runs on its own thread, one at a time, with at most 1 MiB of output and 20 seconds, redacted like all output, and it never shows in the log. It stops with the row. Neil skips it for `--output-watch-events` (the events say deletions), for `-o json` and for flags it does not know.
 
 ## Safety
 
@@ -103,3 +113,12 @@ When a running watch changes from good to bad, Neil sends one notification: `Wat
 - Your saved commands live in your own config. Neil writes nothing into a repository, so other people who work on it see no change.
 
 See also [Services](SERVICES.md) and the [security model](SECURITY.md).
+
+## Live state and editing in the palette
+
+A command that has a row shows its state in the palette: the glyph (`▶` `◔` `✗` `✓`) and the one-line reading. The data is the rows snapshot the lanes already hold; the palette polls nothing.
+
+Press `Ctrl+E` on a saved command to edit it, or `Ctrl+N` to add one. The form has name, command (split like a shell, no expansion), kind, every, notify and project. `Space` or the arrow keys change kind and notify, `Up` and `Down` move between fields, `Enter` saves, `Ctrl+D` twice deletes, `Esc` goes back.
+
+Neil writes only your own config file (the `[[command]]` list), as a background job: the new text is checked first, written to a temporary file and renamed into place. Comments, other tables and the formatting of lines you did not change stay as they were. A repository's `.neil/commands.toml` is never written: `Ctrl+E` on a repo command opens a copy for your config instead. Settings that the form does not show (`cwd`, `parser`, `ok`, `fail`) keep their values; edit those in the file.
+

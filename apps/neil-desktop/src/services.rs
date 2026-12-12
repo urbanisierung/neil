@@ -81,7 +81,9 @@ pub(crate) fn commands(
     repos: &[String],
 ) -> (Vec<neil_core::commands::Command>, Option<String>) {
     let cfg = w.orchestrator.cfg();
-    let user = neil_core::commands::user(&cfg);
+    // The file itself, so a change made in the palette shows before the config reloads.
+    let user = neil_core::commands::read_user(&|k| std::env::var_os(k))
+        .unwrap_or_else(|| neil_core::commands::user(&cfg));
     let (repo, warn) = match repos.first().and_then(|r| checkout(w, r)) {
         Some(dir) => neil_core::commands::read_repo(&dir),
         None => (vec![], None),
@@ -232,6 +234,10 @@ fn notify_needs(w: &Arc<Wire>, stop: CancellationToken) {
                 let Some(v) = HOST.get().and_then(|h| h.view(a)) else {
                     return;
                 };
+                // `notify = false | "fail"` of the saved command (View::tells).
+                if !v.tells() {
+                    return;
+                }
                 let title = (w.db.activities(neil_storage::ActivityScope::All).ok())
                     .and_then(|v| v.into_iter().find(|x| x.id == a))
                     .map(|x| x.title)

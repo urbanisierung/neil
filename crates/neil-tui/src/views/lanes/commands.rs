@@ -3,7 +3,10 @@
 //! (newest first), so a rerun is two keys: `!`, `Enter`. Then the project's saved commands,
 //! the global ones and the repository's (`.neil/commands.toml`, read only). Typing filters;
 //! a typed command that matches nothing runs as written (`[once:] cmd [@ folder]`).
-//! The saved commands are read on a job (a file read): never on the loop.
+//! The saved commands are read on a job (a file read): never on the loop. Rows show the live
+//! state of a command that has a row (glyph and reading, from the snapshot). `Ctrl+E` edits the
+//! selected saved command, `Ctrl+N` adds one: a small form that writes only your own config
+//! (a job; a repository's commands are read only, `Ctrl+E` on one copies it to yours).
 
 use super::Msg as Lanes;
 use crate::ui::vlist::{ListState, VList};
@@ -11,7 +14,7 @@ use crate::ui::{Node, Role, col, modal, text};
 use crate::views::home::store::Store;
 use crate::views::lens::artifacts::paint;
 use crate::{App, Msg as Root};
-use neil_core::commands::{Command, Mode as CmdMode, Source};
+use neil_core::commands::{Command, Edit, Mode as CmdMode, Notify, Source};
 use neil_core::kind::ActivityKind;
 use neil_core::project::{ActivityId, ProjectId};
 use neil_ui::stage::keys::lanes as hints;
@@ -32,6 +35,113 @@ pub type Loaded = Result<(Vec<Command>, Option<String>), String>;
 pub enum Job {
     /// The project's name and repositories.
     Load(String, Vec<String>),
+    /// A change to your config file.
+    Edit(Edit),
+}
+
+/// Fields of the edit form, in order.
+const LABELS: [&str; 6] = ["Name", "Command", "Kind", "Every", "Notify", "Project"];
+const KIND: usize = 2;
+const NOTIFY: usize = 4;
+const KINDS: [&str; 2] = ["watch", "once"];
+const NOTIFYS: [&str; 3] = ["on", "off", "fail"];
+
+/// The edit form: add, edit or copy one command of your config.
+#[derive(Clone, Debug)]
+pub struct Form {
+    /// The command being edited (`None`: a new one). Its other settings (folder, parser,
+    /// patterns) stay as they are.
+    pub old: Option<Command>,
+    /// What a copy or new command starts from.
+    pub base: Command,
+    /// A copy of a repository command.
+    pub copy: bool,
+    pub f: [String; 6],
+    pub sel: usize,
+    pub err: Option<String>,
+    /// `Ctrl+D` once: asks again to delete.
+    pub del: bool,
+    /// Saving: the job has not answered.
+    pub busy: bool,
+}
+
+impl Form {
+    fn of(c: Option<&Command>, copy: bool) -> Self {
+        let base = c.cloned().unwrap_or_else(|| Command {
+            name: String::new(),
+            argv: vec![],
+            project: None,
+            cwd: None,
+            mode: CmdMode::Watch,
+            parser: None,
+            ok: vec![],
+            fail: vec![],
+            every: None,
+            notify: Notify::On,
+            source: Source::User,
+        });
+        let f = [
+            base.name.clone(),
+            base.line(),
+            if base.mode == CmdMode::Once {
+                "once"
+            } else {
+                "watch"
+            }
+            .into(),
+            base.every
+                .map(neil_core::commands::every_text)
+                .unwrap_or_default(),
+            match base.notify {
+                Notify::On => "on",
+                Notify::Off => "off",
+                Notify::Fail => "fail",
+            }
+            .into(),
+            base.project.clone().unwrap_or_default(),
+        ];
+        Self {
+            old: c.filter(|c| !copy && c.source == Source::User).cloned(),
+            base,
+            copy,
+            f,
+            sel: 0,
+            err: None,
+            del: false,
+            busy: false,
+        }
+    }
+
+    fn cycles(&self) -> bool {
+        self.sel == KIND || self.sel == NOTIFY
+    }
+
+    /// The command the fields say, or what is wrong with them.
+    pub fn command(&self) -> Result<Command, String> {
+        let argv = neil_orchestrator::service::words(&self.f[1])?;
+        let every = match self.f[3].trim() {
+            "" => None,
+            e => Some(neil_core::commands::parse_every(e)?),
+        };
+        Ok(Command {
+            name: self.f[0].trim().to_string(),
+            argv,
+            project: Some(self.f[5].trim().to_string()).filter(|p| !p.is_empty()),
+            mode: if self.f[KIND] == "once" {
+                CmdMode::Once
+            } else {
+                CmdMode::Watch
+            },
+            every,
+            notify: match self.f[NOTIFY].as_str() {
+                "off" => Notify::Off,
+                "fail" => Notify::Fail,
+                _ => Notify::On,
+            },
+            source: Source::User,
+            ..self.base.clone()
+        })
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -45,6 +155,9 @@ pub struct State {
     pub sel: usize,
     pub list: Rc<ListState>,
     pub pending: Vec<Job>,
+    /// The project's name and repositories, to read the commands again after a change.
+    pub load: (String, Vec<String>),
+    pub form: Option<Form>,
 }
 
 #[derive(Clone, Debug)]
@@ -56,6 +169,18 @@ pub enum Msg {
     Paste(String),
     Enter,
     Back,
+    /// `Ctrl+E` (edit the selected command) or `Ctrl+N` (a new one).
+    EditOpen(bool),
+    FType(Option<char>),
+    FPaste(String),
+    /// Next (`true`) or previous field.
+    FMove(bool),
+    /// Next (`true`) or previous value of a field that has fixed values.
+    FCycle(bool),
+    FSave,
+    FDelete,
+    FCancel,
+    Edited(Result<String, String>),
 }
 
 pub fn wrap(m: Msg) -> Root {
@@ -70,6 +195,26 @@ pub enum Entry {
     Saved(Command),
     /// The query, run as written.
     Typed(String),
+}
+
+/// The live state of a command's row: its glyph and one-line reading.
+type Live = ((&'static str, Role), String);
+
+fn live(app: &App, project: ProjectId, e: &Entry) -> Option<Live> {
+    let x = match e {
+        Entry::Recent(id, _) => app.home.snap.acts.iter().find(|a| a.id == *id)?,
+        Entry::Saved(c) => {
+            let k = c.key(project);
+            (app.home.snap.acts.iter()).find(|a| a.kind == ActivityKind::Service && a.key == k)?
+        }
+        Entry::Typed(_) => return None,
+    };
+    let b = crate::views::lanes::status::badge(app, x);
+    let glyph = *b.cells.get(1)?;
+    let reading = (crate::views::lanes::kinds::service::view(app, x))
+        .and_then(|v| v.watch.as_ref().map(|w| w.text.clone()))
+        .or_else(|| b.facts.first().map(|(_, w)| w.clone()))?;
+    Some((glyph, reading))
 }
 
 impl Entry {
@@ -175,6 +320,8 @@ pub fn typed(t: &str) -> Result<Command, String> {
         parser: None,
         ok: vec![],
         fail: vec![],
+        every: None,
+        notify: neil_core::commands::Notify::On,
         source: Source::User,
     })
 }
@@ -183,7 +330,8 @@ impl State {
     fn new(project: ProjectId, name: String, repos: Vec<String>) -> Self {
         Self {
             project,
-            pending: vec![Job::Load(name, repos)],
+            pending: vec![Job::Load(name.clone(), repos.clone())],
+            load: (name, repos),
             ..Default::default()
         }
     }
@@ -228,6 +376,7 @@ fn run_pending(app: &mut App) {
 pub fn run(job: Job, s: &dyn Store, send: &dyn Fn(Msg)) {
     match job {
         Job::Load(name, repos) => send(Msg::Loaded(s.commands(&name, &repos))),
+        Job::Edit(e) => send(Msg::Edited(s.edit_command(&e))),
     }
 }
 
@@ -243,8 +392,137 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
         }
         return;
     };
+    if let Some(f) = st.form.as_mut() {
+        match m {
+            Msg::Edited(_) | Msg::Loaded(_) | Msg::Back => {}
+            Msg::Open | Msg::EditOpen(_) => return,
+            _ if f.busy => return,
+            _ => {}
+        }
+    }
     match m {
         Msg::Open => {}
+        Msg::EditOpen(new) => {
+            let st = app.lanes.commands.as_ref().expect("open");
+            let all = entries(app, st);
+            let sel = all.get(st.sel.min(all.len().saturating_sub(1)));
+            let saved = |n: &str| {
+                (st.saved.iter().flatten())
+                    .find(|c| c.name.eq_ignore_ascii_case(n))
+                    .cloned()
+            };
+            let form = if new {
+                Form::of(None, false)
+            } else {
+                match sel.and_then(|e| match e {
+                    Entry::Recent(_, t) => saved(t),
+                    Entry::Saved(c) => Some(c.clone()),
+                    Entry::Typed(_) => None,
+                }) {
+                    Some(c) => Form::of(Some(&c), c.source == Source::Repo),
+                    None => {
+                        let st = app.lanes.commands.as_mut().expect("open");
+                        st.warn = Some("Select a saved command to edit (Ctrl+N adds one)".into());
+                        return;
+                    }
+                }
+            };
+            let st = app.lanes.commands.as_mut().expect("open");
+            st.warn = None;
+            st.form = Some(form);
+        }
+        Msg::FType(c) => {
+            let f = st.form.as_mut().expect("form");
+            f.del = false;
+            if f.cycles() {
+                return;
+            }
+            let s = &mut f.f[f.sel];
+            match c {
+                Some(c) if s.chars().count() < MAX_QUERY => s.push(c),
+                Some(_) => {}
+                None => {
+                    s.pop();
+                }
+            }
+        }
+        Msg::FPaste(t) => {
+            let f = st.form.as_mut().expect("form");
+            if !f.cycles() {
+                let s = &mut f.f[f.sel];
+                let room = MAX_QUERY.saturating_sub(s.chars().count());
+                s.extend(t.chars().filter(|c| !c.is_control()).take(room));
+            }
+        }
+        Msg::FMove(next) => {
+            let f = st.form.as_mut().expect("form");
+            f.del = false;
+            let n = LABELS.len();
+            f.sel = if next {
+                (f.sel + 1) % n
+            } else {
+                (f.sel + n - 1) % n
+            };
+        }
+        Msg::FCycle(next) => {
+            let f = st.form.as_mut().expect("form");
+            let all: &[&str] = if f.sel == KIND { &KINDS } else { &NOTIFYS };
+            if f.cycles() {
+                let i = all.iter().position(|v| *v == f.f[f.sel]).unwrap_or(0);
+                let n = all.len();
+                f.f[f.sel] = all[if next { (i + 1) % n } else { (i + n - 1) % n }].into();
+            }
+        }
+        Msg::FCancel => st.form = None,
+        Msg::FSave => {
+            let f = st.form.as_mut().expect("form");
+            match f.command() {
+                Err(e) => f.err = Some(e),
+                Ok(new) => {
+                    f.err = None;
+                    f.busy = true;
+                    let old = (f.old.as_ref()).map(|o| (o.name.clone(), o.project.clone()));
+                    st.pending.push(Job::Edit(Edit::Upsert {
+                        old,
+                        new: Box::new(new),
+                    }));
+                }
+            }
+        }
+        Msg::FDelete => {
+            let f = st.form.as_mut().expect("form");
+            let Some(o) = f.old.clone() else {
+                f.err = Some("Nothing to delete: this command is not saved yet".into());
+                return;
+            };
+            if !f.del {
+                f.del = true;
+                f.err = Some("Ctrl+D again to delete it from your config".into());
+                return;
+            }
+            f.busy = true;
+            st.pending.push(Job::Edit(Edit::Delete {
+                name: o.name,
+                project: o.project,
+            }));
+        }
+        Msg::Edited(r) => match r {
+            Ok(line) => {
+                st.form = None;
+                st.pending
+                    .push(Job::Load(st.load.0.clone(), st.load.1.clone()));
+                app.lanes.status = line;
+            }
+            Err(e) => {
+                if let Some(f) = st.form.as_mut() {
+                    f.busy = false;
+                    f.del = false;
+                    f.err = Some(e);
+                } else {
+                    st.warn = Some(e);
+                }
+            }
+        },
         Msg::Loaded(r) => match r {
             Ok((v, warn)) => {
                 st.saved = Some(v);
@@ -269,12 +547,18 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
             }
             st.sel = 0;
         }
+        Msg::Paste(t) if st.form.is_some() => {
+            return update(app, Msg::FPaste(t), fx);
+        }
         Msg::Paste(t) => {
             let room = MAX_QUERY.saturating_sub(st.query.chars().count());
             (st.query).extend(t.chars().filter(|c| !c.is_control()).take(room));
             st.sel = 0;
         }
-        Msg::Back => app.lanes.commands = None,
+        Msg::Back => match st.form {
+            Some(_) => st.form = None,
+            None => app.lanes.commands = None,
+        },
         Msg::Enter => {
             let st = app.lanes.commands.as_ref().expect("open");
             let (p, sel) = (st.project, st.sel);
@@ -309,6 +593,29 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
 
 pub fn key(app: &App, k: &KeyEvent) -> Option<Root> {
     let s = app.lanes.commands.as_ref()?;
+    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+    if let Some(f) = &s.form {
+        let m = match (k.code, ctrl) {
+            (KeyCode::Char('d'), true) => Msg::FDelete,
+            (_, true) => return None,
+            (KeyCode::Esc, _) => Msg::FCancel,
+            (KeyCode::Enter, _) => Msg::FSave,
+            (KeyCode::Tab | KeyCode::Down, _) => Msg::FMove(true),
+            (KeyCode::BackTab | KeyCode::Up, _) => Msg::FMove(false),
+            (KeyCode::Left, _) if f.cycles() => Msg::FCycle(false),
+            (KeyCode::Right, _) if f.cycles() => Msg::FCycle(true),
+            (KeyCode::Char(' '), _) if f.cycles() => Msg::FCycle(true),
+            (KeyCode::Backspace, _) => Msg::FType(None),
+            (KeyCode::Char(c), _) => Msg::FType(Some(c)),
+            _ => return None,
+        };
+        return Some(wrap(m));
+    }
+    match (k.code, ctrl) {
+        (KeyCode::Char('e'), true) => return Some(wrap(Msg::EditOpen(false))),
+        (KeyCode::Char('n'), true) => return Some(wrap(Msg::EditOpen(true))),
+        _ => {}
+    }
     if k.modifiers
         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
     {
@@ -332,8 +639,74 @@ pub fn takes_text(app: &App) -> bool {
     app.lanes.commands.is_some()
 }
 
+/// The edit form.
+fn form_view(app: &App, f: &Form) -> Node<Root> {
+    let title = match (&f.old, f.copy) {
+        (Some(_), _) => "Edit command",
+        (None, true) => "Copy to your config",
+        (None, false) => "Add command",
+    };
+    let mut body: Vec<Node<Root>> = vec![];
+    if f.copy {
+        body.push(
+            text("repo command: read only; saving a copy to your config")
+                .class("text-muted truncate shrink-0")
+                .into(),
+        );
+    }
+    for (i, l) in LABELS.iter().enumerate() {
+        let v = &f.f[i];
+        let shown = if i == KIND || i == NOTIFY {
+            format!("‹ {v} ›")
+        } else if i == f.sel {
+            format!("{v}▏")
+        } else if v.is_empty() && i >= 3 {
+            "·".to_string()
+        } else {
+            v.clone()
+        };
+        let mark = if i == f.sel { "›" } else { " " };
+        let class = if i == f.sel {
+            "text-accent truncate shrink-0"
+        } else {
+            "truncate shrink-0"
+        };
+        body.push(text(format!("{mark} {l:<8}{shown}")).class(class).into());
+    }
+    body.push(
+        text("Your config file only; comments stay")
+            .class("text-muted truncate shrink-0")
+            .into(),
+    );
+    if let Some(e) = &f.err {
+        body.push(text(e.clone()).class("text-warning wrap shrink-0").into());
+    } else if f.busy {
+        body.push(text("Saving…").class("text-muted shrink-0").into());
+    }
+    let wd = app.cols.saturating_sub(6).clamp(30, 64);
+    let hint: &[(&str, &str)] = if f.old.is_some() {
+        hints::COMMAND_FORM_EDIT
+    } else {
+        hints::COMMAND_FORM
+    };
+    body.push(
+        text(hints::fit(&[hint], usize::from(wd.saturating_sub(4))))
+            .class("text-muted truncate shrink-0")
+            .into(),
+    );
+    let h = app.rows.saturating_sub(6).clamp(8, 18);
+    modal(
+        title,
+        col(&format!("w-{wd} h-{h}"), body),
+        wrap(Msg::FCancel),
+    )
+}
+
 pub fn view(app: &App) -> Option<Node<Root>> {
     let s = app.lanes.commands.as_ref()?;
+    if let Some(f) = &s.form {
+        return Some(form_view(app, f));
+    }
     let muted = |t: String| -> Node<Root> { text(t).class("text-muted truncate shrink-0").into() };
     let mut body: Vec<Node<Root>> = vec![
         text(format!("! {}▏", s.query))
@@ -354,7 +727,18 @@ pub fn view(app: &App) -> Option<Node<Root>> {
                 .into(),
         );
     } else {
-        let rows: Rc<Vec<(String, String)>> = Rc::new(all.iter().map(Entry::label).collect());
+        type Row = (String, String, (&'static str, Role));
+        let rows: Rc<Vec<Row>> = Rc::new(
+            (all.iter())
+                .map(|e| {
+                    let (t, d) = e.label();
+                    match live(app, s.project, e) {
+                        Some((g, r)) => (t, r, g),
+                        None => (t, d, ("›", Role::Accent)),
+                    }
+                })
+                .collect(),
+        );
         let r2 = rows.clone();
         let list = VList::new(
             ID,
@@ -362,8 +746,8 @@ pub fn view(app: &App) -> Option<Node<Root>> {
             s.sel.min(rows.len().saturating_sub(1)),
             s.list.clone(),
             Rc::new(move |i, a, b, cx, sel| {
-                let (t, d) = &r2[i];
-                paint(a, b, cx, sel, ("›", Role::Accent), t, d);
+                let (t, d, m) = &r2[i];
+                paint(a, b, cx, sel, *m, t, d);
             }),
             Rc::new(|i| wrap(Msg::Sel(i))),
         );

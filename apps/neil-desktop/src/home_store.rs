@@ -303,6 +303,9 @@ impl Store for DesktopStore {
     ) -> Result<(Vec<neil_core::commands::Command>, Option<String>), String> {
         Ok(crate::services::commands(&self.w, project, repos))
     }
+    fn edit_command(&self, e: &neil_core::commands::Edit) -> Result<String, String> {
+        neil_core::commands::edit_user(&|k| std::env::var_os(k), e)
+    }
     fn run_command(
         &self,
         p: ProjectId,
