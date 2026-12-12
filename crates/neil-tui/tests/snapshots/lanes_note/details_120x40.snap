@@ -5,10 +5,10 @@
 │                        ││   ✎ Release checklist        1/3 │┃note · 1 of 3 done                                      ┃
 │                        ││                                  │┃                                                        ┃
 │                        ││                                  │┃› Release checklist                                     ┃
-│                        ││                                  │┃- [x] bump version                                      ┃
-│                        ││                                  │┃- [ ] changelog https://acme.example/widgets/changelog  ┃
-│                        ││                                  │┃- [ ] tag v2                                            ┃
-│                        ││                                  │┃plain line                                              ┃
+│                        ││                                  │┃  - [x] bump version                                    ┃
+│                        ││                                  │┃  - [ ] changelog https://acme.example/widgets/changelog┃
+│                        ││                                  │┃  - [ ] tag v2                                          ┃
+│                        ││                                  │┃  plain line                                            ┃
 │                        ││                                  │┃                                                        ┃
 │                        ││                                  │┃j/k line · Space tick · o open link · e edit            ┃
 │                        ││                                  │┃                                                        ┃

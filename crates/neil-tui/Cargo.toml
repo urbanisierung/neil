@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 # Plan H8 / E1: pinned; every import goes through `neil_tui::ui`.
-cascivo-tui = "=0.2.1"
+cascivo-tui = "=0.3.0"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "underline-color", "layout-cache"] }
 neil-ui.workspace = true
 neil-core.workspace = true

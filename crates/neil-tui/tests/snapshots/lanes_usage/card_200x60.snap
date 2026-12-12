@@ -5,11 +5,11 @@
 ┃                                  ┃│   ● Fix flaky upload test                            ││as of 1 min ago                                                                                           │
 ┃                                  ┃│                                                      ││                                                                                                          │
 ┃                                  ┃│                                                      ││5h         62% · resets 15:00 · in 1h 40m                                                                 │
-┃                                  ┃│                                                      ││estimate: at this rate the 5h limit is reached at 13:05                                                   │
+┃                                  ┃│                                                      ││  estimate: at this rate the 5h limit is reached at 13:05                                                 │
 ┃                                  ┃│                                                      ││  burn     12.3k tokens this hour                                                                         │
-┃                                  ┃│                                                      ││one more session: limit about 12:40                                                                       │
+┃                                  ┃│                                                      ││  one more session: limit about 12:40                                                                     │
 ┃                                  ┃│                                                      ││7d         31% · resets 15:00 · in 1h 40m                                                                 │
-┃                                  ┃│                                                      ││no estimate: too little history                                                                           │
+┃                                  ┃│                                                      ││  no estimate: too little history                                                                         │
 ┃                                  ┃│                                                      ││                                                                                                          │
 ┃                                  ┃│                                                      ││Most use this hour (local sessions)                                                                       │
 ┃                                  ┃│                                                      ││  9.0k     Fix flaky upload test                                                                          │

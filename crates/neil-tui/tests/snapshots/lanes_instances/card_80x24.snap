@@ -2,9 +2,9 @@
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ ▶ Pr┏ Instances ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓─────┐
 │   Bi┃ demo-a  work                                                     ┃     │
-│     ┃ schedules: work · sessions open: 1                               ┃     │
+│     ┃         schedules: work · sessions open: 1                       ┃     │
 │     ┃ demo-b  work (this)                                              ┃     │
-│     ┃ schedules: — · sessions open: 0                                  ┃     │
+│     ┃         schedules: — · sessions open: 0                          ┃     │
 │     ┃ Esc close                                                        ┃     │
 │     ┃                                                                  ┃     │
 │     ┃                                                                  ┃     │

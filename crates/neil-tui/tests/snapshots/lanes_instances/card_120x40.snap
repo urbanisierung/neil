@@ -10,9 +10,9 @@
 │                        ││                                  ││Agent      Claude Code                                  │
 │                        │┏ Instances ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                         │
 │                        │┃ demo-a  work                                                     ┃; its pane shows when it │
-│                        │┃ schedules: work · sessions open: 1                               ┃                         │
+│                        │┃         schedules: work · sessions open: 1                       ┃                         │
 │                        │┃ demo-b  work (this)                                              ┃                         │
-│                        │┃ schedules: — · sessions open: 0                                  ┃                         │
+│                        │┃         schedules: — · sessions open: 0                          ┃                         │
 │                        │┃ Esc close                                                        ┃                         │
 │                        │┃                                                                  ┃                         │
 │                        │┃                                                                  ┃                         │

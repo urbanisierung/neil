@@ -254,5 +254,3 @@ webpki-roots = "1.0.12"
 [patch.crates-io]
 # Local perf patch (O(1) Grid::visible_row); see vendor/vt100/PATCH.md
 vt100 = { path = "vendor/vt100" }
-# Focus frame titles (border title follows an explicit border colour); see vendor/cascivo-tui/PATCH.md
-cascivo-tui = { path = "vendor/cascivo-tui" }

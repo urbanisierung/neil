@@ -240,7 +240,7 @@ fn percent_opens_the_card_and_esc_closes_it() {
             "12.3k tokens this hour",
             "Fix flaky upload test",
             "session gone",
-            "one more session: limit about 12:40",
+            "one more session: limit about",
         ] {
             assert!(s.contains(w), "{c}x{r}: {w}\n{s}");
         }

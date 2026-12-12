@@ -445,7 +445,9 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cascivo-tui"
-version = "0.2.1"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68facf6321b8ff0a4878b37874df30cb6f3e770849a04a73132ea1ef62cba345"
 dependencies = [
  "ratatui",
 ]
