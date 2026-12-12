@@ -940,7 +940,7 @@ mod tests {
         };
         let (host, _fx, errs) = PluginHost::start(reg.loadable().0, cfg);
         assert!(errs.is_empty(), "{errs:?}");
-        crate::plugin::set_host_for_test(Arc::new(host));
+        let _host_guard = crate::plugin::set_host_for_test(Arc::new(host));
 
         let db = Db::open_in_memory().unwrap();
         let hostsess = db.sub_host(1).unwrap();
@@ -1002,7 +1002,7 @@ mod tests {
         };
         let (host, _fx, errs) = PluginHost::start(reg.loadable().0, cfg);
         assert!(errs.is_empty(), "{errs:?}");
-        crate::plugin::set_host_for_test(Arc::new(host));
+        let _host_guard = crate::plugin::set_host_for_test(Arc::new(host));
         let db = Db::open_in_memory().unwrap();
         let hostsess = db.sub_host(1).unwrap();
         // An external row of ticket T-2, added as `a e` does.

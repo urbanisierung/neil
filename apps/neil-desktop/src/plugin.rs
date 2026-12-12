@@ -511,17 +511,34 @@ mod runtime {
         }
     }
 
-    static HOST: std::sync::OnceLock<Arc<PluginHost>> = std::sync::OnceLock::new();
+    static HOST: std::sync::RwLock<Option<Arc<PluginHost>>> = std::sync::RwLock::new(None);
+
+    /// Held by a test for as long as its host is the running one: tests that need a host
+    /// run one after the other, each with its own, so none sees the host of another.
     #[cfg(all(test, feature = "plugin-compile"))]
-    #[cfg(test)]
-    pub fn set_host_for_test(h: Arc<PluginHost>) {
-        let _ = HOST.set(h);
+    pub struct TestHost(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+    #[cfg(all(test, feature = "plugin-compile"))]
+    impl Drop for TestHost {
+        fn drop(&mut self) {
+            *HOST.write().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+    }
+
+    /// Make `h` the running host until the returned guard drops. Waits for any other
+    /// test that holds one.
+    #[cfg(all(test, feature = "plugin-compile"))]
+    pub fn set_host_for_test(h: Arc<PluginHost>) -> TestHost {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        *HOST.write().unwrap_or_else(|e| e.into_inner()) = Some(h);
+        TestHost(g)
     }
 
     /// The running plugin host, once [`start`] has made one. Subscriptions of
     /// `kind = "plugin"` poll through it.
     pub fn host() -> Option<Arc<PluginHost>> {
-        HOST.get().cloned()
+        HOST.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// The host, waiting (without blocking a thread) up to `wait` for [`start`]: the
@@ -606,7 +623,13 @@ mod runtime {
             return None;
         }
         let host = Arc::new(host);
-        let _ = HOST.set(host.clone());
+        {
+            // The first host stays the running one.
+            let mut w = HOST.write().unwrap_or_else(|e| e.into_inner());
+            if w.is_none() {
+                *w = Some(host.clone());
+            }
+        }
         tokio::spawn(forward_events(
             host.clone(),
             w.bus.subscribe(),
