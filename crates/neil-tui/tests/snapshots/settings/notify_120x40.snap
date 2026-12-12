@@ -29,13 +29,13 @@
 │ Updates              │┃   Which rule name raises which kind of notification. · default built-in                      ┃
 │ Web and remote       │┃ mute_repos                     —                                                    default  ┃
 │ Integrations         │┃   Repositories (owner/name) whose sessions never raise a desktop notification. · default non ┃
-│ Bridges              │┃ mute_sessions                  —                                                    default  ┃
-│ Overlay              │┃   Session ids that never raise a desktop notification. · default none                        ┃
+│ Plugins              │┃ mute_sessions                  —                                                    default  ┃
+│ Bridges              │┃   Session ids that never raise a desktop notification. · default none                        ┃
+│ Overlay              │┃                                                                                              ┃
 │ Light                │┃                                                                                              ┃
 │ Groups               │┃                                                                                              ┃
 │ Key bindings         │┃                                                                                              ┃
 │ States               │┃                                                                                              ┃
-│ Flows                │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
  Space toggle · x reset · / search · u undo · h sections · Shift+E edit file · Esc back

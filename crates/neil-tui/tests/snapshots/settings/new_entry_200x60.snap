@@ -29,9 +29,10 @@
 │ Updates              ││                                           ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
 │ Web and remote       ││                                           ┃ id            demo-tab                                       ┃                                                                   │
 │ Integrations         ││                                           ┃ title                                                        ┃                                                                   │
-│ Bridges              ││                                           ┃ queue                                                        ┃                                                                   │
-│ Overlay              ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
-│ Light                ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Plugins              ││                                           ┃ queue                                                        ┃                                                                   │
+│ Bridges              ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
+│ Overlay              ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Light                ││                                                                                                                                                                              │
 │ Groups               ││                                                                                                                                                                              │
 │ Key bindings         ││                                                                                                                                                                              │
 │ States               ││                                                                                                                                                                              │
@@ -45,7 +46,6 @@
 │ Setup repositories...││                                                                                                                                                                              │
 │ Config sync...       ││                                                                                                                                                                              │
 │ Reset Neil...        ││                                                                                                                                                                              │
-│                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │

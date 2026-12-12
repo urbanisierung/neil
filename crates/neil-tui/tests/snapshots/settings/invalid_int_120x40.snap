@@ -29,13 +29,13 @@
 │ Updates              │┃                                                                                              ┃
 │ Web and remote       │┃                                                                                              ┃
 │ Integrations         │┃                                                                                              ┃
+│ Plugins              │┃                                                                                              ┃
 │ Bridges              │┃                                                                                              ┃
 │ Overlay              │┃                                                                                              ┃
 │ Light                │┃                                                                                              ┃
 │ Groups               │┃                                                                                              ┃
 │ Key bindings         │┃                                                                                              ┃
 │ States               │┃                                                                                              ┃
-│ Flows                │┃                                                                                              ┃
 └──────────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
  ! result is not a valid config: invalid global.max_concurrent_sessions: more than this demo allows (64)
  Enter save · Esc cancel · Ctrl+U clear · Ctrl+Q quit

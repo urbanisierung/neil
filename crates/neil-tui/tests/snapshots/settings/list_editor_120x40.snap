@@ -29,13 +29,13 @@
 │ Updates              ││                                                                                              │
 │ Web and remote       ││                                                                                              │
 │ Integrations         ││                                                                                              │
+│ Plugins              ││                                                                                              │
 │ Bridges              ││                                                                                              │
 │ Overlay              ││                                                                                              │
 │ Light                ││                                                                                              │
 │ Groups               ││                                                                                              │
 │ Key bindings         ││                                                                                              │
 │ States               ││                                                                                              │
-│ Flows                ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  a add · e edit · d delete · J/K move · Enter save · Esc cancel

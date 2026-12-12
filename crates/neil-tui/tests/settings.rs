@@ -646,3 +646,50 @@ fn this_device_rows_show_the_prefs() {
     assert!(r.contains("dark"), "{r}");
     assert!(r.contains("Not synced"), "{r}");
 }
+
+/// The Plugins group lists each installed plugin with its enabled state; every row is
+/// read-only (`neil plugin` manages them) and `docs` is the way to the guide.
+#[test]
+fn plugins_group_lists_installed_plugins_read_only() {
+    use neil_ui::views::settings::PluginRow;
+    let d = Data {
+        plugins: vec![
+            PluginRow {
+                name: "acme-tracker".into(),
+                version: "0.1.0".into(),
+                description: "Tickets of the acme tracker (demo).".into(),
+                enabled: true,
+                granted: "poll, emit-events".into(),
+            },
+            PluginRow {
+                name: "acme-notes".into(),
+                version: "0.2.0".into(),
+                ..PluginRow::default()
+            },
+        ],
+        ..Data::default()
+    };
+    let m = settings::build(&d, None);
+    let di = DEFS.iter().position(|x| x.key == "plugins").expect("def");
+    let sec = m.secs.iter().find(|s| s.def == di).expect("section");
+    let ids: Vec<&str> = sec.entries.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(ids, ["acme-tracker", "acme-notes"]);
+    assert!(sec.entries.iter().all(|e| e.lock.is_some()));
+    let rows: Vec<_> = m
+        .rows()
+        .filter(|r| r.covers.starts_with("plugins."))
+        .collect();
+    let val = |entry: usize, name: &str| {
+        rows.iter()
+            .find(|r| r.entry == entry && r.name == name)
+            .and_then(|r| r.value.clone())
+    };
+    assert_eq!(val(0, "enabled"), Some(toml::Value::Boolean(true)));
+    assert_eq!(val(1, "enabled"), Some(toml::Value::Boolean(false)));
+    assert_eq!(val(0, "granted"), Some("poll, emit-events".into()));
+    assert!(val(0, "docs").is_some_and(|v| v.to_string().contains("PLUGINS.md")));
+    // No plugin: one placeholder entry, nothing to change.
+    let none = settings::build(&Data::default(), None);
+    let sec = none.secs.iter().find(|s| s.def == di).expect("section");
+    assert!(sec.entries[0].template);
+}

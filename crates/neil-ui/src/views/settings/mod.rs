@@ -334,6 +334,18 @@ pub struct WorkflowRow {
     pub errors: Vec<String>,
 }
 
+/// An installed plugin as the Plugins section lists it (read-only; `neil plugin` manages them).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PluginRow {
+    pub name: String,
+    pub version: String,
+    pub description: String,
+    /// Turned on (a plugin runs only when it is enabled).
+    pub enabled: bool,
+    /// The capabilities you granted, comma separated; empty when none.
+    pub granted: String,
+}
+
 /// What the app loads for this view (`hub::settings::load`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Data {
@@ -360,6 +372,8 @@ pub struct Data {
     pub can_undo: bool,
     /// The workflow files of your workflow dirs.
     pub workflows: Vec<WorkflowRow>,
+    /// The installed plugins.
+    pub plugins: Vec<PluginRow>,
 }
 
 pub const MODES: usize = 1;
