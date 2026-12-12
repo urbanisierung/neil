@@ -891,29 +891,6 @@ pub mod items {
         items.into_iter().find(|i| i.key == key).map(|i| i.state)
     }
 
-    #[cfg(test)]
-    mod action_tests {
-        use super::*;
-
-        #[test]
-        fn an_action_answer_is_the_items_state_only_for_the_same_item() {
-            let k = ItemKind {
-                plugin: "acme-tracker".into(),
-                kind: "acme-tracker.ticket".into(),
-                hosts: vec!["tracker.example".into()],
-            };
-            let ok = r#"{"id":"T-1","title":"t","state":"done","needs":false,"text":"closed by you","url":"https://tracker.example/acme/widgets/1"}"#;
-            let st = state_of(&k, "T-1", ok).unwrap();
-            assert_eq!((st.state, st.text.as_str()), (State::Done, "closed by you"));
-            assert!(st.url.is_some());
-            // Another item's state, plain text or a link off the manifest hosts.
-            assert!(state_of(&k, "T-2", ok).is_none());
-            assert!(state_of(&k, "T-1", "closed").is_none());
-            let off = ok.replace("tracker.example", "evil.example");
-            assert!(state_of(&k, "T-1", &off).unwrap().url.is_none());
-        }
-    }
-
     /// Why `plugin` cannot answer now (not running, suspended, changed or not granted
     /// `activities`), `None` while it runs.
     pub fn down(plugin: &str) -> Option<String> {
@@ -966,6 +943,29 @@ pub mod items {
             st.state = State::Unknown;
             st.needs = false;
             st.facts.push(("Plugin".into(), d));
+        }
+    }
+
+    #[cfg(test)]
+    mod action_tests {
+        use super::*;
+
+        #[test]
+        fn an_action_answer_is_the_items_state_only_for_the_same_item() {
+            let k = ItemKind {
+                plugin: "acme-tracker".into(),
+                kind: "acme-tracker.ticket".into(),
+                hosts: vec!["tracker.example".into()],
+            };
+            let ok = r#"{"id":"T-1","title":"t","state":"done","needs":false,"text":"closed by you","url":"https://tracker.example/acme/widgets/1"}"#;
+            let st = state_of(&k, "T-1", ok).unwrap();
+            assert_eq!((st.state, st.text.as_str()), (State::Done, "closed by you"));
+            assert!(st.url.is_some());
+            // Another item's state, plain text or a link off the manifest hosts.
+            assert!(state_of(&k, "T-2", ok).is_none());
+            assert!(state_of(&k, "T-1", "closed").is_none());
+            let off = ok.replace("tracker.example", "evil.example");
+            assert!(state_of(&k, "T-1", &off).unwrap().url.is_none());
         }
     }
 }
