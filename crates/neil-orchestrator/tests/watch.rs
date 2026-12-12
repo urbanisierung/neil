@@ -258,14 +258,16 @@ fn every_reruns_without_overlap_keeps_the_need_and_stops() {
     h.start(5, spec, dir.path()).unwrap();
     let log = dir.path().join("runs.log");
     let text = || std::fs::read_to_string(&log).unwrap_or_default();
-    let mut dropped = false;
+    let (mut seen, mut dropped) = (false, false);
     assert!(until(Duration::from_secs(15), || {
-        // After the first failure it keeps needing you, also while a run is in progress.
-        if text().matches('e').count() >= 1 && h.view(5).is_some_and(|v| !v.needs()) {
-            dropped = true;
-        }
+        // After the first failure it keeps needing you, also while a run is in progress. Watch
+        // from the first need on: `e` is in the log a moment before the run's exit sets it.
+        let needs = h.view(5).is_some_and(|v| v.needs());
+        dropped |= seen && !needs;
+        seen |= needs;
         text().matches('e').count() >= 3
     }));
+    assert!(seen, "it never needed you");
     assert!(!dropped, "the need flashed between runs");
     let t = text();
     let t = t.lines().collect::<Vec<_>>();
