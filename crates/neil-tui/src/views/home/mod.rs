@@ -77,9 +77,10 @@ pub fn watch_out(e: &neil_core::Event) -> bool {
     e.kind == "watch.out" || e.kind == "service.out"
 }
 
-/// Whether bus event `e` is a service that started, stopped or ended (the rows reload).
+/// Whether bus event `e` is a service that started, stopped or ended, or notes the sync folder
+/// changed (the rows reload).
 pub fn service_state(e: &neil_core::Event) -> bool {
-    e.kind == "service.state"
+    e.kind == "service.state" || e.kind == "notes.synced"
 }
 
 /// The title of a fired command watch, from the bus event the scheduler appends

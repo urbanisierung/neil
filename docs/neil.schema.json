@@ -694,6 +694,23 @@
       },
       "type": "object"
     },
+    "NotesCfg": {
+      "additionalProperties": false,
+      "description": "`[notes]`: where notes are mirrored as markdown files (docs/LANES.md). User layer only.",
+      "properties": {
+        "sync_dir": {
+          "default": null,
+          "description": "Folder that also holds each note as a markdown file; edits there are picked up.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "off",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "NotifyCfg": {
       "additionalProperties": false,
       "description": "`[notify]`: native OS notifications (see docs/NOTIFICATIONS.md).",
@@ -3360,6 +3377,12 @@
       "$ref": "#/$defs/LimitsCfg",
       "default": {
         "hold_queue_on_forecast": true
+      }
+    },
+    "notes": {
+      "$ref": "#/$defs/NotesCfg",
+      "default": {
+        "sync_dir": null
       }
     },
     "notify": {

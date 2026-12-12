@@ -26,6 +26,7 @@ pub mod ledger;
 pub mod light;
 pub mod limits;
 pub mod local;
+pub mod note_sync;
 pub mod notify_rt;
 pub mod onboard;
 pub mod plan;

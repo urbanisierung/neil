@@ -35,6 +35,7 @@ mod ledger_cmd;
 mod limits_cmd;
 #[cfg(feature = "app-handle")]
 mod naming;
+mod note_sync;
 mod open_cmd;
 #[cfg(feature = "app-handle")]
 mod organize;
@@ -1130,6 +1131,7 @@ async fn start_ready(
     );
     spawn_auto_backup(&w, stop.clone());
     retention::spawn(&w, stop.clone());
+    note_sync::spawn(&w, stop.clone());
     startup::span("watchers");
     let orch = spawn_orchestrator(&w.orchestrator, &stop);
     // Plugins run on their own threads; the orchestrator only ever try_sends to them.

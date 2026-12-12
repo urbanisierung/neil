@@ -676,6 +676,15 @@ fn d_100() -> u32 {
     100
 }
 cfg!(
+    /// `[notes]`: where notes are mirrored as markdown files (docs/LANES.md). User layer only.
+    #[derive(Default)]
+    pub struct NotesCfg {
+        /// Folder for one markdown file per note (absolute or `~/…`). Unset: no sync.
+        #[serde(default)]
+        pub sync_dir: Option<String>,
+    }
+);
+cfg!(
     /// `[organize]`: AI names for sessions. User layer only; applied without restart.
     pub struct OrganizeCfg {
         /// Name sessions with a cheap model (costs money).
@@ -1105,6 +1114,7 @@ pub struct Config {
     pub limits: LimitsCfg,
     pub diary: DiaryCfg,
     pub organize: OrganizeCfg,
+    pub notes: NotesCfg,
     pub rail: RailCfg,
     pub shell: ShellCfg,
     pub config_agent: ConfigAgentCfg,

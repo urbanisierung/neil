@@ -69,6 +69,7 @@ const HAND_LIST: &[&str] = &[
     "notify.rules.<n>",
     "surface.remote.port",
     "backup.dir",
+    "notes.sync_dir",
     "backup.keep",
     "backup.interval_secs",
 ];

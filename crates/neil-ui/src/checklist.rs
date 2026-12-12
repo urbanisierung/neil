@@ -30,6 +30,18 @@ fn boxed(line: &str) -> Option<(bool, usize)> {
     Some((done, off + 3))
 }
 
+/// The display columns `(first, last)` of the box `[ ]` / `[x]` of `line`, when it is a box
+/// line. Everything before the box is ASCII (indent, marker, space), so a byte is a column.
+pub fn box_span(line: &str) -> Option<(usize, usize)> {
+    let (_, at) = boxed(line.strip_suffix('\r').unwrap_or(line))?;
+    Some((at - 1, at + 1))
+}
+
+/// The byte of the mark inside the box of `line` (`- [x]`: the `x`), when it is a box line.
+pub fn box_mark(line: &str) -> Option<usize> {
+    boxed(line.strip_suffix('\r').unwrap_or(line)).map(|(_, at)| at)
+}
+
 /// `(done, total, lines)` of `text`. Plain text has `total == 0`.
 pub fn parse(text: &str) -> (usize, usize, Vec<Line>) {
     let lines: Vec<Line> = text
@@ -125,6 +137,15 @@ mod tests {
         assert_eq!(tally(2, 5), "2/5");
         assert_eq!(tally(0, 3), "0/3");
         assert_eq!(tally(5, 5), "✓");
+    }
+
+    #[test]
+    fn box_columns() {
+        assert_eq!(box_span("- [ ] a"), Some((2, 4)));
+        assert_eq!(box_span("  * [x] a"), Some((4, 6)));
+        assert_eq!(box_mark("  * [x] a"), Some(5));
+        assert_eq!(box_span("plain"), None);
+        assert_eq!(box_span("- [y] a"), None);
     }
 
     #[test]

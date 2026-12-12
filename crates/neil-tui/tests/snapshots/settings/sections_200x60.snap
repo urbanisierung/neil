@@ -22,6 +22,7 @@
 ┃ Prices               ┃│ browser                           —                                                                                                                                 default  │
 ┃ Diary                ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the system default browser                                                                │
 ┃ Organize             ┃│                                                                                                                                                                              │
+┃ Notes                ┃│                                                                                                                                                                              │
 ┃ Config agent         ┃│                                                                                                                                                                              │
 ┃ Session grants       ┃│                                                                                                                                                                              │
 ┃ Retention            ┃│                                                                                                                                                                              │
@@ -45,7 +46,6 @@
 ┃ Setup repositories...┃│                                                                                                                                                                              │
 ┃ Config sync...       ┃│                                                                                                                                                                              │
 ┃ Reset Neil...        ┃│                                                                                                                                                                              │
-┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │

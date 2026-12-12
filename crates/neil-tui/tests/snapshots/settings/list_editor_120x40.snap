@@ -22,6 +22,7 @@
 │ Prices               ││   ┃  • ~/src/other                                               ┃                           │
 │ Diary                ││   ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                           │
 │ Organize             ││                                                                                              │
+│ Notes                ││                                                                                              │
 │ Config agent         ││                                                                                              │
 │ Session grants       ││                                                                                              │
 │ Retention            ││                                                                                              │
@@ -35,7 +36,6 @@
 │ Groups               ││                                                                                              │
 │ Key bindings         ││                                                                                              │
 │ States               ││                                                                                              │
-│ Flows                ││                                                                                              │
 └──────────────────────┘└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  a add · e edit · d delete · J/K move · Enter save · Esc cancel

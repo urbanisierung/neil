@@ -37,6 +37,7 @@ pub fn classify(old: &Config, new: &Config) -> Reload {
         ("bridges", old.bridges != new.bridges),
         ("integrations", old.integrations != new.integrations),
         ("backup", old.backup != new.backup),
+        ("notes", old.notes != new.notes),
         ("update", old.update != new.update),
     ]
     .into_iter()

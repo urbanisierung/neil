@@ -22,6 +22,7 @@
 ┃ Prices               ┃│ browser                        —                                                    default  │
 ┃ Diary                ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the syste │
 ┃ Organize             ┃│                                                                                              │
+┃ Notes                ┃│                                                                                              │
 ┃ Config agent         ┃│                                                                                              │
 ┃ Session grants       ┃│                                                                                              │
 ┃ Retention            ┃│                                                                                              │
@@ -35,7 +36,6 @@
 ┃ Groups               ┃│                                                                                              │
 ┃ Key bindings         ┃│                                                                                              │
 ┃ States               ┃│                                                                                              │
-┃ Flows                ┃│                                                                                              │
 ┗━━━━━━━━━━━━━━━━━━━━━━┛└──────────────────────────────────────────────────────────────────────────────────────────────┘
 
  j/k move · Enter/l fields · / search · u undo · D last save · Esc close · Ctrl+Q quit
