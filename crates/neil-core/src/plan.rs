@@ -737,7 +737,7 @@ mod tests {
             "Add watched PR \"Fix the cache\" in acme/widgets"
         );
         // Every kind today is derived, hidden or has its own step.
-        for k in crate::kind::ActivityKind::ALL {
+        for k in (crate::kind::ActivityKind::ALL.into_iter()).filter(|k| !k.spec().item) {
             let e = validate(&plan(vec![item(k.as_str(), None)]), &ctx()).unwrap_err();
             assert!(e.to_string().contains("not added by add_item"), "{e}");
         }
@@ -948,8 +948,8 @@ mod tests {
     #[test]
     fn prompt_lists_kinds_and_context_names() {
         let p = planner_prompt("x", &ctx());
-        // `add_item` shows once an item kind exists (none yet).
-        assert!(!p.contains("add_item"));
+        // `add_item` shows once an item kind exists.
+        assert!(p.contains("add_item"));
         for k in STEP_KINDS.iter().filter(|k| **k != "add_item") {
             assert!(p.contains(&format!("\"{k}\"")), "{k}");
         }

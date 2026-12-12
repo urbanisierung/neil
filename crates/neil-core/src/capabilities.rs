@@ -918,7 +918,7 @@ pub static ALL: &[Capability] = &[
     Capability {
         id: "lanes.runs",
         title: "Workflow runs in the lanes",
-        summary: "a r in the lanes follows the latest run of a workflow on a branch (CI, nightly, deploy), read-only.",
+        summary: "a r in the lanes follows the latest run of a workflow on a branch, read-only.",
         category: Category::Keyboard,
         sections: &[],
         files: &[],

@@ -62,7 +62,7 @@ fn hidden_kinds_have_no_letter_and_only_need_kinds_can_need() {
 
 #[test]
 fn add_item_refuses_derived_hidden_and_own_step_kinds() {
-    for k in KINDS {
+    for k in KINDS.iter().filter(|k| !k.item) {
         assert!(!add_item_allowed(k), "{}", k.stored);
     }
     let item = neil_core::kind::KindSpec {
