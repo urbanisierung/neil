@@ -57,7 +57,7 @@ pub struct Row<'a> {
     /// Sessions that need you, shown in red before the count.
     pub alert: usize,
     /// A status column, one glyph per cell, right-aligned before the count.
-    pub cells: &'a [(&'static str, super::theme::Tone)],
+    pub cells: &'a [(&'static str, super::Role)],
     pub count: Option<usize>,
 }
 
@@ -201,7 +201,7 @@ impl<M> Widget<M> for Tree<M> {
 
 /// A count such as ` 2/5` (a note's checklist): data, not state, so the status column never
 /// cuts it; the label is cut instead. Short on purpose: `d/dd` and a space.
-fn is_tally(cells: &[(&'static str, super::theme::Tone)]) -> bool {
+fn is_tally(cells: &[(&'static str, super::Role)]) -> bool {
     cells.len() <= 6
         && cells.iter().any(|c| c.0 == "/")
         && cells
@@ -243,7 +243,7 @@ fn paint(r: &Row<'_>, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
     let cells = &r.cells[..r.cells.len().min(room)];
     for (g, t) in cells.iter().rev() {
         right = right.saturating_sub(1);
-        let st = if sel { st } else { st.fg(t.color(cx.theme)) };
+        let st = if sel { st } else { st.fg(cx.theme.color(*t)) };
         b.set_stringn(right, a.y, g, 1, st);
     }
     if !cells.is_empty() {

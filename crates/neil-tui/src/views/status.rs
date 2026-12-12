@@ -6,17 +6,12 @@
 //! the user, blank otherwise. PR cells are fixed columns: state, CI, review, merge, unread.
 
 use crate::ui::Role;
-use crate::ui::theme::Tone;
 use neil_core::Light;
 use neil_core::pr_status::{Ci, Merge, PrState, PrStatus, Review};
 use neil_storage::ActivityEventRow;
 
 /// One glyph and its colour.
-pub type Cell = (&'static str, Tone);
-
-const fn ro(x: Role) -> Tone {
-    Tone::Role(x)
-}
+pub type Cell = (&'static str, Role);
 
 /// How an activity stands.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,9 +64,9 @@ impl Badge {
     }
 }
 
-const NEEDS: Cell = ("!", ro(Role::Warning));
-const NONE: Cell = (" ", ro(Role::Muted));
-const DOT: Cell = ("·", ro(Role::Muted));
+const NEEDS: Cell = ("!", Role::Warning);
+const NONE: Cell = (" ", Role::Muted);
+const DOT: Cell = ("·", Role::Muted);
 
 fn attn(needs: bool) -> Cell {
     if needs { NEEDS } else { NONE }
@@ -81,26 +76,26 @@ fn attn(needs: bool) -> Cell {
 pub fn pr(s: &PrStatus, unread: bool) -> Badge {
     let live = s.live();
     let (state, state_w) = match s.state {
-        PrState::Open => (("○", ro(Role::Success)), "open"),
-        PrState::Draft => (("◌", ro(Role::Muted)), "draft"),
-        PrState::Merged => (("●", Tone::Merged), "merged"),
-        PrState::Closed => (("⊘", ro(Role::Danger)), "closed"),
+        PrState::Open => (("○", Role::Success), "open"),
+        PrState::Draft => (("◌", Role::Muted), "draft"),
+        PrState::Merged => (("●", crate::ui::theme::MERGED), "merged"),
+        PrState::Closed => (("⊘", Role::Danger), "closed"),
     };
     let (ci, ci_w) = match s.ci {
-        Ci::Pass => (("✓", ro(Role::Success)), "CI passing"),
-        Ci::Fail => (("✗", ro(Role::Danger)), "CI failing"),
-        Ci::Running => (("◔", ro(Role::Warning)), "CI running"),
+        Ci::Pass => (("✓", Role::Success), "CI passing"),
+        Ci::Fail => (("✗", Role::Danger), "CI failing"),
+        Ci::Running => (("◔", Role::Warning), "CI running"),
         Ci::None => (DOT, "no CI"),
     };
     let (review, review_w) = match s.review {
-        Review::Approved => (("✔", ro(Role::Success)), "approved"),
-        Review::Changes => (("↺", ro(Role::Danger)), "changes requested"),
-        Review::Required => (("?", ro(Role::Warning)), "review required"),
+        Review::Approved => (("✔", Role::Success), "approved"),
+        Review::Changes => (("↺", Role::Danger), "changes requested"),
+        Review::Required => (("?", Role::Warning), "review required"),
         Review::None => (DOT, "no review rule"),
     };
     let (merge, merge_w) = match s.merge {
-        Merge::Clean => (("=", ro(Role::Success)), "mergeable"),
-        Merge::Conflicts => (("≠", ro(Role::Danger)), "conflicts"),
+        Merge::Clean => (("=", Role::Success), "mergeable"),
+        Merge::Conflicts => (("≠", Role::Danger), "conflicts"),
         Merge::Unknown => (DOT, "merge state unknown"),
     };
     // Merged and closed PRs show their state only: nothing is left to do.
@@ -138,7 +133,7 @@ pub fn pr(s: &PrStatus, unread: bool) -> Badge {
         "Needs you",
         why.map_or("no".to_string(), |w| format!("yes: {w}")),
     ));
-    let dim = |c: Cell| if live { c } else { (c.0, ro(Role::Muted)) };
+    let dim = |c: Cell| if live { c } else { (c.0, Role::Muted) };
     Badge {
         cells: vec![
             attn(needs),
@@ -147,7 +142,7 @@ pub fn pr(s: &PrStatus, unread: bool) -> Badge {
             if live { review } else { DOT },
             if live { merge } else { DOT },
             if unread {
-                ("•", ro(Role::Info))
+                ("•", Role::Info)
             } else {
                 NONE
             },
@@ -165,7 +160,7 @@ pub fn pr(s: &PrStatus, unread: bool) -> Badge {
 /// A PR whose state is not known yet (not fetched, or `gh` could not say).
 pub fn pr_unknown() -> Badge {
     Badge {
-        cells: vec![NONE, ("…", ro(Role::Muted)), DOT, DOT, DOT, NONE],
+        cells: vec![NONE, ("…", Role::Muted), DOT, DOT, DOT, NONE],
         needs: false,
         facts: vec![("State", "not read yet (needs gh)".into())],
         headline: None,
@@ -176,26 +171,26 @@ pub fn pr_unknown() -> Badge {
 /// `unread`: events the user has not seen.
 pub fn session(state: &str, light: Light, unread: u32) -> Badge {
     let (glyph, word, needs) = match state {
-        "needs_me" => (("‼", ro(Role::Danger)), "needs your decision", true),
+        "needs_me" => (("‼", Role::Danger), "needs your decision", true),
         "maybe_waiting" | "cloud_waiting" => (
-            ("?", ro(Role::Warning)),
+            ("?", Role::Warning),
             "waiting for your input or permission",
             true,
         ),
-        "stalled" => (("‖", ro(Role::Warning)), "stalled", true),
-        "failed" => (("✗", ro(Role::Danger)), "failed", true),
-        "unknown_screen" => (("?", ro(Role::Warning)), "unclear screen", true),
+        "stalled" => (("‖", Role::Warning), "stalled", true),
+        "failed" => (("✗", Role::Danger), "failed", true),
+        "unknown_screen" => (("?", Role::Warning), "unclear screen", true),
         "working" | "cloud_busy" | "cloud_active" | "in_cloud" => {
-            (("▶", ro(Role::Success)), "working", false)
+            (("▶", Role::Success), "working", false)
         }
-        "idle" | "cloud_idle" => (("◦", ro(Role::Muted)), "idle", false),
-        "pending" => (("…", ro(Role::Muted)), "starting", false),
-        "done" | "cloud_done" | "terminated" => (("✓", ro(Role::Muted)), "done", false),
-        "discovered" => (("·", ro(Role::Muted)), "discovered", false),
+        "idle" | "cloud_idle" => (("◦", Role::Muted), "idle", false),
+        "pending" => (("…", Role::Muted), "starting", false),
+        "done" | "cloud_done" | "terminated" => (("✓", Role::Muted), "done", false),
+        "discovered" => (("·", Role::Muted), "discovered", false),
         _ => match light {
-            Light::Red => (("✗", ro(Role::Danger)), "needs attention", true),
-            Light::Blue | Light::Yellow => (("?", ro(Role::Warning)), "needs attention", true),
-            Light::Green => (("▶", ro(Role::Success)), "working", false),
+            Light::Red => (("✗", Role::Danger), "needs attention", true),
+            Light::Blue | Light::Yellow => (("?", Role::Warning), "needs attention", true),
+            Light::Green => (("▶", Role::Success), "working", false),
             _ => (DOT, "unknown", false),
         },
     };
@@ -209,7 +204,7 @@ pub fn session(state: &str, light: Light, unread: u32) -> Badge {
             attn(needs),
             glyph,
             if unread > 0 {
-                ("•", ro(Role::Info))
+                ("•", Role::Info)
             } else {
                 NONE
             },
@@ -228,14 +223,14 @@ pub fn command(rows: &[ActivityEventRow], now: i64) -> Badge {
         .find(|r| matches!(r.kind.as_str(), "start" | "exit"));
     let (glyph, word, needs) = match last {
         None => (DOT, "no run yet".to_string(), false),
-        Some(r) if r.kind == "start" => (("◔", ro(Role::Warning)), "running".to_string(), false),
+        Some(r) if r.kind == "start" => (("◔", Role::Warning), "running".to_string(), false),
         Some(r) if r.text.starts_with("exit 0") => (
-            ("✓", ro(Role::Success)),
+            ("✓", Role::Success),
             "last run ok (exit 0)".to_string(),
             false,
         ),
         Some(r) => (
-            ("✗", ro(Role::Danger)),
+            ("✗", Role::Danger),
             format!("last run failed ({})", r.text),
             true,
         ),
@@ -310,21 +305,21 @@ pub fn review(unseen: usize) -> Vec<(&'static str, Role)> {
 }
 /// Handoff links (S4, `views/lanes/handoff.rs`): a local row whose work continued in the
 /// cloud, and a cloud row that came from a local session.
-pub const HANDOFF_OUT: Cell = ("→", ro(Role::Info));
-pub const HANDOFF_IN: Cell = ("←", ro(Role::Info));
+pub const HANDOFF_OUT: Cell = ("→", Role::Info);
+pub const HANDOFF_IN: Cell = ("←", Role::Info);
 /// A session that waits in Neil's queue (`word`: `queued`, `queued: limit forecast`, …). The
 /// hourglass is the lane's own glyph: it never shows `!`, because waiting for a slot is not
 /// waiting for you.
 pub fn queued(word: &str) -> Badge {
     Badge {
-        cells: vec![NONE, ("◷", ro(Role::Muted)), NONE],
+        cells: vec![NONE, ("◷", Role::Muted), NONE],
         needs: false,
         facts: vec![("State", word.to_string()), ("Needs you", "no".into())],
         headline: None,
     }
 }
 /// A session open in another Neil instance (`tui9-instances`, docs/PROFILES.md).
-pub const ELSEWHERE: Cell = ("⧉", ro(Role::Info));
+pub const ELSEWHERE: Cell = ("⧉", Role::Info);
 
 /// A PR whose review is requested from the user: it needs them (`!`), and Details say why.
 pub fn wants_review(b: &mut Badge) {
@@ -339,7 +334,7 @@ pub fn wants_review(b: &mut Badge) {
 /// An item row not read yet: `…`, and Details say what to run when it never reads.
 pub fn item_unknown(why: &str) -> Badge {
     Badge {
-        cells: vec![NONE, ("…", ro(Role::Muted))],
+        cells: vec![NONE, ("…", Role::Muted)],
         needs: false,
         facts: vec![("State", why.into())],
         headline: None,
@@ -347,7 +342,7 @@ pub fn item_unknown(why: &str) -> Badge {
 }
 
 /// The unread mark of an item row (a new comment since the user last looked).
-pub const UNREAD: Cell = ("•", ro(Role::Info));
+pub const UNREAD: Cell = ("•", Role::Info);
 
 /// A row of an item kind (`neil_core::kind::State`): the "needs you" cell and the state's
 /// glyph, the same eight glyphs for every kind. `needs` is already gated by the kind's
@@ -355,11 +350,11 @@ pub const UNREAD: Cell = ("•", ro(Role::Info));
 pub fn item(st: &neil_core::kind::ItemState, needs: bool) -> Badge {
     use neil_core::kind::State as S;
     let tone = match st.state {
-        S::Open | S::Waiting => ro(Role::Info),
-        S::Running => ro(Role::Warning),
-        S::Ok | S::Done => ro(Role::Success),
-        S::Failed => ro(Role::Danger),
-        S::Closed | S::Unknown => ro(Role::Muted),
+        S::Open | S::Waiting => Role::Info,
+        S::Running => Role::Warning,
+        S::Ok | S::Done => Role::Success,
+        S::Failed => Role::Danger,
+        S::Closed | S::Unknown => Role::Muted,
     };
     let mut word = st.state.word().to_string();
     if !st.text.is_empty() {
@@ -380,7 +375,7 @@ pub fn service(v: Option<&neil_orchestrator::service::View>, elsewhere: Option<&
     use neil_orchestrator::service::Phase as P;
     if let (Some(n), false) = (elsewhere, v.is_some_and(|v| v.running())) {
         return Badge {
-            cells: vec![NONE, ("⧉", ro(Role::Info))],
+            cells: vec![NONE, ("⧉", Role::Info)],
             needs: false,
             facts: vec![("State", format!("runs in instance {n}"))],
             headline: None,
@@ -388,23 +383,23 @@ pub fn service(v: Option<&neil_orchestrator::service::View>, elsewhere: Option<&
     }
     let Some(v) = v else {
         return Badge {
-            cells: vec![NONE, ("◦", ro(Role::Muted))],
+            cells: vec![NONE, ("◦", Role::Muted)],
             needs: false,
             facts: vec![("State", "stopped".into())],
             headline: None,
         };
     };
     let glyph = match &v.phase {
-        P::Stopped => ("◦", ro(Role::Muted)),
-        P::Starting => ("◔", ro(Role::Warning)),
-        P::Up => ("▶", ro(Role::Success)),
-        P::Exited(0) => ("✓", ro(Role::Success)),
-        P::Exited(_) | P::Failed(_) => ("✗", ro(Role::Danger)),
+        P::Stopped => ("◦", Role::Muted),
+        P::Starting => ("◔", Role::Warning),
+        P::Up => ("▶", Role::Success),
+        P::Exited(0) => ("✓", Role::Success),
+        P::Exited(_) | P::Failed(_) => ("✗", Role::Danger),
     };
     // A running service that restarted shows `↻` instead of `▶` (the status column has one
     // cell for the state at 80 columns); State says how often.
     let glyph = if v.restarts > 0 && v.running() {
-        ("↻", ro(Role::Warning))
+        ("↻", Role::Warning)
     } else {
         glyph
     };
@@ -460,10 +455,10 @@ mod tests {
     #[test]
     fn merged_is_the_purple_tone_and_the_only_one() {
         let b = pr(&st(|s| s.state = PrState::Merged), false);
-        assert_eq!(b.cells[1], ("●", Tone::Merged));
+        assert_eq!(b.cells[1], ("●", crate::ui::theme::MERGED));
         let others = [PrState::Open, PrState::Draft, PrState::Closed];
         for o in others {
-            assert_ne!(pr(&st(|s| s.state = o), false).cells[1].1, Tone::Merged);
+            assert_ne!(pr(&st(|s| s.state = o), false).cells[1].1, crate::ui::theme::MERGED);
         }
     }
 
@@ -573,10 +568,10 @@ mod tests {
 
     #[test]
     fn idle_is_muted_and_a_decision_is_not_a_question() {
-        assert_eq!(session("idle", Light::Grey, 0).cells[1].1, ro(Role::Muted));
+        assert_eq!(session("idle", Light::Grey, 0).cells[1].1, Role::Muted);
         assert_eq!(
             session("working", Light::Green, 0).cells[1].1,
-            ro(Role::Success)
+            Role::Success
         );
         assert_eq!(session("needs_me", Light::Red, 0).glyphs(), "!‼ ");
         assert_eq!(session("maybe_waiting", Light::Blue, 0).glyphs(), "!? ");

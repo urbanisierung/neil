@@ -9,7 +9,6 @@
 //! (on a reload, at most every [`super::REFS_TTL`] seconds), never polled on its own.
 use super::rows::{ARow, ASel};
 use crate::rt::Fx;
-use crate::ui::theme::Tone;
 use crate::ui::{Kind, Node, col, row, text};
 use crate::views::status::Badge;
 use crate::views::toasts::toast;
@@ -528,7 +527,7 @@ pub fn mark_rows(app: &App, rows: &[ARow], badges: &mut [Badge]) {
             continue;
         };
         for (g, role) in crate::views::status::review(m.unseen(&id)) {
-            b.cells.push((g, Tone::Role(role)));
+            b.cells.push((g, role));
         }
     }
 }

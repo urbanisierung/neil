@@ -404,7 +404,8 @@ pub fn view(app: &App) -> Option<Node<Root>> {
     let wrapped = |t: String, class: &str| -> Node<Root> {
         text(t).class(&format!("{class} wrap shrink-0")).into()
     };
-    let wd = app.cols.saturating_sub(6).clamp(30, 64);
+    // Wide terminals get a wider card (the kit takes `w-N` up to 512); the brief reads better.
+    let wd = app.cols.saturating_sub(6).clamp(30, 100);
     let h = app.rows.saturating_sub(4).clamp(8, 28);
     let mut body: Vec<Node<Root>> = vec![];
     let (title, keys): (&str, &[&[(&str, &str)]]) = match &c.side {

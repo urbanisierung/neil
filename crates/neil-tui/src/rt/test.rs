@@ -44,6 +44,7 @@ pub fn snapshot_theme() -> Theme {
             p.len()
         })
         .cloned()
+        .map(crate::ui::theme::app_colors)
         .unwrap_or_default()
 }
 

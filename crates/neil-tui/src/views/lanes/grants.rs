@@ -401,7 +401,7 @@ pub fn mark_rows(app: &App, rows: &[ARow], badges: &mut [Badge]) {
         };
         if of_session(app, &id).next().is_some() {
             b.cells
-                .push((GLYPH, crate::ui::theme::Tone::Role(Role::Warning)));
+                .push((GLYPH, Role::Warning));
         }
     }
 }

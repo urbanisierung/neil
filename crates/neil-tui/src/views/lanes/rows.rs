@@ -2,7 +2,6 @@
 //! no `App`. The lanes keep their selection by identity, so a reload keeps it.
 
 use crate::ui::Role;
-use crate::ui::theme::Tone;
 use crate::ui::tree::{Fold, Row, TreeData};
 use crate::views::home::store::{BranchLine, Snapshot};
 use crate::views::status::{Badge, Cell};
@@ -517,7 +516,7 @@ pub fn mark_of(snap: &Snapshot, a: &neil_storage::ActivityRow) -> (&'static str,
 /// Digits as glyph cells (the status column draws one glyph per cell).
 const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-fn number(n: usize, tone: Tone, out: &mut Vec<Cell>) {
+fn number(n: usize, tone: Role, out: &mut Vec<Cell>) {
     for c in n.to_string().bytes() {
         out.push((DIGITS[usize::from(c - b'0')], tone));
     }
@@ -526,7 +525,7 @@ fn number(n: usize, tone: Tone, out: &mut Vec<Cell>) {
 /// A branch row's status column (two columns, H17): how it stands against its upstream,
 /// `↑2↓1`, `✓` pushed, `○` not pushed, `⊘` upstream gone (the words are in Details).
 pub fn branch_cells(sync: &str) -> Vec<Cell> {
-    let m = Tone::Role(Role::Muted);
+    let m = Role::Muted;
     let mut out = vec![];
     for part in sync.split_whitespace() {
         let (g, n) = if let Some(n) = part.strip_prefix('↑') {
@@ -536,16 +535,16 @@ pub fn branch_cells(sync: &str) -> Vec<Cell> {
         } else {
             continue;
         };
-        out.push((g, Tone::Role(Role::Warning)));
+        out.push((g, Role::Warning));
         if let Ok(n) = n.parse() {
-            number(n, Tone::Role(Role::Warning), &mut out);
+            number(n, Role::Warning, &mut out);
         }
     }
     if out.is_empty() {
         match sync {
-            "pushed" => out.push(("✓", Tone::Role(Role::Success))),
+            "pushed" => out.push(("✓", Role::Success)),
             "not pushed" => out.push(("○", m)),
-            "upstream gone" => out.push(("⊘", Tone::Role(Role::Danger))),
+            "upstream gone" => out.push(("⊘", Role::Danger)),
             _ => {}
         }
     }
@@ -555,10 +554,10 @@ pub fn branch_cells(sync: &str) -> Vec<Cell> {
 /// A PR row's status column: its state glyph (`○` open, `◌` draft, `●` merged, `⊘` closed).
 pub fn pr_cells(state: &str) -> Vec<Cell> {
     vec![match state {
-        "draft" => ("◌", Tone::Role(Role::Muted)),
-        "merged" => ("●", Tone::Merged),
-        "closed" => ("⊘", Tone::Role(Role::Danger)),
-        _ => ("○", Tone::Role(Role::Success)),
+        "draft" => ("◌", Role::Muted),
+        "merged" => ("●", crate::ui::theme::MERGED),
+        "closed" => ("⊘", Role::Danger),
+        _ => ("○", Role::Success),
     }]
 }
 
@@ -578,7 +577,7 @@ pub fn tally(badges: &[Badge]) -> Vec<Cell> {
     let mut out = vec![];
     for (i, (c, n)) in seen.into_iter().enumerate() {
         if i > 0 {
-            out.push((" ", Tone::Role(Role::Muted)));
+            out.push((" ", Role::Muted));
         }
         out.push(c);
         number(n, c.1, &mut out);
@@ -1077,7 +1076,7 @@ mod tests {
         assert_eq!(t(branch_cells("")), "");
         assert_eq!(t(pr_cells("merged")), "●");
         let b = |g: &'static str| Badge {
-            cells: vec![(" ", Tone::Role(Role::Muted)), (g, Tone::Role(Role::Muted))],
+            cells: vec![(" ", Role::Muted), (g, Role::Muted)],
             ..Badge::default()
         };
         let v = [b("?"), b("▶"), b("▶"), b("✓"), Badge::default()];

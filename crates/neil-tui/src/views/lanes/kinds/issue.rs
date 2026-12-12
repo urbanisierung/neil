@@ -136,7 +136,7 @@ impl KindView for Issue {
         let tally = super::super::rows::tally(&kids);
         if !tally.is_empty() {
             b.cells
-                .push((" ", crate::ui::theme::Tone::Role(Role::Muted)));
+                .push((" ", Role::Muted));
             b.cells.extend(tally);
         }
         b

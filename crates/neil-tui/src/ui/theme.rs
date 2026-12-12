@@ -2,11 +2,11 @@
 //! pick. Views name roles or these classes, never colours.
 //!
 //! A focused frame (lane, pane, dialog, menu) has a heavy accent border and a bold accent
-//! title; an idle one a plain muted border and a plain muted title (vendor patch,
-//! vendor/cascivo-tui/PATCH.md). Under `NO_COLOR` the weight alone shows focus.
+//! title; an idle one a plain muted border and a plain muted title (the kit draws a border title
+//! in an explicit border colour). Under `NO_COLOR` the weight alone shows focus.
 
 use super::{ColorDepth, RenderCx, Role, Theme};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, BorderType};
 
 /// Class of a focused frame.
@@ -16,41 +16,19 @@ pub const IDLE: &str = "border border-muted";
 /// Appended to a modal surface (always focused).
 pub const MODAL: &str = "border-thick border-accent";
 
-/// The colour of one status glyph: a kit role, or [`Tone::Merged`], the one colour the kit
-/// has no role for (a merged pull request is purple, as on GitHub; no other state shares it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    Role(Role),
-    Merged,
-}
+/// Purple of a merged pull request (as on GitHub; no other state shares it), an app colour
+/// in the kit's custom slot 0. Set by [`app_colors`]; quantized with the rest of the palette.
+pub const MERGED: Role = Role::Custom(0);
 
-impl From<Role> for Tone {
-    fn from(r: Role) -> Self {
-        Self::Role(r)
-    }
-}
-
-impl Tone {
-    /// The colour at this theme's depth.
-    pub fn color(self, theme: &Theme) -> Color {
-        match self {
-            Self::Role(r) => theme.color(r),
-            Self::Merged => merged(theme),
-        }
-    }
-}
-
-/// Purple of a merged pull request: `#a371f7` on dark, `#8250df` on light at truecolor;
-/// 256 colours 141 / 98; magenta at 16 colours; none under `NO_COLOR` (the glyph carries it).
-pub fn merged(theme: &Theme) -> Color {
-    let light = theme.name() == "light";
-    match theme.depth() {
-        ColorDepth::TrueColor if light => Color::Rgb(0x82, 0x50, 0xdf),
-        ColorDepth::TrueColor => Color::Rgb(0xa3, 0x71, 0xf7),
-        ColorDepth::Ansi256 => Color::Indexed(if light { 98 } else { 141 }),
-        ColorDepth::Ansi16 => Color::Magenta,
-        ColorDepth::None => Color::Reset,
-    }
+/// `theme` with Neil's app colours: [`MERGED`] is `#a371f7` on dark, `#8250df` on light.
+#[must_use]
+pub fn app_colors(theme: Theme) -> Theme {
+    let rgb = if theme.name() == "light" {
+        (0x82, 0x50, 0xdf)
+    } else {
+        (0xa3, 0x71, 0xf7)
+    };
+    theme.with_custom(0, rgb)
 }
 
 /// The frame class for a focus state.
@@ -103,10 +81,7 @@ pub fn pick(no_color: Option<&str>, colorterm: Option<&str>, term: &str, fgbg: &
     if depth == ColorDepth::Ansi256 && colorterm.is_none() && basic {
         depth = ColorDepth::Ansi16;
     }
-    Theme::by_name(name)
-        .cloned()
-        .unwrap_or_default()
-        .quantize(depth)
+    app_colors(Theme::by_name(name).cloned().unwrap_or_default()).quantize(depth)
 }
 
 /// [`pick`] from the environment.
@@ -123,17 +98,19 @@ pub fn from_env() -> Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::style::Color;
 
     #[test]
     fn merged_is_purple_by_depth() {
         let dark = Theme::by_name("terminal").cloned().unwrap();
         let light = Theme::by_name("light").cloned().unwrap();
-        let at = |t: &Theme, d| merged(&t.quantize(d));
+        let at = |t: &Theme, d| app_colors(t.clone()).quantize(d).color(MERGED);
         assert_eq!(at(&dark, ColorDepth::TrueColor), Color::Rgb(163, 113, 247));
         assert_eq!(at(&light, ColorDepth::TrueColor), Color::Rgb(130, 80, 223));
-        assert_eq!(at(&dark, ColorDepth::Ansi256), Color::Indexed(141));
+        assert_eq!(at(&dark, ColorDepth::Ansi256), Color::Indexed(135));
         assert_eq!(at(&light, ColorDepth::Ansi256), Color::Indexed(98));
-        assert_eq!(at(&dark, ColorDepth::Ansi16), Color::Magenta);
+        // The kit quantizes by hue: this violet is light blue at 16 colours (glyph `●` carries it).
+        assert_eq!(at(&dark, ColorDepth::Ansi16), Color::LightBlue);
         assert_eq!(at(&dark, ColorDepth::None), Color::Reset);
     }
 

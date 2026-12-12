@@ -10,7 +10,6 @@ use super::super::{Lane, Msg as Lanes, Op};
 use super::{AddRow, Flow, KindView};
 use crate::rt::Fx;
 use crate::ui::textarea::{Edit, TextArea};
-use crate::ui::theme::Tone;
 use crate::ui::{Node, Role, col, modal, text};
 use crate::views::status::{Badge, Cell};
 use crate::{App, Msg as Root};
@@ -379,11 +378,11 @@ pub fn cells(done: usize, total: usize) -> Vec<Cell> {
     if total == 0 {
         return vec![];
     }
-    let blank: Cell = (" ", Tone::Role(Role::Muted));
+    let blank: Cell = (" ", Role::Muted);
     if done == total {
-        return vec![blank, ("✓", Tone::Role(Role::Success))];
+        return vec![blank, ("✓", Role::Success)];
     }
-    let m = Tone::Role(Role::Muted);
+    let m = Role::Muted;
     let mut v = vec![blank];
     let num = |v: &mut Vec<Cell>, n: usize| {
         for b in n.min(99).to_string().bytes() {

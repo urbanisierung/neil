@@ -416,7 +416,7 @@ fn paint(r: &RowView, badge: &Badge, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>,
         if x >= end {
             break;
         }
-        let cs = if sel { st } else { st.fg(t.color(cx.theme)) };
+        let cs = if sel { st } else { st.fg(cx.theme.color(*t)) };
         x = b.set_stringn(x, a.y, g, 1, cs).0;
     }
     x += 1;
