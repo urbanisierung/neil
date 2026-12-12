@@ -387,6 +387,12 @@ pub trait Store: Send + Sync {
     fn session_refs(&self, _a: &ActivityRow) -> Result<Vec<BranchLine>, String> {
         Ok(vec![])
     }
+    /// The token usage of a local codex or gemini session, read from that agent's own
+    /// session files (`neil_core::ledger::agents`). `None`: no file, or no reader here.
+    /// BLOCKS (disk): a job thread only. Read-only.
+    fn agent_usage(&self, _a: &ActivityRow) -> Option<neil_core::ledger::agents::AgentUsage> {
+        None
+    }
     fn file(&self, activity: ActivityId, to: Option<ProjectId>) -> Result<(), String>;
     fn create_project(&self, name: &str, note: &str, repos: &[String])
     -> Result<ProjectId, String>;

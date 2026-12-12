@@ -155,6 +155,9 @@ fn plugin_out(
 /// The bus event after an external row got a new state (the lanes reload on it).
 pub const EXT_STATE: &str = "ext.state";
 
+/// `ext.state` events kept per session (the newest; older ones go on write).
+pub const EXT_STATE_KEEP: u32 = 200;
+
 /// The item kinds of the running plugins (none without plugin support).
 fn item_kinds() -> Vec<neil_subscribe::plugin::ItemKind> {
     #[cfg(all(feature = "plugins", feature = "tui"))]
@@ -475,6 +478,9 @@ pub async fn record(w: &Wire, sub: &Subscription, evs: Vec<NewEvent>) {
             .await;
         }
         if let Ok(ev) = w.db.append_event(&e, at) {
+            if ev.kind == EXT_STATE {
+                let _ = w.db.prune_kind(&ev.session_id, EXT_STATE, EXT_STATE_KEEP);
+            }
             w.bus.publish(ev);
         }
     }

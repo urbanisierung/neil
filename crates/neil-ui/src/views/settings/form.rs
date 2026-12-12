@@ -16,6 +16,7 @@ pub enum Sec {
     Workflows,
     Notifications,
     Integrations,
+    Plugins,
     Keys,
     Ledger,
     Web,
@@ -34,12 +35,12 @@ pub enum Shape {
     Keyed,
     /// Groups of plain keys (one form per group, see [`groups`]).
     Flat,
-    /// A read-only list (Keys, Workflows).
+    /// A read-only list (Keys, Workflows, Plugins).
     List,
 }
 
 impl Sec {
-    pub const ALL: [Sec; 15] = [
+    pub const ALL: [Sec; 16] = [
         Sec::GetStarted,
         Sec::Profiles,
         Sec::Environments,
@@ -48,6 +49,7 @@ impl Sec {
         Sec::Workflows,
         Sec::Notifications,
         Sec::Integrations,
+        Sec::Plugins,
         Sec::Keys,
         Sec::Ledger,
         Sec::Web,
@@ -66,6 +68,7 @@ impl Sec {
             Sec::Workflows => "workflows",
             Sec::Notifications => "notifications",
             Sec::Integrations => "integrations",
+            Sec::Plugins => "plugins",
             Sec::Keys => "keys",
             Sec::Ledger => "ledger",
             Sec::Web => "web",
@@ -85,6 +88,7 @@ impl Sec {
             Sec::Workflows => "Workflows",
             Sec::Notifications => "Notifications",
             Sec::Integrations => "Integrations",
+            Sec::Plugins => "Plugins",
             Sec::Keys => "Keys",
             Sec::Ledger => "Ledger",
             Sec::Web => "Web",
@@ -101,7 +105,7 @@ impl Sec {
         match self {
             Sec::GetStarted | Sec::Integrations | Sec::ConfigFile => Shape::Overlay,
             Sec::Profiles | Sec::Environments | Sec::Repos | Sec::Subscriptions => Shape::Keyed,
-            Sec::Keys | Sec::Workflows => Shape::List,
+            Sec::Keys | Sec::Workflows | Sec::Plugins => Shape::List,
             _ => Shape::Flat,
         }
     }

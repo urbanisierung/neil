@@ -531,3 +531,18 @@ fn doctor_lists_configured_agents_only() {
     assert!(text.contains("agent aider: aider not found"), "{text}");
     assert!(!text.contains("agent gemini"), "{text}");
 }
+
+#[test]
+fn doctor_lists_a_profiles_agent_bin() {
+    let e = Env::new(true);
+    fake(&e.bin, "codex", "echo codex");
+    e.write_cfg(
+        "[[agent]]\nname = \"codex\"\n\n[profiles.work]\n[profiles.work.agent_bin]\ncodex = \"/nonexistent/codex\"\n",
+    );
+    let text = out(&e.neil(&["doctor"]));
+    assert!(text.contains("agent codex:"), "{text}");
+    assert!(
+        text.contains("agent codex (profile work): /nonexistent/codex not found"),
+        "{text}"
+    );
+}

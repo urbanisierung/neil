@@ -40,8 +40,13 @@ impl Orchestrator {
         }
         let agent: neil_core::Agent = r.agent.parse().unwrap_or_default();
         if agent != neil_core::Agent::Claude {
-            // A table agent resumes with its own argv in the old folder (docs/AGENTS.md).
-            let can = neil_core::agents::spec(&self.cfg(), agent).is_some_and(|s| s.can_resume());
+            // A table agent resumes with its own argv in the old folder (docs/AGENTS.md),
+            // by its own session id when Neil learned it (`crate::agent_ids`).
+            let stored = (self.d.db.resume_info(&r.id).ok().flatten())
+                .map(|i| i.claude_session_id)
+                .filter(|i| !i.is_empty());
+            let can = neil_core::agents::spec(&self.cfg(), agent)
+                .is_some_and(|s| s.can_resume_with(stored.as_deref()));
             if !can {
                 return no(&format!("{agent} has no resume command"));
             }
@@ -202,7 +207,8 @@ impl Orchestrator {
         let table = if agent == neil_core::Agent::Claude {
             None
         } else {
-            match neil_core::agents::spec(cfg, agent).filter(|s| s.can_resume()) {
+            let stored = Some(info.claude_session_id.as_str()).filter(|i| !i.is_empty());
+            match neil_core::agents::spec(cfg, agent).filter(|s| s.can_resume_with(stored)) {
                 Some(s) => Some(s),
                 None => {
                     return Err(OrchError::NotResumable(format!(
@@ -267,7 +273,9 @@ impl Orchestrator {
                 extra: if agent != neil_core::Agent::Claude {
                     LaunchExtras {
                         agent: table.map(|t| neil_backend::AgentLaunch {
-                            args: t.resume,
+                            args: t.resume_argv(
+                                Some(info.claude_session_id.as_str()).filter(|i| !i.is_empty()),
+                            ),
                             prompt: neil_core::agents::PromptAt::None,
                         }),
                         keep: self.keep_layer(),

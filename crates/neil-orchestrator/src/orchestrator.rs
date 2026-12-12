@@ -741,6 +741,10 @@ pub struct Orchestrator {
     start_failures: Mutex<HashMap<SessionId, String>>,
     /// Teleported sessions whose local claude id is not known yet (`crate::cloud_follow`).
     pub(crate) teleports: Mutex<HashMap<SessionId, crate::cloud_follow::Teleport>>,
+    /// Local table-agent sessions whose own session id is not known yet, and the ids already
+    /// taken by one of them (`crate::agent_ids`).
+    pub(crate) agent_ids: Mutex<HashMap<SessionId, crate::agent_ids::AgentWatch>>,
+    pub(crate) agent_taken: Mutex<std::collections::HashSet<String>>,
     /// What `auto_archive` and `asked` need from each session's event log,
     /// kept up to date by reading only the events added since (blocking audit B7).
     scans: Mutex<HashMap<SessionId, EventScan>>,
@@ -948,6 +952,8 @@ impl Orchestrator {
             clones: Mutex::new(HashMap::new()),
             start_failures: Mutex::new(HashMap::new()),
             teleports: Mutex::new(HashMap::new()),
+            agent_ids: Mutex::new(HashMap::new()),
+            agent_taken: Mutex::default(),
             scans: Mutex::default(),
             archive_gate: Default::default(),
             pump_thread: std::sync::OnceLock::new(),
@@ -1492,6 +1498,12 @@ impl Orchestrator {
             self.queue_version_check(&id, &spec.agent_bin);
         }
         let mut spec = spec;
+        let watch = (local
+            && !matches!(agent, neil_core::Agent::Claude | neil_core::Agent::Opencode))
+        .then(|| neil_core::agents::spec(&self.cfg(), agent).map(|a| a.usage))
+        .flatten()
+        .filter(|u| u.reads_files())
+        .map(|u| (u, spec.cwd.clone(), spec.profile_env.clone()));
         // A table agent (codex, gemini, aider, `[[agent]]`) starts with the table's argv,
         // unless a resume already set its own.
         if !matches!(agent, neil_core::Agent::Claude | neil_core::Agent::Opencode)
@@ -1513,6 +1525,9 @@ impl Orchestrator {
                 self.dbw(&id, self.d.db.update_status(&id, Spawning, Running));
                 let pid = sp.pid;
                 self.go_live(&id, sp, agent, size, hook_nonce, csid_ignore, cloud);
+                if let Some((kind, cwd, penv)) = &watch {
+                    self.watch_agent_id(&id, *kind, cwd.as_deref(), penv);
+                }
                 self.emit(&id, "session.spawned", json!({"pid": pid})).await;
                 // Warn once per run: Neil cannot set or check opencode's permissions.
                 if agent == neil_core::Agent::Opencode
@@ -2473,6 +2488,7 @@ impl Orchestrator {
         self.probe(None).await;
         self.note_versions().await;
         self.note_teleports().await;
+        self.note_agent_ids().await;
         self.start_ready().await;
         self.auto_archive().await;
     }
@@ -3059,6 +3075,74 @@ mod tests {
         .await;
         let ran_on = lock(&seen).expect("looked");
         assert_ne!(ran_on, std::thread::current().id(), "on the tick's thread");
+    }
+
+    /// F3: the agent's own id is looked up off the tick's thread, stored once when exactly
+    /// one file fits, never guessed when two do, and not taken twice.
+    #[tokio::test]
+    async fn agent_id_lookup_stores_one_match_and_never_guesses() {
+        use neil_core::ledger::agents::{Lookup, SessionFile};
+        let (o, _fake) = orch(vec![]);
+        let (a, b) = (
+            o.spawn(req("x")).await.unwrap(),
+            o.spawn(req("y")).await.unwrap(),
+        );
+        for id in [&a, &b] {
+            lock(&o.agent_ids).insert(
+                id.clone(),
+                crate::agent_ids::AgentWatch::at(
+                    neil_core::agents::Usage::Codex,
+                    "/work/acme",
+                    std::env::temp_dir().join("neil-demo-none"),
+                ),
+            );
+        }
+        let file = |id: &str| SessionFile {
+            path: id.into(),
+            id: id.into(),
+            started: None,
+        };
+        let ran = Arc::new(Mutex::new(None));
+        let r = ran.clone();
+        let (fa, fb) = (a.clone(), b.clone());
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let n = calls.clone();
+        o.note_agent_ids_with(move |_, _| {
+            *lock(&r) = Some(std::thread::current().id());
+            // first watch: one file; second: two candidates
+            match n.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => Lookup::One(file("0195cda5-aaaa")),
+                _ => Lookup::Ambiguous(2),
+            }
+        })
+        .await;
+        let _ = (&fa, &fb);
+        assert_ne!(
+            lock(&ran).unwrap(),
+            std::thread::current().id(),
+            "on the tick's thread"
+        );
+        let stored = |id: &SessionId| {
+            o.d.db
+                .resume_info(id)
+                .unwrap()
+                .map(|i| i.claude_session_id)
+                .unwrap_or_default()
+        };
+        let got: Vec<String> = [&a, &b].iter().map(|i| stored(i)).collect();
+        // map order is not fixed: exactly one id stored, the other left unset
+        assert_eq!(
+            got.iter().filter(|s| *s == "0195cda5-aaaa").count(),
+            1,
+            "{got:?}"
+        );
+        assert_eq!(got.iter().filter(|s| s.is_empty()).count(), 1, "{got:?}");
+        assert_eq!(
+            lock(&o.agent_ids).len(),
+            1,
+            "the ambiguous one keeps waiting"
+        );
+        assert!(lock(&o.agent_taken).contains("0195cda5-aaaa"));
     }
 
     /// Improve 8.1: a write the disk refuses is counted and said once, not dropped.

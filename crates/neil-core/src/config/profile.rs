@@ -259,12 +259,17 @@ impl Profile {
             .as_deref()
             .unwrap_or(&cfg.global.opencode_bin)
     }
-    /// The program this profile runs for `agent`.
+    /// The program this profile runs for `agent`: the single resolver (spawn, the picker,
+    /// `neil doctor`). Table agents: this profile's `agent_bin` entry, else the
+    /// `[[agent]]` `bin`, else the built-in program.
     pub fn agent_bin<'a>(&'a self, cfg: &'a Config, agent: crate::local::Agent) -> &'a str {
         match agent {
             crate::local::Agent::Claude => self.claude_bin(cfg),
             crate::local::Agent::Opencode => self.opencode_bin(cfg),
-            a => crate::agents::bin(cfg, a),
+            a => self
+                .agent_bin
+                .get(a.as_str())
+                .map_or_else(|| crate::agents::bin(cfg, a), String::as_str),
         }
     }
     pub fn default_agent(&self) -> crate::local::Agent {

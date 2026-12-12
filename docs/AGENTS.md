@@ -41,8 +41,10 @@ one reply). So Neil pastes the prompt into aider's input and presses Enter.
 The Details pane of a session row names the agent and its limits:
 
 - `no prompt detection (may be waiting)`
-- `resume: the latest session of its folder`, or `resume not supported`
-- `Tokens —`: Neil has no token source for these agents.
+- `resume: its session, else the latest of its folder` (Codex, Gemini), `resume: the
+  latest session of its folder`, or `resume not supported`
+- `Tokens 1.5k (in 1.2k, out 300)` for Codex and Gemini, read from the agent's own session
+  files (counters only); `Tokens —` for the others, or while no session file is found.
 
 ## What works
 
@@ -55,7 +57,8 @@ The Details pane of a session row names the agent and its limits:
 | Project lanes, nesting under a row, find | works |
 | Resume after a failure or a restart of Neil | works when the agent has a resume command |
 | Permission prompts as decision cards | **not supported** |
-| Context usage, token usage | **not supported** (`—`) |
+| Token usage | Codex, Gemini: from their session files; aider, your own: **not supported** (`—`) |
+| Context usage | **not supported** |
 | Registered CLI tools, `permission_mode` | **not applied** (Claude only) |
 
 ## Resume
@@ -65,13 +68,20 @@ agent's resume command. No prompt is sent.
 
 | Agent | Resume command | What it picks |
 |---|---|---|
-| Codex CLI | `codex resume --last` | the newest Codex session of this folder |
-| Gemini CLI | `gemini --resume latest` | the newest Gemini session of this project |
+| Codex CLI | `codex resume <id>`, else `codex resume --last` | that session; else the newest Codex session of this folder |
+| Gemini CLI | `gemini --resume <id>`, else `gemini --resume latest` | that session; else the newest Gemini session of this project |
 | aider | `aider --restore-chat-history` | the folder's `.aider.chat.history.md` |
 | opencode | none | not resumable |
 
-Neil does not know the agent's own session id. If another session of the same agent ran in
-the same folder later, that later session resumes.
+Neil reads the agent's own session id from its session file (Codex: `$CODEX_HOME/sessions`,
+default `~/.codex/sessions`; Gemini: `~/.gemini/tmp/<project>/chats`, or under
+`$GEMINI_CLI_HOME`), never from the screen. It looks for the one session file of the
+session's folder created after the session started, and stores its id. When two files fit
+(two sessions of that agent started in one folder within the same minutes) or none, Neil
+stores nothing and the resume falls back to the "latest" command: then, if another session
+of the same agent ran in the same folder later, that later session resumes. A Codex
+session file that is compressed (`.jsonl.zst`) is not read. aider has no session id: it
+restores the folder's chat history.
 
 ## Permissions
 
@@ -104,6 +114,8 @@ bin = "~/bin/mycoder"
 args = ["--tui"]
 prompt = "flag:--prompt"    # arg | flag:<flag> | type | none
 resume = ["--continue"]     # [] = cannot resume
+resume_id = ["--session", "{id}"]  # optional: resume one session by its id
+usage = "codex"             # optional: the agent writes Codex's session files
 ```
 
 | Key | Meaning | Default |
@@ -114,13 +126,16 @@ resume = ["--continue"]     # [] = cannot resume
 | `args` | Arguments on every start, before the prompt | none |
 | `prompt` | `arg` (last argument), `flag:<flag>`, `type` (pasted), `none` | built-in, else `none` |
 | `resume` | Arguments of a resume start | built-in, else none |
-| `usage` | Token source; only `none` | `none` |
+| `resume_id` | Arguments that resume one known session; `{id}` once is its id. Used when Neil read the id (`usage` `codex` or `gemini`) | built-in (Codex, Gemini), else none |
+| `usage` | Where usage and the session id come from: `codex`, `gemini` (that agent's session files) or `none` | built-in (Codex, Gemini), else `none` |
 
 Rules (`neil config check` reports them):
 
 - `claude` cannot be changed here. Use `global.claude_bin` or the profile's `claude_bin`.
 - opencode's program is `global.opencode_bin`; `bin` is refused for `opencode`.
 - A name is listed once. Arguments must not hold control characters.
+- `resume_id` must hold `{id}` exactly once, or be `[]`. `usage` is `codex`, `gemini` or `none`
+  (`claude` is Claude Code's own reader).
 - A profile's `default_agent` must be a built-in or an `[[agent]]` name.
 
 `neil config explain agent.prompt` shows each key.
@@ -129,10 +144,30 @@ Rules (`neil config check` reports them):
 
 The same as for opencode: Neil's allowlist of variables, plus the profile's `local_env`.
 The profile's `CLAUDE_*` variables are not passed. Neil never reads the agent's tokens or
-login files.
+login files. For Codex and Gemini it reads only the counters, session id, working folder and
+model of the agent's session files, never the messages.
 
 ## Checked flags
 
 Every flag above was checked against the official docs on 2026-12-12. The list of sources,
 and what is still an assumption, is in
 [design/tui/13-agents-design.md](design/tui/13-agents-design.md).
+
+## Per-profile `bin`
+
+A profile can run another program for an added agent (a second login, another install):
+
+```toml
+[[agent]]
+name = "codex"
+bin = "/opt/codex"            # every profile, unless it says otherwise
+
+[profiles.work.agent_bin]
+codex = "/opt/work/codex"     # profile `work` only
+```
+
+The program is the profile's `agent_bin` entry, else the `[[agent]]` `bin`, else the
+built-in. The picker's "not installed" note, `neil doctor` (one extra line per profile
+override) and the start of a session all use this one rule. Names must be a built-in other
+than claude/opencode (they have `claude_bin` / `opencode_bin`) or an `[[agent]]`. Like
+`[[agent]]`, it is read from your own config only: a project `neil.toml` cannot change it.

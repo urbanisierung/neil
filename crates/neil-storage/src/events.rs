@@ -36,6 +36,22 @@ impl Db {
             data: e.data.clone(),
         })
     }
+    /// Delete the events of `kind` of a session older than its newest `keep` of that kind
+    /// (a bounded noise kind such as `ext.state`). Returns how many went.
+    pub fn prune_kind(&self, id: &SessionId, kind: &str, keep: u32) -> Result<usize> {
+        let c = self.conn();
+        let cut: Option<i64> = c
+            .query_row(
+                "SELECT (SELECT id FROM session_events WHERE session_id=?1 AND kind=?2 ORDER BY id DESC LIMIT 1 OFFSET ?3)",
+                rusqlite::params![id.as_str(), kind, i64::from(keep.max(1))],
+                |r| r.get(0),
+            )?;
+        let Some(cut) = cut else { return Ok(0) };
+        Ok(c.execute(
+            "DELETE FROM session_events WHERE session_id=?1 AND kind=?2 AND id<=?3",
+            rusqlite::params![id.as_str(), kind, cut],
+        )?)
+    }
     pub fn events_since(&self, id: &SessionId, after: i64) -> Result<Vec<Event>> {
         let c = self.rconn();
         let mut st = c.prepare_cached("SELECT id,session_id,ts,kind,data FROM session_events WHERE session_id=?1 AND id>?2 ORDER BY id")?;

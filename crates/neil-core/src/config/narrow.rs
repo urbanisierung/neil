@@ -145,6 +145,7 @@ fn merge_profiles(
                 browser: b.browser,
                 cloud_scope: b.cloud_scope,
                 opencode_bin: b.opencode_bin,
+                agent_bin: b.agent_bin,
                 default_agent: b.default_agent,
                 home: b.home,
                 data_dir: b.data_dir,

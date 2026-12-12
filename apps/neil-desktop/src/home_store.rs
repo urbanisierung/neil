@@ -277,6 +277,40 @@ impl Store for DesktopStore {
     ) -> Result<Vec<neil_tui::views::home::store::BranchLine>, String> {
         crate::session_refs::read(&self.w.db, &neil_core::onboard::SystemProbe, a)
     }
+    fn agent_usage(
+        &self,
+        a: &neil_storage::ActivityRow,
+    ) -> Option<neil_core::ledger::agents::AgentUsage> {
+        let id: neil_core::SessionId = a.key.parse().ok()?;
+        let row = self.w.db.get_session(&id).ok()?;
+        let agent: neil_core::Agent = row.agent.parse().ok()?;
+        let kind = neil_core::agents::spec(&self.w.cfg, agent)?.usage;
+        if row.location != "local" || !kind.reads_files() {
+            return None;
+        }
+        let stored = (self.w.db.resume_info(&id).ok().flatten())
+            .map(|i| i.claude_session_id)
+            .filter(|i| !i.is_empty());
+        let profile_env = neil_core::config::profile(&self.w.cfg, &row.profile)
+            .map(|p| {
+                p.launch_env(
+                    std::env::var_os("HOME")
+                        .map(std::path::PathBuf::from)
+                        .as_deref(),
+                )
+            })
+            .unwrap_or_default();
+        let home = neil_orchestrator::agent_home_for(kind, &profile_env)?;
+        let started =
+            std::time::UNIX_EPOCH + std::time::Duration::from_secs(row.created_at.max(0) as u64);
+        neil_core::ledger::agents::session_usage(
+            kind,
+            &home,
+            row.work_dir.as_deref()?,
+            started,
+            stored.as_deref(),
+        )
+    }
     fn create_project_under(&self, n: &str, p: Option<ProjectId>) -> Result<ProjectId, String> {
         self.w.db.create_project_under(n, p)
     }

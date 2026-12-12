@@ -491,6 +491,20 @@ fn validate_profiles(cfg: &Config, env_names: &[String], e: &mut Vec<ConfigError
                 "must not be empty",
             ));
         }
+        for (k, b) in &p.agent_bin {
+            let msg = if matches!(k.as_str(), "claude" | "opencode") {
+                Some(format!("{k} has its own {k}_bin"))
+            } else if !crate::agents::all(cfg).iter().any(|a| a.as_str() == k) {
+                Some(format!("unknown agent {k:?}: add it with [[agent]]"))
+            } else if b.trim().is_empty() {
+                Some("must not be empty".into())
+            } else {
+                None
+            };
+            if let Some(m) = msg {
+                e.push(ConfigError::invalid(at(&format!("agent_bin.{k}")), m));
+            }
+        }
         if crate::agents::spec(cfg, p.default_agent()).is_none() {
             e.push(ConfigError::invalid(
                 at("default_agent"),

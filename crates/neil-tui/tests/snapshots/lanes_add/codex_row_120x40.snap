@@ -9,7 +9,7 @@
 │                        │┃                                  ┃│Id         x1                                           │
 │                        │┃                                  ┃│Agent      Codex CLI                                    │
 │                        │┃                                  ┃│no prompt detection (may be waiting)                    │
-│                        │┃                                  ┃│resume: the latest session of its folder                │
+│                        │┃                                  ┃│resume: its session, else the latest of its folder      │
 │                        │┃                                  ┃│Tokens     —                                            │
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│The session is not running here; its pane shows when it │

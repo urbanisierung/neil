@@ -39,7 +39,7 @@ use neil_core::SessionId;
 use neil_core::project::{ActivityId, ActivityKind, ProjectId};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rows::{ARow, ASel, LOOSE, PRow};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 /// Hit and focus ids.
@@ -266,6 +266,12 @@ pub enum Msg {
         i64,
         Result<Vec<home::store::BranchLine>, String>,
     ),
+    /// The token usage of a local codex or gemini session was read (at `Snapshot::now`).
+    AgentUse(
+        ActivityId,
+        i64,
+        Option<neil_core::ledger::agents::AgentUsage>,
+    ),
     /// Open a branch or PR row on GitHub (the PR, else the branch's compare page).
     OpenRef(ASel),
     /// Enter or a click on row `i` of `lane` (a PR row opens; others go to the next lane).
@@ -354,6 +360,11 @@ pub struct State {
     pub refs: rows::RefMap,
     /// Session activities whose branches are being read off the loop.
     pub refs_busy: BTreeSet<ActivityId>,
+    /// Token usage of local codex and gemini sessions, read off the loop from the agent's
+    /// own files: when it was read and what it said (`None`: nothing found).
+    pub agent_use: BTreeMap<ActivityId, (i64, Option<neil_core::ledger::agents::AgentUsage>)>,
+    /// Sessions whose usage is being read off the loop.
+    pub agent_use_busy: BTreeSet<ActivityId>,
     /// The find bar (`/`), while open.
     pub find: Option<find::State>,
     /// Session grants: the live list and the `G` dialog.
@@ -389,6 +400,46 @@ impl State {
 /// change reads them again only after this (no polling of its own).
 pub const REFS_TTL: i64 = 120;
 
+/// How long a read usage of a codex or gemini session stays fresh, in seconds.
+pub const AGENT_USE_TTL: i64 = 20;
+
+/// Reads, off the loop, the usage of the shown local codex and gemini sessions that are not
+/// fresh (one job). The files are the agent's own; nothing is written.
+fn want_agent_use(app: &mut App) {
+    let now = app.home.snap.now;
+    let (r, _) = act_rows(app);
+    let l = &app.lanes;
+    let want: Vec<neil_storage::ActivityRow> = (r.iter())
+        .filter_map(|x| match x {
+            ARow::Act { idx, .. } => app.home.snap.acts.get(*idx),
+            _ => None,
+        })
+        .filter(|a| a.kind.is_session() && !l.agent_use_busy.contains(&a.id))
+        .filter(|a| {
+            neil_core::agents::spec(&app.host.cfg, app.home.snap.agent_of(a.id))
+                .is_some_and(|s| s.usage.reads_files())
+        })
+        .filter(|a| {
+            l.agent_use
+                .get(&a.id)
+                .is_none_or(|x| now - x.0 >= AGENT_USE_TTL)
+        })
+        .cloned()
+        .collect();
+    let (Some(j), Some(s)) = (app.jobs.as_ref(), app.home.store.clone()) else {
+        return;
+    };
+    if want.is_empty() {
+        return;
+    }
+    app.lanes.agent_use_busy.extend(want.iter().map(|a| a.id));
+    j.run(move |send| {
+        for a in want {
+            send(root(Msg::AgentUse(a.id, now, s.agent_usage(&a))));
+        }
+    });
+}
+
 /// Reads, off the loop, the branches and PRs of the shown session activities (Local and
 /// Cloud) that are not fresh: one job for all of them. Asked on a reload and on a project
 /// change; nothing when a read is under way or there is no job runner (tests send `Refs`).
@@ -400,6 +451,7 @@ pub fn want_refs(app: &mut App) {
     catchup::baseline(app);
     review::want(app);
     handoff::want(app);
+    want_agent_use(app);
     let live: BTreeSet<ActivityId> = app.home.snap.acts.iter().map(|a| a.id).collect();
     app.lanes.refs.retain(|a, _| live.contains(a));
     let now = app.home.snap.now;
@@ -894,6 +946,12 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                     .unwrap_or_default(),
             };
             app.lanes.refs.insert(a, rows::Refs { at, rows });
+        }
+        Msg::AgentUse(a, at, u) => {
+            app.lanes.agent_use_busy.remove(&a);
+            // A read that found nothing keeps what was shown (the file may be mid-write).
+            let old = app.lanes.agent_use.remove(&a).and_then(|x| x.1);
+            app.lanes.agent_use.insert(a, (at, u.or(old)));
         }
         Msg::Opened(url, r) => open::done(app, &url, r, fx),
         Msg::Local(m) => local::update(app, m, fx),

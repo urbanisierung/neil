@@ -519,10 +519,7 @@ fn a_codex_row_has_its_mark_and_no_usage() {
         let r = t.render();
         if r.contains("Agent      Codex CLI") {
             assert!(r.contains("Tokens     —"), "{r}");
-            assert!(
-                r.contains("resume: the latest session of its folder"),
-                "{r}"
-            );
+            assert!(r.contains("resume: its session, else the latest"), "{r}");
             hit = true;
             t.snapshot("lanes_add", "codex_row_120x40");
             break;
