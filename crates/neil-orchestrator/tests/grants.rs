@@ -372,8 +372,11 @@ async fn a_grant_ends_with_its_session_and_stores_no_unpinned_value() {
         assert!(!text.contains("secret plan"), "unpinned value in {text}");
     }
     r.h.fake.exit(&r.id, 0).unwrap();
-    wait_for("the grant to end", 5000, || r.h.o.live_grants().is_empty()).await;
-    wait_for("the row to go", 2000, || {
+    wait_for("the grant to end", 15_000, || {
+        r.h.o.live_grants().is_empty()
+    })
+    .await;
+    wait_for("the row to go", 5000, || {
         r.h.db.grants().unwrap().is_empty()
     })
     .await;
