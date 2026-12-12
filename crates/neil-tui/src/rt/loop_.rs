@@ -312,8 +312,8 @@ impl<P: Program> Core<P> {
                 self.focus.prev(&ids);
                 self.dirty = true;
             }
-            // Neil binds no key sequences, so `Prefix` never comes; treat it as unhandled.
-            Dispatch::Prefix | Dispatch::Unhandled => {
+            // `Unhandled`, and `Prefix` (Neil binds no key sequences) and later variants.
+            _ => {
                 if let Some(m) = self.app.key(k, self.kitty) {
                     self.msg(m);
                 }

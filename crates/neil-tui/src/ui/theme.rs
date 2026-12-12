@@ -20,20 +20,16 @@ pub const MODAL: &str = "border-thick border-accent";
 /// in the kit's custom slot 0. Set by [`app_colors`]; quantized with the rest of the palette.
 pub const MERGED: Role = Role::Custom(0);
 
-/// `theme` with Neil's app colours for `depth`: [`MERGED`] is `#a371f7` on dark, `#8250df` on
-/// light. The kit's 16-colour step picks by hue and renders those violets as light blue, so at
-/// [`ColorDepth::Ansi16`] it gets a magenta-hued twin (`#e071f7` / `#c050df`) that maps to
-/// magenta; 256 and truecolor keep the violets.
+/// `theme` with Neil's app colours: [`MERGED`] is `#a371f7` on dark, `#8250df` on light (the
+/// kit re-chooses per palette on a theme switch). At 256 colours it is the palette violet
+/// (135 / 98), at 16 colours magenta: the kit's own 16-colour step picks by hue and would
+/// render the violets as light blue.
 #[must_use]
-pub fn app_colors(theme: Theme, depth: ColorDepth) -> Theme {
-    let light = theme.name() == "light";
-    let rgb = match (light, depth == ColorDepth::Ansi16) {
-        (true, false) => (0x82, 0x50, 0xdf),
-        (true, true) => (0xc0, 0x50, 0xdf),
-        (false, false) => (0xa3, 0x71, 0xf7),
-        (false, true) => (0xe0, 0x71, 0xf7),
-    };
-    theme.with_custom(0, rgb)
+pub fn app_colors(theme: Theme) -> Theme {
+    let idx = if theme.name() == "light" { 98 } else { 135 };
+    theme
+        .with_custom_at(0, (0xa3, 0x71, 0xf7), idx, ratatui::style::Color::Magenta)
+        .with_custom_for("light", 0, (0x82, 0x50, 0xdf))
 }
 
 /// The frame class for a focus state.
@@ -86,7 +82,7 @@ pub fn pick(no_color: Option<&str>, colorterm: Option<&str>, term: &str, fgbg: &
     if depth == ColorDepth::Ansi256 && colorterm.is_none() && basic {
         depth = ColorDepth::Ansi16;
     }
-    app_colors(Theme::by_name(name).cloned().unwrap_or_default(), depth).quantize(depth)
+    app_colors(Theme::by_name(name).cloned().unwrap_or_default()).quantize(depth)
 }
 
 /// [`pick`] from the environment.
@@ -109,7 +105,7 @@ mod tests {
     fn merged_is_purple_by_depth() {
         let dark = Theme::by_name("terminal").cloned().unwrap();
         let light = Theme::by_name("light").cloned().unwrap();
-        let at = |t: &Theme, d| app_colors(t.clone(), d).quantize(d).color(MERGED);
+        let at = |t: &Theme, d| app_colors(t.clone()).quantize(d).color(MERGED);
         assert_eq!(at(&dark, ColorDepth::TrueColor), Color::Rgb(163, 113, 247));
         assert_eq!(at(&light, ColorDepth::TrueColor), Color::Rgb(130, 80, 223));
         assert_eq!(at(&dark, ColorDepth::Ansi256), Color::Indexed(135));

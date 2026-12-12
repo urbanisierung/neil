@@ -157,16 +157,10 @@ pub fn text(sel: &Selection, grid: &Grid, first: usize) -> String {
 }
 
 /// The OSC 52 sequence that puts `text` on the host's clipboard (the kit's
-/// `clipboard_copy`), cut to [`OSC52_MAX`] bytes on a char boundary so a long selection still
-/// copies its start.
+/// `clipboard_copy_truncated`): a long selection still copies its start, cut on a char
+/// boundary at [`OSC52_MAX`] bytes.
 pub fn osc52(text: &str) -> Vec<u8> {
-    let mut n = text.len().min(OSC52_MAX);
-    while !text.is_char_boundary(n) {
-        n -= 1;
-    }
-    crate::ui::clipboard_copy(&text[..n])
-        .unwrap_or_default()
-        .into_bytes()
+    crate::ui::clipboard_copy_truncated(text).0.into_bytes()
 }
 
 #[cfg(test)]
