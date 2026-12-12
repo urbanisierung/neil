@@ -413,7 +413,7 @@ fn s_opens_the_session_flow_with_the_brief() {
 
 #[test]
 fn the_brief_drops_control_characters() {
-    let mut d = demo(vec![], false, None);
+    let d = demo(vec![], false, None);
     d.db.activities_sync(&[row("acme-tracker.ticket#T-7", "a\u{1b}[2Jb")], 1)
         .unwrap();
     let t = at(d, 120, 40);
