@@ -11,8 +11,17 @@ fn guard(_: &neil_core::SessionId) -> Option<neil_runner::PtyGuard> {
     None
 }
 
+/// No agent program of the machine is used: the test must not depend on the dev's `PATH`.
 fn cfg() -> Config {
-    load_outcome(&[]).unwrap().cfg
+    let mut c = load_outcome(&[]).unwrap().cfg;
+    for n in ["codex", "gemini", "aider"] {
+        c.agent.push(neil_core::config::schema::AgentEntry {
+            name: n.into(),
+            bin: Some("/nonexistent/neil-test-agent".into()),
+            ..Default::default()
+        });
+    }
+    c
 }
 
 fn ctx(c: &Config) -> ReduceCtx<'_> {

@@ -103,10 +103,15 @@ fn fake_bin(dir: &std::path::Path) -> String {
 }
 
 fn agent_cfg(bin: &str) -> neil_core::config::Config {
+    // The other agents point at a missing program: no dependence on the dev's `PATH`.
+    let gone: String = ["codex", "gemini", "aider"]
+        .iter()
+        .map(|n| format!("[[agent]]\nname = \"{n}\"\nbin = \"/nonexistent/neil-test-agent\"\n"))
+        .collect();
     neil_core::config::load_str(&format!(
         "[global]\ndefault_profile = \"oc\"\nopencode_bin = {bin:?}\n[profiles.oc]\ndefault_agent = \"opencode\"\ndefault_location = \"local\"\n[profiles.cc]\n\
          [[wizard]]\nid = \"spawn\"\nkey = \"ctrl+k\"\nrun = \"spawn\"\n\
-         steps = [{{ ask = \"agent\", kind = \"choice\", from = \"agents\" }}, {{ ask = \"task\", kind = \"text\" }}]\n"
+         steps = [{{ ask = \"agent\", kind = \"choice\", from = \"agents\" }}, {{ ask = \"task\", kind = \"text\" }}]\n{gone}"
     ))
     .unwrap()
 }

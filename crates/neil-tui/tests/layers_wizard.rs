@@ -31,6 +31,14 @@ label = "Personal"
     )
     .expect("demo config");
     ensure_spawn_wizard(&mut c);
+    // No agent program of the machine is used: the test must not depend on the dev's `PATH`.
+    for n in ["codex", "gemini", "aider"] {
+        c.agent.push(neil_core::config::schema::AgentEntry {
+            name: n.into(),
+            bin: Some("/nonexistent/neil-test-agent".into()),
+            ..Default::default()
+        });
+    }
     Arc::new(c)
 }
 

@@ -11,6 +11,7 @@ and `13-fixes-handoff.md`.
 | 2 | 80x24 probe | The flood phase passes in the release build (frame p99 0.8 ms, out-to-frame p50 8.7 ms, echo ok). The earlier failure was the debug build, not Neil. The remaining flakes were the container's timing (key p99 1.2 to 2.6 ms for a 0.75 ms median; pty p99 and flood frame p99 once just over). `scripts/tui_probe.py`: key-p99, pty-p99 and flood-frame-p99 budgets are `max(budget, 4 x this run's median)`, capped at 4x (key) or 3x (others) the budget, so a real regression still fails. 8 of 8 runs pass at 80x24; 120x40 passes. |
 | 3 | Settings at 120x40 | The Sections rail is a scrolling list (47 rows). It now paints `↑n` on its first visible row and `↓n` on its last when rows are hidden (`rail_cue`, `views/lens/settings.rs`). Snapshots `settings/*` updated. |
 | F4 | `neil doctor` agent lines | One `agent` line per `[[agent]]` entry (not for agents with no entry): program path or a warning. Test `doctor_lists_configured_agents_only`. |
+| 5 | Wizard tests read the real `PATH` | `layers_wizard`, `new_session_form`, `wizard`: codex, gemini and aider are set to a missing program in the test config. Pass with and without `codex` on `PATH`. |
 
 ## Decisions
 
@@ -31,7 +32,6 @@ and `13-fixes-handoff.md`.
 | 13-fixes | Title groups in the Left column: keep fold state across runs | Needs a stored key. |
 | 13-fixes | Old GUI Settings `Sec` list has no Plugins entry | Old GUI. |
 | 13-fixes | `ext.state` events are not pruned except by normal retention | Not needed yet. |
-| env | Tests that open the new-session wizard (`neil-tui` `layers_wizard`, `neil-ui` `new_session_form`, `wizard`) read the real `PATH`: with `codex` installed (as the flag check here did) the agent step is no longer hidden and 7 tests fail. They pass with no agent CLI on `PATH`. Make them hermetic (fake `PATH`). |
 
 ## Migrations
 
