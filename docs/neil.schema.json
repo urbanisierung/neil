@@ -258,6 +258,86 @@
       },
       "type": "object"
     },
+    "CommandEntry": {
+      "additionalProperties": false,
+      "description": "One saved command (`[[command]]`, docs/WATCHES.md): started from the `!` palette as a\nservice row, its output read by a parser. Your own config only; Neil never writes it\ninto a repository.",
+      "properties": {
+        "argv": {
+          "description": "The program and its arguments; no shell unless you write `sh -c`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "cwd": {
+          "description": "Folder it runs in (`~/` allowed).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "the project's first repository checkout",
+          "x-neil-tier": "later"
+        },
+        "fail": {
+          "description": "Regular expressions: a matching line means it failed and needs you.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "kind": {
+          "description": "`watch` (runs until stopped) or `once` (a non-zero exit needs you).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`watch`",
+          "x-neil-tier": "later"
+        },
+        "name": {
+          "description": "A saved command's name in the `!` palette (WATCHES.md).",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "ok": {
+          "description": "Regular expressions: a matching line means all is well.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "parser": {
+          "description": "How output becomes state: `auto`, `kubectl-pods`, `docker-ps`, `rules` … (WATCHES.md).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`auto`",
+          "x-neil-tier": "later"
+        },
+        "project": {
+          "description": "A project name or `owner/name` it is for; without it, every project.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        }
+      },
+      "required": [
+        "name",
+        "argv"
+      ],
+      "type": "object"
+    },
     "ConfigAgentCfg": {
       "additionalProperties": false,
       "description": "`[config_agent]`: the model \"Configure with agent\" (`neil config agent`) starts claude\nwith. User layer only; applied without restart.",
@@ -3348,6 +3428,14 @@
       "$ref": "#/$defs/Bridges",
       "default": {},
       "description": "Removed bridges; accepted and ignored so older files still load."
+    },
+    "command": {
+      "default": [],
+      "description": "Saved commands for the `!` palette (`[[command]]`, docs/WATCHES.md). Your own config\nonly.",
+      "items": {
+        "$ref": "#/$defs/CommandEntry"
+      },
+      "type": "array"
     },
     "config_agent": {
       "$ref": "#/$defs/ConfigAgentCfg",

@@ -14,6 +14,10 @@ use tokio_util::sync::CancellationToken;
 
 const CONFIG: &str = include_str!("../../../examples/neil.toml");
 
+/// Saved commands of the demo (`[[command]]`, docs/WATCHES.md): namespace `demo` only. The
+/// demo has no cluster: started, they fail like any missing program would.
+const DEMO_COMMANDS: &str = "\n[[command]]\nname = \"pods\"\nargv = [\"kubectl\", \"get\", \"pods\", \"-n\", \"demo\", \"-w\"]\nproject = \"Widgets\"\n\n[[command]]\nname = \"rollout\"\nargv = [\"kubectl\", \"rollout\", \"status\", \"deploy/widgets-api\", \"-n\", \"demo\"]\nkind = \"once\"\n\n[[command]]\nname = \"compose\"\nargv = [\"docker\", \"compose\", \"ps\"]\nkind = \"once\"\n";
+
 /// A PR watch over the two demo repositories (the rows are seeded; the demo polls nothing).
 const PR_WATCH: &str = "\n[[source]]\nid = \"team-prs\"\nkind = \"pr_watch\"\nrepos = [\"acme/api\", \"acme/web\"]\nlabel = \"team\"\n";
 
@@ -1881,10 +1885,12 @@ pub async fn run() -> Result<ExitCode> {
         .ok()
         .and_then(|p| p.parse::<u16>().ok());
     let mut cfg = match web_port {
-        Some(_) => {
-            neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}{PR_WATCH}{WEB_EXTRA}"))?
+        Some(_) => neil_core::config::load_str(&format!(
+            "{CONFIG}{TSUGA_SUB}{PR_WATCH}{WEB_EXTRA}{DEMO_COMMANDS}"
+        ))?,
+        None => {
+            neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}{PR_WATCH}{DEMO_COMMANDS}"))?
         }
-        None => neil_core::config::load_str(&format!("{CONFIG}{TSUGA_SUB}{PR_WATCH}"))?,
     };
     if let Some(port) = web_port {
         let web = &mut cfg.surface.web;
@@ -3298,6 +3304,30 @@ fn seed_services(db: &neil_storage::Db, now: i64) -> Result<()> {
                 kind: K::Service,
                 key: key.clone(),
                 title: title.into(),
+                repo: Some("acme/widgets".into()),
+                account: None,
+                parent: None,
+            }],
+            now,
+        )?;
+        if let Some(r) = db.activity_by_key(K::Service, &key)? {
+            db.activity_spec_put(r.id, &spec.to_json().to_string())?;
+            db.activity_file(r.id, Some(p), now)?;
+        }
+    }
+    // A saved command's row (docs/WATCHES.md): `!` then Enter runs it again.
+    let cfg = neil_core::config::load_str(&format!("{CONFIG}{DEMO_COMMANDS}"))?;
+    for c in neil_core::commands::user(&cfg)
+        .into_iter()
+        .filter(|c| c.name == "pods")
+    {
+        let spec = Spec::of_command(&c, Some("acme/widgets".into()));
+        let key = c.key(p);
+        db.activities_sync(
+            &[NewActivity {
+                kind: K::Service,
+                key: key.clone(),
+                title: c.name.clone(),
                 repo: Some("acme/widgets".into()),
                 account: None,
                 parent: None,

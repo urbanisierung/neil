@@ -566,6 +566,26 @@ pub trait Store: Send + Sync {
     ) -> Result<String, String> {
         Err("Services run only in the app".into())
     }
+    /// The saved commands of the project named `project` with `repos` (`[[command]]`, then
+    /// the first checkout's `.neil/commands.toml`, read only), and a problem with that file.
+    /// Blocks (a file read).
+    fn commands(
+        &self,
+        _project: &str,
+        _repos: &[String],
+    ) -> Result<(Vec<neil_core::commands::Command>, Option<String>), String> {
+        Err("Saved commands run only in the app".into())
+    }
+    /// Starts command `c` in `project` as a service row (one row per command: run again, it
+    /// restarts). `repo`: the project's first repository. The status line. Blocks (a fork).
+    fn run_command(
+        &self,
+        _project: ProjectId,
+        _c: &neil_core::commands::Command,
+        _repo: Option<String>,
+    ) -> Result<String, String> {
+        Err("Commands run only in the app".into())
+    }
     fn nest(&self, _child: ActivityId, _parent: ActivityId) -> Result<(), String> {
         Err("filing under a row is not available here".into())
     }

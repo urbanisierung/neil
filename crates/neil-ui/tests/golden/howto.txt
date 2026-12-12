@@ -74,6 +74,7 @@ m | move · move to project
 d | delete
 L | new local session
 Q | quick session
+! | run a command
 S | subscriptions
 h/l | fold
 / | find

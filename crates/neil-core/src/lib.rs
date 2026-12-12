@@ -12,6 +12,7 @@ pub mod cloud_api;
 pub mod cloud_discovery;
 pub mod cloud_hook;
 pub mod cloud_routines;
+pub mod commands;
 pub mod config;
 pub mod config_sync;
 pub mod deeplink;
@@ -45,6 +46,7 @@ pub mod sync_status;
 pub mod task;
 pub mod text;
 pub mod ui_thread;
+pub mod watch;
 
 pub use bus::EventBus;
 pub use error::{ConfigError, Located};

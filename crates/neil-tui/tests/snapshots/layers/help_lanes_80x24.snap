@@ -5,20 +5,20 @@
  ┃ How do I…  [Keys]  What can I do                                           ┃
  ┃──────────────────────────────────────────────────────────────────────────  ┃
  ┃PROJECTS LANE                        PROJECTS LANE (continued)              ┃
- ┃  n               new project          z               zoom lane            ┃
- ┃  a               add activity         w               catch-up             ┃
- ┃  .               actions              %               usage                ┃
- ┃  N               sub-project          I               instances            ┃
- ┃  r               rename             LANES                                  ┃
- ┃  x               archive              Ctrl+K          menu                 ┃
- ┃  m               move                 ?               help                 ┃
- ┃  d               delete               Tab             lane                 ┃
- ┃  L               new local session    Ctrl+Q          quit                 ┃
- ┃  Q               quick session        F1              help in dialogs      ┃
+ ┃  n               new project          g               next needs you       ┃
+ ┃  a               add activity         z               zoom lane            ┃
+ ┃  .               actions              w               catch-up             ┃
+ ┃  N               sub-project          %               usage                ┃
+ ┃  r               rename               I               instances            ┃
+ ┃  x               archive            LANES                                  ┃
+ ┃  m               move                 Ctrl+K          menu                 ┃
+ ┃  d               delete               ?               help                 ┃
+ ┃  L               new local session    Tab             lane                 ┃
+ ┃  Q               quick session        Ctrl+Q          quit                 ┃
+ ┃  !               run a command        F1              help in dialogs      ┃
  ┃  S               subscriptions        Esc             clears typed text,   ┃
  ┃  h/l             fold                                 else closes the      ┃
  ┃  /               find                                 innermost thing,     ┃
- ┃  g               next needs you                       else a lane left;    ┃
  ┃page 1/3  PgDn PgUp next / previous page · Tab next tab · , menu · Esc cl…  ┃
  ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 
@@ -34,8 +34,8 @@ gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
-.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
+.hmmmmmmmmmmmmmmmmmmfffffffffffffffffffhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.
 .hmmmmmmmmmmmmmmmmmmfffffffffffffffffffmmmmmmmmmmmmmmmmmmffffffffffffffffff...h.

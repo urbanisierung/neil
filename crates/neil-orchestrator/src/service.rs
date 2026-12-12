@@ -38,6 +38,16 @@ const SIZE: PtySize = PtySize {
     cols: 200,
 };
 
+/// Environment variables a service gets on top of the scrubbed set: where `kubectl`,
+/// `docker` and `podman` find their config (docs/WATCHES.md). Locations, not secrets.
+pub const PASS_THROUGH: &[&str] = &[
+    "KUBECONFIG",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "CONTAINER_HOST",
+];
+
 /// What a service does when it ends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -69,6 +79,13 @@ pub struct Spec {
     pub restart: Restart,
     /// Start when Neil starts (off unless set; docs/SERVICES.md).
     pub autostart: bool,
+    /// The saved command it came from (`[[command]]`, docs/WATCHES.md).
+    pub name: Option<String>,
+    /// The parser setting (`None`: `auto`, picked from the argv; `neil_core::watch`).
+    pub parser: Option<String>,
+    /// Patterns: a matching line means ok / failed (`neil_core::watch`).
+    pub ok: Vec<String>,
+    pub fail: Vec<String>,
 }
 
 impl Spec {
@@ -86,7 +103,56 @@ impl Spec {
         if let Some(r) = &self.repo {
             v["repo"] = r.clone().into();
         }
+        if let Some(n) = &self.name {
+            v["name"] = n.clone().into();
+        }
+        if let Some(p) = &self.parser {
+            v["parser"] = p.clone().into();
+        }
+        if !self.ok.is_empty() {
+            v["ok"] = self.ok.clone().into();
+        }
+        if !self.fail.is_empty() {
+            v["fail"] = self.fail.clone().into();
+        }
         v
+    }
+
+    /// The spec of a saved command (`[[command]]`); `dir` is its folder, `repo` the project's.
+    pub fn of_command(c: &neil_core::commands::Command, repo: Option<String>) -> Self {
+        Self {
+            argv: c.argv.clone(),
+            dir: c.cwd.clone(),
+            repo,
+            mode: match c.mode {
+                neil_core::commands::Mode::Watch => Mode::Keep,
+                neil_core::commands::Mode::Once => Mode::Once,
+            },
+            restart: Restart::OnFailure,
+            autostart: false,
+            name: Some(c.name.clone()),
+            parser: c.parser.clone(),
+            ok: c.ok.clone(),
+            fail: c.fail.clone(),
+        }
+    }
+
+    /// The parser this spec runs its output through (`neil_core::watch::Parser::None` when
+    /// the setting is unknown).
+    pub fn parser(&self) -> neil_core::watch::Parser {
+        let rules = !self.ok.is_empty() || !self.fail.is_empty();
+        neil_core::watch::Parser::resolve(self.parser.as_deref(), &self.argv, rules)
+            .unwrap_or_default()
+    }
+
+    /// A watcher for this spec's output (`None`: exit code only, or a pattern that does not
+    /// compile).
+    fn watcher(&self) -> Option<neil_core::watch::Watcher> {
+        let p = self.parser();
+        if p == neil_core::watch::Parser::None {
+            return None;
+        }
+        neil_core::watch::Watcher::new(p, &self.ok, &self.fail, self.mode == Mode::Once).ok()
     }
 
     /// A stored spec; unknown keys are ignored, a missing argv is an error.
@@ -117,6 +183,10 @@ impl Spec {
                 Restart::OnFailure
             },
             autostart: v["autostart"].as_bool().unwrap_or(false),
+            name: s("name").filter(|n| !n.trim().is_empty()),
+            parser: s("parser"),
+            ok: strings(&v["ok"]),
+            fail: strings(&v["fail"]),
         })
     }
 
@@ -144,6 +214,7 @@ impl Spec {
             mode,
             restart: Restart::OnFailure,
             autostart: false,
+            ..Self::default()
         })
     }
 
@@ -160,6 +231,12 @@ impl Spec {
             .collect::<Vec<_>>()
             .join(" ")
     }
+}
+
+fn strings(v: &serde_json::Value) -> Vec<String> {
+    (v.as_array().into_iter().flatten())
+        .filter_map(|x| x.as_str().map(String::from))
+        .collect()
 }
 
 /// `s` split into words as a POSIX shell would split them (single and double quotes,
@@ -271,13 +348,21 @@ pub struct View {
     pub dir: String,
     /// The newest output, redacted, oldest first.
     pub lines: Arc<[String]>,
+    /// What its parser reads from the output (`None`: no parser, or nothing read yet).
+    pub watch: Option<neil_core::watch::Summary>,
+    /// The saved command's name, if it came from one.
+    pub name: Option<String>,
+    /// The command as one line (`Spec::line`).
+    pub line: String,
 }
 
 impl View {
     /// It waits for you: a `once` run (or any service) ended with a failure, or it could not
     /// start.
     pub fn needs(&self) -> bool {
-        matches!(&self.phase, Phase::Exited(c) if *c != 0) || matches!(self.phase, Phase::Failed(_))
+        matches!(&self.phase, Phase::Exited(c) if *c != 0)
+            || matches!(self.phase, Phase::Failed(_))
+            || (self.watch.as_ref()).is_some_and(|w| w.needs && self.phase != Phase::Stopped)
     }
 
     /// Running now (starting or up).
@@ -314,6 +399,10 @@ struct Svc {
     pty: Option<SessionId>,
     out_at: Option<Instant>,
     dirty: bool,
+    /// Reads the output (a parser of `neil_core::watch`).
+    watcher: Option<neil_core::watch::Watcher>,
+    /// `service.needs` was sent and it still needs you (sent again only after it was fine).
+    told: bool,
 }
 
 struct Inner {
@@ -350,7 +439,12 @@ impl Default for Host {
 impl Host {
     /// A host that announces changes on `bus` (none: tests read [`Host::view`]).
     pub fn new(bus: Option<EventBus>) -> Self {
-        let env = neil_core::config::process_env(std::env::vars(), &[], &[]);
+        // Where kubectl and docker find their cluster or daemon: paths and names, passed
+        // through as they are. Neil never reads the files they name.
+        let extra: Vec<(String, String)> = (PASS_THROUGH.iter())
+            .filter_map(|k| std::env::var(k).ok().map(|v| ((*k).to_string(), v)))
+            .collect();
+        let env = neil_core::config::process_env(std::env::vars(), &[], &extra);
         Self::with_env(bus, env)
     }
 
@@ -473,7 +567,12 @@ fn start_in(inner: &Arc<Inner>, id: i64, spec: Spec, dir: &Path) -> Result<(), S
             pty: None,
             out_at: None,
             dirty: false,
+            watcher: None,
+            told: false,
         });
+        if s.spec != spec || s.watcher.is_none() {
+            s.watcher = spec.watcher();
+        }
         s.spec = spec;
         s.dir = dir.to_path_buf();
         s.restarts = 0;
@@ -529,6 +628,12 @@ fn view_of(s: &Svc) -> View {
         started_at: s.started.map(|(t, _)| t),
         dir: s.dir.display().to_string(),
         lines: s.lines.iter().cloned().collect::<Vec<_>>().into(),
+        watch: s
+            .watcher
+            .as_ref()
+            .and_then(neil_core::watch::Watcher::summary),
+        name: s.spec.name.clone(),
+        line: s.spec.line(),
     }
 }
 
@@ -539,6 +644,10 @@ fn spawn(inner: &Arc<Inner>, id: i64) -> Result<(), String> {
         let s = m.get_mut(&id).ok_or("unknown service")?;
         s.run += 1;
         s.phase = Phase::Starting;
+        if let Some(w) = &mut s.watcher {
+            w.reset();
+        }
+        s.told = false;
         (s.spec.clone(), s.dir.clone(), s.run)
     };
     let (prog, args) = spec
@@ -628,6 +737,9 @@ fn ended(inner: &Arc<Inner>, id: i64, run: u64, code: i32) {
         }
         s.pty = None;
         s.phase = Phase::Exited(code);
+        if let Some(w) = &mut s.watcher {
+            w.finish(code);
+        }
         let again = s.spec.mode == Mode::Keep
             && s.spec.restart == Restart::OnFailure
             && code != 0
@@ -635,9 +747,13 @@ fn ended(inner: &Arc<Inner>, id: i64, run: u64, code: i32) {
         if again {
             s.restarts += 1;
         }
-        again
+        (again, newly_needs(s))
     };
+    let (again, needs) = again;
     announce(inner, id, "service.state");
+    if needs {
+        announce(inner, id, "service.needs");
+    }
     if again {
         std::thread::sleep(BACKOFF);
         // Still this run's turn (nobody stopped or started it meanwhile).
@@ -651,9 +767,30 @@ fn ended(inner: &Arc<Inner>, id: i64, run: u64, code: i32) {
 /// How long the exit waits for the output reader to drain after the process ended.
 const DRAIN_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// Whether `s` needs you now and did not before (the rising edge of [`View::needs`]).
+fn newly_needs(s: &mut Svc) -> bool {
+    let now = view_needs(s);
+    let edge = now && !s.told;
+    s.told = now;
+    edge
+}
+
+fn view_needs(s: &Svc) -> bool {
+    let failed =
+        matches!(&s.phase, Phase::Exited(c) if *c != 0) || matches!(s.phase, Phase::Failed(_));
+    failed
+        || (s.phase != Phase::Stopped
+            && (s.watcher.as_ref())
+                .and_then(neil_core::watch::Watcher::summary)
+                .is_some_and(|w| w.needs))
+}
+
 fn push_line(s: &mut Svc, line: String) {
     if s.port.is_none() {
         s.port = neil_core::port_hint::find(&line);
+    }
+    if let Some(w) = &mut s.watcher {
+        w.feed(&line);
     }
     let line = match line.char_indices().nth(MAX_LINE) {
         Some((i, _)) => format!("{}…", &line[..i]),
@@ -700,7 +837,7 @@ fn take_output(inner: &Inner, id: i64, run: u64, b: &[u8]) {
     } else {
         inner.redactor.redact(&tail.join("\n"))
     };
-    let publish = {
+    let (publish, needs) = {
         let mut m = lock(&inner.map);
         let Some(s) = m.get_mut(&id).filter(|s| s.run == run) else {
             return;
@@ -711,6 +848,11 @@ fn take_output(inner: &Inner, id: i64, run: u64, b: &[u8]) {
             }
         }
         s.partial = rest;
+        let needs = !tail.is_empty() && s.watcher.is_some() && newly_needs(s);
+        if needs {
+            // A state change: the views reload now, not on the next output tick.
+            s.out_at = None;
+        }
         let due = s.out_at.is_none_or(|t| t.elapsed() >= OUT_EVERY);
         if due {
             s.out_at = Some(Instant::now());
@@ -718,10 +860,13 @@ fn take_output(inner: &Inner, id: i64, run: u64, b: &[u8]) {
         } else {
             s.dirty = true;
         }
-        due
+        (due, needs)
     };
     if publish {
         announce(inner, id, "service.out");
+    }
+    if needs {
+        announce(inner, id, "service.needs");
     }
 }
 
@@ -877,6 +1022,7 @@ mod tests {
             mode: Mode::Once,
             restart: Restart::No,
             autostart: true,
+            ..Default::default()
         };
         let v = s.to_json();
         assert_eq!(Spec::parse(&v).unwrap(), s);

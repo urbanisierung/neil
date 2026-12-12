@@ -296,6 +296,47 @@ impl Store for DesktopStore {
     ) -> Result<String, String> {
         crate::services::act(&self.w, a, act)
     }
+    fn commands(
+        &self,
+        project: &str,
+        repos: &[String],
+    ) -> Result<(Vec<neil_core::commands::Command>, Option<String>), String> {
+        Ok(crate::services::commands(&self.w, project, repos))
+    }
+    fn run_command(
+        &self,
+        p: ProjectId,
+        c: &neil_core::commands::Command,
+        repo: Option<String>,
+    ) -> Result<String, String> {
+        use neil_core::plan::Step;
+        let spec = neil_orchestrator::service::Spec::of_command(c, repo.clone());
+        if spec.dir.is_none() && repo.is_none() {
+            return Err(format!(
+                "{}: no repository in this project: give it a cwd (docs/WATCHES.md)",
+                c.name
+            ));
+        }
+        let key = c.key(p);
+        self.add_activity(
+            p,
+            &Step::AddItem {
+                item: neil_core::project::ActivityKind::Service.as_str().into(),
+                key: key.clone(),
+                title: c.name.clone(),
+                repo,
+                spec: Some(spec.to_json()),
+            },
+        )?;
+        let row = (self
+            .w
+            .db
+            .activity_by_key(neil_core::project::ActivityKind::Service, &key))
+        .map_err(|e| e.to_string())?
+        .ok_or("the command's row was not stored")?;
+        crate::services::act(&self.w, row.id, neil_orchestrator::service::Act::Restart)?;
+        Ok(format!("Running {}", c.name))
+    }
     fn archive_activity(&self, a: ActivityId) -> Result<String, String> {
         // A service stops before its row is archived (a no-op for other rows).
         crate::services::forget(a);

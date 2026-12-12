@@ -18,9 +18,10 @@
 ┃ Shell                ┃│ keep_sessions                     off                                                                                                                               default  │
 ┃ Allow rules          ┃│   Keep local sessions running while Neil is closed or updated (macOS, Linux). · default false                                                                                │
 ┃ Agents               ┃│ default_profile                   —                                                                                                                                 default  │
-┃ Ledger               ┃│   The Claude login used when you name none; needed with several profiles. · default the only profile                                                                         │
-┃ Plan limits          ┃│ browser                           —                                                                                                                                 default  │
-┃ Prices               ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the system default browser                                                                │
+┃ Saved commands       ┃│   The Claude login used when you name none; needed with several profiles. · default the only profile                                                                         │
+┃ Ledger               ┃│ browser                           —                                                                                                                                 default  │
+┃ Plan limits          ┃│   Browser command for links Neil opens; {url} marks where the link goes. · default the system default browser                                                                │
+┃ Prices               ┃│                                                                                                                                                                              │
 ┃ Diary                ┃│                                                                                                                                                                              │
 ┃ Organize             ┃│                                                                                                                                                                              │
 ┃ Notes                ┃│                                                                                                                                                                              │
@@ -48,7 +49,6 @@
 ┃ Setup repositories...┃│                                                                                                                                                                              │
 ┃ Config sync...       ┃│                                                                                                                                                                              │
 ┃ Reset Neil...        ┃│                                                                                                                                                                              │
-┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │
 ┃                      ┃│                                                                                                                                                                              │

@@ -693,11 +693,12 @@ impl TreeData for AData {
                 ..
             } => {
                 let a = &self.1.acts[*idx];
-                let mut x = Row::new(a.title.get(*skip..).unwrap_or(&a.title));
+                let b = &self.2[i];
+                let title = a.title.get(*skip..).unwrap_or(&a.title);
+                let mut x = Row::new(b.row.as_deref().unwrap_or(title));
                 x.depth = *depth;
                 x.fold = *fold;
                 x.lead = Some(mark_of(&self.1, a));
-                let b = &self.2[i];
                 x.cells = &b.cells;
                 if b.needs {
                     x.tone = Some(Role::Warning);

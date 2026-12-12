@@ -11,6 +11,7 @@
 //! Every write is an [`Op`] run on a blocking job; the answer comes back as [`Msg::Ran`].
 
 pub mod catchup;
+pub mod commands;
 pub mod find;
 pub mod grants;
 pub mod handoff;
@@ -123,6 +124,9 @@ pub enum Op {
     Quick(String),
     /// An action on a service row (`kinds::service`).
     Service(ActivityId, neil_orchestrator::service::Act),
+    /// Start a saved or typed command in a project as a service row (`commands`), with the
+    /// project's first repository.
+    Command(ProjectId, Box<neil_core::commands::Command>, Option<String>),
 }
 
 /// What an [`Op`] did: the status line, and the project to select after the reload.
@@ -186,6 +190,7 @@ impl Op {
             )),
             Op::Quick(name) => Ok(done(s.start_quick(&name)?, Some(LOOSE))),
             Op::Service(a, act) => Ok(done(s.service(a, act)?, None)),
+            Op::Command(p, c, repo) => Ok(done(s.run_command(p, &c, repo)?, Some(p))),
         }
     }
 }
@@ -226,6 +231,8 @@ pub enum Msg {
     Subs(subs::Msg),
     /// The session profiles view (quick session).
     Profiles(profiles::Msg),
+    /// The command palette (`!`).
+    Commands(commands::Msg),
     /// Session grants (`G`, `docs/GRANTS.md`).
     Grants(grants::Msg),
     Scroll(Lane, i32),
@@ -313,6 +320,8 @@ pub struct State {
     pub subs: Option<subs::State>,
     /// The session profiles view (`Q`).
     pub profiles: Option<profiles::State>,
+    /// The command palette (`!`).
+    pub commands: Option<commands::State>,
     /// The brief form of a session started from a row (`kinds/brief.rs`).
     pub brief: Option<kinds::brief::State>,
     /// Add a plugin item (`a e`).
@@ -890,6 +899,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Local(m) => local::update(app, m, fx),
         Msg::Subs(m) => subs::update(app, m, fx),
         Msg::Profiles(m) => profiles::update(app, m, fx),
+        Msg::Commands(m) => commands::update(app, m, fx),
         Msg::Grants(m) => grants::update(app, m, fx),
         Msg::Handoff(m) => handoff::update(app, m, fx),
         Msg::Note(m) => kinds::note::update(app, m, fx),
@@ -1121,6 +1131,7 @@ pub fn typing(app: &App) -> bool {
             || l.profiles
                 .as_ref()
                 .is_some_and(|p| matches!(p.mode, profiles::Mode::Name { .. }))
+            || l.commands.is_some()
             || l.picker.as_ref().is_some_and(picker::typing)
             || matches!(l.mode, Mode::Name { .. })
             || l.find.is_some()
@@ -1141,6 +1152,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     let modal = l.local.is_some()
         || l.subs.is_some()
         || l.profiles.is_some()
+        || l.commands.is_some()
         || l.picker.is_some()
         || l.brief.is_some()
         || l.ext.is_some();
@@ -1166,6 +1178,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.profiles.is_some() {
         return Some(profiles::key(app, k));
+    }
+    if app.lanes.commands.is_some() {
+        return Some(commands::key(app, k));
     }
     if app.lanes.grants.dialog.is_some() {
         return Some(grants::key(app, k));
@@ -1278,6 +1293,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         (KeyCode::Esc, _) if l.usage.card && app.term.focus.is_none() => Some(Msg::UsageCard),
         (KeyCode::Char('n'), _) => Some(name(None, None, String::new())),
         (KeyCode::Char('Q'), _) => Some(Msg::Profiles(profiles::Msg::Open)),
+        (KeyCode::Char('!'), Lane::Projects | Lane::Activities | Lane::Details) => {
+            Some(Msg::Commands(commands::Msg::Open))
+        }
         (KeyCode::Char('I'), _) => Some(Msg::Instances(instances::Msg::Open)),
         (KeyCode::Char('G'), Lane::Activities | Lane::Details) => {
             Some(Msg::Grants(grants::Msg::Open))
@@ -1501,6 +1519,9 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
     }
     if profiles::takes_text(app) {
         return Some(profiles::wrap(profiles::Msg::Paste(t)));
+    }
+    if commands::takes_text(app) {
+        return Some(commands::wrap(commands::Msg::Paste(t)));
     }
     if kinds::ext::typing(app) {
         return Some(kinds::ext::wrap(kinds::ext::Msg::Paste(t)));

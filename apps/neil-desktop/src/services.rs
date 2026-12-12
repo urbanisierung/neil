@@ -42,22 +42,54 @@ fn spec(w: &Wire, a: ActivityId) -> Result<Spec, String> {
     Spec::parse(&v)
 }
 
-/// The folder `spec` runs in: the typed one, else the checkout of its repository.
-fn folder(w: &Wire, spec: &Spec) -> Result<PathBuf, String> {
+/// The local checkout of `repo` (`owner/name`), if there is one.
+fn checkout(w: &Wire, repo: &str) -> Option<PathBuf> {
+    let slug = repo.parse::<neil_core::RepoSlug>().ok()?;
     let home = neil_core::local::home_dir();
-    if let Some(d) = &spec.dir {
-        return Ok(neil_core::config::expand_home(d, home.as_deref()));
-    }
-    let slug = (spec.repo.as_deref())
-        .and_then(|r| r.parse::<neil_core::RepoSlug>().ok())
-        .ok_or("no folder: add one to the command as `@ <folder>`")?;
     let cfg = w.orchestrator.cfg();
     let work = neil_core::config::profile(&cfg, &w.orchestrator.active_profile())
         .map(|p| p.work_dirs.clone())
         .unwrap_or_default();
-    w.orchestrator
-        .repo_checkout(&slug, &work, home.as_deref())
-        .ok_or_else(|| format!("no checkout of {slug} here: add a folder as `@ <folder>`"))
+    w.orchestrator.repo_checkout(&slug, &work, home.as_deref())
+}
+
+/// The folder `spec` runs in: the typed one, else the checkout of its repository. A repo
+/// command's relative `cwd` (`.neil/commands.toml`) is inside that checkout.
+fn folder(w: &Wire, spec: &Spec) -> Result<PathBuf, String> {
+    let home = neil_core::local::home_dir();
+    let co = || {
+        let r =
+            (spec.repo.as_deref()).ok_or("no folder: add one to the command as `@ <folder>`")?;
+        checkout(w, r)
+            .ok_or_else(|| format!("no checkout of {r} here: add a folder as `@ <folder>`"))
+    };
+    match &spec.dir {
+        Some(d) if d.starts_with('~') || std::path::Path::new(d).is_absolute() => {
+            Ok(neil_core::config::expand_home(d, home.as_deref()))
+        }
+        Some(d) if spec.repo.is_some() => Ok(co()?.join(d)),
+        Some(d) => Ok(neil_core::config::expand_home(d, home.as_deref())),
+        None => co(),
+    }
+}
+
+/// The saved commands of project `project` (with `repos`): the user config's, then the
+/// first repository checkout's `.neil/commands.toml` (read only). BLOCKS: a file read.
+pub(crate) fn commands(
+    w: &Wire,
+    project: &str,
+    repos: &[String],
+) -> (Vec<neil_core::commands::Command>, Option<String>) {
+    let cfg = w.orchestrator.cfg();
+    let user = neil_core::commands::user(&cfg);
+    let (repo, warn) = match repos.first().and_then(|r| checkout(w, r)) {
+        Some(dir) => neil_core::commands::read_repo(&dir),
+        None => (vec![], None),
+    };
+    (
+        neil_core::commands::for_project(&user, &repo, project, repos),
+        warn,
+    )
 }
 
 /// The other live instance that runs service `a`, by name.
@@ -154,6 +186,7 @@ fn autostart_rows(w: &Wire) -> Vec<ActivityId> {
 /// a service another instance runs is left alone).
 pub(crate) fn spawn(w: &Arc<Wire>, stop: CancellationToken) {
     neil_orchestrator::service::stop_on_signals(host(w).clone());
+    notify_needs(w, stop.clone());
     let w = w.clone();
     tokio::spawn(neil_core::task::boxed(async move {
         tokio::select! {
@@ -168,5 +201,53 @@ pub(crate) fn spawn(w: &Arc<Wire>, stop: CancellationToken) {
             }
         })
         .await;
+    }));
+}
+
+/// The notification of a watch that went bad (`service.needs`, sent once per bad turn by the
+/// host): `Watch needs you: <name>` and its reading. Off the UI loop; the OS call on a
+/// blocking thread. Gated like every notification (`[notify]`, kind `session_failed`).
+fn notify_needs(w: &Arc<Wire>, stop: CancellationToken) {
+    let w = w.clone();
+    let mut rx = w.bus.subscribe();
+    tokio::spawn(neil_core::task::boxed(async move {
+        loop {
+            let e = tokio::select! {
+                () = stop.cancelled() => return,
+                e = rx.recv() => e,
+            };
+            let e = match e {
+                Ok(e) => e,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => return,
+            };
+            if e.kind != "service.needs" {
+                continue;
+            }
+            let Some(a) = e.data["activity"].as_i64() else {
+                continue;
+            };
+            let w = w.clone();
+            let _ = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
+                let Some(v) = HOST.get().and_then(|h| h.view(a)) else {
+                    return;
+                };
+                let title = (w.db.activities(neil_storage::ActivityScope::All).ok())
+                    .and_then(|v| v.into_iter().find(|x| x.id == a))
+                    .map(|x| x.title)
+                    .unwrap_or_else(|| "a service".into());
+                let (head, body) = match &v.watch {
+                    Some(s) => (format!("Watch needs you: {title}"), s.text.clone()),
+                    None => (format!("Service needs you: {title}"), v.word()),
+                };
+                let r = neil_bridge::NotifyRequest::new(
+                    neil_bridge::NotifyKind::SessionFailed,
+                    &head,
+                    &body,
+                );
+                let _ = neil_bridge::send_notification(&r);
+            }))
+            .await;
+        }
     }));
 }
