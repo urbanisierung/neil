@@ -13,12 +13,12 @@ fn golden_display() {
 state: needs_me (red)
 trace:
   #1 unknown -> pending via pending.enter [event.kind == \"session.spawned\"]
-  #2 pending -> needs_me via needs_me.enter [event.kind == \"vt.decision\"]
+  #2 pending -> needs_me via needs_me.enter [event.kind == \"vt.decision\" || event.kind == \"vt.blocked\"]
 attention:
-  decision (priority 100) notify=slack,os
+  decision (priority 100) notify=os
 queues: needs-me
 considered:
-  needs_me.enter = true [event.kind == \"vt.decision\"]
+  needs_me.enter = true [event.kind == \"vt.decision\" || event.kind == \"vt.blocked\"]
 ";
     assert_eq!(x.to_string(), want);
 }

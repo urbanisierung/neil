@@ -1,0 +1,3894 @@
+{
+  "$defs": {
+    "Agent": {
+      "description": "A coding agent: claude, opencode, codex, gemini, aider, or a name from `[[agent]]`.",
+      "pattern": "^[a-z][a-z0-9_-]{0,23}$",
+      "type": "string"
+    },
+    "AgentEntry": {
+      "additionalProperties": false,
+      "description": "One coding agent (`[[agent]]`, docs/AGENTS.md): overrides a built-in agent (`opencode`,\n`codex`, `gemini`, `aider`) field by field, or adds a new one. Your own config only.",
+      "properties": {
+        "args": {
+          "description": "Arguments on every start, before the prompt.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "bin": {
+          "description": "The agent's program: a path or a name on PATH.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "the built-in name, else the name",
+          "x-neil-tier": "advanced"
+        },
+        "label": {
+          "description": "Name of that agent in the picker and Details.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "the built-in label, else the name",
+          "x-neil-tier": "advanced"
+        },
+        "name": {
+          "description": "A coding agent to change (`opencode`, `codex`, `gemini`, `aider`) or add.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "prompt": {
+          "description": "Where the first prompt goes: `arg`, `flag:<flag>`, `type` or `none`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "built-in, else `none`",
+          "x-neil-tier": "advanced"
+        },
+        "resume": {
+          "description": "Arguments that resume the folder's last session; `[]`: no resume.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "built-in, else none",
+          "x-neil-tier": "advanced"
+        },
+        "resume_id": {
+          "description": "Arguments that resume one known session; `{id}` marks its id.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "built-in (codex, gemini), else none",
+          "x-neil-tier": "advanced"
+        },
+        "usage": {
+          "description": "Where usage numbers come from: `codex`, `gemini` (session files) or `none` (—).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "built-in, else `none`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "AllowRule": {
+      "additionalProperties": false,
+      "description": "One exact read-only command in one working directory (`[[allow_rules.rule]]`).",
+      "properties": {
+        "command": {
+          "description": "The exact command (no wildcard, no shell syntax; read-only programs only).",
+          "type": "string"
+        },
+        "cwd": {
+          "description": "The session's working directory (absolute), exactly as Neil starts it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cwd",
+        "command"
+      ],
+      "type": "object"
+    },
+    "AllowRulesCfg": {
+      "additionalProperties": false,
+      "description": "`[allow_rules]`: Neil suggests an exact command after you answered yes to it in at\nleast 3 sessions on at least 2 days; nothing is applied until it is listed here.",
+      "properties": {
+        "rule": {
+          "default": [],
+          "description": "Exact read-only commands new local sessions in that folder run without asking.",
+          "items": {
+            "$ref": "#/$defs/AllowRule"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "suggest": {
+          "default": true,
+          "description": "Suggest an exact read-only command after you answered yes to it in 3 sessions on 2 days.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "Attention": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "Name of a rule for \"this needs you\".",
+          "type": "string",
+          "x-neil-default": "built-in set",
+          "x-neil-tier": "advanced"
+        },
+        "notify": {
+          "default": [],
+          "description": "Where to announce this rule, for example `os`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "priority": {
+          "default": 0,
+          "description": "How urgent this rule is; higher comes first.",
+          "format": "int64",
+          "type": "integer",
+          "x-neil-default": "`0`",
+          "x-neil-tier": "advanced"
+        },
+        "when": {
+          "description": "The condition under which a session needs you.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "name",
+        "when"
+      ],
+      "type": "object"
+    },
+    "BackupCfg": {
+      "additionalProperties": false,
+      "description": "Automatic database backups while the app runs (`neil backup` works without it).",
+      "properties": {
+        "dir": {
+          "default": null,
+          "description": "Where database copies go.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`<data_dir>/backups`",
+          "x-neil-tier": "later"
+        },
+        "interval_secs": {
+          "default": 0,
+          "description": "How often a database copy is made, in seconds; 0 is off.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "off",
+          "x-neil-tier": "later"
+        },
+        "keep": {
+          "default": 7,
+          "description": "How many database copies are kept.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`7`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "Bind": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "The action that key runs.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "key": {
+          "description": "Your own key for an action.",
+          "type": "string",
+          "x-neil-default": "built-in keys",
+          "x-neil-tier": "later"
+        },
+        "view": {
+          "default": null,
+          "description": "Only in this view: sessions, prs, feed, ledger, diary or settings.",
+          "enum": [
+            "sessions",
+            "prs",
+            "feed",
+            "ledger",
+            "diary",
+            "settings",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "every view",
+          "x-neil-tier": "later"
+        }
+      },
+      "required": [
+        "key",
+        "action"
+      ],
+      "type": "object"
+    },
+    "Bridges": {
+      "additionalProperties": false,
+      "properties": {
+        "slack": {
+          "description": "Removed: Slack comes through Claude's own connector; an old section is ignored.",
+          "writeOnly": true,
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "slack_threads": {
+          "description": "Removed with Slack threads; an old section is ignored.",
+          "writeOnly": true,
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "CommandEntry": {
+      "additionalProperties": false,
+      "description": "One saved command (`[[command]]`, docs/WATCHES.md): started from the `!` palette as a\nservice row, its output read by a parser. Your own config only; Neil never writes it\ninto a repository.",
+      "properties": {
+        "argv": {
+          "description": "The program and its arguments; no shell unless you write `sh -c`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "cwd": {
+          "description": "Folder it runs in (`~/` allowed).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "the project's first repository checkout",
+          "x-neil-tier": "later"
+        },
+        "every": {
+          "description": "`once` only: run again this long after the last run ended (`\"10s\"`, `\"1h\"`; min 5s).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "run once",
+          "x-neil-tier": "later"
+        },
+        "fail": {
+          "description": "Regular expressions: a matching line means it failed and needs you.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "kind": {
+          "description": "`watch` (runs until stopped) or `once` (a non-zero exit needs you).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`watch`",
+          "x-neil-tier": "later"
+        },
+        "name": {
+          "description": "A saved command's name in the `!` palette (WATCHES.md).",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "notify": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandNotify"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Notify when it needs you (`true`), never (`false`) or only when it failed (`\"fail\"`).",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        },
+        "ok": {
+          "description": "Regular expressions: a matching line means all is well.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "parser": {
+          "description": "How output becomes state: `auto`, `kubectl-pods`, `docker-ps`, `rules` … (WATCHES.md).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`auto`",
+          "x-neil-tier": "later"
+        },
+        "project": {
+          "description": "A project name or `owner/name` it is for; without it, every project.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        }
+      },
+      "required": [
+        "name",
+        "argv"
+      ],
+      "type": "object"
+    },
+    "CommandNotify": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The `notify` setting of a saved command: `true`, `false` or `\"fail\"`."
+    },
+    "ConfigAgentCfg": {
+      "additionalProperties": false,
+      "description": "`[config_agent]`: the model \"Configure with agent\" (`neil config agent`) starts claude\nwith. User layer only; applied without restart.",
+      "properties": {
+        "model": {
+          "default": "haiku",
+          "description": "The Claude model for Configure with agent (`--model` overrides once).",
+          "type": "string",
+          "x-neil-default": "`haiku`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "Defaults": {
+      "additionalProperties": false,
+      "properties": {
+        "timeout": {
+          "description": "Time limit of each step that sets none (`30m`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "DiaryCfg": {
+      "additionalProperties": false,
+      "description": "`[diary]`: the opt-in session summariser. User layer only; applied without restart.",
+      "properties": {
+        "summary_budget_usd": {
+          "default": 0.02,
+          "description": "Most US dollars one diary summary may spend.",
+          "format": "double",
+          "type": "number",
+          "x-neil-default": "`0.02`",
+          "x-neil-tier": "later"
+        },
+        "summary_max_per_day": {
+          "default": 50,
+          "description": "Most diary summaries per day.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`50`",
+          "x-neil-tier": "later"
+        },
+        "summary_model": {
+          "default": "haiku",
+          "description": "The Claude model that writes diary summaries.",
+          "type": "string",
+          "x-neil-default": "`haiku`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "EnvSpec": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/SecretRef"
+        }
+      ],
+      "description": "An environment variable value: text, or `{ secret = \"name\" }` from `neil secret set`."
+    },
+    "Environment": {
+      "additionalProperties": false,
+      "properties": {
+        "cloud_env_id": {
+          "default": "",
+          "description": "The Claude cloud environment behind that name.",
+          "type": "string",
+          "x-neil-default": "Claude's own default",
+          "x-neil-tier": "later"
+        },
+        "id": {
+          "description": "Short name of a place sessions run in.",
+          "type": "string",
+          "x-neil-default": "implicit `default`",
+          "x-neil-tier": "advanced"
+        },
+        "prompt": {
+          "default": "",
+          "description": "Extra instructions for sessions in this environment.",
+          "type": "string",
+          "x-neil-default": "empty",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "Flow": {
+      "additionalProperties": false,
+      "properties": {
+        "problems": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Problem"
+          },
+          "type": "array"
+        },
+        "stage": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Stage"
+          },
+          "default": {},
+          "type": "object"
+        },
+        "stages": {
+          "default": [],
+          "description": "Stages a pull request moves through, in order.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "Global": {
+      "additionalProperties": false,
+      "properties": {
+        "browser": {
+          "description": "Browser command for links Neil opens; `{url}` marks where the link goes.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "the system default browser",
+          "x-neil-tier": "later"
+        },
+        "claude_bin": {
+          "default": "claude",
+          "description": "The Claude Code program Neil runs for every session.",
+          "type": "string",
+          "x-neil-default": "`claude` (on PATH)",
+          "x-neil-tier": "required"
+        },
+        "data_dir": {
+          "default": "~/.local/share/neil",
+          "description": "Folder for Neil's database, logs and backups (`--instance NAME`: its `instances/NAME`).",
+          "type": "string",
+          "x-neil-default": "`~/.local/share/neil`",
+          "x-neil-tier": "later"
+        },
+        "default_environment": {
+          "description": "The environment a new session uses when you name none.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`default`",
+          "x-neil-tier": "advanced"
+        },
+        "default_profile": {
+          "default": "",
+          "description": "The Claude login used when you name none; needed with several profiles.",
+          "type": "string",
+          "x-neil-default": "the only profile",
+          "x-neil-tier": "later"
+        },
+        "keep_sessions": {
+          "default": false,
+          "description": "Keep local sessions running while Neil is closed or updated (macOS, Linux).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "layout": {
+          "$ref": "#/$defs/UiLayout",
+          "default": "stage",
+          "description": "Window layout: `stage` only; `classic` opens Stage with one notice.",
+          "enum": [
+            "classic",
+            "stage"
+          ],
+          "x-neil-default": "`stage`",
+          "x-neil-tier": "later"
+        },
+        "max_concurrent_sessions": {
+          "default": 4,
+          "description": "How many sessions run at once; more wait in line.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`4`",
+          "x-neil-tier": "later"
+        },
+        "opencode_bin": {
+          "default": "opencode",
+          "description": "The opencode program Neil runs for opencode sessions.",
+          "type": "string",
+          "x-neil-default": "`opencode` (on PATH)",
+          "x-neil-tier": "advanced"
+        },
+        "perf_overlay": {
+          "default": false,
+          "description": "Start with the performance overlay on; the key ctrl+shift+d toggles it.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "GoModifier": {
+      "description": "Which modifier makes the go chords, the `Alt` class (`keys.go_modifier`). Linux only:\nWindows and macOS always use `Alt` / Option.",
+      "oneOf": [
+        {
+          "const": "alt",
+          "description": "`Alt` (the default everywhere).",
+          "type": "string"
+        },
+        {
+          "const": "super",
+          "description": "Super, unless the desktop takes Super chords itself; then Neil keeps `Alt` and says so.",
+          "type": "string"
+        },
+        {
+          "const": "super!",
+          "description": "Super everywhere, no desktop check.",
+          "type": "string"
+        }
+      ]
+    },
+    "GrantsCfg": {
+      "additionalProperties": false,
+      "description": "Session grants (`[grants]`, `docs/GRANTS.md`): a scoped, expiring auto-allow for one\nMCP tool of one local claude session, made in the terminal UI only.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Offer session grants (G): a scoped, expiring auto-allow for one MCP tool of one session.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "advanced"
+        },
+        "max_minutes": {
+          "default": 480,
+          "description": "Longest life of a session grant in minutes; only lowers the 8 h cap.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`480`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "Group": {
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "description": "What the fleet list is grouped by.",
+          "type": "string",
+          "x-neil-default": "by repository",
+          "x-neil-tier": "later"
+        },
+        "order": {
+          "default": 0,
+          "description": "Position of this grouping among the others.",
+          "format": "int64",
+          "type": "integer",
+          "x-neil-default": "`0`",
+          "x-neil-tier": "later"
+        },
+        "title": {
+          "default": "",
+          "description": "Title shown for each group.",
+          "type": "string",
+          "x-neil-default": "empty",
+          "x-neil-tier": "later"
+        }
+      },
+      "required": [
+        "by"
+      ],
+      "type": "object"
+    },
+    "InputDef": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "description": "Value when the run gives none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "default": "",
+          "description": "What the input is, for people.",
+          "type": "string"
+        },
+        "required": {
+          "default": false,
+          "description": "A run without this input is refused.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "Integrations": {
+      "additionalProperties": false,
+      "properties": {
+        "narro": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Narro"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    },
+    "KeysCfg": {
+      "additionalProperties": false,
+      "description": "`[keys]`: how key chords are read. User layer only.",
+      "properties": {
+        "commit": {
+          "description": "The commit key: accepts a confirm, sends a field (any terminal; Ctrl+J, Alt+Enter stay).",
+          "type": "string",
+          "x-neil-default": "`ctrl+s`",
+          "x-neil-tier": "later"
+        },
+        "go_modifier": {
+          "$ref": "#/$defs/GoModifier",
+          "default": "alt",
+          "description": "Linux: modifier of the go chords; `super` keeps `alt` where the desktop takes Super.",
+          "enum": [
+            "alt",
+            "super",
+            "super!"
+          ],
+          "x-neil-default": "`alt`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "LedgerCfg": {
+      "additionalProperties": false,
+      "description": "`[ledger]`: token and cost view. User layer only; applied without restart.",
+      "properties": {
+        "daily_warn_usd": {
+          "default": null,
+          "description": "Notify once a day when the day's estimated cost passes this.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-neil-default": "off",
+          "x-neil-tier": "later"
+        },
+        "prices": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Price"
+          },
+          "default": {},
+          "description": "Model name → price, on top of the built-in table.",
+          "type": "object"
+        },
+        "show_usd": {
+          "default": true,
+          "description": "Show an estimated US dollar cost next to usage counts.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "Light": {
+      "enum": [
+        "red",
+        "blue",
+        "yellow",
+        "unknown",
+        "pending",
+        "green",
+        "grey"
+      ],
+      "type": "string"
+    },
+    "LightCfg": {
+      "additionalProperties": false,
+      "properties": {
+        "rank": {
+          "default": [
+            "red",
+            "blue",
+            "yellow",
+            "unknown",
+            "pending",
+            "green",
+            "grey"
+          ],
+          "description": "Which status colour wins when a group mixes several, worst first.",
+          "items": {
+            "$ref": "#/$defs/Light"
+          },
+          "type": "array",
+          "x-neil-default": "red ... grey",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "LimitsCfg": {
+      "additionalProperties": false,
+      "description": "`[limits]`: plan limits. User layer only; applied without restart.",
+      "properties": {
+        "hold_queue_on_forecast": {
+          "default": true,
+          "description": "Hold queued workflow starts while the forecast reaches the plan limit before its reset.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "Location": {
+      "description": "Where a session's agent runs.\n\n* `Cloud`: `claude --cloud` — the agent works in a claude.ai cloud environment; the local\n  process is only a client.\n* `Local`: `claude` itself in a chosen working directory on this machine — the agent's\n  tools (Bash, edits) act on this machine and can run local CLIs.",
+      "enum": [
+        "cloud",
+        "local"
+      ],
+      "type": "string"
+    },
+    "Missed": {
+      "description": "What a slot that passed while neil was not running (or asleep) does.",
+      "oneOf": [
+        {
+          "enum": [
+            "skip"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "run-once",
+          "description": "One catch-up run on wake / start, however many slots passed.",
+          "type": "string"
+        }
+      ]
+    },
+    "Narro": {
+      "additionalProperties": false,
+      "description": "Browser checks through the local Narro CLI (`docs/NARRO.md`). Off unless `enabled`;\ntargets must be on `allowed_hosts` (empty ⇒ none). Runs only on an explicit user\naction in the local window.",
+      "properties": {
+        "allowed_hosts": {
+          "default": [],
+          "description": "Sites a browser check may open.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "bin": {
+          "default": "narro",
+          "description": "The Narro program to run.",
+          "type": "string",
+          "x-neil-default": "`narro`",
+          "x-neil-tier": "later"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Browser checks through the Narro program.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        },
+        "timeout_secs": {
+          "default": 120,
+          "description": "Time limit for each browser check.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`120`",
+          "x-neil-tier": "later"
+        },
+        "viewport": {
+          "default": "1280x800",
+          "description": "Window size of the browser, as width x height.",
+          "type": "string",
+          "x-neil-default": "`1280x800`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "NotesCfg": {
+      "additionalProperties": false,
+      "description": "`[notes]`: where notes are mirrored as markdown files (docs/LANES.md). User layer only.",
+      "properties": {
+        "sync_dir": {
+          "default": null,
+          "description": "Folder that also holds each note as a markdown file; edits there are picked up.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "off",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "NotifyCfg": {
+      "additionalProperties": false,
+      "description": "`[notify]`: native OS notifications (see docs/NOTIFICATIONS.md).",
+      "properties": {
+        "dedupe_secs": {
+          "default": 60,
+          "description": "Do not repeat the same notification within this time.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`60`",
+          "x-neil-tier": "advanced"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Desktop notifications when a session needs you.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "wizard"
+        },
+        "kinds": {
+          "additionalProperties": {
+            "$ref": "#/$defs/NotifyKind"
+          },
+          "default": {},
+          "description": "Per-kind overrides, keyed by event kind (`question_waiting`, `ci_failed`, ...).",
+          "propertyNames": {
+            "enum": [
+              "question_waiting",
+              "session_done",
+              "session_failed",
+              "ci_failed",
+              "review_comment",
+              "workflow_done",
+              "subscription",
+              "budget_warn",
+              "limit_warn",
+              "limit_hit",
+              "limit_reset",
+              "test"
+            ]
+          },
+          "type": "object"
+        },
+        "max_per_minute": {
+          "default": 6,
+          "description": "Upper limit of notifications per minute.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`6`",
+          "x-neil-tier": "advanced"
+        },
+        "mute_repos": {
+          "default": [],
+          "description": "Repositories (`owner/name`) whose sessions never raise a desktop notification.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "mute_sessions": {
+          "default": [],
+          "description": "Session ids that never raise a desktop notification.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "only_when_unfocused": {
+          "default": true,
+          "description": "Stay silent while the Neil window is in front.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        },
+        "quiet": {
+          "$ref": "#/$defs/NotifyQuiet",
+          "default": {
+            "allow_critical": false,
+            "end": "",
+            "start": "",
+            "utc_offset_minutes": null
+          }
+        },
+        "rules": {
+          "additionalProperties": {
+            "description": "Which rule name raises which kind of notification.",
+            "type": "string",
+            "x-neil-default": "built-in",
+            "x-neil-tier": "advanced"
+          },
+          "default": {},
+          "description": "Attention-rule name → kind, for rules the built-in name matching gets wrong.",
+          "type": "object"
+        },
+        "sound": {
+          "default": true,
+          "description": "Play a sound with each notification.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        },
+        "sound_file": {
+          "default": "",
+          "description": "A sound file of your own to play instead.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "sound_name": {
+          "default": "",
+          "description": "Which system sound to play.",
+          "type": "string",
+          "x-neil-default": "system",
+          "x-neil-tier": "later"
+        },
+        "urgency": {
+          "default": "normal",
+          "description": "How insistent notifications are: `low`, `normal`, `critical`.",
+          "enum": [
+            "low",
+            "normal",
+            "critical"
+          ],
+          "type": "string",
+          "x-neil-default": "`normal`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "NotifyKind": {
+      "additionalProperties": false,
+      "description": "`[notify.kinds.<kind>]`: per-kind overrides of the `[notify]` defaults.",
+      "properties": {
+        "enabled": {
+          "default": null,
+          "description": "Turn notifications for this kind of event on or off.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-neil-default": "inherit",
+          "x-neil-tier": "later"
+        },
+        "sound": {
+          "default": null,
+          "description": "Play a sound for this kind of event.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-neil-default": "inherit",
+          "x-neil-tier": "later"
+        },
+        "sound_file": {
+          "default": null,
+          "description": "A sound file of your own for this kind of event.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "inherit",
+          "x-neil-tier": "later"
+        },
+        "sound_name": {
+          "default": null,
+          "description": "Which system sound to play for this kind of event.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "inherit",
+          "x-neil-tier": "later"
+        },
+        "urgency": {
+          "default": null,
+          "description": "How insistent notifications of this kind are.",
+          "enum": [
+            "low",
+            "normal",
+            "critical",
+            null
+          ],
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "inherit",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "NotifyQuiet": {
+      "additionalProperties": false,
+      "description": "`[notify.quiet]`: no notifications between `start` and `end` (local `HH:MM`, may wrap\nmidnight). Both empty = no quiet hours.",
+      "properties": {
+        "allow_critical": {
+          "default": false,
+          "description": "Whether critical notifications still come through in quiet hours.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        },
+        "end": {
+          "default": "",
+          "description": "Time of day when quiet hours end, as `HH:MM`.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "start": {
+          "default": "",
+          "description": "Time of day when quiet hours begin, as `HH:MM`.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "utc_offset_minutes": {
+          "default": null,
+          "description": "Time zone of quiet hours, as minutes from UTC.",
+          "format": "int32",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-neil-default": "local",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "OpenCfg": {
+      "additionalProperties": false,
+      "description": "`[open]`: which browser opens the links Neil shows (pull requests, claude.ai pages).\nUser layer only. `profiles.<p>.browser` and `global.browser` (an argv) still win.",
+      "properties": {
+        "browser": {
+          "default": "",
+          "description": "Browser for links Neil opens: `system` or `chrome`.",
+          "enum": [
+            "system",
+            "chrome"
+          ],
+          "type": "string",
+          "x-neil-default": "`system`",
+          "x-neil-tier": "later"
+        },
+        "browser_cmd": {
+          "description": "Your own browser command, with `{url}` where the link goes (wins over `browser`).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "chrome_profile": {
+          "description": "Chrome profile folder (`Profile 2`); enter lists your profiles.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "Chrome's last used",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "OrganizeCfg": {
+      "additionalProperties": false,
+      "description": "`[organize]`: AI names for sessions. User layer only; applied without restart.",
+      "properties": {
+        "budget_usd": {
+          "default": 0.01,
+          "description": "Most US dollars one naming or grouping run may spend.",
+          "format": "double",
+          "type": "number",
+          "x-neil-default": "`0.01`",
+          "x-neil-tier": "later"
+        },
+        "max_per_day": {
+          "default": 100,
+          "description": "Most cheap-model runs per day, naming and grouping together (one shared cap).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`100`",
+          "x-neil-tier": "later"
+        },
+        "model": {
+          "default": "haiku",
+          "description": "The Claude model that names and groups sessions.",
+          "type": "string",
+          "x-neil-default": "`haiku`",
+          "x-neil-tier": "later"
+        },
+        "naming": {
+          "default": false,
+          "description": "Let a cheap Claude model name sessions (costs money).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        },
+        "suggest": {
+          "default": false,
+          "description": "Let a cheap Claude model suggest session groups (costs money).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "Overlap": {
+      "description": "A slot that comes while the previous run still runs.",
+      "oneOf": [
+        {
+          "enum": [
+            "skip"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "queue",
+          "description": "Remember one run and start it when the current one ends.",
+          "type": "string"
+        }
+      ]
+    },
+    "OverlayCfg": {
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "default": [
+            "pin",
+            "mute",
+            "note",
+            "snooze"
+          ],
+          "description": "Personal marks you may put on a session.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "`pin, mute, note, snooze`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "PermissionMode": {
+      "description": "Claude Code's own permission mode for a local session (`--permission-mode <mode>`).\nNeil never passes `--dangerously-skip-permissions`; `BypassPermissions` must be set\nexplicitly per profile and lets the agent run any command on this machine without asking.",
+      "oneOf": [
+        {
+          "const": "default",
+          "description": "Claude asks before edits and commands (Neil surfaces the prompts as usual).",
+          "type": "string"
+        },
+        {
+          "const": "acceptEdits",
+          "description": "File edits are accepted without asking; commands still ask.",
+          "type": "string"
+        },
+        {
+          "const": "plan",
+          "description": "Read-only planning.",
+          "type": "string"
+        },
+        {
+          "const": "bypassPermissions",
+          "description": "Nothing asks. Dangerous on a local machine: see docs/LOCAL.md.",
+          "type": "string"
+        }
+      ]
+    },
+    "Price": {
+      "additionalProperties": false,
+      "description": "`[ledger.prices.<model>]`: US dollars per million tokens, for the cost estimate.",
+      "properties": {
+        "cache_read": {
+          "default": 0.0,
+          "description": "US dollars per million cache-read units for this model.",
+          "format": "double",
+          "type": "number",
+          "x-neil-default": "built-in",
+          "x-neil-tier": "advanced"
+        },
+        "cache_write_1h": {
+          "default": 0.0,
+          "description": "US dollars per million 1-hour cache-write units.",
+          "format": "double",
+          "type": "number",
+          "x-neil-default": "built-in",
+          "x-neil-tier": "advanced"
+        },
+        "cache_write_5m": {
+          "default": 0.0,
+          "description": "US dollars per million 5-minute cache-write units.",
+          "format": "double",
+          "type": "number",
+          "x-neil-default": "built-in",
+          "x-neil-tier": "advanced"
+        },
+        "input": {
+          "default": 0.0,
+          "description": "US dollars per million input units for this model.",
+          "format": "double",
+          "type": "number",
+          "x-neil-default": "built-in",
+          "x-neil-tier": "advanced"
+        },
+        "output": {
+          "default": 0.0,
+          "description": "US dollars per million output units for this model.",
+          "format": "double",
+          "type": "number",
+          "x-neil-default": "built-in",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "Problem": {
+      "additionalProperties": false,
+      "properties": {
+        "light": {
+          "$ref": "#/$defs/Light",
+          "description": "The status colour shown for that problem.",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "name": {
+          "description": "Name of a problem a pull request can have.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "when": {
+          "description": "The rule that detects that problem.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "name",
+        "when",
+        "light"
+      ],
+      "type": "object"
+    },
+    "Profile": {
+      "additionalProperties": false,
+      "description": "One Claude login. Everything a spawned `claude` process of this profile sees that\ndiffers from another profile lives here. Identity fields (`claude_bin`,\n`claude_config_dir`, `home`, `data_dir`) are fixed by the layer that introduces the\nprofile; allowlists only narrow in later layers (see `narrow.rs`).",
+      "properties": {
+        "agent_bin": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Per-agent programs for this login (`{ codex = \"/opt/codex\" }`); beat `[[agent]] bin`.",
+          "type": "object",
+          "x-neil-default": "`[[agent]] bin`",
+          "x-neil-tier": "advanced"
+        },
+        "browser": {
+          "description": "Browser command for this login's links, such as one Chrome profile.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "`global.browser`, else the system default",
+          "x-neil-tier": "later"
+        },
+        "claude_bin": {
+          "default": null,
+          "description": "A different Claude program for this login.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`global.claude_bin`",
+          "x-neil-tier": "advanced"
+        },
+        "claude_config_dir": {
+          "default": null,
+          "description": "Folder holding this login's Claude settings and credentials.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`~/.claude`",
+          "x-neil-tier": "later"
+        },
+        "cloud_scope": {
+          "default": null,
+          "description": "Repos whose cloud sessions it shows: `owner/*`, `owner/name`; `!` excludes (empty: all).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "data_dir": {
+          "default": null,
+          "description": "Separate Neil data folder for this login.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`global.data_dir`",
+          "x-neil-tier": "advanced"
+        },
+        "default_agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Agent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Agent a new session runs when you do not say: `claude`, `codex` or another (AGENTS.md).",
+          "x-neil-default": "`claude`",
+          "x-neil-tier": "later"
+        },
+        "default_environment": {
+          "default": null,
+          "description": "Environment new sessions of this login use.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`global.default_environment`",
+          "x-neil-tier": "advanced"
+        },
+        "default_location": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Location"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Where a new session runs when you do not say: `cloud` or `local`.",
+          "x-neil-default": "`cloud`",
+          "x-neil-tier": "wizard"
+        },
+        "environments": {
+          "default": null,
+          "description": "Environments this login may use.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "all",
+          "x-neil-tier": "advanced"
+        },
+        "gh_config_dir": {
+          "default": null,
+          "description": "Folder of another GitHub login (`gh`) used to find this login's cloud sessions.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "the default `gh` login",
+          "x-neil-tier": "later"
+        },
+        "home": {
+          "default": null,
+          "description": "Home folder sessions of this login see.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "your home",
+          "x-neil-tier": "advanced"
+        },
+        "label": {
+          "default": "",
+          "description": "Name shown for this login in the window.",
+          "type": "string",
+          "x-neil-default": "the profile name",
+          "x-neil-tier": "later"
+        },
+        "local_env": {
+          "default": [],
+          "description": "Extra environment variables local sessions may see.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "narro_hosts": {
+          "default": null,
+          "description": "Sites this login's browser checks may open.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "integration list",
+          "x-neil-tier": "advanced"
+        },
+        "notify": {
+          "default": null,
+          "description": "Where this login's notifications go: `os` (other names are ignored with a warning).",
+          "items": {
+            "enum": [
+              "os"
+            ],
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "all configured",
+          "x-neil-tier": "later"
+        },
+        "opencode_bin": {
+          "default": null,
+          "description": "A different opencode program for this login.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`global.opencode_bin`",
+          "x-neil-tier": "advanced"
+        },
+        "permission_mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PermissionMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How much a local session may do without asking you.",
+          "x-neil-default": "`default` (ask)",
+          "x-neil-tier": "later"
+        },
+        "repos": {
+          "default": null,
+          "description": "Repos it may use: `owner/name`, `owner/*`; `!` excludes and wins (unset: all; `[]`: none).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ],
+          "x-neil-default": "all",
+          "x-neil-tier": "advanced"
+        },
+        "summarise": {
+          "default": null,
+          "description": "Write a short diary summary of this login's finished sessions (costs money).",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        },
+        "work_dirs": {
+          "default": [],
+          "description": "Folders local sessions may work in; the first is the default.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "your home",
+          "x-neil-tier": "wizard"
+        }
+      },
+      "type": "object"
+    },
+    "Prompts": {
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "default": "",
+          "description": "Instructions added to every session.",
+          "type": "string",
+          "x-neil-default": "empty",
+          "x-neil-tier": "later"
+        },
+        "layers": {
+          "default": [
+            "base",
+            "environment",
+            "repo",
+            "task"
+          ],
+          "description": "Order in which instruction parts are joined.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "`base, environment, repo, task`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "Queue": {
+      "additionalProperties": false,
+      "properties": {
+        "filter": {
+          "description": "The rule choosing which sessions are in that list.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "name": {
+          "description": "Name of a saved list of sessions.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "order": {
+          "default": "oldest",
+          "description": "How that list is sorted.",
+          "type": "string",
+          "x-neil-default": "`oldest`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "name",
+        "filter"
+      ],
+      "type": "object"
+    },
+    "RailCfg": {
+      "additionalProperties": false,
+      "description": "`[rail]`: what the session rail lists in its ACTIVE section; the rest sits in collapsed groups. User layer only; applied without restart.",
+      "properties": {
+        "group_by": {
+          "default": "repo",
+          "description": "Split collapsed groups by `repo` or `status`; the sidebar switch is remembered.",
+          "enum": [
+            "repo",
+            "status"
+          ],
+          "type": "string",
+          "x-neil-default": "`repo`",
+          "x-neil-tier": "later"
+        },
+        "muted_active": {
+          "default": false,
+          "description": "Let muted or snoozed sessions be in ACTIVE (else their group, unless they need you).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        },
+        "pinned_active": {
+          "default": true,
+          "description": "Pinned sessions always stay in ACTIVE.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        },
+        "recent_mins": {
+          "default": 120,
+          "description": "Minutes a changed session stays in ACTIVE (0 = only running ones).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`120`",
+          "x-neil-tier": "later"
+        },
+        "relevance": {
+          "default": true,
+          "description": "Put an ACTIVE section on top of the rail; the rest sit in collapsed groups.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "Repo": {
+      "additionalProperties": false,
+      "properties": {
+        "environment": {
+          "description": "Environment sessions for this repository use.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "`default`",
+          "x-neil-tier": "advanced"
+        },
+        "match": {
+          "default": [],
+          "description": "Folder patterns that count as this repository.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "path": {
+          "default": null,
+          "description": "Checkout of this repository; optional: found under work_dirs by its origin, else cloned.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "wizard"
+        },
+        "policy": {
+          "default": "none",
+          "description": "A stricter review rule set for this repository.",
+          "type": "string",
+          "x-neil-default": "`none`",
+          "x-neil-tier": "advanced"
+        },
+        "prompt": {
+          "default": "",
+          "description": "Extra instructions added for sessions in this repository.",
+          "type": "string",
+          "x-neil-default": "empty",
+          "x-neil-tier": "later"
+        },
+        "review_flow": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviewFlow"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How pull requests of this repository are reviewed."
+        },
+        "slug": {
+          "$ref": "#/$defs/RepoSlug",
+          "description": "A repository offered in the new-session picker (`owner/name`).",
+          "x-neil-default": "none",
+          "x-neil-tier": "wizard"
+        }
+      },
+      "required": [
+        "slug"
+      ],
+      "type": "object"
+    },
+    "RepoSlug": {
+      "description": "A GitHub repository as `owner/name`.",
+      "examples": [
+        "acme/api"
+      ],
+      "pattern": "^[A-Za-z0-9._][A-Za-z0-9._-]*/[A-Za-z0-9._][A-Za-z0-9._-]*$",
+      "type": "string"
+    },
+    "RetentionCfg": {
+      "additionalProperties": false,
+      "description": "How much history Neil keeps (`[retention]`). Live sessions and asks are never cut.",
+      "properties": {
+        "archived_events_keep": {
+          "default": 200,
+          "description": "Newest events kept per archived session; older terminal noise goes.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`200`",
+          "x-neil-tier": "advanced"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Turn on the history cleanup below; off by default, nothing is deleted unless set.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "learnings_max": {
+          "default": 2000,
+          "description": "Decided learnings kept; the oldest go first (undecided stay).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`2000`",
+          "x-neil-tier": "advanced"
+        },
+        "summaries_max": {
+          "default": 5000,
+          "description": "Machine summaries of archived sessions kept; the oldest go first.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`5000`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "ReviewFlow": {
+      "additionalProperties": false,
+      "properties": {
+        "approve": {
+          "default": false,
+          "description": "Allow a confirmed approve of other people's ready watched PRs; never automatic.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "auto_merge": {
+          "default": false,
+          "description": "Whether a pull request merges by itself once it passes.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "auto_merge_without_review": {
+          "default": false,
+          "description": "Allow auto-merge without an approving review (checks must still be green).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "reviewers": {
+          "default": [],
+          "description": "Who reviews a pull request in this repository.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "steps": {
+          "default": [],
+          "description": "Review steps a pull request must pass.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "Schedule": {
+      "additionalProperties": false,
+      "description": "`[schedule]`: exactly one of `cron` (with `timezone`) or `every`.",
+      "properties": {
+        "cron": {
+          "description": "Five fields, `m h dom mon dow`, in `timezone`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "default": true,
+          "description": "`false` keeps the schedule but fires nothing.",
+          "type": "boolean"
+        },
+        "end": {
+          "description": "Civil date or date-time in `timezone`: no run at or after `end`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "every": {
+          "description": "Fixed interval (`15m`, `6h`), anchored at `start` (else the Unix epoch).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "description": "Name of the machine this schedule runs on; recommended when a step has `where = \"cloud\"`.\nAdds a fixed 0-90 s delay per host, so two machines sharing the file do not start\nthe same cloud session together.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Literal input values (no templates).",
+          "type": "object"
+        },
+        "jitter": {
+          "description": "Random delay in `[0, jitter)`, fixed per slot so every process agrees.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_runtime": {
+          "description": "Whole-run limit; the run fails when it is exceeded.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "missed": {
+          "$ref": "#/$defs/Missed",
+          "description": "What a slot missed while Neil was not running does."
+        },
+        "overlap": {
+          "$ref": "#/$defs/Overlap",
+          "description": "What a slot that comes during a run does."
+        },
+        "profile": {
+          "description": "Profile every scheduled run uses; required (no implicit default).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start": {
+          "description": "Civil date or date-time in `timezone`: no run before `start`, none at or after `end`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timezone": {
+          "description": "IANA name (`Europe/Berlin`, `UTC`); required with `cron`, `start` or `end`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "SecretRef": {
+      "additionalProperties": false,
+      "properties": {
+        "secret": {
+          "description": "Name of a secret stored with `neil secret set` (the value never appears in a file).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "secret"
+      ],
+      "type": "object"
+    },
+    "ShellCfg": {
+      "additionalProperties": false,
+      "description": "`[shell]`: manual shell terminals of a session. User layer only; applied without restart.",
+      "properties": {
+        "history": {
+          "default": true,
+          "description": "Record commands typed in session shells (bash, zsh, fish; redacted, local only).",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "adopt_max_age_days": {
+          "default": 3,
+          "description": "Cloud sources: older sessions are not added; finished adopted ones are archived.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`3`",
+          "x-neil-tier": "later"
+        },
+        "all_branches": {
+          "default": false,
+          "description": "`cloud_discovery`: not implemented yet.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        },
+        "enabled": {
+          "default": true,
+          "description": "`false` turns the source off; for `cloud_api`, also the implicit one.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        },
+        "every_secs": {
+          "default": 60,
+          "description": "How often Neil reads that feed.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`60`",
+          "x-neil-tier": "later"
+        },
+        "id": {
+          "description": "Short name of an outside feed Neil reads (pull requests).",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "kind": {
+          "description": "The kind of outside feed: `github_pr`, `cloud_discovery`, `cloud_api` or `pr_watch`.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "label": {
+          "default": "",
+          "description": "`pr_watch`: list only open pull requests with this label.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "repos": {
+          "default": [],
+          "description": "Repositories (owner/name) to watch, for `cloud_discovery` or `pr_watch`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "scan_account": {
+          "default": true,
+          "description": "`cloud_discovery`: also find repositories from your own push events.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        },
+        "status_ref": {
+          "default": false,
+          "description": "`cloud_discovery`: also read the optional status branch a cloud-session hook writes.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Stage": {
+      "additionalProperties": false,
+      "properties": {
+        "when": {
+          "description": "The rule that detects this stage of a pull request.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "when"
+      ],
+      "type": "object"
+    },
+    "StateRule": {
+      "additionalProperties": false,
+      "properties": {
+        "enter": {
+          "default": "",
+          "description": "The rule that puts a session into that state.",
+          "type": "string",
+          "x-neil-default": "empty",
+          "x-neil-tier": "advanced"
+        },
+        "exit": {
+          "default": null,
+          "description": "The rule that takes a session out of that state.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "light": {
+          "$ref": "#/$defs/Light",
+          "description": "The status colour of that state.",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "name": {
+          "description": "Name of a session state.",
+          "type": "string",
+          "x-neil-default": "built-in set",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "name",
+        "light"
+      ],
+      "type": "object"
+    },
+    "Step": {
+      "description": "One `[[step]]`: `id`, `kind` and that kind's params. Steps run in order.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Start a Claude Code session and wait until its turn ends.",
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Agent"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`claude` | `opencode`; absent ⇒ the profile's `default_agent`. Literal."
+            },
+            "backoff": {
+              "default": "10s",
+              "description": "Wait between attempts.",
+              "type": "string"
+            },
+            "continue_on_error": {
+              "default": false,
+              "description": "Run the next steps even when this one fails.",
+              "type": "boolean"
+            },
+            "dir": {
+              "description": "Working directory of a local session; literal, never templated.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "env": {
+              "description": "Environment id (`[[environments]]`) the session runs in.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Unique step id; outputs are `steps.<id>.outputs`.",
+              "type": "string"
+            },
+            "if": {
+              "description": "CEL condition; the step is skipped when false.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "claude",
+              "description": "Step kind (`claude`, `run`, `wait`, `answer`, `notify`, `gh`, or one a plugin adds). `claude`: Start a Claude Code session and wait until its turn ends."
+            },
+            "profile": {
+              "description": "Profile name (literal); absent ⇒ the run's profile.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "prompt": {
+              "description": "The task for Claude; `${{ ... }}` templates allowed.",
+              "type": "string"
+            },
+            "repo": {
+              "description": "Repository the session works in, as `owner/name`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "retries": {
+              "default": 0,
+              "description": "Extra attempts after a failure.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeout": {
+              "description": "Step time limit (`90s`, `10m`, `2h`); default `[defaults] timeout`.",
+              "type": "string"
+            },
+            "title": {
+              "description": "Session title shown in the fleet list.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "where": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Location"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`local` | `cloud` (a literal: anything else fails to parse). Absent ⇒ the profile's\n`default_location`."
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "prompt"
+          ],
+          "title": "kind = \"claude\"",
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Run a program by argv (no shell is added).",
+          "properties": {
+            "argv": {
+              "description": "Program and arguments on every OS; no shell is added.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "argv_linux": {
+              "description": "argv on Linux only (wins over `argv_unix` and `argv`).",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "argv_macos": {
+              "description": "argv on macOS only (wins over `argv_unix` and `argv`).",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "argv_unix": {
+              "description": "argv on Linux and macOS (wins over `argv`).",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "argv_windows": {
+              "description": "argv on Windows only (wins over `argv`).",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "backoff": {
+              "default": "10s",
+              "description": "Wait between attempts.",
+              "type": "string"
+            },
+            "continue_on_error": {
+              "default": false,
+              "description": "Run the next steps even when this one fails.",
+              "type": "boolean"
+            },
+            "cwd": {
+              "description": "Working directory of the program.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "env": {
+              "additionalProperties": {
+                "$ref": "#/$defs/EnvSpec"
+              },
+              "description": "Extra environment variables; secrets only as `{ secret = \"name\" }`.",
+              "type": "object"
+            },
+            "id": {
+              "description": "Unique step id; outputs are `steps.<id>.outputs`.",
+              "type": "string"
+            },
+            "if": {
+              "description": "CEL condition; the step is skipped when false.",
+              "type": "string"
+            },
+            "inherit_env": {
+              "default": [],
+              "description": "Names of variables of Neil's own environment to pass through.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "json": {
+              "default": false,
+              "description": "Parse stdout as JSON into the `json` output.",
+              "type": "boolean"
+            },
+            "kind": {
+              "const": "run",
+              "description": "Step kind (`claude`, `run`, `wait`, `answer`, `notify`, `gh`, or one a plugin adds). `run`: Run a program by argv (no shell is added)."
+            },
+            "ok_codes": {
+              "description": "Exit codes that count as success (default `[0]`).",
+              "items": {
+                "format": "int32",
+                "type": "integer"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "retries": {
+              "default": 0,
+              "description": "Extra attempts after a failure.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeout": {
+              "description": "Step time limit (`90s`, `10m`, `2h`); default `[defaults] timeout`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "title": "kind = \"run\"",
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Wait a fixed time (`for`) or until a CEL condition (`until`) holds.",
+          "properties": {
+            "backoff": {
+              "default": "10s",
+              "description": "Wait between attempts.",
+              "type": "string"
+            },
+            "continue_on_error": {
+              "default": false,
+              "description": "Run the next steps even when this one fails.",
+              "type": "boolean"
+            },
+            "every": {
+              "description": "Poll interval for `until` (default `30s`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "for": {
+              "description": "Fixed wait, for example `5m`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "description": "Unique step id; outputs are `steps.<id>.outputs`.",
+              "type": "string"
+            },
+            "if": {
+              "description": "CEL condition; the step is skipped when false.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "wait",
+              "description": "Step kind (`claude`, `run`, `wait`, `answer`, `notify`, `gh`, or one a plugin adds). `wait`: Wait a fixed time (`for`) or until a CEL condition (`until`) holds."
+            },
+            "pr": {
+              "description": "Pull request `owner/name#number` read on each poll (`pr.state`, `pr.checks`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "retries": {
+              "default": 0,
+              "description": "Extra attempts after a failure.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeout": {
+              "description": "Step time limit (`90s`, `10m`, `2h`); default `[defaults] timeout`.",
+              "type": "string"
+            },
+            "until": {
+              "description": "CEL condition polled until true (or the step `timeout`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "title": "kind = \"wait\"",
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Answer the pending prompt of a session this run started.",
+          "properties": {
+            "answer": {
+              "description": "What to type: `y`, `n`, `enter` or `1`-`9`.",
+              "type": "string"
+            },
+            "backoff": {
+              "default": "10s",
+              "description": "Wait between attempts.",
+              "type": "string"
+            },
+            "continue_on_error": {
+              "default": false,
+              "description": "Run the next steps even when this one fails.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "Unique step id; outputs are `steps.<id>.outputs`.",
+              "type": "string"
+            },
+            "if": {
+              "description": "CEL condition; the step is skipped when false.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "answer",
+              "description": "Step kind (`claude`, `run`, `wait`, `answer`, `notify`, `gh`, or one a plugin adds). `answer`: Answer the pending prompt of a session this run started."
+            },
+            "retries": {
+              "default": 0,
+              "description": "Extra attempts after a failure.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "session": {
+              "description": "Id of a session this run started, e.g. `${{ steps.fix.outputs.session_id }}`.",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "Step time limit (`90s`, `10m`, `2h`); default `[defaults] timeout`.",
+              "type": "string"
+            },
+            "when": {
+              "description": "CEL over `question`; false ⇒ nothing is typed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "session",
+            "answer"
+          ],
+          "title": "kind = \"answer\"",
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Show a desktop notification.",
+          "properties": {
+            "backoff": {
+              "default": "10s",
+              "description": "Wait between attempts.",
+              "type": "string"
+            },
+            "continue_on_error": {
+              "default": false,
+              "description": "Run the next steps even when this one fails.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "Unique step id; outputs are `steps.<id>.outputs`.",
+              "type": "string"
+            },
+            "if": {
+              "description": "CEL condition; the step is skipped when false.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "notify",
+              "description": "Step kind (`claude`, `run`, `wait`, `answer`, `notify`, `gh`, or one a plugin adds). `notify`: Show a desktop notification."
+            },
+            "retries": {
+              "default": 0,
+              "description": "Extra attempts after a failure.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "text": {
+              "default": "",
+              "description": "Notification body.",
+              "type": "string"
+            },
+            "timeout": {
+              "description": "Step time limit (`90s`, `10m`, `2h`); default `[defaults] timeout`.",
+              "type": "string"
+            },
+            "title": {
+              "description": "Notification title.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "title"
+          ],
+          "title": "kind = \"notify\"",
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Read or write a GitHub pull request through the checked writer.",
+          "properties": {
+            "action": {
+              "description": "`view` or `checks` (read), `comment`, `auto_merge` or `approve` (write; `approve`\nonly in a run the person confirmed, see docs/WORKFLOWS.md).",
+              "type": "string"
+            },
+            "backoff": {
+              "default": "10s",
+              "description": "Wait between attempts.",
+              "type": "string"
+            },
+            "body": {
+              "description": "Comment text (`comment` only).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "continue_on_error": {
+              "default": false,
+              "description": "Run the next steps even when this one fails.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "Unique step id; outputs are `steps.<id>.outputs`.",
+              "type": "string"
+            },
+            "if": {
+              "description": "CEL condition; the step is skipped when false.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "gh",
+              "description": "Step kind (`claude`, `run`, `wait`, `answer`, `notify`, `gh`, or one a plugin adds). `gh`: Read or write a GitHub pull request through the checked writer."
+            },
+            "pr": {
+              "description": "Pull request as `owner/name#number`.",
+              "type": "string"
+            },
+            "retries": {
+              "default": 0,
+              "description": "Extra attempts after a failure.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeout": {
+              "description": "Step time limit (`90s`, `10m`, `2h`); default `[defaults] timeout`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "action",
+            "pr"
+          ],
+          "title": "kind = \"gh\"",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "backoff": {
+              "default": "10s",
+              "description": "Wait between attempts.",
+              "type": "string"
+            },
+            "continue_on_error": {
+              "default": false,
+              "description": "Run the next steps even when this one fails.",
+              "type": "boolean"
+            },
+            "id": {
+              "description": "Unique step id; outputs are `steps.<id>.outputs`.",
+              "type": "string"
+            },
+            "if": {
+              "description": "CEL condition; the step is skipped when false.",
+              "type": "string"
+            },
+            "kind": {
+              "description": "A step kind added by a plugin; its params are checked by the plugin.",
+              "not": {
+                "enum": [
+                  "claude",
+                  "run",
+                  "wait",
+                  "answer",
+                  "notify",
+                  "gh"
+                ]
+              },
+              "type": "string"
+            },
+            "retries": {
+              "default": 0,
+              "description": "Extra attempts after a failure.",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "timeout": {
+              "description": "Step time limit (`90s`, `10m`, `2h`); default `[defaults] timeout`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind"
+          ],
+          "title": "plugin step kind",
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    },
+    "Subscription": {
+      "additionalProperties": false,
+      "description": "`[[subscription]]`: watch GitHub repositories (`kind = \"github\"`) or a Claude\nconnector such as Slack (`kind = \"claude\"`) and emit events.",
+      "properties": {
+        "connector": {
+          "default": "",
+          "description": "The Claude connector (MCP server) to read, for example `slack`.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "enabled": {
+          "default": true,
+          "description": "Turn this subscription on or off.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        },
+        "events": {
+          "default": [],
+          "description": "Which GitHub events to report.",
+          "items": {
+            "enum": [
+              "pr_opened",
+              "pr_updated",
+              "pr_merged",
+              "pr_closed",
+              "label_added",
+              "label_removed",
+              "review_requested",
+              "review",
+              "comment",
+              "ci_failed"
+            ],
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "all",
+          "x-neil-tier": "later"
+        },
+        "every_secs": {
+          "default": null,
+          "description": "Seconds between two looks.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-neil-default": "`60` github, `900` claude",
+          "x-neil-tier": "later"
+        },
+        "id": {
+          "description": "Short name of something outside Neil you watch.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "ignore_authors": {
+          "default": [],
+          "description": "Ignore events by these GitHub logins, for example bots.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "kind": {
+          "description": "What to watch: `github` repositories, a `claude` connector or a `plugin`.",
+          "enum": [
+            "github",
+            "claude",
+            "plugin"
+          ],
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "labels": {
+          "default": [],
+          "description": "Report label events only for these labels.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "any",
+          "x-neil-tier": "later"
+        },
+        "max_budget_usd": {
+          "default": null,
+          "description": "Most US dollars one look may spend.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ],
+          "x-neil-default": "`0.05`",
+          "x-neil-tier": "later"
+        },
+        "max_runs_per_day": {
+          "default": null,
+          "description": "Most looks per day; it stops for the day after that.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-neil-default": "`48`",
+          "x-neil-tier": "later"
+        },
+        "model": {
+          "default": "",
+          "description": "The Claude model for each look.",
+          "type": "string",
+          "x-neil-default": "`haiku`",
+          "x-neil-tier": "advanced"
+        },
+        "notify": {
+          "default": false,
+          "description": "Also show a desktop notification for each new event.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "later"
+        },
+        "plugin": {
+          "default": "",
+          "description": "The installed plugin to poll (kind `plugin`), see `neil plugin show`.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "repos": {
+          "default": [],
+          "description": "GitHub repositories to watch, as owner/name.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "target": {
+          "default": "",
+          "description": "What to read with it, for example a channel name.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "tools": {
+          "default": [],
+          "description": "Read tools of that connector Claude may use.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "Slack read tools",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "id",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Surface": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Remote control through bridges.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "fields": {
+          "default": [],
+          "description": "What remote control may show; can only be less than the built-in limit.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "port": {
+          "default": null,
+          "description": "Port for remote control.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "verbs": {
+          "default": [],
+          "description": "What remote control may do; can only be less than the built-in limit.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "Surfaces": {
+      "additionalProperties": false,
+      "properties": {
+        "remote": {
+          "$ref": "#/$defs/Surface",
+          "default": {
+            "enabled": false,
+            "fields": [],
+            "port": null,
+            "verbs": []
+          },
+          "description": "Remote control through bridges."
+        },
+        "web": {
+          "$ref": "#/$defs/Surface",
+          "default": {
+            "enabled": false,
+            "fields": [],
+            "port": null,
+            "verbs": []
+          },
+          "description": "A read-only page of your fleet on 127.0.0.1."
+        }
+      },
+      "type": "object"
+    },
+    "Thresholds": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_archive_after_secs": {
+          "default": 3600,
+          "description": "A finished session leaves the list after this long.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`3600`",
+          "x-neil-tier": "later"
+        },
+        "context_warn_pct": {
+          "default": 80,
+          "description": "Warn when a session's context is this full.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`80`",
+          "x-neil-tier": "later"
+        },
+        "poll_secs": {
+          "default": 5,
+          "description": "How often Neil reads each session's screen.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`5`",
+          "x-neil-tier": "advanced"
+        },
+        "watchdog_secs": {
+          "default": 900,
+          "description": "A session with no screen change for this long is marked stalled.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`900`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "Trigger": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "Palette or `neil wf run` only (always allowed).",
+          "properties": {
+            "kind": {
+              "const": "manual",
+              "description": "Trigger kind: `manual` (palette, `neil wf run`) or `event` (a Neil event); `cron` is removed, use `[schedule]`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Replaced by `[schedule]`; still parsed so validation can say so.",
+          "properties": {
+            "cron": {
+              "description": "Removed: use `[schedule] cron`.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "cron",
+              "description": "Trigger kind: `manual` (palette, `neil wf run`) or `event` (a Neil event); `cron` is removed, use `[schedule]`.",
+              "type": "string"
+            },
+            "utc_offset": {
+              "description": "Removed: use `[schedule] timezone`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "cron"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A Neil event, e.g. `pr.checks_failed`.",
+          "properties": {
+            "event": {
+              "description": "Event kind, e.g. `session.exited`, `pr.checks_failed`, `pr.commented`.",
+              "type": "string"
+            },
+            "if": {
+              "description": "CEL filter over `event`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "inputs": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {},
+              "description": "Input name to a template over `event`, e.g. `{ pr = \"${{ event.pr }}\" }`.",
+              "type": "object"
+            },
+            "kind": {
+              "const": "event",
+              "description": "Trigger kind: `manual` (palette, `neil wf run`) or `event` (a Neil event); `cron` is removed, use `[schedule]`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "event"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "UiCfg": {
+      "additionalProperties": false,
+      "description": "What the stage layout reads (`[ui]`, stage-spec §2.2).",
+      "properties": {
+        "catch_up": {
+          "default": true,
+          "description": "The lanes' catch-up card (`w`) opens by itself after 10 minutes without focus.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "advanced"
+        },
+        "reduce_motion": {
+          "default": true,
+          "description": "Keep the UI free of animation, transitions and smooth scrolling (stage layout).",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "advanced"
+        },
+        "stale_days": {
+          "default": 14,
+          "description": "A session this many days old is in the stale fold of the Sessions lens (stage layout).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`14`",
+          "x-neil-tier": "advanced"
+        },
+        "stuck_after_h": {
+          "default": 2,
+          "description": "A running cloud session with no event for this many hours is stuck (stage layout).",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`2`",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "UiLayout": {
+      "description": "The window layout (`global.layout`). `stage` is the only layout; `classic` is kept so old\nfiles load, and opens Stage with one notice.",
+      "enum": [
+        "classic",
+        "stage"
+      ],
+      "type": "string"
+    },
+    "UpdateCfg": {
+      "additionalProperties": false,
+      "description": "`[update]`: self-update behaviour of the `neil` binary.",
+      "properties": {
+        "auto": {
+          "default": true,
+          "description": "Check for a new Neil version at start.",
+          "type": "boolean",
+          "x-neil-default": "`true`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
+    "WebCfg": {
+      "additionalProperties": false,
+      "properties": {
+        "view": {
+          "default": [],
+          "description": "Tabs of the web page.",
+          "items": {
+            "$ref": "#/$defs/WebView"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "WebView": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Short name of a tab on the web page.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "queue": {
+          "description": "The saved list that tab shows.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "title": {
+          "description": "Title of that tab.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "queue"
+      ],
+      "type": "object"
+    },
+    "Wizard": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "Short name of your own \"new session\" form.",
+          "type": "string",
+          "x-neil-default": "built-in form",
+          "x-neil-tier": "advanced"
+        },
+        "key": {
+          "description": "The key that opens your own form.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "run": {
+          "description": "What the form does when you finish it.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "steps": {
+          "default": [],
+          "description": "The questions of the form, in order.",
+          "items": {
+            "$ref": "#/$defs/WizardStep"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "run"
+      ],
+      "type": "object"
+    },
+    "WizardStep": {
+      "additionalProperties": false,
+      "properties": {
+        "ask": {
+          "description": "What this form step asks for.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "from": {
+          "default": null,
+          "description": "Where a choice step takes its options from.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "kind": {
+          "description": "How this form step takes its answer: `choice` or `text`.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "ask",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Workflow": {
+      "additionalProperties": false,
+      "examples": [
+        {
+          "defaults": {
+            "timeout": "30m"
+          },
+          "description": "Ask Claude to fix the failing checks on a pull request",
+          "inputs": {
+            "pr": {
+              "description": "owner/repo#number",
+              "required": true
+            },
+            "repo": {
+              "default": "",
+              "description": "owner/repo"
+            }
+          },
+          "name": "fix-ci",
+          "step": [
+            {
+              "id": "fix",
+              "kind": "claude",
+              "prompt": "CI fails on ${{ inputs.pr }}. Fix it and push.",
+              "repo": "${{ inputs.repo }}",
+              "timeout": "1h"
+            },
+            {
+              "id": "tell",
+              "if": "steps.fix.outputs.status == 'done'",
+              "kind": "notify",
+              "text": "Session ${{ steps.fix.outputs.session_id }} finished",
+              "title": "fix-ci"
+            }
+          ],
+          "trigger": [
+            {
+              "kind": "manual"
+            },
+            {
+              "event": "pr.checks_failed",
+              "inputs": {
+                "pr": "${{ event.pr }}",
+                "repo": "${{ event.repo }}"
+              },
+              "kind": "event"
+            }
+          ]
+        }
+      ],
+      "properties": {
+        "defaults": {
+          "$ref": "#/$defs/Defaults",
+          "description": "Defaults for every step."
+        },
+        "description": {
+          "default": "",
+          "description": "One line shown in the palette and `neil wf list`.",
+          "type": "string"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/InputDef"
+          },
+          "description": "`[inputs.<name>]`: values a run takes, used as `${{ inputs.<name> }}`.",
+          "type": "object"
+        },
+        "name": {
+          "description": "Unique workflow name, `[a-z0-9][a-z0-9-]*`.",
+          "type": "string"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Schedule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Time-based runs (see `schedule`); validated at load.",
+          "examples": [
+            {
+              "cron": "0 8 * * 1-5",
+              "missed": "run-once",
+              "profile": "work",
+              "timezone": "Europe/Berlin"
+            }
+          ]
+        },
+        "step": {
+          "description": "`[[step]]`: the steps, run in order.",
+          "examples": [
+            [
+              {
+                "argv": [
+                  "cargo",
+                  "update"
+                ],
+                "cwd": "~/src/api",
+                "env": {
+                  "GH_TOKEN": {
+                    "secret": "gh_token"
+                  },
+                  "RUST_LOG": "info"
+                },
+                "id": "update",
+                "kind": "run"
+              },
+              {
+                "for": "2m",
+                "id": "settle",
+                "kind": "wait"
+              },
+              {
+                "action": "checks",
+                "id": "checks",
+                "kind": "gh",
+                "pr": "acme/api#42"
+              }
+            ]
+          ],
+          "items": {
+            "$ref": "#/$defs/Step"
+          },
+          "type": "array"
+        },
+        "trigger": {
+          "description": "`[[trigger]]`: what starts a run besides the palette; none = manual only.",
+          "items": {
+            "$ref": "#/$defs/Trigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "step"
+      ],
+      "type": "object"
+    },
+    "WriteCfg": {
+      "additionalProperties": false,
+      "properties": {
+        "shape": {
+          "description": "A kind of text Neil may type into a session.",
+          "type": "string",
+          "x-neil-default": "built-in set",
+          "x-neil-tier": "advanced"
+        },
+        "verify": {
+          "description": "The check Neil runs after typing that kind of text.",
+          "type": "string",
+          "x-neil-default": "built-in set",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "required": [
+        "shape",
+        "verify"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://github.com/urbanisierung/neil/blob/main/docs/neil.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Neil's config file. Layer order (weakest first): default < /etc/neil/neil.toml (system, Unix only) < user config < ./neil.toml (project, restricted to CWD_ALLOWED) < $NEIL_CONFIG < --config. Never write tokens, passwords or API keys into any config file; store them with `neil secret set`. Workflow files (`<config dir>/workflows/*.toml`) follow `#/$defs/Workflow`. Generated from the code; see docs/AGENTS-CONFIG.md.",
+  "examples": [
+    {
+      "global": {
+        "default_profile": "work",
+        "max_concurrent_sessions": 4
+      },
+      "profiles": {
+        "work": {
+          "claude_config_dir": "~/.claude-work",
+          "default_location": "local",
+          "label": "Work",
+          "work_dirs": [
+            "~/src"
+          ]
+        }
+      },
+      "repos": [
+        {
+          "path": "~/src/api",
+          "slug": "acme/api"
+        }
+      ],
+      "source": [
+        {
+          "every_secs": 60,
+          "id": "prs",
+          "kind": "github_pr"
+        }
+      ],
+      "subscription": [
+        {
+          "events": [
+            "ci_failed",
+            "review_requested"
+          ],
+          "id": "acme-ci",
+          "kind": "github",
+          "repos": [
+            "acme/api"
+          ]
+        }
+      ]
+    }
+  ],
+  "properties": {
+    "agent": {
+      "default": [],
+      "description": "Coding agents: overrides of the built-ins and new ones (`[[agent]]`, docs/AGENTS.md).\nYour own config only.",
+      "items": {
+        "$ref": "#/$defs/AgentEntry"
+      },
+      "type": "array"
+    },
+    "allow_rules": {
+      "$ref": "#/$defs/AllowRulesCfg",
+      "default": {
+        "rule": [],
+        "suggest": true
+      },
+      "description": "Exact read-only commands new local sessions may run without asking\n(`[allow_rules]`, docs/CONFIG.md). Your own config only."
+    },
+    "attention": {
+      "default": [],
+      "description": "Rules for when a session needs you (`[[attention]]`).",
+      "items": {
+        "$ref": "#/$defs/Attention"
+      },
+      "type": "array"
+    },
+    "backup": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BackupCfg"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "bind": {
+      "default": [],
+      "description": "Your own keys for actions (`[[bind]]`).",
+      "items": {
+        "$ref": "#/$defs/Bind"
+      },
+      "type": "array"
+    },
+    "bridges": {
+      "$ref": "#/$defs/Bridges",
+      "default": {},
+      "description": "Removed bridges; accepted and ignored so older files still load."
+    },
+    "command": {
+      "default": [],
+      "description": "Saved commands for the `!` palette (`[[command]]`, docs/WATCHES.md). Your own config\nonly.",
+      "items": {
+        "$ref": "#/$defs/CommandEntry"
+      },
+      "type": "array"
+    },
+    "config_agent": {
+      "$ref": "#/$defs/ConfigAgentCfg",
+      "default": {
+        "model": "haiku"
+      }
+    },
+    "diary": {
+      "$ref": "#/$defs/DiaryCfg",
+      "default": {
+        "summary_budget_usd": 0.02,
+        "summary_max_per_day": 50,
+        "summary_model": "haiku"
+      }
+    },
+    "environments": {
+      "default": [],
+      "description": "Places sessions run in (`[[environments]]`).",
+      "examples": [
+        [
+          {
+            "cloud_env_id": "env_0123",
+            "id": "staging"
+          }
+        ]
+      ],
+      "items": {
+        "$ref": "#/$defs/Environment"
+      },
+      "type": "array"
+    },
+    "flow": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Flow"
+      },
+      "default": {},
+      "description": "Pull request flows by name (`[flow.<n>]`).",
+      "type": "object"
+    },
+    "global": {
+      "$ref": "#/$defs/Global",
+      "default": {
+        "claude_bin": "claude",
+        "data_dir": "~/.local/share/neil",
+        "default_profile": "",
+        "keep_sessions": false,
+        "layout": "stage",
+        "max_concurrent_sessions": 4,
+        "opencode_bin": "opencode",
+        "perf_overlay": false
+      },
+      "description": "Programs, data folder and session limits (`[global]`)."
+    },
+    "grants": {
+      "$ref": "#/$defs/GrantsCfg",
+      "default": {
+        "enabled": true,
+        "max_minutes": 480
+      },
+      "description": "Session grants (`[grants]`)."
+    },
+    "group": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Group"
+      },
+      "default": {},
+      "description": "Groupings of the fleet list by name (`[group.<id>]`).",
+      "type": "object"
+    },
+    "integrations": {
+      "$ref": "#/$defs/Integrations",
+      "default": {
+        "narro": null
+      },
+      "description": "Optional integrations (`[integrations.narro]`)."
+    },
+    "keys": {
+      "$ref": "#/$defs/KeysCfg",
+      "default": {
+        "go_modifier": "alt"
+      },
+      "description": "How key chords are read (`[keys]`)."
+    },
+    "ledger": {
+      "$ref": "#/$defs/LedgerCfg",
+      "default": {
+        "daily_warn_usd": null,
+        "prices": {},
+        "show_usd": true
+      }
+    },
+    "light": {
+      "$ref": "#/$defs/LightCfg",
+      "default": {
+        "rank": [
+          "red",
+          "blue",
+          "yellow",
+          "unknown",
+          "pending",
+          "green",
+          "grey"
+        ]
+      },
+      "description": "Status colours (`[light]`)."
+    },
+    "limits": {
+      "$ref": "#/$defs/LimitsCfg",
+      "default": {
+        "hold_queue_on_forecast": true
+      }
+    },
+    "notes": {
+      "$ref": "#/$defs/NotesCfg",
+      "default": {
+        "sync_dir": null
+      }
+    },
+    "notify": {
+      "$ref": "#/$defs/NotifyCfg",
+      "default": {
+        "dedupe_secs": 60,
+        "enabled": true,
+        "kinds": {},
+        "max_per_minute": 6,
+        "mute_repos": [],
+        "mute_sessions": [],
+        "only_when_unfocused": true,
+        "quiet": {
+          "allow_critical": false,
+          "end": "",
+          "start": "",
+          "utc_offset_minutes": null
+        },
+        "rules": {},
+        "sound": true,
+        "sound_file": "",
+        "sound_name": "",
+        "urgency": "normal"
+      }
+    },
+    "open": {
+      "$ref": "#/$defs/OpenCfg",
+      "default": {
+        "browser": ""
+      },
+      "description": "Which browser opens links (`[open]`, docs/CONFIG.md). User config only."
+    },
+    "organize": {
+      "$ref": "#/$defs/OrganizeCfg",
+      "default": {
+        "budget_usd": 0.01,
+        "max_per_day": 100,
+        "model": "haiku",
+        "naming": false,
+        "suggest": false
+      }
+    },
+    "overlay": {
+      "$ref": "#/$defs/OverlayCfg",
+      "default": {
+        "allow": [
+          "pin",
+          "mute",
+          "note",
+          "snooze"
+        ]
+      },
+      "description": "Personal marks on sessions (`[overlay]`)."
+    },
+    "profiles": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Profile"
+      },
+      "default": {},
+      "description": "Claude logins by name (`[profiles.<p>]`, docs/PROFILES.md).",
+      "examples": [
+        {
+          "personal": {
+            "claude_config_dir": "~/.claude",
+            "default_location": "cloud"
+          },
+          "work": {
+            "claude_config_dir": "~/.claude-work",
+            "default_location": "local",
+            "label": "Work",
+            "notify": [
+              "os"
+            ],
+            "permission_mode": "default",
+            "work_dirs": [
+              "~/src"
+            ]
+          }
+        }
+      ],
+      "type": "object"
+    },
+    "prompts": {
+      "$ref": "#/$defs/Prompts",
+      "default": {
+        "base": "",
+        "layers": [
+          "base",
+          "environment",
+          "repo",
+          "task"
+        ]
+      },
+      "description": "Instructions added to sessions (`[prompts]`)."
+    },
+    "queue": {
+      "default": [],
+      "description": "Saved lists of sessions (`[[queue]]`).",
+      "items": {
+        "$ref": "#/$defs/Queue"
+      },
+      "type": "array"
+    },
+    "rail": {
+      "$ref": "#/$defs/RailCfg",
+      "default": {
+        "group_by": "repo",
+        "muted_active": false,
+        "pinned_active": true,
+        "recent_mins": 120,
+        "relevance": true
+      }
+    },
+    "repos": {
+      "default": [],
+      "description": "Repositories offered for new sessions (`[[repos]]`).",
+      "examples": [
+        [
+          {
+            "environment": "default",
+            "path": "~/src/api",
+            "prompt": "Follow CONTRIBUTING.md.",
+            "slug": "acme/api"
+          }
+        ]
+      ],
+      "items": {
+        "$ref": "#/$defs/Repo"
+      },
+      "type": "array"
+    },
+    "retention": {
+      "$ref": "#/$defs/RetentionCfg",
+      "default": {
+        "archived_events_keep": 200,
+        "enabled": false,
+        "learnings_max": 2000,
+        "summaries_max": 5000
+      },
+      "description": "How much history is kept (`[retention]`)."
+    },
+    "shell": {
+      "$ref": "#/$defs/ShellCfg",
+      "default": {
+        "history": true
+      }
+    },
+    "source": {
+      "default": [],
+      "description": "Outside feeds Neil reads, such as pull requests (`[[source]]`, docs/CONFIG.md).",
+      "examples": [
+        [
+          {
+            "every_secs": 60,
+            "id": "prs",
+            "kind": "github_pr"
+          }
+        ]
+      ],
+      "items": {
+        "$ref": "#/$defs/Source"
+      },
+      "type": "array"
+    },
+    "state": {
+      "default": [],
+      "description": "Session state rules (`[[state]]`); replaces the built-in set.",
+      "items": {
+        "$ref": "#/$defs/StateRule"
+      },
+      "type": "array"
+    },
+    "subscription": {
+      "default": [],
+      "description": "Things outside Neil to watch: GitHub repositories or a Claude connector (`[[subscription]]`, docs/SUBSCRIPTIONS.md).",
+      "examples": [
+        [
+          {
+            "events": [
+              "label_added",
+              "ci_failed",
+              "review_requested"
+            ],
+            "every_secs": 120,
+            "id": "acme-deploys",
+            "ignore_authors": [
+              "dependabot[bot]"
+            ],
+            "kind": "github",
+            "labels": [
+              "deploy"
+            ],
+            "notify": true,
+            "repos": [
+              "acme/api",
+              "acme/web"
+            ]
+          },
+          {
+            "connector": "slack",
+            "every_secs": 900,
+            "id": "deploys-channel",
+            "kind": "claude",
+            "max_budget_usd": 0.05,
+            "max_runs_per_day": 24,
+            "model": "haiku",
+            "target": "#deploys"
+          }
+        ]
+      ],
+      "items": {
+        "$ref": "#/$defs/Subscription"
+      },
+      "type": "array"
+    },
+    "surface": {
+      "$ref": "#/$defs/Surfaces",
+      "default": {
+        "remote": {
+          "enabled": false,
+          "fields": [],
+          "port": null,
+          "verbs": []
+        },
+        "web": {
+          "enabled": false,
+          "fields": [],
+          "port": null,
+          "verbs": []
+        }
+      },
+      "description": "Read-only web page and remote control (`[surface.web]`, `[surface.remote]`)."
+    },
+    "thresholds": {
+      "$ref": "#/$defs/Thresholds",
+      "default": {
+        "auto_archive_after_secs": 3600,
+        "context_warn_pct": 80,
+        "poll_secs": 5,
+        "watchdog_secs": 900
+      },
+      "description": "Timers and limits for watching sessions (`[thresholds]`)."
+    },
+    "ui": {
+      "$ref": "#/$defs/UiCfg",
+      "default": {
+        "catch_up": true,
+        "reduce_motion": true,
+        "stale_days": 14,
+        "stuck_after_h": 2
+      },
+      "description": "What the stage layout reads (`[ui]`)."
+    },
+    "update": {
+      "$ref": "#/$defs/UpdateCfg",
+      "default": {
+        "auto": true
+      }
+    },
+    "web": {
+      "$ref": "#/$defs/WebCfg",
+      "default": {
+        "view": []
+      },
+      "description": "Tabs of the web page (`[[web.view]]`)."
+    },
+    "wizard": {
+      "default": [],
+      "description": "Your own \"new session\" forms (`[[wizard]]`).",
+      "items": {
+        "$ref": "#/$defs/Wizard"
+      },
+      "type": "array"
+    },
+    "write": {
+      "additionalProperties": {
+        "$ref": "#/$defs/WriteCfg"
+      },
+      "default": {},
+      "description": "Kinds of text Neil may type into a session (`[write.<n>]`).",
+      "type": "object"
+    }
+  },
+  "title": "neil.toml",
+  "type": "object"
+}

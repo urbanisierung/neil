@@ -2,7 +2,7 @@
 //! Fail closed: a backup that does not verify is never restored, and nothing is
 //! ever deleted except rotated files Neil itself named.
 use crate::Db;
-use rusqlite::{Connection, OpenFlags, backup::Backup};
+use rusqlite::{Connection, OpenFlags};
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -35,7 +35,7 @@ fn utc(ts: i64) -> time::OffsetDateTime {
     time::OffsetDateTime::from_unix_timestamp(ts).unwrap_or(time::OffsetDateTime::UNIX_EPOCH)
 }
 
-fn stamp(ts: i64) -> String {
+pub(crate) fn stamp(ts: i64) -> String {
     let d = utc(ts);
     format!(
         "{:04}{:02}{:02}T{:02}{:02}{:02}Z",
@@ -67,13 +67,56 @@ fn is_backup_name(n: &str) -> bool {
 
 fn tmp_path(dest: &Path) -> PathBuf {
     let mut n = dest.file_name().unwrap_or_default().to_os_string();
-    n.push(format!(".tmp{}", std::process::id()));
+    n.push(format!(".tmp{:016x}", rand_u64()));
     dest.with_file_name(n)
+}
+
+/// Unpredictable 64 bits: `RandomState` keys are seeded from the OS; the counter keeps
+/// calls in one process distinct. Names are still opened with `create_new`.
+fn rand_u64() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u64(N.fetch_add(1, Ordering::Relaxed));
+    h.write_u32(std::process::id());
+    h.finish()
+}
+
+/// Unix: the backup directory must be ours and not group/world-writable, or another user
+/// could swap files in it. Owner is compared with `/proc/self` where that exists.
+#[cfg(unix)]
+fn check_backup_dir(d: &Path) -> Res<()> {
+    use std::os::unix::fs::MetadataExt;
+    let m = fs::metadata(d)?;
+    if !m.is_dir() {
+        return Err(BackupError::Invalid(format!(
+            "{} is not a directory",
+            d.display()
+        )));
+    }
+    if m.mode() & 0o022 != 0 {
+        return Err(BackupError::Invalid(format!(
+            "backup directory {} is group- or world-writable; chmod go-w it",
+            d.display()
+        )));
+    }
+    if fs::metadata("/proc/self").is_ok_and(|me| me.uid() != m.uid()) {
+        return Err(BackupError::Invalid(format!(
+            "backup directory {} is not owned by you",
+            d.display()
+        )));
+    }
+    Ok(())
+}
+#[cfg(not(unix))]
+fn check_backup_dir(_: &Path) -> Res<()> {
+    Ok(())
 }
 
 fn private_file(p: &Path) -> io::Result<File> {
     let mut o = OpenOptions::new();
-    o.write(true).create_new(true);
+    o.write(true).create_new(true); // refuses an existing file or symlink (no follow)
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -160,13 +203,15 @@ fn run_backup(src: &Connection, dest: &Path) -> Res<()> {
     }
     let dir = parent(dest);
     private_dir(dir)?;
+    check_backup_dir(dir)?;
     let tmp = tmp_path(dest);
     drop(private_file(&tmp)?); // reserve with 0600 before sqlite writes into it
     let res = (|| -> Res<()> {
         {
-            let mut dst = Connection::open(&tmp)?;
-            Backup::new(src, &mut dst)?.run_to_completion(64, Duration::from_millis(5), None)?;
+            // One read transaction: no restart when another connection writes (B15).
+            src.execute("VACUUM INTO ?1", [tmp.to_string_lossy().as_ref()])?;
             // Leave a self-contained single file (no -wal/-shm beside the backup).
+            let dst = Connection::open(&tmp)?;
             dst.pragma_update(None, "journal_mode", "DELETE")?;
         }
         File::open(&tmp)?.sync_all()?;
@@ -185,7 +230,12 @@ fn run_backup(src: &Connection, dest: &Path) -> Res<()> {
 impl Db {
     /// Consistent online backup (works while the app writes; WAL-safe). Refuses to overwrite.
     pub fn backup_to(&self, dest: &Path) -> Res<()> {
-        run_backup(&self.conn(), dest)
+        // A backup never holds the writer or the UI's read connection, and `VACUUM INTO` is
+        // one read snapshot, so concurrent writes cannot restart it (B15).
+        match &self.path {
+            Some(p) => backup_file(p, dest),
+            None => run_backup(&self.conn(), dest),
+        }
     }
 }
 
@@ -259,7 +309,6 @@ pub fn restore(backup: &Path, db_path: &Path) -> Res<PathBuf> {
     let use_lock = crate::db::open_lock_file(db_path)?;
     use_lock.try_lock().map_err(|_| BackupError::InUse)?;
     let tmp = tmp_path(db_path);
-    let _ = fs::remove_file(&tmp);
     let copied = (|| -> Res<()> {
         let mut out = private_file(&tmp)?;
         io::copy(&mut File::open(backup)?, &mut out)?;
@@ -346,5 +395,37 @@ impl AppLock {
         let f = crate::db::open_private(&dir.join("neil.lock")).map_err(|_| Busy)?;
         f.try_lock().map_err(|_| Busy)?;
         Ok(AppLock(f))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod sa28_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn temp_names_random_and_symlink_not_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let dest = d.path().join("neil-20260101T000000Z.db");
+        assert_ne!(tmp_path(&dest), tmp_path(&dest));
+        let victim = d.path().join("victim");
+        fs::write(&victim, b"keep").unwrap();
+        let t = d.path().join("t");
+        std::os::unix::fs::symlink(&victim, &t).unwrap();
+        assert!(private_file(&t).is_err());
+        assert_eq!(fs::read(&victim).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn world_writable_backup_dir_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let bd = d.path().join("bk");
+        fs::create_dir(&bd).unwrap();
+        fs::set_permissions(&bd, fs::Permissions::from_mode(0o777)).unwrap();
+        let db = crate::Db::open_in_memory().unwrap();
+        let r = db.backup_to(&bd.join("neil-20260101T000000Z.db"));
+        assert!(matches!(r, Err(BackupError::Invalid(_))), "{r:?}");
+        fs::set_permissions(&bd, fs::Permissions::from_mode(0o700)).unwrap();
+        db.backup_to(&bd.join("neil-20260101T000000Z.db")).unwrap();
     }
 }

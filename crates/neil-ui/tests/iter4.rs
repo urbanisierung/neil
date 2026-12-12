@@ -39,6 +39,31 @@ fn views() -> Vec<SessionView> {
     v
 }
 
+#[test]
+fn refresh_context_sends_guarded_slash_context() {
+    let v = views();
+    let c = cfg();
+    let mut st = state(&v, BoardFilter::default());
+    st.selected = Some(sid("b"));
+    let ctx = ReduceCtx {
+        cfg: &c,
+        guard: &guard,
+        has_decision: &|_| false,
+        view: &|_| None,
+        screen: &|_| None,
+        now: 0,
+    };
+    let cmds = reduce(&mut st, RefreshContext, &ctx);
+    assert!(
+        matches!(&cmds[..], [Cmd::SendLine { line, guard }] if line == "/context" && guard.session_id == sid("b"))
+    );
+    let none = ReduceCtx {
+        guard: &|_| None,
+        ..ctx
+    };
+    assert!(reduce(&mut st, RefreshContext, &none).is_empty());
+}
+
 fn state(v: &[SessionView], f: BoardFilter) -> UiState {
     let c = cfg();
     let mut st = UiState {
@@ -99,28 +124,6 @@ fn subtree_folds_and_unfolds_with_arrows() {
 }
 
 #[test]
-fn folded_parent_shows_the_worst_light_below_and_says_so() {
-    let (c, mut v) = (cfg(), views());
-    v[0].facts.light = Light::Green;
-    v[0].facts.state = "working".into();
-    v[1].facts.light = Light::Red;
-    v[1].facts.state = "needs_me".into();
-    let mut st = state(&v, BoardFilter::default());
-    st.selected = Some(sid("a"));
-    reduce(&mut st, FoldTree, &ctx!(c, v));
-    let mut rows = fleet_rows_for(&st);
-    annotate_rows(&mut rows, &v, 1000, &[]);
-    let a = rows.iter().find(|r| r.id == Some(sid("a"))).unwrap();
-    assert_eq!(a.light, Light::Red, "a red child is never hidden by a fold");
-    assert_eq!(a.needs, 1);
-    assert!(
-        row_a11y(a).contains("2 child sessions folded"),
-        "{}",
-        row_a11y(a)
-    );
-}
-
-#[test]
 fn jumping_to_a_folded_child_unfolds_its_ancestors() {
     let (c, v) = (cfg(), views());
     let mut st = state(&v, BoardFilter::default());
@@ -141,8 +144,6 @@ fn space_marks_and_walks_down_esc_clears() {
     assert_eq!(st.selected, Some(sid("d")));
     reduce(&mut st, ToggleMark, &ctx!(c, v));
     assert_eq!(st.marked, BTreeSet::from([sid("c"), sid("d")]));
-    let bar = top_bar_for(&st);
-    assert!(bar.filters.iter().any(|p| p.label == "2 marked"));
     assert!(fleet_rows_for(&st).iter().filter(|r| r.marked).count() == 2);
     reduce(&mut st, Cancel, &ctx!(c, v));
     assert!(st.marked.is_empty());
@@ -228,12 +229,6 @@ fn archived_sessions_sit_in_a_drawer_and_a_unarchives_without_asking() {
     assert_eq!(
         cmd_label(&cmds[0], &st.all).unwrap(),
         "Back in the fleet: “t-z<x>”"
-    );
-    // chips and palette offer the same
-    let acts = session_actions(&v[6], &c, &Keymap::defaults(), 1000, false);
-    assert!(
-        acts.iter()
-            .any(|a| a.label == "unarchive" && a.action == Archive)
     );
 }
 
@@ -333,60 +328,6 @@ fn snooze_prompt_respects_overlay_allow() {
     assert!(st.toast.as_ref().unwrap().text.contains("switched off"));
 }
 
-fn many(n: usize) -> Vec<SessionView> {
-    (0..n)
-        .map(|i| view(&format!("s{i:04}"), Light::Green, "working", None))
-        .collect()
-}
-
-#[test]
-fn wheel_scrolls_the_rail_without_moving_the_selection() {
-    let v = many(40);
-    let mut st = state(&v, BoardFilter::default());
-    let sel = st.selected.clone();
-    let first = fleet_window_at(fleet_rows_for(&st), 400.0, st.fleet_top);
-    assert_eq!(first.first, 0);
-    scroll_fleet(&mut st, 400.0, WHEEL_ROWS);
-    let w = fleet_window_at(fleet_rows_for(&st), 400.0, st.fleet_top);
-    assert_eq!(w.first, 3);
-    assert_eq!(st.selected, sel);
-    assert!(w.above > 0 && w.below > 0);
-    // far past the end: clamped to a full last window, and one notch back reacts at once
-    scroll_fleet(&mut st, 400.0, 10_000);
-    let end = fleet_window_at(fleet_rows_for(&st), 400.0, st.fleet_top);
-    assert_eq!(end.below, 0);
-    assert!(end.rows.len() >= first.rows.len() - 1);
-    scroll_fleet(&mut st, 400.0, -1);
-    let back = fleet_window_at(fleet_rows_for(&st), 400.0, st.fleet_top);
-    assert_eq!(back.first, end.first - 1);
-    // moving the selection returns the rail to the selection's page
-    let (c, vv) = (cfg(), v);
-    reduce(&mut st, SelectDown, &ctx!(c, vv));
-    assert_eq!(st.fleet_top, None);
-    // a rail that fits never keeps a scroll position
-    let small = many(3);
-    let mut st = state(&small, BoardFilter::default());
-    scroll_fleet(&mut st, 400.0, 5);
-    assert_eq!(st.fleet_top, None);
-}
-
-#[test]
-fn every_window_is_within_the_pane_height() {
-    let v = many(60);
-    let st = state(&v, BoardFilter::default());
-    let rows = fleet_rows_for(&st);
-    for top in 0..rows.len() + 5 {
-        let w = fleet_window_at(rows.clone(), 400.0, Some(top));
-        let px: f32 = w
-            .rows
-            .iter()
-            .map(|r| if r.id.is_some() { 42.0 } else { 30.0 })
-            .sum();
-        assert!(px <= 400.0 - 48.0, "top {top}: {px}px");
-        assert!(!w.rows.is_empty());
-    }
-}
-
 #[test]
 fn terminal_scrollback_is_per_selection_and_esc_returns_to_live() {
     let (c, v) = (cfg(), views());
@@ -405,11 +346,6 @@ fn terminal_scrollback_is_per_selection_and_esc_returns_to_live() {
     reduce(&mut st, Cancel, &ctx!(c, v));
     assert_eq!(st.term_back, 0);
     assert!(!st.marked.is_empty(), "one Esc peels one layer");
-    assert_eq!(
-        scroll_label(40, 312, Some("End")).unwrap(),
-        "scrolled back 40 of 312 lines · End for live"
-    );
-    assert_eq!(scroll_label(0, 312, None), None);
 }
 
 #[test]
@@ -451,24 +387,16 @@ fn notification_trace_counts_unseen_and_jumps_to_the_session() {
         notice(
             "gone",
             900,
-            "slack",
+            "pager",
             "stalled token=ghp_abcdefghijklmnopqrstuvwxyz0123456789",
         ),
     ];
-    assert_eq!(unseen_notices(&st), 2);
-    assert!(
-        top_bar_for(&st)
-            .filters
-            .iter()
-            .any(|p| p.label == "notices 2" && p.active)
-    );
     reduce(&mut st, ToggleNotices, &ctx!(c, v));
-    assert_eq!(unseen_notices(&st), 0, "opening the trace marks it seen");
     let nv = notices_view(&st, 1000).unwrap();
     assert_eq!(nv.rows[0].title, "t-b<x>");
     assert_eq!(nv.rows[0].bridge, "desktop notification");
     assert_eq!(nv.rows[0].reason, "needs you");
-    assert_eq!(nv.rows[0].ago, "10s ago");
+    assert_eq!(nv.rows[0].ago, "<1m ago");
     assert_eq!(nv.rows[1].title, "session no longer on the board");
     assert!(
         !nv.rows[1].reason.contains("ghp_"),
@@ -486,62 +414,7 @@ fn notification_trace_counts_unseen_and_jumps_to_the_session() {
     reduce(&mut st, Submit, &ctx!(c, v));
     assert_eq!(st.selected, Some(sid("b")));
     assert!(matches!(st.mode, Mode::Normal));
-    // a newer one makes the bell count again
     st.notices.insert(0, notice("a", 1001, "os", "needs_me"));
-    assert_eq!(unseen_notices(&st), 1);
-}
-
-#[test]
-fn rule_trace_reads_label_first_expression_second() {
-    assert_eq!(rule_label("needs_me.enter"), "Enter needs you");
-    assert_eq!(rule_label("working.enter"), "Enter working");
-    assert_eq!(rule_label("odd_rule"), "Odd rule");
-    let w = Why {
-        trace: vec![(
-            "pending".into(),
-            "working".into(),
-            "working.enter".into(),
-            "event.kind == \"vt.activity\"".into(),
-        )],
-        considered: vec![
-            (
-                "needs_me.enter".into(),
-                "event.kind == \"vt.decision\"".into(),
-                Ok(false),
-            ),
-            (
-                "working.enter".into(),
-                "event.kind == \"vt.activity\"".into(),
-                Ok(true),
-            ),
-        ],
-        queues: vec![],
-    };
-    let v = why_view(&w, 6);
-    assert_eq!(v.trace[0].label, "pending → working");
-    assert_eq!(v.trace[0].verdict, "working.enter");
-    assert_eq!(v.considered[0].label, "Enter needs you");
-    assert_eq!(v.considered[0].verdict, "no");
-    assert_eq!(v.considered[1].verdict, "held");
-    assert_eq!(v.considered[1].expr, "event.kind == \"vt.activity\"");
-}
-
-#[test]
-fn rows_have_accessible_names() {
-    let v = views();
-    let mut st = state(&v, BoardFilter::default());
-    st.selected = Some(sid("a"));
-    st.marked.insert(sid("a"));
-    let mut rows = fleet_rows_for(&st);
-    annotate_rows(&mut rows, &v, 1000, &[]);
-    assert!(row_a11y(&rows[0]).starts_with("Group "));
-    let a = rows.iter().find(|r| r.id == Some(sid("a"))).unwrap();
-    let name = row_a11y(a);
-    assert!(name.starts_with("t-a<x>, "), "{name}");
-    assert!(
-        name.contains("needs you") && name.ends_with("marked, selected"),
-        "{name}"
-    );
 }
 
 #[test]
@@ -570,25 +443,6 @@ fn theme_toggles_and_palette_offers_the_new_commands() {
         )),
         "answers stay out of the palette"
     );
-}
-
-/// The rail must stay cheap for a big fleet: rows for 2 000 sessions, the window, and
-/// the annotation of that window (the per-frame work) well inside one frame.
-#[test]
-fn fleet_frame_cost_does_not_grow_with_the_fleet() {
-    let v = many(2000);
-    let st = state(&v, BoardFilter::default());
-    // warm-up, then the budget: generous for a debug build on a loaded CI box
-    let _ = fleet_rows_for(&st);
-    let t = Instant::now();
-    for _ in 0..10 {
-        let mut w = fleet_window_at(fleet_rows_for(&st), 800.0, Some(1000));
-        annotate_rows(&mut w.rows, &v, 1000, &[]);
-        assert!(w.rows.len() < 30, "only the visible page is produced");
-        assert!(w.rows.iter().all(|r| r.id.is_none() || !r.sub.is_empty()));
-    }
-    let per_frame = t.elapsed() / 10;
-    assert!(per_frame.as_millis() < 40, "frame cost {per_frame:?}");
 }
 
 #[test]

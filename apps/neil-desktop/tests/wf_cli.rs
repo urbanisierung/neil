@@ -39,37 +39,41 @@ fn list_trust_run_history() {
     )
     .unwrap();
 
+    // The repository file is not loaded: absent from the list, named in a warning.
     let (code, s) = out(neil(home, &repo).args(["wf", "list"]));
     assert_eq!(code, 0, "{s}");
     assert!(
-        s.contains("morning-triage") && s.contains("UNTRUSTED"),
+        s.contains("morning-triage") && !s.contains("UNTRUSTED"),
         "{s}"
     );
-
-    // Untrusted: refused, nothing runs; dry-run allowed.
+    assert!(
+        s.contains("v.toml") && s.contains("no longer loaded") && s.contains("copy to"),
+        "{s}"
+    );
     let (code, s) = out(neil(home, &repo).args(["wf", "run", "v"]));
     assert_ne!(code, 0);
-    assert!(s.contains("untrusted"), "{s}");
+    assert!(s.contains("no workflow"), "{s}");
+
+    // `trust` is gone (non-zero, says why); `untrust` still cleans up.
+    let (code, s) = out(neil(home, &repo).args(["wf", "trust"]).arg(&wf));
+    assert_ne!(code, 0, "{s}");
+    assert!(s.contains("no longer loaded"), "{s}");
+    let (code, _) = out(neil(home, &repo).args(["wf", "untrust"]).arg(&wf));
+    assert_eq!(code, 0);
+
+    // The same file in your own dir does load and run.
+    std::fs::copy(&wf, home.join(".neil/workflows/v.toml")).unwrap();
     let (code, s) = out(neil(home, &repo).args(["wf", "run", "v", "--dry-run"]));
     assert_eq!(code, 0, "{s}");
     assert!(s.contains("would run") && !s.contains("cargo 1."), "{s}");
-
-    let (code, s) = out(neil(home, &repo).args(["wf", "trust"]).arg(&wf));
-    assert_eq!(code, 0, "{s}");
     let (code, s) = out(neil(home, &repo).args(["wf", "run", "v"]));
     assert_eq!(code, 0, "{s}");
     assert!(s.contains("cargo ") && s.contains(" ok"), "{s}");
-
-    // An edit revokes the trust.
-    std::fs::write(&wf, std::fs::read_to_string(&wf).unwrap() + "retries = 0\n").unwrap();
-    let (code, _) = out(neil(home, &repo).args(["wf", "run", "v"]));
-    assert_ne!(code, 0);
-
     let (code, s) = out(neil(home, &repo).args(["wf", "history", "v"]));
     assert_eq!(code, 0);
-    assert_eq!(s.lines().count(), 2, "{s}");
-    let run_id = s
-        .lines()
+    let rows: Vec<&str> = s.lines().filter(|l| !l.starts_with("warning:")).collect();
+    assert_eq!(rows.len(), 2, "{s}");
+    let run_id = rows
         .last()
         .unwrap()
         .split_whitespace()

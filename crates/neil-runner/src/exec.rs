@@ -6,7 +6,7 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Output {
@@ -22,27 +22,107 @@ pub trait Exec: Send + Sync {
     async fn run(&self, r: &Rendered, timeout: Duration) -> Result<Output, RunnerError>;
 }
 
+/// Output cap of a runner child. `gh` JSON lists (pages of PRs/runs) are the largest legitimate
+/// output; 8 MiB is far above them and still bounds memory.
+pub const MAX_OUTPUT: usize = 8 * 1024 * 1024;
+
+/// Read a child's pipe, keeping at most `cap` bytes. Keeps draining past the cap (so the child
+/// never blocks on a full pipe) and reports that it was exceeded: callers must fail closed
+/// rather than parse the truncated bytes.
+pub async fn read_capped<R: AsyncRead + Unpin>(r: Option<R>, cap: usize) -> (Vec<u8>, bool) {
+    let (mut buf, mut over) = (vec![], false);
+    if let Some(mut r) = r {
+        let mut chunk = [0u8; 8192];
+        while let Ok(n) = r.read(&mut chunk).await {
+            if n == 0 {
+                break;
+            }
+            let room = cap.saturating_sub(buf.len());
+            if n > room {
+                over = true;
+            }
+            buf.extend_from_slice(&chunk[..n.min(room)]);
+        }
+    }
+    (buf, over)
+}
+
 /// Real process execution: no shell, cleared env + allowlist, killed on drop.
 pub struct ProcessExec {
     env: Vec<(String, String)>,
+}
+
+/// Inherited variables besides `GH_*`: what `gh` / `git` need to find their stored login
+/// (config dir, OS keyring over D-Bus), reach the network (proxy, CA bundle) and run.
+/// No other token: `GITHUB_TOKEN` and friends are not passed (see `docs/SECURITY.md`).
+const KEEP_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "https_proxy",
+    "http_proxy",
+    "no_proxy",
+    "all_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
+
+/// Windows only (names compared case-insensitively there): profile and config dirs gh
+/// keeps its login under, and what a Go / Git for Windows binary needs to start.
+const KEEP_ENV_WINDOWS: &[&str] = &[
+    "APPDATA",
+    "LOCALAPPDATA",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "WINDIR",
+    "PROGRAMDATA",
+    "TEMP",
+    "TMP",
+    "PATHEXT",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "USERNAME",
+];
+
+fn keep_env(k: &str) -> bool {
+    k.starts_with("GH_")
+        || KEEP_ENV.contains(&k)
+        || (cfg!(windows)
+            && (KEEP_ENV_WINDOWS.iter().any(|w| w.eq_ignore_ascii_case(k))
+                || KEEP_ENV.iter().any(|w| w.eq_ignore_ascii_case(k))))
 }
 
 impl ProcessExec {
     pub fn new() -> Self {
         Self::from_env(std::env::vars())
     }
-    /// Keeps only `PATH`, `HOME` and `GH_*`, then forces non-interactive flags.
+    /// Keeps only `GH_*` and the explicit [`KEEP_ENV`] allowlist (plus [`KEEP_ENV_WINDOWS`]
+    /// on Windows), then forces non-interactive flags and `GIT_OPTIONAL_LOCKS=0`.
     pub fn from_env(vars: impl IntoIterator<Item = (String, String)>) -> Self {
-        let mut env: Vec<(String, String)> = vars
-            .into_iter()
-            .filter(|(k, _)| k == "PATH" || k == "HOME" || k.starts_with("GH_"))
-            .collect();
+        let mut env: Vec<(String, String)> =
+            vars.into_iter().filter(|(k, _)| keep_env(k)).collect();
         for (k, v) in [
             ("GH_PROMPT_DISABLED", "1"),
             ("GH_NO_UPDATE_NOTIFIER", "1"),
             ("GIT_TERMINAL_PROMPT", "0"),
             ("NO_COLOR", "1"),
             ("GIT_CONFIG_NOSYSTEM", "1"),
+            // `git status` and friends take no `.git/index.lock`, so the user's own `git
+            // commit` never fails because Neil is looking (blocking audit B16).
+            ("GIT_OPTIONAL_LOCKS", "0"),
         ] {
             env.retain(|(ek, _)| ek != k);
             env.push((k.into(), v.into()));
@@ -82,14 +162,22 @@ impl Exec for ProcessExec {
                     .map_err(|e| RunnerError::Io(e.to_string()))?;
                 drop(si);
             }
-            let o = child
-                .wait_with_output()
-                .await
-                .map_err(|e| RunnerError::Io(e.to_string()))?;
+            let ((out, o_over), (err, e_over), st) = tokio::join!(
+                read_capped(child.stdout.take(), MAX_OUTPUT),
+                read_capped(child.stderr.take(), MAX_OUTPUT),
+                child.wait()
+            );
+            let st = st.map_err(|e| RunnerError::Io(e.to_string()))?;
+            if o_over || e_over {
+                return Err(RunnerError::Io(format!(
+                    "output exceeds {} MiB",
+                    MAX_OUTPUT >> 20
+                )));
+            }
             Ok(Output {
-                code: o.status.code().unwrap_or(-1),
-                stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&o.stderr).into_owned(),
+                code: st.code().unwrap_or(-1),
+                stdout: String::from_utf8_lossy(&out).into_owned(),
+                stderr: String::from_utf8_lossy(&err).into_owned(),
             })
         };
         tokio::time::timeout(timeout, fut)

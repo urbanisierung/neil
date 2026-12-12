@@ -1,0 +1,75 @@
+# 80x24
+ Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
+┌┏ Work on it here · fix login (cloud) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┐
+│┃ Where: this folder has changes, a separate worktree is used                ┃│
+│┃ (•) Teleport: continue this conversation here                              ┃│
+│┃ ( ) Alongside: a new local session on its own branch                       ┃│
+│┃ Ctrl+S continue here · ←/→ teleport / alongside · Esc close                ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+│┃                                                                            ┃│
+└┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛┘
+                                                      Ctrl+K menu · Ctrl+Q quit
+-- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
+.hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
+ghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
+gh.mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm.hg
+gh.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.hg
+gh.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.hg
+gh.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+gh............................................................................hg
+ghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
+gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+-- bg
+bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+................................................................................

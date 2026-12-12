@@ -12,17 +12,17 @@ neil-core.workspace = true
 neil-board.workspace = true
 neil-rules.workspace = true
 neil-vt.workspace = true
+toml.workspace = true
 neil-orchestrator.workspace = true
 neil-runner.workspace = true
 neil-narro.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"], optional = true }
-dioxus = { version = "=0.8.0-alpha.4", optional = true }
-dioxus-native = { version = "=0.8.0-alpha.4", optional = true }
-
-[features]
-gui = ["dep:dioxus", "dep:dioxus-native", "dep:tokio"]
+# The secret typed into the integrations hub is wiped from memory when it is dropped.
+zeroize.workspace = true
+# `AppHandle` (handle.rs) carries a runtime handle and a broadcast sender.
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sync", "time"] }
 
 [dev-dependencies]
+tempfile.workspace = true
 criterion = { version = "0.5", default-features = false }
 neil-core.workspace = true
 serde_json.workspace = true
@@ -34,4 +34,8 @@ harness = false
 
 [[bench]]
 name = "budgets"
+harness = false
+
+[[bench]]
+name = "chart"
 harness = false

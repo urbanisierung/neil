@@ -71,12 +71,3 @@ fn title() {
     e.feed(b"\x1b]2;hi\x07");
     assert_eq!(e.title().as_deref(), Some("hi"));
 }
-
-#[test]
-fn painter_stub() {
-    let e = eng(1, 1);
-    assert!(matches!(
-        VelloPainter.paint(&*e),
-        Err(VtError::NotSupported(_))
-    ));
-}

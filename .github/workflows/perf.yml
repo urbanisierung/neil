@@ -1,0 +1,76 @@
+name: perf
+# The terminal UI probe and the 20 MiB size gate. It builds and runs PR code, so it holds a
+# read-only token and no persisted credentials.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Adding a label other than `perf` runs nothing: its own group, so it cancels no probe.
+  group: perf-${{ github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'perf' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tui-probe:
+    # The terminal UI (PLAN docs/design/tui, task 0.12): `neil demo` in a PTY. First frame,
+    # key-to-bytes latency, bytes per frame, idle CPU / context switches, RSS and a clean
+    # quit (scripts/tui_probe.py), plus the 20 MiB binary gate. Budgets: the E7 starting
+    # values; task 0.13 replaces them with the CI runner's measurements x 1.5.
+    name: tui probe
+    # Adding a label other than `perf` does not re-run it. No display server, a small build.
+    if: github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'perf'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      # keyring's linux-native backend needs no D-Bus library: no apt packages.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build --release -p neil-desktop --no-default-features --features tui,web,keychain,plugins,os-notify
+      - name: Binary size (budget 20,971,520 B)
+        # Report only while features land (owner decision 2026-12-11); a size pass
+        # restores the hard gate once the app is in a first ready state.
+        continue-on-error: true
+        run: |
+          bash scripts/size-gate.sh target/release/neil 20971520 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Size gate fails on a padded binary (self-test)
+        run: |
+          cp target/release/neil "$RUNNER_TEMP/neil-padded"
+          truncate -s 20971521 "$RUNNER_TEMP/neil-padded"
+          if bash scripts/size-gate.sh "$RUNNER_TEMP/neil-padded" 20971520; then
+            echo "size gate did not fail on a padded binary"; exit 1
+          fi
+          rm -f "$RUNNER_TEMP/neil-padded"
+      # Budgets (E7): key -> flushed bytes inside neil p99 1.5 ms (the probe's default; the
+      # PTY round trip has its own budget: the probe alone measures ~1.8 ms p99 there), first
+      # frame 150 ms, idle 0.75 % CPU / 14 switches/s, RSS 120 MB. Baselines: docs/PERFORMANCE.md.
+      - name: Probe 200x60
+        run: bash scripts/tui-probe.sh target/release/neil demo --cols 200 --rows 60 --budget-first-frame-ms 150 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Probe 80x24
+        run: bash scripts/tui-probe.sh target/release/neil demo --cols 80 --rows 24 --budget-first-frame-ms 150 | tee -a "$GITHUB_STEP_SUMMARY"
+      # Seeding 2000 demo sessions is in the first frame (measured 520-750 ms locally); the
+      # key gate is the runs above and the criterion bench (10k / 100k rows), so it is off here.
+      - name: Probe 200x60, demo fleet of 2000
+        env:
+          NEIL_DEMO_FLEET: "2000"
+        run: bash scripts/tui-probe.sh target/release/neil demo --cols 200 --rows 60 --budget-first-frame-ms 1100 --budget-key-p99-ms 0 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Probe fails on a 5 ms sleep in every view build (self-test)
+        env:
+          NEIL_TUI_INJECT_VIEW_SLEEP_MS: "5"
+        run: |
+          out=$(bash scripts/tui-probe.sh target/release/neil demo --cols 200 --rows 60) && {
+            echo "$out"; echo "probe did not fail with an injected 5 ms view sleep"; exit 1
+          }
+          echo "$out"
+          echo "$out" | grep -q 'budget key-p99'

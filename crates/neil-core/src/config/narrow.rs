@@ -30,15 +30,28 @@ fn auto_merge(r: &Repo) -> bool {
     r.review_flow.as_ref().is_some_and(|f| f.auto_merge)
 }
 
-fn clamp_repo(mut r: Repo, policy: String, am: bool) -> Repo {
+fn no_review(r: &Repo) -> bool {
+    r.review_flow
+        .as_ref()
+        .is_some_and(|f| f.auto_merge_without_review)
+}
+
+fn approve(r: &Repo) -> bool {
+    r.review_flow.as_ref().is_some_and(|f| f.approve)
+}
+
+fn clamp_repo(mut r: Repo, policy: String, am: bool, no_rev: bool, appr: bool) -> Repo {
     r.policy = policy;
     if let Some(f) = r.review_flow.as_mut() {
         f.auto_merge = am;
+        f.auto_merge_without_review = no_rev && am;
+        f.approve = appr;
     }
     r
 }
 
-/// Per slug: policy may only stay or move to `none`, auto_merge = base && over.
+/// Per slug: policy may only stay or move to `none`, auto_merge = base && over, and
+/// `auto_merge_without_review` and `approve` likewise.
 /// Slugs unknown to the base layer get `none` / no auto-merge.
 fn merge_repos(base: Vec<Repo>, over: Vec<Repo>) -> Vec<Repo> {
     let mut out: Vec<Repo> = Vec::new();
@@ -50,7 +63,13 @@ fn merge_repos(base: Vec<Repo>, over: Vec<Repo>) -> Vec<Repo> {
                 } else {
                     "none".into()
                 };
-                clamp_repo(o.clone(), p, auto_merge(b) && auto_merge(o))
+                clamp_repo(
+                    o.clone(),
+                    p,
+                    auto_merge(b) && auto_merge(o),
+                    no_review(b) && no_review(o),
+                    approve(b) && approve(o),
+                )
             }
             None => b.clone(),
         };
@@ -58,34 +77,10 @@ fn merge_repos(base: Vec<Repo>, over: Vec<Repo>) -> Vec<Repo> {
     }
     for o in over {
         if !base.iter().any(|b| b.slug == o.slug) {
-            out.push(clamp_repo(o, "none".into(), false));
+            out.push(clamp_repo(o, "none".into(), false, false, false));
         }
     }
     out
-}
-
-/// A later layer may only narrow Slack: it cannot introduce the bridge, enable it,
-/// upgrade webhook → socket, redirect a channel already set, or add allowed users.
-/// Omitting the section keeps the earlier one.
-fn merge_slack(base: Option<Slack>, over: Option<Slack>) -> Option<Slack> {
-    let b = base?;
-    let Some(o) = over else { return Some(b) };
-    // Take the later mode only if set and not an upgrade to socket (inbound).
-    let upgrade = o.mode == "socket" && b.mode != "socket";
-    Some(Slack {
-        enabled: b.enabled && o.enabled,
-        mode: if o.mode.is_empty() || upgrade {
-            b.mode.clone()
-        } else {
-            o.mode.clone()
-        },
-        channel: if b.channel.is_empty() {
-            o.channel
-        } else {
-            b.channel
-        },
-        allowed_user_ids: inter(&b.allowed_user_ids, &o.allowed_user_ids),
-    })
 }
 
 /// A later layer may only narrow Narro: it cannot introduce it, enable it, change the
@@ -102,24 +97,6 @@ fn merge_narro(base: Option<Narro>, over: Option<Narro>) -> Option<Narro> {
     })
 }
 
-/// Slack thread following narrows like Slack: a later layer cannot introduce or enable
-/// it, add channels, swap the Claude user, the credential or the workspace host, or
-/// poll faster / look further back.
-fn merge_slack_threads(
-    base: Option<SlackThreads>,
-    over: Option<SlackThreads>,
-) -> Option<SlackThreads> {
-    let b = base?;
-    let Some(o) = over else { return Some(b) };
-    Some(SlackThreads {
-        enabled: b.enabled && o.enabled,
-        channels: inter(&b.channels, &o.channels),
-        poll_secs: b.poll_secs.max(o.poll_secs),
-        lookback_hours: b.lookback_hours.min(o.lookback_hours),
-        ..b
-    })
-}
-
 /// `None` = everything; `Some` lists intersect, so a later layer can only remove entries.
 fn inter_opt<T: Clone + PartialEq>(b: Option<Vec<T>>, o: Option<Vec<T>>) -> Option<Vec<T>> {
     match (b, o) {
@@ -129,22 +106,26 @@ fn inter_opt<T: Clone + PartialEq>(b: Option<Vec<T>>, o: Option<Vec<T>>) -> Opti
 }
 
 /// Profiles merge per name. A later layer cannot introduce a profile (put profiles in your
-/// user config), cannot change its identity (`claude_bin`, `claude_config_dir`, `home`,
+/// user config), cannot change its identity (`claude_bin`, `claude_config_dir`, `gh_config_dir`, `browser`, `cloud_scope`, `home`,
 /// `data_dir`: fixed by the introducing layer), and can only narrow its allowlists
 /// (`environments`, `repos`, `notify`, `work_dirs`, `local_env`; `permission_mode` only gets
 /// stricter; `default_location` is fixed). `label` and `default_environment` may
 /// change (validation keeps the latter inside the allowlist).
 ///
-/// A profile without its own `claude_bin` is pinned to the program the base layer would
-/// launch, so a later layer's `global.claude_bin` cannot change what it runs.
+/// A profile without its own `claude_bin` / `opencode_bin` is pinned to the program the base
+/// layer would launch, so a later layer's `global.*_bin` cannot change what it runs.
+/// `default_agent` is fixed like `default_location`.
 fn merge_profiles(
     base: BTreeMap<String, Profile>,
     mut over: BTreeMap<String, Profile>,
-    base_bin: &str,
+    base_global: &Global,
 ) -> BTreeMap<String, Profile> {
     base.into_iter()
         .map(|(name, mut b)| {
-            b.claude_bin.get_or_insert_with(|| base_bin.to_string());
+            b.claude_bin
+                .get_or_insert_with(|| base_global.claude_bin.clone());
+            b.opencode_bin
+                .get_or_insert_with(|| base_global.opencode_bin.clone());
             let Some(o) = over.remove(&name) else {
                 return (name, b);
             };
@@ -160,6 +141,12 @@ fn merge_profiles(
                 label: if o.label.is_empty() { b.label } else { o.label },
                 claude_bin: b.claude_bin,
                 claude_config_dir: b.claude_config_dir,
+                gh_config_dir: b.gh_config_dir,
+                browser: b.browser,
+                cloud_scope: b.cloud_scope,
+                opencode_bin: b.opencode_bin,
+                agent_bin: b.agent_bin,
+                default_agent: b.default_agent,
                 home: b.home,
                 data_dir: b.data_dir,
                 default_environment: o.default_environment.or(b.default_environment),
@@ -179,6 +166,11 @@ fn merge_profiles(
                     .into_iter()
                     .filter(|k| o.local_env.is_empty() || o.local_env.contains(k))
                     .collect(),
+                // Spends money: an explicit `false` in any layer wins.
+                summarise: match (b.summarise, o.summarise) {
+                    (Some(false), _) | (_, Some(false)) => Some(false),
+                    (b, o) => o.or(b),
+                },
             };
             (name, p)
         })
@@ -245,6 +237,23 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     if base.global.claude_bin != Global::default().claude_bin {
         c.global.claude_bin = base.global.claude_bin.clone();
     }
+    if base.global.opencode_bin != Global::default().opencode_bin {
+        c.global.opencode_bin = base.global.opencode_bin.clone();
+    }
+    // The browser is a program Neil starts: fixed by the first layer that sets it.
+    if base.global.browser.is_some() {
+        c.global.browser = base.global.browser.clone();
+    }
+    // Where notes are written: the first (user) layer only; a repo file cannot start a sync.
+    c.notes = base.notes.clone();
+    // The browser program: user layer only.
+    c.open = base.open.clone();
+    // Which programs run as agents: user layer only.
+    c.agent = base.agent.clone();
+    // Which commands the `!` palette runs: user layer only.
+    c.command = base.command.clone();
+    // Processes that outlive Neil: only the first (user) layer can ask for them.
+    c.global.keep_sessions = base.global.keep_sessions;
     // The database (and the default backup dir, app lock) location: fixed like claude_bin.
     if base.global.data_dir != Global::default().data_dir {
         c.global.data_dir = base.global.data_dir.clone();
@@ -255,6 +264,17 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.environments = merge_environments(base.environments, over.environments);
     c.repos = merge_repos(base.repos, over.repos);
     c.source = pick(base.source, over.source);
+    // Merged by id: a later layer replaces a subscription of the same id, adds the others.
+    c.subscription = {
+        let mut v = base.subscription;
+        for s in over.subscription {
+            match v.iter_mut().find(|b| b.id == s.id) {
+                Some(b) => *b = s,
+                None => v.push(s),
+            }
+        }
+        v
+    };
     c.state = pick(base.state, over.state);
     c.attention = pick(base.attention, over.attention);
     c.queue = pick(base.queue, over.queue);
@@ -263,12 +283,10 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.web.view = pick(base.web.view, over.web.view);
     // Any layer opting out of the update check wins.
     c.update.auto = base.update.auto && over.update.auto;
-    c.bridges.slack = merge_slack(base.bridges.slack, over.bridges.slack);
     c.integrations.narro = merge_narro(base.integrations.narro, over.integrations.narro);
-    c.bridges.slack_threads =
-        merge_slack_threads(base.bridges.slack_threads, over.bridges.slack_threads);
     c.notify = merge_notify(base.notify, over.notify);
-    c.profiles = merge_profiles(base.profiles, over.profiles, &base.global.claude_bin);
+    c.allow_rules = super::allow::merge(base.allow_rules, over.allow_rules);
+    c.profiles = merge_profiles(base.profiles, over.profiles, &base.global);
     c.backup = merge_backup(base.backup, over.backup, &base.global.data_dir);
     let mut flow = base.flow;
     flow.extend(over.flow);

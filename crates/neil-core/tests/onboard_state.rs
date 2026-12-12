@@ -63,16 +63,16 @@ fn roundtrip() {
 #[test]
 fn step_transitions() {
     let mut s = State::default();
-    assert_eq!(s.remaining(), 9);
+    assert_eq!(s.remaining(), 8);
     s.mark_skipped(Step::Gh);
     assert_eq!(s.step(Step::Gh), StepState::Skipped);
-    assert_eq!(s.remaining(), 8);
+    assert_eq!(s.remaining(), 7);
     s.mark_done(Step::Gh);
     assert_eq!(s.step(Step::Gh), StepState::Done);
     s.mark_skipped(Step::Gh);
     assert_eq!(s.step(Step::Gh), StepState::Done);
     s.mark_done(Step::Claude);
-    assert_eq!(s.remaining(), 8, "required step is not counted");
+    assert_eq!(s.remaining(), 7, "required step is not counted");
 }
 
 #[test]
@@ -221,4 +221,23 @@ fn edits_drop_defaults() {
     a.location = Some("local".parse().unwrap());
     let keys: Vec<String> = a.edits().sets.into_iter().map(|(k, _)| k).collect();
     assert_eq!(keys.len(), 2, "{keys:?}");
+}
+
+#[test]
+fn scope_skipped_defaults_false_and_round_trips() {
+    use neil_core::onboard::State;
+    let dir = std::env::temp_dir().join(format!("neil-scope-skipped-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!State::load(&dir).scope_skipped);
+    // An older file without the key loads as not skipped.
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("onboarding.toml"), "seen_plan = true\n").unwrap();
+    let old = State::load(&dir);
+    assert!(old.seen_plan && !old.scope_skipped);
+    let mut st = old;
+    st.scope_skipped = true;
+    st.save(&dir).unwrap();
+    let back = State::load(&dir);
+    assert!(back.scope_skipped && back.seen_plan);
+    let _ = std::fs::remove_dir_all(&dir);
 }

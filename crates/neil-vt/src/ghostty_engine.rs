@@ -4,7 +4,8 @@
 //! thread (as the crate docs recommend) and this handle talks to it over
 //! channels. After every mutation the worker returns a snapshot, so all reads
 //! are served from the cache without crossing threads.
-use crate::engine::{Cell, Size, VtEngine};
+use crate::engine::{Cell, InputModes, Size, VtEngine};
+use crate::modes::ModeTracker;
 use libghostty_vt::Terminal;
 use libghostty_vt::terminal::{Options, Point, PointCoordinate};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -30,6 +31,8 @@ pub struct GhosttyEngine {
     snap: Snap,
     size: Size,
     gen_: u64,
+    /// Input modes read off the output stream (the snapshot carries none).
+    modes: ModeTracker,
 }
 
 fn row_text(t: &Terminal<'_, '_>, row: u16, cols: u16) -> String {
@@ -98,6 +101,7 @@ impl GhosttyEngine {
             snap: Snap::default(),
             size,
             gen_: 0,
+            modes: ModeTracker::default(),
         }
     }
 
@@ -119,6 +123,7 @@ impl GhosttyEngine {
 
 impl VtEngine for GhosttyEngine {
     fn feed(&mut self, bytes: &[u8]) {
+        self.modes.feed(bytes);
         self.apply(Cmd::Feed(bytes.to_vec()));
     }
     fn resize(&mut self, size: Size) {
@@ -149,6 +154,15 @@ impl VtEngine for GhosttyEngine {
     }
     fn generation(&self) -> u64 {
         self.gen_
+    }
+    fn input_modes(&self) -> InputModes {
+        self.modes.modes()
+    }
+    fn alt_screen(&self) -> Option<bool> {
+        Some(self.modes.alt_screen())
+    }
+    fn synced_update(&self) -> Option<bool> {
+        Some(self.modes.synced_update())
     }
 }
 

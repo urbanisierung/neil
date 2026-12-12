@@ -6,6 +6,7 @@ use crate::{
     schedule::Spec,
     template,
 };
+use neil_core::sort::Gather;
 use neil_rules::Expr;
 use regex::Regex;
 use std::{collections::BTreeSet, sync::LazyLock};
@@ -40,7 +41,7 @@ pub fn validate(wf: &Workflow, reg: &Registry) -> Vec<String> {
     if !NAME.is_match(&wf.name) {
         e(format!("name {:?} must match [a-z0-9][a-z0-9-]*", wf.name));
     }
-    let inputs: BTreeSet<&str> = wf.inputs.keys().map(String::as_str).collect();
+    let inputs: BTreeSet<&str> = wf.inputs.keys().map(String::as_str).gather();
     for k in &inputs {
         if !IDENT.is_match(k) {
             e(format!("input name {k:?} is not an identifier"));
@@ -154,6 +155,14 @@ pub fn validate(wf: &Workflow, reg: &Registry) -> Vec<String> {
                 if let Err(x) = k.validate(&s.params) {
                     e(format!("{at}: {x}"));
                 }
+                if k.needs_confirm(&s.params)
+                    && (wf.schedule.is_some()
+                        || wf.triggers.iter().any(|t| !matches!(t, Trigger::Manual)))
+                {
+                    e(format!(
+                        "{at}: approve never runs unattended: no [schedule] and no event trigger"
+                    ));
+                }
                 if s.retries > 0 && k.is_write(&s.params) {
                     e(format!(
                         "{at}: retries are not allowed on a write (an unsure write is never repeated)"
@@ -176,4 +185,24 @@ pub fn validate(wf: &Workflow, reg: &Registry) -> Vec<String> {
         earlier.insert(&s.id);
     }
     errs
+}
+
+/// Non-fatal notices for a workflow that is valid: it still loads and runs as before.
+pub fn warnings(wf: &Workflow) -> Vec<String> {
+    let no_host = wf
+        .schedule
+        .as_ref()
+        .is_some_and(|sc| sc.host.as_deref().is_none_or(|h| h.trim().is_empty()));
+    let cloud = wf
+        .steps
+        .iter()
+        .any(|s| s.params.get("where").and_then(|v| v.as_str()) == Some("cloud"));
+    if no_host && cloud {
+        vec![format!(
+            "workflow {}: scheduled with a cloud step but no `host` in [schedule]; set it (a machine name) so machines sharing this file do not start the same cloud session together",
+            wf.name
+        )]
+    } else {
+        Vec::new()
+    }
 }

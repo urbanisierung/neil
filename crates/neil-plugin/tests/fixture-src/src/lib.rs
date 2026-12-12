@@ -40,6 +40,12 @@ impl Guest for P {
                     x = x.wrapping_add(std::hint::black_box(1));
                 }
             }
+            // Waits in a host call (`wasi:io/poll` pollable.block on a clock), where fuel
+            // and the epoch deadline cannot preempt it.
+            "sleep" => {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+                Ok(())
+            }
             "alloc" => {
                 let v: Vec<u8> = vec![1; 512 << 20];
                 Err(v.len().to_string())

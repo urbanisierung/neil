@@ -20,12 +20,16 @@ rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-thiserror.workspace = true
 time = { workspace = true, features = ["local-offset", "macros"] }
 tokio = { workspace = true, features = ["process", "time", "io-util", "macros", "rt", "sync"] }
 toml.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+schemars = { workspace = true, optional = true }
+
+[features]
+# JSON Schema of workflow files for `crates/neil-schema`; not in the binary.
+schema = ["dep:schemars", "neil-core/schema"]
 
 [dev-dependencies]
 tempfile.workspace = true

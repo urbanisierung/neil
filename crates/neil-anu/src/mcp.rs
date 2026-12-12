@@ -93,10 +93,7 @@ impl Upstream for HttpUpstream {
             *self.session.lock().await = Some(s.to_string());
         }
         let status = r.status().as_u16();
-        let body = r
-            .text()
-            .await
-            .map_err(|e| crate::client::clean(&e.to_string(), 200))?;
+        let body = crate::client::read_capped(r, 4 << 20).await?;
         let Some(id) = msg.get("id") else {
             return Ok(None);
         };

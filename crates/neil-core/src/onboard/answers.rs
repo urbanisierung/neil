@@ -34,6 +34,11 @@ pub struct Answers {
     pub web: Option<u16>,
     /// Steps the user skipped: nothing is written for them.
     pub skipped: Vec<Step>,
+    /// The profile's `repos` allow-list when it has one: picked repositories join it so
+    /// the profile may use them. `None`: no list (all allowed), none is created.
+    pub profile_repos: Option<Vec<String>>,
+    /// Local checkouts of detected repositories (`slug`, path): written as `[[repos]] path`.
+    pub repo_paths: Vec<(String, String)>,
 }
 
 impl Default for Answers {
@@ -47,6 +52,8 @@ impl Default for Answers {
             notify: None,
             web: None,
             skipped: vec![],
+            profile_repos: None,
+            repo_paths: vec![],
         }
     }
 }
@@ -134,6 +141,15 @@ impl Answers {
                 .then_some(cfg.surface.web.port)
                 .flatten(),
             skipped: vec![],
+            profile_repos: prof
+                .as_ref()
+                .and_then(|p| p.repos.as_ref())
+                .map(|r| r.iter().map(ToString::to_string).collect()),
+            repo_paths: det
+                .local_repos
+                .iter()
+                .map(|l| (l.slug.to_string(), l.path.display().to_string()))
+                .collect(),
         }
     }
 
@@ -174,6 +190,18 @@ impl Answers {
         if !self.work_dirs.is_empty() {
             let dirs: Vec<&str> = self.work_dirs.iter().map(String::as_str).collect();
             e.push((format!("profiles.{p}.work_dirs"), strings(&dirs)));
+        }
+        if let Some(allowed) = &self.profile_repos {
+            let mut all: Vec<&str> = allowed.iter().map(String::as_str).collect();
+            let before = all.len();
+            for r in &self.repos {
+                if !all.contains(&r.as_str()) {
+                    all.push(r);
+                }
+            }
+            if all.len() > before {
+                e.push((format!("profiles.{p}.repos"), strings(&all)));
+            }
         }
         if let Some(n) = self.notify {
             e.push(("notify.enabled".into(), V::Boolean(n)));
@@ -217,7 +245,10 @@ impl Answers {
                 .filter(|(k, v)| !is_default(k, v))
                 .collect(),
             add_repos: self.repos(),
+            repo_paths: self.repo_paths.clone(),
             remove_repos: vec![],
+            remove: vec![],
+            ops: vec![],
         }
     }
 

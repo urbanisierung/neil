@@ -15,9 +15,11 @@ impl RunRedactor {
         if secret.is_empty() {
             return;
         }
+        // Also mask it outside this run (logs, events, web).
+        neil_runner::register_secret(secret);
         let mut v = self.exact.lock().expect("lock");
         v.push(Zeroizing::new(secret.to_string()));
-        v.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        neil_core::sort::by_key(&mut v, |s| std::cmp::Reverse(s.len()));
     }
     pub fn redact(&self, s: &str) -> String {
         let mut out = s.to_string();

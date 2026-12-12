@@ -1,14 +1,24 @@
 //! The only place claude.ai URLs are built or read. Host is fixed to `claude.ai`; a
-//! session id is `session_` + 8..=64 ASCII alphanumerics, nothing else is accepted.
+//! session id is `session_` or `cse_` + 8..=184 of `[A-Za-z0-9_-]` (claude's own id check
+//! is `^(?:session_|cse_)[A-Za-z0-9_-]{1,184}$`), nothing else is accepted.
 
 /// The only host Neil ever sends to the browser for claude.ai jump points.
 pub const HOST: &str = "claude.ai";
-const PREFIX: &str = "session_";
+/// The two spellings of a cloud session id (`cse_…` is the same session's code-session id;
+/// claude puts either in a `claude.ai/code/<id>` URL).
+const PREFIXES: [&str; 2] = ["session_", "cse_"];
 
-/// `session_<alnum 8..=64>`.
+/// A character of a session id after its prefix.
+pub fn session_id_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// `session_` or `cse_`, then 8..=184 of `[A-Za-z0-9_-]`.
 pub fn valid_session_id(s: &str) -> bool {
-    s.strip_prefix(PREFIX).is_some_and(|rest| {
-        (8..=64).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric())
+    PREFIXES.iter().any(|p| {
+        s.strip_prefix(p).is_some_and(|rest| {
+            (8..=184).contains(&rest.len()) && rest.chars().all(session_id_char)
+        })
     })
 }
 
@@ -22,14 +32,24 @@ pub fn home_url() -> String {
     format!("https://{HOST}/code")
 }
 
-/// True only for URLs this module builds (exact scheme + host, `/code` or `/code/<id>`).
+/// `https://claude.ai/code/routines/<trigger id>`, `None` for an id that is not valid
+/// ([`crate::cloud_routines::valid_trigger_id`]).
+pub fn routine_url(trigger_id: &str) -> Option<String> {
+    crate::cloud_routines::valid_trigger_id(trigger_id)
+        .then(|| format!("https://{HOST}/code/routines/{trigger_id}"))
+}
+
+/// True only for URLs this module builds (exact scheme + host, `/code`, `/code/<id>` or
+/// `/code/routines/<trigger id>`).
 pub fn is_claude_ai_url(u: &str) -> bool {
     u == home_url()
+        || u.strip_prefix(&format!("https://{HOST}/code/routines/"))
+            .is_some_and(crate::cloud_routines::valid_trigger_id)
         || u.strip_prefix(&format!("https://{HOST}/code/"))
             .is_some_and(valid_session_id)
 }
 
-/// First `claude.ai/code/session_…` id in terminal text (what `claude --cloud` prints).
+/// First `claude.ai/code/session_…` (or `cse_…`) id in terminal text (what `claude --cloud` prints).
 /// The scan is literal: `https://claude.ai/code/` (or without scheme) followed by an id;
 /// a lookalike host (`claude.ai.evil`, `xclaude.ai`) does not match.
 pub fn find_session_id(text: &str) -> Option<String> {
@@ -53,7 +73,7 @@ pub fn find_session_ids(text: &str) -> Vec<String> {
         }
         let id: String = text[from..]
             .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take_while(|c| session_id_char(*c))
             .collect();
         if valid_session_id(&id) {
             out.push(id);
@@ -93,7 +113,29 @@ mod tests {
         ] {
             assert_eq!(session_url(bad), None, "{bad}");
         }
-        assert!(session_url(&format!("session_{}", "a".repeat(65))).is_none());
+        assert!(session_url(&format!("session_{}", "a".repeat(185))).is_none());
+        assert!(session_url(&format!("session_{}", "a".repeat(184))).is_some());
+        // claude's ids: `(session_|cse_)[A-Za-z0-9_-]+`
+        for good in [
+            "session_01Ab-Cd_Ef",
+            "cse_01SsFUkeNETUMDN2RFu9u6YA",
+            "cse_01Ab-Cd_Ef",
+        ] {
+            assert_eq!(
+                session_url(good),
+                Some(format!("https://claude.ai/code/{good}")),
+                "{good}"
+            );
+            assert!(is_claude_ai_url(&format!("https://claude.ai/code/{good}")));
+        }
+        for bad in [
+            "cse_short",
+            "cse_abc.defghij",
+            "csex_abcdefgh",
+            "cse_abcdefg h",
+        ] {
+            assert_eq!(session_url(bad), None, "{bad}");
+        }
         assert_eq!(home_url(), "https://claude.ai/code");
         assert!(is_claude_ai_url(&home_url()));
         assert!(is_claude_ai_url("https://claude.ai/code/session_abcdefgh"));
@@ -123,6 +165,14 @@ mod tests {
             None
         );
         assert_eq!(find_session_id("claude.ai/code/session_ab"), None);
+        assert_eq!(
+            find_session_id("at https://claude.ai/code/session_01Ab-Cd_Ef.").as_deref(),
+            Some("session_01Ab-Cd_Ef")
+        );
+        assert_eq!(
+            find_session_id("(claude.ai/code/cse_01AbCdEfGh)").as_deref(),
+            Some("cse_01AbCdEfGh")
+        );
         assert_eq!(
             find_session_id(
                 "evil.claude.ai/code/session_aaaaaaaa https://claude.ai/code/session_bbbbbbbb"

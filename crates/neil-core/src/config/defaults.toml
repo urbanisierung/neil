@@ -1,0 +1,142 @@
+# Built-in session states and attention rules. Used only when the loaded config defines
+# no `[[state]]` (resp. no `[[attention]]`) at all; any configured one replaces them.
+# Same syntax as examples/neil.toml.
+
+[[state]]
+name = "needs_me"
+light = "red"
+enter = 'event.kind == "vt.decision" || event.kind == "vt.blocked"'
+exit = 'event.kind == "user.answered" || event.kind == "vt.decision_cleared" || event.kind == "vt.blocked_cleared"'
+
+# A hook of claude said a permission prompt is up, but Neil reads none off the screen
+# (`detect.unknown_screen`: a screen of a claude version Neil does not know). Open the
+# terminal. Left as soon as the screen changes or a prompt is read.
+[[state]]
+name = "unknown_screen"
+light = "red"
+enter = 'event.kind == "detect.unknown_screen"'
+
+# opencode only: Neil cannot read its prompts, so a screen that went quiet with the cursor
+# showing is a low-confidence hint (`vt.maybe_waiting`), gone with the next output. No
+# notification: name the state in an `[[attention]]` rule if you want one.
+[[state]]
+name = "maybe_waiting"
+light = "blue"
+enter = 'event.kind == "vt.maybe_waiting"'
+
+[[state]]
+name = "stalled"
+light = "yellow"
+enter = 'event.kind == "vt.stall"'
+exit = 'event.kind == "vt.activity" || event.kind == "vt.working"'
+
+[[state]]
+name = "working"
+light = "green"
+enter = 'event.kind == "vt.activity" || event.kind == "vt.working"'
+
+[[state]]
+name = "idle"
+light = "blue"
+enter = 'event.kind == "vt.idle"'
+
+[[state]]
+name = "pending"
+light = "pending"
+enter = 'event.kind == "session.spawned"'
+
+[[state]]
+name = "failed"
+light = "red"
+enter = '(event.kind == "session.failed" || event.kind == "session.exited") && session.status == "failed"'
+
+[[state]]
+name = "done"
+light = "grey"
+enter = 'event.kind == "session.exited"'
+
+[[state]]
+name = "terminated"
+light = "grey"
+enter = 'event.kind == "session.terminated"'
+
+# Cloud sessions Neil follows from what they push to GitHub (docs/design/cloud-discovery.md).
+# `with_default_rules` adds these even to a config that defines its own states.
+[[state]]
+name = "in_cloud"
+light = "green"
+enter = 'event.kind == "session.in_cloud"'
+
+[[state]]
+name = "discovered"
+light = "grey"
+enter = 'event.kind == "session.discovered"'
+
+[[state]]
+name = "cloud_active"
+light = "green"
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_active"'
+
+[[state]]
+name = "cloud_quiet"
+light = "grey"
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_quiet"'
+
+[[state]]
+name = "cloud_stale"
+light = "grey"
+enter = 'event.kind == "session.cloud_activity" && event.data.state == "cloud_stale"'
+
+[[state]]
+name = "cloud_done"
+light = "grey"
+enter = '(event.kind == "session.cloud_activity" || event.kind == "session.cloud_status") && event.data.state == "cloud_done"'
+
+[[state]]
+name = "cloud_busy"
+light = "green"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_busy"'
+
+[[state]]
+name = "cloud_idle"
+light = "blue"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_idle"'
+
+[[state]]
+name = "cloud_waiting"
+light = "red"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_waiting"'
+
+[[state]]
+name = "cloud_failed"
+light = "red"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_failed"'
+
+[[state]]
+name = "cloud_unknown"
+light = "unknown"
+enter = 'event.kind == "session.cloud_status" && event.data.state == "cloud_unknown"'
+
+[[state]]
+name = "cloud_pr"
+light = "blue"
+enter = 'event.kind == "session.cloud_pr"'
+
+[[state]]
+name = "unknown"
+light = "unknown"
+enter = 'event.kind == "session.lost"'
+
+[[attention]]
+name = "needs_me"
+# A cloud session that waits for you (a question or an approval at claude.ai) needs you like a
+# local one: red, in the top-bar count, a stop for `g`. One rule, so the evaluation stays cheap.
+when = 'session.state == "needs_me" || session.state == "cloud_waiting" || session.state == "unknown_screen"'
+priority = 100
+notify = ["os"]
+
+[[attention]]
+name = "failed"
+when = 'session.state == "failed"'
+priority = 90
+notify = ["os"]

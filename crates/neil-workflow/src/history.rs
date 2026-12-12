@@ -281,6 +281,33 @@ impl History {
         })
     }
 
+    /// The output of one step for reading (stage lens, `Workflows`): the last `tail` log
+    /// lines the step wrote in `run`, oldest first, and how many lines it wrote in all.
+    /// Read-only and bounded: a step with a long log costs `tail` rows, not the log.
+    pub fn step_output(&self, run: &str, step_id: &str, tail: usize) -> R<(Vec<String>, usize)> {
+        self.0.with_conn(|c| {
+            let total: i64 = c
+                .query_row(
+                    "SELECT COUNT(*) FROM wf_log WHERE run_id=?1 AND step_id=?2",
+                    params![run, step_id],
+                    |x| x.get(0),
+                )
+                .map_err(e)?;
+            let mut st = c
+                .prepare(
+                    "SELECT line FROM (SELECT seq,line FROM wf_log WHERE run_id=?1 AND step_id=?2
+                     ORDER BY seq DESC LIMIT ?3) ORDER BY seq",
+                )
+                .map_err(e)?;
+            let lines = st
+                .query_map(params![run, step_id, tail as i64], |x| x.get(0))
+                .map_err(e)?
+                .collect::<Result<_, _>>()
+                .map_err(e)?;
+            Ok((lines, total.max(0) as usize))
+        })
+    }
+
     pub fn pinned(&self, path: &str) -> Option<String> {
         self.0.with_conn(|c| {
             c.query_row(

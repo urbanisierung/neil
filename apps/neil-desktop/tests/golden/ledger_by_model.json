@@ -1,0 +1,94 @@
+{
+  "by": "model",
+  "estimate_note": "API-equivalent estimate, prices as of 2026-12-03",
+  "lines": [
+    {
+      "coverage": "full",
+      "key": "claude-opus-5-5",
+      "label": "claude-opus-5-5",
+      "messages": 3,
+      "tokens": {
+        "cache_read": 2000000,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "input": 1000000,
+        "output": 100000
+      },
+      "usd": {
+        "estimate": 6.4,
+        "priced": "all"
+      },
+      "usd_actual": null
+    },
+    {
+      "coverage": "full",
+      "key": "claude-haiku-5-5",
+      "label": "claude-haiku-5-5",
+      "messages": 6,
+      "sub_agents": {
+        "messages": 3,
+        "tokens": {
+          "cache_read": 400000,
+          "cache_write_1h": 0,
+          "cache_write_5m": 0,
+          "input": 200000,
+          "output": 20000
+        },
+        "usd": {
+          "estimate": 0.034,
+          "priced": "all"
+        }
+      },
+      "tokens": {
+        "cache_read": 400000,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "input": 200000,
+        "output": 20000
+      },
+      "usd": {
+        "estimate": 0.034,
+        "priced": "all"
+      },
+      "usd_actual": 0.42
+    },
+    {
+      "coverage": "full",
+      "key": "mystery-model",
+      "label": "mystery-model",
+      "messages": 3,
+      "tokens": {
+        "cache_read": 10000,
+        "cache_write_1h": 0,
+        "cache_write_5m": 0,
+        "input": 5000,
+        "output": 500
+      },
+      "usd": {
+        "estimate": null,
+        "priced": "unknown"
+      },
+      "usd_actual": null
+    }
+  ],
+  "period": {
+    "from": null,
+    "size": "all",
+    "to": null
+  },
+  "sessions_without_cost_data": 0,
+  "total": {
+    "coverage": "full",
+    "tokens": {
+      "cache_read": 2410000,
+      "cache_write_1h": 0,
+      "cache_write_5m": 0,
+      "input": 1205000,
+      "output": 120500
+    },
+    "usd_actual": 0.42,
+    "usd_estimate": 6.434,
+    "usd_estimate_complete": false
+  },
+  "transcript_lines_skipped": 0
+}

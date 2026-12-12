@@ -24,6 +24,9 @@ pub enum GhAction {
     RequestReview,
     MarkReady,
     EnableAutoMerge,
+    /// An approving review pinned to the head commit. Only on an explicit, confirmed user
+    /// request; never from a schedule or an event.
+    Approve,
     DirectMerge,
     ForcePush,
     DeleteBranch,
@@ -31,11 +34,12 @@ pub enum GhAction {
     CreateRelease,
 }
 impl GhAction {
-    pub const ALL: [GhAction; 9] = [
+    pub const ALL: [GhAction; 10] = [
         Self::Comment,
         Self::RequestReview,
         Self::MarkReady,
         Self::EnableAutoMerge,
+        Self::Approve,
         Self::DirectMerge,
         Self::ForcePush,
         Self::DeleteBranch,
@@ -64,7 +68,7 @@ pub enum PolicyError {
     MissingArg(&'static str),
 }
 
-/// Kind-level table. Bosun auto-merge needs the repo flag ⇒ use `permits_repo`.
+/// Kind-level table. Bosun auto-merge and approve need a repo flag ⇒ use `permits_repo`.
 pub fn permits(kind: PolicyKind, a: GhAction) -> bool {
     use GhAction::*;
     if a.is_forbidden() {
@@ -77,15 +81,15 @@ pub fn permits(kind: PolicyKind, a: GhAction) -> bool {
     }
 }
 
-/// Repo-level: auto-merge additionally requires `review_flow.auto_merge = true`
-/// (config may only narrow).
+/// Repo-level: auto-merge additionally requires `review_flow.auto_merge = true`, approve
+/// `review_flow.approve = true` (config may only narrow).
 pub fn permits_repo(repo: &Repo, a: GhAction) -> bool {
     let kind = PolicyKind::parse(&repo.policy);
-    let flag = repo.review_flow.as_ref().is_some_and(|f| f.auto_merge);
+    let rf = repo.review_flow.as_ref();
+    let writer = matches!(kind, PolicyKind::Keelstack | PolicyKind::Bosun);
     match a {
-        GhAction::EnableAutoMerge => {
-            matches!(kind, PolicyKind::Keelstack | PolicyKind::Bosun) && flag
-        }
+        GhAction::EnableAutoMerge => writer && rf.is_some_and(|f| f.auto_merge),
+        GhAction::Approve => writer && rf.is_some_and(|f| f.approve),
         _ => permits(kind, a),
     }
 }
@@ -117,6 +121,11 @@ pub fn shape_for(a: GhAction, pr: &PrRef, args: ActionArgs) -> Result<Shape, Pol
         }),
         GhAction::MarkReady => Ok(Shape::GhPrReady { repo, number }),
         GhAction::EnableAutoMerge => Ok(Shape::GhPrAutoMerge {
+            repo,
+            number,
+            head: args.head.ok_or(PolicyError::MissingArg("head"))?,
+        }),
+        GhAction::Approve => Ok(Shape::GhPrApprove {
             repo,
             number,
             head: args.head.ok_or(PolicyError::MissingArg("head"))?,
@@ -154,6 +163,7 @@ impl GhAction {
             Self::RequestReview => "request review",
             Self::MarkReady => "mark ready",
             Self::EnableAutoMerge => "auto-merge",
+            Self::Approve => "approve",
             Self::DirectMerge => "merge",
             Self::ForcePush => "force push",
             Self::DeleteBranch => "delete branch",
@@ -173,6 +183,8 @@ pub fn verdict(repo: &Repo, a: GhAction) -> PolicyVerdict {
         "no policy: read-only"
     } else if a == GhAction::EnableAutoMerge && !allowed {
         "needs review_flow.auto_merge"
+    } else if a == GhAction::Approve && !allowed {
+        "needs review_flow.approve"
     } else {
         match (kind, allowed) {
             (PolicyKind::Keelstack, true) => "allowed by keelstack",

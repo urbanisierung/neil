@@ -10,32 +10,46 @@ Prebuilt binaries are published on every release for:
 | macOS Intel (best effort) | `x86_64-apple-darwin` | `.tar.gz` |
 | Windows x64 | `x86_64-pc-windows-msvc` | `.zip` |
 
-Release builds have the `gui`, `web` and `keychain` features. Linux builds are made on
-Ubuntu 24.04 and need glibc 2.39 or newer, plus the GTK 3 / X11 / Wayland runtime
-libraries that a desktop already has.
+Release builds have the `tui`, `web`, `keychain`, `plugins` and `os-notify` features. Neil is
+a terminal program: it needs a terminal at least 80x24 cells (a modern one is best, see
+[SHELLS.md](SHELLS.md)) and no window system or GPU libraries. Linux builds are made on
+Ubuntu 24.04 and need glibc 2.39 or newer.
 
 ## Install
 
 Linux and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.sh | sh
+curl -fsSL https://github.com/urbanisierung/neil/releases/latest/download/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/urbanisierung/neil/main/scripts/install.ps1 | iex
+irm https://github.com/urbanisierung/neil/releases/latest/download/install.ps1 | iex
 ```
 
-The script finds the latest release, downloads the archive for your platform and its
-`.sha256` file, checks the hash, and stops if the hash is wrong. It then puts `neil`
-in place:
+The installers come from the release itself, not from `main`. The script finds the latest
+release and downloads the archive for your platform, its `.sha256` file and its minisign
+signature (`.minisig`). It checks the hash and the signature against the release public
+key that the installer carries, and stops if either is wrong. It then puts `neil` in place:
 
 - Linux / macOS: `~/.local/bin/neil`. If that directory is not on your `PATH`, the
   script prints the line to add to your shell profile.
 - Windows: `%LOCALAPPDATA%\neil\bin\neil.exe`. The script adds that directory to your
   user `PATH`. Open a new terminal after the install.
+
+The signature check needs [minisign](https://jedisct1.github.io/minisign/) on your `PATH`
+(`brew install minisign`, `apt install minisign`, `scoop install minisign`). Without it the
+script stops. `--insecure-skip-signature` (`sh -s -- --insecure-skip-signature`; on
+Windows `-InsecureSkipSignature`) installs without the signature check and prints a loud
+warning. Do not use it unless you understand the risk: then only the `.sha256` from the
+same release protects you. The copy of the scripts in the repository has no key and always
+stops; use the copy from the release. To check an installer itself before you run it:
+`minisign -Vm install.sh -P <key>`, with `install.sh.minisig` from the release and the key
+from `crates/neil-update/release-key.pub`. `neil update` checks the same signature with the
+key compiled into the binary. Releases also carry a GitHub build provenance attestation
+(`gh attestation verify <file> --repo urbanisierung/neil`).
 
 Options (environment variables):
 
@@ -52,11 +66,11 @@ tests can relax this: `NEIL_INSTALL_ALLOW_FILE_URLS=1` lets `install.sh` read `f
 URLs, and `NEIL_INSTALL_ALLOW_INSECURE_LOOPBACK=1` lets `install.ps1` use `http://` to
 `127.0.0.1` or `localhost`. The scripts take only the `neil` binary from the archive.
 
-From source: `cargo install --git https://github.com/urbanisierung/neil neil-desktop --features gui,web,keychain`.
+From source: `cargo install --git https://github.com/urbanisierung/neil neil-desktop --features tui,web,keychain,plugins,os-notify`.
 
 ## First run
 
-Run `neil`. You do not need a config file: Neil opens on built-in defaults and, in the GUI, shows a setup plan once. On the command line it prints `neil: no config file, using defaults. Set up: neil init`.
+Run `neil`. You do not need a config file: Neil opens on built-in defaults and shows a setup plan once. It also prints `neil: no config file, using defaults. Set up: neil init`.
 
 ```sh
 neil init            # detect Claude, git, gh; show the file; ask before writing
@@ -168,3 +182,7 @@ Repository settings this needs:
   requests*, and close and reopen the release PR to run CI on it.
 - *Settings → Actions → General → Workflow permissions* can stay **Read repository
   contents**: each job asks for the write scopes it needs.
+
+## Which build is this?
+
+`neil --version` prints the version and the git commit it was built from, e.g. `neil 0.2.0 (abc1234)`. A `-dirty` suffix means uncommitted changes. `cargo install --git` builds read the commit from cargo's git checkout. Builds without `.git` can set `NEIL_GIT_HASH` at build time; otherwise the id is `unknown`.

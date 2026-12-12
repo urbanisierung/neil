@@ -34,6 +34,7 @@ pub fn seeded(dir: &std::path::Path) -> Db {
             profile: "default".into(),
             location: "cloud".into(),
             work_dir: None,
+            agent: "claude".into(),
         })
         .unwrap();
         for k in 0..EVENTS_PER {

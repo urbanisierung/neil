@@ -1,0 +1,46 @@
+[package]
+name = "neil-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Neil's terminal UI: event loop, input, components and views (docs/design/tui/03-plan.md)"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# Plan H8 / E1: pinned; every import goes through `neil_tui::ui`.
+cascivo-tui = "=0.3.0"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29", "underline-color", "layout-cache"] }
+neil-ui.workspace = true
+neil-core.workspace = true
+neil-board.workspace = true
+neil-runner.workspace = true
+# The terminal pane (phase 2): grids, PTYs and the orchestrator's session terminals.
+neil-vt.workspace = true
+neil-backend.workspace = true
+# The settings lens reads config values (already in the binary through neil-ui).
+toml.workspace = true
+neil-orchestrator.workspace = true
+# Home views (6.8-6.10) read projects and activities through `views::home::store`.
+neil-storage.workspace = true
+# Jobs run on the app's runtime (AppHandle::rt); never on the loop thread.
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+# The find bar's scan (already in the binary through regex).
+memchr = "2.8"
+# A note's text is stored as a JSON spec (`kinds/note.rs`).
+# A plugin item's work spec (`Step::AddItem.spec`; already in the binary).
+serde_json.workspace = true
+
+[dev-dependencies]
+neil-rules.workspace = true
+time.workspace = true
+criterion = { version = "0.5", default-features = false }
+proptest.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+
+[[bench]]
+name = "frame"
+harness = false

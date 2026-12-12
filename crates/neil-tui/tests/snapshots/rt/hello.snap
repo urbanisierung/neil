@@ -1,0 +1,18 @@
+# 24x5
+┌──────────────────────┐
+│count 4               │
+│paste                 │
+│                      │
+└──────────────────────┘
+-- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
+dddddddddddddddddddddddd
+dhhhhhhhhhhhhhhhhhhhhhhd
+d......................d
+d......................d
+dddddddddddddddddddddddd
+-- bg
+........................
+........................
+.bbbbbbbbbbbbbbbbbbbbbb.
+........................
+........................

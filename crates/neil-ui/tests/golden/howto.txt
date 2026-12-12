@@ -1,0 +1,111 @@
+## Views
+Alt+G | see what needs me
+Alt+S | see all sessions
+Alt+R | see pull requests
+Alt+O | see workflows
+Alt+F | see the feed
+Alt+L | see the ledger
+Alt+D | see the diary
+Alt+, | open settings
+, | find a command by name
+. | see every action here
+Alt+V | split the stage
+Alt+C | close a pane
+Tab | move to the next pane
+Esc | go back
+Ctrl+T | switch the theme
+## Sessions
+Ctrl+N | start a session
+, then | resume a session
+, then | add a second Claude login
+Enter | open the chosen row
+Space | mark rows
+/ | filter the rows
+r | check for news now
+a | archive a session
+Shift+Up | pin a row
+Shift+Down | snooze a row
+w | see why Neil shows it
+Ctrl+Z | take back my last act
+## Work locally
+Alt+Enter | type in it · claude.ai if cloud
+, then | work on it here
+, then | work on this PR here
+Shift+L | work locally next to a cloud session
+, then | add a cloud session's checkout, or clone it
+f | start a session on a pull request
+Alt+T | open a shell in the checkout
+, then | open claude.ai
+, then | start a session with my own instructions
+## Pull requests
+d | read the diff
+Shift+A | approve
+Shift+M | merge when checks pass
+Shift+R | rerun a workflow run
+Alt+Shift+A | approve all marked
+Shift+F | change which pull requests show
+/ | search inside the diff
+, then | get told when PRs are ready to merge
+## Routines & workflows
+, then | run a workflow
+, then | see scheduled workflows
+, then | see allow rules
+[ | look back a period
+, then | edit my config with Claude
+## Terminal
+Alt+Shift+T | leave the terminal
+F1 | open this sheet
+, then | send F1 to the program
+Alt+Shift+C | copy
+Alt+Shift+V | paste
+## Text fields
+Ctrl+S | send what I wrote
+Enter | start a new line · save a note
+Ctrl+Z | undo in the field
+Esc | leave without sending
+## Lanes: projects, activities, details
+n | new project
+a | add activity
+. | actions
+N | sub-project
+r | rename
+x | archive
+m | move · move to project
+d | delete
+L | new local session
+Q | quick session
+! | run a command
+S | subscriptions
+h/l | fold
+/ | find
+g | next needs you
+z | zoom lane
+w | catch-up
+% | usage
+I | instances
+Enter | details · move under it
+o | open in browser
+u | remove
+@ | attach file
+Ctrl+V | attach image
+c | copy branch
+G | grant for the waiting session
+R | review changes
+H | handoff: cloud / here
+Enter/i | type
+h | back
+[ ] | tabs
+Ctrl+g Esc | leave the terminal
+Ctrl+g c | copy
+Ctrl+g / | find
+Ctrl+g @ | attach file
+Ctrl+g v | attach image
+Ctrl+g z | full screen
+Ctrl+g g | send Ctrl+g
+j/k | pick parent
+t | top level
+Esc | cancel
+Ctrl+K | menu
+? | help
+Tab | lane
+Ctrl+Q | quit

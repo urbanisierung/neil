@@ -1,0 +1,4 @@
+# Claude Code versions with a fixture set here (`real-<version>/`) whose permission prompt
+# Neil reads. Any other version is reported as `detect.untested_version`.
+2.1.335
+2.1.339

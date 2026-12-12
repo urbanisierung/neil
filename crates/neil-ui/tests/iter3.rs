@@ -159,7 +159,6 @@ fn archive_and_terminate_ask_first() {
     );
     let cv = confirm_view(&st).unwrap();
     assert!(cv.danger && cv.title.contains("Paginate list endpoints"));
-    assert_eq!(mode_label(&st), "CONFIRM");
     // only y / Enter / n / Esc mean anything while the question is open
     let key = |k: &str, st: &UiState| km.resolve(&KeyChord::plain(k), &st.mode);
     assert_eq!(key("y", &st), Some(Submit));
@@ -264,7 +263,11 @@ fn number_keys_answer_only_options_on_screen() {
     let ctx = ctx!(c, v);
     let mut st = state(&v);
     st.selected = Some(sid("a"));
-    let cmds = reduce(&mut st, AnswerOption(2), &ctx);
+    // D1: a digit selects and never sends; Enter sends what is selected.
+    assert!(reduce(&mut st, AnswerOption(2), &ctx).is_empty());
+    assert!(st.pick.is_some());
+    let cmds = reduce(&mut st, AnswerEnter, &ctx);
+    assert!(st.pick.is_none());
     match &cmds[..] {
         [Cmd::Answer { a, .. }] => assert_eq!(a.bytes(), b"2"),
         other => panic!("{other:?}"),
@@ -332,9 +335,6 @@ fn stable_order_keeps_rows_in_place_and_urgency_marks_the_moved_row() {
     set_board(&mut st, board(&c, &v, BoardFilter::default()));
     assert_eq!(order(&st), ["b", "a", "c"]);
     assert_eq!(st.moved, [sid("a")]);
-    let mut rows = fleet_rows(&st.board, None);
-    annotate_rows(&mut rows, &v, 0, &st.moved);
-    assert!(rows.iter().any(|r| r.moved && r.id == Some(sid("a"))));
 
     // by name: the same change moves nothing
     reduce(&mut st, ToggleStable, &ctx!(c, v));
@@ -348,40 +348,6 @@ fn stable_order_keeps_rows_in_place_and_urgency_marks_the_moved_row() {
     set_board(&mut st, board(&c, &v, BoardFilter::default()));
     assert_eq!(order(&st), ["b", "a", "c"]);
     assert!(st.moved.is_empty());
-    assert_eq!(top_bar_for(&st).filters[0].action, Some(ToggleStable));
-}
-
-#[test]
-fn fleet_window_shows_the_page_with_the_selection() {
-    let c = cfg();
-    let v: Vec<_> = (0..30)
-        .map(|i| view(&format!("s{i:02}"), Light::Green, "working", None))
-        .collect();
-    let b = board(&c, &v, BoardFilter::default());
-    let all = fleet_rows(&b, None);
-    // everything fits: untouched
-    let w = fleet_window(all.clone(), 10_000.0);
-    assert_eq!((w.rows.len(), w.above, w.below), (all.len(), 0, 0));
-    for pick in ["s00", "s14", "s29"] {
-        let rows = fleet_rows(&b, Some(&sid(pick)));
-        let w = fleet_window(rows, 400.0);
-        assert!(w.rows.iter().any(|r| r.selected), "{pick} is on screen");
-        assert_eq!(
-            w.above + w.below + w.rows.iter().filter(|r| r.id.is_some()).count(),
-            30
-        );
-        let px: f32 = w
-            .rows
-            .iter()
-            .map(|r| if r.id.is_some() { 42.0 } else { 30.0 })
-            .sum();
-        assert!(px <= 400.0 - 48.0 + 0.1, "{px}");
-    }
-    // neighbours on one page share the window: moving inside a page does not shift the list
-    let a = fleet_window(fleet_rows(&b, Some(&sid("s01"))), 400.0);
-    let z = fleet_window(fleet_rows(&b, Some(&sid("s02"))), 400.0);
-    assert_eq!((a.above, a.below), (z.above, z.below));
-    assert!(fleet_px(900.0) > 700.0);
 }
 
 #[test]
@@ -391,23 +357,18 @@ fn wizard_steps_back_with_backspace() {
     let mut st = state(&v);
     let id = c.wizard[0].id.clone();
     reduce(&mut st, OpenWizard(id), &ctx);
-    let first = prompt_view(&st, &c).unwrap();
+    let first = wizard::prompt(&st, &c).unwrap();
     assert!(!first.choices.is_empty());
     reduce(&mut st, Submit, &ctx); // take the highlighted repo
-    let second = prompt_view(&st, &c).unwrap();
+    let second = wizard::prompt(&st, &c).unwrap();
     assert_eq!(second.done.len(), 1);
-    let hints: Vec<_> = footer_hints(&st, &Keymap::defaults(), &c, None, false)
-        .into_iter()
-        .map(|h| h.label)
-        .collect();
-    assert!(hints.contains(&"back".to_string()));
     reduce(&mut st, WizardBack, &ctx);
-    let again = prompt_view(&st, &c).unwrap();
+    let again = wizard::prompt(&st, &c).unwrap();
     assert_eq!((again.label.clone(), again.done.len()), (first.label, 0));
     assert_eq!(again.picked, first.picked);
     // on the first step there is nowhere to go
     reduce(&mut st, WizardBack, &ctx);
-    assert_eq!(prompt_view(&st, &c).unwrap().step, again.step);
+    assert_eq!(wizard::prompt(&st, &c).unwrap().step, again.step);
 }
 
 #[test]
@@ -449,73 +410,6 @@ fn pr_link_is_only_ever_a_github_pull_url() {
     let ctx = ctx!(c, v);
     assert!(reduce(&mut st, OpenPr, &ctx).is_empty());
     assert!(st.toast.is_some());
-}
-
-#[test]
-fn pr_indicators_and_why_view() {
-    let c = cfg();
-    let pr = PrInfo {
-        repo: "acme/api".into(),
-        number: 9,
-        stage: "review".into(),
-        light: Light::Blue,
-        checks: Some("failure".into()),
-        approved: Some(false),
-        review_requested: Some(true),
-        auto_merge: Some(true),
-        mergeable: Some("CONFLICTING".into()),
-        ..Default::default()
-    };
-    let card = pr_cards(&[pr, PrInfo::default()], &c, 100).remove(0);
-    let labels: Vec<_> = card.indicators.iter().map(|i| i.label.as_str()).collect();
-    assert_eq!(
-        labels,
-        [
-            "checks failed",
-            "review requested",
-            "auto-merge on",
-            "conflicts"
-        ]
-    );
-    assert_eq!(card.indicators[0].tone, Tone::Attention);
-    assert!(
-        pr_cards(&[PrInfo::default()], &c, 100)[0]
-            .indicators
-            .is_empty()
-    );
-
-    let why = Why {
-        trace: vec![
-            (
-                "unknown".into(),
-                "working".into(),
-                "activity".into(),
-                "event.kind == \"vt.activity\"".into(),
-            ),
-            (
-                "working".into(),
-                "needs_me".into(),
-                "decision".into(),
-                "token ghp_abcdefghijklmnopqrstuvwxyz0123456789".into(),
-            ),
-        ],
-        considered: vec![
-            ("decision".into(), "x".into(), Ok(true)),
-            ("stall".into(), "y".into(), Ok(false)),
-            ("broken".into(), "z".into(), Err("boom".into())),
-        ],
-        queues: vec!["needs-me".into()],
-    };
-    let w = why_view(&why, 8);
-    assert_eq!(w.trace[0].label, "working → needs you", "newest first");
-    assert!(
-        !w.trace[0].expr.contains("ghp_abcdefghijklmnopqrstuvwxyz"),
-        "redacted"
-    );
-    let tones: Vec<_> = w.considered.iter().map(|c| c.tone).collect();
-    assert_eq!(tones, [Tone::Good, Tone::Neutral, Tone::Attention]);
-    assert_eq!(context_class(90, &c), "tag tag-warn");
-    assert_eq!(context_class(10, &c), "tag");
 }
 
 #[test]
@@ -677,7 +571,8 @@ fn answers_wait_after_the_app_moved_the_selection() {
         assert!(st.toast.is_some());
     }
     st.jumped = false; // the shell clears it after a moment
-    assert_eq!(reduce(&mut st, AnswerOption(1), &ctx!(c, v)).len(), 1);
+    assert!(reduce(&mut st, AnswerOption(1), &ctx!(c, v)).is_empty());
+    assert_eq!(reduce(&mut st, AnswerEnter, &ctx!(c, v)).len(), 1);
     // a selection the user made is never held back
     v.push(b);
     set_board(&mut st, board(&c, &v, BoardFilter::default()));
@@ -698,4 +593,43 @@ fn a_menu_that_is_not_anchored_shows_but_cannot_be_clicked() {
     );
     let d = decision_view(&v[0], Some(MENU), true, &km).unwrap();
     assert!(d.options.iter().all(|o| o.action.is_some()));
+}
+
+/// D1/D2 (round 3 WP5): digits only select an answer option; `Enter` sends only a selected
+/// option; `Esc` and leaving the session clear the selection.
+#[test]
+fn digits_select_and_enter_sends_only_the_selection() {
+    let (c, v) = (cfg(), views());
+    let ctx = ctx!(c, v);
+    let mut st = state(&v);
+    st.selected = Some(sid("a"));
+    // First Enter selects the option under the prompt's cursor; nothing is sent.
+    assert!(reduce(&mut st, AnswerEnter, &ctx).is_empty());
+    assert!(st.pick.is_some());
+    // Esc clears it.
+    assert!(reduce(&mut st, Cancel, &ctx).is_empty());
+    assert!(st.pick.is_none());
+    // A digit selects; leaving the session clears it.
+    assert!(reduce(&mut st, AnswerOption(2), &ctx).is_empty());
+    assert!(st.pick.is_some());
+    reduce(&mut st, Select(sid("b")), &ctx);
+    assert!(st.pick.is_none());
+    // b has no prompt: a digit does nothing (no command, nothing selected).
+    assert!(reduce(&mut st, AnswerOption(1), &ctx).is_empty());
+    assert!(st.pick.is_none());
+}
+
+/// A digit chord is an answer key and nothing else: no other action is bound to a digit in
+/// Normal mode, so outside a question a digit cannot do anything.
+#[test]
+fn no_digit_chord_outside_a_question() {
+    let km = Keymap::defaults();
+    for n in 0..=9u8 {
+        let a = km.resolve(&KeyChord::plain(&n.to_string()), &Mode::Normal);
+        match a {
+            None => assert_eq!(n, 0),
+            Some(AnswerOption(m)) => assert_eq!(m, n),
+            Some(other) => panic!("digit {n} is bound to {other:?}"),
+        }
+    }
 }

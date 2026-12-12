@@ -9,16 +9,21 @@ workspace = true
 
 [dependencies]
 hex.workspace = true
-regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 time.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["time", "macros"] }
 toml.workspace = true
 toml_edit = "0.25.21"
+regex.workspace = true
+schemars = { workspace = true, optional = true }
 uuid.workspace = true
+
+[features]
+# JSON Schema derives for `crates/neil-schema` (docs/neil.schema.json); not in the binary.
+schema = ["dep:schemars"]
 
 [dev-dependencies]
 tempfile.workspace = true

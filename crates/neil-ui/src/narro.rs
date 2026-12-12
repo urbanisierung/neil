@@ -2,7 +2,7 @@
 //! `narro.requested` / `narro.result` events. Feature-free; the GUI only maps the cards.
 use crate::{
     model::fmt_age,
-    view::{InspBlock, Tone, clip},
+    view::{Tone, clip},
 };
 use neil_core::Event;
 use neil_runner::Redactor;
@@ -193,35 +193,6 @@ pub fn cards(events: &[Event], now: i64) -> Vec<NarroCard> {
         out.push(c);
     }
     out
-}
-
-/// Inspector blocks for the cards (heights follow `neil.css`: card head 22, url 18, summary
-/// 18, finding rows 34, thumbnail 150).
-pub fn blocks(cards: &[NarroCard]) -> Vec<(InspBlock, f32)> {
-    cards
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let lead = if i == 0 { 34.0 } else { 0.0 };
-            let mut h = lead + 26.0 + 22.0 + 18.0 + 18.0 + 34.0 * c.findings.len() as f32;
-            if c.more > 0 {
-                h += 18.0;
-            }
-            if c.thumb.is_some() {
-                h += 156.0;
-            }
-            (InspBlock::Narro(i), h * 1.04)
-        })
-        .collect()
-}
-
-/// Splices the Narro blocks in before the timeline (after pull requests).
-pub fn insert_blocks(all: &mut Vec<(InspBlock, f32)>, narro: Vec<(InspBlock, f32)>) {
-    let at = all
-        .iter()
-        .position(|b| matches!(b.0, InspBlock::Timeline(_) | InspBlock::TimelineNone))
-        .unwrap_or(all.len());
-    all.splice(at..at, narro);
 }
 
 /// Timeline wording for the two event kinds.

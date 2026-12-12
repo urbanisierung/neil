@@ -67,10 +67,13 @@ fn am_op() -> WriteOp {
             head: neil_runner::shape::CommitSha::new(&"a".repeat(40)).unwrap(),
         },
         verify: Verify::GhPrAutoMergeEnabled,
-        expect: Precondition::AutoMergeOff,
+        expect: Precondition::ApprovedAndGreen {
+            without_review: false,
+        },
     }
 }
-const VIEW_1: &str = r#"{"headRefOid":"abc","comments":[{"body":"x"}],"autoMergeRequest":null}"#;
+const VIEW_1: &str = r#"{"headRefOid":"abc","comments":[{"body":"x"}],"autoMergeRequest":null,"reviewDecision":"APPROVED"}"#;
+const PASS: &str = r#"[{"name":"ci","bucket":"pass"},{"name":"docs","bucket":"skipping"}]"#;
 const VIEW_AM: &str =
     r#"{"headRefOid":"abc","comments":[],"autoMergeRequest":{"mergeMethod":"SQUASH"}}"#;
 fn last(body: &str) -> String {
@@ -115,6 +118,7 @@ async fn happy_path_auto_merge() {
     r.exec()
         .ok("gh_pr_view", VIEW_1)
         .ok("gh_pr_view", VIEW_AM)
+        .ok("gh_pr_checks", PASS)
         .ok("gh_pr_auto_merge", "");
     let j = Journal::default();
     assert_eq!(r.write(am_op(), &j).await, WriteOutcome::Verified);
@@ -321,4 +325,143 @@ async fn inconsistent_or_unpermitted_ops_fail_closed() {
         r.exec().count("gh_pr_comment") + r.exec().count("gh_pr_auto_merge"),
         0
     );
+}
+
+/// One auto-merge try against a PR state; returns the outcome and the write count.
+async fn am_try(decision: &str, checks: &str, without_review: bool) -> (WriteOutcome, usize) {
+    let r = runner();
+    let view = serde_json::json!({"headRefOid": "abc", "comments": [],
+        "autoMergeRequest": null, "reviewDecision": decision})
+    .to_string();
+    r.exec()
+        .ok("gh_pr_view", &view)
+        .ok("gh_pr_view", VIEW_AM)
+        .ok("gh_pr_checks", checks)
+        .ok("gh_pr_auto_merge", "");
+    let mut op = am_op();
+    op.expect = Precondition::ApprovedAndGreen { without_review };
+    let out = r.write(op, &Journal::default()).await;
+    (out, r.exec().count("gh_pr_auto_merge"))
+}
+
+#[tokio::test]
+async fn auto_merge_refused_when_not_approved() {
+    for decision in ["REVIEW_REQUIRED", "CHANGES_REQUESTED", ""] {
+        let (out, n) = am_try(decision, PASS, false).await;
+        assert!(
+            matches!(&out, WriteOutcome::Failed { reason } if reason.contains("approving review")),
+            "{decision:?}: {out:?}"
+        );
+        assert_eq!(n, 0, "{decision:?}: no write");
+    }
+    assert_eq!(
+        am_try("APPROVED", PASS, false).await,
+        (WriteOutcome::Verified, 1)
+    );
+    // The per-repo opt-out skips the approval test only.
+    assert_eq!(
+        am_try("REVIEW_REQUIRED", PASS, true).await,
+        (WriteOutcome::Verified, 1)
+    );
+}
+
+#[tokio::test]
+async fn auto_merge_refused_when_checks_red() {
+    for checks in [
+        r#"[{"name":"ci","bucket":"fail"}]"#,
+        r#"[{"name":"ci","bucket":"pass"},{"name":"b","bucket":"cancel"}]"#,
+        r#"[{"name":"ci","bucket":"pass"},{"name":"b","bucket":"pending"}]"#,
+        r#"[{"name":"ci"}]"#,
+        "[]",
+        "",
+        "not json",
+    ] {
+        for without_review in [false, true] {
+            let (out, n) = am_try("APPROVED", checks, without_review).await;
+            assert!(
+                matches!(out, WriteOutcome::Failed { .. }),
+                "{checks:?}: {out:?}"
+            );
+            assert_eq!(n, 0, "{checks:?}: no write");
+        }
+    }
+    // A failed checks read also fails closed.
+    let r = runner();
+    r.exec().ok("gh_pr_view", VIEW_1);
+    r.exec().script("gh_pr_checks", Err(RunnerError::Timeout));
+    assert!(matches!(
+        r.write(am_op(), &Journal::default()).await,
+        WriteOutcome::Failed { .. }
+    ));
+    assert_eq!(r.exec().count("gh_pr_auto_merge"), 0);
+}
+
+/// An auto-merge write with any other precondition is refused before anything runs, so no
+/// caller can skip the approved-and-green gate.
+#[tokio::test]
+async fn auto_merge_without_gate_precondition_is_refused() {
+    for expect in [
+        Precondition::HeadSha("abc".into()),
+        Precondition::CommentCount(1),
+    ] {
+        let r = runner();
+        r.exec()
+            .ok("gh_pr_view", VIEW_1)
+            .ok("gh_pr_checks", PASS)
+            .ok("gh_pr_auto_merge", "");
+        let mut op = am_op();
+        op.expect = expect;
+        assert!(matches!(
+            r.write(op, &Journal::default()).await,
+            WriteOutcome::Failed { .. }
+        ));
+        assert!(r.exec().calls().is_empty());
+    }
+}
+
+fn by_me_op() -> WriteOp {
+    let mut op = comment_op();
+    op.expect = Precondition::NoCommentByMe {
+        login: "me".into(),
+        sha256: body_sha256(BODY),
+    };
+    op
+}
+
+#[tokio::test]
+async fn duplicate_comment_never_posted() {
+    // Long PR: my identical comment sits among 300 others (written from another machine).
+    let mut cs: Vec<_> = (0..300)
+        .map(|i| serde_json::json!({"body": format!("c{i}"), "author": {"login": "bob"}}))
+        .collect();
+    cs.insert(
+        7,
+        serde_json::json!({"body": "LGTM, ready for review.", "author": {"login": "Me"}}),
+    );
+    let view = serde_json::json!({"headRefOid":"abc","comments":cs}).to_string();
+    let r = runner();
+    r.exec().ok("gh_pr_view", &view);
+    let j = Journal::default();
+    assert_eq!(r.write(by_me_op(), &j).await, WriteOutcome::Verified);
+    assert_eq!(r.exec().count("gh_pr_comment"), 0);
+    assert_eq!(j.history(), vec![WriteState::Verified]);
+}
+
+#[tokio::test]
+async fn comment_by_other_or_other_body_is_posted() {
+    // Same body by someone else, and my different body: neither blocks the write.
+    let view = serde_json::json!({"headRefOid":"abc","comments":[
+        {"body": "LGTM, ready for review.", "author": {"login": "bob"}},
+        {"body": "other", "author": {"login": "me"}}]})
+    .to_string();
+    let r = runner();
+    r.exec()
+        .ok("gh_pr_view", &view)
+        .ok("gh_pr_comment", "")
+        .ok("gh_pr_last_comment", &last("LGTM, ready for review."));
+    assert_eq!(
+        r.write(by_me_op(), &Journal::default()).await,
+        WriteOutcome::Verified
+    );
+    assert_eq!(r.exec().count("gh_pr_comment"), 1);
 }

@@ -3,11 +3,16 @@
 Neil shows OS notifications (with sound) when something needs you. It works on Linux
 (D-Bus), macOS and Windows (toast). Everything is configured in `[notify]`; nothing is on
 by default that you did not already get from `notify = ["os"]` in an `[[attention]]` rule.
+If your config defines no `[[attention]]` at all, built-in rules notify for a question or
+blocked session (`needs_me`, asked) and a failed session. A finished turn (`idle`) and a
+stall do not notify by default; add an `[[attention]]` rule with `notify = ["os"]` for them.
+Define any `[[attention]]` rule and the built-in ones no longer apply (see CONFIG.md).
 
 ## What a notification contains
 
-A short title (session title), the rule and state, and the pending question for
-`os` notifications. Text is redacted (same redactor as the trace), control characters are
+A short title (session title) and the rule and state word, nothing else. Never the
+question, an option, a command or the last message: the notification only announces that a
+session asks or is stuck, and the window shows what (I10). Text is redacted (same redactor as the trace), control characters are
 removed, title ≤ 80 and body ≤ 160 characters. Never terminal contents, never tokens.
 On Linux, `&`, `<` and `>` are escaped before the text goes to the notification server, so
 servers that support markup show session or PR text as text (no links, images or bold).
@@ -42,13 +47,21 @@ needs_me = "question_waiting"
 ```
 
 Kinds: `question_waiting`, `session_done`, `session_failed`, `ci_failed`, `review_comment`,
-`workflow_done`, `slack_reply` (and `test`, used by `neil notify test`).
+`workflow_done`, `subscription`, `budget_warn` (the day's estimated cost passed
+`[ledger] daily_warn_usd`, once per day), `limit_warn`, `limit_hit`, `limit_reset` (a plan
+limit window passed its warning level, was reached, or opened again) and `test` (used by `neil notify test`).
 An attention rule's kind is its `[notify.rules]` entry, else guessed from its name
-(`ci`+`fail`, `review`, `workflow`, `slack`, `fail`, `done`, `wait`/`need`/`question`), else
+(`ci`+`fail`, `review`, `workflow`, `fail`, `done`, `wait`/`need`/`question`), else
 red light ⇒ `question_waiting`, otherwise `session_done`.
 
 Layering: any layer can turn notifications off or lower `max_per_minute`; once an earlier
-layer sets `sound_file`, a later layer (e.g. a repo-local `neil.toml`) cannot change it.
+layer sets `sound_file`, a later layer cannot change it. A repo-local `./neil.toml` may not set `[notify]` or `[[attention]]` at all: it is ignored and named by `neil doctor`; put them in your user config.
+
+## Unknown channels
+
+`notify = [...]` (in `[profiles.<p>]` or `[[attention]]`) knows `os`. Any
+other name (for example `slack`) is not an error: the config loads, the name is ignored, and the warning shows in
+`neil doctor` (`warn config`), `neil config check` (stderr) and at start-up.
 
 ## Sound
 
@@ -59,6 +72,23 @@ layer sets `sound_file`, a later layer (e.g. a repo-local `neil.toml`) cannot ch
 - `sound_file`: played by `paplay` (Linux), `afplay` (macOS) or PowerShell
   `Media.SoundPlayer` (Windows, `.wav` only). The path is passed as an argument or
   environment value, never through a shell. A missing player is ignored.
+
+## Mute a repository or a session
+
+```toml
+[notify]
+mute_repos = ["acme/legacy-api"]   # owner/name, case ignored
+mute_sessions = ["<session id>"]
+```
+
+- A session you mark as muted (the `mute` overlay mark) raises no desktop notification
+  either. The mark is stored, so it holds across restarts.
+- `neil_core::notify_rt::set_repo_muted(repo, on)` mutes a repository until restart (for
+  UI switches); the config key is the persistent form.
+- Mutes only silence the desktop notification. The session still shows as needing you in
+  the window, and dedupe, rate limit and quiet hours apply as before to everything else.
+- A new, different question from a session that already waits for you notifies again
+  (subject to `dedupe_secs`). Like every notification, it names the session only, not the question.
 
 ## Click → inbox
 

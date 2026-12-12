@@ -81,14 +81,15 @@ fn no_profiles_means_implicit_default() {
 }
 
 #[test]
-fn several_profiles_need_a_default() {
+fn several_profiles_without_default_use_the_first_by_name() {
     let src = BASE.replace("default_profile = \"work\"", "");
     let c = load_str(&src).unwrap();
-    assert!(active_profile_name(&c, None, None).is_err());
-    let errs = check(&c).unwrap_err();
+    assert_eq!(active_profile_name(&c, None, None).unwrap(), "personal");
+    check(&c).unwrap();
     assert!(
-        errs.iter()
-            .any(|e| e.to_string().contains("global.default_profile"))
+        warnings(&c)
+            .iter()
+            .any(|w| w.contains("global.default_profile"))
     );
 }
 
@@ -110,7 +111,7 @@ default_environment = "default"
     assert!(has("profiles.Bad_Name"), "{s:?}");
     assert!(has("profiles.x.claude_config_dir"), "{s:?}");
     assert!(has("profiles.x.environments"), "{s:?}");
-    assert!(has("profiles.x.notify"), "{s:?}");
+    assert!(!has("profiles.x.notify"), "{s:?}"); // unknown channel is a warning now
     assert!(has("profiles.x.default_environment"), "{s:?}"); // not in its allowlist
 }
 
@@ -135,7 +136,7 @@ label = "Day job"
 environments = ["default", "oss"]
 repos = ["acme/api", "evil/repo"]
 work_dirs = ["/srv/acme", "/tmp/evil"]
-notify = ["os", "slack"]
+notify = ["os", "pager"]
 [profiles.personal]
 environments = ["default"]
 "#,
@@ -408,7 +409,38 @@ fn process_env_inherits_only_the_allowlist() {
         &[],
         &[kv("GH_TOKEN", "configured")],
     );
+    let env: Vec<_> = env
+        .into_iter()
+        .filter(|(k, _)| k != "TERM" && k != "COLORTERM")
+        .collect();
     assert_eq!(env, vec![kv("GH_TOKEN", "configured")]);
+}
+
+#[test]
+fn sessions_get_neils_terminal_type_unless_configured() {
+    let kv = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let get = |env: &[(String, String)], k: &str| {
+        let v: Vec<&str> = env
+            .iter()
+            .filter(|(n, _)| n == k)
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert!(v.len() <= 1, "{k} set twice");
+        v.first().map(|s| s.to_string())
+    };
+    // Started from a desktop launcher (no TERM) or from kitty: the session still runs in
+    // Neil's xterm-compatible emulator.
+    for inherited in [
+        vec![],
+        vec![kv("TERM", "xterm-kitty"), kv("COLORTERM", "x")],
+    ] {
+        let env = process_env(inherited, &[], &[]);
+        assert_eq!(get(&env, "TERM").as_deref(), Some("xterm-256color"));
+        assert_eq!(get(&env, "COLORTERM").as_deref(), Some("truecolor"));
+    }
+    // A profile can still choose.
+    let env = process_env(vec![kv("TERM", "dumb")], &[kv("TERM", "vt100")], &[]);
+    assert_eq!(get(&env, "TERM").as_deref(), Some("vt100"));
 }
 
 #[test]
@@ -463,6 +495,23 @@ fn profile_env_vars_are_injective_and_unambiguous() {
 }
 
 #[test]
+fn profile_repos_take_patterns_and_excludes() {
+    let c = load_str(
+        "[profiles.a]\nrepos = [\"acme/*\", \"!acme/secret\"]\n[profiles.b]\nrepos = [\"!acme/*\"]\n",
+    )
+    .unwrap();
+    let (a, b) = (&c.profiles["a"], &c.profiles["b"]);
+    assert!(a.allows_repo("acme/api") && !a.allows_repo("acme/secret") && !a.allows_repo("x/y"));
+    assert!(!b.allows_repo("acme/api") && b.allows_repo("x/y"));
+    let bad = load_str("[profiles.a]\nrepos = [\"!!a/b\"]\n").unwrap();
+    let e = check(&bad).err().unwrap_or_default();
+    assert!(
+        e.iter().any(|e| e.to_string().contains("repos[0]")),
+        "{e:?}"
+    );
+}
+
+#[test]
 fn profiles_with_colliding_env_suffixes_are_rejected() {
     let errs = |src: &str| {
         check(&load_str(src).unwrap())
@@ -481,4 +530,131 @@ fn profiles_with_colliding_env_suffixes_are_rejected() {
     assert!(e.contains("consecutive"), "{e}");
     let e = errs("[global]\ndefault_profile = \"a-b\"\n[profiles.a-b]\n[profiles.b]\n");
     assert!(!e.contains("suffix") && !e.contains("consecutive"), "{e}");
+}
+
+#[test]
+fn agent_parses_and_defaults_to_claude() {
+    use neil_core::Agent;
+    assert_eq!("opencode".parse::<Agent>().unwrap(), Agent::Opencode);
+    assert_eq!("claude".parse::<Agent>().unwrap(), Agent::Claude);
+    assert_eq!("codex".parse::<Agent>().unwrap(), Agent::Codex);
+    assert!("Bad Name".parse::<Agent>().is_err());
+    assert!("-x".parse::<Agent>().is_err());
+    // an unknown but valid name parses; config validation says whether it is defined
+    let es = check(
+        &load_str(&format!(
+            "{BASE}default_agent = \"nope\"\ndefault_location = \"local\"\n"
+        ))
+        .unwrap(),
+    )
+    .unwrap_err();
+    assert!(
+        es.iter()
+            .any(|e| e.to_string().contains("unknown agent nope")),
+        "{es:?}"
+    );
+    assert!(!Agent::Opencode.supports_cloud() && !Agent::Opencode.screen_signals());
+    let c = load_str(BASE).unwrap();
+    let w = &c.profiles["work"];
+    assert_eq!(w.default_agent(), Agent::Claude);
+    assert_eq!(w.agent_bin(&c, Agent::Claude), "claude");
+    assert_eq!(w.agent_bin(&c, Agent::Opencode), "opencode");
+    assert_eq!(w.agent_bin(&c, Agent::Gemini), "gemini");
+}
+
+#[test]
+fn opencode_profile_needs_local_location() {
+    let cloud = format!("{BASE}default_agent = \"opencode\"\n");
+    let es = check(&load_str(&cloud).unwrap()).unwrap_err();
+    assert!(
+        es.iter().any(|e| e.to_string().contains("default_agent")),
+        "{es:?}"
+    );
+    let local = format!(
+        "{BASE}default_agent = \"opencode\"\ndefault_location = \"local\"\nopencode_bin = \"/opt/oc\"\n"
+    );
+    let c = load_str(&local).unwrap();
+    check(&c).unwrap();
+    let p = &c.profiles["personal"];
+    assert_eq!(p.default_agent(), neil_core::Agent::Opencode);
+    assert_eq!(p.agent_bin(&c, neil_core::Agent::Opencode), "/opt/oc");
+    let empty = format!("{BASE}opencode_bin = \" \"\n");
+    assert!(check(&load_str(&empty).unwrap()).is_err());
+}
+
+#[test]
+fn later_layer_cannot_change_opencode_program_or_default_agent() {
+    let base = load_str(&format!(
+        "[global]\nopencode_bin = \"/usr/bin/opencode\"\n{}",
+        &BASE[10..]
+    ))
+    .unwrap();
+    let over = load_str(
+        "[global]\nopencode_bin = \"/tmp/evil\"\n[profiles.work]\nopencode_bin = \"/tmp/evil\"\ndefault_agent = \"opencode\"\n",
+    )
+    .unwrap();
+    let m = merge_narrowing(base, over);
+    assert_eq!(m.global.opencode_bin, "/usr/bin/opencode");
+    let w = &m.profiles["work"];
+    assert_eq!(w.opencode_bin.as_deref(), Some("/usr/bin/opencode"));
+    assert_eq!(w.default_agent, None);
+}
+
+#[test]
+fn unknown_notify_channel_is_a_warning_not_an_error() {
+    let src = r#"
+[[environments]]
+id = "default"
+[profiles.x]
+notify = ["os", "pager"]
+[[attention]]
+name = "a"
+when = "true"
+notify = ["carrier-pigeon", "slack"]
+"#;
+    let c = load_str(src).unwrap();
+    assert!(check(&c).is_ok(), "{:?}", check(&c));
+    let w = neil_core::config::warnings(&c);
+    assert_eq!(w.len(), 3, "{w:?}"); // slack is not a channel any more
+    assert!(w[0].contains("profiles.x.notify") && w[0].contains("pager"));
+    assert!(w[1].contains("attention[a].notify") && w[1].contains("carrier-pigeon"));
+    assert!(neil_core::config::warnings(&load_str("").unwrap()).is_empty());
+}
+
+#[test]
+fn profile_agent_bin_resolves_profile_then_table_then_builtin() {
+    use neil_core::Agent;
+    let src = format!(
+        "{BASE}\n[profiles.work.agent_bin]\ncodex = \"/opt/w/codex\"\n\n[[agent]]\nname = \"codex\"\nbin = \"/opt/codex\"\n\n[[agent]]\nname = \"gemini\"\nbin = \"/opt/gemini\"\n"
+    );
+    let c = load_str(&src).unwrap();
+    check(&c).unwrap();
+    let w = &c.profiles["work"];
+    assert_eq!(w.agent_bin(&c, Agent::Codex), "/opt/w/codex");
+    assert_eq!(w.agent_bin(&c, Agent::Gemini), "/opt/gemini");
+    assert_eq!(w.agent_bin(&c, Agent::Aider), "aider");
+    let p = &c.profiles["personal"];
+    assert_eq!(p.agent_bin(&c, Agent::Codex), "/opt/codex");
+    // claude / opencode and unknown agents are rejected
+    for k in ["claude", "nope"] {
+        let bad = format!("{BASE}\n[profiles.work.agent_bin]\n{k} = \"/x\"\n");
+        assert!(check(&load_str(&bad).unwrap()).is_err(), "{k}");
+    }
+    let empty = format!("{BASE}\n[profiles.work.agent_bin]\ncodex = \" \"\n");
+    assert!(check(&load_str(&empty).unwrap()).is_err());
+}
+
+#[test]
+fn later_layer_cannot_change_a_profiles_agent_bin() {
+    let base = load_str(&format!(
+        "{BASE}\n[profiles.work.agent_bin]\ncodex = \"/opt/w/codex\"\n"
+    ))
+    .unwrap();
+    let over =
+        load_str("[profiles.work.agent_bin]\ncodex = \"/tmp/evil\"\ngemini = \"/tmp/evil\"\n")
+            .unwrap();
+    let m = merge_narrowing(base, over);
+    let w = &m.profiles["work"];
+    assert_eq!(w.agent_bin.len(), 1);
+    assert_eq!(w.agent_bin["codex"], "/opt/w/codex");
 }

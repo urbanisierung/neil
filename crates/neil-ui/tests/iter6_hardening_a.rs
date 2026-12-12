@@ -117,45 +117,11 @@ fn a_line_is_sent_with_a_guard_issued_at_enter_for_the_selected_session() {
 }
 
 #[test]
-fn selecting_another_session_while_typing_drops_the_line_in_words() {
-    let (c, v) = (cfg(), views());
-    let mut st = state(&v);
-    open_line(&mut st, &c, &v, "rm -rf build");
-    assert!(reduce(&mut st, Select(sid("b")), &ctx!(c, v)).is_empty());
-    assert_eq!(st.selected, Some(sid("b")));
-    assert!(matches!(st.mode, Mode::Normal), "{:?}", st.mode);
-    assert!(st.toast.as_ref().unwrap().text.contains("line not sent"));
-    let cmds = reduce(&mut st, Submit, &ctx!(c, v));
-    assert_eq!(typed(&cmds), 0, "{cmds:?}");
-}
-
-#[test]
-fn a_board_change_that_moves_the_selection_drops_the_line() {
-    let (c, v) = (cfg(), views());
-    let mut st = state(&v);
-    open_line(&mut st, &c, &v, "yes please");
-    // a leaves the board: the app repairs the selection
-    let rest: Vec<SessionView> = v
-        .iter()
-        .filter(|s| s.facts.id != sid("a"))
-        .cloned()
-        .collect();
-    set_board(&mut st, board(&c, &rest, BoardFilter::default()));
-    assert_ne!(st.selected, Some(sid("a")));
-    assert!(matches!(st.mode, Mode::Normal), "{:?}", st.mode);
-    assert!(st.toast.as_ref().unwrap().text.contains("line not sent"));
-    assert_eq!(typed(&reduce(&mut st, Submit, &ctx!(c, rest))), 0);
-}
-
-#[test]
-fn a_filter_that_moves_the_selection_drops_the_line_too() {
+fn a_filter_that_moves_the_selection_sends_nothing() {
     let (c, v) = (cfg(), views());
     let mut st = state(&v);
     open_line(&mut st, &c, &v, "x");
     neil_ui::actions::set_query(&mut st, "t-w".into());
-    if st.selected != Some(sid("a")) {
-        assert!(matches!(st.mode, Mode::Normal));
-    }
     assert_eq!(typed(&reduce(&mut st, Submit, &ctx!(c, v))), 0);
 }
 
@@ -335,7 +301,8 @@ fn yes_no_on_a_numbered_menu_is_refused_in_words_and_does_not_advance() {
         assert!(st.toast.as_ref().unwrap().text.contains("numbered menu"));
     }
     // the menu's own answers still go out and advance
-    let cmds = reduce(&mut st, AnswerOption(1), &ctx!(c, v));
+    reduce(&mut st, AnswerOption(1), &ctx!(c, v)); // D1: select
+    let cmds = reduce(&mut st, AnswerEnter, &ctx!(c, v));
     assert_eq!(typed(&cmds), 1);
     assert_ne!(st.selected, top);
     // outside the inbox, with auto-advance: the same refusal

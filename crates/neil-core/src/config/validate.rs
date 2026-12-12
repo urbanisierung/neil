@@ -24,6 +24,30 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     if let Err(x) = LightRank::from_config(&cfg.light.rank) {
         e.push(x);
     }
+    for (k, v, max) in [
+        ("ui.stale_days", cfg.ui.stale_days, 3_650),
+        ("ui.stuck_after_h", cfg.ui.stuck_after_h, 720),
+        (
+            "retention.learnings_max",
+            cfg.retention.learnings_max,
+            1_000_000,
+        ),
+        (
+            "retention.summaries_max",
+            cfg.retention.summaries_max,
+            1_000_000,
+        ),
+    ] {
+        if !(1..=max).contains(&v) {
+            e.push(ConfigError::invalid(k, format!("{v} is not 1 to {max}")));
+        }
+    }
+    if !(20..=100_000).contains(&cfg.retention.archived_events_keep) {
+        e.push(ConfigError::invalid(
+            "retention.archived_events_keep",
+            format!("{} is not 20 to 100000", cfg.retention.archived_events_keep),
+        ));
+    }
     dups(
         "environments",
         cfg.environments.iter().map(|x| x.id.as_str()),
@@ -31,6 +55,57 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     );
     dups("repos", cfg.repos.iter().map(|x| x.slug.as_str()), &mut e);
     dups("source", cfg.source.iter().map(|x| x.id.as_str()), &mut e);
+    dups(
+        "subscription",
+        cfg.subscription.iter().map(|x| x.id.as_str()),
+        &mut e,
+    );
+    for s in &cfg.source {
+        for (i, r) in s.repos.iter().enumerate() {
+            if r.parse::<crate::RepoSlug>().is_err() {
+                e.push(ConfigError::invalid(
+                    format!("source[{}].repos[{i}]", s.id),
+                    format!("{r:?} is not owner/name"),
+                ));
+            }
+        }
+        if s.kind == "pr_watch" {
+            let label_ok = Some(s.label.as_str()).is_some_and(|l| {
+                (1..=50).contains(&l.len())
+                    && !l.starts_with(['-', ' '])
+                    && !l.ends_with(' ')
+                    && l.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b" ._:/+-".contains(&b))
+            });
+            if !label_ok {
+                e.push(ConfigError::invalid(
+                    format!("source[{}].label", s.id),
+                    "pr_watch needs a label: letters, digits, space and ._:/+-, 1-50 chars",
+                ));
+            }
+            if s.repos.is_empty() {
+                e.push(ConfigError::invalid(
+                    format!("source[{}].repos", s.id),
+                    "pr_watch needs at least one owner/name",
+                ));
+            }
+            if s.every_secs < 60 {
+                e.push(ConfigError::invalid(
+                    format!("source[{}].every_secs", s.id),
+                    "pr_watch reads GitHub: at least 60",
+                ));
+            }
+        }
+        if s.adopt_max_age_days == 0 {
+            e.push(ConfigError::invalid(
+                format!("source[{}].adopt_max_age_days", s.id),
+                "must be at least 1",
+            ));
+        }
+    }
+    for s in &cfg.subscription {
+        e.extend(super::subscription::validate_subscription(s));
+    }
     dups("state", cfg.state.iter().map(|x| x.name.as_str()), &mut e);
     dups(
         "attention",
@@ -49,18 +124,49 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     let env_names = super::profile::environment_names(cfg);
     let envs: HashSet<&str> = env_names.iter().map(String::as_str).collect();
     let queues: HashSet<&str> = cfg.queue.iter().map(|x| x.name.as_str()).collect();
-    if !envs.contains(cfg.global.default_environment.as_str()) {
+    let unknown_env = |path: String, id: &str| super::profile::unknown_env(path, id, &env_names);
+    if !matches!(cfg.open.browser.as_str(), "" | "system" | "chrome") {
         e.push(ConfigError::invalid(
-            "global.default_environment",
-            "unknown environment",
+            "open.browser",
+            "must be `system` or `chrome`",
         ));
     }
-    for r in &cfg.repos {
-        if !envs.contains(r.environment.as_str()) {
+    if let Some(d) = &cfg.open.chrome_profile
+        && !crate::browser::valid_chrome_profile(d)
+    {
+        e.push(ConfigError::invalid(
+            "open.chrome_profile",
+            "must be a Chrome profile folder name such as `Default` or `Profile 2`",
+        ));
+    }
+    if let Some(b) = &cfg.open.browser_cmd
+        && let Err(m) = crate::browser::validate_argv(b)
+    {
+        e.push(ConfigError::invalid("open.browser_cmd", m));
+    }
+    if let Some(b) = &cfg.global.browser
+        && let Err(m) = crate::browser::validate_argv(b)
+    {
+        e.push(ConfigError::invalid("global.browser", m));
+    }
+    if let Some(d) = cfg.global.default_environment.as_deref()
+        && !envs.contains(d)
+    {
+        e.push(unknown_env("global.default_environment".into(), d));
+    }
+    for env in &cfg.environments {
+        if !valid_cloud_env_id(&env.cloud_env_id) {
             e.push(ConfigError::invalid(
-                format!("repos[{}].environment", r.slug),
-                "unknown environment",
+                format!("environments[{}].cloud_env_id", env.id),
+                "must be letters, digits, '_' or '-' (for example env_01AbC), at most 128",
             ));
+        }
+    }
+    for r in &cfg.repos {
+        if let Some(x) = r.environment.as_deref()
+            && !envs.contains(x)
+        {
+            e.push(unknown_env(format!("repos[{}].environment", r.slug), x));
         }
         if !["keelstack", "bosun", "none"].contains(&r.policy.as_str()) {
             e.push(ConfigError::invalid(
@@ -80,7 +186,7 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     for w in &cfg.wizard {
         for s in &w.steps {
             if let Some(f) = &s.from
-                && !["repos", "environments", "queues", "locations"].contains(&f.as_str())
+                && !["repos", "environments", "queues", "locations", "agents"].contains(&f.as_str())
             {
                 e.push(ConfigError::invalid(
                     format!("wizard[{}].from", w.id),
@@ -106,23 +212,20 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
             ));
         }
     }
-    if let Some(s) = &cfg.bridges.slack
-        && !["webhook", "socket"].contains(&s.mode.as_str())
-    {
-        e.push(ConfigError::invalid(
-            "bridges.slack.mode",
-            "must be webhook|socket",
-        ));
-    }
-    if let Some(t) = &cfg.bridges.slack_threads {
-        slack_threads(t, &mut e);
-    }
 
     if let Some(n) = &cfg.integrations.narro {
         validate_narro(n, &mut e);
     }
 
-    validate_profiles(cfg, &envs, &mut e);
+    validate_profiles(cfg, &env_names, &mut e);
+    if let Some(d) = &cfg.notes.sync_dir
+        && !super::profile::path_ok(d)
+    {
+        e.push(ConfigError::invalid(
+            "notes.sync_dir",
+            "must be absolute or ~/…",
+        ));
+    }
     if let Some(b) = &cfg.backup {
         if b.keep == 0 {
             e.push(ConfigError::invalid("backup.keep", "must be at least 1"));
@@ -144,6 +247,7 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     }
 
     validate_notify(&cfg.notify, &mut e);
+    validate_hub(cfg, &mut e);
 
     // CEL expressions
     let mut exprs: Vec<(String, &str)> = vec![];
@@ -173,6 +277,26 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         {
             e.push(ConfigError::invalid(path, m));
         }
+    }
+
+    // allow rules: exact read-only commands only (`allow.rs`); the deny-list wins
+    for (i, r) in cfg.allow_rules.rule.iter().enumerate() {
+        if let Some(why) = super::allow::refuse_rule(r) {
+            e.push(ConfigError::WidensGuard {
+                path: format!("allow_rules.rule[{i}]"),
+                msg: format!("{:?}: {why}", r.command),
+            });
+        }
+    }
+
+    // agent table (`[[agent]]`, crate::agents)
+    for (i, f, m) in crate::agents::problems(cfg) {
+        e.push(ConfigError::invalid(format!("agent[{i}].{f}"), m));
+    }
+
+    // saved commands (`[[command]]`, crate::commands)
+    for (i, f, m) in crate::commands::problems(cfg) {
+        e.push(ConfigError::invalid(format!("command[{i}].{f}"), m));
     }
 
     // guard ceiling: config may only narrow
@@ -257,81 +381,39 @@ fn validate_narro(n: &super::schema::Narro, e: &mut Vec<ConfigError>) {
     }
 }
 
-fn slack_id(s: &str, first: &[char]) -> bool {
-    s.len() >= 2
-        && s.starts_with(first)
-        && s.chars()
-            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+/// A `cloud_env_id` is an identifier (D10), checked for shape only: empty (Claude's own
+/// default) or `[A-Za-z0-9_-]{1,128}`. No network check.
+pub fn valid_cloud_env_id(s: &str) -> bool {
+    s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-fn slack_threads(t: &crate::config::SlackThreads, e: &mut Vec<ConfigError>) {
-    let k = "bridges.slack_threads";
-    let cred_ok = match t.credential.split_once(':') {
-        Some(("keychain", n)) => !n.is_empty() && !n.contains(char::is_whitespace),
-        Some(("env", n)) => {
-            !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        }
-        _ => false,
-    };
-    if !cred_ok {
-        e.push(ConfigError::invalid(
-            format!("{k}.credential"),
-            "must be keychain:<name> or env:<VAR>",
-        ));
-    }
-    if !t.claude_user_id.is_empty() && !slack_id(&t.claude_user_id, &['U', 'W', 'B']) {
-        e.push(ConfigError::invalid(
-            format!("{k}.claude_user_id"),
-            "must be a Slack user id (U…)",
-        ));
-    }
-    if t.claude_user_id.is_empty() && !t.channels.is_empty() {
-        e.push(ConfigError::invalid(
-            format!("{k}.claude_user_id"),
-            "required when channels are watched",
-        ));
-    }
-    for c in &t.channels {
-        if !slack_id(c, &['C', 'G', 'D']) {
-            e.push(ConfigError::invalid(
-                format!("{k}.channels"),
-                format!("{c:?} is not a channel id (C…)"),
-            ));
-        }
-    }
-    if t.poll_secs < 15 {
-        e.push(ConfigError::invalid(
-            format!("{k}.poll_secs"),
-            "must be >= 15 (Slack rate limits)",
-        ));
-    }
-    if t.workspace_host.contains(['/', ':', ' ']) {
-        e.push(ConfigError::invalid(
-            format!("{k}.workspace_host"),
-            "host only, e.g. acme.slack.com",
-        ));
-    }
-}
-
-fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError>) {
-    use super::profile::{NOTIFY_BRIDGES, path_ok, profile_env_suffix, valid_profile_name};
+fn validate_profiles(cfg: &Config, env_names: &[String], e: &mut Vec<ConfigError>) {
+    use super::profile::{path_ok, profile_env_suffix, quoted, unknown_env, valid_profile_name};
+    let envs: HashSet<&str> = env_names.iter().map(String::as_str).collect();
     let dp = cfg.global.default_profile.as_str();
     if !dp.is_empty() && !cfg.profiles.contains_key(dp) {
         e.push(ConfigError::invalid(
             "global.default_profile",
-            format!("unknown profile {dp:?}"),
-        ));
-    }
-    if dp.is_empty() && cfg.profiles.len() > 1 {
-        e.push(ConfigError::invalid(
-            "global.default_profile",
-            "required when more than one profile is configured",
+            format!(
+                "unknown profile {dp:?} (defined: {})",
+                quoted(&super::profile::profile_names(cfg))
+            ),
         ));
     }
     // Env overrides are scoped `<VAR>__<SUFFIX>`: each profile needs its own suffix.
     let mut suffixes: std::collections::HashMap<String, &str> = Default::default();
     for (name, p) in &cfg.profiles {
         let at = |k: &str| format!("profiles.{name}.{k}");
+        for (i, pat) in p.cloud_scope.iter().flatten().enumerate() {
+            if !crate::cloud_discovery::valid_scope(pat) {
+                e.push(ConfigError::invalid(
+                    format!("profiles.{name}.cloud_scope[{i}]"),
+                    format!("{pat:?} is not owner/*, owner/name or ! before either"),
+                ));
+            }
+        }
         if !valid_profile_name(name) {
             e.push(ConfigError::invalid(
                 format!("profiles.{name}"),
@@ -355,8 +437,17 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
                 }
             }
         }
+        for (i, pat) in p.repos.iter().flatten().enumerate() {
+            if !crate::cloud_discovery::valid_scope(pat) {
+                e.push(ConfigError::invalid(
+                    format!("profiles.{name}.repos[{i}]"),
+                    format!("{pat:?} is not owner/*, owner/name or ! before either"),
+                ));
+            }
+        }
         for (k, v) in [
             ("claude_config_dir", &p.claude_config_dir),
+            ("gh_config_dir", &p.gh_config_dir),
             ("home", &p.home),
             ("data_dir", &p.data_dir),
         ] {
@@ -387,29 +478,194 @@ fn validate_profiles(cfg: &Config, envs: &HashSet<&str>, e: &mut Vec<ConfigError
         {
             e.push(ConfigError::invalid(at("claude_bin"), "must not be empty"));
         }
-        for env in p.environments.iter().flatten() {
-            if !envs.contains(env.as_str()) {
-                e.push(ConfigError::invalid(
-                    at("environments"),
-                    format!("unknown environment {env:?}"),
-                ));
-            }
+        if let Some(b) = &p.browser
+            && let Err(m) = crate::browser::validate_argv(b)
+        {
+            e.push(ConfigError::invalid(at("browser"), m));
         }
-        let de = p.default_environment(cfg);
-        if !envs.contains(de) || !p.allows_env(de) {
+        if let Some(b) = &p.opencode_bin
+            && b.trim().is_empty()
+        {
             e.push(ConfigError::invalid(
-                at("default_environment"),
-                format!("{de:?} is not an environment this profile may use"),
+                at("opencode_bin"),
+                "must not be empty",
             ));
         }
-        for b in p.notify.iter().flatten() {
-            if !NOTIFY_BRIDGES.contains(&b.as_str()) {
+        for (k, b) in &p.agent_bin {
+            let msg = if matches!(k.as_str(), "claude" | "opencode") {
+                Some(format!("{k} has its own {k}_bin"))
+            } else if !crate::agents::all(cfg).iter().any(|a| a.as_str() == k) {
+                Some(format!("unknown agent {k:?}: add it with [[agent]]"))
+            } else if b.trim().is_empty() {
+                Some("must not be empty".into())
+            } else {
+                None
+            };
+            if let Some(m) = msg {
+                e.push(ConfigError::invalid(at(&format!("agent_bin.{k}")), m));
+            }
+        }
+        if crate::agents::spec(cfg, p.default_agent()).is_none() {
+            e.push(ConfigError::invalid(
+                at("default_agent"),
+                format!(
+                    "unknown agent {}: add it with [[agent]] (docs/AGENTS.md)",
+                    p.default_agent()
+                ),
+            ));
+        }
+        if !p.default_agent().supports_cloud()
+            && p.default_location() == crate::local::Location::Cloud
+        {
+            e.push(ConfigError::invalid(
+                at("default_agent"),
+                format!(
+                    "{} runs local sessions only; set default_location = \"local\"",
+                    p.default_agent()
+                ),
+            ));
+        }
+        for env in p.environments.iter().flatten() {
+            if !envs.contains(env.as_str()) {
+                e.push(unknown_env(at("environments"), env, env_names));
+            }
+        }
+        if let Some(de) = p.default_environment.as_deref() {
+            if !envs.contains(de) {
+                e.push(unknown_env(at("default_environment"), de, env_names));
+            } else if !p.allows_env(de) {
                 e.push(ConfigError::invalid(
-                    at("notify"),
-                    format!("unknown bridge {b:?} (os|slack)"),
+                    at("default_environment"),
+                    format!("{de:?} is not in this profile's environments"),
+                ));
+            }
+        } else if let Err(x) = super::profile::resolve_environment(cfg, p, None) {
+            // e.g. an allowlist that names none of the environments
+            e.push(ConfigError::invalid(at("environments"), x.to_string()));
+        }
+    }
+}
+
+/// Non-fatal config problems: the config loads and the offending entry is ignored, or a
+/// documented guess is made. An unknown notification channel in `profiles.<p>.notify` or
+/// `attention[].notify`; several profiles and no `global.default_profile` (the first by
+/// name is used); several environments and no default (the first is used).
+pub fn warnings(cfg: &Config) -> Vec<String> {
+    use super::profile::NOTIFY_BRIDGES;
+    let mut w = vec![];
+    let mut chk = |path: String, list: &[String]| {
+        for b in list {
+            if !NOTIFY_BRIDGES.contains(&b.as_str()) {
+                w.push(format!(
+                    "{path}: unknown notification channel {b:?} (ignored; known: {})",
+                    NOTIFY_BRIDGES.join("|")
                 ));
             }
         }
+    };
+    for (name, p) in &cfg.profiles {
+        chk(
+            format!("profiles.{name}.notify"),
+            p.notify.as_deref().unwrap_or(&[]),
+        );
+    }
+    for a in &cfg.attention {
+        chk(format!("attention[{}].notify", a.name), &a.notify);
+    }
+    if cfg.global.default_profile.is_empty() && cfg.profiles.len() > 1 {
+        let first = super::profile::profile_names(cfg).swap_remove(0);
+        w.push(format!(
+            "global.default_profile: several profiles, none is the default: using the first by name, {first:?}"
+        ));
+    }
+    // One warning per distinct guess (profiles may narrow the list differently).
+    let mut seen = HashSet::new();
+    for name in super::profile::profile_names(cfg) {
+        if let Some(p) = super::profile::profile(cfg, &name)
+            && let Ok(r) = super::profile::resolve_environment(cfg, &p, None)
+            && let Some(x) = r.warning
+            && seen.insert(x.clone())
+        {
+            w.push(format!("global.default_environment: {x}"));
+        }
+    }
+    w
+}
+
+/// `[ledger]`, `[diary]` and `[[bind]] view` (docs/design/hub-plan-3.md §4.3).
+fn validate_hub(cfg: &Config, e: &mut Vec<ConfigError>) {
+    use super::schema::VIEWS;
+    for b in &cfg.bind {
+        if let Some(v) = &b.view
+            && !VIEWS.contains(&v.as_str())
+        {
+            e.push(ConfigError::invalid(
+                format!("bind[{}].view", b.key),
+                format!("unknown view {v:?} (one of {})", VIEWS.join("|")),
+            ));
+        }
+    }
+    if let Some(w) = cfg.ledger.daily_warn_usd
+        && !(w.is_finite() && w > 0.0)
+    {
+        e.push(ConfigError::invalid(
+            "ledger.daily_warn_usd",
+            "must be more than 0 (leave it out to turn the warning off)",
+        ));
+    }
+    for (m, p) in &cfg.ledger.prices {
+        for (k, v) in [
+            ("input", p.input),
+            ("output", p.output),
+            ("cache_read", p.cache_read),
+            ("cache_write_5m", p.cache_write_5m),
+            ("cache_write_1h", p.cache_write_1h),
+        ] {
+            if !(v.is_finite() && v >= 0.0) {
+                e.push(ConfigError::invalid(
+                    format!("ledger.prices.{m}.{k}"),
+                    "must be 0 or more",
+                ));
+            }
+        }
+    }
+    let d = &cfg.diary;
+    if d.summary_model.trim().is_empty() {
+        e.push(ConfigError::invalid(
+            "diary.summary_model",
+            "must not be empty",
+        ));
+    }
+    if !(d.summary_budget_usd.is_finite() && d.summary_budget_usd > 0.0) {
+        e.push(ConfigError::invalid(
+            "diary.summary_budget_usd",
+            "must be more than 0",
+        ));
+    }
+    if cfg.config_agent.model.trim().is_empty() {
+        e.push(ConfigError::invalid(
+            "config_agent.model",
+            "must not be empty",
+        ));
+    }
+    let o = &cfg.organize;
+    if o.model.trim().is_empty() {
+        e.push(ConfigError::invalid("organize.model", "must not be empty"));
+    }
+    if !(o.budget_usd.is_finite() && o.budget_usd > 0.0) {
+        e.push(ConfigError::invalid(
+            "organize.budget_usd",
+            "must be more than 0",
+        ));
+    }
+    if !super::schema::RAIL_GROUP_BY.contains(&cfg.rail.group_by.as_str()) {
+        e.push(ConfigError::invalid("rail.group_by", "must be repo|status"));
+    }
+    if cfg.rail.recent_mins > 10_080 {
+        e.push(ConfigError::invalid(
+            "rail.recent_mins",
+            "must be at most 10080 (one week)",
+        ));
     }
 }
 
@@ -476,5 +732,73 @@ fn validate_notify(n: &NotifyCfg, e: &mut Vec<ConfigError>) {
                 format!("unknown kind {k:?}"),
             ));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::{GoModifier, UiLayout, load_str};
+
+    /// `keys.go_modifier` is a serde enum: `alt` by default, `super`, `super!`; any other
+    /// word is a parse error that names the allowed values.
+    #[test]
+    fn go_modifier_values() {
+        assert_eq!(load_str("").unwrap().keys.go_modifier, GoModifier::Alt);
+        for (word, want) in [
+            ("alt", GoModifier::Alt),
+            ("super", GoModifier::Super),
+            ("super!", GoModifier::SuperForced),
+        ] {
+            let c = load_str(&format!("[keys]\ngo_modifier = \"{word}\"\n")).unwrap();
+            assert_eq!(c.keys.go_modifier, want);
+        }
+        let e = load_str("[keys]\ngo_modifier = \"meta\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("meta") && e.contains("super!"), "{e}");
+        assert!(load_str("[keys]\nmodifier = \"alt\"\n").is_err());
+    }
+
+    /// `global.layout` is a serde enum: the default is `stage`, and any other word is a
+    /// parse error that names the allowed values.
+    #[test]
+    fn layout_values() {
+        assert_eq!(load_str("").unwrap().global.layout, UiLayout::Stage);
+        let stage = load_str("[global]\nlayout = \"stage\"\n").unwrap();
+        assert_eq!(stage.global.layout, UiLayout::Stage);
+        let e = load_str("[global]\nlayout = \"tiles\"\n")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            e.contains("tiles") && e.contains("classic") && e.contains("stage"),
+            "{e}"
+        );
+    }
+
+    /// `ui.stale_days` is 14 and `ui.stuck_after_h` 2 unless set (stage-spec §2.2).
+    #[test]
+    fn ui_stale_and_stuck_values() {
+        let d = load_str("").unwrap();
+        assert_eq!((d.ui.stale_days, d.ui.stuck_after_h), (14, 2));
+        let c = load_str("[ui]\nstale_days = 30\nstuck_after_h = 6\n").unwrap();
+        assert_eq!((c.ui.stale_days, c.ui.stuck_after_h), (30, 6));
+        let ctx = super::super::ValidateCtx {
+            ceiling: &super::super::GuardCeiling {
+                verbs: &[],
+                shapes: &[],
+                fields: &[],
+                overlay: &[],
+            },
+            compile_expr: &|_| Ok(()),
+        };
+        let zero = load_str("[ui]\nstuck_after_h = 0\n").unwrap();
+        let about_ui = |c: &crate::config::Config| {
+            let errs = super::super::validate(c, &ctx).err().unwrap_or_default();
+            errs.iter().any(|e| e.to_string().contains("ui."))
+        };
+        assert!(about_ui(&zero));
+        assert!(!about_ui(&c));
+        assert!(load_str("[ui]\nstale_days = -1\n").is_err());
+        assert!(load_str("[ui]\nstale = 3\n").is_err());
     }
 }

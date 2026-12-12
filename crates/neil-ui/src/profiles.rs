@@ -2,11 +2,7 @@
 //! and wording. Switching only changes which profile *new* sessions run under (an in-memory
 //! orchestrator setting); running sessions keep theirs. Nothing here shows a profile's
 //! paths or environment — only its label.
-use crate::{
-    keymap::Action,
-    model::{ClaudeLink, Toast, UiState},
-    view::{FleetRow, Pill},
-};
+use crate::model::{ClaudeLink, Toast, UiState};
 use neil_board::SessionView;
 use neil_core::config::{self, Config};
 
@@ -28,6 +24,11 @@ pub fn tags(cfg: &Config) -> Vec<ProfileTag> {
             ProfileTag { name, label }
         })
         .collect()
+}
+
+/// The quiet Sessions-lens note for sessions the profile scope hides; `None` when none are.
+pub fn scope_hidden_line(n: usize) -> Option<String> {
+    (n > 0).then(|| format!("{n} hidden by profile scope"))
 }
 
 /// Label of a profile by name; an unknown name (removed from config) shows as itself.
@@ -61,61 +62,8 @@ pub fn narrow(views: &[SessionView], st: &UiState) -> Vec<SessionView> {
         .collect()
 }
 
-/// Quiet profile tag on each session row: the label ends the secondary line (state, age
-/// and PR matter more, and a narrow row cuts from the end), only when more than one
-/// profile exists (red stays the only loud thing in the rail).
-pub fn tag_rows(rows: &mut [FleetRow], views: &[SessionView], st: &UiState) {
-    if !multi(st) {
-        return;
-    }
-    for r in rows.iter_mut() {
-        // A group of the `profile` rule is headed by the label, not the config name.
-        if r.id.is_none() {
-            let by_profile = st
-                .board
-                .groups
-                .iter()
-                .any(|g| g.key == r.key && g.by == "profile" && g.title == g.key);
-            if by_profile {
-                r.title = label_of(st, &r.key);
-            }
-            continue;
-        }
-        let Some(v) =
-            r.id.as_ref()
-                .and_then(|id| views.iter().find(|v| &v.facts.id == id))
-        else {
-            continue;
-        };
-        let label = label_of(st, &v.profile);
-        r.sub = if r.sub.is_empty() {
-            label
-        } else {
-            format!("{} · {label}", r.sub)
-        };
-    }
-}
-
-/// Top-bar chips: the active profile (click = picker) and the "this profile only" filter.
-/// Both only exist with more than one profile: with one there is nothing to choose.
-pub fn chips(st: &UiState) -> (Option<Pill>, Option<Pill>) {
-    if !multi(st) {
-        return (None, None);
-    }
-    let who = Pill {
-        light: None,
-        label: format!("profile: {}", active_label(st)),
-        active: false,
-        action: Some(Action::ProfilePicker),
-    };
-    let only = Pill {
-        light: None,
-        label: "this profile only".into(),
-        active: st.profile_only,
-        action: Some(Action::ToggleProfileFilter),
-    };
-    (Some(who), Some(only))
-}
+/// Why switching is off under `--instance NAME` (tooltip of the profile chip, toast text).
+pub const PINNED_TIP: &str = "This instance is pinned to one profile (--instance). Start another instance to use a different profile.";
 
 /// What the picker types into the palette: it narrows the palette to the profile entries.
 pub const PICKER_QUERY: &str = "Switch profile";
@@ -165,16 +113,20 @@ pub fn opened(link: &ClaudeLink, profile_label: &str, res: Result<(), String>) -
     }
 }
 
-/// The inspector's session card names the session's profile (after the repository), only
-/// when more than one profile exists. The label only: never a path or a variable.
-pub fn detail_rows(details: &mut Vec<(String, String)>, v: &SessionView, st: &UiState) {
-    if !multi(st) {
-        return;
+#[cfg(test)]
+mod scope_line_tests {
+    use super::scope_hidden_line;
+
+    #[test]
+    fn scope_line_wording() {
+        assert_eq!(scope_hidden_line(0), None);
+        assert_eq!(
+            scope_hidden_line(1).as_deref(),
+            Some("1 hidden by profile scope")
+        );
+        assert_eq!(
+            scope_hidden_line(12).as_deref(),
+            Some("12 hidden by profile scope")
+        );
     }
-    let at = details
-        .iter()
-        .position(|(k, _)| k == "Repo")
-        .or_else(|| details.iter().position(|(k, _)| k == "Status"))
-        .map_or(details.len(), |i| i + 1);
-    details.insert(at, ("Profile".into(), label_of(st, &v.profile)));
 }
