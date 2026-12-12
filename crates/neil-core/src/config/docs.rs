@@ -309,6 +309,7 @@ pub static FIELDS: &[FieldDoc] = &[
     f("diary.summary_model", "The Claude model that writes diary summaries.", "`haiku`", L, None, FieldKind::Text),
     f("diary.summary_budget_usd", "Most US dollars one diary summary may spend.", "`0.02`", L, None, FieldKind::Float),
     f("diary.summary_max_per_day", "Most diary summaries per day.", "`50`", L, None, FieldKind::Int { min: 0, max: 100_000 }),
+    f("notes.sync_dir", "Folder that also holds each note as a markdown file; edits there are picked up.", "off", L, None, FieldKind::Path),
     f("organize.naming", "Let a cheap Claude model name sessions (costs money).", "`false`", L, None, FieldKind::Bool),
     f("organize.suggest", "Let a cheap Claude model suggest session groups (costs money).", "`false`", L, None, FieldKind::Bool),
     f("organize.model", "The Claude model that names and groups sessions.", "`haiku`", L, None, FieldKind::Text),

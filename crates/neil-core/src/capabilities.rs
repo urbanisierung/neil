@@ -944,9 +944,9 @@ pub static ALL: &[Capability] = &[
     Capability {
         id: "lanes.notes",
         title: "Notes in the lanes",
-        summary: "a n writes a note with a checklist; Space ticks a box, o opens a link.",
+        summary: "a n writes a note; a click or Space ticks a box. Optional markdown sync folder.",
         category: Category::Keyboard,
-        sections: &[],
+        sections: &["notes"],
         files: &[],
         commands: &[],
         docs: "docs/LANES.md",

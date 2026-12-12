@@ -93,6 +93,10 @@ pub enum Msg {
     Move(ActivityId, i32),
     /// `Space` in Details: tick or untick the box of the cursor line.
     Tick(ActivityId),
+    /// A click in the editor's field (screen cell).
+    Click(u16, u16),
+    /// The wheel over the editor's field (lines; positive scrolls down).
+    Wheel(i32),
 }
 
 pub fn wrap(m: Msg) -> Root {
@@ -182,6 +186,16 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 ed.error = None;
             }
         }
+        Msg::Click(x, y) => {
+            if let Some(ed) = app.lanes.note.editor.as_mut() {
+                click(ed, x, y);
+            }
+        }
+        Msg::Wheel(n) => {
+            if let Some(ed) = app.lanes.note.editor.as_mut() {
+                ed.area.scroll_by(n);
+            }
+        }
         Msg::Cancel => app.lanes.note.editor = None,
         Msg::Save => {
             let Some(ed) = app.lanes.note.editor.as_mut() else {
@@ -229,6 +243,58 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 Err(e) => app.lanes.fail(e),
             }
         }
+    }
+}
+
+/// A click in the field: the caret goes to the cell; on the `[ ]` of a checklist line the
+/// box is ticked or unticked as well (an ordinary edit: it can be undone with `Ctrl+Z`).
+fn click(ed: &mut Editor, x: u16, y: u16) {
+    let Some((row, col)) = ed.area.cell(x, y) else {
+        return;
+    };
+    let hit = box_hit(&ed.area.edit.borrow(), row, col);
+    ed.area.click(x, y);
+    if let Some(mark) = hit {
+        let mut e = ed.area.edit.borrow_mut();
+        let now = if e.text[mark..].starts_with(' ') {
+            "x"
+        } else {
+            " "
+        };
+        (e.anchor, e.cursor) = (Some(mark), mark + 1);
+        e.insert_text(now);
+        ed.error = None;
+    }
+}
+
+/// The byte of the mark of the box under visible row `row`, display column `col`, if the
+/// cell is on the `[`, the mark or the `]` of a checklist line that starts on that row.
+fn box_hit(e: &neil_ui::lineedit::LineEdit, row: usize, col: usize) -> Option<usize> {
+    let lines = e.visual_lines();
+    let first = e.scroll.min(lines.len().checked_sub(1)?);
+    let (s, _) = *lines.get(first + row)?;
+    // A wrapped continuation row is not the start of a line.
+    if s > 0 && e.text.as_bytes().get(s - 1) != Some(&b'\n') {
+        return None;
+    }
+    let end = e.text[s..].find('\n').map_or(e.text.len(), |p| s + p);
+    let line = &e.text[s..end];
+    let (a, b) = checklist::box_span(line)?;
+    if !(a..=b).contains(&col) {
+        return None;
+    }
+    Some(s + checklist::box_mark(line)?)
+}
+
+/// A pointer event over the editor (its field is the only hit target it handles).
+pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Root> {
+    use crate::rt::MouseAct;
+    typing(app).then_some(())?;
+    (ev.target.as_ref()?.id == FIELD_ID).then_some(())?;
+    match ev.act {
+        MouseAct::Click { .. } => Some(wrap(Msg::Click(ev.x, ev.y))),
+        MouseAct::Wheel(n) => Some(wrap(Msg::Wheel(i32::from(n) * 3))),
+        _ => None,
     }
 }
 

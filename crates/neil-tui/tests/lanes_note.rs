@@ -221,11 +221,9 @@ fn rows_tally_the_checklist_and_plain_notes_show_nothing() {
                 .unwrap_or_else(|| panic!("{n}:\n{s}"))
                 .to_string()
         };
-        // A narrow lane gives the status column up to the label's 12 cells (the full tally is
-        // in Details); the others show it whole.
-        let want = if c < 120 { " 1" } else { "1/3" };
-        assert!(line("Release che").contains(want), "{c}x{r}\n{s}");
-        assert!(line("Release che").contains('✎'));
+        // The tally is whole at every width: a narrow lane cuts the title instead.
+        assert!(line("Release").contains("1/3"), "{c}x{r}\n{s}");
+        assert!(line("Release").contains('✎'));
         let plain = line("Ideas");
         assert!(
             !plain.contains('/') && !plain.contains('✓') && !plain.contains('!'),
@@ -241,6 +239,22 @@ fn rows_tally_the_checklist_and_plain_notes_show_nothing() {
         assert!(!s.contains("!1/3"), "{s}");
         t.snapshot("lanes_note", &format!("activities_{c}x{r}"));
     }
+}
+
+/// At 80 columns the lane is narrow: the count `1/3` stays whole and the title is cut.
+#[test]
+fn the_count_survives_80_columns_and_the_title_is_cut() {
+    let mut t = at(80, 24);
+    t.core.theme = t.core.theme.quantize(ColorDepth::None);
+    t.input(neil_tui::rt::Input::Resize(80, 24));
+    let s = t.render();
+    let l = s
+        .lines()
+        .find(|l| l.contains("Release"))
+        .unwrap_or_else(|| panic!("{s}"));
+    assert!(l.contains("1/3"), "{s}");
+    assert!(!l.contains("Release checklist"), "title is cut:\n{s}");
+    t.snapshot("lanes_note", "count_80x24");
 }
 
 #[test]
@@ -422,4 +436,141 @@ fn find_reads_the_text_of_a_note() {
         s.contains("Find (1)") && s.contains("Release checklist · text"),
         "{s}"
     );
+}
+
+/// Screen cell of the first character of `needle` in the rendered screen.
+fn find_cell(t: &TestLoop<P>, needle: &str) -> (u16, u16) {
+    let s = t.render();
+    for (y, l) in s.lines().enumerate() {
+        if let Some(b) = l.find(needle) {
+            return (l[..b].chars().count() as u16, y as u16);
+        }
+    }
+    panic!("no {needle:?} on screen:\n{s}");
+}
+
+fn field_text(t: &TestLoop<P>) -> String {
+    app(t).lanes.note.editor.as_ref().unwrap().area.text()
+}
+
+fn caret(t: &TestLoop<P>) -> usize {
+    app(t)
+        .lanes
+        .note
+        .editor
+        .as_ref()
+        .unwrap()
+        .area
+        .edit
+        .borrow()
+        .cursor
+}
+
+#[test]
+fn a_click_in_the_editor_places_the_caret() {
+    let mut t = at(120, 40);
+    t.press("shift+tab").press("a").press("n");
+    t.type_text("alpha")
+        .press("enter")
+        .type_text("beta")
+        .press("enter");
+    t.type_text("gamma");
+    let (x, y) = find_cell(&t, "beta");
+    t.click(x + 2, y);
+    assert_eq!(caret(&t), "alpha\nbe".len());
+    // Typing goes in at the caret.
+    t.type_text("X");
+    assert_eq!(field_text(&t), "alpha\nbeXta\ngamma");
+    // A click past the end of a line puts the caret at its end.
+    let (x, y) = find_cell(&t, "gamma");
+    t.click(x + 20, y);
+    assert_eq!(caret(&t), field_text(&t).len());
+    // A click outside the field (the title bar of the modal) changes nothing.
+    let before = field_text(&t);
+    let (x, y) = find_cell(&t, "New note");
+    t.click(x, y);
+    assert_eq!(field_text(&t), before);
+    assert!(app(&t).lanes.note.editor.is_some());
+}
+
+#[test]
+fn a_click_on_a_box_toggles_it_and_only_there() {
+    let mut t = at(120, 40);
+    t.press("shift+tab").press("a").press("n");
+    t.type_text("Plan").press("enter");
+    t.type_text("- [ ] one").press("enter");
+    t.type_text("- [x] two").press("enter");
+    t.type_text("- [ ] three https://acme.example/widgets");
+    let (x, y) = find_cell(&t, "- [ ] one");
+    // On the `[`, the mark and the `]` of line 2: ticks it.
+    t.click(x + 2, y);
+    assert_eq!(
+        field_text(&t),
+        "Plan\n- [x] one\n- [x] two\n- [ ] three https://acme.example/widgets"
+    );
+    // On the mark of a ticked box: unticks it.
+    let (x, y) = find_cell(&t, "- [x] two");
+    t.click(x + 3, y);
+    assert!(field_text(&t).contains("- [ ] two"), "{}", field_text(&t));
+    t.click(x + 4, y);
+    assert!(field_text(&t).contains("- [x] two"), "{}", field_text(&t));
+    // On the dash, the item text or a plain line: only the caret moves.
+    let before = field_text(&t);
+    t.click(x, y).click(x + 8, y);
+    let (px, py) = find_cell(&t, "Plan");
+    t.click(px + 1, py);
+    assert_eq!(field_text(&t), before);
+    // The tick is one edit: Ctrl+Z puts it back.
+    let (x, y) = find_cell(&t, "- [ ] three");
+    t.click(x + 3, y);
+    assert!(field_text(&t).contains("- [x] three"));
+    t.press("ctrl+z");
+    assert!(field_text(&t).contains("- [ ] three"), "{}", field_text(&t));
+    // Saved with the new ticks.
+    t.press("ctrl+s");
+    let s = stored(&t, "Plan");
+    assert_eq!(neil_ui::checklist::parse(&s).0, 2, "{s}");
+}
+
+#[test]
+fn the_wheel_scrolls_the_editor_and_clicks_follow_the_scroll() {
+    let mut t = at(120, 40);
+    t.press("shift+tab").press("a").press("n");
+    let text: String = (1..=40).map(|i| format!("- [ ] item {i}\n")).collect();
+    t.msg(Msg::Lanes(L::Note(lanes::kinds::note::Msg::Paste(text))));
+    let scroll = |t: &TestLoop<P>| {
+        app(t)
+            .lanes
+            .note
+            .editor
+            .as_ref()
+            .unwrap()
+            .area
+            .edit
+            .borrow()
+            .scroll
+    };
+    let (x, y) = find_cell(&t, "- [ ] item 40");
+    let top = scroll(&t);
+    assert!(top > 0, "the caret at the end scrolled the field");
+    t.wheel(x + 4, y, -1);
+    assert_eq!(scroll(&t), top - 3);
+    t.wheel(x + 4, y, 1);
+    assert_eq!(scroll(&t), top);
+    // Past the top and the bottom it stops.
+    t.wheel(x + 4, y, -30);
+    assert_eq!(scroll(&t), 0);
+    t.wheel(x + 4, y, 30);
+    assert_eq!(scroll(&t), top);
+    // Scrolled up by two notches: a click ticks the item that is shown there.
+    t.wheel(x + 4, y, -2);
+    let (bx, by) = find_cell(&t, "- [ ] item 30");
+    t.click(bx + 3, by);
+    assert!(
+        field_text(&t).contains("- [x] item 30\n"),
+        "{}",
+        field_text(&t)
+    );
+    assert!(field_text(&t).contains("- [ ] item 29\n"));
+    assert!(field_text(&t).contains("- [ ] item 31\n"));
 }

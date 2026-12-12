@@ -5,6 +5,7 @@ Unknown keys are rejected. Keys named like `token|secret|password|api_key` are r
 | Section | Keys |
 |---|---|
 | `[global]` | `layout` (`stage`, the only layout; `classic` opens Stage with one notice), `data_dir` (sqlite lives here), `max_concurrent_sessions` (FIFO beyond), `claude_bin`, `default_environment` (unset by default; see "Which environment a session gets"), `default_profile` (unset with > 1 profile: the first by name, with a warning) |
+| `[notes]` | `sync_dir` (absolute or `~/…`; default off): keep each note as a markdown file in this folder and pick up edits made there. User config only: a later layer cannot set it. See [LANES.md](LANES.md#note-sync-folder-optional) |
 | `[backup]` | `dir` (absolute or `~/…`; default `<data_dir>/backups`), `keep` (rotation, default 7, ≥1), `interval_secs` (0 = off). Layers can only narrow: a later layer cannot introduce or move it. See [BACKUP.md](BACKUP.md) |
 | `[light]` | `rank` — permutation of `red blue yellow unknown pending green grey`, worst → best |
 | `[thresholds]` | `watchdog_secs` (no VT change ⇒ `vt.stall`), `context_warn_pct`, `poll_secs`, `auto_archive_after_secs` |
@@ -339,6 +340,7 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `diary.summary_model` | The Claude model that writes diary summaries. | `haiku` |
 | `diary.summary_budget_usd` | Most US dollars one diary summary may spend. | `0.02` |
 | `diary.summary_max_per_day` | Most diary summaries per day. | `50` |
+| `notes.sync_dir` | Folder that also holds each note as a markdown file; edits there are picked up. | off |
 | `organize.naming` | Let a cheap Claude model name sessions (costs money). | `false` |
 | `organize.suggest` | Let a cheap Claude model suggest session groups (costs money). | `false` |
 | `organize.model` | The Claude model that names and groups sessions. | `haiku` |

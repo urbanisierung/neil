@@ -185,6 +185,21 @@ impl TextArea {
         true
     }
 
+    /// The visible row and display column of screen cell `(x, y)`; `None` above or left of
+    /// the text (the origin is where the last paint put it).
+    pub fn cell(&self, x: u16, y: u16) -> Option<(usize, usize)> {
+        let (ox, oy) = self.origin.get();
+        (x >= ox && y >= oy).then(|| (usize::from(y - oy), usize::from(x - ox)))
+    }
+
+    /// Scrolls the view by `d` visual lines (the caret stays); stops at both ends.
+    pub fn scroll_by(&mut self, d: i32) {
+        let mut e = self.edit.borrow_mut();
+        let max = e.visual_lines().len().saturating_sub(e.rows.max(1));
+        let to = (e.scroll.min(max) as i64 + i64::from(d)).clamp(0, max as i64);
+        e.scroll = to as usize;
+    }
+
     /// The leaf that paints the field. `id` is its hit id; `focused` asks for the cursor.
     pub fn view(&self, id: &'static str, placeholder: &str, focused: bool) -> TextAreaView {
         TextAreaView {

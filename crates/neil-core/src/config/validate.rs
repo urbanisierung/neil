@@ -218,6 +218,14 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
     }
 
     validate_profiles(cfg, &env_names, &mut e);
+    if let Some(d) = &cfg.notes.sync_dir
+        && !super::profile::path_ok(d)
+    {
+        e.push(ConfigError::invalid(
+            "notes.sync_dir",
+            "must be absolute or ~/…",
+        ));
+    }
     if let Some(b) = &cfg.backup {
         if b.keep == 0 {
             e.push(ConfigError::invalid("backup.keep", "must be at least 1"));

@@ -129,6 +129,7 @@ pub const DEFS: &[Def] = &[
     d("ledger.prices", "Prices", "ledger.prices.<model>.", M, None),
     d("diary", "Diary", "diary.", S, None),
     d("organize", "Organize", "organize.", S, None),
+    d("notes", "Notes", "notes.", S, None),
     d("config_agent", "Config agent", "config_agent.", S, None),
     d("grants", "Session grants", "grants.", S, None),
     d("retention", "Retention", "retention.", S, None),

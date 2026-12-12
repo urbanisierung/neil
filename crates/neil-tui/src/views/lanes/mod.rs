@@ -1518,6 +1518,9 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
 
 /// A pointer event on a lane (`lanes.p`, `lanes.a`, `lanes.d`, `lanes.pick`).
 pub fn mouse(app: &App, ev: &MouseIn) -> Option<Root> {
+    if kinds::note::typing(app) {
+        return kinds::note::mouse(app, ev);
+    }
     let t = ev.target.as_ref()?;
     let id = t.id.as_ref();
     if id == picker::ID {

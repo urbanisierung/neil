@@ -49,9 +49,31 @@ On a selected activity: `Enter` shows it, `o` opens it (a PR or cloud session in
 
 ### Notes
 
-`a` `n` opens a multi-line field: the first line is the title, `Ctrl+S` saves, `Esc` cancels, `Enter` starts a new line. The text lives in this installation only (it is never synced) and holds at most 4 KiB; text that looks like a password or token is refused. A line that starts with `- [ ]` or `- [x]` is a box. The row shows the tally: `2/5`, and `✓` when all boxes are ticked; plain text shows nothing. A note never needs you.
+`a` `n` opens a multi-line field: the first line is the title, `Ctrl+S` saves, `Esc` cancels, `Enter` starts a new line. The text lives in this installation (unless you turn on the sync folder, see below) and holds at most 4 KiB; text that looks like a password or token is refused. A line that starts with `- [ ]` or `- [x]` is a box. The row shows the tally: `2/5`, and `✓` when all boxes are ticked; plain text shows nothing. A note never needs you.
 
-In Details (`Enter`, or `Tab` to the lane): `j` `k` move by line, `Space` ticks or unticks the box of the line, `o` opens the first `https://` address of the line (else the first of the note) in the browser, `e` edits. `o` and `Enter` in the Activities lane never open a link. Find (`/`) matches the text.
+In the editor the mouse works: a click puts the caret there, the wheel scrolls, and a click on the `[ ]` of a checklist line ticks or unticks it (`Ctrl+Z` undoes it). In Details (`Enter`, or `Tab` to the lane): `j` `k` move by line, `Space` ticks or unticks the box of the line, `o` opens the first `https://` address of the line (else the first of the note) in the browser, `e` edits. `o` and `Enter` in the Activities lane never open a link. Find (`/`) matches the text. At 80 columns the row keeps the count (`2/5`) whole and cuts the title instead.
+
+#### Note sync folder (optional)
+
+Set `notes.sync_dir` in your own config (`[notes]`, absolute or `~/…`) and Neil keeps each note as one markdown file in that folder. It is off when the key is not set. Nothing is written anywhere else, and a `./neil.toml` in a repository cannot turn it on. Point it at a folder you own; if you point it into a repository checkout, Neil writes there because you asked it to.
+
+```
+---
+id: note-1a2b3c-0
+title: "Release checklist"
+updated: 2026-12-12T10:00:00Z
+---
+Release checklist
+- [ ] tag widgets
+- [x] write the notes
+```
+
+- The text under the front matter is the note, as it is. Edit it in any editor. Neil looks at the folder every 3 seconds and picks up the change; the lane reloads by itself.
+- A new `*.md` file in the folder becomes a note. Neil adds an `id` to it. A file of another machine with an unknown `id` also becomes a note.
+- If you change a note in Neil and in its file between two checks, the newer change wins (the file's `updated` or its modification time, against the time Neil saw its change). The other text is not lost: it is saved next to it as `<id>.conflict-<time>.md`. Conflict copies are never read back.
+- Neil never deletes a file. A note you archive in Neil keeps its file and is not brought back. A file you delete stays deleted until the note changes in Neil.
+- Neil does not follow links, skips files whose name starts with `.`, and skips files over 16 KiB. A file that is empty, longer than 4 KiB, or holds something that looks like a password or token is not imported; the log says why.
+- All reading and writing runs in the background, never in the window. Changing `notes.sync_dir` applies after a restart. The sync memory (`note-sync.json`) is in the data folder, not in the notes folder.
 
 The `Slack` kind is kept only so that old rows load. It has no key, no row appears for it and nothing derives it.
 

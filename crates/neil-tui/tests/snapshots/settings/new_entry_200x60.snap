@@ -22,16 +22,17 @@
 │ Prices               ││                                                                                                                                                                              │
 │ Diary                ││                                                                                                                                                                              │
 │ Organize             ││                                                                                                                                                                              │
+│ Notes                ││                                                                                                                                                                              │
 │ Config agent         ││                                                                                                                                                                              │
 │ Session grants       ││                                                                                                                                                                              │
 │ Retention            ││                                                                                                                                                                              │
-│ Backup               ││                                                                                                                                                                              │
-│ Updates              ││                                           ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
-│ Web and remote       ││                                           ┃ id            demo-tab                                       ┃                                                                   │
-│ Integrations         ││                                           ┃ title                                                        ┃                                                                   │
-│ Bridges              ││                                           ┃ queue                                                        ┃                                                                   │
-│ Overlay              ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
-│ Light                ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Backup               ││                                           ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
+│ Updates              ││                                           ┃ id            demo-tab                                       ┃                                                                   │
+│ Web and remote       ││                                           ┃ title                                                        ┃                                                                   │
+│ Integrations         ││                                           ┃ queue                                                        ┃                                                                   │
+│ Bridges              ││                                           ┃ Short name of a tab on the web page.                         ┃                                                                   │
+│ Overlay              ││                                           ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                                                                   │
+│ Light                ││                                                                                                                                                                              │
 │ Groups               ││                                                                                                                                                                              │
 │ Key bindings         ││                                                                                                                                                                              │
 │ States               ││                                                                                                                                                                              │
@@ -45,7 +46,6 @@
 │ Setup repositories...││                                                                                                                                                                              │
 │ Config sync...       ││                                                                                                                                                                              │
 │ Reset Neil...        ││                                                                                                                                                                              │
-│                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │
 │                      ││                                                                                                                                                                              │

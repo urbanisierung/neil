@@ -199,6 +199,16 @@ impl<M> Widget<M> for Tree<M> {
     }
 }
 
+/// A count such as ` 2/5` (a note's checklist): data, not state, so the status column never
+/// cuts it; the label is cut instead. Short on purpose: `d/dd` and a space.
+fn is_tally(cells: &[(&'static str, super::theme::Tone)]) -> bool {
+    cells.len() <= 6
+        && cells.iter().any(|c| c.0 == "/")
+        && cells
+            .iter()
+            .all(|c| c.0 == "/" || c.0.trim().is_empty() || c.0.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// One row into its line. A selected row keeps the selection colours.
 fn paint(r: &Row<'_>, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
     let st = cx.style();
@@ -225,7 +235,12 @@ fn paint(r: &Row<'_>, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
         + if r.lead.is_some() { 2 } else { 0 };
     let used = end.saturating_sub(right) + 1 + fixed;
     let room = a.width.saturating_sub(used + 12);
-    let cells = &r.cells[..r.cells.len().min(usize::from(room.max(2)))];
+    let room = if is_tally(r.cells) {
+        r.cells.len()
+    } else {
+        usize::from(room.max(2))
+    };
+    let cells = &r.cells[..r.cells.len().min(room)];
     for (g, t) in cells.iter().rev() {
         right = right.saturating_sub(1);
         let st = if sel { st } else { st.fg(t.color(cx.theme)) };

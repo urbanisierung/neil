@@ -243,6 +243,8 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     if base.global.browser.is_some() {
         c.global.browser = base.global.browser.clone();
     }
+    // Where notes are written: the first (user) layer only; a repo file cannot start a sync.
+    c.notes = base.notes.clone();
     // The browser program: user layer only.
     c.open = base.open.clone();
     // Processes that outlive Neil: only the first (user) layer can ask for them.
