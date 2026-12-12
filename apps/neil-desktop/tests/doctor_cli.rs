@@ -519,3 +519,15 @@ fn perf_switch_prints_start_spans() {
         "silent without the switch"
     );
 }
+
+#[test]
+fn doctor_lists_configured_agents_only() {
+    let e = Env::new(true);
+    fake(&e.bin, "codex", "echo codex");
+    e.write_cfg("[[agent]]\nname = \"codex\"\n\n[[agent]]\nname = \"aider\"\n");
+    let o = e.neil(&["doctor"]);
+    let text = out(&o);
+    assert!(text.contains("agent codex:"), "{text}");
+    assert!(text.contains("agent aider: aider not found"), "{text}");
+    assert!(!text.contains("agent gemini"), "{text}");
+}

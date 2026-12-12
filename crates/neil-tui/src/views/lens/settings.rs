@@ -2471,8 +2471,11 @@ pub fn view(app: &App) -> Node<RootMsg> {
 
     let restart = Rc::new(s.restart.clone());
     let m2 = model.clone();
+    let rail = s.secs_list.clone();
+    let rail_len = model.secs.len() + ACTIONS.len();
     let secs_paint = Rc::new(
         move |i: usize, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, _| {
+            let cue = role(cx, Role::Warning);
             if i >= m2.secs.len() {
                 let label = ACTIONS.get(i - m2.secs.len()).map_or("", |x| x.0);
                 form::put(
@@ -2483,6 +2486,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
                     label,
                     cx.style(),
                 );
+                rail_cue(&rail, rail_len, i, a, b, cue);
                 return;
             }
             let def = &DEFS[m2.secs[i].def];
@@ -2498,6 +2502,7 @@ pub fn view(app: &App) -> Node<RootMsg> {
             if restart.iter().any(|r| r == key) {
                 form::put(b, a.x + 2 + n, a.y, 2, "↻", role(cx, Role::Warning));
             }
+            rail_cue(&rail, rail_len, i, a, b, cue);
         },
     );
     let secs = Node::leaf(
@@ -2620,6 +2625,30 @@ pub fn view(app: &App) -> Node<RootMsg> {
         root.push(popup(p, &name));
     }
     col("", root)
+}
+
+/// Scroll cue of the section rail: the first visible row shows `↑ n` when sections are above
+/// it and the last shows `↓ n` when sections are below, right-aligned over the row.
+fn rail_cue(
+    list: &ListState,
+    len: usize,
+    i: usize,
+    a: Rect,
+    b: &mut Buffer,
+    style: ratatui::style::Style,
+) {
+    let (top, rows) = (list.top(), usize::from(list.rows()));
+    let text = if i == top && top > 0 {
+        format!("↑{top}")
+    } else if rows > 0 && i + 1 == top + rows && top + rows < len {
+        format!("↓{}", len - top - rows)
+    } else {
+        return;
+    };
+    let w = text.chars().count() as u16 + 1;
+    if a.width > w {
+        form::put(b, a.x + a.width - w, a.y, w, &format!("{text} "), style);
+    }
 }
 
 fn popup(p: &Pop, name: &str) -> Node<RootMsg> {

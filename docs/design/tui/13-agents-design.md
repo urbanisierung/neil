@@ -32,56 +32,50 @@ mark), `opencode`, `codex`, `gemini`, `aider`. The user config can override a bu
 most 64 names per process). `[[agent]]` is read from the user config only (like `[open]`):
 a project `neil.toml` or a later layer cannot change which program runs.
 
-## 3. Flag verification (step 1)
+## 3. Flag verification
 
-Read on 2026-12-12 through a summarising fetcher; run `--help` once on a real install to
-confirm (follow-up F1).
+First read on 2026-12-12 through a summarising fetcher. Then checked on 2026-12-12 against the
+real installs in a container: `codex-cli 0.177.3`, `gemini 0.73.0`, `aider 0.86.2` (aider
+needs Python 3.12; 3.13 fails to build). Only `--help`, version output and file layout; no
+login, no key, no prompt sent. "verified (vX)" = seen in that version's `--help`.
 
-### Codex CLI (`codex`)
-
-Source A: <https://developers.openai.com/codex/cli/reference> (redirects to
-learn.chatgpt.com/docs/developer-commands?surface=cli).
-
-| Use | Syntax | Status |
-|---|---|---|
-| TUI with first prompt | `codex "<prompt>"` (positional `PROMPT`) | verified (A) |
-| Resume latest in this folder | `codex resume --last` ("most recent chat from the current working directory") | verified (A) |
-| Resume by id | `codex resume <SESSION_ID>` | verified (A); not used (Neil cannot read the id) |
-| Approvals / sandbox | `--ask-for-approval`, `--sandbox`; `--yolo` bypasses both | verified (A); Neil passes none |
-| Home | `CODEX_HOME` (default `~/.codex`) | verified (A) |
-| Token usage | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, `token_count` events | **assumed** (third-party pages only) → usage `none` |
-
-### Gemini CLI (`gemini`)
-
-Sources C: <https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/cli-reference.md>,
-D: <https://github.com/google-gemini/gemini-cli/blob/main/docs/cli/session-management.md>.
+### Codex CLI (`codex`, 0.177.3)
 
 | Use | Syntax | Status |
 |---|---|---|
-| Interactive with first prompt | `gemini -i "<prompt>"` (`--prompt-interactive`) | verified (C) |
-| Non-interactive (not used) | `-p` | verified (C) |
-| Resume latest (per project) | `gemini --resume latest` | verified (C, D) |
-| Approvals | `--approval-mode default\|auto_edit\|yolo\|plan` | verified (C); Neil passes none |
-| Sessions | `~/.gemini/tmp/<project_hash>/chats/` | verified (D) |
-| Token usage | `/stats` in the TUI; no file schema found | **assumed** → usage `none` |
+| TUI with first prompt | `codex [OPTIONS] [PROMPT]` | verified (0.177.3) |
+| Resume latest in this folder | `codex resume --last` (`resume [SESSION_ID] [PROMPT]`; `--all` turns the folder filter off) | verified (0.177.3) |
+| Resume by id | `codex resume <SESSION_ID>` (UUID or name) | verified (0.177.3); not used (Neil cannot read the id) |
+| Approvals / sandbox | `-a/--ask-for-approval`, `-s/--sandbox`, `--dangerously-bypass-approvals-and-sandbox`. **There is no `--yolo` in 0.177.3** (the earlier doc said so; Neil never passed it) | verified (0.177.3); Neil passes none |
+| Home | `CODEX_HOME` (default `~/.codex`) | seen in `--help` ("`$CODEX_HOME/<name>.config.toml`") |
+| Token usage | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl`, `token_count` events | **assumed**: a session file exists only after a model call (needs a login). Also `codex migrate-rollouts` moves "legacy local sessions to paginated thread history", so the layout is changing. → usage `none` |
 
-### aider (`aider`)
-
-Sources E: <https://aider.chat/docs/config/options.html>, F:
-<https://aider.chat/docs/usage/commands.html>.
+### Gemini CLI (`gemini`, 0.73.0)
 
 | Use | Syntax | Status |
 |---|---|---|
-| First message | `--message` sends one message **then exits** | verified (E) → not used |
-| Interactive with first message | none found | verified absence (E) → Neil types the prompt (`prompt = "type"`) |
-| Positional arguments | files to add to the chat | verified (E) → never the prompt |
-| Resume | `--restore-chat-history` (reads `.aider.chat.history.md` in the folder) | verified (E) |
-| Auto-yes | `--yes-always` | verified (E); Neil passes none |
-| Token usage | `/tokens`, cost lines in the TUI only | verified that no file source exists → usage `none` |
+| Interactive with first prompt | `gemini -i "<prompt>"` (`--prompt-interactive`: "execute the prompt and continue in interactive mode"). The positional `query` also starts interactive | verified (0.73.0) |
+| Non-interactive (not used) | `-p` | verified (0.73.0) |
+| Resume latest (per project) | `gemini --resume latest` (`-r`; also an index number) | verified (0.73.0) |
+| Approvals | `--approval-mode default\|auto_edit\|yolo\|plan`, `-y/--yolo` | verified (0.73.0); Neil passes none |
+| Sessions | `~/.gemini/tmp/<project>/...` (`--list-sessions`, `--session-id`, `--session-file` exist) | start-up creates `~/.gemini/tmp/<project>/.project_root`; the `chats/` folder is made at the first model call, so **assumed** |
+| Token usage | `/stats` in the TUI; no file schema | **assumed** (needs a login) → usage `none` |
+
+### aider (`aider`, 0.86.2)
+
+| Use | Syntax | Status |
+|---|---|---|
+| First message | `--message/--msg/-m` and `--message-file/-f` send one message, process the reply, **then exit** ("disables chat mode") | verified (0.86.2) → not used |
+| Interactive with first message | none in `--help`; `--load FILE` only runs `/commands` | verified absence (0.86.2) → Neil types the prompt (`prompt = "type"`) |
+| Positional arguments | `FILE ...` files to edit | verified (0.86.2) → never the prompt |
+| Resume | `--restore-chat-history` (default off); `--chat-history-file` default `.aider.chat.history.md` | verified (0.86.2) |
+| Auto-yes | `--yes-always` | verified (0.86.2); Neil passes none |
+| Token usage | `/tokens`, cost lines in the TUI only | verified that no file source exists in `--help` → usage `none` |
 
 Typing the prompt (`type`) reuses the bracketed-paste path that already serves Windows
 `.cmd` shims: the text is pasted once the program switches bracketed paste on, then Enter.
-That aider's prompt_toolkit input accepts it this way is **assumed** (F1).
+That aider's prompt_toolkit input accepts it this way is still **assumed**: aider checks its
+model and key at start and stops without a key, so the input line cannot be reached here.
 
 ## 4. Decisions
 
@@ -109,6 +103,6 @@ That aider's prompt_toolkit input accepts it this way is **assumed** (F1).
 
 | # | Item |
 |---|---|
-| F1 | Run `codex --help`, `codex resume --help`, `gemini --help`, `aider --help` on real installs; confirm aider takes a pasted first message. |
+| F1 | Done (see §3), except: aider pasted first message, Codex/Gemini session files and usage (all need a login). |
 | F2 | Codex usage reader from `$CODEX_HOME/sessions` once the format is documented. |
 | F3 | Resume by session id (codex, gemini) once Neil can learn the id without reading the screen. |
