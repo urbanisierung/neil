@@ -1197,7 +1197,29 @@ fn rows() -> Vec<Row> {
         row("lanes find (/)", lane_find),
         row("review note (R, c)", review_note),
         row("lanes handoff brief (H)", lane_handoff_brief),
+        row("lanes plugin item search (a e)", lane_ext_search),
     ]
+}
+
+fn lane_ext_search() -> Box<dyn Rig> {
+    use neil_tui::views::home::store::ItemKindLine;
+    use neil_tui::views::lanes::{Msg as L, kinds::ext};
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    t.press("a").press("e");
+    // One plugin item kind (the demo plugin's): the search field opens at once.
+    t.msg(Msg::Lanes(L::Ext(ext::Msg::Kinds(vec![ItemKindLine {
+        plugin: "acme-tracker".into(),
+        kind: "acme-tracker.ticket".into(),
+        label: "Ticket".into(),
+    }]))));
+    rig(t, |t| {
+        Got::Exact(
+            lanes_of(t)
+                .ext
+                .as_ref()
+                .map_or_else(|| "<no flow>".into(), |p| p.query.clone()),
+        )
+    })
 }
 
 fn lane_handoff_brief() -> Box<dyn Rig> {

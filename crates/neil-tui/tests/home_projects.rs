@@ -97,6 +97,13 @@ fn db() -> Db {
             None,
         ),
         act(K::WatchCmd, "w1", "Watch: cargo test -p billing", r, None),
+        act(
+            K::Ext,
+            "acme-tracker.ticket#T-2",
+            "Ticket: docs for v2",
+            r,
+            None,
+        ),
     ];
     let un = [
         act(K::Local, "u1", "Fix tax rounding", r, None),
