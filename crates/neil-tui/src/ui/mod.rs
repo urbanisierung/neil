@@ -10,15 +10,17 @@ pub use cascivo_tui::prelude::{
     button, card, col, dispatch, heading, input, keyhints, list, progress, render, row, spacer,
     sparkline, statusbar, table, tabs, text, toast, toasts,
 };
+/// Kit helpers that replaced Neil's own: OSC 52 copy, OSC 8 links, spinner, styled runs.
+pub use cascivo_tui::widgets::{
+    OSC52_MAX, Run, Spinner, clipboard_copy, hyperlink, rich, spinner, spinner_frame,
+};
 
 pub mod chart;
 pub mod form;
 pub mod palette;
 pub mod popup;
-pub mod rich;
 pub mod scroll;
 pub mod select;
-pub mod spinner;
 pub mod split;
 pub mod textarea;
 pub mod theme;

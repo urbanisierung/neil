@@ -10,8 +10,8 @@ use neil_vt::grid::{CONT, Grid, GridCell, GridRow, WIDE};
 pub type Pos = (usize, u16);
 
 /// Copies longer than this many bytes are cut (on a char boundary) before OSC 52: many
-/// terminals refuse or drop bigger clipboard sequences.
-pub const OSC52_MAX: usize = 100_000;
+/// terminals refuse or drop bigger clipboard sequences (the kit's limit).
+pub use crate::ui::OSC52_MAX;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -156,27 +156,17 @@ pub fn text(sel: &Selection, grid: &Grid, first: usize) -> String {
     out
 }
 
-/// The OSC 52 sequence that puts `text` on the host's clipboard (`ESC ] 52 ; c ; <base64>
-/// BEL`), cut to [`OSC52_MAX`] bytes.
+/// The OSC 52 sequence that puts `text` on the host's clipboard (the kit's
+/// `clipboard_copy`), cut to [`OSC52_MAX`] bytes on a char boundary so a long selection still
+/// copies its start.
 pub fn osc52(text: &str) -> Vec<u8> {
-    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut n = text.len().min(OSC52_MAX);
     while !text.is_char_boundary(n) {
         n -= 1;
     }
-    let mut out = b"\x1b]52;c;".to_vec();
-    for ch in text.as_bytes()[..n].chunks(3) {
-        let v = (ch.iter().enumerate()).fold(0u32, |v, (i, &x)| v | u32::from(x) << (16 - 8 * i));
-        for i in 0..4 {
-            out.push(if i <= ch.len() {
-                B64[(v >> (18 - 6 * i)) as usize & 63]
-            } else {
-                b'='
-            });
-        }
-    }
-    out.push(7);
-    out
+    crate::ui::clipboard_copy(&text[..n])
+        .unwrap_or_default()
+        .into_bytes()
 }
 
 #[cfg(test)]
@@ -376,18 +366,18 @@ pub(crate) mod tests {
 
     #[test]
     fn osc52_bytes() {
-        assert_eq!(osc52("hi"), b"\x1b]52;c;aGk=\x07");
-        assert_eq!(osc52("é漢"), b"\x1b]52;c;w6nmvKI=\x07");
-        assert_eq!(osc52("abc"), b"\x1b]52;c;YWJj\x07");
-        assert_eq!(osc52(""), b"\x1b]52;c;\x07");
+        assert_eq!(osc52("hi"), b"\x1b]52;c;aGk=\x1b\\");
+        assert_eq!(osc52("é漢"), b"\x1b]52;c;w6nmvKI=\x1b\\");
+        assert_eq!(osc52("abc"), b"\x1b]52;c;YWJj\x1b\\");
+        assert_eq!(osc52(""), b"\x1b]52;c;\x1b\\");
     }
 
     #[test]
     fn osc52_caps_on_a_char_boundary() {
         let s = format!("a{}", "é".repeat(60_000));
         let out = osc52(&s);
-        // 99_999 bytes kept (100_000 would split an é): 33_333 groups of 4.
-        assert_eq!(out.len(), 7 + 133_332 + 1);
-        assert!(!out[7..out.len() - 1].contains(&b'='));
+        // 74_993 bytes kept (74_994 would split an é): 24_998 groups of 4, one padded.
+        assert_eq!(out.len(), 7 + 99_992 + 2);
+        assert!(out.ends_with(b"\x1b\\"));
     }
 }
