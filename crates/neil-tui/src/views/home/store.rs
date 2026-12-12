@@ -576,6 +576,12 @@ pub trait Store: Send + Sync {
     ) -> Result<(Vec<neil_core::commands::Command>, Option<String>), String> {
         Err("Saved commands run only in the app".into())
     }
+    /// Makes one change to the saved commands of the user's config file (never a
+    /// repository's), checked first, written through a temporary file. The status line.
+    /// Blocks (file I/O).
+    fn edit_command(&self, _e: &neil_core::commands::Edit) -> Result<String, String> {
+        Err("Saved commands are edited only in the app".into())
+    }
     /// Starts command `c` in `project` as a service row (one row per command: run again, it
     /// restarts). `repo`: the project's first repository. The status line. Blocks (a fork).
     fn run_command(

@@ -47,10 +47,13 @@ Design: [`14-watch-design.md`](14-watch-design.md). User doc: [`docs/WATCHES.md`
 - The `!` hint is in `keys::lanes::PROJECTS` and `ACTIVITIES` after `Q`; it pushes `@ attach
   file` out of the 200-column footer (snapshots regenerated).
 
+## Added later
+
+- `every` (once only, min 5s): the host re-runs after the end of the last run, off the UI thread, no overlap; the reading and the need carry over (`Svc.held`).
+- Deleted pods: a 30s one-shot `kubectl get pods` (argv derived, `watch::reconcile_argv`) feeds `Watcher::reconcile`; a row a newer watch line set is kept.
+- `notify = false | "fail"`: in the spec; the desktop asks `View::tells()` before it sends.
+
 ## Cut or deferred
 
-- Interval re-run of `once` commands (`every = "10s"`): use `kubectl … -w` or `watch_cmd`.
-- `--output-watch-events` is read (`ADDED`/`MODIFIED`/`DELETED`), but without it a deleted pod
-  stays as `Terminating` in a `-w` table.
-- No per-command notification switch; no editing commands from the palette (edit the config).
-- Palette rows do not show live state; the rows in Activities do.
+- Done later: palette rows show glyph and reading of commands that have a row; `Ctrl+E` (edit, or copy a repo command) and `Ctrl+N` (add) open a form; `Ctrl+D` twice deletes. Pure edits: `commands::upsert_command` / `delete_command` (toml_edit, in place); file I/O in `commands::edit_user` on a job. The palette reads `[[command]]` from the user file itself, so a change shows before the hot reload.
+- The form does not edit `cwd`, `parser`, `ok`, `fail` (kept as they are). `Tab` is the lanes' key, so fields move with Up/Down.

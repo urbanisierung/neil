@@ -197,6 +197,8 @@ fn spec_round_trips_with_the_watch_fields() {
         parser: Some("rules".into()),
         ok: vec![],
         fail: vec!["(?i)panic".into()],
+        every: None,
+        notify: neil_core::commands::Notify::On,
         source: neil_core::commands::Source::User,
     };
     let s = Spec::of_command(&c, Some("acme/widgets".into()));
@@ -204,4 +206,203 @@ fn spec_round_trips_with_the_watch_fields() {
     assert_eq!(back, s);
     assert_eq!(back.parser(), neil_core::watch::Parser::Rules);
     neil_core::plan::check_item_spec(&s.to_json()).unwrap();
+}
+
+#[test]
+fn spec_round_trips_every_and_notify() {
+    use neil_core::commands::Notify;
+    let s = Spec {
+        argv: vec!["kubectl".into(), "rollout".into(), "status".into()],
+        mode: Mode::Once,
+        every: Some(Duration::from_secs(10)),
+        notify: Notify::Fail,
+        ..Default::default()
+    };
+    let v = s.to_json();
+    assert_eq!(
+        (v["every"].as_u64(), v["notify"].as_str()),
+        (Some(10), Some("fail"))
+    );
+    assert_eq!(Spec::parse(&v).unwrap(), s);
+    neil_core::plan::check_item_spec(&v).unwrap();
+    // Old specs have neither key.
+    let old = Spec::parse(&serde_json::json!({"argv": ["ls"], "mode": "once"})).unwrap();
+    assert_eq!((old.every, old.notify), (None, Notify::On));
+    let off = Spec {
+        notify: Notify::Off,
+        ..s
+    };
+    assert_eq!(Spec::parse(&off.to_json()).unwrap().notify, Notify::Off);
+}
+
+/// A `once` command with `every` runs again after each end, never twice at once, keeps its
+/// need between runs, tells once, and stops with the row.
+#[test]
+fn every_reruns_without_overlap_keeps_the_need_and_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let bus = neil_core::EventBus::new(256);
+    let mut rx = bus.subscribe();
+    let h = Host::with_env(Some(bus), vec![("PATH".into(), "/usr/bin:/bin".into())]);
+    let spec = Spec {
+        argv: [
+            "sh",
+            "-c",
+            "echo s >> runs.log; echo 'rollout failed'; sleep 0.3; echo e >> runs.log; exit 1",
+        ]
+        .map(String::from)
+        .to_vec(),
+        mode: Mode::Once,
+        every: Some(Duration::from_millis(200)),
+        ..Default::default()
+    };
+    h.start(5, spec, dir.path()).unwrap();
+    let log = dir.path().join("runs.log");
+    let text = || std::fs::read_to_string(&log).unwrap_or_default();
+    let mut dropped = false;
+    assert!(until(Duration::from_secs(15), || {
+        // After the first failure it keeps needing you, also while a run is in progress.
+        if text().matches('e').count() >= 1 && h.view(5).is_some_and(|v| !v.needs()) {
+            dropped = true;
+        }
+        text().matches('e').count() >= 3
+    }));
+    assert!(!dropped, "the need flashed between runs");
+    let t = text();
+    let t = t.lines().collect::<Vec<_>>();
+    // s e s e ...: a run starts only after the one before ended.
+    for (i, l) in t.iter().enumerate() {
+        assert_eq!(*l, if i % 2 == 0 { "s" } else { "e" }, "{t:?}");
+    }
+    h.stop(5);
+    std::thread::sleep(Duration::from_millis(300));
+    let n = text().lines().count();
+    std::thread::sleep(Duration::from_millis(800));
+    assert_eq!(
+        text().lines().count(),
+        n,
+        "it ran again after it was stopped"
+    );
+    let mut needs = 0;
+    while let Ok(e) = rx.try_recv() {
+        if e.kind == "service.needs" {
+            needs += 1;
+        }
+    }
+    assert_eq!(needs, 1, "one notification, not one per run");
+}
+
+/// A `-w` pods table never says a pod was deleted: the one-shot snapshot does. The snapshot
+/// is not part of the visible log, and `--output-watch-events` needs none.
+#[test]
+fn pods_watch_reconciles_deleted_pods_with_a_snapshot() {
+    let bin = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let k = bin.path().join("kubectl");
+    std::fs::write(
+        &k,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> {d}/calls.log\ncase \" $* \" in\n*\" -w \"*) cat {FIX}/kubectl_pods_w.txt; sleep 30;;\n*) cat {FIX}/kubectl_pods_snapshot.txt;;\nesac\n",
+            d = dir.path().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&k, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let h = host(bin.path());
+    h.set_reconcile_every(Duration::from_millis(150));
+    let spec = |args: &str| Spec {
+        argv: args.split_whitespace().map(String::from).collect(),
+        ..Default::default()
+    };
+    h.start(1, spec("kubectl get pods -n demo -w"), dir.path())
+        .unwrap();
+    assert!(until(Duration::from_secs(10), || h
+        .view(1)
+        .and_then(|v| v.watch)
+        .is_some_and(|w| w.text == "2 pods · 2 ready")));
+    let v = h.view(1).unwrap();
+    assert!(!v.needs());
+    assert_eq!(
+        v.lines.len(),
+        7,
+        "the snapshot is not in the log: {:?}",
+        v.lines
+    );
+    let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    assert!(calls.lines().any(|l| l == "get pods -n demo"), "{calls}");
+    // With watch events there is no snapshot.
+    let before = std::fs::read_to_string(dir.path().join("calls.log"))
+        .unwrap()
+        .lines()
+        .count();
+    h.stop(1);
+    h.start(
+        2,
+        spec("kubectl get pods -w --output-watch-events"),
+        dir.path(),
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(700));
+    let calls = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    assert!(
+        calls.lines().skip(before).all(|l| l.contains("-w")),
+        "{calls}"
+    );
+    // Stopped rows take no more snapshots.
+    h.stop(2);
+    std::thread::sleep(Duration::from_millis(300));
+    let n = std::fs::read_to_string(dir.path().join("calls.log"))
+        .unwrap()
+        .lines()
+        .count();
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("calls.log"))
+            .unwrap()
+            .lines()
+            .count(),
+        n
+    );
+}
+
+#[test]
+fn notify_setting_decides_what_is_told() {
+    use neil_core::commands::Notify;
+    use neil_core::kind::State;
+    use neil_core::watch::Summary;
+    use neil_orchestrator::service::{Phase, View};
+    let waiting = View {
+        phase: Phase::Up,
+        watch: Some(Summary {
+            state: State::Waiting,
+            needs: true,
+            ..Summary::default()
+        }),
+        ..View::default()
+    };
+    let bad = View {
+        watch: Some(Summary {
+            state: State::Failed,
+            needs: true,
+            ..Summary::default()
+        }),
+        ..waiting.clone()
+    };
+    let exit1 = View {
+        phase: Phase::Exited(1),
+        ..View::default()
+    };
+    for (n, w, b, e) in [
+        (Notify::On, true, true, true),
+        (Notify::Off, false, false, false),
+        (Notify::Fail, false, true, true),
+    ] {
+        let t = |v: &View| {
+            View {
+                notify: n,
+                ..v.clone()
+            }
+            .tells()
+        };
+        assert_eq!((t(&waiting), t(&bad), t(&exit1)), (w, b, e), "{n:?}");
+    }
 }

@@ -374,6 +374,8 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `command.parser` | How output becomes state: `auto`, `kubectl-pods`, `docker-ps`, `rules` … (WATCHES.md). | `auto` |
 | `command.ok` | Regular expressions: a matching line means all is well. | none |
 | `command.fail` | Regular expressions: a matching line means it failed and needs you. | none |
+| `command.every` | `once` only: run again this long after the last run ended (`"10s"`, `"1h"`; min 5s). | run once |
+| `command.notify` | Notify when it needs you (`true`), never (`false`) or only when it failed (`"fail"`). | `true` |
 | `config_agent.model` | The Claude model for Configure with agent (`--model` overrides once). | `haiku` |
 <!-- config-docs:end -->
 

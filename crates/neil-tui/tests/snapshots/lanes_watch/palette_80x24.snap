@@ -3,8 +3,8 @@
 ┌ Projects ●1 (… ┐┏ ▶ Activities (2) ━━━━┓┌ Details ───────────────────────────┐
 │   Wi┏ Run a command ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓     │
 │     ┃ ! ▏                                                              ┃     │
-│     ┃ › ↺ pods                                         ran here before ┃     │
-│     ┃ › ↺ rollout                                      ran here before ┃ Cra…│
+│     ┃ ✗ ↺ pods                        3 pods · 2 ready · 1 CrashLoopBa ┃     │
+│     ┃ ✓ ↺ rollout                     deployment "widgets-api" success ┃ Cra…│
 │     ┃ › logs                          $ kubectl logs -f deploy/widgets ┃     │
 │     ┃ › compose                       once · $ docker compose ps · rep ┃     │
 │     ┃                                                                  ┃rts  │
@@ -19,7 +19,7 @@
 │     ┃                                                                  ┃ 1/1 │
 │     ┃                                                                  ┃ 0/1 │
 │     ┃                                                                  ┃ 0/1 │
-│     ┃ Enter run · ↑↓ move · Esc close                                  ┃ 0/1 │
+│     ┃ Enter run · ^E edit · ^N add · ↑↓ move · Esc close               ┃ 0/1 │
 │     ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛ 0/1 │
 └────────────────┘┗━━━━━━━━━━━━━━━━━━━━━━┛└────────────────────────────────────┘
  Enter details · a add · . actions                    Ctrl+K menu · Ctrl+Q quit

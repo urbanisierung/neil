@@ -1105,8 +1105,25 @@ cfg!(
         /// Regular expressions: a matching line means it failed (needs you).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub fail: Vec<String>,
+        /// `once` only: run it again this long after the last run ended (`"10s"`, `"2m"`,
+        /// `"1h"`; at least 5 seconds).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub every: Option<String>,
+        /// `true` (default): notify when it needs you. `false`: never. `"fail"`: only when it
+        /// failed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub notify: Option<CommandNotify>,
     }
 );
+
+/// The `notify` setting of a saved command: `true`, `false` or `"fail"`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum CommandNotify {
+    Flag(bool),
+    Word(String),
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

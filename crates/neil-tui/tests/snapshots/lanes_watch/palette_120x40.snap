@@ -11,8 +11,8 @@
 │                        │┃                                  ┃│NAME                           READY  STATUS           …│
 │                        │┏ Run a command ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓0/1    CrashLoopBackOff …│
 │                        │┃ ! ▏                                                              ┃1/1    Running          …│
-│                        │┃ › ↺ pods                                         ran here before ┃1/1    Running          …│
-│                        │┃ › ↺ rollout                                      ran here before ┃owser · t with Neil · j/k│
+│                        │┃ ✗ ↺ pods                        3 pods · 2 ready · 1 CrashLoopBa ┃1/1    Running          …│
+│                        │┃ ✓ ↺ rollout                     deployment "widgets-api" success ┃owser · t with Neil · j/k│
 │                        │┃ › logs                          $ kubectl logs -f deploy/widgets ┃                         │
 │                        │┃ › compose                       once · $ docker compose ps · rep ┃ READY   STATUS          │
 │                        │┃                                                                  ┃ 1/1     Running         │
@@ -27,7 +27,7 @@
 │                        │┃                                                                  ┃                         │
 │                        │┃                                                                  ┃                         │
 │                        │┃                                                                  ┃                         │
-│                        │┃ Enter run · ↑↓ move · Esc close                                  ┃                         │
+│                        │┃ Enter run · ^E edit · ^N add · ↑↓ move · Esc close               ┃                         │
 │                        │┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                         │
 │                        │┃                                  ┃│                                                        │
 │                        │┃                                  ┃│                                                        │

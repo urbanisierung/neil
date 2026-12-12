@@ -280,6 +280,15 @@
           "x-neil-default": "the project's first repository checkout",
           "x-neil-tier": "later"
         },
+        "every": {
+          "description": "`once` only: run again this long after the last run ended (`\"10s\"`, `\"1h\"`; min 5s).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "run once",
+          "x-neil-tier": "later"
+        },
         "fail": {
           "description": "Regular expressions: a matching line means it failed and needs you.",
           "items": {
@@ -302,6 +311,19 @@
           "description": "A saved command's name in the `!` palette (WATCHES.md).",
           "type": "string",
           "x-neil-default": "none",
+          "x-neil-tier": "later"
+        },
+        "notify": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CommandNotify"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Notify when it needs you (`true`), never (`false`) or only when it failed (`\"fail\"`).",
+          "x-neil-default": "`true`",
           "x-neil-tier": "later"
         },
         "ok": {
@@ -337,6 +359,17 @@
         "argv"
       ],
       "type": "object"
+    },
+    "CommandNotify": {
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        }
+      ],
+      "description": "The `notify` setting of a saved command: `true`, `false` or `\"fail\"`."
     },
     "ConfigAgentCfg": {
       "additionalProperties": false,

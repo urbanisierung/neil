@@ -14,9 +14,11 @@
 //! `service.state` on every change and `service.out` at most every [`OUT_EVERY`].
 
 use neil_backend::{PtyHost, PtySize};
+use neil_core::commands::Notify;
 use neil_core::{Event, EventBus, SessionId};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
@@ -30,6 +32,12 @@ pub const MAX_LINE: usize = 2_000;
 pub const OUT_EVERY: Duration = Duration::from_millis(250);
 /// A new service shows `starting` until its first output, at most this long.
 const STARTING: Duration = Duration::from_secs(2);
+/// Time between the snapshots that drop deleted pods from a `kubectl get pods -w` watch.
+pub const RECONCILE_EVERY: Duration = Duration::from_secs(30);
+/// A snapshot that runs longer than this is killed.
+const RECONCILE_MAX: Duration = Duration::from_secs(20);
+/// Most bytes of a snapshot read.
+const RECONCILE_BYTES: u64 = 1 << 20;
 /// Wait before a restart after a failure.
 const BACKOFF: Duration = Duration::from_millis(500);
 /// The terminal size a service sees.
@@ -86,6 +94,10 @@ pub struct Spec {
     /// Patterns: a matching line means ok / failed (`neil_core::watch`).
     pub ok: Vec<String>,
     pub fail: Vec<String>,
+    /// `once` only: run it again this long after the last run ended (`every = "10s"`).
+    pub every: Option<Duration>,
+    /// When a need is told (`notify`; the desktop asks [`View::tells`]).
+    pub notify: neil_core::commands::Notify,
 }
 
 impl Spec {
@@ -115,6 +127,18 @@ impl Spec {
         if !self.fail.is_empty() {
             v["fail"] = self.fail.clone().into();
         }
+        if let Some(e) = self.every {
+            v["every"] = if e.subsec_nanos() == 0 {
+                e.as_secs().into()
+            } else {
+                e.as_secs_f64().into()
+            };
+        }
+        match self.notify {
+            Notify::On => {}
+            Notify::Off => v["notify"] = false.into(),
+            Notify::Fail => v["notify"] = "fail".into(),
+        }
         v
     }
 
@@ -134,6 +158,8 @@ impl Spec {
             parser: c.parser.clone(),
             ok: c.ok.clone(),
             fail: c.fail.clone(),
+            every: c.every.map(Duration::from_secs),
+            notify: c.notify,
         }
     }
 
@@ -187,6 +213,14 @@ impl Spec {
             parser: s("parser"),
             ok: strings(&v["ok"]),
             fail: strings(&v["fail"]),
+            every: (v["every"].as_f64())
+                .filter(|e| e.is_finite() && *e > 0.0 && *e <= 86_400.0)
+                .map(Duration::from_secs_f64),
+            notify: match &v["notify"] {
+                serde_json::Value::Bool(false) => Notify::Off,
+                serde_json::Value::String(w) if w == "fail" => Notify::Fail,
+                _ => Notify::On,
+            },
         })
     }
 
@@ -354,6 +388,11 @@ pub struct View {
     pub name: Option<String>,
     /// The command as one line (`Spec::line`).
     pub line: String,
+    /// `notify` of the saved command.
+    pub notify: Notify,
+    /// A run again (`every`) is on and the run before needed you: it still does until this
+    /// one says otherwise (no flash between runs).
+    pub held: bool,
 }
 
 impl View {
@@ -362,7 +401,23 @@ impl View {
     pub fn needs(&self) -> bool {
         matches!(&self.phase, Phase::Exited(c) if *c != 0)
             || matches!(self.phase, Phase::Failed(_))
+            || (self.held && self.running())
             || (self.watch.as_ref()).is_some_and(|w| w.needs && self.phase != Phase::Stopped)
+    }
+
+    /// Whether a notification of this need is sent: `notify` says so (`fail`: only when the
+    /// run or the watch really failed, not while it only waits).
+    pub fn tells(&self) -> bool {
+        match self.notify {
+            Notify::On => true,
+            Notify::Off => false,
+            Notify::Fail => {
+                matches!(&self.phase, Phase::Exited(c) if *c != 0)
+                    || matches!(self.phase, Phase::Failed(_))
+                    || (self.watch.as_ref())
+                        .is_some_and(|w| w.state == neil_core::kind::State::Failed)
+            }
+        }
     }
 
     /// Running now (starting or up).
@@ -403,6 +458,8 @@ struct Svc {
     watcher: Option<neil_core::watch::Watcher>,
     /// `service.needs` was sent and it still needs you (sent again only after it was fine).
     told: bool,
+    /// The run before needed you and this one is an `every` rerun that has not ended yet.
+    held: bool,
 }
 
 struct Inner {
@@ -415,6 +472,8 @@ struct Inner {
     /// Processes started and not yet ended (stop waits for them).
     alive: Mutex<HashSet<SessionId>>,
     ended: Condvar,
+    /// Milliseconds between the one-shot `kubectl get pods` snapshots of a pods watch.
+    reconcile_ms: AtomicU64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -458,9 +517,16 @@ impl Host {
             map: Mutex::default(),
             alive: Mutex::default(),
             ended: Condvar::new(),
+            reconcile_ms: AtomicU64::new(RECONCILE_EVERY.as_millis() as u64),
         });
         flusher(Arc::downgrade(&inner));
         Self { inner }
+    }
+
+    /// Changes the time between pod snapshots (tests; takes effect at the next wait).
+    pub fn set_reconcile_every(&self, every: Duration) {
+        let ms = every.as_millis().clamp(1, u128::from(u64::MAX)) as u64;
+        self.inner.reconcile_ms.store(ms, Ordering::Relaxed);
     }
 
     /// Starts service `id` from `spec` in `dir`. Refused while it runs. BLOCKS for the fork:
@@ -569,6 +635,7 @@ fn start_in(inner: &Arc<Inner>, id: i64, spec: Spec, dir: &Path) -> Result<(), S
             dirty: false,
             watcher: None,
             told: false,
+            held: false,
         });
         if s.spec != spec || s.watcher.is_none() {
             s.watcher = spec.watcher();
@@ -577,7 +644,7 @@ fn start_in(inner: &Arc<Inner>, id: i64, spec: Spec, dir: &Path) -> Result<(), S
         s.dir = dir.to_path_buf();
         s.restarts = 0;
     }
-    spawn(inner, id)
+    spawn(inner, id, false)
 }
 
 /// Stops `id`; the process it stopped, if one ran.
@@ -587,6 +654,7 @@ fn stop_in(inner: &Inner, id: i64) -> Option<SessionId> {
         let s = m.get_mut(&id)?;
         s.run += 1;
         let sid = s.pty.take();
+        s.held = false;
         if sid.is_some() {
             s.phase = Phase::Stopped;
         }
@@ -634,20 +702,27 @@ fn view_of(s: &Svc) -> View {
             .and_then(neil_core::watch::Watcher::summary),
         name: s.spec.name.clone(),
         line: s.spec.line(),
+        notify: s.spec.notify,
+        held: s.held,
     }
 }
 
 /// Starts the current run of `id` (its spec and folder are in the map).
-fn spawn(inner: &Arc<Inner>, id: i64) -> Result<(), String> {
+/// `rerun`: an `every` run again (the reading, the need and the told flag carry over, so
+/// nothing flashes and a failure is told once).
+fn spawn(inner: &Arc<Inner>, id: i64, rerun: bool) -> Result<(), String> {
     let (spec, dir, run) = {
         let mut m = lock(&inner.map);
         let s = m.get_mut(&id).ok_or("unknown service")?;
+        s.held = rerun && view_needs(s);
         s.run += 1;
         s.phase = Phase::Starting;
         if let Some(w) = &mut s.watcher {
             w.reset();
         }
-        s.told = false;
+        if !rerun {
+            s.told = false;
+        }
         (s.spec.clone(), s.dir.clone(), s.run)
     };
     let (prog, args) = spec
@@ -668,6 +743,7 @@ fn spawn(inner: &Arc<Inner>, id: i64) -> Result<(), String> {
             let msg = format!("{prog}: {e}");
             if let Some(s) = lock(&inner.map).get_mut(&id).filter(|s| s.run == run) {
                 s.phase = Phase::Failed(msg.clone());
+                s.held = false;
             }
             announce(inner, id, "service.state");
             return Err(msg);
@@ -694,6 +770,13 @@ fn spawn(inner: &Arc<Inner>, id: i64) -> Result<(), String> {
         let _ = inner.pty.terminate(&sid);
     }
     announce(inner, id, "service.state");
+    if !stale
+        && spec.mode == Mode::Keep
+        && (neil_core::watch::reconcile_argv(&spec.argv)).is_some()
+        && spec.parser() == neil_core::watch::Parser::KubectlPods
+    {
+        reconcile_loop(inner, id, run);
+    }
     let neil_backend::SpawnedSession {
         mut output, exit, ..
     } = spawned;
@@ -737,9 +820,13 @@ fn ended(inner: &Arc<Inner>, id: i64, run: u64, code: i32) {
         }
         s.pty = None;
         s.phase = Phase::Exited(code);
+        s.held = false;
         if let Some(w) = &mut s.watcher {
             w.finish(code);
         }
+        let every = (s.spec.mode == Mode::Once)
+            .then_some(s.spec.every)
+            .flatten();
         let again = s.spec.mode == Mode::Keep
             && s.spec.restart == Restart::OnFailure
             && code != 0
@@ -747,9 +834,9 @@ fn ended(inner: &Arc<Inner>, id: i64, run: u64, code: i32) {
         if again {
             s.restarts += 1;
         }
-        (again, newly_needs(s))
+        (again, newly_needs(s), every)
     };
-    let (again, needs) = again;
+    let (again, needs, every) = again;
     announce(inner, id, "service.state");
     if needs {
         announce(inner, id, "service.needs");
@@ -758,10 +845,180 @@ fn ended(inner: &Arc<Inner>, id: i64, run: u64, code: i32) {
         std::thread::sleep(BACKOFF);
         // Still this run's turn (nobody stopped or started it meanwhile).
         let ok = lock(&inner.map).get(&id).is_some_and(|s| s.run == run);
-        if ok && let Err(e) = spawn(inner, id) {
+        if ok && let Err(e) = spawn(inner, id, false) {
             tracing::debug!(id, "service restart failed: {e}");
         }
     }
+    if let Some(every) = every {
+        rerun_loop(inner, id, run, every);
+    }
+}
+
+/// Run `run` of a `once` service with `every` ended: after `every` start it again, unless it
+/// was stopped or started meanwhile (the run number moved) or Neil is quitting. One thread
+/// that waits, never overlapping: the next wait starts when the run it started ends.
+fn rerun_loop(inner: &Arc<Inner>, id: i64, run: u64, every: Duration) {
+    let w = Arc::downgrade(inner);
+    std::thread::spawn(move || {
+        let mut run = run;
+        loop {
+            if !nap(&w, id, run, every) {
+                return;
+            }
+            let Some(inner) = w.upgrade() else { return };
+            match spawn(&inner, id, true) {
+                // The new run's end schedules the next one.
+                Ok(()) => return,
+                Err(e) => {
+                    tracing::debug!(id, "service rerun failed: {e}");
+                    match lock(&inner.map).get(&id) {
+                        Some(s) => run = s.run,
+                        None => return,
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Sleeps `d` in short steps; `false` when `run` of `id` is no longer the current, ended one
+/// (stopped, started again, forgotten) or the host is gone.
+fn nap(w: &Weak<Inner>, id: i64, run: u64, d: Duration) -> bool {
+    let until = Instant::now() + d;
+    loop {
+        {
+            let Some(inner) = w.upgrade() else {
+                return false;
+            };
+            let m = lock(&inner.map);
+            if !m.get(&id).is_some_and(|s| s.run == run && s.pty.is_none()) {
+                return false;
+            }
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return true;
+        }
+        std::thread::sleep(left.min(Duration::from_millis(50)));
+    }
+}
+
+/// Every [`RECONCILE_EVERY`] while `run` of `id` runs: a one-shot `kubectl get pods` with the
+/// watch's selectors, its table handed to the watcher as a snapshot, so a deleted pod (a `-w`
+/// table never says so) leaves the reading. One thread per run, no overlap (the next wait
+/// starts after the last snapshot), argv only, output bounded and redacted, never in the log.
+fn reconcile_loop(inner: &Arc<Inner>, id: i64, run: u64) {
+    let w = Arc::downgrade(inner);
+    std::thread::spawn(move || {
+        loop {
+            let ms = match w.upgrade() {
+                Some(i) => i.reconcile_ms.load(Ordering::Relaxed),
+                None => return,
+            };
+            let until = Instant::now() + Duration::from_millis(ms);
+            while Instant::now() < until {
+                if !current(&w, id, run) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50).min(Duration::from_millis(ms)));
+            }
+            let Some(inner) = w.upgrade() else { return };
+            let (argv, dir, env, since) = {
+                let m = lock(&inner.map);
+                let Some(s) = m.get(&id).filter(|s| s.run == run && s.pty.is_some()) else {
+                    return;
+                };
+                let since = s
+                    .watcher
+                    .as_ref()
+                    .map_or(0, neil_core::watch::Watcher::mark);
+                (
+                    neil_core::watch::reconcile_argv(&s.spec.argv),
+                    s.dir.clone(),
+                    inner.env.clone(),
+                    since,
+                )
+            };
+            let Some(argv) = argv else { return };
+            let Some(text) = snapshot(&w, id, run, &argv, &dir, &env) else {
+                continue;
+            };
+            let text = inner.redactor.redact(&text);
+            let lines: Vec<&str> = text.lines().collect();
+            let (changed, needs) = {
+                let mut m = lock(&inner.map);
+                let Some(s) = m.get_mut(&id).filter(|s| s.run == run) else {
+                    return;
+                };
+                let changed = (s.watcher.as_mut()).is_some_and(|w| w.reconcile(&lines, since));
+                if changed {
+                    s.out_at = None;
+                }
+                (changed, changed && newly_needs(s))
+            };
+            if changed {
+                announce(&inner, id, "service.out");
+            }
+            if needs {
+                announce(&inner, id, "service.needs");
+            }
+        }
+    });
+}
+
+fn current(w: &Weak<Inner>, id: i64, run: u64) -> bool {
+    let Some(inner) = w.upgrade() else {
+        return false;
+    };
+    let m = lock(&inner.map);
+    m.get(&id).is_some_and(|s| s.run == run && s.pty.is_some())
+}
+
+/// Runs `argv` once (no shell, the service's scrubbed environment, no input, errors dropped)
+/// and returns its first [`RECONCILE_BYTES`] of output. `None`: it did not run, failed, took
+/// longer than [`RECONCILE_MAX`], or the row was stopped meanwhile (the child is killed).
+fn snapshot(
+    w: &Weak<Inner>,
+    id: i64,
+    run: u64,
+    argv: &[String],
+    dir: &Path,
+    env: &[(String, String)],
+) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    let (prog, args) = argv.split_first()?;
+    let mut c = Command::new(prog);
+    c.args(args)
+        .current_dir(dir)
+        .env_clear()
+        .envs(env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = c.spawn().ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = vec![];
+        let _ = (&mut out).take(RECONCILE_BYTES).read_to_end(&mut buf);
+        buf
+    });
+    let start = Instant::now();
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st.success(),
+            Ok(None) => {}
+            Err(_) => break false,
+        }
+        if start.elapsed() > RECONCILE_MAX || !current(w, id, run) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let buf = reader.join().ok()?;
+    ok.then(|| plain(&String::from_utf8_lossy(&buf)))
 }
 
 /// How long the exit waits for the output reader to drain after the process ended.
@@ -779,6 +1036,7 @@ fn view_needs(s: &Svc) -> bool {
     let failed =
         matches!(&s.phase, Phase::Exited(c) if *c != 0) || matches!(s.phase, Phase::Failed(_));
     failed
+        || s.held
         || (s.phase != Phase::Stopped
             && (s.watcher.as_ref())
                 .and_then(neil_core::watch::Watcher::summary)

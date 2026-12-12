@@ -89,6 +89,8 @@ const HAND_LIST: &[&str] = &[
     "command.parser",
     "command.ok",
     "command.fail",
+    "command.every",
+    "command.notify",
 ];
 
 fn walk(v: &toml::Value, path: &str, out: &mut BTreeSet<String>) {
