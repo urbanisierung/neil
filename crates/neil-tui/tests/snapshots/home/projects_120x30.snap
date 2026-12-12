@@ -2,8 +2,8 @@
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌────────────────────────┐┌ Projects ──────────────────────────────────────────────────────────────────────────────────┐
 │Groups                  ││1 projects · 3 unsorted                                                                     │
-│ Projects             1 ││◆ Billing rewrite                                                               8 activities│
-│  ◆ Billing rewrite   8 ││Unsorted (3)                                                                                │
+│ Projects             1 ││◆ Billing rewrite                                                               9 activities│
+│  ◆ Billing rewrite   9 ││Unsorted (3)                                                                                │
 │  ○ Unsorted          3 ││○ Tidy the docs index                                            local session no suggestion│
 │ acme/demo-0          1 ││○ Draft the migration notes                                  cloud session → Billing rewrite│
 │ acme/demo-1          0 ││○ Fix tax rounding                                           local session → Billing rewrite│

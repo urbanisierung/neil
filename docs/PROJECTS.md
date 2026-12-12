@@ -25,6 +25,7 @@ can need you, parent of sessions). The kinds:
   sessions started from it with `s` file under it)
 - a workflow run (`a r`, [Workflow runs](RUNS.md))
 - a service (`⇄`, `a d`): a local process Neil runs, see [SERVICES.md](SERVICES.md)
+- an external item (a ticket or incident a plugin lists; `a e`, [PLUGINS.md](PLUGINS.md#items-as-activities))
 
 Activities come from what Neil already stores. A new activity lands in **Unsorted**. If exactly
 one project covers its repository, Neil suggests that project. An exact `owner/name` match wins

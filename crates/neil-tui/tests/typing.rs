@@ -1231,6 +1231,7 @@ fn rows() -> Vec<Row> {
         row("lanes add an issue: filter (a i)", lane_issue_filter).drop(" "),
         row("lanes session brief (s on an issue)", lane_session_brief),
         row("lanes picker: run a service (a d)", lane_service_command),
+        row("lanes plugin item search (a e)", lane_ext_search),
     ]
 }
 
@@ -1257,6 +1258,27 @@ fn lane_session_brief() -> Box<dyn Rig> {
             (lanes_of(t).brief.as_ref())
                 .and_then(brief::State::text)
                 .unwrap_or_else(|| "<no form>".into()),
+        )
+    })
+}
+
+fn lane_ext_search() -> Box<dyn Rig> {
+    use neil_tui::views::home::store::ItemKindLine;
+    use neil_tui::views::lanes::{Msg as L, kinds::ext};
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    t.press("a").press("e");
+    // One plugin item kind (the demo plugin's): the search field opens at once.
+    t.msg(Msg::Lanes(L::Ext(ext::Msg::Kinds(vec![ItemKindLine {
+        plugin: "acme-tracker".into(),
+        kind: "acme-tracker.ticket".into(),
+        label: "Ticket".into(),
+    }]))));
+    rig(t, |t| {
+        Got::Exact(
+            lanes_of(t)
+                .ext
+                .as_ref()
+                .map_or_else(|| "<no flow>".into(), |p| p.query.clone()),
         )
     })
 }

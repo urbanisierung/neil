@@ -1,7 +1,7 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Project ─────────────────────────────────────────────────────────────────────┐
-│8 activities                                                                  │
+│9 activities                                                                  │
 │ Billing rewrite                                                              │
 │ Move billing to the new ledger.                                              │
 │ Repos: acme/billing                                                          │
@@ -16,10 +16,10 @@
 │  ○ Watch: retry policy                                             watched PR│
 │command watcher (1)                                                           │
 │  ○ Watch: cargo test -p billing                               command watcher│
+│external item (1)                                                             │
+│  ○ Ticket: docs for v2                                          external item│
 │service (1)                                                                   │
 │  ○ npm run dev                                                        service│
-│                                                                              │
-│                                                                              │
 │j/k move · Enter open session · u back to Unsorted · Esc back to Projects     │
 └──────────────────────────────────────────────────────────────────────────────┘
  r check now                                                        Ctrl+Q quit
@@ -42,9 +42,9 @@ d..g.................................................................ggggggggggd
 d..............................................................................d
 d..g............................................................gggggggggggggggd
 d..............................................................................d
+d..g..............................................................gggggggggggggd
+d..............................................................................d
 d..g....................................................................gggggggd
-d..............................................................................d
-d..............................................................................d
 dggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggd
 dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
 .hffffffffff........................................................ggggggggggg.

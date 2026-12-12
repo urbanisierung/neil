@@ -36,6 +36,7 @@ An activity is one thing you follow. The kinds, with the key that adds each one 
 | `a` `w` | Watch a command (runs every 60 seconds) |
 | `a` `i` | Issue (guided: repository, skipped when the project has one, then its open issues, yours first; `owner/name#12` typed in full works too) |
 | `a` `r` | Watch a workflow run (CI, nightly, deploy; [Workflow runs](runs.md)) |
+| `a` `e` | External item: a ticket or incident a plugin lists (search, then pick; [PLUGINS.md](PLUGINS.md#items-as-activities)) |
 | `a` `s` | Subscription |
 | `a` `n` | Note: free text with an optional checklist (see Notes below) |
 | `a` `d` | Service (`â`): a local process Neil runs, see [SERVICES.md](SERVICES.md) |
@@ -68,6 +69,7 @@ The status column says what needs you. Words and glyphs carry the meaning, so `N
 | Note | `2/5` boxes ticked, `✓` when all are; nothing for plain text |
 | Workflow run | `○` queued, `◔` running, `✓` success, `✗` failed (needs you until seen or a newer run is green), `⊘` cancelled or skipped |
 | Service | `◦` stopped, `◔` starting, `▶` up, `✓` exit 0, `✗` failed, `↻` restarted, `⧉` runs in another instance |
+| External item `⊞` | `○` open, `◔` running, `✓` ok, `✗` failed, `?` waiting, `●` done, `⊘` closed, `…` unknown or its plugin cannot answer. `s` starts a session from it (brief first). |
 | Queued session | `◷` waits for a slot or the plan limit; Details say why (`queued: limit forecast`) |
 
 A merged PR is purple (magenta in 16 colours). The glyph always differs per state.

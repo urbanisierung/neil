@@ -88,7 +88,7 @@ them is disabled until enabled again.
 | `workflow-steps` | the manifest's `[[step]]` kinds, run with `run-step` |
 | `request-write` | `host.request-write()`: *ask* for a guarded write (see below) |
 
-API v2 adds four capabilities (`api = 2` in the manifest; see [API v2](#api-v2-connectors)):
+API v2 adds five capabilities (`api = 2` in the manifest; see [API v2](#api-v2-connectors)):
 
 | Capability | Allows |
 |---|---|
@@ -96,6 +96,7 @@ API v2 adds four capabilities (`api = 2` in the manifest; see [API v2](#api-v2-c
 | `poll` | the `[poll]` schedule: a `kind = "plugin"` subscription calls `poll(cursor)` |
 | `emit-events` | `host.emit-event()` for the kinds in `[[emits]]`, inside `poll` only (they appear in the Feed) |
 | `kv` | `host.kv-get/-set/-delete`: a private store (keys 128 B, values 64 KiB, 256 keys, 1 MiB) |
+| `activities` | the `[[activity]]` kinds become activity rows: `list-items` for `a e`, item events in `poll` (see [Items as activities](#items-as-activities)) |
 
 There is no capability for direct writes, files or the terminal, and none that hands a
 plugin a secret or a socket.
@@ -225,6 +226,60 @@ A plugin with `poll` and `emit-events` that declares `[[emits]] kind = "<plugin>
 a line chart in the Feed (and the Charts overlay) with no WIT change. Emit data
 `{"chart": "...", "series": "...", "value": <number>, "ts": <unix secs, optional>, "unit": "..."}`.
 Metric events are not listed as Feed rows. See `docs/CHARTS.md` and `examples/plugins/tsuga-metrics/`.
+
+## Items as activities
+
+A plugin with capability `activities` (API v2) offers items (tickets, incidents) as rows in
+the lanes: kind `external item`, mark `⊞`, letter `a e`.
+
+```toml
+capabilities = ["poll", "activities"]
+
+[[activity]]
+kind = "acme-tracker.ticket"   # <plugin name>.<name>
+label = "Ticket"               # 1..=40 bytes
+hosts = ["tracker.example"]    # hosts an item link may point to (besides [http].hosts)
+```
+
+The component is built for the WIT world `plugin-activities` (`wit-v2/`): the `plugin` world
+plus one export.
+
+```wit
+record item { id: string, title: string, state: string, needs: bool, text: string, url: option<string> }
+export list-items: func(kind: string, query: string) -> result<list<item>, string>;
+```
+
+- **Add.** `a e` lists the item kinds of the running plugins (skipped when there is one),
+  then a search field; `Enter` calls `list-items(kind, query)` on the plugin's thread. The
+  lane shows `…` until the answer arrives; after 10 s it says "plugin did not answer"
+  (`Enter` asks again). At most 50 items are kept; an item whose id would change on the way
+  (over 128 characters, control characters, redacted) is dropped. `Enter` on an item adds
+  the row (plan step `add_item`, kind `ext`, key `<kind>#<id>`, spec: plugin, kind, id,
+  URL). With no plugin, the flow names this page.
+- **State.** In `poll`, the plugin calls `emit-event(<activity kind>, <item as JSON>)` for
+  each item it knows. These item events need `activities` (not `emit-events`), are not Feed
+  events and count from the first (baseline) poll. Neil stores the last one per row in
+  `activity_state`; the lane shows it on its next reload. The state is one of `open running
+  ok failed waiting done closed` (anything else: unknown, `…`); `needs` marks the row
+  "needs you"; `text` is one line, cut at 200 characters; a URL that is not `https://` on a
+  host of `[http].hosts` or the activity's `hosts` is dropped. An item event of another
+  plugin's kind, without an id or with bad JSON is dropped. Item and Feed events share the
+  limit of 100 emitted events per poll.
+- **A plugin that cannot answer.** Suspended, changed since its grant, disabled or not
+  granted `activities`: its rows stay, show `…`, and Details say why. The stored state is
+  kept for when it is back.
+- **Keys.** `o` opens the item's link, `s` opens the new-session flow with a brief (key,
+  title, state, text, link; at most 600 characters, control characters dropped) shown and
+  editable first. Nothing starts and no token is spent before you confirm there.
+- **Refused.** Without the grant, `list-items` is refused before the plugin runs and every
+  item event is refused; the plugin's other events still flow.
+
+The demo plugin [`examples/plugins/acme-tracker`](../examples/plugins/acme-tracker) lists four
+fixture tickets (open, waiting, done) and reports their states on every poll. `neil demo`
+shows three of them in the project "Widgets tickets".
+
+Not in this release: a plugin's `[[action]]`s under `.` on an item row (writes stay behind
+`request-write`), and filing a session from `s` under its item row.
 
 ## Manifest (`plugin.toml`)
 
