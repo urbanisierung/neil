@@ -353,7 +353,11 @@ mod tests {
         ];
         let a = derive(&src);
         let kinds: Vec<_> = a.iter().map(|a| a.kind).collect();
-        assert_eq!(kinds, ActivityKind::ALL);
+        // Item kinds (added with `add_item`) are never derived.
+        let want: Vec<_> = (ActivityKind::ALL.into_iter())
+            .filter(|k| !k.spec().item)
+            .collect();
+        assert_eq!(kinds, want);
         assert_eq!(a[0].repo.as_deref(), Some("acme/api"));
         assert_eq!(a[2].key, "s1/0");
         assert_eq!(a[2].parent, Some((ActivityKind::Local, "s1".into())));
