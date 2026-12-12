@@ -29,6 +29,8 @@ pub struct Badge {
     pub facts: Vec<(&'static str, String)>,
     /// The first line of a pull request's Details: "Blocked by: …" or "Ready to merge".
     pub headline: Option<(String, bool)>,
+    /// The row's label instead of the stored title (a watch: `pods · 3 pods · 1 Error`).
+    pub row: Option<String>,
 }
 
 /// Why a live PR cannot merge yet, in words (`None`: nothing blocks it or it is not live):
@@ -159,6 +161,7 @@ pub fn pr(s: &PrStatus, unread: bool) -> Badge {
         needs,
         facts,
         headline: headline(s),
+        row: None,
     }
 }
 
@@ -169,6 +172,7 @@ pub fn pr_unknown() -> Badge {
         needs: false,
         facts: vec![("State", "not read yet (needs gh)".into())],
         headline: None,
+        row: None,
     }
 }
 
@@ -217,6 +221,7 @@ pub fn session(state: &str, light: Light, unread: u32) -> Badge {
         needs,
         facts,
         headline: None,
+        row: None,
     }
 }
 
@@ -261,6 +266,7 @@ pub fn command(rows: &[ActivityEventRow], now: i64) -> Badge {
         needs,
         facts,
         headline: None,
+        row: None,
     }
 }
 
@@ -321,6 +327,7 @@ pub fn queued(word: &str) -> Badge {
         needs: false,
         facts: vec![("State", word.to_string()), ("Needs you", "no".into())],
         headline: None,
+        row: None,
     }
 }
 /// A session open in another Neil instance (`tui9-instances`, docs/PROFILES.md).
@@ -343,6 +350,7 @@ pub fn item_unknown(why: &str) -> Badge {
         needs: false,
         facts: vec![("State", why.into())],
         headline: None,
+        row: None,
     }
 }
 
@@ -370,6 +378,7 @@ pub fn item(st: &neil_core::kind::ItemState, needs: bool) -> Badge {
         needs,
         facts: vec![("State", word)],
         headline: None,
+        row: None,
     }
 }
 
@@ -384,6 +393,7 @@ pub fn service(v: Option<&neil_orchestrator::service::View>, elsewhere: Option<&
             needs: false,
             facts: vec![("State", format!("runs in instance {n}"))],
             headline: None,
+            row: None,
         };
     }
     let Some(v) = v else {
@@ -392,6 +402,7 @@ pub fn service(v: Option<&neil_orchestrator::service::View>, elsewhere: Option<&
             needs: false,
             facts: vec![("State", "stopped".into())],
             headline: None,
+            row: None,
         };
     };
     let glyph = match &v.phase {
@@ -408,6 +419,21 @@ pub fn service(v: Option<&neil_orchestrator::service::View>, elsewhere: Option<&
     } else {
         glyph
     };
+    // A watch (docs/WATCHES.md): its parser's reading speaks over "up" while it runs or
+    // after it ended.
+    let glyph = match (&v.watch, &v.phase) {
+        (Some(_), P::Stopped | P::Failed(_)) | (None, _) => glyph,
+        (Some(w), _) => {
+            use neil_core::kind::State as S;
+            match w.state {
+                S::Failed => ("✗", ro(Role::Danger)),
+                S::Ok | S::Done if v.running() => glyph,
+                S::Ok | S::Done => ("✓", ro(Role::Success)),
+                S::Closed => ("⊘", ro(Role::Muted)),
+                S::Open | S::Running | S::Waiting | S::Unknown => ("◔", ro(Role::Warning)),
+            }
+        }
+    };
     let needs = v.needs();
     let cells = vec![attn(needs), glyph];
     let mut word = v.word();
@@ -415,11 +441,17 @@ pub fn service(v: Option<&neil_orchestrator::service::View>, elsewhere: Option<&
         let s = if v.restarts == 1 { "" } else { "s" };
         word = format!("{word} · restarted {} time{s}", v.restarts);
     }
+    let mut facts = vec![("State", word)];
+    if let Some(w) = &v.watch {
+        let last = if v.running() { "" } else { "last: " };
+        facts.push(("Watch", format!("{last}{}", w.text)));
+    }
     Badge {
         cells,
         needs,
-        facts: vec![("State", word)],
+        facts,
         headline: None,
+        row: None,
     }
 }
 

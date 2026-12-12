@@ -73,7 +73,15 @@ impl KindView for Service {
     }
 
     fn badge(&self, app: &App, x: &ActivityRow) -> Badge {
-        status::service(view(app, x), elsewhere(app, x))
+        let v = view(app, x);
+        let mut b = status::service(v, elsewhere(app, x));
+        // A watch shows its reading on the row: `pods · 3 pods · 2 ready · 1 Error`.
+        if let Some(w) = v.and_then(|v| v.watch.as_ref())
+            && !w.text.is_empty()
+        {
+            b.row = Some(format!("{} · {}", x.title, w.text));
+        }
+        b
     }
 
     fn pane(&self, app: &App, x: &ActivityRow) -> Option<Vec<Node<Root>>> {
@@ -113,6 +121,9 @@ impl KindView for Service {
                 Mode::Once => "once",
             },
         ));
+        if let Some(w) = &v.watch {
+            out.extend(table(&w.head, &w.rows));
+        }
         out.push(muted(KEYS_LINE));
         let all = v.lines.clone();
         // Follow the end, unless the user scrolled up and has not come back to it.
@@ -221,6 +232,44 @@ impl KindView for Service {
         v.truncate(SUGGESTIONS);
         v
     }
+}
+
+/// Rows of a watch's table Details show; more are counted.
+pub const TABLE_ROWS: usize = 10;
+
+/// A watch's table (`neil_core::watch::Summary`), columns padded, worst rows first.
+fn table(head: &[String], rows: &[Vec<String>]) -> Vec<Node<Root>> {
+    if head.is_empty() || rows.is_empty() {
+        return vec![];
+    }
+    let shown = &rows[..rows.len().min(TABLE_ROWS)];
+    let w: Vec<usize> = (0..head.len())
+        .map(|i| {
+            (shown.iter().map(|r| r.get(i).map_or(0, |c| c.chars().count())))
+                .chain([head[i].chars().count()])
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let fmt = |cells: &[String]| {
+        let last = cells.len().saturating_sub(1);
+        (cells.iter().enumerate())
+            .map(|(i, c)| {
+                if i == last {
+                    c.clone()
+                } else {
+                    format!("{c:<width$}", width = w.get(i).copied().unwrap_or(0))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("  ")
+    };
+    let mut out: Vec<Node<Root>> = vec![text(fmt(head)).class("text-muted truncate shrink-0").into()];
+    out.extend(shown.iter().map(|r| line(fmt(r))));
+    if rows.len() > TABLE_ROWS {
+        out.push(muted(format!("… {} more", rows.len() - TABLE_ROWS)));
+    }
+    out
 }
 
 /// `s` cut to `n` characters (one line).

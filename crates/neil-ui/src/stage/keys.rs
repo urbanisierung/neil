@@ -1000,6 +1000,7 @@ pub mod lanes {
         ("d", "delete"),
         ("L", "new local session"),
         ("Q", "quick session"),
+        ("!", "run a command"),
         ("S", "subscriptions"),
         ("h/l", "fold"),
         ("/", "find"),
@@ -1019,6 +1020,7 @@ pub mod lanes {
         ("m", "move to project"),
         ("L", "new local session"),
         ("Q", "quick session"),
+        ("!", "run a command"),
         ("@", "attach file"),
         ("Ctrl+V", "attach image"),
         ("h/l", "fold"),
@@ -1113,6 +1115,13 @@ pub mod lanes {
     pub const LOCAL_PROFILE: &[(&str, &str)] =
         &[("↑↓", "pick"), ("Enter", "use profile"), ("Esc", "back")];
     /// The session profiles view (`Q`, Ctrl+K "lanes: session profiles").
+    /// The command palette (`!`, docs/WATCHES.md).
+    pub const COMMANDS: &[(&str, &str)] = &[
+        ("Enter", "run"),
+        ("↑↓", "move"),
+        ("type", "filter or a new command"),
+        ("Esc", "close"),
+    ];
     pub const PROFILES: &[(&str, &str)] = &[
         ("Enter", "start quick session"),
         ("e", "edit"),
