@@ -60,6 +60,9 @@ enum Kind {
         /// Activities that need the person ([`home::projects::needs`]).
         needs: usize,
     },
+    /// Sessions of one group whose titles share their first words (3 or more, S2): a fold
+    /// row `fix flaky test in … (4)` over its members, which show only their own rest.
+    Title { key: String, label: String },
 }
 
 struct Entry {
@@ -202,9 +205,9 @@ impl Model {
                 end: 0,
                 has_kids: !g.roots.is_empty(),
             });
-            for r in &g.roots {
-                node(r, 1, &mut entries);
-            }
+            titled_roots(&g.key, &g.roots, &mut entries, &mut |r, depth, out| {
+                node(r, depth, out)
+            });
             entries[at].end = entries.len() as u32;
         }
         Self {
@@ -238,12 +241,68 @@ impl Model {
     }
 }
 
+/// The roots of one group in order; sessions without children whose titles share their first
+/// words fold under one [`Kind::Title`] row at the place of the first of them, and show only
+/// their own rest. `node` pushes one root (and its subtree) at a depth.
+fn titled_roots(
+    group: &str,
+    roots: &[neil_board::TreeNode],
+    out: &mut Vec<Entry>,
+    node: &mut dyn FnMut(&neil_board::TreeNode, u8, &mut Vec<Entry>),
+) {
+    use neil_ui::title_group as tg;
+    let flat: Vec<usize> = (0..roots.len())
+        .filter(|&i| roots[i].children.is_empty())
+        .collect();
+    let titles: Vec<&str> = flat.iter().map(|&i| roots[i].title.as_str()).collect();
+    let groups = tg::group(&titles);
+    // Root index -> (group, is first member).
+    let mut of: Vec<Option<(usize, bool)>> = vec![None; roots.len()];
+    for (g, x) in groups.iter().enumerate() {
+        for (j, &m) in x.members.iter().enumerate() {
+            of[flat[m]] = Some((g, j == 0));
+        }
+    }
+    for (i, r) in roots.iter().enumerate() {
+        match of[i] {
+            None => node(r, 1, out),
+            Some((_, false)) => {}
+            Some((g, true)) => {
+                let x = &groups[g];
+                let at = out.len();
+                out.push(Entry {
+                    depth: 1,
+                    kind: Kind::Title {
+                        key: format!("title:{group}:{:016x}", x.key),
+                        label: tg::label(&r.title, x.words, x.members.len()),
+                    },
+                    end: 0,
+                    has_kids: true,
+                });
+                for &m in &x.members {
+                    let from = out.len();
+                    node(&roots[flat[m]], 2, out);
+                    if let Some(Entry {
+                        kind: Kind::Session { title, .. },
+                        ..
+                    }) = out.get_mut(from)
+                    {
+                        *title = tg::rest(title, x.words).to_string();
+                    }
+                }
+                out[at].end = out.len() as u32;
+            }
+        }
+    }
+}
+
 /// The key a fold is kept under: a group's key, `s:<id>` for a session.
 fn fold_key(e: &Entry) -> String {
     match &e.kind {
         Kind::Group { key, .. } => key.clone(),
         Kind::Session { id, .. } => format!("s:{}", id.as_str()),
         Kind::Proj { key, .. } => key.clone(),
+        Kind::Title { key, .. } => key.clone(),
     }
 }
 
@@ -259,6 +318,7 @@ fn ident(e: &Entry) -> Cursor {
         Kind::Group { key, .. } => Cursor::Group(key.clone()),
         Kind::Session { id, .. } => Cursor::Session(id.clone()),
         Kind::Proj { key, .. } => Cursor::Group(key.clone()),
+        Kind::Title { key, .. } => Cursor::Group(key.clone()),
     }
 }
 
@@ -310,6 +370,8 @@ fn closed(e: &Entry, app: &App, toggled: &BTreeSet<String>) -> bool {
         Kind::Group { key, .. } => (app.host.st.collapsed.contains(key), key.clone()),
         Kind::Session { id, .. } => (app.host.st.folded.contains(id), fold_key(e)),
         Kind::Proj { key, .. } => (false, key.clone()),
+        // Open until the person folds it.
+        Kind::Title { key, .. } => (false, key.clone()),
     };
     base != toggled.contains(&key)
 }
@@ -471,6 +533,11 @@ impl TreeData for Ctx {
                 }
                 r
             }
+            Kind::Title { label, .. } => {
+                let mut r = Row::new(label);
+                r.tone = Some(Role::Muted);
+                r
+            }
             Kind::Session {
                 title,
                 light,
@@ -560,6 +627,7 @@ fn apply(c: &Ctx, a: Act) -> Option<Msg> {
                     *c.local.cursor.borrow_mut() = Some(ident(e));
                     Some(Msg::Home(home::Msg::Open((*open)?)))
                 }
+                Kind::Title { .. } => apply(c, Act::Fold(i, v.fold == Fold::Closed)),
                 Kind::Group { .. } if v.fold.foldable() => {
                     apply(c, Act::Fold(i, v.fold == Fold::Closed))
                 }
@@ -613,5 +681,81 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Msg> {
         (MouseAct::Click { .. }, Some(i)) => apply(&ctx(app), Act::Activate(i)),
         (MouseAct::Wheel(n), _) => Some(Msg::Stage(stage::Msg::ScrollGroups(i32::from(*n) * 3))),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(title: &str, kids: Vec<neil_board::TreeNode>) -> neil_board::TreeNode {
+        neil_board::TreeNode {
+            id: SessionId::new(),
+            title: title.into(),
+            repo: None,
+            own_light: Light::Pending,
+            light: Light::Pending,
+            state: String::new(),
+            unread: 0,
+            pinned: false,
+            silenced: false,
+            location: Default::default(),
+            agent: Default::default(),
+            discovered: false,
+            subagents: vec![],
+            status_child: false,
+            children: kids,
+        }
+    }
+
+    fn put(r: &neil_board::TreeNode, depth: u8, out: &mut Vec<Entry>) {
+        out.push(Entry {
+            depth,
+            kind: Kind::Session {
+                id: r.id.clone(),
+                title: r.title.clone(),
+                light: r.own_light,
+                pinned: false,
+                silenced: false,
+            },
+            end: 0,
+            has_kids: !r.children.is_empty(),
+        });
+    }
+
+    /// Similar titles fold under one row (members show only their rest, one level deeper);
+    /// a parent with children and the other titles stay as they are.
+    #[test]
+    fn similar_session_titles_fold_under_one_row() {
+        let roots = vec![
+            node("fix flaky test in parser", vec![]),
+            node("Add retries", vec![]),
+            node("fix flaky test in cache", vec![]),
+            node("fix flaky test in lexer", vec![]),
+            node("fix flaky test in router", vec![node("child", vec![])]),
+        ];
+        let mut out = vec![];
+        titled_roots("g", &roots, &mut out, &mut |r, d, o| put(r, d, o));
+        let v: Vec<(u8, String)> = out
+            .iter()
+            .map(|e| match &e.kind {
+                Kind::Title { label, .. } => (e.depth, label.clone()),
+                Kind::Session { title, .. } => (e.depth, title.clone()),
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(
+            v,
+            [
+                (1, "fix flaky test in … (3)".to_string()),
+                (2, "parser".into()),
+                (2, "cache".into()),
+                (2, "lexer".into()),
+                (1, "Add retries".into()),
+                (1, "fix flaky test in router".into()),
+            ]
+        );
+        assert_eq!(out[0].end, 4);
+        assert!(out[0].has_kids);
     }
 }
