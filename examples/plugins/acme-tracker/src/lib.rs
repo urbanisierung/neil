@@ -4,6 +4,10 @@
 //! - lists its tickets as activity rows (`list-items`, capability `activities`) and reports
 //!   every ticket's state on each poll (an `acme-tracker.ticket` event per ticket).
 //!
+//! - runs two item actions (`close`, `assign-me`, under `.` on a ticket row). They write, so
+//!   they need the `request-write` grant; the demo keeps the change in its kv store and
+//!   answers with the ticket's new state, which Neil shows on the row at once.
+//!
 //! Template for a real connector: swap `items()` for `host::http_request` and declare
 //! `[http]` and `[[secret]]` in `plugin.toml`.
 wit_bindgen::generate!({ path: "../../../crates/neil-plugin/wit-v2", world: "plugin-activities" });
@@ -45,20 +49,38 @@ fn items() -> Vec<Line> {
         .collect()
 }
 
-/// A ticket as Neil's item: the waiting one needs you.
+/// A kv value, or none (also without the `kv` grant).
+fn kv(key: &str) -> Option<String> {
+    host::kv_get(key).ok().flatten()
+}
+
+/// A ticket as Neil's item: the waiting one needs you. An action's change (kv) wins over
+/// the fixture.
 fn ticket(l: &Line) -> Item {
+    let id = format!("T-{}", l.id);
+    let state = kv(&format!("state:{id}")).unwrap_or_else(|| l.state.clone());
+    let mine = kv(&format!("who:{id}")).is_some();
     Item {
-        id: format!("T-{}", l.id),
         title: l.title.clone(),
-        state: l.state.clone(),
-        needs: l.state == "waiting",
-        text: match l.state.as_str() {
+        needs: state == "waiting",
+        text: match state.as_str() {
             "waiting" => "waiting for your answer".into(),
+            "done" if mine => "closed by you".into(),
             "done" => "closed by acme/widgets".into(),
+            _ if mine => "assigned to you".into(),
             _ => "open in acme/widgets".into(),
         },
         url: Some(l.url.clone()),
+        state,
+        id,
     }
+}
+
+/// The `id` field of the action's args (`{"kind": .., "id": ..}`).
+fn arg_id(args: &str) -> Option<String> {
+    let at = args.find("\"id\":")? + 5;
+    let rest = args[at..].trim_start().strip_prefix('"')?;
+    Some(rest[..rest.find('"')?].to_string())
 }
 
 fn json(i: &Item) -> String {
@@ -107,8 +129,20 @@ impl Guest for P {
         host::kv_set("last", &last.to_string()).map_err(|e| format!("{e:?}"))?;
         Ok(Some(last.to_string()))
     }
-    fn on_action(_: ActionContext) -> Result<String, String> {
-        Ok(String::new())
+    /// `close` / `assign-me` on a ticket: stores the change and answers with the ticket.
+    fn on_action(ctx: ActionContext) -> Result<String, String> {
+        let id = arg_id(&ctx.args_json).ok_or("no ticket id")?;
+        let line = items()
+            .into_iter()
+            .find(|l| format!("T-{}", l.id) == id)
+            .ok_or_else(|| format!("no ticket {id}"))?;
+        let (key, value) = match ctx.action.as_str() {
+            "close" => (format!("state:{id}"), "done"),
+            "assign-me" => (format!("who:{id}"), "me"),
+            other => return Err(format!("no action {other}")),
+        };
+        host::kv_set(&key, value).map_err(|e| format!("{e:?}"))?;
+        Ok(json(&ticket(&line)))
     }
     /// Tickets whose title or id contains the query (any case), in fixture order.
     fn list_items(kind: String, query: String) -> Result<Vec<Item>, String> {

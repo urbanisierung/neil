@@ -278,8 +278,44 @@ The demo plugin [`examples/plugins/acme-tracker`](../examples/plugins/acme-track
 fixture tickets (open, waiting, done) and reports their states on every poll. `neil demo`
 shows three of them in the project "Widgets tickets".
 
-Not in this release: a plugin's `[[action]]`s under `.` on an item row (writes stay behind
-`request-write`), and filing a session from `s` under its item row.
+### Actions on an item row
+
+A plugin can offer actions on its items: close a ticket, assign it to you. They are listed
+in the `.` menu of the item row, under Neil's own rows.
+
+```toml
+capabilities = ["poll", "activities", "request-write"]
+
+[[action]]
+id = "close"                   # [a-z0-9][a-z0-9-_.]*
+label = "Close ticket"         # what the menu shows (`title` also works)
+kind = "acme-tracker.ticket"   # an [[activity]] kind: rows of this kind list it
+key = "C"                      # optional: one capital letter or digit, unique per kind
+write = true                   # it changes something outside Neil: needs `request-write`
+```
+
+- **How it runs.** Neil calls the plugin's `on-action` export with the action id and the
+  args `{"kind": "<kind>", "id": "<item id>"}`. Neil never runs a shell or a command line
+  for an action. The call runs on the plugin's own thread, never on the screen's loop.
+- **Deadline.** The call has the poll budget (30 s): a plugin that hangs is stopped there.
+  The menu waits at most 15 s for the answer, then says "plugin did not answer".
+- **Result.** If the answer is the item as JSON (the same shape as an item event, the same
+  id), Neil stores it as the row's state and shows it at once. Any other answer: the row
+  changes with the next poll. The status line says `<label>: done`.
+- **Failure.** The status line says `<label> failed: <why>`, in the error colour, and
+  Details show it as an `Action` line.
+- **Writes need the grant.** An action with `write = true` needs the capability
+  `request-write` in the manifest, and you must grant it (`neil plugin install`, or
+  `neil plugin enable`). Without the grant the menu shows the action as
+  `<label> (not granted)`, and running it only says so: the plugin is not called.
+- **Refused in the manifest.** A `kind` that is not an `[[activity]]` kind, a lower-case or
+  long `key`, two actions with one key or one id, `key` or `write` without `kind`, a write
+  without `request-write`, and any unknown field (such as `argv`).
+
+The demo plugin has two write actions: `C` "Close ticket" and `A` "Assign to me". It keeps
+the change in its own kv store and answers with the ticket's new state.
+
+Not in this release: filing a session from `s` under its item row.
 
 ## Manifest (`plugin.toml`)
 

@@ -99,6 +99,14 @@ impl Guest for P {
                 .unwrap_or_default()),
             // Events may only be emitted inside `poll`.
             "emit" => Ok(format!("{:?}", host::emit_event("fx2.issue", "{}").err())),
+            // Hangs inside the guest (an item action that never answers): the deadline
+            // must stop it.
+            "spin" => {
+                let mut x = 0u64;
+                loop {
+                    x = x.wrapping_add(std::hint::black_box(1));
+                }
+            }
             "hang-poll" => {
                 get("https://api.example.com/slow", None)?;
                 Ok("done".into())

@@ -24,7 +24,8 @@ pub const ID_OUT: &str = "lanes.menu.out";
 #[derive(Clone, Debug)]
 pub struct Item {
     pub label: String,
-    pub key: &'static str,
+    /// Static for Neil's rows; a plugin action brings its own key.
+    pub key: std::borrow::Cow<'static, str>,
     pub msg: Msg,
     /// Destructive (drawn in the danger colour).
     pub danger: bool,
@@ -49,7 +50,7 @@ pub enum CMsg {
 fn item(label: impl Into<String>, key: &'static str, msg: Msg) -> Item {
     Item {
         label: label.into(),
-        key,
+        key: key.into(),
         msg,
         danger: false,
     }
@@ -162,6 +163,9 @@ pub fn for_activity(app: &App, sel: ASel) -> State {
                 items.push(item("Remove from project", "u", Msg::Run(Op::Unassign(a))));
             }
             items.push(item("Add activity…", "a", Msg::Add));
+            if let Some(x) = x {
+                items.extend(super::kinds::ext::menu_items(app, x));
+            }
             State {
                 title,
                 items,
@@ -329,7 +333,7 @@ fn paint(a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, items: &[Item], sel: usize,
         b.set_stringn(line.x + 2, line.y, &it.label, lw, st);
         let kx = a.right().saturating_sub(kw + 1);
         let ks = if y == sel { key.patch(on) } else { key };
-        b.set_stringn(kx, line.y, it.key, usize::from(kw), ks);
+        b.set_stringn(kx, line.y, &it.key, usize::from(kw), ks);
         hits::push(line, Target::new(ID).item(y));
     }
 }

@@ -118,7 +118,21 @@ pub struct ActivityDecl {
 #[serde(deny_unknown_fields)]
 pub struct ActionDecl {
     pub id: String,
+    /// What the palette or the `.` menu shows (`label` is accepted too).
+    #[serde(alias = "label")]
     pub title: String,
+    /// An item action: the `[[activity]]` kind whose rows list it under `.` (needs
+    /// capability `activities`, not `palette`). The host calls `on-action` with
+    /// `{"kind": .., "id": ..}`; Neil never runs a shell or a command line for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The key that runs it in the `.` menu: one ASCII capital letter or digit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<char>,
+    /// It changes something outside Neil (closes a ticket). Needs capability
+    /// `request-write`, and the grant: without it the host refuses the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -308,6 +322,36 @@ impl PluginManifest {
         })
     }
 
+    /// An `[[action]]` with `kind`, `key` or `write`: an item action on a declared
+    /// `[[activity]]` kind, with a unique key, and `request-write` asked for a write.
+    fn validate_item_action(&self, a: &ActionDecl, i: usize) -> Result<(), ManifestError> {
+        let bad = |why: &str| invalid("action", format!("{:?}: {why}", a.id));
+        let Some(kind) = &a.kind else {
+            return match (a.key, a.write) {
+                (None, false) => Ok(()),
+                _ => Err(bad("`key` and `write` need `kind` (an item action)")),
+            };
+        };
+        if !self.activities.iter().any(|d| &d.kind == kind) {
+            return Err(bad("`kind` must name an [[activity]] kind"));
+        }
+        if let Some(k) = a.key {
+            let clash = self.actions[..i]
+                .iter()
+                .any(|o| o.kind.as_ref() == Some(kind) && o.key == Some(k));
+            if !(k.is_ascii_uppercase() || k.is_ascii_digit()) || clash {
+                return Err(bad("`key` is one capital letter or digit, unique per kind"));
+            }
+        }
+        if a.write && !self.capabilities.contains(&Capability::RequestWrite) {
+            return Err(ManifestError::Missing {
+                what: "[[action]] write = true",
+                cap: Capability::RequestWrite,
+            });
+        }
+        Ok(())
+    }
+
     /// API v2 sections: shape, limits and which capability each needs.
     fn validate_v2(&self) -> Result<(), ManifestError> {
         let uses_v2 = self.http.is_some()
@@ -389,7 +433,7 @@ impl PluginManifest {
                 cap: Capability::EmitEvents,
             });
         }
-        if !self.actions.is_empty() && !has(Capability::Palette) {
+        if self.actions.iter().any(|a| a.kind.is_none()) && !has(Capability::Palette) {
             return Err(ManifestError::Missing {
                 what: "[[action]]",
                 cap: Capability::Palette,
@@ -421,10 +465,15 @@ impl PluginManifest {
                 ));
             }
         }
-        for a in &self.actions {
-            if !valid_ident(&a.id) || a.title.trim().is_empty() || a.title.len() > 80 {
+        for (i, a) in self.actions.iter().enumerate() {
+            if !valid_ident(&a.id)
+                || a.title.trim().is_empty()
+                || a.title.len() > 80
+                || self.actions[..i].iter().any(|o| o.id == a.id)
+            {
                 return Err(invalid("action", format!("{:?}", a.id)));
             }
+            self.validate_item_action(a, i)?;
         }
         if has(Capability::Activities) != !self.activities.is_empty() {
             return Err(if self.activities.is_empty() {

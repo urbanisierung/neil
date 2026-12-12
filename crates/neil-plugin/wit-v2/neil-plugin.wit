@@ -31,7 +31,10 @@ interface types {
         session-id: option<string>,
     }
 
-    /// The user ran a manifest `[[action]]` (for example on a Feed row).
+    /// The user ran a manifest `[[action]]` (for example on a Feed row). An item action
+    /// (`kind` in the manifest, the `.` menu of an item row) gets
+    /// `{"kind": "<activity kind>", "id": "<item id>"}`; it may answer with the item as JSON
+    /// (as in an item event), which becomes the row's state.
     record action-context {
         action: string,
         /// Free-form JSON from the caller (for example the event the action was run on).

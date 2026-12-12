@@ -11,7 +11,7 @@ use neil_tui::rt::test::TestLoop;
 use neil_tui::rt::{Fx, MouseIn, Program};
 use neil_tui::ui::Node;
 use neil_tui::views::home::Msg as H;
-use neil_tui::views::home::store::{ItemKindLine, ListedItem, Snapshot, Store};
+use neil_tui::views::home::store::{ItemActionLine, ItemKindLine, ListedItem, Snapshot, Store};
 use neil_tui::views::lanes::kinds;
 use neil_tui::views::lanes::kinds::ext::{self, Found, Pick};
 use neil_tui::views::lanes::{Msg as L, open::Target};
@@ -31,6 +31,9 @@ struct Demo {
     added: Mutex<Vec<Step>>,
     /// The reason the "app" marks every item row down for (a suspended plugin).
     down: Option<String>,
+    /// The plugin's item actions, and the ones run (`action id`).
+    acts: Vec<ItemActionLine>,
+    ran: Mutex<Vec<(String, String)>>,
 }
 
 fn ticket(id: &str, title: &str, state: State, needs: bool) -> ListedItem {
@@ -88,6 +91,29 @@ impl Store for Demo {
     }
     fn item_kinds(&self) -> Vec<ItemKindLine> {
         self.kinds.clone()
+    }
+    fn activity_state_put(&self, a: ActivityId, st: &ItemState) -> Result<(), String> {
+        self.db.activity_state_put(a, st).map_err(|e| e.to_string())
+    }
+    fn item_actions(&self) -> Vec<ItemActionLine> {
+        self.acts.clone()
+    }
+    fn run_item_action(
+        &self,
+        _plugin: &str,
+        _kind: &str,
+        id: &str,
+        action: &str,
+    ) -> Result<Option<ItemState>, String> {
+        self.ran.lock().unwrap().push((action.into(), id.into()));
+        match action {
+            "close" => Ok(Some(ItemState {
+                state: State::Done,
+                text: "closed by you".into(),
+                ..ItemState::default()
+            })),
+            _ => Err(ext::NO_ANSWER.into()),
+        }
     }
     fn list_items(&self, _p: &str, kind: &str, q: &str) -> Result<Vec<ListedItem>, String> {
         std::thread::sleep(self.delay);
@@ -186,6 +212,24 @@ fn demo(kinds: Vec<ItemKindLine>, rows: bool, down: Option<&str>) -> Demo {
         delay: Duration::ZERO,
         added: Mutex::default(),
         down: down.map(str::to_string),
+        acts: vec![
+            action("close", "Close ticket", Some('C'), true),
+            action("assign-me", "Assign to me", Some('A'), false),
+            action("hang", "Hang", Some('H'), true),
+        ],
+        ran: Mutex::default(),
+    }
+}
+
+fn action(id: &str, label: &str, key: Option<char>, granted: bool) -> ItemActionLine {
+    ItemActionLine {
+        plugin: "acme-tracker".into(),
+        kind: KIND.into(),
+        id: id.into(),
+        label: label.into(),
+        key,
+        write: true,
+        granted,
     }
 }
 
@@ -423,4 +467,90 @@ fn the_brief_drops_control_characters() {
     let x = t.core.app.0.home.snap.acts[0].clone();
     let b = ext::brief(&t.core.app.0, &x);
     assert!(!b.contains('\u{1b}'), "{b:?}");
+}
+
+fn menu_labels(t: &TestLoop<P>) -> Vec<(String, String)> {
+    let m = t.core.app.0.lanes.menu.as_ref().expect("menu open");
+    (m.items.iter())
+        .map(|i| (i.label.clone(), i.key.to_string()))
+        .collect()
+}
+
+#[test]
+fn the_menu_of_an_item_row_lists_its_plugin_actions() {
+    let mut t = at(demo(vec![], true, None), 120, 40);
+    select(&mut t, "Flaky export test");
+    t.press(".");
+    let items = menu_labels(&t);
+    for want in [
+        ("Close ticket", "C"),
+        ("Assign to me (not granted)", "A"),
+        ("Hang", "H"),
+    ] {
+        assert!(
+            items.contains(&(want.0.into(), want.1.into())),
+            "{want:?}: {items:?}"
+        );
+    }
+    t.snapshot("lanes_ext", "menu_actions_120x40");
+}
+
+#[test]
+fn an_action_without_the_grant_runs_nothing_and_says_why() {
+    let mut t = at(demo(vec![], true, None), 120, 40);
+    select(&mut t, "Flaky export test");
+    t.press(".");
+    t.type_text("A");
+    assert!(t.core.app.0.lanes.menu.is_none());
+    let st = &t.core.app.0.lanes.status;
+    assert!(st.contains("not granted `request-write`"), "{st}");
+    assert!(t.core.app.0.lanes.status_err.is_some());
+    let P(_, d) = &t.core.app;
+    assert!(
+        d.ran.lock().unwrap().is_empty(),
+        "the plugin was not called"
+    );
+}
+
+#[test]
+fn a_run_updates_the_row_and_a_failure_shows_inline() {
+    let mut t = at(demo(vec![], true, None), 120, 40);
+    select(&mut t, "Flaky export test");
+    t.press(".");
+    t.type_text("C");
+    let app = &t.core.app.0;
+    assert_eq!(app.lanes.status, "Close ticket: done");
+    let x = (app.home.snap.acts.iter())
+        .find(|x| x.key.ends_with("#T-1"))
+        .unwrap()
+        .clone();
+    let shown = kinds::state(app, &x).unwrap();
+    assert_eq!(
+        (shown.state, shown.text.as_str()),
+        (State::Done, "closed by you")
+    );
+    // Stored: a reload keeps it.
+    t.msg(Msg::Home(H::Reload));
+    let app = &t.core.app.0;
+    assert_eq!(kinds::state(app, &x).unwrap().state, State::Done);
+    {
+        let P(_, d) = &t.core.app;
+        assert_eq!(
+            *d.ran.lock().unwrap(),
+            [("close".to_string(), "T-1".to_string())]
+        );
+    }
+    // A plugin that does not answer: the status line and a Details fact.
+    t.press(".");
+    t.type_text("H");
+    let app = &t.core.app.0;
+    assert!(app.lanes.status_err.is_some(), "{}", app.lanes.status);
+    assert!(
+        app.lanes.status.contains("Hang failed"),
+        "{}",
+        app.lanes.status
+    );
+    t.press("enter");
+    let s = t.render();
+    assert!(s.contains("Action") && s.contains("Hang failed"), "{s}");
 }

@@ -11,6 +11,13 @@
 //! A row's key is `<plugin>.<name>#<id>`; its work spec (`activity_spec`) is the plugin,
 //! the kind, the id and the URL. `o` opens the URL (https, on a host of the plugin's
 //! manifest), `s` starts a session with a brief shown and editable first.
+//!
+//! Plugin actions: an `[[action]]` with this row's `kind` joins the row's `.` menu (its own
+//! label and key). Running one is a job: the host calls the plugin's `on-action` with the
+//! item id (no shell), under a deadline. Its answer, the item's new state, is stored and
+//! shown at once; a failure is the status line and a Details fact. An action that writes
+//! needs the plugin's `request-write` grant: without it the menu says "not granted" and
+//! nothing runs.
 
 use super::super::open::Target;
 use super::super::{Msg as Lanes, Op};
@@ -18,13 +25,13 @@ use super::{AddRow, Flow, KindView};
 use crate::rt::Fx;
 use crate::ui::vlist::{ListState, VList};
 use crate::ui::{Node, Role, col, modal, text};
-use crate::views::home::store::{ItemKindLine, ListedItem};
+use crate::views::home::store::{ItemActionLine, ItemKindLine, ListedItem};
 use crate::views::lens::artifacts::paint;
 use crate::views::status::{self, Badge};
 use crate::{App, Msg as Root};
 use neil_core::kind::ItemState;
 use neil_core::plan::Step;
-use neil_core::project::ProjectId;
+use neil_core::project::{ActivityId, ProjectId};
 use neil_storage::ActivityRow;
 use neil_ui::stage::keys::lanes as hints;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -136,7 +143,7 @@ impl KindView for Ext {
                 out.push(fact(k, v));
             }
         }
-        out.push(fact("Keys", "o open link · s session from it"));
+        out.push(fact("Keys", "o open link · s session from it · . actions"));
     }
 
     fn target(&self, app: &App, x: &ActivityRow) -> Result<Target, &'static str> {
@@ -227,6 +234,15 @@ pub enum Msg {
     Back,
     /// `s` on a row: a session from it, brief first.
     Session(neil_core::project::ActivityId),
+    /// The plugins' item actions, read for the `.` menu of row `a`.
+    Actions(ActivityId, Vec<ItemActionLine>),
+    /// Run item action `action` (its id) on row `a`.
+    Act {
+        a: ActivityId,
+        action: String,
+    },
+    /// An action's answer: its label and the item's new state (`None`: the next poll).
+    Acted(ActivityId, String, Result<Option<ItemState>, String>),
 }
 
 pub fn wrap(m: Msg) -> Root {
@@ -297,16 +313,150 @@ fn session(app: &mut App, a: neil_core::project::ActivityId) {
     }
 }
 
-pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
-    if let Msg::Session(a) = m {
-        session(app, a);
+/// Reads the plugins' item actions for the menu of row `a` (a job; only for an item row).
+pub fn load_actions(app: &mut App, a: ActivityId, fx: &mut Fx) {
+    let ext = neil_core::project::ActivityKind::Ext;
+    if !(app.home.snap.acts.iter()).any(|x| x.id == a && x.kind == ext) {
         return;
+    }
+    let Some(s) = app.home.store.clone() else {
+        return;
+    };
+    for m in app.spawn(move |send| send(wrap(Msg::Actions(a, s.item_actions())))) {
+        crate::views::update(app, m, fx);
+    }
+}
+
+/// The `.` menu rows of item row `x`: the actions its plugin declares for its kind.
+pub fn menu_items(app: &App, x: &ActivityRow) -> Vec<super::super::menu::Item> {
+    let Some((plugin, kind, _)) = parts(&x.key) else {
+        return vec![];
+    };
+    (app.lanes.ext_acts.iter())
+        .filter(|l| l.plugin == plugin && l.kind == kind)
+        .map(|l| super::super::menu::Item {
+            label: if l.granted {
+                l.label.clone()
+            } else {
+                format!("{} (not granted)", l.label)
+            },
+            key: l.key.map_or_else(String::new, String::from).into(),
+            msg: Lanes::Ext(Msg::Act {
+                a: x.id,
+                action: l.id.clone(),
+            }),
+            danger: false,
+        })
+        .collect()
+}
+
+/// Puts `st` on row `a` in the shown snapshot (the store has it already).
+fn show_state(app: &mut App, a: ActivityId, st: ItemState) {
+    let states = &mut std::sync::Arc::make_mut(&mut app.home.snap).states;
+    match states.iter_mut().find(|(id, _)| *id == a) {
+        Some((_, s)) => *s = st,
+        None => states.push((a, st)),
+    }
+}
+
+/// Adds fact `("Action", line)` to row `a` (shown in Details until the next load).
+fn show_fact(app: &mut App, a: ActivityId, line: String) {
+    let mut st = (app.home.snap.states.iter())
+        .find(|(id, _)| *id == a)
+        .map(|(_, s)| s.clone())
+        .unwrap_or_default();
+    st.facts.retain(|(k, _)| k != "Action");
+    st.facts.push(("Action".into(), line));
+    show_state(app, a, st);
+}
+
+/// Runs item action `action` on row `a` (a job), after the `request-write` check.
+fn act(app: &mut App, a: ActivityId, action: &str, fx: &mut Fx) {
+    let Some(x) = app.home.snap.acts.iter().find(|x| x.id == a) else {
+        return;
+    };
+    let Some((plugin, kind, id)) = parts(&x.key) else {
+        return;
+    };
+    let (plugin, kind, id) = (plugin.to_string(), kind.to_string(), id.to_string());
+    let Some(l) = (app.lanes.ext_acts.iter())
+        .find(|l| l.plugin == plugin && l.kind == kind && l.id == action)
+        .cloned()
+    else {
+        app.lanes
+            .fail(format!("Plugin {plugin} no longer offers this action"));
+        return;
+    };
+    if !l.granted {
+        let e = format!(
+            "{}: plugin {plugin} is not granted `request-write` (see `neil plugin show {plugin}`)",
+            l.label
+        );
+        show_fact(app, a, e.clone());
+        app.lanes.fail(e);
+        return;
+    }
+    let Some(s) = app.home.store.clone() else {
+        return;
+    };
+    app.lanes.status = format!("{} …", l.label);
+    app.lanes.status_err = None;
+    for m in app.spawn(move |send| {
+        let r = s.run_item_action(&plugin, &kind, &id, &l.id);
+        let r = match r {
+            Ok(Some(st)) => s.activity_state_put(a, &st).map(|()| Some(st)),
+            r => r,
+        };
+        send(wrap(Msg::Acted(a, l.label.clone(), r)));
+    }) {
+        crate::views::update(app, m, fx);
+    }
+}
+
+pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
+    match m {
+        Msg::Session(a) => return session(app, a),
+        Msg::Actions(a, v) => {
+            app.lanes.ext_acts = v;
+            // The menu of that row is still open: it gains the actions.
+            if let Some(old) = app.lanes.menu.as_ref()
+                && super::super::selected(app) == Some(super::super::rows::ASel::Act(a))
+            {
+                let (at, sel) = (old.at, old.sel);
+                let mut m = super::super::menu::for_activity(app, super::super::rows::ASel::Act(a));
+                m.at = at;
+                m.sel = sel.min(m.items.len().saturating_sub(1));
+                app.lanes.menu = Some(m);
+            }
+            return;
+        }
+        Msg::Act { a, action } => return act(app, a, &action, fx),
+        Msg::Acted(a, label, r) => {
+            match r {
+                Ok(Some(st)) => {
+                    show_state(app, a, st);
+                    app.lanes.status = format!("{label}: done");
+                    app.lanes.status_err = None;
+                }
+                Ok(None) => {
+                    app.lanes.status = format!("{label}: done (the next poll shows it)");
+                    app.lanes.status_err = None;
+                }
+                Err(e) => {
+                    let e = format!("{label} failed: {e}");
+                    show_fact(app, a, e.clone());
+                    app.lanes.fail(e);
+                }
+            }
+            return;
+        }
+        _ => {}
     }
     let Some(p) = app.lanes.ext.as_mut() else {
         return;
     };
     match m {
-        Msg::Session(_) => {}
+        Msg::Session(_) | Msg::Actions(..) | Msg::Act { .. } | Msg::Acted(..) => {}
         Msg::Kinds(v) => {
             p.kind = (v.len() == 1).then_some(0);
             p.kinds = Some(v);

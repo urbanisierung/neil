@@ -830,6 +830,90 @@ pub mod items {
         }
     }
 
+    /// How long the `.` menu waits for an item action. The plugin's own call is stopped
+    /// earlier, at the host's `poll_budget`; this bounds the wait for a busy queue too.
+    pub const ACTION_WAIT: Duration = Duration::from_secs(15);
+
+    /// The item actions of the running plugins granted `activities` (no plugin call).
+    pub fn actions() -> Vec<neil_tui::views::home::store::ItemActionLine> {
+        let Some(h) = super::runtime::host() else {
+            return vec![];
+        };
+        (h.item_actions().into_iter())
+            .filter_map(|(plugin, a, granted)| {
+                Some(neil_tui::views::home::store::ItemActionLine {
+                    plugin,
+                    kind: a.kind?,
+                    id: a.id,
+                    label: a.title,
+                    key: a.key,
+                    write: a.write,
+                    granted,
+                })
+            })
+            .collect()
+    }
+
+    /// Runs item action `action` on item `id` of `kind`. BLOCKS (at most
+    /// [`ACTION_WAIT`]): a job thread only. The plugin gets the item id, never a shell.
+    /// An answer that is the item as JSON (as in its item events) is its new state.
+    pub fn run(
+        rt: &tokio::runtime::Handle,
+        plugin: &str,
+        kind: &str,
+        id: &str,
+        action: &str,
+    ) -> Result<Option<ItemState>, String> {
+        if let Some(why) = down(plugin) {
+            return Err(why);
+        }
+        let h = super::runtime::host().ok_or("no plugin is running")?;
+        let k = (kinds().into_iter())
+            .find(|(k, _)| k.plugin == plugin && k.kind == kind)
+            .map(|(k, _)| k)
+            .ok_or_else(|| format!("plugin {plugin} has no item kind {kind}"))?;
+        let rx = (h.run_item_action(plugin, action, kind, id)).map_err(|e| e.to_string())?;
+        let answer = match rt.block_on(async { tokio::time::timeout(ACTION_WAIT, rx).await }) {
+            Err(_) | Ok(Err(_)) => return Err(neil_tui::views::lanes::kinds::ext::NO_ANSWER.into()),
+            Ok(Ok(r)) => r?,
+        };
+        Ok(state_of(&k, id, &answer))
+    }
+
+    /// The item's state from an action's answer: the item as JSON with the same id (checked
+    /// like an item event: https URL on a manifest host, text capped). Else `None`.
+    pub fn state_of(k: &ItemKind, id: &str, answer: &str) -> Option<ItemState> {
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        let ev = vec![(k.kind.clone(), answer.to_string())];
+        let (items, _) =
+            neil_subscribe::plugin::split_items(&k.plugin, std::slice::from_ref(k), ev, now);
+        let key = neil_subscribe::plugin::item_key(&k.kind, id);
+        items.into_iter().find(|i| i.key == key).map(|i| i.state)
+    }
+
+    #[cfg(test)]
+    mod action_tests {
+        use super::*;
+
+        #[test]
+        fn an_action_answer_is_the_items_state_only_for_the_same_item() {
+            let k = ItemKind {
+                plugin: "acme-tracker".into(),
+                kind: "acme-tracker.ticket".into(),
+                hosts: vec!["tracker.example".into()],
+            };
+            let ok = r#"{"id":"T-1","title":"t","state":"done","needs":false,"text":"closed by you","url":"https://tracker.example/acme/widgets/1"}"#;
+            let st = state_of(&k, "T-1", ok).unwrap();
+            assert_eq!((st.state, st.text.as_str()), (State::Done, "closed by you"));
+            assert!(st.url.is_some());
+            // Another item's state, plain text or a link off the manifest hosts.
+            assert!(state_of(&k, "T-2", ok).is_none());
+            assert!(state_of(&k, "T-1", "closed").is_none());
+            let off = ok.replace("tracker.example", "evil.example");
+            assert!(state_of(&k, "T-1", &off).unwrap().url.is_none());
+        }
+    }
+
     /// Why `plugin` cannot answer now (not running, suspended, changed or not granted
     /// `activities`), `None` while it runs.
     pub fn down(plugin: &str) -> Option<String> {

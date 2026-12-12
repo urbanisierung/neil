@@ -713,6 +713,27 @@ impl Store for DesktopStore {
             Err("this build has no plugin support (feature `plugins`)".into())
         }
     }
+    fn item_actions(&self) -> Vec<neil_tui::views::home::store::ItemActionLine> {
+        #[cfg(feature = "plugins")]
+        return crate::plugin::items::actions();
+        #[cfg(not(feature = "plugins"))]
+        Vec::new()
+    }
+    fn run_item_action(
+        &self,
+        plugin: &str,
+        kind: &str,
+        id: &str,
+        action: &str,
+    ) -> Result<Option<neil_core::kind::ItemState>, String> {
+        #[cfg(feature = "plugins")]
+        return crate::plugin::items::run(&runtime(self.rt.as_ref())?, plugin, kind, id, action);
+        #[cfg(not(feature = "plugins"))]
+        {
+            let _ = (plugin, kind, id, action);
+            Err("this build has no plugin support (feature `plugins`)".into())
+        }
+    }
     fn add_activity(&self, p: ProjectId, step: &neil_core::plan::Step) -> Result<String, String> {
         use crate::plan::PlanExecutor;
         use neil_core::plan::Step;

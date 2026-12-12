@@ -230,6 +230,10 @@ pub enum HostError {
     NotV2(String),
     #[error("plugin {0:?} lists no items of that kind (capability `activities`)")]
     NoItems(String),
+    #[error(
+        "plugin {0:?} is not granted `request-write`: this action writes (see `neil plugin show`)"
+    )]
+    NoWrite(String),
 }
 
 pub use crate::PollOut;
@@ -1636,7 +1640,7 @@ impl PluginHost {
                 h.manifest.name == plugin
                     && h.manifest.api >= 2
                     && h.has(Capability::Palette)
-                    && h.manifest.actions.iter().any(|a| a.id == action)
+                    && (h.manifest.actions.iter()).any(|a| a.id == action && a.kind.is_none())
             })
             .ok_or_else(|| HostError::NoCommand(format!("{plugin}/{action}")))?;
         if args_json.len() > 16 * 1024 {
@@ -1652,6 +1656,60 @@ impl PluginHost {
         } else {
             Err(HostError::Busy(plugin.into()))
         }
+    }
+
+    /// Runs item action `action` of `[[activity]]` kind `kind` on item `id` (the `.` menu
+    /// of a plugin item row; capability `activities`). The plugin's `on-action` gets
+    /// `{"kind": kind, "id": id}` as its args: no shell, no command line. A `write` action
+    /// also needs the `request-write` grant, else [`HostError::NoWrite`]. The call has the
+    /// `poll_budget` deadline (epoch): a plugin that hangs is stopped there. The answer
+    /// (redacted) arrives on the returned channel; never blocks the caller.
+    pub fn run_item_action(
+        &self,
+        plugin: &str,
+        action: &str,
+        kind: &str,
+        id: &str,
+    ) -> Result<oneshot::Receiver<Result<String, String>>, HostError> {
+        let what = || format!("{plugin}/{action}");
+        let h = (self.plugins.iter())
+            .find(|h| h.manifest.name == plugin && h.manifest.api >= 2)
+            .filter(|h| h.has(Capability::Activities))
+            .ok_or_else(|| HostError::NoCommand(what()))?;
+        let a = (h.manifest.actions.iter())
+            .find(|a| a.id == action && a.kind.as_deref() == Some(kind))
+            .ok_or_else(|| HostError::NoCommand(what()))?;
+        if a.write && !h.has(Capability::RequestWrite) {
+            return Err(HostError::NoWrite(plugin.into()));
+        }
+        if id.is_empty() || id.chars().count() > 128 || id.chars().any(char::is_control) {
+            return Err(HostError::NoCommand(what()));
+        }
+        let args = serde_json::json!({ "kind": kind, "id": id }).to_string();
+        let (tx, rx) = oneshot::channel();
+        if h.send(Job::Action {
+            action: action.into(),
+            args,
+            reply: tx,
+        }) {
+            Ok(rx)
+        } else {
+            Err(HostError::Busy(plugin.into()))
+        }
+    }
+
+    /// Item actions of plugins granted `activities`: (plugin, action, whether it may run:
+    /// a `write` action needs the `request-write` grant).
+    pub fn item_actions(&self) -> Vec<(String, ActionDecl, bool)> {
+        (self.plugins.iter())
+            .filter(|h| h.has(Capability::Activities) && h.manifest.api >= 2)
+            .flat_map(|h| {
+                let w = h.has(Capability::RequestWrite);
+                (h.manifest.actions.iter())
+                    .filter(|a| a.kind.is_some())
+                    .map(move |a| (h.manifest.name.clone(), a.clone(), !a.write || w))
+            })
+            .collect()
     }
 
     /// Asks a plugin granted `activities` for the items of `kind` matching `query` (its
@@ -1733,7 +1791,7 @@ impl PluginHost {
             .collect()
     }
 
-    /// Actions of plugins granted `palette`: (plugin, action).
+    /// Palette actions (no `kind`) of plugins granted `palette`: (plugin, action).
     pub fn actions(&self) -> Vec<(String, ActionDecl)> {
         self.plugins
             .iter()
@@ -1742,6 +1800,7 @@ impl PluginHost {
                 h.manifest
                     .actions
                     .iter()
+                    .filter(|a| a.kind.is_none())
                     .map(|a| (h.manifest.name.clone(), a.clone()))
             })
             .collect()

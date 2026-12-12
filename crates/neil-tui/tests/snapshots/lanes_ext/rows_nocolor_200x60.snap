@@ -13,7 +13,7 @@
 │                                  │┃                                                      ┃│Plugin     acme-tracker                                                                                   │
 │                                  │┃                                                      ┃│Item kind  acme-tracker.ticket                                                                            │
 │                                  │┃                                                      ┃│Link       https://tracker.example/acme/widgets/T-2                                                       │
-│                                  │┃                                                      ┃│Keys       o open link · s session from it                                                                │
+│                                  │┃                                                      ┃│Keys       o open link · s session from it · . actions                                                    │
 │                                  │┃                                                      ┃│                                                                                                          │
 │                                  │┃                                                      ┃│                                                                                                          │
 │                                  │┃                                                      ┃│                                                                                                          │

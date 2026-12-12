@@ -317,6 +317,8 @@ pub struct State {
     pub brief: Option<kinds::brief::State>,
     /// Add a plugin item (`a e`).
     pub ext: Option<kinds::ext::Pick>,
+    /// The plugins' item actions (`.` on a plugin item row), read when that menu opens.
+    pub ext_acts: Vec<crate::views::home::store::ItemActionLine>,
     /// The last result or error.
     pub status: String,
     /// `z`: the focused lane has the whole width.
@@ -970,6 +972,10 @@ fn open_menu(app: &mut App, lane: Lane, i: Option<usize>, at: Option<(u16, u16)>
     };
     s.at = at.unwrap_or_else(|| menu::anchor(app, lane));
     app.lanes.menu = Some(s);
+    // A plugin item row: read its plugin's actions off the loop; they join the open menu.
+    if let Some(ASel::Act(a)) = selected(app) {
+        kinds::ext::load_actions(app, a, fx);
+    }
 }
 
 /// The message that moves `id` under `to` (`None`: top level), or a status line when that

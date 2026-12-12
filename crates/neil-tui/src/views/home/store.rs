@@ -169,6 +169,22 @@ pub struct ItemKindLine {
     pub label: String,
 }
 
+/// An item action a plugin offers (`[[action]]` with `kind`) for the `.` menu.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ItemActionLine {
+    pub plugin: String,
+    /// The `[[activity]]` kind whose rows show it.
+    pub kind: String,
+    pub id: String,
+    pub label: String,
+    /// The menu key (a capital letter or a digit).
+    pub key: Option<char>,
+    /// It changes something outside Neil (needs the `request-write` grant).
+    pub write: bool,
+    /// Whether it may run: false for a write without the `request-write` grant.
+    pub granted: bool,
+}
+
 /// One item a plugin listed (`list-items`), cleaned by the host.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListedItem {
@@ -459,6 +475,23 @@ pub trait Store: Send + Sync {
         _query: &str,
     ) -> Result<Vec<ListedItem>, String> {
         Err("no plugin lists items here".into())
+    }
+    /// The item actions of the running plugins granted `activities` (no plugin call), for
+    /// the `.` menu of an item row. Blocks briefly (a lock).
+    fn item_actions(&self) -> Vec<ItemActionLine> {
+        Vec::new()
+    }
+    /// Runs item action `action` of `kind` on item `id`: one plugin call, bounded by a
+    /// deadline. `Ok(Some(state))`: the plugin answered with the item's new state.
+    /// `Ok(None)`: done, the next poll shows the change. Blocks: a job thread only.
+    fn run_item_action(
+        &self,
+        _plugin: &str,
+        _kind: &str,
+        _id: &str,
+        _action: &str,
+    ) -> Result<Option<neil_core::kind::ItemState>, String> {
+        Err("no plugin runs actions here".into())
     }
     /// Files session row `child` under row `parent` (a kind with `parent_of_sessions`;
     /// `views::lanes::kinds::can_nest` checks first). Blocks.
