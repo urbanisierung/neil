@@ -52,6 +52,9 @@ pub struct PluginManifest {
     /// API v2: actions the user can run (`on-action`; they appear in the palette).
     #[serde(default, rename = "action", skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<ActionDecl>,
+    /// API v2: item kinds shown as activity rows (needs capability `activities`).
+    #[serde(default, rename = "activity", skip_serializing_if = "Vec::is_empty")]
+    pub activities: Vec<ActivityDecl>,
 }
 
 /// `[http]`: exact host names (no wildcard, no IP literal, https on port 443).
@@ -96,6 +99,19 @@ pub struct EmitDecl {
     /// JSON field of the event data that holds a URL to open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url_field: Option<String>,
+}
+
+/// `[[activity]]`: an item kind whose items become activity rows (`a e`). The plugin lists
+/// them (`list-items`) and reports their state as events of this kind in `poll`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityDecl {
+    /// Must start with `<plugin name>.`.
+    pub kind: String,
+    pub label: String,
+    /// Hosts an item's URL may point to, besides `[http].hosts` (exact DNS names).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -240,6 +256,7 @@ impl PluginManifest {
             self.rules.len(),
             self.emits.len(),
             self.actions.len(),
+            self.activities.len(),
         ];
         if counts.iter().any(|n| *n > MAX_DECLS) {
             return Err(invalid(
@@ -297,7 +314,8 @@ impl PluginManifest {
             || !self.secrets.is_empty()
             || self.poll.is_some()
             || !self.emits.is_empty()
-            || !self.actions.is_empty();
+            || !self.actions.is_empty()
+            || !self.activities.is_empty();
         if self.api < 2 {
             if uses_v2 || self.capabilities.iter().any(|c| c.needs_v2()) {
                 return Err(invalid(
@@ -408,7 +426,50 @@ impl PluginManifest {
                 return Err(invalid("action", format!("{:?}", a.id)));
             }
         }
+        if has(Capability::Activities) != !self.activities.is_empty() {
+            return Err(if self.activities.is_empty() {
+                invalid("activity", "capability `activities` needs an [[activity]]")
+            } else {
+                ManifestError::Missing {
+                    what: "[[activity]]",
+                    cap: Capability::Activities,
+                }
+            });
+        }
+        for (i, a) in self.activities.iter().enumerate() {
+            let rest = a.kind.strip_prefix(&prefix).unwrap_or("");
+            if rest.is_empty()
+                || a.kind.len() > 64
+                || !a
+                    .kind
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c))
+                || a.label.trim().is_empty()
+                || a.label.len() > 40
+                || a.hosts.len() > MAX_HOSTS
+                || a.hosts.iter().any(|h| !valid_host(h))
+                || self.activities[..i].iter().any(|o| o.kind == a.kind)
+                || self.emits.iter().any(|e| e.kind == a.kind)
+            {
+                return Err(invalid(
+                    "activity",
+                    format!("{:?} (must be `{prefix}<name>`, label 1..=40)", a.kind),
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// The hosts an item URL of this plugin may point to: `[http].hosts` and the
+    /// `[[activity]]` hosts.
+    pub fn item_hosts(&self) -> Vec<String> {
+        let mut v: Vec<String> = (self.http.iter().flat_map(|h| h.hosts.iter()))
+            .chain(self.activities.iter().flat_map(|a| a.hosts.iter()))
+            .cloned()
+            .collect();
+        v.sort();
+        v.dedup();
+        v
     }
 
     /// The hosts a secret may be sent to.

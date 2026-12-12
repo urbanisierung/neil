@@ -22,8 +22,8 @@ pub mod transport;
 
 pub use capability::{Capability, CapabilitySet};
 pub use manifest::{
-    ActionDecl, CommandDecl, EmitDecl, HttpDecl, ManifestError, PluginManifest, PollDecl, RuleDecl,
-    SecretDecl, StepDecl,
+    ActionDecl, ActivityDecl, CommandDecl, EmitDecl, HttpDecl, ManifestError, PluginManifest,
+    PollDecl, RuleDecl, SecretDecl, StepDecl,
 };
 pub use registry::{InstalledPlugin, Registry, RegistryError};
 
@@ -33,4 +33,17 @@ pub use registry::{InstalledPlugin, Registry, RegistryError};
 pub struct PollOut {
     pub cursor: Option<String>,
     pub events: Vec<(String, String)>,
+}
+
+/// One item of a plugin's `[[activity]]` kind, as `list-items` returned it or a poll
+/// reported it (an event of that kind). Strings are redacted and cut by the host; the
+/// state is one of Neil's eight words (anything else reads as unknown downstream).
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct PluginItem {
+    pub id: String,
+    pub title: String,
+    pub state: String,
+    pub needs: bool,
+    pub text: String,
+    pub url: Option<String>,
 }

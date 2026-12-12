@@ -1,8 +1,10 @@
 # acme-tracker - demo connector
 
 Demo data only (acme/widgets). No network, no secret: each poll emits the next two issues
-from `fixture.json` as `acme-tracker.issue` Feed events. Use it to try the install flow
-and as a template; see `docs/PLUGINS.md`.
+from `fixture.json` as `acme-tracker.issue` Feed events, and the state of every ticket
+(open, waiting, done) as `acme-tracker.ticket` item events. With capability `activities`
+its tickets are activity rows: `a e` in the lanes searches them (`list-items`). Use it to
+try the install flow and as a template; see `docs/PLUGINS.md`.
 
 ```sh
 rustup target add wasm32-wasip2
@@ -12,4 +14,6 @@ neil plugin install . --yes     # shows sha256 + capabilities, grants, compiles
 ```
 
 Then add a subscription `kind = "plugin"`, `plugin = "acme-tracker"` and watch the Feed.
-The first poll is a baseline: it records the cursor and shows nothing.
+The first poll is a baseline: it records the cursor and shows nothing in the Feed (ticket
+states count from the first poll). Without the `activities` grant the tickets are refused
+and the issues still flow.

@@ -62,6 +62,18 @@ interface types {
         body: list<u8>,
     }
 
+    /// An item of a manifest `[[activity]]` kind (capability `activities`). `state` is one
+    /// of open, running, ok, failed, waiting, done, closed (anything else: unknown).
+    /// `text` is one line (cut at 200 characters); `url` must be https on a manifest host.
+    record item {
+        id: string,
+        title: string,
+        state: string,
+        needs: bool,
+        text: string,
+        url: option<string>,
+    }
+
     enum host-error {
         /// The capability for this call was not granted.
         denied,
@@ -121,4 +133,14 @@ world plugin {
     export poll: func(cursor: option<string>) -> result<option<string>, string>;
     /// A manifest `[[action]]` was run. The answer (text or JSON) goes back to the caller.
     export on-action: func(ctx: action-context) -> result<string, string>;
+}
+
+/// A plugin with capability `activities`: the `plugin` world plus `list-items`. In `poll`
+/// it reports item states with `emit-event(<activity kind>, <item as JSON>)`.
+world plugin-activities {
+    include plugin;
+    use types.{item};
+    /// The items of `kind` that match `query` (the user's search text; may be empty),
+    /// best first. At most 50 are kept.
+    export list-items: func(kind: string, query: string) -> result<list<item>, string>;
 }

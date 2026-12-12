@@ -1,9 +1,9 @@
 name = "acme-tracker"
-version = "0.1.0"
-description = "Demo connector for acme/widgets: reads a built-in fixture, no network, emits two events per poll."
+version = "0.2.0"
+description = "Demo connector for acme/widgets: reads a built-in fixture, no network. Emits two issues per poll and lists its tickets as activity rows (a e)."
 api = 2
 component = "plugin.wasm"
-capabilities = ["poll", "emit-events", "kv"]
+capabilities = ["poll", "emit-events", "kv", "activities"]
 
 [poll]
 every_secs = 60
@@ -12,3 +12,8 @@ every_secs = 60
 kind = "acme-tracker.issue"
 label = "Issue"
 url_field = "url"
+
+[[activity]]
+kind = "acme-tracker.ticket"
+label = "Ticket"
+hosts = ["tracker.example"]
