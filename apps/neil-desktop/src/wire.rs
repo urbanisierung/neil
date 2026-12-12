@@ -989,7 +989,15 @@ impl Wire {
             String,
             std::collections::HashMap<String, Found>,
         > = Default::default();
+        // Project tags of pasted session links (one read); applied after the archived cache.
+        let tags: std::collections::HashMap<String, String> = self
+            .db
+            .project_tags()
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         for v in out.iter_mut() {
+            v.overlay.project = tags.get(v.facts.id.as_str()).cloned();
             v.facts.blocked_children = blocked.get(&v.facts.id).copied().unwrap_or(0);
             let Some(repo) = v.facts.repo.as_deref().filter(|r| !r.is_empty()) else {
                 continue;
@@ -1088,6 +1096,7 @@ impl Wire {
                 muted: o.muted,
                 note: o.note,
                 snooze_until: o.snooze_until,
+                project: None,
             },
             prs,
             archived: r.archived_at.is_some(),

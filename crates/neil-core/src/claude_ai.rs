@@ -123,6 +123,48 @@ pub fn find_session_ids(text: &str) -> Vec<String> {
     out
 }
 
+/// The session ids named by whole `https://claude.ai/code/<session id>` links in pasted text,
+/// first mention first, each once. Strict: the scheme is `https://` and the host is exactly
+/// `claude.ai`; the id is a valid session id and ends the path (a `?query` or `#fragment` is
+/// dropped, anything else after it, such as `/more`, rejects the link). A project link
+/// (`/code/proj_…`), a routine link, a lookalike host and a link without a scheme give none.
+pub fn session_links_in(text: &str) -> Vec<String> {
+    let needle = format!("https://{HOST}/code/");
+    let mut out: Vec<String> = vec![];
+    let mut from = 0;
+    while let Some(i) = text[from..].find(&needle) {
+        let at = from + i;
+        from = at + needle.len();
+        // `xhttps://claude.ai/…` is not a link: the scheme starts at a word edge.
+        if text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '/'))
+        {
+            continue;
+        }
+        let rest = &text[from..];
+        let id: String = rest.chars().take_while(|c| session_id_char(*c)).collect();
+        if !valid_session_id(&id) {
+            continue;
+        }
+        let ends = match rest[id.len()..].chars().next() {
+            None => true,
+            Some(c) => c.is_whitespace() || "?#.,;:!)]}>\"'".contains(c),
+        };
+        // `…/session_x.evil` is not the id `session_x`: a dot must end the sentence.
+        let dot_ok = !rest[id.len()..].starts_with('.')
+            || rest[id.len() + 1..]
+                .chars()
+                .next()
+                .is_none_or(|c| c.is_whitespace() || "\"')]>".contains(c));
+        if ends && dot_ok && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
 /// The session's own id on `screen`: the first one that is not in `ignore` (ids the task
 /// prompt itself contains — Claude Code echoes the prompt, so those are not this session's).
 pub fn own_session_id(screen: &str, ignore: &[String]) -> Option<String> {
@@ -234,5 +276,48 @@ mod tests {
             own_session_id("claude.ai/code/session_aaaaaaaa", &ignore),
             None
         );
+    }
+
+    #[test]
+    fn pasted_session_links_are_strict() {
+        let a = "session_01SsFUkfhNRaQmag9QMe76EK";
+        let b = "cse_0123456789abcdef";
+        let ok = |t: &str| session_links_in(t);
+        assert_eq!(ok(&format!("see https://claude.ai/code/{a}")), [a]);
+        assert_eq!(
+            ok(&format!("(https://claude.ai/code/{a}?from=cli&m=0)")),
+            [a]
+        );
+        assert_eq!(ok(&format!("https://claude.ai/code/{a}#top, and {a}")), [a]);
+        assert_eq!(
+            ok(&format!(
+                "https://claude.ai/code/{a}.\nhttps://claude.ai/code/{b}\n"
+            )),
+            [a, b]
+        );
+        assert_eq!(
+            ok(&format!(
+                "https://claude.ai/code/{a} https://claude.ai/code/{a}"
+            )),
+            [a]
+        );
+        for bad in [
+            format!("claude.ai/code/{a}"),
+            format!("http://claude.ai/code/{a}"),
+            format!("https://claude.ai.evil.com/code/{a}"),
+            format!("https://xclaude.ai/code/{a}"),
+            format!("xhttps://claude.ai/code/{a}"),
+            format!("https://user@claude.ai/code/{a}"),
+            format!("https://claude.ai:8443/code/{a}"),
+            format!("https://claude.ai/code/{a}/extra"),
+            format!("https://claude.ai/code/{a}.evil"),
+            "https://claude.ai/code/proj_acme_widgets".to_string(),
+            "https://claude.ai/code/routines/trig_01abcdefgh".to_string(),
+            "https://claude.ai/code/session_short".to_string(),
+            "https://claude.ai/code/".to_string(),
+            String::new(),
+        ] {
+            assert!(ok(&bad).is_empty(), "{bad:?}");
+        }
     }
 }

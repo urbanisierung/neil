@@ -23,7 +23,8 @@ pub fn line(st: &UiState, id: &SessionId, nested: bool) -> Option<String> {
         }
         format!("from {}", st.rail.get(&p).map(|f| f.title.as_str())?)
     } else {
-        let l = st.links.get(id)?.last()?;
+        // A project tag is not a link to another session.
+        let l = st.links.get(id)?.iter().rfind(|l| l.kind != "project")?;
         if l.child && l.kind != "manual" {
             match l.other_id.strip_prefix("pr:") {
                 Some(n) => format!("from PR {n}"),

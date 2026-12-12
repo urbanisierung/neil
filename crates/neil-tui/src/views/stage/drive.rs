@@ -299,6 +299,7 @@ fn is_stage_cmd(c: &Cmd) -> bool {
             | Cmd::Spawn(_)
             | Cmd::Resume(_)
             | Cmd::FollowCloud(..)
+            | Cmd::FollowThread { .. }
             | Cmd::Alongside(..)
             | Cmd::SendCloud { .. }
             | Cmd::CancelClone(_)
@@ -359,6 +360,11 @@ pub async fn exec(h: Arc<AppHandle>, c: Cmd) -> Result<(), String> {
         },
         Cmd::FollowCloud(id, how) => match o.follow_cloud(&id, how).await {
             Ok(()) => return started(&id),
+            Err(e) => Err(e),
+        },
+        Cmd::FollowThread { csid, how, hint } => match o.follow_thread(&csid, how, &hint).await {
+            Ok(out) if how == neil_orchestrator::ThreadHow::Teleport => return started(&out.id),
+            Ok(_) => Ok(()),
             Err(e) => Err(e),
         },
         Cmd::Alongside(id, branch) => o.alongside(&id, &branch).await.map(|_| ()),

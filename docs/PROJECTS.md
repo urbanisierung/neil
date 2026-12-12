@@ -87,6 +87,40 @@ dirs  = ["~/src/widgets"]                          # optional folders
 Neil does not know which Claude Code sessions belong to the project on claude.ai; the grouping
 is by the repository or folder you wrote.
 
+### Project threads: a pasted session link
+
+Because nothing lists a project's sessions, a link you paste is the only way to bring one in.
+`Ctrl+K` has two rows; choosing one opens a one-line field, and `Enter` in the field is your
+commit (the row alone runs nothing):
+
+- `Follow claude.ai session link as a cloud row…` makes (or finds) a cloud row for the session
+  and keeps it as one. It starts no process. Send to it with the usual cloud message
+  (`claude -p "<message>" --cloud <id>`).
+- `Teleport claude.ai session link to this machine…` makes the same row, then runs
+  `claude --teleport <id>` in the checkout of its repository, as the teleport of any cloud row.
+  It needs a checkout (`[[repos]]` or a clone Neil knows); without one it says why, and the
+  row stays.
+
+The link check is strict: `https://claude.ai/code/<session id>` only (`session_…` or `cse_…`,
+a `?query` or `#fragment` is dropped). A project link (`/code/proj_…`), a routine link, a link
+without `https://`, another host, a second path part or more than one link is refused and the
+field stays open. Only the id goes to `claude`, never the whole text.
+
+**Project tag.** The row is tagged with a project (a link row of kind `project` in Neil's own
+database, `project:<name>`; no migration) only when it is clear: the project you filtered the
+Left column to, else the one project whose `repos` lists the repository of the session in focus.
+Two projects naming the repository, or none, leave the row untagged and Neil asks nothing. A
+tag you have wins over the repository match in the Left column, as long as the project is still
+declared; if its name is gone from your config the row falls back to the repository match. A
+project with exactly one repository also gives that repository to a new row (so a teleport finds
+its checkout).
+
+| Works | Does not, and why |
+|---|---|
+| Open a project's page; group and filter by repository or folder | List a project's sessions or files, or know which sessions a project holds: there is no public API or CLI for projects, and no Compliance API is used |
+| Follow or teleport a session whose link you paste | Find sessions by themselves, or read a project's name or id from a session: a session link does not carry its project |
+| Tag a row with a declared project, shown in the Left column | Tag by what claude.ai says: Neil never reads a token or a page |
+
 ## Accounts
 
 An account is a profile (`[profiles.<name>]`, see `PROFILES.md`). It has a name, the Claude

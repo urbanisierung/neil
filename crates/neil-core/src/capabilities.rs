@@ -546,7 +546,7 @@ pub static ALL: &[Capability] = &[
     Capability {
         id: "sessions.claude_projects",
         title: "Claude Code projects",
-        summary: "Link a claude.ai/code project: its sessions group under it, one key opens its page.",
+        summary: "Link a claude.ai/code project; group its sessions; paste a session link to file one.",
         category: Category::Sessions,
         sections: &["project"],
         files: &[ConfigFile::NeilToml],

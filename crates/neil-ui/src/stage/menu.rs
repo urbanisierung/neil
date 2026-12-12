@@ -95,6 +95,8 @@ pub enum Target {
     ProjectOpen(String),
     /// Narrow the sessions to one declared project, or all (`None`).
     ProjectFilter(Option<String>),
+    /// Open the field for a claude.ai session link and follow it that way.
+    ThreadLink(neil_orchestrator::ThreadHow),
 }
 
 /// One row of the name list.
@@ -301,6 +303,30 @@ fn project_rows(st: &UiState, ctx: &ReduceCtx) -> Vec<MenuRow> {
     out
 }
 
+/// The two ways to follow a pasted claude.ai session link. `Enter` only opens the field
+/// for the link (I7); the field's `Enter` is the person's commit.
+fn thread_rows() -> Vec<MenuRow> {
+    use neil_orchestrator::ThreadHow;
+    [
+        (
+            "Follow claude.ai session link as a cloud row…",
+            ThreadHow::Cloud,
+        ),
+        (
+            "Teleport claude.ai session link to this machine…",
+            ThreadHow::Teleport,
+        ),
+    ]
+    .into_iter()
+    .map(|(label, how)| MenuRow {
+        label: label.into(),
+        detail: "paste a link".into(),
+        chord: None,
+        target: Target::ThreadLink(how),
+    })
+    .collect()
+}
+
 /// `Enter` on "Open project in browser": the page as a command; the app opens it on a
 /// blocking thread, never on the loop. A name that is gone, or a link that fails its check,
 /// opens nothing and says so.
@@ -372,6 +398,7 @@ fn snapshot(st: &UiState, ctx: &ReduceCtx) -> Vec<MenuRow> {
     out.extend(super::slash_pick::rows(st, ctx));
     out.extend(super::anu::rows(st));
     out.extend(project_rows(st, ctx));
+    out.extend(thread_rows());
     let prs = st
         .stage
         .queue
@@ -612,6 +639,10 @@ fn enter(st: &mut UiState, how: Enter, k: &Press, ctx: &ReduceCtx) -> Vec<Cmd> {
         }
         Target::AnuUse(name) => vec![Cmd::Anu(crate::AnuAct::Use(name))],
         Target::ProjectOpen(name) => open_project(st, &name, ctx),
+        Target::ThreadLink(how) => {
+            super::text_field::open(st, super::text_field::TextUse::Thread(how), "", false);
+            vec![]
+        }
         Target::ProjectFilter(name) => {
             st.project_filter = name;
             vec![Cmd::Refresh]

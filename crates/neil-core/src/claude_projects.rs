@@ -157,6 +157,42 @@ pub fn of_session<'a>(
     all(cfg).find(|p| p.matches(repo, dir, home))
 }
 
+/// The project a pasted session link belongs to, when that is clear: the project named by
+/// `hint` (a filter the user set), else the one project whose repositories list `repo`. More
+/// than one match, or none, gives `None`: the row stays untagged (nothing is asked).
+pub fn pick<'a>(
+    cfg: &'a Config,
+    hint: Option<&str>,
+    repo: Option<&str>,
+) -> Option<&'a ProjectEntry> {
+    if let Some(p) = hint.and_then(|h| by_name(cfg, h)) {
+        return Some(p);
+    }
+    let repo = repo.filter(|r| !r.is_empty())?;
+    let mut hits = all(cfg).filter(|p| p.has_repo(repo));
+    let first = hits.next()?;
+    hits.next().is_none().then_some(first)
+}
+
+/// The repository of a project that names exactly one: what a row filed there can use as
+/// its repository.
+pub fn only_repo(p: &ProjectEntry) -> Option<&str> {
+    match p.repos.as_slice() {
+        [r] => Some(r.as_str()),
+        _ => None,
+    }
+}
+
+/// `other_id` of the link row that tags a row with project `name` (kind `project`).
+pub fn tag_id(name: &str) -> String {
+    format!("project:{name}")
+}
+
+/// The project name in a tag's `other_id`.
+pub fn tag_name(other_id: &str) -> Option<&str> {
+    other_id.strip_prefix("project:").filter(|n| !n.is_empty())
+}
+
 /// One line per project for `neil doctor`: name, link, repositories. Nothing else is shown.
 pub fn doctor_lines(cfg: &Config) -> Vec<String> {
     cfg.project
@@ -315,5 +351,25 @@ mod tests {
         let l = doctor_lines(&c);
         assert_eq!(l[0], format!("Widgets  {URL}  repos: acme/widgets"));
         assert!(l[1].contains("INVALID url"));
+    }
+
+    #[test]
+    fn pick_is_by_hint_then_a_single_repo_match() {
+        let c = cfg(vec![
+            p("Widgets", URL, &["acme/widgets"]),
+            p("Gadgets", URL, &["acme/gadgets", "acme/shared"]),
+            p("Other", URL, &["acme/shared"]),
+        ]);
+        let name = |h, r| pick(&c, h, r).map(|p| p.name.as_str());
+        assert_eq!(name(Some("gadgets"), None), Some("Gadgets"));
+        assert_eq!(name(None, Some("ACME/widgets")), Some("Widgets"));
+        assert_eq!(name(None, Some("acme/shared")), None, "ambiguous");
+        assert_eq!(name(None, Some("acme/none")), None);
+        assert_eq!(name(None, None), None);
+        assert_eq!(name(Some("nope"), Some("acme/widgets")), Some("Widgets"));
+        assert_eq!(only_repo(&c.project[0]), Some("acme/widgets"));
+        assert_eq!(only_repo(&c.project[1]), None);
+        assert_eq!(tag_name(&tag_id("Widgets")), Some("Widgets"));
+        assert_eq!(tag_name("pr:3"), None);
     }
 }

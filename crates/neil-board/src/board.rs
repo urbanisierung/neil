@@ -231,13 +231,22 @@ impl Ctx<'_> {
             id: s.facts.id.clone(),
             title: s.title.clone(),
             repo: s.facts.repo.clone(),
-            project: neil_core::claude_projects::of_session(
-                self.i.cfg,
-                s.facts.repo.as_deref(),
-                s.checkout_dir(),
-                self.home.as_deref(),
-            )
-            .map(|p| p.name.clone()),
+            // A tag the user made (a pasted session link) wins over the repository match,
+            // when its project is still declared.
+            project: s
+                .overlay
+                .project
+                .as_deref()
+                .and_then(|n| neil_core::claude_projects::by_name(self.i.cfg, n))
+                .or_else(|| {
+                    neil_core::claude_projects::of_session(
+                        self.i.cfg,
+                        s.facts.repo.as_deref(),
+                        s.checkout_dir(),
+                        self.home.as_deref(),
+                    )
+                })
+                .map(|p| p.name.clone()),
             own_light: s.facts.light,
             light,
             state: s.facts.state.clone(),

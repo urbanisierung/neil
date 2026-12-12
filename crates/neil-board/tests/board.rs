@@ -315,3 +315,42 @@ fn user_groups_come_first_keep_order_and_aggregate() {
     assert!(b.groups[2].roots[0].children.is_empty());
     assert_eq!(b.groups[3].stats.working, 1);
 }
+
+#[test]
+fn a_project_tag_wins_over_the_repository_match_when_the_project_is_declared() {
+    use neil_core::config::ProjectEntry;
+    let entry = |name: &str, repo: &str| ProjectEntry {
+        name: name.into(),
+        url: "https://claude.ai/code/proj_acme_widgets".into(),
+        repos: vec![repo.into()],
+        dirs: vec![],
+    };
+    let mut c = cfg();
+    c.project = vec![
+        entry("Widgets", "acme/widgets"),
+        entry("Gadgets", "acme/gadgets"),
+    ];
+    let mut tagged = sv("a", None, "acme/widgets", Light::Green);
+    tagged.overlay.project = Some("gadgets".into());
+    let mut gone = sv("b", None, "acme/widgets", Light::Green);
+    gone.overlay.project = Some("Removed".into());
+    let mut tagged_no_repo = sv("c", None, "acme/other", Light::Green);
+    tagged_no_repo.overlay.project = Some("Widgets".into());
+    let plain = sv("d", None, "acme/other", Light::Green);
+    let b = def(&c, &[tagged, gone, tagged_no_repo, plain]);
+    let of = |i: &str| {
+        b.groups
+            .iter()
+            .flat_map(|g| &g.roots)
+            .find(|n| n.id == id(i))
+            .map(|n| n.project.clone())
+    };
+    assert_eq!(of("a"), Some(Some("Gadgets".into())));
+    assert_eq!(
+        of("b"),
+        Some(Some("Widgets".into())),
+        "an undeclared tag falls back"
+    );
+    assert_eq!(of("c"), Some(Some("Widgets".into())));
+    assert_eq!(of("d"), Some(None));
+}

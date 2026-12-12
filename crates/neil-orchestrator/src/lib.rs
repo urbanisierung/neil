@@ -14,6 +14,7 @@ pub mod hooks;
 pub mod narro;
 mod orchestrator;
 mod pr_urls;
+pub mod project_thread;
 pub mod queue;
 mod quiet;
 pub mod resume;
@@ -31,6 +32,7 @@ pub use orchestrator::{
     ProfileLaunch, SYNC_HOLD, SpawnRequest, SystemClock, TestClock, error_chain,
     no_checkout_message,
 };
+pub use project_thread::{ThreadHint, ThreadHow, ThreadOutcome};
 pub use resume::ResumeEntry;
 
 /// Policy verdicts for display ([`Orchestrator::policy_verdicts`]).

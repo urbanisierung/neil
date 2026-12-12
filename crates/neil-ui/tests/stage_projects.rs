@@ -66,3 +66,78 @@ fn the_filter_is_set_and_cleared_from_the_menu() {
     h.by_name("Filter sessions: all projects");
     assert_eq!(h.fx.state.project_filter, None);
 }
+
+const LINK: &str = "https://claude.ai/code/session_01AbCdEfGhIjKl?from=cli&m=0";
+
+fn field_open(h: &H) -> bool {
+    h.layer() == Some(neil_ui::stage::Layer::Text)
+}
+
+#[test]
+fn a_pasted_session_link_is_followed_the_way_the_person_chose() {
+    use neil_orchestrator::ThreadHow;
+    for (row, how) in [
+        (
+            "Follow claude.ai session link as a cloud row",
+            ThreadHow::Cloud,
+        ),
+        (
+            "Teleport claude.ai session link to this machine",
+            ThreadHow::Teleport,
+        ),
+    ] {
+        let mut h = with_project(URL);
+        h.by_name(row);
+        // `Enter` on the row only opens the field (I7): nothing runs yet
+        assert!(h.take().is_empty());
+        assert!(field_open(&h));
+        h.text(&format!("see {LINK} please"));
+        h.press("enter");
+        let cmds = h.take();
+        match &cmds[..] {
+            [
+                Cmd::FollowThread {
+                    csid,
+                    how: got,
+                    hint,
+                },
+            ] => {
+                assert_eq!(csid, "session_01AbCdEfGhIjKl");
+                assert_eq!(*got, how);
+                assert_eq!(hint.project, None);
+            }
+            c => panic!("{c:?}"),
+        }
+        assert!(!field_open(&h));
+    }
+}
+
+#[test]
+fn the_filter_names_the_project_of_a_pasted_link() {
+    let mut h = with_project(URL);
+    h.by_name("Filter sessions: project Widgets");
+    h.take();
+    h.by_name("Follow claude.ai session link as a cloud row");
+    h.text(LINK).press("enter");
+    let cmds = h.take();
+    assert!(
+        matches!(&cmds[..], [Cmd::FollowThread { hint, .. }] if hint.project.as_deref() == Some("Widgets")),
+        "{cmds:?}"
+    );
+}
+
+#[test]
+fn a_project_link_or_text_without_a_session_is_refused_and_the_field_stays() {
+    for bad in [
+        "https://claude.ai/code/proj_acme_widgets",
+        "claude.ai/code/session_01AbCdEfGhIjKl",
+        "nothing here",
+        "https://claude.ai/code/session_01AbCdEfGhIjKl https://claude.ai/code/session_01ZyXwVuTsRqPo",
+    ] {
+        let mut h = with_project(URL);
+        h.by_name("Follow claude.ai session link as a cloud row");
+        h.text(bad).press("enter");
+        assert!(h.take().is_empty(), "{bad}");
+        assert!(field_open(&h), "{bad}");
+    }
+}

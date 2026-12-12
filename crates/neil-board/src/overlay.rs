@@ -7,6 +7,9 @@ pub struct Overlay {
     pub muted: bool,
     pub note: Option<String>,
     pub snooze_until: Option<i64>,
+    /// Name of the declared project (`[[project]]`) the user filed this row under, from a
+    /// link row of kind `project`. Not part of the overlay table; read with it.
+    pub project: Option<String>,
 }
 
 impl Overlay {

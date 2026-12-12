@@ -1985,6 +1985,12 @@ pub fn cmd_label(c: &Cmd, b: &Board) -> Option<String> {
         Cmd::FollowCloud(id, neil_orchestrator::CloudFollow::FromPr(n)) => {
             format!("Working on PR {n} here{}", name(id))
         }
+        Cmd::FollowThread { how, .. } => match how {
+            neil_orchestrator::ThreadHow::Cloud => "Following the claude.ai session".into(),
+            neil_orchestrator::ThreadHow::Teleport => {
+                "Teleporting the claude.ai session here".into()
+            }
+        },
         Cmd::Alongside(id, _) => format!("Starting a local session alongside{}", name(id)),
         Cmd::CloneCheckout { id, then } => format!(
             "Cloned the repository and {}{}",

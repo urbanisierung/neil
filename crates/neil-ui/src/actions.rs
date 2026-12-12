@@ -29,6 +29,13 @@ pub enum Cmd {
     Resume(SessionId),
     /// Follow an ended cloud session again: attach live or teleport it here.
     FollowCloud(SessionId, neil_orchestrator::CloudFollow),
+    /// A claude.ai session link the user pasted: make its row, tag its project, then keep it
+    /// as a cloud row or teleport it (`Orchestrator::follow_thread`, off the UI thread).
+    FollowThread {
+        csid: String,
+        how: neil_orchestrator::ThreadHow,
+        hint: neil_orchestrator::ThreadHint,
+    },
     /// One message to a cloud session (`claude -p "<message>" --cloud <id>`); the reply is
     /// shown when it comes (`UiState::cloud_reply`).
     SendCloud {

@@ -46,6 +46,9 @@ pub enum TextUse {
     Note(SessionId),
     /// A message to a cloud session (`claude -p "<message>" --cloud <id>`): `Cmd::SendCloud`.
     CloudSend(SessionId),
+    /// A claude.ai session link to follow ([`Cmd::FollowThread`]): kept as a cloud row or
+    /// teleported, as the row the field was opened from says.
+    Thread(neil_orchestrator::ThreadHow),
 }
 
 /// The open field (`StageVm::text`).
@@ -229,6 +232,31 @@ fn save(st: &mut UiState) -> Vec<Cmd> {
             close(st);
             vec![Cmd::SendCloud { id, message }]
         }
+        TextUse::Thread(how) => {
+            let found = neil_core::claude_ai::session_links_in(&text);
+            let csid = match found.as_slice() {
+                [one] => one.clone(),
+                [] => {
+                    return refused(
+                        st,
+                        "Paste a https://claude.ai/code/session_… link (a project link has no session)"
+                            .into(),
+                    );
+                }
+                _ => return refused(st, "Paste one session link at a time".into()),
+            };
+            // The project is only a guess when it is clear: the filter the user set, else
+            // the repository of the session in focus (never asked).
+            let repo = super::session_in_focus(st)
+                .and_then(|id| st.rail.get(&id).map(|f| f.repo.clone()))
+                .filter(|r| !r.is_empty());
+            let hint = neil_orchestrator::ThreadHint {
+                project: st.project_filter.clone(),
+                repo,
+            };
+            close(st);
+            vec![Cmd::FollowThread { csid, how, hint }]
+        }
         TextUse::Note(id) => {
             close(st);
             let note = (!text.trim().is_empty()).then_some(text);
@@ -261,6 +289,12 @@ pub fn title(st: &UiState, t: &TextDraft) -> String {
         },
         TextUse::Note(_) => "Note".into(),
         TextUse::CloudSend(_) => "Message to the cloud session · the reply shows here".into(),
+        TextUse::Thread(neil_orchestrator::ThreadHow::Cloud) => {
+            "claude.ai session link · kept as a cloud row".into()
+        }
+        TextUse::Thread(neil_orchestrator::ThreadHow::Teleport) => {
+            "claude.ai session link · teleported to this machine".into()
+        }
     }
 }
 
@@ -274,5 +308,6 @@ pub fn placeholder(t: &TextDraft) -> &'static str {
         },
         TextUse::Note(_) => "a note for yourself",
         TextUse::CloudSend(_) => "sent with claude -p … --cloud <id>",
+        TextUse::Thread(_) => "https://claude.ai/code/session_…",
     }
 }

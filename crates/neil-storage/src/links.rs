@@ -4,7 +4,18 @@ use crate::{Db, Result};
 use rusqlite::params;
 
 /// The kinds a link row may have.
-pub const LINK_KINDS: [&str; 5] = ["teleport", "from_pr", "manual", "alongside", "handoff"];
+pub const LINK_KINDS: [&str; 6] = [
+    "teleport",
+    "from_pr",
+    "manual",
+    "alongside",
+    "handoff",
+    "project",
+];
+
+/// `other_id` prefix of a `project` link: `project:<name>` tags a row with a declared
+/// `[[project]]` (docs/PROJECTS.md). A row has at most one.
+pub const PROJECT_PREFIX: &str = "project:";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkRow {
@@ -26,6 +37,37 @@ impl Db {
             params![local, other, kind, now],
         )?;
         Ok(())
+    }
+
+    /// Tags `local` with project `name`, replacing an earlier tag (a row has one project).
+    /// An empty name removes the tag.
+    pub fn set_project_tag(&self, local: &str, name: &str, now: i64) -> Result<()> {
+        if local.is_empty() {
+            return Ok(());
+        }
+        self.conn().execute(
+            "DELETE FROM links WHERE local_session_id=?1 AND kind='project'",
+            params![local],
+        )?;
+        if !name.is_empty() {
+            self.add_link(local, &format!("{PROJECT_PREFIX}{name}"), "project", now)?;
+        }
+        Ok(())
+    }
+
+    /// The project tag of every tagged row (session id, project name), one read.
+    pub fn project_tags(&self) -> Result<Vec<(String, String)>> {
+        let c = self.rconn();
+        let mut st = c.prepare_cached(
+            "SELECT local_session_id,other_id FROM links WHERE kind='project' ORDER BY created_at, rowid",
+        )?;
+        let rows = st
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(s, o)| Some((s, o.strip_prefix(PROJECT_PREFIX)?.to_string())))
+            .collect())
     }
 
     /// Every link row, oldest first (one read for the board).
@@ -72,6 +114,25 @@ mod tests {
             }
         );
         assert_eq!(all[1].other_id, "pr:12");
+    }
+
+    #[test]
+    fn a_row_has_one_project_tag() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_project_tag("a", "Widgets", 1).unwrap();
+        db.set_project_tag("b", "Widgets", 2).unwrap();
+        db.set_project_tag("a", "Gadgets", 3).unwrap();
+        db.add_link("a", "b", "manual", 4).unwrap();
+        assert_eq!(
+            db.project_tags().unwrap(),
+            [
+                ("b".into(), "Widgets".into()),
+                ("a".into(), "Gadgets".into())
+            ]
+        );
+        db.set_project_tag("a", "", 5).unwrap();
+        assert_eq!(db.project_tags().unwrap().len(), 1);
+        assert_eq!(db.links_all().unwrap().len(), 2, "the manual link stays");
     }
 
     /// No link code reaches the network or a process: only SQL on Neil's own database.

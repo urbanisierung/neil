@@ -877,6 +877,8 @@ pub fn effect_class(c: &Cmd) -> Effect {
         // chose and `Enter` on it; never from a typed word.
         Cmd::SendKeys { .. } => Chord,
         Cmd::Spawn(_) | Cmd::Resume(_) | Cmd::FollowCloud(..) | Cmd::Alongside(..) => Out,
+        // A pasted claude.ai link: a row in Neil's database, then (teleport) a local claude.
+        Cmd::FollowThread { .. } => Out,
         // A message typed into the prompt reaches the cloud agent.
         Cmd::SendCloud { .. } => Out,
         Cmd::CloneCheckout { .. } => Out,
@@ -5443,6 +5445,7 @@ fn runs_or_speaks(c: &Cmd) -> bool {
             | Cmd::Spawn(_)
             | Cmd::Resume(_)
             | Cmd::FollowCloud(..)
+            | Cmd::FollowThread { .. }
             | Cmd::SendCloud { .. }
             | Cmd::Alongside(..)
             | Cmd::CloneCheckout { .. }
