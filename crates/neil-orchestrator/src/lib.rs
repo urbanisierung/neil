@@ -11,6 +11,7 @@ mod csid;
 pub mod grants;
 pub mod handoff;
 pub mod hooks;
+pub mod loop_send;
 pub mod narro;
 mod orchestrator;
 mod pr_urls;
