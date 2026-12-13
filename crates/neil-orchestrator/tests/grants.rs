@@ -128,6 +128,24 @@ impl Run {
             self.h.o.grant_pending(&self.id).is_some()
         })
         .await;
+        // The hook report and the pty bytes travel separately: `create_grant` also needs the
+        // whole prompt (down to its footer) parsed on the screen.
+        wait_for("the prompt on screen", 5000, || {
+            self.h
+                .o
+                .screen_text(&self.id)
+                .is_some_and(|t| t.contains("esc to cancel"))
+        })
+        .await;
+        // And the session's rule state must have followed it (the guard `create_grant` takes
+        // to answer the prompt compares that state; a clock jump leaves it `stalled`).
+        wait_for("the session to need the person", 5000, || {
+            self.h
+                .db
+                .get_session(&self.id)
+                .is_ok_and(|s| matches!(s.state.as_str(), "needs_me" | "stalled"))
+        })
+        .await;
     }
     fn spec(&self, pins: Vec<(&str, Value)>) -> Spec {
         Spec {
