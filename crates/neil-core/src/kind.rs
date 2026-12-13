@@ -114,6 +114,7 @@ pub const KINDS: &[KindSpec] = &[
     row(ActivityKind::Pr, "pr", "pull request", '#'),
     KindSpec {
         origin: Origin::Hidden,
+        can_need: true,
         ..row(ActivityKind::Slack, "slack", "Slack thread", '@')
     },
     KindSpec {

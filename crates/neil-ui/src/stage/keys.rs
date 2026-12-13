@@ -1088,6 +1088,17 @@ pub mod lanes {
     pub const EXT_EMPTY: &[(&str, &str)] = &[("Esc", "close")];
     /// A plugin item row in the Activities lane.
     pub const EXT_ROW: &[(&str, &str)] = &[("o", "open link"), ("s", "session from it")];
+    /// A Slack thread row in the Activities lane.
+    pub const SLACK_ROW: &[(&str, &str)] = &[
+        ("o", "open link"),
+        ("d", "done"),
+        ("b", "snooze 1 day"),
+        ("s", "session from it"),
+        ("r", "reply"),
+    ];
+    /// The reply field of a Slack thread.
+    pub const SLACK_REPLY: &[(&str, &str)] =
+        &[("Ctrl+S", "send"), ("Enter", "new line"), ("Esc", "cancel")];
     pub const PICK_SUGGEST: &[(&str, &str)] = &[("↑↓", "suggestion"), ("→", "use it")];
     /// Any lane: the new-local-session flow (docs/design/tui/08-local-repos.md).
     pub const LOCAL: &[(&str, &str)] = &[("L", "new local session")];

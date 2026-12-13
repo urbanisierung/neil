@@ -2602,6 +2602,7 @@ pub async fn run() -> Result<ExitCode> {
     seed_projects(&w.db, now)?;
     seed_services(&w.db, now)?;
     seed_ext_items(&w.db, now)?;
+    seed_slack_threads(&w.db, now)?;
     // Enterprise tracks B, C, D (docs/design/enterprise/PLAN.md): their demo rows.
     crate::demo_agents::seed(&w.db, &ids, now)?;
     // Not in the edge-state and setup fleets: its stuck cloud session would be on the stage
@@ -3474,6 +3475,75 @@ fn seed_ext_items(db: &neil_storage::Db, now: i64) -> Result<()> {
                 read_at: now,
             },
         )?;
+    }
+    Ok(())
+}
+
+/// Slack threads (`@`, lane `tui17-mention`): three mentions in `#reviews` (channel
+/// `C0DEMO1`, author `U0DEMO1`): one new and verified, one unverified, one done; each row's
+/// key is `<channel>:<thread_ts>`. acme/widgets only; nothing is read from Slack.
+fn seed_slack_threads(db: &neil_storage::Db, now: i64) -> Result<()> {
+    use neil_core::project::{ActivityKind as K, NewActivity};
+    use neil_storage::{MentionIn, MentionState};
+    let m = [
+        (
+            "1700000100.000100",
+            "Review of acme/widgets#42",
+            "<@U0DEMO0> can you review acme/widgets#42 before the release?",
+            true,
+            MentionState::New,
+        ),
+        (
+            "1700000200.000100",
+            "Thread about the login timeout",
+            "someone said you might know why the login times out",
+            false,
+            MentionState::New,
+        ),
+        (
+            "1700000300.000100",
+            "Release notes for 1.4",
+            "<@U0DEMO0> release notes are in, thanks",
+            true,
+            MentionState::Done,
+        ),
+    ];
+    let rows: Vec<NewActivity> = (m.iter())
+        .map(|(ts, title, ..)| NewActivity {
+            kind: K::Slack,
+            key: format!("C0DEMO1:{ts}"),
+            title: (*title).into(),
+            repo: Some("acme/widgets".into()),
+            account: None,
+            parent: None,
+        })
+        .collect();
+    db.activities_sync(&rows, now)?;
+    let p = db.project_create(
+        "Widgets threads",
+        "Slack threads in #reviews (demo).",
+        None,
+        &["acme/widgets".to_string()],
+        now,
+    )?;
+    for ((ts, _, text, verified, state), r) in m.iter().zip(&rows) {
+        db.mention_upsert(
+            &MentionIn {
+                channel: "C0DEMO1".into(),
+                ts: (*ts).into(),
+                thread_ts: Some((*ts).into()),
+                author: "U0DEMO1".into(),
+                excerpt: (*text).into(),
+                verified: *verified,
+            },
+            now,
+        )?;
+        if *state != MentionState::New {
+            db.mention_set_state("C0DEMO1", ts, *state)?;
+        }
+        if let Some(a) = db.activity_by_key(K::Slack, &r.key)? {
+            db.activity_file(a.id, Some(p), now)?;
+        }
     }
     Ok(())
 }

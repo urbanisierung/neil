@@ -13,6 +13,7 @@ mod ingest;
 pub mod instances;
 mod limits;
 mod links;
+mod mention;
 mod migrate;
 mod names;
 mod overlay;
@@ -45,6 +46,9 @@ pub use hub::{ExtPrRow, WatchPrRow};
 pub use ingest::Ingest;
 pub use limits::{LimitRow, LimitSnapshot, UsageHourRow};
 pub use links::{LINK_KINDS, LinkRow};
+pub use mention::{
+    MentionIn, MentionRow, MentionState, MentionThread, MentionUpsert, should_notify,
+};
 pub use migrate::migrate;
 pub use names::SessionNameRow;
 pub use overlay::OverlayRow;

@@ -77,6 +77,9 @@ pub struct Snapshot {
     pub tokens: Vec<(ActivityId, u64, usize)>,
     /// The text of note rows (`activity_spec`), for Details and Find; local, never synced.
     pub notes: Vec<(ActivityId, String)>,
+    /// One entry per followed Slack thread (`kinds/slack.rs`): the row key
+    /// `<channel>:<thread>` and what the mention inbox knows of it.
+    pub mentions: Vec<(String, neil_storage::MentionThread)>,
     /// Watched PRs (`owner/name#12`, lower case) whose review is requested from the user:
     /// the matches of the "review requested" subscriptions. They need the user until the
     /// review is on them (the next poll drops them).
@@ -601,6 +604,19 @@ pub trait Store: Send + Sync {
     fn nest(&self, _child: ActivityId, _parent: ActivityId) -> Result<(), String> {
         Err("filing under a row is not available here".into())
     }
+    /// Sets the state of one Slack mention (`mention`). Blocks.
+    fn mention_state(
+        &self,
+        _channel: &str,
+        _ts: &str,
+        _state: neil_storage::MentionState,
+    ) -> Result<(), String> {
+        Err("the mention inbox is not available here".into())
+    }
+    /// Hides row `a` until `until` (unix seconds; `row_overlay`). Blocks.
+    fn row_snooze(&self, _a: ActivityId, _until: i64) -> Result<(), String> {
+        Err("snoozing is not available here".into())
+    }
     /// The user's GitHub repositories in scope (gh CLI; Neil reads no token). `None`: gh is
     /// missing or not signed in. Blocks (network).
     fn gh_repos(&self) -> Option<Vec<String>> {
@@ -701,6 +717,21 @@ impl Store for neil_storage::Db {
     fn nest(&self, child: ActivityId, parent: ActivityId) -> Result<(), String> {
         self.activity_nest(child, parent, time_now()).map_err(e)
     }
+    fn mention_state(
+        &self,
+        channel: &str,
+        ts: &str,
+        state: neil_storage::MentionState,
+    ) -> Result<(), String> {
+        match self.mention_set_state(channel, ts, state) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("that mention is gone".into()),
+            Err(x) => Err(e(x)),
+        }
+    }
+    fn row_snooze(&self, a: ActivityId, until: i64) -> Result<(), String> {
+        self.row_overlay_snooze(a, until).map_err(e)
+    }
     fn activity_state_get(&self, a: ActivityId) -> Option<neil_core::kind::ItemState> {
         neil_storage::Db::activity_state(self, a).ok().flatten()
     }
@@ -761,6 +792,9 @@ impl Store for neil_storage::Db {
                 notes.push((a.id, crate::views::lanes::kinds::note::text_of(&t)));
             }
         }
+        let mentions = (self.mention_thread_rows().map_err(e)?.into_iter())
+            .map(|t| (format!("{}:{}", t.newest.channel, t.thread), t))
+            .collect();
         let mut tokens = vec![];
         for p in acts.iter().filter(|a| a.kind.spec().parent_of_sessions) {
             let ids: Vec<String> = (acts.iter())
@@ -776,6 +810,7 @@ impl Store for neil_storage::Db {
             services: Vec::new(),
             tokens,
             notes,
+            mentions,
             review,
             projects,
             acts,

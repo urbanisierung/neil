@@ -530,6 +530,21 @@ impl Store for DesktopStore {
     fn activity_state_get(&self, a: ActivityId) -> Option<neil_core::kind::ItemState> {
         self.w.db.activity_state(a).ok().flatten()
     }
+    fn mention_state(
+        &self,
+        channel: &str,
+        ts: &str,
+        state: neil_storage::MentionState,
+    ) -> Result<(), String> {
+        match self.w.db.mention_set_state(channel, ts, state) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err("that mention is gone".into()),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    fn row_snooze(&self, a: ActivityId, until: i64) -> Result<(), String> {
+        (self.w.db.row_overlay_snooze(a, until)).map_err(|e| e.to_string())
+    }
     fn nest(&self, child: ActivityId, parent: ActivityId) -> Result<(), String> {
         self.w
             .db
