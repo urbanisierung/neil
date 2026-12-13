@@ -17,6 +17,7 @@ mod pr_urls;
 pub mod project_thread;
 pub mod queue;
 mod quiet;
+pub mod remote_control;
 pub mod resume;
 pub mod review;
 pub mod service;

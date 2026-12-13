@@ -127,6 +127,47 @@ pub async fn cloud_checks_all(
         out.extend(cloud_checks(cfg, runner, db, &opts, now).await);
     }
     out.extend(api);
+    out.extend(route_checks(cfg, false));
+    out
+}
+
+/// Config-only checks of the spawn routing (`neil spawn --route`). `rc_disabled` is true when
+/// Remote Control is known to be switched off by policy (Neil cannot read that itself: the
+/// caller passes what it learned, `false` otherwise).
+pub fn route_checks(cfg: &Config, rc_disabled: bool) -> Vec<Check> {
+    let mut out = vec![];
+    for r in &cfg.repos {
+        let slug = r.slug.to_string();
+        if r.needs_secrets {
+            let cloud_session = cfg
+                .profiles
+                .values()
+                .any(|p| p.default_location == Some(neil_core::Location::Cloud));
+            if cloud_session || r.cloud_env.is_some() {
+                out.push(check(
+                    "route.secrets",
+                    Status::Warn,
+                    format!("{slug}: needs_secrets, but a cloud session is configured for it"),
+                    Some("remove `cloud_env`, or run it local (`neil spawn --route local`)"),
+                ));
+            }
+        } else if r.cloud_env.is_none() {
+            out.push(check(
+                "route.env",
+                Status::Warn,
+                format!("{slug}: `cloud_env` is not set; cloud sessions use the account default environment"),
+                Some("set `cloud_env` of this repository in your own config"),
+            ));
+        }
+    }
+    if rc_disabled {
+        out.push(check(
+            "route.remote_control",
+            Status::Warn,
+            "Remote Control is disabled by policy: the Remote Control row cannot start",
+            Some("ask an owner of the organization to enable it, or run the session local"),
+        ));
+    }
     out
 }
 
