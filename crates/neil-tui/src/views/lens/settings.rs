@@ -202,6 +202,9 @@ pub const DEFS: &[Def] = &[
         Some(Section::WebView),
     ),
     d("device", "This device", "device.", S, None),
+    d("review_loop", "Review loop", "review_loop.", S, None),
+    d("mentions", "Mentions", "mentions.", S, None),
+    d("focus", "Focus", "focus.", S, None),
 ];
 
 /// The page the Plugins rows open (`Enter` on `docs`).

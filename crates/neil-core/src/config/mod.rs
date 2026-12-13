@@ -1,11 +1,14 @@
 pub mod allow;
 pub mod defaults;
 pub mod docs;
+pub mod focus;
 pub mod hot;
 pub mod load;
+pub mod mentions;
 pub mod narrow;
 pub mod origin;
 pub mod profile;
+pub mod review_loop;
 pub mod schema;
 pub mod spec;
 pub mod subscription;

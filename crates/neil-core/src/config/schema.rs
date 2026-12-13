@@ -407,6 +407,18 @@ cfg!(
         /// clone one for a cloud session that has none.
         #[serde(default)]
         pub path: Option<String>,
+        /// Cloud environment id sessions of this repository start in (for example `env_demo`).
+        /// Your own config only (H29).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub cloud_env: Option<String>,
+        /// Other repositories (`owner/name`) a cloud session of this one also needs. Your own
+        /// config only.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub cloud_with: Vec<String>,
+        /// Work on this repository needs secrets that live on this machine: it never goes to
+        /// the cloud. Your own config only.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub needs_secrets: bool,
     }
 );
 
@@ -1237,10 +1249,16 @@ pub struct Config {
     /// Claude Code projects you declared (`[[project]]`, docs/PROJECTS.md). Your own config
     /// only.
     pub project: Vec<ProjectEntry>,
+    /// The review loop of your own pull requests (`[review_loop]`). Your own config only.
+    pub review_loop: super::review_loop::ReviewLoopCfg,
+    /// The mention inbox (`[mentions]`). Your own config only.
+    pub mentions: super::mentions::MentionsCfg,
+    /// Focus mode (`[focus]`).
+    pub focus: super::focus::FocusCfg,
 }
 
 /// Event kinds a native notification can announce (`[notify.kinds.<kind>]`).
-pub const NOTIFY_KINDS: [&str; 12] = [
+pub const NOTIFY_KINDS: [&str; 16] = [
     "question_waiting",
     "session_done",
     "session_failed",
@@ -1252,6 +1270,10 @@ pub const NOTIFY_KINDS: [&str; 12] = [
     "limit_warn",
     "limit_hit",
     "limit_reset",
+    "review_loop",
+    "mention",
+    "reminder",
+    "digest",
     "test",
 ];
 pub const NOTIFY_URGENCIES: [&str; 3] = ["low", "normal", "critical"];

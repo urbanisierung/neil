@@ -15,7 +15,9 @@ fn scan_secrets(v: &toml::Value, path: &str, out: &mut Option<ConfigError>) {
                     format!("{path}.{k}")
                 };
                 let kl = k.to_lowercase();
-                if out.is_none() && SECRET_WORDS.iter().any(|w| kl.contains(w)) {
+                // `needs_secrets = true|false` ([[repos]]) is a yes/no flag, not a secret.
+                let flag = kl == "needs_secrets" && v.is_bool();
+                if out.is_none() && !flag && SECRET_WORDS.iter().any(|w| kl.contains(w)) {
                     *out = Some(ConfigError::invalid(
                         p.clone(),
                         "secrets must never appear in config",

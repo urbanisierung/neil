@@ -168,6 +168,21 @@ pub fn validate(cfg: &Config, ctx: &ValidateCtx) -> Result<(), Vec<ConfigError>>
         {
             e.push(unknown_env(format!("repos[{}].environment", r.slug), x));
         }
+        if r.cloud_env
+            .as_deref()
+            .is_some_and(|x| !valid_cloud_env_id(x))
+        {
+            e.push(ConfigError::invalid(
+                format!("repos[{}].cloud_env", r.slug),
+                "must be letters, digits, '_' or '-' (for example env_demo), at most 128",
+            ));
+        }
+        if r.needs_secrets && r.cloud_env.is_some() {
+            e.push(ConfigError::invalid(
+                format!("repos[{}].needs_secrets", r.slug),
+                "a repository that needs secrets never runs in the cloud: drop cloud_env",
+            ));
+        }
         if !["keelstack", "bosun", "none"].contains(&r.policy.as_str()) {
             e.push(ConfigError::invalid(
                 format!("repos[{}].policy", r.slug),
@@ -644,6 +659,44 @@ fn validate_hub(cfg: &Config, e: &mut Vec<ConfigError>) {
         e.push(ConfigError::invalid(
             "diary.summary_budget_usd",
             "must be more than 0",
+        ));
+    }
+    let rl = &cfg.review_loop;
+    if !(1..=10).contains(&rl.max_rounds) {
+        e.push(ConfigError::invalid(
+            "review_loop.max_rounds",
+            "must be 1 to 10",
+        ));
+    }
+    if rl.channel.as_deref().is_some_and(|c| c.trim().is_empty()) {
+        e.push(ConfigError::invalid(
+            "review_loop.channel",
+            "must not be empty (leave it out for no Slack half)",
+        ));
+    }
+    let m = &cfg.mentions;
+    if m.every_secs < super::mentions::MIN_EVERY_SECS {
+        e.push(ConfigError::invalid(
+            "mentions.every_secs",
+            "must be at least 60",
+        ));
+    }
+    if !(1..=288).contains(&m.max_runs_per_day) {
+        e.push(ConfigError::invalid(
+            "mentions.max_runs_per_day",
+            "must be 1 to 288",
+        ));
+    }
+    if m.enabled && m.user_id.trim().is_empty() && m.handle.trim().is_empty() {
+        e.push(ConfigError::invalid(
+            "mentions.user_id",
+            "set user_id or handle when mentions are enabled",
+        ));
+    }
+    if !(1..=1_440).contains(&cfg.focus.default_minutes) {
+        e.push(ConfigError::invalid(
+            "focus.default_minutes",
+            "must be 1 to 1440",
         ));
     }
     if cfg.config_agent.model.trim().is_empty() {

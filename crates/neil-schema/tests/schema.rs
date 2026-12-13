@@ -246,3 +246,26 @@ fn guide_examples_are_valid() {
         }
     }
 }
+
+/// The review loop contract (round 3): its sections and `[[repos]]` keys are in the schema,
+/// and the notify kinds list has the four new kinds.
+#[test]
+fn review_loop_contract_is_in_the_schema() {
+    let v: Value = serde_json::from_str(&generate_text()).unwrap();
+    let s = v.to_string();
+    for k in [
+        "review_loop",
+        "mentions",
+        "focus",
+        "max_rounds",
+        "max_runs_per_day",
+        "default_minutes",
+        "cloud_env",
+        "cloud_with",
+        "needs_secrets",
+        "\"reminder\"",
+        "\"digest\"",
+    ] {
+        assert!(s.contains(k), "schema lacks {k}");
+    }
+}

@@ -38,6 +38,7 @@ pub mod pr_detail;
 pub mod pr_status;
 pub mod project;
 pub mod prompt;
+pub mod review_loop;
 pub mod run;
 pub mod scope_filter;
 pub mod session_profile;

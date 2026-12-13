@@ -42,6 +42,10 @@ fn approve(r: &Repo) -> bool {
 
 fn clamp_repo(mut r: Repo, policy: String, am: bool, no_rev: bool, appr: bool) -> Repo {
     r.policy = policy;
+    // Cloud routing is account data: only the first layer that names the repository sets it.
+    r.cloud_env = None;
+    r.cloud_with = Vec::new();
+    r.needs_secrets = false;
     if let Some(f) = r.review_flow.as_mut() {
         f.auto_merge = am;
         f.auto_merge_without_review = no_rev && am;
@@ -63,13 +67,17 @@ fn merge_repos(base: Vec<Repo>, over: Vec<Repo>) -> Vec<Repo> {
                 } else {
                     "none".into()
                 };
-                clamp_repo(
+                let mut r = clamp_repo(
                     o.clone(),
                     p,
                     auto_merge(b) && auto_merge(o),
                     no_review(b) && no_review(o),
                     approve(b) && approve(o),
-                )
+                );
+                r.cloud_env = b.cloud_env.clone();
+                r.cloud_with = b.cloud_with.clone();
+                r.needs_secrets = b.needs_secrets;
+                r
             }
             None => b.clone(),
         };
@@ -254,6 +262,9 @@ pub fn merge_narrowing(base: Config, over: Config) -> Config {
     c.command = base.command.clone();
     // Which claude.ai pages Neil may open for you: user layer only.
     c.project = base.project.clone();
+    // Review loop, mention inbox: account data and calls Neil makes; user layer only (H29).
+    c.review_loop = base.review_loop.clone();
+    c.mentions = base.mentions.clone();
     // Processes that outlive Neil: only the first (user) layer can ask for them.
     c.global.keep_sessions = base.global.keep_sessions;
     // The database (and the default backup dir, app lock) location: fixed like claude_bin.
