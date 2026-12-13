@@ -8,11 +8,13 @@
 use super::vlist::ListState;
 use super::{RenderCx, Role, Widget};
 use crate::rt::hits::{self, Target};
+use cascivo_tui::widgets as kit;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Direction, Rect};
 use ratatui::style::Modifier;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// The fold state of a row.
@@ -140,7 +142,8 @@ pub fn key_act(key: &KeyEvent, data: &dyn TreeData, sel: usize, page: u16) -> Op
     })
 }
 
-/// The tree leaf.
+/// The tree leaf: the kit [`cascivo_tui::widgets::Tree`] (window, selection style, per-row
+/// hits) with Neil's row painter, shared [`ListState`] and hit map. Keys stay [`key_act`].
 pub struct Tree<M> {
     pub id: Cow<'static, str>,
     pub data: Rc<dyn TreeData>,
@@ -148,6 +151,26 @@ pub struct Tree<M> {
     pub state: Rc<ListState>,
     /// The owner's answer to an [`Act`]: the message to send, if any.
     pub act: Rc<dyn Fn(Act) -> Option<M>>,
+    kit: kit::Tree<()>,
+}
+
+/// The kit's view of our rows: depth and fold state only (the head the kit draws, which our
+/// painter overwrites); everything else is read again by the painter.
+struct KitRows(Rc<dyn TreeData>);
+
+impl kit::TreeData for KitRows {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn row(&self, i: usize) -> kit::TreeRowRef<'_> {
+        let r = self.0.row(i);
+        let state = match r.fold {
+            Fold::Open => kit::Branch::Open,
+            Fold::Closed => kit::Branch::Closed,
+            _ => kit::Branch::Leaf,
+        };
+        kit::TreeRowRef::new("", usize::from(r.depth), state)
+    }
 }
 
 impl<M> Tree<M> {
@@ -158,12 +181,35 @@ impl<M> Tree<M> {
         state: Rc<ListState>,
         act: Rc<dyn Fn(Act) -> Option<M>>,
     ) -> Self {
+        let rows = data.clone();
+        let kit = kit::tree_data(KitRows(data.clone()), selected, |_| ())
+            .marker("")
+            .selection_class("bg-selection bold")
+            .scroll(&state.scroll)
+            .paint(move |i, a, b, cx, sel| {
+                // The kit's head (two cells per level, fold glyph) is not ours: wipe it and
+                // paint the whole line.
+                let r = rows.row(i);
+                let head = 2 * u16::from(r.depth) + 2;
+                let line = Rect::new(a.x.saturating_sub(head), a.y, a.width + head, 1);
+                let base = if sel {
+                    crate::ui::theme::selected(cx, cx.style())
+                } else {
+                    cx.style()
+                };
+                b.set_style(line, base);
+                for x in line.x..a.x {
+                    b[(x, a.y)].set_symbol(" ");
+                }
+                paint(&r, line, b, cx, sel);
+            });
         Self {
             id: id.into(),
             data,
             selected,
             state,
             act,
+            kit,
         }
     }
 }
@@ -171,16 +217,10 @@ impl<M> Tree<M> {
 impl<M> Widget<M> for Tree<M> {
     fn render(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
         hits::push(area, Target::new(self.id.clone()));
-        let base = cx.style();
-        let sel_style = crate::ui::theme::selected(cx, base);
-        let len = self.data.len();
-        for (y, i) in self.state.window_in(area, len, self.selected).enumerate() {
-            let line = Rect::new(area.x, area.y + y as u16, area.width, 1);
-            let sel = i == self.selected;
-            if sel {
-                buf.set_style(line, sel_style);
-            }
-            paint(&self.data.row(i), line, buf, cx, sel);
+        self.state.sync(area, self.data.len());
+        let rows = RefCell::new(Vec::new());
+        self.kit.render(area, buf, &cx.with_item_sink(&rows));
+        for (line, i) in rows.into_inner() {
             hits::push(line, Target::new(self.id.clone()).item(i));
         }
     }

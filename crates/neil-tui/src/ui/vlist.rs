@@ -21,7 +21,7 @@ use std::rc::Rc;
 /// and the visible row count for page keys.
 #[derive(Debug, Default)]
 pub struct ListState {
-    scroll: Scroll,
+    pub(super) scroll: Scroll,
     follow: Cell<bool>,
     /// Wheel rows not yet applied (the length they clamp against is the next frame's).
     pending: Cell<isize>,
@@ -53,7 +53,7 @@ impl ListState {
     }
     /// Starts a frame: records the view, adopts `len`, applies the wheel and attaches the
     /// window to the selection only when [`Self::follow`] asked for it.
-    fn sync(&self, area: Rect, len: usize) {
+    pub(super) fn sync(&self, area: Rect, len: usize) {
         let s = &self.scroll;
         s.set_view(area, 1);
         s.scroll_by(0); // detach: the window stays put unless asked to follow
