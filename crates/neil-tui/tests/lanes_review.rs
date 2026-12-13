@@ -193,7 +193,7 @@ fn at(c: u16, r: u16, dir: Option<&Path>) -> (TestLoop<P>, Sent) {
     if let Some(d) = dir {
         app.host.views = Arc::new(vec![session_view(d.to_str().unwrap())]);
     }
-    app.src.guard = Arc::new(|id: &SessionId| {
+    app.src.guard = Arc::new(|id: &SessionId, _: &str| {
         Some(PtyGuard {
             session_id: id.clone(),
             pid: 1,

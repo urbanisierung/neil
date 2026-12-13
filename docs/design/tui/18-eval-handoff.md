@@ -28,7 +28,7 @@ left open, writes the user docs and collects every open check in one list.
    the demo has no instance gate, so a digest would fire on every tick.
 4. **Brief goes through the loop** (`press(Key::Brief)`), not raw `send_brief`: that path takes the
    H24 step key per head, checks the session is idle and moves the loop to `fixing`. In the wired
-   app the brief preview is a fixed text; the editable field stays for the `brief_by_loop = false`
+   app the brief preview is a fixed text; the editable field stays for the `by_loop = false`
    path (lens tests).
 5. **Shared queue types moved to `neil-ui`** (`HubHooks` cannot depend on `neil-tui`); the lens
    re-exports them, so the queue lane's tests did not change.

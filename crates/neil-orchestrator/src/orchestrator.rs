@@ -1822,7 +1822,27 @@ impl Orchestrator {
         &self,
         id: &SessionId,
     ) -> Result<(PtyGuard, Option<AskedPrompt>), OrchError> {
+        // The live part first: a session that is not hosted here reads no row.
         self.settled(id)?;
+        lock(&self.live).get(id).ok_or(OrchError::NotRunning)?;
+        let state = self.d.db.get_session(id)?.state;
+        self.guard_in(id, state)
+    }
+
+    /// [`Self::issue_guard`] with the rule `state` the caller already holds (the board's
+    /// view of the session), so no store read happens: for the UI loop thread (plan H3).
+    /// The send checks the guard against the store again, so a stale `state` is refused
+    /// there, never sent.
+    pub fn issue_guard_as(&self, id: &SessionId, state: &str) -> Option<PtyGuard> {
+        self.settled(id).ok()?;
+        self.guard_in(id, state.to_string()).ok().map(|(g, _)| g)
+    }
+
+    fn guard_in(
+        &self,
+        id: &SessionId,
+        state: String,
+    ) -> Result<(PtyGuard, Option<AskedPrompt>), OrchError> {
         let (pid, generation, fingerprint, asked) = {
             let g = lock(&self.live);
             let l = g.get(id).ok_or(OrchError::NotRunning)?;
@@ -1835,7 +1855,6 @@ impl Orchestrator {
             });
             (l.pid, vt.generation(), d.map(|_| p.fingerprint), asked)
         };
-        let state = self.d.db.get_session(id)?.state;
         let g = PtyGuard {
             session_id: id.clone(),
             pid,

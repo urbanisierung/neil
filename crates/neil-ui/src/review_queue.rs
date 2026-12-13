@@ -45,6 +45,11 @@ pub struct LoopRow {
     pub thread: Option<ThreadRef>,
     pub cursor: String,
     pub findings: Vec<Finding>,
+    /// The thread root `p` posts (the thread lane's template, H27), filled by the loader.
+    /// `None`: the lens's own text (tests, the mock path).
+    pub slack_root: Option<String>,
+    /// The "fixed" reply `f` posts (template; needs the head commit), as `slack_root`.
+    pub slack_reply: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -76,6 +81,12 @@ pub trait LoopPort: Send + Sync {
     fn start(&self, repo: &str, pr: u32) -> Result<(), PortError>;
     /// Sends the loop's own findings brief to the PR's session (the loop's keyed `brief` step).
     fn brief(&self, repo: &str, pr: u32) -> Result<(), PortError>;
+    /// Posts the thread root of the PR's head commit with the template, keyed before the
+    /// write (H24), and stores the thread. `Ok(false)`: already posted, nothing sent.
+    fn post_root(&self, repo: &str, pr: u32, channel: &str) -> Result<bool, PortError>;
+    /// Posts the "fixed" reply of the head commit in the stored thread, keyed before the
+    /// write (H24). `Ok(false)`: already posted, nothing sent.
+    fn reply_fixed(&self, repo: &str, pr: u32) -> Result<bool, PortError>;
 }
 
 /// Records calls as text; `fail` makes the next call fail once.
@@ -114,6 +125,13 @@ impl LoopPort for MockLoop {
     fn brief(&self, repo: &str, pr: u32) -> Result<(), PortError> {
         self.rec(format!("brief {repo}#{pr}"))
     }
+    fn post_root(&self, repo: &str, pr: u32, channel: &str) -> Result<bool, PortError> {
+        self.rec(format!("root {repo}#{pr} {channel}"))
+            .map(|()| true)
+    }
+    fn reply_fixed(&self, repo: &str, pr: u32) -> Result<bool, PortError> {
+        self.rec(format!("reply {repo}#{pr}")).map(|()| true)
+    }
 }
 
 #[derive(Clone)]
@@ -149,7 +167,7 @@ pub struct LoopHooks {
     pub ports: Ports,
     /// `[review_loop] channel`.
     pub channel: Option<String>,
-    /// `b` runs the loop's keyed brief step ([`LoopPort::brief`]: Neil reads the findings
-    /// and moves the loop to `fixing`) instead of sending the lens's edited text.
-    pub brief_by_loop: bool,
+    /// `b`, `p` and `f` run the loop's keyed steps ([`LoopPort::brief`], [`LoopPort::post_root`],
+    /// [`LoopPort::reply_fixed`]) instead of the lens's own text through the raw ports.
+    pub by_loop: bool,
 }

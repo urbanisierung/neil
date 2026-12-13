@@ -57,7 +57,7 @@ pub struct Job {
     pub channel: String,
     pub until: i64,
     /// `b` runs the loop's keyed brief step ([`LoopPort::brief`]), not `SessionPort`.
-    pub brief_by_loop: bool,
+    pub by_loop: bool,
 }
 
 #[derive(Clone, Default)]
@@ -105,10 +105,12 @@ pub fn brief(it: &Item) -> String {
     s
 }
 
+/// The lens's own root text: only when the loader gave no template (the mock path).
 fn slack_root(it: &Item) -> String {
     format!("Review requested: {} {}", it.key(), clean(&it.title, 80))
 }
 
+/// The lens's own reply text: only when the loader gave no template (the mock path).
 fn slack_fixed(it: &Item) -> String {
     format!("Fixed: the findings on {} are addressed.", it.key())
 }
@@ -119,7 +121,7 @@ pub fn run(p: &Ports, j: Job) -> Root {
     let (repo, pr) = (j.item.repo.as_str(), j.item.pr);
     let lp = j.item.lp.as_ref();
     let r: Result<String, PortError> = match j.action {
-        Action::Brief if j.brief_by_loop => p.lp.brief(repo, pr).map(|()| "Brief sent".into()),
+        Action::Brief if j.by_loop => p.lp.brief(repo, pr).map(|()| "Brief sent".into()),
         Action::Brief => match lp.and_then(|l| l.session.as_deref()) {
             None => Err(PortError::Failed("no session for this PR".into())),
             Some(s) => match p.session.is_idle(s) {
@@ -137,6 +139,20 @@ pub fn run(p: &Ports, j: Job) -> Root {
             p.lp.request_copilot(repo, pr)
                 .map(|()| "Copilot review requested".into())
         }
+        Action::Slack if j.by_loop => p.lp.post_root(repo, pr, &j.channel).map(|new| {
+            if new {
+                "Posted to Slack".into()
+            } else {
+                "Already posted to Slack for this commit: nothing sent".into()
+            }
+        }),
+        Action::Fixed if j.by_loop => p.lp.reply_fixed(repo, pr).map(|new| {
+            if new {
+                "Reply posted".into()
+            } else {
+                "Already replied for this commit: nothing sent".into()
+            }
+        }),
         Action::Slack => p.thread.post_root(&j.channel, &j.text).and_then(|t| {
             p.lp.set_thread(repo, pr, &t)?;
             Ok("Posted to Slack".into())
@@ -202,8 +218,8 @@ pub struct State {
     pub io: Io,
     /// Reloads the items after a write (set by the wiring).
     pub load: Load,
-    /// See [`Job::brief_by_loop`] (set by the wiring).
-    pub brief_by_loop: bool,
+    /// See [`Job::by_loop`] (set by the wiring).
+    pub by_loop: bool,
     pub items: Vec<Item>,
     /// Flat rows: `Err(section)` is a header, `Ok(i)` is `items[i]`.
     pub rows: Vec<Result<usize, Section>>,
@@ -226,7 +242,7 @@ impl Default for State {
         Self {
             io: Io::default(),
             load: Load::default(),
-            brief_by_loop: false,
+            by_loop: false,
             items: vec![],
             rows: vec![],
             sel: 0,
@@ -279,6 +295,16 @@ impl State {
         }
         self.sel = i;
     }
+    /// Selects the row of PR `key` (`owner/name#12`), if it is listed.
+    fn select_key(&mut self, key: &str) {
+        let items = &self.items;
+        if let Some(i) =
+            (self.rows.iter()).position(|r| matches!(r, Ok(i) if items[*i].key() == key))
+        {
+            self.sel = i;
+            self.list.follow();
+        }
+    }
     pub fn current(&self) -> Option<&Item> {
         match self.rows.get(self.sel)? {
             Ok(i) => self.items.get(*i),
@@ -309,10 +335,11 @@ impl State {
                 )),
                 _ => None,
             },
-            Action::Slack => need(
-                l.is_some_and(|l| l.thread.is_none()),
-                "no loop, or already posted",
-            )
+            Action::Slack => match l {
+                None => Some("this PR is not under a loop".into()),
+                Some(l) if l.thread.is_some() => Some("already posted to Slack".into()),
+                _ => None,
+            }
             .or_else(|| need(self.channel.is_some(), "no Slack channel in [review_loop]")),
             Action::Fixed => need(l.is_some_and(|l| l.thread.is_some()), "no Slack thread yet"),
             Action::Look => match l {
@@ -342,23 +369,26 @@ fn start(s: &mut State, act: Action) {
         s.status = format!("{}: {m}", act.label());
         return;
     }
-    let by_loop = act == Action::Brief && s.brief_by_loop;
-    let text = match act {
-        Action::Brief if by_loop => format!(
-            "Neil reads the open review findings of {} from GitHub and sends them to the \
+    let by_loop = act == Action::Brief && s.by_loop;
+    let text =
+        match act {
+            Action::Brief if by_loop => format!(
+                "Neil reads the open review findings of {} from GitHub and sends them to the \
              PR's session. Once per head commit; the loop moves to fixing.",
-            it.key()
-        ),
-        Action::Start => format!(
-            "Start a review loop on {}. Neil checks that the PR is yours and open. Nothing is \
+                it.key()
+            ),
+            Action::Start => format!(
+                "Start a review loop on {}. Neil checks that the PR is yours and open. Nothing is \
              written to GitHub until you press a key.",
-            it.key()
-        ),
-        Action::Brief => brief(&it),
-        Action::Slack => slack_root(&it),
-        Action::Fixed => slack_fixed(&it),
-        _ => String::new(),
-    };
+                it.key()
+            ),
+            Action::Brief => brief(&it),
+            Action::Slack => (it.lp.as_ref().and_then(|l| l.slack_root.clone()))
+                .unwrap_or_else(|| slack_root(&it)),
+            Action::Fixed => (it.lp.as_ref().and_then(|l| l.slack_reply.clone()))
+                .unwrap_or_else(|| slack_fixed(&it)),
+            _ => String::new(),
+        };
     s.status.clear();
     s.preview = Some(Preview {
         action: act,
@@ -375,12 +405,8 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut crate::rt::Fx) {
             (s.items, s.now, s.loaded) = (v, now, true);
             s.rebuild();
             // A reload keeps the selection on the same PR (its section may have changed).
-            let items = &s.items;
-            if let Some(i) =
-                (s.rows.iter()).position(|r| matches!(r, Ok(i) if Some(items[*i].key()) == was))
-            {
-                s.sel = i;
-                s.list.follow();
+            if let Some(k) = was {
+                s.select_key(&k);
             }
         }
         Msg::Select(i) => {
@@ -414,6 +440,7 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut crate::rt::Fx) {
                             it.section = to;
                         }
                         s.rebuild();
+                        s.select_key(&key);
                     }
                     if action == Action::Snooze {
                         s.items.retain(|i| i.key() != key);
@@ -453,7 +480,7 @@ fn pv(s: &mut State, k: Pv) {
                 text: p.text,
                 channel: s.channel.clone().unwrap_or_default(),
                 until: s.now + s.snooze_secs,
-                brief_by_loop: s.brief_by_loop,
+                by_loop: s.by_loop,
             };
             match &s.io.0 {
                 Some(f) => {
@@ -478,7 +505,7 @@ pub fn open(app: &mut App) {
         s.status = "The review queue is not available in this build".into();
         return;
     };
-    (s.channel, s.brief_by_loop) = (h.channel.clone(), h.brief_by_loop);
+    (s.channel, s.by_loop) = (h.channel.clone(), h.by_loop);
     let (jl, load) = (j.clone(), h.load.clone());
     s.load = Load(Some(Arc::new(move || {
         let load = load.clone();

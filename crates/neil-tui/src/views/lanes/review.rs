@@ -433,7 +433,10 @@ fn send_notes(app: &mut App) {
     let Some((line, notes)) = rv::note_prompt(&s.r.notes, &Redactor::default()) else {
         return toast(app, Kind::Info, "No notes yet: c on a hunk writes one");
     };
-    let Some(guard) = (app.src.guard)(&s.session) else {
+    let state = (app.host.views.iter())
+        .find(|v| v.facts.id == s.session)
+        .map(|v| v.facts.state.clone());
+    let Some(guard) = state.and_then(|st| (app.src.guard)(&s.session, &st)) else {
         return toast(
             app,
             Kind::Warning,

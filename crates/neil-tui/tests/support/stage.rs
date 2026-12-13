@@ -133,7 +133,7 @@ pub fn src(fx: &Fixture) -> Src {
     Src {
         cfg: Arc::new(cfg()),
         views: views.clone(),
-        guard: Arc::new(move |id| {
+        guard: Arc::new(move |id, _| {
             hosted(id).map(|i| PtyGuard {
                 session_id: id.clone(),
                 pid: 9,

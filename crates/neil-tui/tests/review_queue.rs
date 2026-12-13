@@ -65,6 +65,8 @@ fn lp(state: LoopState, af: Option<bool>) -> LoopRow {
         thread: None,
         cursor: String::new(),
         findings: vec![finding("Unwrap can panic"), finding("Name is unclear\u{7}")],
+        slack_root: None,
+        slack_reply: None,
     }
 }
 
@@ -464,7 +466,7 @@ fn start_key_on_a_pr_without_a_loop() {
 #[test]
 fn brief_through_the_loop_is_not_edited_and_uses_the_loop_port() {
     let mut g = rig(120, 40);
-    g.t.core.app.0.lenses.review_queue.brief_by_loop = true;
+    g.t.core.app.0.lenses.review_queue.by_loop = true;
     g.goto(2);
     g.t.press("b");
     assert!(
@@ -483,4 +485,57 @@ fn brief_through_the_loop_is_not_edited_and_uses_the_loop_port() {
         "brief acme/widgets#2"
     );
     assert_eq!(g.status(), "Brief sent");
+}
+
+#[test]
+fn slack_through_the_loop_shows_the_template_and_uses_the_loop_port() {
+    let mut g = rig(200, 60);
+    g.t.core.app.0.lenses.review_queue.by_loop = true;
+    let mut v = items();
+    if let Some(l) = v[4].lp.as_mut() {
+        l.slack_root = Some("@Claude please review https://github.com/acme/widgets/pull/5.".into());
+    }
+    g.t.msg(Msg::Lens(L::ReviewQueue(rq::Msg::Loaded(v, NOW))));
+    g.goto(5);
+    g.t.press("p");
+    assert!(
+        g.t.render().contains("@Claude please review"),
+        "{}",
+        g.t.render()
+    );
+    g.t.press("enter");
+    g.pump();
+    assert!(g.thread.calls().is_empty(), "the loop port posts, keyed");
+    assert_eq!(
+        g.lp.calls.lock().unwrap().last().unwrap(),
+        "root acme/widgets#5 #reviews"
+    );
+    // A row whose thread is stored: `p` is refused before any job.
+    g.goto(4);
+    g.t.press("p");
+    assert!(g.status().contains("already posted"), "{}", g.status());
+    g.t.press("f").press("enter");
+    g.pump();
+    assert_eq!(
+        g.lp.calls.lock().unwrap().last().unwrap(),
+        "reply acme/widgets#4"
+    );
+}
+
+#[test]
+fn done_keeps_the_selection_on_the_pr() {
+    let mut g = rig(120, 40);
+    g.goto(2);
+    g.t.press("d").press("enter");
+    g.pump();
+    let cur =
+        g.t.core
+            .app
+            .0
+            .lenses
+            .review_queue
+            .current()
+            .cloned()
+            .unwrap();
+    assert_eq!((cur.pr, cur.section), (2, Section::Done));
 }

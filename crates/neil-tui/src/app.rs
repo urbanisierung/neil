@@ -396,7 +396,7 @@ impl App {
         a.src = Src {
             cfg: h.cfg.clone(),
             views: Arc::new(Vec::new()),
-            guard: Arc::new(move |id| o.issue_guard(id)),
+            guard: Arc::new(move |id, state| o.issue_guard_as(id, state)),
             screen: crate::term::host::screen_memo(h.orch.clone()),
         };
         a.clock = views::stage::drive::wall();

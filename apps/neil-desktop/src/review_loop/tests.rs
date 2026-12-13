@@ -349,6 +349,7 @@ mod queue_port {
                 log: log.clone(),
             },
             db: t.db.clone(),
+            thread: Arc::new(neil_core::review_loop::MockThread::new()),
         };
         let (t2, log2) = (t.clone(), log.clone());
         tokio::task::spawn_blocking(move || {

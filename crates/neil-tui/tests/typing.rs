@@ -1110,6 +1110,8 @@ fn rq_item() -> neil_tui::views::lens::review_queue::Item {
             session: Some("sess-demo".into()),
             thread: None,
             cursor: String::new(),
+            slack_root: None,
+            slack_reply: None,
             findings: vec![Finding {
                 source: FindingSource::Copilot,
                 author: "review-bot".into(),

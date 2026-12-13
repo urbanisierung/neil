@@ -35,6 +35,10 @@ fn section(s: LoopState) -> Section {
     }
 }
 
+fn pr_url(repo: &str, pr: u64) -> String {
+    format!("https://github.com/{repo}/pull/{pr}")
+}
+
 /// The queue now. `visible`: the profile scope's repository filter.
 pub(crate) fn items(
     db: &Db,
@@ -105,6 +109,10 @@ pub(crate) fn items(
                 session: r.session_id.clone(),
                 thread,
                 cursor: watch.map(|w| w.cursor).unwrap_or_default(),
+                slack_root: neil_bridge::thread::root_text(&pr_url(&r.repo, r.pr)).ok(),
+                slack_reply: (!r.head_sha.is_empty())
+                    .then(|| neil_bridge::thread::reply_text(&r.head_sha, r.findings.len()).ok())
+                    .flatten(),
                 findings: r.findings,
             }),
         });
@@ -210,6 +218,8 @@ impl Drive for DemoDrive {
 pub(crate) struct QueuePort<D> {
     pub drive: D,
     pub db: Db,
+    /// Slack, for the keyed root and reply (`slack_thread::{post_root_once, reply_once}`).
+    pub thread: Arc<dyn ThreadPort>,
 }
 
 fn failed(m: impl Into<String>) -> PortError {
@@ -242,6 +252,41 @@ impl<D: Drive> QueuePort<D> {
         Err(failed(
             last.unwrap_or_else(|| format!("{why} (loop is {s})")),
         ))
+    }
+
+    /// The loop row, with the head commit the keyed Slack steps are keyed on.
+    fn row_with_head(&self, repo: &str, pr: u32) -> Result<neil_storage::LoopRow, PortError> {
+        let row = (self
+            .db
+            .loop_get(repo, pr as u64)
+            .map_err(|e| failed(e.to_string()))?)
+        .ok_or_else(|| failed("no loop on this pull request"))?;
+        if row.head_sha.is_empty() {
+            return Err(failed(
+                "the head commit is not read yet: wait for the loop's first check",
+            ));
+        }
+        Ok(row)
+    }
+
+    /// Stores the thread on the loop row (compare-and-set on its state).
+    fn store_thread(
+        &self,
+        mut row: neil_storage::LoopRow,
+        t: &ThreadRef,
+        at: i64,
+    ) -> Result<(), PortError> {
+        if row.slack_channel.as_deref() == Some(&t.channel)
+            && row.slack_ts.as_deref() == Some(&t.ts)
+        {
+            return Ok(());
+        }
+        let old = row.state;
+        (row.slack_channel, row.slack_ts) = (Some(t.channel.clone()), Some(t.ts.clone()));
+        if !(self.db.loop_save(&row, old, at)).map_err(|e| failed(e.to_string()))? {
+            return Err(failed("loop row changed meanwhile; the thread is watched"));
+        }
+        Ok(())
     }
 
     /// The session of a Neil PR (`pr` tracker), for a new loop.
@@ -292,6 +337,44 @@ impl<D: Drive> LoopPort for QueuePort<D> {
             Ok(false) => Err(failed("this PR has no row to snooze")),
             Err(e) => Err(failed(e)),
         }
+    }
+    fn post_root(&self, repo: &str, pr: u32, channel: &str) -> Result<bool, PortError> {
+        let row = self.row_with_head(repo, pr)?;
+        let (n, at) = (pr as i64, now());
+        let key = step_key(repo, n, &row.head_sha);
+        let e = |e: neil_storage::StorageError| failed(e.to_string());
+        let known = self.db.thread_watch_by_key(&key).map_err(e)?;
+        // H24: `post_root_once` takes the `slack_root` step of this head before the write; a
+        // known thread or a taken step posts nothing.
+        let k = crate::slack_thread::Key {
+            repo,
+            pr: n,
+            sha: &row.head_sha,
+        };
+        let url = pr_url(repo, pr as u64);
+        let t = crate::slack_thread::post_root_once(&self.db, &*self.thread, k, channel, &url, at)?;
+        self.store_thread(row, &t, at)?;
+        Ok(known.is_none())
+    }
+    fn reply_fixed(&self, repo: &str, pr: u32) -> Result<bool, PortError> {
+        let row = self.row_with_head(repo, pr)?;
+        let n = pr as i64;
+        let e = |e: neil_storage::StorageError| failed(e.to_string());
+        let t = match (&row.slack_channel, &row.slack_ts) {
+            (Some(c), Some(ts)) => ThreadRef::new(c.clone(), ts.clone()),
+            _ => (self
+                .db
+                .thread_watch_by_key(&step_key(repo, n, &row.head_sha)))
+            .map_err(e)?
+            .map(|w| ThreadRef::new(w.channel, w.ts))
+            .ok_or_else(|| failed("no Slack thread yet"))?,
+        };
+        let k = crate::slack_thread::Key {
+            repo,
+            pr: n,
+            sha: &row.head_sha,
+        };
+        crate::slack_thread::reply_once(&self.db, &*self.thread, &t, k, row.findings.len(), now())
     }
     fn set_thread(&self, repo: &str, pr: u32, t: &ThreadRef) -> Result<(), PortError> {
         let e = |e: neil_storage::StorageError| failed(e.to_string());
@@ -360,27 +443,31 @@ pub fn ports(w: &Arc<crate::wire::Wire>) -> Ports {
         w.db.clone(),
         rt.clone(),
     ));
+    let thread: Arc<dyn ThreadPort> = Arc::new(LazySlack {
+        w: w.clone(),
+        port: OnceLock::new(),
+    });
     Ports {
-        thread: Arc::new(LazySlack {
-            w: w.clone(),
-            port: OnceLock::new(),
-        }),
+        thread: thread.clone(),
         session,
         lp: Arc::new(QueuePort {
             drive: WireDrive(w.clone(), rt),
             db: w.db.clone(),
+            thread,
         }),
     }
 }
 
 /// `neil demo`'s ports: the demo store, a made-up Slack and an idle made-up session.
 pub fn demo_ports(db: Db) -> Ports {
+    let thread: Arc<dyn ThreadPort> = Arc::new(neil_core::review_loop::MockThread::new());
     Ports {
-        thread: Arc::new(neil_core::review_loop::MockThread::new()),
+        thread: thread.clone(),
         session: Arc::new(neil_core::review_loop::MockSession::idle()),
         lp: Arc::new(QueuePort {
             drive: DemoDrive(db.clone()),
             db,
+            thread,
         }),
     }
 }
@@ -396,7 +483,7 @@ pub(crate) fn hooks(ctx: Arc<HubCtx>, ports: Ports) -> LoopHooks {
         }),
         ports,
         channel,
-        brief_by_loop: true,
+        by_loop: true,
     }
 }
 
@@ -444,6 +531,7 @@ mod tests {
         let port = QueuePort {
             drive: DemoDrive(db.clone()),
             db: db.clone(),
+            thread: Arc::new(neil_core::review_loop::MockThread::new()),
         };
         port.start("acme/widgets", 42).unwrap();
         port.request_copilot("acme/widgets", 42).unwrap();
@@ -472,5 +560,59 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(items(&db, 3, &all, NOW + 7200).len(), 3, "awake again");
+    }
+
+    /// `p` and `f` take their `loop_step` key before the write (H24) and post the thread
+    /// lane's templates: a second press, or a second instance, posts nothing.
+    #[test]
+    fn slack_root_and_reply_post_once_per_head() {
+        use neil_core::review_loop::{MockCall, MockThread};
+        let db = Db::open_in_memory().unwrap();
+        let slack = Arc::new(MockThread::new());
+        let port = QueuePort {
+            drive: DemoDrive(db.clone()),
+            db: db.clone(),
+            thread: slack.clone(),
+        };
+        let other = QueuePort {
+            drive: DemoDrive(db.clone()),
+            db: db.clone(),
+            thread: slack.clone(),
+        };
+        port.start("acme/widgets", 42).unwrap();
+        let e = port.post_root("acme/widgets", 42, "#reviews").unwrap_err();
+        assert!(e.to_string().contains("head commit"), "{e}");
+        assert!(slack.calls().is_empty(), "no head: nothing sent");
+        port.request_copilot("acme/widgets", 42).unwrap();
+        assert_eq!(port.post_root("acme/widgets", 42, "#reviews"), Ok(true));
+        assert_eq!(port.post_root("acme/widgets", 42, "#reviews"), Ok(false));
+        assert_eq!(other.post_root("acme/widgets", 42, "#reviews"), Ok(false));
+        let roots: Vec<_> = (slack.calls().into_iter())
+            .filter_map(|c| match c {
+                MockCall::PostRoot { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            roots,
+            [
+                "@Claude please review https://github.com/acme/widgets/pull/42. Reply here with numbered findings."
+            ]
+        );
+        // The loader shows the thread and the same templates in the preview.
+        let v = items(&db, 3, &|_| true, NOW);
+        let lp = v[0].lp.as_ref().unwrap();
+        assert!(lp.thread.is_some());
+        assert_eq!(lp.slack_root.as_deref(), Some(roots[0].as_str()));
+        assert_eq!(
+            lp.slack_reply.as_deref(),
+            Some("Fixed in 0000000: 1 findings addressed.")
+        );
+        assert_eq!(port.reply_fixed("acme/widgets", 42), Ok(true));
+        assert_eq!(other.reply_fixed("acme/widgets", 42), Ok(false));
+        let replies = (slack.calls().iter())
+            .filter(|c| matches!(c, MockCall::Reply { text, .. } if text.starts_with("Fixed in 0000000")))
+            .count();
+        assert_eq!(replies, 1);
     }
 }

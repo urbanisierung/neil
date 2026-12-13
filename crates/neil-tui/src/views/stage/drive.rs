@@ -43,7 +43,9 @@ pub fn fixed(ms: i64) -> (Clock, Rc<std::cell::Cell<i64>>) {
     (Rc::new(move || r.get()), c)
 }
 
-type GuardFn = dyn Fn(&SessionId) -> Option<PtyGuard> + Send + Sync;
+/// A guard for a hosted session, given the rule state of its board view (no store read: the
+/// reducer runs on the UI loop thread, plan H3).
+type GuardFn = dyn Fn(&SessionId, &str) -> Option<PtyGuard> + Send + Sync;
 type ScreenFn = dyn Fn(&SessionId) -> Option<String> + Send + Sync;
 
 /// What the reducer reads besides its state: config, the session views of the last board
@@ -62,7 +64,7 @@ impl Src {
         Self {
             cfg: Arc::new(cfg),
             views: Arc::new(views),
-            guard: Arc::new(|_| None),
+            guard: Arc::new(|_, _| None),
             screen: Arc::new(|_| None),
         }
     }
@@ -83,7 +85,10 @@ pub fn with_ctx<R>(src: &Src, now_ms: i64, f: impl FnOnce(&ReduceCtx) -> R) -> R
     let views = &src.views;
     let ctx = ReduceCtx {
         cfg: &src.cfg,
-        guard: &|id| (src.guard)(id),
+        guard: &|id| {
+            let v = views.iter().find(|v| &v.facts.id == id)?;
+            (src.guard)(id, &v.facts.state)
+        },
         has_decision: &|id| {
             views
                 .iter()

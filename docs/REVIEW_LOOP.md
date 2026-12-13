@@ -96,6 +96,11 @@ If the PR belongs to one of your sessions, the loop uses that session. `s` needs
 to the session, and the loop goes to `fixing`. The step is taken once per head commit (H24). The
 preview says what Neil sends; you do not edit it.
 
+`p` and `f` post the templates under "Rules you can count on" (the preview shows the exact
+text). Neil takes the step key for the PR's head commit before it posts, so a second press, a
+retry or a second Neil instance posts nothing more. Both need the head commit, so they work after
+the loop's first check of the PR.
+
 `c`, `b` and `d` act only in the leader instance. `z` hides the row of a PR that Neil follows (a
 PR of a session or a watched PR); for another PR it says there is no row to snooze. `d` removes
 the loop; the PR stays in the list without a loop.
@@ -144,4 +149,5 @@ These items have tests with fakes but no run on a real PR or a real connector:
 - That `claude -p --cloud` reaches a sleeping cloud session.
 - The review queue lens on a real PR, a real session and a real Slack connector. `neil demo`
   runs it on made-up ports: its `s` and `c` write the demo store only.
-- `p` in the lens posts "Review requested: `<repo>#<n>` `<title>`", not the root template above.
+- The keyed `p` and `f` on a real Slack connector: the once-only record is tested with fakes
+  only (a second press or a second instance posts nothing).
