@@ -1,5 +1,5 @@
 //! Neil's multi-line editor (`ui::textarea` over `neil_ui::lineedit`) against the kit's
-//! `textarea` (cascivo-tui 0.4.0), item by item (docs/design/tui/15-runtime-handoff.md, step 3).
+//! `textarea` (cascivo-tui 0.5.0), item by item (docs/design/tui/15-runtime-handoff.md, step 3).
 //! The tests that assert a kit GAP are tripwires: when a kit upgrade closes the gap they fail,
 //! and that field is worth migrating. The kit widget is driven the way Neil's loop would drive
 //! it (a node in a `Program`, keys, paste and mouse through `Core`), so "the kit has it" means
@@ -25,6 +25,7 @@ struct Kit {
     cur: TextCursor,
     budget: Option<usize>,
     wrap: bool,
+    words: bool,
     rows: u16,
 }
 
@@ -35,6 +36,7 @@ impl Kit {
             cur: TextCursor::default(),
             budget: None,
             wrap: true,
+            words: false,
             rows: 4,
         }
     }
@@ -49,6 +51,7 @@ impl Program for Kit {
         let mut t = textarea(&self.text, "type here", |s| s)
             .cursor(&self.cur)
             .wrap(self.wrap)
+            .word_wrap(self.words)
             .class(&format!("h-{}", self.rows));
         if let Some(n) = self.budget {
             t = t.max_bytes(n).max_by(json_used);
@@ -142,15 +145,32 @@ fn grapheme_editing_agrees() {
 #[test]
 fn soft_wrap_at_narrow_width_agrees() {
     let text = "alpha beta gamma delta";
-    // Neil wraps at word boundaries; the kit breaks between clusters (mid-word). Both wrap.
     let t = neil(text);
     t.edit.borrow_mut().set_layout(10, 4);
     let neil_rows: Vec<String> = t.edit.borrow().view().into_iter().map(|l| l.text).collect();
     assert_eq!(neil_rows, ["alpha ", "beta ", "gamma ", "delta"]);
-    let k = kit_with(text, 10);
+    // 0.5.0 `.word_wrap(true)` breaks at word boundaries like Neil's field.
+    let k = kit_loop(
+        Kit {
+            words: true,
+            ..Kit::new(text)
+        },
+        10,
+    );
+    let mut k = k;
+    k.msg(text.to_string());
     let shown = k.render();
-    assert!(shown.contains("alpha beta"), "{shown}");
-    assert!(!shown.contains("alpha beta gamma"), "{shown}");
+    // Words are never split (the kit fits "alpha beta" in 10 cells; Neil keeps a spare cell
+    // for the caret, so its rows are one word each: same breaking rule, one cell apart).
+    let rows: Vec<&str> = shown
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    assert_eq!(rows, ["alpha beta", "gamma", "delta"], "{shown}");
+    // The default (no word wrap) still breaks between clusters, mid-word.
+    let shown = kit_with("alphabetagamma", 10).render();
+    assert!(shown.contains("alphabetag"), "{shown}");
 }
 
 #[test]
@@ -181,8 +201,10 @@ fn the_stored_size_budget_is_exact_in_the_kit_and_a_char_cap_in_neil() {
 
 // ---- Neil has it, the kit does not -------------------------------------------------------
 
+// ---- closed in 0.5.0: the kit is equal ---------------------------------------------------
+
 #[test]
-fn ctrl_u_and_ctrl_k_kill_to_line_ends_in_neil_only() {
+fn ctrl_u_and_ctrl_k_kill_to_line_ends_in_both() {
     let mut n = neil("first\nsecond line");
     n.edit.borrow_mut().cursor = "first\nsecond".len();
     assert_eq!(n.key(&ev(KeyCode::Char('u'), CTRL)), Edit::Edited);
@@ -190,15 +212,17 @@ fn ctrl_u_and_ctrl_k_kill_to_line_ends_in_neil_only() {
     assert_eq!(n.key(&ev(KeyCode::Char('k'), CTRL)), Edit::Edited);
     assert_eq!(n.text(), "first\n");
 
-    // Kit: the keys are not handled, the text stays.
     let mut k = kit_with("first\nsecond line", 30);
+    k.core.app.cur.set("first\nsecond".len());
+    k.msg("first\nsecond line".to_string());
     k.press("ctrl+u");
+    assert_eq!(k.core.app.text, "first\n line");
     k.press("ctrl+k");
-    assert_eq!(k.core.app.text, "first\nsecond line");
+    assert_eq!(k.core.app.text, "first\n");
 }
 
 #[test]
-fn selection_and_clipboard_keys_exist_in_neil_only() {
+fn selection_and_clipboard_keys_agree() {
     let mut n = neil("hello world");
     n.key(&ev(KeyCode::Left, KeyModifiers::SHIFT));
     n.key(&ev(KeyCode::Left, KeyModifiers::SHIFT));
@@ -206,13 +230,23 @@ fn selection_and_clipboard_keys_exist_in_neil_only() {
     n.key(&ev(KeyCode::Char('x'), NONE));
     assert_eq!(n.text(), "hello worx");
 
-    // Kit: Shift+Left only moves; typing inserts, nothing is replaced.
+    // Kit: typing replaces the selection too.
     let mut k = kit_with("hello world", 30);
     k.press("shift+left");
     k.press("shift+left");
+    assert_eq!(
+        k.core
+            .app
+            .cur
+            .selection()
+            .map(|(a, b)| (a.min(b), a.max(b))),
+        Some((9, 11))
+    );
     k.type_text("x");
-    assert_eq!(k.core.app.text, "hello worxld");
+    assert_eq!(k.core.app.text, "hello worx");
 }
+
+// ---- still Neil only: Neil's loop does not route to a kit leaf ---------------------------
 
 #[test]
 fn paste_keeps_newlines_in_neil_but_not_through_neils_loop_for_a_kit_field() {
