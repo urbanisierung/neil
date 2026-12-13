@@ -17,7 +17,7 @@ new config section or command without an entry there fails CI.
 | Other coding agents | Run Codex CLI, Gemini CLI, aider or your own agent as local sessions. | `agent` | - | [AGENTS.md](AGENTS.md) |
 | Resume after a restart | Pick up sessions a restart of Neil left behind with claude --resume. | - | `sessions` | [LOCAL.md](LOCAL.md) |
 | Attachments and images | Drop, paste or pick files for a local session; images in its output show as previews. | - | - | [ATTACHMENTS.md](ATTACHMENTS.md) |
-| Session rail relevance | Shows sessions that need you, run, or changed lately on top; the rest in collapsed groups. | `rail` | - | [CONFIG.md](CONFIG.md) |
+| Session rail relevance | Shows sessions that need you, run, or changed lately on top; the rest in collapsed groups. | `rail` | `digest` | [CONFIG.md](CONFIG.md) |
 | Session grants | Let one MCP tool with pinned arguments run without a prompt, in one session, for a while. | `grants` | - | [GRANTS.md](GRANTS.md) |
 | Review changes | Read what a local session changed, file by file, and send it notes as one prompt (R). | - | - | [REVIEW.md](REVIEW.md) |
 | Handoff | Continue a local session in the cloud, or a cloud session here: read-only checks, one key. | - | - | [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md) |
