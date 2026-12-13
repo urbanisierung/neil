@@ -172,6 +172,7 @@ fn item_kinds() -> Vec<neil_subscribe::plugin::ItemKind> {
 /// for every instance and the next start. Rows of other kinds are never touched. Returns how
 /// many rows got a state that differs from the one they had.
 fn apply_items(db: &Db, items: &[neil_subscribe::plugin::ItemEvent]) -> Result<usize, String> {
+    use neil_core::kind::ItemState;
     if items.is_empty() {
         return Ok(0);
     }
@@ -185,7 +186,14 @@ fn apply_items(db: &Db, items: &[neil_subscribe::plugin::ItemEvent]) -> Result<u
             .filter(|a| a.kind == neil_core::project::ActivityKind::Ext && a.key == it.key)
         {
             let old = db.activity_state(a.id).map_err(|e| e.to_string())?;
-            if old.as_ref() != Some(&it.state) {
+            // `read_at` moves on every poll; only a real change counts.
+            let same = old.is_some_and(|o| {
+                ItemState {
+                    read_at: it.state.read_at,
+                    ..o
+                } == it.state
+            });
+            if !same {
                 changed += 1;
             }
             db.activity_state_put(a.id, &it.state)
