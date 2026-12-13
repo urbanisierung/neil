@@ -273,15 +273,12 @@ pub fn deliver(chord: &KeyChord, proto: Proto) -> Option<KeyEvent> {
 /// were pushed (undo with [`kitty_off`]). Only on a real terminal.
 pub fn kitty_on(out: &mut impl std::io::Write) -> bool {
     use ratatui::crossterm::event::{KeyboardEnhancementFlags, PushKeyboardEnhancementFlags};
-    let ok = matches!(
-        ratatui::crossterm::terminal::supports_keyboard_enhancement(),
-        Ok(true)
-    );
-    ok && ratatui::crossterm::execute!(
-        out,
-        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-    )
-    .is_ok()
+    matches!(cascivo_tui::kitty_keyboard_supported(), Ok(true))
+        && ratatui::crossterm::execute!(
+            out,
+            PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
+        )
+        .is_ok()
 }
 
 /// Pops the flags [`kitty_on`] pushed.
