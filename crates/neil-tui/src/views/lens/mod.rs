@@ -10,6 +10,7 @@ pub mod ledger;
 pub mod notices;
 pub mod prs;
 pub mod queue;
+pub mod review_queue;
 pub mod sessions;
 pub mod settings;
 pub mod workflows;
@@ -55,6 +56,7 @@ pub enum Msg {
     Notices(notices::Msg),
     /// The Allow rules lens (3b); `Allow` is the reducer's answer.
     AllowRules(allow::Msg),
+    ReviewQueue(review_queue::Msg),
 }
 
 /// The state of the hub lenses, kept in the app. Each lens owns its field's type. Which lens
@@ -74,6 +76,7 @@ pub struct Lenses {
     pub artifacts: artifacts::State,
     pub notices: notices::State,
     pub allow: allow::State,
+    pub review_queue: review_queue::State,
 }
 
 /// The focus and hit id of a hub lens drawn by this module (not the reducer's lists).
@@ -198,6 +201,7 @@ pub fn update(app: &mut crate::App, m: Msg, fx: &mut crate::rt::Fx) {
         Msg::Artifacts(m) => artifacts::update(app, m, fx),
         Msg::Notices(m) => notices::update(app, m, fx),
         Msg::AllowRules(m) => allow::update(app, m, fx),
+        Msg::ReviewQueue(m) => review_queue::update(app, m, fx),
     }
     prs::pump(app);
 }
