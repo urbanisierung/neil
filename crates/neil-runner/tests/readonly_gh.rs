@@ -137,3 +137,24 @@ fn validate_rejects_bad_input() {
         );
     }
 }
+
+#[test]
+fn review_rounds_is_read_only_graphql() {
+    let sh = Shape::GhPrReviewRounds {
+        repo: repo(),
+        number: 9,
+    };
+    assert!(!sh.is_write());
+    assert_eq!(sh.name(), "gh_pr_review_rounds");
+    sh.validate().unwrap();
+    let r = sh.render();
+    assert_eq!(r.program(), "gh");
+    let a = r.argv();
+    assert_eq!(&a[..3], s(&["api", "graphql", "--raw-field"]).as_slice());
+    assert!(
+        a[3].starts_with("query=query{viewer{login} repository(owner:\"acme\",name:\"widgets\")")
+    );
+    assert!(!a.iter().any(|x| x == "-X" || x == "POST"));
+    assert!(!Shape::WRITE_NAMES.contains(&"gh_pr_review_rounds"));
+    deny_scan(&r).unwrap();
+}

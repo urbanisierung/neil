@@ -48,6 +48,7 @@ mod projects_cmd;
 mod remind;
 mod reset_cmd;
 mod retention;
+mod review_loop;
 mod routines;
 #[cfg(feature = "app-handle")]
 mod search_corpus;
@@ -1288,6 +1289,7 @@ fn spawn_deferred(w: &Arc<wire::Wire>, wf: &Arc<workflows::Live>, stop: Cancella
         watch_cmds::spawn_watch_cmds(&w, stop.clone());
         services::spawn(&w, stop.clone());
         pr_subs::spawn_pr_subs(&w, stop.clone());
+        review_loop::spawn_review_loop(&w, stop.clone());
         wf.spawn_scheduler(stop);
         // PATH from the cache this start (6.4): ask the login shell later, for the next one.
         neil_core::local::spawn_login_path_refresh(Duration::from_secs(10));

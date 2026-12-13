@@ -154,6 +154,8 @@ pub enum ApiPath {
     /// The commits of one `claude/*` branch that its base (the default branch) does not have.
     /// The last field is the page (1-based; GitHub lists the oldest commits first).
     Compare(RepoSlug, BranchName, ClaudeBranch, u32),
+    /// One pull request (`repos/{o}/{r}/pulls/{n}`): the cheap ETag gate for the review loop.
+    Pull(RepoSlug, u64),
     /// `status.json` on the optional status ref `claude/neil-status/<id>` of a cloud session.
     StatusFile(RepoSlug, CloudSessionRef),
 }
@@ -167,6 +169,7 @@ impl ApiPath {
             | ApiPath::RepoActivity(r, _)
             | ApiPath::BranchCommits(r, _)
             | ApiPath::Compare(r, ..)
+            | ApiPath::Pull(r, _)
             | ApiPath::StatusFile(r, _) => Some(r),
             ApiPath::User
             | ApiPath::UserEvents(_)
@@ -183,6 +186,7 @@ impl ApiPath {
             }
             ApiPath::User => "user".into(),
             ApiPath::Repo(r) => format!("repos/{r}"),
+            ApiPath::Pull(r, n) => format!("repos/{r}/pulls/{n}"),
             ApiPath::UserEvents(l) => format!("users/{l}/events?per_page=100"),
             ApiPath::ClaudeRefs(r) => format!("repos/{r}/git/matching-refs/heads/claude"),
             ApiPath::RepoActivity(r, l) => {
@@ -388,6 +392,18 @@ pub enum Shape {
         repo: RepoSlug,
         number: u64,
     },
+    /// Review rounds of a PR (requested reviewers, reviews with commit and comment count, the
+    /// viewer, author, state and head), one fixed GraphQL query. Read-only.
+    GhPrReviewRounds {
+        repo: RepoSlug,
+        number: u64,
+    },
+    /// Asks the Copilot code review for a PR (`POST .../copilot-code-review`, no body). Never
+    /// automatic without the loop's gate: the write layer pins it to one head commit.
+    GhCopilotReviewRequest {
+        repo: RepoSlug,
+        number: u64,
+    },
     /// Open PRs of a repository carrying one label (the PR watch list). Read-only.
     GhPrListLabeled {
         repo: RepoSlug,
@@ -553,12 +569,14 @@ impl Shape {
         "gh_pr_checks_links",
         "gh_run_log_failed",
         "gh_pr_threads",
+        "gh_pr_review_rounds",
         "gh_pr_list_labeled",
         "gh_pr_list_open",
         "gh_pr_checks_required",
         "gh_pr_reviews",
         "gh_api_user",
         "gh_pr_approve",
+        "gh_copilot_review_request",
         "gh_pr_detail",
         "gh_pr_diff",
         "git_merge_base",
@@ -575,6 +593,7 @@ impl Shape {
         "gh_pr_ready",
         "gh_pr_auto_merge",
         "gh_pr_approve",
+        "gh_copilot_review_request",
     ];
 
     pub fn name(&self) -> &'static str {
@@ -596,6 +615,8 @@ impl Shape {
             Shape::GhPrChecksLinks { .. } => "gh_pr_checks_links",
             Shape::GhRunLogFailed { .. } => "gh_run_log_failed",
             Shape::GhPrThreads { .. } => "gh_pr_threads",
+            Shape::GhPrReviewRounds { .. } => "gh_pr_review_rounds",
+            Shape::GhCopilotReviewRequest { .. } => "gh_copilot_review_request",
             Shape::GhPrListLabeled { .. } => "gh_pr_list_labeled",
             Shape::GhPrListOpen { .. } => "gh_pr_list_open",
             Shape::GhPrChecksRequired { .. } => "gh_pr_checks_required",
@@ -636,6 +657,8 @@ impl Shape {
             | Shape::GhPrChecks { repo, number }
             | Shape::GhPrChecksLinks { repo, number }
             | Shape::GhPrThreads { repo, number }
+            | Shape::GhPrReviewRounds { repo, number }
+            | Shape::GhCopilotReviewRequest { repo, number }
             | Shape::GhPrChecksRequired { repo, number }
             | Shape::GhPrReviews { repo, number }
             | Shape::GhPrDetail { repo, number }
@@ -835,6 +858,31 @@ impl Shape {
                     None,
                 )
             }
+            Shape::GhPrReviewRounds { repo, number } => {
+                let (owner, name) = repo.as_str().split_once('/').unwrap_or_default();
+                (
+                    "gh",
+                    vec![
+                        "api".into(),
+                        "graphql".into(),
+                        "--raw-field".into(),
+                        format!(
+                            "query=query{{viewer{{login}} repository(owner:\"{owner}\",name:\"{name}\"){{pullRequest(number:{number}){{state author{{login}} headRefOid reviewRequests(first:20){{nodes{{requestedReviewer{{__typename ... on Bot{{login}} ... on User{{login}}}}}}}} reviews(last:50){{nodes{{databaseId author{{__typename login}} state submittedAt commit{{oid}} comments{{totalCount}}}}}}}}}}}}"
+                        ),
+                    ],
+                    None,
+                )
+            }
+            Shape::GhCopilotReviewRequest { repo, number } => (
+                "gh",
+                vec![
+                    "api".into(),
+                    "-X".into(),
+                    "POST".into(),
+                    format!("repos/{repo}/pulls/{number}/copilot-code-review"),
+                ],
+                None,
+            ),
             Shape::GhPrListLabeled { repo, label } => (
                 "gh",
                 vec![
@@ -1135,7 +1183,12 @@ pub fn deny_scan_for(shape: &str, program: &str, argv: &[String]) -> Result<(), 
             .then_some(())
             .ok_or_else(|| "not the pinned approve".into());
     }
-    // Only the two pinned shapes above may change the HTTP method of `gh api`.
+    if shape == "gh_copilot_review_request" {
+        return copilot_argv_ok(program, argv)
+            .then_some(())
+            .ok_or_else(|| "not the pinned copilot review request".into());
+    }
+    // Only the pinned shapes above may change the HTTP method of `gh api`.
     if program == "gh"
         && argv.first().is_some_and(|a| a == "api")
         && argv.iter().any(|a| {
@@ -1173,6 +1226,40 @@ fn approve_argv_ok(program: &str, argv: &[String]) -> bool {
         && argv[7]
             .strip_prefix("commit_id=")
             .is_some_and(|h| CommitSha::new(h).is_ok())
+}
+
+/// Exactly `gh api -X POST repos/<o>/<r>/pulls/<n>/copilot-code-review`: no body, no fields.
+fn copilot_argv_ok(program: &str, argv: &[String]) -> bool {
+    program == "gh"
+        && argv.len() == 4
+        && argv[..3] == ["api", "-X", "POST"]
+        && argv[3]
+            .strip_prefix("repos/")
+            .and_then(|p| p.strip_suffix("/copilot-code-review"))
+            .and_then(|p| p.rsplit_once("/pulls/"))
+            .is_some_and(|(repo, n)| {
+                repo.split('/').count() == 2
+                    && !repo
+                        .split('/')
+                        .any(|x| x.is_empty() || x.starts_with(['-', '.']))
+                    && n.parse::<u64>().is_ok_and(|n| n > 0)
+            })
+}
+
+/// Whether `login` is one of the configured review bots: case-insensitive, a trailing
+/// `[bot]` stripped on both sides. An empty `bots` list matches nothing here; callers that
+/// treat "no list" as "any bot" check `bots.is_empty()` themselves.
+pub fn bot_login_matches(login: &str, bots: &[String]) -> bool {
+    fn norm(s: &str) -> String {
+        let s = s.trim();
+        let s = s
+            .get(..s.len().saturating_sub(5))
+            .filter(|_| s.len() >= 5 && s[s.len() - 5..].eq_ignore_ascii_case("[bot]"))
+            .unwrap_or(s);
+        s.to_ascii_lowercase()
+    }
+    let l = norm(login);
+    !l.is_empty() && bots.iter().any(|b| norm(b) == l)
 }
 
 /// Pure scan of a program + argv. `Err(reason)` ⇒ deny.

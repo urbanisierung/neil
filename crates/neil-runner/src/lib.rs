@@ -23,7 +23,8 @@ pub use runner::{Runner, RunnerError, RunnerPolicy};
 pub use secret::Secret;
 pub use shape::{
     ApiPath, ArgError, Body, BranchName, ClaudeBranch, CloudSessionRef, Etag, Label, Login,
-    PrSearchRole, RelPath, Rendered, SafeDir, Shape, WorkflowRef, deny_scan, deny_scan_argv,
+    PrSearchRole, RelPath, Rendered, SafeDir, Shape, WorkflowRef, bot_login_matches, deny_scan,
+    deny_scan_argv,
 };
 pub use write::{
     Precondition, Verify, WriteJournal, WriteOp, WriteOutcome, WriteState, body_sha256,

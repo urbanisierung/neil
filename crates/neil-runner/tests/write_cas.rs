@@ -465,3 +465,112 @@ async fn comment_by_other_or_other_body_is_posted() {
     );
     assert_eq!(r.exec().count("gh_pr_comment"), 1);
 }
+
+// ---- copilot review request (CAS on head) ----
+const CHEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+fn cop_runner() -> Runner<MockExec> {
+    Runner::new(
+        MockExec::new(),
+        RunnerPolicy::with_writes(&["gh_copilot_review_request"]).unwrap(),
+        Redactor::default(),
+    )
+}
+fn cop_op() -> WriteOp {
+    WriteOp {
+        name: "copilot".into(),
+        shape: Shape::GhCopilotReviewRequest {
+            repo: repo(),
+            number: 5,
+        },
+        verify: Verify::CopilotRequested {
+            bots: vec!["review-bot".into()],
+            head: CHEAD.into(),
+        },
+        expect: Precondition::HeadSha(CHEAD.into()),
+    }
+}
+const PENDING_BOT: &str = r#"{"data":{"repository":{"pullRequest":{"reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"Bot","login":"review-bot"}}]},"reviews":{"nodes":[]}}}}}"#;
+const NO_BOT: &str = r#"{"data":{"repository":{"pullRequest":{"reviewRequests":{"nodes":[]},"reviews":{"nodes":[]}}}}}"#;
+
+#[tokio::test]
+async fn copilot_head_mismatch_refuses_without_writing() {
+    let r = cop_runner();
+    r.exec()
+        .ok(
+            "gh_pr_view",
+            r#"{"headRefOid":"fedcba9876543210fedcba9876543210fedcba98"}"#,
+        )
+        .ok("gh_copilot_review_request", "");
+    let j = Journal::default();
+    assert!(matches!(
+        r.write(cop_op(), &j).await,
+        WriteOutcome::Failed { .. }
+    ));
+    assert_eq!(r.exec().count("gh_copilot_review_request"), 0);
+}
+
+#[tokio::test]
+async fn copilot_verified_path_and_idempotence() {
+    let r = cop_runner();
+    r.exec()
+        .ok("gh_pr_view", &format!(r#"{{"headRefOid":"{CHEAD}"}}"#))
+        .ok("gh_copilot_review_request", "")
+        .ok("gh_pr_review_rounds", PENDING_BOT);
+    let j = Journal::default();
+    assert_eq!(r.write(cop_op(), &j).await, WriteOutcome::Verified);
+    assert_eq!(
+        j.history(),
+        vec![
+            WriteState::Writing,
+            WriteState::Checking,
+            WriteState::Verified
+        ]
+    );
+    assert_eq!(r.write(cop_op(), &j).await, WriteOutcome::Verified);
+    assert_eq!(r.exec().count("gh_copilot_review_request"), 1);
+}
+
+#[tokio::test]
+async fn copilot_unsure_journal_never_reruns() {
+    for st in [
+        WriteState::Writing,
+        WriteState::Checking,
+        WriteState::Unknown,
+    ] {
+        for (fx, verified) in [(PENDING_BOT, true), (NO_BOT, false)] {
+            let r = cop_runner();
+            r.exec()
+                .ok("gh_pr_view", &format!(r#"{{"headRefOid":"{CHEAD}"}}"#))
+                .ok("gh_copilot_review_request", "")
+                .ok("gh_pr_review_rounds", fx);
+            let j = Journal::default();
+            let op = cop_op();
+            j.record(&op.name, &op.key(), &st);
+            let out = r.write(op, &j).await;
+            assert_eq!(r.exec().count("gh_copilot_review_request"), 0);
+            if verified {
+                assert_eq!(out, WriteOutcome::Verified);
+            } else {
+                assert!(matches!(out, WriteOutcome::NeedsHuman { .. }));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn copilot_op_must_pin_the_verified_head() {
+    let r = cop_runner();
+    let mut op = cop_op();
+    op.expect = Precondition::HeadSha("fedcba9876543210fedcba9876543210fedcba98".into());
+    assert!(matches!(
+        r.write(op, &Journal::default()).await,
+        WriteOutcome::Failed { .. }
+    ));
+    let mut op = cop_op();
+    op.expect = Precondition::CommentCount(0);
+    assert!(matches!(
+        r.write(op, &Journal::default()).await,
+        WriteOutcome::Failed { .. }
+    ));
+    assert_eq!(r.exec().count("gh_copilot_review_request"), 0);
+}
