@@ -17,7 +17,7 @@ Branch `stage/tui17-mention`. Plan §2.4. Off by default; with `[mentions] enabl
 - Storage does not redact (cannot depend on neil-runner); `poll` redacts before the excerpt reaches it.
 
 ## Checked
-fmt, clippy `-D warnings`, `UPDATE_SNAPSHOTS=1 cargo test -p neil-tui`, tests of neil-subscribe, neil-storage, neil-core, neil-desktop mention. Full workspace run: see below.
+fmt, clippy `-D warnings`, `UPDATE_SNAPSHOTS=1 cargo test -p neil-tui`, tests of neil-subscribe, neil-storage, neil-core, neil-desktop mention. Full workspace run: 4839 passed, 0 failed.
 
 ## Issue text (cannot file)
 "Verify Slack connector search by user id: a poll with `[mentions]` returns hits with `<@id>`; if not, switch the prompt to a text search of the handle."
