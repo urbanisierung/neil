@@ -108,3 +108,5 @@ output. Moving the loop itself onto `Driver`/`run` is still blocked by:
 
 Minor, no change needed in the app: `ClickCounter::count` takes a `Duration` clock, so an app on
 `Instant` keeps its own epoch; an `Instant` overload would remove that.
+
+Filed as https://github.com/cascivo/cascivo/issues/370 (widgets W1–W6, loop D1–D5, fields S1–S4).

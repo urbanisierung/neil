@@ -100,3 +100,5 @@ most of its glue. What still keeps an app on its own code:
    `assert_buffer_snapshot` fixes `tests/snapshots/<name>.<ext>`. Ask: a variant taking the
    directory (or a full path), and a `PlainText` option that keeps blank trailing rows, so an app
    with an existing snapshot corpus can reuse the helpers without rewriting it.
+
+Filed as https://github.com/cascivo/cascivo/issues/370 (widgets W1–W6, loop D1–D5, fields S1–S4).

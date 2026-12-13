@@ -81,3 +81,5 @@ Thanks for 0.6.0; `gap_before`, `group`/`max_group`, `caret_cell`, `submit_key`,
 4. `textarea::submit_key`: the submit chord fires on a key repeat (`KeyEventKind::Repeat`), so a
    held send key sends many times with kitty key reporting. Ask: ignore repeats for submit (or an
    option).
+
+Filed as https://github.com/cascivo/cascivo/issues/370 (widgets W1–W6, loop D1–D5, fields S1–S4).
