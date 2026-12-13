@@ -3,7 +3,7 @@
 use crate::{
     exec::Exec,
     runner::Runner,
-    shape::{Shape, deny_scan},
+    shape::{Shape, bot_login_matches, deny_scan},
 };
 use neil_core::PrRef;
 use serde_json::Value;
@@ -57,6 +57,12 @@ pub enum Verify {
         login: String,
         head: String,
     },
+    /// A review bot (`__typename` Bot; login in `bots`, or any when `bots` is empty) is a
+    /// pending requested reviewer, or has reviewed commit `head`.
+    CopilotRequested {
+        bots: Vec<String>,
+        head: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +85,7 @@ impl WriteOp {
             Verify::GhPrLastCommentMatches { sha256 } => format!("{pr}:comment:{sha256}"),
             Verify::GhPrAutoMergeEnabled => format!("{pr}:auto_merge"),
             Verify::GhPrApprovedBy { head, .. } => format!("{pr}:approve:{head}"),
+            Verify::CopilotRequested { head, .. } => format!("{pr}:copilot:{head}"),
         }
     }
 }
@@ -260,6 +267,36 @@ impl<E: Exec> Runner<E> {
                     .ok_or("missing autoMergeRequest")?;
                 Ok(!am.is_null())
             }
+            Verify::CopilotRequested { bots, head } => {
+                let j = self
+                    .read_json(Shape::GhPrReviewRounds {
+                        repo: pr.repo.clone(),
+                        number: pr.number,
+                    })
+                    .await?;
+                let p = j["data"]["repository"]["pullRequest"]
+                    .as_object()
+                    .ok_or("missing pullRequest")?;
+                let is_bot = |who: &Value| {
+                    who["__typename"].as_str() == Some("Bot")
+                        && who["login"]
+                            .as_str()
+                            .is_some_and(|l| bots.is_empty() || bot_login_matches(l, bots))
+                };
+                let pending = p
+                    .get("reviewRequests")
+                    .and_then(|r| r["nodes"].as_array())
+                    .ok_or("missing reviewRequests")?
+                    .iter()
+                    .any(|n| is_bot(&n["requestedReviewer"]));
+                let reviewed = p
+                    .get("reviews")
+                    .and_then(|r| r["nodes"].as_array())
+                    .ok_or("missing reviews")?
+                    .iter()
+                    .any(|r| is_bot(&r["author"]) && r["commit"]["oid"].as_str() == Some(head));
+                Ok(pending || reviewed)
+            }
             Verify::GhPrApprovedBy { login, head } => {
                 let j = self
                     .read_json(Shape::GhPrReviews {
@@ -308,6 +345,11 @@ impl<E: Exec> Runner<E> {
                     Precondition::ApproveReady { head: ph, me } if ph == vh && me == login);
                 if head.as_str() != vh || !pinned || login.is_empty() {
                     return Err("approve must pin one head and one login".into());
+                }
+            }
+            (Shape::GhCopilotReviewRequest { .. }, Verify::CopilotRequested { head, .. }) => {
+                if !matches!(&op.expect, Precondition::HeadSha(h) if h == head) {
+                    return Err("copilot request must pin the head it verifies".into());
                 }
             }
             _ => return Err("verify does not fit shape".into()),

@@ -27,6 +27,8 @@ pub enum GhAction {
     /// An approving review pinned to the head commit. Only on an explicit, confirmed user
     /// request; never from a schedule or an event.
     Approve,
+    /// Ask the Copilot code review for the PR; pinned to the head commit.
+    RequestCopilot,
     DirectMerge,
     ForcePush,
     DeleteBranch,
@@ -34,12 +36,13 @@ pub enum GhAction {
     CreateRelease,
 }
 impl GhAction {
-    pub const ALL: [GhAction; 10] = [
+    pub const ALL: [GhAction; 11] = [
         Self::Comment,
         Self::RequestReview,
         Self::MarkReady,
         Self::EnableAutoMerge,
         Self::Approve,
+        Self::RequestCopilot,
         Self::DirectMerge,
         Self::ForcePush,
         Self::DeleteBranch,
@@ -76,8 +79,11 @@ pub fn permits(kind: PolicyKind, a: GhAction) -> bool {
     }
     match kind {
         PolicyKind::None => false,
-        PolicyKind::Keelstack => matches!(a, Comment | RequestReview | MarkReady | EnableAutoMerge),
-        PolicyKind::Bosun => matches!(a, Comment | RequestReview),
+        PolicyKind::Keelstack => matches!(
+            a,
+            Comment | RequestReview | RequestCopilot | MarkReady | EnableAutoMerge
+        ),
+        PolicyKind::Bosun => matches!(a, Comment | RequestReview | RequestCopilot),
     }
 }
 
@@ -130,6 +136,7 @@ pub fn shape_for(a: GhAction, pr: &PrRef, args: ActionArgs) -> Result<Shape, Pol
             number,
             head: args.head.ok_or(PolicyError::MissingArg("head"))?,
         }),
+        GhAction::RequestCopilot => Ok(Shape::GhCopilotReviewRequest { repo, number }),
         GhAction::DirectMerge
         | GhAction::ForcePush
         | GhAction::DeleteBranch
@@ -164,6 +171,7 @@ impl GhAction {
             Self::MarkReady => "mark ready",
             Self::EnableAutoMerge => "auto-merge",
             Self::Approve => "approve",
+            Self::RequestCopilot => "request copilot",
             Self::DirectMerge => "merge",
             Self::ForcePush => "force push",
             Self::DeleteBranch => "delete branch",

@@ -53,10 +53,18 @@ fn table() {
     for a in GhAction::ALL {
         assert!(!permits(PolicyKind::None, a));
     }
-    for a in [Comment, RequestReview, MarkReady, EnableAutoMerge] {
+    for a in [
+        Comment,
+        RequestReview,
+        RequestCopilot,
+        MarkReady,
+        EnableAutoMerge,
+    ] {
         assert!(permits(Keelstack, a));
     }
     assert!(permits(Bosun, Comment) && permits(Bosun, RequestReview));
+    assert!(permits(Bosun, RequestCopilot));
+    assert_eq!(RequestCopilot.label(), "request copilot");
     assert!(!permits(Bosun, MarkReady) && !permits(Bosun, EnableAutoMerge));
     assert_eq!(PolicyKind::parse("keelstack"), Keelstack);
     assert_eq!(PolicyKind::parse("KEELSTACK"), PolicyKind::None);
@@ -74,6 +82,12 @@ fn shape_for_forbidden_errs_and_rest_pass_deny_scan() {
             Err(e) => assert_eq!(e, PolicyError::Forbidden(a)),
         }
     }
+    assert_eq!(
+        shape_for(GhAction::RequestCopilot, &pr(), ActionArgs::default())
+            .unwrap()
+            .name(),
+        "gh_copilot_review_request"
+    );
     assert!(shape_for(GhAction::Comment, &pr(), ActionArgs::default()).is_err());
     assert!(shape_for(GhAction::RequestReview, &pr(), ActionArgs::default()).is_err());
 }
