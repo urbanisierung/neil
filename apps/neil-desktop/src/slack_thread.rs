@@ -40,6 +40,7 @@ impl SlackThreadPort {
         }
     }
 
+    #[cfg(feature = "app-handle")]
     pub fn from_wire(w: &crate::wire::Wire, owners: Vec<String>) -> Result<Self, PortError> {
         let (run, server) = crate::slack_post::parts(w).map_err(PortError::Failed)?;
         Ok(Self::new(
