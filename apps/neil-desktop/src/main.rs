@@ -55,6 +55,7 @@ mod session_refs;
 mod sessions;
 #[cfg(feature = "app-handle")]
 mod slack_post;
+mod slack_thread;
 mod source;
 mod startup;
 mod subscribe;

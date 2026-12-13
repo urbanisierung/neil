@@ -4,6 +4,7 @@ mod bridge;
 mod mock;
 mod notify;
 mod slack;
+pub mod thread;
 
 pub use bridge::{BridgeError, CommBridge, Inbound, Outbound};
 pub use mock::MockBridge;
@@ -15,4 +16,5 @@ pub use notify::{
 pub use slack::{
     ClaudeSlack, MockSlack, PairOutcome, Posted, SlackPostError, SlackPoster, SlackRun, ThreadPost,
     post_root_with_thread, prepare as prepare_slack_post, retry_thread, tool_server,
+    valid_channel as valid_slack_channel,
 };

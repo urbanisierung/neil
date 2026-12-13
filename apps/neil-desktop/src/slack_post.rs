@@ -27,19 +27,20 @@ impl SlackRun for Run {
     }
 }
 
-fn poster(w: &crate::wire::Wire) -> Result<ClaudeSlack, String> {
+/// The connector's server name and a `claude` runner on the active profile.
+pub(crate) fn parts(w: &crate::wire::Wire) -> Result<(Arc<dyn SlackRun>, String), String> {
     let cfg = w.orchestrator.cfg();
     let profile = w.orchestrator.active_profile();
     let Some(server) = crate::connect::slack_server(&cfg, &profile) else {
         return Err("No Slack connector found in Claude (see docs/SLACK_THREADS.md)".into());
     };
     let (bin, claude) = crate::summarise::claude_for(&cfg, &profile);
-    Ok(ClaudeSlack::new(
-        Arc::new(Run { bin, claude }),
-        &server,
-        MODEL,
-        BUDGET_USD,
-    ))
+    Ok((Arc::new(Run { bin, claude }), server))
+}
+
+fn poster(w: &crate::wire::Wire) -> Result<ClaudeSlack, String> {
+    let (run, server) = parts(w)?;
+    Ok(ClaudeSlack::new(run, &server, MODEL, BUDGET_USD))
 }
 
 fn outcome(r: Result<Posted, SlackPostError>) -> SlackOutcome {

@@ -26,6 +26,7 @@ mod routines;
 mod sessions;
 mod shell;
 mod subs;
+mod thread_watch;
 mod threads;
 mod usage;
 
@@ -61,6 +62,7 @@ pub use shell::{
     ShellCommandRow,
 };
 pub use subs::{SUB_HOST_LOCATION, SubRow};
+pub use thread_watch::{ThreadWatchRow, step_key};
 pub use threads::ThreadRow;
 pub use usage::{UsageAgg, UsageDayRow, UsageFileRow, UsageGroup};
 

@@ -7,6 +7,7 @@ pub mod connector;
 pub mod github;
 pub mod plugin;
 pub mod sched;
+pub mod thread_watch;
 pub mod watch_cmd;
 
 use serde_json::Value;
