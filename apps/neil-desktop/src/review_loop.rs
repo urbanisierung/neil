@@ -10,7 +10,8 @@
 //!   bot identity is verified from `gh` JSON (H26).
 //! * Everything runs on tokio tasks and blocking jobs; nothing here touches the UI thread.
 use crate::wire::Wire;
-use neil_core::config::{Repo, ReviewLoopCfg};
+use neil_core::config::Repo;
+use neil_core::config::review_loop::ReviewLoopCfg;
 use neil_core::review_loop::{Finding, FindingSource, LoopState, SessionPort, Step};
 use neil_core::{NewEvent, PrRef, RepoSlug};
 use neil_github::copilot::{self, RequestResult, RoundVerdict};
@@ -208,7 +209,7 @@ pub(crate) async fn tick<E: Exec>(
         mine: copilot::mine(&rounds),
         head: rounds.head.clone(),
         prev_head: row.head_sha.clone(),
-        verdict: verdict.clone(),
+        verdict,
         round: row.round.max(copilot::rounds_seen(&rounds)),
         max_rounds: c.cfg.max_rounds,
         session: session_fact(c.session.clone(), row.session_id.clone()).await,

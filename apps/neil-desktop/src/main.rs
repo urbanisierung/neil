@@ -43,10 +43,10 @@ mod paths;
 mod plan;
 mod plugin;
 mod pr_subs;
-mod review_loop;
 mod projects_cmd;
 mod reset_cmd;
 mod retention;
+mod review_loop;
 mod routines;
 #[cfg(feature = "app-handle")]
 mod search_corpus;
