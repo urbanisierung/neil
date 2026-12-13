@@ -6,9 +6,9 @@
 │┃ ✓ Branch feat/login pushed                                                 ┃│
 │┃ ✓ Not behind origin (as of the last fetch)                                 ┃│
 │┃ Brief (edit before the start):                                             ┃│
-│┃ Repository: acme/widgets                                                 ↑ ┃│
-│┃ Branch: feat/login (check it out and continue there; it holds the          ┃│
-│┃ pushed work)                                                               ┃│
+│┃ Repository: acme/widgets                                                   ┃│
+│┃ Branch: feat/login (check it out and continue there; it holds the pushed   ┃│
+│┃ work)                                                                      ┃│
 │┃ Last request: make the login form accept long names                        ┃│
 │┃ State at handoff:                                                          ┃│
 │┃ - ✓ Repository acme/widgets allowed in the cloud                           ┃│
@@ -31,7 +31,7 @@ gh.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.hg
 gh.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.hg
 gh.jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj.hg
 gh.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg.hg
-gh..........................................................................g.hg
+gh............................................................................hg
 gh............................................................................hg
 gh............................................................................hg
 gh............................................................................hg
@@ -56,16 +56,16 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
-.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
+.ccbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbcc.
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.
 .cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.

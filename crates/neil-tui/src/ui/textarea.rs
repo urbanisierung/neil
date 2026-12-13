@@ -1,33 +1,38 @@
-//! Multi-line text field over `neil_ui::lineedit` (plan 3.3). The editing model is
-//! `LineEdit`'s (graphemes, words, soft wrap, undo); this file maps terminal keys to it and
-//! paints it.
+//! Multi-line text field: a thin holder around the kit's `textarea` (cascivo-tui 0.7).
+//!
+//! The kit does the editing, wrapping, selection, undo, scrolling, caret and painting. This
+//! file keeps what the kit cannot know: the text and a [`TextCursor`] in the app's state (the
+//! reducers edit from `Update`), the commit key of the config (`keys.commit`, any chord),
+//! the field's cap, and the keys the field maps to [`Edit`].
 //!
 //! Keys (the reply field of a watched session, plan 3.3):
 //! - `Enter` (and `Shift+Enter`, `Ctrl+J`) inserts a new line. It never sends.
 //! - The commit key sends (E1: `Ctrl+S`, `keys.commit`; every terminal sends it). `Alt+Enter`
-//!   and, with the kitty protocol, `Ctrl+Enter` stay as silent aliases.
-//! - `Esc` cancels; the other keys are `LineEdit`'s (arrows, home/end, word moves,
-//!   backspace/delete, `Ctrl+U`/`Ctrl+K`/`Ctrl+W`, `Ctrl+Z` undo, `Ctrl+Y` redo).
+//!   and, with the kitty protocol, `Ctrl+Enter` stay as silent aliases. A held key sends once.
+//! - `Esc` cancels; the other keys are the kit's.
 //! - A paste inserts its text (newlines kept, control characters such as ESC dropped, at
 //!   most [`MAX_CHARS`] in the field) and never sends.
-//!
-//! The field holds its `LineEdit` behind `Rc<RefCell<_>>`: the leaf sets the wrap width and
-//! the visible rows while it paints (as `ListState` does), and asks for the hardware cursor
-//! ([`crate::rt::cursor::request`]).
 
 use crate::rt::cursor::{self, Shape};
 use crate::rt::hits::{self, Target};
-use crate::ui::{RenderCx, Role, Widget};
+use crate::ui::{Node, RenderCx, Widget};
+use cascivo_tui::events::Mouse;
+use cascivo_tui::keys::Chord;
+use cascivo_tui::widgets::{TextCursor, textarea};
 use neil_ui::KeyChord;
-use neil_ui::lineedit::{LineEdit, Outcome};
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+};
 use ratatui::layout::{Direction, Position, Rect};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// The most characters the field holds (a message to a cloud session: the GUI's cap).
 pub const MAX_CHARS: usize = 16 * 1024;
+
+/// The kit node's focus id, inside the field's own tiny tree.
+const INNER: &str = "f";
 
 /// The keys of the field, for its hint line: the commit key works in every terminal.
 pub fn hint() -> String {
@@ -57,12 +62,21 @@ pub enum Edit {
     Ignored,
 }
 
-/// The field: its model and where it was painted (for clicks).
+/// What the kit node says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Out {
+    Text(String),
+    Send,
+}
+
+/// The field: its text, caret (kit state) and where it was painted (for clicks).
 #[derive(Clone, Debug)]
 pub struct TextArea {
-    pub edit: Rc<RefCell<LineEdit>>,
-    /// The top left cell of the text, set while painting.
-    origin: Rc<Cell<(u16, u16)>>,
+    text: String,
+    cur: TextCursor,
+    max: usize,
+    /// The outer rect of the field, set while painting.
+    rect: Rc<Cell<Rect>>,
 }
 
 impl Default for TextArea {
@@ -95,24 +109,103 @@ fn chord(ev: &KeyEvent) -> Option<KeyChord> {
     })
 }
 
+fn clip(s: &str, max: usize) -> String {
+    s.chars().take(max).collect()
+}
+
 impl TextArea {
     /// A field holding `s` (cut to [`MAX_CHARS`]), caret at the end.
     pub fn with_text(s: &str) -> Self {
-        let mut e = LineEdit::new(true);
-        e.max_chars = Some(MAX_CHARS);
-        e.set_text(s);
         Self {
-            edit: Rc::new(RefCell::new(e)),
-            origin: Rc::default(),
+            text: clip(s, MAX_CHARS),
+            cur: TextCursor::default(),
+            max: MAX_CHARS,
+            rect: Rc::default(),
         }
     }
 
+    /// The same field with another cap (characters).
+    #[must_use]
+    pub fn with_max(mut self, max: usize) -> Self {
+        self.max = max;
+        self.text = clip(&self.text, max);
+        self
+    }
+
     pub fn text(&self) -> String {
-        self.edit.borrow().text.clone()
+        self.text.clone()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.edit.borrow().text.is_empty()
+        self.text.is_empty()
+    }
+
+    /// The caret, in chars from the start (the end when the kit has not moved it).
+    pub fn caret(&self) -> usize {
+        self.cur
+            .get()
+            .unwrap_or_else(|| self.text.chars().count())
+            .min(self.text.chars().count())
+    }
+
+    /// Puts the caret before the `pos`-th char.
+    pub fn set_caret(&self, pos: usize) {
+        self.cur.set(pos);
+    }
+
+    /// The first visible row as of the last paint.
+    pub fn top(&self) -> usize {
+        self.cur.top()
+    }
+
+    /// The char offset each displayed row starts at, as of the last paint.
+    pub fn row_starts(&self) -> Vec<usize> {
+        self.cur.row_starts()
+    }
+
+    /// The displayed rows (wrapped lines count several): the last paint's, or the number of
+    /// lines before the first paint.
+    pub fn rows(&self) -> usize {
+        match self.cur.rows() {
+            0 => self.text.split('\n').count(),
+            n => n,
+        }
+    }
+
+    /// Replaces the char at `idx` with `c` as one undo step (the kit's own edit of a
+    /// selection).
+    pub fn replace_char(&mut self, idx: usize, c: char) {
+        self.cur.select(idx, idx + 1);
+        self.key(&KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE));
+    }
+
+    /// The kit node for this state, `rows` high. It is the same node for editing and painting.
+    fn node(&self, placeholder: &str, rows: u16) -> Node<Out> {
+        let alt = Chord::parse("alt+enter");
+        let ctrl = Chord::parse("ctrl+enter");
+        let mut t = textarea(&self.text, placeholder, Out::Text)
+            .cursor(&self.cur)
+            .word_wrap(true)
+            .caret_cell(true)
+            .max_bytes(self.max)
+            .max_by(|s| s.chars().count())
+            .on_submit(Out::Send);
+        for c in [alt, ctrl].into_iter().flatten() {
+            t = t.submit_key(c);
+        }
+        t.class(&format!("h-{}", rows.max(1))).id(INNER)
+    }
+
+    fn take(&mut self, out: Option<Out>) -> Edit {
+        match out {
+            Some(Out::Send) => Edit::Send,
+            Some(Out::Text(s)) if s != self.text => {
+                self.text = s;
+                Edit::Edited
+            }
+            Some(Out::Text(_)) => Edit::Moved,
+            None => Edit::Ignored,
+        }
     }
 
     /// One terminal key.
@@ -120,91 +213,80 @@ impl TextArea {
         if ev.kind == KeyEventKind::Release {
             return Edit::Ignored;
         }
+        // The commit key is any configured chord: the kit knows only its fixed ones.
+        if is_commit(ev) {
+            return if ev.kind == KeyEventKind::Repeat {
+                Edit::Ignored
+            } else {
+                Edit::Send
+            };
+        }
         let m = ev.modifiers;
-        let (ctrl, alt) = (
-            m.contains(KeyModifiers::CONTROL),
-            m.contains(KeyModifiers::ALT),
-        );
-        let mut e = self.edit.borrow_mut();
-        let commit = is_commit(ev);
-        match ev.code {
-            // A repeat of the send key never sends twice.
-            _ if commit && ev.kind == KeyEventKind::Repeat => Edit::Ignored,
-            _ if commit => Edit::Send,
-            KeyCode::Enter if (ctrl || alt) && ev.kind == KeyEventKind::Repeat => Edit::Ignored,
-            KeyCode::Enter if ctrl || alt => Edit::Send,
-            KeyCode::Enter => {
-                e.insert_text("\n");
-                Edit::Edited
-            }
+        let ev = match ev.code {
+            KeyCode::Esc => return Edit::Cancel,
             // `Ctrl+Enter` of some legacy terminals (LF).
-            KeyCode::Char('j') if ctrl && !alt => {
-                e.insert_text("\n");
-                Edit::Edited
+            KeyCode::Char('j')
+                if m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) =>
+            {
+                KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
             }
-            KeyCode::Esc => Edit::Cancel,
-            KeyCode::Char(c) if !ctrl && !alt && !c.is_control() => {
-                let before = e.text.len();
-                e.insert_text(&c.to_string());
-                if e.text.len() == before {
-                    Edit::Ignored
-                } else {
-                    Edit::Edited
-                }
-            }
-            _ => match chord(ev).map(|c| e.handle(&c)) {
-                Some(Outcome::Edited) => Edit::Edited,
-                Some(Outcome::Moved | Outcome::Copied) => Edit::Moved,
-                // `Commit` (a plain Enter in `LineEdit`) is handled above; `Paste` (Ctrl+V)
-                // has no clipboard here: the terminal's own paste arrives as a paste.
-                _ => Edit::Ignored,
-            },
+            _ => *ev,
+        };
+        let out = self.node("", 1).on_key(&ev);
+        self.take(out)
+    }
+
+    /// A paste: its text goes in (sanitised by the kit). It never sends.
+    pub fn paste(&mut self, s: &str) -> Edit {
+        let out = self.node("", 1).on_paste(s);
+        match self.take(out) {
+            Edit::Moved => Edit::Ignored,
+            e => e,
         }
     }
 
-    /// A paste: its text goes in (sanitised by `LineEdit`). It never sends.
-    pub fn paste(&mut self, s: &str) -> Edit {
-        let mut e = self.edit.borrow_mut();
-        let before = e.text.len();
-        e.paste(s);
-        if e.text.len() == before {
-            Edit::Ignored
-        } else {
-            Edit::Edited
+    fn mouse(&mut self, kind: MouseEventKind, x: u16, y: u16) -> bool {
+        let r = self.rect.get();
+        if r.is_empty() {
+            return false;
         }
+        let out = self
+            .node("", r.height)
+            .handle_mouse_in(Mouse::new(kind, x, y, Rect::default()), r);
+        self.take(out);
+        true
     }
 
     /// A click at a screen cell: the caret goes there. Returns whether it was on the text.
     pub fn click(&mut self, x: u16, y: u16) -> bool {
-        let (ox, oy) = self.origin.get();
-        if x < ox || y < oy {
-            return false;
-        }
-        let mut e = self.edit.borrow_mut();
-        e.click(usize::from(y - oy), usize::from(x - ox), false);
-        true
+        let r = self.rect.get();
+        r.contains(Position::new(x, y)) && self.mouse(MouseEventKind::Down(MouseButton::Left), x, y)
     }
 
     /// The visible row and display column of screen cell `(x, y)`; `None` above or left of
     /// the text (the origin is where the last paint put it).
     pub fn cell(&self, x: u16, y: u16) -> Option<(usize, usize)> {
-        let (ox, oy) = self.origin.get();
-        (x >= ox && y >= oy).then(|| (usize::from(y - oy), usize::from(x - ox)))
+        let r = self.rect.get();
+        (x >= r.x && y >= r.y).then(|| (usize::from(y - r.y), usize::from(x - r.x)))
     }
 
-    /// Scrolls the view by `d` visual lines (the caret stays); stops at both ends.
+    /// Scrolls the view by `d` rows (the caret stays): three rows a wheel notch.
     pub fn scroll_by(&mut self, d: i32) {
-        let mut e = self.edit.borrow_mut();
-        let max = e.visual_lines().len().saturating_sub(e.rows.max(1));
-        let to = (e.scroll.min(max) as i64 + i64::from(d)).clamp(0, max as i64);
-        e.scroll = to as usize;
+        let r = self.rect.get();
+        let kind = if d < 0 {
+            MouseEventKind::ScrollUp
+        } else {
+            MouseEventKind::ScrollDown
+        };
+        for _ in 0..(d.unsigned_abs().div_ceil(3)) {
+            self.mouse(kind, r.x, r.y);
+        }
     }
 
     /// The leaf that paints the field. `id` is its hit id; `focused` asks for the cursor.
     pub fn view(&self, id: &'static str, placeholder: &str, focused: bool) -> TextAreaView {
         TextAreaView {
-            edit: self.edit.clone(),
-            origin: self.origin.clone(),
+            field: self.clone(),
             id,
             placeholder: placeholder.to_string(),
             focused,
@@ -212,59 +294,28 @@ impl TextArea {
     }
 }
 
-/// The painted field: the visible rows of the text, the caret, `↑`/`↓` when there is more.
+/// The painted field: the kit's `textarea`, drawn into the leaf's rect.
 pub struct TextAreaView {
-    edit: Rc<RefCell<LineEdit>>,
-    origin: Rc<Cell<(u16, u16)>>,
+    field: TextArea,
     id: &'static str,
     placeholder: String,
     focused: bool,
 }
 
-fn width(s: &str) -> u16 {
-    u16::try_from(ratatui::text::Span::raw(s).width()).unwrap_or(u16::MAX)
-}
-
 impl<M> Widget<M> for TextAreaView {
     fn render(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
-        if area.width < 3 || area.height == 0 {
+        self.field.rect.set(area);
+        if area.is_empty() {
             return;
         }
-        let st = cx.style();
-        let dim = st.fg(cx.theme.color(Role::Muted));
-        // One column for the caret after a full line, one for the more marks.
-        let w = area.width - 2;
-        let mut e = self.edit.borrow_mut();
-        e.set_layout(usize::from(w), usize::from(area.height));
-        self.origin.set((area.x, area.y));
         hits::push(area, Target::new(self.id));
-        if e.text.is_empty() {
-            buf.set_stringn(area.x, area.y, &self.placeholder, usize::from(w), dim);
-            if self.focused {
-                cursor::request(Position::new(area.x, area.y), Shape::Bar);
-            }
+        let node = self.field.node(&self.placeholder, area.height);
+        let focus = self.focused.then_some(INNER);
+        let Ok(out) = crate::ui::render(&node, area, buf, cx.theme, focus) else {
             return;
-        }
-        for (i, l) in e.view().iter().enumerate() {
-            let y = area.y + i as u16;
-            buf.set_stringn(area.x, y, &l.text, usize::from(w), st);
-            if let Some((a, b)) = l.sel {
-                let x0 = area.x + width(&l.text[..a]);
-                let sw = width(&l.text[a..b]).max(1);
-                let r = Rect::new(x0, y, sw.min(area.x + w - x0.min(area.x + w)), 1);
-                buf.set_style(r, st.add_modifier(ratatui::style::Modifier::REVERSED));
-            }
-            if let (Some(c), true) = (l.caret, self.focused) {
-                let x = (area.x + width(&l.text[..c])).min(area.x + w);
-                cursor::request(Position::new(x, y), Shape::Bar);
-            }
-        }
-        let edge = area.x + area.width - 1;
-        if e.more_above() {
-            buf.set_stringn(edge, area.y, "↑", 1, dim);
-        }
-        if e.more_below() {
-            buf.set_stringn(edge, area.y + area.height - 1, "↓", 1, dim);
+        };
+        if let (true, Some((x, y))) = (self.focused, out.cursor) {
+            cursor::request(Position::new(x, y), Shape::Bar);
         }
     }
 
@@ -321,23 +372,13 @@ mod tests {
         let mut t = TextArea::with_text("one two\nthree");
         assert_eq!(t.key(&k(KeyCode::Up, KeyModifiers::NONE)), Edit::Moved);
         assert_eq!(t.key(&k(KeyCode::Home, KeyModifiers::NONE)), Edit::Moved);
-        assert_eq!(t.edit.borrow().cursor, 0);
+        assert_eq!(t.caret(), 0);
         t.key(&k(KeyCode::Right, KeyModifiers::CONTROL));
-        assert_eq!(t.edit.borrow().cursor, 3);
+        assert_eq!(t.caret(), 3);
         t.key(&k(KeyCode::End, KeyModifiers::NONE));
-        assert_eq!(t.edit.borrow().cursor, 7);
+        assert_eq!(t.caret(), 7);
         t.key(&k(KeyCode::Down, KeyModifiers::NONE));
-        assert_eq!(t.edit.borrow().cursor, "one two\nthree".len());
-        // At the last line Down does nothing.
-        assert_eq!(t.key(&k(KeyCode::Down, KeyModifiers::NONE)), Edit::Ignored);
-    }
-
-    #[test]
-    fn wraps_at_the_painted_width() {
-        let t = TextArea::with_text("alpha beta gamma delta");
-        t.edit.borrow_mut().set_layout(10, 4);
-        let lines: Vec<String> = t.edit.borrow().view().into_iter().map(|l| l.text).collect();
-        assert_eq!(lines, ["alpha ", "beta ", "gamma ", "delta"]);
+        assert_eq!(t.caret(), "one two\nthree".len());
     }
 
     #[test]
@@ -374,15 +415,5 @@ mod tests {
         let mut t = TextArea::default();
         t.paste("\u{1b}\r");
         assert_eq!(t.text(), "\n");
-    }
-
-    #[test]
-    fn click_places_the_caret() {
-        let mut t = TextArea::with_text("abc\ndef");
-        t.origin.set((10, 5));
-        t.edit.borrow_mut().set_layout(20, 3);
-        assert!(t.click(11, 6));
-        assert_eq!(t.edit.borrow().cursor, 5);
-        assert!(!t.click(2, 6));
     }
 }

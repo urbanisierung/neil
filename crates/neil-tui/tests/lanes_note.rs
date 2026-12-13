@@ -454,16 +454,7 @@ fn field_text(t: &TestLoop<P>) -> String {
 }
 
 fn caret(t: &TestLoop<P>) -> usize {
-    app(t)
-        .lanes
-        .note
-        .editor
-        .as_ref()
-        .unwrap()
-        .area
-        .edit
-        .borrow()
-        .cursor
+    app(t).lanes.note.editor.as_ref().unwrap().area.caret()
 }
 
 #[test]
@@ -538,18 +529,7 @@ fn the_wheel_scrolls_the_editor_and_clicks_follow_the_scroll() {
     t.press("shift+tab").press("a").press("n");
     let text: String = (1..=40).map(|i| format!("- [ ] item {i}\n")).collect();
     t.msg(Msg::Lanes(L::Note(lanes::kinds::note::Msg::Paste(text))));
-    let scroll = |t: &TestLoop<P>| {
-        app(t)
-            .lanes
-            .note
-            .editor
-            .as_ref()
-            .unwrap()
-            .area
-            .edit
-            .borrow()
-            .scroll
-    };
+    let scroll = |t: &TestLoop<P>| app(t).lanes.note.editor.as_ref().unwrap().area.top();
     let (x, y) = find_cell(&t, "- [ ] item 40");
     let top = scroll(&t);
     assert!(top > 0, "the caret at the end scrolled the field");
