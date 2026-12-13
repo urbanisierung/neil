@@ -12,7 +12,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 const SEEN_CAP: usize = 200;
-const RUN_TIMEOUT: Duration = Duration::from_secs(180);
+pub(crate) const RUN_TIMEOUT: Duration = Duration::from_secs(180);
 
 /// The fixed prompt. `target` and `since` come from config / the cursor, never from messages.
 pub fn prompt(target: &str, since: &str) -> String {
@@ -132,7 +132,7 @@ pub struct Reply {
 }
 
 /// Text of the first top-level `{...}` JSON object in `s` (skips braces inside strings).
-fn first_object(s: &str) -> Option<&str> {
+pub(crate) fn first_object(s: &str) -> Option<&str> {
     let start = s.find('{')?;
     let (mut depth, mut in_str, mut esc) = (0usize, false, false);
     for (i, c) in s[start..].char_indices() {
@@ -161,7 +161,7 @@ fn first_object(s: &str) -> Option<&str> {
 }
 
 /// Tolerant: any missing or non-numeric counter is 0; `None` when `v` is not an object.
-fn parse_usage(v: &Value) -> Option<Tokens> {
+pub(crate) fn parse_usage(v: &Value) -> Option<Tokens> {
     let o = v.as_object()?;
     let n = |k: &str| o.get(k).and_then(Value::as_u64).unwrap_or(0);
     let (w5, w1) = match o.get("cache_creation").and_then(Value::as_object) {
@@ -192,15 +192,15 @@ pub fn envelope_cost(env: &Value) -> RunCost {
 }
 
 /// Longest `id`, `ts` or `author` taken from a reply.
-const FIELD_CAP: usize = 128;
+pub(crate) const FIELD_CAP: usize = 128;
 /// Longest message text kept from a reply (events then excerpt it further).
-const TEXT_CAP: usize = 2000;
+pub(crate) const TEXT_CAP: usize = 2000;
 /// Largest `claude -p` output read; a bigger one fails the poll.
 const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
 /// A reply string without control, invisible direction/zero-width and format characters
 /// (newlines kept when `multiline`), cut at `max` characters.
-fn clean(s: &str, max: usize, multiline: bool) -> String {
+pub(crate) fn clean(s: &str, max: usize, multiline: bool) -> String {
     s.chars()
         .filter(|&c| {
             (multiline && matches!(c, '\n' | '\t'))
@@ -214,7 +214,7 @@ fn clean(s: &str, max: usize, multiline: bool) -> String {
         .collect()
 }
 
-fn str_field(v: &Value, k: &str, max: usize) -> String {
+pub(crate) fn str_field(v: &Value, k: &str, max: usize) -> String {
     clean(v.get(k).and_then(Value::as_str).unwrap_or(""), max, false)
 }
 
