@@ -96,16 +96,6 @@ pub fn strip(app: &App, cols: u16) -> Option<Strip> {
     (!s.text.is_empty()).then_some(s)
 }
 
-/// The class of a strip's text: words and glyphs carry the state, the colour repeats it.
-pub fn class(level: Level) -> &'static str {
-    match level {
-        Level::Hot => "text-danger truncate shrink-0",
-        Level::Warn => "text-warning truncate shrink-0",
-        Level::Quiet => "text-muted truncate shrink-0",
-        Level::Grey => "text-muted truncate shrink-0",
-    }
-}
-
 // ---- the card ----
 
 /// One line of the usage card; the view draws them with its own helpers.

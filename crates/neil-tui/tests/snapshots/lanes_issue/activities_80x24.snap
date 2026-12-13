@@ -1,12 +1,12 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Projects ●1 (… ┐┏ ▶ Activities (6) ━━━━┓┌ Details ───────────────────────────┐
-│   Widgets ●1 6 │┃   ◎ Review: new  !…· ┃│Review: new cache                   │
-│                │┃   ⊙ #15 Not read   … ┃│watched PR                          │
-│                │┃   ⊙ #7 Port to t   ⊘ ┃│                                    │
-│                │┃   ⊙ #9 Dark mode   ● ┃│!…···                               │
-│                │┃ ▾ ⊙ #12 Login ti   ○ ┃│State      not read yet (needs gh)  │
-│                │┃    ● Fix the login   ┃│Review     requested from you       │
+│   Widgets ●1 6 │┃   ◎ Review: ne…  !…· ┃│Review: new cache                   │
+│                │┃   ⊙ #15 Not rea…   … ┃│watched PR                          │
+│                │┃   ⊙ #7 Port to …   ⊘ ┃│                                    │
+│                │┃   ⊙ #9 Dark mod…   ● ┃│!…···                               │
+│                │┃ ▾ ⊙ #12 Login t…   ○ ┃│State      not read yet (needs gh)  │
+│                │┃    ● Fix the login…  ┃│Review     requested from you       │
 │                │┃                      ┃│                                    │
 │                │┃                      ┃│Repository acme/widgets             │
 │                │┃                      ┃│Account    default                  │
@@ -27,11 +27,11 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggg
 g................gh......................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g................gh.g.m...............gg.hgggggggggggggggggggggggggggggggggggggg
-g................gh.g.m...............gg.hg....................................g
-g................gh.g.m...............gj.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
-g................gh.g.m...............gm.hg....................................g
-g................gh..g.h.................hg....................................g
+g................gh.ggmm..............gg.hgggggggggggggggggggggggggggggggggggggg
+g................gh.ggmm..............gg.hg....................................g
+g................gh.ggmm..............gj.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
+g................gh.ggmm..............gm.hg....................................g
+g................gh..gghh................hg....................................g
 g................gh......................hg....................................g
 g................gh......................hg....................................g
 g................gh......................hg....................................g

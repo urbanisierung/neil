@@ -3,8 +3,8 @@
 ┌────────────────────────┐┌ Watched ───────────────────────────────────────────────────────────────────────────────────┐
 │Groups                  ││ ■ CLOUD Demo cloud task auth · acme/api · default · runs on claude.ai                      │
 │ ▾ acme/api        ●2 2 ││ [ask] Demo cloud task auth · answer on claude.ai   [Enter] open  [Shift+Down] snooze       │
-│    ● Demo cloud task   ││ ■ Waiting for you · waiting for 2h 0m · since Wed 01:33 · last event 2h 0m ago             │
-│    ● Demo cloud task   ││ What it did · claude.ai · Wed 01:33                           ANSWER ON CLAUDE.AI · waiting│
+│    ● Demo cloud task…  ││ ■ Waiting for you · waiting for 2h 0m · since Wed 01:33 · last event 2h 0m ago             │
+│    ● Demo cloud task…  ││ What it did · claude.ai · Wed 01:33                           ANSWER ON CLAUDE.AI · waiting│
 │                        ││ Moved token issuance to the new table and added a dual-read   ≥ 2h 0m                      │
 │                        ││ path.                                                         Drop the legacy token table? │
 │                        ││                                                               From its last message, read  │
@@ -43,9 +43,9 @@
 .hhhhhh..fffff..ffffffffffffffffffffffffff..kkfffffffffffffff..llggggggg..gggg..ggggg..gggggggg.........................
 ddddddddddddddddddddddddddehhhhhhhhheeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
 dhhhhhhhhhhhhhhhhhhhhhhhhde............................................................................................e
-d.g.................lllg.delllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllle
+d.gg................lllg.delllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllle
 d........................delllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllle
-d..g.l...................de.fffffffffffffffffffffffffffffffffff...........................llllllllllllllllllllllllllllle
+d..ggll..................de.fffffffffffffffffffffffffffffffffff...........................llllllllllllllllllllllllllllle
 d........................de.fffffffffffffffffffffffffffffffffffffffffffffffffffffffffff...lllllll......................e
 d........................de.fffff.........................................................ffffffffffffffffffffffffffff.e
 d........................de...............................................................ggggggggggggggggggggggggggg..e

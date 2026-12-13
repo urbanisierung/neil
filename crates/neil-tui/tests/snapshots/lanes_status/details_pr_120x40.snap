@@ -42,12 +42,12 @@
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh.g.k.kkkkkkkkkkk...............kl.hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
+g........................gh.ggkkkkkkkkkkkkk...............kl.hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
 g........................gh..................................hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh.g.k.kkkkkkkkkkk...........kjjjjg.hg........................................................g
-g........................gh.g.k...........................gj.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
-g........................gh.g.k.......................gggggg.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
-g........................gh.g.k.......................g?gggg.hg........................................................g
+g........................gh.ggkkkkkkkkkkkkk...........kjjjjg.hg........................................................g
+g........................gh.ggkk..........................gj.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
+g........................gh.ggkk......................gggggg.hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
+g........................gh.ggkk......................g?gggg.hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g

@@ -1,8 +1,8 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Projects ●1 (… ┐┏ ▶ Activities (3) ━━━━┓┌ Details ───────────────────────────┐
-│   Widgets ●1 3 │┃   ≫ nightly · ma  !✗ ┃│nightly · main                      │
-│                │┃   ≫ deploy · mai   ◔ ┃│workflow run                        │
+│   Widgets ●1 3 │┃   ≫ nightly · m…  !✗ ┃│nightly · main                      │
+│                │┃   ≫ deploy · ma…   ◔ ┃│workflow run                        │
 │                │┃   ≫ CI · main      ✓ ┃│                                    │
 │                │┃                      ┃│!✗                                  │
 │                │┃                      ┃│State      failed · main · 0002332  │
@@ -27,8 +27,8 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggg
 g................gh......................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g................gh.g.m...............gk.hgggggggggggggggggggggggggggggggggggggg
-g................gh.g.m...............gj.hg....................................g
+g................gh.ggmm..............gk.hgggggggggggggggggggggggggggggggggggggg
+g................gh.ggmm..............gj.hg....................................g
 g................gh......................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g................gh......................hg....................................g
 g................gh......................hg....................................g

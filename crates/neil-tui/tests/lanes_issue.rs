@@ -164,7 +164,7 @@ fn rows_show_issue_states_and_never_need_you() {
         assert!(line(&s, "#12 Login").contains('○'), "{s}");
         assert!(line(&s, "#9 Dark").contains('●'), "{s}");
         assert!(line(&s, "#7 Port").contains('⊘'), "{s}");
-        assert!(line(&s, "#15 Not read").contains('…'), "{s}");
+        assert!(line(&s, "#15 Not rea").contains('…'), "{s}");
         assert!(line(&s, "Review: new").contains('!'), "{s}");
         // Issue → session is one tree: the session follows its issue.
         assert!(s.find("#12 Login").unwrap() < s.find("Fix the login").unwrap());

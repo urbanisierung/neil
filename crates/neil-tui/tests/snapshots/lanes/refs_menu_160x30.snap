@@ -32,14 +32,14 @@
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg........................................................
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g.................................gg.g.h..........................................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
+g.................................gg.gghh.........................................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
 g.................................gg..............................................gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.................................gg..hhhhhhhhhhhhhhhhhhhhhhhh..................g.gg...........................................................................g
 g.................................gg..hffffffffffffffff....m.h..................?.gg...........................................................................g
 g.................................gg..hffffffffffffffffff..m.h..................j.gg...........................................................................g
 g.................................gg.ghffffffffffffff......m.h....................gg...........................................................................g
 g.................................gg..hhhhhhhhhhhhhhhhhhhhhhhh....................gg...........................................................................g
-g.................................gg...g.j......................................j.gg...........................................................................g
+g.................................gg...ggjj.....................................j.gg...........................................................................g
 g.................................gg..............................................gg...........................................................................g
 g.................................gg..............................................gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.................................gg..............................................gg...........................................................................g

@@ -4,9 +4,12 @@ use super::rows::{AData, ASel, PData};
 use super::{Lane, Mode, Msg, picker};
 use crate::ui::scroll::ScrollView;
 use crate::ui::tree::{Act, Tree};
-use crate::ui::{Node, col, row, text};
+use crate::ui::{Node, Role, col, row, text};
 use crate::{App, Msg as Root};
+use cascivo_tui::keys::Hint;
+use cascivo_tui::widgets::{Seg, Statusline};
 use neil_ui::stage::keys::lanes as hints;
+use neil_ui::views::ledger::limits::Level;
 use std::rc::Rc;
 
 fn muted(s: impl Into<String>) -> Node<Root> {
@@ -716,20 +719,6 @@ fn term_pane(app: &App, k: &crate::term::TermKey) -> Node<Root> {
     )
 }
 
-/// The shell's keys that fit in `width` cells. `Ctrl+Q quit` is never the one cut (the first
-/// frame probe and every person look for it): the keys before it go first, from the end.
-pub fn always_keys(width: usize) -> String {
-    let mut keys: Vec<(&str, &str)> = hints::ALWAYS.to_vec();
-    loop {
-        let s = hints::fit(&[&keys], width);
-        let quit = keys.last().is_some_and(|k| k.1 == "quit");
-        if s.chars().count() <= width && (!quit || s.ends_with("quit")) || keys.len() <= 1 {
-            return s;
-        }
-        keys.remove(keys.len().saturating_sub(2));
-    }
-}
-
 /// The footer: the keys of what has the focus (the Details terminal, the menu, an edit, a
 /// lane), most useful first and cut whole from the end; the shell's keys on the right.
 pub fn footer(app: &App) -> Node<Root> {
@@ -770,32 +759,50 @@ pub fn footer(app: &App) -> Node<Root> {
             (_, Lane::Details) => vec![hints::DETAILS],
         }
     };
-    let cols = usize::from(app.cols);
-    // The shell's keys take at most two fifths; the focused keys get the rest.
-    let always = always_keys(cols * 2 / 5);
-    let w = always.chars().count() + 1;
-    // The usage strip sits between the keys and the shell's keys (hidden under 60 columns).
-    let strip = super::usage::strip(app, app.cols);
-    let sw = strip.as_ref().map_or(0, |s| s.text.chars().count() + 2);
-    let left = hints::fit(&keys, cols.saturating_sub(w + 2 + sw));
-    let mut cells: Vec<Node<Root>> = vec![
-        text(format!(" {left}"))
-            .class("text-muted truncate grow")
-            .into(),
-    ];
-    if let Some(s) = strip {
-        cells.push(
-            text(format!("{} ", s.text))
-                .class(&format!("{} w-{sw}", super::usage::class(s.level)))
-                .into(),
-        );
+    let left: Vec<Hint> = (keys.iter().flat_map(|k| k.iter()))
+        .map(|(k, v)| {
+            let h = Hint::new(*k, *v);
+            if k.starts_with("Esc") { h.pinned() } else { h }
+        })
+        .collect();
+    let strip = super::usage::strip(app, app.cols).map(|s| {
+        let role = match s.level {
+            Level::Hot => Role::Danger,
+            Level::Warn => Role::Warning,
+            Level::Quiet | Level::Grey => Role::Muted,
+        };
+        (s.text, role)
+    });
+    bar(left, strip, usize::from(app.cols))
+}
+
+/// The footer line: the focused keys (an `Esc` hint stays while it fits), the usage strip
+/// (pinned, in its colour) and the shell's keys. `Ctrl+Q quit` is never the one cut; the
+/// shell's keys take at most two fifths, the focused keys get what is left.
+fn bar(left: Vec<Hint>, strip: Option<(String, Role)>, cols: usize) -> Node<Root> {
+    let mut segs: Vec<Seg> = Vec::new();
+    let has_strip = strip.is_some();
+    if let Some((text, role)) = strip {
+        segs.push(Seg::new(text).pinned().fg(role));
     }
-    cells.push(
-        text(always)
-            .class(&format!("text-muted w-{w} shrink-0"))
-            .into(),
-    );
-    row("h-1", cells)
+    let n = hints::ALWAYS.len();
+    for (i, (k, v)) in hints::ALWAYS.iter().enumerate() {
+        let mut g = Seg::new(format!("{k} {v}")).group("always");
+        if i == n - 1 {
+            g = g.pinned();
+        }
+        if i == 0 && has_strip {
+            g = g.gap_before("  ");
+        }
+        segs.push(g);
+    }
+    Statusline::hints(left)
+        .segs(segs)
+        .separator(" · ")
+        .lead_gap(1)
+        .max_group("always", cols * 2 / 5)
+        .class("text-muted px-1")
+        .into()
 }
 
 /// What draws over the lanes: the new-local-session flow or the add-activity picker.
@@ -827,18 +834,20 @@ mod tests {
     /// them 32 cells; the probe waits for the words).
     #[test]
     fn the_shell_keys_keep_quit_at_every_width() {
-        for w in [80 * 2 / 5, 100 * 2 / 5, 120 * 2 / 5, 200 * 2 / 5] {
-            let s = always_keys(w);
+        let line = |cols: u16| {
+            let n: Node<Root> = bar(Vec::new(), None, usize::from(cols));
+            cascivo_tui::prelude::render_to_string(&n, cols, 1).unwrap()
+        };
+        for w in [80u16, 100, 120, 200] {
+            let s = line(w);
+            let keys = s.trim();
             assert!(
-                s.ends_with("Ctrl+Q quit") && s.chars().count() <= w,
+                keys.ends_with("Ctrl+Q quit") && keys.chars().count() <= usize::from(w) * 2 / 5,
                 "{w}: {s}"
             );
         }
-        assert_eq!(
-            always_keys(200),
-            "Ctrl+K menu · ? help · Tab lane · Ctrl+Q quit"
-        );
-        assert_eq!(always_keys(32), "Ctrl+K menu · Ctrl+Q quit");
+        assert!(line(200).ends_with("Ctrl+K menu · ? help · Tab lane · Ctrl+Q quit"));
+        assert!(line(80).ends_with("Ctrl+K menu · Ctrl+Q quit"));
     }
 
     #[test]

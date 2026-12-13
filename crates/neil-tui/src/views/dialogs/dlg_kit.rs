@@ -127,20 +127,17 @@ pub fn hint(keys: &str, label: &str) -> Hint {
     }
 }
 
-/// The hints that fit `w` cells: the middle ones go first, the last (`Esc`) stays.
+/// The hints that fit `w` cells, joined by two spaces: the middle ones go first (last first),
+/// the first and the last (`Esc`) stay (kit `fit_hints_sep` with those two pinned).
 pub fn fit_hints(h: &[Hint], w: usize) -> String {
-    let mut v: Vec<&Hint> = h.iter().collect();
-    while width(&hints_line_of(&v)) > w && v.len() > 2 {
-        v.remove(v.len() - 2);
-    }
-    hints_line_of(&v)
-}
-
-fn hints_line_of(h: &[&Hint]) -> String {
-    h.iter()
-        .map(|h| format!("{} {}", h.keys, h.label))
-        .collect::<Vec<_>>()
-        .join("  ")
+    let last = h.len().saturating_sub(1);
+    let v: Vec<cascivo_tui::keys::Hint> = (h.iter().enumerate())
+        .map(|(i, x)| {
+            let k = cascivo_tui::keys::Hint::new(x.keys.as_str(), x.label.as_str());
+            if i == 0 || i == last { k.pinned() } else { k }
+        })
+        .collect();
+    cascivo_tui::widgets::fit_hints_sep(&v, w, "  ")
 }
 
 /// Frame size: the screen less a margin, at most 100 x 36.

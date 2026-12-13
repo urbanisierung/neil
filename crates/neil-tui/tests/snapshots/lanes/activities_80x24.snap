@@ -1,10 +1,10 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Projects (4) ──┐┏ ▶ Activities (2) ━━━━┓┌ Details ───────────────────────────┐
-│ ▾ Billing    2 │┃ ▾ ● Move invoices t  ┃│Move invoices to the ledger         │
+│ ▾ Billing    2 │┃ ▾ ● Move invoices …  ┃│Move invoices to the ledger         │
 │  ▾ API       1 │┃    $ terminal 1      ┃│local session                       │
 │     Auth     0 │┃ ▾ API              1 ┃│                                    │
-│   Docs       0 │┃    ◆ Replay webhook  ┃│Repository acme/billing             │
+│   Docs       0 │┃    ◆ Replay webhoo…  ┃│Repository acme/billing             │
 │                │┃    Auth            0 ┃│Account    default                  │
 │                │┃                      ┃│Id         l1                       │
 │                │┃                      ┃│Agent      Claude Code              │
@@ -27,10 +27,10 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggg
 g................gh......................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g..g...........g.gh..g.g.................hgggggggggggggggggggggggggggggggggggggg
-g...g..........g.gh.g..................g.hg....................................g
-g.g............g.gh..g.m.................hg....................................g
-g................gh..g.................g.hg....................................g
+g..gg..........g.gh..gggg................hgggggggggggggggggggggggggggggggggggggg
+g...gg.........g.gh.gg.................g.hg....................................g
+g.gg...........g.gh..ggmm................hg....................................g
+g................gh..gg................g.hg....................................g
 g................gh......................hg....................................g
 g................gh......................hg....................................g
 g................gh......................hg....................................g
