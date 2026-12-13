@@ -89,6 +89,7 @@ pub const fn hub_id(l: LensId) -> Option<&'static str> {
         LensId::Artifacts => artifacts::ID,
         LensId::Notices => notices::ID,
         LensId::AllowRules => allow::ID,
+        LensId::ReviewQueue => review_queue::ID,
         _ => return None,
     })
 }
@@ -150,6 +151,7 @@ fn seed(app: &mut crate::App, l: LensId, fx: &mut crate::rt::Fx) {
         LensId::Artifacts => artifacts::update(app, artifacts::Msg::Opened, fx),
         LensId::Notices => notices::update(app, notices::Msg::Opened, fx),
         LensId::AllowRules => allow::update(app, allow::Msg::Opened, fx),
+        LensId::ReviewQueue => review_queue::open(app),
         _ => {}
     }
 }
@@ -165,6 +167,7 @@ pub fn mouse(l: LensId, ev: &crate::rt::MouseIn) -> Option<crate::Msg> {
         LensId::Artifacts => artifacts::mouse(ev),
         LensId::Notices => notices::mouse(ev),
         LensId::AllowRules => allow::mouse(ev),
+        LensId::ReviewQueue => review_queue::mouse(ev),
         _ => None,
     }
 }
@@ -219,6 +222,7 @@ pub fn view(app: &crate::App) -> Option<Node<crate::Msg>> {
         LensId::Artifacts => Some(artifacts::view(app)),
         LensId::Notices => Some(notices::view(app)),
         LensId::AllowRules => Some(allow::view(app)),
+        LensId::ReviewQueue => Some(review_queue::view(app)),
         LensId::Settings => None,
     }
 }

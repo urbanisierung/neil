@@ -140,6 +140,7 @@ fn handle(rt: tokio::runtime::Handle, calls: Arc<Calls>, cloud: bool) -> AppHand
         }),
         workflows: None,
         rows: None,
+        review_loop: None,
     };
     let (open_calls, cfg2) = (calls.clone(), Arc::new(cfg));
     AppHandle {

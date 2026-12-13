@@ -424,6 +424,9 @@ pub struct HubHooks {
     /// docs/research/round-3-plan.md §2.6). Blocking: called off the UI thread only.
     /// `None`: the stage keeps its own item snooze only.
     pub rows: Option<RowHooks>,
+    /// The review queue lens (docs/REVIEW_LOOP.md): its loader and the loop's ports. Every
+    /// call blocks: the lens runs them on jobs. `None`: the lens says it is not available.
+    pub review_loop: Option<crate::review_queue::LoopHooks>,
 }
 
 /// A write of `row_overlay` on the row of a queue item. Keyed and idempotent: the same op

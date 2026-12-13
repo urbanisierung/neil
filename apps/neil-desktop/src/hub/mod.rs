@@ -12,6 +12,7 @@ pub(crate) use diary::ensure_topic;
 pub(crate) mod feed;
 mod ledger;
 pub(crate) mod prs;
+pub(crate) mod review_queue;
 pub(crate) mod rows;
 mod settings;
 pub(crate) mod shell_history;
@@ -314,18 +315,20 @@ impl Hub {
     }
 
     /// The window's hooks onto this hub. Cloud transcripts are read with each login's CLI.
-    pub fn hooks(self) -> neil_ui::handle::HubHooks {
+    /// `review`: the review loop's ports (`review_queue::ports`) for the review queue lens.
+    pub fn hooks(self, review: Option<neil_ui::review_queue::Ports>) -> neil_ui::handle::HubHooks {
         let lr = crate::cloud_api_source::local_request_hook(&self.ctx.cfg);
         let detail = crate::detail_hook::hook(&self.ctx.cfg);
-        self.hooks_with(Some(lr), Some(detail))
+        self.hooks_with(Some(lr), Some(detail), review)
     }
 
     /// [`Self::hooks`] with another transcript reader and detail reader (the demo's start no
-    /// claude and call no GitHub).
+    /// claude and call no GitHub) and loop ports (the demo's write its store only).
     pub fn hooks_with(
         self,
         local_request: Option<Arc<neil_ui::handle::LocalRequestFn>>,
         detail: Option<Arc<neil_ui::handle::ListsFn>>,
+        review: Option<neil_ui::review_queue::Ports>,
     ) -> neil_ui::handle::HubHooks {
         let hub = Arc::new(self);
         let (l, s, k, d, p, rec, art, pw, pd, wf) = (
@@ -372,6 +375,7 @@ impl Hub {
             cloud_check: Some(Arc::new(crate::cloud_api_source::check_now)),
             workflows: Some(Arc::new(move || workflows::lens(&wf.ctx))),
             rows: Some(rows::hooks(hub.ctx.db.clone())),
+            review_loop: review.map(|p| review_queue::hooks(hub.ctx.clone(), p)),
         }
     }
 }

@@ -133,6 +133,7 @@ artifacts | artifacts | GoLens | Harmless | - |
 what_can_i_do | what can I do | Help | Harmless | - | 
 answer_here_only | only what I can answer here | FiltersOff | Harmless | - | 
 allow_rules | allow rules | GoLens | Harmless | - | 
+review_queue | review queue | GoLens | Harmless | - | 
 notify_mute | mute notifications | FiltersOff | Harmless | - | 
 setup | setup | Open | Harmless | - | 
 integrations | integrations | Open | Harmless | - | 

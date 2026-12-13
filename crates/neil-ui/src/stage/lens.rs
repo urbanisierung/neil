@@ -3512,6 +3512,7 @@ pub fn title(lens: LensId) -> &'static str {
         LensId::Artifacts => "Artifacts",
         LensId::Notices => "Notices",
         LensId::AllowRules => "Allow rules",
+        LensId::ReviewQueue => "Review queue",
     }
 }
 
@@ -4816,6 +4817,7 @@ fn fills(l: LensId) -> &'static str {
         LensId::Artifacts => "Files that sessions made are listed here.",
         LensId::Notices => "What Neil told you is listed here.",
         LensId::AllowRules => "Suggested and allowed rules are listed here.",
+        LensId::ReviewQueue => "Pull requests that wait for a review step are listed here.",
     }
 }
 

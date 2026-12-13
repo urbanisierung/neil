@@ -10,120 +10,15 @@ use crate::rt::MouseIn;
 use crate::ui::vlist::ListState;
 use crate::ui::{Node, Role, tone};
 use crate::{App, Msg as Root};
-use neil_core::review_loop::{Finding, LoopState, PortError, SessionPort, ThreadPort, ThreadRef};
+use neil_core::review_loop::PortError;
+pub use neil_ui::review_queue::{Item, LoopPort, LoopRow, MockLoop, Ports, Section};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use super::artifacts::{self as a, Frame};
 
 pub const ID: &str = "lens.review_queue";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Section {
-    Needs,
-    Returned,
-    WaitBot,
-    WaitHuman,
-    Clean,
-    Done,
-}
-
-impl Section {
-    pub fn title(self) -> &'static str {
-        match self {
-            Section::Needs => "Needs my review",
-            Section::Returned => "Returned to me",
-            Section::WaitBot => "Waiting on a bot",
-            Section::WaitHuman => "Waiting on a person",
-            Section::Clean => "Clean",
-            Section::Done => "Done today",
-        }
-    }
-    fn waiting(self) -> bool {
-        matches!(self, Section::WaitBot | Section::WaitHuman)
-    }
-}
-
-/// The loop facts of one PR (read from storage by the wiring).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LoopRow {
-    pub state: LoopState,
-    pub round: u32,
-    pub max_rounds: u32,
-    pub looks: u32,
-    pub max_looks: u32,
-    /// H23: does the cloud session run Auto-fix? `None`: cannot tell.
-    pub auto_fix: Option<bool>,
-    pub session: Option<String>,
-    pub thread: Option<ThreadRef>,
-    pub cursor: String,
-    pub findings: Vec<Finding>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Item {
-    pub repo: String,
-    pub pr: u32,
-    pub title: String,
-    pub section: Section,
-    pub at: i64,
-    pub lp: Option<LoopRow>,
-}
-
-impl Item {
-    fn key(&self) -> String {
-        format!("{}#{}", self.repo, self.pr)
-    }
-}
-
-/// The write the queue asks the loop for (the loop lane implements it; [`MockLoop`] meanwhile).
-pub trait LoopPort: Send + Sync {
-    fn request_copilot(&self, repo: &str, pr: u32) -> Result<(), PortError>;
-    fn mark_done(&self, repo: &str, pr: u32) -> Result<(), PortError>;
-    fn snooze(&self, repo: &str, pr: u32, until: i64) -> Result<(), PortError>;
-    /// Stores the thread of a posted root (so the loop watches it).
-    fn set_thread(&self, repo: &str, pr: u32, t: &ThreadRef) -> Result<(), PortError>;
-}
-
-/// Records calls as text; `fail` makes every call fail once.
-#[derive(Default)]
-pub struct MockLoop {
-    pub calls: Mutex<Vec<String>>,
-    pub fail: Mutex<Option<PortError>>,
-}
-
-impl MockLoop {
-    fn rec(&self, s: String) -> Result<(), PortError> {
-        self.calls.lock().unwrap().push(s);
-        match self.fail.lock().unwrap().take() {
-            Some(e) => Err(e),
-            None => Ok(()),
-        }
-    }
-}
-
-impl LoopPort for MockLoop {
-    fn request_copilot(&self, repo: &str, pr: u32) -> Result<(), PortError> {
-        self.rec(format!("copilot {repo}#{pr}"))
-    }
-    fn mark_done(&self, repo: &str, pr: u32) -> Result<(), PortError> {
-        self.rec(format!("done {repo}#{pr}"))
-    }
-    fn snooze(&self, repo: &str, pr: u32, until: i64) -> Result<(), PortError> {
-        self.rec(format!("snooze {repo}#{pr} {until}"))
-    }
-    fn set_thread(&self, repo: &str, pr: u32, t: &ThreadRef) -> Result<(), PortError> {
-        self.rec(format!("thread {repo}#{pr} {}", t.ts))
-    }
-}
-
-#[derive(Clone)]
-pub struct Ports {
-    pub thread: Arc<dyn ThreadPort>,
-    pub session: Arc<dyn SessionPort>,
-    pub lp: Arc<dyn LoopPort>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -134,6 +29,8 @@ pub enum Action {
     Look,
     Done,
     Snooze,
+    /// Start a review loop on a PR without one.
+    Start,
 }
 
 impl Action {
@@ -146,6 +43,7 @@ impl Action {
             Action::Look => "Look at the Slack thread now",
             Action::Done => "Mark done",
             Action::Snooze => "Snooze",
+            Action::Start => "Start review loop",
         }
     }
 }
@@ -158,6 +56,8 @@ pub struct Job {
     pub text: String,
     pub channel: String,
     pub until: i64,
+    /// `b` runs the loop's keyed brief step ([`LoopPort::brief`]), not `SessionPort`.
+    pub brief_by_loop: bool,
 }
 
 #[derive(Clone, Default)]
@@ -166,6 +66,20 @@ pub struct Io(pub Option<Arc<dyn Fn(Job) + Send + Sync>>);
 impl std::fmt::Debug for Io {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Io({})", if self.0.is_some() { "wired" } else { "none" })
+    }
+}
+
+/// Asks the wiring to load the items again (a job that answers [`Msg::Loaded`]).
+#[derive(Clone, Default)]
+pub struct Load(pub Option<Arc<dyn Fn() + Send + Sync>>);
+
+impl std::fmt::Debug for Load {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Load({})",
+            if self.0.is_some() { "wired" } else { "none" }
+        )
     }
 }
 
@@ -205,6 +119,7 @@ pub fn run(p: &Ports, j: Job) -> Root {
     let (repo, pr) = (j.item.repo.as_str(), j.item.pr);
     let lp = j.item.lp.as_ref();
     let r: Result<String, PortError> = match j.action {
+        Action::Brief if j.brief_by_loop => p.lp.brief(repo, pr).map(|()| "Brief sent".into()),
         Action::Brief => match lp.and_then(|l| l.session.as_deref()) {
             None => Err(PortError::Failed("no session for this PR".into())),
             Some(s) => match p.session.is_idle(s) {
@@ -239,6 +154,7 @@ pub fn run(p: &Ports, j: Job) -> Root {
         },
         Action::Done => p.lp.mark_done(repo, pr).map(|()| "Marked done".into()),
         Action::Snooze => p.lp.snooze(repo, pr, j.until).map(|()| "Snoozed".into()),
+        Action::Start => p.lp.start(repo, pr).map(|()| "Review loop started".into()),
     };
     Root::Lens(super::Msg::ReviewQueue(Msg::Done {
         key: j.item.key(),
@@ -284,6 +200,10 @@ pub struct Preview {
 #[derive(Debug)]
 pub struct State {
     pub io: Io,
+    /// Reloads the items after a write (set by the wiring).
+    pub load: Load,
+    /// See [`Job::brief_by_loop`] (set by the wiring).
+    pub brief_by_loop: bool,
     pub items: Vec<Item>,
     /// Flat rows: `Err(section)` is a header, `Ok(i)` is `items[i]`.
     pub rows: Vec<Result<usize, Section>>,
@@ -305,6 +225,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             io: Io::default(),
+            load: Load::default(),
+            brief_by_loop: false,
             items: vec![],
             rows: vec![],
             sel: 0,
@@ -372,6 +294,13 @@ impl State {
                 l.is_some_and(|l| !l.findings.is_empty() && l.session.is_some()),
                 "no findings or no session to brief",
             ),
+            Action::Start => match l {
+                Some(_) => Some("this PR is already under a loop".into()),
+                None if it.section == Section::Needs => {
+                    Some("not your pull request: a loop runs on your own PRs only".into())
+                }
+                None => None,
+            },
             Action::Copilot => match l {
                 None => Some("this PR is not under a loop".into()),
                 Some(l) if l.round >= l.max_rounds => Some(format!(
@@ -413,7 +342,18 @@ fn start(s: &mut State, act: Action) {
         s.status = format!("{}: {m}", act.label());
         return;
     }
+    let by_loop = act == Action::Brief && s.brief_by_loop;
     let text = match act {
+        Action::Brief if by_loop => format!(
+            "Neil reads the open review findings of {} from GitHub and sends them to the \
+             PR's session. Once per head commit; the loop moves to fixing.",
+            it.key()
+        ),
+        Action::Start => format!(
+            "Start a review loop on {}. Neil checks that the PR is yours and open. Nothing is \
+             written to GitHub until you press a key.",
+            it.key()
+        ),
         Action::Brief => brief(&it),
         Action::Slack => slack_root(&it),
         Action::Fixed => slack_fixed(&it),
@@ -423,7 +363,7 @@ fn start(s: &mut State, act: Action) {
     s.preview = Some(Preview {
         action: act,
         text,
-        editable: act == Action::Brief,
+        editable: act == Action::Brief && !by_loop,
     });
 }
 
@@ -431,8 +371,17 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut crate::rt::Fx) {
     let s = &mut app.lenses.review_queue;
     match m {
         Msg::Loaded(v, now) => {
+            let was = s.current().map(Item::key);
             (s.items, s.now, s.loaded) = (v, now, true);
             s.rebuild();
+            // A reload keeps the selection on the same PR (its section may have changed).
+            let items = &s.items;
+            if let Some(i) =
+                (s.rows.iter()).position(|r| matches!(r, Ok(i) if Some(items[*i].key()) == was))
+            {
+                s.sel = i;
+                s.list.follow();
+            }
         }
         Msg::Select(i) => {
             let down = i >= s.sel;
@@ -452,6 +401,10 @@ pub fn update(app: &mut App, m: Msg, _fx: &mut crate::rt::Fx) {
             match result {
                 Ok(t) => {
                     s.status = t;
+                    // The loop row changed in storage: read it again (off the UI thread).
+                    if let Some(f) = &s.load.0 {
+                        f();
+                    }
                     let to = match action {
                         Action::Done => Some(Section::Done),
                         _ => None,
@@ -500,6 +453,7 @@ fn pv(s: &mut State, k: Pv) {
                 text: p.text,
                 channel: s.channel.clone().unwrap_or_default(),
                 until: s.now + s.snooze_secs,
+                brief_by_loop: s.brief_by_loop,
             };
             match &s.io.0 {
                 Some(f) => {
@@ -510,6 +464,36 @@ fn pv(s: &mut State, k: Pv) {
                 None => s.status = "Unavailable: no job runner".into(),
             }
         }
+    }
+}
+
+/// The lens opened: wires the jobs from `HubHooks::review_loop` and loads the items. Reads
+/// the hooks only; the load and every write run on blocking jobs.
+pub fn open(app: &mut App) {
+    let hooks = (app.jobs.as_ref()).and_then(|j| j.handle().hub.as_ref()?.review_loop.clone());
+    let s = &mut app.lenses.review_queue;
+    s.status.clear();
+    let (Some(j), Some(h)) = (app.jobs.clone(), hooks) else {
+        s.loaded = true;
+        s.status = "The review queue is not available in this build".into();
+        return;
+    };
+    (s.channel, s.brief_by_loop) = (h.channel.clone(), h.brief_by_loop);
+    let (jl, load) = (j.clone(), h.load.clone());
+    s.load = Load(Some(Arc::new(move || {
+        let load = load.clone();
+        jl.spawn_blocking(move |_| {
+            let now = a::now();
+            w(Msg::Loaded(load(now), now))
+        })
+    })));
+    let ports = h.ports.clone();
+    s.io = Io(Some(Arc::new(move |job| {
+        let p = ports.clone();
+        j.spawn_blocking(move |_| run(&p, job))
+    })));
+    if let Some(f) = &s.load.0 {
+        f();
     }
 }
 
@@ -576,7 +560,8 @@ fn detail_lines(s: &State) -> (String, Vec<String>) {
         return ("Preview".into(), v);
     }
     let Some(it) = s.current() else {
-        return ("Review queue".into(), vec![]);
+        let v = (!s.status.is_empty()).then(|| s.status.clone());
+        return ("Review queue".into(), v.into_iter().collect());
     };
     let mut v = vec![
         a::field("Section", it.section.title()),
@@ -625,6 +610,7 @@ fn key(k: &KeyEvent, editing: bool) -> Option<Root> {
         KeyCode::Char('l') => Action::Look,
         KeyCode::Char('d') => Action::Done,
         KeyCode::Char('z') => Action::Snooze,
+        KeyCode::Char('s') => Action::Start,
         _ => return None,
     };
     Some(w(Msg::Act(act)))
@@ -690,7 +676,7 @@ pub fn view(app: &App) -> Node<Root> {
             hints: if editing {
                 "Enter send · Esc cancel".into()
             } else {
-                "j/k move · b brief · c Copilot · p Slack · f fixed · l look · d done · z snooze · Esc back"
+                "j/k move · s start · b brief · c Copilot · p Slack · f fixed · l look · d done · z snooze · Esc back"
                     .into()
             },
         },

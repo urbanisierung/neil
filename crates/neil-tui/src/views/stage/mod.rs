@@ -133,6 +133,7 @@ fn lens_of(action: &str) -> Option<neil_ui::stage::LensId> {
         "artifacts" => L::Artifacts,
         "notices" => L::Notices,
         "allow_rules" => L::AllowRules,
+        "review_queue" => L::ReviewQueue,
         _ => return None,
     })
 }

@@ -1338,7 +1338,8 @@ async fn run_ready(
             "claude".into(),
         );
         let mut h = app_handle(&r.w, r.wf.clone(), r.plugin_hooks());
-        h.hub = Some(Arc::new(wire::start_hub(&r.w).hooks()));
+        let review = hub::review_queue::ports(&r.w);
+        h.hub = Some(Arc::new(wire::start_hub(&r.w).hooks(Some(review))));
         h.integrations = Some(integration_hooks(profile, paths, r.w.orchestrator.clone()));
         h.setup = Some(setup_hooks(&r.w, r.status_rx.clone(), paths));
         let log = paths::log_file(&wire::data_dir(&r.w.cfg));

@@ -67,23 +67,38 @@ Neil acts only on PRs that `gh` says you wrote. It refuses a PR that is not your
 
 ## The review queue lens
 
+Open it by name: press `,` for the menu, type `review queue`, press `Enter`. It has no chord.
+
 The lens lists PRs in these sections: needs my review, returned to me, waiting (on a bot or a
 person, with a stale marker), clean, done today. A row under a loop shows its state, the round
-(`round 2/3`) and the looks (`looks 5/24`).
+(`round 2/3`) and the looks (`looks 5/24`). The rows come from Neil's store: the PRs of your
+sessions, the PRs Neil polls for you, and the loops. A snoozed row is not shown until its time.
 
 | Key | Action |
 |---|---|
 | `j` `k` | Move. |
+| `s` | Start a review loop on your own PR that has none. |
 | `b` | Send the findings brief to the PR's session. |
 | `c` | Ask Copilot for another review. |
 | `p` | Post the PR to the Slack thread. |
 | `f` | Reply "Fixed" in the thread. |
 | `l` | Look at the thread now. |
-| `d` | Mark the row done. |
+| `d` | End the loop. |
 | `z` | Snooze the row for 4 hours. |
 
 All keys are plain characters. Every key that writes opens a preview first. Press `Enter` to send.
-Press `Esc` to cancel. The brief preview is an editable field: every character types into it.
+Press `Esc` to cancel.
+
+`s` checks with `gh` that the PR is open and yours (H25), then starts the loop in `copilot_wait`.
+If the PR belongs to one of your sessions, the loop uses that session. `s` needs `enabled = true`.
+
+`b` runs the loop's own brief step: Neil reads the open review findings from GitHub, sends them
+to the session, and the loop goes to `fixing`. The step is taken once per head commit (H24). The
+preview says what Neil sends; you do not edit it.
+
+`c`, `b` and `d` act only in the leader instance. `z` hides the row of a PR that Neil follows (a
+PR of a session or a watched PR); for another PR it says there is no row to snooze. `d` removes
+the loop; the PR stays in the list without a loop.
 
 Neil sends a brief only when the session is idle. If the session is busy or Neil cannot tell, it
 refuses. One write runs at a time for each PR and action.
@@ -92,7 +107,8 @@ refuses. One write runs at a time for each PR and action.
 
 - **One driver per PR (H23).** Keep cloud Auto-fix off for a PR under a loop. If Auto-fix and the
   loop both act, they fight. The row shows a warning, `⚠`, when the session reports Auto-fix on.
-  It shows `unknown` when Neil cannot tell.
+  It shows `unknown` when Neil cannot tell. Today no source reports Auto-fix, so every loop row
+  shows "⚠ Auto-fix state unknown". Check the setting on claude.ai yourself.
 - **Each write happens once (H24).** Every Slack post, PR comment and Copilot request is keyed by
   repo, PR, head commit and step. Neil takes the key before it writes. A retry or a second Neil
   instance never writes twice. Only the leader instance writes.
@@ -126,4 +142,6 @@ These items have tests with fakes but no run on a real PR or a real connector:
 - That a review with zero comments shows as clean.
 - That the Slack connector replies by `thread_ts` and reads one thread after a cursor.
 - That `claude -p --cloud` reaches a sleeping cloud session.
-- The review queue lens is built on test ports. Check the wiring in your build before you rely on it.
+- The review queue lens on a real PR, a real session and a real Slack connector. `neil demo`
+  runs it on made-up ports: its `s` and `c` write the demo store only.
+- `p` in the lens posts "Review requested: `<repo>#<n>` `<title>`", not the root template above.

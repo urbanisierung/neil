@@ -186,6 +186,8 @@ pub enum LensId {
     Notices,
     /// By name only, no chord (§9.5; improve PLAN 12.4).
     AllowRules,
+    /// By name only, no chord (docs/REVIEW_LOOP.md; plan §2.5): drawn by the terminal UI.
+    ReviewQueue,
 }
 
 /// What a pane shows (§2).
@@ -251,7 +253,8 @@ impl LensId {
             | LensId::Workflows
             | LensId::Artifacts
             | LensId::Notices
-            | LensId::AllowRules => None,
+            | LensId::AllowRules
+            | LensId::ReviewQueue => None,
         }
     }
 
@@ -270,6 +273,7 @@ impl LensId {
             (&act::ARTIFACTS, LensId::Artifacts),
             (&act::NOTICES, LensId::Notices),
             (&act::ALLOW_RULES, LensId::AllowRules),
+            (&act::REVIEW_QUEUE, LensId::ReviewQueue),
         ]
         .into_iter()
         .find_map(|(l, id)| (l == a).then_some(id))

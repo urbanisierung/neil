@@ -283,3 +283,100 @@ fn notifies_only_on_states_that_need_a_look() {
     assert!(!notify_on(LoopState::Fixing) && !notify_on(LoopState::CopilotWait));
     assert_eq!(status_of("HTTP/2.0 304 Not Modified\r\n"), Some(304));
 }
+
+/// The review queue lens's `LoopPort` (`hub::review_queue::QueuePort`) maps its keys onto
+/// `start` and `press`: here a `Drive` over the same `MockExec` rig does what `start` and
+/// `press` do after their leader and `enabled` checks.
+#[cfg(feature = "app-handle")]
+mod queue_port {
+    use super::*;
+    use crate::hub::review_queue::{Drive, QueuePort};
+    use neil_ui::review_queue::LoopPort;
+
+    struct D {
+        t: Arc<T>,
+        rt: tokio::runtime::Handle,
+        log: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Drive for D {
+        fn start(&self, repo: &str, pr: u64, session: Option<&str>) -> Result<bool, String> {
+            self.log.lock().unwrap().push(format!("start {repo}#{pr}"));
+            let p = PrRef {
+                repo: repo.parse().unwrap(),
+                number: pr,
+            };
+            self.rt.block_on(check_start(&self.t.ctx(), &p))?;
+            (self.t.db.loop_start(repo, pr, session, 1)).map_err(|e| e.to_string())
+        }
+        fn press(&self, repo: &str, pr: u64, key: Key) -> Result<LoopState, String> {
+            self.log
+                .lock()
+                .unwrap()
+                .push(format!("press {repo}#{pr} {key:?}"));
+            if key == Key::Stop {
+                self.t.db.loop_stop(repo, pr).map_err(|e| e.to_string())?;
+                return Ok(LoopState::Done);
+            }
+            let row = self.t.db.loop_get(repo, pr).unwrap().unwrap();
+            let mut seen = Seen::default();
+            self.rt
+                .block_on(tick(&self.t.ctx(), row, Some(key), &mut seen, 100))?;
+            Ok(self.t.db.loop_get(repo, pr).unwrap().unwrap().state)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn lens_keys_map_to_start_and_press() {
+        let t = Arc::new(T::new(3));
+        let x = t.runner.exec();
+        // `s` on PR 8: the H25 check reads it (own, open), then the loop starts; a second `s`
+        // is refused by the store.
+        x.ok("gh_pr_review_rounds", &rounds("octo-dev", H1, false, None));
+        x.ok("gh_pr_review_rounds", &rounds("octo-dev", H1, false, None));
+        // `c` on PR 7: read (not requested), the keyed write, its verify (pending).
+        x.ok("gh_pr_review_rounds", &rounds("octo-dev", H1, false, None));
+        x.ok("gh_pr_view", &pr_view(H1));
+        x.ok("gh_copilot_review_request", "");
+        x.ok("gh_pr_review_rounds", &rounds("octo-dev", H1, true, None));
+        // `b` while Copilot is pending: the loop sends nothing and says why.
+        x.ok("gh_pr_review_rounds", &rounds("octo-dev", H1, true, None));
+        let log = Arc::new(Mutex::new(vec![]));
+        let port = QueuePort {
+            drive: D {
+                t: t.clone(),
+                rt: tokio::runtime::Handle::current(),
+                log: log.clone(),
+            },
+            db: t.db.clone(),
+        };
+        let (t2, log2) = (t.clone(), log.clone());
+        tokio::task::spawn_blocking(move || {
+            assert_eq!(port.start(REPO, 8), Ok(()));
+            assert_eq!(
+                t2.db.loop_get(REPO, 8).unwrap().unwrap().state,
+                LoopState::CopilotWait
+            );
+            assert!(port.start(REPO, 8).is_err(), "one loop per PR");
+            assert_eq!(port.request_copilot(REPO, 7), Ok(()));
+            assert_eq!(t2.writes(), 1);
+            let e = port.brief(REPO, 7).unwrap_err();
+            assert!(e.to_string().contains("no brief sent"), "{e}");
+            assert!(t2.session.calls().is_empty());
+            assert_eq!(port.mark_done(REPO, 7), Ok(()));
+            assert_eq!(t2.db.loop_get(REPO, 7).unwrap(), None, "stop ends the loop");
+            assert_eq!(
+                *log2.lock().unwrap(),
+                [
+                    "start acme/widgets#8",
+                    "start acme/widgets#8",
+                    "press acme/widgets#7 RequestCopilot",
+                    "press acme/widgets#7 Brief",
+                    "press acme/widgets#7 Stop",
+                ]
+            );
+        })
+        .await
+        .unwrap();
+    }
+}

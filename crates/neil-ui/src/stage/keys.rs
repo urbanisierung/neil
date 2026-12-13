@@ -826,6 +826,8 @@ pub mod act {
     );
     /// The Allow rules lens (improve PLAN 12.4): by name only.
     pub const ALLOW_RULES: A = a("allow_rules", "allow rules", V::GoLens, Harmless);
+    /// The review queue lens (docs/REVIEW_LOOP.md): by name only.
+    pub const REVIEW_QUEUE: A = a("review_queue", "review queue", V::GoLens, Harmless);
     /// Desktop notifications off until restart (the classic `notify_mute`): by name only;
     /// the Line has `notifications: muted` while it is on (§5). Again: on.
     pub const NOTIFY_MUTE: A = a("notify_mute", "mute notifications", V::FiltersOff, Harmless);
@@ -1420,7 +1422,7 @@ pub mod lanes {
 }
 
 /// Commands that have no chord and are found by name in the menu (§9.6).
-pub const BY_NAME: [&StageAction; 51] = [
+pub const BY_NAME: [&StageAction; 52] = [
     &act::RESUME_SESSION,
     &act::RUN_WORKFLOW,
     &act::EDIT_CONFIG,
@@ -1429,6 +1431,7 @@ pub const BY_NAME: [&StageAction; 51] = [
     &act::WHAT_CAN_I_DO,
     &act::ANSWER_HERE_ONLY,
     &act::ALLOW_RULES,
+    &act::REVIEW_QUEUE,
     &act::NOTIFY_MUTE,
     &act::SETUP,
     &act::INTEGRATIONS,

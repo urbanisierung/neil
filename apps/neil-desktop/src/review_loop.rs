@@ -471,7 +471,8 @@ fn allowed(w: &Wire) -> Result<(), String> {
 }
 
 /// Starts a loop on an own, open PR. For the loop row and `neil` commands; run from a job.
-#[allow(dead_code)] // wired by lane tui17-queue (loop row keys)
+// Called by the review queue lens (`hub::review_queue`), which needs `app-handle`.
+#[cfg_attr(not(feature = "app-handle"), allow(dead_code))]
 pub async fn start(
     w: &Arc<Wire>,
     repo: &str,
@@ -501,7 +502,8 @@ pub async fn start(
 }
 
 /// A key on the loop row (manual mode). Runs one tick with the key; run from a job.
-#[allow(dead_code)] // wired by lane tui17-queue (loop row keys)
+// Called by the review queue lens (`hub::review_queue`), which needs `app-handle`.
+#[cfg_attr(not(feature = "app-handle"), allow(dead_code))]
 pub async fn press(w: &Arc<Wire>, repo: &str, pr: u64, key: Key) -> Result<LoopState, String> {
     allowed(w)?;
     let r = repo.to_string();

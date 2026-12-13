@@ -42,7 +42,8 @@ pub fn typing(app: &App) -> bool {
             || l.diary.0.editing()
             || l.artifacts.editing
             || l.notices.editing
-            || l.allow.editing))
+            || l.allow.editing
+            || l.review_queue.preview.as_ref().is_some_and(|p| p.editable)))
         || app.watched.reply.is_some()
 }
 

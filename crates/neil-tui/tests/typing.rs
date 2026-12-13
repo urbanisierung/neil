@@ -1090,6 +1090,55 @@ fn hub_lens(l: LensId, read: fn(&TestLoop<App>) -> Got) -> Box<dyn Rig> {
     rig(t, read)
 }
 
+/// The review queue lens with one PR whose loop has findings and a session (demo data).
+fn rq_item() -> neil_tui::views::lens::review_queue::Item {
+    use neil_core::review_loop::{Finding, FindingSource, LoopState};
+    use neil_tui::views::lens::review_queue::{Item, LoopRow, Section};
+    Item {
+        repo: "acme/widgets".into(),
+        pr: 42,
+        title: "Cache widget thumbnails".into(),
+        section: Section::Returned,
+        at: 0,
+        lp: Some(LoopRow {
+            state: LoopState::CopilotFindings,
+            round: 1,
+            max_rounds: 3,
+            looks: 0,
+            max_looks: 24,
+            auto_fix: None,
+            session: Some("sess-demo".into()),
+            thread: None,
+            cursor: String::new(),
+            findings: vec![Finding {
+                source: FindingSource::Copilot,
+                author: "review-bot".into(),
+                path: "src/widgets.rs".into(),
+                line: 42,
+                text: "Cap the retries".into(),
+            }],
+        }),
+    }
+}
+
+/// `b` on that row: the brief preview field (editable when the lens sends its own text).
+fn review_brief() -> Box<dyn Rig> {
+    use neil_tui::views::lens::review_queue as rq;
+    let mut t = shell();
+    t.msg(Msg::Lens(lens::Msg::Open(LensId::ReviewQueue)));
+    t.msg(Msg::Lens(lens::Msg::ReviewQueue(rq::Msg::Loaded(
+        vec![rq_item()],
+        0,
+    ))));
+    t.press("b");
+    rig(t, |t| {
+        let base = rq::brief(&rq_item());
+        let p = t.core.app.lenses.review_queue.preview.clone();
+        let text = p.map(|p| p.text).unwrap_or_default();
+        Got::Exact(text.strip_prefix(&base).unwrap_or(&text).to_string())
+    })
+}
+
 // ---------------------------------------------------------------- terminal scrollback search
 
 /// A session pane over a test engine, fed through the real feed thread (`term_session.rs`).
@@ -1198,6 +1247,7 @@ fn rows() -> Vec<Row> {
                 Got::Exact(hub_filter(&t.core.app.lenses.ledger.0))
             })
         }),
+        row("lens review queue brief (b)", review_brief),
         row("lanes new project (n)", lane_new_project).cap(80),
         row("lanes rename (r)", lane_rename).cap(80),
         row("lanes remind (T)", lane_remind).cap(240),

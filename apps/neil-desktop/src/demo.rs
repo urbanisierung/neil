@@ -2634,6 +2634,7 @@ pub async fn run() -> Result<ExitCode> {
     .hooks_with(
         Some(Arc::new(demo_local_request)),
         Some(Arc::new(demo_detail)),
+        Some(crate::hub::review_queue::demo_ports(w.db.clone())),
     );
 
     let stop = CancellationToken::new();
@@ -4105,6 +4106,16 @@ fn seed_hub(db: &neil_storage::Db, ids: &HashMap<&str, SessionId>, now: i64) -> 
             "you",
             true,
             61_000,
+        ),
+        // The review queue lens's demo row: an own PR on acme/widgets without a loop (`s`).
+        pr(
+            "acme/widgets",
+            42,
+            "author",
+            "Cache widget thumbnails",
+            "you",
+            false,
+            2_400,
         ),
     ] {
         db.upsert_ext_pr(&p)?;

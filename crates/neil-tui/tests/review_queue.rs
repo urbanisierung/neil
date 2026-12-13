@@ -413,3 +413,74 @@ fn brief_field_takes_every_printable_character() {
     g.t.press("esc");
     assert!(g.jobs.lock().unwrap().is_empty());
 }
+
+#[test]
+fn start_key_on_a_pr_without_a_loop() {
+    let mut g = rig(120, 40);
+    // Someone else's PR (needs my review): refused, no job.
+    g.goto(1);
+    g.t.press("s");
+    assert!(
+        g.status().contains("not your pull request"),
+        "{}",
+        g.status()
+    );
+    // A PR under a loop: refused.
+    g.goto(2);
+    g.t.press("s");
+    assert!(g.status().contains("already under a loop"));
+    assert!(g.jobs.lock().unwrap().is_empty());
+    // An own PR without a loop: preview, then the port's start.
+    g.goto(6);
+    g.t.press("s");
+    assert!(
+        g.t.render()
+            .contains("Start a review loop on acme/widgets#6")
+    );
+    g.t.press("enter");
+    g.pump();
+    assert_eq!(
+        g.lp.calls.lock().unwrap().last().unwrap(),
+        "start acme/widgets#6"
+    );
+    assert_eq!(g.status(), "Review loop started");
+    // The reload keeps the selection on the PR, in its new section.
+    let mut v = items();
+    v[5].section = Section::WaitBot;
+    v[5].lp = Some(lp(LoopState::CopilotWait, None));
+    g.t.msg(Msg::Lens(L::ReviewQueue(rq::Msg::Loaded(v, NOW))));
+    let cur =
+        g.t.core
+            .app
+            .0
+            .lenses
+            .review_queue
+            .current()
+            .cloned()
+            .unwrap();
+    assert_eq!((cur.pr, cur.section), (6, Section::WaitBot));
+}
+
+#[test]
+fn brief_through_the_loop_is_not_edited_and_uses_the_loop_port() {
+    let mut g = rig(120, 40);
+    g.t.core.app.0.lenses.review_queue.brief_by_loop = true;
+    g.goto(2);
+    g.t.press("b");
+    assert!(
+        g.t.render().contains("Preview: Send brief"),
+        "{}",
+        g.t.render()
+    );
+    let p = g.t.core.app.0.lenses.review_queue.preview.clone().unwrap();
+    assert!(!p.editable && p.text.contains("Once per head commit"));
+    g.t.type_text("xyz");
+    g.t.press("enter");
+    g.pump();
+    assert!(g.session.calls().is_empty(), "the loop sends the brief");
+    assert_eq!(
+        g.lp.calls.lock().unwrap().last().unwrap(),
+        "brief acme/widgets#2"
+    );
+    assert_eq!(g.status(), "Brief sent");
+}
