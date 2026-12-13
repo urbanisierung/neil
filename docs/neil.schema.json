@@ -511,6 +511,21 @@
       },
       "type": "object"
     },
+    "FocusCfg": {
+      "additionalProperties": false,
+      "properties": {
+        "default_minutes": {
+          "default": 45,
+          "description": "Length of focus mode when you give no number.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`45`",
+          "x-neil-tier": "later"
+        }
+      },
+      "type": "object"
+    },
     "Global": {
       "additionalProperties": false,
       "properties": {
@@ -829,6 +844,51 @@
       ],
       "type": "string"
     },
+    "MentionsCfg": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "description": "Look for Slack mentions of you (user config only).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "every_secs": {
+          "default": 300,
+          "description": "Seconds between mention polls (at least 60).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`300`",
+          "x-neil-tier": "advanced"
+        },
+        "handle": {
+          "default": "",
+          "description": "Your Slack handle; the other text that counts as a mention.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "max_runs_per_day": {
+          "default": 48,
+          "description": "Most mention polls per day.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`48`",
+          "x-neil-tier": "advanced"
+        },
+        "user_id": {
+          "default": "",
+          "description": "Your Slack user id; a result counts only when its text holds `<@id>`.",
+          "type": "string",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
     "Missed": {
       "description": "What a slot that passed while neil was not running (or asleep) does.",
       "oneOf": [
@@ -948,6 +1008,10 @@
               "limit_warn",
               "limit_hit",
               "limit_reset",
+              "review_loop",
+              "mention",
+              "reminder",
+              "digest",
               "test"
             ]
           },
@@ -1763,6 +1827,24 @@
     "Repo": {
       "additionalProperties": false,
       "properties": {
+        "cloud_env": {
+          "description": "Cloud environment id its cloud sessions start in (user config only).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "cloud_with": {
+          "description": "Other repos (`owner/name`) its cloud sessions also need (user config only).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
         "environment": {
           "description": "Environment sessions for this repository use.",
           "type": [
@@ -1780,6 +1862,12 @@
           },
           "type": "array",
           "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "needs_secrets": {
+          "description": "Needs credentials kept on this machine: never sent to the cloud (user config only).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
           "x-neil-tier": "advanced"
         },
         "path": {
@@ -1921,6 +2009,61 @@
           },
           "type": "array",
           "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        }
+      },
+      "type": "object"
+    },
+    "ReviewLoopCfg": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_copilot": {
+          "default": false,
+          "description": "Let Neil re-request a Copilot review itself.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "auto_reply": {
+          "default": false,
+          "description": "Let Neil post the \"fixed\" reply itself.",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "bot_logins": {
+          "default": [],
+          "description": "Logins that count as review bots; checked against `gh` bot type.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "channel": {
+          "description": "Public Slack channel for the review thread; none turns the Slack half off.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-neil-default": "none",
+          "x-neil-tier": "advanced"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Run review loops on your own pull requests (user config only).",
+          "type": "boolean",
+          "x-neil-default": "`false`",
+          "x-neil-tier": "advanced"
+        },
+        "max_rounds": {
+          "default": 3,
+          "description": "Copilot rounds per pull request; the loop stops at the cap.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer",
+          "x-neil-default": "`3`",
           "x-neil-tier": "advanced"
         }
       },
@@ -3570,6 +3713,13 @@
       "description": "Pull request flows by name (`[flow.<n>]`).",
       "type": "object"
     },
+    "focus": {
+      "$ref": "#/$defs/FocusCfg",
+      "default": {
+        "default_minutes": 45
+      },
+      "description": "Focus mode (`[focus]`)."
+    },
     "global": {
       "$ref": "#/$defs/Global",
       "default": {
@@ -3642,6 +3792,17 @@
       "default": {
         "hold_queue_on_forecast": true
       }
+    },
+    "mentions": {
+      "$ref": "#/$defs/MentionsCfg",
+      "default": {
+        "enabled": false,
+        "every_secs": 300,
+        "handle": "",
+        "max_runs_per_day": 48,
+        "user_id": ""
+      },
+      "description": "The mention inbox (`[mentions]`). Your own config only."
     },
     "notes": {
       "$ref": "#/$defs/NotesCfg",
@@ -3795,6 +3956,17 @@
         "summaries_max": 5000
       },
       "description": "How much history is kept (`[retention]`)."
+    },
+    "review_loop": {
+      "$ref": "#/$defs/ReviewLoopCfg",
+      "default": {
+        "auto_copilot": false,
+        "auto_reply": false,
+        "bot_logins": [],
+        "enabled": false,
+        "max_rounds": 3
+      },
+      "description": "The review loop of your own pull requests (`[review_loop]`). Your own config only."
     },
     "shell": {
       "$ref": "#/$defs/ShellCfg",

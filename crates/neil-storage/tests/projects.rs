@@ -4,6 +4,10 @@ use neil_storage::{ActivityScope, Db, migrate};
 use rusqlite::Connection;
 
 const DOWN: &str = include_str!("../migrations/0025_projects.down.sql");
+const DOWN36: &str = include_str!("../migrations/0036_row_overlay.down.sql");
+const DOWN35: &str = include_str!("../migrations/0035_mention.down.sql");
+const DOWN34: &str = include_str!("../migrations/0034_thread_watch.down.sql");
+const DOWN33: &str = include_str!("../migrations/0033_review_loop.down.sql");
 const DOWN32: &str = include_str!("../migrations/0032_activity_state.down.sql");
 const DOWN31: &str = include_str!("../migrations/0031_session_grant.down.sql");
 const DOWN30: &str = include_str!("../migrations/0030_session_profile.down.sql");
@@ -15,7 +19,7 @@ const DOWN26: &str = include_str!("../migrations/0026_project_parent.down.sql");
 #[test]
 fn migration_up_down_up() {
     let mut c = Connection::open_in_memory().unwrap();
-    assert_eq!(migrate(&mut c).unwrap(), 32);
+    assert_eq!(migrate(&mut c).unwrap(), 36);
     let has = |c: &Connection, t: &str| -> bool {
         c.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
@@ -34,8 +38,25 @@ fn migration_up_down_up() {
         "session_grant",
         "activity_state",
         "activity_spec",
+        "review_loop",
+        "loop_step",
+        "thread_watch",
+        "mention",
+        "row_overlay",
     ] {
         assert!(has(&c, t), "{t}");
+    }
+    for (down, v, tables) in [
+        (DOWN36, 35, &["row_overlay"][..]),
+        (DOWN35, 34, &["mention"][..]),
+        (DOWN34, 33, &["thread_watch"][..]),
+        (DOWN33, 32, &["review_loop", "loop_step"][..]),
+    ] {
+        c.execute_batch(down).unwrap();
+        c.pragma_update(None, "user_version", v).unwrap();
+        for t in tables {
+            assert!(!has(&c, t), "{t} after down to {v}");
+        }
     }
     c.execute_batch(DOWN32).unwrap();
     c.pragma_update(None, "user_version", 31).unwrap();
@@ -60,7 +81,7 @@ fn migration_up_down_up() {
     c.pragma_update(None, "user_version", 24).unwrap();
     assert!(!has(&c, "activity"));
     assert!(has(&c, "sessions"));
-    assert_eq!(migrate(&mut c).unwrap(), 32);
+    assert_eq!(migrate(&mut c).unwrap(), 36);
     assert!(has(&c, "activity"));
     c.execute(
         "INSERT INTO project(name,note,ord,created_at,parent_id) VALUES ('x','',0,1,NULL)",

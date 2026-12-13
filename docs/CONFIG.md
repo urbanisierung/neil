@@ -211,6 +211,9 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `repos.review_flow.auto_merge` | Whether a pull request merges by itself once it passes. | `false` |
 | `repos.review_flow.approve` | Allow a confirmed approve of other people's ready watched PRs; never automatic. | `false` |
 | `repos.review_flow.auto_merge_without_review` | Allow auto-merge without an approving review (checks must still be green). | `false` |
+| `repos.cloud_env` | Cloud environment id its cloud sessions start in (user config only). | none |
+| `repos.cloud_with` | Other repos (`owner/name`) its cloud sessions also need (user config only). | none |
+| `repos.needs_secrets` | Needs credentials kept on this machine: never sent to the cloud (user config only). | `false` |
 | `environments.id` | Short name of a place sessions run in. | implicit `default` |
 | `environments.cloud_env_id` | The Claude cloud environment behind that name. | Claude's own default |
 | `environments.prompt` | Extra instructions for sessions in this environment. | empty |
@@ -382,6 +385,18 @@ No file is needed: with no config Neil runs on these defaults. `neil config expl
 | `project.url` | Its page, `https://claude.ai/code/<id>` (https, claude.ai only); Neil only opens it. | none |
 | `project.repos` | Repositories (`owner/name`) whose sessions group under it. | none |
 | `project.dirs` | Folders (`~/` allowed) whose sessions group under it. | none |
+| `review_loop.enabled` | Run review loops on your own pull requests (user config only). | `false` |
+| `review_loop.bot_logins` | Logins that count as review bots; checked against `gh` bot type. | none |
+| `review_loop.max_rounds` | Copilot rounds per pull request; the loop stops at the cap. | `3` |
+| `review_loop.auto_copilot` | Let Neil re-request a Copilot review itself. | `false` |
+| `review_loop.auto_reply` | Let Neil post the "fixed" reply itself. | `false` |
+| `review_loop.channel` | Public Slack channel for the review thread; none turns the Slack half off. | none |
+| `mentions.enabled` | Look for Slack mentions of you (user config only). | `false` |
+| `mentions.user_id` | Your Slack user id; a result counts only when its text holds `<@id>`. | none |
+| `mentions.handle` | Your Slack handle; the other text that counts as a mention. | none |
+| `mentions.every_secs` | Seconds between mention polls (at least 60). | `300` |
+| `mentions.max_runs_per_day` | Most mention polls per day. | `48` |
+| `focus.default_minutes` | Length of focus mode when you give no number. | `45` |
 | `config_agent.model` | The Claude model for Configure with agent (`--model` overrides once). | `haiku` |
 <!-- config-docs:end -->
 

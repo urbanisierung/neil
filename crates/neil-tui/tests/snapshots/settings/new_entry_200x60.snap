@@ -24,9 +24,9 @@
 │ Attention             Queues               ││                                                                                                                                                        │
 │ Wizards               Writes               ││                                                                                                                                                        │
 │ Web views             This device          ││                                                                                                                                                        │
-│ Setup repositories... Config sync...       ││                                                                                                                                                        │
-│ Reset Neil...                              ││                                                                                                                                                        │
-│                                            ││                     ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
+│ Review loop           Mentions             ││                                                                                                                                                        │
+│ Focus                 Setup repositories...││                                                                                                                                                        │
+│ Config sync...        Reset Neil...        ││                     ┏ New Web views ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓                                                                   │
 │                                            ││                     ┃ id            demo-tab                                       ┃                                                                   │
 │                                            ││                     ┃ title                                                        ┃                                                                   │
 │                                            ││                     ┃ queue                                                        ┃                                                                   │

@@ -54,11 +54,19 @@ pub enum Kind {
     LimitHit,
     /// A reached plan limit window is open again.
     LimitReset,
+    /// A review loop changed state and needs a look.
+    ReviewLoop,
+    /// A new, verified Slack mention.
+    Mention,
+    /// A reminder you set is due.
+    Reminder,
+    /// The daily digest.
+    Digest,
     Test,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 16] = [
         Kind::QuestionWaiting,
         Kind::SessionDone,
         Kind::SessionFailed,
@@ -70,6 +78,10 @@ impl Kind {
         Kind::LimitWarn,
         Kind::LimitHit,
         Kind::LimitReset,
+        Kind::ReviewLoop,
+        Kind::Mention,
+        Kind::Reminder,
+        Kind::Digest,
         Kind::Test,
     ];
     pub fn as_str(self) -> &'static str {
@@ -85,6 +97,10 @@ impl Kind {
             Kind::LimitWarn => "limit_warn",
             Kind::LimitHit => "limit_hit",
             Kind::LimitReset => "limit_reset",
+            Kind::ReviewLoop => "review_loop",
+            Kind::Mention => "mention",
+            Kind::Reminder => "reminder",
+            Kind::Digest => "digest",
             Kind::Test => "test",
         }
     }

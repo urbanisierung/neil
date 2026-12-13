@@ -24,9 +24,9 @@
 │ Attention             Queues               │┃ quiet.utc_offset_minutes          —                                                                                                           default  ┃
 │ Wizards               Writes               │┃   Time zone of quiet hours, as minutes from UTC. · default local                                                                                       ┃
 │ Web views             This device          │┃ quiet.allow_critical              off                                                                                                         default  ┃
-│ Setup repositories... Config sync...       │┃   Whether critical notifications still come through in quiet hours. · default false                                                                    ┃
-│ Reset Neil...                              │┃ rules                             {}                                                                                                          default  ┃
-│                                            │┃   Which rule name raises which kind of notification. · default built-in                                                                                ┃
+│ Review loop           Mentions             │┃   Whether critical notifications still come through in quiet hours. · default false                                                                    ┃
+│ Focus                 Setup repositories...│┃ rules                             {}                                                                                                          default  ┃
+│ Config sync...        Reset Neil...        │┃   Which rule name raises which kind of notification. · default built-in                                                                                ┃
 │                                            │┃ mute_repos                        —                                                                                                           default  ┃
 │                                            │┃   Repositories (owner/name) whose sessions never raise a desktop notification. · default none                                                          ┃
 │                                            │┃ mute_sessions                     —                                                                                                           default  ┃
