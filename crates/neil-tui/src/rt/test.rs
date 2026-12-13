@@ -79,26 +79,19 @@ pub fn role_layers(buf: &Buffer, theme: &Theme) -> (String, String) {
     (fg, bg)
 }
 
-/// The text of a buffer, one line per row, trailing spaces trimmed.
+/// The text of a buffer, one line per row (kit `plain_text`, which drops the blank rows at
+/// the end; they are put back so the snapshot keeps the screen's height).
 pub fn text_of(buf: &Buffer) -> String {
-    let a = buf.area;
-    let mut s = String::new();
-    for y in a.top()..a.bottom() {
-        let mut line = String::new();
-        let mut skip = 0usize;
-        for x in a.left()..a.right() {
-            if skip > 0 {
-                skip -= 1;
-                continue;
-            }
-            let sym = buf[(x, y)].symbol();
-            let w = unicode_width(sym);
-            skip = w.saturating_sub(1);
-            line.push_str(sym);
-        }
-        s.push_str(line.trim_end());
+    let t = cascivo_tui::testing::plain_text(buf);
+    let rows = if t.is_empty() { 0 } else { t.lines().count() };
+    let mut s = t;
+    if rows > 0 {
         s.push('\n');
     }
+    s.extend(std::iter::repeat_n(
+        '\n',
+        usize::from(buf.area.height).saturating_sub(rows),
+    ));
     s
 }
 

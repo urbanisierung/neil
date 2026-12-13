@@ -9,8 +9,9 @@ use super::vlist::ListState;
 use super::{RenderCx, Role, Widget};
 use crate::rt::hits::{self, Target};
 use cascivo_tui::widgets as kit;
+use cascivo_tui::widgets::NavKeys;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::{Direction, Rect};
 use ratatui::style::Modifier;
 use std::borrow::Cow;
@@ -100,44 +101,44 @@ pub enum Act {
     Activate(usize),
 }
 
-/// The act a key means at row `sel` of `data`, `None` when it is not a tree key.
+/// The kit's view of our rows: depth and fold state only (what keys need, and the head the
+/// kit draws); everything else is read again by the painter.
+struct KitRows<P>(P);
+
+impl<P: std::ops::Deref> kit::TreeData for KitRows<P>
+where
+    P::Target: TreeData,
+{
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+    fn row(&self, i: usize) -> kit::TreeRowRef<'_> {
+        let r = self.0.row(i);
+        let state = match r.fold {
+            Fold::Open => kit::Branch::Open,
+            Fold::Closed => kit::Branch::Closed,
+            _ => kit::Branch::Leaf,
+        };
+        kit::TreeRowRef::new("", usize::from(r.depth), state)
+    }
+}
+
+/// The act a key means at row `sel` of `data`, `None` when it is not a tree key. The keys
+/// are the kit's ([`kit::tree_key_with`], every optional key on, directed fold).
 pub fn key_act(key: &KeyEvent, data: &dyn TreeData, sel: usize, page: u16) -> Option<Act> {
-    if key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-    {
-        return None;
-    }
-    let len = data.len();
-    if len == 0 {
-        return None;
-    }
-    let sel = sel.min(len - 1);
-    let row = data.row(sel);
-    let page = usize::from(page.max(1));
-    Some(match key.code {
-        KeyCode::Char('j') | KeyCode::Down => Act::Move((sel + 1).min(len - 1)),
-        KeyCode::Char('k') | KeyCode::Up => Act::Move(sel.saturating_sub(1)),
-        KeyCode::PageDown => Act::Move((sel + page).min(len - 1)),
-        KeyCode::PageUp => Act::Move(sel.saturating_sub(page)),
-        KeyCode::Char('G') | KeyCode::End => Act::Move(len - 1),
-        KeyCode::Char('g') | KeyCode::Home => Act::Move(0),
-        // Right: open a closed row, else step into its first child.
-        KeyCode::Right | KeyCode::Char('l') => match row.fold {
-            Fold::Closed => Act::Fold(sel, true),
-            _ if sel + 1 < len && data.row(sel + 1).depth > row.depth => Act::Move(sel + 1),
-            _ => return None,
-        },
-        // Left: fold an open row, else step to its parent.
-        KeyCode::Left | KeyCode::Char('h') => match row.fold {
-            Fold::Open => Act::Fold(sel, false),
-            _ => {
-                let p = (0..sel).rev().find(|i| data.row(*i).depth < row.depth)?;
-                Act::Move(p)
-            }
-        },
-        KeyCode::Enter => Act::Activate(sel),
-        KeyCode::Char(' ') if row.fold.foldable() => Act::Fold(sel, row.fold == Fold::Closed),
+    let a = kit::tree_key_with(
+        key,
+        &KitRows(data),
+        sel,
+        usize::from(page),
+        NavKeys::all(),
+        true,
+    )?;
+    Some(match a {
+        kit::Act::Move(i) => Act::Move(i),
+        kit::Act::Expand(i) => Act::Fold(i, true),
+        kit::Act::Collapse(i) => Act::Fold(i, false),
+        kit::Act::Activate(i) => Act::Activate(i),
         _ => return None,
     })
 }
@@ -154,25 +155,6 @@ pub struct Tree<M> {
     kit: kit::Tree<()>,
 }
 
-/// The kit's view of our rows: depth and fold state only (the head the kit draws, which our
-/// painter overwrites); everything else is read again by the painter.
-struct KitRows(Rc<dyn TreeData>);
-
-impl kit::TreeData for KitRows {
-    fn len(&self) -> usize {
-        self.0.len()
-    }
-    fn row(&self, i: usize) -> kit::TreeRowRef<'_> {
-        let r = self.0.row(i);
-        let state = match r.fold {
-            Fold::Open => kit::Branch::Open,
-            Fold::Closed => kit::Branch::Closed,
-            _ => kit::Branch::Leaf,
-        };
-        kit::TreeRowRef::new("", usize::from(r.depth), state)
-    }
-}
-
 impl<M> Tree<M> {
     pub fn new(
         id: impl Into<Cow<'static, str>>,
@@ -182,26 +164,23 @@ impl<M> Tree<M> {
         act: Rc<dyn Fn(Act) -> Option<M>>,
     ) -> Self {
         let rows = data.clone();
+        // A flat tree (its rows have no fold state at all) has no fold column.
+        let fold = if !data.is_empty() && data.row(0).fold == Fold::None {
+            kit::FoldColumn::Never
+        } else {
+            kit::FoldColumn::Always
+        };
         let kit = kit::tree_data(KitRows(data.clone()), selected, |_| ())
-            .marker("")
+            .marker(" ")
+            .indent(1)
+            .fold_column(fold)
             .selection_class("bg-selection bold")
+            .selection_mono("reverse")
             .scroll(&state.scroll)
             .paint(move |i, a, b, cx, sel| {
-                // The kit's head (two cells per level, fold glyph) is not ours: wipe it and
-                // paint the whole line.
                 let r = rows.row(i);
-                let head = 2 * u16::from(r.depth) + 2;
-                let line = Rect::new(a.x.saturating_sub(head), a.y, a.width + head, 1);
-                let base = if sel {
-                    crate::ui::theme::selected(cx, cx.style())
-                } else {
-                    cx.style()
-                };
-                b.set_style(line, base);
-                for x in line.x..a.x {
-                    b[(x, a.y)].set_symbol(" ");
-                }
-                paint(&r, line, b, cx, sel);
+                let head = 1 + u16::from(r.depth) + if r.fold == Fold::None { 0 } else { 2 };
+                paint(&r, a, head, b, cx, sel);
             });
         Self {
             id: id.into(),
@@ -250,7 +229,7 @@ fn is_tally(cells: &[(&'static str, super::Role)]) -> bool {
 }
 
 /// One row into its line. A selected row keeps the selection colours.
-fn paint(r: &Row<'_>, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
+fn paint(r: &Row<'_>, a: Rect, head: u16, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
     let st = cx.style();
     let tone = |role: Role| if sel { st } else { st.fg(cx.theme.color(role)) };
     let end = a.x + a.width;
@@ -269,12 +248,9 @@ fn paint(r: &Row<'_>, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
     }
     // The status column, but never at the label's cost: the label keeps 12 cells, the
     // column gives up its last glyphs first (the full state is in Details).
-    let fixed = 1
-        + u16::from(r.depth)
-        + if r.fold != Fold::None { 2 } else { 0 }
-        + if r.lead.is_some() { 2 } else { 0 };
+    let fixed = head + if r.lead.is_some() { 2 } else { 0 };
     let used = end.saturating_sub(right) + 1 + fixed;
-    let room = a.width.saturating_sub(used + 12);
+    let room = (a.width + head).saturating_sub(used + 12);
     let room = if is_tally(r.cells) {
         r.cells.len()
     } else {
@@ -289,11 +265,11 @@ fn paint(r: &Row<'_>, a: Rect, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
     if !cells.is_empty() {
         right = right.saturating_sub(1);
     }
-    let mut x = a.x + 1 + u16::from(r.depth);
+    // The kit drew the fold column in the row style; ours is muted (blank cells too).
     if r.fold != Fold::None {
-        b.set_stringn(x, a.y, r.fold.glyph(), 1, tone(Role::Muted));
-        x += 2;
+        b[(a.x.saturating_sub(2), a.y)].set_style(tone(Role::Muted));
     }
+    let mut x = a.x;
     if let Some((m, role)) = r.lead {
         b.set_stringn(x, a.y, m, 1, tone(role));
         x += 2;

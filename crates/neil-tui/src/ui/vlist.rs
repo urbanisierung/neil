@@ -4,27 +4,23 @@
 
 use super::{RenderCx, Widget};
 use crate::rt::hits::{self, Target};
-use cascivo_tui::prelude::ColorDepth;
 use cascivo_tui::widgets as kit;
 use cascivo_tui::widgets::{NavKeys, Scroll};
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::{Direction, Rect};
-use ratatui::style::{Modifier, Style};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Scroll state shared between the model and the leaf. The window math is the kit's
-/// [`Scroll`]; this adds what the model needs: a one-shot "follow the selection" flag (the
-/// window otherwise stays put), a wheel offset applied against the *next* frame's length,
-/// and the visible row count for page keys.
+/// Scroll state shared between the model and the leaf. The window math, the deferred wheel
+/// delta and the detach are the kit's [`Scroll`]; this adds what the model needs: a one-shot
+/// "follow the selection" flag (the window otherwise stays put) and the visible row count
+/// for page keys.
 #[derive(Debug, Default)]
 pub struct ListState {
     pub(super) scroll: Scroll,
     follow: Cell<bool>,
-    /// Wheel rows not yet applied (the length they clamp against is the next frame's).
-    pending: Cell<isize>,
     rows: Cell<u16>,
 }
 
@@ -36,7 +32,7 @@ impl ListState {
     pub fn top(&self) -> usize {
         self.scroll
             .offset()
-            .saturating_add_signed(self.pending.get())
+            .saturating_add_signed(self.scroll.pending())
     }
     /// Visible rows in the last frame.
     pub fn rows(&self) -> u16 {
@@ -48,20 +44,15 @@ impl ListState {
     }
     /// Scroll by `d` rows (wheel); the selection stays where it is.
     pub fn scroll(&self, d: i32) {
-        self.pending
-            .set(self.pending.get().saturating_add(d as isize));
+        self.scroll.scroll_by_deferred(d as isize);
     }
     /// Starts a frame: records the view, adopts `len`, applies the wheel and attaches the
     /// window to the selection only when [`Self::follow`] asked for it.
     pub(super) fn sync(&self, area: Rect, len: usize) {
         let s = &self.scroll;
         s.set_view(area, 1);
-        s.scroll_by(0); // detach: the window stays put unless asked to follow
-        s.follow(0, len, usize::from(area.height)); // adopt `len`, clamp the offset
-        let d = self.pending.take();
-        if d != 0 {
-            s.scroll_by(d);
-        }
+        s.detach(); // the window stays put unless asked to follow
+        s.follow(0, len, usize::from(area.height)); // adopt `len`, apply the wheel, clamp
         if self.follow.replace(false) {
             s.follow_once();
         }
@@ -90,25 +81,14 @@ impl ListState {
     }
 }
 
-/// The new selection for a navigation key, or `None` when it is not one.
+/// The new selection for a navigation key, or `None` when it is not one (kit
+/// [`NavKeys::apply`]: `j`/`k`, arrows, `g`/`G`, Home/End, pages). An empty list still
+/// answers `0` for a nav key, as callers expect (the kit answers `None`).
 pub fn nav(key: &KeyEvent, selected: usize, len: usize, page: u16) -> Option<usize> {
-    if key
-        .modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
-    {
-        return None;
-    }
-    let last = len.saturating_sub(1);
-    let page = usize::from(page.max(1));
-    Some(match key.code {
-        KeyCode::Char('j') | KeyCode::Down => (selected + 1).min(last),
-        KeyCode::Char('k') | KeyCode::Up => selected.saturating_sub(1),
-        KeyCode::PageDown => (selected + page).min(last),
-        KeyCode::PageUp => selected.saturating_sub(page),
-        KeyCode::Char('G') | KeyCode::End => last,
-        KeyCode::Char('g') | KeyCode::Home => 0,
-        _ => return None,
-    })
+    NavKeys::default()
+        .jump(true)
+        .page(true)
+        .apply(key, selected, len.max(1), usize::from(page))
 }
 
 /// Paints row `i` into a one-line rect; `selected` tells it to use the selection style.
@@ -136,6 +116,7 @@ impl<M: 'static> VList<M> {
         let kit = kit::vlist(len, selected, move |i| select(i), |_| Vec::new())
             .marker("")
             .selection_class("bg-selection bold")
+            .selection_mono("reverse")
             .nav_keys(NavKeys::default().jump(true).page(true))
             .scroll(&state.scroll)
             .paint(move |i, a, b, cx, sel| row(i, a, b, cx, sel));
@@ -166,11 +147,7 @@ impl<M> Widget<M> for VList<M> {
         }
         let rows = RefCell::new(Vec::new());
         self.kit.render(area, buf, &cx.with_item_sink(&rows));
-        let mono = cx.theme.depth() == ColorDepth::None;
         for (line, i) in rows.into_inner() {
-            if mono && i == self.selected {
-                buf.set_style(line, Style::new().add_modifier(Modifier::REVERSED));
-            }
             hits::push(line, Target::new(self.id.clone()).item(i));
         }
     }
@@ -235,29 +212,76 @@ mod tests {
         assert_eq!(st.window(100, 10, 15), 90..100);
     }
 
+    /// Rows painted for one frame of `n` rows in a 60-line list.
+    fn painted(n: usize) -> usize {
+        let calls = Rc::new(Cell::new(0usize));
+        let c = calls.clone();
+        let area = Rect::new(0, 0, 200, 60);
+        let v = Node::leaf(
+            "grow",
+            VList::new(
+                "l",
+                n,
+                n / 2,
+                ListState::new(),
+                Rc::new(move |_, _, _: &mut Buffer, _: &RenderCx<'_>, _| c.set(c.get() + 1)),
+                Rc::new(|i: usize| i),
+            ),
+        )
+        .id("l");
+        render(
+            &v,
+            area,
+            &mut Buffer::empty(area),
+            &Theme::default(),
+            Some("l"),
+        )
+        .unwrap();
+        calls.get()
+    }
+
+    /// The proof is the work done, not the clock: a frame paints the viewport's rows, whatever
+    /// the length. Exact, so a noisy runner cannot move it.
+    #[test]
+    fn hundred_k_rows_paint_what_ten_k_paint() {
+        assert_eq!(painted(10_000), 60);
+        assert_eq!(painted(100_000), 60);
+    }
+
+    /// The clock check on top: 10k and 100k frames cost the same (O(n) would be 10x). The two
+    /// sizes are sampled interleaved, so a slow patch on a shared runner hits both; the best
+    /// of many frames is compared, and a noisy attempt is retried (a real regression fails
+    /// every attempt).
     #[test]
     fn hundred_k_rows_cost_what_ten_k_cost() {
-        fn best(n: usize) -> std::time::Duration {
-            let rows = rows(n);
-            let st = ListState::new();
-            let area = Rect::new(0, 0, 200, 60);
-            let theme = Theme::default();
-            let mut best = std::time::Duration::MAX;
-            for i in 0..40 {
-                let mut b = Buffer::empty(area);
-                let t = std::time::Instant::now();
-                st.follow();
-                let v = list(rows.clone(), (i * 977) % n, st.clone());
-                render(&v, area, &mut b, &theme, Some("l")).unwrap();
-                best = best.min(t.elapsed());
-            }
-            best
+        let area = Rect::new(0, 0, 200, 60);
+        let theme = Theme::default();
+        let (r10, r100) = (rows(10_000), rows(100_000));
+        let frame = |rows: &Arc<Vec<String>>, st: &Rc<ListState>, i: usize| {
+            let mut b = Buffer::empty(area);
+            let t = std::time::Instant::now();
+            st.follow();
+            let v = list(rows.clone(), (i * 977) % rows.len(), st.clone());
+            render(&v, area, &mut b, &theme, Some("l")).unwrap();
+            t.elapsed()
+        };
+        let (s10, s100) = (ListState::new(), ListState::new());
+        for i in 0..20 {
+            frame(&r10, &s10, i); // warm-up
+            frame(&r100, &s100, i);
         }
-        best(1000); // warm-up
-        let (small, big) = (best(10_000), best(100_000));
-        assert!(
-            big.as_secs_f64() <= small.as_secs_f64() * 1.5 + 50e-6,
-            "10k {small:?} vs 100k {big:?}"
-        );
+        let mut last = String::new();
+        for _ in 0..5 {
+            let (mut small, mut big) = (std::time::Duration::MAX, std::time::Duration::MAX);
+            for i in 0..200 {
+                small = small.min(frame(&r10, &s10, i));
+                big = big.min(frame(&r100, &s100, i));
+            }
+            if big.as_secs_f64() <= small.as_secs_f64() * 1.5 + 50e-6 {
+                return;
+            }
+            last = format!("10k {small:?} vs 100k {big:?}");
+        }
+        panic!("{last}");
     }
 }
