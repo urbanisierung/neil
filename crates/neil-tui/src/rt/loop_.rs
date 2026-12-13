@@ -10,7 +10,7 @@ use crate::rt::hits::{self, HitMap, Mouse, MouseIn};
 use crate::rt::input::Input;
 use crate::rt::wake::Wake;
 use crate::rt::{cursor, suspend};
-use crate::ui::{Dispatch, Focus, Keymap, Node, Theme, dispatch, render};
+use crate::ui::{Dispatch, Focus, Keymap, Node, NodeKind, Theme, dispatch, render};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Position, Rect};
@@ -240,6 +240,9 @@ impl<P: Program> Core<P> {
                         return;
                     }
                 }
+                if !self.mouse.captured() && self.kit_mouse(&m) {
+                    return;
+                }
                 let Some(ev) = self.mouse.feed(m, &self.hits, now) else {
                     return;
                 };
@@ -252,7 +255,10 @@ impl<P: Program> Core<P> {
             }
             Input::Paste(s) => {
                 let typing = self.app.typing();
-                match self.app.paste(s.clone()) {
+                // A kit text field with the keyboard takes the paste whole (newlines kept,
+                // its own cap) when the program has no paste of its own.
+                let own = self.app.paste(s.clone());
+                match own.or_else(|| self.kit_paste(&s)) {
                     Some(m) => self.msg(m),
                     // The input rule: a paste no field handler takes goes to the field with
                     // the keyboard as typed characters (one line; bounded, the loop stays
@@ -321,6 +327,62 @@ impl<P: Program> Core<P> {
         }
     }
 
+    /// The focused node when it is a kit text field (a leaf widget that owns text).
+    fn kit_field(&mut self, id: Option<&str>) -> Option<&Node<P::Msg>> {
+        let id = id?.to_owned();
+        let node = self.view().find(&id)?;
+        matches!(node.kind(), NodeKind::Leaf(w) if w.owns_text()).then_some(node)
+    }
+
+    /// A paste for a focused kit text field: its own `on_paste` (newlines kept).
+    fn kit_paste(&mut self, s: &str) -> Option<P::Msg> {
+        let id = self.focus.current().map(str::to_owned);
+        self.kit_field(id.as_deref())?.on_paste(s)
+    }
+
+    /// A left press or a wheel notch on a kit text field: the field places the caret (or
+    /// scrolls) from the rect it was drawn into, and a press focuses it. Neil's own targets
+    /// are untouched: only a leaf that owns text is asked.
+    fn kit_mouse(&mut self, m: &ratatui::crossterm::event::MouseEvent) -> bool {
+        use ratatui::crossterm::event::{MouseButton, MouseEventKind as K};
+        let press = matches!(m.kind, K::Down(MouseButton::Left));
+        if !press && !matches!(m.kind, K::ScrollUp | K::ScrollDown) {
+            return false;
+        }
+        let Some((id, rect)) = self.field_at(m.column, m.row) else {
+            return false;
+        };
+        let mut ev = cascivo_tui::events::Mouse::new(m.kind, m.column, m.row, Rect::default());
+        ev.modifiers = m.modifiers;
+        let Some(msg) = self
+            .kit_field(Some(&id))
+            .and_then(|n| n.handle_mouse_in(ev, rect))
+        else {
+            return false;
+        };
+        if press {
+            self.click_focus(m.column, m.row);
+        }
+        self.msg(msg);
+        true
+    }
+
+    /// The innermost focusable id under a cell that a click may reach (as
+    /// [`click_focus`](Self::click_focus) decides), with its rect.
+    fn field_at(&mut self, x: u16, y: u16) -> Option<(String, Rect)> {
+        let p = Position::new(x, y);
+        let (id, rect) = self
+            .ring
+            .iter()
+            .filter(|(_, r)| r.contains(p))
+            .min_by_key(|(_, r)| r.area())
+            .cloned()?;
+        let covered = self.hits.layer_at(x, y) > 0;
+        let view = self.view();
+        let in_modal = view.active_modal().is_some_and(|m| m.find(&id).is_some());
+        ((!covered && view.active_modal().is_none()) || in_modal).then_some((id, rect))
+    }
+
     /// Click-to-focus: the innermost node with an id under the pointer, unless a higher
     /// layer covers the point and the node is not inside the open modal.
     fn click_focus(&mut self, x: u16, y: u16) {
@@ -370,7 +432,13 @@ impl<P: Program> Core<P> {
         let ids = self.ring_ids();
         self.focus.sync(&ids);
         self.hits = hits::end_frame();
-        self.cursor = cursor::take();
+        // A Neil leaf's request wins; else the caret a kit text field set while it drew.
+        self.cursor = cursor::take().or_else(|| {
+            out.cursor.map(|(x, y)| cursor::Cursor {
+                at: Position::new(x, y),
+                shape: cursor::Shape::Bar,
+            })
+        });
         self.stats.draws += 1;
         self.dirty = false;
     }
