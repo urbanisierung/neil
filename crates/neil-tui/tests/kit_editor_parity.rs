@@ -1,5 +1,5 @@
 //! Neil's multi-line editor (`ui::textarea` over `neil_ui::lineedit`) against the kit's
-//! `textarea` (cascivo-tui 0.5.0), item by item (docs/design/tui/15-runtime-handoff.md, step 3).
+//! `textarea` (cascivo-tui 0.6.0), item by item (docs/design/tui/15-runtime-handoff.md, step 3).
 //! The tests that assert a kit GAP are tripwires: when a kit upgrade closes the gap they fail,
 //! and that field is worth migrating. The kit widget is driven the way Neil's loop would drive
 //! it (a node in a `Program`, keys, paste and mouse through `Core`), so "the kit has it" means
@@ -201,6 +201,22 @@ fn the_stored_size_budget_is_exact_in_the_kit_and_a_char_cap_in_neil() {
 
 // ---- Neil has it, the kit does not -------------------------------------------------------
 
+#[test]
+fn a_held_send_key_sends_once_in_neil_but_repeats_in_the_kit() {
+    use cascivo_tui::keys::Chord;
+    use ratatui::crossterm::event::KeyEventKind;
+    let rep = KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::ALT, KeyEventKind::Repeat);
+    // Neil: a repeat of the send key never sends twice.
+    assert_eq!(neil("ab").key(&rep), Edit::Ignored);
+    // Kit: `submit_key` fires on a repeat too (tripwire: when this fails, the kit ignores
+    // repeats and the host needs no guard of its own).
+    let k: cascivo_tui::prelude::Node<String> = textarea("ab", "", |s| s)
+        .on_submit("SENT".to_string())
+        .submit_key(Chord::parse("alt+enter").unwrap())
+        .into();
+    assert_eq!(k.on_key(&rep), Some("SENT".into()));
+}
+
 // ---- closed in 0.5.0: the kit is equal ---------------------------------------------------
 
 #[test]
@@ -246,32 +262,33 @@ fn selection_and_clipboard_keys_agree() {
     assert_eq!(k.core.app.text, "hello worx");
 }
 
-// ---- still Neil only: Neil's loop does not route to a kit leaf ---------------------------
+// ---- closed in 0.6.0 with Neil's loop forwarding to a kit text leaf ---------------------
+// (`rt::loop_`: `Node::on_paste`, `Node::handle_mouse_in` and `LayoutOut::cursor`.)
 
 #[test]
-fn paste_keeps_newlines_in_neil_but_not_through_neils_loop_for_a_kit_field() {
+fn paste_keeps_newlines_in_neil_and_through_neils_loop_for_a_kit_field() {
     let mut n = neil("");
     n.paste("a\r\nb");
     assert_eq!(n.text(), "a\nb");
-    // The kit's `on_paste` keeps newlines, but Neil's loop only calls `Program::paste` and
-    // else types the paste as one line (newline -> space): the kit hook is never reached.
+    // The loop hands a paste the program does not take to the focused kit field's
+    // `on_paste`, which keeps newlines (it used to be typed as one line).
     let mut k = kit_with("", 30);
-    k.paste("a\nb");
-    assert_eq!(k.core.app.text, "a b");
+    k.paste("a\r\nb");
+    assert_eq!(k.core.app.text, "a\nb");
 }
 
 #[test]
-fn a_click_places_the_caret_in_neil_but_neils_loop_never_routes_it_to_a_kit_leaf() {
-    // Neil's click: the caret goes to the cell (the unit test in ui::textarea paints first).
+fn a_click_places_the_caret_in_neil_and_in_a_kit_leaf_through_neils_loop() {
     let mut k = kit_with("abcdef", 30);
     k.press("home");
-    // Click far right of the text; if the kit saw it the caret would go to the end.
+    // Click far right of the text: the caret goes to the end.
     k.click(10, 0);
     k.type_text("X");
-    assert_eq!(
-        k.core.app.text, "Xabcdef",
-        "the kit leaf got the click: migrate"
-    );
+    assert_eq!(k.core.app.text, "abcdefX");
+    // And on a cell inside the text.
+    k.click(2, 0);
+    k.type_text("Y");
+    assert_eq!(k.core.app.text, "abYcdefX");
 }
 
 /// Neil's field only paints a `Program` view through its own leaf; this holds one.
@@ -286,7 +303,7 @@ impl Program for Neil {
 }
 
 #[test]
-fn the_hardware_cursor_follows_the_caret_in_neil_and_is_not_forwarded_for_a_kit_leaf() {
+fn the_hardware_cursor_follows_the_caret_in_neil_and_in_a_kit_leaf() {
     let mut t = TestLoop::new(Neil(neil("abc\ndef")), 30, 8);
     let end = t.core.cursor().expect("Neil's leaf asks for the cursor").at;
     t.core.app.0.key(&ev(KeyCode::Left, NONE));
@@ -297,8 +314,51 @@ fn the_hardware_cursor_follows_the_caret_in_neil_and_is_not_forwarded_for_a_kit_
     t.msg(());
     assert_eq!(t.core.cursor().unwrap().at.y + 1, end.y);
 
-    // The kit leaf calls `RenderCx::set_cursor`, which Neil's loop does not read (it takes
-    // `rt::cursor::request` only): the caret is a reversed cell, the terminal cursor hidden.
-    let k = kit_with("abc", 30);
-    assert!(k.core.cursor().is_none());
+    // The kit leaf's `RenderCx::set_cursor` (`LayoutOut::cursor`) is the loop's fallback.
+    let mut k = kit_with("abc", 30);
+    let at = k
+        .core
+        .cursor()
+        .expect("the kit field asks for the cursor")
+        .at;
+    assert_eq!((at.x, at.y), (3, 0));
+    k.press("left");
+    assert_eq!(k.core.cursor().unwrap().at.x, 2);
+}
+
+#[test]
+fn caret_cell_wraps_like_neils_field() {
+    // Neil keeps a spare cell for the caret at a line's end; 0.6.0 `caret_cell(true)` too.
+    let text = "alpha beta gamma delta";
+    let t = neil(text);
+    t.edit.borrow_mut().set_layout(10, 4);
+    let neil_rows: Vec<String> = t.edit.borrow().view().into_iter().map(|l| l.text).collect();
+    let n: cascivo_tui::prelude::Node<String> = textarea(text, "", |s| s)
+        .word_wrap(true)
+        .caret_cell(true)
+        .class("h-4")
+        .into();
+    let shown = cascivo_tui::testing::render_to_string(&n, 10, 4).unwrap();
+    let rows: Vec<&str> = shown.lines().map(str::trim_end).collect();
+    let neil_rows: Vec<&str> = neil_rows.iter().map(|r| r.trim_end()).collect();
+    assert_eq!(rows, neil_rows, "{shown}");
+}
+
+#[test]
+fn submit_key_lets_enter_insert_a_line() {
+    use cascivo_tui::keys::Chord;
+    // Neil: Enter is a new line, Alt+Enter sends.
+    let mut n = neil("ab");
+    assert_eq!(n.key(&ev(KeyCode::Enter, NONE)), Edit::Edited);
+    assert_eq!(n.key(&ev(KeyCode::Enter, KeyModifiers::ALT)), Edit::Send);
+    // Kit: with `submit_key(alt+enter)` the same split.
+    let k: cascivo_tui::prelude::Node<String> = textarea("ab", "", |s| s)
+        .on_submit("SENT".to_string())
+        .submit_key(Chord::parse("alt+enter").unwrap())
+        .into();
+    assert_eq!(k.on_key(&ev(KeyCode::Enter, NONE)), Some("ab\n".into()));
+    assert_eq!(
+        k.on_key(&ev(KeyCode::Enter, KeyModifiers::ALT)),
+        Some("SENT".into())
+    );
 }
