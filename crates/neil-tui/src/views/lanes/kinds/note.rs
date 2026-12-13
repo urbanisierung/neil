@@ -251,38 +251,38 @@ fn click(ed: &mut Editor, x: u16, y: u16) {
     let Some((row, col)) = ed.area.cell(x, y) else {
         return;
     };
-    let hit = box_hit(&ed.area.edit.borrow(), row, col);
+    let hit = box_hit(&ed.area, row, col);
     ed.area.click(x, y);
     if let Some(mark) = hit {
-        let mut e = ed.area.edit.borrow_mut();
-        let now = if e.text[mark..].starts_with(' ') {
-            "x"
+        let now = if ed.area.text().chars().nth(mark) == Some(' ') {
+            'x'
         } else {
-            " "
+            ' '
         };
-        (e.anchor, e.cursor) = (Some(mark), mark + 1);
-        e.insert_text(now);
+        ed.area.replace_char(mark, now);
         ed.error = None;
     }
 }
 
-/// The byte of the mark of the box under visible row `row`, display column `col`, if the
-/// cell is on the `[`, the mark or the `]` of a checklist line that starts on that row.
-fn box_hit(e: &neil_ui::lineedit::LineEdit, row: usize, col: usize) -> Option<usize> {
-    let lines = e.visual_lines();
-    let first = e.scroll.min(lines.len().checked_sub(1)?);
-    let (s, _) = *lines.get(first + row)?;
+/// The char index of the mark of the box under visible row `row`, display column `col`, if
+/// the cell is on the `[`, the mark or the `]` of a checklist line that starts on that row.
+fn box_hit(a: &TextArea, row: usize, col: usize) -> Option<usize> {
+    let starts = a.row_starts();
+    let s = *starts.get(a.top() + row)?;
+    let text = a.text();
+    let chars: Vec<char> = text.chars().collect();
     // A wrapped continuation row is not the start of a line.
-    if s > 0 && e.text.as_bytes().get(s - 1) != Some(&b'\n') {
+    if s > 0 && chars.get(s - 1) != Some(&'\n') {
         return None;
     }
-    let end = e.text[s..].find('\n').map_or(e.text.len(), |p| s + p);
-    let line = &e.text[s..end];
-    let (a, b) = checklist::box_span(line)?;
-    if !(a..=b).contains(&col) {
+    let line: String = chars[s..].iter().take_while(|c| **c != '\n').collect();
+    let (b0, b1) = checklist::box_span(&line)?;
+    if !(b0..=b1).contains(&col) {
         return None;
     }
-    Some(s + checklist::box_mark(line)?)
+    // `box_mark` is a byte offset in the line: back to chars.
+    let mark = checklist::box_mark(&line)?;
+    Some(s + line[..mark].chars().count())
 }
 
 /// A pointer event over the editor (its field is the only hit target it handles).
@@ -298,8 +298,7 @@ pub fn mouse(app: &App, ev: &crate::rt::MouseIn) -> Option<Root> {
 }
 
 fn editor(project: ProjectId, row: Option<(ActivityId, String)>, text: &str) -> Editor {
-    let area = TextArea::with_text(text);
-    area.edit.borrow_mut().max_chars = Some(MAX_SPEC);
+    let area = TextArea::with_text(text).with_max(MAX_SPEC);
     Editor {
         project,
         row,

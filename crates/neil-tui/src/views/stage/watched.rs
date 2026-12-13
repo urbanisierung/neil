@@ -764,7 +764,7 @@ pub fn view(app: &App) -> Option<Node<RootMsg>> {
     let mut field_open = false;
     if let (Some(r), Some(t)) = (&app.watched.reply, &app.host.st.stage_vm.text) {
         field_open = true;
-        let rows = (r.edit.borrow().visual_lines().len() as u16).clamp(1, 6);
+        let rows = (r.rows() as u16).clamp(1, 6);
         let mut parts = vec![Node::leaf(
             &format!("h-{rows}"),
             r.view(REPLY_ID, text_field::placeholder(t), true),
