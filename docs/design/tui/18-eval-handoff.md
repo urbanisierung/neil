@@ -46,6 +46,13 @@ left open, writes the user docs and collects every open check in one list.
    `stalled`. Production code is unchanged: a real user who hits this order gets the normal
    prompt (a safe refusal).
 9. `neil notify test` help now lists all 16 kinds (it stopped at `limit_reset`).
+10. **Ctrl+K crashed a debug `neil demo`** (`ui_thread::assert_off`): the menu snapshot built the
+    issue guard with `Db::get_session` on the UI thread. Now `Orchestrator::issue_guard_as(id,
+    state)` takes the state from the board view the app holds; the send still checks the guard
+    against the store on its job, so a stale state is refused, not sent.
+11. **Lane counts leave snoozed rows out** (`Snapshot::shown_in_project`, `shown_loose`). Found in
+    the pty run: the row was hidden, but the Activities title still counted it. Other views'
+    counts (left rail, project view) still count every row.
 
 ## Verify on your machine
 
@@ -122,6 +129,13 @@ Use a test repository (below `acme/widgets`, PR `42`; put yours in) and a test S
 20. `site/nav.json` has `review-loop`, `mentions`, `cloud-setup`; build the site as the site's
     README says and open the three pages.
 
+### Small open points
+
+21. Left rail and project view counts still include snoozed rows (only the lanes leave them out);
+    decide whether they should match.
+22. Reminder time in the demo is UTC; in the real app `T` `tomorrow 9` is local time (check with
+    item 14).
+
 ## Issue text (cannot file from here)
 
 - **Expose Auto-fix in the session list (H23).** Neil shows "Auto-fix state unknown" on every
@@ -133,4 +147,27 @@ Use a test repository (below `acme/widgets`, PR `42`; put yours in) and a test S
 
 ## What I checked
 
-(filled in below)
+- `cargo fmt --all`, `cargo clippy -q --workspace --all-targets -- -D warnings`: clean.
+- `UPDATE_SNAPSHOTS=1 cargo test -p neil-tui`: 802 passed, no snapshot changed (after the count fix).
+- `cargo test --workspace --no-fail-fast` (before the count fix): 4,951 passed, 0 failed, 393 test
+  binaries.
+- `cargo check -p neil-desktop --no-default-features` and `--no-default-features --features
+  tui,web,keychain,plugins,os-notify`: pass.
+- Grants race: the single test 30 times, the whole grants file 15 times with 8 CPU-burner loops on
+  4 CPUs: 0 failures. The original failure was not reproduced before the fix (0 of 40 runs); the
+  cause is from reading the code.
+- End to end in a pty (tmux, `neil demo`, normal debug build):
+  - **Snooze:** Projects `j j j` (Widgets threads), `Tab`, `j j` to "unverified · Thread about the
+    login timeout", `b`: the row is gone at once.
+  - **Reminder:** `k`, `T`, type `1m check CI`, `Enter`: toast "Reminder set for 10:19", Details
+    "Reminder   in 1 min check CI". After 10:19, `a` `Esc` (read again): the Reminder line is
+    gone, so the tick took it (`reminder_take`). The OS notification itself is not visible in a
+    container; the demo's Notices list shows session notices only. Covered by
+    `a_due_reminder_sends_one_reminder_request` (one `NotifyRequest`, kind `reminder`).
+  - **Review loop:** script `drive_review_queue.sh` (keys: `Ctrl+K`, `review queue`, `Down`,
+    `Enter`, `j`×5, `s` `Enter`, `c` `Enter`, `p` `Enter`, `p` `Enter`, `d` `Enter`): acme/widgets#42
+    goes `[copilot wait] round 0/3 · looks 0/24` with "⚠ Auto-fix state unknown", then `[copilot
+    findings] round 1/3`, "Posted to Slack", then "already posted to Slack" (no second post), then
+    "Marked done"; the selection stays on #42. Demo ports are fakes (`DemoDrive`, `MockThread`).
+- Not available here: the `superpowers` and `caveman` skills named in the task are not installed
+  in this session; work followed the same rules by hand.

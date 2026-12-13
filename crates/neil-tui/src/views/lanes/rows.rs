@@ -224,7 +224,7 @@ pub fn projects(s: &Snapshot, folded: &BTreeSet<ProjectId>) -> Vec<PRow> {
             depth,
             fold: fold(!kids.is_empty(), closed),
             label: p.name.clone(),
-            count: s.in_project(p.id).count(),
+            count: s.shown_in_project(p.id).count(),
             alert: 0,
         });
         if closed || depth >= DEPTH {
@@ -242,7 +242,7 @@ pub fn projects(s: &Snapshot, folded: &BTreeSet<ProjectId>) -> Vec<PRow> {
             depth: 0,
             fold: Fold::Leaf,
             label: LOOSE_LABEL.into(),
-            count: s.loose.len(),
+            count: s.shown_loose(),
             alert: 0,
         });
     }
@@ -327,7 +327,7 @@ fn group(
     if !seen.insert(p.id) || depth >= DEPTH {
         return;
     }
-    let count = s.in_project(p.id).count();
+    let count = s.shown_in_project(p.id).count();
     let kids: Vec<usize> = children(s, Some(p.id)).collect();
     let closed = f.groups.contains(&p.id);
     out.push(ARow::Group {
@@ -867,6 +867,12 @@ mod tests {
             })
             .collect();
         assert_eq!(ids, [12, 13]);
+        // The lane counts leave them out too.
+        assert_eq!(
+            s.shown_in_project(1).count(),
+            s.in_project(1).count() - (s.in_project(1).filter(|a| s.is_snoozed(a)).count())
+        );
+        assert!(s.in_project(1).any(|a| s.is_snoozed(a)));
     }
 
     fn refs() -> RefMap {

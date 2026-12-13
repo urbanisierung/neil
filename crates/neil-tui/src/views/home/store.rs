@@ -129,6 +129,20 @@ impl Snapshot {
     pub fn in_project(&self, p: ProjectId) -> impl Iterator<Item = &ActivityRow> {
         self.acts.iter().filter(move |a| a.project_id == Some(p))
     }
+    /// Whether row `a` is snoozed (`row_overlay`), itself or through its parent.
+    pub fn is_snoozed(&self, a: &ActivityRow) -> bool {
+        let z = |id: ActivityId| self.snoozed.binary_search(&id).is_ok();
+        z(a.id) || a.parent_id.is_some_and(z)
+    }
+    /// The rows of project `p` that are shown: snoozed rows are out until they wake.
+    pub fn shown_in_project(&self, p: ProjectId) -> impl Iterator<Item = &ActivityRow> {
+        self.in_project(p).filter(|a| !self.is_snoozed(a))
+    }
+    /// How many unsorted rows are shown (snoozed rows are out).
+    pub fn shown_loose(&self) -> usize {
+        let z = |id: &ActivityId| self.snoozed.binary_search(id).is_ok();
+        self.loose.iter().filter(|a| !z(a)).count()
+    }
     /// The live log of command watch `a`.
     /// The text of note `a` (empty without one).
     pub fn note(&self, a: ActivityId) -> &str {

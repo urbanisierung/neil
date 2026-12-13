@@ -123,9 +123,9 @@ pub fn body(app: &App) -> Node<Root> {
     let np = app.home.snap.projects.len();
     let na = super::project(app).map(|p| {
         if p == super::rows::LOOSE {
-            app.home.snap.loose.len()
+            app.home.snap.shown_loose()
         } else {
-            app.home.snap.in_project(p).count()
+            app.home.snap.shown_in_project(p).count()
         }
     });
     // V1: the Projects title carries how many rows need the user, in all projects.
