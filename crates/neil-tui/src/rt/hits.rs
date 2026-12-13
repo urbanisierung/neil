@@ -6,6 +6,7 @@
 //! capture, and hover when motion is asked for. Regions on a higher layer win; inside a
 //! layer the last pushed wins. A [`Target::block`] region swallows the pointer (a modal).
 
+use cascivo_tui::events::ClickCounter;
 use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
 use std::borrow::Cow;
@@ -172,12 +173,26 @@ pub struct MouseIn {
 }
 
 /// The pointer state between events.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Mouse {
-    last: Option<(Instant, Target, u8)>,
+    /// Multi-click counting is the kit's; `None` on empty space never chains.
+    clicks: ClickCounter<Target>,
+    /// The clock origin for `clicks` (the first press).
+    epoch: Option<Instant>,
     capture: Option<(Target, (u16, u16))>,
     /// Report motion without a button as [`MouseAct::Hover`].
     pub motion: bool,
+}
+
+impl Default for Mouse {
+    fn default() -> Self {
+        Self {
+            clicks: ClickCounter::with_interval(MULTI_CLICK),
+            epoch: None,
+            capture: None,
+            motion: false,
+        }
+    }
 }
 
 impl Mouse {
@@ -203,18 +218,20 @@ impl Mouse {
             MouseEventKind::Down(MouseButton::Left) => {
                 if let Some(t) = under.as_ref().filter(|t| t.drag) {
                     self.capture = Some((t.clone(), (x, y)));
-                    self.last = None;
+                    self.clicks.reset();
                     return out(MouseAct::DragStart, under);
                 }
-                let count = match (&self.last, &under) {
-                    (Some((at, t, n)), Some(u))
-                        if t == u && now.duration_since(*at) <= MULTI_CLICK =>
-                    {
-                        (n % 3) + 1
+                let count = match &under {
+                    Some(u) => {
+                        let epoch = *self.epoch.get_or_insert(now);
+                        let at = now.saturating_duration_since(epoch);
+                        self.clicks.count(ev.kind, u.clone(), at)
                     }
-                    _ => 1,
+                    None => {
+                        self.clicks.reset();
+                        1
+                    }
                 };
-                self.last = under.clone().map(|t| (now, t, count));
                 out(MouseAct::Click { count }, under)
             }
             MouseEventKind::Drag(MouseButton::Left) => {
@@ -304,6 +321,37 @@ mod tests {
             .feed(ev(MouseEventKind::Down(MouseButton::Left), 11, 8), &m, t0)
             .unwrap();
         assert_eq!(blocked.target, None);
+    }
+
+    #[test]
+    fn triple_click_then_starts_over_and_empty_space_never_chains() {
+        let m = map();
+        let mut mouse = Mouse::default();
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let down = |mouse: &mut Mouse, x, y, t| {
+            mouse
+                .feed(ev(MouseEventKind::Down(MouseButton::Left), x, y), &m, t)
+                .unwrap()
+                .act
+        };
+        let counts: Vec<_> = (0..4)
+            .map(|i| down(&mut mouse, 13, 6, t0 + ms(100 * i)))
+            .collect();
+        let c = |count| MouseAct::Click { count };
+        assert_eq!(counts, [c(1), c(2), c(3), c(1)]);
+        // a press on nothing, then on nothing again: never a double click
+        assert_eq!(down(&mut mouse, 60, 1, t0 + ms(500)), c(1));
+        assert_eq!(down(&mut mouse, 60, 1, t0 + ms(550)), c(1));
+        // a drag start forgets the last press
+        down(&mut mouse, 13, 6, t0 + ms(600));
+        assert_eq!(down(&mut mouse, 40, 3, t0 + ms(650)), MouseAct::DragStart);
+        mouse.feed(
+            ev(MouseEventKind::Up(MouseButton::Left), 40, 3),
+            &m,
+            t0 + ms(660),
+        );
+        assert_eq!(down(&mut mouse, 13, 6, t0 + ms(700)), c(1));
     }
 
     #[test]
