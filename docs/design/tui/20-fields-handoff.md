@@ -64,3 +64,5 @@ Thanks for 0.7.0; `row_starts` and repeat-safe submit work. Left, small:
    `submit_key_fn(impl Fn(&KeyEvent) -> bool)`.
 3. `textarea` paste: tabs become four spaces; a host that keeps tabs needs an option
    (`tab_width(Option<usize>)`).
+
+Filed as https://github.com/cascivo/cascivo/issues/373.

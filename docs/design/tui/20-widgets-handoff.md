@@ -87,3 +87,5 @@ host code. One thing did not work, and two small asks:
    file, so a forgotten `UPDATE_SNAPSHOTS=1` is caught.
 3. **`UPDATE_SNAPSHOTS` only counts as `1`.** Other values (`true`) silently compare. Ask: accept
    any non-empty value except `0`, or document it.
+
+Filed as https://github.com/cascivo/cascivo/issues/373.

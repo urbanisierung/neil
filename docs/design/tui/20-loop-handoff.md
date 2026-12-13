@@ -117,3 +117,5 @@ fn main() {
 
 `strace -f -tt -e trace=epoll_wait ./repro` while idle: `epoll_wait(3, [], 3, 50) = 0` 20 times
 per second. `strace -f -c -e trace=write`: 23 writes for the first frame.
+
+Filed as https://github.com/cascivo/cascivo/issues/373.
