@@ -91,4 +91,4 @@ Copilot side only; the Slack states pass through unchanged for `tui17-thread`.
   skips the review read.
 - `loop_flow` transition table (every state), `copilot` parse cases, storage CAS tests, runner shape,
   CAS and `tests/copilot.rs` cases.
-- Workspace test run and the neil-tui snapshot run: see the last commit message of this lane.
+- `cargo test --workspace --no-fail-fast`: 4,854 passed, 0 failed. `UPDATE_SNAPSHOTS=1 cargo test -p neil-tui`: 769 passed, no snapshot changed.
