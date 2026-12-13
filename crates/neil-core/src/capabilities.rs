@@ -473,7 +473,7 @@ pub static ALL: &[Capability] = &[
         category: Category::Sessions,
         sections: &["rail"],
         files: &[ConfigFile::NeilToml],
-        commands: &[],
+        commands: &["digest"],
         docs: "docs/CONFIG.md",
         setup: None,
         primary: Act::EditFile(ConfigFile::NeilToml),

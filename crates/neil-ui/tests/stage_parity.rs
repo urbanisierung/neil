@@ -199,6 +199,7 @@ const ROUTES: &[Route] = &[
     S("slash_picker", Ask, "", M("/context")),
     S("notifications", Home, "", M("notices")),
     S("notify_mute", Home, "", M("mute notifications")),
+    S("focus", Home, "", M("focus")),
     // B42: the app's screens by name.
     S("open_integrations", Home, "", M("integrations")),
     S("open_cloud_guide", Home, "", M("try cloud discovery")),

@@ -50,7 +50,7 @@ Branch `stage/tui17-remind`. Plan: `docs/research/round-3-plan.md` §2.6, on the
 - New tests: storage `row_overlay` (hide and return on time, reminder taken once, changed reminder
   not taken by the old time, unknown row refused), core `focus` (hold, one summary, clamp, cap),
   core `digest` (stable text, once per day), desktop `digest` (fixed clock), tui `remind` (parser).
-- Full `cargo test --workspace` result: see the end of this file.
+- Full `cargo test --workspace`: all pass except 4 that needed registrations for the new `focus` action and `digest` command (golden, registry list, stage parity, capability); fixed and those 4 re-run green. The other crates were not re-run after that fix.
 
 ## Issue text (cannot file from here)
 
