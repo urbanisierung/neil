@@ -39,6 +39,60 @@ pub fn routine_url(trigger_id: &str) -> Option<String> {
         .then(|| format!("https://{HOST}/code/routines/{trigger_id}"))
 }
 
+/// Longest prompt a pre-filled link carries (bytes, before encoding).
+pub const PROMPT_MAX: usize = 2_000;
+
+fn pct(out: &mut String, s: &str) {
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+}
+
+fn slug_ok(s: &str) -> bool {
+    let part = |p: &str| {
+        !p.is_empty()
+            && p != "."
+            && p != ".."
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    };
+    s.split_once('/').is_some_and(|(o, n)| part(o) && part(n))
+}
+
+fn env_ok(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 100 && s.chars().all(session_id_char)
+}
+
+/// `https://claude.ai/code?prompt=…&repositories=a/b,c/d&environment=…` for a new session.
+/// Carries only the prompt, the repository slugs and the environment id (all percent-encoded).
+/// `None` for an empty or over-long prompt, no repository, a bad slug or a bad environment id.
+pub fn new_session_url(prompt: &str, repos: &[&str], env: Option<&str>) -> Option<String> {
+    if prompt.trim().is_empty() || prompt.len() > PROMPT_MAX || repos.is_empty() {
+        return None;
+    }
+    if !repos.iter().all(|r| slug_ok(r)) || env.is_some_and(|e| !env_ok(e)) {
+        return None;
+    }
+    let mut u = format!("https://{HOST}/code?prompt=");
+    pct(&mut u, prompt);
+    u.push_str("&repositories=");
+    for (i, r) in repos.iter().enumerate() {
+        if i > 0 {
+            u.push_str("%2C");
+        }
+        pct(&mut u, r);
+    }
+    if let Some(e) = env {
+        u.push_str("&environment=");
+        pct(&mut u, e);
+    }
+    Some(u)
+}
+
 /// Longest project link accepted.
 const PROJECT_URL_MAX: usize = 200;
 
@@ -175,6 +229,33 @@ pub fn own_session_id(screen: &str, ignore: &[String]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn new_session_url_encodes_and_limits() {
+        let u = new_session_url(
+            "fix #1 & más",
+            &["acme/widgets", "acme/shared"],
+            Some("env_demo"),
+        );
+        assert_eq!(
+            u.as_deref(),
+            Some(
+                "https://claude.ai/code?prompt=fix%20%231%20%26%20m%C3%A1s&repositories=acme%2Fwidgets%2Cacme%2Fshared&environment=env_demo"
+            )
+        );
+        let u = new_session_url("x", &["acme/widgets"], None).unwrap();
+        assert!(!u.contains("environment"));
+        assert!(new_session_url("", &["acme/widgets"], None).is_none());
+        assert!(new_session_url("x", &[], None).is_none());
+        assert!(new_session_url("x", &["acme"], None).is_none());
+        assert!(new_session_url("x", &["a/b?c"], None).is_none());
+        assert!(new_session_url("x", &["../b"], None).is_none());
+        assert!(new_session_url("x", &["acme/widgets"], Some("e&x=1")).is_none());
+        assert!(new_session_url(&"a".repeat(PROMPT_MAX + 1), &["acme/widgets"], None).is_none());
+        // nothing but the three keys can appear
+        let u = new_session_url("a=b&c=d", &["acme/widgets"], Some("env_demo")).unwrap();
+        assert_eq!(u.matches('&').count(), 2);
+    }
     use super::*;
 
     #[test]

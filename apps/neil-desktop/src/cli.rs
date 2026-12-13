@@ -56,6 +56,15 @@ pub enum Cmd {
         /// Coding agent: `claude` or `opencode` (local only). Default: the profile's default_agent
         #[arg(long)]
         agent: Option<neil_core::Agent>,
+        /// Where it runs: `auto` (by the repository's config), `local`, `cloud` or `url` (a pre-filled claude.ai link)
+        #[arg(long, value_parser = ["auto", "local", "cloud", "url"], conflicts_with_all = ["local", "cloud"])]
+        route: Option<String>,
+        /// Print the pre-filled claude.ai link and start nothing
+        #[arg(long)]
+        print_url: bool,
+        /// Send a `needs_secrets` repository to the cloud anyway (asks to confirm)
+        #[arg(long)]
+        allow_secrets_cloud: bool,
     },
     /// Show why a session is in its current state
     Explain {

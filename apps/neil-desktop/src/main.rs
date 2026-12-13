@@ -447,10 +447,84 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             cloud,
             dir,
             agent,
+            route,
+            print_url,
+            allow_secrets_cloud,
         }) => {
             let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            let repo_slug = repo.as_deref().map(parse::<RepoSlug>).transpose()?;
+            let mut env = env;
+            let mut local = local;
+            let mut cloud = cloud;
+            if route.is_some() || print_url {
+                let want = match (route.as_deref(), print_url) {
+                    (Some(r), _) => neil_core::route::Want::parse(r).unwrap_or_default(),
+                    (None, _) => neil_core::route::Want::Url,
+                };
+                let slug_s = repo_slug.as_ref().map(ToString::to_string);
+                let entry = slug_s
+                    .as_deref()
+                    .and_then(|s| w.cfg.repos.iter().find(|r| r.slug.to_string() == s));
+                let facts = entry.map(|r| neil_core::route::RepoFacts {
+                    slug: slug_s.as_deref().unwrap_or_default(),
+                    cloud_env: r.cloud_env.as_deref(),
+                    cloud_with: &r.cloud_with,
+                    needs_secrets: r.needs_secrets,
+                });
+                let facts = facts.or_else(|| {
+                    slug_s.as_deref().map(|s| neil_core::route::RepoFacts {
+                        slug: s,
+                        cloud_env: None,
+                        cloud_with: &[],
+                        needs_secrets: false,
+                    })
+                });
+                let secrets = facts.is_some_and(|f| f.needs_secrets);
+                let r = neil_core::route::decide(want, facts, allow_secrets_cloud)
+                    .map_err(|e| anyhow!("{e}"))?;
+                if secrets && allow_secrets_cloud && r != neil_core::route::Route::Local {
+                    eprintln!(
+                        "This repository is marked needs_secrets. A cloud session stores its transcript remotely. Type `yes` to continue:"
+                    );
+                    let line = tokio::time::timeout(
+                        Duration::from_secs(60),
+                        tokio::task::spawn_blocking(|| {
+                            let mut l = String::new();
+                            let _ = std::io::stdin().read_line(&mut l);
+                            l
+                        }),
+                    )
+                    .await;
+                    if !matches!(line, Ok(Ok(ref l)) if l.trim() == "yes") {
+                        return Err(anyhow!("not confirmed"));
+                    }
+                }
+                let url = |f: &neil_core::route::RepoFacts| {
+                    let mut repos = vec![f.slug];
+                    repos.extend(f.cloud_with.iter().map(String::as_str));
+                    neil_core::claude_ai::new_session_url(&task, &repos, f.cloud_env)
+                };
+                if print_url || r == neil_core::route::Route::Url {
+                    let f = facts.ok_or_else(|| anyhow!("--print-url needs --repo"))?;
+                    let u = url(&f).ok_or_else(|| {
+                        anyhow!("cannot build the link (empty or over-long task, or a bad repo or environment id)")
+                    })?;
+                    println!("{u}");
+                    return Ok(ExitCode::SUCCESS);
+                }
+                match r {
+                    neil_core::route::Route::Local => local = true,
+                    neil_core::route::Route::Cloud { env: e } => {
+                        cloud = true;
+                        if env.is_none() {
+                            env = e;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             let req = SpawnRequest {
-                repo: repo.as_deref().map(parse::<RepoSlug>).transpose()?,
+                repo: repo_slug,
                 env: env.as_deref().map(parse::<EnvId>).transpose()?,
                 task,
                 title,
