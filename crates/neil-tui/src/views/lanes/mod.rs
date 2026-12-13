@@ -298,6 +298,8 @@ pub enum Msg {
     Brief(kinds::brief::Msg),
     /// Add a plugin item (`a e`) and its row's keys.
     Ext(kinds::ext::Msg),
+    /// A Slack thread row's keys and its reply field (`kinds/slack.rs`).
+    Slack(kinds::slack::Msg),
 }
 
 #[derive(Debug, Default)]
@@ -332,6 +334,10 @@ pub struct State {
     pub brief: Option<kinds::brief::State>,
     /// Add a plugin item (`a e`).
     pub ext: Option<kinds::ext::Pick>,
+    /// The reply field of a Slack thread row (`kinds/slack.rs`).
+    pub slack: Option<kinds::slack::Reply>,
+    /// Where a reply goes (`NoPort` until the thread lane wires the real one).
+    pub slack_port: kinds::slack::Port,
     /// The plugins' item actions (`.` on a plugin item row), read when that menu opens.
     pub ext_acts: Vec<crate::views::home::store::ItemActionLine>,
     /// The last result or error.
@@ -964,6 +970,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Instances(m) => instances::update(app, m, fx),
         Msg::Brief(m) => kinds::brief::update(app, m, fx),
         Msg::Ext(m) => kinds::ext::update(app, m, fx),
+        Msg::Slack(m) => kinds::slack::update(app, m, fx),
         Msg::Scroll(l, d) => match l {
             Lane::Projects => app.lanes.plist.scroll(d),
             Lane::Details => {
@@ -1196,6 +1203,7 @@ pub fn typing(app: &App) -> bool {
             || review::typing(app)
             || handoff::typing(app)
             || kinds::note::typing(app)
+            || kinds::slack::typing(app)
             || kinds::ext::typing(app))
 }
 
@@ -1213,6 +1221,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         || l.commands.is_some()
         || l.picker.is_some()
         || l.brief.is_some()
+        || l.slack.is_some()
         || l.ext.is_some();
     if modal && k.code == KeyCode::F(1) {
         return Some(Some(Root::Layer(crate::views::layers::Msg::Chords(vec![
@@ -1224,6 +1233,9 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
     }
     if app.lanes.brief.is_some() {
         return Some(kinds::brief::key(app, k));
+    }
+    if app.lanes.slack.is_some() {
+        return Some(kinds::slack::key(app, k));
     }
     if app.lanes.local.is_some() {
         return Some(local::key(app, k));
@@ -1568,6 +1580,9 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
     }
     if kinds::brief::typing(app) {
         return kinds::brief::paste(app, t);
+    }
+    if kinds::slack::typing(app) {
+        return kinds::slack::paste(app, t);
     }
     if subs::takes_text(app) {
         return Some(subs::wrap(subs::Msg::Paste(t)));

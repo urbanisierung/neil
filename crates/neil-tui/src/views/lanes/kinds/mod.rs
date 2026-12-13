@@ -14,6 +14,7 @@ pub mod pr;
 pub mod run;
 pub mod service;
 pub mod session;
+pub mod slack;
 pub mod terminal;
 pub mod watch_cmd;
 pub mod watch_pr;
@@ -155,10 +156,6 @@ impl KindView for Plain {
     }
 }
 
-static SLACK: Plain = Plain {
-    nothing: "Slack threads have no link here: Enter shows them in Details",
-};
-
 /// The view of `kind`: the one `match` on the kind in the TUI. A new kind adds one arm.
 pub fn view_of(kind: ActivityKind) -> &'static dyn KindView {
     match kind {
@@ -166,7 +163,7 @@ pub fn view_of(kind: ActivityKind) -> &'static dyn KindView {
         ActivityKind::Cloud => &session::CLOUD,
         ActivityKind::Terminal => &terminal::VIEW,
         ActivityKind::Pr => &pr::VIEW,
-        ActivityKind::Slack => &SLACK,
+        ActivityKind::Slack => &slack::VIEW,
         ActivityKind::WatchPr => &watch_pr::VIEW,
         ActivityKind::WatchCmd => &watch_cmd::VIEW,
         ActivityKind::Note => &note::VIEW,

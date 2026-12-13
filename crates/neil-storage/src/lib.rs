@@ -24,6 +24,7 @@ pub mod reset;
 mod resume;
 mod retention;
 mod routines;
+mod row_overlay;
 mod sessions;
 mod shell;
 mod subs;
