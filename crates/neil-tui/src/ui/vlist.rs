@@ -4,30 +4,39 @@
 
 use super::{RenderCx, Widget};
 use crate::rt::hits::{self, Target};
+use cascivo_tui::prelude::ColorDepth;
+use cascivo_tui::widgets as kit;
+use cascivo_tui::widgets::{NavKeys, Scroll};
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Direction, Rect};
+use ratatui::style::{Modifier, Style};
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Scroll state shared between the model and the leaf (the leaf corrects it while painting).
+/// Scroll state shared between the model and the leaf. The window math is the kit's
+/// [`Scroll`]; this adds what the model needs: a one-shot "follow the selection" flag (the
+/// window otherwise stays put), a wheel offset applied against the *next* frame's length,
+/// and the visible row count for page keys.
 #[derive(Debug, Default)]
 pub struct ListState {
-    top: Cell<usize>,
+    scroll: Scroll,
     follow: Cell<bool>,
+    /// Wheel rows not yet applied (the length they clamp against is the next frame's).
+    pending: Cell<isize>,
     rows: Cell<u16>,
-    /// Top-left cell of the list in the last frame (anchors popups to a row).
-    origin: Cell<(u16, u16)>,
 }
 
 impl ListState {
     pub fn new() -> Rc<Self> {
         Rc::new(Self::default())
     }
-    /// First visible row.
+    /// First visible row, wheel included (clamped by the next frame).
     pub fn top(&self) -> usize {
-        self.top.get()
+        self.scroll
+            .offset()
+            .saturating_add_signed(self.pending.get())
     }
     /// Visible rows in the last frame.
     pub fn rows(&self) -> u16 {
@@ -39,34 +48,45 @@ impl ListState {
     }
     /// Scroll by `d` rows (wheel); the selection stays where it is.
     pub fn scroll(&self, d: i32) {
-        self.top
-            .set(self.top.get().saturating_add_signed(d as isize));
+        self.pending
+            .set(self.pending.get().saturating_add(d as isize));
+    }
+    /// Starts a frame: records the view, adopts `len`, applies the wheel and attaches the
+    /// window to the selection only when [`Self::follow`] asked for it.
+    fn sync(&self, area: Rect, len: usize) {
+        let s = &self.scroll;
+        s.set_view(area, 1);
+        s.scroll_by(0); // detach: the window stays put unless asked to follow
+        s.follow(0, len, usize::from(area.height)); // adopt `len`, clamp the offset
+        let d = self.pending.take();
+        if d != 0 {
+            s.scroll_by(d);
+        }
+        if self.follow.replace(false) {
+            s.follow_once();
+        }
+        self.rows.set(area.height);
     }
     /// [`Self::window`] for a list painted in `area` (remembers where, see [`Self::row_at`]).
     pub fn window_in(&self, area: Rect, len: usize, selected: usize) -> std::ops::Range<usize> {
-        self.origin.set((area.x, area.y));
-        self.window(len, area.height, selected)
+        self.sync(area, len);
+        let rows = usize::from(area.height);
+        if rows == 0 {
+            let top = self.scroll.offset();
+            return top..top;
+        }
+        let top = self
+            .scroll
+            .follow(selected.min(len.saturating_sub(1)), len, rows);
+        top..len.min(top + rows)
     }
     /// The screen cell of row `i` in the last frame, when it was visible.
     pub fn row_at(&self, i: usize) -> Option<(u16, u16)> {
-        let (top, n) = (self.top.get(), usize::from(self.rows.get()));
-        let (x, y) = self.origin.get();
-        (i >= top && i < top + n).then(|| (x, y + (i - top) as u16))
+        self.scroll.row_at(i)
     }
     /// The window for `len` rows in `rows` lines with `selected`; updates the state.
     pub fn window(&self, len: usize, rows: u16, selected: usize) -> std::ops::Range<usize> {
-        let n = usize::from(rows);
-        let mut top = self.top.get().min(len.saturating_sub(n));
-        if self.follow.replace(false) {
-            if selected < top {
-                top = selected;
-            } else if selected >= top + n {
-                top = selected + 1 - n;
-            }
-        }
-        self.top.set(top);
-        self.rows.set(rows);
-        top..len.min(top + n)
+        self.window_in(Rect::new(0, 0, 0, rows), len, selected)
     }
 }
 
@@ -94,21 +114,17 @@ pub fn nav(key: &KeyEvent, selected: usize, len: usize, page: u16) -> Option<usi
 /// Paints row `i` into a one-line rect; `selected` tells it to use the selection style.
 pub type RowFn = dyn Fn(usize, Rect, &mut Buffer, &RenderCx<'_>, bool);
 
-/// The windowed list leaf.
+/// The windowed list leaf: the kit [`cascivo_tui::widgets::VList`] (window, selection style,
+/// keys) with Neil's row painter, shared [`ListState`] and hit map.
 pub struct VList<M> {
     pub id: Cow<'static, str>,
     pub len: usize,
     pub selected: usize,
     pub state: Rc<ListState>,
-    pub row: Rc<RowFn>,
-    /// The message for a new selection (keys).
-    pub select: Rc<dyn Fn(usize) -> M>,
-    /// `false`: letters (`j`/`k`/`g`/`G`) are not navigation, for a list under a text
-    /// field that types them (arrows and pages still move).
-    pub letters: bool,
+    kit: kit::VList<M>,
 }
 
-impl<M> VList<M> {
+impl<M: 'static> VList<M> {
     pub fn new(
         id: impl Into<Cow<'static, str>>,
         len: usize,
@@ -117,21 +133,26 @@ impl<M> VList<M> {
         row: Rc<RowFn>,
         select: Rc<dyn Fn(usize) -> M>,
     ) -> Self {
+        let kit = kit::vlist(len, selected, move |i| select(i), |_| Vec::new())
+            .marker("")
+            .selection_class("bg-selection bold")
+            .nav_keys(NavKeys::default().jump(true).page(true))
+            .scroll(&state.scroll)
+            .paint(move |i, a, b, cx, sel| row(i, a, b, cx, sel));
         Self {
             id: id.into(),
             len,
             selected,
             state,
-            row,
-            select,
-            letters: true,
+            kit,
         }
     }
 
-    /// Letters type instead of moving (see [`VList::letters`]).
+    /// Letters type instead of moving: `j`/`k`/`g`/`G` are not navigation, for a list under
+    /// a text field (arrows and pages still move).
     #[must_use]
     pub fn arrows_only(mut self) -> Self {
-        self.letters = false;
+        self.kit = self.kit.nav_keys(NavKeys::arrows_only());
         self
     }
 }
@@ -139,19 +160,17 @@ impl<M> VList<M> {
 impl<M> Widget<M> for VList<M> {
     fn render(&self, area: Rect, buf: &mut Buffer, cx: &RenderCx<'_>) {
         hits::push(area, Target::new(self.id.clone()));
-        let base = cx.style();
-        let sel = crate::ui::theme::selected(cx, base);
-        for (y, i) in self
-            .state
-            .window_in(area, self.len, self.selected)
-            .enumerate()
-        {
-            let line = Rect::new(area.x, area.y + y as u16, area.width, 1);
-            let is_sel = i == self.selected;
-            if is_sel {
-                buf.set_style(line, sel);
+        self.state.sync(area, self.len);
+        if self.len == 0 {
+            return;
+        }
+        let rows = RefCell::new(Vec::new());
+        self.kit.render(area, buf, &cx.with_item_sink(&rows));
+        let mono = cx.theme.depth() == ColorDepth::None;
+        for (line, i) in rows.into_inner() {
+            if mono && i == self.selected {
+                buf.set_style(line, Style::new().add_modifier(Modifier::REVERSED));
             }
-            (self.row)(i, line, buf, cx, is_sel);
             hits::push(line, Target::new(self.id.clone()).item(i));
         }
     }
@@ -162,12 +181,11 @@ impl<M> Widget<M> for VList<M> {
         true
     }
     fn on_key(&self, key: &KeyEvent) -> Option<M> {
-        if !self.letters && matches!(key.code, KeyCode::Char(_)) {
-            return None;
+        let msg = self.kit.on_key(key);
+        if msg.is_some() {
+            self.state.follow();
         }
-        let i = nav(key, self.selected, self.len, self.state.rows())?;
-        self.state.follow();
-        Some((self.select)(i))
+        msg
     }
 }
 
