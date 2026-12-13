@@ -221,6 +221,8 @@ pub enum Skip {
     QuietHours,
     Duplicate,
     RateLimited,
+    /// Focus mode holds it until focus ends.
+    Held,
 }
 
 impl Skip {
@@ -234,6 +236,7 @@ impl Skip {
             Skip::Focused => "neil has focus (only_when_unfocused)",
             Skip::QuietHours => "quiet hours",
             Skip::Duplicate => "same notification shown within dedupe_secs",
+            Skip::Held => "focus mode is on (held until it ends)",
             Skip::RateLimited => "over max_per_minute",
         }
     }
@@ -669,6 +672,9 @@ impl Notifier {
     ) -> Result<Outcome, BridgeError> {
         match self.decide(r, ctx) {
             Err(s) => Ok(Outcome::Skipped(s)),
+            Ok(_) if neil_core::focus::hold(ctx.now, r.kind.as_str(), &r.title) => {
+                Ok(Outcome::Skipped(Skip::Held))
+            }
             Ok(t) => {
                 self.show(t, on_click)?;
                 if r.kind != Kind::Test {

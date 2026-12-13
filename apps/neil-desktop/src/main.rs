@@ -21,6 +21,7 @@ mod demo_links;
 mod demo_scheduled;
 #[cfg(feature = "app-handle")]
 mod detail_hook;
+mod digest;
 mod doctor;
 #[cfg(feature = "app-handle")]
 mod feedback_ai;
@@ -44,6 +45,7 @@ mod plan;
 mod plugin;
 mod pr_subs;
 mod projects_cmd;
+mod remind;
 mod reset_cmd;
 mod retention;
 mod routines;
@@ -537,6 +539,10 @@ async fn run(mut cli: Cli) -> Result<ExitCode> {
             projects_cmd::run_accounts(&w, a)
         }
         Some(Cmd::Prompts(c)) => projects_cmd::run_prompts(c),
+        Some(Cmd::Digest { since }) => {
+            let w = wire::build_wire_cfg(cli_cfg!(&paths), cli.profile.as_deref())?;
+            digest::run(&w, &since)
+        }
         Some(Cmd::Instances { json }) => {
             let cfg = cli_cfg!(&paths);
             Ok(instances_cmd::run(&wire::data_dir(&cfg), json))
@@ -1145,6 +1151,7 @@ async fn start_ready(
     if let Some(h) = &plugins {
         plugin::register_steps(h, &mut wf_kinds);
     }
+    remind::spawn(&w, profile_name.clone(), stop.clone());
     let wf = workflows::Live::new(&w, profile_name, wf_kinds)?;
     startup::span("workflows");
     spawn_deferred(&w, &wf, stop.clone());

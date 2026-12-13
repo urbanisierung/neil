@@ -301,6 +301,15 @@ fn commands(
         Action::ToggleNotifyMute,
     );
     add(
+        if neil_core::focus::until(now).is_some() {
+            "Focus: end"
+        } else {
+            "Focus: hold all but questions"
+        },
+        "settings",
+        Action::ToggleFocus,
+    );
+    add(
         if crate::perf::enabled() {
             "Performance overlay: hide"
         } else {

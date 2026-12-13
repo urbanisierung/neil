@@ -109,6 +109,12 @@ pub enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// What needs you: open rows, review loops by state, new mentions, failed sessions; read only
+    Digest {
+        /// Look back this far for mentions and failures (`45m`, `24h`, `3d`)
+        #[arg(long, default_value = "24h")]
+        since: String,
+    },
     /// Workflows: defined, repeatable tasks (docs/WORKFLOWS.md)
     #[command(subcommand, name = "wf", alias = "workflow")]
     Wf(WfCmd),

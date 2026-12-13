@@ -1049,6 +1049,17 @@ const CORE: &[ActionSpec] = &[
         NO
     ),
     sp!(
+        Action::ToggleFocus,
+        "focus",
+        "focus: hold notifications except questions",
+        &[],
+        SESSIONS,
+        true,
+        NO,
+        NOL,
+        NO
+    ),
+    sp!(
         Action::ToggleNotifyMute,
         "notify_mute",
         "mute desktop notifications",
@@ -2225,6 +2236,7 @@ kinds! {
     Action::InboxMove(_) => "InboxMove",
     Action::ToggleAdvance => "ToggleAdvance",
     Action::ToggleNotifyMute => "ToggleNotifyMute",
+    Action::ToggleFocus => "ToggleFocus",
     Action::TogglePerf => "TogglePerf",
     Action::FollowUp => "FollowUp",
     Action::OpenPrNum(..) => "OpenPrNum",
