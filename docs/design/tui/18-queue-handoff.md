@@ -50,7 +50,7 @@ all characters type into it.
 ## Checked
 
 `cargo fmt`, `cargo clippy --workspace --all-targets -D warnings`, `UPDATE_SNAPSHOTS=1 cargo test -p neil-tui
---test review_queue` (12 pass). Workspace test run: see the end of this file.
+--test review_queue` (12 pass). `cargo test --workspace --no-fail-fast`: 387 test binaries ok, 0 failed.
 
 ## Issue text (cannot file)
 
