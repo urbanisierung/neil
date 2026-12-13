@@ -145,6 +145,7 @@ z => Snooze
 "Auto-advance after an answer: turn on" | view | Some("Shift+A") | ToggleAdvance
 "Open claude.ai" | fleet | None | OpenClaudeHome
 "Desktop notifications: mute until restart" | settings | None | ToggleNotifyMute
+"Focus: hold all but questions" | settings | None | ToggleFocus
 "Performance overlay: show" | view | Some("Ctrl+Shift+D") | TogglePerf
 "Filter sessions…" | view | Some("/") | Filter
 "Toggle unread only" | view | Some("u") | ToggleUnread
@@ -237,6 +238,7 @@ z => Snooze
 "Auto-advance after an answer: turn on" | view | Some("Shift+A") | ToggleAdvance
 "Open claude.ai" | fleet | None | OpenClaudeHome
 "Desktop notifications: mute until restart" | settings | None | ToggleNotifyMute
+"Focus: hold all but questions" | settings | None | ToggleFocus
 "Performance overlay: show" | view | Some("Ctrl+Shift+D") | TogglePerf
 "Filter sessions…" | view | Some("/") | Filter
 "Toggle unread only" | view | Some("u") | ToggleUnread

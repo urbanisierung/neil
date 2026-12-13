@@ -1369,6 +1369,20 @@ fn reduce_inner(st: &mut UiState, a: Action, ctx: &ReduceCtx) -> Vec<Cmd> {
             }));
             vec![]
         }
+        Action::ToggleFocus => {
+            let line = if neil_core::focus::until(ctx.now).is_some() {
+                match neil_core::focus::stop() {
+                    Some(s) => format!("Focus ended. {}: {}", s.title, s.body),
+                    None => "Focus ended".to_string(),
+                }
+            } else {
+                let m = ctx.cfg.focus.default_minutes;
+                neil_core::focus::start(ctx.now, m);
+                format!("Focus for {m} min: only questions get through")
+            };
+            st.toast = Some(Toast::ok(line));
+            vec![]
+        }
         Action::TogglePerf => {
             let on = !crate::perf::enabled();
             crate::perf::set_enabled(on);

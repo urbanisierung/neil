@@ -750,6 +750,8 @@ pub enum Action {
     TogglePerf,
     /// Mute / unmute native notifications until restart (config stays as it is).
     ToggleNotifyMute,
+    /// Start focus (`[focus] default_minutes`) or end it: only questions get through.
+    ToggleFocus,
     /// Ended session: spawn wizard prefilled with its repository (`next_steps.rs`).
     FollowUp,
     /// Open this tracked pull request of the selected session (pointer; not bindable).

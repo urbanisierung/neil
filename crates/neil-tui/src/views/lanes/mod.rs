@@ -22,6 +22,7 @@ pub mod menu;
 pub mod open;
 pub mod picker;
 pub mod profiles;
+pub mod remind;
 pub mod review;
 pub mod rows;
 pub mod status;
