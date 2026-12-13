@@ -1,17 +1,13 @@
 //! The hardware cursor (plan 0.6). A leaf that edits text asks for the cursor while it
 //! renders ([`request`]); the loop places it after the frame, or hides it when nobody asked.
+//! Shapes and their DECSCUSR bytes are the kit's ([`cascivo_tui::set_cursor_shape`]); Neil's
+//! cursors never blink.
 
 use ratatui::layout::Position;
 use std::cell::Cell;
 
-/// Cursor shape (DECSCUSR).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Shape {
-    #[default]
-    Bar,
-    Block,
-    Underline,
-}
+/// Cursor shape (DECSCUSR): the kit's.
+pub use cascivo_tui::CursorShape as Shape;
 
 /// Where the cursor goes for this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,14 +35,10 @@ pub fn take() -> Option<Cursor> {
     REQ.with(Cell::take)
 }
 
-/// The crossterm command that sets the shape.
-pub fn style(shape: Shape) -> ratatui::crossterm::cursor::SetCursorStyle {
-    use ratatui::crossterm::cursor::SetCursorStyle as S;
-    match shape {
-        Shape::Bar => S::SteadyBar,
-        Shape::Block => S::SteadyBlock,
-        Shape::Underline => S::SteadyUnderScore,
-    }
+/// Writes the shape (steady, never blinking). The kit flushes `w`: inside a frame `w` is
+/// the held writer, so the bytes still go out with the frame.
+pub fn write_shape(w: &mut impl std::io::Write, shape: Shape) -> std::io::Result<()> {
+    cascivo_tui::set_cursor_shape(w, shape, false)
 }
 
 #[cfg(test)]
@@ -76,6 +68,19 @@ mod tests {
             } else {
                 col("border", [])
             }
+        }
+    }
+
+    #[test]
+    fn shapes_are_steady_decscusr() {
+        for (shape, seq) in [
+            (Shape::Bar, "\x1b[6 q"),
+            (Shape::Block, "\x1b[2 q"),
+            (Shape::Underline, "\x1b[4 q"),
+        ] {
+            let mut w = Vec::new();
+            write_shape(&mut w, shape).unwrap();
+            assert_eq!(String::from_utf8(w).unwrap(), seq);
         }
     }
 

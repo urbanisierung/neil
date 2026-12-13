@@ -37,10 +37,10 @@ pub fn write_leave(out: &mut impl Write, modes: Modes) -> std::io::Result<()> {
     if modes.kitty {
         crate::rt::input::kitty_off(out);
     }
+    execute!(out, Show)?;
+    cascivo_tui::reset_cursor_shape(out)?;
     execute!(
         out,
-        Show,
-        ratatui::crossterm::cursor::SetCursorStyle::DefaultUserShape,
         DisableFocusChange,
         DisableBracketedPaste,
         DisableMouseCapture,
@@ -65,17 +65,16 @@ pub fn leave(out: &mut impl Write, modes: Modes) {
 }
 
 /// Leaves the terminal to `f` (the user's editor, a full-screen program) and takes it back:
-/// every mode is restored and the next frame repaints everything. The leave/enter itself is
-/// the kit's [`cascivo_tui::suspend_terminal`] (it also restores when `f` panics); Neil adds
-/// its input reader's gate and the hidden cursor.
+/// every mode is restored and the next frame repaints everything. The hand-over is the kit's
+/// [`cascivo_tui::suspend_terminal_with`]: its hooks pause Neil's input reader before the
+/// terminal is left and resume it once it is back (also when `f` panics), and it hides the
+/// cursor again on re-entry.
 pub fn suspend<R>(
     out: &mut impl Write,
     modes: Modes,
     gate: &crate::rt::wake::ReaderGate,
     f: impl FnOnce() -> R,
 ) -> std::io::Result<(R, Modes)> {
-    gate.pause(true);
-    let _ = out.flush();
     let opts = cascivo_tui::RunOptions {
         mouse: true,
         paste: true,
@@ -83,10 +82,14 @@ pub fn suspend<R>(
         kitty_keyboard: modes.kitty,
         ..Default::default()
     };
-    let r = cascivo_tui::suspend_terminal(&opts, f);
-    let hid = execute!(out, Hide);
-    gate.pause(false);
-    hid?;
+    let hooks = cascivo_tui::SuspendHooks::new()
+        .before(|| {
+            gate.pause(true);
+            let _ = out.flush();
+        })
+        .after(|| gate.pause(false))
+        .hide_cursor(true);
+    let r = cascivo_tui::suspend_terminal_with(&opts, hooks, f);
     Ok((r, modes))
 }
 
@@ -164,6 +167,7 @@ mod tests {
             assert!(off.contains(reset), "leave lacks {reset:?}");
         }
         assert!(off.contains("\x1b[<1u"), "kitty flags popped");
+        assert!(off.contains("\x1b[0 q"), "the user's cursor shape back");
         // the alternate screen is left last: nothing else lands in the user's scrollback
         assert!(off.ends_with("\x1b[?1049l"));
     }

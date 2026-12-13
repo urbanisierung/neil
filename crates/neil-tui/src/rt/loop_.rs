@@ -456,7 +456,7 @@ impl<W: std::io::Write> Screen for Synced<W> {
         queue!(self.0.backend_mut(), BeginSynchronizedUpdate)?;
         self.0.frame(core)?;
         if let Some(c) = core.cursor() {
-            queue!(self.0.backend_mut(), cursor::style(c.shape))?;
+            cursor::write_shape(self.0.backend_mut(), c.shape)?;
         }
         queue!(self.0.backend_mut(), EndSynchronizedUpdate)?;
         let took = t0.elapsed();
