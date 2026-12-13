@@ -26,10 +26,10 @@ pub const MERGED: Role = Role::Custom(0);
 /// render the violets as light blue.
 #[must_use]
 pub fn app_colors(theme: Theme) -> Theme {
-    let idx = if theme.name() == "light" { 98 } else { 135 };
+    use ratatui::style::Color::Magenta;
     theme
-        .with_custom_at(0, (0xa3, 0x71, 0xf7), idx, ratatui::style::Color::Magenta)
-        .with_custom_for("light", 0, (0x82, 0x50, 0xdf))
+        .with_custom_at(0, (0xa3, 0x71, 0xf7), 135, Magenta)
+        .with_custom_at_for("light", 0, (0x82, 0x50, 0xdf), 98, Magenta)
 }
 
 /// The frame class for a focus state.
