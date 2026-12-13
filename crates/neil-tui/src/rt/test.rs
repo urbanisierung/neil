@@ -9,6 +9,7 @@
 use crate::rt::input::{Input, Proto, deliver, sanitize_paste};
 use crate::rt::loop_::{Core, Program};
 use crate::ui::{ColorDepth, Role, Theme};
+use cascivo_tui::testing::{PlainText, SnapshotFormat};
 use neil_ui::keymap::KeyChord;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{
@@ -79,19 +80,10 @@ pub fn role_layers(buf: &Buffer, theme: &Theme) -> (String, String) {
     (fg, bg)
 }
 
-/// The text of a buffer, one line per row (kit `plain_text`, which drops the blank rows at
-/// the end; they are put back so the snapshot keeps the screen's height).
+/// The text of a buffer, one line per row, blank trailing rows kept (the screen's height).
 pub fn text_of(buf: &Buffer) -> String {
-    let t = cascivo_tui::testing::plain_text(buf);
-    let rows = if t.is_empty() { 0 } else { t.lines().count() };
-    let mut s = t;
-    if rows > 0 {
-        s.push('\n');
-    }
-    s.extend(std::iter::repeat_n(
-        '\n',
-        usize::from(buf.area.height).saturating_sub(rows),
-    ));
+    let mut s = PlainText::keep_blank_rows().format(buf, &Theme::default());
+    s.push('\n');
     s
 }
 

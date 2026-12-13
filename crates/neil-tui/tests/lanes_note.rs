@@ -433,7 +433,7 @@ fn find_reads_the_text_of_a_note() {
     t.press("/").type_text("bump version");
     let s = t.render();
     assert!(
-        s.contains("Find (1)") && s.contains("Release checklist · text"),
+        s.contains("Find (1)") && s.contains("Release checklist · tex…"),
         "{s}"
     );
 }

@@ -1,10 +1,10 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Projects ●3 (… ┐┏ ▶ Find (4) ━━━━━━━━━━┓┌ Details ───────────────────────────┐
-│ ▾ Widgets ●2 4 │┃ ◎ Fix the cac  !○✗·· ┃│Fix the cache                       │
-│    Docs   ●1 2 │┃ ● Fix the widget la  ┃│watched PR                          │
-│   Billing ●1 2 │┃ ⎇ fix/layout · Fix   ┃│                                    │
-│                │┃ # #38 Layout grid ·  ┃│Blocked by: CI failing              │
+│ ▾ Widgets ●2 4 │┃ ◎ Fix the ca…  !○✗·· ┃│Fix the cache                       │
+│    Docs   ●1 2 │┃ ● Fix the widget l…  ┃│watched PR                          │
+│   Billing ●1 2 │┃ ⎇ fix/layout · Fix…  ┃│                                    │
+│                │┃ # #38 Layout grid …  ┃│Blocked by: CI failing              │
 │                │┃                      ┃│!○✗··                               │
 │                │┃                      ┃│State      open                     │
 │                │┃                      ┃│CI         CI failing               │
@@ -27,9 +27,9 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggg
 g................gh......................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g..g........lllg.gh.h....................hgggggggggggggggggggggggggggggggggggggg
-g.g.........lllg.gh.g....................hg....................................g
-g................gh.g....................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
+g..gg.......lllg.gh.hh...................hgggggggggggggggggggggggggggggggggggggg
+g.gg........lllg.gh.gg...................hg....................................g
+g................gh.gg...................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g................gh......................hgkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkg
 g................gh......................hg....................................g
 g................gh......................hg....................................g

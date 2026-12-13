@@ -1,7 +1,7 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●1 (1) ───────┐┏ ▶ Activities (14) ━━━━━━━━━━━━━━━┓┌ Details ───────────────────────────────────────────────┐
-│   Widgets        ●1 14 │┃ ▸ ! fix flaky test in …   ✗1 ✓11 ┃│fix flaky test in … (12)                                │
+│   Widgets        ●1 14 │┃ ▸ ! fix flaky test in ……  ✗1 ✓11 ┃│fix flaky test in … (12)                                │
 │                        │┃    ⟳ lexer                    !✗ ┃│Title group: 12 activities whose titles start alike     │
 │                        │┃   ⟳ build green                ✓ ┃│                                                        │
 │                        │┃   ⟳ Add retries                ✓ ┃│✗ fix flaky test in lexer                               │
@@ -43,9 +43,9 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gh..................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g........................gh..g.k.kkkkk....................kl.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gh.g.k...........................gj.hg........................................................g
-g........................gh.g.k...........................gj.hg........................................................g
+g........................gh..ggkkkkkkk....................kl.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g........................gh.ggkk..........................gj.hg........................................................g
+g........................gh.ggkk..........................gj.hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g
 g........................gh..................................hg........................................................g

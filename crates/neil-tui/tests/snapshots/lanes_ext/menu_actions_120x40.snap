@@ -42,9 +42,9 @@
 -- fg (a=bg b=surface c=surface2 d=border e=border_strong f=fg g=muted h=accent i=accent_fg j=success k=warning l=danger m=info n=focus o=selection)
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gg.g.m.kkkkkkkkkkk...............km.gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g........................gg.g.m...........................gg.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g........................gg.g.m...........................gj.gg........................................................g
+g........................gg.ggmmkkkkkkkkkkk...............km.gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
+g........................gg.ggmm..........................gg.ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g........................gg.ggmm..........................gj.gg........................................................g
 g........................gg..................................ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g........................gg..hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh....................................................g
 g........................gg..hffffffffffffff................m.....h....................................................g

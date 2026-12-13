@@ -1,7 +1,7 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Projects ●1 (… ┐┏ ▶ Activities (14) ━━━┓┌ Details ───────────────────────────┐
-│   Widget ●1 14 │┃ ▸ ! fix flaky t  ✗1  ┃│fix flaky test in … (12)            │
+│   Widge… ●1 14 │┃ ▸ ! fix flaky …  ✗1  ┃│fix flaky test in … (12)            │
 │                │┃    ⟳ lexer        !✗ ┃│Title group: 12 activities whose    │
 │                │┃   ⟳ build green    ✓ ┃│titles start alike                  │
 │                │┃   ⟳ Add retries    ✓ ┃│                                    │
@@ -27,9 +27,9 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggg
 g................gh......................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g................gh..g.k.kkkkk........kl.hgggggggggggggggggggggggggggggggggggggg
-g................gh.g.k...............gj.hgggggggggggggggggggggggggggggggggggggg
-g................gh.g.k...............gj.hg....................................g
+g................gh..ggkkkkkkk........kl.hgggggggggggggggggggggggggggggggggggggg
+g................gh.ggkk..............gj.hgggggggggggggggggggggggggggggggggggggg
+g................gh.ggkk..............gj.hg....................................g
 g................gh......................hg....................................g
 g................gh......................hg....................................g
 g................gh......................hg....................................g

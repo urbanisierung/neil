@@ -3,7 +3,7 @@
 ┌ Projects ●1 (… ┐┏ ▶ Activities (5) ━━━━┓┌ Details ───────────────────────────┐
 │   Widgets ●1 5 │┃   ⇄ cargo test    !✗ ┃│$ npm run dev                       │
 │                │┃   ⇄ mkdocs serve   ⧉ ┃│ ▶                                  │
-│                │┃   ⇄ storybook de   ◦ ┃│State      up                       │
+│                │┃   ⇄ storybook d…   ◦ ┃│State      up                       │
 │                │┃   ⇄ bacon check    ↻ ┃│Folder     ~/src/widgets            │
 │                │┃   ⇄ npm run dev    ▶ ┃│Port       5173 (b opens it)        │
 │                │┃                      ┃│Up for     2 min                    │

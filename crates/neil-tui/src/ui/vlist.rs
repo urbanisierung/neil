@@ -83,12 +83,12 @@ impl ListState {
 
 /// The new selection for a navigation key, or `None` when it is not one (kit
 /// [`NavKeys::apply`]: `j`/`k`, arrows, `g`/`G`, Home/End, pages). An empty list still
-/// answers `0` for a nav key, as callers expect (the kit answers `None`).
+/// answers `0` for a nav key, as callers expect: the kit's documented recipe with
+/// [`NavKeys::handles`].
 pub fn nav(key: &KeyEvent, selected: usize, len: usize, page: u16) -> Option<usize> {
-    NavKeys::default()
-        .jump(true)
-        .page(true)
-        .apply(key, selected, len.max(1), usize::from(page))
+    let keys = NavKeys::default().jump(true).page(true);
+    keys.apply(key, selected, len, usize::from(page))
+        .or((len == 0 && keys.handles(key)).then_some(0))
 }
 
 /// Paints row `i` into a one-line rect; `selected` tells it to use the selection style.

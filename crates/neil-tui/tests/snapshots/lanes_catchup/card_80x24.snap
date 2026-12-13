@@ -1,9 +1,9 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Projects ●1 (… ┐┏ ▶ Activities (14) ━━━┓┌ Details ───────────────────────────┐
-│   Widget ●1 14 │┃   ⟳ build green   !✗ ┃│Catch-up                            │
+│   Widge… ●1 14 │┃   ⟳ build green   !✗ ┃│Catch-up                            │
 │                │┃   ⟳ Add retries    ✓ ┃│What changed in the last 12 min     │
-│                │┃ ▸ ≡ fix flaky t  ✓12 ┃│                                    │
+│                │┃ ▸ ≡ fix flaky …  ✓12 ┃│                                    │
 │                │┃                      ┃│✓ done 1 · ✗ failed 1               │
 │                │┃                      ┃│                                    │
 │                │┃                      ┃│› ✓ fix flaky test in lexer         │
@@ -27,8 +27,8 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 gggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggg
 g................gh......................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g................gh.g.k...............gj.hgggggggggggggggggggggggggggggggggggggg
-g................gh.g.g..............jjj.hg....................................g
+g................gh.ggkk..............gj.hgggggggggggggggggggggggggggggggggggggg
+g................gh.gggg.............jjj.hg....................................g
 g................gh......................hg....................................g
 g................gh......................hg....................................g
 g................gh......................hg....................................g

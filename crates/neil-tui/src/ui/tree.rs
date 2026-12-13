@@ -13,7 +13,6 @@ use cascivo_tui::widgets::NavKeys;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::KeyEvent;
 use ratatui::layout::{Direction, Rect};
-use ratatui::style::Modifier;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -88,6 +87,12 @@ pub trait TreeData {
         self.len() == 0
     }
     fn row(&self, i: usize) -> Row<'_>;
+    /// Whether the tree has a fold column: the rows carry a fold state (`Fold::None` is a flat
+    /// list). Read each frame by the kit's `FoldColumn::Auto`, so it must be O(1): the default
+    /// looks at row 0 only (a tree's rows all share the kind).
+    fn has_branches(&self) -> bool {
+        !self.is_empty() && self.row(0).fold != Fold::None
+    }
 }
 
 /// What a key or click asks of the tree's owner.
@@ -101,8 +106,8 @@ pub enum Act {
     Activate(usize),
 }
 
-/// The kit's view of our rows: depth and fold state only (what keys need, and the head the
-/// kit draws); everything else is read again by the painter.
+/// The kit's view of our rows: the kit draws the whole row (head, fold column, label, flag,
+/// right-hand columns); keys read depth and fold state only.
 struct KitRows<P>(P);
 
 impl<P: std::ops::Deref> kit::TreeData for KitRows<P>
@@ -119,8 +124,54 @@ where
             Fold::Closed => kit::Branch::Closed,
             _ => kit::Branch::Leaf,
         };
-        kit::TreeRowRef::new("", usize::from(r.depth), state)
+        let mut k = kit::TreeRowRef::new(r.label, usize::from(r.depth), state)
+            .header(r.head)
+            .min_label(LABEL_MIN);
+        if let Some((m, role)) = r.lead {
+            k = k.lead(m, role);
+        }
+        if let Some(role) = r.tone {
+            k = k.label_role(role);
+        }
+        if let Some((m, role)) = r.flag {
+            k = k.flag(m, role);
+        }
+        k
     }
+    fn columns(&self, i: usize) -> Vec<kit::TreeCol> {
+        columns(&self.0.row(i))
+    }
+    fn has_branches(&self) -> bool {
+        self.0.has_branches()
+    }
+}
+
+/// Cells the label keeps before the status glyphs give way (the old painter kept 12 with its gap).
+const LABEL_MIN: usize = 11;
+
+/// The right-hand side of a row as kit columns, left to right: the status glyphs (one column
+/// each, so each keeps its colour), the needs-me count, the count, and a one-cell margin. The
+/// label is kept off the block by one cell (two before a status column). The status column gives up its last glyphs first,
+/// never below two (a short tally never); the rest never drops.
+fn columns(r: &Row<'_>) -> Vec<kit::TreeCol> {
+    let mut v: Vec<kit::TreeCol> = Vec::with_capacity(r.cells.len() + 3);
+    let tally = is_tally(r.cells);
+    // A status column sits two cells from the label (the blank cell before it, then the cell
+    // the label never takes); the other columns one.
+    let gap = |v: &Vec<kit::TreeCol>| u16::from(v.is_empty());
+    for (k, (g, role)) in r.cells.iter().enumerate() {
+        let c = kit::TreeCol::new(*g).role(*role).gap(2 * gap(&v));
+        v.push(c.keep(tally || k < 2));
+    }
+    if r.alert > 0 {
+        let c = kit::TreeCol::new(format!("●{} ", r.alert)).role(Role::Danger);
+        v.push(c.gap(gap(&v)).keep(true));
+    }
+    if let Some(n) = r.count {
+        v.push(kit::TreeCol::muted(n.to_string()).gap(gap(&v)).keep(true));
+    }
+    v.push(kit::TreeCol::new(" ").gap(gap(&v)).keep(true));
+    v
 }
 
 /// The act a key means at row `sel` of `data`, `None` when it is not a tree key. The keys
@@ -163,25 +214,15 @@ impl<M> Tree<M> {
         state: Rc<ListState>,
         act: Rc<dyn Fn(Act) -> Option<M>>,
     ) -> Self {
-        let rows = data.clone();
-        // A flat tree (its rows have no fold state at all) has no fold column.
-        let fold = if !data.is_empty() && data.row(0).fold == Fold::None {
-            kit::FoldColumn::Never
-        } else {
-            kit::FoldColumn::Always
-        };
         let kit = kit::tree_data(KitRows(data.clone()), selected, |_| ())
             .marker(" ")
             .indent(1)
-            .fold_column(fold)
+            .fold_column(kit::FoldColumn::Auto)
+            .fold_role(Role::Muted)
+            .plain_selection(true)
             .selection_class("bg-selection bold")
             .selection_mono("reverse")
-            .scroll(&state.scroll)
-            .paint(move |i, a, b, cx, sel| {
-                let r = rows.row(i);
-                let head = 1 + u16::from(r.depth) + if r.fold == Fold::None { 0 } else { 2 };
-                paint(&r, a, head, b, cx, sel);
-            });
+            .scroll(&state.scroll);
         Self {
             id: id.into(),
             data,
@@ -226,65 +267,4 @@ fn is_tally(cells: &[(&'static str, super::Role)]) -> bool {
         && cells
             .iter()
             .all(|c| c.0 == "/" || c.0.trim().is_empty() || c.0.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// One row into its line. A selected row keeps the selection colours.
-fn paint(r: &Row<'_>, a: Rect, head: u16, b: &mut Buffer, cx: &RenderCx<'_>, sel: bool) {
-    let st = cx.style();
-    let tone = |role: Role| if sel { st } else { st.fg(cx.theme.color(role)) };
-    let end = a.x + a.width;
-    // Right edge first: the count and the needs-me mark; the label takes what is left.
-    let mut right = end.saturating_sub(1);
-    if let Some(n) = r.count {
-        let s = n.to_string();
-        right = right.saturating_sub(s.len() as u16);
-        b.set_stringn(right, a.y, &s, s.len(), tone(Role::Muted));
-    }
-    if r.alert > 0 {
-        let s = format!("●{} ", r.alert);
-        let w = s.chars().count() as u16;
-        right = right.saturating_sub(w);
-        b.set_stringn(right, a.y, &s, usize::from(w), tone(Role::Danger));
-    }
-    // The status column, but never at the label's cost: the label keeps 12 cells, the
-    // column gives up its last glyphs first (the full state is in Details).
-    let fixed = head + if r.lead.is_some() { 2 } else { 0 };
-    let used = end.saturating_sub(right) + 1 + fixed;
-    let room = (a.width + head).saturating_sub(used + 12);
-    let room = if is_tally(r.cells) {
-        r.cells.len()
-    } else {
-        usize::from(room.max(2))
-    };
-    let cells = &r.cells[..r.cells.len().min(room)];
-    for (g, t) in cells.iter().rev() {
-        right = right.saturating_sub(1);
-        let st = if sel { st } else { st.fg(cx.theme.color(*t)) };
-        b.set_stringn(right, a.y, g, 1, st);
-    }
-    if !cells.is_empty() {
-        right = right.saturating_sub(1);
-    }
-    // The kit drew the fold column in the row style; ours is muted (blank cells too).
-    if r.fold != Fold::None {
-        b[(a.x.saturating_sub(2), a.y)].set_style(tone(Role::Muted));
-    }
-    let mut x = a.x;
-    if let Some((m, role)) = r.lead {
-        b.set_stringn(x, a.y, m, 1, tone(role));
-        x += 2;
-    }
-    let mut label = match r.tone {
-        Some(role) => tone(role),
-        None => st,
-    };
-    if r.head {
-        label = label.add_modifier(Modifier::BOLD);
-    }
-    let flag_w = if r.flag.is_some() { 2 } else { 0 };
-    let room = usize::from(right.saturating_sub(x + 1 + flag_w));
-    let shown = b.set_stringn(x, a.y, r.label, room, label).0;
-    if let Some((m, role)) = r.flag {
-        b.set_stringn(shown + 1, a.y, m, 1, tone(role));
-    }
 }

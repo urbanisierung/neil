@@ -1,8 +1,8 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┏ ▶ Projects (1) ┓┌ Activities (2) ──────┐┌ Details ───────────────────────────┐
-┃   Widgets    2 ┃│   ● Trim the web bu  ││Trim the web bundle                 │
-┃                ┃│   ● Fix flaky uploa  ││local session                       │
+┃   Widgets    2 ┃│   ● Trim the web b…  ││Trim the web bundle                 │
+┃                ┃│   ● Fix flaky uplo…  ││local session                       │
 ┃                ┃│                      ││                                    │
 ┃                ┃│                      ││Repository acme/widgets             │
 ┃                ┃│                      ││Account    default                  │
@@ -27,7 +27,7 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 hhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 h................hg......................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-h................hg.g.h..................ggggggggggggggggggggggggggggggggggggggg
+h................hg.gghh.................ggggggggggggggggggggggggggggggggggggggg
 h................hg......................gg....................................g
 h................hg......................gg....................................g
 h................hg......................gg....................................g
@@ -47,7 +47,7 @@ h................hg......................gg....................................g
 h................hg......................gg....................................g
 h................hg......................gg....................................g
 hhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-ggggggggggggggggggggggggggggggggggggggggggggglllllllllgggggggggggggggggggggggggg
+ggggggggggggggggggggggggggggggggggggggggggggglllllllgggggggggggggggggggggggggggg
 -- bg
 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 ................................................................................
