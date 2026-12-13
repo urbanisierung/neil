@@ -7,6 +7,8 @@ your machine (`--json` for scripts).
 The table below is generated from `neil_core::capabilities::ALL`; a test keeps it current. A
 new config section or command without an entry there fails CI.
 
+Guides for the review loop, the mention inbox and the cloud setup: [REVIEW_LOOP.md](REVIEW_LOOP.md), [MENTIONS.md](MENTIONS.md), [CLOUD_SETUP.md](CLOUD_SETUP.md).
+
 <!-- capabilities:begin -->
 | Capability | What it does | Config keys | Commands | Docs |
 |---|---|---|---|---|
@@ -17,7 +19,8 @@ new config section or command without an entry there fails CI.
 | Other coding agents | Run Codex CLI, Gemini CLI, aider or your own agent as local sessions. | `agent` | - | [AGENTS.md](AGENTS.md) |
 | Resume after a restart | Pick up sessions a restart of Neil left behind with claude --resume. | - | `sessions` | [LOCAL.md](LOCAL.md) |
 | Attachments and images | Drop, paste or pick files for a local session; images in its output show as previews. | - | - | [ATTACHMENTS.md](ATTACHMENTS.md) |
-| Session rail relevance | Shows sessions that need you, run, or changed lately on top; the rest in collapsed groups. | `rail` | `digest` | [CONFIG.md](CONFIG.md) |
+| Session rail relevance | Shows sessions that need you, run, or changed lately on top; the rest in collapsed groups. | `rail` | - | [CONFIG.md](CONFIG.md) |
+| Reminders and daily digest | Snooze or remind a row, hold alerts in focus mode, print what needs you with neil digest. | `focus` | `digest` | [NOTIFICATIONS.md](NOTIFICATIONS.md) |
 | Session grants | Let one MCP tool with pinned arguments run without a prompt, in one session, for a while. | `grants` | - | [GRANTS.md](GRANTS.md) |
 | Review changes | Read what a local session changed, file by file, and send it notes as one prompt (R). | - | - | [REVIEW.md](REVIEW.md) |
 | Handoff | Continue a local session in the cloud, or a cloud session here: read-only checks, one key. | - | - | [CLOUD_FOLLOW.md](CLOUD_FOLLOW.md) |
@@ -74,5 +77,5 @@ new config section or command without an entry there fails CI.
 | Diary | Optional short summaries of finished sessions, per profile, with a spending cap. | `diary` | - | [CONFIG.md](CONFIG.md) |
 | Session names and groups | Optional AI names and group suggestions for sessions. Nothing is grouped without you. | `organize` | `name`, `rename`, `organize` | [ORGANIZE.md](ORGANIZE.md) |
 | Shell history | Records commands typed in a session's shell terminals (redacted, kept locally). | `shell` | - | [SHELLS.md](SHELLS.md) |
-| Global settings | Where Neil keeps its data, how many sessions run at once, and which programs it calls. | `global`, `config_agent`, `focus`, `review_loop`, `mentions` | - | [CONFIG.md](CONFIG.md) |
+| Global settings | Where Neil keeps its data, how many sessions run at once, and which programs it calls. | `global`, `config_agent`, `review_loop`, `mentions` | - | [CONFIG.md](CONFIG.md) |
 <!-- capabilities:end -->

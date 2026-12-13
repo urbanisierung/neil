@@ -473,7 +473,7 @@ pub static ALL: &[Capability] = &[
         category: Category::Sessions,
         sections: &["rail"],
         files: &[ConfigFile::NeilToml],
-        commands: &["digest"],
+        commands: &[],
         docs: "docs/CONFIG.md",
         setup: None,
         primary: Act::EditFile(ConfigFile::NeilToml),
@@ -484,6 +484,19 @@ pub static ALL: &[Capability] = &[
                 (Status::Off, None)
             }
         },
+    },
+    Capability {
+        id: "sessions.remind",
+        title: "Reminders and daily digest",
+        summary: "Snooze or remind a row, hold alerts in focus mode, print what needs you with neil digest.",
+        category: Category::Sessions,
+        sections: &["focus"],
+        files: &[ConfigFile::NeilToml],
+        commands: &["digest"],
+        docs: "docs/NOTIFICATIONS.md",
+        setup: None,
+        primary: Act::EditFile(ConfigFile::NeilToml),
+        check: |_| (Status::Default, None),
     },
     Capability {
         id: "sessions.grants",
@@ -1278,7 +1291,7 @@ pub static ALL: &[Capability] = &[
         title: "Global settings",
         summary: "Where Neil keeps its data, how many sessions run at once, and which programs it calls.",
         category: Category::Data,
-        sections: &["global", "config_agent", "focus", "review_loop", "mentions"],
+        sections: &["global", "config_agent", "review_loop", "mentions"],
         files: &[ConfigFile::NeilToml],
         commands: &[],
         docs: "docs/CONFIG.md",

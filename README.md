@@ -57,6 +57,8 @@ Cargo features: `tui` (default), `ghostty` (needs Zig), `web` (default), `plugin
 
 `neil` shows the Stage: a one-row Line (what waits for you, fleet counts), one pane for the oldest item that needs you (Triage) or up to three panes (Focus), and full-screen lists called lenses. The layout follows the terminal width: under 100 columns one pane, 200 and more three. Layout, keys and safety invariants: [docs/UX.md](docs/UX.md).
 
+Review loop (Copilot and a Slack thread for your own PRs, manual keys, visible caps): [docs/REVIEW_LOOP.md](docs/REVIEW_LOOP.md). Slack mention inbox: [docs/MENTIONS.md](docs/MENTIONS.md). Cloud environments, secrets and Slack with the laptop closed: [docs/CLOUD_SETUP.md](docs/CLOUD_SETUP.md).
+
 Feedback (a bug, a feature, an idea): menu entry **Send feedback to Neil…** or `neil feedback`. It opens a prefilled GitHub issue for you to review; nothing is sent by Neil. See [docs/FEEDBACK.md](docs/FEEDBACK.md).
 Integrations (GitHub, Slack through Claude's connector, Narro, tools, workflows, …) are set up and tested in one
 place: the hub (`Ctrl+,`) or `neil connect`, see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).

@@ -44,6 +44,9 @@
       "title": "Integrations",
       "items": [
         "slack-threads",
+        "review-loop",
+        "mentions",
+        "cloud-setup",
         "anu",
         "narro",
         "plugins",
