@@ -177,8 +177,6 @@ pub struct MouseIn {
 pub struct Mouse {
     /// Multi-click counting is the kit's; `None` on empty space never chains.
     clicks: ClickCounter<Target>,
-    /// The clock origin for `clicks` (the first press).
-    epoch: Option<Instant>,
     capture: Option<(Target, (u16, u16))>,
     /// Report motion without a button as [`MouseAct::Hover`].
     pub motion: bool,
@@ -188,7 +186,6 @@ impl Default for Mouse {
     fn default() -> Self {
         Self {
             clicks: ClickCounter::with_interval(MULTI_CLICK),
-            epoch: None,
             capture: None,
             motion: false,
         }
@@ -222,11 +219,7 @@ impl Mouse {
                     return out(MouseAct::DragStart, under);
                 }
                 let count = match &under {
-                    Some(u) => {
-                        let epoch = *self.epoch.get_or_insert(now);
-                        let at = now.saturating_duration_since(epoch);
-                        self.clicks.count(ev.kind, u.clone(), at)
-                    }
+                    Some(u) => self.clicks.count_at(ev.kind, u.clone(), now),
                     None => {
                         self.clicks.reset();
                         1
