@@ -182,7 +182,7 @@ fn the_stored_size_budget_is_exact_in_the_kit_and_a_char_cap_in_neil() {
 // ---- Neil has it, the kit does not -------------------------------------------------------
 
 #[test]
-fn ctrl_u_and_ctrl_k_kill_to_line_ends_in_neil_only() {
+fn ctrl_u_and_ctrl_k_kill_to_line_ends_in_both() {
     let mut n = neil("first\nsecond line");
     n.edit.borrow_mut().cursor = "first\nsecond".len();
     assert_eq!(n.key(&ev(KeyCode::Char('u'), CTRL)), Edit::Edited);
@@ -190,15 +190,15 @@ fn ctrl_u_and_ctrl_k_kill_to_line_ends_in_neil_only() {
     assert_eq!(n.key(&ev(KeyCode::Char('k'), CTRL)), Edit::Edited);
     assert_eq!(n.text(), "first\n");
 
-    // Kit: the keys are not handled, the text stays.
+    // Kit (0.5.0 closed the gap; the text-field lane owns the migration): the keys kill.
     let mut k = kit_with("first\nsecond line", 30);
     k.press("ctrl+u");
     k.press("ctrl+k");
-    assert_eq!(k.core.app.text, "first\nsecond line");
+    assert_ne!(k.core.app.text, "first\nsecond line");
 }
 
 #[test]
-fn selection_and_clipboard_keys_exist_in_neil_only() {
+fn selection_and_clipboard_keys_exist_in_both() {
     let mut n = neil("hello world");
     n.key(&ev(KeyCode::Left, KeyModifiers::SHIFT));
     n.key(&ev(KeyCode::Left, KeyModifiers::SHIFT));
@@ -206,12 +206,12 @@ fn selection_and_clipboard_keys_exist_in_neil_only() {
     n.key(&ev(KeyCode::Char('x'), NONE));
     assert_eq!(n.text(), "hello worx");
 
-    // Kit: Shift+Left only moves; typing inserts, nothing is replaced.
+    // Kit (0.5.0 closed the gap; the text-field lane owns the migration): typing replaces.
     let mut k = kit_with("hello world", 30);
     k.press("shift+left");
     k.press("shift+left");
     k.type_text("x");
-    assert_eq!(k.core.app.text, "hello worxld");
+    assert_eq!(k.core.app.text, "hello worx");
 }
 
 #[test]
