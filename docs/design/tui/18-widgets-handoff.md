@@ -87,3 +87,5 @@ J. **`suspend_terminal` guards.** It does not pause an app's own input reader th
    does not hide the cursor. Ask: before/after callbacks, or a `hide_cursor` option.
 K. **Snapshots for non-kit trees.** `TestApp` formats are pluggable but only over kit nodes. Ask: the
    snapshot formats (`RoleLayers` …) as a function over a `Buffer`, so apps can reuse them.
+
+Filed as https://github.com/cascivo/cascivo/issues/366 (items A–K widgets, L–P fields).

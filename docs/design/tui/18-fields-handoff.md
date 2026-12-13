@@ -39,3 +39,5 @@ Thanks for 0.5.0; pinned segments, the cap, the separator, selection and word wr
    `Node::handle_mouse(ev, rect)`, `Node::cursor_at(rect)`.
 5. `textarea`: `on_submit` is fixed to Enter. Ask: a submit-key option so a host can make Enter
    insert a newline while its own chord sends.
+
+Filed as https://github.com/cascivo/cascivo/issues/366 (items A–K widgets, L–P fields).
