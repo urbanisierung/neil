@@ -65,7 +65,9 @@ pub fn leave(out: &mut impl Write, modes: Modes) {
 }
 
 /// Leaves the terminal to `f` (the user's editor, a full-screen program) and takes it back:
-/// every mode is restored and the next frame repaints everything.
+/// every mode is restored and the next frame repaints everything. The leave/enter itself is
+/// the kit's [`cascivo_tui::suspend_terminal`] (it also restores when `f` panics); Neil adds
+/// its input reader's gate and the hidden cursor.
 pub fn suspend<R>(
     out: &mut impl Write,
     modes: Modes,
@@ -73,11 +75,19 @@ pub fn suspend<R>(
     f: impl FnOnce() -> R,
 ) -> std::io::Result<(R, Modes)> {
     gate.pause(true);
-    leave(out, modes);
-    let r = f();
-    let m = enter(out);
+    let _ = out.flush();
+    let opts = cascivo_tui::RunOptions {
+        mouse: true,
+        paste: true,
+        focus_events: true,
+        kitty_keyboard: modes.kitty,
+        ..Default::default()
+    };
+    let r = cascivo_tui::suspend_terminal(&opts, f);
+    let hid = execute!(out, Hide);
     gate.pause(false);
-    Ok((r, m?))
+    hid?;
+    Ok((r, modes))
 }
 
 /// What the launcher registers so a view can hand the terminal over (see [`external`]).
