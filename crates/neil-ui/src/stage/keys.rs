@@ -1032,6 +1032,7 @@ pub mod lanes {
         ("w", "catch-up"),
         ("R", "review changes"),
         ("H", "handoff: cloud / here"),
+        ("T", "remind me"),
         ("%", "usage"),
         ("I", "instances"),
     ];
@@ -1313,6 +1314,12 @@ pub mod lanes {
         ("Ctrl+g g", "send Ctrl+g"),
     ];
     pub const NAME: &[(&str, &str)] = &[("Enter", "save"), ("Esc", "cancel")];
+    /// The remind prompt (`T` on an activity row): a time, then an optional note.
+    pub const REMIND: &[(&str, &str)] = &[
+        ("Enter", "set"),
+        ("Esc", "cancel"),
+        ("type", "1h, 30m, tomorrow 9am, then a note"),
+    ];
     /// V4: a lanes confirm. `y` or the commit key answers; any other key cancels.
     pub const DELETE: &[(&str, &str)] = &[("y", "delete"), ("other key", "cancel")];
     pub const ARCHIVE: &[(&str, &str)] = &[("y", "archive"), ("other key", "cancel")];

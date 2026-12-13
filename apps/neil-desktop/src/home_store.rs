@@ -545,6 +545,12 @@ impl Store for DesktopStore {
     fn row_snooze(&self, a: ActivityId, until: i64) -> Result<(), String> {
         (self.w.db.row_overlay_snooze(a, until)).map_err(|e| e.to_string())
     }
+    fn utc_offset(&self) -> i64 {
+        i64::from(crate::ledger_cmd::local_offset())
+    }
+    fn row_remind(&self, a: ActivityId, at: Option<i64>, text: &str) -> Result<(), String> {
+        (self.w.db.row_remind(a, at, text)).map_err(|e| e.to_string())
+    }
     fn nest(&self, child: ActivityId, parent: ActivityId) -> Result<(), String> {
         self.w
             .db

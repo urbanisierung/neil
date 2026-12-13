@@ -117,6 +117,7 @@ fn the_first_board_read_puts_the_oldest_item_on_stage() {
         perms: Default::default(),
         stalls: Default::default(),
         now: fx.now,
+        row_snoozed: Default::default(),
     };
     t.msg(Msg::Stage(StageMsg::Read(Arc::new(r))));
     assert_eq!(on_stage(&t), Some(fid(ASK_YES_NO)));

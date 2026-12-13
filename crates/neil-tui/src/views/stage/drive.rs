@@ -267,6 +267,25 @@ pub fn run(app: &mut App, out: Vec<Cmd>, fx: &mut Fx) {
             crate::term::local(app, l, fx);
             continue;
         }
+        // An item snooze is also the row's (`row_overlay`, seen by every instance and the
+        // lanes): written on a job, then the board is read.
+        if let Cmd::ItemOverlay {
+            key,
+            edit: neil_ui::stage::item_overlay::ItemEdit::Snooze(until),
+        } = &c
+            && let Some(j) = app.jobs.as_ref()
+        {
+            let (key, op) = (key.clone(), neil_ui::handle::RowOp::Snooze(*until));
+            j.blocking(move |h| {
+                // The stage's own snooze stands whatever this answers (an item without a row).
+                if let Some(rows) = h.hub.as_ref().and_then(|x| x.rows.as_ref()) {
+                    let _ = (rows.set)(&key, &op);
+                }
+                let r = super::read::read(h);
+                Some(crate::Msg::Stage(super::Msg::Read(std::sync::Arc::new(r))))
+            });
+            continue;
+        }
         if matches!(c, Cmd::Refresh | Cmd::ItemOverlay { .. }) {
             if let Some(j) = app.jobs.as_ref() {
                 j.read_board();

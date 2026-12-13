@@ -139,6 +139,7 @@ fn handle(rt: tokio::runtime::Handle, calls: Arc<Calls>, cloud: bool) -> AppHand
             }) as Arc<neil_ui::handle::CloudCheckFn>
         }),
         workflows: None,
+        rows: None,
     };
     let (open_calls, cfg2) = (calls.clone(), Arc::new(cfg));
     AppHandle {

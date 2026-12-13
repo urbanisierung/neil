@@ -1228,7 +1228,7 @@ async fn start_ready(
     if let Some(h) = &plugins {
         plugin::register_steps(h, &mut wf_kinds);
     }
-    remind::spawn(&w, profile_name.clone(), stop.clone());
+    remind::spawn(&w, profile_name.clone(), stop.clone(), true);
     let wf = workflows::Live::new(&w, profile_name, wf_kinds)?;
     startup::span("workflows");
     spawn_deferred(&w, &wf, stop.clone());

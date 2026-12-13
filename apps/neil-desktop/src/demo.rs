@@ -2638,6 +2638,8 @@ pub async fn run() -> Result<ExitCode> {
 
     let stop = CancellationToken::new();
     tokio::spawn(w.orchestrator.clone().run(stop.clone()));
+    // Reminders set in the demo fire (on its throwaway store); no daily digest.
+    crate::remind::spawn(&w, "default".into(), stop.clone(), false);
     // The footer's source ages (WP8): the demo's cloud source reads fine every 20 s.
     // `NEIL_DEMO_CLOUD_DOWN=1` (stage shots of §17 rows 5 and 6): its last good read was 6
     // minutes ago and it reads nothing more; GitHub is not touched.

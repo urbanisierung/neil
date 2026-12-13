@@ -621,6 +621,10 @@ pub struct StageData {
     /// Pin, mute and snooze of the items of `extra` (`stage::item_overlay`, task 14.5):
     /// the queue takes `extra` through it ([`of`]).
     pub items: crate::stage::item_overlay::ItemOverlays,
+    /// Items whose activity row is snoozed in the store (`row_overlay`, any instance),
+    /// read with the board (`HubHooks::rows`); ids lower case. Out of the queue as a
+    /// snooze of [`Self::items`] is.
+    pub row_snoozed: std::collections::BTreeSet<ItemKey>,
     /// What the shell told of the config (`stage::other_items`): a restart is needed, a
     /// change by Claude waits.
     pub told: crate::stage::other_items::Told,

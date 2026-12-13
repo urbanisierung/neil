@@ -935,6 +935,24 @@ fn lane_rename() -> Box<dyn Rig> {
     rig(t, lane_name_text)
 }
 
+/// `T` on an activity row: the remind prompt.
+fn lane_remind() -> Box<dyn Rig> {
+    let mut t = lane_at(true, WIDE.0, WIDE.1);
+    let db = t.core.app.1.clone();
+    let p = db.projects_all().unwrap()[0].id;
+    let a = (db.activities(neil_storage::ActivityScope::All).unwrap())[0].id;
+    db.activity_file(a, Some(p), 1_000).unwrap();
+    t.msg(Msg::Home(neil_tui::views::home::Msg::Reload));
+    t.press("tab").press("shift+t");
+    rig(t, |t| {
+        use neil_tui::views::lanes::Mode;
+        Got::Exact(match &lanes_of(t).mode {
+            Mode::Remind { text, .. } => text.clone(),
+            other => format!("<no remind field: {other:?}>"),
+        })
+    })
+}
+
 fn lane_picker_filter() -> Box<dyn Rig> {
     let mut t = lane_at(true, WIDE.0, WIDE.1);
     // `a`: the picker; Down + Enter: the group of discovered local sessions.
@@ -1182,6 +1200,7 @@ fn rows() -> Vec<Row> {
         }),
         row("lanes new project (n)", lane_new_project).cap(80),
         row("lanes rename (r)", lane_rename).cap(80),
+        row("lanes remind (T)", lane_remind).cap(240),
         row("lanes picker filter", lane_picker_filter).lead_marks(),
         row("lanes picker: watch a command", lane_picker_command),
         row("lanes local flow: repos filter", lane_local_repos).drop(" "),

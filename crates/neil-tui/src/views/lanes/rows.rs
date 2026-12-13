@@ -360,7 +360,10 @@ fn project_acts(
         s.loose.contains(&a.id)
             || (a.project_id.is_none() && a.parent_id.is_some_and(|q| s.loose.contains(&q)))
     };
+    // A snoozed row (`row_overlay`) and what is filed under it are out until they wake.
+    let snoozed = |a: ActivityId| s.snoozed.binary_search(&a).is_ok();
     let mine: Vec<usize> = (0..s.acts.len())
+        .filter(|&i| !snoozed(s.acts[i].id) && !s.acts[i].parent_id.is_some_and(snoozed))
         .filter(|&i| {
             if p == LOOSE {
                 loose(i)
@@ -840,6 +843,30 @@ mod tests {
             &RefMap::new(),
         );
         assert_eq!(r.len(), 2, "child of 10 and the group's rows are folded");
+    }
+
+    #[test]
+    fn a_snoozed_row_and_its_children_are_out() {
+        let s = Snapshot {
+            snoozed: vec![10],
+            ..snap()
+        };
+        let r = activities(
+            &s,
+            1,
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            &|_| false,
+            &RefMap::new(),
+        );
+        let ids: Vec<_> = (r.iter())
+            .filter_map(|r| match r {
+                ARow::Act { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, [12, 13]);
     }
 
     fn refs() -> RefMap {

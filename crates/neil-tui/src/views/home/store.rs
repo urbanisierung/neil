@@ -87,6 +87,11 @@ pub struct Snapshot {
     /// The services this Neil started, as their host sees them (the desktop store fills
     /// it; `views::lanes::kinds::service`).
     pub services: Vec<(ActivityId, neil_orchestrator::service::View)>,
+    /// Rows hidden at `now` (`row_overlay` snooze), sorted: the lanes leave them out until
+    /// a read after their time.
+    pub snoozed: Vec<ActivityId>,
+    /// Reminders set on rows (`row_overlay`): row, unix time, text. Details shows them.
+    pub reminders: Vec<(ActivityId, i64, String)>,
     pub now: i64,
     /// The find index (`/` in the lanes): one lowercase string per project and activity,
     /// archived projects included; built on the job that reads the snapshot
@@ -617,6 +622,15 @@ pub trait Store: Send + Sync {
     fn row_snooze(&self, _a: ActivityId, _until: i64) -> Result<(), String> {
         Err("snoozing is not available here".into())
     }
+    /// Seconds east of UTC of the person's zone (the remind prompt's `tomorrow 9`). The
+    /// default is UTC.
+    fn utc_offset(&self) -> i64 {
+        0
+    }
+    /// Sets (`Some`) or clears the reminder of row `a` (`row_overlay`). Blocks.
+    fn row_remind(&self, _a: ActivityId, _at: Option<i64>, _text: &str) -> Result<(), String> {
+        Err("reminders are not available here".into())
+    }
     /// The user's GitHub repositories in scope (gh CLI; Neil reads no token). `None`: gh is
     /// missing or not signed in. Blocks (network).
     fn gh_repos(&self) -> Option<Vec<String>> {
@@ -732,6 +746,9 @@ impl Store for neil_storage::Db {
     fn row_snooze(&self, a: ActivityId, until: i64) -> Result<(), String> {
         self.row_overlay_snooze(a, until).map_err(e)
     }
+    fn row_remind(&self, a: ActivityId, at: Option<i64>, text: &str) -> Result<(), String> {
+        neil_storage::Db::row_remind(self, a, at, text).map_err(e)
+    }
     fn activity_state_get(&self, a: ActivityId) -> Option<neil_core::kind::ItemState> {
         neil_storage::Db::activity_state(self, a).ok().flatten()
     }
@@ -805,7 +822,13 @@ impl Store for neil_storage::Db {
             tokens.push((p.id, t, ids.len()));
         }
         let review = review_wanted(&neil_storage::Db::pr_subs(self).map_err(e)?);
+        let snoozed = self.rows_snoozed(now).map_err(e)?;
+        let reminders = (self.reminders_due(i64::MAX, 500).map_err(e)?.into_iter())
+            .map(|r| (r.activity_id, r.remind_at, r.text))
+            .collect();
         let s = Snapshot {
+            snoozed,
+            reminders,
             states,
             services: Vec::new(),
             tokens,

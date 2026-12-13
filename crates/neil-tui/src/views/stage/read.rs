@@ -24,6 +24,8 @@ pub struct Read {
     pub stalls: BTreeMap<SessionId, i64>,
     /// Unix seconds of the read.
     pub now: i64,
+    /// Queue items whose activity row is snoozed (`HubHooks::rows`).
+    pub row_snoozed: BTreeSet<stage::queue::ItemKey>,
 }
 
 impl std::fmt::Debug for Read {
@@ -81,7 +83,11 @@ pub fn read(h: &AppHandle) -> Read {
             Some((id.clone(), neil_ui::rail::stalled_output_at(ev)?))
         })
         .collect();
+    let row_snoozed = (h.hub.as_ref().and_then(|x| x.rows.as_ref()))
+        .map(|r| (r.snoozed)(now).into_iter().collect())
+        .unwrap_or_default();
     Read {
+        row_snoozed,
         views: Arc::new(v),
         board,
         waits,
@@ -118,6 +124,9 @@ pub fn apply(app: &mut App, r: &Read) {
     }
     if let Some(extra) = stage::other_items::fed(st, r.now) {
         st.stage.extra = extra;
+    }
+    if st.stage.row_snoozed != r.row_snoozed {
+        st.stage.row_snoozed = r.row_snoozed.clone();
     }
     if let Some(items) = stage::item_overlay::settled(st, r.now) {
         st.stage.items = items;

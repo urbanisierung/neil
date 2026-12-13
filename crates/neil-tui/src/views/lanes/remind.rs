@@ -64,6 +64,20 @@ pub fn parse(input: &str, now: i64, offset: i64) -> Result<Remind, String> {
     })
 }
 
+/// When `at` is, for the person, seen at `now` in a zone `offset` seconds east of UTC:
+/// `14:05`, `tomorrow 09:00`, or `in 3 days, 09:00`.
+pub fn when(at: i64, now: i64, offset: i64) -> String {
+    let local = at + offset;
+    let days = local.div_euclid(86_400) - (now + offset).div_euclid(86_400);
+    let s = local.rem_euclid(86_400);
+    let hm = format!("{:02}:{:02}", s / 3600, s % 3600 / 60);
+    match days {
+        ..=0 => hm,
+        1 => format!("tomorrow {hm}"),
+        n => format!("in {n} days, {hm}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +113,14 @@ mod tests {
         assert_eq!(parse("tomorrow 12am", NOW, 0).unwrap().at, d);
         let r = parse("tomorrow ping the team", NOW, 0).unwrap();
         assert_eq!((r.at, r.text.as_str()), (d + 9 * 3600, "ping the team"));
+    }
+
+    #[test]
+    fn when_reads_as_a_clock() {
+        assert_eq!(when(NOW + 300, NOW, 0), "10:05");
+        assert_eq!(when(NOW + 300, NOW, 3600), "11:05");
+        assert_eq!(when(NOW + 86_400, NOW, 0), "tomorrow 10:00");
+        assert_eq!(when(NOW + 3 * 86_400, NOW, 0), "in 3 days, 10:00");
     }
 
     #[test]

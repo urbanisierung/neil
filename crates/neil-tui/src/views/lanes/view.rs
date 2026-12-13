@@ -269,7 +269,7 @@ fn projects(app: &App) -> Vec<Node<Root>> {
             out.push(muted("Running sessions stop."));
             out.push(gap());
         }
-        Mode::Normal => {}
+        Mode::Normal | Mode::Remind { .. } => {}
     }
     let (mut r, i) = super::project_rows(app);
     super::rows::rollup(&app.home.snap, &mut r, &|x| super::status::needs(app, x));
@@ -314,6 +314,21 @@ fn projects(app: &App) -> Vec<Node<Root>> {
 }
 
 fn activities(app: &App) -> Vec<Node<Root>> {
+    let Mode::Remind { text, .. } = &app.lanes.mode else {
+        return act_list(app);
+    };
+    let mut out = vec![
+        muted("Remind me (1h, tomorrow 9am, then a note):"),
+        crate::ui::text(format!("{text}▏"))
+            .class("truncate shrink-0 text-accent")
+            .into(),
+        gap(),
+    ];
+    out.extend(act_list(app));
+    out
+}
+
+fn act_list(app: &App) -> Vec<Node<Root>> {
     if let Some(v) = super::find::results(app) {
         return v;
     }
@@ -424,6 +439,15 @@ fn details(app: &App) -> Vec<Node<Root>> {
                 fact("Account", x.account.as_deref().unwrap_or("default")),
                 fact("Id", &x.key),
             ]);
+            if let Some((_, at, note)) = snap.reminders.iter().find(|r| r.0 == x.id) {
+                let m = (at - snap.now).max(0) / 60;
+                let left = match m {
+                    0 => "due".to_string(),
+                    1..120 => format!("in {m} min"),
+                    _ => format!("in {} h", m / 60),
+                };
+                v.push(fact("Reminder", format!("{left} {note}").trim_end()));
+            }
             if let Some(t) = super::kinds::tokens_line(app, x) {
                 v.push(fact("Tokens", t));
             }
@@ -736,6 +760,7 @@ pub fn footer(app: &App) -> Node<Root> {
                 super::review::hints(app).into_iter().collect()
             }
             (Mode::Name { .. }, _) => vec![hints::NAME],
+            (Mode::Remind { .. }, _) => vec![hints::REMIND],
             (Mode::Delete(_), _) => vec![hints::DELETE],
             (Mode::Archive(_), _) => vec![hints::ARCHIVE],
             (Mode::Move(_), _) => vec![hints::MOVE],

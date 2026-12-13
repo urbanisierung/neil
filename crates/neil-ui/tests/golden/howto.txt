@@ -92,6 +92,7 @@ c | copy branch
 G | grant for the waiting session
 R | review changes
 H | handoff: cloud / here
+T | remind me
 Enter/i | type
 h | back
 [ ] | tabs

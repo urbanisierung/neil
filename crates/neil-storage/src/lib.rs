@@ -63,7 +63,7 @@ pub use prs::PrTrackerRow;
 pub use resume::{ResumeRow, ResumeState};
 pub use retention::{RetentionLimits, RetentionStats};
 pub use review_loop::{LoopRow, MAX_FINDING_CHARS, MAX_FINDINGS};
-pub use row_overlay::{DigestFacts, DueReminder, RowOverlay};
+pub use row_overlay::{DigestFacts, DueReminder, MAX_REMIND_TEXT, RowOverlay};
 pub use sessions::{ArchiveCandidate, SessionFilter, SessionRow, SessionStatus};
 pub use shell::{
     MAX_PER_SESSION as SHELL_MAX_PER_SESSION, MAX_TOTAL as SHELL_MAX_TOTAL, NewShellCommand,

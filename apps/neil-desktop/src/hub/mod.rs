@@ -12,6 +12,7 @@ pub(crate) use diary::ensure_topic;
 pub(crate) mod feed;
 mod ledger;
 pub(crate) mod prs;
+pub(crate) mod rows;
 mod settings;
 pub(crate) mod shell_history;
 pub(crate) mod workflows;
@@ -370,6 +371,7 @@ impl Hub {
             // nothing.
             cloud_check: Some(Arc::new(crate::cloud_api_source::check_now)),
             workflows: Some(Arc::new(move || workflows::lens(&wf.ctx))),
+            rows: Some(rows::hooks(hub.ctx.db.clone())),
         }
     }
 }

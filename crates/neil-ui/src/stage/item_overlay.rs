@@ -232,18 +232,24 @@ fn listed<'a>(st: &'a UiState, key: &ItemKey) -> Option<&'a ExtItem> {
 /// muted, and with the pin of the store. With an empty store it is `StageData::extra`
 /// itself, and nothing is copied.
 pub fn shown(st: &UiState, now: i64) -> Cow<'_, [ExtItem]> {
-    let (store, extra) = (&st.stage.items, &st.stage.extra);
-    if store.is_empty() {
+    let (store, extra, rows) = (&st.stage.items, &st.stage.extra, &st.stage.row_snoozed);
+    if store.is_empty() && rows.is_empty() {
         return Cow::Borrowed(extra);
     }
-    let all = extra.iter().filter_map(|e| match store.get(&key(e)) {
-        None => Some(e.clone()),
-        Some(o) if o.out(state(st, e), now) => None,
-        Some(o) => Some(ExtItem {
-            pinned: e.pinned || o.pinned,
-            ..e.clone()
-        }),
-    });
+    let row_out = |e: &ExtItem| {
+        !rows.is_empty() && rows.contains(&ItemKey::new(e.kind, e.id.to_ascii_lowercase()))
+    };
+    let all = extra
+        .iter()
+        .filter(|e| !row_out(e))
+        .filter_map(|e| match store.get(&key(e)) {
+            None => Some(e.clone()),
+            Some(o) if o.out(state(st, e), now) => None,
+            Some(o) => Some(ExtItem {
+                pinned: e.pinned || o.pinned,
+                ..e.clone()
+            }),
+        });
     Cow::Owned(all.collect())
 }
 
@@ -543,5 +549,17 @@ mod tests {
         st.stage.extra[3].title = "3 sessions to resume".into();
         assert_ne!(state(&st, &st.stage.extra[3]), two);
         let _ = neil;
+    }
+
+    #[test]
+    fn a_row_snoozed_in_the_store_is_out_of_the_queue() {
+        let mut st = UiState::default();
+        st.stage.extra = vec![
+            ext(ItemKind::Pr, "Acme/Widgets#42", NOW - 10),
+            ext(ItemKind::Run, "r1", NOW - 20),
+        ];
+        st.stage.row_snoozed = [k(ItemKind::Pr, "acme/widgets#42")].into();
+        let ids: Vec<_> = shown(&st, NOW).iter().map(|e| e.id.clone()).collect();
+        assert_eq!(ids, ["r1"]);
     }
 }

@@ -37,6 +37,8 @@ const BRIEF_MAX: usize = 600;
 const LINE_MAX: usize = 160;
 /// Longest reply sent (characters).
 pub const REPLY_MAX: usize = 3_000;
+/// What `b` says once the row is hidden.
+const SNOOZED: &str = "Snoozed for a day";
 /// How long `b` hides a row, in seconds.
 const SNOOZE_SECS: i64 = 86_400;
 
@@ -347,9 +349,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         }
         Msg::Snooze(a) => {
             let until = app.home.snap.now + SNOOZE_SECS;
-            act(app, fx, a, "Snoozed for a day", move |s| {
-                s.row_snooze(a, until)
-            });
+            act(app, fx, a, SNOOZED, move |s| s.row_snooze(a, until));
         }
         Msg::Acted(a, what, r) => match r {
             Ok(()) => {
@@ -360,6 +360,10 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
                 }
                 app.lanes.status = what.to_string();
                 app.lanes.status_err = None;
+                // The snoozed row leaves the lane on the read (`Snapshot::snoozed`).
+                if what == SNOOZED {
+                    crate::views::home::update(app, crate::views::home::Msg::Reload, fx);
+                }
             }
             Err(e) => app.lanes.fail(format!("{what} failed: {e}")),
         },

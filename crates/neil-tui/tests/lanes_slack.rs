@@ -38,6 +38,9 @@ impl Store for Wall {
     fn row_snooze(&self, a: ActivityId, until: i64) -> Result<(), String> {
         Store::row_snooze(&self.db, a, until)
     }
+    fn row_remind(&self, a: ActivityId, at: Option<i64>, text: &str) -> Result<(), String> {
+        Store::row_remind(&self.db, a, at, text)
+    }
 }
 
 /// The app with the store behind it; store jobs and ops run inline.
@@ -294,6 +297,48 @@ fn b_snoozes_the_row_for_a_day() {
         .unwrap()
         .expect("a row_overlay row");
     assert!(until > 1_000);
+    // The snoozed row is out of the lane until it wakes; the others stay (the app reads
+    // the snapshot on a job after the write; here the read is sent).
+    t.msg(Msg::Home(H::Reload));
+    let s = t.render();
+    assert!(!s.contains("Login timeout thread"), "{s}");
+    assert!(s.contains("Review of acme/widgets#42"), "{s}");
+    assert_eq!(t.core.app.0.home.snap.snoozed, [id]);
+}
+
+#[test]
+fn shift_t_sets_a_reminder_on_the_row() {
+    let mut t = at(120, 40, None);
+    select(&mut t, "Review of acme/widgets#42");
+    t.press("shift+t");
+    assert!(t.render().contains("Remind me ("), "{}", t.render());
+    t.type_text("soon");
+    t.press("enter");
+    assert!(
+        t.render().contains("Type 1h"),
+        "a bad time keeps the prompt"
+    );
+    for _ in 0..4 {
+        t.press("backspace");
+    }
+    t.type_text("1h check CI");
+    t.snapshot("lanes_slack", "remind_prompt_120x40");
+    t.press("enter");
+    let app = &t.core.app.0;
+    assert!(
+        app.lanes.status.starts_with("Reminder set for "),
+        "{}",
+        app.lanes.status
+    );
+    let x = (app.home.snap.acts.iter())
+        .find(|x| x.key.ends_with(T1))
+        .unwrap();
+    let o = t.core.app.1.db.row_overlay(x.id).unwrap();
+    assert_eq!(o.remind_text, "check CI");
+    assert!(o.remind_at.is_some_and(|at| at > app.home.snap.now));
+    t.press("enter");
+    let s = t.render();
+    assert!(s.contains("Reminder   in 60 min check CI"), "{s}");
 }
 
 #[test]

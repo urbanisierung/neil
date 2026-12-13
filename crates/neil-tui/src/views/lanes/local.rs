@@ -886,6 +886,7 @@ pub fn update(app: &mut App, m: Msg, fx: &mut crate::rt::Fx) {
             let r = r.map(|line| super::Outcome {
                 line,
                 select: project,
+                toast: false,
             });
             super::update(app, Lanes::Ran(r), fx);
             return;

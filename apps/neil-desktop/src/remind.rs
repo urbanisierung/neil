@@ -6,6 +6,7 @@
 use crate::wire::Wire;
 use neil_bridge::{NotifyKind, NotifyRequest};
 use neil_core::instance::{Slot, slot};
+use neil_storage::Db;
 use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
@@ -19,6 +20,8 @@ pub fn reminder_text(title: &str, text: &str) -> (String, String) {
     (format!("Reminder: {title}"), body.to_string())
 }
 
+/// The process notifier (`neil_bridge::send_notification`), the path every feature takes:
+/// `[notify]`, its kinds, quiet hours and focus apply there.
 fn send(r: NotifyRequest) {
     if let Err(e) = neil_bridge::send_notification(&r) {
         tracing::debug!("reminder notification: {e}");
@@ -27,12 +30,18 @@ fn send(r: NotifyRequest) {
 
 /// One pass at `now` (unix s). Returns how many notifications went out.
 pub fn tick(w: &Wire, profile: &str, now: i64, offset: i64) -> usize {
+    reminders(&w.db, profile, now, &send) + daily_digest(&w.db, profile, now, offset, &send)
+}
+
+/// Focus end, due reminders and woken rows of [`tick`], with the store and the sender
+/// given (the demo and tests: no digest).
+pub fn reminders(db: &Db, profile: &str, now: i64, send: &dyn Fn(NotifyRequest)) -> usize {
     let mut n = 0;
     if let Some(s) = neil_core::focus::end_if_due(now) {
         send(NotifyRequest::new(NotifyKind::Digest, s.title, s.body));
         n += 1;
     }
-    let due = w.db.reminders_due(now, BATCH).unwrap_or_default();
+    let due = db.reminders_due(now, BATCH).unwrap_or_default();
     for d in due {
         let key = format!("remind:{}:{}", d.activity_id, d.remind_at);
         // The registry first: another instance that claimed it fires it.
@@ -40,12 +49,11 @@ pub fn tick(w: &Wire, profile: &str, now: i64, offset: i64) -> usize {
             Slot::Run => {}
             Slot::Wait => continue,
             Slot::Done => {
-                let _ = w.db.reminder_take(d.activity_id, d.remind_at);
+                let _ = db.reminder_take(d.activity_id, d.remind_at);
                 continue;
             }
         }
-        if !w
-            .db
+        if !db
             .reminder_take(d.activity_id, d.remind_at)
             .unwrap_or(false)
         {
@@ -59,15 +67,20 @@ pub fn tick(w: &Wire, profile: &str, now: i64, offset: i64) -> usize {
         send(r);
         n += 1;
     }
-    let _ = w.db.rows_wake(now);
-    n += daily_digest(w, profile, now, offset);
+    let _ = db.rows_wake(now);
     n
 }
 
 /// The digest once on the first tick of a local day that has something to say (a quiet day
 /// shows nothing), claimed by day across instances.
-fn daily_digest(w: &Wire, profile: &str, now: i64, offset: i64) -> usize {
-    let Ok(facts) = crate::digest::facts(&w.db, now, 86_400) else {
+fn daily_digest(
+    db: &Db,
+    profile: &str,
+    now: i64,
+    offset: i64,
+    send: &dyn Fn(NotifyRequest),
+) -> usize {
+    let Ok(facts) = crate::digest::facts(db, now, 86_400) else {
         return 0;
     };
     if facts.quiet() {
@@ -82,7 +95,9 @@ fn daily_digest(w: &Wire, profile: &str, now: i64, offset: i64) -> usize {
     1
 }
 
-pub fn spawn(w: &Arc<Wire>, profile: String, stop: CancellationToken) {
+/// The tick every [`EVERY`]; `digest: false` (the demo, whose store is throwaway) runs only
+/// [`reminders`].
+pub fn spawn(w: &Arc<Wire>, profile: String, stop: CancellationToken, digest: bool) {
     let w = w.clone();
     tokio::spawn(neil_core::task::boxed(async move {
         let mut wait = FIRST_AFTER;
@@ -94,8 +109,11 @@ pub fn spawn(w: &Arc<Wire>, profile: String, stop: CancellationToken) {
             wait = EVERY;
             let (w, p) = (w.clone(), profile.clone());
             let _ = tokio::task::spawn_blocking(neil_core::task::blocking(move || {
-                let off = i64::from(crate::ledger_cmd::local_offset());
-                tick(&w, &p, crate::ledger_cmd::now_unix(), off)
+                let now = crate::ledger_cmd::now_unix();
+                if !digest {
+                    return reminders(&w.db, &p, now, &send);
+                }
+                tick(&w, &p, now, i64::from(crate::ledger_cmd::local_offset()))
             }))
             .await;
         }
@@ -105,6 +123,41 @@ pub fn spawn(w: &Arc<Wire>, profile: String, stop: CancellationToken) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_due_reminder_sends_one_reminder_request() {
+        use neil_core::project::{ActivityKind, NewActivity};
+        let db = Db::open_in_memory().unwrap();
+        let now = 1_797_156_000;
+        let row = NewActivity {
+            kind: ActivityKind::WatchPr,
+            key: "acme/widgets#42".into(),
+            title: "Review of acme/widgets#42".into(),
+            repo: Some("acme/widgets".into()),
+            account: None,
+            parent: None,
+        };
+        db.activities_sync(&[row], now).unwrap();
+        let a = db.activities(neil_storage::ActivityScope::All).unwrap()[0].id;
+        db.row_remind(a, Some(now + 60), "check CI").unwrap();
+        let sent = std::sync::Mutex::new(Vec::<NotifyRequest>::new());
+        let rec = |r: NotifyRequest| sent.lock().unwrap().push(r);
+        assert_eq!(reminders(&db, "work", now, &rec), 0, "not due yet");
+        for t in [now + 60, now + 90] {
+            reminders(&db, "work", t, &rec);
+        }
+        let v = sent.into_inner().unwrap();
+        let due: Vec<_> = v
+            .iter()
+            .filter(|r| r.kind == NotifyKind::Reminder)
+            .collect();
+        assert_eq!(due.len(), 1, "{v:?}");
+        assert_eq!(
+            (due[0].title.as_str(), due[0].body.as_str()),
+            ("Reminder: Review of acme/widgets#42", "check CI")
+        );
+        assert_eq!(due[0].repo.as_deref(), Some("acme/widgets"));
+    }
 
     #[test]
     fn text_falls_back_to_the_title() {

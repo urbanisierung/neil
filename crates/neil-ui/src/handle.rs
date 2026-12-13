@@ -420,6 +420,35 @@ pub struct HubHooks {
     /// steps and output (`hub/workflows.rs`). Blocking and read-only: called off the UI
     /// thread when the lens opens and on `r`. `None`: the lens says there are none.
     pub workflows: Option<Arc<WorkflowsLensFn>>,
+    /// Snooze and remind-at of the queue items that are activity rows (`row_overlay`,
+    /// docs/research/round-3-plan.md §2.6). Blocking: called off the UI thread only.
+    /// `None`: the stage keeps its own item snooze only.
+    pub rows: Option<RowHooks>,
+}
+
+/// A write of `row_overlay` on the row of a queue item. Keyed and idempotent: the same op
+/// leaves the same row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowOp {
+    /// Hidden until this time (unix s); `None` takes the snooze off.
+    Snooze(Option<i64>),
+    /// A reminder at this time with a note; `None` takes it off.
+    Remind(Option<i64>, String),
+}
+
+/// See [`RowHooks::set`]: `Ok(false)` when the item is no activity row.
+pub type RowSetFn =
+    dyn Fn(&crate::stage::queue::ItemKey, &RowOp) -> Result<bool, String> + Send + Sync;
+/// See [`RowHooks::snoozed`].
+pub type RowsSnoozedFn = dyn Fn(i64) -> Vec<crate::stage::queue::ItemKey> + Send + Sync;
+
+/// See [`HubHooks::rows`].
+#[derive(Clone)]
+pub struct RowHooks {
+    /// Maps the item to its activity and writes `op` there. Blocking.
+    pub set: Arc<RowSetFn>,
+    /// The items whose row is snoozed at `now` (ids lower case). Blocking.
+    pub snoozed: Arc<RowsSnoozedFn>,
 }
 
 /// See [`HubHooks::workflows`].

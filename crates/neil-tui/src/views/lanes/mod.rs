@@ -91,6 +91,8 @@ pub enum Mode {
     Move(ProjectId),
     /// Picking the project this activity moves into (Projects lane).
     MoveAct(ActivityId),
+    /// `T`: the remind prompt of this row ("Remind me: 1h check CI", `remind::parse`).
+    Remind { act: ActivityId, text: String },
 }
 
 /// A write, run off the loop against the store.
@@ -128,6 +130,8 @@ pub enum Op {
     /// Start a saved or typed command in a project as a service row (`commands`), with the
     /// project's first repository.
     Command(ProjectId, Box<neil_core::commands::Command>, Option<String>),
+    /// A reminder on a row, as typed (parsed again here, in the local zone).
+    Remind(ActivityId, String),
 }
 
 /// What an [`Op`] did: the status line, and the project to select after the reload.
@@ -135,12 +139,18 @@ pub enum Op {
 pub struct Outcome {
     pub line: String,
     pub select: Option<ProjectId>,
+    /// Also a toast (the line is the answer of a prompt that closed).
+    pub toast: bool,
 }
 
 impl Op {
     /// BLOCKS (storage, a child process): a job thread only.
     pub fn run(self, s: &dyn Store) -> Result<Outcome, String> {
-        let done = |line: String, select| Outcome { line, select };
+        let done = |line: String, select| Outcome {
+            line,
+            select,
+            toast: false,
+        };
         match self {
             Op::Create { name, parent } => {
                 let id = s.create_project_under(name.trim(), parent)?;
@@ -192,6 +202,16 @@ impl Op {
             Op::Quick(name) => Ok(done(s.start_quick(&name)?, Some(LOOSE))),
             Op::Service(a, act) => Ok(done(s.service(a, act)?, None)),
             Op::Command(p, c, repo) => Ok(done(s.run_command(p, &c, repo)?, Some(p))),
+            Op::Remind(a, text) => {
+                let (now, off) = (home::store::time_now(), s.utc_offset());
+                let r = remind::parse(&text, now, off)?;
+                s.row_remind(a, Some(r.at), &r.text)?;
+                Ok(Outcome {
+                    line: format!("Reminder set for {}", remind::when(r.at, now, off)),
+                    select: None,
+                    toast: true,
+                })
+            }
         }
     }
 }
@@ -829,13 +849,19 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             }
         }
         Msg::Begin(m) => {
+            // The remind prompt sits over the Activities lane, the others over Projects.
+            let lane = match m {
+                Mode::Remind { .. } => Lane::Activities,
+                _ => Lane::Projects,
+            };
             app.lanes.mode = m;
-            focus(app, Lane::Projects, fx);
+            focus(app, lane, fx);
         }
         Msg::Type(c) => {
-            if let Mode::Name { text, .. } = &mut app.lanes.mode {
+            let max = max_text(&app.lanes.mode);
+            if let Mode::Name { text, .. } | Mode::Remind { text, .. } = &mut app.lanes.mode {
                 match c {
-                    Some(c) if text.chars().count() < neil_core::project::MAX_NAME => text.push(c),
+                    Some(c) if text.chars().count() < max => text.push(c),
                     Some(_) => {}
                     None => {
                         text.pop();
@@ -844,14 +870,23 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
             }
         }
         Msg::Paste(t) => {
-            if let Mode::Name { text, .. } = &mut app.lanes.mode {
-                let room = neil_core::project::MAX_NAME.saturating_sub(text.chars().count());
+            let max = max_text(&app.lanes.mode);
+            if let Mode::Name { text, .. } | Mode::Remind { text, .. } = &mut app.lanes.mode {
+                let room = max.saturating_sub(text.chars().count());
                 text.extend(t.chars().filter(|c| !c.is_control()).take(room));
             } else if app.lanes.picker.is_some() {
                 picker::update(app, picker::Msg::Paste(t), fx);
             }
         }
         Msg::Submit => match std::mem::take(&mut app.lanes.mode) {
+            // Checked here (pure); the job parses again in the local zone.
+            Mode::Remind { act, text } => match remind::parse(&text, app.home.snap.now, 0) {
+                Ok(_) => update(app, Msg::Run(Op::Remind(act, text)), fx),
+                Err(e) => {
+                    app.lanes.fail(e);
+                    app.lanes.mode = Mode::Remind { act, text };
+                }
+            },
             Mode::Name {
                 parent,
                 rename,
@@ -907,6 +942,9 @@ pub fn update(app: &mut App, m: Msg, fx: &mut Fx) {
         Msg::Ran(r) => {
             match r {
                 Ok(o) => {
+                    if o.toast {
+                        crate::views::toasts::toast(app, crate::ui::Kind::Success, &o.line);
+                    }
                     app.lanes.status = o.line;
                     if let Some(p) = o.select {
                         app.lanes.proj = Some(p);
@@ -1199,7 +1237,7 @@ pub fn typing(app: &App) -> bool {
                 .is_some_and(|p| matches!(p.mode, profiles::Mode::Name { .. }))
             || l.commands.is_some()
             || l.picker.as_ref().is_some_and(picker::typing)
-            || matches!(l.mode, Mode::Name { .. })
+            || matches!(l.mode, Mode::Name { .. } | Mode::Remind { .. })
             || l.find.is_some()
             || review::typing(app)
             || handoff::typing(app)
@@ -1289,7 +1327,7 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         };
         return Some(Some(root(m)));
     }
-    if let Mode::Name { .. } = l.mode {
+    if let Mode::Name { .. } | Mode::Remind { .. } = l.mode {
         if !plain(k) {
             return None;
         }
@@ -1427,6 +1465,13 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         (KeyCode::Char('R'), Lane::Activities | Lane::Details) => {
             Some(Msg::Review(review::Msg::Open))
         }
+        (KeyCode::Char('T'), Lane::Activities | Lane::Details) => match selected(app) {
+            Some(ASel::Act(act)) => Some(Msg::Begin(Mode::Remind {
+                act,
+                text: String::new(),
+            })),
+            _ => None,
+        },
         (KeyCode::Char('u'), Lane::Activities) => match selected(app) {
             Some(ASel::Act(a)) => Some(Msg::Run(Op::Unassign(a))),
             _ => None,
@@ -1445,6 +1490,14 @@ pub fn key(app: &App, k: &KeyEvent) -> Option<Option<Root>> {
         },
     };
     Some(m.map(root))
+}
+
+/// The longest text of the one-line field of `m`.
+fn max_text(m: &Mode) -> usize {
+    match m {
+        Mode::Remind { .. } => 40 + neil_storage::MAX_REMIND_TEXT,
+        _ => neil_core::project::MAX_NAME,
+    }
 }
 
 /// The selected activity row, when one is selected.
@@ -1612,7 +1665,7 @@ pub fn paste(app: &App, t: String) -> Option<Root> {
     if let Some(m) = kinds::note::paste(app, t.clone()) {
         return Some(m);
     }
-    let field = matches!(app.lanes.mode, Mode::Name { .. })
+    let field = matches!(app.lanes.mode, Mode::Name { .. } | Mode::Remind { .. })
         || app.lanes.picker.as_ref().is_some_and(|p| p.input.is_some());
     field.then(|| root(Msg::Paste(t)))
 }
