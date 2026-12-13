@@ -45,7 +45,7 @@ blocks with zero idle wake-ups. `wake.rs` stays because it is the loop's input.
 
 - `cargo fmt --all`; `cargo clippy -q --workspace --all-targets -- -D warnings`: clean.
 - `UPDATE_SNAPSHOTS=1 cargo test -p neil-tui`: 805 passed, no snapshot changed.
-- `cargo test --workspace --no-fail-fast`: running at commit time; result follows in a later commit.
+- `cargo test --workspace --no-fail-fast`: 4954 passed, 0 failed, 11 ignored.
 - `cargo check -p neil-desktop --no-default-features`: ok.
 - Perf, release (`--features tui,web,keychain,plugins,os-notify`), `scripts/tui-probe.sh`, 3 runs per
   size, base (parent commit `d753028`) and new built on the same host, interleaved:
