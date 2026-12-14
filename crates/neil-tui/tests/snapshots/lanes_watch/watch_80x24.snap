@@ -1,8 +1,8 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Projects ●1 (… ┐┏ ▶ Activities (2) ━━━━┓┌ Details ───────────────────────────┐
-│   Widgets ●1 2 │┃   ⇄ pods · 3 po…  !✗ ┃│$ kubectl get pods -n demo -w       │
-│                │┃   ⇄ rollout · d…   ✓ ┃│!✗                                  │
+│   Widgets ●1 2 │┃   🔧 pods · 3 p…  !✗ ┃│$ kubectl get pods -n demo -w       │
+│                │┃   🔧 rollout · …   ✓ ┃│!✗                                  │
 │                │┃                      ┃│State      up                       │
 │                │┃                      ┃│Watch      3 pods · 2 ready · 1 Cra…│
 │                │┃                      ┃│Folder     ~/src/widgets            │

@@ -218,7 +218,7 @@ fn l_opens_a_group_its_members_show_their_rest_and_h_closes_it() {
     );
     assert!(
         rows.iter()
-            .any(|l| l.contains("⟳ parser") && !l.contains("flaky")),
+            .any(|l| l.contains("🔁 parser") && !l.contains("flaky")),
         "{s}"
     );
     x.t.snapshot("lanes_rows", "open_120x40");

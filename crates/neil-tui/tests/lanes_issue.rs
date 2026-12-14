@@ -161,13 +161,13 @@ fn rows_show_issue_states_and_never_need_you() {
     for (c, r) in [(80, 24), (120, 40), (200, 60)] {
         let t = at(c, r);
         let s = t.render();
-        assert!(line(&s, "#12 Login").contains('○'), "{s}");
+        assert!(line(&s, "#12 Log").contains('○'), "{s}");
         assert!(line(&s, "#9 Dark").contains('●'), "{s}");
         assert!(line(&s, "#7 Port").contains('⊘'), "{s}");
-        assert!(line(&s, "#15 Not rea").contains('…'), "{s}");
+        assert!(line(&s, "#15 Not re").contains('…'), "{s}");
         assert!(line(&s, "Review: new").contains('!'), "{s}");
         // Issue → session is one tree: the session follows its issue.
-        assert!(s.find("#12 Login").unwrap() < s.find("Fix the login").unwrap());
+        assert!(s.find("#12 Log").unwrap() < s.find("Fix the").unwrap());
         for x in (app(&t).home.snap.acts.iter()).filter(|x| x.kind == K::Issue) {
             let b = kinds::view_of(x.kind).badge(app(&t), x);
             assert!(!b.needs && b.glyphs().starts_with(' '), "{}", x.key);

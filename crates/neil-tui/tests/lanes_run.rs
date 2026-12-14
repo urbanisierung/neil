@@ -136,7 +136,7 @@ fn the_demo_rows_show_green_running_and_failed_in_two_columns_at_three_sizes() {
         assert!(find("deploy").contains('◔'), "{s}");
         let n = find("nightly");
         assert!(n.contains('✗'), "{n}");
-        assert!(find("CI · main").contains('≫'), "the kind's mark");
+        assert!(find("CI · main").contains('🚦'), "the kind's mark");
         assert!(n.contains('!'), "needs you: {n}");
         t.snapshot("lanes_run", &format!("rows_{c}x{r}"));
     }

@@ -676,9 +676,9 @@ impl TreeData for AData {
                 x.fold = *fold;
                 x.head = true;
                 x.lead = Some(if *needs {
-                    (crate::ui::icons::lead("!"), Role::Warning)
+                    ("!", Role::Warning)
                 } else {
-                    (crate::ui::icons::lead("≡"), Role::Muted)
+                    ("≡", Role::Muted)
                 });
                 if let Some(b) = self.2.get(i) {
                     x.cells = &b.cells;

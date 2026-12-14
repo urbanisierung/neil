@@ -256,7 +256,7 @@ fn every_state_has_its_glyph_and_a_failed_run_needs_you() {
             .all(|a| !badge(&t, *a).needs)
     );
     let s = t.render();
-    assert!(s.contains("⇄"), "the kind's mark: {s}");
+    assert!(s.contains("🔧"), "the kind's mark: {s}");
 }
 
 #[test]

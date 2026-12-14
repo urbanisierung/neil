@@ -1,12 +1,12 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┌ Projects ●3 (… ┐┏ ▶ Activities (6) ━━━━┓┌ Details ───────────────────────────┐
-│   Widgets ●3 6 │┃   ⟳ build green   !✗ ┃│$ build green                       │
-│                │┃   ◎ Fix the ca…  !○✗ ┃│!✗                                  │
-│                │┃   ◎ Add retries  !○✓ ┃│State      last run failed (exit 2) │
-│                │┃   ⟳ lint clean     ✓ ┃│Last run   2 min ago                │
-│                │┃   ◎ Not read y…   …· ┃│Needs you  yes: it failed           │
-│                │┃   ◎ Merged cle…   ●· ┃│                                    │
+│   Widgets ●3 6 │┃   🔁 build green  !✗ ┃│$ build green                       │
+│                │┃   👀 Fix the ca…  !○ ┃│!✗                                  │
+│                │┃   👀 Add retries  !○ ┃│State      last run failed (exit 2) │
+│                │┃   🔁 lint clean    ✓ ┃│Last run   2 min ago                │
+│                │┃   👀 Not read y…   … ┃│Needs you  yes: it failed           │
+│                │┃   👀 Merged cle…   ● ┃│                                    │
 │                │┃                      ┃│last run: exit 2 · 2 min ago        │
 │                │┃                      ┃│j/k PgUp/PgDn scroll · End follows  │
 │                │┃                      ┃│── run at 14:37:55 UTC ──           │

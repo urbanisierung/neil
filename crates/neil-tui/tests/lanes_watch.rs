@@ -313,7 +313,7 @@ fn a_bad_pod_shows_on_the_row_and_needs_you() {
     assert_eq!(r.glyphs(), " ✓");
     assert!(!r.needs);
     let s = t.render();
-    assert!(s.contains("pods · 3 pods · 2 ready"), "{s}");
+    assert!(s.contains("pods · 3 pods · 2 rea"), "{s}");
 }
 
 #[test]

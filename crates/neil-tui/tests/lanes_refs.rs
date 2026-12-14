@@ -149,7 +149,7 @@ fn session_branches_and_prs_are_rows_under_the_session() {
         ("fix/layout", "↑2↓1"),
         ("#38 Fix the widget layout", "◌"),
         ("#35 Layout tweaks", "●"),
-        ("⎇ main", "✓"),
+        ("⎇  main", "✓"),
     ] {
         assert!(row(title).contains(status), "{title}: {status}\n{s}");
     }

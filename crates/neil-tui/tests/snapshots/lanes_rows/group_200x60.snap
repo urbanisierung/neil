@@ -2,9 +2,9 @@
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects ●1 (1) ─────────────────┐┏ ▶ Activities (14) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ Details ─────────────────────────────────────────────────────────────────────────────────────────────────┐
 │   Widgets                  ●1 14 │┃ ▸ ! fix flaky test in … (12)                  ✗1 ✓11 ┃│fix flaky test in … (12)                                                                                  │
-│                                  │┃    ⟳ lexer                                        !✗ ┃│Title group: 12 activities whose titles start alike                                                       │
-│                                  │┃   ⟳ build green                                    ✓ ┃│                                                                                                          │
-│                                  │┃   ⟳ Add retries                                    ✓ ┃│✗ fix flaky test in lexer                                                                                 │
+│                                  │┃    🔁 lexer                                       !✗ ┃│Title group: 12 activities whose titles start alike                                                       │
+│                                  │┃   🔁 build green                                   ✓ ┃│                                                                                                          │
+│                                  │┃   🔁 Add retries                                   ✓ ┃│✗ fix flaky test in lexer                                                                                 │
 │                                  │┃                                                      ┃│✓ fix flaky test in theme                                                                                 │
 │                                  │┃                                                      ┃│✓ fix flaky test in layout                                                                                │
 │                                  │┃                                                      ┃│✓ fix flaky test in import                                                                                │
@@ -63,9 +63,9 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................................................................................................
 gggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g..................................gh......................................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g..................................gh..ggkkkkkkk........................................kl.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g..................................gh.ggkk..............................................gj.hg..........................................................................................................g
-g..................................gh.ggkk..............................................gj.hg..........................................................................................................g
+g..................................gh..ggk.kkkkkk.......................................kl.hgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g..................................gh.ggk.k.............................................gj.hg..........................................................................................................g
+g..................................gh.ggk.k.............................................gj.hg..........................................................................................................g
 g..................................gh......................................................hg..........................................................................................................g
 g..................................gh......................................................hg..........................................................................................................g
 g..................................gh......................................................hg..........................................................................................................g

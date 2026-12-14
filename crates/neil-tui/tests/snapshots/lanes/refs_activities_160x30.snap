@@ -1,14 +1,14 @@
 # 160x30
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┌ Projects (1) ───────────────────┐┏ ▶ Activities (2) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓┌ Details ──────────────────────────────────────────────────────────────────┐
-│   Widgets                     2 │┃ ▾ ● Fix the widget layout                    ┃│Fix the widget layout                                                      │
-│                                 │┃    ⎇ fix/layout                         ↑2↓1 ┃│local session                                                              │
-│                                 │┃     # #38 Fix the widget layout            ◌ ┃│                                                                           │
-│                                 │┃     # #35 Layout tweaks                    ● ┃│Repository acme/widgets                                                    │
-│                                 │┃    ⎇ main                                  ✓ ┃│Account    default                                                         │
-│                                 │┃ ▾ ◆ Speed up the parser                      ┃│Id         l1                                                              │
-│                                 │┃    ⎇ claude/speed-parser                     ┃│Agent      Claude Code                                                     │
-│                                 │┃     # #41 Speed up the parser              ○ ┃│                                                                           │
+│   Widgets                     2 │┃ ▾ ✳  Fix the widget layout                   ┃│Fix the widget layout                                                      │
+│                                 │┃    ⎇  fix/layout                        ↑2↓1 ┃│local session                                                              │
+│                                 │┃     #  #38 Fix the widget layout           ◌ ┃│                                                                           │
+│                                 │┃     #  #35 Layout tweaks                   ● ┃│Repository acme/widgets                                                    │
+│                                 │┃    ⎇  main                                 ✓ ┃│Account    default                                                         │
+│                                 │┃ ▾ 🌐 Speed up the parser                     ┃│Id         l1                                                              │
+│                                 │┃    ⎇  claude/speed-parser                    ┃│Agent      Claude Code                                                     │
+│                                 │┃     #  #41 Speed up the parser             ○ ┃│                                                                           │
 │                                 │┃                                              ┃│The session is not running here; its pane shows when it does.              │
 │                                 │┃                                              ┃│                                                                           │
 │                                 │┃                                              ┃│Branches and PRs                                                           │
@@ -33,13 +33,13 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg........................................................
 ggggggggggggggggggggggggggggggggggghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.................................gh..............................................hghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-g.................................gh..gggg...................................kkkk.hggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
-g.................................gh...gggg.....................................g.hg...........................................................................g
-g.................................gh...gghh.....................................?.hg...........................................................................g
-g.................................gh..gggg......................................j.hg...........................................................................g
-g.................................gh.ggmm.........................................hg...........................................................................g
-g.................................gh..gggg........................................hg...........................................................................g
-g.................................gh...ggjj.....................................j.hg...........................................................................g
+g.................................gh..ggggg..................................kkkk.hggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+g.................................gh...ggggg....................................g.hg...........................................................................g
+g.................................gh...gghhh....................................?.hg...........................................................................g
+g.................................gh..ggggg.....................................j.hg...........................................................................g
+g.................................gh.ggm.m........................................hg...........................................................................g
+g.................................gh..ggggg.......................................hg...........................................................................g
+g.................................gh...ggjjj....................................j.hg...........................................................................g
 g.................................gh..............................................hggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 g.................................gh..............................................hg...........................................................................g
 g.................................gh..............................................hggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg

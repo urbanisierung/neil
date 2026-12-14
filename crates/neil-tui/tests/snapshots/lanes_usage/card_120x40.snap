@@ -1,8 +1,8 @@
 # 120x40
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0  ▶ 0 moving  ◆ 0 review  · 0 quiet
 ┏ ▶ Projects (1) ━━━━━━━━┓┌ Activities (2) ──────────────────┐┌ Details ───────────────────────────────────────────────┐
-┃   Widgets            2 ┃│   ● Trim the web bundle          ││Usage                                                   │
-┃                        ┃│   ● Fix flaky upload test        ││as of 1 min ago                                         │
+┃   Widgets            2 ┃│   ✳  Trim the web bundle         ││Usage                                                   │
+┃                        ┃│   ✳  Fix flaky upload test       ││as of 1 min ago                                         │
 ┃                        ┃│                                  ││                                                        │
 ┃                        ┃│                                  ││5h         62% · resets 15:00 · in 1h 40m               │
 ┃                        ┃│                                  ││  estimate: at this rate the 5h limit is reached at     │
@@ -43,7 +43,7 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg..jjgggggggg..mmgggggggg..ggggggggg................
 hhhhhhhhhhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 h........................hg..................................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-h........................hg.gghh.............................ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
+h........................hg.gghhh............................ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 h........................hg..................................gg........................................................g
 h........................hg..................................gg........................................................g
 h........................hg..................................ggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg

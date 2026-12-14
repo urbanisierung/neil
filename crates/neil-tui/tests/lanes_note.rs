@@ -223,7 +223,7 @@ fn rows_tally_the_checklist_and_plain_notes_show_nothing() {
         };
         // The tally is whole at every width: a narrow lane cuts the title instead.
         assert!(line("Release").contains("1/3"), "{c}x{r}\n{s}");
-        assert!(line("Release").contains('✎'));
+        assert!(line("Release").contains('📝'));
         let plain = line("Ideas");
         assert!(
             !plain.contains('/') && !plain.contains('✓') && !plain.contains('!'),
@@ -433,7 +433,7 @@ fn find_reads_the_text_of_a_note() {
     t.press("/").type_text("bump version");
     let s = t.render();
     assert!(
-        s.contains("Find (1)") && s.contains("Release checklist · tex…"),
+        s.contains("Find (1)") && s.contains("Release checklist · te"),
         "{s}"
     );
 }

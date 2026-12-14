@@ -1,8 +1,8 @@
 # 80x24
  Neil ▾  Stale  0 waiting  ● 0 asks  ▲ 0 stuck  PR 0  run 0  config 0
 ┏ ▶ Projects (1) ┓┌ Activities (2) ──────┐┌ Details ───────────────────────────┐
-┃   Widgets    2 ┃│   ● Trim the web b…  ││Usage                               │
-┃                ┃│   ● Fix flaky uplo…  ││as of 1 min ago                     │
+┃   Widgets    2 ┃│   ✳  Trim the web …  ││Usage                               │
+┃                ┃│   ✳  Fix flaky upl…  ││as of 1 min ago                     │
 ┃                ┃│                      ││                                    │
 ┃                ┃│                      ││5h         62% · resets 15:00 · in …│
 ┃                ┃│                      ││  estimate: at this rate the 5h     │
@@ -27,7 +27,7 @@
 .hhhhhh..fffff..fffffffff..kkgggggg..llggggggg..gggg..ggggg..gggggggg...........
 hhhhhhhhhhhhhhhhhhgggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg
 h................hg......................gghhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhg
-h................hg.gghh.................ggggggggggggggggggggggggggggggggggggggg
+h................hg.gghhh................ggggggggggggggggggggggggggggggggggggggg
 h................hg......................gg....................................g
 h................hg......................gg....................................g
 h................hg......................ggggggggggggggggggggggggggggggggggggggg
